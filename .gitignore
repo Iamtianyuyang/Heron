@@ -1,0 +1,27 @@
+# Rust / Tauri
+target/
+**/target/
+
+# Node
+node_modules/
+dist/
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+.uv/
+
+# Runtime data
+data/
+*.log
+
+# Env
+.env
+.env.*
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
