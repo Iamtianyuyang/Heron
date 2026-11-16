@@ -23,7 +23,7 @@ Run the user's locally configured coding agent from the desktop shell through on
 - Adapter permission requests become explicit confirmation cards with the adapter's own option names and kinds; no option is auto-approved, and the backend's 120-second timeout denies an unanswered request. The UI records the user's selected option kind, so a reject option remains `已拒绝` even when the backend's generic outcome notice says `已授权`.
 - Reported diffs render in a read-only Monaco diff inside the tool card; the Apply action is disabled because apply, report, and commit are not implemented.
 - The current backend event contract forwards text, generic tool-call notices, diffs, and permission payloads. It does not forward ACP tool parameters, outputs, or structured success/failure status. Tool cards display the real notices and label parameters and outputs as not provided; they must not be filled with demonstration data.
-- Agent settings write the program and argument template through `update_settings`. `list_local_agents` results are path suggestions only; detection does not verify ACP support.
+- Agent settings write the runtime through `update_agent_runtime` and the program and argument template through `update_settings`. The desktop UI dispatches project conversations through `run_project_agent` so the saved runtime is honored; `run_project_agent_acp` remains the explicit ACP-only command. `list_local_agents` results are path suggestions only; detection does not verify ACP support.
 - Tool logs and automated experiment output are not piped into the workspace output tab.
 
 ## Source of truth

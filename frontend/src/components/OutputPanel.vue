@@ -10,6 +10,11 @@ import {
 } from "vue";
 import { WorkspaceKey } from "../composables/useWorkspace";
 import {
+  applyExperimentFeed,
+  createExperimentFeedCursor,
+} from "../composables/experimentFeedBridge";
+import { experimentFeed } from "../composables/experimentFeed";
+import {
   MAX_OUTPUT_HEIGHT,
   MAX_RENDERED_LOGS,
   MIN_OUTPUT_HEIGHT,
@@ -39,6 +44,23 @@ const output = computed(() =>
   ),
 );
 const state = computed(() => output.value.state);
+const feedCursor = createExperimentFeedCursor();
+
+watch(
+  () => [
+    experimentFeed.projectRoot,
+    experimentFeed.runId,
+    experimentFeed.status,
+    experimentFeed.updatedAt,
+    experimentFeed.events.length,
+    experimentFeed.stdout.length,
+    experimentFeed.stderr.length,
+    experimentFeed.artifacts.length,
+    experimentFeed.message,
+  ],
+  () => applyExperimentFeed(output.value, experimentFeed, feedCursor),
+  { immediate: true },
+);
 const problems = computed(() => output.value.problems.value);
 const visibleLogs = computed(() =>
   state.value.logs.slice(-MAX_RENDERED_LOGS),

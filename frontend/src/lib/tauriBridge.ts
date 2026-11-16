@@ -109,6 +109,9 @@ export function createTauriBridge(): Bridge {
       );
       return toSettings(current);
     },
+    async updateAgentRuntime(runtime) {
+      return toSettings(await commands.updateAgentRuntime(runtime));
+    },
     async listLocalAgents() {
       return (await commands.listLocalAgents()).map((agent): LocalAgent => ({
         id: agent.id,
@@ -122,7 +125,7 @@ export function createTauriBridge(): Bridge {
       channel.onmessage = (event) => {
         onEvent({ kind: event.kind, value: event.value });
       };
-      const view = await commands.runProjectAgentAcp(prompt, channel);
+      const view = await commands.runProjectAgent(prompt, channel);
       return {
         text: view.text,
         stopReason: view.stop_reason,

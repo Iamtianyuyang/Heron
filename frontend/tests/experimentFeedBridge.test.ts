@@ -1,0 +1,167 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  applyExperimentFeed,
+  createExperimentFeedCursor,
+} from "../src/composables/experimentFeedBridge.ts";
+import type { ExperimentFeedState } from "../src/composables/experimentFeed.ts";
+import { createOutputStore } from "../src/composables/useOutput.ts";
+
+function feed(
+  overrides: Partial<ExperimentFeedState> = {},
+): ExperimentFeedState {
+  return {
+    projectRoot: "C:/projects/ddpm",
+    runId: null,
+    status: "idle",
+    validationStatus: null,
+    message: null,
+    events: [],
+    stdout: "",
+    stderr: "",
+    artifacts: [],
+    parametersJson: null,
+    environmentJson: null,
+    updatedAt: 1_000,
+    ...overrides,
+  };
+}
+
+function makeStore() {
+  return createOutputStore("C:/projects/ddpm", "DDPM", {
+    storage: null,
+    now: () => 1_000,
+  });
+}
+
+test("mirrors a live run, streamed logs, events, and artifacts", () => {
+  const store = makeStore();
+  const cursor = createExperimentFeedCursor();
+  const state = feed({
+    status: "running",
+    runId: "run-1",
+    message: "training",
+    events: [
+      {
+        seq: 1,
+        ts: 1_000,
+        type: "progress",
+        progress: 0.5,
+        message: "step 50",
+      },
+    ],
+    stdout: "hello\n",
+    stderr: "bad\n",
+    artifacts: [
+      {
+        name: "preview.png",
+        path: "artifacts/preview.png",
+        size: 2048,
+        sha256: "abc",
+      },
+    ],
+    updatedAt: 1_100,
+  });
+
+  applyExperimentFeed(store, state, cursor);
+  store.flushNow();
+
+  assert.equal(store.state.run?.id, "run-1");
+  assert.equal(store.state.run?.status, "running");
+  assert.equal(store.state.executor.status, "ready");
+  assert.deepEqual(
+    store.state.logs.map((entry) => [entry.level, entry.source, entry.text]),
+    [
+      ["info", "实验 · progress", "step 50"],
+      ["info", "stdout", "hello"],
+      ["error", "stderr", "bad"],
+    ],
+  );
+  assert.deepEqual(store.state.artifacts.map((item) => item.name), [
+    "preview.png",
+  ]);
+  assert.equal(store.state.artifacts[0].runId, "run-1");
+});
+
+test("applies new chunks once and finishes the same run", () => {
+  const store = makeStore();
+  const cursor = createExperimentFeedCursor();
+  const state = feed({
+    status: "running",
+    runId: "run-2",
+    stdout: "first\n",
+    updatedAt: 1_000,
+  });
+
+  applyExperimentFeed(store, state, cursor);
+  applyExperimentFeed(store, state, cursor);
+  store.flushNow();
+  assert.deepEqual(
+    store.state.logs.filter((entry) => entry.source === "stdout").map((e) => e.text),
+    ["first"],
+  );
+
+  state.stdout = "first\nsecond\n";
+  state.updatedAt = 1_500;
+  applyExperimentFeed(store, state, cursor);
+  store.flushNow();
+  assert.deepEqual(
+    store.state.logs.filter((entry) => entry.source === "stdout").map((e) => e.text),
+    ["first", "second"],
+  );
+
+  state.status = "succeeded";
+  state.message = null;
+  state.updatedAt = 2_000;
+  applyExperimentFeed(store, state, cursor);
+  store.flushNow();
+  assert.equal(store.state.run?.status, "succeeded");
+  assert.equal(store.state.run?.finishedAt, 2_000);
+});
+
+test("maps the backend cancel spelling and failure message", () => {
+  const store = makeStore();
+  const cursor = createExperimentFeedCursor();
+  const state = feed({
+    status: "running",
+    runId: "run-3",
+    updatedAt: 1_000,
+  });
+  applyExperimentFeed(store, state, cursor);
+
+  state.status = "canceled";
+  state.message = "用户取消";
+  state.updatedAt = 1_800;
+  applyExperimentFeed(store, state, cursor);
+  store.flushNow();
+
+  assert.equal(store.state.run?.status, "cancelled");
+  assert.equal(store.state.run?.error, "用户取消");
+  assert.ok(
+    store.state.logs.some((entry) => entry.text === "用户取消"),
+  );
+});
+
+test("ignores another project's feed and reports an unavailable executor", () => {
+  const store = makeStore();
+  const cursor = createExperimentFeedCursor();
+
+  applyExperimentFeed(
+    store,
+    feed({
+      projectRoot: "C:/projects/other",
+      status: "running",
+      runId: "other-run",
+    }),
+    cursor,
+  );
+  assert.equal(store.state.run, null);
+
+  applyExperimentFeed(
+    store,
+    feed({ status: "unavailable", message: "没有执行器" }),
+    cursor,
+  );
+  assert.equal(store.state.executor.status, "unavailable");
+  assert.equal(store.state.executor.detail, "没有执行器");
+});

@@ -99,6 +99,7 @@ export interface Bridge {
     agentProgram: string;
     agentArgs: string[];
   }): Promise<AppSettings>;
+  updateAgentRuntime(runtime: string): Promise<AppSettings>;
   listLocalAgents(): Promise<LocalAgent[]>;
   runProjectAgent(
     prompt: string,

@@ -60,7 +60,7 @@ export interface AgentSessionApi {
   dismissError(): void;
   openSettings(): void;
   closeSettings(): void;
-  saveSettings(program: string, args: string[]): Promise<void>;
+  saveSettings(program: string, args: string[], runtime: string): Promise<void>;
   refreshAgents(): Promise<void>;
   dispose(): void;
 }
@@ -76,6 +76,10 @@ const RUNTIME_LABELS: Record<string, string> = {
   kimi: "Kimi ACP",
   pi: "Pi CLI",
 };
+
+export const AGENT_RUNTIMES = Object.entries(RUNTIME_LABELS).map(
+  ([id, label]) => ({ id, label }),
+);
 
 export function useAgentSession(
   bridge: Bridge,
@@ -300,15 +304,23 @@ export function useAgentSession(
     state.settingsOpen = false;
   }
 
-  async function saveSettings(program: string, args: string[]) {
+  async function saveSettings(
+    program: string,
+    args: string[],
+    runtime: string,
+  ) {
     state.settingsSaving = true;
     state.error = null;
     try {
-      state.settings = await bridge.updateSettings({
+      let settings = await bridge.updateSettings({
         python: state.settings?.python ?? "",
         agentProgram: program,
         agentArgs: args,
       });
+      if (runtime !== settings.agentRuntime) {
+        settings = await bridge.updateAgentRuntime(runtime);
+      }
+      state.settings = settings;
       state.connected = false;
       state.sendFailed = false;
       state.settingsOpen = false;

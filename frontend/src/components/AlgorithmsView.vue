@@ -3,13 +3,13 @@ import { computed, inject, watch } from "vue";
 import { NavigationKey } from "../composables/useNavigation";
 import { WorkspaceKey } from "../composables/useWorkspace";
 import AlgorithmsSurface from "../features/algorithms/AlgorithmsSurface.vue";
-import { useAlgorithmIndex } from "../features/algorithms/useAlgorithmIndex";
+import { useSharedAlgorithmIndex } from "../features/algorithms/useAlgorithmIndex";
 import { BridgeKey } from "../lib/bridge";
 
 const workspace = inject(WorkspaceKey)!;
 const navigation = inject(NavigationKey)!;
 const bridge = inject(BridgeKey)!;
-const index = useAlgorithmIndex(workspace, bridge);
+const index = useSharedAlgorithmIndex(workspace, bridge);
 const selectedId = computed(() => navigation.algorithmId.value);
 
 watch(

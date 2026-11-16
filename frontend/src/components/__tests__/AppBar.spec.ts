@@ -203,6 +203,20 @@ describe("AppBar project switcher", () => {
     expect(wrapper.text()).toContain("打开其它项目");
   });
 
+  it("deduplicates recent paths written with different separators", async () => {
+    const state = baseState();
+    state.recent = [
+      { ...currentRecent, root: "C:/research/ddpm-2d" },
+      { ...otherRecent, root: "C:/research/ddpm-secondary/" },
+      otherRecent,
+    ];
+    const { wrapper } = mountAppBar(state);
+    await openMenu(wrapper);
+    const rows = wrapper.findAll(".project-menu-row");
+    expect(rows).toHaveLength(1);
+    expect(rows[0].text()).toContain(otherRecent.name);
+  });
+
   it("shows the empty shell without a project and opens the project dialog", async () => {
     const state = baseState();
     state.project = null;

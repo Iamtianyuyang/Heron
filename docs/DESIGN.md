@@ -131,28 +131,33 @@ separate from the document.
   footer with the file and optional `#Lx-Ly` range; the footer says
   **尚未建立关联** when no link exists and marks targets that are missing. No
   association is inferred.
-- **Coding Agent:** persistent right panel. Header with configured adapter,
-  settings, clear, and hide. Context chips show the current file/selection and
-  the open theory document. Messages stream from the ACP adapter; permission
-  requests appear as explicit choices. Agent changes open in a read-only Monaco
-  Diff with an **应用修改** action that is disabled because apply, report, and
-  commit are not implemented yet. Conversation history is stored per project in
-  local storage and restored after closing and reopening the project.
+- **Coding Agent:** persistent right panel, 320–420px wide. Header with the
+  configured runtime, settings, clear, and hide. Settings select the runtime
+  (ACP, Codex, Codex app-server, Claude, OpenCode, Kimi, or Pi) plus the program
+  and arguments. Context chips show the project, current file/selection, and the
+  open theory document. Messages stream from the selected runtime; ACP
+  permission requests appear as explicit choices, while native runtimes follow
+  their own sandbox policy. Agent changes open in a read-only Monaco Diff with
+  an **应用修改** action that is disabled because apply, report, and commit are
+  not implemented yet. Conversation history is stored per project in local
+  storage and restored after closing and reopening the project.
 - **Experiments:** a **运行** tab splits into parameters, execution control, and
   results, with the real README and scripts kept as separate read-only tabs.
   Parameters come only from a registered project run config; until the
   project-run backend exists, the run control is disabled, missing commands are
   named, and no status, duration, or chart is invented.
-- **Output drawer:** a collapsible terminal-like strip inside the centre. It
-  names the missing run entry rather than inventing logs; the run action is
-  disabled and labeled.
+- **Output drawer:** a collapsible, height-adjustable panel inside the centre
+  with **输出 / 问题 / 产物** tabs. It reads the experiment feed; while the run
+  entry is missing it names the blocker instead of inventing logs. Collapse,
+  height, and tab persist per project.
 - **Global search:** a modal palette over the real project tree with keyboard
   selection and navigation to source, theory, or experiment files.
 - **Dockview:** only the left and right regions are groups; the centre header is
   hidden so the working surface begins directly with its own tabs. Default close
   actions are hidden; the Agent has an explicit hide/reopen path.
-- **Status bar:** Git state, read-only notice, source language/encoding, cursor
-  line, local mode.
+- **Status bar:** confirmed Git state or **Git 未检测**, read-only notice, project
+  name, source language/encoding and cursor line when applicable, detected
+  execution state or **执行 未检测**, and local mode.
 
 ## Agent behavior
 

@@ -13,6 +13,10 @@ import {
   AgentSessionKey,
   useAgentSession,
 } from "../composables/useAgentSession";
+import {
+  AlgorithmIndexKey,
+  useAlgorithmIndex,
+} from "../features/algorithms/useAlgorithmIndex";
 import ResourcesPanel from "../panels/ResourcesPanel.vue";
 import ModulesPanel from "../panels/ModulesPanel.vue";
 import CenterWorkspace from "./CenterWorkspace.vue";
@@ -22,6 +26,8 @@ const workspace = inject(WorkspaceKey)!;
 const bridge = inject(BridgeKey)!;
 const agent = useAgentSession(bridge, workspace);
 provide(AgentSessionKey, agent);
+const algorithmIndex = useAlgorithmIndex(workspace, bridge);
+provide(AlgorithmIndexKey, algorithmIndex);
 
 const requiredPanels = ["center"] as const;
 const autoClosed = { left: false, agent: false };
@@ -74,7 +80,7 @@ function applyConstraints() {
     ?.api.setConstraints({ minimumWidth: 220, maximumWidth: 240 });
   dockApi
     ?.getPanel("agent")
-    ?.api.setConstraints({ minimumWidth: 340, maximumWidth: 380 });
+    ?.api.setConstraints({ minimumWidth: 320, maximumWidth: 420 });
 }
 
 function hasLeft() {
@@ -126,8 +132,8 @@ function openAgent() {
     title: "Coding Agent",
     position: { referencePanel: "center", direction: "right" },
     initialWidth: 360,
-    minimumWidth: 340,
-    maximumWidth: 380,
+    minimumWidth: 320,
+    maximumWidth: 420,
   });
   applyConstraints();
   scheduleNormalizeSizes();

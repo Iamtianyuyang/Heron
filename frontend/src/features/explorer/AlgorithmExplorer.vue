@@ -1,19 +1,62 @@
 <script setup lang="ts">
-import { computed, inject } from "vue";
+import { computed, inject, ref } from "vue";
+import { NavigationKey } from "../../composables/useNavigation";
 import { WorkspaceKey } from "../../composables/useWorkspace";
+import { BridgeKey } from "../../lib/bridge";
+import type { ModuleStatus } from "../algorithms/model";
+import { useSharedAlgorithmIndex } from "../algorithms/useAlgorithmIndex";
 
 const workspace = inject(WorkspaceKey)!;
+const navigation = inject(NavigationKey)!;
+const bridge = inject(BridgeKey)!;
+const index = useSharedAlgorithmIndex(workspace, bridge);
+
+const query = ref("");
 const state = workspace.state;
 
-const codeFileCount = computed(
+const modules = computed(() => index.state.index?.modules ?? []);
+const counts = computed(
   () =>
-    state.tree?.entries.filter(
-      (entry) => entry.kind === "file" && entry.path.startsWith("code/"),
-    ).length ?? 0,
+    index.state.index?.counts ?? {
+      modules: 0,
+      linked: 0,
+      partial: 0,
+      pending: 0,
+      unreadable: 0,
+      unregistered: 0,
+    },
 );
+const visible = computed(() => {
+  const value = query.value.trim().toLowerCase();
+  if (!value) {
+    return modules.value;
+  }
+  return modules.value.filter(
+    (module) =>
+      module.name.toLowerCase().includes(value) ||
+      module.path.toLowerCase().includes(value),
+  );
+});
+const selectedId = computed(() => navigation.algorithmId.value);
+
+const STATUS_LABELS: Record<ModuleStatus, string> = {
+  linked: "已关联",
+  partial: "部分关联",
+  pending: "待补充",
+  unreadable: "读取失败",
+};
+
+function open(id: string) {
+  navigation.openAlgorithm(id);
+}
 
 function refresh() {
   void workspace.refresh();
+  void index.reload();
+}
+
+function interfaceCount(count: number): string {
+  return `${count} 接口`;
 }
 </script>
 
@@ -21,13 +64,15 @@ function refresh() {
   <div class="panel algorithm-explorer">
     <div class="algorithm-toolbar">
       <span class="algorithm-source">已识别模块</span>
-      <span class="algorithm-count" title="已识别的算法模块数量">0</span>
+      <span class="algorithm-count" title="从 code/ 与 docstring 派生的模块数量">
+        {{ counts.modules }}
+      </span>
       <button
         class="algorithm-refresh"
         type="button"
-        title="刷新项目结构"
-        aria-label="刷新项目结构"
-        :disabled="state.busy"
+        title="刷新项目结构与模块索引"
+        aria-label="刷新项目结构与模块索引"
+        :disabled="state.busy || index.state.loading"
         @click="refresh"
       >
         <svg
@@ -46,53 +91,86 @@ function refresh() {
       </button>
     </div>
 
-    <div v-if="state.treeLoading && !state.tree" class="algorithm-state">
-      <span class="algorithm-spinner" aria-hidden="true" />
-      <p role="status">正在读取项目结构…</p>
+    <div class="algorithm-filter">
+      <input
+        v-model="query"
+        type="search"
+        placeholder="筛选模块…"
+        aria-label="筛选算法模块"
+        spellcheck="false"
+      />
     </div>
 
-    <div
-      v-else-if="!state.tree && state.error"
-      class="algorithm-state is-error"
-      role="alert"
-    >
-      <p>{{ state.error }}</p>
-      <button class="secondary-button" type="button" @click="refresh">
-        重新读取
-      </button>
-    </div>
-
-    <div v-else class="algorithm-state">
-      <svg
-        class="algorithm-empty-icon"
-        viewBox="0 0 24 24"
-        width="24"
-        height="24"
-        fill="none"
-        stroke="currentColor"
-        stroke-width="1.4"
-        stroke-linecap="round"
-        stroke-linejoin="round"
-        aria-hidden="true"
+    <div class="algorithm-scroll">
+      <div
+        v-if="index.state.loading && !index.state.index"
+        class="algorithm-state"
       >
-        <path d="M4 7.3c0-.7.6-1.3 1.3-1.3h4l1.8 1.8h7.6c.7 0 1.3.6 1.3 1.3v8.6c0 .7-.6 1.3-1.3 1.3H5.3c-.7 0-1.3-.6-1.3-1.3z" />
-        <path d="M9 13h6" />
-      </svg>
-      <p class="algorithm-title">未识别到算法模块</p>
-      <p class="algorithm-copy">当前项目没有提供算法模块元数据。</p>
-      <p v-if="codeFileCount" class="algorithm-copy">
-        项目树中的 {{ codeFileCount }} 个 <code>code/</code> 源码文件不会按文件名被当作已注册算法。
-      </p>
-      <p v-else class="algorithm-copy">
-        项目树中没有 <code>code/</code> 源码文件。
-      </p>
-      <p class="algorithm-hint">
-        模块注册信息接入后，这里只显示名称、入口与验证状态均来自项目的真实模块。
-      </p>
+        <span class="algorithm-spinner" aria-hidden="true" />
+        <p role="status">正在解析模块索引…</p>
+      </div>
+
+      <div
+        v-else-if="index.state.error"
+        class="algorithm-state is-error"
+        role="alert"
+      >
+        <p>{{ index.state.error }}</p>
+        <button class="secondary-button" type="button" @click="refresh">
+          重新读取
+        </button>
+      </div>
+
+      <div v-else-if="state.treeLoading && !state.tree" class="algorithm-state">
+        <span class="algorithm-spinner" aria-hidden="true" />
+        <p role="status">正在读取项目结构…</p>
+      </div>
+
+      <div
+        v-else-if="!state.tree && state.error"
+        class="algorithm-state is-error"
+        role="alert"
+      >
+        <p>{{ state.error }}</p>
+        <button class="secondary-button" type="button" @click="refresh">
+          重新读取
+        </button>
+      </div>
+
+      <div v-else-if="visible.length === 0" class="algorithm-state">
+        <p class="algorithm-title">
+          {{ query ? "没有匹配的模块" : "未识别到算法模块" }}
+        </p>
+        <p v-if="!query && counts.unregistered" class="algorithm-copy">
+          {{ counts.unregistered }} 个文件未注册为模块；文件名不会被当作算法。
+        </p>
+        <p v-else-if="!query" class="algorithm-copy">
+          项目没有可解析的 <code>code/</code> Python 文件。
+        </p>
+      </div>
+
+      <template v-else>
+        <button
+          v-for="module in visible"
+          :key="module.id"
+          class="algo-row"
+          :class="{ 'is-selected': module.id === selectedId }"
+          type="button"
+          :title="`${module.path} · ${STATUS_LABELS[module.status]}`"
+          @click="open(module.id)"
+        >
+          <span class="algo-status" :class="`is-${module.status}`" aria-hidden="true" />
+          <span class="algo-name">{{ module.name }}</span>
+          <span class="algo-meta">
+            {{ interfaceCount(module.interfaces.length) }}
+            <span class="algo-state">{{ STATUS_LABELS[module.status] }}</span>
+          </span>
+        </button>
+      </template>
     </div>
 
     <p class="algorithm-foot">
-      仅显示项目声明的算法模块 · 不把源码文件名当作算法
+      模块与关联状态来自源码和 docstring · 不代表验证通过
     </p>
   </div>
 </template>
@@ -100,6 +178,8 @@ function refresh() {
 <style scoped>
 .algorithm-explorer {
   min-width: 0;
+  display: flex;
+  flex-direction: column;
 }
 
 .algorithm-toolbar {
@@ -143,75 +223,69 @@ function refresh() {
 
 .algorithm-refresh:hover:not(:disabled) {
   border-color: var(--line);
-  background: var(--shell);
-  color: var(--accent);
+  background: var(--canvas);
+  color: var(--ink);
+}
+
+.algorithm-filter {
+  flex: none;
+  padding: 7px 9px;
+  border-bottom: 1px solid var(--line);
+}
+
+.algorithm-filter input {
+  width: 100%;
+  height: 26px;
+  padding: 0 7px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  outline: none;
+  background: var(--canvas);
+  color: var(--ink);
+  font-size: 11.5px;
+}
+
+.algorithm-filter input:focus {
+  border-color: var(--accent);
+}
+
+.algorithm-filter input::placeholder {
+  color: var(--faint);
+}
+
+.algorithm-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 6px;
 }
 
 .algorithm-state {
-  flex: 1;
-  min-height: 0;
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 6px;
-  padding: 22px 14px;
-  overflow: auto;
+  gap: 7px;
+  padding: 18px 10px;
+  color: var(--muted);
+  font-size: 11.5px;
+  line-height: 1.55;
 }
 
 .algorithm-state p {
   margin: 0;
 }
 
-.algorithm-state p[role="status"] {
-  color: var(--muted);
-  font-size: 12px;
-}
-
-.algorithm-state.is-error p {
+.algorithm-state.is-error {
   color: var(--danger);
-  font-size: 12px;
-  line-height: 1.6;
-}
-
-.algorithm-empty-icon {
-  margin-bottom: 3px;
-  color: var(--faint);
-}
-
-.algorithm-title {
-  color: var(--ink);
-  font-size: 12.5px;
-  font-weight: 600;
-}
-
-.algorithm-copy {
-  color: var(--body);
-  font-size: 11.5px;
-  line-height: 1.65;
-}
-
-.algorithm-copy code {
-  padding: 0 3px;
-  border: 1px solid var(--line);
-  border-radius: 3px;
-  background: var(--shell);
-  font: 10px var(--mono);
-}
-
-.algorithm-hint {
-  color: var(--muted);
-  font-size: 10.5px;
-  line-height: 1.6;
 }
 
 .algorithm-spinner {
   width: 14px;
   height: 14px;
-  margin-bottom: 3px;
-  border: 1.5px solid var(--line-strong);
+  border: 2px solid var(--line-strong);
   border-top-color: var(--accent);
   border-radius: 50%;
-  animation: algorithm-spin 0.9s linear infinite;
+  animation: algorithm-spin 800ms linear infinite;
 }
 
 @keyframes algorithm-spin {
@@ -220,11 +294,89 @@ function refresh() {
   }
 }
 
+.algorithm-title {
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.algorithm-copy code {
+  font: 10.5px var(--mono);
+}
+
+.algo-row {
+  width: 100%;
+  display: grid;
+  grid-template-columns: 7px minmax(0, 1fr);
+  grid-template-rows: auto auto;
+  column-gap: 7px;
+  row-gap: 1px;
+  align-items: center;
+  padding: 6px 7px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  text-align: left;
+}
+
+.algo-row:hover {
+  background: var(--shell);
+}
+
+.algo-row.is-selected {
+  background: var(--accent-soft);
+}
+
+.algo-status {
+  grid-row: 1 / 3;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--faint);
+}
+
+.algo-status.is-linked {
+  background: var(--accent);
+}
+
+.algo-status.is-partial {
+  background: #9a7b2f;
+}
+
+.algo-status.is-unreadable {
+  background: var(--danger);
+}
+
+.algo-name {
+  overflow: hidden;
+  color: var(--ink);
+  font: 11.5px var(--mono);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.algo-row.is-selected .algo-name {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.algo-meta {
+  display: flex;
+  gap: 6px;
+  color: var(--faint);
+  font-size: 9.5px;
+}
+
+.algo-state {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
 .algorithm-foot {
   flex: none;
-  min-height: 26px;
   margin: 0;
-  padding: 5px 10px;
+  padding: 6px 10px;
   border-top: 1px solid var(--line);
   color: var(--faint);
   font-size: 9.5px;

@@ -30,9 +30,22 @@ const switcher = ref<HTMLElement | null>(null);
 const menu = ref<HTMLElement | null>(null);
 const trigger = ref<HTMLButtonElement | null>(null);
 
-const otherRecent = computed(() =>
-  state.recent.filter((item) => item.root !== state.project?.root),
-);
+const otherRecent = computed(() => {
+  const current = normalizeRoot(state.project?.root ?? "");
+  const seen = new Set<string>();
+  return state.recent.filter((item) => {
+    const key = normalizeRoot(item.root);
+    if (key === current || seen.has(key)) {
+      return false;
+    }
+    seen.add(key);
+    return true;
+  });
+});
+
+function normalizeRoot(value: string): string {
+  return value.replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
+}
 
 watch(
   () => state.project?.root,
@@ -339,11 +352,12 @@ function closeProject() {
           </template>
           <template v-else>未初始化项目仓库</template>
         </span>
-        <button class="icon-button" type="button" title="显示或隐藏项目导航" aria-label="显示或隐藏项目导航" @click="$emit('toggle-nav')">
+        <button class="icon-button has-label" type="button" title="显示或隐藏项目导航" aria-label="显示或隐藏项目导航" @click="$emit('toggle-nav')">
           <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <rect x="4.5" y="4.5" width="15" height="15" rx="1.5" />
             <path d="M9.5 4.5v15" />
           </svg>
+          <span class="icon-button-label">导航</span>
         </button>
         <button class="icon-button" type="button" title="搜索项目文件 (Ctrl+K)" aria-label="搜索项目文件" @click="$emit('open-search')">
           <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true">
@@ -351,11 +365,12 @@ function closeProject() {
             <path d="m15 15 4 4" />
           </svg>
         </button>
-        <button class="icon-button" type="button" title="显示或隐藏 Coding Agent" aria-label="显示或隐藏 Coding Agent" @click="$emit('toggle-agent')">
+        <button class="icon-button has-label" type="button" title="显示或隐藏 Coding Agent" aria-label="显示或隐藏 Coding Agent" @click="$emit('toggle-agent')">
           <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M4.75 5.75h14.5v9.5h-8.1L6.4 18.4v-3.15H4.75z" />
             <path d="M8.5 9.5h.01M12 9.5h.01M15.5 9.5h.01" stroke-width="2.2" />
           </svg>
+          <span class="icon-button-label">Agent</span>
         </button>
         <button class="icon-button" type="button" title="设置" aria-label="设置" @click="$emit('open-settings')">
           <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">

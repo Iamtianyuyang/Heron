@@ -1,12 +1,25 @@
 <script setup lang="ts">
 import { inject, ref, watch } from "vue";
-import { AgentSessionKey } from "../composables/useAgentSession";
+import {
+  AGENT_RUNTIMES,
+  AgentSessionKey,
+} from "../composables/useAgentSession";
+import type { LocalAgent } from "../lib/types";
 
 const agent = inject(AgentSessionKey)!;
-const { state, runtimeLabel } = agent;
+const { state } = agent;
 
 const program = ref("");
 const args = ref("");
+const runtime = ref("acp");
+
+const RUNTIME_BY_AGENT: Record<string, string> = {
+  codex: "codex",
+  claude: "claude",
+  opencode: "opencode",
+  kimi: "kimi",
+  pi: "pi",
+};
 
 watch(
   () => [state.settingsOpen, state.settings],
@@ -14,13 +27,18 @@ watch(
     if (state.settingsOpen) {
       program.value = state.settings?.agentProgram ?? "";
       args.value = state.settings?.agentArgs.join("\n") ?? "";
+      runtime.value = state.settings?.agentRuntime ?? "acp";
     }
   },
   { immediate: true },
 );
 
-function fillAgent(path: string) {
-  program.value = path;
+function fillAgent(item: LocalAgent) {
+  program.value = item.path;
+  const detected = RUNTIME_BY_AGENT[item.id];
+  if (detected) {
+    runtime.value = detected;
+  }
 }
 
 async function save() {
@@ -30,6 +48,7 @@ async function save() {
       .split("\n")
       .map((value) => value.trim())
       .filter(Boolean),
+    runtime.value,
   );
 }
 </script>
@@ -47,12 +66,21 @@ async function save() {
       </header>
       <div class="agent-settings-body">
         <p class="agent-settings-help">
-          Agent 通过本地运行时在打开的项目目录内运行。填写可执行文件和参数；
-          参数每行一个。解释是协助，不是验证结论。
+          Agent 通过本地运行时在打开的项目目录内运行。先选择运行时，再填写
+          可执行文件和参数；参数每行一个。解释是协助，不是验证结论。
         </p>
-        <p class="settings-runtime">
-          当前运行时：<strong>{{ runtimeLabel }}</strong>
-        </p>
+        <label class="settings-field">
+          <span>运行时</span>
+          <select v-model="runtime">
+            <option
+              v-for="item in AGENT_RUNTIMES"
+              :key="item.id"
+              :value="item.id"
+            >
+              {{ item.label }}
+            </option>
+          </select>
+        </label>
         <label class="settings-field">
           <span>Agent 程序</span>
           <input v-model="program" type="text" spellcheck="false" placeholder="可执行文件或解释器路径" />
@@ -72,7 +100,7 @@ async function save() {
             class="detected-agent"
             type="button"
             :title="item.path"
-            @click="fillAgent(item.path)"
+            @click="fillAgent(item)"
           >
             <span class="detected-name">{{ item.name }}</span>
             <span class="detected-command">{{ item.command }}</span>
@@ -93,16 +121,3 @@ async function save() {
     </section>
   </div>
 </template>
-
-<style scoped>
-.settings-runtime {
-  margin: -2px 0 9px;
-  color: var(--muted);
-  font-size: 10px;
-}
-
-.settings-runtime strong {
-  color: var(--ink);
-  font-weight: 600;
-}
-</style>

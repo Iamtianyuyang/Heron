@@ -1,4 +1,4 @@
-import { reactive, watch } from "vue";
+import { inject, reactive, watch, type InjectionKey } from "vue";
 import type { WorkspaceApi } from "../../composables/useWorkspace";
 import { errorMessage } from "../../lib/errors";
 import type { Bridge } from "../../lib/types";
@@ -8,6 +8,16 @@ import type { AlgorithmIndexState } from "./model";
 export interface AlgorithmIndexApi {
   state: AlgorithmIndexState;
   reload(): Promise<void>;
+}
+
+export const AlgorithmIndexKey: InjectionKey<AlgorithmIndexApi> =
+  Symbol("algorithm-index");
+
+export function useSharedAlgorithmIndex(
+  workspace: WorkspaceApi,
+  bridge: Bridge,
+): AlgorithmIndexApi {
+  return inject(AlgorithmIndexKey, null) ?? useAlgorithmIndex(workspace, bridge);
 }
 
 export function useAlgorithmIndex(
