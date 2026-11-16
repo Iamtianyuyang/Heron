@@ -2,61 +2,78 @@
 
 ## Responsibilities
 
-Run the user's locally configured coding agent from the desktop shell in two modes: a single CLI invocation and a single ACP session, and detect which known coding-agent CLIs are installed on the machine. Heron supplies the working directory, prompt, cancellation, and permission decisions; the agent supplies the response.
+Run the user's locally configured coding agent from the desktop shell through one session interface: a single CLI invocation, an ACP session, or a Codex-native JSON session, and detect which known coding-agent CLIs are installed on the machine. Heron supplies the working directory, prompt, cancellation, and permission decisions; the agent supplies the response.
 
 ## Boundaries
 
 - Agent output is assistance, not proof of correctness. Heron must not present it as a verified scientific result.
 - Heron does not install, log in to, or configure the agent beyond the saved program and argument template.
 - Detection is best effort. It reports a known command found on disk; it does not verify the vendor's package, run the program, or treat a config folder alone as an installation.
-- On Windows, detection can report an npm `.cmd` launcher. The single CLI mode launches `.cmd`/`.bat` through `cmd.exe`; ACP sessions reject batch launchers.
+- On Windows, detection can report an npm `.cmd` launcher. The single CLI and Codex-native modes launch `.cmd`/`.bat` through `cmd.exe`; ACP sessions reject batch launchers.
 - File diffs reported through ACP are collected and displayed. They are never applied automatically.
+- Codex-native sessions run with `--sandbox workspace-write`; on Windows Codex can reject shell commands under that sandbox, and file changes are not converted into diff entries yet.
 - Process isolation is not presented as a security sandbox. An ACP adapter's own tools and permissions determine what it can do.
 
 ## Source of truth
 
 - ACP session, permission broker, cancellation, and diff collection: [`heron-agent`](../../crates/heron-agent/src/lib.rs).
+- Unified runtime dispatch: [`session.rs`](../../crates/heron-agent/src/session.rs); Codex and Claude native streams: [`native.rs`](../../crates/heron-agent/src/native.rs).
+- Batch-safe process launch: [`launch.rs`](../../crates/heron-agent/src/launch.rs).
 - Local agent registry and detection: [`detect.rs`](../../crates/heron-agent/src/detect.rs).
 - Command layer, working directory selection, CLI execution, and output limits: [`commands/agent.rs`](../../src-tauri/src/commands/agent.rs).
-- Saved program and arguments: [`AppState`](../../src-tauri/src/state.rs), [Desktop shell](desktop-shell.md).
+- Saved program, arguments, and runtime: [`AppState`](../../src-tauri/src/state.rs), [Desktop shell](desktop-shell.md).
 
 ## Runtime path
 
-1. Settings store the agent program and one argument per line. `.cmd` and `.bat` programs are accepted for single CLI runs and rejected for ACP sessions, which need an executable or interpreter.
-2. `list_local_agents` checks the built-in registry against PATH, then the folders where user tools install: `~/.local/bin`, npm, pnpm, Bun, Volta, and Scoop on Windows. Each command is resolved once, preferring `.exe` over an npm `.cmd` launcher on Windows. Results keep registry order and report id, name, command, and path. Discovery does not run the program or read its config.
-3. A request supplies an optional plugin ID. Plugin runs use that plugin's root as the working directory; `run_project_agent_acp` uses the open project root; otherwise the working directory is the data directory.
-4. **Single CLI:** Heron replaces `{prompt}` in the argument template, or appends the prompt when no placeholder exists, spawns the program directly, and captures stdout and stderr. On Windows, a `.cmd`/`.bat` program is run through `cmd.exe /d /e:ON /v:OFF /s /c` with each argument quoted by Heron; line breaks and NUL are refused. The timeout is 180 seconds; each stream is trimmed to its last 200,000 characters.
-5. **ACP:** Heron starts the configured adapter, sends initialize, creates a session in the working directory, and sends a text prompt. Text chunks and tool-call notices stream to the caller; ACP diff content is collected as changes. The session timeout is 300 seconds.
-6. A permission request asks the user through `PermissionBroker` with a 120-second timeout. A selected option is returned to the adapter; timeout or cancellation is reported as cancelled.
-7. Cancellation sets an atomic flag. The ACP client sends a cancel notification; if the adapter does not respond within 5 seconds, the session is reported as disconnected. Only one ACP session may run at a time.
+1. Settings store the agent runtime (`acp`, `codex`, `codex-app-server`, `claude`, `opencode`, `kimi`, or `pi`), the agent program, and one argument per line. `.cmd` and `.bat` programs are accepted for the single CLI and native modes; ACP runtimes resolve an npm `.cmd` shim to its target `.exe` when possible, and Codex app-server resolves a `.cmd` shim to `node.exe` plus its script.
+2. `list_local_agents` checks the built-in registry against PATH, then the folders where user tools install: `~/.local/bin`, npm, pnpm, Bun, Volta, and Scoop on Windows. Claude is also found inside a VS Code, VS Code Insiders, Cursor, or Windsurf extension when no PATH command exists. Each command is resolved once, preferring `.exe` over an npm `.cmd` launcher on Windows. Results keep registry order and report id, name, command, and path. Discovery does not run the program or read its config.
+3. **Usability requires a message.** `probe_agent` sends a fixed message through the selected runtime and reports text, stop reason, and error. A detected CLI, a version response, or a completed handshake is not enough to call an agent usable; only a non-empty reply counts.
+4. A request supplies an optional plugin ID. Plugin runs use that plugin's root as the working directory; `run_project_agent` uses the configured runtime inside the open project root; `run_project_agent_acp` forces ACP; otherwise the working directory is the data directory.
+5. **Single CLI:** Heron replaces `{prompt}` in the argument template, or appends the prompt when no placeholder exists, spawns the program directly, and captures stdout and stderr. On Windows, a `.cmd`/`.bat` program is run through `cmd.exe /d /e:ON /v:OFF /s /c` with each argument quoted by Heron; line breaks and NUL are refused. The timeout is 180 seconds; each stream is trimmed to its last 200,000 characters.
+6. **Codex native:** Heron runs `codex exec --json --skip-git-repo-check --sandbox workspace-write -C <cwd> -`, writes the prompt to stdin, and reads JSONL events. `agent_message` items become text, `error` items become notices, tool-call items become one notice each, and `turn.completed` sets the stop reason. Codex streams structured events as they occur, but its `exec --json` protocol carries assistant text when a message completes, not per token. The session timeout is 300 seconds.
+7. **Codex app-server:** Heron runs `codex app-server --stdio`, resolves an npm `.cmd` to `node.exe` plus the Codex script, and drives JSON-RPC: initialize, initialized, thread/start, turn/start. `item/agentMessage/delta` notifications stream each token chunk as text; `turn/completed` sets the result. This is the runtime to use when per-token Codex output is required.
+8. **Claude native:** Heron runs `claude -p --output-format stream-json --verbose --include-partial-messages`, writes the prompt to stdin, and reads JSONL events. `stream_event` text deltas become text immediately; the assistant wrapper fills any unstreamed suffix; tool-use blocks become notices; the terminal `result` frame sets the stop reason or failure. The session timeout is 300 seconds. Permission mode is left to the user's Claude arguments and configuration.
+9. **OpenCode / Kimi:** Heron runs the CLI's native `acp` subcommand and speaks ACP. An npm `.cmd` shim is resolved to the `.exe` it names before launch; a shim that only runs a Node script is rejected for ACP.
+10. **Pi native:** Heron runs `pi -p --mode json`, writes the prompt to stdin, and reads JSONL events. `message_update` text deltas stream as text; `message_end` supplies any unstreamed suffix, tool calls become notices, and `agent_settled` sets the completed or aborted result.
+11. **ACP:** Heron starts the configured adapter, sends initialize, creates a session in the working directory, and sends a text prompt. Text chunks and tool-call notices stream to the caller; ACP diff content is collected as changes. The session timeout is 300 seconds.
+12. A permission request asks the user through `PermissionBroker` with a 120-second timeout. A selected option is returned to the adapter; timeout or cancellation is reported as cancelled.
+13. Cancellation sets an atomic flag. The ACP client sends a cancel notification; Codex, Claude, and Pi are terminated. Only one agent session may run at a time.
 
 ## State and contracts
 
 - `AgentRunView` reports exit code, stdout, stderr, and timed-out state for CLI runs.
-- `AgentAcpView` reports text, stop reason, notices, and changes for ACP runs.
+- `AgentAcpView` reports text, stop reason, notices, and changes for ACP, Codex, Codex app-server, Claude, and Pi sessions.
+- `AgentProbeView` reports whether a fixed-message probe succeeded, with text, stop reason, and an error string.
+- `SessionOutcome` is the runtime-independent result; `run_session` dispatches ACP, Codex, Codex app-server, Claude, OpenCode, Kimi, or Pi.
+- Codex, Codex app-server, Claude, and Pi file changes are not converted into diff entries yet; they are reported as tool-call notices.
 - `LocalAgentView` reports id, name, command, and resolved path for a detected agent. Detection returns results in registry order; an agent installed twice is reported once, at its first directory.
 - Permission decisions are explicit user choices; a missing or late decision does not grant access.
-- Agent arguments and program are persisted in `config.json`; a saved path must still exist when loaded.
-- The project ACP command requires an open project and runs inside its root. ACP diffs remain display-only; Heron does not write project files from the agent response.
-- Batch programs are launched only through `cmd.exe` in the single CLI mode. The ACP path requires a direct executable or interpreter.
+- Agent arguments, program, and runtime are persisted in `config.json`; a saved path must still exist when loaded.
+- The project session command requires an open project and runs inside its root. ACP diffs remain display-only; Heron does not write project files from the agent response.
+- Batch programs are launched only through `cmd.exe` in the single CLI, Codex, Claude, and Pi modes. ACP runtimes resolve an npm shim to an executable or require a direct interpreter.
 - The data and plugin roots passed to the agent are existing directories.
 
 ## Failure behavior
 
 - An empty prompt, missing program, missing plugin registration, or missing open project fails before the agent starts.
-- A batch program with a quoted path or a line break in an argument fails before launch; a batch program is rejected for ACP before a session starts.
+- A batch program with a quoted path or a line break in an argument fails before launch; an ACP batch program without an `.exe` target fails before a session starts.
+- A Codex session that exits non-zero without a completed turn, times out, or reports `turn.failed` returns an error; its stderr tail is included.
+- A Claude session that reports `is_error` or exits non-zero returns an error; its stderr tail is included.
+- A Pi session that ends aborted or exits non-zero returns an error; its stderr tail is included.
+- A failed probe returns `ok: false` with the agent's error instead of failing the command, so onboarding can show the reason and let the user retry or skip.
 - Detection never fails the caller: missing or unreadable search directories are skipped, and finding no agent is an empty list.
-- A second ACP session is rejected while one is active.
+- A second agent session is rejected while one is active.
 - Cancel and timeout leave the result marked as cancelled or timed out, never as a successful response.
 - An adapter that fails or disconnects produces an error with its message; no partial text is presented as complete.
 
 ## Verification
 
-- `cargo test -p heron-agent` runs the ACP client against a fake adapter fixture and covers local agent detection with temporary directories.
+- `cargo test -p heron-agent` runs the ACP client against a fake adapter fixture, covers local agent detection with temporary directories, parses recorded Codex, Claude, and Pi JSONL fixtures, resolves an npm shim, and runs a fake Claude command through the real stream path.
 - After changing the registry or search directories, run detection on this machine and compare it with the installed commands. Fixture tests alone do not prove real discovery.
 - After changing batch launch quoting, run a real npm `.cmd` agent (for example `codex --version`) through the single CLI path on Windows and inspect the output and exit code.
-- `cargo test -p heron-desktop` covers CLI execution, permission decisions, and command-layer behavior.
-- Tests must not use a real signed-in agent or modify the user's live configuration.
+- After changing a runtime, send a message through `probe_agent`. Recorded probes on this machine returned `OK`: Codex 0.169.0 (`completed`), Codex app-server 0.169.0 (`completed`, 7 streamed deltas), Claude Code 2.1.325 from the VS Code extension (`completed`, with a streamed text event), OpenCode 1.19.5 (`EndTurn`), Kimi 0.42.0 (`EndTurn`), and Pi 1.5.2 (`completed`, with a streamed text event). A PATH-installed Claude CLI was not available.
+- `cargo test -p heron-desktop` covers CLI execution, permission decisions, runtime dispatch, probe behavior, and command-layer behavior.
+- Tests must not use a real signed-in agent or modify the user's live configuration; the recorded probes were run outside the suite.
 
 ## Related
 

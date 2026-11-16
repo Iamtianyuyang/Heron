@@ -9,6 +9,7 @@ use crate::state::AppState;
 pub struct SettingsView {
     pub python: Option<String>,
     pub agent_program: Option<String>,
+    pub agent_runtime: String,
     pub agent_args: Vec<String>,
     pub data_dir: String,
     pub plugins_root: String,
@@ -28,11 +29,17 @@ pub fn get(state: &AppState) -> SettingsView {
     SettingsView {
         python: state.python_path().map(|path| path.display().to_string()),
         agent_program: agent_program.map(|path| path.display().to_string()),
+        agent_runtime: state.agent_runtime(),
         agent_args,
         data_dir: state.data_dir.display().to_string(),
         plugins_root: state.plugins_root.display().to_string(),
         version: env!("CARGO_PKG_VERSION").to_string(),
     }
+}
+
+pub fn update_agent_runtime(state: &AppState, runtime: String) -> Result<SettingsView, String> {
+    state.set_agent_runtime(runtime)?;
+    Ok(get(state))
 }
 
 pub fn update(

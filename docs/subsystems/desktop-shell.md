@@ -25,7 +25,7 @@ Assemble backend state, register Tauri commands, resolve data and plugin directo
 3. Setup resumes queued runs, manages state, and registers a close handler. Closing is prevented while the cancellation registry has an active run; the window receives `close-blocked`.
 4. A second application instance focuses the existing window instead of starting another backend.
 5. Commands are registered through `tauri::generate_handler!`. Network commands dispatch to the lazy sidecar on a blocking worker; run commands use the run subsystem; agent commands use the agent subsystem.
-6. Settings commands read and update the Python path and agent program/arguments. Updates validate paths and persist `config.json`. Environment checks run the configured Python to report its version and import each declared dependency.
+6. Settings commands read and update the Python path, agent runtime, program, and arguments. Updates validate paths and persist `config.json`. Environment checks run the configured Python to report its version and import each declared dependency.
 7. Project commands validate a manifest, acquire the project lock, keep the open session and recent list in `AppState`, and release the lock on close and shutdown. See [Workspace project](project.md).
 
 ## State and contracts
@@ -39,7 +39,7 @@ Assemble backend state, register Tauri commands, resolve data and plugin directo
 ## Failure behavior
 
 - Invalid Python or agent paths fail settings updates; an empty value clears the setting.
-- A `.cmd`/`.bat` agent program is accepted for single CLI runs but rejected for ACP sessions; use `node.exe` and an entry script for ACP.
+- A `.cmd`/`.bat` agent program is accepted for the single CLI, Codex-native, and Claude-native modes but rejected for ACP sessions; use `node.exe` and an entry script for ACP.
 - An invalid project folder, manifest, or lock prevents opening the project and leaves any previously open project unchanged.
 - A database open failure prevents startup; a network service failure is returned to the calling command and resets the handle.
 - Closing during an active run is blocked; after the run leaves the registry, the close request can proceed.

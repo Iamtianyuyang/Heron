@@ -48,6 +48,11 @@ const KNOWN_AGENTS: &[KnownAgent] = &[
         command: "opencode",
     },
     KnownAgent {
+        id: "pi",
+        name: "Pi",
+        command: "pi",
+    },
+    KnownAgent {
         id: "crush",
         name: "Crush",
         command: "crush",
@@ -179,7 +184,6 @@ fn find_claude_extension_in(roots: &[PathBuf]) -> Option<PathBuf> {
 }
 
 fn find_command(dir: &Path, command: &str) -> Option<PathBuf> {
-    // shortcut: npm shims are reported as .cmd, which the agent settings currently reject; unwrap npm shims when detection can configure an agent.
     let names: Vec<String> = if cfg!(windows) {
         vec![format!("{command}.exe"), format!("{command}.cmd")]
     } else {
@@ -307,7 +311,7 @@ mod tests {
             .path()
             .join(".vscode")
             .join("extensions")
-            .join("anthropic.claude-code-2.1.325-win32-x64")
+            .join("anthropic.claude-code-fixture")
             .join("resources")
             .join("native-binary")
             .join(binary("claude"));

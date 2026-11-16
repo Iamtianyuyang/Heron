@@ -86,7 +86,7 @@ GitHub Actions on `windows-latest` runs Go formatting, vet, and tests for the si
 
 The workspace Agent panel uses the ACP path. Configure an ACP-compatible executable and its arguments in settings, one argument per line. The adapter runs with the open project folder as its working directory and handles its own tools, login, and authorization. Heron starts initialize → session/new → session/prompt, streams text, and asks the user to choose when the adapter requests permission. Timeout or cancellation rejects the request. File diffs attached to tool calls are displayed only and are never applied automatically.
 
-The backend also retains a single CLI invocation command (`run_agent`), but the workspace panel does not expose it yet. On Windows, an npm `.cmd`/`.bat` program is launched through `cmd.exe` with quoted arguments, so a detected npm agent's path can be used as the CLI program. ACP sessions still require an executable or interpreter, such as `node.exe` plus the adapter entry script.
+The backend also retains a single CLI invocation command (`run_agent`), but the workspace panel does not expose it yet. On Windows, an npm `.cmd`/`.bat` program is launched through `cmd.exe` with quoted arguments, so a detected npm agent's path can be used as the CLI program. The backend also has Codex-native (`codex exec --json`), Codex app-server (`codex app-server --stdio`, per-token deltas), Claude-native (`claude -p --output-format stream-json`), OpenCode/Kimi ACP (`acp` subcommand), and Pi-native (`pi -p --mode json`) runtimes selected by `agent_runtime`; the workspace panel still calls the ACP command. ACP sessions resolve an npm `.cmd` shim to its `.exe` target when possible; Codex app-server resolves a `.cmd` to `node.exe` plus the Codex script.
 
 ## Type bindings
 
@@ -129,10 +129,10 @@ services/heron-network/  Go network sidecar
 
 - The frontend is a first workspace slice. Project creation/import, file editing, associations, project experiment runs, PDF reading, plugin browsing, parameter forms, run history, and artifact export are not in the interface yet.
 - Git state is shown only when the project folder is its own repository. The bundled example is nested inside the Heron repository, so the workspace reports that it has no project repository.
-- Coding Agent support in the workspace is ACP-only and single-turn. Real ACP adapters and Claude have not been verified in this interface. Local Codex 0.167.1 and Pi 1.5.2 single CLI invocations were verified through the previous interface, not this one.
+- Coding Agent support in the workspace is ACP-only and single-turn. The backend has Codex and Claude native runtimes that were probed with a real message; Claude was reached through the binary bundled with a VS Code extension. Real third-party ACP adapters have not been verified in this interface.
 - CUDA indexing approximates CUDA with C++ syntax and may miss CUDA-specific constructs.
 - Real plugin runs and the previous integration tests require `HERON_PYTHON` to point to an interpreter with NumPy and Matplotlib; `HERON_DATA_DIR` can isolate run data.
-- The backend can open an existing project folder, read its file tree and text files, remember recent projects, hold a project write lock, and run an ACP session inside it. Project creation and import, file editing, run registration, and theory associations are not implemented.
+- The backend can open an existing project folder, read its file tree and text files, remember recent projects, hold a project write lock, and run an agent session inside it. Project creation and import, file editing, run registration, and theory associations are not implemented.
 - A project lock left by a crash on another machine, or by a reused process ID, must be removed manually after confirming no other Heron is writing.
 - Building the network sidecar requires Go on PATH; the Tauri build script compiles it automatically.
 - If a Tauri build reports that `rc.exe` is missing, add the Windows SDK's `bin/<version>/x64` directory to PATH.

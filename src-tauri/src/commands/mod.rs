@@ -5,7 +5,9 @@ pub mod project;
 pub mod runs;
 pub mod settings;
 
-use crate::commands::agent::{AgentAcpView, AgentEvent, AgentRunView, LocalAgentView};
+use crate::commands::agent::{
+    AgentAcpView, AgentEvent, AgentProbeView, AgentRunView, LocalAgentView,
+};
 use crate::commands::error::{CommandError, CommandResult};
 use crate::commands::plugins::{PluginDetail, PluginList, SourceFile, SymbolSummary};
 use crate::commands::project::{ProjectFile, ProjectTree, ProjectView, RecentProjectView};
@@ -390,8 +392,28 @@ pub fn update_settings(
 
 #[tauri::command]
 #[specta::specta]
+pub fn update_agent_runtime(
+    state: tauri::State<'_, AppState>,
+    runtime: String,
+) -> CommandResult<SettingsView> {
+    cmd(settings::update_agent_runtime(&state, runtime))
+}
+
+#[tauri::command]
+#[specta::specta]
 pub fn list_local_agents() -> Vec<LocalAgentView> {
     agent::list_local_agents()
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn probe_agent(
+    state: tauri::State<'_, AppState>,
+    runtime: String,
+    program: Option<String>,
+    args: Vec<String>,
+) -> CommandResult<AgentProbeView> {
+    Ok(agent::probe(&state, runtime, program, args).await)
 }
 
 #[tauri::command]
@@ -423,6 +445,16 @@ pub async fn run_project_agent_acp(
     on_event: tauri::ipc::Channel<AgentEvent>,
 ) -> CommandResult<AgentAcpView> {
     cmd(agent::run_project_acp(&state, &prompt, Some(on_event)).await)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn run_project_agent(
+    state: tauri::State<'_, AppState>,
+    prompt: String,
+    on_event: tauri::ipc::Channel<AgentEvent>,
+) -> CommandResult<AgentAcpView> {
+    cmd(agent::run_project_session(&state, &prompt, Some(on_event)).await)
 }
 
 #[tauri::command]

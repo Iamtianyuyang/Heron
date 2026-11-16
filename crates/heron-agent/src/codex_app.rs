@@ -1,0 +1,560 @@
+use std::collections::{HashMap, HashSet};
+use std::io::{BufRead, BufReader, Read, Write};
+use std::process::{ChildStdin, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use crate::launch::agent_command;
+use crate::session::{SessionOutcome, SessionRequest};
+use crate::EventCallback;
+
+const APPROVAL_POLICY: &str = "never";
+const REASONING_SUMMARY: &str = "detailed";
+
+#[derive(Default, Clone)]
+struct AppServerState {
+    text: String,
+    notices: Vec<String>,
+    stop_reason: Option<String>,
+    failure: Option<String>,
+    tool_items: HashSet<String>,
+    message_item: Option<String>,
+}
+
+type Pending = Arc<Mutex<HashMap<u64, Sender<Result<serde_json::Value, String>>>>>;
+
+enum WaitError {
+    Cancelled,
+    TimedOut,
+    Failed(String),
+}
+
+pub async fn run(
+    request: SessionRequest,
+    on_event: EventCallback,
+    cancel: Arc<AtomicBool>,
+) -> Result<SessionOutcome, String> {
+    if request.prompt.trim().is_empty() {
+        return Err("提示词不能为空".to_string());
+    }
+    tokio::task::spawn_blocking(move || run_blocking(request, on_event, cancel))
+        .await
+        .map_err(|error| format!("Codex app-server 会话失败: {error}"))?
+}
+
+fn run_blocking(
+    request: SessionRequest,
+    on_event: EventCallback,
+    cancel: Arc<AtomicBool>,
+) -> Result<SessionOutcome, String> {
+    let (program, args) = app_server_command(&request);
+    let mut command = agent_command(&program, &args)?;
+    command
+        .current_dir(&request.cwd)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = command
+        .spawn()
+        .map_err(|error| format!("无法启动 Codex app-server: {error}"))?;
+
+    let mut stdin = child
+        .stdin
+        .take()
+        .ok_or_else(|| "无法写入 Codex app-server 标准输入".to_string())?;
+    let stdout = child
+        .stdout
+        .take()
+        .ok_or_else(|| "无法读取 Codex app-server 标准输出".to_string())?;
+    let mut stderr_pipe = child
+        .stderr
+        .take()
+        .ok_or_else(|| "无法读取 Codex app-server 标准错误".to_string())?;
+
+    let state = Arc::new(Mutex::new(AppServerState::default()));
+    let pending: Pending = Arc::new(Mutex::new(HashMap::new()));
+    let (done_tx, done_rx) = mpsc::channel();
+    let reader_state = state.clone();
+    let reader_events = on_event.clone();
+    let reader_pending = pending.clone();
+    let reader = thread::spawn(move || {
+        read_loop(stdout, reader_pending, reader_state, reader_events, done_tx);
+    });
+    let stderr_handle = thread::spawn(move || {
+        let mut bytes = Vec::new();
+        let _ = stderr_pipe.read_to_end(&mut bytes);
+        String::from_utf8_lossy(&bytes).to_string()
+    });
+
+    let deadline = Instant::now() + Duration::from_secs(request.timeout_secs.max(1));
+    let result = (|| -> Result<SessionOutcome, WaitError> {
+        let initialize = serde_json::json!({
+            "clientInfo": {
+                "name": "heron",
+                "title": "Heron",
+                "version": env!("CARGO_PKG_VERSION"),
+            },
+            "capabilities": {
+                "experimentalApi": false,
+                "requestAttestation": false,
+            },
+        });
+        rpc_request(
+            &mut stdin,
+            &pending,
+            1,
+            "initialize",
+            initialize,
+            &cancel,
+            deadline,
+        )?;
+        notify(&mut stdin, "initialized", serde_json::json!({}))?;
+
+        let thread = rpc_request(
+            &mut stdin,
+            &pending,
+            2,
+            "thread/start",
+            serde_json::json!({
+                "cwd": request.cwd.display().to_string(),
+                "sandbox": "workspace-write",
+                "approvalPolicy": APPROVAL_POLICY,
+            }),
+            &cancel,
+            deadline,
+        )?;
+        let thread_id = thread
+            .pointer("/thread/id")
+            .and_then(|value| value.as_str())
+            .ok_or_else(|| WaitError::Failed("Codex app-server 没有返回 thread id".to_string()))?
+            .to_string();
+
+        rpc_request(
+            &mut stdin,
+            &pending,
+            3,
+            "turn/start",
+            serde_json::json!({
+                "threadId": thread_id,
+                "input": [{
+                    "type": "text",
+                    "text": request.prompt,
+                    "text_elements": [],
+                }],
+                "summary": REASONING_SUMMARY,
+            }),
+            &cancel,
+            deadline,
+        )?;
+        wait_done(&done_rx, &cancel, deadline)?;
+        let snapshot = state
+            .lock()
+            .map_err(|_| WaitError::Failed("状态锁已损坏".to_string()))?
+            .clone();
+        if let Some(failure) = snapshot.failure.clone() {
+            return Err(WaitError::Failed(format!(
+                "Codex app-server 会话失败: {failure}"
+            )));
+        }
+        Ok(outcome(snapshot))
+    })();
+
+    let _ = child.kill();
+    let _ = child.wait();
+    let _ = reader.join();
+    let stderr = stderr_handle.join().unwrap_or_default();
+
+    match result {
+        Ok(outcome) => Ok(outcome),
+        Err(WaitError::Cancelled) => {
+            let mut state = state
+                .lock()
+                .map_err(|_| "状态锁已损坏".to_string())?
+                .clone();
+            state.stop_reason = Some("Cancelled".to_string());
+            Ok(outcome(state))
+        }
+        Err(WaitError::TimedOut) => Err(format!(
+            "Codex app-server 会话超过 {} 秒",
+            request.timeout_secs
+        )),
+        Err(WaitError::Failed(message)) => Err(with_stderr(message, &stderr)),
+    }
+}
+
+fn app_server_command(request: &SessionRequest) -> (std::path::PathBuf, Vec<String>) {
+    let mut program = request.program.clone();
+    let mut extra = request.args.clone();
+    let mut args = Vec::new();
+    if let Some((node, script)) = crate::launch::resolve_node_shim(&request.program) {
+        program = node;
+        args.push(script.display().to_string());
+    } else if program
+        .file_name()
+        .is_some_and(|name| name.to_string_lossy().eq_ignore_ascii_case("node.exe"))
+        && extra
+            .first()
+            .is_some_and(|arg| arg.to_ascii_lowercase().ends_with(".js"))
+    {
+        args.push(extra.remove(0));
+    }
+    args.push("app-server".to_string());
+    args.push("--stdio".to_string());
+    args.extend(extra);
+    (program, args)
+}
+
+fn read_loop(
+    stdout: impl Read,
+    pending: Pending,
+    state: Arc<Mutex<AppServerState>>,
+    on_event: EventCallback,
+    done: Sender<()>,
+) {
+    let reader = BufReader::new(stdout);
+    for line in reader.lines() {
+        let Ok(line) = line else {
+            break;
+        };
+        if line.trim().is_empty() {
+            continue;
+        }
+        let Ok(value) = serde_json::from_str::<serde_json::Value>(&line) else {
+            on_event("notice", "Codex app-server 输出了无法解析的事件");
+            continue;
+        };
+        if let Some(id) = value.get("id").and_then(|value| value.as_u64()) {
+            if value.get("method").is_none() {
+                let sender = pending
+                    .lock()
+                    .ok()
+                    .and_then(|mut pending| pending.remove(&id));
+                if let Some(sender) = sender {
+                    let response = match value.get("error") {
+                        Some(error) => Err(error_text(error)),
+                        None => Ok(value
+                            .get("result")
+                            .cloned()
+                            .unwrap_or(serde_json::Value::Null)),
+                    };
+                    let _ = sender.send(response);
+                }
+                continue;
+            }
+        }
+        let Some(method) = value.get("method").and_then(|value| value.as_str()) else {
+            continue;
+        };
+        handle_notification(
+            method,
+            value.get("params").unwrap_or(&serde_json::Value::Null),
+            &state,
+            &on_event,
+            &done,
+        );
+    }
+}
+
+fn handle_notification(
+    method: &str,
+    params: &serde_json::Value,
+    state: &Arc<Mutex<AppServerState>>,
+    on_event: &EventCallback,
+    done: &Sender<()>,
+) {
+    match method {
+        "item/agentMessage/delta" => {
+            let delta = params
+                .get("delta")
+                .and_then(|value| value.as_str())
+                .unwrap_or_default();
+            if delta.is_empty() {
+                return;
+            }
+            let item = params
+                .get("itemId")
+                .and_then(|value| value.as_str())
+                .unwrap_or_default()
+                .to_string();
+            let rendered = {
+                let Ok(mut state) = state.lock() else {
+                    return;
+                };
+                let boundary = state.message_item.as_deref() != Some(item.as_str())
+                    && !state.text.is_empty()
+                    && !state.text.ends_with('\n');
+                let rendered = if boundary {
+                    format!("\n{delta}")
+                } else {
+                    delta.to_string()
+                };
+                state.text.push_str(&rendered);
+                state.message_item = Some(item);
+                rendered
+            };
+            on_event("text", &rendered);
+        }
+        "turn/completed" => {
+            let status = params
+                .pointer("/turn/status")
+                .and_then(|value| value.as_str())
+                .unwrap_or("failed");
+            if let Ok(mut state) = state.lock() {
+                match status {
+                    "completed" => state.stop_reason = Some("completed".to_string()),
+                    "interrupted" => state.stop_reason = Some("Cancelled".to_string()),
+                    _ => {
+                        let message = params
+                            .pointer("/turn/error/message")
+                            .and_then(|value| value.as_str())
+                            .unwrap_or("turn failed");
+                        state.failure = Some(message.to_string());
+                        state.stop_reason = Some("failed".to_string());
+                    }
+                }
+            }
+            let _ = done.send(());
+        }
+        "error" => {
+            let message = params
+                .pointer("/error/message")
+                .and_then(|value| value.as_str())
+                .unwrap_or_default();
+            if message.is_empty() {
+                return;
+            }
+            let will_retry = params
+                .get("willRetry")
+                .and_then(|value| value.as_bool())
+                .unwrap_or(false);
+            let message = if will_retry {
+                format!("Codex 重试中: {message}")
+            } else {
+                message.to_string()
+            };
+            if let Ok(mut state) = state.lock() {
+                state.notices.push(message.clone());
+            }
+            on_event("notice", &message);
+        }
+        "warning" => {
+            let message = params
+                .get("message")
+                .and_then(|value| value.as_str())
+                .unwrap_or_default();
+            if !message.is_empty() {
+                if let Ok(mut state) = state.lock() {
+                    state.notices.push(message.to_string());
+                }
+                on_event("notice", message);
+            }
+        }
+        "item/started" | "item/completed" => {
+            let Some(item) = params.get("item") else {
+                return;
+            };
+            let kind = item
+                .get("type")
+                .and_then(|value| value.as_str())
+                .unwrap_or("tool");
+            if matches!(kind, "agentMessage" | "reasoning") {
+                return;
+            }
+            let id = item
+                .get("id")
+                .and_then(|value| value.as_str())
+                .unwrap_or(kind)
+                .to_string();
+            let first = state
+                .lock()
+                .map(|mut state| state.tool_items.insert(id))
+                .unwrap_or(false);
+            if first && method == "item/started" {
+                let notice = format!("agent 请求执行工具调用（{kind}）");
+                if let Ok(mut state) = state.lock() {
+                    state.notices.push(notice.clone());
+                }
+                on_event("notice", &notice);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn rpc_request(
+    stdin: &mut ChildStdin,
+    pending: &Pending,
+    id: u64,
+    method: &str,
+    params: serde_json::Value,
+    cancel: &AtomicBool,
+    deadline: Instant,
+) -> Result<serde_json::Value, WaitError> {
+    let (sender, receiver) = mpsc::channel();
+    pending
+        .lock()
+        .map_err(|_| WaitError::Failed("请求锁已损坏".to_string()))?
+        .insert(id, sender);
+    write_json(
+        stdin,
+        serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "method": method,
+            "params": params,
+        }),
+    )?;
+    loop {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(WaitError::Cancelled);
+        }
+        match receiver.recv_timeout(Duration::from_millis(50)) {
+            Ok(Ok(value)) => return Ok(value),
+            Ok(Err(error)) => return Err(WaitError::Failed(error)),
+            Err(RecvTimeoutError::Timeout) => {
+                if Instant::now() >= deadline {
+                    return Err(WaitError::TimedOut);
+                }
+            }
+            Err(RecvTimeoutError::Disconnected) => {
+                return Err(WaitError::Failed(
+                    "Codex app-server 在响应前退出".to_string(),
+                ));
+            }
+        }
+    }
+}
+
+fn wait_done(
+    receiver: &Receiver<()>,
+    cancel: &AtomicBool,
+    deadline: Instant,
+) -> Result<(), WaitError> {
+    loop {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(WaitError::Cancelled);
+        }
+        match receiver.recv_timeout(Duration::from_millis(50)) {
+            Ok(()) => return Ok(()),
+            Err(RecvTimeoutError::Timeout) => {
+                if Instant::now() >= deadline {
+                    return Err(WaitError::TimedOut);
+                }
+            }
+            Err(RecvTimeoutError::Disconnected) => {
+                return Err(WaitError::Failed(
+                    "Codex app-server 在回合完成前退出".to_string(),
+                ));
+            }
+        }
+    }
+}
+
+fn notify(
+    stdin: &mut ChildStdin,
+    method: &str,
+    params: serde_json::Value,
+) -> Result<(), WaitError> {
+    write_json(
+        stdin,
+        serde_json::json!({
+            "jsonrpc": "2.0",
+            "method": method,
+            "params": params,
+        }),
+    )
+}
+
+fn write_json(stdin: &mut ChildStdin, value: serde_json::Value) -> Result<(), WaitError> {
+    let mut line = serde_json::to_vec(&value)
+        .map_err(|error| WaitError::Failed(format!("无法编码 Codex 请求: {error}")))?;
+    line.push(b'\n');
+    stdin
+        .write_all(&line)
+        .and_then(|_| stdin.flush())
+        .map_err(|error| WaitError::Failed(format!("无法写入 Codex app-server: {error}")))
+}
+
+fn error_text(error: &serde_json::Value) -> String {
+    error
+        .get("message")
+        .and_then(|value| value.as_str())
+        .map(str::to_string)
+        .unwrap_or_else(|| error.to_string())
+}
+
+fn outcome(state: AppServerState) -> SessionOutcome {
+    SessionOutcome {
+        text: state.text,
+        stop_reason: state.stop_reason,
+        notices: state.notices,
+        changes: Vec::new(),
+    }
+}
+
+fn with_stderr(message: String, stderr: &str) -> String {
+    let stderr = stderr.trim();
+    if stderr.is_empty() {
+        message
+    } else {
+        format!("{message}: {}", tail(stderr, 4000))
+    }
+}
+
+fn tail(value: &str, limit: usize) -> String {
+    if value.len() > limit {
+        value[value.len() - limit..].to_string()
+    } else {
+        value.to_string()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn streams_agent_message_deltas() {
+        let state = Arc::new(Mutex::new(AppServerState::default()));
+        let events = Arc::new(Mutex::new(Vec::<String>::new()));
+        let sink = events.clone();
+        let callback: EventCallback = Arc::new(move |kind, value| {
+            sink.lock().unwrap().push(format!("{kind}:{value}"));
+        });
+        let (done, _receiver) = mpsc::channel();
+        for (item, delta) in [("item_1", "O"), ("item_1", "K")] {
+            handle_notification(
+                "item/agentMessage/delta",
+                &serde_json::json!({ "delta": delta, "itemId": item }),
+                &state,
+                &callback,
+                &done,
+            );
+        }
+        assert_eq!(state.lock().unwrap().text, "OK");
+        assert_eq!(
+            events
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|event| event.starts_with("text:"))
+                .count(),
+            2
+        );
+
+        handle_notification(
+            "turn/completed",
+            &serde_json::json!({ "turn": { "status": "completed" } }),
+            &state,
+            &callback,
+            &done,
+        );
+        assert_eq!(
+            state.lock().unwrap().stop_reason.as_deref(),
+            Some("completed")
+        );
+    }
+}
