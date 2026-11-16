@@ -15,6 +15,9 @@ use agent_client_protocol::v1::schema::{
 use agent_client_protocol::v1::ConnectionTo;
 use agent_client_protocol::{AcpAgent, AcpAgentConfig, Agent, Client};
 
+mod detect;
+pub use detect::{detect_local_agents, LocalAgent};
+
 #[derive(Debug, Clone)]
 pub struct AcpRequest {
     pub program: PathBuf,

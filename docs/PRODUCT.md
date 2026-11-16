@@ -38,6 +38,7 @@ Implemented backend capabilities (Rust crates and Tauri commands):
 
 - Plugin discovery and `plugin.yaml` validation; run lifecycle with queued/running/succeeded/failed/canceled/interrupted states, run gate, cancellation, and startup recovery.
 - Workspace project backend: open an existing project folder with `project.yaml`, read its file tree and UTF-8 text files, list recent projects, hold a per-project write lock, and run an ACP session inside the open project.
+- Local coding-agent discovery: a built-in registry of known CLI agents resolved from PATH and common user tool directories; detection does not install or configure an agent.
 - Artifact validation with SHA-256 hashes; export verification; SQLite provenance store.
 - Python and C/C++/CUDA symbol indexing via tree-sitter (static checks only).
 - Go network sidecar for Skills and MCP market queries and GitHub skill installation at explicit commits.

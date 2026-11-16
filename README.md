@@ -86,7 +86,7 @@ GitHub Actions on `windows-latest` runs Go formatting, vet, and tests for the si
 
 The workspace Agent panel uses the ACP path. Configure an ACP-compatible executable and its arguments in settings, one argument per line. The adapter runs with the open project folder as its working directory and handles its own tools, login, and authorization. Heron starts initialize → session/new → session/prompt, streams text, and asks the user to choose when the adapter requests permission. Timeout or cancellation rejects the request. File diffs attached to tool calls are displayed only and are never applied automatically.
 
-The backend also retains a single CLI invocation command (`run_agent`), but the workspace panel does not expose it yet. An npm-installed `.cmd` cannot be spawned directly; point to `node.exe` and the adapter or CLI entry script instead.
+The backend also retains a single CLI invocation command (`run_agent`), but the workspace panel does not expose it yet. On Windows, an npm `.cmd`/`.bat` program is launched through `cmd.exe` with quoted arguments, so a detected npm agent's path can be used as the CLI program. ACP sessions still require an executable or interpreter, such as `node.exe` plus the adapter entry script.
 
 ## Type bindings
 

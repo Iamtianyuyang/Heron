@@ -39,7 +39,7 @@ Assemble backend state, register Tauri commands, resolve data and plugin directo
 ## Failure behavior
 
 - Invalid Python or agent paths fail settings updates; an empty value clears the setting.
-- A `.cmd` agent program is rejected; use `node.exe` and an entry script.
+- A `.cmd`/`.bat` agent program is accepted for single CLI runs but rejected for ACP sessions; use `node.exe` and an entry script for ACP.
 - An invalid project folder, manifest, or lock prevents opening the project and leaves any previously open project unchanged.
 - A database open failure prevents startup; a network service failure is returned to the calling command and resets the handle.
 - Closing during an active run is blocked; after the run leaves the registry, the close request can proceed.
