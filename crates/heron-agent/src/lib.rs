@@ -1,0 +1,503 @@
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use tokio::sync::oneshot;
+
+use agent_client_protocol::schema::ProtocolVersion;
+use agent_client_protocol::v1::schema::{
+    CancelNotification, ContentBlock, ContentChunk, InitializeRequest, NewSessionRequest,
+    PromptRequest, RequestPermissionOutcome, RequestPermissionRequest, RequestPermissionResponse,
+    SelectedPermissionOutcome, SessionNotification, SessionUpdate, TextContent,
+};
+use agent_client_protocol::v1::ConnectionTo;
+use agent_client_protocol::{AcpAgent, AcpAgentConfig, Agent, Client};
+
+#[derive(Debug, Clone)]
+pub struct AcpRequest {
+    pub program: PathBuf,
+    pub args: Vec<String>,
+    pub cwd: PathBuf,
+    pub prompt: String,
+    pub timeout_secs: u64,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct AcpChange {
+    pub path: String,
+    pub old_text: Option<String>,
+    pub new_text: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct AcpOutcome {
+    pub text: String,
+    pub stop_reason: Option<String>,
+    pub notices: Vec<String>,
+    pub changes: Vec<AcpChange>,
+}
+
+pub type EventCallback = Arc<dyn Fn(&str, &str) + Send + Sync>;
+
+#[derive(Clone)]
+pub struct PermissionBroker {
+    pending: Arc<Mutex<HashMap<u64, oneshot::Sender<String>>>>,
+    next: Arc<AtomicU64>,
+    timeout: Duration,
+}
+
+impl Default for PermissionBroker {
+    fn default() -> Self {
+        Self::with_timeout(Duration::from_secs(120))
+    }
+}
+
+impl PermissionBroker {
+    pub fn with_timeout(timeout: Duration) -> Self {
+        Self {
+            pending: Arc::new(Mutex::new(HashMap::new())),
+            next: Arc::new(AtomicU64::new(0)),
+            timeout,
+        }
+    }
+
+    pub fn respond(&self, id: &str, option_id: &str) -> bool {
+        let Some(id) = id.parse::<u64>().ok() else {
+            return false;
+        };
+        self.pending
+            .lock()
+            .ok()
+            .and_then(|mut pending| pending.remove(&id))
+            .is_some_and(|sender| sender.send(option_id.to_string()).is_ok())
+    }
+
+    async fn ask(
+        &self,
+        title: String,
+        options: Vec<serde_json::Value>,
+        on_event: &EventCallback,
+        cancel: &AtomicBool,
+    ) -> Option<String> {
+        let id = self.next.fetch_add(1, Ordering::Relaxed) + 1;
+        let (sender, receiver) = oneshot::channel();
+        if let Ok(mut pending) = self.pending.lock() {
+            pending.insert(id, sender);
+        } else {
+            return None;
+        }
+        let payload =
+            serde_json::json!({ "id": id.to_string(), "title": title, "options": options });
+        on_event("permission", &payload.to_string());
+        let decision = tokio::select! {
+            result = tokio::time::timeout(self.timeout, receiver) => {
+                result.ok().and_then(|result| result.ok())
+            }
+            _ = wait_for_cancel(cancel) => None,
+        };
+        if let Ok(mut pending) = self.pending.lock() {
+            pending.remove(&id);
+        }
+        decision
+    }
+}
+
+pub async fn run_prompt(
+    request: AcpRequest,
+    on_event: EventCallback,
+    cancel: Arc<AtomicBool>,
+    permissions: PermissionBroker,
+) -> Result<AcpOutcome, String> {
+    if request.prompt.trim().is_empty() {
+        return Err("提示词不能为空".to_string());
+    }
+    let agent = AcpAgent::new(AcpAgentConfig::new(&request.program).args(request.args.clone()));
+    let text = Arc::new(Mutex::new(String::new()));
+    let notices = Arc::new(Mutex::new(Vec::new()));
+    let changes = Arc::new(Mutex::new(Vec::<AcpChange>::new()));
+    let stop_reason = Arc::new(Mutex::new(None));
+
+    let notify_event = on_event.clone();
+    let request_event = on_event;
+    let permission_events = notify_event.clone();
+    let permission_cancel = cancel.clone();
+    let text_callback = text.clone();
+    let changes_notify = changes.clone();
+    let notices_notify = notices.clone();
+    let notices_request = notices.clone();
+    let text_connect = text.clone();
+    let stop_connect = stop_reason.clone();
+    let prompt = request.prompt.clone();
+    let cwd = request.cwd.clone();
+    let cancel_session = cancel.clone();
+
+    let run = Client
+        .v1()
+        .name("heron")
+        .on_receive_notification(
+            async move |notification: SessionNotification, _cx| {
+                if let Some(chunk) = chunk_text(&notification.update) {
+                    notify_event("text", &chunk);
+                    if let Ok(mut buffer) = text_callback.lock() {
+                        buffer.push_str(&chunk);
+                    }
+                } else if matches!(
+                    &notification.update,
+                    SessionUpdate::ToolCall(_) | SessionUpdate::ToolCallUpdate(_)
+                ) {
+                    notify_event("notice", "agent 请求执行工具调用");
+                    if let Ok(mut buffer) = notices_notify.lock() {
+                        buffer.push("agent 请求执行工具调用".to_string());
+                    }
+                    for change in tool_changes(&notification.update) {
+                        if let Ok(payload) = serde_json::to_string(&change) {
+                            notify_event("diff", &payload);
+                        }
+                        if let Ok(mut buffer) = changes_notify.lock() {
+                            buffer.retain(|existing| existing.path != change.path);
+                            buffer.push(change);
+                        }
+                    }
+                }
+                Ok(())
+            },
+            agent_client_protocol::on_receive_notification!(),
+        )
+        .on_receive_request(
+            async move |request: RequestPermissionRequest, responder, _cx| {
+                let title = request
+                    .tool_call
+                    .fields
+                    .title
+                    .clone()
+                    .unwrap_or_else(|| "未提供操作名称".to_string());
+                let options: Vec<serde_json::Value> = request
+                    .options
+                    .iter()
+                    .map(|option| {
+                        serde_json::json!({
+                            "id": option.option_id.0.to_string(),
+                            "name": option.name,
+                            "kind": serde_json::to_value(option.kind).unwrap_or_default(),
+                        })
+                    })
+                    .collect();
+                let decision = permissions
+                    .ask(
+                        title.clone(),
+                        options,
+                        &permission_events,
+                        &permission_cancel,
+                    )
+                    .await;
+                let outcome = decision
+                    .map(|option_id| {
+                        RequestPermissionOutcome::Selected(SelectedPermissionOutcome::new(
+                            option_id,
+                        ))
+                    })
+                    .unwrap_or(RequestPermissionOutcome::Cancelled);
+                let notice = if outcome == RequestPermissionOutcome::Cancelled {
+                    format!("已拒绝权限请求：{title}")
+                } else {
+                    format!("已授权权限请求：{title}")
+                };
+                request_event("notice", &notice);
+                if let Ok(mut buffer) = notices_request.lock() {
+                    buffer.push(notice);
+                }
+                responder.respond(RequestPermissionResponse::new(outcome))
+            },
+            agent_client_protocol::on_receive_request!(),
+        )
+        .connect_with(agent, |connection: ConnectionTo<Agent>| async move {
+            connection
+                .send_request(InitializeRequest::new(ProtocolVersion::V1))
+                .block_task()
+                .await?;
+            let session = connection
+                .send_request(NewSessionRequest::new(&cwd))
+                .block_task()
+                .await?;
+            if cancel_session.load(Ordering::Relaxed) {
+                if let Ok(mut slot) = stop_connect.lock() {
+                    *slot = Some("Cancelled".to_string());
+                }
+                return Ok(());
+            }
+            let response = connection
+                .send_request(PromptRequest::new(
+                    session.session_id.clone(),
+                    vec![ContentBlock::Text(TextContent::new(&prompt))],
+                ))
+                .block_task();
+            tokio::pin!(response);
+            let response = tokio::select! {
+                result = &mut response => result?,
+                _ = wait_for_cancel(&cancel_session) => {
+                    connection.send_notification(CancelNotification::new(session.session_id))?;
+                    response.await?
+                }
+            };
+            if let Ok(mut slot) = stop_connect.lock() {
+                *slot = Some(format!("{:?}", response.stop_reason));
+            }
+            Ok(())
+        });
+
+    tokio::select! {
+        result = tokio::time::timeout(Duration::from_secs(request.timeout_secs), run) => {
+            result.map_err(|_| format!("ACP 会话超过 {} 秒", request.timeout_secs))?
+                .map_err(|error| format!("ACP 会话失败: {error}"))?;
+        }
+        _ = async {
+            wait_for_cancel(&cancel).await;
+            tokio::time::sleep(Duration::from_secs(5)).await;
+        } => return Err("ACP 适配器未及时响应取消请求，会话已断开".to_string()),
+    }
+
+    let text = text_connect
+        .lock()
+        .map(|value| value.clone())
+        .unwrap_or_default();
+    let notices = notices
+        .lock()
+        .map(|value| value.clone())
+        .unwrap_or_default();
+    let stop_reason = stop_reason.lock().ok().and_then(|value| value.clone());
+    let changes = changes
+        .lock()
+        .map(|value| value.clone())
+        .unwrap_or_default();
+    Ok(AcpOutcome {
+        text,
+        stop_reason,
+        notices,
+        changes,
+    })
+}
+
+fn tool_changes(update: &SessionUpdate) -> Vec<AcpChange> {
+    use agent_client_protocol::v1::schema::ToolCallContent;
+    let content = match update {
+        SessionUpdate::ToolCall(call) => &call.content,
+        SessionUpdate::ToolCallUpdate(update) => match &update.fields.content {
+            Some(content) => content,
+            None => return Vec::new(),
+        },
+        _ => return Vec::new(),
+    };
+    content
+        .iter()
+        .filter_map(|item| match item {
+            ToolCallContent::Diff(diff) => Some(AcpChange {
+                path: diff.path.display().to_string(),
+                old_text: diff.old_text.clone(),
+                new_text: diff.new_text.clone(),
+            }),
+            _ => None,
+        })
+        .collect()
+}
+
+async fn wait_for_cancel(cancel: &AtomicBool) {
+    while !cancel.load(Ordering::Relaxed) {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+fn chunk_text(update: &SessionUpdate) -> Option<String> {
+    match update {
+        SessionUpdate::AgentMessageChunk(chunk) => content_text(chunk),
+        SessionUpdate::AgentThoughtChunk(_) => None,
+        _ => None,
+    }
+}
+
+fn content_text(chunk: &ContentChunk) -> Option<String> {
+    match &chunk.content {
+        ContentBlock::Text(text) => Some(text.text.clone()),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::Path;
+
+    const FAKE: &str = include_str!("../tests/fixtures/fake_acp_agent.py");
+
+    fn python() -> PathBuf {
+        let output = std::process::Command::new("uv")
+            .args(["python", "find"])
+            .output()
+            .expect("uv is required for ACP tests");
+        assert!(output.status.success());
+        PathBuf::from(String::from_utf8(output.stdout).unwrap().trim())
+    }
+
+    #[tokio::test]
+    async fn cancels_active_session_with_protocol_notification() {
+        let temp = tempfile::tempdir().unwrap();
+        let script = temp.path().join("fake_acp_agent.py");
+        std::fs::write(&script, FAKE).unwrap();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let callback_cancel = cancel.clone();
+        let outcome = run_prompt(
+            AcpRequest {
+                program: python(),
+                args: vec![script.display().to_string()],
+                cwd: temp.path().to_path_buf(),
+                prompt: "wait for cancel".to_string(),
+                timeout_secs: 15,
+            },
+            Arc::new(move |kind, _| {
+                if kind == "text" {
+                    callback_cancel.store(true, Ordering::Relaxed);
+                }
+            }),
+            cancel,
+            PermissionBroker::default(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(outcome.stop_reason.as_deref(), Some("Cancelled"));
+        assert!(outcome.text.contains("stub reply"));
+    }
+
+    #[tokio::test]
+    async fn disconnects_when_agent_ignores_cancellation() {
+        let temp = tempfile::tempdir().unwrap();
+        let script = temp.path().join("fake_acp_agent.py");
+        std::fs::write(&script, FAKE).unwrap();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let callback_cancel = cancel.clone();
+        let result = run_prompt(
+            AcpRequest {
+                program: python(),
+                args: vec![script.display().to_string()],
+                cwd: temp.path().to_path_buf(),
+                prompt: "ignore cancel".to_string(),
+                timeout_secs: 15,
+            },
+            Arc::new(move |kind, _| {
+                if kind == "text" {
+                    callback_cancel.store(true, Ordering::Relaxed);
+                }
+            }),
+            cancel,
+            PermissionBroker::default(),
+        )
+        .await;
+        assert!(result.unwrap_err().contains("未及时响应取消请求"));
+    }
+
+    #[tokio::test]
+    async fn resolves_permission_through_broker() {
+        let temp = tempfile::tempdir().unwrap();
+        let script = temp.path().join("fake_acp_agent.py");
+        std::fs::write(&script, FAKE).unwrap();
+        let broker = PermissionBroker::default();
+        let responder = broker.clone();
+        let outcome = run_prompt(
+            AcpRequest {
+                program: python(),
+                args: vec![script.display().to_string()],
+                cwd: temp.path().to_path_buf(),
+                prompt: "ask permission".to_string(),
+                timeout_secs: 15,
+            },
+            Arc::new(move |kind, value| {
+                if kind == "permission" {
+                    let prompt: serde_json::Value = serde_json::from_str(value).unwrap();
+                    let id = prompt["id"].as_str().unwrap();
+                    assert_eq!(prompt["title"], "Edit numerics.py");
+                    assert_eq!(prompt["options"][0]["kind"], "allow_once");
+                    assert!(responder.respond(id, "allow_once"));
+                }
+            }),
+            Arc::new(AtomicBool::new(false)),
+            broker,
+        )
+        .await
+        .unwrap();
+        assert_eq!(outcome.text, "permission: allow_once");
+        assert!(outcome
+            .notices
+            .iter()
+            .any(|notice| notice.contains("已授权")));
+        assert_eq!(outcome.changes.len(), 1);
+        assert!(outcome.changes[0].path.ends_with("numerics.py"));
+        assert_eq!(outcome.changes[0].new_text, "a = 2\n");
+    }
+
+    #[tokio::test]
+    async fn denies_permission_when_user_does_not_respond() {
+        let temp = tempfile::tempdir().unwrap();
+        let script = temp.path().join("fake_acp_agent.py");
+        std::fs::write(&script, FAKE).unwrap();
+        let outcome = run_prompt(
+            AcpRequest {
+                program: python(),
+                args: vec![script.display().to_string()],
+                cwd: temp.path().to_path_buf(),
+                prompt: "ask permission".to_string(),
+                timeout_secs: 15,
+            },
+            Arc::new(|_, _| {}),
+            Arc::new(AtomicBool::new(false)),
+            PermissionBroker::with_timeout(Duration::from_millis(200)),
+        )
+        .await
+        .unwrap();
+        assert_eq!(outcome.text, "permission: cancelled");
+        assert!(outcome
+            .notices
+            .iter()
+            .any(|notice| notice.contains("已拒绝")));
+    }
+
+    #[tokio::test]
+    async fn runs_one_shot_session_against_fake_agent() {
+        let temp = tempfile::tempdir().unwrap();
+        let script = temp.path().join("fake_acp_agent.py");
+        std::fs::write(&script, FAKE).unwrap();
+        let request = AcpRequest {
+            program: python(),
+            args: vec![script.display().to_string()],
+            cwd: temp.path().to_path_buf(),
+            prompt: "hello acp".to_string(),
+            timeout_secs: 30,
+        };
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let received = events.clone();
+        let outcome = run_prompt(
+            request,
+            Arc::new(move |kind, value| {
+                received
+                    .lock()
+                    .unwrap()
+                    .push((kind.to_string(), value.to_string()));
+            }),
+            Arc::new(AtomicBool::new(false)),
+            PermissionBroker::default(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            events
+                .lock()
+                .unwrap()
+                .iter()
+                .map(|(_, text)| text.as_str())
+                .collect::<String>(),
+            "stub reply: hello acp"
+        );
+        assert_eq!(outcome.text, "stub reply: hello acp");
+        assert!(outcome.stop_reason.is_some());
+        assert!(Path::new(temp.path()).exists());
+    }
+}

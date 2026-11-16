@@ -1,0 +1,315 @@
+use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use rusqlite::{params, Connection, OptionalExtension};
+
+const SCHEMA: &str = r#"
+CREATE TABLE IF NOT EXISTS runs (
+    id TEXT PRIMARY KEY,
+    module_id TEXT NOT NULL,
+    module_version TEXT NOT NULL,
+    revision TEXT NOT NULL,
+    revision_kind TEXT NOT NULL,
+    dirty INTEGER NOT NULL,
+    parameters TEXT NOT NULL,
+    input_hash TEXT NOT NULL,
+    environment TEXT NOT NULL,
+    status TEXT NOT NULL,
+    validation_status TEXT NOT NULL,
+    exit_code INTEGER,
+    error TEXT,
+    run_dir TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    started_at INTEGER,
+    finished_at INTEGER
+);
+CREATE INDEX IF NOT EXISTS runs_by_module ON runs (module_id, created_at DESC);
+CREATE TABLE IF NOT EXISTS artifacts (
+    run_id TEXT NOT NULL,
+    name TEXT NOT NULL,
+    path TEXT NOT NULL,
+    size INTEGER NOT NULL,
+    sha256 TEXT NOT NULL,
+    PRIMARY KEY (run_id, name),
+    FOREIGN KEY (run_id) REFERENCES runs (id)
+);
+"#;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewRun {
+    pub id: String,
+    pub module_id: String,
+    pub module_version: String,
+    pub revision: String,
+    pub revision_kind: String,
+    pub dirty: bool,
+    pub parameters: String,
+    pub input_hash: String,
+    pub environment: String,
+    pub run_dir: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RunRecord {
+    pub id: String,
+    pub module_id: String,
+    pub module_version: String,
+    pub revision: String,
+    pub revision_kind: String,
+    pub dirty: bool,
+    pub parameters: String,
+    pub input_hash: String,
+    pub environment: String,
+    pub status: String,
+    pub validation_status: String,
+    pub exit_code: Option<i32>,
+    pub error: Option<String>,
+    pub run_dir: String,
+    pub created_at: i64,
+    pub started_at: Option<i64>,
+    pub finished_at: Option<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ArtifactRecord {
+    pub run_id: String,
+    pub name: String,
+    pub path: String,
+    pub size: u64,
+    pub sha256: String,
+}
+
+#[derive(Clone)]
+pub struct Database {
+    path: PathBuf,
+}
+
+impl Database {
+    pub fn open(path: impl AsRef<Path>) -> Result<Self, String> {
+        let path = path.as_ref().to_path_buf();
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+        }
+        let database = Self { path };
+        database
+            .connect()?
+            .execute_batch(SCHEMA)
+            .map_err(|error| error.to_string())?;
+        Ok(database)
+    }
+
+    fn connect(&self) -> Result<Connection, String> {
+        let connection = Connection::open(&self.path).map_err(|error| error.to_string())?;
+        connection
+            .execute_batch("PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;")
+            .map_err(|error| error.to_string())?;
+        Ok(connection)
+    }
+
+    pub fn insert_run(&self, run: &NewRun) -> Result<(), String> {
+        self.connect()?
+            .execute(
+                "INSERT INTO runs (id, module_id, module_version, revision, revision_kind, dirty, parameters, input_hash, environment, status, validation_status, run_dir, created_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 'queued', 'not_run', ?10, ?11)",
+                params![
+                    run.id,
+                    run.module_id,
+                    run.module_version,
+                    run.revision,
+                    run.revision_kind,
+                    run.dirty as i64,
+                    run.parameters,
+                    run.input_hash,
+                    run.environment,
+                    run.run_dir,
+                    now_ms()
+                ],
+            )
+            .map_err(|error| error.to_string())?;
+        Ok(())
+    }
+
+    pub fn mark_running(&self, id: &str) -> Result<(), String> {
+        self.connect()?
+            .execute(
+                "UPDATE runs SET status = 'running', started_at = ?2 WHERE id = ?1",
+                params![id, now_ms()],
+            )
+            .map_err(|error| error.to_string())?;
+        Ok(())
+    }
+
+    pub fn finish(
+        &self,
+        id: &str,
+        status: &str,
+        exit_code: Option<i32>,
+        error: Option<&str>,
+    ) -> Result<(), String> {
+        self.connect()?
+            .execute(
+                "UPDATE runs SET status = ?2, exit_code = ?3, error = ?4, finished_at = ?5 WHERE id = ?1",
+                params![id, status, exit_code, error, now_ms()],
+            )
+            .map_err(|error| error.to_string())?;
+        Ok(())
+    }
+
+    pub fn set_validation(&self, id: &str, validation_status: &str) -> Result<(), String> {
+        self.connect()?
+            .execute(
+                "UPDATE runs SET validation_status = ?2 WHERE id = ?1",
+                params![id, validation_status],
+            )
+            .map_err(|error| error.to_string())?;
+        Ok(())
+    }
+
+    pub fn interrupt_active(&self) -> Result<usize, String> {
+        self.connect()?
+            .execute(
+                "UPDATE runs SET status = 'interrupted', error = 'application restarted', finished_at = ?1 WHERE status IN ('running')",
+                params![now_ms()],
+            )
+            .map_err(|error| error.to_string())
+    }
+
+    pub fn get_run(&self, id: &str) -> Result<Option<RunRecord>, String> {
+        self.connect()?
+            .query_row("SELECT * FROM runs WHERE id = ?1", params![id], map_run)
+            .optional()
+            .map_err(|error| error.to_string())
+    }
+
+    pub fn list_runs(&self, module_id: Option<&str>) -> Result<Vec<RunRecord>, String> {
+        let connection = self.connect()?;
+        let mut statement = connection
+            .prepare("SELECT * FROM runs WHERE (?1 IS NULL OR module_id = ?1) ORDER BY created_at DESC LIMIT 100")
+            .map_err(|error| error.to_string())?;
+        let rows = statement
+            .query_map(params![module_id], map_run)
+            .map_err(|error| error.to_string())?;
+        rows.collect::<Result<Vec<_>, _>>()
+            .map_err(|error| error.to_string())
+    }
+
+    pub fn add_artifact(&self, artifact: &ArtifactRecord) -> Result<(), String> {
+        self.connect()?
+            .execute(
+                "INSERT OR REPLACE INTO artifacts (run_id, name, path, size, sha256) VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![artifact.run_id, artifact.name, artifact.path, artifact.size as i64, artifact.sha256],
+            )
+            .map_err(|error| error.to_string())?;
+        Ok(())
+    }
+
+    pub fn artifacts(&self, run_id: &str) -> Result<Vec<ArtifactRecord>, String> {
+        let connection = self.connect()?;
+        let mut statement = connection
+            .prepare("SELECT run_id, name, path, size, sha256 FROM artifacts WHERE run_id = ?1 ORDER BY name")
+            .map_err(|error| error.to_string())?;
+        let rows = statement
+            .query_map(params![run_id], |row| {
+                Ok(ArtifactRecord {
+                    run_id: row.get(0)?,
+                    name: row.get(1)?,
+                    path: row.get(2)?,
+                    size: row.get::<_, i64>(3)? as u64,
+                    sha256: row.get(4)?,
+                })
+            })
+            .map_err(|error| error.to_string())?;
+        rows.collect::<Result<Vec<_>, _>>()
+            .map_err(|error| error.to_string())
+    }
+}
+
+fn map_run(row: &rusqlite::Row<'_>) -> rusqlite::Result<RunRecord> {
+    Ok(RunRecord {
+        id: row.get("id")?,
+        module_id: row.get("module_id")?,
+        module_version: row.get("module_version")?,
+        revision: row.get("revision")?,
+        revision_kind: row.get("revision_kind")?,
+        dirty: row.get::<_, i64>("dirty")? != 0,
+        parameters: row.get("parameters")?,
+        input_hash: row.get("input_hash")?,
+        environment: row.get("environment")?,
+        status: row.get("status")?,
+        validation_status: row.get("validation_status")?,
+        exit_code: row.get("exit_code")?,
+        error: row.get("error")?,
+        run_dir: row.get("run_dir")?,
+        created_at: row.get("created_at")?,
+        started_at: row.get("started_at")?,
+        finished_at: row.get("finished_at")?,
+    })
+}
+
+pub fn now_ms() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_millis() as i64)
+        .unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn run(id: &str) -> NewRun {
+        NewRun {
+            id: id.to_string(),
+            module_id: "acoustics.wave2d.fd2".to_string(),
+            module_version: "0.0.1".to_string(),
+            revision: "abc".to_string(),
+            revision_kind: "git".to_string(),
+            dirty: true,
+            parameters: "{}".to_string(),
+            input_hash: "hash".to_string(),
+            environment: "{}".to_string(),
+            run_dir: format!("runs/{id}"),
+        }
+    }
+
+    #[test]
+    fn stores_and_updates_runs() {
+        let temp = tempfile::tempdir().unwrap();
+        let database = Database::open(temp.path().join("heron.db")).unwrap();
+        database.insert_run(&run("run-1")).unwrap();
+        database.insert_run(&run("run-2")).unwrap();
+        assert_eq!(database.get_run("run-1").unwrap().unwrap().status, "queued");
+        database.mark_running("run-1").unwrap();
+        database
+            .finish("run-1", "succeeded", Some(0), None)
+            .unwrap();
+        database.set_validation("run-1", "passed").unwrap();
+        let stored = database.get_run("run-1").unwrap().unwrap();
+        assert_eq!(stored.status, "succeeded");
+        assert_eq!(stored.validation_status, "passed");
+        assert!(stored.started_at.is_some());
+        assert!(stored.finished_at.is_some());
+        let listed = database.list_runs(Some("acoustics.wave2d.fd2")).unwrap();
+        assert_eq!(listed.len(), 2);
+        assert_eq!(database.interrupt_active().unwrap(), 0);
+    }
+
+    #[test]
+    fn stores_artifacts() {
+        let temp = tempfile::tempdir().unwrap();
+        let database = Database::open(temp.path().join("heron.db")).unwrap();
+        database.insert_run(&run("run-1")).unwrap();
+        database
+            .add_artifact(&ArtifactRecord {
+                run_id: "run-1".to_string(),
+                name: "preview".to_string(),
+                path: "artifacts/preview.png".to_string(),
+                size: 3,
+                sha256: "digest".to_string(),
+            })
+            .unwrap();
+        let artifacts = database.artifacts("run-1").unwrap();
+        assert_eq!(artifacts.len(), 1);
+        assert_eq!(artifacts[0].name, "preview");
+    }
+}

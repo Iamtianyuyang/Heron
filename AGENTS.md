@@ -5,7 +5,7 @@
 ## 前端
 
 ```text
-src/
+frontend/src/
 ├── app/            # 路由、Provider、全局布局
 ├── assets/
 ├── components/     # 跨 feature 共享组件
@@ -24,23 +24,23 @@ feature 内部按需使用：`api/`、`assets/`、`components/`、`hooks/`、`st
 **规则**
 
 - 单向流动：`shared → features → app`；共享代码可被任何层引用，feature 只能引用共享代码，app 可引用两者。
-- 禁止 feature 之间互相导入，跨 feature 组合只在 `src/app` 完成。
+- 禁止 feature 之间互相导入，跨 feature 组合只在 `frontend/src/app` 完成。
 - 不使用 barrel 文件，直接导入具体文件（保证 Vite tree-shaking）。
 - 绝对导入统一使用 `@/` 前缀。
 - 业务代码尽量收敛在 feature 内；共享层只放被复用的代码。
-- 前后端共享类型唯一来源是 `heron-domain`（specta 生成 `src/lib/bindings.ts`），禁止手写重复类型。
+- 前后端共享类型唯一来源是 `heron-domain`（specta 生成 `frontend/src/lib/bindings.ts`），禁止手写重复类型。
 
 **用 ESLint 强制上述边界**
 
 ```js
 'import/no-restricted-paths': ['error', { zones: [
-  { target: './src/features/modules',     from: './src/features', except: ['./modules'] },
-  { target: './src/features/code-reader', from: './src/features', except: ['./code-reader'] },
-  { target: './src/features/experiments', from: './src/features', except: ['./experiments'] },
-  { target: './src/features/settings',    from: './src/features', except: ['./settings'] },
-  { target: './src/features', from: './src/app' },
-  { target: ['./src/components', './src/hooks', './src/lib', './src/types', './src/utils'],
-    from: ['./src/features', './src/app'] },
+  { target: './frontend/src/features/modules',     from: './frontend/src/features', except: ['./modules'] },
+  { target: './frontend/src/features/code-reader', from: './frontend/src/features', except: ['./code-reader'] },
+  { target: './frontend/src/features/experiments', from: './frontend/src/features', except: ['./experiments'] },
+  { target: './frontend/src/features/settings',    from: './frontend/src/features', except: ['./settings'] },
+  { target: './frontend/src/features', from: './frontend/src/app' },
+  { target: ['./frontend/src/components', './frontend/src/hooks', './frontend/src/lib', './frontend/src/types', './frontend/src/utils'],
+    from: ['./frontend/src/features', './frontend/src/app'] },
 ]}],
 ```
 
