@@ -1,11 +1,17 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref, watch } from "vue";
+import {
+  readEditorViewMemory,
+  writeEditorViewMemory,
+} from "../lib/editorSession";
 import type { CodeSelection } from "../lib/types";
 import { monaco } from "../lib/monaco";
 
 const props = defineProps<{
   path: string;
   content: string;
+  openPaths: string[];
+  projectRoot: string;
 }>();
 
 const emit = defineEmits<{
@@ -15,7 +21,17 @@ const emit = defineEmits<{
 
 const host = ref<HTMLDivElement | null>(null);
 let editor: monaco.editor.IStandaloneCodeEditor | null = null;
-let model: monaco.editor.ITextModel | null = null;
+let currentPath: string | null = null;
+
+const models = new Map<string, monaco.editor.ITextModel>();
+const modelContent = new Map<string, string>();
+const viewStates = new Map<string, monaco.editor.ICodeEditorViewState | null>();
+const savedViewStates = readEditorViewMemory(props.projectRoot);
+const MAX_REMEMBERED_VIEWS = 60;
+
+for (const [path, state] of Object.entries(savedViewStates)) {
+  viewStates.set(path, state as unknown as monaco.editor.ICodeEditorViewState);
+}
 
 function languageFor(path: string): string {
   const lower = path.toLowerCase();
@@ -28,15 +44,30 @@ function languageFor(path: string): string {
   return "plaintext";
 }
 
-function destroyEditor() {
-  editor?.dispose();
-  model?.dispose();
-  editor = null;
-  model = null;
+function ensureModel(path: string, content: string): monaco.editor.ITextModel {
+  const existing = models.get(path);
+  if (existing) {
+    if (modelContent.get(path) !== content) {
+      if (existing.getValue() !== content) {
+        const isCurrent = editor?.getModel() === existing;
+        const view = isCurrent ? editor?.saveViewState() : null;
+        existing.setValue(content);
+        if (view) {
+          editor?.restoreViewState(view);
+        }
+      }
+      modelContent.set(path, content);
+    }
+    return existing;
+  }
+  const model = monaco.editor.createModel(content, languageFor(path));
+  models.set(path, model);
+  modelContent.set(path, content);
+  return model;
 }
 
 function emitSelection() {
-  if (!editor || !model) {
+  if (!editor) {
     return;
   }
   const selection = editor.getSelection();
@@ -44,21 +75,99 @@ function emitSelection() {
     return;
   }
   emit("line", selection.positionLineNumber);
+  const text =
+    selection.isEmpty() || !editor.getModel()
+      ? ""
+      : editor.getModel()!.getValueInRange(selection);
   emit("selection", {
+    path: currentPath ?? props.path,
     startLine: selection.startLineNumber,
     endLine: selection.endLineNumber,
-    text: model.getValueInRange(selection),
+    text,
   });
 }
 
+function saveViewState(path: string | null) {
+  if (!editor || !path) {
+    return;
+  }
+  const state = editor.saveViewState();
+  viewStates.delete(path);
+  viewStates.set(path, state);
+  if (state) {
+    delete savedViewStates[path];
+    savedViewStates[path] = state as unknown as Record<string, unknown>;
+    writeEditorViewMemory(props.projectRoot, savedViewStates);
+  }
+  while (viewStates.size > MAX_REMEMBERED_VIEWS) {
+    const oldest = viewStates.keys().next().value;
+    if (typeof oldest !== "string") {
+      break;
+    }
+    viewStates.delete(oldest);
+  }
+}
+
+function pruneModels() {
+  const open = new Set(props.openPaths);
+  for (const [path, model] of models) {
+    if (path === currentPath || open.has(path)) {
+      continue;
+    }
+    model.dispose();
+    models.delete(path);
+    modelContent.delete(path);
+  }
+}
+
+function restoreRememberedView(path: string): boolean {
+  if (!editor) {
+    return false;
+  }
+  const state = viewStates.get(path);
+  if (!state) {
+    return false;
+  }
+  try {
+    editor.restoreViewState(state);
+    return true;
+  } catch {
+    viewStates.delete(path);
+    return false;
+  }
+}
+
+function activate(path: string, content: string) {
+  if (!editor) {
+    return;
+  }
+  const model = ensureModel(path, content);
+  if (path === currentPath) {
+    if (editor.getModel() !== model) {
+      editor.setModel(model);
+    }
+    emitSelection();
+    return;
+  }
+  saveViewState(currentPath);
+  currentPath = path;
+  editor.setModel(model);
+  if (!restoreRememberedView(path)) {
+    editor.setPosition({ lineNumber: 1, column: 1 });
+    editor.setScrollPosition({ scrollTop: 0, scrollLeft: 0 });
+  }
+  pruneModels();
+  emitSelection();
+}
+
 function createEditor() {
-  destroyEditor();
   if (!host.value) {
     return;
   }
-  model = monaco.editor.createModel(props.content, languageFor(props.path));
+  const initial = ensureModel(props.path, props.content);
+  currentPath = props.path;
   editor = monaco.editor.create(host.value, {
-    model,
+    model: initial,
     theme: "heron-light",
     readOnly: true,
     domReadOnly: true,
@@ -89,13 +198,60 @@ function createEditor() {
     },
   });
   editor.onDidChangeCursorSelection(emitSelection);
-  emit("line", 1);
-  emit("selection", { startLine: 1, endLine: 1, text: "" });
+  restoreRememberedView(props.path);
+  emitSelection();
 }
 
-onMounted(createEditor);
-watch(() => [props.path, props.content], createEditor);
-onBeforeUnmount(destroyEditor);
+function destroyEditor() {
+  saveViewState(currentPath);
+  if (editor) {
+    editor.setModel(null);
+    editor.dispose();
+    editor = null;
+  }
+  for (const model of models.values()) {
+    model.dispose();
+  }
+  models.clear();
+  modelContent.clear();
+  currentPath = null;
+}
+
+function relayout() {
+  editor?.layout();
+}
+
+function saveCurrentView() {
+  saveViewState(currentPath);
+}
+
+onMounted(() => {
+  createEditor();
+  window.addEventListener("beforeunload", saveCurrentView);
+});
+
+watch(
+  () => [props.path, props.content] as const,
+  ([path, content]) => {
+    activate(path, content);
+  },
+  { flush: "post" },
+);
+
+watch(
+  () => props.openPaths.slice(),
+  () => {
+    pruneModels();
+  },
+  { flush: "post" },
+);
+
+onBeforeUnmount(() => {
+  window.removeEventListener("beforeunload", saveCurrentView);
+  destroyEditor();
+});
+
+defineExpose({ relayout });
 </script>
 
 <template>

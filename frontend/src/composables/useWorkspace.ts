@@ -1,4 +1,5 @@
 import { reactive, type InjectionKey } from "vue";
+import { readEditorTabs, writeEditorTabs } from "../lib/editorSession";
 import { errorMessage } from "../lib/errors";
 import { isTextPath } from "../lib/files";
 import type {
@@ -94,6 +95,33 @@ function experimentFiles(tree: ProjectTree): string[] {
     .map((entry) => entry.path);
 }
 
+function restoreEditorTabs(
+  root: string,
+  tree: ProjectTree,
+  defaultCode: string | null,
+): { openPaths: string[]; selectedPath: string | null } {
+  const available = new Set(
+    tree.entries
+      .filter((entry) => entry.kind === "file" && isTextPath(entry.path))
+      .map((entry) => entry.path),
+  );
+  const saved = readEditorTabs(root);
+  const savedOpen = saved
+    ? saved.openPaths.filter((path) => available.has(path))
+    : [];
+  if (savedOpen.length === 0) {
+    return {
+      openPaths: defaultCode ? [defaultCode] : [],
+      selectedPath: defaultCode,
+    };
+  }
+  const selected =
+    saved?.selectedPath && savedOpen.includes(saved.selectedPath)
+      ? saved.selectedPath
+      : (savedOpen[0] ?? null);
+  return { openPaths: savedOpen, selectedPath: selected };
+}
+
 export function useWorkspace(bridge: Bridge): WorkspaceApi {
   const state = reactive<WorkspaceState>({
     booting: true,
@@ -123,6 +151,17 @@ export function useWorkspace(bridge: Bridge): WorkspaceApi {
     experimentError: null,
   });
 
+  function persistEditorTabs() {
+    const root = state.project?.root;
+    if (!root) {
+      return;
+    }
+    writeEditorTabs(root, {
+      openPaths: state.openPaths,
+      selectedPath: state.selectedPath,
+    });
+  }
+
   async function loadRecent() {
     state.recentLoading = true;
     try {
@@ -138,19 +177,34 @@ export function useWorkspace(bridge: Bridge): WorkspaceApi {
     }
   }
 
+  let codeRequest = 0;
+
   async function loadCode(path: string) {
+    const request = ++codeRequest;
+    const sameFile = state.selectedPath === path;
     state.selectedPath = path;
     state.fileLoading = true;
     state.fileError = null;
-    try {
-      state.file = await bridge.readProjectFile(path);
+    if (!sameFile) {
       state.activeLine = 1;
       state.codeSelection = null;
+    }
+    try {
+      const file = await bridge.readProjectFile(path);
+      if (request !== codeRequest) {
+        return;
+      }
+      state.file = file;
     } catch (cause) {
+      if (request !== codeRequest) {
+        return;
+      }
       state.file = null;
       state.fileError = errorMessage(cause);
     } finally {
-      state.fileLoading = false;
+      if (request === codeRequest) {
+        state.fileLoading = false;
+      }
     }
   }
 
@@ -198,11 +252,12 @@ export function useWorkspace(bridge: Bridge): WorkspaceApi {
         experiments,
         "experiments/README.md",
       );
+      const restored = restoreEditorTabs(project.root, tree, defaultCode);
 
       state.theoryPaths = theory;
       state.experimentPaths = experiments;
-      state.openPaths = defaultCode ? [defaultCode] : [];
-      state.selectedPath = defaultCode;
+      state.openPaths = restored.openPaths;
+      state.selectedPath = restored.selectedPath;
       state.file = null;
       state.fileError = null;
       state.theoryFile = null;
@@ -212,9 +267,13 @@ export function useWorkspace(bridge: Bridge): WorkspaceApi {
       state.activeLine = 1;
       state.codeSelection = null;
 
-      if (defaultCode) {
-        void loadCode(defaultCode);
+      if (restored.selectedPath) {
+        void loadCode(restored.selectedPath);
       }
+      writeEditorTabs(project.root, {
+        openPaths: restored.openPaths,
+        selectedPath: restored.selectedPath,
+      });
       if (defaultTheory) {
         void loadTheory(defaultTheory);
       } else {
@@ -332,6 +391,7 @@ export function useWorkspace(bridge: Bridge): WorkspaceApi {
       if (state.experimentPath && available.has(state.experimentPath)) {
         void loadExperiment(state.experimentPath);
       }
+      persistEditorTabs();
       await loadRecent();
     } catch (cause) {
       state.error = errorMessage(cause);
@@ -345,6 +405,7 @@ export function useWorkspace(bridge: Bridge): WorkspaceApi {
       state.openPaths = [...state.openPaths, path];
     }
     void loadCode(path);
+    persistEditorTabs();
   }
 
   function closeCode(path: string) {
@@ -352,6 +413,7 @@ export function useWorkspace(bridge: Bridge): WorkspaceApi {
     const next = state.openPaths.filter((item) => item !== path);
     state.openPaths = next;
     if (state.selectedPath !== path) {
+      persistEditorTabs();
       return;
     }
     const active = next[Math.min(index, next.length - 1)] ?? null;
@@ -363,6 +425,7 @@ export function useWorkspace(bridge: Bridge): WorkspaceApi {
       state.fileError = null;
       state.codeSelection = null;
     }
+    persistEditorTabs();
   }
 
   function selectTheory(path: string) {

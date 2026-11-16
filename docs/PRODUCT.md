@@ -49,7 +49,8 @@ Implemented frontend capabilities (0.0.1, `frontend/`):
 - Opening a local project folder validated by `project.yaml`, with real recent projects and the backend project lock.
 - A global 54px top bar with a project dropdown switcher, centered primary navigation (工作台/算法/实验/文档) and working search, navigation, Agent, and settings actions.
 - A three-region workbench: project resources and algorithm modules as tabs on the left; one center panel that switches between source, algorithm index, experiments, and theory docs (with an optional source/math split); a persistent Coding Agent on the right; and a collapsible experiment-output drawer at the bottom of the center.
-- Global project-file search with `Ctrl/Cmd+K` and keyboard navigation. Source selection, split state, and experiment selection survive primary navigation.
+- Global project-file search with `Ctrl/Cmd+K` and keyboard navigation. Source tabs, per-file cursor/scroll/selection, split state, and experiment selection survive primary navigation; open tabs and scroll restore after reopening the project.
+- Source reading reserves a readable theory width in the split and degrades to `源码 / 数学原理` tabs when the centre is too narrow, labels files as read-only, and shows when no formal code-to-theory mapping exists.
 - The Coding Agent panel receives the current file, Monaco selection, and open theory document; streams ACP text; asks explicit adapter permission questions; shows reported changes in a read-only Monaco Diff; stores conversation history per project in local storage; exposes ACP program/arguments settings and detected local commands as path suggestions.
 - Per-project layout persistence with fixed 232px/360px side widths, responsive left/Agent auto-hide, Agent hide/reopen, layout reset, honest empty/error states, and labeled gaps for apply/commit, tool logs, associations, editing, and project runs.
 
