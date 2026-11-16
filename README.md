@@ -91,6 +91,7 @@ services/heron-network/  Go network sidecar
 - Coding Agent support includes single CLI invocations and single-turn ACP sessions; permissions were selected in the interface, and file diffs were displayed without being applied automatically. Local Codex 0.167.1 and Pi 1.5.2 single CLI invocations were verified through the desktop interface; real ACP adapters and Claude have not been verified. An npm `.cmd` cannot be run directly; use `node.exe` and the corresponding entry script.
 - CUDA indexing approximates CUDA with C++ syntax and may miss CUDA-specific constructs.
 - The desktop UI is absent; the application cannot start and no E2E suite exists until a new frontend is added.
+- The backend can open an existing project folder, read its file tree and text files, remember recent projects, hold a project write lock, and run an ACP session inside it. Project creation and import, file editing, run registration, and theory associations are not implemented.
 - Building the network sidecar requires Go on PATH; the Tauri build script compiles it automatically.
 - If a Tauri build reports that `rc.exe` is missing, add the Windows SDK's `bin/<version>/x64` directory to PATH.
 - Only Windows backend checks have been verified. The user supplies the Python environment; it is not bundled.

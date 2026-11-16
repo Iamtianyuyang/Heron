@@ -2,6 +2,7 @@ pub mod discovery;
 pub mod manifest;
 pub mod parameters;
 pub mod paths;
+pub mod project;
 pub mod protocol;
 
 pub use discovery::{discover_plugins, DiscoveredPlugin, DiscoveryReport, PluginLoadError};
@@ -11,6 +12,7 @@ pub use manifest::{
 };
 pub use parameters::{BooleanSpec, EnumSpec, FileSpec, NumericSpec, ParameterSpec, StringSpec};
 pub use paths::is_safe_relative;
+pub use project::{parse_project_manifest, ProjectManifest, PROJECT_DIRS, PROJECT_SCHEMA_VERSION};
 pub use protocol::{
     validate_event_sequence, ArtifactRef, EventLine, EventType, ResultManifest, RunConfig,
     PROTOCOL_SCHEMA_VERSION,

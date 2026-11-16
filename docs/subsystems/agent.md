@@ -20,7 +20,7 @@ Run the user's locally configured coding agent from the desktop shell in two mod
 ## Runtime path
 
 1. Settings store the agent program and one argument per line. A `.cmd` program is rejected; point to `node.exe` and the CLI entry script instead.
-2. A request supplies an optional plugin ID. The working directory is that plugin's root, or the data directory when no plugin is selected.
+2. A request supplies an optional plugin ID. Plugin runs use that plugin's root as the working directory; `run_project_agent_acp` uses the open project root; otherwise the working directory is the data directory.
 3. **Single CLI:** Heron replaces `{prompt}` in the argument template, or appends the prompt when no placeholder exists, spawns the program directly, and captures stdout and stderr. The timeout is 180 seconds; each stream is trimmed to its last 200,000 characters.
 4. **ACP:** Heron starts the configured adapter, sends initialize, creates a session in the working directory, and sends a text prompt. Text chunks and tool-call notices stream to the caller; ACP diff content is collected as changes. The session timeout is 300 seconds.
 5. A permission request asks the user through `PermissionBroker` with a 120-second timeout. A selected option is returned to the adapter; timeout or cancellation is reported as cancelled.
@@ -32,11 +32,12 @@ Run the user's locally configured coding agent from the desktop shell in two mod
 - `AgentAcpView` reports text, stop reason, notices, and changes for ACP runs.
 - Permission decisions are explicit user choices; a missing or late decision does not grant access.
 - Agent arguments and program are persisted in `config.json`; a saved path must still exist when loaded.
+- The project ACP command requires an open project and runs inside its root. ACP diffs remain display-only; Heron does not write project files from the agent response.
 - The data and plugin roots passed to the agent are existing directories.
 
 ## Failure behavior
 
-- An empty prompt, missing program, or missing plugin registration fails before the agent starts.
+- An empty prompt, missing program, missing plugin registration, or missing open project fails before the agent starts.
 - A second ACP session is rejected while one is active.
 - Cancel and timeout leave the result marked as cancelled or timed out, never as a successful response.
 - An adapter that fails or disconnects produces an error with its message; no partial text is presented as complete.
@@ -50,4 +51,5 @@ Run the user's locally configured coding agent from the desktop shell in two mod
 ## Related
 
 - [Desktop shell](desktop-shell.md)
+- [Workspace project](project.md)
 - [Plugins](plugins.md)

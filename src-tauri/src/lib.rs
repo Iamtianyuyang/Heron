@@ -66,8 +66,17 @@ pub fn export_bindings() {
             commands::get_settings,
             commands::update_settings,
             commands::check_python_env,
+            commands::open_project,
+            commands::open_project_at,
+            commands::open_example_project,
+            commands::get_open_project,
+            commands::close_project,
+            commands::get_project_tree,
+            commands::read_project_file,
+            commands::list_recent_projects,
             commands::run_agent,
             commands::run_agent_acp,
+            commands::run_project_agent_acp,
             commands::cancel_agent_acp,
             commands::respond_agent_permission,
             commands::export_artifact,
@@ -137,13 +146,27 @@ pub fn run() {
             commands::get_settings,
             commands::update_settings,
             commands::check_python_env,
+            commands::open_project,
+            commands::open_project_at,
+            commands::open_example_project,
+            commands::get_open_project,
+            commands::close_project,
+            commands::get_project_tree,
+            commands::read_project_file,
+            commands::list_recent_projects,
             commands::run_agent,
             commands::run_agent_acp,
+            commands::run_project_agent_acp,
             commands::cancel_agent_acp,
             commands::respond_agent_permission,
             commands::export_artifact,
             commands::confirm_close
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running Heron");
+        .build(tauri::generate_context!())
+        .expect("error while building Heron")
+        .run(|app, event| {
+            if let tauri::RunEvent::Exit = event {
+                let _ = app.state::<AppState>().close_project();
+            }
+        });
 }

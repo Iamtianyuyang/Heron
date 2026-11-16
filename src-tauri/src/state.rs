@@ -1,12 +1,18 @@
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::fs::{self, OpenOptions};
+use std::io::Write;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use heron_store::Database;
 use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Default, Serialize, Deserialize)]
+const RECENT_PROJECT_LIMIT: usize = 10;
+const PROJECT_LOCK_FILE: &str = ".heron.lock";
+
+#[derive(Debug, Default, Clone, Serialize, Deserialize)]
 struct StoredConfig {
     #[serde(default)]
     python: Option<String>,
@@ -14,14 +20,157 @@ struct StoredConfig {
     agent_program: Option<String>,
     #[serde(default)]
     agent_args: Vec<String>,
+    #[serde(default)]
+    recent_projects: Vec<RecentProject>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RecentProject {
+    pub root: String,
+    pub name: String,
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct ProjectLockRecord {
+    machine: String,
+    pid: u32,
+    started_at: u64,
+}
+
+struct ProjectLock {
+    path: PathBuf,
+    record: ProjectLockRecord,
+}
+
+impl ProjectLock {
+    fn acquire(root: &Path) -> Result<Self, String> {
+        let path = root.join(PROJECT_LOCK_FILE);
+        let record = ProjectLockRecord {
+            machine: machine_name(),
+            pid: std::process::id(),
+            started_at: unix_now(),
+        };
+        for attempt in 0..2 {
+            match OpenOptions::new().write(true).create_new(true).open(&path) {
+                Ok(mut file) => {
+                    let bytes = serde_json::to_vec_pretty(&record)
+                        .map_err(|error| format!("无法序列化项目锁: {error}"))?;
+                    if let Err(error) = file.write_all(&bytes) {
+                        let _ = fs::remove_file(&path);
+                        return Err(format!("无法写入项目锁: {error}"));
+                    }
+                    return Ok(Self { path, record });
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                    let existing = read_lock(&path)?;
+                    let stale =
+                        existing.machine == record.machine && !process_is_running(existing.pid);
+                    if !stale {
+                        return Err(format!(
+                            "项目已被锁定：机器 {}，进程 {}，开始于 {}。确认没有其他 Heron 在写该项目后再处理 {}",
+                            existing.machine,
+                            existing.pid,
+                            existing.started_at,
+                            display_path(&path)
+                        ));
+                    }
+                    if attempt == 0 {
+                        fs::remove_file(&path)
+                            .map_err(|error| format!("无法清理失效的项目锁: {error}"))?;
+                        continue;
+                    }
+                    return Err("项目锁在获取过程中被其他进程占用".to_string());
+                }
+                Err(error) => return Err(format!("无法创建项目锁: {error}")),
+            }
+        }
+        unreachable!()
+    }
+}
+
+impl Drop for ProjectLock {
+    fn drop(&mut self) {
+        let Ok(bytes) = fs::read(&self.path) else {
+            return;
+        };
+        let Ok(existing) = serde_json::from_slice::<ProjectLockRecord>(&bytes) else {
+            return;
+        };
+        if existing == self.record {
+            let _ = fs::remove_file(&self.path);
+        }
+    }
+}
+
+fn read_lock(path: &Path) -> Result<ProjectLockRecord, String> {
+    let bytes = fs::read(path).map_err(|error| format!("无法读取项目锁: {error}"))?;
+    serde_json::from_slice(&bytes).map_err(|_| {
+        format!(
+            "项目锁文件 {} 无法解析；确认没有其他 Heron 在使用该项目后删除它",
+            display_path(path)
+        )
+    })
+}
+
+fn machine_name() -> String {
+    std::env::var("COMPUTERNAME")
+        .or_else(|_| std::env::var("HOSTNAME"))
+        .unwrap_or_else(|_| "unknown".to_string())
+}
+
+fn unix_now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_secs())
+        .unwrap_or(0)
+}
+
+#[cfg(windows)]
+fn process_is_running(pid: u32) -> bool {
+    let Ok(output) = std::process::Command::new("tasklist")
+        .arg("/FI")
+        .arg(format!("PID eq {pid}"))
+        .arg("/NH")
+        .arg("/FO")
+        .arg("CSV")
+        .output()
+    else {
+        return true;
+    };
+    if !output.status.success() {
+        return true;
+    }
+    let pid = pid.to_string();
+    String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .any(|line| line.split(',').any(|field| field.trim_matches('"') == pid))
+}
+
+#[cfg(not(windows))]
+fn process_is_running(_pid: u32) -> bool {
+    true
+}
+
+pub(crate) fn display_path(path: &Path) -> String {
+    let text = path.display().to_string();
+    if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
+        format!(r"\\{rest}")
+    } else {
+        text.strip_prefix(r"\\?\").unwrap_or(&text).to_string()
+    }
+}
+
+struct ProjectSession {
+    root: PathBuf,
+    _lock: ProjectLock,
 }
 
 pub struct AppState {
     pub data_dir: PathBuf,
     pub plugins_root: PathBuf,
     pub config_path: PathBuf,
-    python: Mutex<Option<PathBuf>>,
-    agent: Mutex<(Option<PathBuf>, Vec<String>)>,
+    config: Mutex<StoredConfig>,
+    project: Mutex<Option<ProjectSession>>,
     pub db: Database,
     pub(crate) gate: Arc<Mutex<()>>,
     pub(crate) cancel: Arc<Mutex<HashMap<String, Arc<AtomicBool>>>>,
@@ -39,27 +188,30 @@ impl AppState {
         std::fs::create_dir_all(&data_dir).map_err(|error| error.to_string())?;
         std::fs::create_dir_all(&plugins_root).map_err(|error| error.to_string())?;
         let config_path = data_dir.join("config.json");
-        let stored = std::fs::read_to_string(&config_path)
+        let mut config = std::fs::read_to_string(&config_path)
             .ok()
             .and_then(|text| serde_json::from_str::<StoredConfig>(&text).ok())
             .unwrap_or_default();
-        let python = stored
-            .python
-            .map(PathBuf::from)
-            .or(python)
-            .filter(|path| path.is_file());
-        let agent_program = stored
+        config.python = match config.python.take() {
+            Some(value) => Some(PathBuf::from(value)),
+            None => python,
+        }
+        .filter(|path| path.is_file())
+        .map(|path| path.display().to_string());
+        config.agent_program = config
             .agent_program
+            .take()
             .map(PathBuf::from)
-            .filter(|path| path.is_file());
+            .filter(|path| path.is_file())
+            .map(|path| path.display().to_string());
         let db = Database::open(data_dir.join("heron.db"))?;
         db.interrupt_active()?;
         Ok(Self {
             data_dir,
             plugins_root,
             config_path,
-            python: Mutex::new(python),
-            agent: Mutex::new((agent_program, stored.agent_args)),
+            config: Mutex::new(config),
+            project: Mutex::new(None),
             db,
             gate: Arc::new(Mutex::new(())),
             cancel: Arc::new(Mutex::new(HashMap::new())),
@@ -76,14 +228,84 @@ impl AppState {
             .unwrap_or(false)
     }
 
+    pub fn project_root(&self) -> Option<PathBuf> {
+        self.project
+            .lock()
+            .ok()
+            .and_then(|guard| guard.as_ref().map(|session| session.root.clone()))
+    }
+
+    pub fn open_project(&self, root: PathBuf, name: &str) -> Result<(), String> {
+        let mut guard = self
+            .project
+            .lock()
+            .map_err(|_| "project lock poisoned".to_string())?;
+        if guard.as_ref().is_some_and(|session| session.root == root) {
+            drop(guard);
+            let _ = self.record_recent(&root, name);
+            return Ok(());
+        }
+        let lock = ProjectLock::acquire(&root)?;
+        let previous = guard.replace(ProjectSession {
+            root: root.clone(),
+            _lock: lock,
+        });
+        drop(guard);
+        drop(previous);
+        let _ = self.record_recent(&root, name);
+        Ok(())
+    }
+
+    pub fn close_project(&self) -> Result<(), String> {
+        let session = self
+            .project
+            .lock()
+            .map_err(|_| "project lock poisoned".to_string())?
+            .take();
+        drop(session);
+        Ok(())
+    }
+
+    pub fn recent_projects(&self) -> Vec<RecentProject> {
+        self.config
+            .lock()
+            .map(|config| config.recent_projects.clone())
+            .unwrap_or_default()
+    }
+
+    fn record_recent(&self, root: &Path, name: &str) -> Result<(), String> {
+        let root = display_path(root);
+        let name = name.trim().to_string();
+        self.update_config(|config| {
+            config.recent_projects.retain(|entry| entry.root != root);
+            config.recent_projects.insert(
+                0,
+                RecentProject {
+                    root: root.clone(),
+                    name,
+                },
+            );
+            config.recent_projects.truncate(RECENT_PROJECT_LIMIT);
+        })
+    }
+
     pub fn python_path(&self) -> Option<PathBuf> {
-        self.python.lock().ok().and_then(|guard| guard.clone())
+        self.config
+            .lock()
+            .ok()
+            .and_then(|config| config.python.clone())
+            .map(PathBuf::from)
     }
 
     pub fn agent_config(&self) -> (Option<PathBuf>, Vec<String>) {
-        self.agent
+        self.config
             .lock()
-            .map(|guard| guard.clone())
+            .map(|config| {
+                (
+                    config.agent_program.clone().map(PathBuf::from),
+                    config.agent_args.clone(),
+                )
+            })
             .unwrap_or((None, Vec::new()))
     }
 
@@ -108,21 +330,11 @@ impl AppState {
             .map(|arg| arg.trim().to_string())
             .filter(|arg| !arg.is_empty())
             .collect();
-        let stored = StoredConfig {
-            python: self.python_path().map(|path| path.display().to_string()),
-            agent_program: path.as_ref().map(|path| path.display().to_string()),
-            agent_args: args.clone(),
-        };
-        std::fs::write(
-            &self.config_path,
-            serde_json::to_vec_pretty(&stored).map_err(|error| error.to_string())?,
-        )
-        .map_err(|error| error.to_string())?;
-        *self
-            .agent
-            .lock()
-            .map_err(|_| "settings lock poisoned".to_string())? = (path, args);
-        Ok(())
+        let program = path.map(|path| path.display().to_string());
+        self.update_config(|config| {
+            config.agent_program = program;
+            config.agent_args = args;
+        })
     }
 
     pub fn set_python(&self, python: Option<String>) -> Result<(), String> {
@@ -136,21 +348,126 @@ impl AppState {
             }
             _ => None,
         };
-        let (agent_program, agent_args) = self.agent_config();
-        let stored = StoredConfig {
-            python: path.as_ref().map(|path| path.display().to_string()),
-            agent_program: agent_program.map(|value| value.display().to_string()),
-            agent_args,
-        };
+        self.update_config(|config| config.python = path.map(|path| path.display().to_string()))
+    }
+
+    fn update_config(&self, update: impl FnOnce(&mut StoredConfig)) -> Result<(), String> {
+        let mut guard = self
+            .config
+            .lock()
+            .map_err(|_| "settings lock poisoned".to_string())?;
+        let mut next = guard.clone();
+        update(&mut next);
         std::fs::write(
             &self.config_path,
-            serde_json::to_vec_pretty(&stored).map_err(|error| error.to_string())?,
+            serde_json::to_vec_pretty(&next).map_err(|error| error.to_string())?,
         )
         .map_err(|error| error.to_string())?;
-        *self
-            .python
-            .lock()
-            .map_err(|_| "settings lock poisoned".to_string())? = path;
+        *guard = next;
         Ok(())
+    }
+}
+
+impl Drop for AppState {
+    fn drop(&mut self) {
+        if let Ok(session) = self.project.get_mut() {
+            session.take();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn open_state(data: &Path) -> AppState {
+        AppState::new(data.to_path_buf(), data.join("plugins"), None).unwrap()
+    }
+
+    fn project_dir(temp: &Path, name: &str) -> PathBuf {
+        let project = temp.join(name);
+        fs::create_dir_all(&project).unwrap();
+        project
+    }
+
+    #[test]
+    fn holds_and_releases_project_lock() {
+        let temp = tempfile::tempdir().unwrap();
+        let project = project_dir(temp.path(), "project");
+        let lock_path = project.join(PROJECT_LOCK_FILE);
+        let first = open_state(&temp.path().join("data"));
+        first.open_project(project.clone(), "Demo").unwrap();
+        let record: ProjectLockRecord =
+            serde_json::from_slice(&fs::read(&lock_path).unwrap()).unwrap();
+        assert_eq!(record.machine, machine_name());
+        assert_eq!(record.pid, std::process::id());
+        assert!(record.started_at > 0);
+
+        let second = open_state(&temp.path().join("other-data"));
+        assert!(second.open_project(project.clone(), "Demo").is_err());
+
+        first.close_project().unwrap();
+        assert!(!lock_path.exists());
+        assert!(second.open_project(project, "Demo").is_ok());
+        drop(second);
+        assert!(!lock_path.exists());
+    }
+
+    #[test]
+    fn releases_the_previous_project_when_switching() {
+        let temp = tempfile::tempdir().unwrap();
+        let first = project_dir(temp.path(), "first");
+        let second = project_dir(temp.path(), "second");
+        let state = open_state(&temp.path().join("data"));
+        state.open_project(first.clone(), "First").unwrap();
+        state.open_project(second.clone(), "Second").unwrap();
+        assert!(!first.join(PROJECT_LOCK_FILE).exists());
+        assert!(second.join(PROJECT_LOCK_FILE).exists());
+        assert_eq!(state.project_root(), Some(second));
+    }
+
+    #[test]
+    fn refuses_foreign_and_malformed_locks() {
+        let temp = tempfile::tempdir().unwrap();
+        let project = project_dir(temp.path(), "project");
+        let lock_path = project.join(PROJECT_LOCK_FILE);
+        let foreign = ProjectLockRecord {
+            machine: format!("{}-other", machine_name()),
+            pid: 1,
+            started_at: 1,
+        };
+        fs::write(&lock_path, serde_json::to_vec(&foreign).unwrap()).unwrap();
+        let state = open_state(&temp.path().join("data"));
+        let error = state.open_project(project.clone(), "Demo").unwrap_err();
+        assert!(error.contains("项目已被锁定"));
+
+        fs::write(&lock_path, "{").unwrap();
+        assert!(state.open_project(project, "Demo").is_err());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn takes_over_a_lock_from_a_dead_process() {
+        let temp = tempfile::tempdir().unwrap();
+        let project = project_dir(temp.path(), "project");
+        let lock_path = project.join(PROJECT_LOCK_FILE);
+        let mut child = std::process::Command::new("cmd")
+            .args(["/C", "exit"])
+            .spawn()
+            .unwrap();
+        let dead_pid = child.id();
+        child.wait().unwrap();
+        let stale = ProjectLockRecord {
+            machine: machine_name(),
+            pid: dead_pid,
+            started_at: 1,
+        };
+        fs::write(&lock_path, serde_json::to_vec(&stale).unwrap()).unwrap();
+        let state = open_state(&temp.path().join("data"));
+        state.open_project(project, "Demo").unwrap();
+        let record: ProjectLockRecord =
+            serde_json::from_slice(&fs::read(&lock_path).unwrap()).unwrap();
+        assert_eq!(record.pid, std::process::id());
+        assert!(record.started_at > stale.started_at);
     }
 }

@@ -4,6 +4,7 @@ These pages describe current backend responsibilities, runtime paths, state, and
 
 | Subsystem | Reference |
 | --- | --- |
+| Workspace project opening, file tree, text reading, recent projects, write lock | [Workspace project](project.md) |
 | Plugin discovery, manifests, validation, and read commands | [Plugins](plugins.md) |
 | Python and C-family symbol indexing, evidence links, stable IDs | [Indexing](indexing.md) |
 | Run lifecycle, Runner contract, cancellation, validation | [Execution](execution.md) |

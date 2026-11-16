@@ -15,6 +15,7 @@ Frontend (to be rebuilt) → Tauri commands → src-tauri → heron-index / hero
 - `heron-exec` launches a single Runner subprocess and manages timeouts, cancellation, and result validation; `heron-store` handles state persistence.
 - `heron-store` maintains SQLite data, plugin revisions (Git or content hashes), artifact hashes, and export verification.
 - `src-tauri` handles command adaptation, state assembly, single-instance behavior, dialogs, and close interception.
+- `src-tauri` also owns the open-project session: it validates `project.yaml`, reads the project tree and text files, records recent projects, and holds `.heron.lock` in the project root.
 - `heron-network` starts a Go sidecar on demand and exchanges JSON lines over standard input and output. The sidecar queries the Skills and MCP markets and installs GitHub skills at explicit commit IDs.
 
 ## Run lifecycle
@@ -25,7 +26,12 @@ Frontend (to be rebuilt) → Tauri commands → src-tauri → heron-index / hero
 4. The platform evaluates `validation_status` separately against `validation.checks`, and displays it separately from the execution status.
 5. On startup, `running` runs become `interrupted` and `queued` runs resume automatically. Closing the window during a run requires confirmation.
 
+## Project workspace
+
+An existing project folder opens one at a time through its `project.yaml` (schema `0.1`). Heron validates the manifest, reads the file tree and UTF-8 text files read-only, records the folder in the recent list, and holds a write lock for the session. Creating or importing projects, editing, run registration, and theory associations are not implemented. See [Workspace project](subsystems/project.md).
+
 ## Data
 
-- The application data directory contains `config.json`, `heron.db`, and `runs/`; use `HERON_DATA_DIR` to isolate development data.
+- The application data directory contains `config.json` (Python and agent settings plus recent projects), `heron.db`, and `runs/`; use `HERON_DATA_DIR` to isolate development data.
+- The open project retains `.heron.lock` in its root while Heron owns it; the file is removed on close and is not project content.
 - The Go sidecar stores installed GitHub skills and its JSON library record under `library/`. Skill installations require an explicit commit and remain separate for each repository, path, and commit. Project-level enablement and MCP installation are not yet implemented.

@@ -1,0 +1,435 @@
+use std::fs;
+use std::path::{Component, Path, PathBuf};
+
+use heron_domain::project::{parse_project_manifest, PROJECT_DIRS};
+
+use crate::state::{display_path, AppState};
+
+const MAX_ENTRIES: usize = 4000;
+const MAX_DEPTH: usize = 8;
+const MAX_FILE_BYTES: u64 = 2 * 1024 * 1024;
+const MAX_MANIFEST_BYTES: u64 = 64 * 1024;
+const SKIP_DIRS: &[&str] = &[
+    ".git",
+    "node_modules",
+    "__pycache__",
+    ".venv",
+    ".uv",
+    "target",
+    ".idea",
+    ".vscode",
+    "dist",
+];
+const TEXT_EXTENSIONS: &[&str] = &[
+    "py", "pyi", "md", "markdown", "txt", "yaml", "yml", "json", "toml", "cfg", "ini", "c", "h",
+    "cc", "cpp", "cxx", "hpp", "cu", "cuh", "go", "rs", "ts", "tsx", "js", "jsx", "css", "html",
+    "tex", "bib", "csv", "sql", "sh", "ps1", "bat",
+];
+
+#[derive(Debug, Clone, serde::Serialize, specta::Type)]
+pub struct ProjectView {
+    pub name: String,
+    pub description: Option<String>,
+    pub root: String,
+    pub branch: Option<String>,
+    pub revision: Option<String>,
+    pub dirty: bool,
+    pub missing_dirs: Vec<String>,
+}
+
+#[derive(Debug, Clone, serde::Serialize, specta::Type)]
+pub struct ProjectEntry {
+    pub path: String,
+    pub kind: String,
+    pub size: Option<f64>,
+}
+
+#[derive(Debug, Clone, serde::Serialize, specta::Type)]
+pub struct ProjectTree {
+    pub entries: Vec<ProjectEntry>,
+    pub truncated: bool,
+}
+
+#[derive(Debug, Clone, serde::Serialize, specta::Type)]
+pub struct ProjectFile {
+    pub path: String,
+    pub content: String,
+}
+
+#[derive(Debug, Clone, serde::Serialize, specta::Type)]
+pub struct RecentProjectView {
+    pub root: String,
+    pub name: String,
+    pub available: bool,
+}
+
+pub fn open_at(state: &AppState, root: &Path) -> Result<ProjectView, String> {
+    let canonical = root
+        .canonicalize()
+        .map_err(|_| format!("项目目录不可用: {}", root.display()))?;
+    if !canonical.is_dir() {
+        return Err("请选择一个项目文件夹".to_string());
+    }
+    let view = view_for(&canonical)?;
+    state.open_project(canonical, &view.name)?;
+    Ok(view)
+}
+
+pub fn current(state: &AppState) -> Result<Option<ProjectView>, String> {
+    let Some(root) = state.project_root() else {
+        return Ok(None);
+    };
+    match view_for(&root) {
+        Ok(view) => Ok(Some(view)),
+        Err(error) => {
+            state.close_project()?;
+            Err(error)
+        }
+    }
+}
+
+pub fn recent(state: &AppState) -> Vec<RecentProjectView> {
+    state
+        .recent_projects()
+        .into_iter()
+        .map(|entry| RecentProjectView {
+            available: Path::new(&entry.root).join("project.yaml").is_file(),
+            root: entry.root,
+            name: entry.name,
+        })
+        .collect()
+}
+
+pub fn tree(state: &AppState) -> Result<ProjectTree, String> {
+    let root = require_root(state)?;
+    let mut entries = Vec::new();
+    let mut truncated = false;
+    walk(&root, &root, 0, &mut entries, &mut truncated);
+    Ok(ProjectTree { entries, truncated })
+}
+
+pub fn read_file(state: &AppState, relative_path: &str) -> Result<ProjectFile, String> {
+    let root = require_root(state)?;
+    if !heron_domain::is_safe_relative(relative_path) {
+        return Err("文件路径必须是项目内的相对路径".to_string());
+    }
+    let path = root
+        .join(relative_path)
+        .canonicalize()
+        .map_err(|_| format!("文件不存在: {relative_path}"))?;
+    if !path.starts_with(&root) {
+        return Err("文件路径越出了项目目录".to_string());
+    }
+    let metadata = fs::metadata(&path).map_err(|error| error.to_string())?;
+    if !metadata.is_file() {
+        return Err("只能读取文件".to_string());
+    }
+    if metadata.len() > MAX_FILE_BYTES {
+        return Err("文件超过 2 MiB，暂不在阅读器中打开".to_string());
+    }
+    let extension = path
+        .extension()
+        .and_then(|value| value.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    if !TEXT_EXTENSIONS.contains(&extension.as_str()) {
+        return Err(format!(
+            "`.{extension}` 文件暂不支持文本预览；PDF 与数据文件阅读尚未接入"
+        ));
+    }
+    let content =
+        fs::read_to_string(&path).map_err(|_| "文件不是 UTF-8 文本，暂不支持预览".to_string())?;
+    Ok(ProjectFile {
+        path: relative_path.to_string(),
+        content,
+    })
+}
+
+fn require_root(state: &AppState) -> Result<PathBuf, String> {
+    state
+        .project_root()
+        .ok_or_else(|| "请先打开一个项目".to_string())
+}
+
+fn view_for(root: &Path) -> Result<ProjectView, String> {
+    let manifest_path = root.join("project.yaml");
+    let metadata = fs::metadata(&manifest_path)
+        .map_err(|_| "所选文件夹缺少 project.yaml，不是 Heron 项目".to_string())?;
+    if metadata.len() > MAX_MANIFEST_BYTES {
+        return Err("project.yaml 超过 64 KiB".to_string());
+    }
+    let text = fs::read_to_string(&manifest_path)
+        .map_err(|error| format!("无法读取 project.yaml: {error}"))?;
+    let manifest = parse_project_manifest(&text)?;
+    let missing_dirs = PROJECT_DIRS
+        .iter()
+        .filter(|name| !root.join(name).is_dir())
+        .map(|name| name.to_string())
+        .collect();
+    let (branch, revision, dirty) = git_state(root);
+    Ok(ProjectView {
+        name: manifest.name.trim().to_string(),
+        description: manifest
+            .description
+            .map(|value| value.trim().to_string())
+            .filter(|value| !value.is_empty()),
+        root: display_path(root),
+        branch,
+        revision,
+        dirty,
+        missing_dirs,
+    })
+}
+
+fn git_state(root: &Path) -> (Option<String>, Option<String>, bool) {
+    let Some(top) = git(root, &["rev-parse", "--show-toplevel"]) else {
+        return (None, None, false);
+    };
+    let Ok(top) = PathBuf::from(top).canonicalize() else {
+        return (None, None, false);
+    };
+    if top != root {
+        // A nested project inside another repository is not committed separately.
+        return (None, None, false);
+    }
+    let branch = git(root, &["rev-parse", "--abbrev-ref", "HEAD"]).filter(|name| name != "HEAD");
+    let revision = git(root, &["rev-parse", "--short", "HEAD"]);
+    let dirty = git(root, &["status", "--porcelain", "--untracked-files=no"])
+        .is_some_and(|status| !status.is_empty());
+    (branch, revision, dirty)
+}
+
+fn git(root: &Path, args: &[&str]) -> Option<String> {
+    let output = std::process::Command::new("git")
+        .arg("-C")
+        .arg(root)
+        .args(args)
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    Some(String::from_utf8_lossy(&output.stdout).trim().to_string())
+}
+
+fn walk(
+    root: &Path,
+    dir: &Path,
+    depth: usize,
+    entries: &mut Vec<ProjectEntry>,
+    truncated: &mut bool,
+) {
+    let Ok(read) = fs::read_dir(dir) else {
+        return;
+    };
+    let mut children: Vec<_> = read.filter_map(|entry| entry.ok()).collect();
+    children.sort_by(|left, right| {
+        let left_dir = left.file_type().map(|kind| kind.is_dir()).unwrap_or(false);
+        let right_dir = right.file_type().map(|kind| kind.is_dir()).unwrap_or(false);
+        right_dir.cmp(&left_dir).then_with(|| {
+            left.file_name()
+                .to_string_lossy()
+                .to_lowercase()
+                .cmp(&right.file_name().to_string_lossy().to_lowercase())
+        })
+    });
+    for entry in children {
+        if entries.len() >= MAX_ENTRIES {
+            *truncated = true;
+            return;
+        }
+        let name = entry.file_name().to_string_lossy().to_string();
+        if name.starts_with('.') {
+            continue;
+        }
+        let Ok(kind) = entry.file_type() else {
+            continue;
+        };
+        if kind.is_symlink() {
+            continue;
+        }
+        let path = entry.path();
+        if kind.is_dir() {
+            if SKIP_DIRS.contains(&name.as_str()) {
+                continue;
+            }
+            entries.push(ProjectEntry {
+                path: relative(root, &path),
+                kind: "dir".to_string(),
+                size: None,
+            });
+            if depth + 1 >= MAX_DEPTH {
+                *truncated = true;
+            } else {
+                walk(root, &path, depth + 1, entries, truncated);
+            }
+        } else if kind.is_file() {
+            entries.push(ProjectEntry {
+                path: relative(root, &path),
+                kind: "file".to_string(),
+                size: entry.metadata().ok().map(|meta| meta.len() as f64),
+            });
+        }
+    }
+}
+
+fn relative(root: &Path, path: &Path) -> String {
+    path.strip_prefix(root)
+        .unwrap_or(path)
+        .components()
+        .filter_map(|component| match component {
+            Component::Normal(value) => Some(value.to_string_lossy().to_string()),
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn write_project(root: &Path) {
+        fs::create_dir_all(root.join("code/tests")).unwrap();
+        fs::create_dir_all(root.join("theory")).unwrap();
+        fs::create_dir_all(root.join("papers")).unwrap();
+        fs::write(
+            root.join("project.yaml"),
+            "schema_version: \"0.1\"\nname: Demo Project\ndescription: A test project.\n",
+        )
+        .unwrap();
+        fs::write(root.join("code/demo.py"), "def solve():\n    return 1\n").unwrap();
+        fs::write(
+            root.join("code/tests/test_demo.py"),
+            "def test_demo():\n    pass\n",
+        )
+        .unwrap();
+        fs::write(root.join("theory/demo.md"), "# Demo theory\n").unwrap();
+        fs::write(root.join("paper.pdf"), "%PDF-1.4").unwrap();
+    }
+
+    fn open_state(data: &Path) -> AppState {
+        AppState::new(data.join(".data"), data.join(".plugins"), None).unwrap()
+    }
+
+    fn canonical_text(root: &Path) -> String {
+        display_path(&root.canonicalize().unwrap())
+    }
+
+    #[test]
+    fn opens_lists_and_reads_a_project() {
+        let temp = tempfile::tempdir().unwrap();
+        write_project(temp.path());
+        let state = open_state(temp.path());
+        let view = open_at(&state, temp.path()).unwrap();
+        assert_eq!(view.name, "Demo Project");
+        assert_eq!(view.missing_dirs.len(), 3);
+        assert!(view.branch.is_none());
+        let tree = tree(&state).unwrap();
+        assert!(tree
+            .entries
+            .iter()
+            .any(|entry| entry.path == "code/demo.py" && entry.kind == "file"));
+        assert!(tree
+            .entries
+            .iter()
+            .any(|entry| entry.path == "code/tests/test_demo.py"));
+        let file = read_file(&state, "code/demo.py").unwrap();
+        assert!(file.content.contains("def solve"));
+        assert!(read_file(&state, "paper.pdf").is_err());
+        assert!(read_file(&state, "../Cargo.toml").is_err());
+        assert!(read_file(&state, "code/missing.py").is_err());
+    }
+
+    #[test]
+    fn rejects_folders_without_a_manifest() {
+        let temp = tempfile::tempdir().unwrap();
+        let state = open_state(temp.path());
+        assert!(open_at(&state, temp.path()).is_err());
+        assert!(tree(&state).is_err());
+    }
+
+    #[test]
+    fn hides_runtime_and_private_entries() {
+        let temp = tempfile::tempdir().unwrap();
+        write_project(temp.path());
+        fs::create_dir_all(temp.path().join("code/__pycache__")).unwrap();
+        fs::write(temp.path().join("code/__pycache__/demo.pyc"), "x").unwrap();
+        fs::write(temp.path().join(".env"), "secret").unwrap();
+        let state = open_state(temp.path());
+        open_at(&state, temp.path()).unwrap();
+        let tree = tree(&state).unwrap();
+        assert!(!tree
+            .entries
+            .iter()
+            .any(|entry| entry.path.contains("__pycache__")));
+        assert!(!tree.entries.iter().any(|entry| entry.path == ".env"));
+        assert!(!tree.entries.iter().any(|entry| entry.path == ".heron.lock"));
+    }
+
+    #[test]
+    fn reports_a_project_owned_repository() {
+        let temp = tempfile::tempdir().unwrap();
+        write_project(temp.path());
+        let run = |args: &[&str]| {
+            let status = std::process::Command::new("git")
+                .arg("-C")
+                .arg(temp.path())
+                .args(args)
+                .status()
+                .unwrap();
+            assert!(status.success());
+        };
+        run(&["init"]);
+        run(&["config", "user.email", "test@example.com"]);
+        run(&["config", "user.name", "Test"]);
+        run(&["add", "project.yaml", "code", "theory", "papers"]);
+        run(&["commit", "-m", "init"]);
+        let state = open_state(temp.path());
+        let view = open_at(&state, temp.path()).unwrap();
+        assert!(view.branch.is_some());
+        assert!(view.revision.is_some());
+        assert!(!view.dirty);
+    }
+
+    #[test]
+    fn records_recent_projects_in_order() {
+        let temp = tempfile::tempdir().unwrap();
+        let first = temp.path().join("first");
+        let second = temp.path().join("second");
+        write_project(&first);
+        write_project(&second);
+        let second_text = canonical_text(&second);
+        let first_text = canonical_text(&first);
+        let data = temp.path().join("runtime");
+        {
+            let state = open_state(&data);
+            open_at(&state, &first).unwrap();
+        }
+        {
+            let state = open_state(&data);
+            open_at(&state, &second).unwrap();
+        }
+        let state = open_state(&data);
+        let opened = recent(&state);
+        assert_eq!(opened.len(), 2);
+        assert_eq!(opened[0].root, second_text);
+        assert_eq!(opened[1].root, first_text);
+        assert!(opened.iter().all(|entry| entry.available));
+
+        open_at(&state, &first).unwrap();
+        let opened = recent(&state);
+        assert_eq!(opened.len(), 2);
+        assert_eq!(opened[0].root, first_text);
+
+        fs::remove_dir_all(&second).unwrap();
+        let opened = recent(&state);
+        assert!(
+            !opened
+                .iter()
+                .find(|entry| entry.root == second_text)
+                .unwrap()
+                .available
+        );
+    }
+}
