@@ -13,6 +13,7 @@ Frontend (to be rebuilt) → Tauri commands → src-tauri → heron-index / hero
 - `heron-exec` launches a single Runner subprocess and manages timeouts, cancellation, and result validation; `heron-store` handles state persistence.
 - `heron-store` maintains SQLite data, plugin revisions (Git or content hashes), artifact hashes, and export verification.
 - `src-tauri` handles command adaptation, state assembly, single-instance behavior, dialogs, and close interception.
+- `heron-network` starts a Go sidecar on demand and exchanges JSON lines over standard input and output. The sidecar queries the Skills and MCP markets and installs GitHub skills at explicit commit IDs.
 
 ## Run lifecycle
 
@@ -25,3 +26,4 @@ Frontend (to be rebuilt) → Tauri commands → src-tauri → heron-index / hero
 ## Data
 
 - The application data directory contains `config.json`, `heron.db`, and `runs/`; use `HERON_DATA_DIR` to isolate development data.
+- The Go sidecar stores installed GitHub skills and its JSON library record under `library/`. Skill installations require an explicit commit and remain separate for each repository, path, and commit. Project-level enablement and MCP installation are not yet implemented.

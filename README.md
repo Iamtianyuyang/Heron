@@ -8,6 +8,7 @@ Heron is a local-first desktop application for understanding scientific code and
 
 - Windows 10/11 (x64), with the WebView2 runtime
 - Rust 1.99 (`x86_64-pc-windows-msvc`) and MSVC Build Tools
+- Go 1.26 or later on PATH; the Tauri build compiles the network sidecar
 - Node.js 24 and npm
 - A user-provided Python interpreter with NumPy and Matplotlib for scientific experiments; the platform does not bundle one
 

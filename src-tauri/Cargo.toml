@@ -23,6 +23,7 @@ heron-index = { path = "../crates/heron-index" }
 heron-store = { path = "../crates/heron-store" }
 heron-exec = { path = "../crates/heron-exec" }
 heron-agent = { path = "../crates/heron-agent" }
+heron-network = { path = "../crates/heron-network" }
 base64 = "0.22"
 tauri-plugin-single-instance = "2"
 tauri-plugin-dialog = "2"

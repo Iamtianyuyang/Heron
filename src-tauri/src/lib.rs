@@ -45,6 +45,10 @@ pub fn export_bindings() {
     tauri_specta::Builder::<tauri::Wry>::new()
         .commands(tauri_specta::collect_commands![
             get_app_info,
+            commands::search_skills_market,
+            commands::search_mcp_market,
+            commands::list_library,
+            commands::install_library_skill,
             commands::list_plugins,
             commands::get_plugin,
             commands::get_plugin_symbols,
@@ -112,6 +116,10 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             get_app_info,
+            commands::search_skills_market,
+            commands::search_mcp_market,
+            commands::list_library,
+            commands::install_library_skill,
             commands::list_plugins,
             commands::get_plugin,
             commands::get_plugin_symbols,
