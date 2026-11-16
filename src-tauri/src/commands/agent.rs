@@ -1,4 +1,5 @@
 use std::io::Read;
+use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -89,8 +90,6 @@ pub async fn run_acp(
     prompt: &str,
     on_event: Option<tauri::ipc::Channel<AgentEvent>>,
 ) -> Result<AgentAcpView, String> {
-    let (program, args) = state.agent_config();
-    let program = program.ok_or_else(|| "请先在设置中配置 ACP 适配器程序与参数".to_string())?;
     let cwd = match plugin_id {
         Some(plugin_id) => {
             let report = discover(&state.plugins_root)?;
@@ -103,6 +102,28 @@ pub async fn run_acp(
         }
         None => state.data_dir.clone(),
     };
+    run_acp_at(state, cwd, prompt, on_event).await
+}
+
+pub async fn run_project_acp(
+    state: &AppState,
+    prompt: &str,
+    on_event: Option<tauri::ipc::Channel<AgentEvent>>,
+) -> Result<AgentAcpView, String> {
+    let cwd = state
+        .project_root()
+        .ok_or_else(|| "请先打开一个项目".to_string())?;
+    run_acp_at(state, cwd, prompt, on_event).await
+}
+
+async fn run_acp_at(
+    state: &AppState,
+    cwd: PathBuf,
+    prompt: &str,
+    on_event: Option<tauri::ipc::Channel<AgentEvent>>,
+) -> Result<AgentAcpView, String> {
+    let (program, args) = state.agent_config();
+    let program = program.ok_or_else(|| "请先在设置中配置 ACP 适配器程序与参数".to_string())?;
     let cancel = Arc::new(AtomicBool::new(false));
     {
         let mut active = state
@@ -375,5 +396,35 @@ print(f"echo:{prompt}")
         let outcome = handle.join().unwrap().unwrap();
         assert_eq!(outcome.text, "permission: allow_once");
         assert_eq!(outcome.changes.len(), 1);
+    }
+
+    #[test]
+    fn runs_project_session_inside_the_open_project() {
+        const FAKE: &str =
+            include_str!("../../../crates/heron-agent/tests/fixtures/fake_acp_agent.py");
+        let temp = tempfile::tempdir().unwrap();
+        let project = temp.path().join("project");
+        std::fs::create_dir_all(&project).unwrap();
+        std::fs::write(
+            project.join("project.yaml"),
+            "schema_version: \"0.1\"\nname: Demo\n",
+        )
+        .unwrap();
+        let script = temp.path().join("fake_acp_agent.py");
+        std::fs::write(&script, FAKE).unwrap();
+        let state =
+            AppState::new(temp.path().join("data"), temp.path().join("plugins"), None).unwrap();
+        state.set_project(Some(project)).unwrap();
+        state
+            .set_agent(
+                Some(python().display().to_string()),
+                vec![script.display().to_string()],
+            )
+            .unwrap();
+        let outcome =
+            tauri::async_runtime::block_on(run_project_acp(&state, "hello", None)).unwrap();
+        assert_eq!(outcome.text, "stub reply: hello");
+        state.set_project(None).unwrap();
+        assert!(tauri::async_runtime::block_on(run_project_acp(&state, "hello", None)).is_err());
     }
 }
