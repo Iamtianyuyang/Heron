@@ -6,14 +6,14 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use heron_domain::protocol::{RunConfig, PROTOCOL_SCHEMA_VERSION};
 use heron_exec::{RunOutcome, RunRequest, RunStatus};
 
-use crate::commands::modules::discover;
+use crate::commands::plugins::discover;
 use crate::state::AppState;
 
 #[derive(Debug, Clone, serde::Serialize, specta::Type)]
 pub struct RunView {
     pub id: String,
-    pub module_id: String,
-    pub module_version: String,
+    pub plugin_id: String,
+    pub plugin_version: String,
     pub revision: String,
     pub revision_kind: String,
     pub dirty: bool,
@@ -57,18 +57,18 @@ pub struct InputSelectionView {
 pub async fn select_input(
     app: &tauri::AppHandle,
     state: &AppState,
-    module_id: &str,
+    plugin_id: &str,
     parameter: &str,
 ) -> Result<Option<InputSelectionView>, String> {
     use heron_domain::parameters::ParameterSpec;
     use tauri_plugin_dialog::DialogExt;
-    let report = discover(&state.modules_root)?;
-    let module = report
-        .modules
+    let report = discover(&state.plugins_root)?;
+    let plugin = report
+        .plugins
         .iter()
-        .find(|module| module.manifest.id == module_id)
-        .ok_or_else(|| format!("module `{module_id}` is not registered"))?;
-    let ParameterSpec::File(spec) = module
+        .find(|plugin| plugin.manifest.id == plugin_id)
+        .ok_or_else(|| format!("plugin `{plugin_id}` is not registered"))?;
+    let ParameterSpec::File(spec) = plugin
         .manifest
         .parameters
         .get(parameter)
@@ -123,20 +123,20 @@ pub async fn select_input(
 
 pub fn start(
     state: &AppState,
-    module_id: &str,
+    plugin_id: &str,
     parameters: std::collections::BTreeMap<String, ParamValue>,
     events: Option<tauri::ipc::Channel<EventView>>,
 ) -> Result<RunView, String> {
-    let report = discover(&state.modules_root)?;
-    let module = report
-        .modules
+    let report = discover(&state.plugins_root)?;
+    let plugin = report
+        .plugins
         .iter()
-        .find(|module| module.manifest.id == module_id)
-        .ok_or_else(|| format!("module `{module_id}` is not registered"))?;
+        .find(|plugin| plugin.manifest.id == plugin_id)
+        .ok_or_else(|| format!("plugin `{plugin_id}` is not registered"))?;
     let parameters = parameters
         .into_iter()
         .map(|(name, value)| {
-            let json = parameter_json(&module.manifest, &name, value);
+            let json = parameter_json(&plugin.manifest, &name, value);
             (name, json)
         })
         .collect();
@@ -144,7 +144,7 @@ pub fn start(
         schema_version: PROTOCOL_SCHEMA_VERSION.to_string(),
         parameters,
     };
-    let mut validated = module
+    let mut validated = plugin
         .manifest
         .validate_run_config(&config)
         .map_err(|issues| {
@@ -160,12 +160,12 @@ pub fn start(
     let input_files = stage_file_parameters(
         &state.data_dir,
         &run_dir,
-        &module.manifest,
+        &plugin.manifest,
         &mut validated.parameters,
     )?;
     let parameters_json =
         serde_json::to_string(&validated.parameters).map_err(|error| error.to_string())?;
-    let revision = heron_store::revision(&module.root)?;
+    let revision = heron_store::revision(&plugin.root)?;
     let revision_kind = match revision.kind {
         heron_store::RevisionKind::Git => "git",
         heron_store::RevisionKind::ContentHash => "content_hash",
@@ -178,8 +178,8 @@ pub fn start(
     );
     let provenance = serde_json::json!({
         "run_id": run_id,
-        "module_id": module_id,
-        "module_version": module.manifest.version,
+        "plugin_id": plugin_id,
+        "plugin_version": plugin.manifest.version,
         "revision": revision.id,
         "revision_kind": revision_kind,
         "dirty": revision.dirty,
@@ -196,8 +196,8 @@ pub fn start(
 
     let new_run = heron_store::NewRun {
         id: run_id.clone(),
-        module_id: module.manifest.id.clone(),
-        module_version: module.manifest.version.clone(),
+        plugin_id: plugin.manifest.id.clone(),
+        plugin_version: plugin.manifest.version.clone(),
         revision: revision.id.clone(),
         revision_kind: revision_kind.to_string(),
         dirty: revision.dirty,
@@ -215,8 +215,8 @@ pub fn start(
     let relay_dir = run_dir.clone();
     spawn_worker(
         state,
-        module.manifest.clone(),
-        module.root.clone(),
+        plugin.manifest.clone(),
+        plugin.root.clone(),
         run_id.clone(),
         run_dir,
         &new_run.parameters,
@@ -271,8 +271,8 @@ fn event_view(event: heron_domain::protocol::EventLine) -> EventView {
 
 fn spawn_worker(
     state: &AppState,
-    manifest: heron_domain::manifest::ModuleManifest,
-    module_root: std::path::PathBuf,
+    manifest: heron_domain::manifest::PluginManifest,
+    plugin_root: std::path::PathBuf,
     run_id: String,
     run_dir: std::path::PathBuf,
     parameters_json: &str,
@@ -299,7 +299,7 @@ fn spawn_worker(
                 schema_version: PROTOCOL_SCHEMA_VERSION.to_string(),
                 parameters: worker_parameters,
             },
-            module_root,
+            plugin_root,
             output_dir: run_dir,
             python,
             cancel,
@@ -313,7 +313,7 @@ fn spawn_worker(
 }
 
 pub fn resume_queued(state: &AppState) -> Result<(), String> {
-    let report = discover(&state.modules_root)?;
+    let report = discover(&state.plugins_root)?;
     let queued: Vec<RunView> = state
         .db
         .list_runs(None)?
@@ -322,16 +322,16 @@ pub fn resume_queued(state: &AppState) -> Result<(), String> {
         .map(view)
         .collect();
     for run in queued {
-        let Some(module) = report
-            .modules
+        let Some(plugin) = report
+            .plugins
             .iter()
-            .find(|module| module.manifest.id == run.module_id)
+            .find(|plugin| plugin.manifest.id == run.plugin_id)
         else {
             let _ = state.db.finish(
                 &run.id,
                 "failed",
                 None,
-                Some("module is no longer registered"),
+                Some("plugin is no longer registered"),
             );
             continue;
         };
@@ -339,8 +339,8 @@ pub fn resume_queued(state: &AppState) -> Result<(), String> {
         std::fs::create_dir_all(&run_dir).map_err(|error| error.to_string())?;
         spawn_worker(
             state,
-            module.manifest.clone(),
-            module.root.clone(),
+            plugin.manifest.clone(),
+            plugin.root.clone(),
             run.id,
             run_dir,
             &run.parameters,
@@ -395,10 +395,10 @@ pub fn get(state: &AppState, run_id: &str) -> Result<RunView, String> {
         .ok_or_else(|| format!("run `{run_id}` not found"))
 }
 
-pub fn list(state: &AppState, module_id: Option<&str>) -> Result<Vec<RunView>, String> {
+pub fn list(state: &AppState, plugin_id: Option<&str>) -> Result<Vec<RunView>, String> {
     state
         .db
-        .list_runs(module_id)
+        .list_runs(plugin_id)
         .map(|runs| runs.into_iter().map(view).collect())
 }
 
@@ -557,8 +557,8 @@ pub fn cancel(state: &AppState, run_id: &str) -> Result<(), String> {
 fn view(run: heron_store::RunRecord) -> RunView {
     RunView {
         id: run.id,
-        module_id: run.module_id,
-        module_version: run.module_version,
+        plugin_id: run.plugin_id,
+        plugin_version: run.plugin_version,
         revision: run.revision,
         revision_kind: run.revision_kind,
         dirty: run.dirty,
@@ -579,7 +579,7 @@ fn view(run: heron_store::RunRecord) -> RunView {
 fn stage_file_parameters(
     data_dir: &std::path::Path,
     run_dir: &std::path::Path,
-    manifest: &heron_domain::manifest::ModuleManifest,
+    manifest: &heron_domain::manifest::PluginManifest,
     parameters: &mut serde_json::Map<String, serde_json::Value>,
 ) -> Result<Vec<serde_json::Value>, String> {
     use heron_domain::parameters::ParameterSpec;
@@ -647,7 +647,7 @@ fn stage_file_parameters(
 }
 
 fn parameter_json(
-    manifest: &heron_domain::manifest::ModuleManifest,
+    manifest: &heron_domain::manifest::PluginManifest,
     name: &str,
     value: ParamValue,
 ) -> serde_json::Value {
@@ -723,13 +723,13 @@ validation:
     }
 
     fn fixture() -> (tempfile::TempDir, tempfile::TempDir) {
-        let modules = tempfile::tempdir().unwrap();
-        let module = modules.path().join("test-exec");
-        std::fs::create_dir_all(&module).unwrap();
-        std::fs::write(module.join("module.yaml"), MANIFEST).unwrap();
-        std::fs::write(module.join("theory.md"), "# Theory").unwrap();
-        std::fs::write(module.join("fake_runner.py"), FAKE).unwrap();
-        (modules, tempfile::tempdir().unwrap())
+        let plugins = tempfile::tempdir().unwrap();
+        let plugin = plugins.path().join("test-exec");
+        std::fs::create_dir_all(&plugin).unwrap();
+        std::fs::write(plugin.join("plugin.yaml"), MANIFEST).unwrap();
+        std::fs::write(plugin.join("theory.md"), "# Theory").unwrap();
+        std::fs::write(plugin.join("fake_runner.py"), FAKE).unwrap();
+        (plugins, tempfile::tempdir().unwrap())
     }
 
     fn wait_for(state: &AppState, run_id: &str) -> RunView {
@@ -748,11 +748,11 @@ validation:
     }
 
     #[test]
-    fn runs_module_and_records_evidence() {
-        let (modules, data) = fixture();
+    fn runs_plugin_and_records_evidence() {
+        let (plugins, data) = fixture();
         let state = AppState::new(
             data.path().to_path_buf(),
-            modules.path().to_path_buf(),
+            plugins.path().to_path_buf(),
             Some(python()),
         )
         .unwrap();
@@ -810,22 +810,22 @@ validation:
 
     #[test]
     fn stages_selected_file_input_and_verifies_hash() {
-        let (modules, data) = fixture();
-        let module = modules.path().join("file-exec");
-        std::fs::create_dir_all(&module).unwrap();
+        let (plugins, data) = fixture();
+        let plugin = plugins.path().join("file-exec");
+        std::fs::create_dir_all(&plugin).unwrap();
         std::fs::write(
-            module.join("module.yaml"),
+            plugin.join("plugin.yaml"),
             MANIFEST.replace("id: test.exec", "id: test.file").replace(
                 "mode: { type: string, required: true }",
                 "dataset: { type: file, format: csv, required: true }",
             ),
         )
         .unwrap();
-        std::fs::write(module.join("theory.md"), "# Theory").unwrap();
-        std::fs::write(module.join("fake_runner.py"), FAKE).unwrap();
+        std::fs::write(plugin.join("theory.md"), "# Theory").unwrap();
+        std::fs::write(plugin.join("fake_runner.py"), FAKE).unwrap();
         let state = AppState::new(
             data.path().to_path_buf(),
-            modules.path().to_path_buf(),
+            plugins.path().to_path_buf(),
             Some(python()),
         )
         .unwrap();
@@ -869,10 +869,10 @@ validation:
 
     #[test]
     fn exports_verified_artifact() {
-        let (modules, data) = fixture();
+        let (plugins, data) = fixture();
         let state = AppState::new(
             data.path().to_path_buf(),
-            modules.path().to_path_buf(),
+            plugins.path().to_path_buf(),
             Some(python()),
         )
         .unwrap();
@@ -898,10 +898,10 @@ validation:
 
     #[test]
     fn resumes_queued_runs_on_startup() {
-        let (modules, data) = fixture();
+        let (plugins, data) = fixture();
         let state = AppState::new(
             data.path().to_path_buf(),
-            modules.path().to_path_buf(),
+            plugins.path().to_path_buf(),
             Some(python()),
         )
         .unwrap();
@@ -912,8 +912,8 @@ validation:
             .db
             .insert_run(&heron_store::NewRun {
                 id: "resume-1".to_string(),
-                module_id: "test.exec".to_string(),
-                module_version: "0.0.1".to_string(),
+                plugin_id: "test.exec".to_string(),
+                plugin_version: "0.0.1".to_string(),
                 revision: "test".to_string(),
                 revision_kind: "content_hash".to_string(),
                 dirty: false,
@@ -931,10 +931,10 @@ validation:
 
     #[test]
     fn rejects_unknown_parameters_before_starting() {
-        let (modules, data) = fixture();
+        let (plugins, data) = fixture();
         let state = AppState::new(
             data.path().to_path_buf(),
-            modules.path().to_path_buf(),
+            plugins.path().to_path_buf(),
             Some(python()),
         )
         .unwrap();

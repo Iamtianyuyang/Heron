@@ -18,7 +18,7 @@ struct StoredConfig {
 
 pub struct AppState {
     pub data_dir: PathBuf,
-    pub modules_root: PathBuf,
+    pub plugins_root: PathBuf,
     pub config_path: PathBuf,
     python: Mutex<Option<PathBuf>>,
     agent: Mutex<(Option<PathBuf>, Vec<String>)>,
@@ -32,10 +32,11 @@ pub struct AppState {
 impl AppState {
     pub fn new(
         data_dir: PathBuf,
-        modules_root: PathBuf,
+        plugins_root: PathBuf,
         python: Option<PathBuf>,
     ) -> Result<Self, String> {
         std::fs::create_dir_all(&data_dir).map_err(|error| error.to_string())?;
+        std::fs::create_dir_all(&plugins_root).map_err(|error| error.to_string())?;
         let config_path = data_dir.join("config.json");
         let stored = std::fs::read_to_string(&config_path)
             .ok()
@@ -54,7 +55,7 @@ impl AppState {
         db.interrupt_active()?;
         Ok(Self {
             data_dir,
-            modules_root,
+            plugins_root,
             config_path,
             python: Mutex::new(python),
             agent: Mutex::new((agent_program, stored.agent_args)),

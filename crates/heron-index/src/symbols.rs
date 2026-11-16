@@ -40,7 +40,7 @@ pub struct Symbol {
     pub validation: Vec<ValidationLink>,
 }
 
-pub fn index_module(root: &Path) -> Result<Vec<Symbol>, String> {
+pub fn index_plugin(root: &Path) -> Result<Vec<Symbol>, String> {
     let root = root.canonicalize().map_err(|error| error.to_string())?;
     let mut files = Vec::new();
     collect_python_files(&root, &root, &mut files)?;
@@ -327,28 +327,31 @@ fn collect_function_names(source: &str) -> std::collections::HashSet<String> {
 mod tests {
     use super::*;
 
-    fn example_root() -> PathBuf {
-        Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../modules/acoustic2d")
-            .canonicalize()
-            .unwrap()
-    }
-
     #[test]
-    fn indexes_example_with_valid_links() {
-        let symbols = index_module(&example_root()).unwrap();
-        let laplacian = symbols
-            .iter()
-            .find(|symbol| symbol.qualified_name == "laplacian_2d")
-            .unwrap();
-        assert_eq!(laplacian.relative_path, "src/numerics.py");
-        assert!(matches!(laplacian.theory[0].status, LinkStatus::Linked));
-        assert!(matches!(laplacian.validation[0].status, LinkStatus::Linked));
-        let simulate = symbols
-            .iter()
-            .find(|symbol| symbol.qualified_name == "simulate")
-            .unwrap();
-        assert!(matches!(simulate.theory[0].status, LinkStatus::Linked));
+    fn indexes_links_when_anchor_and_test_exist() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        fs::create_dir_all(root.join("tests")).unwrap();
+        fs::write(root.join("theory.md"), "# Demo\n\n## Training Objective\n").unwrap();
+        fs::write(
+            root.join("tests/test_x.py"),
+            "def test_present():\n    pass\n",
+        )
+        .unwrap();
+        fs::write(
+            root.join("mod.py"),
+            "def train():\n    \"\"\"Doc.\n\n    Theory: theory.md#training-objective\n    Validation: tests/test_x.py::test_present\n    \"\"\"\n    return 1\n",
+        )
+        .unwrap();
+        let symbols = index_plugin(root).unwrap();
+        assert_eq!(symbols.len(), 1);
+        assert_eq!(symbols[0].qualified_name, "train");
+        assert_eq!(symbols[0].relative_path, "mod.py");
+        assert!(matches!(symbols[0].theory[0].status, LinkStatus::Linked));
+        assert!(matches!(
+            symbols[0].validation[0].status,
+            LinkStatus::Linked
+        ));
     }
 
     #[test]
@@ -367,7 +370,7 @@ mod tests {
             "def f():\n    \"\"\"Doc.\n\n    Theory: theory.md#missing\n    Validation: tests/test_x.py::test_absent\n    \"\"\"\n",
         )
         .unwrap();
-        let symbols = index_module(root).unwrap();
+        let symbols = index_plugin(root).unwrap();
         assert_eq!(symbols.len(), 1);
         assert!(matches!(
             symbols[0].theory[0].status,
@@ -381,7 +384,13 @@ mod tests {
 
     #[test]
     fn ignores_tests_directory() {
-        let symbols = index_module(&example_root()).unwrap();
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        fs::create_dir_all(root.join("tests")).unwrap();
+        fs::write(root.join("mod.py"), "def f():\n    pass\n").unwrap();
+        fs::write(root.join("tests/test_mod.py"), "def test_f():\n    pass\n").unwrap();
+        let symbols = index_plugin(root).unwrap();
+        assert!(symbols.iter().any(|symbol| symbol.qualified_name == "f"));
         assert!(symbols
             .iter()
             .all(|symbol| !symbol.relative_path.starts_with("tests/")));

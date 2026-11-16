@@ -2,30 +2,30 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use crate::manifest::ModuleManifest;
+use crate::manifest::PluginManifest;
 
 #[derive(Debug, Clone)]
-pub struct DiscoveredModule {
+pub struct DiscoveredPlugin {
     pub root: PathBuf,
-    pub manifest: ModuleManifest,
+    pub manifest: PluginManifest,
 }
 
 #[derive(Debug, Clone)]
-pub struct ModuleLoadError {
+pub struct PluginLoadError {
     pub path: PathBuf,
     pub message: String,
 }
 
 #[derive(Debug, Default)]
 pub struct DiscoveryReport {
-    pub modules: Vec<DiscoveredModule>,
-    pub errors: Vec<ModuleLoadError>,
+    pub plugins: Vec<DiscoveredPlugin>,
+    pub errors: Vec<PluginLoadError>,
 }
 
-pub fn discover_modules(root: &Path) -> std::io::Result<DiscoveryReport> {
+pub fn discover_plugins(root: &Path) -> std::io::Result<DiscoveryReport> {
     let root = root.canonicalize()?;
     let mut report = DiscoveryReport::default();
-    let mut ids: HashMap<String, Vec<DiscoveredModule>> = HashMap::new();
+    let mut ids: HashMap<String, Vec<DiscoveredPlugin>> = HashMap::new();
 
     for entry in fs::read_dir(&root)? {
         let entry = entry?;
@@ -33,14 +33,14 @@ pub fn discover_modules(root: &Path) -> std::io::Result<DiscoveryReport> {
             continue;
         }
         let dir = entry.path();
-        if !dir.join("module.yaml").is_file() {
+        if !dir.join("plugin.yaml").is_file() {
             continue;
         }
 
         let canonical_dir = match dir.canonicalize() {
             Ok(path) => path,
             Err(error) => {
-                report.errors.push(ModuleLoadError {
+                report.errors.push(PluginLoadError {
                     path: dir,
                     message: format!("cannot resolve directory: {error}"),
                 });
@@ -48,9 +48,9 @@ pub fn discover_modules(root: &Path) -> std::io::Result<DiscoveryReport> {
             }
         };
         if !canonical_dir.starts_with(&root) {
-            report.errors.push(ModuleLoadError {
+            report.errors.push(PluginLoadError {
                 path: canonical_dir,
-                message: "module directory escapes the modules root".to_string(),
+                message: "plugin directory escapes the plugins root".to_string(),
             });
             continue;
         }
@@ -59,32 +59,32 @@ pub fn discover_modules(root: &Path) -> std::io::Result<DiscoveryReport> {
             Ok(manifest) => {
                 ids.entry(manifest.id.clone())
                     .or_default()
-                    .push(DiscoveredModule {
+                    .push(DiscoveredPlugin {
                         root: canonical_dir,
                         manifest,
                     });
             }
-            Err(message) => report.errors.push(ModuleLoadError {
+            Err(message) => report.errors.push(PluginLoadError {
                 path: canonical_dir,
                 message,
             }),
         }
     }
 
-    for (id, modules) in ids {
-        if modules.len() == 1 {
-            report.modules.extend(modules);
+    for (id, plugins) in ids {
+        if plugins.len() == 1 {
+            report.plugins.extend(plugins);
         } else {
-            for module in modules {
-                report.errors.push(ModuleLoadError {
-                    path: module.root,
-                    message: format!("duplicate module id `{id}`"),
+            for plugin in plugins {
+                report.errors.push(PluginLoadError {
+                    path: plugin.root,
+                    message: format!("duplicate plugin id `{id}`"),
                 });
             }
         }
     }
     report
-        .modules
+        .plugins
         .sort_by(|left, right| left.manifest.id.cmp(&right.manifest.id));
     report
         .errors
@@ -92,18 +92,18 @@ pub fn discover_modules(root: &Path) -> std::io::Result<DiscoveryReport> {
     Ok(report)
 }
 
-fn load_manifest(dir: &Path) -> Result<ModuleManifest, String> {
+fn load_manifest(dir: &Path) -> Result<PluginManifest, String> {
     let manifest_path = dir
-        .join("module.yaml")
+        .join("plugin.yaml")
         .canonicalize()
-        .map_err(|error| format!("cannot resolve module.yaml: {error}"))?;
+        .map_err(|error| format!("cannot resolve plugin.yaml: {error}"))?;
     if !manifest_path.starts_with(dir) {
-        return Err("module.yaml escapes the module directory".to_string());
+        return Err("plugin.yaml escapes the plugin directory".to_string());
     }
     let raw = fs::read_to_string(manifest_path)
-        .map_err(|error| format!("cannot read module.yaml: {error}"))?;
-    let manifest: ModuleManifest =
-        serde_norway::from_str(&raw).map_err(|error| format!("invalid module.yaml: {error}"))?;
+        .map_err(|error| format!("cannot read plugin.yaml: {error}"))?;
+    let manifest: PluginManifest =
+        serde_norway::from_str(&raw).map_err(|error| format!("invalid plugin.yaml: {error}"))?;
 
     let issues = manifest.validate();
     if !issues.is_empty() {
@@ -121,7 +121,7 @@ fn load_manifest(dir: &Path) -> Result<ModuleManifest, String> {
             .map_err(|_| format!("{field}: file `{relative}` not found"))?;
         if !canonical.starts_with(dir) {
             return Err(format!(
-                "{field}: `{relative}` escapes the module directory"
+                "{field}: `{relative}` escapes the plugin directory"
             ));
         }
         if !canonical.is_file() {
@@ -138,8 +138,8 @@ mod tests {
 
     const MINIMAL: &str = r#"
 schema_version: "0.1"
-id: test.module
-name: Test Module
+id: test.plugin
+name: Test Plugin
 version: "0.0.1"
 science:
   theory: theory.md
@@ -148,27 +148,37 @@ runner:
   entry: runner.py
 "#;
 
-    fn write_module(root: &Path, directory: &str, manifest: &str) {
+    fn write_plugin(root: &Path, directory: &str, manifest: &str) {
         let dir = root.join(directory);
         fs::create_dir_all(&dir).unwrap();
-        fs::write(dir.join("module.yaml"), manifest).unwrap();
+        fs::write(dir.join("plugin.yaml"), manifest).unwrap();
         fs::write(dir.join("theory.md"), "# Theory").unwrap();
         fs::write(dir.join("runner.py"), "").unwrap();
     }
 
+    const PARAMETERIZED: &str = r#"
+schema_version: "0.1"
+id: test.params
+name: Parameterized Plugin
+version: "0.0.1"
+science:
+  theory: theory.md
+runner:
+  kind: python
+  entry: runner.py
+parameters:
+  n_samples: { type: integer, default: 800, minimum: 100, maximum: 5000 }
+"#;
+
     #[test]
     fn validates_runner_config_against_manifest() {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../modules");
-        let report = discover_modules(&root).unwrap();
-        let manifest = &report
-            .modules
-            .iter()
-            .find(|module| module.manifest.id == "acoustics.wave2d.fd2")
-            .unwrap()
-            .manifest;
+        let temp = tempfile::tempdir().unwrap();
+        write_plugin(temp.path(), "demo", PARAMETERIZED);
+        let report = discover_plugins(temp.path()).unwrap();
+        let manifest = &report.plugins[0].manifest;
         let config: crate::protocol::RunConfig = serde_json::from_value(serde_json::json!({
             "schema_version": "0.1",
-            "parameters": {"nx": 3}
+            "parameters": {"n_samples": 3}
         }))
         .unwrap();
         assert!(manifest.validate_run_config(&config).is_err());
@@ -178,7 +188,7 @@ runner:
         }))
         .unwrap();
         let validated = manifest.validate_run_config(&config).unwrap();
-        assert_eq!(validated.parameters["nx"], 128);
+        assert_eq!(validated.parameters["n_samples"], 800);
         let bad = crate::protocol::RunConfig {
             schema_version: "9".into(),
             parameters: Default::default(),
@@ -187,50 +197,34 @@ runner:
     }
 
     #[test]
-    fn discovers_acoustic_example() {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../modules");
-        let report = discover_modules(&root).unwrap();
-        assert!(report.errors.is_empty(), "{:?}", report.errors);
-        let module = report
-            .modules
-            .iter()
-            .find(|module| module.manifest.id == "acoustics.wave2d.fd2")
-            .unwrap();
-        assert!(module
-            .manifest
-            .validate_parameters(&serde_json::Map::new())
-            .is_ok());
-    }
-
-    #[test]
-    fn discovers_valid_module() {
+    fn discovers_valid_plugin() {
         let temp = tempfile::tempdir().unwrap();
-        write_module(temp.path(), "demo", MINIMAL);
-        let report = discover_modules(temp.path()).unwrap();
+        write_plugin(temp.path(), "demo", MINIMAL);
+        let report = discover_plugins(temp.path()).unwrap();
         assert_eq!(report.errors.len(), 0, "{:?}", report.errors);
-        assert_eq!(report.modules.len(), 1);
-        assert_eq!(report.modules[0].manifest.id, "test.module");
-        assert_eq!(report.modules[0].manifest.runner.timeout_seconds(), 600);
+        assert_eq!(report.plugins.len(), 1);
+        assert_eq!(report.plugins[0].manifest.id, "test.plugin");
+        assert_eq!(report.plugins[0].manifest.runner.timeout_seconds(), 600);
     }
 
     #[test]
     fn rejects_duplicate_ids() {
         let temp = tempfile::tempdir().unwrap();
-        write_module(temp.path(), "one", MINIMAL);
-        write_module(temp.path(), "two", MINIMAL);
-        let report = discover_modules(temp.path()).unwrap();
-        assert_eq!(report.modules.len(), 0);
+        write_plugin(temp.path(), "one", MINIMAL);
+        write_plugin(temp.path(), "two", MINIMAL);
+        let report = discover_plugins(temp.path()).unwrap();
+        assert_eq!(report.plugins.len(), 0);
         assert_eq!(report.errors.len(), 2);
         assert!(report
             .errors
             .iter()
-            .all(|error| error.message.contains("duplicate module id")));
+            .all(|error| error.message.contains("duplicate plugin id")));
     }
 
     #[test]
     fn validates_input_values_and_applies_defaults() {
         let yaml = format!("{MINIMAL}\nparameters:\n  nx: {{ type: integer, minimum: 16, default: 32 }}\n  mode: {{ type: enum, options: [a, b], required: true }}\n");
-        let manifest: ModuleManifest = serde_norway::from_str(&yaml).unwrap();
+        let manifest: PluginManifest = serde_norway::from_str(&yaml).unwrap();
         assert!(manifest.validate().is_empty());
         let valid = serde_json::json!({"mode":"a"}).as_object().unwrap().clone();
         assert_eq!(manifest.validate_parameters(&valid).unwrap()["nx"], 32);
@@ -248,26 +242,26 @@ runner:
     #[test]
     fn rejects_unknown_schema_version() {
         let temp = tempfile::tempdir().unwrap();
-        write_module(
+        write_plugin(
             temp.path(),
             "newer",
             &MINIMAL.replace("schema_version: \"0.1\"", "schema_version: \"0.9\""),
         );
-        let report = discover_modules(temp.path()).unwrap();
-        assert!(report.modules.is_empty());
+        let report = discover_plugins(temp.path()).unwrap();
+        assert!(report.plugins.is_empty());
         assert!(report.errors[0].message.contains("schema_version"));
     }
 
     #[test]
     fn rejects_missing_required_field() {
         let temp = tempfile::tempdir().unwrap();
-        write_module(
+        write_plugin(
             temp.path(),
             "missing",
-            &MINIMAL.replace("name: Test Module\n", ""),
+            &MINIMAL.replace("name: Test Plugin\n", ""),
         );
-        let report = discover_modules(temp.path()).unwrap();
-        assert!(report.modules.is_empty());
+        let report = discover_plugins(temp.path()).unwrap();
+        assert!(report.plugins.is_empty());
         assert!(report.errors[0].message.contains("name"));
     }
 
@@ -281,24 +275,24 @@ runner:
         let yaml = format!(
             "{yaml}\nparameters:\n  dx: {{ type: number, minimum: 10, exclusive_maximum: 5 }}\n"
         );
-        write_module(temp.path(), "invalid", &yaml);
-        let report = discover_modules(temp.path()).unwrap();
-        assert!(report.modules.is_empty());
+        write_plugin(temp.path(), "invalid", &yaml);
+        let report = discover_plugins(temp.path()).unwrap();
+        assert!(report.plugins.is_empty());
         assert!(report.errors[0].message.contains("runner.timeout_seconds"));
         assert!(report.errors[0].message.contains("parameters.dx"));
     }
 
     #[cfg(unix)]
     #[test]
-    fn rejects_manifest_symlink_outside_module() {
+    fn rejects_manifest_symlink_outside_plugin() {
         use std::os::unix::fs::symlink;
         let temp = tempfile::tempdir().unwrap();
-        let dir = temp.path().join("module");
+        let dir = temp.path().join("plugin");
         fs::create_dir(&dir).unwrap();
         fs::write(temp.path().join("external.yaml"), MINIMAL).unwrap();
-        symlink(temp.path().join("external.yaml"), dir.join("module.yaml")).unwrap();
-        let report = discover_modules(temp.path()).unwrap();
-        assert!(report.modules.is_empty());
+        symlink(temp.path().join("external.yaml"), dir.join("plugin.yaml")).unwrap();
+        let report = discover_plugins(temp.path()).unwrap();
+        assert!(report.plugins.is_empty());
         assert!(report.errors[0].message.contains("escapes"));
     }
 
@@ -307,23 +301,23 @@ runner:
         let temp = tempfile::tempdir().unwrap();
         let dir = temp.path().join("broken");
         fs::create_dir_all(&dir).unwrap();
-        fs::write(dir.join("module.yaml"), MINIMAL).unwrap();
+        fs::write(dir.join("plugin.yaml"), MINIMAL).unwrap();
         fs::write(dir.join("theory.md"), "# Theory").unwrap();
-        let report = discover_modules(temp.path()).unwrap();
-        assert_eq!(report.modules.len(), 0);
+        let report = discover_plugins(temp.path()).unwrap();
+        assert_eq!(report.plugins.len(), 0);
         assert!(report.errors[0].message.contains("runner.entry"));
     }
 
     #[test]
     fn rejects_escaping_theory_path() {
         let temp = tempfile::tempdir().unwrap();
-        write_module(
+        write_plugin(
             temp.path(),
             "escape",
             &MINIMAL.replace("theory: theory.md", "theory: ../theory.md"),
         );
-        let report = discover_modules(temp.path()).unwrap();
-        assert_eq!(report.modules.len(), 0);
+        let report = discover_plugins(temp.path()).unwrap();
+        assert_eq!(report.plugins.len(), 0);
         assert!(report.errors[0].message.contains("science.theory"));
     }
 }

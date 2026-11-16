@@ -1,14 +1,12 @@
 pub mod agent;
 pub mod error;
-pub mod modules;
-pub mod paper;
+pub mod plugins;
 pub mod runs;
 pub mod settings;
 
 use crate::commands::agent::{AgentAcpView, AgentEvent, AgentRunView};
 use crate::commands::error::{CommandError, CommandResult};
-use crate::commands::modules::{ModuleDetail, ModuleList, SourceFile, SymbolSummary};
-use crate::commands::paper::{CodeSnippet, PaperPage, PaperSymbol, PaperView};
+use crate::commands::plugins::{PluginDetail, PluginList, SourceFile, SymbolSummary};
 use crate::commands::runs::{
     ArtifactView, EventView, InputSelectionView, MetricView, ParamValue, RunView,
 };
@@ -22,26 +20,26 @@ fn cmd<T>(result: Result<T, String>) -> CommandResult<T> {
 
 #[tauri::command]
 #[specta::specta]
-pub fn list_modules(state: tauri::State<'_, AppState>) -> CommandResult<ModuleList> {
-    cmd(modules::list(&state.modules_root))
+pub fn list_plugins(state: tauri::State<'_, AppState>) -> CommandResult<PluginList> {
+    cmd(plugins::list(&state.plugins_root))
 }
 
 #[tauri::command]
 #[specta::specta]
-pub fn get_module(
+pub fn get_plugin(
     state: tauri::State<'_, AppState>,
-    module_id: String,
-) -> CommandResult<ModuleDetail> {
-    cmd(modules::detail(&state.modules_root, &module_id))
+    plugin_id: String,
+) -> CommandResult<PluginDetail> {
+    cmd(plugins::detail(&state.plugins_root, &plugin_id))
 }
 
 #[tauri::command]
 #[specta::specta]
-pub fn get_module_symbols(
+pub fn get_plugin_symbols(
     state: tauri::State<'_, AppState>,
-    module_id: String,
+    plugin_id: String,
 ) -> CommandResult<Vec<SymbolSummary>> {
-    cmd(modules::symbols(&state.modules_root, &module_id))
+    cmd(plugins::symbols(&state.plugins_root, &plugin_id))
 }
 
 #[tauri::command]
@@ -49,21 +47,21 @@ pub fn get_module_symbols(
 pub async fn select_run_input(
     app: tauri::AppHandle,
     state: tauri::State<'_, AppState>,
-    module_id: String,
+    plugin_id: String,
     parameter: String,
 ) -> CommandResult<Option<InputSelectionView>> {
-    cmd(runs::select_input(&app, &state, &module_id, &parameter).await)
+    cmd(runs::select_input(&app, &state, &plugin_id, &parameter).await)
 }
 
 #[tauri::command]
 #[specta::specta]
 pub fn start_run(
     state: tauri::State<'_, AppState>,
-    module_id: String,
+    plugin_id: String,
     parameters: BTreeMap<String, ParamValue>,
     on_event: tauri::ipc::Channel<EventView>,
 ) -> CommandResult<RunView> {
-    cmd(runs::start(&state, &module_id, parameters, Some(on_event)))
+    cmd(runs::start(&state, &plugin_id, parameters, Some(on_event)))
 }
 
 #[tauri::command]
@@ -76,9 +74,9 @@ pub fn get_run(state: tauri::State<'_, AppState>, run_id: String) -> CommandResu
 #[specta::specta]
 pub fn list_runs(
     state: tauri::State<'_, AppState>,
-    module_id: Option<String>,
+    plugin_id: Option<String>,
 ) -> CommandResult<Vec<RunView>> {
-    cmd(runs::list(&state, module_id.as_deref()))
+    cmd(runs::list(&state, plugin_id.as_deref()))
 }
 
 #[tauri::command]
@@ -199,21 +197,21 @@ pub fn update_settings(
 #[specta::specta]
 pub fn run_agent(
     state: tauri::State<'_, AppState>,
-    module_id: Option<String>,
+    plugin_id: Option<String>,
     prompt: String,
 ) -> CommandResult<AgentRunView> {
-    cmd(agent::run(&state, module_id.as_deref(), &prompt))
+    cmd(agent::run(&state, plugin_id.as_deref(), &prompt))
 }
 
 #[tauri::command]
 #[specta::specta]
 pub async fn run_agent_acp(
     state: tauri::State<'_, AppState>,
-    module_id: Option<String>,
+    plugin_id: Option<String>,
     prompt: String,
     on_event: tauri::ipc::Channel<AgentEvent>,
 ) -> CommandResult<AgentAcpView> {
-    cmd(agent::run_acp(&state, module_id.as_deref(), &prompt, Some(on_event)).await)
+    cmd(agent::run_acp(&state, plugin_id.as_deref(), &prompt, Some(on_event)).await)
 }
 
 #[tauri::command]
@@ -240,51 +238,23 @@ pub fn cancel_agent_acp(state: tauri::State<'_, AppState>) -> CommandResult<()> 
 #[specta::specta]
 pub fn check_python_env(
     state: tauri::State<'_, AppState>,
-    module_id: String,
+    plugin_id: String,
 ) -> CommandResult<EnvCheck> {
-    cmd(settings::check_python_env(&state, &module_id))
+    cmd(settings::check_python_env(&state, &plugin_id))
 }
 
 #[tauri::command]
 #[specta::specta]
-pub fn get_paper_case() -> CommandResult<PaperView> {
-    cmd(paper::paper())
-}
-
-#[tauri::command]
-#[specta::specta]
-pub fn get_paper_symbols() -> CommandResult<Vec<PaperSymbol>> {
-    cmd(paper::symbols())
-}
-
-#[tauri::command]
-#[specta::specta]
-pub fn read_paper_page(page: u32) -> CommandResult<PaperPage> {
-    cmd(paper::page_text(page))
-}
-
-#[tauri::command]
-#[specta::specta]
-pub fn read_paper_source(
-    relative_path: String,
-    start_line: u32,
-    end_line: u32,
-) -> CommandResult<CodeSnippet> {
-    cmd(paper::source(&relative_path, start_line, end_line))
-}
-
-#[tauri::command]
-#[specta::specta]
-pub fn read_module_source(
+pub fn read_plugin_source(
     state: tauri::State<'_, AppState>,
-    module_id: String,
+    plugin_id: String,
     relative_path: String,
     start_line: Option<u32>,
     end_line: Option<u32>,
 ) -> CommandResult<SourceFile> {
-    cmd(modules::source(
-        &state.modules_root,
-        &module_id,
+    cmd(plugins::source(
+        &state.plugins_root,
+        &plugin_id,
         &relative_path,
         start_line,
         end_line,

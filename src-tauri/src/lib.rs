@@ -1,7 +1,7 @@
 mod commands;
 mod state;
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use state::AppState;
 use tauri::{Emitter, Manager};
@@ -15,45 +15,15 @@ fn default_paths(app: &tauri::AppHandle) -> Result<(PathBuf, PathBuf, Option<Pat
             .app_data_dir()
             .map_err(|error| format!("cannot resolve app data directory: {error}"))?,
     };
-    let modules_root = match std::env::var_os("HERON_MODULES_DIR") {
+    let plugins_root = match std::env::var_os("HERON_PLUGINS_DIR") {
         Some(path) => PathBuf::from(path),
         None if cfg!(debug_assertions) => {
-            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../modules")
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../plugins")
         }
-        None => data_dir.join("modules"),
+        None => data_dir.join("plugins"),
     };
     let python = std::env::var_os("HERON_PYTHON").map(PathBuf::from);
-    Ok((data_dir, modules_root, python))
-}
-
-fn seed_modules(data_dir: &Path, resource_dir: &Path) -> Result<(), String> {
-    let destination = data_dir.join("modules");
-    if destination.symlink_metadata().is_ok() {
-        return Ok(());
-    }
-    std::fs::create_dir_all(data_dir).map_err(|error| error.to_string())?;
-    let staging = tempfile::Builder::new()
-        .prefix("heron-modules-")
-        .tempdir_in(data_dir)
-        .map_err(|error| error.to_string())?;
-    for relative in [
-        "module.yaml",
-        "theory.md",
-        "src/numerics.py",
-        "src/runner.py",
-        "tests/test_numerics.py",
-        "tests/test_runner.py",
-    ] {
-        let target = staging.path().join("acoustic2d").join(relative);
-        std::fs::create_dir_all(target.parent().unwrap()).map_err(|error| error.to_string())?;
-        std::fs::copy(resource_dir.join("seed/acoustic2d").join(relative), target)
-            .map_err(|error| format!("无法播种示例模块 {relative}: {error}"))?;
-    }
-    if destination.symlink_metadata().is_ok() {
-        return Ok(());
-    }
-    std::fs::rename(staging.path(), &destination).map_err(|error| error.to_string())?;
-    Ok(())
+    Ok((data_dir, plugins_root, python))
 }
 
 #[derive(serde::Serialize, specta::Type)]
@@ -75,10 +45,10 @@ pub fn export_bindings() {
     tauri_specta::Builder::<tauri::Wry>::new()
         .commands(tauri_specta::collect_commands![
             get_app_info,
-            commands::list_modules,
-            commands::get_module,
-            commands::get_module_symbols,
-            commands::read_module_source,
+            commands::list_plugins,
+            commands::get_plugin,
+            commands::get_plugin_symbols,
+            commands::read_plugin_source,
             commands::select_run_input,
             commands::start_run,
             commands::get_run,
@@ -96,10 +66,6 @@ pub fn export_bindings() {
             commands::run_agent_acp,
             commands::cancel_agent_acp,
             commands::respond_agent_permission,
-            commands::get_paper_case,
-            commands::get_paper_symbols,
-            commands::read_paper_page,
-            commands::read_paper_source,
             commands::export_artifact,
             commands::confirm_close
         ])
@@ -122,13 +88,9 @@ pub fn run() {
             }
         }))
         .setup(|app| {
-            let (data_dir, modules_root, python) =
+            let (data_dir, plugins_root, python) =
                 default_paths(app.handle()).map_err(Box::<dyn std::error::Error>::from)?;
-            if !cfg!(debug_assertions) && std::env::var_os("HERON_MODULES_DIR").is_none() {
-                let resources = app.path().resource_dir()?;
-                seed_modules(&data_dir, &resources).map_err(Box::<dyn std::error::Error>::from)?;
-            }
-            let state = AppState::new(data_dir, modules_root, python)
+            let state = AppState::new(data_dir, plugins_root, python)
                 .map_err(Box::<dyn std::error::Error>::from)?;
             let _ = commands::runs::resume_queued(&state);
             app.manage(state);
@@ -150,10 +112,10 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             get_app_info,
-            commands::list_modules,
-            commands::get_module,
-            commands::get_module_symbols,
-            commands::read_module_source,
+            commands::list_plugins,
+            commands::get_plugin,
+            commands::get_plugin_symbols,
+            commands::read_plugin_source,
             commands::select_run_input,
             commands::start_run,
             commands::get_run,
@@ -171,61 +133,9 @@ pub fn run() {
             commands::run_agent_acp,
             commands::cancel_agent_acp,
             commands::respond_agent_permission,
-            commands::get_paper_case,
-            commands::get_paper_symbols,
-            commands::read_paper_page,
-            commands::read_paper_source,
             commands::export_artifact,
             commands::confirm_close
         ])
         .run(tauri::generate_context!())
         .expect("error while running Heron");
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn seeds_once_and_preserves_existing_modules() {
-        let temp = tempfile::tempdir().unwrap();
-        let resources = temp.path().join("resources");
-        let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../modules/acoustic2d");
-        let config: serde_json::Value =
-            serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
-        let bundled = config["bundle"]["resources"].as_object().unwrap();
-        for relative in [
-            "module.yaml",
-            "theory.md",
-            "src/numerics.py",
-            "src/runner.py",
-            "tests/test_numerics.py",
-            "tests/test_runner.py",
-        ] {
-            assert_eq!(
-                bundled
-                    .get(&format!("../modules/acoustic2d/{relative}"))
-                    .and_then(|value| value.as_str()),
-                Some(format!("seed/acoustic2d/{relative}").as_str())
-            );
-            let target = resources.join("seed/acoustic2d").join(relative);
-            std::fs::create_dir_all(target.parent().unwrap()).unwrap();
-            std::fs::copy(source.join(relative), target).unwrap();
-        }
-        let data = temp.path().join("data");
-        seed_modules(&data, &resources).unwrap();
-        let manifest = data.join("modules/acoustic2d/module.yaml");
-        assert!(manifest.is_file());
-        assert!(data.join("modules/acoustic2d/src/runner.py").is_file());
-        std::fs::write(&manifest, "user change").unwrap();
-        seed_modules(&data, &temp.path().join("missing-resources")).unwrap();
-        assert_eq!(std::fs::read_to_string(manifest).unwrap(), "user change");
-    }
-
-    #[test]
-    fn failed_seed_does_not_leave_modules_directory() {
-        let temp = tempfile::tempdir().unwrap();
-        assert!(seed_modules(temp.path(), &temp.path().join("missing")).is_err());
-        assert!(!temp.path().join("modules").exists());
-    }
 }

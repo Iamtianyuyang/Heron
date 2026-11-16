@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use crate::commands::modules::discover;
+use crate::commands::plugins::discover;
 use crate::state::AppState;
 
 #[derive(Debug, Clone, serde::Serialize, specta::Type)]
@@ -85,21 +85,21 @@ pub fn cancel_acp(state: &AppState) -> Result<(), String> {
 
 pub async fn run_acp(
     state: &AppState,
-    module_id: Option<&str>,
+    plugin_id: Option<&str>,
     prompt: &str,
     on_event: Option<tauri::ipc::Channel<AgentEvent>>,
 ) -> Result<AgentAcpView, String> {
     let (program, args) = state.agent_config();
     let program = program.ok_or_else(|| "请先在设置中配置 ACP 适配器程序与参数".to_string())?;
-    let cwd = match module_id {
-        Some(module_id) => {
-            let report = discover(&state.modules_root)?;
+    let cwd = match plugin_id {
+        Some(plugin_id) => {
+            let report = discover(&state.plugins_root)?;
             report
-                .modules
+                .plugins
                 .iter()
-                .find(|module| module.manifest.id == module_id)
-                .map(|module| module.root.clone())
-                .ok_or_else(|| format!("module `{module_id}` is not registered"))?
+                .find(|plugin| plugin.manifest.id == plugin_id)
+                .map(|plugin| plugin.root.clone())
+                .ok_or_else(|| format!("plugin `{plugin_id}` is not registered"))?
         }
         None => state.data_dir.clone(),
     };
@@ -168,7 +168,7 @@ pub async fn run_acp(
 
 pub fn run(
     state: &AppState,
-    module_id: Option<&str>,
+    plugin_id: Option<&str>,
     prompt: &str,
 ) -> Result<AgentRunView, String> {
     if prompt.trim().is_empty() {
@@ -176,15 +176,15 @@ pub fn run(
     }
     let (program, templates) = state.agent_config();
     let program = program.ok_or_else(|| "请先在设置中配置 Agent 程序与参数".to_string())?;
-    let cwd = match module_id {
-        Some(module_id) => {
-            let report = discover(&state.modules_root)?;
+    let cwd = match plugin_id {
+        Some(plugin_id) => {
+            let report = discover(&state.plugins_root)?;
             report
-                .modules
+                .plugins
                 .iter()
-                .find(|module| module.manifest.id == module_id)
-                .map(|module| module.root.clone())
-                .ok_or_else(|| format!("module `{module_id}` is not registered"))?
+                .find(|plugin| plugin.manifest.id == plugin_id)
+                .map(|plugin| plugin.root.clone())
+                .ok_or_else(|| format!("plugin `{plugin_id}` is not registered"))?
         }
         None => state.data_dir.clone(),
     };

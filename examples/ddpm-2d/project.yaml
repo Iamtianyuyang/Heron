@@ -1,0 +1,3 @@
+schema_version: "0.1"
+name: DDPM 2D research example
+description: A compact NumPy reimplementation of denoising diffusion, trained and sampled locally on an eight-Gaussian distribution.

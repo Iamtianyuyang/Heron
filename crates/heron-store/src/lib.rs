@@ -27,10 +27,10 @@ pub struct Revision {
     pub dirty: bool,
 }
 
-pub fn revision(module_root: &Path) -> Result<Revision, String> {
-    if let Some(repo) = discover_repo(module_root) {
+pub fn revision(plugin_root: &Path) -> Result<Revision, String> {
+    if let Some(repo) = discover_repo(plugin_root) {
         if let Some(commit) = repo.head().ok().and_then(|head| head.target()) {
-            let dirty = module_is_dirty(&repo, module_root)?;
+            let dirty = plugin_is_dirty(&repo, plugin_root)?;
             return Ok(Revision {
                 id: commit.to_string(),
                 kind: RevisionKind::Git,
@@ -39,23 +39,23 @@ pub fn revision(module_root: &Path) -> Result<Revision, String> {
         }
     }
     Ok(Revision {
-        id: content_hash(module_root)?,
+        id: content_hash(plugin_root)?,
         kind: RevisionKind::ContentHash,
         dirty: false,
     })
 }
 
-fn module_is_dirty(repo: &git2::Repository, module_root: &Path) -> Result<bool, String> {
+fn plugin_is_dirty(repo: &git2::Repository, plugin_root: &Path) -> Result<bool, String> {
     let workdir = repo
         .workdir()
         .ok_or_else(|| "bare repository".to_string())?;
     let workdir = workdir.canonicalize().map_err(|error| error.to_string())?;
-    let module_root = module_root
+    let plugin_root = plugin_root
         .canonicalize()
         .map_err(|error| error.to_string())?;
-    let relative = module_root
+    let relative = plugin_root
         .strip_prefix(&workdir)
-        .map_err(|_| "module is outside the repository worktree".to_string())?;
+        .map_err(|_| "plugin is outside the repository worktree".to_string())?;
     let statuses = repo.statuses(None).map_err(|error| error.to_string())?;
     Ok(statuses.iter().any(|entry| {
         entry
@@ -70,8 +70,8 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
     format!("{:x}", hasher.finalize())
 }
 
-pub fn content_hash(module_root: &Path) -> Result<String, String> {
-    let root = module_root
+pub fn content_hash(plugin_root: &Path) -> Result<String, String> {
+    let root = plugin_root
         .canonicalize()
         .map_err(|error| error.to_string())?;
     let mut files = Vec::new();
@@ -125,22 +125,14 @@ fn collect_files(root: &Path, directory: &Path, files: &mut Vec<PathBuf>) -> Res
 mod tests {
     use super::*;
 
-    fn example_root() -> PathBuf {
-        Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../modules/acoustic2d")
-            .canonicalize()
-            .unwrap()
-    }
-
     #[test]
     fn discovers_workspace_repository() {
-        let path = Path::new(env!("CARGO_MANIFEST_DIR"));
-        assert!(super::discover_repo(path).is_some());
+        assert!(super::discover_repo(Path::new(env!("CARGO_MANIFEST_DIR"))).is_some());
     }
 
     #[test]
-    fn reports_git_revision_for_module_in_repository() {
-        let revision = revision(&example_root()).unwrap();
+    fn reports_git_revision_for_directory_in_repository() {
+        let revision = revision(Path::new(env!("CARGO_MANIFEST_DIR"))).unwrap();
         assert_eq!(revision.kind, RevisionKind::Git);
         assert_eq!(revision.id.len(), 40);
         assert!(revision

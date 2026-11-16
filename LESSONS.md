@@ -1,0 +1,68 @@
+<!-- reviewed-through: 03463b5 (2026-11-16) -->
+# Lessons from project work
+
+Heron does not yet have a merged-work review loop. This file records corrections that changed how work is done here. Read it before changing code. Each lesson states the rule, why it exists, and the evidence. When a lesson repeats across three separate tasks, move it into [docs/code-standards.md](docs/code-standards.md).
+
+## A research example is not a plugin
+
+**Rule:** Research examples live in `examples/<name>/` with a project structure (`project.yaml`, `code/`, `papers/`, `theory/`, `experiments/`, `research/`). Plugins add external technologies and live in `plugins/`. Do not register an example as a plugin.
+
+**Why:** The two have different jobs. An example demonstrates a research workflow; a plugin integrates someone else's technology into Heron. Confusing them produces the wrong manifest, the wrong directory, and the wrong discovery and seeding behavior.
+
+**Evidence:** On 2026-11-16 the DDPM 2D example was first created under `modules/` with a plugin manifest. The user corrected the model: it is a research example, not a module or plugin. It was moved to `examples/ddpm-2d`.
+
+## Rename a concept at every layer or not at all
+
+**Rule:** When renaming a domain concept, update the type names, command names, field names, database schema (with a migration), environment variables, directory names, manifest filenames, documentation, and tests in the same change. Do not leave a compatibility layer that quietly mixes both names.
+
+**Why:** A partial rename leaves commands pointing at old paths, code reading old columns, and documentation describing a concept that no longer exists. The build may pass while the product is inconsistent.
+
+**Evidence:** The `module` to `plugin` rename on 2026-11-16 changed `ModuleManifest`, discovery, indexing, store records, Tauri commands, `plugin.yaml`, `HERON_PLUGINS_DIR`, the `plugins/` directory, and docs. A database migration was added and tested because existing run rows stored `module_id`.
+
+## Remove assets and their consumers together
+
+**Rule:** When deleting reference material or a demo, also remove the backend commands, registration, tests, and configuration that depend on it. Replace example-dependent tests with temporary fixtures instead of leaving tests pointed at deleted content.
+
+**Why:** Deleting only the assets leaves callable commands that fail at runtime, and tests that pass only because they never reach the missing files. Temporary fixtures keep the capability tested without restoring the deleted case.
+
+**Evidence:** Removing ConvStencil on 2026-11-16 deleted the paper commands and tests, but the C/C++/CUDA index test still read `references/convstencil`; it was rewritten to build a temporary CUDA fixture. The DDPM move removed module resources, seeding, and bundle entries, and replaced workspace-example tests with temporary plugin fixtures.
+
+## Clear stale runtime records when replacing a demo
+
+**Rule:** After replacing the bundled demo or plugin, remove its run directories, database rows, and build-time seed copies. Keep unrelated runtime configuration unless the user asks otherwise.
+
+**Why:** Old runs reference IDs that no longer resolve. They make a clean demo look broken and mislead later verification.
+
+**Evidence:** After the acoustic example was removed, `data/runs` still held three acoustic runs and `data/heron.db` still listed them. Both were cleared and the database was vacuumed.
+
+## Verify the rendered result, not only the tests
+
+**Rule:** For examples, experiments, and interfaces, run the real entry point and inspect the produced artifact at the size or state it ships in. Do not claim quality from unit tests alone.
+
+**Why:** Tests can prove shapes and finiteness while the visible result is wrong or unconvincing. A demo's value depends on what the user sees.
+
+**Evidence:** The DDPM example trained successfully at 2000 steps, but the generated samples were visibly spread out. At 5000 steps the eight clusters were clear, so the default was raised. The example was run end to end and the sample image was inspected before reporting completion.
+
+## Confirm destructive scope and recoverability first
+
+**Rule:** Before deleting files, branches, data, or whole subsystems, confirm the exact scope and whether the content is tracked or ignored. Prefer a reversible move when the user has not chosen permanent deletion.
+
+**Why:** Ignored design artifacts and runtime records cannot be recovered from Git. A broad `rm` can remove a user's in-progress work. Confirming scope is cheaper than reconstructing deleted work.
+
+**Evidence:** The frontend reset on 2026-11-16 involved tracked source plus ignored design artifacts. Scope was confirmed first; the user chose permanent deletion. Later, the old Vite dev server held two `node_modules` files open, so the leftovers were moved to a temporary directory instead of being forced out.
+
+## Keep project documentation in English
+
+**Rule:** Write project documentation in English, including README, specifications, lessons, and comments in these documents. Keep Chinese for interface copy or user-facing strings where the product requires it.
+
+**Why:** The user set English as the project documentation standard. Mixed-language documents make review and agent work inconsistent.
+
+**Evidence:** On 2026-11-16 all project Markdown documents were translated to English at the user's request, and `AGENTS.md` now states the rule.
+
+## Keep agent instructions short and canonical
+
+**Rule:** Keep `AGENTS.md` short. Put code rules in [docs/code-standards.md](docs/code-standards.md), architecture in [docs/architecture.md](docs/architecture.md), protocol details in [docs/plugin-spec.md](docs/plugin-spec.md), and recurring mistakes here. Link to those files instead of copying them.
+
+**Why:** Long agent instructions drift out of date and are read less reliably. A small entry point with canonical references is easier to keep correct.
+
+**Evidence:** On 2026-11-16 `AGENTS.md` was rewritten to follow the short-entry style used by [Magpie](https://github.com/yetone/magpie/blob/main/AGENTS.md), with its Rust rules moved into `docs/code-standards.md`.

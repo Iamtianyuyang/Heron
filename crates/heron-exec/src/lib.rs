@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
-use heron_domain::manifest::{ModuleManifest, Runner};
+use heron_domain::manifest::{PluginManifest, Runner};
 use heron_domain::protocol::{EventLine, ResultManifest, RunConfig};
 use sha2::{Digest, Sha256};
 
@@ -40,9 +40,9 @@ pub struct RunOutcome {
 }
 
 pub struct RunRequest<'a> {
-    pub manifest: &'a ModuleManifest,
+    pub manifest: &'a PluginManifest,
     pub config: RunConfig,
-    pub module_root: PathBuf,
+    pub plugin_root: PathBuf,
     pub output_dir: PathBuf,
     pub python: Option<PathBuf>,
     pub cancel: Arc<AtomicBool>,
@@ -71,7 +71,7 @@ fn run(request: RunRequest<'_>) -> Result<RunOutcome, String> {
 
     let (mut command, _cwd) = runner_command(
         &request.manifest.runner,
-        &request.module_root,
+        &request.plugin_root,
         &config_path,
         &request.output_dir,
         request.python.as_deref(),
@@ -79,7 +79,7 @@ fn run(request: RunRequest<'_>) -> Result<RunOutcome, String> {
     let stdout = File::create(request.output_dir.join("stdout.log")).map_err(|e| e.to_string())?;
     let stderr = File::create(request.output_dir.join("stderr.log")).map_err(|e| e.to_string())?;
     command
-        .current_dir(&request.module_root)
+        .current_dir(&request.plugin_root)
         .stdout(Stdio::from(stdout))
         .stderr(Stdio::from(stderr));
 
@@ -128,7 +128,7 @@ fn run(request: RunRequest<'_>) -> Result<RunOutcome, String> {
 }
 
 fn verify_results(
-    manifest: &ModuleManifest,
+    manifest: &PluginManifest,
     output_dir: &Path,
     exit_code: Option<i32>,
 ) -> Result<RunOutcome, String> {
@@ -237,7 +237,7 @@ pub fn read_events(output_dir: &Path, after: u64) -> Result<Vec<EventLine>, Stri
 
 fn runner_command(
     runner: &Runner,
-    module_root: &Path,
+    plugin_root: &Path,
     config: &Path,
     output: &Path,
     python: Option<&Path>,
@@ -247,15 +247,15 @@ fn runner_command(
             let program = python.unwrap_or(Path::new("python"));
             let mut command = Command::new(program);
             command
-                .arg(module_root.join(entry))
+                .arg(plugin_root.join(entry))
                 .arg("--config")
                 .arg(config)
                 .arg("--output")
                 .arg(output);
-            Ok((command, module_root.to_path_buf()))
+            Ok((command, plugin_root.to_path_buf()))
         }
         Runner::Executable { path, args, .. } => {
-            let program = module_root.join(path);
+            let program = plugin_root.join(path);
             if !program.is_file() {
                 return Err(format!("runner executable `{path}` is missing"));
             }
@@ -265,10 +265,10 @@ fn runner_command(
                     argument
                         .replace("{config}", &config.display().to_string())
                         .replace("{output}", &output.display().to_string())
-                        .replace("{module_root}", &module_root.display().to_string()),
+                        .replace("{plugin_root}", &plugin_root.display().to_string()),
                 );
             }
-            Ok((command, module_root.to_path_buf()))
+            Ok((command, plugin_root.to_path_buf()))
         }
     }
 }
@@ -332,7 +332,7 @@ mod tests {
         PathBuf::from(String::from_utf8(output.stdout).unwrap().trim())
     }
 
-    fn manifest(timeout_seconds: u64) -> ModuleManifest {
+    fn manifest(timeout_seconds: u64) -> PluginManifest {
         serde_norway::from_str(&format!(
             r#"
 schema_version: "0.1"
@@ -354,7 +354,7 @@ outputs:
     }
 
     fn request<'a>(
-        manifest: &'a ModuleManifest,
+        manifest: &'a PluginManifest,
         root: &Path,
         output: &Path,
         mode: &str,
@@ -367,7 +367,7 @@ outputs:
                 "parameters": {"mode": mode}
             }))
             .unwrap(),
-            module_root: root.to_path_buf(),
+            plugin_root: root.to_path_buf(),
             output_dir: output.to_path_buf(),
             python: Some(python()),
             cancel,

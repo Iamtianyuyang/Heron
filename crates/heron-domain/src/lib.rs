@@ -4,9 +4,9 @@ pub mod parameters;
 pub mod paths;
 pub mod protocol;
 
-pub use discovery::{discover_modules, DiscoveredModule, DiscoveryReport, ModuleLoadError};
+pub use discovery::{discover_plugins, DiscoveredPlugin, DiscoveryReport, PluginLoadError};
 pub use manifest::{
-    CheckOp, CheckSpec, ModuleManifest, OutputSpec, Runner, Science, ValidationIssue,
+    CheckOp, CheckSpec, OutputSpec, PluginManifest, Runner, Science, ValidationIssue,
     ValidationSpec, DEFAULT_TIMEOUT_SECONDS, SUPPORTED_SCHEMA_VERSION,
 };
 pub use parameters::{BooleanSpec, EnumSpec, FileSpec, NumericSpec, ParameterSpec, StringSpec};

@@ -6,8 +6,8 @@ use rusqlite::{params, Connection, OptionalExtension};
 const SCHEMA: &str = r#"
 CREATE TABLE IF NOT EXISTS runs (
     id TEXT PRIMARY KEY,
-    module_id TEXT NOT NULL,
-    module_version TEXT NOT NULL,
+    plugin_id TEXT NOT NULL,
+    plugin_version TEXT NOT NULL,
     revision TEXT NOT NULL,
     revision_kind TEXT NOT NULL,
     dirty INTEGER NOT NULL,
@@ -23,7 +23,7 @@ CREATE TABLE IF NOT EXISTS runs (
     started_at INTEGER,
     finished_at INTEGER
 );
-CREATE INDEX IF NOT EXISTS runs_by_module ON runs (module_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS runs_by_plugin ON runs (plugin_id, created_at DESC);
 CREATE TABLE IF NOT EXISTS artifacts (
     run_id TEXT NOT NULL,
     name TEXT NOT NULL,
@@ -38,8 +38,8 @@ CREATE TABLE IF NOT EXISTS artifacts (
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NewRun {
     pub id: String,
-    pub module_id: String,
-    pub module_version: String,
+    pub plugin_id: String,
+    pub plugin_version: String,
     pub revision: String,
     pub revision_kind: String,
     pub dirty: bool,
@@ -52,8 +52,8 @@ pub struct NewRun {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RunRecord {
     pub id: String,
-    pub module_id: String,
-    pub module_version: String,
+    pub plugin_id: String,
+    pub plugin_version: String,
     pub revision: String,
     pub revision_kind: String,
     pub dirty: bool,
@@ -79,6 +79,27 @@ pub struct ArtifactRecord {
     pub sha256: String,
 }
 
+fn migrate(connection: &Connection) -> Result<(), String> {
+    let mut statement = connection
+        .prepare("PRAGMA table_info(runs)")
+        .map_err(|error| error.to_string())?;
+    let columns: Vec<String> = statement
+        .query_map([], |row| row.get::<_, String>(1))
+        .map_err(|error| error.to_string())?
+        .collect::<Result<_, _>>()
+        .map_err(|error| error.to_string())?;
+    if columns.iter().any(|name| name == "module_id") {
+        connection
+            .execute_batch(
+                "ALTER TABLE runs RENAME COLUMN module_id TO plugin_id;
+                 ALTER TABLE runs RENAME COLUMN module_version TO plugin_version;
+                 DROP INDEX IF EXISTS runs_by_module;",
+            )
+            .map_err(|error| error.to_string())?;
+    }
+    Ok(())
+}
+
 #[derive(Clone)]
 pub struct Database {
     path: PathBuf,
@@ -91,8 +112,9 @@ impl Database {
             std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
         }
         let database = Self { path };
-        database
-            .connect()?
+        let connection = database.connect()?;
+        migrate(&connection)?;
+        connection
             .execute_batch(SCHEMA)
             .map_err(|error| error.to_string())?;
         Ok(database)
@@ -109,12 +131,12 @@ impl Database {
     pub fn insert_run(&self, run: &NewRun) -> Result<(), String> {
         self.connect()?
             .execute(
-                "INSERT INTO runs (id, module_id, module_version, revision, revision_kind, dirty, parameters, input_hash, environment, status, validation_status, run_dir, created_at)
+                "INSERT INTO runs (id, plugin_id, plugin_version, revision, revision_kind, dirty, parameters, input_hash, environment, status, validation_status, run_dir, created_at)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 'queued', 'not_run', ?10, ?11)",
                 params![
                     run.id,
-                    run.module_id,
-                    run.module_version,
+                    run.plugin_id,
+                    run.plugin_version,
                     run.revision,
                     run.revision_kind,
                     run.dirty as i64,
@@ -181,13 +203,13 @@ impl Database {
             .map_err(|error| error.to_string())
     }
 
-    pub fn list_runs(&self, module_id: Option<&str>) -> Result<Vec<RunRecord>, String> {
+    pub fn list_runs(&self, plugin_id: Option<&str>) -> Result<Vec<RunRecord>, String> {
         let connection = self.connect()?;
         let mut statement = connection
-            .prepare("SELECT * FROM runs WHERE (?1 IS NULL OR module_id = ?1) ORDER BY created_at DESC LIMIT 100")
+            .prepare("SELECT * FROM runs WHERE (?1 IS NULL OR plugin_id = ?1) ORDER BY created_at DESC LIMIT 100")
             .map_err(|error| error.to_string())?;
         let rows = statement
-            .query_map(params![module_id], map_run)
+            .query_map(params![plugin_id], map_run)
             .map_err(|error| error.to_string())?;
         rows.collect::<Result<Vec<_>, _>>()
             .map_err(|error| error.to_string())
@@ -227,8 +249,8 @@ impl Database {
 fn map_run(row: &rusqlite::Row<'_>) -> rusqlite::Result<RunRecord> {
     Ok(RunRecord {
         id: row.get("id")?,
-        module_id: row.get("module_id")?,
-        module_version: row.get("module_version")?,
+        plugin_id: row.get("plugin_id")?,
+        plugin_version: row.get("plugin_version")?,
         revision: row.get("revision")?,
         revision_kind: row.get("revision_kind")?,
         dirty: row.get::<_, i64>("dirty")? != 0,
@@ -260,8 +282,8 @@ mod tests {
     fn run(id: &str) -> NewRun {
         NewRun {
             id: id.to_string(),
-            module_id: "acoustics.wave2d.fd2".to_string(),
-            module_version: "0.0.1".to_string(),
+            plugin_id: "test.plugin".to_string(),
+            plugin_version: "0.0.1".to_string(),
             revision: "abc".to_string(),
             revision_kind: "git".to_string(),
             dirty: true,
@@ -270,6 +292,43 @@ mod tests {
             environment: "{}".to_string(),
             run_dir: format!("runs/{id}"),
         }
+    }
+
+    #[test]
+    fn migrates_legacy_plugin_columns() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("heron.db");
+        let legacy = Connection::open(&path).unwrap();
+        legacy
+            .execute_batch(
+                "CREATE TABLE runs (
+                    id TEXT PRIMARY KEY,
+                    module_id TEXT NOT NULL,
+                    module_version TEXT NOT NULL,
+                    revision TEXT NOT NULL,
+                    revision_kind TEXT NOT NULL,
+                    dirty INTEGER NOT NULL,
+                    parameters TEXT NOT NULL,
+                    input_hash TEXT NOT NULL,
+                    environment TEXT NOT NULL,
+                    status TEXT NOT NULL,
+                    validation_status TEXT NOT NULL,
+                    exit_code INTEGER,
+                    error TEXT,
+                    run_dir TEXT NOT NULL,
+                    created_at INTEGER NOT NULL,
+                    started_at INTEGER,
+                    finished_at INTEGER
+                );
+                CREATE INDEX runs_by_module ON runs (module_id, created_at DESC);",
+            )
+            .unwrap();
+        drop(legacy);
+        let database = Database::open(&path).unwrap();
+        database.insert_run(&run("run-1")).unwrap();
+        let listed = database.list_runs(Some("test.plugin")).unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].plugin_id, "test.plugin");
     }
 
     #[test]
@@ -289,7 +348,7 @@ mod tests {
         assert_eq!(stored.validation_status, "passed");
         assert!(stored.started_at.is_some());
         assert!(stored.finished_at.is_some());
-        let listed = database.list_runs(Some("acoustics.wave2d.fd2")).unwrap();
+        let listed = database.list_runs(Some("test.plugin")).unwrap();
         assert_eq!(listed.len(), 2);
         assert_eq!(database.interrupt_active().unwrap(), 0);
     }

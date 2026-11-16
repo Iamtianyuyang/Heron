@@ -2,7 +2,7 @@ use std::process::Command;
 
 use heron_domain::manifest::Runner;
 
-use crate::commands::modules::discover;
+use crate::commands::plugins::discover;
 use crate::state::AppState;
 
 #[derive(Debug, Clone, serde::Serialize, specta::Type)]
@@ -11,7 +11,7 @@ pub struct SettingsView {
     pub agent_program: Option<String>,
     pub agent_args: Vec<String>,
     pub data_dir: String,
-    pub modules_root: String,
+    pub plugins_root: String,
     pub version: String,
 }
 
@@ -30,7 +30,7 @@ pub fn get(state: &AppState) -> SettingsView {
         agent_program: agent_program.map(|path| path.display().to_string()),
         agent_args,
         data_dir: state.data_dir.display().to_string(),
-        modules_root: state.modules_root.display().to_string(),
+        plugins_root: state.plugins_root.display().to_string(),
         version: env!("CARGO_PKG_VERSION").to_string(),
     }
 }
@@ -46,17 +46,17 @@ pub fn update(
     Ok(get(state))
 }
 
-pub fn check_python_env(state: &AppState, module_id: &str) -> Result<EnvCheck, String> {
+pub fn check_python_env(state: &AppState, plugin_id: &str) -> Result<EnvCheck, String> {
     let python = state
         .python_path()
         .ok_or_else(|| "请先在设置中配置 Python 解释器".to_string())?;
-    let report = discover(&state.modules_root)?;
-    let module = report
-        .modules
+    let report = discover(&state.plugins_root)?;
+    let plugin = report
+        .plugins
         .iter()
-        .find(|module| module.manifest.id == module_id)
-        .ok_or_else(|| format!("module `{module_id}` is not registered"))?;
-    let dependencies = match &module.manifest.runner {
+        .find(|plugin| plugin.manifest.id == plugin_id)
+        .ok_or_else(|| format!("plugin `{plugin_id}` is not registered"))?;
+    let dependencies = match &plugin.manifest.runner {
         Runner::Python { dependencies, .. } => dependencies.clone(),
         Runner::Executable { .. } => Vec::new(),
     };
@@ -91,7 +91,7 @@ fn run_python(python: &std::path::Path, code: &str) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
 
     fn python() -> PathBuf {
         let output = Command::new("uv")
@@ -102,17 +102,34 @@ mod tests {
         PathBuf::from(String::from_utf8(output.stdout).unwrap().trim())
     }
 
-    fn modules_root() -> PathBuf {
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../modules")
-            .canonicalize()
-            .unwrap()
+    fn write_plugin(root: &Path) {
+        let dir = root.join("demo");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("plugin.yaml"),
+            r#"
+schema_version: "0.1"
+id: test.demo
+name: Demo Plugin
+version: "0.0.1"
+science:
+  theory: theory.md
+runner:
+  kind: python
+  entry: runner.py
+  dependencies: [numpy]
+"#,
+        )
+        .unwrap();
+        std::fs::write(dir.join("theory.md"), "# Demo\n").unwrap();
+        std::fs::write(dir.join("runner.py"), "").unwrap();
     }
 
     #[test]
     fn persists_and_validates_interpreter() {
         let temp = tempfile::tempdir().unwrap();
-        let state = AppState::new(temp.path().to_path_buf(), modules_root(), None).unwrap();
+        let state =
+            AppState::new(temp.path().to_path_buf(), temp.path().join("plugins"), None).unwrap();
         assert!(update(&state, Some("does/not/exist".to_string()), None, Vec::new()).is_err());
         let view = update(
             &state,
@@ -124,21 +141,19 @@ mod tests {
         assert!(view.agent_program.is_some());
         assert_eq!(view.agent_args.len(), 2);
         assert!(view.python.is_some());
-        let reloaded = AppState::new(temp.path().to_path_buf(), modules_root(), None).unwrap();
+        let reloaded =
+            AppState::new(temp.path().to_path_buf(), temp.path().join("plugins"), None).unwrap();
         assert_eq!(reloaded.python_path(), Some(python()));
     }
 
     #[test]
-    fn reports_missing_dependencies() {
+    fn reports_plugin_dependencies() {
         let temp = tempfile::tempdir().unwrap();
-        let state =
-            AppState::new(temp.path().to_path_buf(), modules_root(), Some(python())).unwrap();
-        let check = check_python_env(&state, "acoustics.wave2d.fd2").unwrap();
-        assert!(check.dependencies.contains(&"numpy".to_string()));
-        assert!(
-            !check.missing.contains(&"numpy".to_string())
-                || check.missing.contains(&"matplotlib".to_string())
-        );
+        let plugins = temp.path().join("plugins");
+        write_plugin(&plugins);
+        let state = AppState::new(temp.path().join("data"), plugins, Some(python())).unwrap();
+        let check = check_python_env(&state, "test.demo").unwrap();
+        assert_eq!(check.dependencies, vec!["numpy".to_string()]);
         assert!(check.python_version.is_some());
     }
 }

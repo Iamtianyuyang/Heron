@@ -4,12 +4,12 @@ use crate::paths::is_safe_relative;
 
 pub const SUPPORTED_SCHEMA_VERSION: &str = "0.1";
 pub const DEFAULT_TIMEOUT_SECONDS: u64 = 600;
-const PLACEHOLDERS: [&str; 3] = ["{config}", "{output}", "{module_root}"];
+const PLACEHOLDERS: [&str; 3] = ["{config}", "{output}", "{plugin_root}"];
 const OUTPUT_FORMATS: [&str; 4] = ["npz", "png", "gif", "json"];
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-pub struct ModuleManifest {
+pub struct PluginManifest {
     pub schema_version: String,
     pub id: String,
     pub name: String,
@@ -149,7 +149,7 @@ impl CheckSpec {
     }
 }
 
-impl ModuleManifest {
+impl PluginManifest {
     pub fn validate(&self) -> Vec<ValidationIssue> {
         let mut issues = Vec::new();
 
