@@ -26,6 +26,16 @@ References: [Cargo](https://github.com/rust-lang/cargo) and [Rust API Guidelines
 - Each crate defines its own error enum using thiserror. Reserve `anyhow` for binary entry points.
 - Do not block the UI thread with file I/O, SQLite, or subprocess waits; use async commands and `spawn_blocking` where applicable.
 
+## Go
+
+References: [Magpie code standards](https://github.com/yetone/magpie/blob/main/docs/code-standards.md) and [Magpie Go packages](https://github.com/yetone/magpie/tree/main/internal). Apply Magpie's general Go practices to Heron; its application-specific helpers and release procedures do not automatically apply here.
+
+- Organize related behavior into focused packages when boundaries are needed. Keep the sidecar entry point and JSON-lines transport separate from domain operations; avoid package cycles and export only the API other packages need. Do not split a small package solely to create directories.
+- Preserve the source attribution and license for code adapted from Magpie. Check upstream behavior and relevant source before changing a port; record the source revision when adapting additional code.
+- Use `any` rather than `interface{}`. Keep comments concise and explain purpose or non-obvious constraints; refer to functions rather than unstable line numbers.
+- Validate externally supplied paths and path-valued environment variables at the boundary. Do not assume Magpie-specific helpers such as `appdir.Getenv` exist in Heron.
+- Keep sidecar stdout reserved for JSON-lines protocol responses; send diagnostics to stderr. Treat malformed or unreadable inputs as errors rather than silently treating them as empty state.
+
 ## Python
 
 References: [Python Packaging User Guide](https://github.com/pypa/packaging.python.org) and [PyPA sample project](https://github.com/pypa/sampleproject).
@@ -35,6 +45,30 @@ References: [Python Packaging User Guide](https://github.com/pypa/packaging.pyth
 - Small research examples and standalone scripts do not need packaging or a forced `src/` layout. Keep code, experiments, and tests identifiable within their own project; do not couple examples to Heron's plugin protocol unless explicitly requested.
 - Declare dependencies and provide a repeatable way to run tests or experiments. Do not make network downloads or accelerator hardware implicit requirements.
 
+## Testing
+
+References: Magpie's [Tests](https://github.com/yetone/magpie/blob/main/docs/code-standards.md#tests) and [Acceptance criteria](https://github.com/yetone/magpie/blob/main/docs/code-standards.md#acceptance-criteria). Apply the principles below to Heron; Magpie's release and PR automation does not apply here.
+
+- Test behavior that callers or users depend on. Tests should survive internal refactoring unless exact bytes, formats, or protocol output are the contract.
+- A bug fix includes a test that fails without the fix. Verify the failure names the broken behavior, then restore the fix and verify the test passes.
+- Build fixtures from representative real inputs. Include missing fields, empty values, defaults, invalid input, and the boundaries the change touches. Do not substitute a similar invented sample when the real case is available.
+- Tests must not contact live services or modify a user's real configuration. Use local test servers, temporary directories, and isolated `HERON_DATA_DIR` and `HERON_PLUGINS_DIR` roots. Keep credentials and live state out of tests.
+- Whatever a test starts ends with it: goroutines, subprocesses, servers, timers, watchers, and temporary files are stopped, awaited, or removed. Do not leave state that can affect the next test.
+- Do not block while holding a lock another goroutine needs. Run the race detector for concurrent code where available.
+- Test the edges the change touches: numeric limits, platform-specific paths, invalid or unreadable input, concurrency, and stale state. A passing happy path is not coverage.
+- Do not rely on wall-clock sleeps or narrow timing bounds. Wait for observable state or inject the delay that exposes the bug.
+- A failing test on the main branch is a bug now. Fix the cause, or file it with the cause before building on it; "fails the same on main" is not a baseline.
+- When a shared interface, schema, protocol, or contract changes, run the full relevant suite, not only the package or file you edited.
+- For examples, experiments, and interfaces, run the real entry point and inspect the produced artifact. Unit tests alone do not establish the visible result.
+
+A change is ready to report complete when:
+
+1. A test fails without the change and passes with it, or the report explains why that check is impossible.
+2. Tests run against isolated temporary state.
+3. Relevant format, build, vet, and test checks pass.
+4. Real behavior is checked where feasible.
+5. The report names what ran, against which revision or working tree, and what was skipped.
+
 ## Boundaries and execution
 
 - APIs that accept file paths must take a restricted root and a relative path, canonicalize the result, and verify it stays inside the root.
@@ -42,4 +76,10 @@ References: [Python Packaging User Guide](https://github.com/pypa/packaging.pyth
 
 ## Validation
 
-Run checks appropriate to the changed code. For Rust workspace changes, use `cargo fmt --all -- --check`, `cargo test --workspace`, and `cargo clippy --workspace --all-targets -- -D warnings` when the environment supports them. Run Python tests for the affected package or example. Report any check that could not be run.
+Run the checks for the changed code, together with the testing rules above:
+
+- Rust: `cargo fmt --all -- --check`, `cargo test --workspace`, and `cargo clippy --workspace --all-targets -- -D warnings` when the environment supports them.
+- Go: from `services/heron-network`, run `gofmt -l .` (it must print nothing), `go vet ./...`, and `go test ./...`; add `go test -race ./...` for concurrency changes.
+- Python: run the tests for the affected package or example. For `examples/ddpm-2d`, use `python -m unittest discover -s code/tests`.
+
+Report exactly what ran, at which revision, and which checks could not run. Do not present a skipped or unrun check as passed.
