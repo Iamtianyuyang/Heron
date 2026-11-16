@@ -16,6 +16,6 @@ Frontend UI changes are verified in the real Tauri window with Playwright. Playw
    CDP_URL=http://127.0.0.1:9224 npm run test:e2e
    ```
 
-The smoke opens the recent project, checks that the runtime selector does not offer the generic `acp` entry, configures Codex app-server with a detected Codex path, sends a real message, and requires the reply marker. Set `HERON_E2E_CODEX` when detection is unavailable, and `HERON_E2E_SHOTS` to a directory to keep a screenshot. The tests must never modify the user's live configuration or project.
+The smoke opens the recent project, checks that the runtime selector does not offer the generic `acp` entry, configures OpenCode ACP with a detected OpenCode path, reads its real model list, selects `opencode/deepseek-v4.1-flash`, saves, sends a real message, and requires the reply marker. Set `HERON_E2E_OPENCODE` when detection is unavailable, `HERON_E2E_MODEL` to use a different model, and `HERON_E2E_SHOTS` to a directory to keep a screenshot. The tests must never modify the user's live configuration or project.
 
 A plain browser page without Tauri IPC is not valid evidence. Unit, SSR, and jsdom tests supplement this check; they do not replace it.

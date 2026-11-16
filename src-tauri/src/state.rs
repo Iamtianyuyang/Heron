@@ -23,6 +23,8 @@ struct StoredConfig {
     #[serde(default)]
     agent_args: Vec<String>,
     #[serde(default)]
+    agent_model: Option<String>,
+    #[serde(default)]
     recent_projects: Vec<RecentProject>,
 }
 
@@ -319,6 +321,13 @@ impl AppState {
             .unwrap_or_else(|| "acp".to_string())
     }
 
+    pub fn agent_model(&self) -> Option<String> {
+        self.config
+            .lock()
+            .ok()
+            .and_then(|config| config.agent_model.clone())
+    }
+
     pub fn set_agent_runtime(&self, runtime: String) -> Result<(), String> {
         let runtime = runtime.trim().to_ascii_lowercase();
         if !matches!(
@@ -330,7 +339,12 @@ impl AppState {
         self.update_config(|config| config.agent_runtime = Some(runtime))
     }
 
-    pub fn set_agent(&self, program: Option<String>, args: Vec<String>) -> Result<(), String> {
+    pub fn set_agent(
+        &self,
+        program: Option<String>,
+        args: Vec<String>,
+        model: Option<String>,
+    ) -> Result<(), String> {
         let path = match program {
             Some(value) if !value.trim().is_empty() => {
                 let path = PathBuf::from(value.trim());
@@ -346,10 +360,21 @@ impl AppState {
             .map(|arg| arg.trim().to_string())
             .filter(|arg| !arg.is_empty())
             .collect();
+        let model = match model {
+            Some(value) if !value.trim().is_empty() => {
+                let value = value.trim().to_string();
+                if value.chars().count() > 200 || value.chars().any(char::is_control) {
+                    return Err("Agent 模型名称无效".to_string());
+                }
+                Some(value)
+            }
+            _ => None,
+        };
         let program = path.map(|path| path.display().to_string());
         self.update_config(|config| {
             config.agent_program = program;
             config.agent_args = args;
+            config.agent_model = model;
         })
     }
 
@@ -504,10 +529,15 @@ mod tests {
             state.set_agent_runtime(runtime.to_string()).unwrap();
         }
         assert_eq!(state.agent_runtime(), "pi");
+        state
+            .set_agent(None, Vec::new(), Some("test-model".to_string()))
+            .unwrap();
+        assert_eq!(state.agent_model().as_deref(), Some("test-model"));
         assert!(state.set_agent_runtime("unknown".to_string()).is_err());
         drop(state);
 
         let state = open_state(&data);
         assert_eq!(state.agent_runtime(), "pi");
+        assert_eq!(state.agent_model().as_deref(), Some("test-model"));
     }
 }

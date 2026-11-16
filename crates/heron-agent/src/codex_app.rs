@@ -50,7 +50,7 @@ fn run_blocking(
     on_event: EventCallback,
     cancel: Arc<AtomicBool>,
 ) -> Result<SessionOutcome, String> {
-    let (program, args) = app_server_command(&request);
+    let (program, args) = app_server_command(&request)?;
     let mut command = agent_command(&program, &args)?;
     command
         .current_dir(&request.cwd)
@@ -185,7 +185,9 @@ fn run_blocking(
     }
 }
 
-fn app_server_command(request: &SessionRequest) -> (std::path::PathBuf, Vec<String>) {
+fn app_server_command(
+    request: &SessionRequest,
+) -> Result<(std::path::PathBuf, Vec<String>), String> {
     let mut program = request.program.clone();
     let mut extra = request.args.clone();
     let mut args = Vec::new();
@@ -204,7 +206,14 @@ fn app_server_command(request: &SessionRequest) -> (std::path::PathBuf, Vec<Stri
     args.push("app-server".to_string());
     args.push("--stdio".to_string());
     args.extend(extra);
-    (program, args)
+    if let Some(model) = request.model.as_deref() {
+        if model.contains('"') || model.contains('\\') || model.chars().any(char::is_control) {
+            return Err("Agent 模型名称无效".to_string());
+        }
+        args.push("-c".to_string());
+        args.push(format!("model=\"{model}\""));
+    }
+    Ok((program, args))
 }
 
 fn read_loop(
@@ -555,6 +564,29 @@ mod tests {
         assert_eq!(
             state.lock().unwrap().stop_reason.as_deref(),
             Some("completed")
+        );
+    }
+
+    #[test]
+    fn adds_the_selected_model_to_the_app_server_command() {
+        let request = SessionRequest {
+            runtime: crate::Runtime::CodexAppServer,
+            program: std::path::PathBuf::from("codex.exe"),
+            args: Vec::new(),
+            cwd: std::path::PathBuf::from(r"C:\project"),
+            prompt: "hello".to_string(),
+            timeout_secs: 30,
+            model: Some("gpt-test".to_string()),
+        };
+        let (_, args) = app_server_command(&request).unwrap();
+        assert_eq!(
+            args,
+            vec![
+                "app-server".to_string(),
+                "--stdio".to_string(),
+                "-c".to_string(),
+                "model=\"gpt-test\"".to_string()
+            ]
         );
     }
 

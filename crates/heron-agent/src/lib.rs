@@ -9,8 +9,10 @@ use tokio::sync::oneshot;
 use agent_client_protocol::schema::ProtocolVersion;
 use agent_client_protocol::v1::schema::{
     CancelNotification, ContentBlock, ContentChunk, InitializeRequest, NewSessionRequest,
-    PromptRequest, RequestPermissionOutcome, RequestPermissionRequest, RequestPermissionResponse,
-    SelectedPermissionOutcome, SessionNotification, SessionUpdate, TextContent,
+    NewSessionResponse, PromptRequest, RequestPermissionOutcome, RequestPermissionRequest,
+    RequestPermissionResponse, SelectedPermissionOutcome, SessionConfigKind, SessionConfigOption,
+    SessionConfigOptionCategory, SessionConfigSelectOptions, SessionNotification, SessionUpdate,
+    SetSessionConfigOptionRequest, TextContent,
 };
 use agent_client_protocol::v1::ConnectionTo;
 use agent_client_protocol::{AcpAgent, AcpAgentConfig, Agent, Client};
@@ -31,6 +33,14 @@ pub struct AcpRequest {
     pub cwd: PathBuf,
     pub prompt: String,
     pub timeout_secs: u64,
+    pub model: Option<String>,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct AcpModel {
+    pub id: String,
+    pub name: String,
+    pub current: bool,
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
@@ -141,6 +151,7 @@ pub async fn run_prompt(
     let prompt = request.prompt.clone();
     let cwd = request.cwd.clone();
     let cancel_session = cancel.clone();
+    let model = request.model.clone();
 
     let run = Client
         .v1()
@@ -230,6 +241,9 @@ pub async fn run_prompt(
                 .send_request(NewSessionRequest::new(&cwd))
                 .block_task()
                 .await?;
+            if let Some(model) = &model {
+                apply_model(&connection, &session, model).await?;
+            }
             if cancel_session.load(Ordering::Relaxed) {
                 if let Ok(mut slot) = stop_connect.lock() {
                     *slot = Some("Cancelled".to_string());
@@ -332,9 +346,110 @@ fn content_text(chunk: &ContentChunk) -> Option<String> {
     }
 }
 
+fn model_option(options: Option<&Vec<SessionConfigOption>>) -> Option<&SessionConfigOption> {
+    options?.iter().find(|option| {
+        matches!(option.category, Some(SessionConfigOptionCategory::Model))
+            || option.id.0.as_ref() == "model"
+    })
+}
+
+fn model_values(option: &SessionConfigOption) -> Vec<(String, String)> {
+    let SessionConfigKind::Select(select) = &option.kind else {
+        return Vec::new();
+    };
+    match &select.options {
+        SessionConfigSelectOptions::Ungrouped(options) => options
+            .iter()
+            .map(|option| (option.value.0.to_string(), option.name.clone()))
+            .collect(),
+        SessionConfigSelectOptions::Grouped(groups) => groups
+            .iter()
+            .flat_map(|group| group.options.iter())
+            .map(|option| (option.value.0.to_string(), option.name.clone()))
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+fn model_current(option: &SessionConfigOption) -> Option<String> {
+    match &option.kind {
+        SessionConfigKind::Select(select) => Some(select.current_value.0.to_string()),
+        _ => None,
+    }
+}
+
+async fn apply_model(
+    connection: &ConnectionTo<Agent>,
+    session: &NewSessionResponse,
+    model: &str,
+) -> Result<(), agent_client_protocol::Error> {
+    let Some(option) = model_option(session.config_options.as_ref()) else {
+        return Err(agent_client_protocol::Error::new(
+            agent_client_protocol::ErrorCode::INVALID_PARAMS,
+            "该 Agent 不支持模型选择",
+        ));
+    };
+    if !model_values(option).iter().any(|(value, _)| value == model) {
+        return Err(agent_client_protocol::Error::new(
+            agent_client_protocol::ErrorCode::INVALID_PARAMS,
+            format!("模型不在该 Agent 可选列表中：{model}"),
+        ));
+    }
+    connection
+        .send_request(SetSessionConfigOptionRequest::new(
+            session.session_id.clone(),
+            option.id.clone(),
+            model,
+        ))
+        .block_task()
+        .await?;
+    Ok(())
+}
+
+pub async fn list_models(request: AcpRequest) -> Result<Vec<AcpModel>, String> {
+    let agent = AcpAgent::new(AcpAgentConfig::new(&request.program).args(request.args.clone()));
+    let cwd = request.cwd.clone();
+    let models = Arc::new(Mutex::new(Vec::<AcpModel>::new()));
+    let sink = models.clone();
+    let run = Client.v1().name("heron").connect_with(
+        agent,
+        |connection: ConnectionTo<Agent>| async move {
+            connection
+                .send_request(InitializeRequest::new(ProtocolVersion::V1))
+                .block_task()
+                .await?;
+            let session = connection
+                .send_request(NewSessionRequest::new(&cwd))
+                .block_task()
+                .await?;
+            if let Some(option) = model_option(session.config_options.as_ref()) {
+                let current = model_current(option);
+                let values = model_values(option);
+                if let Ok(mut sink) = sink.lock() {
+                    *sink = values
+                        .into_iter()
+                        .map(|(id, name)| AcpModel {
+                            current: current.as_deref() == Some(id.as_str()),
+                            id,
+                            name,
+                        })
+                        .collect();
+                }
+            }
+            Ok(())
+        },
+    );
+    tokio::time::timeout(Duration::from_secs(request.timeout_secs.max(1)), run)
+        .await
+        .map_err(|_| format!("读取模型列表超过 {} 秒", request.timeout_secs))?
+        .map_err(|error| format!("ACP 模型列表失败: {error}"))?;
+    Ok(models.lock().map(|value| value.clone()).unwrap_or_default())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use agent_client_protocol::v1::schema::SessionConfigSelectOption;
     use std::path::Path;
 
     const FAKE: &str = include_str!("../tests/fixtures/fake_acp_agent.py");
@@ -362,6 +477,7 @@ mod tests {
                 cwd: temp.path().to_path_buf(),
                 prompt: "wait for cancel".to_string(),
                 timeout_secs: 15,
+                model: None,
             },
             Arc::new(move |kind, _| {
                 if kind == "text" {
@@ -391,6 +507,7 @@ mod tests {
                 cwd: temp.path().to_path_buf(),
                 prompt: "ignore cancel".to_string(),
                 timeout_secs: 15,
+                model: None,
             },
             Arc::new(move |kind, _| {
                 if kind == "text" {
@@ -418,6 +535,7 @@ mod tests {
                 cwd: temp.path().to_path_buf(),
                 prompt: "ask permission".to_string(),
                 timeout_secs: 15,
+                model: None,
             },
             Arc::new(move |kind, value| {
                 if kind == "permission" {
@@ -455,6 +573,7 @@ mod tests {
                 cwd: temp.path().to_path_buf(),
                 prompt: "ask permission".to_string(),
                 timeout_secs: 15,
+                model: None,
             },
             Arc::new(|_, _| {}),
             Arc::new(AtomicBool::new(false)),
@@ -469,6 +588,29 @@ mod tests {
             .any(|notice| notice.contains("已拒绝")));
     }
 
+    #[test]
+    fn reads_model_options_from_a_session() {
+        let option = SessionConfigOption::select(
+            "model",
+            "Model",
+            "a",
+            vec![
+                SessionConfigSelectOption::new("a", "Alpha"),
+                SessionConfigSelectOption::new("b", "Beta"),
+            ],
+        );
+        let session = NewSessionResponse::new("session").config_options(vec![option]);
+        let found = model_option(session.config_options.as_ref()).unwrap();
+        assert_eq!(
+            model_values(found),
+            vec![
+                ("a".to_string(), "Alpha".to_string()),
+                ("b".to_string(), "Beta".to_string())
+            ]
+        );
+        assert_eq!(model_current(found).as_deref(), Some("a"));
+    }
+
     #[tokio::test]
     async fn runs_one_shot_session_against_fake_agent() {
         let temp = tempfile::tempdir().unwrap();
@@ -480,6 +622,7 @@ mod tests {
             cwd: temp.path().to_path_buf(),
             prompt: "hello acp".to_string(),
             timeout_secs: 30,
+            model: None,
         };
         let events = Arc::new(Mutex::new(Vec::new()));
         let received = events.clone();

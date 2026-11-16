@@ -6,7 +6,7 @@ pub mod runs;
 pub mod settings;
 
 use crate::commands::agent::{
-    AgentAcpView, AgentEvent, AgentProbeView, AgentRunView, LocalAgentView,
+    AgentAcpView, AgentEvent, AgentModelView, AgentProbeView, AgentRunView, LocalAgentView,
 };
 use crate::commands::error::{CommandError, CommandResult};
 use crate::commands::plugins::{PluginDetail, PluginList, SourceFile, SymbolSummary};
@@ -386,8 +386,15 @@ pub fn update_settings(
     python: Option<String>,
     agent_program: Option<String>,
     agent_args: Vec<String>,
+    agent_model: Option<String>,
 ) -> CommandResult<SettingsView> {
-    cmd(settings::update(&state, python, agent_program, agent_args))
+    cmd(settings::update(
+        &state,
+        python,
+        agent_program,
+        agent_args,
+        agent_model,
+    ))
 }
 
 #[tauri::command]
@@ -403,6 +410,17 @@ pub fn update_agent_runtime(
 #[specta::specta]
 pub fn list_local_agents() -> Vec<LocalAgentView> {
     agent::list_local_agents()
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn list_agent_models(
+    state: tauri::State<'_, AppState>,
+    runtime: String,
+    program: Option<String>,
+    args: Vec<String>,
+) -> CommandResult<Vec<AgentModelView>> {
+    cmd(agent::list_models(&state, runtime, program, args).await)
 }
 
 #[tauri::command]

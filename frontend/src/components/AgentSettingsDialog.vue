@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { inject, ref, watch } from "vue";
+import { computed, inject, nextTick, ref, watch } from "vue";
 import {
   AGENT_RUNTIMES,
   AgentSessionKey,
@@ -12,6 +12,7 @@ const { state } = agent;
 const program = ref("");
 const args = ref("");
 const runtime = ref(AGENT_RUNTIMES[0]?.id ?? "codex");
+const model = ref("");
 
 const RUNTIME_BY_AGENT: Record<string, string> = {
   codex: "codex",
@@ -21,35 +22,58 @@ const RUNTIME_BY_AGENT: Record<string, string> = {
   pi: "pi",
 };
 
+const argsList = () =>
+  args.value
+    .split("\n")
+    .map((value) => value.trim())
+    .filter(Boolean);
+
+const currentModel = computed(
+  () => state.agentModels.find((item) => item.current) ?? null,
+);
+
+function refreshModels() {
+  void agent.refreshModels(runtime.value, program.value, argsList());
+}
+
 watch(
   () => [state.settingsOpen, state.settings],
   () => {
     if (state.settingsOpen) {
       program.value = state.settings?.agentProgram ?? "";
       args.value = state.settings?.agentArgs.join("\n") ?? "";
+      model.value = state.settings?.agentModel ?? "";
       runtime.value =
         state.settings?.agentRuntime ?? AGENT_RUNTIMES[0]?.id ?? "codex";
+      refreshModels();
     }
   },
   { immediate: true },
 );
 
+function onRuntimeChange(event: Event) {
+  const value = (event.target as HTMLSelectElement).value;
+  runtime.value = value;
+  model.value = "";
+  agent.clearModels();
+}
+
 function fillAgent(item: LocalAgent) {
   program.value = item.path;
+  model.value = "";
   const detected = RUNTIME_BY_AGENT[item.id];
   if (detected) {
     runtime.value = detected;
   }
+  void nextTick(refreshModels);
 }
 
 async function save() {
   await agent.saveSettings(
     program.value,
-    args.value
-      .split("\n")
-      .map((value) => value.trim())
-      .filter(Boolean),
+    argsList(),
     runtime.value,
+    model.value.trim(),
   );
 }
 </script>
@@ -72,7 +96,7 @@ async function save() {
         </p>
         <label class="settings-field">
           <span>运行时</span>
-          <select v-model="runtime">
+          <select v-model="runtime" @change="onRuntimeChange">
             <option v-if="runtime === 'acp'" value="acp">本地适配器</option>
             <option
               v-for="item in AGENT_RUNTIMES"
@@ -90,6 +114,62 @@ async function save() {
         <label class="settings-field">
           <span>参数</span>
           <textarea v-model="args" rows="4" spellcheck="false" placeholder="每行一个参数" />
+        </label>
+        <label class="settings-field">
+          <span>模型</span>
+          <div
+            class="model-field"
+            :data-models-state="
+              state.agentModelsLoading
+                ? 'loading'
+                : state.agentModelsError
+                  ? 'error'
+                  : state.agentModelsFetched
+                    ? 'ready'
+                    : 'idle'
+            "
+          >
+            <input
+              v-model="model"
+              type="text"
+              list="agent-model-options"
+              spellcheck="false"
+              placeholder="留空使用 Agent 默认模型"
+            />
+            <button
+              class="secondary-button is-small"
+              type="button"
+              :disabled="state.agentModelsLoading || !program.trim()"
+              @click="refreshModels"
+            >
+              {{ state.agentModelsLoading ? "读取中…" : "读取模型" }}
+            </button>
+          </div>
+          <datalist id="agent-model-options">
+            <option
+              v-for="item in state.agentModels"
+              :key="item.id"
+              :value="item.id"
+              :data-current="item.current ? 'true' : null"
+            >
+              {{ item.name }}{{ item.current ? "（当前默认）" : "" }}
+            </option>
+          </datalist>
+          <p v-if="state.agentModelsLoading" class="agent-settings-help">
+            正在读取可用模型…
+          </p>
+          <p v-else-if="state.agentModelsError" class="inline-error" role="alert">
+            {{ state.agentModelsError }}
+          </p>
+          <p v-else-if="!state.agentModelsFetched && program" class="agent-settings-help">
+            点击“读取模型”加载当前运行时的模型；也可手动输入模型 ID，留空使用默认。
+          </p>
+          <p v-else-if="state.agentModels.length === 0" class="agent-settings-help">
+            该运行时未提供模型列表；可手动输入模型 ID，留空使用默认。
+          </p>
+          <p v-else-if="!model && currentModel" class="agent-settings-help">
+            当前默认：{{ currentModel.name }}
+          </p>
         </label>
         <div v-if="state.localAgents.length" class="detected-agents">
           <p class="detected-title">检测到的本机命令</p>
@@ -123,3 +203,20 @@ async function save() {
     </section>
   </div>
 </template>
+
+<style scoped>
+.model-field {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.model-field input {
+  min-width: 0;
+  flex: 1;
+}
+
+.model-field .secondary-button {
+  flex: none;
+}
+</style>

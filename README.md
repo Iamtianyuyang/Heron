@@ -78,7 +78,7 @@ The previous E2E smoke test has not been restored after the frontend reset. Desk
 CDP_URL=http://127.0.0.1:9224 npm run test:e2e
 ```
 
-The smoke checks the Agent runtime selector and sends a real message through Codex app-server. It requires a local coding agent; a plain browser page is not valid evidence.
+The smoke checks the Agent runtime selector, selects `opencode/deepseek-v4.1-flash` from OpenCode's real model list, and sends a real message. It requires a local coding agent; a plain browser page is not valid evidence.
 
 ## CI
 
@@ -86,7 +86,7 @@ GitHub Actions on `windows-latest` runs Go formatting, vet, and tests for the si
 
 ## Coding Agent
 
-Choose a runtime in the Coding Agent panel settings (Codex, Codex app-server, Claude, OpenCode, Kimi, or Pi), then an executable and one argument per line. The backend runs the selected runtime inside the open project root, streams text, and asks the user to choose when the runtime requests permission. Timeout or cancellation rejects the request. Reported file diffs are shown in a read-only Monaco Diff and are never applied automatically by Heron.
+Choose a runtime in the Coding Agent panel settings (Codex, Codex app-server, Claude, OpenCode, Kimi, or Pi), then an executable, one argument per line, and an optional model. The model list is read from the selected runtime when it exposes one; otherwise the model can be typed manually, and an empty value uses the runtime default. The backend runs the selected runtime inside the open project root, streams text, and asks the user to choose when the runtime requests permission. Timeout or cancellation rejects the request. Reported file diffs are shown in a read-only Monaco Diff and are never applied automatically by Heron.
 
 The agent handles its own tools, login, and authorization. Heron does not install or sign in to an agent. The settings list detected local commands as path suggestions; detection does not verify that a command supports the selected runtime.
 

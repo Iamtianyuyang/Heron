@@ -502,3 +502,68 @@ test("runtime choices hide the generic ACP entry", () => {
   );
   assert.ok(AGENT_RUNTIMES.every((item) => !item.label.includes("ACP")));
 });
+
+test("model refresh keeps only the latest runtime result", async () => {
+  const storage = new Map();
+  const previousWindow = globalThis.window;
+  globalThis.window = {
+    localStorage: {
+      getItem: (key) => storage.get(key) ?? null,
+      setItem: (key, value) => storage.set(key, String(value)),
+      removeItem: (key) => storage.delete(key),
+      clear: () => storage.clear(),
+    },
+  };
+  try {
+    const pending = new Map();
+    const bridge = {
+      getSettings: async () => ({
+        python: "",
+        agentProgram: "C:\agent.exe",
+        agentRuntime: "acp",
+        agentArgs: [],
+        agentModel: null,
+        dataDir: "",
+        pluginsRoot: "",
+        version: "0.0.1",
+      }),
+      listAgentModels: (runtime) =>
+        new Promise((resolve) => pending.set(runtime, resolve)),
+      listLocalAgents: async () => [],
+      runProjectAgent: async () => ({
+        text: "",
+        stopReason: null,
+        notices: [],
+        changes: [],
+      }),
+      cancelAgent: async () => {},
+      respondPermission: async () => {},
+      updateSettings: async () => ({}),
+      updateAgentRuntime: async () => ({}),
+    };
+    const workspace = {
+      state: {
+        project: { name: "Demo", root: "C:\projects\demo" },
+        file: null,
+        selectedPath: "",
+        codeSelection: null,
+        theoryPath: null,
+      },
+    };
+    const session = useAgentSession(bridge, workspace);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    const first = session.refreshModels("kimi", "kimi.exe", []);
+    const second = session.refreshModels("codex", "codex.cmd", []);
+    pending.get("codex")([{ id: "new", name: "New", current: false }]);
+    await second;
+    pending.get("kimi")([{ id: "old", name: "Old", current: false }]);
+    await first;
+    assert.deepEqual(
+      session.state.agentModels.map((model) => model.id),
+      ["new"],
+    );
+    assert.equal(session.state.agentModelsFetched, true);
+  } finally {
+    globalThis.window = previousWindow;
+  }
+});

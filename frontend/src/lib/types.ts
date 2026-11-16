@@ -42,6 +42,7 @@ export interface AppSettings {
   agentProgram: string | null;
   agentRuntime: string;
   agentArgs: string[];
+  agentModel: string | null;
   dataDir: string;
   pluginsRoot: string;
   version: string;
@@ -52,6 +53,12 @@ export interface LocalAgent {
   name: string;
   command: string;
   path: string;
+}
+
+export interface AgentModel {
+  id: string;
+  name: string;
+  current: boolean;
 }
 
 export interface AgentEvent {
@@ -98,9 +105,15 @@ export interface Bridge {
     python: string;
     agentProgram: string;
     agentArgs: string[];
+    agentModel: string;
   }): Promise<AppSettings>;
   updateAgentRuntime(runtime: string): Promise<AppSettings>;
   listLocalAgents(): Promise<LocalAgent[]>;
+  listAgentModels(
+    runtime: string,
+    program: string,
+    args: string[],
+  ): Promise<AgentModel[]>;
   runProjectAgent(
     prompt: string,
     onEvent: (event: AgentEvent) => void,

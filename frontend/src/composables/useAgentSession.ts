@@ -2,6 +2,7 @@ import { computed, reactive, watch, type ComputedRef, type InjectionKey } from "
 import { errorMessage } from "../lib/errors";
 import { basename } from "../lib/files";
 import type {
+  AgentModel,
   AppSettings,
   Bridge,
   LocalAgent,
@@ -45,6 +46,10 @@ export interface AgentSessionState {
   settingsLoading: boolean;
   settingsSaving: boolean;
   localAgents: LocalAgent[];
+  agentModels: AgentModel[];
+  agentModelsLoading: boolean;
+  agentModelsError: string | null;
+  agentModelsFetched: boolean;
 }
 
 export interface AgentSessionApi {
@@ -60,8 +65,15 @@ export interface AgentSessionApi {
   dismissError(): void;
   openSettings(): void;
   closeSettings(): void;
-  saveSettings(program: string, args: string[], runtime: string): Promise<void>;
+  saveSettings(
+    program: string,
+    args: string[],
+    runtime: string,
+    model: string,
+  ): Promise<void>;
   refreshAgents(): Promise<void>;
+  refreshModels(runtime: string, program: string, args: string[]): Promise<void>;
+  clearModels(): void;
   dispose(): void;
 }
 
@@ -100,7 +112,12 @@ export function useAgentSession(
     settingsLoading: false,
     settingsSaving: false,
     localAgents: [],
+    agentModels: [],
+    agentModelsLoading: false,
+    agentModelsError: null,
+    agentModelsFetched: false,
   });
+  let modelRequest = 0;
 
   let nextId = 1;
   // Capture the project at session creation: a project switch swaps workspace
@@ -177,6 +194,47 @@ export function useAgentSession(
     } catch {
       state.localAgents = [];
     }
+  }
+
+  async function refreshModels(
+    runtime: string,
+    program: string,
+    args: string[],
+  ) {
+    const request = ++modelRequest;
+    state.agentModels = [];
+    state.agentModelsError = null;
+    state.agentModelsFetched = false;
+    if (!program.trim()) {
+      state.agentModelsLoading = false;
+      return;
+    }
+    state.agentModelsLoading = true;
+    try {
+      const models = await bridge.listAgentModels(runtime, program, args);
+      if (request !== modelRequest) {
+        return;
+      }
+      state.agentModels = models;
+      state.agentModelsFetched = true;
+    } catch (cause) {
+      if (request !== modelRequest) {
+        return;
+      }
+      state.agentModelsError = errorMessage(cause);
+    } finally {
+      if (request === modelRequest) {
+        state.agentModelsLoading = false;
+      }
+    }
+  }
+
+  function clearModels() {
+    modelRequest += 1;
+    state.agentModels = [];
+    state.agentModelsError = null;
+    state.agentModelsLoading = false;
+    state.agentModelsFetched = false;
   }
 
   function dismissError() {
@@ -313,6 +371,7 @@ export function useAgentSession(
     program: string,
     args: string[],
     runtime: string,
+    model: string,
   ) {
     state.settingsSaving = true;
     state.error = null;
@@ -321,6 +380,7 @@ export function useAgentSession(
         python: state.settings?.python ?? "",
         agentProgram: program,
         agentArgs: args,
+        agentModel: model,
       });
       if (runtime !== settings.agentRuntime) {
         settings = await bridge.updateAgentRuntime(runtime);
@@ -355,6 +415,8 @@ export function useAgentSession(
     closeSettings,
     saveSettings,
     refreshAgents,
+    refreshModels,
+    clearModels,
     dispose() {
       if (state.running) {
         void bridge.cancelAgent().catch(() => undefined);

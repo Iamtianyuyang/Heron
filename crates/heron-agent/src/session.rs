@@ -50,6 +50,7 @@ pub struct SessionRequest {
     pub cwd: PathBuf,
     pub prompt: String,
     pub timeout_secs: u64,
+    pub model: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -93,6 +94,7 @@ pub async fn run_session(
                     cwd: request.cwd,
                     prompt: request.prompt,
                     timeout_secs: request.timeout_secs,
+                    model: request.model,
                 },
                 on_event,
                 cancel,

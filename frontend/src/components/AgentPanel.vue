@@ -101,7 +101,8 @@ const composerNote = computed(() => {
   if (!configured.value) {
     return "未连接 · 配置后发送";
   }
-  return `${runtimeLabel.value} · 单轮会话 · 项目目录`;
+  const model = state.settings?.agentModel;
+  return `${runtimeLabel.value}${model ? ` · ${model}` : ""} · 单轮会话 · 项目目录`;
 });
 
 const programTitle = computed(

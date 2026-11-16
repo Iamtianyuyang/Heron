@@ -169,11 +169,19 @@ fn native_args(request: &SessionRequest, claude_partial: bool) -> Vec<String> {
                 args.push("--include-partial-messages".into());
             }
             args.extend(request.args.iter().cloned());
+            if let Some(model) = request.model.as_deref() {
+                args.push("--model".into());
+                args.push(model.to_string());
+            }
             args
         }
         crate::Runtime::Pi => {
             let mut args = vec!["-p".into(), "--mode".into(), "json".into()];
             args.extend(request.args.iter().cloned());
+            if let Some(model) = request.model.as_deref() {
+                args.push("--model".into());
+                args.push(model.to_string());
+            }
             args
         }
         _ => codex_args(request),
@@ -215,6 +223,10 @@ fn codex_args(request: &SessionRequest) -> Vec<String> {
         request.cwd.display().to_string(),
     ];
     args.extend(request.args.iter().cloned());
+    if let Some(model) = request.model.as_deref() {
+        args.push("--model".to_string());
+        args.push(model.to_string());
+    }
     args.push("-".to_string());
     args
 }
@@ -661,6 +673,7 @@ mod tests {
             cwd: PathBuf::from(r"C:\project"),
             prompt: "hello".to_string(),
             timeout_secs: 30,
+            model: None,
         };
         assert_eq!(
             codex_args(&request),
@@ -710,6 +723,7 @@ mod tests {
             cwd: PathBuf::from(r"C:\project"),
             prompt: "hello".to_string(),
             timeout_secs: 30,
+            model: None,
         };
         assert_eq!(
             native_args(&request, true),
@@ -767,10 +781,42 @@ mod tests {
             cwd: PathBuf::from(r"C:\project"),
             prompt: "hello".to_string(),
             timeout_secs: 30,
+            model: None,
         };
         assert_eq!(
             native_args(&request, false),
             vec!["-p", "--mode", "json", "--model", "test"]
+        );
+    }
+
+    #[test]
+    fn appends_the_selected_model_to_native_arguments() {
+        let request = SessionRequest {
+            runtime: crate::Runtime::Codex,
+            program: PathBuf::from("codex.exe"),
+            args: Vec::new(),
+            cwd: PathBuf::from(r"C:\project"),
+            prompt: "hello".to_string(),
+            timeout_secs: 30,
+            model: Some("gpt-test".to_string()),
+        };
+        let args = codex_args(&request);
+        assert_eq!(args[args.len() - 3], "--model");
+        assert_eq!(args[args.len() - 2], "gpt-test");
+        assert_eq!(args[args.len() - 1], "-");
+
+        let request = SessionRequest {
+            runtime: crate::Runtime::Pi,
+            program: PathBuf::from("pi.exe"),
+            args: Vec::new(),
+            cwd: PathBuf::from(r"C:\project"),
+            prompt: "hello".to_string(),
+            timeout_secs: 30,
+            model: Some("provider/model".to_string()),
+        };
+        assert_eq!(
+            native_args(&request, false),
+            vec!["-p", "--mode", "json", "--model", "provider/model"]
         );
     }
 
@@ -797,6 +843,7 @@ mod tests {
                 cwd: temp.path().to_path_buf(),
                 prompt: "hello".to_string(),
                 timeout_secs: 30,
+                model: None,
             },
             Arc::new(|_, _| {}),
             Arc::new(AtomicBool::new(false)),

@@ -11,6 +11,7 @@ pub struct SettingsView {
     pub agent_program: Option<String>,
     pub agent_runtime: String,
     pub agent_args: Vec<String>,
+    pub agent_model: Option<String>,
     pub data_dir: String,
     pub plugins_root: String,
     pub version: String,
@@ -31,6 +32,7 @@ pub fn get(state: &AppState) -> SettingsView {
         agent_program: agent_program.map(|path| path.display().to_string()),
         agent_runtime: state.agent_runtime(),
         agent_args,
+        agent_model: state.agent_model(),
         data_dir: state.data_dir.display().to_string(),
         plugins_root: state.plugins_root.display().to_string(),
         version: env!("CARGO_PKG_VERSION").to_string(),
@@ -47,9 +49,10 @@ pub fn update(
     python: Option<String>,
     agent_program: Option<String>,
     agent_args: Vec<String>,
+    agent_model: Option<String>,
 ) -> Result<SettingsView, String> {
     state.set_python(python)?;
-    state.set_agent(agent_program, agent_args)?;
+    state.set_agent(agent_program, agent_args, agent_model)?;
     Ok(get(state))
 }
 
@@ -137,16 +140,25 @@ runner:
         let temp = tempfile::tempdir().unwrap();
         let state =
             AppState::new(temp.path().to_path_buf(), temp.path().join("plugins"), None).unwrap();
-        assert!(update(&state, Some("does/not/exist".to_string()), None, Vec::new()).is_err());
+        assert!(update(
+            &state,
+            Some("does/not/exist".to_string()),
+            None,
+            Vec::new(),
+            None
+        )
+        .is_err());
         let view = update(
             &state,
             Some(python().display().to_string()),
             Some(python().display().to_string()),
             vec!["-c".into(), "print(1)".into()],
+            Some("test-model".to_string()),
         )
         .unwrap();
         assert!(view.agent_program.is_some());
         assert_eq!(view.agent_args.len(), 2);
+        assert_eq!(view.agent_model.as_deref(), Some("test-model"));
         assert!(view.python.is_some());
         let reloaded =
             AppState::new(temp.path().to_path_buf(), temp.path().join("plugins"), None).unwrap();

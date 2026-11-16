@@ -7,6 +7,7 @@ import {
   type SettingsView_Serialize,
 } from "./bindings";
 import type {
+  AgentModel,
   AgentResult,
   AppSettings,
   Bridge,
@@ -43,6 +44,7 @@ function toSettings(view: SettingsView_Serialize): AppSettings {
     agentProgram: view.agent_program,
     agentRuntime: view.agent_runtime,
     agentArgs: view.agent_args,
+    agentModel: view.agent_model,
     dataDir: view.data_dir,
     pluginsRoot: view.plugins_root,
     version: view.version,
@@ -106,11 +108,21 @@ export function createTauriBridge(): Bridge {
         nullIfEmpty(input.python),
         nullIfEmpty(input.agentProgram),
         input.agentArgs,
+        nullIfEmpty(input.agentModel),
       );
       return toSettings(current);
     },
     async updateAgentRuntime(runtime) {
       return toSettings(await commands.updateAgentRuntime(runtime));
+    },
+    async listAgentModels(runtime, program, args) {
+      return (await commands.listAgentModels(runtime, nullIfEmpty(program), args)).map(
+        (model): AgentModel => ({
+          id: model.id,
+          name: model.name,
+          current: model.current,
+        }),
+      );
     },
     async listLocalAgents() {
       return (await commands.listLocalAgents()).map((agent): LocalAgent => ({

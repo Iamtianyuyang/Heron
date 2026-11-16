@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::io::Read;
 use std::path::PathBuf;
 use std::process::Stdio;
@@ -48,6 +49,13 @@ pub struct LocalAgentView {
     pub path: String,
 }
 
+#[derive(Debug, Clone, serde::Serialize, specta::Type)]
+pub struct AgentModelView {
+    pub id: String,
+    pub name: String,
+    pub current: bool,
+}
+
 pub fn list_local_agents() -> Vec<LocalAgentView> {
     heron_agent::detect_local_agents()
         .into_iter()
@@ -58,6 +66,220 @@ pub fn list_local_agents() -> Vec<LocalAgentView> {
             path: agent.path,
         })
         .collect()
+}
+
+pub async fn list_models(
+    state: &AppState,
+    runtime: String,
+    program: Option<String>,
+    args: Vec<String>,
+) -> Result<Vec<AgentModelView>, String> {
+    let Some(parsed) = Runtime::parse(runtime.trim()) else {
+        return Err(format!("未知 Agent 运行时: {runtime}"));
+    };
+    let program = match program {
+        Some(value) if !value.trim().is_empty() => {
+            let path = PathBuf::from(value);
+            if !path.is_file() {
+                return Err(format!("Agent 程序不存在: {}", path.display()));
+            }
+            path
+        }
+        _ => state
+            .agent_config()
+            .0
+            .ok_or_else(|| "请先选择 Agent 程序".to_string())?,
+    };
+    let models = match parsed {
+        Runtime::Acp | Runtime::OpenCode | Runtime::Kimi => {
+            let program = heron_agent::resolve_acp_program(&program)?;
+            let mut args = args;
+            if parsed != Runtime::Acp && !args.iter().any(|arg| arg.eq_ignore_ascii_case("acp")) {
+                args.insert(0, "acp".to_string());
+            }
+            let cwd = state
+                .project_root()
+                .unwrap_or_else(|| state.data_dir.clone());
+            heron_agent::list_models(heron_agent::AcpRequest {
+                program,
+                args,
+                cwd,
+                prompt: String::new(),
+                timeout_secs: 30,
+                model: None,
+            })
+            .await?
+            .into_iter()
+            .map(|model| AgentModelView {
+                id: model.id,
+                name: model.name,
+                current: model.current,
+            })
+            .collect()
+        }
+        Runtime::Codex | Runtime::CodexAppServer => {
+            let (program, args) = codex_list_command(&program, &args);
+            let output = run_capture(program, args, state.data_dir.clone(), 30).await?;
+            parse_codex_models(&output)?
+        }
+        Runtime::Pi => {
+            let output = run_capture(
+                program,
+                vec!["--list-models".to_string()],
+                state.data_dir.clone(),
+                30,
+            )
+            .await?;
+            parse_pi_models(&output)
+        }
+        Runtime::Claude => Vec::new(),
+    };
+    Ok(models)
+}
+
+fn codex_list_command(program: &std::path::Path, args: &[String]) -> (PathBuf, Vec<String>) {
+    if let Some((node, script)) = heron_agent::resolve_node_shim(program) {
+        return (
+            node,
+            vec![
+                script.display().to_string(),
+                "debug".to_string(),
+                "models".to_string(),
+            ],
+        );
+    }
+    if program
+        .file_name()
+        .is_some_and(|name| name.to_string_lossy().eq_ignore_ascii_case("node.exe"))
+        && args
+            .first()
+            .is_some_and(|arg| arg.to_ascii_lowercase().ends_with(".js"))
+    {
+        return (
+            program.to_path_buf(),
+            vec![args[0].clone(), "debug".to_string(), "models".to_string()],
+        );
+    }
+    (
+        program.to_path_buf(),
+        vec!["debug".to_string(), "models".to_string()],
+    )
+}
+
+fn parse_codex_models(output: &str) -> Result<Vec<AgentModelView>, String> {
+    let value: serde_json::Value = serde_json::from_str(output.trim())
+        .map_err(|error| format!("无法解析 Codex 模型目录: {error}"))?;
+    let models = value
+        .get("models")
+        .and_then(|value| value.as_array())
+        .ok_or_else(|| "Codex 模型目录缺少 models 字段".to_string())?;
+    let mut seen = HashSet::new();
+    Ok(models
+        .iter()
+        .filter(|model| model.get("visibility").and_then(|value| value.as_str()) == Some("list"))
+        .filter_map(|model| {
+            let id = model.get("slug").and_then(|value| value.as_str())?;
+            if !seen.insert(id.to_string()) {
+                return None;
+            }
+            let name = model
+                .get("display_name")
+                .and_then(|value| value.as_str())
+                .unwrap_or(id);
+            Some(AgentModelView {
+                id: id.to_string(),
+                name: name.to_string(),
+                current: false,
+            })
+        })
+        .collect())
+}
+
+fn parse_pi_models(output: &str) -> Vec<AgentModelView> {
+    let mut seen = HashSet::new();
+    output
+        .lines()
+        .filter_map(|line| {
+            let mut parts = line.split_whitespace();
+            let provider = parts.next()?;
+            let model = parts.next()?;
+            if provider == "provider" || provider.starts_with('[') || model == "model" {
+                return None;
+            }
+            let id = format!("{provider}/{model}");
+            if !seen.insert(id.clone()) {
+                return None;
+            }
+            Some(AgentModelView {
+                id,
+                name: model.to_string(),
+                current: false,
+            })
+        })
+        .collect()
+}
+
+async fn run_capture(
+    program: PathBuf,
+    args: Vec<String>,
+    cwd: PathBuf,
+    timeout_secs: u64,
+) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        run_capture_blocking(&program, &args, &cwd, timeout_secs)
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+fn run_capture_blocking(
+    program: &std::path::Path,
+    args: &[String],
+    cwd: &std::path::Path,
+    timeout_secs: u64,
+) -> Result<String, String> {
+    let mut command = agent_command(program, args)?;
+    let mut child = command
+        .current_dir(cwd)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|error| format!("无法启动 Agent: {error}"))?;
+    let read_pipe = |mut pipe: Box<dyn Read + Send>| {
+        thread::spawn(move || {
+            let mut bytes = Vec::new();
+            let _ = pipe.read_to_end(&mut bytes);
+            String::from_utf8_lossy(&bytes).to_string()
+        })
+    };
+    let stdout_handle = child.stdout.take().map(|pipe| read_pipe(Box::new(pipe)));
+    let stderr_handle = child.stderr.take().map(|pipe| read_pipe(Box::new(pipe)));
+    let deadline = Instant::now() + Duration::from_secs(timeout_secs.max(1));
+    let status = loop {
+        if let Some(status) = child.try_wait().map_err(|error| error.to_string())? {
+            break status;
+        }
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(format!("读取模型列表超过 {timeout_secs} 秒"));
+        }
+        thread::sleep(Duration::from_millis(50));
+    };
+    let stdout = stdout_handle
+        .and_then(|handle| handle.join().ok())
+        .unwrap_or_default();
+    let stderr = stderr_handle
+        .and_then(|handle| handle.join().ok())
+        .unwrap_or_default();
+    if status.success() {
+        Ok(stdout)
+    } else {
+        Err(format!(
+            "读取模型列表失败: {}",
+            stderr.trim().chars().take(500).collect::<String>()
+        ))
+    }
 }
 
 struct AgentRunGuard<'a>(&'a Mutex<Option<Arc<AtomicBool>>>);
@@ -200,6 +422,7 @@ pub async fn probe(
         state.data_dir.clone(),
         PROBE_PROMPT,
         60,
+        state.agent_model(),
         None,
     )
     .await
@@ -241,7 +464,18 @@ async fn run_at(
 ) -> Result<AgentAcpView, String> {
     let (program, args) = state.agent_config();
     let program = program.ok_or_else(|| "请先在设置中配置 Agent 程序与参数".to_string())?;
-    run_at_with(state, runtime, program, args, cwd, prompt, 300, on_event).await
+    run_at_with(
+        state,
+        runtime,
+        program,
+        args,
+        cwd,
+        prompt,
+        300,
+        state.agent_model(),
+        on_event,
+    )
+    .await
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -253,6 +487,7 @@ async fn run_at_with(
     cwd: PathBuf,
     prompt: &str,
     timeout_secs: u64,
+    model: Option<String>,
     on_event: Option<tauri::ipc::Channel<AgentEvent>>,
 ) -> Result<AgentAcpView, String> {
     if !program.is_file() {
@@ -293,6 +528,7 @@ async fn run_at_with(
             cwd,
             prompt: prompt.to_string(),
             timeout_secs,
+            model,
         },
         std::sync::Arc::new(move |kind, value| {
             if let Some(channel) = &on_event {
@@ -444,6 +680,7 @@ print(f"echo:{prompt}")
             .set_agent(
                 Some(python().display().to_string()),
                 vec![script.display().to_string(), "{prompt}".to_string()],
+                None,
             )
             .unwrap();
         let result = run(&state, None, "explain this code").unwrap();
@@ -465,6 +702,7 @@ print(f"echo:{prompt}")
             .set_agent(
                 Some(python().display().to_string()),
                 vec![script.display().to_string()],
+                None,
             )
             .unwrap();
         let outcome = tauri::async_runtime::block_on(run_acp(&state, None, "hello", None)).unwrap();
@@ -486,6 +724,7 @@ print(f"echo:{prompt}")
             .set_agent(
                 Some(python().display().to_string()),
                 vec![script.display().to_string()],
+                None,
             )
             .unwrap();
         let events = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
@@ -557,6 +796,7 @@ print(f"echo:{prompt}")
             .set_agent(
                 Some(python().display().to_string()),
                 vec![script.display().to_string()],
+                None,
             )
             .unwrap();
         let outcome =
@@ -581,6 +821,7 @@ print(f"echo:{prompt}")
             .set_agent(
                 Some(script.display().to_string()),
                 vec!["{prompt}".to_string()],
+                None,
             )
             .unwrap();
         let prompt = format!("hello & echo hacked > \"{}\"", marker.display());
@@ -616,10 +857,38 @@ print(f"echo:{prompt}")
         let state =
             AppState::new(temp.path().join("data"), temp.path().join("plugins"), None).unwrap();
         state
-            .set_agent(Some(script.display().to_string()), Vec::new())
+            .set_agent(Some(script.display().to_string()), Vec::new(), None)
             .unwrap();
         let error =
             tauri::async_runtime::block_on(run_acp(&state, None, "hello", None)).unwrap_err();
         assert!(error.contains(".cmd"));
+    }
+
+    #[test]
+    fn parses_codex_model_catalog() {
+        let models = parse_codex_models(
+            r#"{"models":[
+                {"slug":"group/cheap","display_name":"Cheap","visibility":"list"},
+                {"slug":"hidden/model","display_name":"Hidden","visibility":"hide"},
+                {"slug":"group/cheap","display_name":"Duplicate","visibility":"list"},
+                {"slug":"gpt-test","display_name":"GPT Test","visibility":"list"}
+            ]}"#,
+        )
+        .unwrap();
+        assert_eq!(models.len(), 2);
+        assert_eq!(models[0].id, "group/cheap");
+        assert_eq!(models[0].name, "Cheap");
+        assert_eq!(models[1].id, "gpt-test");
+        assert!(models.iter().all(|model| !model.current));
+    }
+
+    #[test]
+    fn parses_pi_model_table() {
+        let models = parse_pi_models(
+            "provider     model          context\nclip  gpt-5.5   272K\nclip  gpt-5.6  272K\n",
+        );
+        assert_eq!(models.len(), 2);
+        assert_eq!(models[0].id, "clip/gpt-5.5");
+        assert_eq!(models[1].name, "gpt-5.6");
     }
 }

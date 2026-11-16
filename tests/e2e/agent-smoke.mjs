@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 
 const MARKER = "HERON-PLAYWRIGHT-OK";
+const MODEL = process.env.HERON_E2E_MODEL ?? "opencode/deepseek-v4.1-flash";
 
 export default async function run({
   evaluate,
@@ -10,6 +11,18 @@ export default async function run({
   sleep,
   shot,
 }) {
+  const setField = (selector, value) =>
+    evaluate(`(() => {
+      const element = document.querySelector(${JSON.stringify(selector)});
+      if (!element) return false;
+      const proto = element.tagName === "TEXTAREA" ? HTMLTextAreaElement.prototype
+        : element.tagName === "SELECT" ? HTMLSelectElement.prototype
+        : HTMLInputElement.prototype;
+      Object.getOwnPropertyDescriptor(proto, "value").set.call(element, ${JSON.stringify(value)});
+      element.dispatchEvent(new Event(element.tagName === "SELECT" ? "change" : "input", { bubbles: true }));
+      return true;
+    })()`);
+
   await waitFor(
     'document.querySelector(".start-screen .recent-row") || document.querySelector(".workspace-dock")',
     30000,
@@ -32,33 +45,43 @@ export default async function run({
   );
   assert.ok(!runtimes.includes("acp"), "runtime selector still offers the generic acp entry");
 
-  const codex =
+  const opencode =
     (await evaluate(
-      '[...document.querySelectorAll(".detected-agent")].find((el) => el.querySelector(".detected-command")?.innerText.trim() === "codex")?.querySelector(".detected-path")?.innerText.trim() ?? null',
-    )) ?? process.env.HERON_E2E_CODEX;
-  assert.ok(codex, "Codex was not detected; set HERON_E2E_CODEX to its executable path");
+      '[...document.querySelectorAll(".detected-agent")].find((el) => el.querySelector(".detected-command")?.innerText.trim() === "opencode")?.querySelector(".detected-path")?.innerText.trim() ?? null',
+    )) ?? process.env.HERON_E2E_OPENCODE;
+  assert.ok(
+    opencode,
+    "OpenCode was not detected; set HERON_E2E_OPENCODE to its executable path",
+  );
 
-  const setField = (selector, value) =>
-    evaluate(`(() => {
-      const element = document.querySelector(${JSON.stringify(selector)});
-      if (!element) return false;
-      const proto = element.tagName === "TEXTAREA" ? HTMLTextAreaElement.prototype
-        : element.tagName === "SELECT" ? HTMLSelectElement.prototype
-        : HTMLInputElement.prototype;
-      Object.getOwnPropertyDescriptor(proto, "value").set.call(element, ${JSON.stringify(value)});
-      element.dispatchEvent(new Event(element.tagName === "SELECT" ? "change" : "input", { bubbles: true }));
-      return true;
-    })()`);
-
-  await setField(".agent-settings select", "codex-app-server");
-  await setField('.agent-settings input[type="text"]', codex);
+  await setField(".agent-settings select", "opencode");
+  await setField('.agent-settings input[type="text"]:not([list])', opencode);
   await setField(".agent-settings textarea", "");
+  await clickSelector(".model-field .secondary-button");
+  await waitFor(
+    '(() => { const state = document.querySelector(".model-field")?.getAttribute("data-models-state"); return state === "ready" || state === "error"; })()',
+    60000,
+  );
+  const models = await evaluate(
+    '[...document.querySelectorAll("#agent-model-options option")].map((el) => ({ id: el.value, current: el.dataset.current === "true" }))',
+  );
+  assert.ok(models.length > 0, "OpenCode did not return a model list");
+  assert.ok(
+    models.some((item) => item.id === MODEL),
+    `OpenCode did not list ${MODEL}`,
+  );
+  await setField('.agent-settings input[list="agent-model-options"]', MODEL);
+
   await clickSelector(".agent-settings .primary-button");
   await waitFor('!document.querySelector(".agent-settings")', 10000);
   await sleep(500);
   assert.equal(
     await evaluate('document.querySelector(".agent-status")?.innerText.trim()'),
     "已配置",
+  );
+  assert.ok(
+    (await evaluate('document.querySelector(".agent-prompt-note")?.innerText ?? ""')).includes(MODEL),
+    "composer note does not show the selected model",
   );
 
   if (await evaluate('!!document.querySelector(\'.agent-panel [aria-label="清空对话"]\')')) {
@@ -83,7 +106,7 @@ export default async function run({
     }
     await sleep(400);
   }
-  assert.ok(finished, "the Codex turn did not finish in time");
+  assert.ok(finished, "the OpenCode turn did not finish in time");
 
   const state = await evaluate(`(() => {
     const agent = [...document.querySelectorAll(".agent-message.is-agent")];
@@ -108,6 +131,16 @@ export default async function run({
 
   console.log(
     "PLAYWRIGHT-E2E:" +
-      JSON.stringify({ runtimes, codex, state: { ...state, text: state.text.slice(0, 200) } }, null, 2),
+      JSON.stringify(
+        {
+          runtimes,
+          opencode,
+          model: MODEL,
+          modelCount: models.length,
+          state: { ...state, text: state.text.slice(0, 200) },
+        },
+        null,
+        2,
+      ),
   );
 }
