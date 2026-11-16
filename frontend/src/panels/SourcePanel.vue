@@ -1,7 +1,26 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, inject, ref } from "vue";
+import {
+  computed,
+  defineAsyncComponent,
+  inject,
+  nextTick,
+  onBeforeUnmount,
+  onMounted,
+  ref,
+  watch,
+} from "vue";
 import { WorkspaceKey } from "../composables/useWorkspace";
-import { basename } from "../lib/files";
+import {
+  DEFAULT_SPLIT_RATIO,
+  MIN_CODE_WIDTH,
+  MIN_SPLIT_WIDTH,
+  MIN_THEORY_WIDTH,
+  SPLIT_HANDLE_WIDTH,
+  clampSplitRatio,
+  resolveEditorLayout,
+} from "../lib/editorLayout";
+import { readEditorView, writeEditorView } from "../lib/editorSession";
+import { basename, languageLabel } from "../lib/files";
 import TheoryPanel from "./TheoryPanel.vue";
 
 const SourceEditor = defineAsyncComponent(
@@ -9,14 +28,92 @@ const SourceEditor = defineAsyncComponent(
 );
 
 const workspace = inject(WorkspaceKey)!;
-const split = ref(false);
-const ratio = ref(0.56);
-const dragging = ref(false);
-const splitBody = ref<HTMLDivElement | null>(null);
+const projectRoot = workspace.state.project?.root ?? "";
+const storedView = readEditorView(projectRoot);
 
-const splitStyle = computed(() => ({
-  gridTemplateColumns: `minmax(0, ${(ratio.value * 100).toFixed(2)}%) 5px minmax(0, 1fr)`,
-}));
+const splitRequested = ref(storedView?.split ?? false);
+const ratio = ref(storedView?.ratio ?? DEFAULT_SPLIT_RATIO);
+const narrowView = ref<"code" | "theory">("code");
+const dragging = ref(false);
+const bodyEl = ref<HTMLDivElement | null>(null);
+const bodyWidth = ref(0);
+const editorRef = ref<{ relayout: () => void } | null>(null);
+let resizeObserver: ResizeObserver | null = null;
+
+const hasTheory = computed(() => workspace.state.theoryPaths.length > 0);
+const splitActive = computed(
+  () => splitRequested.value && hasTheory.value && Boolean(workspace.state.selectedPath),
+);
+const mode = computed(() => resolveEditorLayout(splitActive.value, bodyWidth.value));
+const activeRatio = computed(() => clampSplitRatio(ratio.value, bodyWidth.value));
+const splitPercent = computed(() => Math.round(activeRatio.value * 100));
+const splitMinPercent = computed(() =>
+  Math.round(clampSplitRatio(0, bodyWidth.value) * 100),
+);
+const splitMaxPercent = computed(() =>
+  Math.round(clampSplitRatio(1, bodyWidth.value) * 100),
+);
+
+const splitStyle = computed(() => {
+  if (mode.value !== "split") {
+    return undefined;
+  }
+  const percent = (activeRatio.value * 100).toFixed(2);
+  return {
+    gridTemplateColumns: `minmax(${MIN_CODE_WIDTH}px, ${percent}%) ${SPLIT_HANDLE_WIDTH}px minmax(${MIN_THEORY_WIDTH}px, 1fr)`,
+  };
+});
+
+const splitTitle = computed(() => {
+  if (!hasTheory.value) {
+    return "theory/ 中没有可并排阅读的 Markdown 文档";
+  }
+  if (splitRequested.value && mode.value === "narrow") {
+    return `当前内容宽度不足以并排阅读（至少 ${MIN_SPLIT_WIDTH}px），已改为标签切换；收起左侧或 Agent 面板后可并排。`;
+  }
+  return splitRequested.value ? "关闭分栏" : "与数学原理分栏阅读";
+});
+
+const codeLabel = computed(() =>
+  workspace.state.selectedPath ? basename(workspace.state.selectedPath) : "当前源码",
+);
+const theoryLabel = computed(() =>
+  workspace.state.theoryPath ? basename(workspace.state.theoryPath) : "理论文档",
+);
+
+function tabLabel(path: string): string {
+  const name = basename(path);
+  const duplicates = workspace.state.openPaths.filter(
+    (candidate) => basename(candidate) === name,
+  );
+  if (duplicates.length <= 1) {
+    return name;
+  }
+  const segments = path.split("/");
+  const parent = segments[segments.length - 2];
+  return parent ? `${parent}/${name}` : name;
+}
+
+const selectionLabel = computed(() => {
+  const selection = workspace.state.codeSelection;
+  if (!selection || !selection.text.trim()) {
+    return "";
+  }
+  return `已选 ${selection.endLine - selection.startLine + 1} 行`;
+});
+
+const selectionTitle = computed(() => {
+  const selection = workspace.state.codeSelection;
+  if (!selection || !selection.text.trim()) {
+    return "";
+  }
+  return `${selection.path} · L${selection.startLine}–L${selection.endLine} · ${selection.text.length} 字符`;
+});
+
+const narrowTitle = computed(
+  () =>
+    `并排阅读需要至少 ${MIN_SPLIT_WIDTH}px 的内容宽度；当前 ${Math.round(bodyWidth.value)}px。收起左侧或 Agent 面板后可恢复分栏。`,
+);
 
 function retry() {
   if (workspace.state.selectedPath) {
@@ -24,11 +121,26 @@ function retry() {
   }
 }
 
+function persistView() {
+  writeEditorView(projectRoot, {
+    split: splitRequested.value,
+    ratio: ratio.value,
+  });
+}
+
 function toggleSplit() {
-  if (workspace.state.theoryPaths.length === 0) {
+  if (!hasTheory.value) {
     return;
   }
-  split.value = !split.value;
+  splitRequested.value = !splitRequested.value;
+  persistView();
+}
+
+function showNarrow(view: "code" | "theory") {
+  narrowView.value = view;
+  if (view === "code") {
+    void nextTick(() => editorRef.value?.relayout());
+  }
 }
 
 function startDrag(event: PointerEvent) {
@@ -37,25 +149,66 @@ function startDrag(event: PointerEvent) {
 }
 
 function onDrag(event: PointerEvent) {
-  if (!dragging.value || !splitBody.value) {
+  if (!dragging.value || !bodyEl.value) {
     return;
   }
-  const rect = splitBody.value.getBoundingClientRect();
-  ratio.value = Math.min(0.76, Math.max(0.32, (event.clientX - rect.left) / rect.width));
+  const rect = bodyEl.value.getBoundingClientRect();
+  if (rect.width <= 0) {
+    return;
+  }
+  ratio.value = clampSplitRatio(
+    (event.clientX - rect.left) / rect.width,
+    rect.width,
+  );
 }
 
 function endDrag() {
+  if (!dragging.value) {
+    return;
+  }
   dragging.value = false;
+  persistView();
 }
 
 function nudge(delta: number) {
-  ratio.value = Math.min(0.76, Math.max(0.32, ratio.value + delta));
+  ratio.value = clampSplitRatio(ratio.value + delta, bodyWidth.value);
+  persistView();
 }
+
+function resetRatio() {
+  ratio.value = DEFAULT_SPLIT_RATIO;
+  persistView();
+}
+
+watch(mode, () => {
+  void nextTick(() => editorRef.value?.relayout());
+});
+
+onMounted(() => {
+  if (!bodyEl.value) {
+    return;
+  }
+  bodyWidth.value = bodyEl.value.getBoundingClientRect().width;
+  resizeObserver = new ResizeObserver((entries) => {
+    bodyWidth.value = entries[0]?.contentRect.width ?? 0;
+  });
+  resizeObserver.observe(bodyEl.value);
+});
+
+onBeforeUnmount(() => {
+  resizeObserver?.disconnect();
+  resizeObserver = null;
+});
 </script>
 
 <template>
   <div class="panel source-panel">
-    <div v-if="workspace.state.openPaths.length" class="file-tabs" role="tablist" aria-label="打开的源码文件">
+    <div
+      v-if="workspace.state.openPaths.length"
+      class="file-tabs"
+      role="tablist"
+      aria-label="打开的源码文件"
+    >
       <div
         v-for="path in workspace.state.openPaths"
         :key="path"
@@ -67,15 +220,15 @@ function nudge(delta: number) {
           type="button"
           role="tab"
           :aria-selected="path === workspace.state.selectedPath"
-          :title="path"
+          :title="`${path}（只读）`"
           @click="workspace.selectCode(path)"
         >
-          {{ basename(path) }}
+          {{ tabLabel(path) }}
         </button>
         <button
           class="file-tab-close"
           type="button"
-          :aria-label="`关闭 ${basename(path)}`"
+          :aria-label="`关闭 ${path}`"
           title="关闭"
           @click="workspace.closeCode(path)"
         >
@@ -85,17 +238,37 @@ function nudge(delta: number) {
         </button>
       </div>
     </div>
+
     <div v-if="workspace.state.selectedPath" class="source-path-row">
       <span class="source-path-text" :title="workspace.state.selectedPath">
         {{ workspace.state.selectedPath }}
       </span>
+      <span
+        class="source-chip is-readonly"
+        title="项目文件以只读方式打开；编辑与保存尚未接入"
+      >
+        <svg viewBox="0 0 24 24" width="10" height="10" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true">
+          <rect x="5" y="10" width="14" height="9" rx="1.5" />
+          <path d="M8 10V7a4 4 0 0 1 8 0v3" />
+        </svg>
+        只读
+      </span>
+      <span class="source-chip is-soft">{{ languageLabel(workspace.state.selectedPath) }}</span>
+      <span class="source-chip">L{{ workspace.state.activeLine }}</span>
+      <span
+        v-if="selectionLabel"
+        class="source-chip is-selection"
+        :title="selectionTitle"
+      >
+        {{ selectionLabel }}
+      </span>
       <button
-        v-if="workspace.state.theoryPaths.length"
         class="split-toggle"
-        :class="{ 'is-active': split }"
+        :class="{ 'is-active': splitRequested }"
         type="button"
-        :aria-pressed="split"
-        title="与数学原理分栏阅读"
+        :aria-pressed="splitRequested"
+        :disabled="!hasTheory"
+        :title="splitTitle"
         @click="toggleSplit"
       >
         <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -105,54 +278,315 @@ function nudge(delta: number) {
         分栏
       </button>
     </div>
+
     <div
-      ref="splitBody"
-      class="source-body"
-      :class="{ 'is-split': split }"
-      :style="split ? splitStyle : undefined"
+      v-if="mode === 'narrow'"
+      class="source-narrow-bar"
     >
-      <div class="source-code">
+      <div
+        class="source-narrow-tabs"
+        role="tablist"
+        aria-label="源码与数学原理切换"
+      >
+        <button
+          class="source-narrow-tab"
+          :class="{ 'is-active': narrowView === 'code' }"
+          type="button"
+          role="tab"
+          :aria-selected="narrowView === 'code'"
+          @click="showNarrow('code')"
+        >
+          源码
+        </button>
+        <button
+          class="source-narrow-tab"
+          :class="{ 'is-active': narrowView === 'theory' }"
+          type="button"
+          role="tab"
+          :aria-selected="narrowView === 'theory'"
+          @click="showNarrow('theory')"
+        >
+          数学原理
+        </button>
+      </div>
+      <span class="source-narrow-note" :title="narrowTitle">
+        宽度不足，已用标签切换，避免挤压公式
+      </span>
+    </div>
+
+    <div
+      ref="bodyEl"
+      class="source-body"
+      :class="{ 'is-split': mode === 'split', 'is-narrow': mode === 'narrow' }"
+      :style="splitStyle"
+    >
+      <div
+        class="source-code"
+        v-show="mode !== 'narrow' || narrowView === 'code'"
+      >
         <p v-if="!workspace.state.selectedPath" class="panel-empty-small">
           从左侧项目导航选择一个文件开始阅读。
         </p>
-        <p v-else-if="workspace.state.fileLoading" class="panel-loading">
-          正在读取 {{ basename(workspace.state.selectedPath) }}…
-        </p>
-        <div v-else-if="workspace.state.fileError" class="panel-error" role="alert">
-          <p>{{ workspace.state.fileError }}</p>
-          <button class="secondary-button" type="button" @click="retry">重新读取</button>
-        </div>
-        <Suspense v-else-if="workspace.state.file">
-          <SourceEditor
-            :key="workspace.state.file.path"
-            :path="workspace.state.file.path"
-            :content="workspace.state.file.content"
-            @line="workspace.setActiveLine"
-            @selection="workspace.setCodeSelection"
-          />
-          <template #fallback>
-            <p class="panel-loading">正在加载代码视图…</p>
-          </template>
-        </Suspense>
+        <template v-else>
+          <div v-if="workspace.state.file" class="source-editor-frame">
+            <Suspense>
+              <SourceEditor
+                ref="editorRef"
+                :path="workspace.state.file.path"
+                :content="workspace.state.file.content"
+                :open-paths="workspace.state.openPaths"
+                :project-root="projectRoot"
+                @line="workspace.setActiveLine"
+                @selection="workspace.setCodeSelection"
+              />
+              <template #fallback>
+                <p class="panel-loading">正在加载代码视图…</p>
+              </template>
+            </Suspense>
+            <div
+              v-if="workspace.state.fileLoading"
+              class="source-loading-pill"
+              role="status"
+            >
+              正在读取 {{ basename(workspace.state.selectedPath) }}…
+            </div>
+          </div>
+          <p v-else-if="workspace.state.fileLoading" class="panel-loading">
+            正在读取 {{ basename(workspace.state.selectedPath) }}…
+          </p>
+          <div v-else-if="workspace.state.fileError" class="panel-error" role="alert">
+            <p><strong>无法读取 {{ basename(workspace.state.selectedPath) }}</strong></p>
+            <p>{{ workspace.state.fileError }}</p>
+            <p class="source-error-hint">
+              请确认文件存在且有读取权限；单文件上限为 2 MiB，且必须是 UTF-8 文本。
+            </p>
+            <button class="secondary-button" type="button" @click="retry">重新读取</button>
+          </div>
+          <p v-else class="panel-empty-small">此文件没有可显示的内容。</p>
+        </template>
       </div>
-      <template v-if="split">
+
+      <template v-if="mode === 'split'">
         <div
           class="split-handle"
           role="separator"
           aria-orientation="vertical"
           aria-label="调整源码与数学原理宽度"
+          :aria-valuemin="splitMinPercent"
+          :aria-valuemax="splitMaxPercent"
+          :aria-valuenow="splitPercent"
+          :aria-valuetext="`源码 ${splitPercent}%，数学原理 ${100 - splitPercent}%`"
           tabindex="0"
+          title="拖动调整宽度；双击恢复默认比例"
           @pointerdown="startDrag"
           @pointermove="onDrag"
           @pointerup="endDrag"
           @pointercancel="endDrag"
+          @dblclick="resetRatio"
           @keydown.left.prevent="nudge(-0.04)"
           @keydown.right.prevent="nudge(0.04)"
         />
-        <div class="split-theory">
-          <TheoryPanel />
-        </div>
       </template>
+
+      <div
+        v-if="mode !== 'code'"
+        v-show="mode === 'split' || narrowView === 'theory'"
+        class="source-theory"
+      >
+        <div
+          class="theory-map-note"
+          :title="`Heron 不会根据源码自动推断数学原理；${theoryLabel} 由你手动打开。`"
+        >
+          <span class="theory-map-badge">未建立理论映射</span>
+          <span class="theory-map-copy">
+            手动打开 {{ theoryLabel }}，与 {{ codeLabel }} 没有已保存的对应关系。
+          </span>
+        </div>
+        <TheoryPanel />
+      </div>
     </div>
   </div>
 </template>
+
+<style scoped>
+.source-panel {
+  container-type: inline-size;
+}
+
+.source-chip {
+  flex: none;
+  height: 18px;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 0 5px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--canvas);
+  color: var(--muted);
+  font-size: 10.5px;
+  white-space: nowrap;
+}
+
+.source-chip.is-readonly {
+  border-color: var(--line-strong);
+  background: var(--shell);
+  color: var(--body);
+}
+
+.source-chip.is-selection {
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.source-editor-frame {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+}
+
+.source-loading-pill {
+  position: absolute;
+  top: 10px;
+  right: 14px;
+  z-index: 6;
+  padding: 3px 8px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--canvas);
+  color: var(--muted);
+  font-size: 11px;
+  pointer-events: none;
+}
+
+.source-error-hint {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.source-body.is-narrow {
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.source-body.is-narrow .source-code,
+.source-body.is-narrow .source-theory {
+  flex: 1;
+  min-height: 0;
+}
+
+.source-narrow-bar {
+  flex: none;
+  height: 30px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 10px;
+  border-bottom: 1px solid var(--line);
+  background: var(--shell);
+}
+
+.source-narrow-tabs {
+  flex: none;
+  display: flex;
+  align-items: stretch;
+  gap: 2px;
+}
+
+.source-narrow-tab {
+  height: 22px;
+  padding: 0 10px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+.source-narrow-tab:hover {
+  color: var(--ink);
+}
+
+.source-narrow-tab.is-active {
+  border-color: var(--accent-line);
+  background: var(--canvas);
+  color: var(--accent);
+}
+
+.source-narrow-note {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--faint);
+  font-size: 10.5px;
+  text-align: right;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.source-theory {
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--canvas);
+}
+
+.source-theory :deep(.panel) {
+  flex: 1;
+  min-height: 0;
+}
+
+.theory-map-note {
+  flex: none;
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  padding: 5px 10px;
+  overflow: hidden;
+  border-bottom: 1px solid var(--line);
+  background: var(--shell);
+  color: var(--muted);
+  font-size: 10.5px;
+  line-height: 1.45;
+}
+
+.theory-map-badge {
+  flex: none;
+  padding: 1px 5px;
+  border: 1px solid var(--accent-line);
+  border-radius: 3px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 10px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.theory-map-copy {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.source-theory :deep(.theory-scroll) {
+  overflow: auto;
+}
+
+.source-theory :deep(.math-block) {
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+
+@container (max-width: 640px) {
+  .source-chip.is-soft {
+    display: none;
+  }
+}
+</style>

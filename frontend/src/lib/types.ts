@@ -25,6 +25,7 @@ export interface ProjectFile {
 }
 
 export interface CodeSelection {
+  path: string;
   startLine: number;
   endLine: number;
   text: string;

@@ -109,10 +109,14 @@ separate from the document.
 - **Algorithm modules:** the left tab plus the centre **算法** surface, both
   built from the real `code/` tree. The centre surface has a filter, sizes, and a
   direct source-open action.
-- **Source:** file tabs, a path line with a **分栏** control, and a read-only
-  Monaco editor with line numbers, Python/Markdown syntax, selection, and cursor
-  line in the status bar. The split adds the theory reading column and can be
-  resized by pointer or keyboard.
+- **Source:** file tabs, a path line with read-only, language, cursor, selection,
+  and **分栏** chips, and a read-only Monaco editor with line numbers,
+  Python/Markdown syntax, and a comfortable line height. Duplicate basenames add
+  their parent folder to the tab label. Open tabs, scroll, and selection are kept
+  per tab and restored per project. The split adds the theory reading column with
+  a 400px minimum width and can be resized by pointer or keyboard; when the
+  centre is too narrow for both columns it degrades to **源码 / 数学原理** tabs
+  instead of squeezing formulas.
 - **Mathematical principles:** theory-document tabs and Markdown/KaTeX rendering
   from `theory/`, either as the **文档** surface or beside source; a footer labels
   the missing formal theory-to-code link.
