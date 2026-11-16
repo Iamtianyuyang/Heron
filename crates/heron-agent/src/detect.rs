@@ -6,7 +6,9 @@
 //! its PATH. A config folder alone is not evidence: Heron must launch the
 //! command.
 
+use std::fs;
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 struct KnownAgent {
     id: &'static str,
@@ -44,6 +46,11 @@ const KNOWN_AGENTS: &[KnownAgent] = &[
         id: "opencode",
         name: "OpenCode",
         command: "opencode",
+    },
+    KnownAgent {
+        id: "pi",
+        name: "Pi",
+        command: "pi",
     },
     KnownAgent {
         id: "crush",
@@ -96,20 +103,34 @@ pub struct LocalAgent {
 }
 
 pub fn detect_local_agents() -> Vec<LocalAgent> {
+    if !scan_enabled() {
+        return Vec::new();
+    }
     let mut dirs: Vec<PathBuf> = std::env::var_os("PATH")
         .map(|path| std::env::split_paths(&path).collect())
         .unwrap_or_default();
     dirs.extend(user_bin_dirs());
-    detect_in(&dirs)
+    detect_with(&dirs, &ide_extension_roots())
 }
 
-fn detect_in(dirs: &[PathBuf]) -> Vec<LocalAgent> {
+fn scan_enabled() -> bool {
+    // Release builds must not assume a developer's installed tools; scanning is
+    // a development convenience or an explicit operator opt-in.
+    cfg!(debug_assertions) || std::env::var_os("HERON_AGENT_SCAN").is_some()
+}
+
+fn detect_with(dirs: &[PathBuf], ide_roots: &[PathBuf]) -> Vec<LocalAgent> {
     KNOWN_AGENTS
         .iter()
         .filter_map(|agent| {
             let path = dirs
                 .iter()
-                .find_map(|dir| find_command(dir, agent.command))?;
+                .find_map(|dir| find_command(dir, agent.command))
+                .or_else(|| {
+                    (agent.id == "claude")
+                        .then(|| find_claude_extension_in(ide_roots))
+                        .flatten()
+                })?;
             Some(LocalAgent {
                 id: agent.id.to_string(),
                 name: agent.name.to_string(),
@@ -120,8 +141,58 @@ fn detect_in(dirs: &[PathBuf]) -> Vec<LocalAgent> {
         .collect()
 }
 
+fn ide_extension_roots() -> Vec<PathBuf> {
+    let Some(home) =
+        std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(PathBuf::from)
+    else {
+        return Vec::new();
+    };
+    [".vscode", ".vscode-insiders", ".cursor", ".windsurf"]
+        .iter()
+        .map(|name| home.join(name).join("extensions"))
+        .collect()
+}
+
+fn find_claude_extension_in(roots: &[PathBuf]) -> Option<PathBuf> {
+    let binary = if cfg!(windows) {
+        "claude.exe"
+    } else {
+        "claude"
+    };
+    let mut found = Vec::new();
+    for root in roots {
+        let Ok(entries) = fs::read_dir(root) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            if !entry
+                .file_name()
+                .to_string_lossy()
+                .starts_with("anthropic.claude-code-")
+            {
+                continue;
+            }
+            let path = entry
+                .path()
+                .join("resources")
+                .join("native-binary")
+                .join(binary);
+            if path.is_file() {
+                let modified = entry
+                    .metadata()
+                    .and_then(|metadata| metadata.modified())
+                    .unwrap_or(SystemTime::UNIX_EPOCH);
+                found.push((modified, path));
+            }
+        }
+    }
+    found
+        .into_iter()
+        .max_by_key(|(modified, _)| *modified)
+        .map(|(_, path)| path)
+}
+
 fn find_command(dir: &Path, command: &str) -> Option<PathBuf> {
-    // shortcut: npm shims are reported as .cmd, which the agent settings currently reject; unwrap npm shims when detection can configure an agent.
     let names: Vec<String> = if cfg!(windows) {
         vec![format!("{command}.exe"), format!("{command}.cmd")]
     } else {
@@ -167,7 +238,6 @@ fn user_bin_dirs() -> Vec<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::fs;
 
     fn touch(dir: &Path, name: &str) -> PathBuf {
         fs::create_dir_all(dir).unwrap();
@@ -192,7 +262,7 @@ mod tests {
         let codex = touch(&bin, &binary("codex"));
         touch(&bin, &binary("not-an-agent"));
 
-        let found = detect_in(&[bin]);
+        let found = detect_with(&[bin], &[]);
         assert_eq!(found.len(), 2);
         assert_eq!(found[0].id, "claude");
         assert_eq!(Path::new(&found[0].path), claude);
@@ -208,7 +278,7 @@ mod tests {
         let expected = touch(&first, &binary("claude"));
         touch(&second, &binary("claude"));
 
-        let found = detect_in(&[first, second]);
+        let found = detect_with(&[first, second], &[]);
         assert_eq!(found.len(), 1);
         assert_eq!(Path::new(&found[0].path), expected);
     }
@@ -221,7 +291,7 @@ mod tests {
         let exe = touch(&bin, "claude.exe");
         touch(&bin, "claude.cmd");
 
-        let found = detect_in(&[bin]);
+        let found = detect_with(&[bin], &[]);
         assert_eq!(found.len(), 1);
         assert_eq!(Path::new(&found[0].path), exe);
     }
@@ -233,13 +303,34 @@ mod tests {
         let bin = temp.path().join("bin");
         let cmd = touch(&bin, "codex.cmd");
 
-        let found = detect_in(&[bin]);
+        let found = detect_with(&[bin], &[]);
         assert_eq!(found.len(), 1);
         assert_eq!(Path::new(&found[0].path), cmd);
     }
 
     #[test]
     fn empty_search_path_finds_nothing() {
-        assert!(detect_in(&[]).is_empty());
+        assert!(detect_with(&[], &[]).is_empty());
+    }
+
+    #[test]
+    fn finds_claude_inside_a_vscode_extension() {
+        let temp = tempfile::tempdir().unwrap();
+        let extension = temp
+            .path()
+            .join(".vscode")
+            .join("extensions")
+            .join("anthropic.claude-code-fixture")
+            .join("resources")
+            .join("native-binary")
+            .join(binary("claude"));
+        fs::create_dir_all(extension.parent().unwrap()).unwrap();
+        fs::write(&extension, b"").unwrap();
+        let roots = vec![temp.path().join(".vscode").join("extensions")];
+
+        let found = detect_with(&[], &roots);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].id, "claude");
+        assert_eq!(Path::new(&found[0].path), extension);
     }
 }

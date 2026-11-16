@@ -19,6 +19,8 @@ struct StoredConfig {
     #[serde(default)]
     agent_program: Option<String>,
     #[serde(default)]
+    agent_runtime: Option<String>,
+    #[serde(default)]
     agent_args: Vec<String>,
     #[serde(default)]
     recent_projects: Vec<RecentProject>,
@@ -309,6 +311,25 @@ impl AppState {
             .unwrap_or((None, Vec::new()))
     }
 
+    pub fn agent_runtime(&self) -> String {
+        self.config
+            .lock()
+            .ok()
+            .and_then(|config| config.agent_runtime.clone())
+            .unwrap_or_else(|| "acp".to_string())
+    }
+
+    pub fn set_agent_runtime(&self, runtime: String) -> Result<(), String> {
+        let runtime = runtime.trim().to_ascii_lowercase();
+        if !matches!(
+            runtime.as_str(),
+            "acp" | "codex" | "codex-app-server" | "claude" | "opencode" | "kimi" | "pi"
+        ) {
+            return Err(format!("暂不支持的 Agent 运行时: {runtime}"));
+        }
+        self.update_config(|config| config.agent_runtime = Some(runtime))
+    }
+
     pub fn set_agent(&self, program: Option<String>, args: Vec<String>) -> Result<(), String> {
         let path = match program {
             Some(value) if !value.trim().is_empty() => {
@@ -464,5 +485,29 @@ mod tests {
             serde_json::from_slice(&fs::read(&lock_path).unwrap()).unwrap();
         assert_eq!(record.pid, std::process::id());
         assert!(record.started_at > stale.started_at);
+    }
+
+    #[test]
+    fn persists_agent_runtime() {
+        let temp = tempfile::tempdir().unwrap();
+        let data = temp.path().join("data");
+        let state = open_state(&data);
+        assert_eq!(state.agent_runtime(), "acp");
+        for runtime in [
+            "codex",
+            "codex-app-server",
+            "claude",
+            "opencode",
+            "kimi",
+            "pi",
+        ] {
+            state.set_agent_runtime(runtime.to_string()).unwrap();
+        }
+        assert_eq!(state.agent_runtime(), "pi");
+        assert!(state.set_agent_runtime("unknown".to_string()).is_err());
+        drop(state);
+
+        let state = open_state(&data);
+        assert_eq!(state.agent_runtime(), "pi");
     }
 }

@@ -26,6 +26,7 @@ export const commands = {
 	readArtifact: (runId: string, name: string, options?: InvokeOptions) => __TAURI_INVOKE<string>("read_artifact", { runId, name }, options),
 	getSettings: (options?: InvokeOptions) => __TAURI_INVOKE<SettingsView_Serialize>("get_settings", undefined, options),
 	updateSettings: (python: string | null, agentProgram: string | null, agentArgs: string[], options?: InvokeOptions) => __TAURI_INVOKE<SettingsView_Serialize>("update_settings", { python, agentProgram, agentArgs }, options),
+	updateAgentRuntime: (runtime: string, options?: InvokeOptions) => __TAURI_INVOKE<SettingsView_Serialize>("update_agent_runtime", { runtime }, options),
 	checkPythonEnv: (pluginId: string, options?: InvokeOptions) => __TAURI_INVOKE<EnvCheck_Serialize>("check_python_env", { pluginId }, options),
 	openProject: (options?: InvokeOptions) => __TAURI_INVOKE<ProjectView_Serialize | null>("open_project", undefined, options),
 	openProjectAt: (root: string, options?: InvokeOptions) => __TAURI_INVOKE<ProjectView_Serialize>("open_project_at", { root }, options),
@@ -36,9 +37,11 @@ export const commands = {
 	readProjectFile: (relativePath: string, options?: InvokeOptions) => __TAURI_INVOKE<ProjectFile>("read_project_file", { relativePath }, options),
 	listRecentProjects: (options?: InvokeOptions) => __TAURI_INVOKE<RecentProjectView[]>("list_recent_projects", undefined, options),
 	listLocalAgents: (options?: InvokeOptions) => __TAURI_INVOKE<LocalAgentView[]>("list_local_agents", undefined, options),
+	probeAgent: (runtime: string, program: string | null, args: string[], options?: InvokeOptions) => __TAURI_INVOKE<AgentProbeView_Serialize>("probe_agent", { runtime, program, args }, options),
 	runAgent: (pluginId: string | null, prompt: string, options?: InvokeOptions) => __TAURI_INVOKE<AgentRunView_Serialize>("run_agent", { pluginId, prompt }, options),
 	runAgentAcp: (pluginId: string | null, prompt: string, onEvent: Channel<AgentEvent>, options?: InvokeOptions) => __TAURI_INVOKE<AgentAcpView_Serialize>("run_agent_acp", { pluginId, prompt, onEvent }, options),
 	runProjectAgentAcp: (prompt: string, onEvent: Channel<AgentEvent>, options?: InvokeOptions) => __TAURI_INVOKE<AgentAcpView_Serialize>("run_project_agent_acp", { prompt, onEvent }, options),
+	runProjectAgent: (prompt: string, onEvent: Channel<AgentEvent>, options?: InvokeOptions) => __TAURI_INVOKE<AgentAcpView_Serialize>("run_project_agent", { prompt, onEvent }, options),
 	cancelAgentAcp: (options?: InvokeOptions) => __TAURI_INVOKE<null>("cancel_agent_acp", undefined, options),
 	respondAgentPermission: (permissionId: string, optionId: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("respond_agent_permission", { permissionId, optionId }, options),
 	exportArtifact: (runId: string, name: string, options?: InvokeOptions) => __TAURI_INVOKE<string | null>("export_artifact", { runId, name }, options),
@@ -79,6 +82,24 @@ export type AgentChange_Serialize = {
 export type AgentEvent = {
 	kind: string,
 	value: string,
+};
+
+export type AgentProbeView = AgentProbeView_Serialize | AgentProbeView_Deserialize;
+
+export type AgentProbeView_Deserialize = {
+	ok: boolean,
+	runtime: string,
+	text: string,
+	stop_reason?: string | null,
+	error?: string | null,
+};
+
+export type AgentProbeView_Serialize = {
+	ok: boolean,
+	runtime: string,
+	text: string,
+	stop_reason: string | null,
+	error: string | null,
 };
 
 export type AgentRunView = AgentRunView_Serialize | AgentRunView_Deserialize;
@@ -341,6 +362,7 @@ export type SettingsView = SettingsView_Serialize | SettingsView_Deserialize;
 export type SettingsView_Deserialize = {
 	python?: string | null,
 	agent_program?: string | null,
+	agent_runtime: string,
 	agent_args: string[],
 	data_dir: string,
 	plugins_root: string,
@@ -350,6 +372,7 @@ export type SettingsView_Deserialize = {
 export type SettingsView_Serialize = {
 	python: string | null,
 	agent_program: string | null,
+	agent_runtime: string,
 	agent_args: string[],
 	data_dir: string,
 	plugins_root: string,

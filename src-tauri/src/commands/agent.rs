@@ -1,13 +1,12 @@
 use std::io::Read;
-use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::path::PathBuf;
+use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-#[cfg(windows)]
-use std::os::windows::process::CommandExt;
+use heron_agent::{agent_command, Runtime, SessionRequest};
 
 use crate::commands::plugins::discover;
 use crate::state::AppState;
@@ -125,7 +124,7 @@ pub async fn run_acp(
         }
         None => state.data_dir.clone(),
     };
-    run_acp_at(state, cwd, prompt, on_event).await
+    run_at(state, Runtime::Acp, cwd, prompt, on_event).await
 }
 
 pub async fn run_project_acp(
@@ -136,22 +135,128 @@ pub async fn run_project_acp(
     let cwd = state
         .project_root()
         .ok_or_else(|| "请先打开一个项目".to_string())?;
-    run_acp_at(state, cwd, prompt, on_event).await
+    run_at(state, Runtime::Acp, cwd, prompt, on_event).await
 }
 
-async fn run_acp_at(
+pub async fn run_project_session(
     state: &AppState,
+    prompt: &str,
+    on_event: Option<tauri::ipc::Channel<AgentEvent>>,
+) -> Result<AgentAcpView, String> {
+    let cwd = state
+        .project_root()
+        .ok_or_else(|| "请先打开一个项目".to_string())?;
+    let configured = state.agent_runtime();
+    let runtime =
+        Runtime::parse(&configured).ok_or_else(|| format!("未知 Agent 运行时: {configured}"))?;
+    run_at(state, runtime, cwd, prompt, on_event).await
+}
+
+const PROBE_PROMPT: &str = "Reply with exactly OK.";
+
+#[derive(Debug, Clone, serde::Serialize, specta::Type)]
+pub struct AgentProbeView {
+    pub ok: bool,
+    pub runtime: String,
+    pub text: String,
+    pub stop_reason: Option<String>,
+    pub error: Option<String>,
+}
+
+pub async fn probe(
+    state: &AppState,
+    runtime: String,
+    program: Option<String>,
+    args: Vec<String>,
+) -> AgentProbeView {
+    let runtime_name = runtime.clone();
+    let Some(parsed) = Runtime::parse(runtime.trim()) else {
+        return probe_failure(runtime_name, format!("未知 Agent 运行时: {runtime}"));
+    };
+    let (program, args) = match program {
+        Some(value) if !value.trim().is_empty() => {
+            let path = PathBuf::from(value);
+            if !path.is_file() {
+                return probe_failure(
+                    runtime_name,
+                    format!("Agent 程序不存在: {}", path.display()),
+                );
+            }
+            (path, args)
+        }
+        _ => {
+            let (program, args) = state.agent_config();
+            let Some(program) = program else {
+                return probe_failure(runtime_name, "请先选择 Agent 程序".to_string());
+            };
+            (program, args)
+        }
+    };
+    match run_at_with(
+        state,
+        parsed,
+        program,
+        args,
+        state.data_dir.clone(),
+        PROBE_PROMPT,
+        60,
+        None,
+    )
+    .await
+    {
+        Ok(outcome) if !outcome.text.trim().is_empty() => AgentProbeView {
+            ok: true,
+            runtime: runtime_name,
+            text: outcome.text,
+            stop_reason: outcome.stop_reason,
+            error: None,
+        },
+        Ok(outcome) => AgentProbeView {
+            ok: false,
+            runtime: runtime_name,
+            text: outcome.text,
+            stop_reason: outcome.stop_reason,
+            error: Some("Agent 没有返回文本".to_string()),
+        },
+        Err(error) => probe_failure(runtime_name, error),
+    }
+}
+
+fn probe_failure(runtime: String, error: String) -> AgentProbeView {
+    AgentProbeView {
+        ok: false,
+        runtime,
+        text: String::new(),
+        stop_reason: None,
+        error: Some(error),
+    }
+}
+
+async fn run_at(
+    state: &AppState,
+    runtime: Runtime,
     cwd: PathBuf,
     prompt: &str,
     on_event: Option<tauri::ipc::Channel<AgentEvent>>,
 ) -> Result<AgentAcpView, String> {
     let (program, args) = state.agent_config();
-    let program = program.ok_or_else(|| "请先在设置中配置 ACP 适配器程序与参数".to_string())?;
-    if is_batch_program(&program) {
-        return Err(
-            "ACP 适配器不支持 .cmd/.bat；请选择可执行文件，或 node.exe 加适配器入口脚本"
-                .to_string(),
-        );
+    let program = program.ok_or_else(|| "请先在设置中配置 Agent 程序与参数".to_string())?;
+    run_at_with(state, runtime, program, args, cwd, prompt, 300, on_event).await
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn run_at_with(
+    state: &AppState,
+    runtime: Runtime,
+    program: PathBuf,
+    args: Vec<String>,
+    cwd: PathBuf,
+    prompt: &str,
+    timeout_secs: u64,
+    on_event: Option<tauri::ipc::Channel<AgentEvent>>,
+) -> Result<AgentAcpView, String> {
+    if !program.is_file() {
+        return Err(format!("Agent 程序不存在: {}", program.display()));
     }
     let cancel = Arc::new(AtomicBool::new(false));
     {
@@ -160,7 +265,7 @@ async fn run_acp_at(
             .lock()
             .map_err(|error| error.to_string())?;
         if active.is_some() {
-            return Err("已有 ACP 会话正在运行".to_string());
+            return Err("已有 Agent 会话正在运行".to_string());
         }
         *active = Some(cancel.clone());
     }
@@ -180,13 +285,14 @@ async fn run_acp_at(
             value: String::new(),
         });
     }
-    let outcome = heron_agent::run_prompt(
-        heron_agent::AcpRequest {
+    let outcome = heron_agent::run_session(
+        SessionRequest {
+            runtime,
             program,
             args,
             cwd,
             prompt: prompt.to_string(),
-            timeout_secs: 300,
+            timeout_secs,
         },
         std::sync::Arc::new(move |kind, value| {
             if let Some(channel) = &on_event {
@@ -306,116 +412,11 @@ pub fn run(
     })
 }
 
-fn is_batch_program(program: &Path) -> bool {
-    program
-        .extension()
-        .and_then(|value| value.to_str())
-        .is_some_and(|extension| {
-            extension.eq_ignore_ascii_case("cmd") || extension.eq_ignore_ascii_case("bat")
-        })
-}
-
-fn agent_command(program: &Path, args: &[String]) -> Result<Command, String> {
-    #[cfg(windows)]
-    if is_batch_program(program) {
-        let mut command = Command::new(comspec());
-        command
-            .arg("/d")
-            .arg("/e:ON")
-            .arg("/v:OFF")
-            .arg("/s")
-            .arg("/c")
-            .raw_arg(batch_line(program, args)?);
-        return Ok(command);
-    }
-    let mut command = Command::new(program);
-    command.args(args);
-    Ok(command)
-}
-
-#[cfg(windows)]
-fn batch_line(program: &Path, args: &[String]) -> Result<String, String> {
-    let path = program.display().to_string();
-    if path.contains('"') || path.contains('\r') || path.contains('\n') {
-        return Err("批处理程序路径包含 cmd.exe 无法安全处理的字符".to_string());
-    }
-    // /s strips the outer quote pair; the second pair quotes the batch path.
-    let mut line = String::from("\"\"");
-    line.push_str(&path);
-    line.push('"');
-    for arg in args {
-        line.push(' ');
-        quote_batch_arg(&mut line, arg)?;
-    }
-    line.push('"');
-    Ok(line)
-}
-
-#[cfg(windows)]
-fn quote_batch_arg(out: &mut String, arg: &str) -> Result<(), String> {
-    if arg.contains('\r') || arg.contains('\n') || arg.contains('\0') {
-        return Err("Agent 参数包含 cmd.exe 无法安全处理的字符".to_string());
-    }
-    let quote = arg.is_empty()
-        || arg.ends_with('\\')
-        || arg.chars().any(|character| {
-            if character.is_ascii() {
-                !(character.is_ascii_alphanumeric() || "#$*+-./:?@\\_".contains(character))
-            } else {
-                character.is_control()
-            }
-        });
-    if quote {
-        out.push('"');
-    }
-    let mut backslashes = 0;
-    for character in arg.chars() {
-        match character {
-            '\\' => {
-                backslashes += 1;
-                out.push('\\');
-                continue;
-            }
-            '"' => {
-                out.push_str(&"\\".repeat(backslashes));
-                out.push_str("\"\"");
-            }
-            '%' => {
-                out.push_str("%%cd:~,");
-                out.push('%');
-            }
-            _ => out.push(character),
-        }
-        backslashes = 0;
-    }
-    if quote {
-        out.push_str(&"\\".repeat(backslashes));
-        out.push('"');
-    }
-    Ok(())
-}
-
-#[cfg(windows)]
-fn comspec() -> PathBuf {
-    if let Some(value) = std::env::var_os("ComSpec") {
-        let path = PathBuf::from(value);
-        if path.is_absolute()
-            && path
-                .file_name()
-                .is_some_and(|name| name.to_string_lossy().eq_ignore_ascii_case("cmd.exe"))
-        {
-            return path;
-        }
-    }
-    PathBuf::from(std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into()))
-        .join("System32")
-        .join("cmd.exe")
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::path::PathBuf;
+    use std::process::Command;
 
     const FAKE: &str = r#"
 import sys
@@ -567,23 +568,6 @@ print(f"echo:{prompt}")
 
     #[cfg(windows)]
     #[test]
-    fn quotes_batch_arguments_like_magpie() {
-        let mut out = String::new();
-        quote_batch_arg(&mut out, r#"a&b "c" 100% d\"#).unwrap();
-        assert_eq!(out, r#""a&b ""c"" 100%%cd:~,% d\\""#);
-
-        let mut out = String::new();
-        quote_batch_arg(&mut out, "abc").unwrap();
-        assert_eq!(out, "abc");
-
-        let mut out = String::new();
-        quote_batch_arg(&mut out, "").unwrap();
-        assert_eq!(out, "\"\"");
-        assert!(quote_batch_arg(&mut out, "a\nb").is_err());
-    }
-
-    #[cfg(windows)]
-    #[test]
     fn runs_cmd_agent_without_argument_injection() {
         let temp = tempfile::tempdir().unwrap();
         let marker = temp.path().join("injected.txt");
@@ -603,6 +587,25 @@ print(f"echo:{prompt}")
         let result = run(&state, None, &prompt).unwrap();
         assert_eq!(result.exit_code, Some(7));
         assert!(!marker.exists());
+    }
+
+    #[test]
+    fn probes_acp_agent_with_a_message() {
+        const FAKE: &str =
+            include_str!("../../../crates/heron-agent/tests/fixtures/fake_acp_agent.py");
+        let temp = tempfile::tempdir().unwrap();
+        let script = temp.path().join("fake_acp_agent.py");
+        std::fs::write(&script, FAKE).unwrap();
+        let state =
+            AppState::new(temp.path().join("data"), temp.path().join("plugins"), None).unwrap();
+        let view = tauri::async_runtime::block_on(probe(
+            &state,
+            "acp".to_string(),
+            Some(python().display().to_string()),
+            vec![script.display().to_string()],
+        ));
+        assert!(view.ok, "{:?}", view.error);
+        assert!(view.text.contains("stub reply"));
     }
 
     #[test]
