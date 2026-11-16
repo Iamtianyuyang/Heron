@@ -15,8 +15,14 @@ use agent_client_protocol::v1::schema::{
 use agent_client_protocol::v1::ConnectionTo;
 use agent_client_protocol::{AcpAgent, AcpAgentConfig, Agent, Client};
 
+mod codex_app;
 mod detect;
+mod launch;
+mod native;
+mod session;
 pub use detect::{detect_local_agents, LocalAgent};
+pub use launch::{agent_command, is_batch_program, resolve_acp_program, resolve_node_shim};
+pub use session::{run_session, Runtime, SessionOutcome, SessionRequest};
 
 #[derive(Debug, Clone)]
 pub struct AcpRequest {
