@@ -1,5 +1,3 @@
-export type BridgeMode = "tauri" | "preview" | "unavailable";
-
 export interface ProjectInfo {
   name: string;
   description: string | null;
@@ -26,13 +24,32 @@ export interface ProjectFile {
   content: string;
 }
 
-export interface Settings {
+export interface CodeSelection {
+  startLine: number;
+  endLine: number;
+  text: string;
+}
+
+export interface RecentProject {
+  root: string;
+  name: string;
+  available: boolean;
+}
+
+export interface AppSettings {
   python: string | null;
   agentProgram: string | null;
   agentArgs: string[];
   dataDir: string;
   pluginsRoot: string;
   version: string;
+}
+
+export interface LocalAgent {
+  id: string;
+  name: string;
+  command: string;
+  path: string;
 }
 
 export interface AgentEvent {
@@ -66,20 +83,21 @@ export interface PermissionRequest {
 }
 
 export interface Bridge {
-  mode: BridgeMode;
-  canOpenExample: boolean;
+  mode: "tauri" | "unavailable";
   openProject(): Promise<ProjectInfo | null>;
-  openExampleProject(): Promise<ProjectInfo>;
+  openProjectAt(root: string): Promise<ProjectInfo>;
+  listRecentProjects(): Promise<RecentProject[]>;
   getOpenProject(): Promise<ProjectInfo | null>;
   closeProject(): Promise<void>;
   getProjectTree(): Promise<ProjectTree>;
   readProjectFile(path: string): Promise<ProjectFile>;
-  getSettings(): Promise<Settings>;
+  getSettings(): Promise<AppSettings>;
   updateSettings(input: {
     python: string;
     agentProgram: string;
     agentArgs: string[];
-  }): Promise<Settings>;
+  }): Promise<AppSettings>;
+  listLocalAgents(): Promise<LocalAgent[]>;
   runProjectAgent(
     prompt: string,
     onEvent: (event: AgentEvent) => void,

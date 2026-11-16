@@ -1,0 +1,92 @@
+<script setup lang="ts">
+import { inject, ref, watch } from "vue";
+import { AgentSessionKey } from "../composables/useAgentSession";
+
+const agent = inject(AgentSessionKey)!;
+const { state } = agent;
+
+const program = ref("");
+const args = ref("");
+
+watch(
+  () => [state.settingsOpen, state.settings],
+  () => {
+    if (state.settingsOpen) {
+      program.value = state.settings?.agentProgram ?? "";
+      args.value = state.settings?.agentArgs.join("\n") ?? "";
+    }
+  },
+  { immediate: true },
+);
+
+function fillAgent(path: string) {
+  program.value = path;
+}
+
+async function save() {
+  await agent.saveSettings(
+    program.value,
+    args.value
+      .split("\n")
+      .map((value) => value.trim())
+      .filter(Boolean),
+  );
+}
+</script>
+
+<template>
+  <div class="agent-settings-backdrop" @mousedown.self="agent.closeSettings">
+    <section class="agent-settings" role="dialog" aria-modal="true" aria-labelledby="agent-settings-title">
+      <header class="agent-settings-head">
+        <h2 id="agent-settings-title">Coding Agent 设置</h2>
+        <button class="icon-button" type="button" aria-label="关闭 Agent 设置" title="关闭" @click="agent.closeSettings">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+            <path d="m6.5 6.5 11 11M17.5 6.5l-11 11" />
+          </svg>
+        </button>
+      </header>
+      <div class="agent-settings-body">
+        <p class="agent-settings-help">
+          Agent 通过 ACP 在打开的项目目录内运行。填写适配器可执行文件和参数；
+          参数每行一个。解释是协助，不是验证结论。
+        </p>
+        <label class="settings-field">
+          <span>ACP 适配器程序</span>
+          <input v-model="program" type="text" spellcheck="false" placeholder="可执行文件或解释器路径" />
+        </label>
+        <label class="settings-field">
+          <span>参数</span>
+          <textarea v-model="args" rows="4" spellcheck="false" placeholder="每行一个参数" />
+        </label>
+        <div v-if="state.localAgents.length" class="detected-agents">
+          <p class="detected-title">检测到的本机命令</p>
+          <p class="agent-settings-help">
+            只作路径参考；这里只检测可执行命令，不验证它是否支持 ACP。
+          </p>
+          <button
+            v-for="item in state.localAgents"
+            :key="item.id"
+            class="detected-agent"
+            type="button"
+            :title="item.path"
+            @click="fillAgent(item.path)"
+          >
+            <span class="detected-name">{{ item.name }}</span>
+            <span class="detected-command">{{ item.command }}</span>
+            <span class="detected-path">{{ item.path }}</span>
+          </button>
+        </div>
+        <p v-if="state.error" class="inline-error" role="alert">{{ state.error }}</p>
+      </div>
+      <footer class="agent-settings-foot">
+        <span class="agent-small-note">只保存程序与参数；不安装或登录 Agent。</span>
+        <button class="secondary-button" type="button" :disabled="state.settingsSaving" @click="agent.closeSettings">
+          取消
+        </button>
+        <button class="primary-button" type="button" :disabled="state.settingsSaving" @click="save">
+          {{ state.settingsSaving ? "保存中…" : "保存" }}
+        </button>
+      </footer>
+    </section>
+  </div>
+</template>

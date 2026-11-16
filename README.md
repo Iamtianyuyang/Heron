@@ -21,33 +21,29 @@ npm install
 npm run tauri dev      # Start the desktop app (Vite + Rust)
 ```
 
-`npm install` installs the Tauri CLI and the frontend workspace. The debug build can open `examples/ddpm-2d` from the start screen.
-
-To run the frontend without the desktop shell:
-
-```bash
-npm run dev
-```
-
-The browser preview uses a fixture of the DDPM example. It cannot open local folders or connect a local Agent; the interface says so. Use the desktop app for real project and Agent work.
+Open a local project folder from the start screen, or choose one of the real recent projects recorded in the application data directory. The frontend requires the Tauri desktop shell; a plain browser page only shows the unavailable state.
 
 ## Current frontend
 
-The frontend lives in `frontend/` and uses React, TypeScript, and Vite. The interface uses MiSans when it is installed and falls back to Segoe UI and the system Chinese sans stack; code and measurements use Consolas. This revision implements:
+The frontend lives in `frontend/` and uses Vue 3, TypeScript, Vite, Dockview for the dockable workbench, and Monaco for the source and diff readers. The interface uses MiSans when installed and falls back to Segoe UI and the system Chinese sans stack; code and measurements use a mono stack led by JetBrains Mono and Consolas.
 
-- opening a local project folder, validated by `project.yaml` and the fixed top-level layout;
-- a read-only file tree and CodeMirror 6 code viewer with syntax highlighting, selection, and current-line status;
-- rendering of `theory/*.md`, including LaTeX formulas through KaTeX;
-- settings for a Python interpreter and an ACP adapter;
-- single-turn ACP Agent sessions inside the open project, with streaming text and permission prompts. Proposed file changes are displayed and are not applied by Heron.
+The workbench places three research areas and a Coding Agent into one desktop surface:
 
-The interface does not yet implement project creation and import, file editing, theory-to-code associations, project experiment runs, PDF reading, or plugin browsing/parameter forms/run history/artifact export. Those gaps are labeled in the interface rather than filled with simulated data.
+- **Global top bar** — Heron mark, a project dropdown switcher, centered 工作台 / 算法 / 实验 / 文档 navigation, and working left-nav, global-search, Coding Agent, and settings actions. The window uses native OS chrome, so the bar is not a drag region.
+- **项目资源 / 算法模块** — the real project tree and the filtered `code/` module index as tabs in the 232px left dock.
+- **Center surfaces** — 工作台 opens a read-only Monaco source view with an optional Markdown/KaTeX theory split; 算法 opens the real `code/` module index; 实验 opens experiment files; 文档 opens theory documents. The center keeps source selection, split state, and experiment choice when primary navigation changes.
+- **实验输出** — a collapsible drawer at the bottom of the center that names the not-yet-wired project run entry.
+- **Coding Agent** — a persistent 360px right-side panel that receives the current file, Monaco selection, and open theory document. It streams ACP text, asks explicit permission questions, and shows reported changes in a read-only Monaco Diff. Conversation history is stored per project in local storage and restored after closing and reopening the project.
+
+The left and right docks can be resized; side widths normalize to 232px and 360px. The layout is saved per project and can be reset from the project menu. At narrower widths the left dock (below 1200px) and Agent (below 1000px) close automatically while primary navigation stays visible. Global search opens with `Ctrl/Cmd+K`. Agent settings expose the ACP program and arguments plus detected local commands as path suggestions.
+
+The current slice does not apply Agent changes, write reports or commits, stream tool logs, run project experiments, edit project files, create or import projects, build theory-to-code associations, read PDFs, browse plugins, or export artifacts. Those gaps are labeled rather than simulated. There is no browser preview fixture.
 
 ## Build
 
 ```bash
-npm run build          # Type-check and build the frontend
-npm run tauri build    # Build a desktop installer (not yet verified)
+npm run build          # Type-check (vue-tsc) and build the frontend
+npm run tauri build    # Build a desktop executable (installer not yet verified)
 ```
 
 ## Tests
@@ -84,9 +80,13 @@ GitHub Actions on `windows-latest` runs Go formatting, vet, and tests for the si
 
 ## Coding Agent
 
-The workspace Agent panel uses the ACP path. Configure an ACP-compatible executable and its arguments in settings, one argument per line. The adapter runs with the open project folder as its working directory and handles its own tools, login, and authorization. Heron starts initialize → session/new → session/prompt, streams text, and asks the user to choose when the adapter requests permission. Timeout or cancellation rejects the request. File diffs attached to tool calls are displayed only and are never applied automatically.
+Configure an ACP adapter in the Coding Agent panel settings: an executable and one argument per line. The backend starts initialize → session/new → session/prompt inside the open project root, streams text, and asks the user to choose when the adapter requests permission. Timeout or cancellation rejects the request. Reported file diffs are shown in a read-only Monaco Diff and are never applied automatically by Heron.
 
-The backend also retains a single CLI invocation command (`run_agent`), but the workspace panel does not expose it yet. On Windows, an npm `.cmd`/`.bat` program is launched through `cmd.exe` with quoted arguments, so a detected npm agent's path can be used as the CLI program. ACP sessions still require an executable or interpreter, such as `node.exe` plus the adapter entry script.
+The adapter handles its own tools, login, and authorization. Heron does not install or sign in to an agent. The settings list detected local commands as path suggestions; detection does not verify that a command supports ACP.
+
+The Agent prompt includes the current file, the selected range and text, and the open theory document. It explicitly asks the Agent to distinguish source-provable behavior from unverified theoretical inference. The interface repeats that assistance is not validation: only source, tests, and run evidence count.
+
+An npm-installed `.cmd` cannot be used directly for ACP; point to `node.exe` and the adapter entry script.
 
 ## Type bindings
 
@@ -111,7 +111,7 @@ The example is a compact NumPy reimplementation of DDPM (Ho et al., 2020) traine
 ## Directories
 
 ```text
-frontend/            React + TypeScript + Vite workspace
+frontend/            Vue 3 + TypeScript + Vite + Dockview + Monaco workspace
 src-tauri/           Tauri shell and command adapters
 crates/
   heron-domain/      Protocol types and shared models
@@ -127,13 +127,12 @@ services/heron-network/  Go network sidecar
 
 ## Known limitations
 
-- The frontend is a first workspace slice. Project creation/import, file editing, associations, project experiment runs, PDF reading, plugin browsing, parameter forms, run history, and artifact export are not in the interface yet.
+- The Vue workbench is a first IDE slice. Applying Agent changes, reports, commits, snapshots, tool-log streaming, project runs and history, project creation/import, file editing, associations, PDF reading, plugin browsing, and artifact export are not implemented.
+- The Agent conversation is stored in the WebView's local storage per project; it is not yet a project-owned file or a backend record.
+- Agent math explanations are assistance. The UI asks the adapter to separate source-provable behavior from unverified inference, but no automated verification exists.
 - Git state is shown only when the project folder is its own repository. The bundled example is nested inside the Heron repository, so the workspace reports that it has no project repository.
-- Coding Agent support in the workspace is ACP-only and single-turn. Real ACP adapters and Claude have not been verified in this interface. Local Codex 0.167.1 and Pi 1.5.2 single CLI invocations were verified through the previous interface, not this one.
 - CUDA indexing approximates CUDA with C++ syntax and may miss CUDA-specific constructs.
 - Real plugin runs and the previous integration tests require `HERON_PYTHON` to point to an interpreter with NumPy and Matplotlib; `HERON_DATA_DIR` can isolate run data.
-- The backend can open an existing project folder, read its file tree and text files, remember recent projects, hold a project write lock, and run an ACP session inside it. Project creation and import, file editing, run registration, and theory associations are not implemented.
-- A project lock left by a crash on another machine, or by a reused process ID, must be removed manually after confirming no other Heron is writing.
 - Building the network sidecar requires Go on PATH; the Tauri build script compiles it automatically.
 - If a Tauri build reports that `rc.exe` is missing, add the Windows SDK's `bin/<version>/x64` directory to PATH.
 - Only Windows has been verified. The user supplies the Python environment; it is not bundled.

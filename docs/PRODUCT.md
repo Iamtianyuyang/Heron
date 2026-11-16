@@ -8,7 +8,7 @@ web
 
 ## Stack
 
-delegated: React + TypeScript + Vite in `frontend/`, rendered by the Tauri desktop shell on Windows 10/11 through WebView2. tauri-specta generates the TypeScript bindings at `frontend/src/lib/bindings.ts`. The browser preview bridge is development-only and is removed from the production bundle.
+delegated: Vue 3 + TypeScript + Vite in `frontend/`, with Dockview for the dockable workbench and Monaco for source and diff reading; tauri-specta bindings live at `frontend/src/lib/bindings.ts`. Rendered by the Tauri desktop shell on Windows 10/11 through WebView2. There is no browser preview fixture.
 
 ## Users
 
@@ -45,31 +45,35 @@ Implemented backend capabilities (Rust crates and Tauri commands):
 
 Implemented frontend capabilities (0.0.1, `frontend/`):
 
-- Opening a local project folder validated by `project.yaml`, with a read-only real file tree and CodeMirror 6 code viewer; theory Markdown with LaTeX through KaTeX; single-turn ACP Agent sessions that run inside the open project, stream text, request permissions, and display proposed changes without applying them; settings for the Python interpreter and ACP adapter; honest labeled empty and error states.
-- A browser preview bridge exercises the workspace against a fixture of `examples/ddpm-2d`. It is development-only and cannot open local folders or connect an Agent.
+- Opening a local project folder validated by `project.yaml`, with real recent projects and the backend project lock.
+- A global 54px top bar with a project dropdown switcher, centered primary navigation (工作台/算法/实验/文档) and working search, navigation, Agent, and settings actions.
+- A three-region workbench: project resources and algorithm modules as tabs on the left; one center panel that switches between source, algorithm index, experiments, and theory docs (with an optional source/math split); a persistent Coding Agent on the right; and a collapsible experiment-output drawer at the bottom of the center.
+- Global project-file search with `Ctrl/Cmd+K` and keyboard navigation. Source selection, split state, and experiment selection survive primary navigation.
+- The Coding Agent panel receives the current file, Monaco selection, and open theory document; streams ACP text; asks explicit adapter permission questions; shows reported changes in a read-only Monaco Diff; stores conversation history per project in local storage; exposes ACP program/arguments settings and detected local commands as path suggestions.
+- Per-project layout persistence with fixed 232px/360px side widths, responsive left/Agent auto-hide, Agent hide/reopen, layout reset, honest empty/error states, and labeled gaps for apply/commit, tool logs, associations, editing, and project runs.
 
 Removed and to be rebuilt:
 
-- Plugin browsing, parameter forms, run history and previews, artifact export, project creation/import, file editing, theory-to-code associations, project experiment runs, and PDF reading.
+- Applying Agent changes, reports, commits, snapshots, tool-log streaming, plugin browsing, parameter forms, run history and previews, artifact export, project creation/import, file editing, theory-to-code associations, project experiment runs, and PDF reading.
 
 Confirmed but not yet implemented product flows:
 
-- Project creation and import (paper, local repository, remote repository) and empty-project entry points.
-- Workspace layout: implemented for project opening, read-only file reading, theory, and the Agent; file editing, experiment panels, and the remaining panel arrangement are still to be built.
+- Project creation and import (paper, local repository, remote repository) and empty-project entry points. The project lock and recent-project list now exist in the backend.
+- Workspace layout: the Vue slice implements a global primary navigation, project resources, algorithm modules, source, mathematics, experiments/output, global search, and a persistent Coding Agent panel; editing, run-history panels, and the remaining research surfaces are still to be built.
 - Theory-to-code and theory-to-paper associations with automatic colors, tag entries, version checks, and draft states; user-initiated agent analysis only.
-- Modification tasks: agent edits, reports with facts locked by Heron, per-repository commits, experiment linkage, review status, snapshots. The current Agent panel displays proposed changes and does not apply them.
-- Approval modes (ask, auto-approve in-project, full access) stored per project; one agent write task per repository at a time.
+- Modification tasks: Agent changes are shown as a Diff, but Heron does not apply them or produce reports, commits, and snapshots. The Agent prompt asks the adapter to separate source-provable behavior from unverified inference.
+- Project-level approval modes (ask, auto-approve in-project, full access); the Agent panel currently exposes the ACP adapter's own permission choices for individual tool requests.
 
 No demo plugins are bundled. The repository ships one research example at `examples/ddpm-2d`.
 
 ## Brand Commitments
 
-The user provisionally accepted the workspace design shown in `.impeccable/mocks/decision/assigned.html` on 2026-11-16. It uses a predominantly white interface, the actual Heron logo, and blue accents drawn from the logo; the user did not like the earlier green emphasis. The workspace follows a desktop code-editor layout with navigation at the top, a coding-agent conversation and project file tree on the left, a central editor, and related theory on the right. The interface is now implemented in `frontend/`; it omits the comp's fake menus, window chrome, simulated association card, mock run status, and sample conversation, and labels unimplemented capabilities in place.
+The current frontend direction is a user-directed research IDE and Coding Agent workbench. Its visual language is adapted from [Cursor's DESIGN.md](https://github.com/VoltAgent/awesome-design-md/blob/main/design-md/cursor/DESIGN.md) for code-first reading and from [Linear's DESIGN.md](https://github.com/VoltAgent/awesome-design-md/blob/main/design-md/linear.app/DESIGN.md) for precise, restrained hierarchy: a warm-white app ground (`#f7f7f4`), white paper panels, thin hairlines, compact controls, and one scarce deep-blue accent (`#08466d`). The marketing hero, card stack, and CTA rhythm of those references are deliberately not copied. The Coding Agent is a persistent, dockable panel on the right that serves the research surfaces rather than a separate module. The earlier `assigned.html` direction is historical for this branch; the actual Heron logo and project-owned brand assets remain.
 
 ## Evidence on Hand
 
 - `examples/ddpm-2d`: a working NumPy DDPM 2D research project following the fixed layout; runs in about 10 seconds on CPU.
-- The workspace frontend in `frontend/`, exercised against the example in a browser preview and covered by backend project and Agent command tests.
+- The Vue workbench in `frontend/`, exercised in the real Tauri desktop window with the DDPM example, including Dockview layout, Monaco selection, Agent streaming, permission choices, display-only Diff review, settings, and conversation restore. Agent behavior was exercised with the project's fake ACP fixture; real vendor ACP adapters were not verified.
 - `docs/plugin-spec.md`: the plugin protocol contract.
 - Real run artifacts, provenance files, and hashed outputs produced by the backend during development; no marketing claims, customers, or benchmarks exist.
 

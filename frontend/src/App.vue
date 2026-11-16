@@ -1,0 +1,121 @@
+<script setup lang="ts">
+import {
+  computed,
+  defineAsyncComponent,
+  onBeforeUnmount,
+  onMounted,
+  provide,
+  ref,
+} from "vue";
+import logo from "../../assets/brand/icons/logo-128.png";
+import AppBar from "./components/AppBar.vue";
+import GlobalSearch from "./components/GlobalSearch.vue";
+import StartScreen from "./components/StartScreen.vue";
+import StatusBar from "./components/StatusBar.vue";
+import { NavigationKey, createNavigation } from "./composables/useNavigation";
+import { WorkspaceKey, useWorkspace } from "./composables/useWorkspace";
+import { BridgeKey, createBridge } from "./lib/bridge";
+
+const WorkspaceView = defineAsyncComponent(
+  () => import("./components/WorkspaceView.vue"),
+);
+
+const bridge = createBridge();
+const workspace = useWorkspace(bridge);
+const navigation = createNavigation(workspace);
+provide(WorkspaceKey, workspace);
+provide(NavigationKey, navigation);
+provide(BridgeKey, bridge);
+
+const workspaceView = ref<{
+  resetLayout: () => void;
+  toggleNav: () => void;
+  toggleAgent: () => void;
+  openSettings: () => void;
+} | null>(null);
+const searchOpen = ref(false);
+const available = computed(() => workspace.mode === "tauri");
+
+onMounted(() => {
+  window.addEventListener("keydown", onKeyDown);
+  void workspace.boot();
+});
+
+onBeforeUnmount(() => {
+  window.removeEventListener("keydown", onKeyDown);
+});
+
+function resetLayout() {
+  workspaceView.value?.resetLayout();
+}
+
+function toggleNav() {
+  workspaceView.value?.toggleNav();
+}
+
+function toggleAgent() {
+  workspaceView.value?.toggleAgent();
+}
+
+function openSettings() {
+  workspaceView.value?.openSettings();
+}
+
+function onKeyDown(event: KeyboardEvent) {
+  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
+    if (!workspace.state.project) {
+      return;
+    }
+    event.preventDefault();
+    searchOpen.value = true;
+  }
+}
+
+</script>
+
+<template>
+  <div class="app">
+    <AppBar
+      @toggle-nav="toggleNav"
+      @toggle-agent="toggleAgent"
+      @open-search="searchOpen = true"
+      @open-settings="openSettings"
+      @reset-layout="resetLayout"
+    />
+    <div
+      v-if="workspace.state.error && workspace.state.project"
+      class="app-banner"
+      role="alert"
+    >
+      <span>{{ workspace.state.error }}</span>
+      <button class="text-button" type="button" @click="workspace.clearError">关闭</button>
+    </div>
+    <main v-if="workspace.state.booting" class="splash">
+      <img :src="logo" alt="" />
+      <span class="splash-name">Heron</span>
+      <p>正在读取项目…</p>
+    </main>
+    <StartScreen
+      v-else-if="!workspace.state.project"
+      :available="available"
+      :busy="workspace.state.busy"
+      :error="workspace.state.error"
+      :recent="workspace.state.recent"
+      :recent-loading="workspace.state.recentLoading"
+      @open="workspace.openDialog"
+      @open-recent="workspace.openRecent"
+    />
+    <template v-else>
+      <WorkspaceView
+        ref="workspaceView"
+        :key="workspace.state.project.root"
+      />
+      <StatusBar
+        :project="workspace.state.project"
+        :active-path="workspace.state.file?.path ?? null"
+        :active-line="workspace.state.activeLine"
+      />
+    </template>
+    <GlobalSearch :open="searchOpen" @close="searchOpen = false" />
+  </div>
+</template>

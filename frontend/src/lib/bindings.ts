@@ -35,6 +35,7 @@ export const commands = {
 	getProjectTree: (options?: InvokeOptions) => __TAURI_INVOKE<ProjectTree_Serialize>("get_project_tree", undefined, options),
 	readProjectFile: (relativePath: string, options?: InvokeOptions) => __TAURI_INVOKE<ProjectFile>("read_project_file", { relativePath }, options),
 	listRecentProjects: (options?: InvokeOptions) => __TAURI_INVOKE<RecentProjectView[]>("list_recent_projects", undefined, options),
+	listLocalAgents: (options?: InvokeOptions) => __TAURI_INVOKE<LocalAgentView[]>("list_local_agents", undefined, options),
 	runAgent: (pluginId: string | null, prompt: string, options?: InvokeOptions) => __TAURI_INVOKE<AgentRunView_Serialize>("run_agent", { pluginId, prompt }, options),
 	runAgentAcp: (pluginId: string | null, prompt: string, onEvent: Channel<AgentEvent>, options?: InvokeOptions) => __TAURI_INVOKE<AgentAcpView_Serialize>("run_agent_acp", { pluginId, prompt, onEvent }, options),
 	runProjectAgentAcp: (prompt: string, onEvent: Channel<AgentEvent>, options?: InvokeOptions) => __TAURI_INVOKE<AgentAcpView_Serialize>("run_project_agent_acp", { prompt, onEvent }, options),
@@ -152,6 +153,13 @@ export type InputSelectionView = {
 	file_name: string,
 	sha256: string,
 	size: number | null,
+};
+
+export type LocalAgentView = {
+	id: string,
+	name: string,
+	command: string,
+	path: string,
 };
 
 export type MetricView = {

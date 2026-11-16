@@ -8,7 +8,7 @@ Assemble backend state, register Tauri commands, resolve data and plugin directo
 
 - Commands deserialize input, call a crate, and map errors. They must not become the home of business logic.
 - The shell does not implement plugin discovery, indexing, execution, storage, agent protocol, or network extraction; those live in their owning subsystems.
-- There is currently no frontend in the repository. `export_bindings` targets `frontend/src/lib/bindings.ts`, and the development commands documented for the previous frontend are not usable until it is rebuilt.
+- The frontend in `frontend/` is a Vue 3 + Dockview workspace. `export_bindings` targets `frontend/src/lib/bindings.ts`; the frontend uses the generated bridge and has no browser preview fixture.
 - The shell creates the plugins directory at startup; it does not bundle plugins.
 
 ## Source of truth

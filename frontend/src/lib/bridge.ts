@@ -1,55 +1,37 @@
+import type { InjectionKey } from "vue";
+import { createTauriBridge } from "./tauriBridge";
 import type { Bridge } from "./types";
 
-const message = "请在 Heron 桌面应用中打开项目。";
+export const BridgeKey: InjectionKey<Bridge> = Symbol("bridge");
 
-function unavailable(): never {
-  throw new Error(message);
+const unavailableMessage = "请在 Heron 桌面应用中运行";
+
+function unavailable<T>(): Promise<T> {
+  return Promise.reject(new Error(unavailableMessage));
 }
 
-export async function createBridge(): Promise<Bridge> {
-  if ("__TAURI_INTERNALS__" in window) {
-    const { createTauriBridge } = await import("./tauriBridge");
-    return createTauriBridge();
-  }
-  if (import.meta.env.DEV) {
-    const { createPreviewBridge } = await import("../preview/previewBridge");
-    return createPreviewBridge();
-  }
+function createUnavailableBridge(): Bridge {
   return {
     mode: "unavailable",
-    canOpenExample: false,
-    async openProject() {
-      unavailable();
-    },
-    async openExampleProject() {
-      unavailable();
-    },
-    async getOpenProject() {
-      unavailable();
-    },
-    async closeProject() {
-      unavailable();
-    },
-    async getProjectTree() {
-      unavailable();
-    },
-    async readProjectFile() {
-      unavailable();
-    },
-    async getSettings() {
-      unavailable();
-    },
-    async updateSettings() {
-      unavailable();
-    },
-    async runProjectAgent() {
-      unavailable();
-    },
-    async cancelAgent() {
-      unavailable();
-    },
-    async respondPermission() {
-      unavailable();
-    },
+    openProject: () => unavailable(),
+    openProjectAt: () => unavailable(),
+    listRecentProjects: () => unavailable(),
+    getOpenProject: () => unavailable(),
+    closeProject: () => unavailable(),
+    getProjectTree: () => unavailable(),
+    readProjectFile: () => unavailable(),
+    getSettings: () => unavailable(),
+    updateSettings: () => unavailable(),
+    listLocalAgents: () => unavailable(),
+    runProjectAgent: () => unavailable(),
+    cancelAgent: () => unavailable(),
+    respondPermission: () => unavailable(),
   };
+}
+
+export function createBridge(): Bridge {
+  if ("__TAURI_INTERNALS__" in window) {
+    return createTauriBridge();
+  }
+  return createUnavailableBridge();
 }

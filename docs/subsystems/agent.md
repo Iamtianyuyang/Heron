@@ -13,6 +13,14 @@ Run the user's locally configured coding agent from the desktop shell in two mod
 - File diffs reported through ACP are collected and displayed. They are never applied automatically.
 - Process isolation is not presented as a security sandbox. An ACP adapter's own tools and permissions determine what it can do.
 
+## Desktop workspace
+
+- The Vue Coding Agent panel calls `run_project_agent_acp` with an explicit prompt context: project, current file, Monaco selection range/text, the open theory document (labeled as not formally associated), and an instruction to separate source-provable behavior from unverified inference.
+- Conversation history is stored per project in WebView local storage and restored when the project is reopened. It is not a backend or project-owned record yet.
+- Text streams into the panel. Adapter permission requests become explicit buttons. Reported diffs render in a read-only Monaco diff; the Apply action is disabled because apply, report, and commit are not implemented.
+- Agent settings write the program and argument template through `update_settings`. `list_local_agents` results are path suggestions only; detection does not verify ACP support.
+- Tool logs and automated experiment output are not piped into the workspace output tab.
+
 ## Source of truth
 
 - ACP session, permission broker, cancellation, and diff collection: [`heron-agent`](../../crates/heron-agent/src/lib.rs).

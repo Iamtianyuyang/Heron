@@ -1,16 +1,20 @@
 import { Channel } from "@tauri-apps/api/core";
 import {
   commands,
-  type AgentAcpView_Serialize,
   type AgentEvent as AgentEventBinding,
   type ProjectView_Serialize,
+  type RecentProjectView,
   type SettingsView_Serialize,
 } from "./bindings";
 import type {
   AgentResult,
+  AppSettings,
   Bridge,
+  LocalAgent,
+  ProjectEntry,
   ProjectInfo,
-  Settings,
+  ProjectTree,
+  RecentProject,
 } from "./types";
 
 function toProject(view: ProjectView_Serialize): ProjectInfo {
@@ -25,7 +29,15 @@ function toProject(view: ProjectView_Serialize): ProjectInfo {
   };
 }
 
-function toSettings(view: SettingsView_Serialize): Settings {
+function toRecent(view: RecentProjectView): RecentProject {
+  return {
+    root: view.root,
+    name: view.name,
+    available: view.available,
+  };
+}
+
+function toSettings(view: SettingsView_Serialize): AppSettings {
   return {
     python: view.python,
     agentProgram: view.agent_program,
@@ -36,34 +48,33 @@ function toSettings(view: SettingsView_Serialize): Settings {
   };
 }
 
-function toResult(view: AgentAcpView_Serialize): AgentResult {
+function toEntry(entry: { path: string; kind: string; size: number | null }): ProjectEntry {
   return {
-    text: view.text,
-    stopReason: view.stop_reason,
-    notices: view.notices,
-    changes: view.changes.map((change) => ({
-      path: change.path,
-      oldText: change.old_text,
-      newText: change.new_text,
-    })),
+    path: entry.path,
+    kind: entry.kind === "dir" ? "dir" : "file",
+    size: entry.size ?? null,
   };
 }
 
-function nullIfEmpty(value: string): string | null {
-  const trimmed = value.trim();
-  return trimmed ? trimmed : null;
+function toTree(tree: { entries: ProjectEntry[]; truncated: boolean }): ProjectTree {
+  return {
+    entries: tree.entries.map(toEntry),
+    truncated: tree.truncated,
+  };
 }
 
 export function createTauriBridge(): Bridge {
   return {
     mode: "tauri",
-    canOpenExample: import.meta.env.DEV,
     async openProject() {
       const view = await commands.openProject();
       return view ? toProject(view) : null;
     },
-    async openExampleProject() {
-      return toProject(await commands.openExampleProject());
+    async openProjectAt(root) {
+      return toProject(await commands.openProjectAt(root));
+    },
+    async listRecentProjects() {
+      return (await commands.listRecentProjects()).map(toRecent);
     },
     async getOpenProject() {
       const view = await commands.getOpenProject();
@@ -74,36 +85,53 @@ export function createTauriBridge(): Bridge {
     },
     async getProjectTree() {
       const tree = await commands.getProjectTree();
-      return {
+      return toTree({
         entries: tree.entries.map((entry) => ({
           path: entry.path,
           kind: entry.kind === "dir" ? "dir" : "file",
           size: entry.size ?? null,
         })),
         truncated: tree.truncated,
-      };
+      });
     },
-    async readProjectFile(path: string) {
+    async readProjectFile(path) {
       return await commands.readProjectFile(path);
     },
     async getSettings() {
       return toSettings(await commands.getSettings());
     },
     async updateSettings(input) {
-      return toSettings(
-        await commands.updateSettings(
-          nullIfEmpty(input.python),
-          nullIfEmpty(input.agentProgram),
-          input.agentArgs,
-        ),
+      const current = await commands.updateSettings(
+        nullIfEmpty(input.python),
+        nullIfEmpty(input.agentProgram),
+        input.agentArgs,
       );
+      return toSettings(current);
+    },
+    async listLocalAgents() {
+      return (await commands.listLocalAgents()).map((agent): LocalAgent => ({
+        id: agent.id,
+        name: agent.name,
+        command: agent.command,
+        path: agent.path,
+      }));
     },
     async runProjectAgent(prompt, onEvent) {
       const channel = new Channel<AgentEventBinding>();
       channel.onmessage = (event) => {
         onEvent({ kind: event.kind, value: event.value });
       };
-      return toResult(await commands.runProjectAgentAcp(prompt, channel));
+      const view = await commands.runProjectAgentAcp(prompt, channel);
+      return {
+        text: view.text,
+        stopReason: view.stop_reason,
+        notices: view.notices,
+        changes: view.changes.map((change) => ({
+          path: change.path,
+          oldText: change.old_text,
+          newText: change.new_text,
+        })),
+      } satisfies AgentResult;
     },
     async cancelAgent() {
       await commands.cancelAgentAcp();
@@ -112,4 +140,9 @@ export function createTauriBridge(): Bridge {
       await commands.respondAgentPermission(id, optionId);
     },
   };
+}
+
+function nullIfEmpty(value: string): string | null {
+  const trimmed = value.trim();
+  return trimmed ? trimmed : null;
 }

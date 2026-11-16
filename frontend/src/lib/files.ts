@@ -46,7 +46,8 @@ export function isTextPath(path: string): boolean {
 }
 
 export function basename(path: string): string {
-  return path.split("/").pop() ?? path;
+  const normalized = path.replace(/\\/g, "/");
+  return normalized.split("/").pop() ?? path;
 }
 
 export function fileBadge(path: string): string {
