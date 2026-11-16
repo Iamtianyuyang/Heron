@@ -107,9 +107,15 @@ separate from the document.
 - **Project resources:** the full project tree with expandable folders and
   selection; code opens source, `theory/` opens the docs surface, `experiments/`
   opens experiments. Binary files are non-previewable and labeled.
-- **Algorithm modules:** the left tab plus the centre **算法** surface, both
-  built from the real `code/` tree. The centre surface has a filter, sizes, and a
-  direct source-open action.
+- **Algorithm modules:** the centre **算法** surface builds a read-only index
+  from real `code/` Python files and their function docstrings. Each module shows
+  its public interfaces with input/output signatures, `Theory:` and `Validation:`
+  references, and an association status. References are checked only for file,
+  heading, and test-function existence; the surface never claims a test passed.
+  Modules without evidence are marked 待补充, and non-Python or package-init files
+  are listed separately as unregistered. Search, status filters, and direct
+  source/theory/test-open actions replace the former file-size list. The left
+  **算法模块** tab remains the Explorer's navigation view.
 - **Source:** file tabs, a path line with read-only, language, cursor, selection,
   and **分栏** chips, and a read-only Monaco editor with line numbers,
   Python/Markdown syntax, and a comfortable line height. Duplicate basenames add

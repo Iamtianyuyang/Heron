@@ -8,7 +8,7 @@
     "build": "vue-tsc --noEmit && vite build",
     "typecheck": "vue-tsc --noEmit",
     "preview": "vite preview",
-    "test": "vitest run && node --test \"tests/*.test.mjs\""
+    "test": "vitest run && node --test \"tests/**/*.test.mjs\""
   },
   "dependencies": {
     "@tauri-apps/api": "^2.12.4",
