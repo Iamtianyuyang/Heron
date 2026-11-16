@@ -16,15 +16,21 @@ Run the user's locally configured coding agent from the desktop shell through on
 
 ## Desktop workspace
 
-- The Vue Coding Agent panel calls `run_project_agent_acp` with an explicit prompt context: project, current file, Monaco selection range/text, the open theory document (labeled as not formally associated), and an instruction to separate source-provable behavior from unverified inference.
-- Conversation history is stored per project in WebView local storage and restored when the project is reopened. It is not a backend or project-owned record yet.
-- Text streams into the panel. Adapter permission requests become explicit buttons. Reported diffs render in a read-only Monaco diff; the Apply action is disabled because apply, report, and commit are not implemented.
+- The Vue Coding Agent panel calls `run_project_agent_acp` with a snapshot of the project name and root, current file, Monaco selection range/text, the open theory document (labeled as not formally associated), and an instruction to separate source-provable behavior from unverified inference. The context bar shows the project root, file path, selection range/character count with a selected-code preview, and the theory path before a turn is sent.
+- Conversation history is stored per project in WebView local storage and restored when the project is reopened. It is not a backend or project-owned record yet. The session, storage key, and prompt context are bound to the project root, so switching projects starts a new session; hiding and reopening the panel keeps the current session.
+- The transcript keeps streamed text, tool-call notices, permission outcomes, and reported diffs in one ordered timeline. Consecutive identical adapter tool notices are coalesced with an event count. Text renders as Markdown with line breaks preserved; code blocks scroll horizontally.
+- The header reports `未连接` when no program is configured, `已配置` before the first completed turn, `运行中` during a turn, `已连接` after a successful turn, `连接失败` with the backend error when a turn cannot start, and `需要授权` while a permission decision is pending. The composer is disabled until a program is configured.
+- Adapter permission requests become explicit confirmation cards with the adapter's own option names and kinds; no option is auto-approved, and the backend's 120-second timeout denies an unanswered request. The UI records the user's selected option kind, so a reject option remains `已拒绝` even when the backend's generic outcome notice says `已授权`.
+- Reported diffs render in a read-only Monaco diff inside the tool card; the Apply action is disabled because apply, report, and commit are not implemented.
+- The current backend event contract forwards text, generic tool-call notices, diffs, and permission payloads. It does not forward ACP tool parameters, outputs, or structured success/failure status. Tool cards display the real notices and label parameters and outputs as not provided; they must not be filled with demonstration data.
 - Agent settings write the program and argument template through `update_settings`. `list_local_agents` results are path suggestions only; detection does not verify ACP support.
 - Tool logs and automated experiment output are not piped into the workspace output tab.
 
 ## Source of truth
 
 - ACP session, permission broker, cancellation, and diff collection: [`heron-agent`](../../crates/heron-agent/src/lib.rs).
+- Coding Agent transcript, history migration, permission decisions, and prompt context: [`agentTranscript.ts`](../../frontend/src/composables/agentTranscript.ts).
+- Coding Agent session state, events, and settings: [`useAgentSession.ts`](../../frontend/src/composables/useAgentSession.ts); panel and AI Elements-style parts: [`AgentPanel.vue`](../../frontend/src/components/AgentPanel.vue) and [`components/agent/`](../../frontend/src/components/agent).
 - Unified runtime dispatch: [`session.rs`](../../crates/heron-agent/src/session.rs); Codex and Claude native streams: [`native.rs`](../../crates/heron-agent/src/native.rs).
 - Batch-safe process launch: [`launch.rs`](../../crates/heron-agent/src/launch.rs).
 - Local agent registry and detection: [`detect.rs`](../../crates/heron-agent/src/detect.rs).
@@ -81,7 +87,9 @@ Run the user's locally configured coding agent from the desktop shell through on
 - After changing batch launch quoting, run a real npm `.cmd` agent (for example `codex --version`) through the single CLI path on Windows and inspect the output and exit code.
 - After changing a runtime, send a message through `probe_agent`. Recorded probes on this machine returned `OK`: Codex 0.169.0 (`completed`), Codex app-server 0.169.0 (`completed`, 7 streamed deltas), Claude Code 2.1.325 from the VS Code extension (`completed`, with a streamed text event), OpenCode 1.19.5 (`EndTurn`), Kimi 0.42.0 (`EndTurn`), and Pi 1.5.2 (`completed`, with a streamed text event). A PATH-installed Claude CLI was not available.
 - `cargo test -p heron-desktop` covers CLI execution, permission decisions, runtime dispatch, probe behavior, and command-layer behavior.
-- Tests must not use a real signed-in agent or modify the user's live configuration; the recorded probes were run outside the suite.
+- `node --test frontend/tests/agent-ui.test.mjs` loads the Vue components through Vite SSR and covers transcript ordering, tool-notice coalescing, permission decisions (including the backend's generic grant notice after a reject), history migration, prompt context, Markdown rendering, tool cards, confirmations, context details, and prompt states.
+- The Coding Agent UI was exercised in a real Tauri window with Kimi 0.42.0 over ACP: a keyboard-sent message streamed a real reply, a shell tool request produced a real permission card with `Approve once`/`Approve for this session`/`Reject`, approving once returned `heron-tool-check`, a non-ACP executable produced an explainable `连接失败`, and project switching, scroll pause, hide/restore, and 340px width were checked. The deterministic fixture adapter was used only for the reject and diff branches and is labeled as test-only in the handoff.
+- Tests must not use a real signed-in agent or modify the user's live configuration; the recorded probes were run outside the suite. The UI verification used an isolated `HERON_DATA_DIR` and a separate single-instance identifier.
 
 ## Related
 

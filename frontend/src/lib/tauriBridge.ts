@@ -41,6 +41,7 @@ function toSettings(view: SettingsView_Serialize): AppSettings {
   return {
     python: view.python,
     agentProgram: view.agent_program,
+    agentRuntime: view.agent_runtime,
     agentArgs: view.agent_args,
     dataDir: view.data_dir,
     pluginsRoot: view.plugins_root,
