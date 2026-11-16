@@ -316,11 +316,6 @@ impl AppState {
                 if !path.is_file() {
                     return Err(format!("Agent 程序不存在: {}", path.display()));
                 }
-                if path.extension().and_then(|value| value.to_str()) == Some("cmd") {
-                    return Err(
-                        "请选择可执行文件（如 node.exe），并通过参数指向 CLI 入口".to_string()
-                    );
-                }
                 Some(path)
             }
             _ => None,

@@ -1,4 +1,4 @@
-<!-- reviewed-through: 03463b5 (2026-11-16) -->
+<!-- reviewed-through: 8070b62 (2026-11-16) -->
 # Lessons from project work
 
 Heron does not yet have a merged-work review loop. This file records corrections that changed how work is done here. Read it before changing code. Each lesson states the rule, why it exists, and the evidence. When a lesson repeats across three separate tasks, move it into [docs/code-standards.md](docs/code-standards.md).
@@ -74,3 +74,11 @@ Heron does not yet have a merged-work review loop. This file records corrections
 **Why:** Git for Windows with `core.autocrlf=true` writes CRLF on checkout. The files compile and tests pass, but the required `gofmt -l` check reports every Go file as unformatted. Fixing line endings only in one working tree does not survive a new checkout or worktree.
 
 **Evidence:** On 2026-11-16 a fresh worktree at `07cdbc0` reported all four `services/heron-network` Go files. `main` had no `.gitattributes`; adding the rule and `repository_test.go` fixed it. The test fails before the attribute exists and passes after.
+
+## Test environment-dependent features on this machine
+
+**Rule:** When a feature depends on the machine's installed tools, PATH, user directories, or configuration, run its real entry point on this machine and inspect the output. Fixture-based unit tests are still required, but they do not prove the feature works here.
+
+**Why:** Temporary fixtures verify the logic in isolation; they cannot show that the real search order, environment variables, and installed programs are handled. A feature can pass every test and still find nothing on the actual machine.
+
+**Evidence:** On 2026-11-16 local coding-agent detection passed its fixture tests before the real run. Running it here found Codex, Kimi Code, OpenCode, and Antigravity CLI; isolated runs with a temporary `PATH`, user profile, and npm-style launchers also verified `.cmd` detection, `.exe` preference, and off-PATH user directories.

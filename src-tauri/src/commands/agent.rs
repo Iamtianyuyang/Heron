@@ -1,10 +1,13 @@
 use std::io::Read;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
+
+#[cfg(windows)]
+use std::os::windows::process::CommandExt;
 
 use crate::commands::plugins::discover;
 use crate::state::AppState;
@@ -36,6 +39,26 @@ pub struct AgentChange {
 pub struct AgentEvent {
     pub kind: String,
     pub value: String,
+}
+
+#[derive(Debug, Clone, serde::Serialize, specta::Type)]
+pub struct LocalAgentView {
+    pub id: String,
+    pub name: String,
+    pub command: String,
+    pub path: String,
+}
+
+pub fn list_local_agents() -> Vec<LocalAgentView> {
+    heron_agent::detect_local_agents()
+        .into_iter()
+        .map(|agent| LocalAgentView {
+            id: agent.id,
+            name: agent.name,
+            command: agent.command,
+            path: agent.path,
+        })
+        .collect()
 }
 
 struct AgentRunGuard<'a>(&'a Mutex<Option<Arc<AtomicBool>>>);
@@ -124,6 +147,12 @@ async fn run_acp_at(
 ) -> Result<AgentAcpView, String> {
     let (program, args) = state.agent_config();
     let program = program.ok_or_else(|| "请先在设置中配置 ACP 适配器程序与参数".to_string())?;
+    if is_batch_program(&program) {
+        return Err(
+            "ACP 适配器不支持 .cmd/.bat；请选择可执行文件，或 node.exe 加适配器入口脚本"
+                .to_string(),
+        );
+    }
     let cancel = Arc::new(AtomicBool::new(false));
     {
         let mut active = state
@@ -224,8 +253,8 @@ pub fn run(
     if !replaced {
         args.push(prompt.to_string());
     }
-    let mut child = Command::new(&program)
-        .args(&args)
+    let mut command = agent_command(&program, &args)?;
+    let mut child = command
         .current_dir(cwd)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -247,6 +276,7 @@ pub fn run(
             break status.code();
         }
         if Instant::now() >= deadline {
+            // shortcut: killing the launcher does not end a batch's child; add a job object when timeout cleanup must be complete.
             let _ = child.kill();
             let _ = child.wait();
             timed_out = true;
@@ -274,6 +304,112 @@ pub fn run(
         stderr: trim(stderr),
         timed_out,
     })
+}
+
+fn is_batch_program(program: &Path) -> bool {
+    program
+        .extension()
+        .and_then(|value| value.to_str())
+        .is_some_and(|extension| {
+            extension.eq_ignore_ascii_case("cmd") || extension.eq_ignore_ascii_case("bat")
+        })
+}
+
+fn agent_command(program: &Path, args: &[String]) -> Result<Command, String> {
+    #[cfg(windows)]
+    if is_batch_program(program) {
+        let mut command = Command::new(comspec());
+        command
+            .arg("/d")
+            .arg("/e:ON")
+            .arg("/v:OFF")
+            .arg("/s")
+            .arg("/c")
+            .raw_arg(batch_line(program, args)?);
+        return Ok(command);
+    }
+    let mut command = Command::new(program);
+    command.args(args);
+    Ok(command)
+}
+
+#[cfg(windows)]
+fn batch_line(program: &Path, args: &[String]) -> Result<String, String> {
+    let path = program.display().to_string();
+    if path.contains('"') || path.contains('\r') || path.contains('\n') {
+        return Err("批处理程序路径包含 cmd.exe 无法安全处理的字符".to_string());
+    }
+    // /s strips the outer quote pair; the second pair quotes the batch path.
+    let mut line = String::from("\"\"");
+    line.push_str(&path);
+    line.push('"');
+    for arg in args {
+        line.push(' ');
+        quote_batch_arg(&mut line, arg)?;
+    }
+    line.push('"');
+    Ok(line)
+}
+
+#[cfg(windows)]
+fn quote_batch_arg(out: &mut String, arg: &str) -> Result<(), String> {
+    if arg.contains('\r') || arg.contains('\n') || arg.contains('\0') {
+        return Err("Agent 参数包含 cmd.exe 无法安全处理的字符".to_string());
+    }
+    let quote = arg.is_empty()
+        || arg.ends_with('\\')
+        || arg.chars().any(|character| {
+            if character.is_ascii() {
+                !(character.is_ascii_alphanumeric() || "#$*+-./:?@\\_".contains(character))
+            } else {
+                character.is_control()
+            }
+        });
+    if quote {
+        out.push('"');
+    }
+    let mut backslashes = 0;
+    for character in arg.chars() {
+        match character {
+            '\\' => {
+                backslashes += 1;
+                out.push('\\');
+                continue;
+            }
+            '"' => {
+                out.push_str(&"\\".repeat(backslashes));
+                out.push_str("\"\"");
+            }
+            '%' => {
+                out.push_str("%%cd:~,");
+                out.push('%');
+            }
+            _ => out.push(character),
+        }
+        backslashes = 0;
+    }
+    if quote {
+        out.push_str(&"\\".repeat(backslashes));
+        out.push('"');
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+fn comspec() -> PathBuf {
+    if let Some(value) = std::env::var_os("ComSpec") {
+        let path = PathBuf::from(value);
+        if path.is_absolute()
+            && path
+                .file_name()
+                .is_some_and(|name| name.to_string_lossy().eq_ignore_ascii_case("cmd.exe"))
+        {
+            return path;
+        }
+    }
+    PathBuf::from(std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into()))
+        .join("System32")
+        .join("cmd.exe")
 }
 
 #[cfg(test)]
@@ -427,5 +563,60 @@ print(f"echo:{prompt}")
         assert_eq!(outcome.text, "stub reply: hello");
         state.close_project().unwrap();
         assert!(tauri::async_runtime::block_on(run_project_acp(&state, "hello", None)).is_err());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn quotes_batch_arguments_like_magpie() {
+        let mut out = String::new();
+        quote_batch_arg(&mut out, r#"a&b "c" 100% d\"#).unwrap();
+        assert_eq!(out, r#""a&b ""c"" 100%%cd:~,% d\\""#);
+
+        let mut out = String::new();
+        quote_batch_arg(&mut out, "abc").unwrap();
+        assert_eq!(out, "abc");
+
+        let mut out = String::new();
+        quote_batch_arg(&mut out, "").unwrap();
+        assert_eq!(out, "\"\"");
+        assert!(quote_batch_arg(&mut out, "a\nb").is_err());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn runs_cmd_agent_without_argument_injection() {
+        let temp = tempfile::tempdir().unwrap();
+        let marker = temp.path().join("injected.txt");
+        let bin = temp.path().join("with space");
+        std::fs::create_dir_all(&bin).unwrap();
+        let script = bin.join("fake-agent.cmd");
+        std::fs::write(&script, "@echo off\r\nexit /b 7\r\n").unwrap();
+        let state =
+            AppState::new(temp.path().join("data"), temp.path().join("plugins"), None).unwrap();
+        state
+            .set_agent(
+                Some(script.display().to_string()),
+                vec!["{prompt}".to_string()],
+            )
+            .unwrap();
+        let prompt = format!("hello & echo hacked > \"{}\"", marker.display());
+        let result = run(&state, None, &prompt).unwrap();
+        assert_eq!(result.exit_code, Some(7));
+        assert!(!marker.exists());
+    }
+
+    #[test]
+    fn rejects_batch_program_for_acp() {
+        let temp = tempfile::tempdir().unwrap();
+        let script = temp.path().join("fake-agent.cmd");
+        std::fs::write(&script, "@echo off\r\n").unwrap();
+        let state =
+            AppState::new(temp.path().join("data"), temp.path().join("plugins"), None).unwrap();
+        state
+            .set_agent(Some(script.display().to_string()), Vec::new())
+            .unwrap();
+        let error =
+            tauri::async_runtime::block_on(run_acp(&state, None, "hello", None)).unwrap_err();
+        assert!(error.contains(".cmd"));
     }
 }
