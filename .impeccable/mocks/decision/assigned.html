@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><title>Heron · 档案检索册</title><style>
+*{box-sizing:border-box}
+:root{--shell:#282C34;--shell2:#23272E;--shell3:#1E2228;--tx:#E7EEF0;--mu:#9AAAB1;--ln:#3B444C;--navy:#08466D;--teal:#3EA099;--paper:#F6F8F5;--ink:#1D2A2E;--pmln:#D6E0DA;--pmu:#6F837B;--sel:#DFEEEA}
+body{margin:0;width:1440px;height:900px;overflow:hidden;background:var(--shell);color:var(--tx);font:12px/1.4 'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif;display:grid;grid-template-rows:36px 34px 1fr 24px}
+.title{display:flex;align-items:center;background:var(--shell3);border-bottom:1px solid var(--ln);padding:0 12px;gap:16px}
+.brand{display:flex;align-items:center;gap:7px;font-weight:700;letter-spacing:.14em;font-size:14px}
+.mark{width:14px;height:14px;border:2px solid var(--teal);border-radius:2px;position:relative}
+.mark:after{content:"";position:absolute;right:-4px;bottom:-4px;width:7px;height:7px;background:var(--navy);border:1px solid var(--teal)}
+.menu{display:flex;gap:14px;color:#C3CFD3;font-size:11.5px}
+.ptitle{margin:auto;color:var(--mu);font-size:11px;letter-spacing:.02em}
+.tright{display:flex;align-items:center;gap:8px}
+.branch{font:10px Consolas,monospace;border:1px solid #4A555E;border-radius:4px;padding:3px 7px;color:#C9D6DA}
+.win{letter-spacing:9px;color:#98A6AC;font-size:15px;margin-left:6px}
+.toolbar{display:flex;align-items:center;background:var(--shell2);border-bottom:1px solid var(--ln);padding:0 12px;gap:9px}
+.crumb{color:#AAB8BE;font-size:11px}.crumb b{color:#EDF4F5;font-weight:500}.crumb i{font-style:normal;color:#6F7F86;padding:0 5px}
+.demo{font-size:9.5px;color:#8FA3A9;border:1px dashed #4C5A61;border-radius:4px;padding:3px 7px}
+.grow{flex:1}.tbtn{height:24px;display:flex;align-items:center;border:1px solid #4B575F;border-radius:4px;padding:0 9px;color:#D6E1E4;font-size:10.5px;background:#2C333B}
+.tbtn.pri{background:var(--navy);border-color:#1E658F;color:#F2FAFC}
+.main{display:grid;grid-template-columns:46px 300px 208px minmax(0,1fr) 316px;min-height:0}
+.activity{background:var(--shell3);border-right:1px solid var(--ln);display:flex;flex-direction:column;align-items:center;padding-top:10px;gap:4px}
+.act{width:46px;height:40px;display:grid;place-items:center;color:#8FA0A7;font-size:15px;border-left:2px solid transparent}
+.act.on{color:#EAF6F3;border-color:var(--teal);background:#2E373E}
+.agent{background:var(--shell2);border-right:1px solid var(--ln);display:flex;flex-direction:column;min-width:0}
+.ph{height:38px;display:flex;align-items:center;gap:8px;padding:0 12px;border-bottom:1px solid var(--ln);font-weight:600;font-size:11.5px;letter-spacing:.03em}
+.ph .end{margin-left:auto;color:#94A5AB;font-weight:400;font-size:14px}
+.model{font:9.5px Consolas,monospace;border:1px solid #4A5A5A;color:#9FD8C8;border-radius:3px;padding:2px 5px;background:#2C3A38}
+.convo{flex:1;padding:12px;overflow:hidden}
+.clabel{font-size:9.5px;color:#8FA1A7;letter-spacing:.08em;margin-bottom:9px}
+.msg{font-size:11.5px;line-height:1.62;margin-bottom:12px}
+.msg.user{background:#354047;border-radius:7px;padding:9px 10px;color:#EAF1F3}
+.msg.bot{color:#D3DFE2}
+.msg.bot b{display:block;font-size:9.5px;color:#9DC9BE;letter-spacing:.08em;margin-bottom:4px}
+.ctxcard{border:1px solid #46545B;border-radius:5px;background:#29313A;padding:7px 8px;margin:9px 0;font:9.5px Consolas,monospace;color:#AFC3C8}
+.ctxcard span{display:block;color:#7F9299;margin-top:3px}
+.quote{border-left:2px solid var(--teal);padding-left:8px;color:#B9C9CD;font-size:10.5px;line-height:1.55;margin:8px 0}
+.composer{margin:10px;border:1px solid #4A585F;border-radius:7px;background:#222930;padding:8px;color:#86979D}
+.chips{display:flex;gap:5px;flex-wrap:wrap;margin-bottom:7px}
+.chip{font-size:9px;border:1px solid #4C5B62;border-radius:3px;padding:2px 5px;color:#B8C7CB;background:#2B343B}
+.inputline{height:34px;font-size:10.5px;line-height:1.5}
+.cfoot{display:flex;align-items:center;gap:6px;margin-top:5px}
+.modechip{font-size:9px;border:1px solid #4B5A61;border-radius:3px;padding:3px 6px;color:#B7C6CA}
+.send{margin-left:auto;width:24px;height:22px;border-radius:4px;background:var(--teal);color:#0E2E2A;display:grid;place-items:center;font-weight:700}
+.explorer{background:var(--shell);border-right:1px solid var(--ln);display:flex;flex-direction:column;min-width:0}
+.exhead{height:38px;display:flex;align-items:center;padding:0 11px;border-bottom:1px solid var(--ln);font-size:9.5px;letter-spacing:.12em;color:#A7B7BD}
+.exhead .end{margin-left:auto;font-size:13px;letter-spacing:0}
+.projrow{height:29px;display:flex;align-items:center;gap:6px;padding:0 10px;font-size:11px;color:#E3EDEF;border-bottom:1px solid #333C44}
+.projrow .dot{width:6px;height:6px;background:var(--teal);border-radius:50%}
+.search{margin:8px 9px;border:1px solid #46535A;border-radius:4px;background:#23292F;padding:6px 7px;color:#82959B;font-size:10px}
+.tree{padding:2px 0;font-size:11px;color:#C6D3D7}
+.folder{height:25px;display:flex;align-items:center;gap:7px;padding-left:12px;color:#B9C8CC}
+.folder .tw{color:#7E9198;font-size:9px;width:7px}
+.file{height:25px;display:flex;align-items:center;gap:7px;padding-left:29px;color:#BAC9CD}
+.file.sub{padding-left:43px}
+.file.sel{background:#354B47;color:#F1FAF7;box-shadow:inset 2px 0 0 var(--teal)}
+.ft{font:9px Consolas,monospace;color:#8FB9AC;width:13px}
+.a1{margin-left:auto;margin-right:9px;font:8.5px Consolas,monospace;color:#8FE0CC;border:1px solid #4E6E66;border-radius:2px;padding:0 3px}
+.repobar{margin-top:auto;border-top:1px solid var(--ln);padding:8px 10px;font:9.5px Consolas,monospace;color:#91A3A9;display:flex;justify-content:space-between}
+.editor{background:var(--paper);color:var(--ink);display:grid;grid-template-rows:35px 27px 1fr;min-width:0}
+.tabs{display:flex;background:#E9EEEA;border-bottom:1px solid var(--pmln)}
+.tab{height:35px;display:flex;align-items:center;gap:7px;padding:0 13px;background:var(--paper);border-right:1px solid var(--pmln);font-size:10.5px;color:#33443F}
+.tab.off{background:transparent;color:#75867E}
+.tab .tdot{width:5px;height:5px;border-radius:50%;background:var(--teal)}
+.tab .x{color:#91A29A;font-size:11px;margin-left:3px}
+.bread{display:flex;align-items:center;padding:0 13px;border-bottom:1px solid var(--pmln);font-size:10px;color:#7C8D85}
+.bread b{color:#394A44;font-weight:600}
+.code{position:relative;padding:12px 0;overflow:hidden;font:11.5px/23px Consolas,'Courier New',monospace}
+.line{display:flex;height:23px;white-space:pre}
+.ln{width:42px;flex:none;text-align:right;padding-right:13px;color:#A3B4AC}
+.src{flex:1;min-width:0;overflow:hidden;padding-right:12px}
+.line.hl{background:var(--sel);box-shadow:inset 2px 0 0 var(--teal)}
+.kw{color:#72547F}.fn{color:#2B6F64}.st{color:#9A6236}
+.gutter{position:absolute;right:0;top:0;width:26px;bottom:0;border-left:1px solid #E1E9E4;color:#4F9B8C;font:8px Consolas,monospace;text-align:center;padding-top:134px}
+.gutter b{display:inline-block;border:1px solid #A9D5C9;background:#E5F3EE;padding:1px 2px}
+.theory{background:#F3F6F2;color:#26352F;border-left:1px solid var(--ln);display:flex;flex-direction:column;min-width:0}
+.ptabs{height:38px;display:flex;align-items:stretch;border-bottom:1px solid var(--pmln);background:#E9EEEA}
+.ptab{display:flex;align-items:center;padding:0 12px;font-size:10px;color:#71827A;gap:6px}
+.ptab.on{background:#F3F6F2;color:#213A31;font-weight:600;border-bottom:2px solid var(--teal)}
+.ptab .ref{font:8px Consolas,monospace;color:#5B8F82}
+.thhead{padding:12px 14px 10px;border-bottom:1px solid var(--pmln)}
+.thkicker{font:8.5px Consolas,monospace;letter-spacing:.1em;color:#6F8C81;margin-bottom:5px}
+.thhead h2{margin:0 0 4px;font-size:17px;line-height:1.25;font-weight:600;letter-spacing:-.01em}
+.thmeta{font-size:9px;color:#7A8C83;display:flex;gap:8px}
+.thmeta b{color:#3C6B5D;font-weight:500}
+.thbody{padding:12px 14px;overflow:hidden;font-size:11px;line-height:1.7;color:#3C4E46}
+.thbody p{margin:0 0 9px}
+.thbody h3{font-size:11px;margin:13px 0 5px;color:#243B32;display:flex;gap:6px;align-items:baseline}
+.thbody h3 em{font:normal 9px Consolas,monospace;color:#4F8C7C}
+.eq{border:1px solid #CEDCD5;background:#FAFCF9;padding:8px;margin:7px 0 10px;font:10px/1.7 Consolas,monospace;color:#30453C}
+.assoc{border:1px solid #B9D4CA;background:#E8F3EE;border-left:3px solid var(--teal);padding:8px 9px;margin-top:10px;font-size:9.5px;line-height:1.55;color:#2F5347}
+.assoc b{display:block;font:8.5px Consolas,monospace;letter-spacing:.06em;color:#2F6E5E;margin-bottom:3px}
+.srcrow{margin-top:8px;font:8.5px Consolas,monospace;color:#7A8C83;display:flex;justify-content:space-between}
+.status{background:var(--navy);color:#EAF5F8;display:flex;align-items:center;gap:16px;padding:0 11px;font-size:9.5px}
+.status .ico{color:#8FE0D0}.status b{font-weight:500}.status .demo2{color:#A9CBD7;border-left:1px solid #2C6285;padding-left:14px}
+.status .sp{flex:1}.status .right{display:flex;gap:15px;color:#CBE2EA}
+
+:root{--shell:#f5f7f8;--shell2:#f8faf9;--shell3:#f1f5f5;--tx:#1b3039;--mu:#687e85;--ln:#e0e8e9;--paper:#fff;--ink:#1c3037;--pmln:#e4ebeb;--sel:#e6f4f0}
+.title{background:rgba(255,255,255,.96);border-color:#e5ecec}.brand{color:#174560;letter-spacing:.04em}.brand img{width:26px;height:26px;object-fit:contain}.menu{color:#425860}.ptitle{color:#71868a}.branch{border-color:#dce7e6;color:#49626a;background:#f7faf9}.win{color:#7d9298}.toolbar{background:#fbfcfc;border-color:#e7eeee}.crumb{color:#70858a}.crumb b{color:#233b42}.demo{color:#668088;border-color:#cddddd}.tbtn{background:#fff;border-color:#dce7e7;color:#304b51;border-radius:6px}.tbtn.pri{background:#08466d;color:#fff}.activity{background:#f5f8f8;border-color:#e5eeee}.act{color:#809699}.act.on{background:#e2f2ef;color:#12665f;border-radius:8px;border-color:transparent}.agent{background:#f9fbfb;border-color:#e5eeee}.ph{border-color:#e7eeee;color:#203b42}.ph .end{color:#718a8d}.model{color:#126f69;background:#e6f4f0;border-color:#d0ebe4}.clabel{color:#738b8d}.msg.user{background:#e8f2f1;color:#263f42;border-radius:10px}.msg.bot{color:#334d50}.msg.bot b{color:#477f76}.ctxcard{background:#fff;border-color:#e0eae8;color:#46645e}.ctxcard span{color:#728c85}.quote{color:#607a75}.composer{background:#fff;border-color:#dce9e6;box-shadow:0 3px 14px rgba(18,57,56,.05);border-radius:10px}.chip,.modechip{background:#f6faf9;border-color:#dbe9e5;color:#526e67;border-radius:5px}.inputline{color:#839a94}.explorer{background:#f7f9f9;border-color:#e5eded}.exhead{border-color:#e6eeee;color:#657e80}.projrow{color:#253f43;border-color:#e8eeee}.search{background:#fff;border-color:#e1eaea;color:#829794}.tree,.folder,.file{color:#4b6363}.file.sel{background:#e3f2ee;color:#185f57;border-radius:6px;margin-right:7px;box-shadow:none}.repobar{border-color:#e5eded;color:#738b88}.tabs{background:#f8faf9;border-color:#e6eeee}.tab{border-color:#e6eeee}.bread{border-color:#edf1f0}.theory{background:#fff;border-color:#e6eeee}.ptabs{background:#f9fbfa;border-color:#e6eeee}.ptab.on{background:#fff}.status{background:#f7faf9;color:#54716d;border-top:1px solid #e4edeb}.status .demo2{color:#728b85;border-color:#dbe7e3}.status .right{color:#69827d}.status .ico{color:#2a998d}
+.activity{padding:10px 5px;gap:5px}.activity .act{width:36px;height:36px;padding:8px;border:0;border-radius:8px;background:transparent;color:#71898d;cursor:pointer}.activity .act svg{display:block;width:20px;height:20px}.activity .act.on{background:#e3f1ee;color:#087e75}.activity .act:hover{background:#eaf3f1;color:#175e5b}.activity .act:focus-visible{outline:2px solid #3ea099;outline-offset:2px}
+:root{--teal:#17618b;--sel:#eaf2f8;--pmln:#e1e9ee;--paper:#fff;--ink:#223440}.activity .act{color:#788d9a}.activity .act.on{background:#e9f2f8;color:#08466d}.activity .act:hover{background:#eff5f9;color:#08466d}.activity .act:focus-visible{outline-color:#17618b}.file.sel{background:#eaf2f8;color:#08466d}.model{color:#08466d;background:#edf4f8;border-color:#d9e8f0}.msg.user{background:#edf4f8;color:#263f50}.msg.bot b{color:#416e87}.ctxcard{border-color:#e0e9ef;color:#4b6575}.quote{color:#627987}.composer{border-color:#dce6ed;box-shadow:0 3px 14px rgba(8,70,109,.05)}.chip,.modechip{background:#f7fafc;border-color:#dce7ed;color:#526a78}.ptab.on{color:#173e55}.assoc{background:#f0f7fb;border-color:#d1e4ef;color:#345a6e}.assoc b{color:#165a7f}.a1{color:#17618b;border-color:#bfd7e4}.gutter b{color:#17618b;border-color:#c9dfe9;background:#edf5f9}.status .ico{color:#17618b}
+</style></head><body>
+<header class="title"><div class="brand"><img src="../../../assets/brand/icons/logo-128.png" alt="Heron">Heron</div><nav class="menu"><span>文件</span><span>编辑</span><span>查看</span><span>项目</span><span>运行</span><span>帮助</span></nav><span class="ptitle">DDPM 2D research example — Heron</span><div class="tright"><span class="branch">⑂ main</span><span class="branch">锁 · 本机</span><span class="win">− □ ×</span></div></header>
+<div class="toolbar"><span class="crumb">DDPM 2D<i>/</i>code<i>/</i><b>ddpm.py</b><i>/</i>cosine_schedule</span><span class="demo">设计示意 · 对话与关联为模拟</span><span class="grow"></span><span class="tbtn">分屏</span><span class="tbtn pri">运行实验</span></div>
+<main class="main">
+<nav class="activity" aria-label="工作区导航"><button class="act on" type="button" aria-label="项目文件" title="项目文件"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.75 7.25a2 2 0 0 1 2-2h3.1l1.65 1.8h5.75a2 2 0 0 1 2 2v7.7a2 2 0 0 1-2 2H6.75a2 2 0 0 1-2-2z"/></svg></button><button class="act" type="button" aria-label="搜索" title="搜索"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="5.5"/><path d="m15 15 4 4"/></svg></button><button class="act" type="button" aria-label="版本管理" title="版本管理"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="7.5" cy="6" r="1.75"/><circle cx="16.5" cy="6" r="1.75"/><circle cx="7.5" cy="18" r="1.75"/><path d="M7.5 7.75v8.5M16.5 7.75v1.5c0 2-1.5 3-4 3h-5"/></svg></button><button class="act" type="button" aria-label="理论文档" title="理论文档"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 5.5h4.5c1.4 0 2.5.7 2.5 2v11c0-1.3-1.1-2-2.5-2H5zM19 5.5h-4.5c-1.4 0-2.5.7-2.5 2v11c0-1.3 1.1-2 2.5-2H19z"/></svg></button><button class="act" type="button" aria-label="实验" title="实验"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 4.75h6M10 4.75v5.1l-4.35 6.8a1.7 1.7 0 0 0 1.43 2.6h9.84a1.7 1.7 0 0 0 1.43-2.6L14 9.85v-5.1M8.2 15.2h7.6"/></svg></button></nav>
+<section class="agent"><div class="ph">Agent<span class="model">Codex ▾</span><span class="end">＋ ⋯</span></div><div class="convo"><div class="clabel">本次对话 · 讨论模式</div><div class="msg user">请结合理论解释 cosine_schedule 的作用。</div><div class="msg bot"><b>AGENT</b>这里的余弦调度构造每一步的 β 值：先计算余弦曲线，再由相邻的累积比例得到 β，最后把结果限制在 [1e-4, 0.999]。<div class="ctxcard">已读取 code/ddpm.py<span>第 52–57 行 · 当前选区</span></div><div class="quote">这是示例实现，不是官方代码；数值检查不等同于科学验证。</div></div></div><div class="composer"><div class="chips"><span class="chip">ddpm.py · L52–57</span><span class="chip">＋ 上下文</span></div><div class="inputline">继续提问，或描述一次修改任务…</div><div class="cfoot"><span class="modechip">讨论 ▾</span><span class="modechip">询问审批 ▾</span><span class="send">↑</span></div></div></section>
+<aside class="explorer"><div class="exhead">资源管理器<span class="end">⋯</span></div><div class="projrow"><span class="dot"></span>DDPM 2D</div><div class="search">搜索项目文件…</div><div class="tree"><div class="folder"><span class="tw">⌄</span>code</div><div class="file sub sel"><span class="ft">Py</span>ddpm.py<span class="a1">A1</span></div><div class="file sub"><span class="ft">▰</span>tests</div><div class="folder"><span class="tw">›</span>papers</div><div class="folder"><span class="tw">⌄</span>theory</div><div class="file sub"><span class="ft">M↓</span>ddpm.md</div><div class="folder"><span class="tw">›</span>experiments</div><div class="folder"><span class="tw">›</span>research</div><div class="folder"><span class="tw">›</span>data</div><div class="file"><span class="ft">⚙</span>project.yaml</div></div><div class="repobar"><span>git · main</span><span>4f2c1a9</span></div></aside>
+<section class="editor"><div class="tabs"><div class="tab"><span class="tdot"></span>ddpm.py<span class="x">×</span></div><div class="tab off">ddpm.md<span class="x">×</span></div></div><div class="bread">DDPM 2D <span style="color:#B2C1BA">›</span> code <span style="color:#B2C1BA">›</span> <b>ddpm.py</b> <span style="color:#B2C1BA">›</span> cosine_schedule</div><div class="code"><div class="line"><span class="ln">44</span><span class="src"><span class="kw">def</span> <span class="fn">eight_gaussians</span>(rng, n):</span></div><div class="line"><span class="ln">45</span><span class="src">    angles = np.arange(8, dtype=np.float64) * (np.pi / 4)</span></div><div class="line"><span class="ln">46</span><span class="src">    centers = DATA_RADIUS * np.stack([np.cos(angles), np.sin(angles)], axis=1)</span></div><div class="line"><span class="ln">47</span><span class="src">    labels = rng.integers(0, 8, size=n)</span></div><div class="line"><span class="ln">48</span><span class="src">    noise = rng.normal(0.0, DATA_STD, size=(n, 2))</span></div><div class="line"><span class="ln">49</span><span class="src">    <span class="kw">return</span> (centers[labels] + noise).astype(np.float32)</span></div><div class="line"><span class="ln">50</span><span class="src"></span></div><div class="line"><span class="ln">51</span><span class="src"></span></div><div class="line hl"><span class="ln">52</span><span class="src"><span class="kw">def</span> <span class="fn">cosine_schedule</span>(timesteps: <span class="kw">int</span>) -&gt; np.ndarray:</span></div><div class="line hl"><span class="ln">53</span><span class="src">    steps = np.arange(timesteps + 1, dtype=np.float64)</span></div><div class="line hl"><span class="ln">54</span><span class="src">    curve = np.cos(((steps / timesteps) + 0.008) / 1.008 * (np.pi / 2)) ** 2</span></div><div class="line hl"><span class="ln">55</span><span class="src">    abar = curve / curve[0]</span></div><div class="line hl"><span class="ln">56</span><span class="src">    betas = 1.0 - abar[1:] / abar[:-1]</span></div><div class="line hl"><span class="ln">57</span><span class="src">    <span class="kw">return</span> np.clip(betas, 1e-4, 0.999).astype(np.float32)</span></div><div class="line"><span class="ln">58</span><span class="src"></span></div><div class="line"><span class="ln">59</span><span class="src"><span class="kw">def</span> <span class="fn">time_features</span>(t, timesteps):</span></div><div class="line"><span class="ln">60</span><span class="src">    frequencies = np.pi * (2.0 ** np.arange(TIME_DIM // 2, dtype=np.float32))</span></div><div class="gutter"><b>A1</b></div></div></section>
+<aside class="theory"><div class="ptabs"><span class="ptab on">理论 <span class="ref">TH-01</span></span><span class="ptab">出处</span><span class="ptab">运行 03</span></div><div class="thhead"><div class="thkicker">THEORY · DDPM.MD · FOL. 3 · 已确认</div><h2>DDPM 理论基础</h2><div class="thmeta"><span>关联 <b>2</b> 个代码位置</span><span>·</span><span>1 个论文选区</span></div></div><div class="thbody"><p>DDPM 学习反转一个逐步加噪的过程。模型训练为预测每一步加入的噪声，再从高斯噪声出发，应用学到的反向转移来生成数据。</p><h3><em>2.1</em>前向过程</h3><p>给定数据点 x₀，前向过程产生 q(xₜ | x₀)，其中 ᾱₜ 为 α 的累积乘积。</p><div class="eq">xₜ = √ᾱₜ · x₀ + √(1−ᾱₜ) · ε<br>ε ~ N(0, I)</div><p>示例采用 Nichol 与 Dhariwal 的余弦调度，使较短的扩散链在末端仍接近高斯噪声。</p><div class="assoc"><b>A1 · 代码关联 · 查看出处</b>cosine_schedule 生成 βₜ 并裁剪到 [1e-4, 0.999]。<div class="srcrow"><span>code/ddpm.py · L52–57</span><span>已关联</span></div></div><div class="srcrow"><span>来源：theory/ddpm.md · 版本 3</span><span>11-16</span></div></div></aside>
+</main>
+<footer class="status"><span class="ico">⑂</span><span><b>main</b> · 4f2c1a9</span><span>◌ 0　△ 0</span><span class="demo2">设计示意 · 对话、关联与运行状态为模拟</span><span class="sp"></span><span class="right"><span>Python 3.13</span><span>UTF-8</span><span>Ln 57, Col 62</span><span>◫ 项目锁：本机</span></span></footer>
+</body></html>
