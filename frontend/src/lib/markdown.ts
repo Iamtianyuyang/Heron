@@ -7,7 +7,6 @@ import type {
 } from "markdown-it";
 import katex from "katex";
 
-<<<<<<< HEAD
 export interface DocHeading {
   level: number;
   text: string;
@@ -358,16 +357,6 @@ function collectHeadings(state: StateCore): void {
 }
 
 function mathPlugin(md: MarkdownItInstance, errorBox: boolean): void {
-=======
-function createMarkdown(breaks: boolean) {
-  const md = new MarkdownIt({
-    html: false,
-    linkify: true,
-    breaks,
-    typographer: false,
-  });
-
->>>>>>> feature/ui-agent
   md.inline.ruler.before("escape", "math_inline", (state, silent) => {
     if (state.src.charCodeAt(state.pos) !== 0x24) {
       return false;
@@ -442,7 +431,6 @@ function createMarkdown(breaks: boolean) {
       return false;
     },
   );
-<<<<<<< HEAD
 
   md.renderer.rules.math_inline = (tokens, index) =>
     `<span class="math-inline">${renderMath(tokens[index].content, false, errorBox)}</span>`;
