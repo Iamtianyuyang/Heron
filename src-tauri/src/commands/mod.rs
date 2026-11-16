@@ -1,12 +1,14 @@
 pub mod agent;
 pub mod error;
 pub mod plugins;
+pub mod project;
 pub mod runs;
 pub mod settings;
 
 use crate::commands::agent::{AgentAcpView, AgentEvent, AgentRunView};
 use crate::commands::error::{CommandError, CommandResult};
 use crate::commands::plugins::{PluginDetail, PluginList, SourceFile, SymbolSummary};
+use crate::commands::project::{ProjectFile, ProjectTree, ProjectView};
 use crate::commands::runs::{
     ArtifactView, EventView, InputSelectionView, MetricView, ParamValue, RunView,
 };
@@ -295,6 +297,72 @@ pub fn get_settings(state: tauri::State<'_, AppState>) -> SettingsView {
 
 #[tauri::command]
 #[specta::specta]
+pub async fn open_project(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, AppState>,
+) -> CommandResult<Option<ProjectView>> {
+    use tauri_plugin_dialog::DialogExt;
+    let (sender, receiver) = std::sync::mpsc::channel();
+    app.dialog()
+        .file()
+        .set_title("打开研究项目")
+        .pick_folder(move |path| {
+            let _ = sender.send(path);
+        });
+    let Some(path) = receiver
+        .recv()
+        .map_err(|error| CommandError::from(error.to_string()))?
+    else {
+        return Ok(None);
+    };
+    let root = path
+        .into_path()
+        .map_err(|error| CommandError::from(error.to_string()))?;
+    Ok(Some(project::open_at(&state, &root)?))
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn open_example_project(state: tauri::State<'_, AppState>) -> CommandResult<ProjectView> {
+    if !cfg!(debug_assertions) {
+        return Err(CommandError::new(
+            "example_unavailable",
+            "示例项目只在开发版中可直接打开",
+        ));
+    }
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples/ddpm-2d");
+    cmd(project::open_at(&state, &root))
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn get_open_project(state: tauri::State<'_, AppState>) -> CommandResult<Option<ProjectView>> {
+    cmd(project::current(&state))
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn close_project(state: tauri::State<'_, AppState>) -> CommandResult<()> {
+    cmd(state.set_project(None))
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn get_project_tree(state: tauri::State<'_, AppState>) -> CommandResult<ProjectTree> {
+    cmd(project::tree(&state))
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn read_project_file(
+    state: tauri::State<'_, AppState>,
+    relative_path: String,
+) -> CommandResult<ProjectFile> {
+    cmd(project::read_file(&state, &relative_path))
+}
+
+#[tauri::command]
+#[specta::specta]
 pub fn update_settings(
     state: tauri::State<'_, AppState>,
     python: Option<String>,
@@ -323,6 +391,16 @@ pub async fn run_agent_acp(
     on_event: tauri::ipc::Channel<AgentEvent>,
 ) -> CommandResult<AgentAcpView> {
     cmd(agent::run_acp(&state, plugin_id.as_deref(), &prompt, Some(on_event)).await)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn run_project_agent_acp(
+    state: tauri::State<'_, AppState>,
+    prompt: String,
+    on_event: tauri::ipc::Channel<AgentEvent>,
+) -> CommandResult<AgentAcpView> {
+    cmd(agent::run_project_acp(&state, &prompt, Some(on_event)).await)
 }
 
 #[tauri::command]

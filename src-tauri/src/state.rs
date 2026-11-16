@@ -20,6 +20,7 @@ pub struct AppState {
     pub data_dir: PathBuf,
     pub plugins_root: PathBuf,
     pub config_path: PathBuf,
+    project: Mutex<Option<PathBuf>>,
     python: Mutex<Option<PathBuf>>,
     agent: Mutex<(Option<PathBuf>, Vec<String>)>,
     pub db: Database,
@@ -58,6 +59,7 @@ impl AppState {
             data_dir,
             plugins_root,
             config_path,
+            project: Mutex::new(None),
             python: Mutex::new(python),
             agent: Mutex::new((agent_program, stored.agent_args)),
             db,
@@ -74,6 +76,18 @@ impl AppState {
             .lock()
             .map(|registry| !registry.is_empty())
             .unwrap_or(false)
+    }
+
+    pub fn project_root(&self) -> Option<PathBuf> {
+        self.project.lock().ok().and_then(|guard| guard.clone())
+    }
+
+    pub fn set_project(&self, root: Option<PathBuf>) -> Result<(), String> {
+        *self
+            .project
+            .lock()
+            .map_err(|_| "project lock poisoned".to_string())? = root;
+        Ok(())
     }
 
     pub fn python_path(&self) -> Option<PathBuf> {

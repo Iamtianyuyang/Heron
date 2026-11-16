@@ -3,6 +3,12 @@
   "productName": "Heron",
   "version": "0.0.1",
   "identifier": "dev.heron.desktop",
+  "build": {
+    "beforeDevCommand": "npm run dev --workspace frontend",
+    "devUrl": "http://localhost:1420",
+    "beforeBuildCommand": "npm run build --workspace frontend",
+    "frontendDist": "../frontend/dist"
+  },
   "app": {
     "windows": [
       {

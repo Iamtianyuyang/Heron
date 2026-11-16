@@ -4,11 +4,11 @@
 
 ## Platform
 
-web (Tauri desktop shell, Windows 10/11, WebView2)
+web
 
 ## Stack
 
-delegated: React + TypeScript + Vite. Chosen for its fit with the existing tauri-specta generated bindings, the npm-based CI, and long-term maintenance of a desktop WebView frontend. No frontend currently exists in the repository.
+delegated: React + TypeScript + Vite in `frontend/`, rendered by the Tauri desktop shell on Windows 10/11 through WebView2. tauri-specta generates the TypeScript bindings at `frontend/src/lib/bindings.ts`. The browser preview bridge is development-only and is removed from the production bundle.
 
 ## Users
 
@@ -41,27 +41,33 @@ Implemented backend capabilities (Rust crates and Tauri commands):
 - Python and C/C++/CUDA symbol indexing via tree-sitter (static checks only).
 - Go network sidecar for Skills and MCP market queries and GitHub skill installation at explicit commits.
 
+Implemented frontend capabilities (0.0.1, `frontend/`):
+
+- Opening a local project folder validated by `project.yaml`, with a read-only real file tree and text code viewer; theory Markdown with LaTeX through KaTeX; single-turn ACP Agent sessions that run inside the open project, stream text, request permissions, and display proposed changes without applying them; settings for the Python interpreter and ACP adapter; honest labeled empty and error states.
+- A browser preview bridge exercises the workspace against a fixture of `examples/ddpm-2d`. It is development-only and cannot open local folders or connect an Agent.
+
 Removed and to be rebuilt:
 
-- The entire frontend, including plugin browsing, function and theory reading, parameter forms, run history and previews, artifact export, settings, and the agent panel (single CLI invocation and single-turn ACP sessions).
+- Plugin browsing, parameter forms, run history and previews, artifact export, project creation/import and the project lock, file editing, theory-to-code associations, project experiment runs, and PDF reading.
 
 Confirmed but not yet implemented product flows:
 
 - Project creation and import (paper, local repository, remote repository), recent projects, project lock, and empty-project entry points.
-- Workspace layout: a desktop code editor with a navigation bar at the top and a coding-agent interface on the left, alongside access to the real project file tree. The central work area supports editing code and viewing papers; theory is associated with code selections. The remaining panel arrangement is being designed.
+- Workspace layout: implemented for project opening, read-only file reading, theory, and the Agent; file editing, experiment panels, and the remaining panel arrangement are still to be built.
 - Theory-to-code and theory-to-paper associations with automatic colors, tag entries, version checks, and draft states; user-initiated agent analysis only.
-- Modification tasks: agent edits, reports with facts locked by Heron, per-repository commits, experiment linkage, review status, snapshots.
+- Modification tasks: agent edits, reports with facts locked by Heron, per-repository commits, experiment linkage, review status, snapshots. The current Agent panel displays proposed changes and does not apply them.
 - Approval modes (ask, auto-approve in-project, full access) stored per project; one agent write task per repository at a time.
 
 No demo plugins are bundled. The repository ships one research example at `examples/ddpm-2d`.
 
 ## Brand Commitments
 
-The user provisionally accepted the workspace design shown in `.impeccable/mocks/decision/assigned.html` on 2026-11-16. It uses a predominantly white interface, the actual Heron logo, and blue accents drawn from the logo; the user did not like the earlier green emphasis. The workspace follows a desktop code-editor layout with navigation at the top, a coding-agent conversation and project file tree on the left, a central editor, and related theory on the right. The design is a static mockup; its simulated data and controls are not evidence of implemented features.
+The user provisionally accepted the workspace design shown in `.impeccable/mocks/decision/assigned.html` on 2026-11-16. It uses a predominantly white interface, the actual Heron logo, and blue accents drawn from the logo; the user did not like the earlier green emphasis. The workspace follows a desktop code-editor layout with navigation at the top, a coding-agent conversation and project file tree on the left, a central editor, and related theory on the right. The interface is now implemented in `frontend/`; it omits the comp's fake menus, window chrome, simulated association card, mock run status, and sample conversation, and labels unimplemented capabilities in place.
 
 ## Evidence on Hand
 
 - `examples/ddpm-2d`: a working NumPy DDPM 2D research project following the fixed layout; runs in about 10 seconds on CPU.
+- The workspace frontend in `frontend/`, exercised against the example in a browser preview and covered by backend project and Agent command tests.
 - `docs/plugin-spec.md`: the plugin protocol contract.
 - Real run artifacts, provenance files, and hashed outputs produced by the backend during development; no marketing claims, customers, or benchmarks exist.
 
