@@ -3,12 +3,6 @@
   "productName": "Heron",
   "version": "0.0.1",
   "identifier": "dev.heron.desktop",
-  "build": {
-    "beforeDevCommand": "npm run dev",
-    "devUrl": "http://localhost:1420",
-    "beforeBuildCommand": "npm run build",
-    "frontendDist": "../frontend/dist"
-  },
   "app": {
     "windows": [
       {
@@ -27,12 +21,12 @@
     "active": true,
     "targets": "all",
     "resources": {
-      "../modules/acoustic2d/module.yaml": "seed/acoustic2d/module.yaml",
-      "../modules/acoustic2d/theory.md": "seed/acoustic2d/theory.md",
-      "../modules/acoustic2d/src/numerics.py": "seed/acoustic2d/src/numerics.py",
-      "../modules/acoustic2d/src/runner.py": "seed/acoustic2d/src/runner.py",
-      "../modules/acoustic2d/tests/test_numerics.py": "seed/acoustic2d/tests/test_numerics.py",
-      "../modules/acoustic2d/tests/test_runner.py": "seed/acoustic2d/tests/test_runner.py"
+      "../.tools/heron-network.exe": "heron-network.exe",
+      "../modules/ddpm-2d/module.yaml": "seed/ddpm-2d/module.yaml",
+      "../modules/ddpm-2d/theory.md": "seed/ddpm-2d/theory.md",
+      "../modules/ddpm-2d/src/ddpm.py": "seed/ddpm-2d/src/ddpm.py",
+      "../modules/ddpm-2d/src/runner.py": "seed/ddpm-2d/src/runner.py",
+      "../modules/ddpm-2d/tests/test_ddpm.py": "seed/ddpm-2d/tests/test_ddpm.py"
     },
     "icon": [
       "icons/32x32.png",

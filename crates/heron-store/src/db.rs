@@ -260,7 +260,7 @@ mod tests {
     fn run(id: &str) -> NewRun {
         NewRun {
             id: id.to_string(),
-            module_id: "acoustics.wave2d.fd2".to_string(),
+            module_id: "generative.ddpm.2d".to_string(),
             module_version: "0.0.1".to_string(),
             revision: "abc".to_string(),
             revision_kind: "git".to_string(),
@@ -289,7 +289,7 @@ mod tests {
         assert_eq!(stored.validation_status, "passed");
         assert!(stored.started_at.is_some());
         assert!(stored.finished_at.is_some());
-        let listed = database.list_runs(Some("acoustics.wave2d.fd2")).unwrap();
+        let listed = database.list_runs(Some("generative.ddpm.2d")).unwrap();
         assert_eq!(listed.len(), 2);
         assert_eq!(database.interrupt_active().unwrap(), 0);
     }

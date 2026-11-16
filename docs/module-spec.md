@@ -1,51 +1,52 @@
-# 模块协议
+# Module protocol
 
-模块目录至少包含 `module.yaml`、理论文档与 Runner 入口。
+A module directory contains at least `module.yaml`, a theory document, and a Runner entry point.
 
 ```yaml
 schema_version: "0.1"
-id: acoustics.wave2d.fd2
-name: 二维声波正演
-version: "0.0.1"
+id: generative.ddpm.2d
+name: Denoising diffusion (2D)
+version: "0.1.0"
 science:
   theory: theory.md
-  assumptions: [constant-density scalar wave equation]
+  assumptions: [eight-Gaussian synthetic distribution]
 runner:
   kind: python            # python | executable
   entry: src/runner.py
   timeout_seconds: 600
-  dependencies: [numpy, matplotlib, PIL]
+  dependencies: [numpy, matplotlib]
 parameters:
-  nx: { type: integer, default: 128, minimum: 16, maximum: 1024 }
-  velocity: { type: number, default: 1500.0, exclusive_minimum: 0, unit: m/s }
+  n_samples: { type: integer, default: 800, minimum: 100, maximum: 5000 }
+  seed: { type: integer, default: 0, minimum: 0, maximum: 2147483647 }
 outputs:
-  - { name: wavefield, format: npz }
-  - { name: preview, format: png }
+  - { name: samples, format: png }
+  - { name: loss, format: png }
 validation:
-  tests: [tests/test_numerics.py]
+  tests: [tests/test_ddpm.py]
   checks:
-    - { metric: cfl_number, op: lte, value: 1.0 }
+    - { metric: all_finite, op: eq, value: true }
+    - { metric: loss_ratio, op: lte, value: 0.9 }
 ```
 
-## 参数类型
+## Parameter types
 
-`integer`、`number`、`boolean`、`string`、`enum`、`file`。数值支持 `minimum/maximum` 或 `exclusive_minimum/exclusive_maximum`；`unit` 仅用于展示；`required` 缺省时由是否存在 `default` 推断。
+Supported types are `integer`, `number`, `boolean`, `string`, `enum`, and `file`. Numeric parameters support `minimum`/`maximum` or `exclusive_minimum`/`exclusive_maximum`. `unit` is for display only; when `required` is omitted, it is inferred from whether a `default` exists.
 
-`file` 参数声明 `format`（文件扩展名）。用户选择文件后，平台按 SHA-256 存入应用数据目录的 `inputs/<sha256>/<文件名>`，界面提交 `<sha256>/<文件名>`；运行开始前平台校验哈希并复制到运行目录，`run.json` 中该参数为相对运行目录的 `inputs/<参数名>-<文件名>`，同时把哈希写入 `provenance.json`。
+A `file` parameter declares a `format` (file extension). When a user selects a file, the platform stores it by SHA-256 under `inputs/<sha256>/<filename>` in the application data directory, and the interface submits `<sha256>/<filename>`. Before the run starts, the platform verifies the hash and copies the file into the run directory. In `run.json`, the parameter is `inputs/<parameter-name>-<filename>` relative to the run directory, and the hash is recorded in `provenance.json`.
 
-## Runner 调用
+## Runner invocation
 
 ```bash
 python src/runner.py --config run.json --output <run_dir>
 ```
 
-- `executable` 使用 `args` 占位符，仅允许 `{config}`、`{output}`、`{module_root}`；平台直接 spawn，不经 shell。
-- `run.json`：`{ "schema_version": "0.1", "parameters": {...} }`，参数已由平台按清单校验并补默认值。
-- `events.jsonl`：每行 `{seq, ts, type, progress?, message?}`，`type` 为 `progress|message|warning|error`，`seq` 从 0 连续递增。
-- `result.json`：`{ "metrics": {...}, "artifacts": [{"name","path"}] }`；路径必须相对运行目录。
-- 退出码 0 仅表示进程正常结束；平台校验 `result.json`、产物存在、格式与哈希，失败即判执行失败。
-- 取消或中断保留日志与事件，但事件与产物均不登记为可用结果；验证状态为 `not_run`。
+- An `executable` uses placeholders in `args`; only `{config}`, `{output}`, and `{module_root}` are allowed. The platform spawns it directly, without a shell.
+- `run.json`: `{ "schema_version": "0.1", "parameters": {...} }`. The platform validates parameters against the manifest and fills in defaults.
+- `events.jsonl`: one `{seq, ts, type, progress?, message?}` object per line. `type` is `progress|message|warning|error`, and `seq` increases consecutively from 0.
+- `result.json`: `{ "metrics": {...}, "artifacts": [{"name","path"}] }`. Paths must be relative to the run directory.
+- Exit code 0 only indicates that the process ended normally. The platform validates `result.json` and artifact existence, format, and hashes; a failed check marks execution as failed.
+- Cancellation or interruption preserves logs and events, but neither events nor artifacts are registered as available results; validation status is `not_run`.
 
-## 链接校验
+## Link validation
 
-核心函数 docstring 使用 `Theory: theory.md#anchor` 与 `Validation: tests/test_numerics.py::test_name`。锚点按 GitHub slug 规则匹配英文标题；测试函数必须存在，否则标记未关联而不生成解释。
+Core function docstrings use `Theory: theory.md#anchor` and `Validation: tests/test_ddpm.py::test_name`. Anchors match English headings using GitHub slug rules. The test function must exist; otherwise the link is marked as unlinked and no explanation is generated.

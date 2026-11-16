@@ -26,6 +26,8 @@ fn default_paths(app: &tauri::AppHandle) -> Result<(PathBuf, PathBuf, Option<Pat
     Ok((data_dir, modules_root, python))
 }
 
+const SEED_MODULE: &str = "ddpm-2d";
+
 fn seed_modules(data_dir: &Path, resource_dir: &Path) -> Result<(), String> {
     let destination = data_dir.join("modules");
     if destination.symlink_metadata().is_ok() {
@@ -39,15 +41,17 @@ fn seed_modules(data_dir: &Path, resource_dir: &Path) -> Result<(), String> {
     for relative in [
         "module.yaml",
         "theory.md",
-        "src/numerics.py",
+        "src/ddpm.py",
         "src/runner.py",
-        "tests/test_numerics.py",
-        "tests/test_runner.py",
+        "tests/test_ddpm.py",
     ] {
-        let target = staging.path().join("acoustic2d").join(relative);
+        let target = staging.path().join(SEED_MODULE).join(relative);
         std::fs::create_dir_all(target.parent().unwrap()).map_err(|error| error.to_string())?;
-        std::fs::copy(resource_dir.join("seed/acoustic2d").join(relative), target)
-            .map_err(|error| format!("无法播种示例模块 {relative}: {error}"))?;
+        std::fs::copy(
+            resource_dir.join("seed").join(SEED_MODULE).join(relative),
+            target,
+        )
+        .map_err(|error| format!("无法播种示例模块 {relative}: {error}"))?;
     }
     if destination.symlink_metadata().is_ok() {
         return Ok(());
@@ -75,6 +79,10 @@ pub fn export_bindings() {
     tauri_specta::Builder::<tauri::Wry>::new()
         .commands(tauri_specta::collect_commands![
             get_app_info,
+            commands::search_skills_market,
+            commands::search_mcp_market,
+            commands::list_library,
+            commands::install_library_skill,
             commands::list_modules,
             commands::get_module,
             commands::get_module_symbols,
@@ -96,10 +104,6 @@ pub fn export_bindings() {
             commands::run_agent_acp,
             commands::cancel_agent_acp,
             commands::respond_agent_permission,
-            commands::get_paper_case,
-            commands::get_paper_symbols,
-            commands::read_paper_page,
-            commands::read_paper_source,
             commands::export_artifact,
             commands::confirm_close
         ])
@@ -150,6 +154,10 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             get_app_info,
+            commands::search_skills_market,
+            commands::search_mcp_market,
+            commands::list_library,
+            commands::install_library_skill,
             commands::list_modules,
             commands::get_module,
             commands::get_module_symbols,
@@ -171,10 +179,6 @@ pub fn run() {
             commands::run_agent_acp,
             commands::cancel_agent_acp,
             commands::respond_agent_permission,
-            commands::get_paper_case,
-            commands::get_paper_symbols,
-            commands::read_paper_page,
-            commands::read_paper_source,
             commands::export_artifact,
             commands::confirm_close
         ])
@@ -190,33 +194,38 @@ mod tests {
     fn seeds_once_and_preserves_existing_modules() {
         let temp = tempfile::tempdir().unwrap();
         let resources = temp.path().join("resources");
-        let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../modules/acoustic2d");
+        let source = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../modules")
+            .join(SEED_MODULE);
         let config: serde_json::Value =
             serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
         let bundled = config["bundle"]["resources"].as_object().unwrap();
         for relative in [
             "module.yaml",
             "theory.md",
-            "src/numerics.py",
+            "src/ddpm.py",
             "src/runner.py",
-            "tests/test_numerics.py",
-            "tests/test_runner.py",
+            "tests/test_ddpm.py",
         ] {
             assert_eq!(
                 bundled
-                    .get(&format!("../modules/acoustic2d/{relative}"))
+                    .get(&format!("../modules/{SEED_MODULE}/{relative}"))
                     .and_then(|value| value.as_str()),
-                Some(format!("seed/acoustic2d/{relative}").as_str())
+                Some(format!("seed/{SEED_MODULE}/{relative}").as_str())
             );
-            let target = resources.join("seed/acoustic2d").join(relative);
+            let target = resources.join("seed").join(SEED_MODULE).join(relative);
             std::fs::create_dir_all(target.parent().unwrap()).unwrap();
             std::fs::copy(source.join(relative), target).unwrap();
         }
         let data = temp.path().join("data");
         seed_modules(&data, &resources).unwrap();
-        let manifest = data.join("modules/acoustic2d/module.yaml");
+        let manifest = data.join("modules").join(SEED_MODULE).join("module.yaml");
         assert!(manifest.is_file());
-        assert!(data.join("modules/acoustic2d/src/runner.py").is_file());
+        assert!(data
+            .join("modules")
+            .join(SEED_MODULE)
+            .join("src/runner.py")
+            .is_file());
         std::fs::write(&manifest, "user change").unwrap();
         seed_modules(&data, &temp.path().join("missing-resources")).unwrap();
         assert_eq!(std::fs::read_to_string(manifest).unwrap(), "user change");

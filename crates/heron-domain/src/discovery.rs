@@ -163,12 +163,12 @@ runner:
         let manifest = &report
             .modules
             .iter()
-            .find(|module| module.manifest.id == "acoustics.wave2d.fd2")
+            .find(|module| module.manifest.id == "generative.ddpm.2d")
             .unwrap()
             .manifest;
         let config: crate::protocol::RunConfig = serde_json::from_value(serde_json::json!({
             "schema_version": "0.1",
-            "parameters": {"nx": 3}
+            "parameters": {"n_samples": 3}
         }))
         .unwrap();
         assert!(manifest.validate_run_config(&config).is_err());
@@ -178,7 +178,7 @@ runner:
         }))
         .unwrap();
         let validated = manifest.validate_run_config(&config).unwrap();
-        assert_eq!(validated.parameters["nx"], 128);
+        assert_eq!(validated.parameters["n_samples"], 800);
         let bad = crate::protocol::RunConfig {
             schema_version: "9".into(),
             parameters: Default::default(),
@@ -187,14 +187,14 @@ runner:
     }
 
     #[test]
-    fn discovers_acoustic_example() {
+    fn discovers_diffusion_example() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../modules");
         let report = discover_modules(&root).unwrap();
         assert!(report.errors.is_empty(), "{:?}", report.errors);
         let module = report
             .modules
             .iter()
-            .find(|module| module.manifest.id == "acoustics.wave2d.fd2")
+            .find(|module| module.manifest.id == "generative.ddpm.2d")
             .unwrap();
         assert!(module
             .manifest

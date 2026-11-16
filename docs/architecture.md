@@ -1,29 +1,29 @@
-# 架构
+# Architecture
 
-## 进程与依赖
+## Processes and dependencies
 
 ```text
-React (frontend/) → Tauri commands → src-tauri → heron-index / heron-exec / heron-store → heron-domain
+Frontend (to be rebuilt) → Tauri commands → src-tauri → heron-index / heron-exec / heron-store → heron-domain
                                                     ↓
-                                              Runner 子进程（Python / 可执行文件）
+                                              Runner subprocess (Python / executable)
 ```
 
-- `heron-domain` 定义 `module.yaml`、参数、Runner I/O 与校验规则，不依赖内部 crate。
-- `heron-index` 用 tree-sitter 解析 Python 与 C/C++/CUDA，链接校验只做静态检查。
-- `heron-exec` 启动单个 Runner 子进程，管理超时、取消与结果校验；状态持久化由 `heron-store` 负责。
-- `heron-store` 维护 SQLite、模块 revision（git 或内容哈希）、产物哈希与导出校验。
-- `src-tauri` 只做命令适配、状态装配、单实例、对话框与关窗拦截。
+- `heron-domain` defines `module.yaml`, parameters, Runner I/O, and validation rules; it has no internal crate dependencies.
+- `heron-index` parses Python and C/C++/CUDA with tree-sitter; link validation performs static checks only.
+- `heron-exec` launches a single Runner subprocess and manages timeouts, cancellation, and result validation; `heron-store` handles state persistence.
+- `heron-store` maintains SQLite data, module revisions (Git or content hashes), artifact hashes, and export verification.
+- `src-tauri` handles command adaptation, state assembly, single-instance behavior, dialogs, and close interception.
+- `heron-network` starts a Go sidecar on demand and exchanges JSON lines over standard input and output. The sidecar queries the Skills and MCP markets and installs GitHub skills at explicit commit IDs.
 
-## 运行生命周期
+## Run lifecycle
 
-1. `start_run` 校验参数与模块 revision，创建 `data/runs/<id>` 与 `provenance.json`，写入 `queued`。
-2. Worker 线程串行取得运行门，状态转 `running`，`heron-exec` 启动 Runner 并收集 `events.jsonl`/日志。
-3. Runner 必须写出 `result.json`；平台校验产物存在、格式匹配并复算 SHA-256，失败不会标记成功。
-4. `validation_status` 由平台按 `validation.checks` 单独评估，与执行状态分开显示。
-5. 启动时 `running` 转 `interrupted`；`queued` 自动恢复；运行中关窗需确认后才能退出。
+1. `start_run` validates parameters and the module revision, creates `data/runs/<id>` and `provenance.json`, and records the run as `queued`.
+2. A worker thread acquires the run gate in sequence, changes the state to `running`, and starts the Runner through `heron-exec`, collecting `events.jsonl` and logs.
+3. The Runner must write `result.json`. The platform checks that artifacts exist, that their formats match, and that their SHA-256 hashes can be recomputed; a failed check prevents a success status.
+4. The platform evaluates `validation_status` separately against `validation.checks`, and displays it separately from the execution status.
+5. On startup, `running` runs become `interrupted` and `queued` runs resume automatically. Closing the window during a run requires confirmation.
 
-## 数据
+## Data
 
-- 应用数据目录包含 `config.json`、`heron.db`、`runs/`；开发时可用 `HERON_DATA_DIR` 隔离。
-- `references/convstencil/` 存放受控论文、源码快照与证据清单，由 `paper` 命令校验哈希与行号。
-- Coding Agent（ACP）接入仍待实现，现有设计与适配器调研见 `Heron_DESIGN.md` T11。
+- The application data directory contains `config.json`, `heron.db`, and `runs/`; use `HERON_DATA_DIR` to isolate development data.
+- The Go sidecar stores installed GitHub skills and its JSON library record under `library/`. Skill installations require an explicit commit and remain separate for each repository, path, and commit. Project-level enablement and MCP installation are not yet implemented.

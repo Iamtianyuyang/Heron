@@ -133,7 +133,7 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let state =
             AppState::new(temp.path().to_path_buf(), modules_root(), Some(python())).unwrap();
-        let check = check_python_env(&state, "acoustics.wave2d.fd2").unwrap();
+        let check = check_python_env(&state, "generative.ddpm.2d").unwrap();
         assert!(check.dependencies.contains(&"numpy".to_string()));
         assert!(
             !check.missing.contains(&"numpy".to_string())

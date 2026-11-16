@@ -127,7 +127,7 @@ mod tests {
 
     fn example_root() -> PathBuf {
         Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../modules/acoustic2d")
+            .join("../../modules/ddpm-2d")
             .canonicalize()
             .unwrap()
     }

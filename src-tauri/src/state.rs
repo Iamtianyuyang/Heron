@@ -27,6 +27,7 @@ pub struct AppState {
     pub(crate) cancel: Arc<Mutex<HashMap<String, Arc<AtomicBool>>>>,
     pub(crate) agent_cancel: Arc<Mutex<Option<Arc<AtomicBool>>>>,
     pub(crate) agent_permissions: Arc<Mutex<Option<heron_agent::PermissionBroker>>>,
+    pub(crate) network: Arc<Mutex<Option<heron_network::NetworkService>>>,
 }
 
 impl AppState {
@@ -63,6 +64,7 @@ impl AppState {
             cancel: Arc::new(Mutex::new(HashMap::new())),
             agent_cancel: Arc::new(Mutex::new(None)),
             agent_permissions: Arc::new(Mutex::new(None)),
+            network: Arc::new(Mutex::new(None)),
         })
     }
 

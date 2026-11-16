@@ -329,7 +329,7 @@ mod tests {
 
     fn example_root() -> PathBuf {
         Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../modules/acoustic2d")
+            .join("../../modules/ddpm-2d")
             .canonicalize()
             .unwrap()
     }
@@ -337,18 +337,18 @@ mod tests {
     #[test]
     fn indexes_example_with_valid_links() {
         let symbols = index_module(&example_root()).unwrap();
-        let laplacian = symbols
+        let training = symbols
             .iter()
-            .find(|symbol| symbol.qualified_name == "laplacian_2d")
+            .find(|symbol| symbol.qualified_name == "train_ddpm")
             .unwrap();
-        assert_eq!(laplacian.relative_path, "src/numerics.py");
-        assert!(matches!(laplacian.theory[0].status, LinkStatus::Linked));
-        assert!(matches!(laplacian.validation[0].status, LinkStatus::Linked));
-        let simulate = symbols
+        assert_eq!(training.relative_path, "src/ddpm.py");
+        assert!(matches!(training.theory[0].status, LinkStatus::Linked));
+        assert!(matches!(training.validation[0].status, LinkStatus::Linked));
+        let sampling = symbols
             .iter()
-            .find(|symbol| symbol.qualified_name == "simulate")
+            .find(|symbol| symbol.qualified_name == "sample_ddpm")
             .unwrap();
-        assert!(matches!(simulate.theory[0].status, LinkStatus::Linked));
+        assert!(matches!(sampling.theory[0].status, LinkStatus::Linked));
     }
 
     #[test]

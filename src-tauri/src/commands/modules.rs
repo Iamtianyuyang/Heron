@@ -418,25 +418,25 @@ mod tests {
         let summary = list
             .modules
             .iter()
-            .find(|module| module.id == "acoustics.wave2d.fd2")
+            .find(|module| module.id == "generative.ddpm.2d")
             .unwrap();
         assert_eq!(summary.revision_kind, "git");
         assert_eq!(summary.revision.len(), 40);
-        let indexed = symbols(&root, "acoustics.wave2d.fd2").unwrap();
-        let laplacian = indexed
+        let indexed = symbols(&root, "generative.ddpm.2d").unwrap();
+        let training = indexed
             .iter()
-            .find(|symbol| symbol.qualified_name == "laplacian_2d")
+            .find(|symbol| symbol.qualified_name == "train_ddpm")
             .unwrap();
-        assert!(laplacian.stable_id.ends_with(&summary.revision));
+        assert!(training.stable_id.ends_with(&summary.revision));
         assert_eq!(
-            symbols(&root, "acoustics.wave2d.fd2").unwrap().len(),
+            symbols(&root, "generative.ddpm.2d").unwrap().len(),
             indexed.len()
         );
-        let detail = detail(&root, "acoustics.wave2d.fd2").unwrap();
-        assert!(detail.theory.starts_with("# Two-dimensional"));
+        let detail = detail(&root, "generative.ddpm.2d").unwrap();
+        assert!(detail.theory.starts_with("# Denoising Diffusion"));
         let file = source(
             &root,
-            "acoustics.wave2d.fd2",
+            "generative.ddpm.2d",
             "src/runner.py",
             Some(1),
             Some(3),
@@ -448,8 +448,8 @@ mod tests {
     #[test]
     fn rejects_escaping_and_binary_sources() {
         let root = workspace_modules();
-        assert!(source(&root, "acoustics.wave2d.fd2", "../Cargo.toml", None, None).is_err());
-        assert!(source(&root, "acoustics.wave2d.fd2", "theory.md", Some(3), Some(1)).is_err());
+        assert!(source(&root, "generative.ddpm.2d", "../Cargo.toml", None, None).is_err());
+        assert!(source(&root, "generative.ddpm.2d", "theory.md", Some(3), Some(1)).is_err());
         assert!(source(&root, "missing.module", "theory.md", None, None).is_err());
     }
 }

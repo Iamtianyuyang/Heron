@@ -7,6 +7,7 @@ members = [
   "crates/heron-exec",
   "crates/heron-store",
   "crates/heron-agent",
+  "crates/heron-network",
 ]
 
 [workspace.package]

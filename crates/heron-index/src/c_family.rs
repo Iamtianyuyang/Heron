@@ -118,26 +118,22 @@ fn identifier(node: Node, source: &[u8]) -> Option<String> {
 mod tests {
     use super::*;
 
-    fn reference_root() -> PathBuf {
-        Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../references/convstencil")
-            .canonicalize()
-            .unwrap()
-    }
-
     #[test]
-    fn indexes_convstencil_functions() {
-        let symbols = index_c_family(&reference_root()).unwrap();
-        assert!(
-            symbols.len() > 10,
-            "expected kernels and helpers, got {}",
-            symbols.len()
-        );
+    fn indexes_c_family_functions() {
+        let temp = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(temp.path().join("src")).unwrap();
+        std::fs::write(
+            temp.path().join("src/kernels.cu"),
+            "__global__ void gpu_1d1r(float *out, const float *in) {\n    out[0] = in[0];\n}\n\nstatic float helper(float x) {\n    return x + 1.0f;\n}\n",
+        )
+        .unwrap();
+        let symbols = index_c_family(temp.path()).unwrap();
+        assert!(symbols.len() >= 2);
         let kernel = symbols
             .iter()
             .find(|symbol| symbol.name == "gpu_1d1r")
             .expect("gpu_1d1r missing");
-        assert_eq!(kernel.relative_path, "src/1d/gpu_1r.cu");
+        assert_eq!(kernel.relative_path, "src/kernels.cu");
         assert!(kernel.start_line > 0 && kernel.end_line >= kernel.start_line);
         assert!(symbols
             .iter()

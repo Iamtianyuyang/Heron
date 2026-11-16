@@ -1,14 +1,12 @@
 pub mod agent;
 pub mod error;
 pub mod modules;
-pub mod paper;
 pub mod runs;
 pub mod settings;
 
 use crate::commands::agent::{AgentAcpView, AgentEvent, AgentRunView};
 use crate::commands::error::{CommandError, CommandResult};
 use crate::commands::modules::{ModuleDetail, ModuleList, SourceFile, SymbolSummary};
-use crate::commands::paper::{CodeSnippet, PaperPage, PaperSymbol, PaperView};
 use crate::commands::runs::{
     ArtifactView, EventView, InputSelectionView, MetricView, ParamValue, RunView,
 };
@@ -18,6 +16,117 @@ use std::collections::BTreeMap;
 
 fn cmd<T>(result: Result<T, String>) -> CommandResult<T> {
     result.map_err(CommandError::from)
+}
+
+enum NetworkRequest {
+    SearchSkills(String),
+    SearchMcp(String),
+    ListLibrary,
+    InstallSkill {
+        repository: String,
+        skill_path: String,
+        commit: String,
+    },
+}
+
+async fn call_network(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, AppState>,
+    request: NetworkRequest,
+) -> CommandResult<String> {
+    use tauri::Manager;
+    let executable = if cfg!(debug_assertions) {
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../.tools/heron-network.exe")
+    } else {
+        app.path()
+            .resource_dir()
+            .map_err(|error| CommandError::from(error.to_string()))?
+            .join("heron-network.exe")
+    };
+    let network = state.network.clone();
+    let data_dir = state.data_dir.clone();
+    let result = tauri::async_runtime::spawn_blocking(move || -> Result<String, String> {
+        let mut guard = network
+            .lock()
+            .map_err(|_| "network service lock poisoned".to_string())?;
+        if guard.is_none() {
+            *guard = Some(
+                heron_network::NetworkService::start(&executable, &data_dir)
+                    .map_err(|error| error.to_string())?,
+            );
+        }
+        let service = guard.as_mut().unwrap();
+        let response = match request {
+            NetworkRequest::SearchSkills(query) => service.search_skills(&query),
+            NetworkRequest::SearchMcp(query) => service.search_mcp(&query),
+            NetworkRequest::ListLibrary => service.list_library(),
+            NetworkRequest::InstallSkill {
+                repository,
+                skill_path,
+                commit,
+            } => service.install_skill(&repository, &skill_path, &commit),
+        };
+        match response {
+            Ok(value) => Ok(value.to_string()),
+            Err(error) => {
+                *guard = None;
+                Err(error.to_string())
+            }
+        }
+    })
+    .await
+    .map_err(|error| CommandError::from(error.to_string()))?;
+    cmd(result)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn search_skills_market(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, AppState>,
+    query: String,
+) -> CommandResult<String> {
+    call_network(app, state, NetworkRequest::SearchSkills(query)).await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn search_mcp_market(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, AppState>,
+    query: String,
+) -> CommandResult<String> {
+    call_network(app, state, NetworkRequest::SearchMcp(query)).await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn list_library(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, AppState>,
+) -> CommandResult<String> {
+    call_network(app, state, NetworkRequest::ListLibrary).await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn install_library_skill(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, AppState>,
+    repository: String,
+    skill_path: String,
+    commit: String,
+) -> CommandResult<String> {
+    call_network(
+        app,
+        state,
+        NetworkRequest::InstallSkill {
+            repository,
+            skill_path,
+            commit,
+        },
+    )
+    .await
 }
 
 #[tauri::command]
@@ -243,34 +352,6 @@ pub fn check_python_env(
     module_id: String,
 ) -> CommandResult<EnvCheck> {
     cmd(settings::check_python_env(&state, &module_id))
-}
-
-#[tauri::command]
-#[specta::specta]
-pub fn get_paper_case() -> CommandResult<PaperView> {
-    cmd(paper::paper())
-}
-
-#[tauri::command]
-#[specta::specta]
-pub fn get_paper_symbols() -> CommandResult<Vec<PaperSymbol>> {
-    cmd(paper::symbols())
-}
-
-#[tauri::command]
-#[specta::specta]
-pub fn read_paper_page(page: u32) -> CommandResult<PaperPage> {
-    cmd(paper::page_text(page))
-}
-
-#[tauri::command]
-#[specta::specta]
-pub fn read_paper_source(
-    relative_path: String,
-    start_line: u32,
-    end_line: u32,
-) -> CommandResult<CodeSnippet> {
-    cmd(paper::source(&relative_path, start_line, end_line))
 }
 
 #[tauri::command]

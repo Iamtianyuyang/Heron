@@ -1,0 +1,31 @@
+schema_version: "0.1"
+id: generative.ddpm.2d
+name: Denoising diffusion (2D)
+version: "0.1.0"
+science:
+  theory: theory.md
+  assumptions:
+    - eight-Gaussian synthetic distribution
+    - cosine noise schedule
+    - compact NumPy reimplementation of DDPM
+    - CPU-only training for a short number of steps
+runner:
+  kind: python
+  entry: src/runner.py
+  timeout_seconds: 600
+  dependencies: [numpy, matplotlib]
+parameters:
+  n_samples: { type: integer, default: 800, minimum: 100, maximum: 5000 }
+  train_steps: { type: integer, default: 5000, minimum: 100, maximum: 10000 }
+  timesteps: { type: integer, default: 100, minimum: 10, maximum: 1000 }
+  seed: { type: integer, default: 0, minimum: 0, maximum: 2147483647 }
+outputs:
+  - { name: samples, format: png }
+  - { name: loss, format: png }
+  - { name: points, format: npz }
+validation:
+  tests:
+    - tests/test_ddpm.py
+  checks:
+    - { metric: all_finite, op: eq, value: true }
+    - { metric: loss_ratio, op: lte, value: 0.9 }
