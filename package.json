@@ -9,7 +9,8 @@
     "dev": "npm run dev --workspace frontend",
     "build": "npm run build --workspace frontend",
     "typecheck": "npm run typecheck --workspace frontend",
-    "tauri": "tauri"
+    "tauri": "tauri",
+    "test": "npm run test --workspace frontend"
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2.12.4"
