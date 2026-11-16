@@ -11,7 +11,7 @@ const { state } = agent;
 
 const program = ref("");
 const args = ref("");
-const runtime = ref("acp");
+const runtime = ref(AGENT_RUNTIMES[0]?.id ?? "codex");
 
 const RUNTIME_BY_AGENT: Record<string, string> = {
   codex: "codex",
@@ -27,7 +27,8 @@ watch(
     if (state.settingsOpen) {
       program.value = state.settings?.agentProgram ?? "";
       args.value = state.settings?.agentArgs.join("\n") ?? "";
-      runtime.value = state.settings?.agentRuntime ?? "acp";
+      runtime.value =
+        state.settings?.agentRuntime ?? AGENT_RUNTIMES[0]?.id ?? "codex";
     }
   },
   { immediate: true },
@@ -72,6 +73,7 @@ async function save() {
         <label class="settings-field">
           <span>运行时</span>
           <select v-model="runtime">
+            <option v-if="runtime === 'acp'" value="acp">本地适配器</option>
             <option
               v-for="item in AGENT_RUNTIMES"
               :key="item.id"

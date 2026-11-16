@@ -72,7 +72,9 @@ References: [Vue 3](https://vuejs.org/), [Dockview](https://dockview.dev/), [Mon
 - The Coding Agent prompt and UI must separate behavior directly provable from source from unverified theoretical inference. Show reported changes in a read-only diff; never apply, commit, or claim verification on the user's behalf.
 - Label unavailable product capabilities in the interface instead of simulating them. A disabled or empty state must name the gap and the recovery.
 - Give every control an accessible name, preserve keyboard focus visibility, and honor `prefers-reduced-motion`.
-- TypeScript runs in strict mode. Run `npm run typecheck`, `npm run build`, and `npm run test`; inspect the real Tauri window at desktop widths before reporting UI work complete. Shell component tests use Vitest with jsdom and Vue Test Utils.
+- TypeScript runs in strict mode. Run `npm run typecheck`, `npm run build`, and `npm run test`; component and SSR tests use Vitest, Vue Test Utils, and Node's test runner.
+- Frontend evidence must come from Playwright driving the real Tauri window. Playwright attaches to the running WebView2 over CDP (`chromium.connectOverCDP`); it does not launch Heron, and a plain browser page without Tauri IPC is not valid evidence. Start the app with `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=<port>`, an isolated `HERON_DATA_DIR`, a separate identifier, and a non-default Vite port, then run `CDP_URL=http://127.0.0.1:<port> npm run test:e2e`. Extend `tests/e2e/` for each changed frontend flow and drive real project state and real Agent replies, not fixtures. When no local coding agent is available, report the Agent check as not run instead of substituting a web-only page.
+- Inspect the real window at 1440 and 960 CSS pixels, and keep the Playwright run's screenshots or logs as evidence. Unit, SSR, and jsdom tests supplement the real-window check; they do not replace it.
 
 ## Testing
 
@@ -89,6 +91,7 @@ References: Magpie's [Tests](https://github.com/yetone/magpie/blob/main/docs/cod
 - A failing test on the main branch is a bug now. Fix the cause, or file it with the cause before building on it; "fails the same on main" is not a baseline.
 - When a shared interface, schema, protocol, or contract changes, run the full relevant suite, not only the package or file you edited.
 - For examples, experiments, and interfaces, run the real entry point and inspect the produced artifact. Unit tests alone do not establish the visible result.
+- Frontend UI changes include a Playwright check against the real Tauri window. Shell tests and SSR component tests do not substitute for it; see [tests/e2e](../tests/e2e/README.md).
 
 A change is ready to report complete when:
 
@@ -110,6 +113,6 @@ Run the checks for the changed code, together with the testing rules above:
 - Rust: `cargo fmt --all -- --check`, `cargo test --workspace`, and `cargo clippy --workspace --all-targets -- -D warnings` when the environment supports them.
 - Go: from `services/heron-network`, run `gofmt -l .` (it must print nothing), `go vet ./...`, and `go test ./...`; add `go test -race ./...` for concurrency changes.
 - Python: run the tests for the affected package or example. For `examples/ddpm-2d`, use `python -m unittest discover -s code/tests`.
-- Frontend: run `npm run typecheck` and `npm run build`; inspect the real rendered workspace at 1440 and 960 CSS pixels.
+- Frontend: run `npm run typecheck` and `npm run build`; start an isolated desktop instance and run `CDP_URL=<endpoint> npm run test:e2e` with Playwright; inspect the real rendered workspace at 1440 and 960 CSS pixels.
 
 Report exactly what ran, at which revision, and which checks could not run. Do not present a skipped or unrun check as passed.

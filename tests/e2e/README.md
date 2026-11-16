@@ -1,0 +1,21 @@
+# End-to-end checks
+
+Frontend UI changes are verified in the real Tauri window with Playwright. Playwright does not launch Heron: start the desktop app with WebView2 remote debugging, then attach the runner over CDP.
+
+1. Start an isolated desktop instance. Use a separate identifier, a non-default Vite port, an isolated `HERON_DATA_DIR`, and the WebView2 debugging argument. The test data root must contain a real recent project.
+
+   ```bash
+   HERON_DATA_DIR=<isolated-data> HERON_PLUGINS_DIR=<plugins> \
+   WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9224 \
+   npm run tauri dev -- --config <isolated-tauri-config>
+   ```
+
+2. Run the smoke check:
+
+   ```bash
+   CDP_URL=http://127.0.0.1:9224 npm run test:e2e
+   ```
+
+The smoke opens the recent project, checks that the runtime selector does not offer the generic `acp` entry, configures Codex app-server with a detected Codex path, sends a real message, and requires the reply marker. Set `HERON_E2E_CODEX` when detection is unavailable, and `HERON_E2E_SHOTS` to a directory to keep a screenshot. The tests must never modify the user's live configuration or project.
+
+A plain browser page without Tauri IPC is not valid evidence. Unit, SSR, and jsdom tests supplement this check; they do not replace it.

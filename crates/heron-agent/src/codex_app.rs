@@ -360,7 +360,7 @@ fn handle_notification(
                 .get("type")
                 .and_then(|value| value.as_str())
                 .unwrap_or("tool");
-            if matches!(kind, "agentMessage" | "reasoning") {
+            if matches!(kind, "agentMessage" | "reasoning" | "userMessage") {
                 return;
             }
             let id = item
@@ -556,5 +556,25 @@ mod tests {
             state.lock().unwrap().stop_reason.as_deref(),
             Some("completed")
         );
+    }
+
+    #[test]
+    fn ignores_user_message_items() {
+        let state = Arc::new(Mutex::new(AppServerState::default()));
+        let events = Arc::new(Mutex::new(Vec::<String>::new()));
+        let sink = events.clone();
+        let callback: EventCallback = Arc::new(move |kind, value| {
+            sink.lock().unwrap().push(format!("{kind}:{value}"));
+        });
+        let (done, _receiver) = mpsc::channel();
+        handle_notification(
+            "item/started",
+            &serde_json::json!({ "item": { "id": "item_0", "type": "userMessage" } }),
+            &state,
+            &callback,
+            &done,
+        );
+        assert!(state.lock().unwrap().notices.is_empty());
+        assert!(events.lock().unwrap().is_empty());
     }
 }

@@ -539,7 +539,7 @@ fn handle_line(
                     }
                     on_event("notice", message);
                 }
-                Some(kind) if kind != "reasoning" => {
+                Some(kind) if kind != "reasoning" && kind != "user_message" => {
                     let id = item
                         .get("id")
                         .and_then(|value| value.as_str())
@@ -632,6 +632,24 @@ mod tests {
         assert!(events
             .iter()
             .any(|event| event.starts_with("notice:Codex is ignoring")));
+    }
+
+    #[test]
+    fn ignores_user_message_items() {
+        let state = state();
+        let events = Arc::new(Mutex::new(Vec::<String>::new()));
+        let sink = events.clone();
+        let callback: EventCallback = Arc::new(move |kind, value| {
+            sink.lock().unwrap().push(format!("{kind}:{value}"));
+        });
+        handle_line(
+            r#"{"type":"item.completed","item":{"id":"item_0","type":"user_message"}}"#,
+            &state,
+            &callback,
+        )
+        .unwrap();
+        assert!(state.lock().unwrap().notices.is_empty());
+        assert!(events.lock().unwrap().is_empty());
     }
 
     #[test]

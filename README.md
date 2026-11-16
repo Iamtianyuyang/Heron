@@ -72,7 +72,13 @@ cd examples/ddpm-2d
 python -m unittest discover -s code/tests
 ```
 
-The previous E2E smoke test has not been restored after the frontend reset.
+The previous E2E smoke test has not been restored after the frontend reset. Desktop E2E uses Playwright over CDP against a real Tauri window; see [tests/e2e](tests/e2e/README.md). Start the app with WebView2 remote debugging and an isolated data root, then run:
+
+```bash
+CDP_URL=http://127.0.0.1:9224 npm run test:e2e
+```
+
+The smoke checks the Agent runtime selector and sends a real message through Codex app-server. It requires a local coding agent; a plain browser page is not valid evidence.
 
 ## CI
 
@@ -80,15 +86,15 @@ GitHub Actions on `windows-latest` runs Go formatting, vet, and tests for the si
 
 ## Coding Agent
 
-Configure an ACP adapter in the Coding Agent panel settings: an executable and one argument per line. The backend starts initialize → session/new → session/prompt inside the open project root, streams text, and asks the user to choose when the adapter requests permission. Timeout or cancellation rejects the request. Reported file diffs are shown in a read-only Monaco Diff and are never applied automatically by Heron.
+Choose a runtime in the Coding Agent panel settings (Codex, Codex app-server, Claude, OpenCode, Kimi, or Pi), then an executable and one argument per line. The backend runs the selected runtime inside the open project root, streams text, and asks the user to choose when the runtime requests permission. Timeout or cancellation rejects the request. Reported file diffs are shown in a read-only Monaco Diff and are never applied automatically by Heron.
 
-The adapter handles its own tools, login, and authorization. Heron does not install or sign in to an agent. The settings list detected local commands as path suggestions; detection does not verify that a command supports ACP.
+The agent handles its own tools, login, and authorization. Heron does not install or sign in to an agent. The settings list detected local commands as path suggestions; detection does not verify that a command supports the selected runtime.
 
-The backend also retains a single CLI invocation command (`run_agent`), but the workspace panel does not expose it yet. On Windows, an npm `.cmd`/`.bat` program is launched through `cmd.exe` with quoted arguments, so a detected npm agent's path can be used as the CLI program. The backend also has Codex-native (`codex exec --json`), Codex app-server (`codex app-server --stdio`, per-token deltas), Claude-native (`claude -p --output-format stream-json`), OpenCode/Kimi ACP (`acp` subcommand), and Pi-native (`pi -p --mode json`) runtimes selected by `agent_runtime`; the workspace panel still calls the ACP command.
+The backend also retains a single CLI invocation command (`run_agent`), but the workspace panel does not expose it yet. On Windows, an npm `.cmd`/`.bat` program is launched through `cmd.exe` with quoted arguments, so a detected npm agent's path can be used as the CLI program. The backend also has Codex-native (`codex exec --json`), Codex app-server (`codex app-server --stdio`, per-token deltas), Claude-native (`claude -p --output-format stream-json`), OpenCode/Kimi ACP (`acp` subcommand), and Pi-native (`pi -p --mode json`) runtimes selected by `agent_runtime`; the workspace panel dispatches the saved runtime through `run_project_agent`.
 
 The Agent prompt includes the current file, the selected range and text, and the open theory document. It explicitly asks the Agent to distinguish source-provable behavior from unverified theoretical inference. The interface repeats that assistance is not validation: only source, tests, and run evidence count.
 
-For ACP, Heron resolves an npm `.cmd` shim to the `.exe` it names when possible; otherwise point to `node.exe` plus the adapter entry script.
+For the ACP-based runtimes, Heron resolves an npm `.cmd` shim to the `.exe` it names when possible; otherwise point to `node.exe` plus the adapter entry script.
 
 ## Type bindings
 

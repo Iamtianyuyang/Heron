@@ -68,18 +68,18 @@ export interface AgentSessionApi {
 export const AgentSessionKey: InjectionKey<AgentSessionApi> = Symbol("agent-session");
 
 const RUNTIME_LABELS: Record<string, string> = {
-  acp: "ACP 会话",
+  acp: "本地适配器",
   codex: "Codex CLI",
   "codex-app-server": "Codex app-server",
   claude: "Claude CLI",
-  opencode: "OpenCode ACP",
-  kimi: "Kimi ACP",
+  opencode: "OpenCode",
+  kimi: "Kimi",
   pi: "Pi CLI",
 };
 
-export const AGENT_RUNTIMES = Object.entries(RUNTIME_LABELS).map(
-  ([id, label]) => ({ id, label }),
-);
+export const AGENT_RUNTIMES = Object.entries(RUNTIME_LABELS)
+  .filter(([id]) => id !== "acp")
+  .map(([id, label]) => ({ id, label }));
 
 export function useAgentSession(
   bridge: Bridge,
@@ -235,13 +235,18 @@ export function useAgentSession(
       const live = state.live;
       if (live) {
         finishTurn(live, result);
-        if (live.blocks.length === 0) {
+        const cancelled = result.stopReason === "Cancelled";
+        if (cancelled) {
+          appendNotice(live, "会话已停止。");
+        } else if (live.blocks.length === 0) {
           appendNotice(live, "Agent 结束了会话，但没有返回文本。");
         }
         state.messages.push(messageFromTurn(nextId++, live));
         state.live = null;
+        state.connected = !cancelled;
+      } else {
+        state.connected = true;
       }
-      state.connected = true;
     } catch (cause) {
       const message = errorMessage(cause);
       state.error = message;

@@ -32,6 +32,8 @@ const diffStubPlugin = {
 
 let server;
 let transcript;
+let useAgentSession;
+let AGENT_RUNTIMES;
 let AgentMessage;
 let AgentTool;
 let AgentConfirmation;
@@ -48,6 +50,11 @@ before(async () => {
     appType: "custom",
   });
   transcript = await server.ssrLoadModule("/src/composables/agentTranscript.ts");
+  const agentSession = await server.ssrLoadModule(
+    "/src/composables/useAgentSession.ts",
+  );
+  useAgentSession = agentSession.useAgentSession;
+  AGENT_RUNTIMES = agentSession.AGENT_RUNTIMES;
   AgentMessage = (
     await server.ssrLoadModule("/src/components/agent/AgentMessage.vue")
   ).default;
@@ -432,4 +439,66 @@ test("prompt input exposes disabled and running states", async () => {
   });
   assert.match(running, /停止/);
   assert.doesNotMatch(running, /class="send-button"/);
+});
+
+test("a cancelled turn is not presented as a successful connection", async () => {
+  const storage = new Map();
+  const previousWindow = globalThis.window;
+  globalThis.window = {
+    localStorage: {
+      getItem: (key) => storage.get(key) ?? null,
+      setItem: (key, value) => storage.set(key, String(value)),
+      removeItem: (key) => storage.delete(key),
+      clear: () => storage.clear(),
+    },
+  };
+  try {
+    const bridge = {
+      getSettings: async () => ({
+        python: "",
+        agentProgram: "C:\agent.exe",
+        agentRuntime: "acp",
+        agentArgs: [],
+        dataDir: "",
+        pluginsRoot: "",
+        version: "0.0.1",
+      }),
+      runProjectAgent: async (_prompt, onEvent) => {
+        onEvent({ kind: "text", value: "partial" });
+        return { text: "partial", stopReason: "Cancelled", notices: [], changes: [] };
+      },
+      listLocalAgents: async () => [],
+      cancelAgent: async () => {},
+      respondPermission: async () => {},
+      updateSettings: async () => ({}),
+      updateAgentRuntime: async () => ({}),
+    };
+    const workspace = {
+      state: {
+        project: { name: "Demo", root: "C:\projects\demo" },
+        file: null,
+        selectedPath: "code/model.py",
+        codeSelection: null,
+        theoryPath: null,
+      },
+    };
+    const session = useAgentSession(bridge, workspace);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    session.state.prompt = "hello";
+    await session.send();
+    assert.equal(session.state.connected, false);
+    const last = session.state.messages.at(-1);
+    assert.ok(last.notices.includes("会话已停止。"));
+    assert.ok(!last.notices.includes("Agent 结束了会话，但没有返回文本。"));
+  } finally {
+    globalThis.window = previousWindow;
+  }
+});
+
+test("runtime choices hide the generic ACP entry", () => {
+  assert.deepEqual(
+    AGENT_RUNTIMES.map((item) => item.id),
+    ["codex", "codex-app-server", "claude", "opencode", "kimi", "pi"],
+  );
+  assert.ok(AGENT_RUNTIMES.every((item) => !item.label.includes("ACP")));
 });
