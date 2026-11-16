@@ -1,63 +1,1381 @@
 <script setup lang="ts">
-import { defineAsyncComponent, inject } from "vue";
+import {
+  computed,
+  defineAsyncComponent,
+  inject,
+  onBeforeUnmount,
+  onMounted,
+  watch,
+} from "vue";
 import { WorkspaceKey } from "../composables/useWorkspace";
-import { basename } from "../lib/files";
+import {
+  experimentDurationLabel,
+  useExperiments,
+} from "../composables/useExperiments";
+import {
+  createProjectRunAdapter,
+  isPreviewableArtifact,
+  projectRunCommandName,
+  RUN_STATUS_LABELS,
+  VALIDATION_STATUS_LABELS,
+  type ExperimentArtifact,
+  type ExperimentEvent,
+  type ExperimentRun,
+} from "../lib/projectRun";
+import {
+  parameterHint,
+  type ExperimentParameter,
+} from "../lib/experimentParameters";
+import { basename, extensionOf, formatBytes } from "../lib/files";
 
 const MarkdownView = defineAsyncComponent(
   () => import("../components/MarkdownView.vue"),
 );
 
 const workspace = inject(WorkspaceKey)!;
+const adapter = createProjectRunAdapter();
+const experiments = useExperiments(workspace, adapter);
+const {
+  state,
+  parameters,
+  activeRun,
+  runDisabledReason,
+  canRun,
+  interfaceMissing,
+} = experiments;
+
+const experimentPaths = computed(() => workspace.state.experimentPaths);
+const activeInfoPath = computed(() =>
+  state.tab === "run" ? null : state.tab,
+);
+const infoFile = computed(() =>
+  activeInfoPath.value && workspace.state.experimentPath === activeInfoPath.value
+    ? workspace.state.experimentFile
+    : null,
+);
+const infoLoading = computed(
+  () =>
+    activeInfoPath.value !== null &&
+    (workspace.state.experimentPath !== activeInfoPath.value ||
+      workspace.state.experimentLoading),
+);
+const infoError = computed(() =>
+  activeInfoPath.value && workspace.state.experimentPath === activeInfoPath.value
+    ? workspace.state.experimentError
+    : null,
+);
+
+const capabilityLabel = computed(() => {
+  if (adapter.kind === "unavailable") {
+    return "执行器未接入";
+  }
+  if (state.configState === "ready") {
+    return "执行器已接入";
+  }
+  if (state.configState === "loading") {
+    return "读取配置中";
+  }
+  if (state.configState === "missing") {
+    return "无运行配置";
+  }
+  if (state.configState === "error") {
+    return "配置读取失败";
+  }
+  return "执行器未接入";
+});
+
+const capabilityClass = computed(() => {
+  if (state.configState === "error") {
+    return "is-danger";
+  }
+  if (state.configState === "ready") {
+    return "is-ok";
+  }
+  return "";
+});
+
+const configLabel = computed(() => {
+  switch (state.configState) {
+    case "ready":
+      return "已加载";
+    case "loading":
+      return "读取中";
+    case "missing":
+      return "未注册";
+    case "error":
+      return "读取失败";
+    default:
+      return "未接入";
+  }
+});
+
+const resultsEmptyNote = computed(() => {
+  if (adapter.kind === "unavailable") {
+    return "项目运行记录接口未接入；这里不会显示模拟状态、耗时或图表。";
+  }
+  if (state.configState === "missing") {
+    return "项目没有注册运行配置，运行入口保持不可用。";
+  }
+  return "运行实验后，这里会显示真实状态、运行 ID、参数快照、执行环境与产物。";
+});
+
+const latestProgress = computed(() => {
+  for (let index = state.events.length - 1; index >= 0; index -= 1) {
+    const event = state.events[index];
+    if (event.progress !== null) {
+      return Math.round(event.progress * 100);
+    }
+  }
+  return null;
+});
+
+let mounted = false;
+
+onMounted(() => {
+  mounted = true;
+  experiments.start();
+});
+
+onBeforeUnmount(() => {
+  experiments.dispose();
+});
+
+watch(
+  () => experimentPaths.value,
+  (paths) => {
+    if (state.tab !== "run" && !paths.includes(state.tab)) {
+      experiments.setTab("run");
+    }
+  },
+);
+
+watch(
+  () => workspace.state.experimentPath,
+  (path, previous) => {
+    if (!mounted || !path || path === previous) {
+      return;
+    }
+    experiments.setTab(path);
+  },
+);
+
+function openInfo(path: string) {
+  experiments.setTab(path);
+  if (workspace.state.experimentPath !== path) {
+    workspace.selectExperiment(path);
+  }
+}
+
+function retryInfo() {
+  if (activeInfoPath.value) {
+    workspace.selectExperiment(activeInfoPath.value);
+  }
+}
+
+function statusLabel(status: string): string {
+  if (status === "idle") {
+    return "无运行";
+  }
+  return RUN_STATUS_LABELS[status] ?? status;
+}
+
+function validationLabel(status: string | null): string {
+  if (!status) {
+    return "未验证";
+  }
+  return VALIDATION_STATUS_LABELS[status] ?? status;
+}
+
+function statusClass(status: string): string {
+  if (status === "succeeded") {
+    return "is-ok";
+  }
+  if (status === "failed") {
+    return "is-danger";
+  }
+  if (status === "queued" || status === "running") {
+    return "is-active";
+  }
+  return "";
+}
+
+function validationClass(status: string | null): string {
+  if (status === "passed") {
+    return "is-ok";
+  }
+  if (status === "failed") {
+    return "is-danger";
+  }
+  return "";
+}
+
+function durationLabel(run: ExperimentRun): string | null {
+  return experimentDurationLabel(run);
+}
+
+function prettyJson(text: string | null): string {
+  if (!text) {
+    return "—";
+  }
+  try {
+    return JSON.stringify(JSON.parse(text), null, 2);
+  } catch {
+    return text;
+  }
+}
+
+function revisionLabel(run: ExperimentRun): string {
+  const revision = run.revision ? run.revision.slice(0, 12) : "—";
+  return run.dirty ? `${revision} · 有改动` : revision;
+}
+
+function artifactType(artifact: ExperimentArtifact): string {
+  const extension = extensionOf(artifact.path);
+  return extension ? extension.toUpperCase() : "文件";
+}
+
+function canPreview(artifact: ExperimentArtifact): boolean {
+  return isPreviewableArtifact(artifact);
+}
+
+function eventText(event: ExperimentEvent): string {
+  if (event.message) {
+    return event.message;
+  }
+  if (event.progress !== null) {
+    return `${Math.round(event.progress * 100)}%`;
+  }
+  return "—";
+}
+
+const EVENT_TYPE_LABELS: Record<string, string> = {
+  progress: "进度",
+  message: "消息",
+  warning: "警告",
+  error: "错误",
+};
+
+function eventTypeLabel(type: string): string {
+  return EVENT_TYPE_LABELS[type] ?? type;
+}
+
+function onTextInput(name: string, event: Event) {
+  experiments.updateDraft(name, (event.target as HTMLInputElement).value);
+}
+
+function onBooleanInput(name: string, event: Event) {
+  experiments.updateDraft(name, (event.target as HTMLInputElement).checked);
+}
+
+function inputValue(parameter: ExperimentParameter): string {
+  const value = state.draft[parameter.name];
+  return typeof value === "string" ? value : "";
+}
 </script>
 
 <template>
-  <div class="panel experiment-panel">
-    <div class="experiment-bar">
-      <div v-if="workspace.state.experimentPaths.length" class="experiment-tabs" role="tablist" aria-label="实验文件">
-        <button
-          v-for="path in workspace.state.experimentPaths"
-          :key="path"
-          class="file-tab-main is-standalone"
-          :class="{ 'is-active': path === workspace.state.experimentPath }"
-          type="button"
-          role="tab"
-          :aria-selected="path === workspace.state.experimentPath"
-          :title="path"
-          @click="workspace.selectExperiment(path)"
-        >
-          {{ basename(path) }}
-        </button>
+  <section class="center-view experiments-view" aria-label="实验">
+    <header class="view-head exp-head">
+      <div>
+        <h1>实验</h1>
+        <p>{{ workspace.state.project?.name ?? "当前项目" }} · 参数、执行与结果证据分开呈现</p>
       </div>
-      <span class="experiment-spacer" />
-      <span class="experiment-gap">运行入口尚未接入 · 输出在底部抽屉</span>
+      <span class="exp-chip exp-capability" :class="capabilityClass">
+        {{ capabilityLabel }}
+      </span>
+    </header>
+
+    <div class="exp-tabs" role="tablist" aria-label="实验视图">
+      <button
+        class="exp-tab"
+        :class="{ 'is-active': state.tab === 'run' }"
+        type="button"
+        role="tab"
+        :aria-selected="state.tab === 'run'"
+        @click="experiments.setTab('run')"
+      >
+        运行
+      </button>
+      <button
+        v-for="path in experimentPaths"
+        :key="path"
+        class="exp-tab"
+        :class="{ 'is-active': state.tab === path }"
+        type="button"
+        role="tab"
+        :aria-selected="state.tab === path"
+        :title="path"
+        @click="openInfo(path)"
+      >
+        {{ basename(path) }}
+      </button>
     </div>
-    <div class="experiment-body">
-      <p v-if="workspace.state.experimentPaths.length === 0" class="panel-empty-small">
-        experiments/ 中没有可读取的实验文件。
-      </p>
-      <p v-else-if="workspace.state.experimentLoading" class="panel-loading">正在读取实验文件…</p>
-      <div v-else-if="workspace.state.experimentError" class="panel-error" role="alert">
-        <p>{{ workspace.state.experimentError }}</p>
-        <button
-          class="secondary-button"
-          type="button"
-          @click="
-            workspace.state.experimentPath &&
-              workspace.selectExperiment(workspace.state.experimentPath)
-          "
-        >
-          重新读取
-        </button>
+
+    <div class="exp-body">
+      <div v-if="state.tab === 'run'" class="exp-view">
+        <p v-if="state.error" class="inline-error" role="alert">
+          {{ state.error }}
+          <button class="text-button" type="button" @click="experiments.clearError">
+            关闭
+          </button>
+        </p>
+
+        <div class="exp-facts" aria-label="实验运行能力">
+          <span>实验文件 <strong>{{ experimentPaths.length }}</strong></span>
+          <span>参数 <strong>{{ parameters.length }}</strong></span>
+          <span>运行配置 <strong>{{ configLabel }}</strong></span>
+          <span>执行器 <strong>{{ adapter.kind === "tauri" ? "已接入" : "未接入" }}</strong></span>
+        </div>
+
+        <div class="exp-operation">
+          <section class="exp-section" aria-labelledby="exp-params-title">
+            <div class="exp-section-head">
+              <h2 id="exp-params-title">参数设置</h2>
+              <span class="exp-section-note">{{ parameters.length }} 项</span>
+            </div>
+
+            <p v-if="state.configState === 'loading'" class="exp-muted">
+              正在读取项目运行配置…
+            </p>
+
+            <div v-else-if="state.configState === 'ready'" class="exp-config-ready">
+              <dl class="exp-meta is-compact">
+                <div>
+                  <dt>实验</dt>
+                  <dd>{{ state.config?.experimentName }}</dd>
+                </div>
+                <div>
+                  <dt>Runner</dt>
+                  <dd>{{ state.config?.runnerKind }} · {{ state.config?.entry }}</dd>
+                </div>
+                <div v-if="state.config?.timeoutSeconds">
+                  <dt>超时</dt>
+                  <dd>{{ state.config.timeoutSeconds }} 秒</dd>
+                </div>
+              </dl>
+
+              <p v-if="parameters.length === 0" class="exp-muted">
+                运行配置没有声明参数，可以直接运行。
+              </p>
+              <div v-else class="exp-fields">
+                <div
+                  v-for="parameter in parameters"
+                  :key="parameter.name"
+                  class="exp-field"
+                >
+                  <div class="exp-field-label">
+                    <span class="exp-field-name">{{ parameter.name }}</span>
+                    <span class="exp-field-hint">{{ parameterHint(parameter) }}</span>
+                  </div>
+
+                  <label
+                    v-if="parameter.kind === 'boolean'"
+                    class="exp-check"
+                  >
+                    <input
+                      type="checkbox"
+                      :checked="state.draft[parameter.name] === true"
+                      @change="onBooleanInput(parameter.name, $event)"
+                    />
+                    <span>启用</span>
+                  </label>
+
+                  <select
+                    v-else-if="parameter.kind === 'enum'"
+                    class="exp-input"
+                    :class="{ 'is-invalid': state.validation.errors[parameter.name] }"
+                    :value="inputValue(parameter)"
+                    :aria-label="parameter.name"
+                    @change="onTextInput(parameter.name, $event)"
+                  >
+                    <option value="">未设置</option>
+                    <option
+                      v-for="option in parameter.options"
+                      :key="option"
+                      :value="option"
+                    >
+                      {{ option }}
+                    </option>
+                  </select>
+
+                  <div v-else-if="parameter.kind === 'file'" class="exp-file">
+                    <span class="exp-file-value">
+                      {{ state.inputLabels[parameter.name] ?? "未选择文件" }}
+                    </span>
+                    <button
+                      class="secondary-button is-small"
+                      type="button"
+                      :disabled="state.selectingInput === parameter.name"
+                      @click="experiments.selectInput(parameter.name)"
+                    >
+                      {{ state.selectingInput === parameter.name ? "选择中…" : "选择文件" }}
+                    </button>
+                  </div>
+
+                  <input
+                    v-else
+                    class="exp-input"
+                    :class="{ 'is-invalid': state.validation.errors[parameter.name] }"
+                    :type="parameter.kind === 'string' ? 'text' : 'number'"
+                    :step="parameter.kind === 'integer' ? '1' : 'any'"
+                    :min="parameter.minimum ?? undefined"
+                    :max="parameter.maximum ?? undefined"
+                    :value="inputValue(parameter)"
+                    :aria-label="parameter.name"
+                    spellcheck="false"
+                    @input="onTextInput(parameter.name, $event)"
+                  />
+
+                  <p
+                    v-if="state.validation.errors[parameter.name]"
+                    class="exp-field-error"
+                    role="alert"
+                  >
+                    {{ state.validation.errors[parameter.name] }}
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            <div v-else-if="state.configState === 'missing'" class="exp-blocker">
+              <p>
+                <strong>项目没有注册运行配置。</strong>
+                当前没有可信的参数 schema，因此不生成参数表单，也不会从 README 或脚本推断默认值。
+              </p>
+            </div>
+
+            <div v-else-if="state.configState === 'error'" class="exp-blocker">
+              <p>
+                <strong>项目运行配置读取失败。</strong>
+                {{ state.configError }}
+              </p>
+              <button class="secondary-button is-small" type="button" @click="experiments.refresh">
+                重试
+              </button>
+            </div>
+
+            <div v-else class="exp-blocker">
+              <p>
+                <strong>项目运行配置与参数 schema 接口尚未接入。</strong>
+                本页不会解析 README、脚本参数或说明文字来伪造运行表单。
+              </p>
+            </div>
+          </section>
+
+          <section class="exp-section" aria-labelledby="exp-run-title">
+            <div class="exp-section-head">
+              <h2 id="exp-run-title">执行控制</h2>
+              <span class="exp-chip" :class="statusClass(state.run?.status ?? 'idle')">
+                {{ statusLabel(state.run?.status ?? "idle") }}
+              </span>
+            </div>
+
+            <div class="exp-run-row">
+              <button
+                class="primary-button"
+                type="button"
+                :disabled="!canRun"
+                :title="runDisabledReason ?? '运行实验'"
+                :aria-describedby="runDisabledReason ? 'exp-run-reason' : undefined"
+                @click="experiments.submit"
+              >
+                运行实验
+              </button>
+              <button
+                v-if="activeRun"
+                class="secondary-button"
+                type="button"
+                :disabled="state.canceling"
+                @click="experiments.cancel"
+              >
+                {{ state.canceling ? "取消中…" : "取消运行" }}
+              </button>
+              <button
+                class="secondary-button"
+                type="button"
+                :disabled="state.submitting || activeRun || adapter.kind === 'unavailable'"
+                @click="experiments.refresh"
+              >
+                刷新
+              </button>
+            </div>
+
+            <p v-if="runDisabledReason" id="exp-run-reason" class="exp-run-note">
+              {{ runDisabledReason }}
+            </p>
+            <p v-else class="exp-run-note">参数校验通过，可以运行。</p>
+
+            <p v-if="activeRun && latestProgress !== null" class="exp-run-note">
+              进度 {{ latestProgress }}% · 运行 ID {{ state.run?.id }}
+            </p>
+            <p v-else-if="state.run" class="exp-run-note">
+              运行 ID {{ state.run.id }} · {{ validationLabel(state.run.validationStatus) }}
+            </p>
+            <p v-else class="exp-run-note">尚未开始运行。</p>
+
+            <div v-if="adapter.kind === 'unavailable'" class="exp-blocker">
+              <p>
+                <strong>执行器未接入。</strong>
+                当前后端只提供插件运行协议，还没有项目 experiments/ 的运行配置、参数校验、运行记录和产物接口。
+              </p>
+            </div>
+
+            <details v-if="interfaceMissing.length" class="exp-details">
+              <summary>后端接口请求（{{ interfaceMissing.length }} 项缺失）</summary>
+              <p>
+                需要项目作用域的命令，复用现有 Runner 协议、服务端参数校验、取消和产物哈希；
+                不通过 shell 执行命令，也不执行 README 或脚本说明中的命令。
+              </p>
+              <ul>
+                <li v-for="name in interfaceMissing" :key="name">
+                  <code>{{ projectRunCommandName(name) }}</code>
+                </li>
+              </ul>
+            </details>
+
+            <p class="exp-run-note">
+              运行只使用后端已注册的 Runner；README 与脚本中的命令行不会被自动执行。
+            </p>
+          </section>
+
+          <section class="exp-section exp-results" aria-labelledby="exp-results-title">
+            <div class="exp-section-head">
+              <h2 id="exp-results-title">结果概览</h2>
+              <span class="exp-section-note">{{ state.runs.length }} 次运行</span>
+            </div>
+
+            <div v-if="state.runs.length > 0" class="exp-results-grid">
+              <div class="exp-history" aria-label="运行历史">
+                <button
+                  v-for="item in state.runs"
+                  :key="item.id"
+                  class="exp-history-row"
+                  :class="{ 'is-active': state.run?.id === item.id }"
+                  type="button"
+                  @click="experiments.selectRun(item)"
+                >
+                  <span class="exp-history-id">{{ item.id }}</span>
+                  <span class="exp-history-meta">
+                    {{ statusLabel(item.status) }} · {{ validationLabel(item.validationStatus) }}
+                  </span>
+                </button>
+              </div>
+
+              <div v-if="state.run" class="exp-run-detail">
+                <div class="exp-run-head">
+                  <span class="exp-chip" :class="statusClass(state.run.status)">
+                    {{ statusLabel(state.run.status) }}
+                  </span>
+                  <span
+                    class="exp-chip"
+                    :class="validationClass(state.run.validationStatus)"
+                  >
+                    验证 {{ validationLabel(state.run.validationStatus) }}
+                  </span>
+                  <span
+                    v-if="durationLabel(state.run)"
+                    class="exp-section-note"
+                  >
+                    耗时 {{ durationLabel(state.run) }}
+                  </span>
+                </div>
+
+                <dl class="exp-meta">
+                  <div>
+                    <dt>运行 ID</dt>
+                    <dd>{{ state.run.id }}</dd>
+                  </div>
+                  <div>
+                    <dt>退出码</dt>
+                    <dd>{{ state.run.exitCode ?? "—" }}</dd>
+                  </div>
+                  <div>
+                    <dt>版本</dt>
+                    <dd>{{ revisionLabel(state.run) }}</dd>
+                  </div>
+                  <div>
+                    <dt>产物目录</dt>
+                    <dd class="exp-path" :title="state.run.runDir">
+                      {{ state.run.runDir }}
+                    </dd>
+                  </div>
+                </dl>
+
+                <p v-if="state.run.error" class="exp-run-error" role="alert">
+                  {{ state.run.error }}
+                </p>
+
+                <details class="exp-details">
+                  <summary>参数快照</summary>
+                  <pre class="exp-pre">{{ prettyJson(state.run.parametersJson) }}</pre>
+                </details>
+
+                <details class="exp-details">
+                  <summary>执行环境</summary>
+                  <pre class="exp-pre">{{ prettyJson(state.run.environmentJson) }}</pre>
+                </details>
+
+                <div v-if="state.metrics.length > 0" class="exp-subsection">
+                  <h3>指标</h3>
+                  <dl class="exp-metrics">
+                    <div v-for="metric in state.metrics" :key="metric.name">
+                      <dt>{{ metric.name }}</dt>
+                      <dd>{{ metric.value }}</dd>
+                    </div>
+                  </dl>
+                </div>
+
+                <div class="exp-subsection">
+                  <h3>产物</h3>
+                  <p v-if="state.artifacts.length === 0" class="exp-muted">
+                    本次运行没有登记产物。
+                  </p>
+                  <ul v-else class="exp-artifacts">
+                    <li
+                      v-for="artifact in state.artifacts"
+                      :key="artifact.name"
+                      class="exp-artifact"
+                    >
+                      <div class="exp-artifact-main">
+                        <span class="exp-artifact-name">{{ artifact.name }}</span>
+                        <span class="exp-artifact-meta">
+                          {{ artifactType(artifact) }} · {{ formatBytes(artifact.size) }}
+                        </span>
+                        <span class="exp-artifact-path" :title="artifact.path">
+                          {{ artifact.path }}
+                        </span>
+                      </div>
+                      <div class="exp-artifact-actions">
+                        <button
+                          v-if="canPreview(artifact)"
+                          class="secondary-button is-small"
+                          type="button"
+                          :disabled="state.previewLoading"
+                          @click="experiments.previewArtifact(artifact)"
+                        >
+                          预览
+                        </button>
+                        <button
+                          class="secondary-button is-small"
+                          type="button"
+                          @click="experiments.exportArtifact(artifact)"
+                        >
+                          导出
+                        </button>
+                      </div>
+                    </li>
+                  </ul>
+
+                  <p v-if="state.exportedPath" class="exp-muted">
+                    已导出：{{ state.exportedPath }}
+                  </p>
+
+                  <div v-if="state.preview" class="exp-preview">
+                    <div class="exp-preview-head">
+                      <span>{{ state.preview.name }}</span>
+                      <button class="text-button" type="button" @click="experiments.closePreview">
+                        关闭
+                      </button>
+                    </div>
+                    <img :src="state.preview.dataUrl" :alt="state.preview.name" />
+                  </div>
+                  <p v-else-if="state.previewLoading" class="exp-muted">
+                    正在读取产物…
+                  </p>
+                </div>
+
+                <div class="exp-subsection">
+                  <h3>事件</h3>
+                  <p v-if="state.events.length === 0" class="exp-muted">
+                    没有进度或消息事件。
+                  </p>
+                  <ul v-else class="exp-events">
+                    <li v-for="event in state.events" :key="event.seq">
+                      <span class="exp-event-seq">{{ event.seq }}</span>
+                      <span
+                        class="exp-event-type"
+                        :class="{ 'is-error': event.type === 'error' }"
+                      >
+                        {{ eventTypeLabel(event.type) }}
+                      </span>
+                      <span class="exp-event-message">{{ eventText(event) }}</span>
+                    </li>
+                  </ul>
+                </div>
+
+                <details class="exp-details">
+                  <summary>stdout / stderr</summary>
+                  <pre v-if="state.stdout" class="exp-pre">{{ state.stdout }}</pre>
+                  <pre v-if="state.stderr" class="exp-pre is-stderr">{{ state.stderr }}</pre>
+                  <p v-if="!state.stdout && !state.stderr" class="exp-muted">
+                    没有读取到日志。
+                  </p>
+                </details>
+              </div>
+            </div>
+
+            <div v-else class="exp-empty">
+              <p>还没有项目运行记录。</p>
+              <p>{{ resultsEmptyNote }}</p>
+            </div>
+          </section>
+        </div>
       </div>
-      <Suspense v-else-if="workspace.state.experimentFile && workspace.state.experimentPath?.toLowerCase().endsWith('.md')">
-        <MarkdownView :source="workspace.state.experimentFile.content" />
-        <template #fallback>
-          <p class="panel-loading">正在读取实验说明…</p>
-        </template>
-      </Suspense>
-      <pre v-else-if="workspace.state.experimentFile" class="experiment-code">{{
-        workspace.state.experimentFile.content
-      }}</pre>
+
+      <div v-else class="exp-info-view">
+        <p class="exp-info-note">
+          实验说明文件 · 只读，不作为执行入口
+        </p>
+        <p v-if="infoLoading" class="panel-loading">正在读取实验文件…</p>
+        <div v-else-if="infoError" class="panel-error" role="alert">
+          <p>{{ infoError }}</p>
+          <button class="secondary-button" type="button" @click="retryInfo">
+            重新读取
+          </button>
+        </div>
+        <Suspense v-else-if="infoFile && activeInfoPath?.toLowerCase().endsWith('.md')">
+          <MarkdownView :source="infoFile.content" />
+          <template #fallback>
+            <p class="panel-loading">正在排版实验说明…</p>
+          </template>
+        </Suspense>
+        <pre v-else-if="infoFile" class="experiment-code">{{ infoFile.content }}</pre>
+        <p v-else class="panel-empty-small">没有可读取的实验文件内容。</p>
+      </div>
     </div>
-  </div>
+  </section>
 </template>
+
+<style scoped>
+.experiments-view {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--canvas);
+}
+
+.exp-head {
+  flex: none;
+  padding: 18px 22px 12px;
+  background: var(--canvas);
+}
+
+.exp-capability {
+  flex: none;
+}
+
+.exp-tabs {
+  flex: none;
+  display: flex;
+  align-items: stretch;
+  min-height: 34px;
+  padding: 0 10px;
+  overflow-x: auto;
+  border-bottom: 1px solid var(--line);
+  background: var(--shell);
+}
+
+.exp-tab {
+  max-width: 200px;
+  padding: 0 12px;
+  overflow: hidden;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.exp-tab:hover {
+  color: var(--ink);
+}
+
+.exp-tab.is-active {
+  border-bottom-color: var(--accent);
+  background: var(--canvas);
+  color: var(--ink);
+}
+
+.exp-body {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+}
+
+.exp-view {
+  container-name: exp;
+  container-type: inline-size;
+  padding: 14px 22px 28px;
+}
+
+.exp-info-view {
+  padding: 16px 22px 28px;
+}
+
+.exp-info-note {
+  margin: 0 0 12px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 10.5px;
+}
+
+.exp-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  margin-bottom: 12px;
+  color: var(--muted);
+  font-size: 10.5px;
+}
+
+.exp-facts strong {
+  color: var(--body);
+  font-weight: 600;
+}
+
+.exp-operation {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+}
+
+.exp-section {
+  min-width: 0;
+  padding: 14px 16px 18px;
+}
+
+.exp-section + .exp-section {
+  border-left: 1px solid var(--line);
+}
+
+.exp-results {
+  grid-column: 1 / -1;
+  border-top: 1px solid var(--line);
+  border-left: 0;
+}
+
+@container exp (max-width: 620px) {
+  .exp-operation {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .exp-section + .exp-section {
+    border-top: 1px solid var(--line);
+    border-left: 0;
+  }
+
+  .exp-results {
+    border-top: 1px solid var(--line);
+  }
+}
+
+.exp-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.exp-section-head h2 {
+  margin: 0;
+  color: var(--ink-strong);
+  font-size: 12.5px;
+  font-weight: 650;
+}
+
+.exp-section-note {
+  color: var(--muted);
+  font-size: 10.5px;
+  white-space: nowrap;
+}
+
+.exp-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--shell);
+  color: var(--muted);
+  font-size: 10px;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+
+.exp-chip.is-ok,
+.exp-chip.is-active {
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.exp-chip.is-danger {
+  border-color: #ecd7d2;
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.exp-muted {
+  margin: 0;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.6;
+}
+
+.exp-blocker {
+  margin-top: 10px;
+  padding: 9px 10px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--shell);
+  color: var(--body);
+  font-size: 11px;
+  line-height: 1.6;
+}
+
+.exp-blocker p {
+  margin: 0;
+}
+
+.exp-blocker strong {
+  color: var(--ink);
+}
+
+.exp-blocker .secondary-button {
+  margin-top: 8px;
+}
+
+.exp-config-ready {
+  display: grid;
+  gap: 10px;
+}
+
+.exp-fields {
+  display: grid;
+  gap: 11px;
+}
+
+.exp-field {
+  display: grid;
+  gap: 4px;
+}
+
+.exp-field-label {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.exp-field-name {
+  color: var(--ink);
+  font: 11.5px var(--mono);
+}
+
+.exp-field-hint {
+  color: var(--faint);
+  font-size: 10px;
+  text-align: right;
+}
+
+.exp-input {
+  width: 100%;
+  min-width: 0;
+  height: 29px;
+  padding: 0 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: 4px;
+  outline: none;
+  background: var(--canvas);
+  color: var(--ink);
+  font-size: 12px;
+}
+
+.exp-input:focus {
+  border-color: var(--accent-line);
+  box-shadow: 0 0 0 2px rgba(8, 70, 109, 0.06);
+}
+
+.exp-input.is-invalid {
+  border-color: var(--danger);
+}
+
+.exp-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--body);
+  font-size: 11.5px;
+}
+
+.exp-file {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.exp-file-value {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 10.5px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.exp-field-error {
+  margin: 0;
+  color: var(--danger);
+  font-size: 10px;
+}
+
+.exp-run-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
+.exp-run-row .primary-button:disabled {
+  border-color: var(--line-strong);
+  background: var(--shell-strong);
+  color: var(--muted);
+  opacity: 1;
+}
+
+.exp-run-note {
+  margin: 8px 0 0;
+  color: var(--muted);
+  font-size: 10.5px;
+  line-height: 1.55;
+}
+
+.exp-details {
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--line);
+  color: var(--muted);
+  font-size: 10.5px;
+  line-height: 1.6;
+}
+
+.exp-details summary {
+  cursor: pointer;
+  color: var(--body);
+}
+
+.exp-details p {
+  margin: 6px 0;
+}
+
+.exp-details ul {
+  margin: 6px 0 0;
+  padding-left: 16px;
+}
+
+.exp-details code {
+  color: var(--body);
+  font: 10px var(--mono);
+}
+
+.exp-results-grid {
+  display: grid;
+  grid-template-columns: 168px minmax(0, 1fr);
+  gap: 16px;
+}
+
+.exp-history {
+  display: grid;
+  align-content: start;
+  gap: 3px;
+  min-width: 0;
+}
+
+.exp-history-row {
+  display: grid;
+  gap: 1px;
+  padding: 6px 7px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  text-align: left;
+}
+
+.exp-history-row:hover {
+  background: var(--shell);
+}
+
+.exp-history-row.is-active {
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
+}
+
+.exp-history-id {
+  overflow: hidden;
+  color: var(--ink);
+  font: 10.5px var(--mono);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.exp-history-meta {
+  color: var(--muted);
+  font-size: 10px;
+}
+
+.exp-run-detail {
+  min-width: 0;
+}
+
+.exp-run-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 9px;
+}
+
+.exp-meta {
+  display: grid;
+  gap: 5px;
+  margin: 0;
+}
+
+.exp-meta.is-compact {
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+}
+
+.exp-meta div {
+  display: grid;
+  grid-template-columns: 64px minmax(0, 1fr);
+  gap: 8px;
+  font-size: 10.5px;
+}
+
+.exp-meta dt {
+  color: var(--faint);
+}
+
+.exp-meta dd {
+  margin: 0;
+  color: var(--body);
+  font-family: var(--mono);
+  font-size: 10px;
+  overflow-wrap: anywhere;
+}
+
+.exp-path {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.exp-run-error {
+  margin: 9px 0 0;
+  padding: 6px 8px;
+  border: 1px solid #ecd7d2;
+  border-radius: 4px;
+  background: var(--danger-soft);
+  color: var(--danger);
+  font-size: 10.5px;
+  line-height: 1.5;
+}
+
+.exp-subsection {
+  margin-top: 12px;
+}
+
+.exp-subsection h3 {
+  margin: 0 0 6px;
+  color: var(--ink);
+  font-size: 11px;
+  font-weight: 650;
+}
+
+.exp-pre {
+  max-height: 220px;
+  margin: 6px 0 0;
+  padding: 8px;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--shell);
+  color: var(--body);
+  font: 10px/1.6 var(--mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.exp-pre.is-stderr {
+  border-color: #ecd7d2;
+  color: var(--danger);
+}
+
+.exp-metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 4px 14px;
+  margin: 0;
+}
+
+.exp-metrics div {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+  font-size: 10.5px;
+}
+
+.exp-metrics dt {
+  overflow: hidden;
+  color: var(--muted);
+  font-family: var(--mono);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.exp-metrics dd {
+  margin: 0;
+  color: var(--ink);
+  font-family: var(--mono);
+}
+
+.exp-artifacts {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.exp-artifact {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 5px 0;
+  border-top: 1px solid var(--line);
+}
+
+.exp-artifact-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 10px;
+}
+
+.exp-artifact-name {
+  color: var(--ink);
+  font: 10.5px var(--mono);
+}
+
+.exp-artifact-meta {
+  color: var(--muted);
+  font-size: 10px;
+}
+
+.exp-artifact-path {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--faint);
+  font: 9.5px var(--mono);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.exp-artifact-actions {
+  flex: none;
+  display: flex;
+  gap: 5px;
+}
+
+.exp-preview {
+  margin-top: 10px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  overflow: hidden;
+}
+
+.exp-preview-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 8px;
+  border-bottom: 1px solid var(--line);
+  background: var(--shell);
+  color: var(--body);
+  font: 10px var(--mono);
+}
+
+.exp-preview img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  background: var(--canvas);
+}
+
+.exp-events {
+  display: grid;
+  gap: 2px;
+  max-height: 160px;
+  margin: 0;
+  padding: 0;
+  overflow: auto;
+  list-style: none;
+}
+
+.exp-events li {
+  display: grid;
+  grid-template-columns: 28px 58px minmax(0, 1fr);
+  gap: 6px;
+  padding: 2px 0;
+  font-size: 10px;
+}
+
+.exp-event-seq {
+  color: var(--faint);
+  font: 9.5px var(--mono);
+  text-align: right;
+}
+
+.exp-event-type {
+  color: var(--muted);
+  font: 9.5px var(--mono);
+}
+
+.exp-event-type.is-error {
+  color: var(--danger);
+}
+
+.exp-event-message {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--body);
+}
+
+.exp-empty {
+  padding: 6px 0 2px;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.6;
+}
+
+.exp-empty p {
+  margin: 0 0 3px;
+}
+
+.exp-empty p:first-child {
+  color: var(--ink);
+}
+</style>

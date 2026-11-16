@@ -138,8 +138,11 @@ separate from the document.
   Diff with an **应用修改** action that is disabled because apply, report, and
   commit are not implemented yet. Conversation history is stored per project in
   local storage and restored after closing and reopening the project.
-- **Experiments:** experiment-file tabs with Markdown or raw script content, and
-  a note that the run entry is not connected.
+- **Experiments:** a **运行** tab splits into parameters, execution control, and
+  results, with the real README and scripts kept as separate read-only tabs.
+  Parameters come only from a registered project run config; until the
+  project-run backend exists, the run control is disabled, missing commands are
+  named, and no status, duration, or chart is invented.
 - **Output drawer:** a collapsible terminal-like strip inside the centre. It
   names the missing run entry rather than inventing logs; the run action is
   disabled and labeled.

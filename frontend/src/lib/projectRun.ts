@@ -1,0 +1,389 @@
+import { Channel } from "@tauri-apps/api/core";
+import {
+  commands,
+  type ArtifactView,
+  type EventView_Serialize,
+  type MetricView,
+  type ParameterView_Serialize,
+  type ParamValue,
+  type RunView_Serialize,
+} from "./bindings";
+import {
+  toExperimentParameter,
+  type ExperimentParameter,
+} from "./experimentParameters";
+
+export type RunStatus =
+  | "queued"
+  | "running"
+  | "succeeded"
+  | "failed"
+  | "canceled"
+  | "interrupted"
+  | "unknown";
+
+export interface ExperimentRun {
+  id: string;
+  status: RunStatus;
+  validationStatus: string;
+  parametersJson: string;
+  environmentJson: string;
+  runDir: string;
+  revision: string;
+  revisionKind: string;
+  dirty: boolean;
+  exitCode: number | null;
+  error: string | null;
+  createdAt: number | null;
+  startedAt: number | null;
+  finishedAt: number | null;
+}
+
+export interface ExperimentArtifact {
+  name: string;
+  path: string;
+  size: number;
+  sha256: string;
+}
+
+export interface ExperimentEvent {
+  seq: number;
+  ts: number | null;
+  type: string;
+  progress: number | null;
+  message: string | null;
+}
+
+export interface ExperimentMetric {
+  name: string;
+  value: string;
+}
+
+export interface ProjectRunOutput {
+  name: string;
+  format: string;
+}
+
+export interface ProjectRunConfig {
+  experimentId: string;
+  experimentName: string;
+  runnerKind: string;
+  entry: string;
+  timeoutSeconds: number | null;
+  parameters: ExperimentParameter[];
+  outputs: ProjectRunOutput[];
+}
+
+export interface ProjectRunInput {
+  value: string;
+  fileName: string;
+  sha256: string;
+  size: number;
+}
+
+interface ProjectRunInputView {
+  value: string;
+  file_name: string;
+  sha256: string;
+  size: number | null;
+}
+
+interface ProjectRunConfigView {
+  experiment_id: string;
+  experiment_name: string;
+  runner_kind: string;
+  entry: string;
+  timeout_seconds: number | null;
+  parameters: ParameterView_Serialize[];
+  outputs: ProjectRunOutput[];
+}
+
+export interface StartRunInput {
+  parameters: Record<string, ParamValue>;
+  onEvent: (event: ExperimentEvent) => void;
+}
+
+export interface ProjectRunAdapter {
+  kind: "tauri" | "unavailable";
+  missing: string[];
+  reason: string | null;
+  getConfig(): Promise<ProjectRunConfig | null>;
+  selectInput(parameter: string): Promise<ProjectRunInput | null>;
+  startRun(input: StartRunInput): Promise<ExperimentRun>;
+  getRun(runId: string): Promise<ExperimentRun>;
+  listRuns(): Promise<ExperimentRun[]>;
+  cancelRun(runId: string): Promise<void>;
+  getEvents(runId: string, after: number): Promise<ExperimentEvent[]>;
+  listArtifacts(runId: string): Promise<ExperimentArtifact[]>;
+  getMetrics(runId: string): Promise<ExperimentMetric[]>;
+  readLog(runId: string, stream: "stdout" | "stderr"): Promise<string>;
+  readArtifact(runId: string, name: string): Promise<string>;
+  exportArtifact(runId: string, name: string): Promise<string | null>;
+}
+
+export type CommandRegistry = Record<string, unknown>;
+
+export const PROJECT_RUN_COMMANDS = [
+  "getProjectRunConfig",
+  "selectProjectRunInput",
+  "startProjectRun",
+  "getProjectRun",
+  "listProjectRuns",
+  "cancelProjectRun",
+  "getProjectRunEvents",
+  "listProjectRunArtifacts",
+  "getProjectRunMetrics",
+  "readProjectRunLog",
+  "readProjectRunArtifact",
+  "exportProjectRunArtifact",
+] as const;
+
+export interface ProjectRunInterfaceProbe {
+  available: boolean;
+  missing: string[];
+}
+
+export const RUN_STATUS_LABELS: Record<string, string> = {
+  queued: "排队中",
+  running: "运行中",
+  succeeded: "已成功",
+  failed: "失败",
+  canceled: "已取消",
+  interrupted: "已中断",
+  unknown: "未知",
+};
+
+export const VALIDATION_STATUS_LABELS: Record<string, string> = {
+  not_run: "未验证",
+  passed: "验证通过",
+  failed: "验证未通过",
+};
+
+export function isActiveStatus(status: string): boolean {
+  return status === "queued" || status === "running";
+}
+
+export function isPreviewableArtifact(artifact: ExperimentArtifact): boolean {
+  const extension = artifact.name.split(".").pop()?.toLowerCase();
+  return extension === "png" || extension === "gif";
+}
+
+export function formatRunDuration(run: ExperimentRun): string | null {
+  if (run.startedAt === null || run.finishedAt === null) {
+    return null;
+  }
+  const seconds = Math.max(0, run.finishedAt - run.startedAt);
+  if (seconds < 1) {
+    return "<1 秒";
+  }
+  if (seconds < 60) {
+    return `${seconds.toFixed(1)} 秒`;
+  }
+  const minutes = Math.floor(seconds / 60);
+  const rest = Math.round(seconds % 60);
+  return `${minutes} 分 ${rest} 秒`;
+}
+
+export function probeProjectRunInterface(
+  registry: CommandRegistry = commands as unknown as CommandRegistry,
+): ProjectRunInterfaceProbe {
+  const missing = PROJECT_RUN_COMMANDS.filter(
+    (name) => typeof registry[name] !== "function",
+  );
+  return { available: missing.length === 0, missing: [...missing] };
+}
+
+export function projectRunCommandName(functionName: string): string {
+  return functionName.replace(/[A-Z]/g, (letter) => `_${letter.toLowerCase()}`);
+}
+
+export function createProjectRunAdapter(
+  registry: CommandRegistry = commands as unknown as CommandRegistry,
+): ProjectRunAdapter {
+  const probe = probeProjectRunInterface(registry);
+  if (!probe.available) {
+    return createUnavailableProjectRunAdapter(probe.missing);
+  }
+
+  const getConfig = registry.getProjectRunConfig as () => Promise<ProjectRunConfigView | null>;
+  const selectInput = registry.selectProjectRunInput as (
+    parameter: string,
+  ) => Promise<ProjectRunInputView | null>;
+  const startRun = registry.startProjectRun as (
+    parameters: Record<string, ParamValue>,
+    onEvent: Channel<EventView_Serialize>,
+  ) => Promise<RunView_Serialize>;
+  const getRun = registry.getProjectRun as (runId: string) => Promise<RunView_Serialize>;
+  const listRuns = registry.listProjectRuns as () => Promise<RunView_Serialize[]>;
+  const cancelRun = registry.cancelProjectRun as (runId: string) => Promise<unknown>;
+  const getEvents = registry.getProjectRunEvents as (
+    runId: string,
+    after: number,
+  ) => Promise<EventView_Serialize[]>;
+  const listArtifacts = registry.listProjectRunArtifacts as (
+    runId: string,
+  ) => Promise<ArtifactView[]>;
+  const getMetrics = registry.getProjectRunMetrics as (
+    runId: string,
+  ) => Promise<MetricView[]>;
+  const readLog = registry.readProjectRunLog as (
+    runId: string,
+    stream: string,
+  ) => Promise<string>;
+  const readArtifact = registry.readProjectRunArtifact as (
+    runId: string,
+    name: string,
+  ) => Promise<string>;
+  const exportArtifact = registry.exportProjectRunArtifact as (
+    runId: string,
+    name: string,
+  ) => Promise<string | null>;
+
+  return {
+    kind: "tauri",
+    missing: [],
+    reason: null,
+    async getConfig() {
+      const view = await getConfig();
+      return view ? toProjectRunConfig(view) : null;
+    },
+    async selectInput(parameter) {
+      const view = await selectInput(parameter);
+      return view
+        ? {
+            value: view.value,
+            fileName: view.file_name,
+            sha256: view.sha256,
+            size: view.size ?? 0,
+          }
+        : null;
+    },
+    async startRun({ parameters, onEvent }) {
+      const channel = new Channel<EventView_Serialize>();
+      channel.onmessage = (event) => onEvent(toExperimentEvent(event));
+      return toExperimentRun(await startRun(parameters, channel));
+    },
+    async getRun(runId) {
+      return toExperimentRun(await getRun(runId));
+    },
+    async listRuns() {
+      return (await listRuns()).map(toExperimentRun);
+    },
+    async cancelRun(runId) {
+      await cancelRun(runId);
+    },
+    async getEvents(runId, after) {
+      return (await getEvents(runId, after)).map(toExperimentEvent);
+    },
+    async listArtifacts(runId) {
+      return (await listArtifacts(runId)).map(toExperimentArtifact);
+    },
+    async getMetrics(runId) {
+      return (await getMetrics(runId)).map((metric) => ({
+        name: metric.name,
+        value: metric.value,
+      }));
+    },
+    readLog(runId, stream) {
+      return readLog(runId, stream);
+    },
+    readArtifact(runId, name) {
+      return readArtifact(runId, name);
+    },
+    exportArtifact(runId, name) {
+      return exportArtifact(runId, name);
+    },
+  };
+}
+
+export function createUnavailableProjectRunAdapter(
+  missing: string[] = [...PROJECT_RUN_COMMANDS],
+): ProjectRunAdapter {
+  const reason =
+    "当前后端只提供插件运行协议，没有项目 experiments/ 的运行配置、参数 schema、运行记录和产物接口。";
+  const reject = () => Promise.reject(new Error(reason));
+  return {
+    kind: "unavailable",
+    missing: [...missing],
+    reason,
+    getConfig: reject,
+    selectInput: reject,
+    startRun: reject,
+    getRun: reject,
+    listRuns: reject,
+    cancelRun: reject,
+    getEvents: reject,
+    listArtifacts: reject,
+    getMetrics: reject,
+    readLog: reject,
+    readArtifact: reject,
+    exportArtifact: reject,
+  };
+}
+
+function toProjectRunConfig(view: ProjectRunConfigView): ProjectRunConfig {
+  return {
+    experimentId: view.experiment_id,
+    experimentName: view.experiment_name,
+    runnerKind: view.runner_kind,
+    entry: view.entry,
+    timeoutSeconds: view.timeout_seconds,
+    parameters: view.parameters.map(toExperimentParameter),
+    outputs: view.outputs.map((output) => ({
+      name: output.name,
+      format: output.format,
+    })),
+  };
+}
+
+function toExperimentRun(view: RunView_Serialize): ExperimentRun {
+  return {
+    id: view.id,
+    status: normalizeStatus(view.status),
+    validationStatus: view.validation_status,
+    parametersJson: view.parameters,
+    environmentJson: view.environment,
+    runDir: view.run_dir,
+    revision: view.revision,
+    revisionKind: view.revision_kind,
+    dirty: view.dirty,
+    exitCode: view.exit_code,
+    error: view.error,
+    createdAt: view.created_at,
+    startedAt: view.started_at,
+    finishedAt: view.finished_at,
+  };
+}
+
+function normalizeStatus(status: string): RunStatus {
+  switch (status) {
+    case "queued":
+    case "running":
+    case "succeeded":
+    case "failed":
+    case "canceled":
+    case "interrupted":
+      return status;
+    default:
+      return "unknown";
+  }
+}
+
+function toExperimentEvent(view: EventView_Serialize): ExperimentEvent {
+  return {
+    seq: view.seq,
+    ts: view.ts,
+    type: view.event_type,
+    progress: view.progress,
+    message: view.message,
+  };
+}
+
+function toExperimentArtifact(view: ArtifactView): ExperimentArtifact {
+  return {
+    name: view.name,
+    path: view.path,
+    size: view.size ?? 0,
+    sha256: view.sha256,
+  };
+}
