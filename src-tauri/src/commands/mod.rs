@@ -408,6 +408,15 @@ pub fn update_agent_runtime(
 
 #[tauri::command]
 #[specta::specta]
+pub fn update_agent_permission(
+    state: tauri::State<'_, AppState>,
+    permission: String,
+) -> CommandResult<SettingsView> {
+    cmd(settings::update_agent_permission(&state, permission))
+}
+
+#[tauri::command]
+#[specta::specta]
 pub fn list_local_agents() -> Vec<LocalAgentView> {
     agent::list_local_agents()
 }

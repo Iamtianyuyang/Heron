@@ -25,6 +25,8 @@ struct StoredConfig {
     #[serde(default)]
     agent_model: Option<String>,
     #[serde(default)]
+    agent_permission: Option<String>,
+    #[serde(default)]
     recent_projects: Vec<RecentProject>,
 }
 
@@ -328,6 +330,22 @@ impl AppState {
             .and_then(|config| config.agent_model.clone())
     }
 
+    pub fn agent_permission(&self) -> String {
+        self.config
+            .lock()
+            .ok()
+            .and_then(|config| config.agent_permission.clone())
+            .unwrap_or_else(|| "ask".to_string())
+    }
+
+    pub fn set_agent_permission(&self, permission: String) -> Result<(), String> {
+        let permission = permission.trim().to_ascii_lowercase();
+        if !matches!(permission.as_str(), "ask" | "auto" | "readonly") {
+            return Err(format!("暂不支持的权限设置: {permission}"));
+        }
+        self.update_config(|config| config.agent_permission = Some(permission))
+    }
+
     pub fn set_agent_runtime(&self, runtime: String) -> Result<(), String> {
         let runtime = runtime.trim().to_ascii_lowercase();
         if !matches!(
@@ -533,11 +551,15 @@ mod tests {
             .set_agent(None, Vec::new(), Some("test-model".to_string()))
             .unwrap();
         assert_eq!(state.agent_model().as_deref(), Some("test-model"));
+        state.set_agent_permission("auto".to_string()).unwrap();
+        assert_eq!(state.agent_permission(), "auto");
+        assert!(state.set_agent_permission("unknown".to_string()).is_err());
         assert!(state.set_agent_runtime("unknown".to_string()).is_err());
         drop(state);
 
         let state = open_state(&data);
         assert_eq!(state.agent_runtime(), "pi");
         assert_eq!(state.agent_model().as_deref(), Some("test-model"));
+        assert_eq!(state.agent_permission(), "auto");
     }
 }

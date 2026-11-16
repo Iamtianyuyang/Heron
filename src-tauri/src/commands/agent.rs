@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use heron_agent::{agent_command, Runtime, SessionRequest};
+use heron_agent::{agent_command, PermissionPolicy, Runtime, SessionRequest};
 
 use crate::commands::plugins::discover;
 use crate::state::AppState;
@@ -107,6 +107,8 @@ pub async fn list_models(
                 prompt: String::new(),
                 timeout_secs: 30,
                 model: None,
+                permission: PermissionPolicy::parse(&state.agent_permission())
+                    .unwrap_or(PermissionPolicy::Ask),
             })
             .await?
             .into_iter()
@@ -529,6 +531,8 @@ async fn run_at_with(
             prompt: prompt.to_string(),
             timeout_secs,
             model,
+            permission: PermissionPolicy::parse(&state.agent_permission())
+                .unwrap_or(PermissionPolicy::Ask),
         },
         std::sync::Arc::new(move |kind, value| {
             if let Some(channel) = &on_event {

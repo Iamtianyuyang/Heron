@@ -14,6 +14,7 @@ use agent_client_protocol::v1::schema::{
     SessionConfigOptionCategory, SessionConfigSelectOptions, SessionNotification, SessionUpdate,
     SetSessionConfigOptionRequest, TextContent,
 };
+use agent_client_protocol::v1::schema::{PermissionOption, PermissionOptionKind};
 use agent_client_protocol::v1::ConnectionTo;
 use agent_client_protocol::{AcpAgent, AcpAgentConfig, Agent, Client};
 
@@ -24,7 +25,7 @@ mod native;
 mod session;
 pub use detect::{detect_local_agents, LocalAgent};
 pub use launch::{agent_command, is_batch_program, resolve_acp_program, resolve_node_shim};
-pub use session::{run_session, Runtime, SessionOutcome, SessionRequest};
+pub use session::{run_session, PermissionPolicy, Runtime, SessionOutcome, SessionRequest};
 
 #[derive(Debug, Clone)]
 pub struct AcpRequest {
@@ -34,6 +35,7 @@ pub struct AcpRequest {
     pub prompt: String,
     pub timeout_secs: u64,
     pub model: Option<String>,
+    pub permission: PermissionPolicy,
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
@@ -152,6 +154,7 @@ pub async fn run_prompt(
     let cwd = request.cwd.clone();
     let cancel_session = cancel.clone();
     let model = request.model.clone();
+    let permission_policy = request.permission;
 
     let run = Client
         .v1()
@@ -204,14 +207,48 @@ pub async fn run_prompt(
                         })
                     })
                     .collect();
-                let decision = permissions
-                    .ask(
-                        title.clone(),
-                        options,
-                        &permission_events,
-                        &permission_cancel,
-                    )
-                    .await;
+                let decision = match permission_policy {
+                    PermissionPolicy::Ask => {
+                        permissions
+                            .ask(
+                                title.clone(),
+                                options,
+                                &permission_events,
+                                &permission_cancel,
+                            )
+                            .await
+                    }
+                    PermissionPolicy::Auto => match permission_option(&request.options, true) {
+                        Some(option_id) => Some(option_id),
+                        None => {
+                            permissions
+                                .ask(
+                                    title.clone(),
+                                    options,
+                                    &permission_events,
+                                    &permission_cancel,
+                                )
+                                .await
+                        }
+                    },
+                    PermissionPolicy::ReadOnly => permission_option(&request.options, false),
+                };
+                let auto_decided = permission_policy != PermissionPolicy::Ask
+                    && (decision.is_some() || permission_policy == PermissionPolicy::ReadOnly);
+                let selected_reject = decision
+                    .as_deref()
+                    .and_then(|option_id| {
+                        request
+                            .options
+                            .iter()
+                            .find(|option| option.option_id.0.as_ref() == option_id)
+                    })
+                    .is_some_and(|option| {
+                        matches!(
+                            option.kind,
+                            PermissionOptionKind::RejectOnce | PermissionOptionKind::RejectAlways
+                        )
+                    });
                 let outcome = decision
                     .map(|option_id| {
                         RequestPermissionOutcome::Selected(SelectedPermissionOutcome::new(
@@ -219,7 +256,7 @@ pub async fn run_prompt(
                         ))
                     })
                     .unwrap_or(RequestPermissionOutcome::Cancelled);
-                let notice = if outcome == RequestPermissionOutcome::Cancelled {
+                let notice = if outcome == RequestPermissionOutcome::Cancelled || selected_reject {
                     format!("已拒绝权限请求：{title}")
                 } else {
                     format!("已授权权限请求：{title}")
@@ -227,6 +264,19 @@ pub async fn run_prompt(
                 request_event("notice", &notice);
                 if let Ok(mut buffer) = notices_request.lock() {
                     buffer.push(notice);
+                }
+                if auto_decided {
+                    let policy_notice = match permission_policy {
+                        PermissionPolicy::Auto => format!("权限设置：自动允许 {title}"),
+                        PermissionPolicy::ReadOnly => format!("权限设置：只读拒绝 {title}"),
+                        PermissionPolicy::Ask => String::new(),
+                    };
+                    if !policy_notice.is_empty() {
+                        request_event("notice", &policy_notice);
+                        if let Ok(mut buffer) = notices_request.lock() {
+                            buffer.push(policy_notice);
+                        }
+                    }
                 }
                 responder.respond(RequestPermissionResponse::new(outcome))
             },
@@ -344,6 +394,24 @@ fn content_text(chunk: &ContentChunk) -> Option<String> {
         ContentBlock::Text(text) => Some(text.text.clone()),
         _ => None,
     }
+}
+
+fn permission_option(options: &[PermissionOption], allow: bool) -> Option<String> {
+    let preferred = if allow {
+        PermissionOptionKind::AllowOnce
+    } else {
+        PermissionOptionKind::RejectOnce
+    };
+    let fallback = if allow {
+        PermissionOptionKind::AllowAlways
+    } else {
+        PermissionOptionKind::RejectAlways
+    };
+    options
+        .iter()
+        .find(|option| option.kind == preferred)
+        .or_else(|| options.iter().find(|option| option.kind == fallback))
+        .map(|option| option.option_id.0.to_string())
 }
 
 fn model_option(options: Option<&Vec<SessionConfigOption>>) -> Option<&SessionConfigOption> {
@@ -478,6 +546,7 @@ mod tests {
                 prompt: "wait for cancel".to_string(),
                 timeout_secs: 15,
                 model: None,
+                permission: PermissionPolicy::Ask,
             },
             Arc::new(move |kind, _| {
                 if kind == "text" {
@@ -508,6 +577,7 @@ mod tests {
                 prompt: "ignore cancel".to_string(),
                 timeout_secs: 15,
                 model: None,
+                permission: PermissionPolicy::Ask,
             },
             Arc::new(move |kind, _| {
                 if kind == "text" {
@@ -536,6 +606,7 @@ mod tests {
                 prompt: "ask permission".to_string(),
                 timeout_secs: 15,
                 model: None,
+                permission: PermissionPolicy::Ask,
             },
             Arc::new(move |kind, value| {
                 if kind == "permission" {
@@ -574,6 +645,7 @@ mod tests {
                 prompt: "ask permission".to_string(),
                 timeout_secs: 15,
                 model: None,
+                permission: PermissionPolicy::Ask,
             },
             Arc::new(|_, _| {}),
             Arc::new(AtomicBool::new(false)),
@@ -586,6 +658,79 @@ mod tests {
             .notices
             .iter()
             .any(|notice| notice.contains("已拒绝")));
+    }
+
+    #[tokio::test]
+    async fn auto_permission_policy_approves_without_a_user_decision() {
+        let temp = tempfile::tempdir().unwrap();
+        let script = temp.path().join("fake_acp_agent.py");
+        std::fs::write(&script, FAKE).unwrap();
+        let events = Arc::new(Mutex::new(Vec::<String>::new()));
+        let sink = events.clone();
+        let outcome = run_prompt(
+            AcpRequest {
+                program: python(),
+                args: vec![script.display().to_string()],
+                cwd: temp.path().to_path_buf(),
+                prompt: "ask permission".to_string(),
+                timeout_secs: 15,
+                model: None,
+                permission: PermissionPolicy::Auto,
+            },
+            Arc::new(move |kind, value| {
+                sink.lock().unwrap().push(format!("{kind}:{value}"));
+            }),
+            Arc::new(AtomicBool::new(false)),
+            PermissionBroker::default(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(outcome.text, "permission: allow_once");
+        assert!(outcome
+            .notices
+            .iter()
+            .any(|notice| notice.contains("已授权权限请求")));
+        assert!(outcome
+            .notices
+            .iter()
+            .any(|notice| notice.contains("权限设置：自动允许")));
+        assert!(!events
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|event| event.starts_with("permission:")));
+    }
+
+    #[tokio::test]
+    async fn readonly_permission_policy_rejects_without_a_user_decision() {
+        let temp = tempfile::tempdir().unwrap();
+        let script = temp.path().join("fake_acp_agent.py");
+        std::fs::write(&script, FAKE).unwrap();
+        let outcome = run_prompt(
+            AcpRequest {
+                program: python(),
+                args: vec![script.display().to_string()],
+                cwd: temp.path().to_path_buf(),
+                prompt: "ask permission".to_string(),
+                timeout_secs: 15,
+                model: None,
+                permission: PermissionPolicy::ReadOnly,
+            },
+            Arc::new(|_, _| {}),
+            Arc::new(AtomicBool::new(false)),
+            PermissionBroker::default(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(outcome.text, "permission: reject_once");
+        assert!(outcome
+            .notices
+            .iter()
+            .any(|notice| notice.contains("已拒绝权限请求")));
+        assert!(outcome
+            .notices
+            .iter()
+            .any(|notice| notice.contains("权限设置：只读拒绝")));
     }
 
     #[test]
@@ -623,6 +768,7 @@ mod tests {
             prompt: "hello acp".to_string(),
             timeout_secs: 30,
             model: None,
+            permission: PermissionPolicy::Ask,
         };
         let events = Arc::new(Mutex::new(Vec::new()));
         let received = events.clone();

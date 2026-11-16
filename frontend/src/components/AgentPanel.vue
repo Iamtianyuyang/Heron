@@ -17,7 +17,7 @@ const props = defineProps<{
 }>();
 
 const agent = inject(AgentSessionKey)!;
-const { state, configured, label, runtimeLabel, context } = agent;
+const { state, configured, runtimeLabel, context } = agent;
 
 const conversation = ref<InstanceType<typeof AgentConversation> | null>(null);
 
@@ -87,6 +87,14 @@ const statusHint = computed(() => {
   }
 });
 
+const subtitle = computed(() => {
+  if (!configured.value) {
+    return "尚未配置";
+  }
+  const model = state.settings?.agentModel;
+  return `${runtimeLabel.value}${model ? ` · ${model}` : ""}`;
+});
+
 const composerPlaceholder = computed(() => {
   if (state.settingsLoading) {
     return "正在读取 Agent 设置…";
@@ -95,14 +103,6 @@ const composerPlaceholder = computed(() => {
     return "先配置本地 Agent";
   }
   return "询问当前代码、算法或实验…";
-});
-
-const composerNote = computed(() => {
-  if (!configured.value) {
-    return "未连接 · 配置后发送";
-  }
-  const model = state.settings?.agentModel;
-  return `${runtimeLabel.value}${model ? ` · ${model}` : ""} · 单轮会话 · 项目目录`;
 });
 
 const programTitle = computed(
@@ -125,151 +125,166 @@ watch(
 
 <template>
   <div class="panel agent-panel">
-    <div class="agent-head">
-      <span class="agent-name">Coding Agent</span>
+    <header class="agent-head">
+      <span class="agent-mark" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 3.5v3M12 17.5v3M3.5 12h3M17.5 12h3M6 6l2.1 2.1M15.9 15.9 18 18M18 6l-2.1 2.1M8.1 15.9 6 18" />
+          <circle cx="12" cy="12" r="2.6" />
+        </svg>
+      </span>
+      <div class="agent-identity" :title="programTitle">
+        <span class="agent-name">Coding Agent</span>
+        <span class="agent-sub">{{ subtitle }}</span>
+      </div>
       <span
         class="agent-status"
         :class="`is-${connection}`"
         role="status"
         :title="statusHint"
       >
+        <span class="agent-status-dot" aria-hidden="true" />
         {{ statusLabel }}
       </span>
-      <span class="agent-chip" :class="{ 'is-empty': !configured }" :title="programTitle">
-        {{ label }}
-      </span>
-      <span class="agent-head-spacer" />
-      <button
-        class="icon-button"
-        type="button"
-        title="Agent 设置"
-        aria-label="Agent 设置"
-        @click="agent.openSettings"
-      >
-        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <circle cx="12" cy="12" r="2.4" />
-          <path d="M12 4.5v2M12 17.5v2M4.5 12h2M17.5 12h2M6.7 6.7l1.4 1.4M15.9 15.9l1.4 1.4M17.3 6.7l-1.4 1.4M8.1 15.9l-1.4 1.4" />
-        </svg>
-      </button>
-      <button
-        class="icon-button"
-        type="button"
-        title="清空对话"
-        aria-label="清空对话"
-        :disabled="state.messages.length === 0 && !state.live"
-        @click="agent.clear"
-      >
-        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true">
-          <path d="M5 7h14M9.5 7V5.5h5V7M8 7l.7 11.5h6.6L16 7M10.5 10v5.5M13.5 10v5.5" />
-        </svg>
-      </button>
-      <button
-        class="icon-button"
-        type="button"
-        title="隐藏 Agent 面板"
-        aria-label="隐藏 Agent 面板"
-        @click="hidePanel"
-      >
-        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <path d="M5 12h14M13 6l6 6-6 6" />
-        </svg>
-      </button>
-    </div>
+      <div class="agent-actions">
+        <button
+          class="icon-button"
+          type="button"
+          title="Agent 设置"
+          aria-label="Agent 设置"
+          @click="agent.openSettings"
+        >
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="2.4" />
+            <path d="M12 4.5v2M12 17.5v2M4.5 12h2M17.5 12h2M6.7 6.7l1.4 1.4M15.9 15.9l1.4 1.4M17.3 6.7l-1.4 1.4M8.1 15.9l-1.4 1.4" />
+          </svg>
+        </button>
+        <button
+          class="icon-button"
+          type="button"
+          title="清空对话"
+          aria-label="清空对话"
+          :disabled="state.messages.length === 0 && !state.live"
+          @click="agent.clear"
+        >
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true">
+            <path d="M5 7h14M9.5 7V5.5h5V7M8 7l.7 11.5h6.6L16 7M10.5 10v5.5M13.5 10v5.5" />
+          </svg>
+        </button>
+        <button
+          class="icon-button"
+          type="button"
+          title="隐藏 Agent 面板"
+          aria-label="隐藏 Agent 面板"
+          @click="hidePanel"
+        >
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M5 12h14M13 6l6 6-6 6" />
+          </svg>
+        </button>
+      </div>
+    </header>
 
     <AgentContextBar :context="context" />
 
-    <AgentConversation ref="conversation">
-      <div v-if="state.messages.length === 0 && !state.live" class="agent-empty">
-        <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <path d="M4.75 5.75h14.5v9.5h-8.1L6.4 18.4v-3.15H4.75z" />
-          <path d="M8.5 9.5h.01M12 9.5h.01M15.5 9.5h.01" stroke-width="2.2" />
-        </svg>
-        <template v-if="state.settingsLoading">
-          <p>正在读取 Agent 设置…</p>
-        </template>
-        <template v-else-if="!configured">
-          <h2>未连接 Coding Agent</h2>
-          <p>
-            还没有配置本地 Agent。配置程序与参数后，Agent 会在打开的项目目录内运行；未配置时不会产生任何回复。
-          </p>
-          <button class="secondary-button" type="button" @click="agent.openSettings">
-            配置本地 Agent
-          </button>
-        </template>
-        <template v-else>
-          <h2>基于当前科研上下文提问</h2>
-          <p>
-            Agent 会收到当前项目、文件、选中范围和打开的理论文档。解释只是协助，不是验证结论；只有源码、测试和运行记录能作为证据。
-          </p>
-          <div class="agent-suggestions">
-            <button
-              class="suggestion"
-              type="button"
-              @click="state.prompt = '解释当前选区在求解器中的作用，以及它依赖的数学原理。'"
-            >
-              解释当前选区
+    <div class="agent-chat">
+      <AgentConversation ref="conversation">
+        <div v-if="state.messages.length === 0 && !state.live" class="agent-empty">
+          <span class="agent-empty-mark" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M4.75 5.75h14.5v9.5h-8.1L6.4 18.4v-3.15H4.75z" />
+              <path d="M8.5 9.5h.01M12 9.5h.01M15.5 9.5h.01" stroke-width="2.2" />
+            </svg>
+          </span>
+          <template v-if="state.settingsLoading">
+            <h2>正在读取 Agent 设置…</h2>
+          </template>
+          <template v-else-if="!configured">
+            <h2>未连接 Coding Agent</h2>
+            <p>
+              配置本地 Agent 后，消息会在打开的项目目录内运行。未配置时不会产生任何回复。
+            </p>
+            <button class="primary-button agent-empty-action" type="button" @click="agent.openSettings">
+              配置本地 Agent
             </button>
-            <button
-              class="suggestion"
-              type="button"
-              @click="state.prompt = '指出当前实现与理论文档可能不一致的地方，并说明哪部分尚未验证。'"
-            >
-              对照理论文档
+          </template>
+          <template v-else>
+            <h2>问当前代码、算法或实验</h2>
+            <p>
+              Agent 会收到当前项目、文件、选中范围和打开的理论文档。解释是协助，不是验证结论。
+            </p>
+            <div class="agent-suggestions">
+              <button
+                class="suggestion"
+                type="button"
+                @click="state.prompt = '解释当前选区在求解器中的作用，以及它依赖的数学原理。'"
+              >
+                解释当前选区
+              </button>
+              <button
+                class="suggestion"
+                type="button"
+                @click="state.prompt = '指出当前实现与理论文档可能不一致的地方，并说明哪部分尚未验证。'"
+              >
+                对照理论文档
+              </button>
+            </div>
+          </template>
+        </div>
+
+        <AgentMessage
+          v-for="message in state.messages"
+          :key="message.id"
+          :role="message.role"
+          :text="message.text"
+          :blocks="message.blocks"
+        />
+
+        <AgentMessage
+          v-if="state.live"
+          role="agent"
+          :text="state.live.text"
+          :blocks="state.live.blocks"
+          streaming
+        />
+
+        <AgentConfirmation
+          v-if="state.permission"
+          :request="state.permission"
+          :busy="state.permissionBusy"
+          @respond="agent.respond"
+        />
+
+        <div v-if="state.error" class="agent-failure" role="alert">
+          <div class="agent-failure-head">
+            {{ state.sendFailed ? "连接失败" : "Agent 错误" }}
+          </div>
+          <p>{{ state.error }}</p>
+          <div class="agent-failure-actions">
+            <button class="secondary-button is-small" type="button" @click="agent.dismissError">
+              关闭
+            </button>
+            <button class="secondary-button is-small" type="button" @click="agent.openSettings">
+              检查设置
             </button>
           </div>
-          <p class="agent-small-note">
-            工具调用与授权请求会出现在对话中；参数和输出只在适配器实际提供时显示。
-          </p>
-        </template>
-      </div>
-
-      <AgentMessage
-        v-for="message in state.messages"
-        :key="message.id"
-        :role="message.role"
-        :text="message.text"
-        :blocks="message.blocks"
-      />
-
-      <AgentMessage
-        v-if="state.live"
-        role="agent"
-        :text="state.live.text"
-        :blocks="state.live.blocks"
-        streaming
-      />
-
-      <AgentConfirmation
-        v-if="state.permission"
-        :request="state.permission"
-        :busy="state.permissionBusy"
-        @respond="agent.respond"
-      />
-
-      <div v-if="state.error" class="agent-failure" role="alert">
-        <div class="agent-failure-head">
-          {{ state.sendFailed ? "连接失败" : "Agent 错误" }}
         </div>
-        <p>{{ state.error }}</p>
-        <div class="agent-failure-actions">
-          <button class="secondary-button is-small" type="button" @click="agent.dismissError">
-            关闭
-          </button>
-          <button class="secondary-button is-small" type="button" @click="agent.openSettings">
-            检查设置
-          </button>
-        </div>
-      </div>
-    </AgentConversation>
+      </AgentConversation>
+    </div>
 
     <AgentPromptInput
       v-model="state.prompt"
       :disabled="!configured || state.settingsLoading"
       :running="state.running"
       :placeholder="composerPlaceholder"
-      :note="composerNote"
+      :runtime-label="runtimeLabel"
+      :model-label="state.settings?.agentModel ?? ''"
+      :permission="state.settings?.agentPermission ?? 'ask'"
+      :permission-busy="state.permissionSaving"
+      :configured="configured"
       @send="agent.send"
       @stop="agent.stop"
+      @open-settings="agent.openSettings"
+      @update-permission="agent.setPermission"
     />
 
     <AgentSettingsDialog v-if="state.settingsOpen" />
@@ -278,99 +293,207 @@ watch(
 
 <style scoped>
 .agent-head {
-  gap: 5px;
-  padding: 0 6px 0 9px;
+  flex: none;
+  height: 50px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 8px 0 10px;
+  border-bottom: 1px solid var(--line);
+  background: var(--canvas);
 }
 
-.agent-status {
+.agent-mark {
   flex: none;
-  max-width: 84px;
+  width: 24px;
+  height: 24px;
+  display: grid;
+  place-items: center;
+  border: 1px solid var(--accent-line);
+  border-radius: 7px;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.agent-identity {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  line-height: 1.15;
+}
+
+.agent-name {
+  display: block;
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 650;
+  white-space: nowrap;
+}
+
+.agent-sub {
+  max-width: 150px;
   overflow: hidden;
-  padding: 1px 5px;
-  border: 1px solid var(--line);
-  border-radius: 3px;
-  background: var(--shell);
   color: var(--muted);
-  font: 8.5px var(--mono);
+  font: 9.5px var(--mono);
   white-space: nowrap;
   text-overflow: ellipsis;
 }
 
+.agent-status {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 9.5px;
+  white-space: nowrap;
+}
+
+.agent-status-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--faint);
+}
+
+.agent-status.is-ready .agent-status-dot {
+  background: var(--line-strong);
+}
+
 .agent-status.is-connected {
-  border-color: var(--accent-line);
-  background: var(--accent-soft);
   color: var(--accent);
 }
 
-.agent-status.is-ready {
-  border-color: var(--line-strong);
-  background: var(--canvas);
-  color: var(--body);
+.agent-status.is-connected .agent-status-dot,
+.agent-status.is-running .agent-status-dot {
+  background: var(--accent);
 }
 
 .agent-status.is-running {
+  color: var(--accent);
+}
+
+.agent-status.is-running .agent-status-dot {
+  animation: agent-pulse 1.4s ease-in-out infinite;
+}
+
+.agent-status.is-permission,
+.agent-status.is-failed {
+  color: var(--danger);
+}
+
+.agent-status.is-permission .agent-status-dot,
+.agent-status.is-failed .agent-status-dot {
+  background: var(--danger);
+}
+
+.agent-actions {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 1px;
+}
+
+.agent-actions .icon-button {
+  width: 24px;
+  height: 24px;
+}
+
+.agent-chat {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  background: var(--canvas);
+}
+
+.agent-empty {
+  min-height: 260px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 24px 18px;
+  text-align: center;
+}
+
+.agent-empty-mark {
+  width: 36px;
+  height: 36px;
+  display: grid;
+  place-items: center;
+  margin-bottom: 10px;
+  border: 1px solid var(--accent-line);
+  border-radius: 10px;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.agent-empty h2 {
+  margin: 0 0 6px;
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 650;
+}
+
+.agent-empty p {
+  max-width: 280px;
+  margin: 0;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.6;
+}
+
+.agent-empty-action {
+  margin-top: 12px;
+}
+
+.agent-suggestions {
+  width: 100%;
+  display: grid;
+  gap: 6px;
+  margin-top: 16px;
+}
+
+.suggestion {
+  width: 100%;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--canvas);
+  color: var(--body);
+  font-size: 11px;
+  text-align: left;
+  transition:
+    border-color 120ms ease-out,
+    background-color 120ms ease-out;
+}
+
+.suggestion:hover {
   border-color: var(--accent-line);
   background: var(--accent-soft);
   color: var(--accent);
 }
 
-.agent-status.is-running::before {
-  content: "";
-  display: inline-block;
-  width: 4px;
-  height: 4px;
-  margin-right: 3px;
-  border-radius: 50%;
-  background: var(--accent);
-  vertical-align: 1px;
-}
-
-.agent-status.is-permission {
-  border-color: #e3c9c3;
-  background: #fbf0ee;
-  color: var(--danger);
-}
-
-.agent-status.is-failed {
-  border-color: #ecd7d2;
-  background: var(--danger-soft);
-  color: var(--danger);
-}
-
-.agent-status.is-unconfigured {
-  border-color: var(--line);
-  background: var(--shell);
-  color: var(--muted);
-}
-
-.agent-head .agent-chip {
-  min-width: 0;
-  flex-shrink: 1;
-}
-
-.agent-head .icon-button {
-  width: 26px;
-  height: 26px;
-}
-
 .agent-failure {
-  margin: 8px 0;
-  padding: 7px 8px;
+  margin: 10px 0;
+  padding: 9px 10px;
   border: 1px solid #ecd7d2;
-  border-radius: 5px;
+  border-radius: 8px;
   background: var(--danger-soft);
 }
 
 .agent-failure-head {
   color: var(--danger);
-  font-size: 10.5px;
+  font-size: 11px;
   font-weight: 650;
 }
 
 .agent-failure p {
-  margin: 4px 0 6px;
+  margin: 5px 0 8px;
   color: var(--danger);
-  font-size: 10px;
+  font-size: 10.5px;
   line-height: 1.5;
   overflow-wrap: anywhere;
 }
@@ -378,6 +501,18 @@ watch(
 .agent-failure-actions {
   display: flex;
   justify-content: flex-end;
-  gap: 5px;
+  gap: 6px;
+}
+
+@keyframes agent-pulse {
+  50% {
+    opacity: 0.35;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .agent-status.is-running .agent-status-dot {
+    animation: none;
+  }
 }
 </style>

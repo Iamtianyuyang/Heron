@@ -1,5 +1,4 @@
 <script setup lang="ts">
-// Message layout follows shadcn-vue AI Elements Message / MessageContent.
 import { computed } from "vue";
 import { renderAgentMarkdown } from "../../lib/markdown";
 import type { AgentBlock } from "../../composables/agentTranscript";
@@ -30,7 +29,6 @@ const streamingLabel = computed(() =>
       <p class="message-text">{{ text }}</p>
     </template>
     <template v-else>
-      <span class="message-role">AGENT</span>
       <template v-for="(item, index) in renderedBlocks" :key="index">
         <div
           v-if="item.block.type === 'text'"
@@ -42,7 +40,7 @@ const streamingLabel = computed(() =>
           class="agent-notice"
           :class="{ 'is-error': item.block.error }"
         >
-          <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
             <circle cx="12" cy="12" r="8.5" />
             <path d="M12 8v4.5M12 15.6h.01" />
           </svg>
@@ -59,27 +57,93 @@ const streamingLabel = computed(() =>
 </template>
 
 <style scoped>
+.agent-message {
+  margin: 0 0 14px;
+  font-size: 12.5px;
+  line-height: 1.68;
+}
+
+.agent-message.is-user {
+  max-width: 92%;
+  margin-left: auto;
+  padding: 8px 11px;
+  border: 0;
+  border-radius: 12px;
+  background: var(--accent-soft);
+  color: #233f4d;
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.agent-message.is-agent {
+  padding: 0 1px;
+  color: var(--body);
+}
+
+.message-text {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 .agent-markdown {
   min-width: 0;
   max-width: 100%;
   overflow-wrap: anywhere;
 }
 
-.agent-markdown :deep(h1) {
-  font-size: 15px;
+.agent-markdown :deep(p) {
+  margin: 0 0 8px;
 }
 
-.agent-markdown :deep(h2) {
-  font-size: 13px;
+.agent-markdown :deep(p:last-child) {
+  margin-bottom: 0;
+}
+
+.agent-markdown :deep(h1) {
+  margin: 2px 0 7px;
+  font-size: 14px;
+}
+
+.agent-markdown :deep(h2),
+.agent-markdown :deep(h3) {
+  margin: 10px 0 5px;
+  font-size: 12.5px;
+}
+
+.agent-markdown :deep(ul),
+.agent-markdown :deep(ol) {
+  margin: 4px 0 8px;
+  padding-left: 18px;
+}
+
+.agent-markdown :deep(li) {
+  margin: 2px 0;
+}
+
+.agent-markdown :deep(code) {
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: var(--shell);
+  font: 10.5px/1.5 var(--mono);
+  overflow-wrap: anywhere;
 }
 
 .agent-markdown :deep(pre) {
   max-width: 100%;
-  font-size: 10px;
+  margin: 6px 0 9px;
+  padding: 8px 9px;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--shell);
+  font: 10px/1.55 var(--mono);
 }
 
-.agent-markdown :deep(code) {
-  overflow-wrap: anywhere;
+.agent-markdown :deep(pre code) {
+  padding: 0;
+  background: transparent;
+  font: inherit;
 }
 
 .agent-markdown :deep(table) {
@@ -93,32 +157,29 @@ const streamingLabel = computed(() =>
   height: auto;
 }
 
-.agent-markdown > :last-child {
-  margin-bottom: 0;
-}
-
 .agent-notice {
   display: flex;
   align-items: flex-start;
   gap: 5px;
-  margin: 4px 0 7px;
-  padding: 4px 6px;
-  border: 1px solid var(--line);
-  border-radius: 4px;
+  margin: 6px 0 10px;
+  padding: 5px 8px;
+  border: 0;
+  border-radius: 6px;
   background: var(--shell);
   color: var(--muted);
-  font-size: 10px;
-  line-height: 1.45;
+  font-size: 10.5px;
+  line-height: 1.5;
   overflow-wrap: anywhere;
 }
 
 .agent-notice svg {
   flex: none;
-  margin-top: 1px;
+  margin-top: 2px;
+  color: var(--faint);
 }
 
 .agent-notice.is-error {
-  border-color: #ecd7d2;
+  border: 0;
   background: var(--danger-soft);
   color: var(--danger);
 }
@@ -126,7 +187,23 @@ const streamingLabel = computed(() =>
 .agent-streaming {
   margin: 2px 0 0;
   color: var(--muted);
-  font-size: 10px;
+  font-size: 10.5px;
+}
+
+.stream-caret {
+  display: inline-block;
+  width: 4px;
+  height: 11px;
+  margin-left: 2px;
+  background: var(--accent);
+  vertical-align: -1px;
+  animation: agent-blink 1.1s steps(2, start) infinite;
+}
+
+@keyframes agent-blink {
+  50% {
+    opacity: 0;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

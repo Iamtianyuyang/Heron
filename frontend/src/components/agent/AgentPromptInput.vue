@@ -1,6 +1,4 @@
 <script setup lang="ts">
-// Prompt input follows shadcn-vue AI Elements PromptInput: Enter sends,
-// Shift+Enter inserts a newline, and Stop replaces Send while running.
 import { nextTick, ref, watch } from "vue";
 
 const props = defineProps<{
@@ -8,17 +6,23 @@ const props = defineProps<{
   disabled: boolean;
   running: boolean;
   placeholder: string;
-  note: string;
+  runtimeLabel: string;
+  modelLabel: string;
+  permission: string;
+  permissionBusy: boolean;
+  configured: boolean;
 }>();
 
 const emit = defineEmits<{
   "update:modelValue": [value: string];
   send: [];
   stop: [];
+  "open-settings": [];
+  "update-permission": [permission: string];
 }>();
 
 const host = ref<HTMLTextAreaElement | null>(null);
-const maxHeight = 132;
+const maxHeight = 140;
 
 function resize() {
   const element = host.value;
@@ -44,6 +48,13 @@ function onKeydown(event: KeyboardEvent) {
   }
 }
 
+function onPermissionChange(event: Event) {
+  emit(
+    "update-permission",
+    (event.target as HTMLSelectElement).value,
+  );
+}
+
 watch(
   () => props.modelValue,
   () => {
@@ -66,11 +77,58 @@ watch(
       @keydown="onKeydown"
     />
     <div class="agent-prompt-foot">
-      <span class="agent-prompt-note" :title="note">{{ note }}</span>
-      <span class="agent-prompt-hint">Enter 发送 · Shift+Enter 换行</span>
+      <label
+        class="agent-permission"
+        :class="`is-${permission}`"
+        :title="
+          permission === 'auto'
+            ? '自动允许 ACP 工具请求；Claude 自动接受编辑；Codex/Pi 使用自身默认'
+            : permission === 'readonly'
+              ? '拒绝 ACP 工具请求；Codex 只读沙箱；Claude 计划模式；Pi 禁用工具'
+              : '逐一确认 ACP 权限请求；本机运行时使用自身默认权限'
+        "
+      >
+        <span class="agent-permission-label">权限</span>
+        <select
+          :value="permission"
+          :disabled="permissionBusy"
+          aria-label="Agent 权限设置"
+          @change="onPermissionChange"
+        >
+          <option value="ask">询问</option>
+          <option value="auto">自动</option>
+          <option value="readonly">只读</option>
+        </select>
+        <svg viewBox="0 0 24 24" width="9" height="9" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="m6 9 6 6 6-6" />
+        </svg>
+      </label>
+      <button
+        v-if="configured"
+        class="agent-model"
+        type="button"
+        :title="`${runtimeLabel} · ${modelLabel || '默认模型'} · 修改模型与运行时`"
+        @click="emit('open-settings')"
+      >
+        <span class="agent-model-dot" aria-hidden="true" />
+        <span class="agent-model-name">{{ modelLabel || "默认模型" }}</span>
+        <span class="agent-model-runtime">{{ runtimeLabel }}</span>
+        <svg viewBox="0 0 24 24" width="10" height="10" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="m6 9 6 6 6-6" />
+        </svg>
+      </button>
+      <button
+        v-else
+        class="agent-model is-empty"
+        type="button"
+        @click="emit('open-settings')"
+      >
+        配置本地 Agent
+      </button>
+      <span class="agent-prompt-spacer" />
       <button
         v-if="running"
-        class="secondary-button is-small"
+        class="secondary-button is-small agent-stop"
         type="button"
         @click="emit('stop')"
       >
@@ -84,7 +142,7 @@ watch(
         title="发送消息"
         aria-label="发送消息"
       >
-        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <path d="M12 19V5M6.5 10.5 12 5l5.5 5.5" />
         </svg>
       </button>
@@ -95,30 +153,36 @@ watch(
 <style scoped>
 .agent-prompt {
   flex: none;
-  margin: 8px;
-  padding: 7px;
+  margin: 10px;
+  padding: 9px 10px 8px;
   border: 1px solid var(--line);
-  border-radius: 5px;
+  border-radius: 12px;
   background: var(--canvas);
+  box-shadow: 0 8px 24px rgba(19, 42, 49, 0.06);
+  transition:
+    border-color 120ms ease-out,
+    box-shadow 120ms ease-out;
 }
 
 .agent-prompt:focus-within {
   border-color: var(--accent-line);
-  box-shadow: 0 0 0 2px rgba(8, 70, 109, 0.06);
+  box-shadow:
+    0 0 0 3px rgba(8, 70, 109, 0.06),
+    0 8px 24px rgba(19, 42, 49, 0.06);
 }
 
 .agent-prompt-textarea {
   width: 100%;
-  min-height: 42px;
-  max-height: 132px;
+  min-height: 48px;
+  max-height: 140px;
   padding: 1px;
   border: 0;
   outline: none;
   resize: none;
   background: transparent;
   color: var(--ink);
-  font-size: 11.5px;
-  line-height: 1.55;
+  font-size: 12.5px;
+  line-height: 1.6;
 }
 
 .agent-prompt-textarea::placeholder {
@@ -133,29 +197,150 @@ watch(
   display: flex;
   align-items: center;
   gap: 6px;
-  padding-top: 5px;
-  border-top: 1px solid var(--line);
+  padding-top: 6px;
 }
 
-.agent-prompt-note {
+.agent-model {
   min-width: 0;
-  flex: 1;
+  max-width: 72%;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 7px 3px 6px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--shell);
+  color: var(--body);
+  font: 9.5px var(--mono);
+}
+
+.agent-model:hover {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.agent-model.is-empty {
+  color: var(--accent);
+  font-family: var(--sans);
+  font-size: 10px;
+}
+
+.agent-model-dot {
+  flex: none;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+.agent-model-name {
+  min-width: 0;
   overflow: hidden;
-  color: var(--muted);
-  font-size: 9px;
   white-space: nowrap;
   text-overflow: ellipsis;
 }
 
-.agent-prompt-hint {
+.agent-model-runtime {
   flex: none;
   color: var(--faint);
   font-size: 8.5px;
-  white-space: nowrap;
 }
 
-.agent-prompt-foot .secondary-button,
-.agent-prompt-foot .send-button {
+.agent-model > svg {
   flex: none;
+  color: var(--faint);
+}
+
+.agent-prompt-spacer {
+  flex: 1;
+}
+
+.agent-permission {
+  flex: none;
+  height: 22px;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--shell);
+  color: var(--muted);
+  font: 9px var(--mono);
+  cursor: pointer;
+}
+
+.agent-permission:hover {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.agent-permission-label {
+  color: var(--faint);
+  font-family: var(--sans);
+  font-size: 8.5px;
+}
+
+.agent-permission select {
+  appearance: none;
+  padding: 0 1px;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.agent-permission > svg {
+  margin-left: -1px;
+  color: var(--faint);
+}
+
+.agent-permission.is-auto {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.agent-permission.is-auto .agent-permission-label {
+  color: var(--accent);
+  opacity: 0.7;
+}
+
+.agent-permission.is-readonly {
+  color: var(--body);
+}
+
+.agent-permission select:disabled {
+  opacity: 0.6;
+}
+
+.agent-prompt-foot .secondary-button {
+  flex: none;
+}
+
+.agent-stop {
+  border-radius: 999px;
+}
+
+.send-button {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+  border: 1px solid var(--accent);
+  border-radius: 50%;
+  background: var(--accent);
+  color: #fff;
+}
+
+.send-button:hover:not(:disabled) {
+  background: var(--accent-strong);
+}
+
+.send-button:disabled {
+  border-color: var(--line);
+  background: var(--shell);
+  color: var(--faint);
 }
 </style>

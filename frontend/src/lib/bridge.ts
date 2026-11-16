@@ -23,6 +23,7 @@ function createUnavailableBridge(): Bridge {
     getSettings: () => unavailable(),
     updateSettings: () => unavailable(),
     updateAgentRuntime: () => unavailable(),
+    updateAgentPermission: () => unavailable(),
     listLocalAgents: () => unavailable(),
     listAgentModels: () => unavailable(),
     runProjectAgent: () => unavailable(),

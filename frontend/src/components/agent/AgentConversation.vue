@@ -114,7 +114,7 @@ defineExpose({ scrollToBottom });
   min-height: 0;
   overflow: auto;
   overscroll-behavior: contain;
-  padding: 10px 10px 6px;
+  padding: 14px 12px 8px;
 }
 
 .agent-conversation-content {

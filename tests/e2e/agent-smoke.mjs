@@ -80,7 +80,7 @@ export default async function run({
     "已配置",
   );
   assert.ok(
-    (await evaluate('document.querySelector(".agent-prompt-note")?.innerText ?? ""')).includes(MODEL),
+    (await evaluate('document.querySelector(".agent-model-name")?.innerText ?? "")').includes(MODEL),
     "composer note does not show the selected model",
   );
 

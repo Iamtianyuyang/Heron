@@ -12,6 +12,7 @@ pub struct SettingsView {
     pub agent_runtime: String,
     pub agent_args: Vec<String>,
     pub agent_model: Option<String>,
+    pub agent_permission: String,
     pub data_dir: String,
     pub plugins_root: String,
     pub version: String,
@@ -33,6 +34,7 @@ pub fn get(state: &AppState) -> SettingsView {
         agent_runtime: state.agent_runtime(),
         agent_args,
         agent_model: state.agent_model(),
+        agent_permission: state.agent_permission(),
         data_dir: state.data_dir.display().to_string(),
         plugins_root: state.plugins_root.display().to_string(),
         version: env!("CARGO_PKG_VERSION").to_string(),
@@ -41,6 +43,14 @@ pub fn get(state: &AppState) -> SettingsView {
 
 pub fn update_agent_runtime(state: &AppState, runtime: String) -> Result<SettingsView, String> {
     state.set_agent_runtime(runtime)?;
+    Ok(get(state))
+}
+
+pub fn update_agent_permission(
+    state: &AppState,
+    permission: String,
+) -> Result<SettingsView, String> {
+    state.set_agent_permission(permission)?;
     Ok(get(state))
 }
 

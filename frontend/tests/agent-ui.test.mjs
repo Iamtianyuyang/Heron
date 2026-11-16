@@ -354,7 +354,7 @@ test("tool card shows real events and labels missing parameters", async () => {
 
   assert.match(html, /Edit numerics\.py/);
   assert.match(html, /提议修改/);
-  assert.match(html, /×3/);
+  assert.match(html, /3 次事件/);
   assert.match(html, /已授权权限请求/);
   assert.match(html, /适配器未提供工具参数与输出/);
   assert.match(html, /src\/numerics\.py/);
@@ -423,11 +423,12 @@ test("prompt input exposes disabled and running states", async () => {
     disabled: true,
     running: false,
     placeholder: "先配置本地 Agent",
-    note: "未连接 · 配置后发送",
+    runtimeLabel: "OpenCode",
+    modelLabel: "",
+    configured: false,
   });
   assert.match(disabled, /先配置本地 Agent/);
-  assert.match(disabled, /未连接 · 配置后发送/);
-  assert.match(disabled, /Enter 发送 · Shift\+Enter 换行/);
+  assert.match(disabled, /配置本地 Agent/);
   assert.match(disabled, /class="send-button"[^>]*disabled/);
 
   const running = await render(AgentPromptInput, {
@@ -435,8 +436,12 @@ test("prompt input exposes disabled and running states", async () => {
     disabled: false,
     running: true,
     placeholder: "询问当前代码、算法或实验…",
-    note: "Kimi ACP · 单轮会话 · 项目目录",
+    runtimeLabel: "OpenCode",
+    modelLabel: "opencode/deepseek-v4.1-flash",
+    configured: true,
   });
+  assert.match(running, /opencode\/deepseek-v4\.1-flash/);
+  assert.match(running, /OpenCode/);
   assert.match(running, /停止/);
   assert.doesNotMatch(running, /class="send-button"/);
 });

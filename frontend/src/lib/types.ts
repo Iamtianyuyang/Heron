@@ -43,6 +43,7 @@ export interface AppSettings {
   agentRuntime: string;
   agentArgs: string[];
   agentModel: string | null;
+  agentPermission: string;
   dataDir: string;
   pluginsRoot: string;
   version: string;
@@ -108,6 +109,7 @@ export interface Bridge {
     agentModel: string;
   }): Promise<AppSettings>;
   updateAgentRuntime(runtime: string): Promise<AppSettings>;
+  updateAgentPermission(permission: string): Promise<AppSettings>;
   listLocalAgents(): Promise<LocalAgent[]>;
   listAgentModels(
     runtime: string,

@@ -1,7 +1,4 @@
 <script setup lang="ts">
-// Tool card follows shadcn-vue AI Elements Tool: a collapsible shell with
-// status, parameters, result, and error slots. Heron's adapter events do not
-// carry structured parameters or results yet, so absent fields are labeled.
 import { computed, defineAsyncComponent, ref, watch } from "vue";
 import type { AgentToolBlock } from "../../composables/agentTranscript";
 
@@ -30,7 +27,7 @@ const status = computed(() => {
     case "changed":
       return { label: "提议修改", tone: "accent" };
     default:
-      return { label: "工具请求", tone: "quiet" };
+      return { label: "已请求", tone: "quiet" };
   }
 });
 
@@ -76,23 +73,30 @@ watch(
       :aria-expanded="open"
       @click="open = !open"
     >
-      <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-        <path d="M14.5 6.2a4.2 4.2 0 0 0 5.3 5.3L11 20.3a2.3 2.3 0 0 1-3.3-3.3z" />
-        <path d="m13 7.7 3.3 3.3" />
-      </svg>
-      <span class="agent-tool-name" :title="block.name">{{ block.name }}</span>
+      <span class="agent-tool-icon" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M14.5 6.2a4.2 4.2 0 0 0 5.3 5.3L11 20.3a2.3 2.3 0 0 1-3.3-3.3z" />
+          <path d="m13 7.7 3.3 3.3" />
+        </svg>
+      </span>
+      <span class="agent-tool-title">
+        <span class="agent-tool-name" :title="block.name">{{ block.name }}</span>
+        <span v-if="block.events > 1" class="agent-tool-events">
+          {{ block.events }} 次事件
+        </span>
+      </span>
       <span
         class="agent-tool-status"
         :title="block.events > 1 ? `适配器报告了 ${block.events} 次工具调用事件` : status.label"
       >
-        {{ status.label }}<template v-if="block.events > 1"> ×{{ block.events }}</template>
+        {{ status.label }}
       </span>
       <svg
         class="agent-tool-chevron"
         :class="{ 'is-open': open }"
         viewBox="0 0 24 24"
-        width="12"
-        height="12"
+        width="11"
+        height="11"
         fill="none"
         stroke="currentColor"
         stroke-width="1.8"
@@ -173,11 +177,11 @@ watch(
 
 <style scoped>
 .agent-tool {
-  margin: 6px 0 8px;
-  border: 1px solid var(--line);
-  border-radius: 5px;
-  background: var(--canvas);
+  margin: 8px 0 12px;
   overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--canvas);
 }
 
 .agent-tool.is-warn {
@@ -191,64 +195,91 @@ watch(
 
 .agent-tool-head {
   width: 100%;
-  min-height: 28px;
+  min-height: 38px;
   display: flex;
   align-items: center;
-  gap: 5px;
-  padding: 4px 7px;
+  gap: 7px;
+  padding: 6px 9px;
   border: 0;
   background: transparent;
-  color: var(--accent);
   text-align: left;
 }
 
 .agent-tool-head:hover {
+  background: var(--shell);
+}
+
+.agent-tool-icon {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  display: grid;
+  place-items: center;
+  border-radius: 6px;
   background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.agent-tool.is-warn .agent-tool-icon {
+  background: #f5e8e5;
+  color: var(--danger);
+}
+
+.agent-tool.is-danger .agent-tool-icon {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.agent-tool-title {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
 }
 
 .agent-tool-name {
-  min-width: 0;
-  flex: 1;
   overflow: hidden;
   color: var(--ink);
-  font-size: 10.5px;
+  font-size: 11.5px;
   font-weight: 600;
   white-space: nowrap;
   text-overflow: ellipsis;
 }
 
+.agent-tool-events {
+  color: var(--faint);
+  font: 8.5px var(--mono);
+}
+
 .agent-tool-status {
   flex: none;
-  padding: 0 4px;
-  border: 1px solid var(--accent-line);
-  border-radius: 3px;
-  background: var(--accent-soft);
-  color: var(--accent);
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: var(--shell);
+  color: var(--muted);
   font: 8.5px var(--mono);
   white-space: nowrap;
 }
 
+.agent-tool.is-accent .agent-tool-status {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
 .agent-tool.is-warn .agent-tool-status {
-  border-color: #e3c9c3;
-  background: #fbf0ee;
+  background: #f5e8e5;
   color: var(--danger);
 }
 
 .agent-tool.is-danger .agent-tool-status {
-  border-color: #ecd7d2;
   background: var(--danger-soft);
   color: var(--danger);
 }
 
-.agent-tool.is-quiet .agent-tool-status {
-  border-color: var(--line);
-  background: var(--shell);
-  color: var(--muted);
-}
-
 .agent-tool-chevron {
   flex: none;
-  color: var(--muted);
+  color: var(--faint);
   transition: transform 140ms ease-out;
 }
 
@@ -257,34 +288,34 @@ watch(
 }
 
 .agent-tool-body {
-  padding: 6px 7px 7px;
+  padding: 9px 10px 10px;
   border-top: 1px solid var(--line);
 }
 
 .agent-tool-notes {
-  margin: 0 0 5px;
+  margin: 0 0 6px;
   padding: 0;
   list-style: none;
   color: var(--muted);
-  font-size: 9.5px;
-  line-height: 1.5;
+  font-size: 10.5px;
+  line-height: 1.55;
   overflow-wrap: anywhere;
 }
 
 .agent-tool-notes li {
-  margin: 0 0 2px;
+  margin: 0 0 3px;
 }
 
 .agent-tool-fields {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
-  gap: 3px 7px;
-  margin: 0 0 5px;
-  font-size: 9.5px;
+  gap: 4px 8px;
+  margin: 0 0 6px;
+  font-size: 10px;
 }
 
 .agent-tool-fields dt {
-  color: var(--muted);
+  color: var(--faint);
 }
 
 .agent-tool-fields dd {
@@ -295,12 +326,12 @@ watch(
 
 .agent-tool-fields pre {
   margin: 0;
-  padding: 4px 5px;
+  padding: 6px 7px;
   overflow: auto;
   border: 1px solid var(--line);
-  border-radius: 3px;
+  border-radius: 5px;
   background: var(--shell);
-  font: 9px/1.5 var(--mono);
+  font: 9.5px/1.55 var(--mono);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
@@ -310,16 +341,16 @@ watch(
 }
 
 .agent-tool-gap {
-  margin: 0 0 5px;
-  color: var(--muted);
-  font-size: 9px;
+  margin: 0 0 6px;
+  color: var(--faint);
+  font-size: 9.5px;
   line-height: 1.5;
 }
 
 .agent-tool-tabs {
   display: flex;
   overflow-x: auto;
-  margin: 0 -7px 0;
+  margin: 0 -10px;
   border-top: 1px solid var(--line);
   border-bottom: 1px solid var(--line);
 }
@@ -328,12 +359,12 @@ watch(
   flex: none;
   max-width: 210px;
   overflow: hidden;
-  padding: 4px 7px;
+  padding: 5px 9px;
   border: 0;
   border-right: 1px solid var(--line);
   background: transparent;
   color: var(--muted);
-  font: 8.5px var(--mono);
+  font: 9px var(--mono);
   white-space: nowrap;
   text-overflow: ellipsis;
 }
@@ -345,7 +376,7 @@ watch(
 }
 
 .agent-tool-diff :deep(.diff-viewer) {
-  height: 180px;
+  height: 190px;
   min-height: 140px;
 }
 
@@ -360,12 +391,12 @@ watch(
   display: flex;
   align-items: center;
   gap: 6px;
-  padding-top: 5px;
+  padding-top: 7px;
 }
 
 .agent-tool-change-foot span {
   flex: 1;
-  color: var(--muted);
-  font-size: 9px;
+  color: var(--faint);
+  font-size: 9.5px;
 }
 </style>

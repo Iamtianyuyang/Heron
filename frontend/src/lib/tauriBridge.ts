@@ -45,6 +45,7 @@ function toSettings(view: SettingsView_Serialize): AppSettings {
     agentRuntime: view.agent_runtime,
     agentArgs: view.agent_args,
     agentModel: view.agent_model,
+    agentPermission: view.agent_permission,
     dataDir: view.data_dir,
     pluginsRoot: view.plugins_root,
     version: view.version,
@@ -114,6 +115,9 @@ export function createTauriBridge(): Bridge {
     },
     async updateAgentRuntime(runtime) {
       return toSettings(await commands.updateAgentRuntime(runtime));
+    },
+    async updateAgentPermission(permission) {
+      return toSettings(await commands.updateAgentPermission(permission));
     },
     async listAgentModels(runtime, program, args) {
       return (await commands.listAgentModels(runtime, nullIfEmpty(program), args)).map(

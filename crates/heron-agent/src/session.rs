@@ -42,6 +42,39 @@ impl Runtime {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PermissionPolicy {
+    Ask,
+    Auto,
+    ReadOnly,
+}
+
+impl PermissionPolicy {
+    pub fn parse(value: &str) -> Option<Self> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "ask" => Some(Self::Ask),
+            "auto" => Some(Self::Auto),
+            "readonly" => Some(Self::ReadOnly),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Ask => "ask",
+            Self::Auto => "auto",
+            Self::ReadOnly => "readonly",
+        }
+    }
+
+    pub fn sandbox(self) -> &'static str {
+        match self {
+            Self::ReadOnly => "read-only",
+            Self::Ask | Self::Auto => "workspace-write",
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct SessionRequest {
     pub runtime: Runtime,
@@ -51,6 +84,7 @@ pub struct SessionRequest {
     pub prompt: String,
     pub timeout_secs: u64,
     pub model: Option<String>,
+    pub permission: PermissionPolicy,
 }
 
 #[derive(Debug, Clone)]
@@ -95,6 +129,7 @@ pub async fn run_session(
                     prompt: request.prompt,
                     timeout_secs: request.timeout_secs,
                     model: request.model,
+                    permission: request.permission,
                 },
                 on_event,
                 cancel,

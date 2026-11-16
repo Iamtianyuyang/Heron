@@ -173,6 +173,17 @@ fn native_args(request: &SessionRequest, claude_partial: bool) -> Vec<String> {
                 args.push("--model".into());
                 args.push(model.to_string());
             }
+            match request.permission {
+                crate::PermissionPolicy::Auto => {
+                    args.push("--permission-mode".into());
+                    args.push("acceptEdits".into());
+                }
+                crate::PermissionPolicy::ReadOnly => {
+                    args.push("--permission-mode".into());
+                    args.push("plan".into());
+                }
+                crate::PermissionPolicy::Ask => {}
+            }
             args
         }
         crate::Runtime::Pi => {
@@ -181,6 +192,9 @@ fn native_args(request: &SessionRequest, claude_partial: bool) -> Vec<String> {
             if let Some(model) = request.model.as_deref() {
                 args.push("--model".into());
                 args.push(model.to_string());
+            }
+            if request.permission == crate::PermissionPolicy::ReadOnly {
+                args.push("--no-tools".into());
             }
             args
         }
@@ -218,7 +232,7 @@ fn codex_args(request: &SessionRequest) -> Vec<String> {
         "--json".to_string(),
         "--skip-git-repo-check".to_string(),
         "--sandbox".to_string(),
-        "workspace-write".to_string(),
+        request.permission.sandbox().to_string(),
         "-C".to_string(),
         request.cwd.display().to_string(),
     ];
@@ -674,6 +688,8 @@ mod tests {
             prompt: "hello".to_string(),
             timeout_secs: 30,
             model: None,
+
+            permission: crate::PermissionPolicy::Ask,
         };
         assert_eq!(
             codex_args(&request),
@@ -724,6 +740,8 @@ mod tests {
             prompt: "hello".to_string(),
             timeout_secs: 30,
             model: None,
+
+            permission: crate::PermissionPolicy::Ask,
         };
         assert_eq!(
             native_args(&request, true),
@@ -782,6 +800,8 @@ mod tests {
             prompt: "hello".to_string(),
             timeout_secs: 30,
             model: None,
+
+            permission: crate::PermissionPolicy::Ask,
         };
         assert_eq!(
             native_args(&request, false),
@@ -799,6 +819,8 @@ mod tests {
             prompt: "hello".to_string(),
             timeout_secs: 30,
             model: Some("gpt-test".to_string()),
+
+            permission: crate::PermissionPolicy::Ask,
         };
         let args = codex_args(&request);
         assert_eq!(args[args.len() - 3], "--model");
@@ -813,11 +835,68 @@ mod tests {
             prompt: "hello".to_string(),
             timeout_secs: 30,
             model: Some("provider/model".to_string()),
+
+            permission: crate::PermissionPolicy::Ask,
         };
         assert_eq!(
             native_args(&request, false),
             vec!["-p", "--mode", "json", "--model", "provider/model"]
         );
+    }
+
+    #[test]
+    fn readonly_permission_applies_read_only_runtime_options() {
+        let codex = SessionRequest {
+            runtime: crate::Runtime::Codex,
+            program: PathBuf::from("codex.exe"),
+            args: Vec::new(),
+            cwd: PathBuf::from(r"C:\project"),
+            prompt: "hello".to_string(),
+            timeout_secs: 30,
+            model: None,
+            permission: crate::PermissionPolicy::ReadOnly,
+        };
+        let args = codex_args(&codex);
+        let sandbox = args.iter().position(|arg| arg == "--sandbox").unwrap();
+        assert_eq!(args[sandbox + 1], "read-only");
+
+        let claude = SessionRequest {
+            runtime: crate::Runtime::Claude,
+            program: PathBuf::from("claude.exe"),
+            args: Vec::new(),
+            cwd: PathBuf::from(r"C:\project"),
+            prompt: "hello".to_string(),
+            timeout_secs: 30,
+            model: None,
+            permission: crate::PermissionPolicy::ReadOnly,
+        };
+        let args = native_args(&claude, false);
+        assert!(args
+            .windows(2)
+            .any(|pair| pair == ["--permission-mode", "plan"]));
+
+        let claude_auto = SessionRequest {
+            permission: crate::PermissionPolicy::Auto,
+            ..claude
+        };
+        let args = native_args(&claude_auto, false);
+        assert!(args
+            .windows(2)
+            .any(|pair| pair == ["--permission-mode", "acceptEdits"]));
+
+        let pi = SessionRequest {
+            runtime: crate::Runtime::Pi,
+            program: PathBuf::from("pi.exe"),
+            args: Vec::new(),
+            cwd: PathBuf::from(r"C:\project"),
+            prompt: "hello".to_string(),
+            timeout_secs: 30,
+            model: None,
+            permission: crate::PermissionPolicy::ReadOnly,
+        };
+        assert!(native_args(&pi, false)
+            .iter()
+            .any(|arg| arg == "--no-tools"));
     }
 
     #[cfg(windows)]
@@ -844,6 +923,8 @@ mod tests {
                 prompt: "hello".to_string(),
                 timeout_secs: 30,
                 model: None,
+
+                permission: crate::PermissionPolicy::Ask,
             },
             Arc::new(|_, _| {}),
             Arc::new(AtomicBool::new(false)),

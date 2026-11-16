@@ -120,7 +120,7 @@ fn run_blocking(
             "thread/start",
             serde_json::json!({
                 "cwd": request.cwd.display().to_string(),
-                "sandbox": "workspace-write",
+                "sandbox": request.permission.sandbox(),
                 "approvalPolicy": APPROVAL_POLICY,
             }),
             &cancel,
@@ -577,6 +577,7 @@ mod tests {
             prompt: "hello".to_string(),
             timeout_secs: 30,
             model: Some("gpt-test".to_string()),
+            permission: crate::PermissionPolicy::Ask,
         };
         let (_, args) = app_server_command(&request).unwrap();
         assert_eq!(

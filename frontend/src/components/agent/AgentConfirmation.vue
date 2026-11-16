@@ -1,6 +1,4 @@
 <script setup lang="ts">
-// Confirmation follows shadcn-vue AI Elements Confirmation: the approval is an
-// explicit user decision, and reject remains a first-class action.
 import type { PermissionRequest } from "../../lib/types";
 
 defineProps<{
@@ -26,15 +24,17 @@ function tone(kind: string): "allow" | "reject" | "other" {
 <template>
   <div class="agent-confirmation" role="alertdialog" :aria-label="`需要授权：${request.title}`">
     <div class="agent-confirmation-head">
-      <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-        <path d="M12 4.5 20 19H4z" />
-        <path d="M12 9.5v4M12 16.3h.01" />
-      </svg>
+      <span class="agent-confirmation-icon" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 4.5 20 19H4z" />
+          <path d="M12 9.5v4M12 16.3h.01" />
+        </svg>
+      </span>
       <span>需要授权</span>
     </div>
     <p class="agent-confirmation-title" :title="request.title">{{ request.title }}</p>
     <p class="agent-confirmation-copy">
-      Agent 请求在项目目录内执行操作。选择一次响应；未响应会在 120 秒后被拒绝。
+      Agent 请求在项目目录内执行操作。未响应会在 120 秒后被拒绝。
     </p>
     <div v-if="request.options.length" class="agent-confirmation-options">
       <button
@@ -59,67 +59,74 @@ function tone(kind: string): "allow" | "reject" | "other" {
 
 <style scoped>
 .agent-confirmation {
-  margin: 8px 0;
-  padding: 8px;
+  margin: 10px 0;
+  padding: 10px;
   border: 1px solid #e3c9c3;
-  border-radius: 5px;
+  border-radius: 8px;
   background: #fbf6f5;
 }
 
 .agent-confirmation-head {
   display: flex;
   align-items: center;
-  gap: 5px;
+  gap: 6px;
   color: var(--danger);
   font-size: 10.5px;
   font-weight: 650;
 }
 
+.agent-confirmation-icon {
+  width: 22px;
+  height: 22px;
+  display: grid;
+  place-items: center;
+  border-radius: 6px;
+  background: #f5e8e5;
+}
+
 .agent-confirmation-title {
-  margin: 5px 0 3px;
+  margin: 7px 0 3px;
   color: var(--ink);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
   overflow-wrap: anywhere;
 }
 
 .agent-confirmation-copy {
-  margin: 0 0 7px;
+  margin: 0 0 8px;
   color: #6a4a44;
-  font-size: 9.5px;
+  font-size: 10px;
   line-height: 1.5;
 }
 
 .agent-confirmation-options {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 5px;
+  display: grid;
+  gap: 6px;
 }
 
 .agent-confirmation-option {
-  min-width: 0;
+  width: 100%;
   display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 1px;
-  padding: 4px 7px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 9px;
   border: 1px solid var(--line-strong);
-  border-radius: 4px;
+  border-radius: 6px;
   background: var(--canvas);
   color: var(--body);
-  font-size: 10.5px;
+  font-size: 11px;
   text-align: left;
 }
 
 .agent-confirmation-option small {
   color: var(--faint);
-  font: 8px var(--mono);
+  font: 8.5px var(--mono);
 }
 
 .agent-confirmation-option:hover:not(:disabled) {
   border-color: var(--accent-line);
   background: var(--accent-soft);
-  color: var(--accent);
 }
 
 .agent-confirmation-option.is-allow {
@@ -135,7 +142,6 @@ function tone(kind: string): "allow" | "reject" | "other" {
 .agent-confirmation-option.is-allow:hover:not(:disabled) {
   border-color: var(--accent-strong);
   background: var(--accent-strong);
-  color: #fff;
 }
 
 .agent-confirmation-option.is-reject {
@@ -146,6 +152,5 @@ function tone(kind: string): "allow" | "reject" | "other" {
 .agent-confirmation-option.is-reject:hover:not(:disabled) {
   border-color: var(--danger);
   background: var(--danger-soft);
-  color: var(--danger);
 }
 </style>

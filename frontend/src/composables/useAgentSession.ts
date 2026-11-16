@@ -45,6 +45,7 @@ export interface AgentSessionState {
   settingsOpen: boolean;
   settingsLoading: boolean;
   settingsSaving: boolean;
+  permissionSaving: boolean;
   localAgents: LocalAgent[];
   agentModels: AgentModel[];
   agentModelsLoading: boolean;
@@ -71,6 +72,7 @@ export interface AgentSessionApi {
     runtime: string,
     model: string,
   ): Promise<void>;
+  setPermission(permission: string): Promise<void>;
   refreshAgents(): Promise<void>;
   refreshModels(runtime: string, program: string, args: string[]): Promise<void>;
   clearModels(): void;
@@ -111,6 +113,7 @@ export function useAgentSession(
     settingsOpen: false,
     settingsLoading: false,
     settingsSaving: false,
+    permissionSaving: false,
     localAgents: [],
     agentModels: [],
     agentModelsLoading: false,
@@ -349,6 +352,21 @@ export function useAgentSession(
     }
   }
 
+  async function setPermission(permission: string) {
+    if (permission === state.settings?.agentPermission) {
+      return;
+    }
+    state.permissionSaving = true;
+    state.error = null;
+    try {
+      state.settings = await bridge.updateAgentPermission(permission);
+    } catch (cause) {
+      state.error = errorMessage(cause);
+    } finally {
+      state.permissionSaving = false;
+    }
+  }
+
   function clear() {
     state.messages = [];
     state.live = null;
@@ -414,6 +432,7 @@ export function useAgentSession(
     openSettings,
     closeSettings,
     saveSettings,
+    setPermission,
     refreshAgents,
     refreshModels,
     clearModels,
