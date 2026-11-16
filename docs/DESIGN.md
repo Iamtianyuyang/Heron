@@ -55,7 +55,8 @@ separate from the document.
   `SFMono-Regular`, `Cascadia Mono`, `Courier New`.
 - Start heading 28px/600; primary navigation 13px; body and tree rows 14px;
   panel labels and counts 10.5–11px; file and Dockview tabs 12.5px; Monaco code
-  13px/22px; Markdown body 13.5px/1.7 with a 760px reading column.
+  13px/22px; the docs reader 14.5px/1.75 with an 800px reading cap; other
+  Markdown surfaces keep 13.5px/1.7.
 - The references keep large display at weight 400. In the workbench, short
   headings use 600 for scanability while hierarchy comes from scale, spacing, and
   hairlines.
@@ -117,9 +118,13 @@ separate from the document.
   a 400px minimum width and can be resized by pointer or keyboard; when the
   centre is too narrow for both columns it degrades to **源码 / 数学原理** tabs
   instead of squeezing formulas.
-- **Mathematical principles:** theory-document tabs and Markdown/KaTeX rendering
-  from `theory/`, either as the **文档** surface or beside source; a footer labels
-  the missing formal theory-to-code link.
+- **Mathematical principles:** theory-document tabs, a path line, a collapsible
+  heading outline, and Markdown/KaTeX rendering from `theory/`, either as the
+  **文档** surface or beside source. Each document restores its own scroll
+  position. Relative Markdown links into `code/` become an explicit association
+  footer with the file and optional `#Lx-Ly` range; the footer says
+  **尚未建立关联** when no link exists and marks targets that are missing. No
+  association is inferred.
 - **Coding Agent:** persistent right panel. Header with configured adapter,
   settings, clear, and hide. Context chips show the current file/selection and
   the open theory document. Messages stream from the ACP adapter; permission
@@ -143,8 +148,9 @@ separate from the document.
 ## Agent behavior
 
 - Context is explicit and inspectable: current project, current file, selected
-  line range and selected text, and the open theory document. The theory document
-  is labeled as open, not formally associated.
+  line range and selected text, and the open theory document. The Agent context
+  labels the theory document as open; explicit code associations shown in the docs
+  reader are not sent to the Agent in this slice.
 - The prompt instructs the Agent to separate behavior directly provable from
   source from unverified theoretical inference. The interface repeats that help
   is not validation; only source, tests, and run evidence are evidence.
@@ -164,7 +170,8 @@ caret is the one authored motion. All motion is removed under
 
 - Real project data only in Tauri mode; there is no browser preview fixture.
 - Label absent capabilities where they occur: apply/commit, tool logs, project
-  runs, associations, editing. Do not invent experiment status or validation.
+  runs, missing association targets, editing. Do not invent experiment status or
+  validation.
 - Chinese interface copy; English project documentation. Errors name the action
   and recovery.
 
@@ -186,5 +193,6 @@ caret is the one authored motion. All motion is removed under
 ## Not in this slice
 
 Applying Agent changes, reports, commits, snapshots, tool-log streaming, project
-runs and run history, project creation/import, editing, theory-to-code
-associations, PDF reading, plugin browsing, and artifact export.
+runs and run history, project creation/import, editing, automatic or validated
+theory-to-code inference beyond explicit Markdown links, PDF reading, plugin
+browsing, and artifact export.

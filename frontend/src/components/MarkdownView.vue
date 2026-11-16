@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed } from "vue";
+import "katex/dist/katex.min.css";
 import { renderMarkdown } from "../lib/markdown";
 
 const props = defineProps<{ source: string }>();
