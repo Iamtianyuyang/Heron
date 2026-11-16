@@ -138,13 +138,6 @@ button:disabled {
   flex: none;
 }
 
-.project-identity {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-}
-
 .project-name {
   max-width: 360px;
   overflow: hidden;
@@ -187,10 +180,6 @@ button:disabled {
   flex: none;
   border-radius: 50%;
   background: var(--accent);
-}
-
-.app-bar-spacer {
-  flex: 1;
 }
 
 .quiet-button {
@@ -1883,10 +1872,38 @@ body {
 .app-bar {
   position: relative;
   height: 54px;
-  padding: 0 16px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
   gap: 12px;
+  padding: 0 16px;
   background: var(--app-bg);
   border-bottom: 1px solid var(--line);
+}
+
+.app-bar-left,
+.app-bar-right {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.app-bar-right {
+  justify-content: flex-end;
+  gap: 4px;
+}
+
+.app-bar-center {
+  min-width: 0;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.brand-lockup {
+  flex: none;
 }
 
 .brand-logo {
@@ -1901,16 +1918,18 @@ body {
 
 .project-switcher-wrap {
   position: relative;
-  flex: none;
+  flex: 0 1 300px;
+  min-width: 0;
 }
 
 .project-switcher {
+  width: 100%;
   max-width: 300px;
-  height: 32px;
+  height: 38px;
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 0 8px;
+  padding: 0 8px 0 10px;
   border: 1px solid var(--line);
   border-radius: 6px;
   background: var(--canvas);
@@ -1928,10 +1947,31 @@ body {
   background: var(--accent-soft);
 }
 
-.project-switcher .project-name {
-  max-width: 225px;
-  font-size: 13.5px;
+.project-switcher-copy {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.project-switcher-name,
+.project-switcher-path {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.project-switcher-name {
+  color: var(--ink);
+  font-size: 13px;
   font-weight: 600;
+  line-height: 1.3;
+}
+
+.project-switcher-path {
+  color: var(--muted);
+  font: 10px/1.3 var(--mono);
 }
 
 .switcher-chevron {
@@ -1945,13 +1985,9 @@ body {
 }
 
 .primary-nav {
-  position: absolute;
-  top: 0;
-  left: 50%;
   height: 100%;
   display: flex;
   align-items: stretch;
-  transform: translateX(-50%);
 }
 
 .primary-nav-item {
@@ -1997,98 +2033,191 @@ body {
 
 .project-menu {
   position: absolute;
-  top: calc(100% + 12px);
+  top: calc(100% + 8px);
   left: 0;
   z-index: 50;
-  width: 370px;
-  max-width: calc(100vw - 40px);
-  padding: 6px 0;
+  width: 322px;
+  max-width: calc(100vw - 32px);
+  padding: 4px;
   border: 1px solid var(--line-strong);
   border-radius: 8px;
   background: var(--canvas);
-  box-shadow: 0 8px 28px rgba(24, 32, 36, 0.1);
+  box-shadow: 0 10px 30px rgba(24, 32, 36, 0.12);
+}
+
+.project-menu button {
+  font: inherit;
+}
+
+.project-menu button:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 1px var(--accent);
 }
 
 .project-menu-open {
   width: 100%;
-  padding: 8px 12px;
+  height: 34px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 9px;
   border: 0;
+  border-radius: 5px;
   background: transparent;
-  color: var(--accent);
+  color: var(--ink);
   font-size: 13px;
   text-align: left;
 }
 
+.project-menu-open svg {
+  flex: none;
+  color: var(--muted);
+}
+
 .project-menu-open:hover,
-.project-menu-row:hover:not(:disabled) {
+.project-menu-open:focus-visible {
   background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.project-menu-open:hover svg,
+.project-menu-open:focus-visible svg {
+  color: var(--accent);
+}
+
+.project-menu-separator {
+  height: 1px;
+  margin: 4px 6px;
+  background: var(--line);
+}
+
+.project-menu-heading {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 9px 2px;
 }
 
 .project-menu-label {
-  margin: 8px 12px 4px;
   color: var(--muted);
   font-size: 10.5px;
   letter-spacing: 0.06em;
-  text-transform: uppercase;
+}
+
+.project-menu-count {
+  color: var(--faint);
+  font: 10px var(--mono);
 }
 
 .project-menu-empty {
-  margin: 4px 12px 8px;
+  margin: 0;
+  padding: 8px 9px 11px;
   color: var(--muted);
   font-size: 12px;
+  line-height: 1.55;
+}
+
+.project-menu-list {
+  max-height: 252px;
+  overflow: auto;
+  padding: 0 2px;
 }
 
 .project-menu-row {
   width: 100%;
-  display: grid;
+  display: flex;
+  flex-direction: column;
   gap: 2px;
-  padding: 7px 12px;
+  padding: 7px;
   border: 0;
+  border-radius: 5px;
   background: transparent;
   text-align: left;
 }
 
+.project-menu-row:hover:not(:disabled),
+.project-menu-row:focus-visible {
+  background: var(--accent-soft);
+}
+
+.project-menu-row:disabled {
+  opacity: 1;
+}
+
+.project-menu-name-row {
+  width: 100%;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
 .project-menu-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
   color: var(--ink);
   font-size: 12.5px;
   font-weight: 600;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.project-menu-row:hover:not(:disabled) .project-menu-name,
+.project-menu-row:focus-visible .project-menu-name {
+  color: var(--accent);
+}
+
+.project-menu-row:disabled .project-menu-name {
+  color: var(--muted);
 }
 
 .project-menu-path {
+  display: block;
+  max-width: 100%;
   overflow: hidden;
   color: var(--muted);
-  font: 10px var(--mono);
+  font: 10px/1.4 var(--mono);
   white-space: nowrap;
   text-overflow: ellipsis;
 }
 
 .project-menu-missing {
+  flex: none;
+  padding: 0 4px;
+  border: 1px solid var(--line);
+  border-radius: 3px;
   color: var(--faint);
-  font-size: 10px;
+  font-size: 9.5px;
+  line-height: 1.5;
 }
 
 .project-menu-actions {
   display: flex;
   gap: 2px;
-  margin-top: 6px;
-  padding: 6px 8px 2px;
-  border-top: 1px solid var(--line);
+  padding: 2px;
 }
 
 .project-menu-actions button {
   flex: 1;
-  height: 26px;
+  height: 28px;
   border: 0;
   border-radius: 4px;
   background: transparent;
   color: var(--body);
-  font-size: 11.5px;
+  font-size: 12px;
   white-space: nowrap;
 }
 
-.project-menu-actions button:hover {
+.project-menu-actions button:hover:not(:disabled),
+.project-menu-actions button:focus-visible {
   background: var(--shell);
   color: var(--ink);
+}
+
+.project-menu-actions button:disabled {
+  opacity: 0.55;
 }
 
 .quiet-button,
@@ -2750,18 +2879,26 @@ body {
   }
 }
 
-@media (max-width: 1050px) {
+@media (max-width: 1120px) {
   .app-bar {
-    padding: 0 10px;
+    padding: 0 12px;
+    gap: 8px;
+  }
+
+  .app-bar-left {
     gap: 8px;
   }
 
   .primary-nav-item {
-    padding: 0 8px;
+    padding: 0 9px;
     font-size: 12.5px;
   }
 
-  .project-switcher .project-name {
-    max-width: 140px;
+  .project-switcher-wrap {
+    flex-basis: 230px;
+  }
+
+  .project-switcher {
+    max-width: 230px;
   }
 }

@@ -72,7 +72,7 @@ References: [Vue 3](https://vuejs.org/), [Dockview](https://dockview.dev/), [Mon
 - The Coding Agent prompt and UI must separate behavior directly provable from source from unverified theoretical inference. Show reported changes in a read-only diff; never apply, commit, or claim verification on the user's behalf.
 - Label unavailable product capabilities in the interface instead of simulating them. A disabled or empty state must name the gap and the recovery.
 - Give every control an accessible name, preserve keyboard focus visibility, and honor `prefers-reduced-motion`.
-- TypeScript runs in strict mode. Run `npm run typecheck` and `npm run build`; inspect the real Tauri window at desktop widths before reporting UI work complete.
+- TypeScript runs in strict mode. Run `npm run typecheck`, `npm run build`, and `npm run test`; inspect the real Tauri window at desktop widths before reporting UI work complete. Shell component tests use Vitest with jsdom and Vue Test Utils.
 
 ## Testing
 

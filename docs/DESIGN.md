@@ -68,6 +68,13 @@ separate from the document.
   space allows, navigation toggle, global search, Coding Agent toggle, settings.
   The window uses native operating-system chrome, so no custom drag region
   competes with these controls.
+- The project switcher shows the current project name with its truncated root
+  path. Its menu is a single 322px column: open-another-project action, a recent
+  list with name and path on separate lines, and refresh/reset/close actions.
+  Unavailable folders are labeled and disabled; an empty list states that no
+  other recent project exists. The menu closes on outside pointerdown, Tab, or
+  Escape; arrow keys, Home, and End move between actions, and Escape returns
+  focus to the switcher.
 - Below it, the default dock is three regions:
   - left 232px group with **项目资源** and **算法模块** as tabs;
   - centre single Dockview panel whose own header is hidden;
