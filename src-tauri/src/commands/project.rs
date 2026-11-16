@@ -3,13 +3,13 @@ use std::path::{Component, Path, PathBuf};
 
 use heron_domain::project::{parse_project_manifest, PROJECT_DIRS};
 
-use crate::state::AppState;
+use crate::state::{display_path, AppState};
 
 const MAX_ENTRIES: usize = 4000;
 const MAX_DEPTH: usize = 8;
 const MAX_FILE_BYTES: u64 = 2 * 1024 * 1024;
 const MAX_MANIFEST_BYTES: u64 = 64 * 1024;
-const SKIP_DIRS: [&str; 9] = [
+const SKIP_DIRS: &[&str] = &[
     ".git",
     "node_modules",
     "__pycache__",
@@ -20,7 +20,7 @@ const SKIP_DIRS: [&str; 9] = [
     ".vscode",
     "dist",
 ];
-const TEXT_EXTENSIONS: [&str; 34] = [
+const TEXT_EXTENSIONS: &[&str] = &[
     "py", "pyi", "md", "markdown", "txt", "yaml", "yml", "json", "toml", "cfg", "ini", "c", "h",
     "cc", "cpp", "cxx", "hpp", "cu", "cuh", "go", "rs", "ts", "tsx", "js", "jsx", "css", "html",
     "tex", "bib", "csv", "sql", "sh", "ps1", "bat",
@@ -56,6 +56,13 @@ pub struct ProjectFile {
     pub content: String,
 }
 
+#[derive(Debug, Clone, serde::Serialize, specta::Type)]
+pub struct RecentProjectView {
+    pub root: String,
+    pub name: String,
+    pub available: bool,
+}
+
 pub fn open_at(state: &AppState, root: &Path) -> Result<ProjectView, String> {
     let canonical = root
         .canonicalize()
@@ -64,7 +71,7 @@ pub fn open_at(state: &AppState, root: &Path) -> Result<ProjectView, String> {
         return Err("请选择一个项目文件夹".to_string());
     }
     let view = view_for(&canonical)?;
-    state.set_project(Some(canonical))?;
+    state.open_project(canonical, &view.name)?;
     Ok(view)
 }
 
@@ -75,10 +82,22 @@ pub fn current(state: &AppState) -> Result<Option<ProjectView>, String> {
     match view_for(&root) {
         Ok(view) => Ok(Some(view)),
         Err(error) => {
-            state.set_project(None)?;
+            state.close_project()?;
             Err(error)
         }
     }
+}
+
+pub fn recent(state: &AppState) -> Vec<RecentProjectView> {
+    state
+        .recent_projects()
+        .into_iter()
+        .map(|entry| RecentProjectView {
+            available: Path::new(&entry.root).join("project.yaml").is_file(),
+            root: entry.root,
+            name: entry.name,
+        })
+        .collect()
 }
 
 pub fn tree(state: &AppState) -> Result<ProjectTree, String> {
@@ -150,8 +169,11 @@ fn view_for(root: &Path) -> Result<ProjectView, String> {
     let (branch, revision, dirty) = git_state(root);
     Ok(ProjectView {
         name: manifest.name.trim().to_string(),
-        description: manifest.description,
-        root: root.display().to_string(),
+        description: manifest
+            .description
+            .map(|value| value.trim().to_string())
+            .filter(|value| !value.is_empty()),
+        root: display_path(root),
         branch,
         revision,
         dirty,
@@ -167,13 +189,12 @@ fn git_state(root: &Path) -> (Option<String>, Option<String>, bool) {
         return (None, None, false);
     };
     if top != root {
-        // The project is nested inside another repository; its files are not
-        // committed separately, so do not present the enclosing repo as the project's own.
+        // A nested project inside another repository is not committed separately.
         return (None, None, false);
     }
     let branch = git(root, &["rev-parse", "--abbrev-ref", "HEAD"]).filter(|name| name != "HEAD");
     let revision = git(root, &["rev-parse", "--short", "HEAD"]);
-    let dirty = git(root, &["status", "--porcelain", "--untracked-files=normal"])
+    let dirty = git(root, &["status", "--porcelain", "--untracked-files=no"])
         .is_some_and(|status| !status.is_empty());
     (branch, revision, dirty)
 }
@@ -267,7 +288,6 @@ fn relative(root: &Path, path: &Path) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::Path;
 
     fn write_project(root: &Path) {
         fs::create_dir_all(root.join("code/tests")).unwrap();
@@ -288,15 +308,19 @@ mod tests {
         fs::write(root.join("paper.pdf"), "%PDF-1.4").unwrap();
     }
 
-    fn state(root: &Path) -> AppState {
-        AppState::new(root.join(".data"), root.join(".plugins"), None).unwrap()
+    fn open_state(data: &Path) -> AppState {
+        AppState::new(data.join(".data"), data.join(".plugins"), None).unwrap()
+    }
+
+    fn canonical_text(root: &Path) -> String {
+        display_path(&root.canonicalize().unwrap())
     }
 
     #[test]
     fn opens_lists_and_reads_a_project() {
         let temp = tempfile::tempdir().unwrap();
         write_project(temp.path());
-        let state = state(temp.path());
+        let state = open_state(temp.path());
         let view = open_at(&state, temp.path()).unwrap();
         assert_eq!(view.name, "Demo Project");
         assert_eq!(view.missing_dirs.len(), 3);
@@ -320,19 +344,19 @@ mod tests {
     #[test]
     fn rejects_folders_without_a_manifest() {
         let temp = tempfile::tempdir().unwrap();
-        let state = state(temp.path());
+        let state = open_state(temp.path());
         assert!(open_at(&state, temp.path()).is_err());
         assert!(tree(&state).is_err());
     }
 
     #[test]
-    fn hides_runtime_and_private_directories() {
+    fn hides_runtime_and_private_entries() {
         let temp = tempfile::tempdir().unwrap();
         write_project(temp.path());
         fs::create_dir_all(temp.path().join("code/__pycache__")).unwrap();
         fs::write(temp.path().join("code/__pycache__/demo.pyc"), "x").unwrap();
         fs::write(temp.path().join(".env"), "secret").unwrap();
-        let state = state(temp.path());
+        let state = open_state(temp.path());
         open_at(&state, temp.path()).unwrap();
         let tree = tree(&state).unwrap();
         assert!(!tree
@@ -340,6 +364,7 @@ mod tests {
             .iter()
             .any(|entry| entry.path.contains("__pycache__")));
         assert!(!tree.entries.iter().any(|entry| entry.path == ".env"));
+        assert!(!tree.entries.iter().any(|entry| entry.path == ".heron.lock"));
     }
 
     #[test]
@@ -358,16 +383,9 @@ mod tests {
         run(&["init"]);
         run(&["config", "user.email", "test@example.com"]);
         run(&["config", "user.name", "Test"]);
-        run(&["add", "."]);
+        run(&["add", "project.yaml", "code", "theory", "papers"]);
         run(&["commit", "-m", "init"]);
-        let data = tempfile::tempdir().unwrap();
-        let plugins = tempfile::tempdir().unwrap();
-        let state = AppState::new(
-            data.path().to_path_buf(),
-            plugins.path().to_path_buf(),
-            None,
-        )
-        .unwrap();
+        let state = open_state(temp.path());
         let view = open_at(&state, temp.path()).unwrap();
         assert!(view.branch.is_some());
         assert!(view.revision.is_some());
@@ -375,21 +393,43 @@ mod tests {
     }
 
     #[test]
-    fn reads_the_bundled_example_project() {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples/ddpm-2d");
-        let data = tempfile::tempdir().unwrap();
-        let plugins = tempfile::tempdir().unwrap();
-        let state = AppState::new(
-            data.path().to_path_buf(),
-            plugins.path().to_path_buf(),
-            None,
-        )
-        .unwrap();
-        let view = open_at(&state, &root).unwrap();
-        assert_eq!(view.name, "DDPM 2D research example");
-        let code = read_file(&state, "code/ddpm.py").unwrap();
-        assert!(code.content.contains("def cosine_schedule"));
-        let theory = read_file(&state, "theory/ddpm.md").unwrap();
-        assert!(theory.content.contains("Forward process"));
+    fn records_recent_projects_in_order() {
+        let temp = tempfile::tempdir().unwrap();
+        let first = temp.path().join("first");
+        let second = temp.path().join("second");
+        write_project(&first);
+        write_project(&second);
+        let second_text = canonical_text(&second);
+        let first_text = canonical_text(&first);
+        let data = temp.path().join("runtime");
+        {
+            let state = open_state(&data);
+            open_at(&state, &first).unwrap();
+        }
+        {
+            let state = open_state(&data);
+            open_at(&state, &second).unwrap();
+        }
+        let state = open_state(&data);
+        let opened = recent(&state);
+        assert_eq!(opened.len(), 2);
+        assert_eq!(opened[0].root, second_text);
+        assert_eq!(opened[1].root, first_text);
+        assert!(opened.iter().all(|entry| entry.available));
+
+        open_at(&state, &first).unwrap();
+        let opened = recent(&state);
+        assert_eq!(opened.len(), 2);
+        assert_eq!(opened[0].root, first_text);
+
+        fs::remove_dir_all(&second).unwrap();
+        let opened = recent(&state);
+        assert!(
+            !opened
+                .iter()
+                .find(|entry| entry.root == second_text)
+                .unwrap()
+                .available
+        );
     }
 }

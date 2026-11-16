@@ -28,11 +28,13 @@ export const commands = {
 	updateSettings: (python: string | null, agentProgram: string | null, agentArgs: string[], options?: InvokeOptions) => __TAURI_INVOKE<SettingsView_Serialize>("update_settings", { python, agentProgram, agentArgs }, options),
 	checkPythonEnv: (pluginId: string, options?: InvokeOptions) => __TAURI_INVOKE<EnvCheck_Serialize>("check_python_env", { pluginId }, options),
 	openProject: (options?: InvokeOptions) => __TAURI_INVOKE<ProjectView_Serialize | null>("open_project", undefined, options),
+	openProjectAt: (root: string, options?: InvokeOptions) => __TAURI_INVOKE<ProjectView_Serialize>("open_project_at", { root }, options),
 	openExampleProject: (options?: InvokeOptions) => __TAURI_INVOKE<ProjectView_Serialize>("open_example_project", undefined, options),
 	getOpenProject: (options?: InvokeOptions) => __TAURI_INVOKE<ProjectView_Serialize | null>("get_open_project", undefined, options),
 	closeProject: (options?: InvokeOptions) => __TAURI_INVOKE<null>("close_project", undefined, options),
 	getProjectTree: (options?: InvokeOptions) => __TAURI_INVOKE<ProjectTree_Serialize>("get_project_tree", undefined, options),
 	readProjectFile: (relativePath: string, options?: InvokeOptions) => __TAURI_INVOKE<ProjectFile>("read_project_file", { relativePath }, options),
+	listRecentProjects: (options?: InvokeOptions) => __TAURI_INVOKE<RecentProjectView[]>("list_recent_projects", undefined, options),
 	runAgent: (pluginId: string | null, prompt: string, options?: InvokeOptions) => __TAURI_INVOKE<AgentRunView_Serialize>("run_agent", { pluginId, prompt }, options),
 	runAgentAcp: (pluginId: string | null, prompt: string, onEvent: Channel<AgentEvent>, options?: InvokeOptions) => __TAURI_INVOKE<AgentAcpView_Serialize>("run_agent_acp", { pluginId, prompt, onEvent }, options),
 	runProjectAgentAcp: (prompt: string, onEvent: Channel<AgentEvent>, options?: InvokeOptions) => __TAURI_INVOKE<AgentAcpView_Serialize>("run_project_agent_acp", { prompt, onEvent }, options),
@@ -276,6 +278,12 @@ export type ProjectView_Serialize = {
 	revision: string | null,
 	dirty: boolean,
 	missing_dirs: string[],
+};
+
+export type RecentProjectView = {
+	root: string,
+	name: string,
+	available: boolean,
 };
 
 export type RunView = RunView_Serialize | RunView_Deserialize;

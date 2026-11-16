@@ -37,6 +37,7 @@ Theory, code, and experiment evidence stay linked in project files the user owns
 Implemented backend capabilities (Rust crates and Tauri commands):
 
 - Plugin discovery and `plugin.yaml` validation; run lifecycle with queued/running/succeeded/failed/canceled/interrupted states, run gate, cancellation, and startup recovery.
+- Workspace project backend: open an existing project folder with `project.yaml`, read its file tree and UTF-8 text files, list recent projects, hold a per-project write lock, and run an ACP session inside the open project.
 - Artifact validation with SHA-256 hashes; export verification; SQLite provenance store.
 - Python and C/C++/CUDA symbol indexing via tree-sitter (static checks only).
 - Go network sidecar for Skills and MCP market queries and GitHub skill installation at explicit commits.
@@ -48,11 +49,11 @@ Implemented frontend capabilities (0.0.1, `frontend/`):
 
 Removed and to be rebuilt:
 
-- Plugin browsing, parameter forms, run history and previews, artifact export, project creation/import and the project lock, file editing, theory-to-code associations, project experiment runs, and PDF reading.
+- Plugin browsing, parameter forms, run history and previews, artifact export, project creation/import, file editing, theory-to-code associations, project experiment runs, and PDF reading.
 
 Confirmed but not yet implemented product flows:
 
-- Project creation and import (paper, local repository, remote repository), recent projects, project lock, and empty-project entry points.
+- Project creation and import (paper, local repository, remote repository) and empty-project entry points.
 - Workspace layout: implemented for project opening, read-only file reading, theory, and the Agent; file editing, experiment panels, and the remaining panel arrangement are still to be built.
 - Theory-to-code and theory-to-paper associations with automatic colors, tag entries, version checks, and draft states; user-initiated agent analysis only.
 - Modification tasks: agent edits, reports with facts locked by Heron, per-repository commits, experiment linkage, review status, snapshots. The current Agent panel displays proposed changes and does not apply them.

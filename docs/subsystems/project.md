@@ -1,0 +1,56 @@
+# Workspace project
+
+## Responsibilities
+
+Open and close an existing research project, validate its `project.yaml`, expose its file tree and UTF-8 text files read-only, remember recent project folders, and hold a per-project write lock while Heron has the project open.
+
+## Boundaries
+
+- Only existing folders with a valid `project.yaml` open as projects. Creating a project, importing papers or repositories, editing files, and theory associations are not implemented here.
+- Project files are read-only through these commands. The commands write nothing inside a project except the transient `.heron.lock`; an ACP adapter may write through its own tools, and Heron never applies reported diffs automatically.
+- The application data directory is not part of the project. Recent projects live in `config.json`; the project tree hides dotfiles, VCS metadata, virtual environments, and build output.
+- The lock prevents a second Heron writer; it is not a security sandbox and does not control what a coding agent can write.
+
+## Source of truth
+
+- Manifest schema, fixed directories, and validation: [`parse_project_manifest`](../../crates/heron-domain/src/project.rs).
+- Open, close, tree, file reading, Git summary: [`commands/project.rs`](../../src-tauri/src/commands/project.rs).
+- Project session, lock record, recent list, and configuration persistence: [`AppState`](../../src-tauri/src/state.rs).
+- Command registration and development example shortcut: [`src-tauri/src/lib.rs`](../../src-tauri/src/lib.rs), [`commands/mod.rs`](../../src-tauri/src/commands/mod.rs).
+
+## Runtime path
+
+1. `open_project` shows a folder dialog; `open_project_at` opens a known path, and `open_example_project` opens `examples/ddpm-2d` in debug builds only. Each path ends in the internal `open_at`.
+2. The folder is canonicalized, `project.yaml` is read with a 64 KiB limit, and the manifest must use schema version `0.1` with a non-empty name. Missing `code/`, `papers/`, `theory/`, `experiments/`, `research/`, or `data/` directories are reported but do not prevent opening.
+3. `AppState::open_project` acquires `.heron.lock`, replaces the previous session (releasing its lock), and records the project at the front of the recent list. Opening the same folder again is a no-op that refreshes its recent entry.
+4. `get_project_tree` walks the folder depth-first, listing directories before files, and stops at 4000 entries or depth 8; it reports truncation instead of failing. Hidden entries, symlinks, and runtime directories are skipped.
+5. `read_project_file` accepts a safe relative path, canonicalizes it inside the project, and rejects escapes, non-files, unsupported extensions, non-UTF-8 content, and files over 2 MiB.
+6. `get_open_project` re-reads the manifest and Git state. If the folder or manifest is no longer valid, the session is closed and the error is returned.
+7. `close_project` releases the lock and forgets the session. Application shutdown and `confirm_close` also release it; `AppState` drop releases it as a final guard.
+
+## State and contracts
+
+- `project.yaml` holds `schema_version`, `name`, and an optional `description`; unknown fields and unsupported schema versions are rejected.
+- The Git summary reports branch, short revision, and dirty state only when the project folder is the root of its own repository. A project nested inside another repository reports no revision.
+- The project lock file is `.heron.lock` in the project root and records machine name, process ID, and start time in Unix seconds.
+- On the same machine, a lock whose process is no longer running is replaced. A lock from another machine or a malformed lock is refused with the holder information; the user must confirm no other Heron is writing before removing it.
+- Recent projects are persisted newest first in `config.json`, deduplicated by path, and capped at 10. `list_recent_projects` adds `available`, which is true only when `project.yaml` still exists. A failed recent-list write does not fail opening the project.
+- `ProjectView` reports name, description, root, Git state, and missing fixed directories. Tree paths use `/` separators.
+
+## Failure behavior
+
+- A missing or invalid manifest, a folder that is not a directory, a lock conflict, or an unreadable lock fails the open command and leaves the previous session untouched.
+- Tree and file commands fail with `请先打开一个项目` when no project is open.
+- A file that escapes the project, is not a regular file, is too large, or is not supported text returns an error rather than a partial preview.
+- A lock conflict message names the holding machine, process, and start time. Removing a foreign or malformed lock is a manual user action.
+
+## Verification
+
+- `cargo test -p heron-domain` covers manifest parsing and rejection.
+- `cargo test -p heron-desktop` covers opening, tree limits, path confinement, text limits, Git state, recent ordering and availability, lock conflict, stale-lock takeover, switching projects, and release on close and drop.
+- Tests use temporary folders and isolated data directories; they do not open the user's live projects.
+
+## Related
+
+- [Agent](agent.md)
+- [Desktop shell](desktop-shell.md)

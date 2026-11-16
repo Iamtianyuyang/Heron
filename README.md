@@ -41,7 +41,7 @@ The frontend lives in `frontend/` and uses React, TypeScript, and Vite. The inte
 - settings for a Python interpreter and an ACP adapter;
 - single-turn ACP Agent sessions inside the open project, with streaming text and permission prompts. Proposed file changes are displayed and are not applied by Heron.
 
-The interface does not yet implement project creation and import, the project lock, file editing, theory-to-code associations, project experiment runs, PDF reading, or plugin browsing/parameter forms/run history/artifact export. Those gaps are labeled in the interface rather than filled with simulated data.
+The interface does not yet implement project creation and import, file editing, theory-to-code associations, project experiment runs, PDF reading, or plugin browsing/parameter forms/run history/artifact export. Those gaps are labeled in the interface rather than filled with simulated data.
 
 ## Build
 
@@ -127,11 +127,13 @@ services/heron-network/  Go network sidecar
 
 ## Known limitations
 
-- The frontend is a first workspace slice. Project creation/import, the project lock, file editing, associations, project experiment runs, PDF reading, plugin browsing, parameter forms, run history, and artifact export are not in the interface yet.
+- The frontend is a first workspace slice. Project creation/import, file editing, associations, project experiment runs, PDF reading, plugin browsing, parameter forms, run history, and artifact export are not in the interface yet.
 - Git state is shown only when the project folder is its own repository. The bundled example is nested inside the Heron repository, so the workspace reports that it has no project repository.
 - Coding Agent support in the workspace is ACP-only and single-turn. Real ACP adapters and Claude have not been verified in this interface. Local Codex 0.167.1 and Pi 1.5.2 single CLI invocations were verified through the previous interface, not this one.
 - CUDA indexing approximates CUDA with C++ syntax and may miss CUDA-specific constructs.
 - Real plugin runs and the previous integration tests require `HERON_PYTHON` to point to an interpreter with NumPy and Matplotlib; `HERON_DATA_DIR` can isolate run data.
+- The backend can open an existing project folder, read its file tree and text files, remember recent projects, hold a project write lock, and run an ACP session inside it. Project creation and import, file editing, run registration, and theory associations are not implemented.
+- A project lock left by a crash on another machine, or by a reused process ID, must be removed manually after confirming no other Heron is writing.
 - Building the network sidecar requires Go on PATH; the Tauri build script compiles it automatically.
 - If a Tauri build reports that `rc.exe` is missing, add the Windows SDK's `bin/<version>/x64` directory to PATH.
 - Only Windows has been verified. The user supplies the Python environment; it is not bundled.

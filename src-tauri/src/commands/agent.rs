@@ -414,7 +414,8 @@ print(f"echo:{prompt}")
         std::fs::write(&script, FAKE).unwrap();
         let state =
             AppState::new(temp.path().join("data"), temp.path().join("plugins"), None).unwrap();
-        state.set_project(Some(project)).unwrap();
+        let root = project.canonicalize().unwrap();
+        state.open_project(root, "Demo").unwrap();
         state
             .set_agent(
                 Some(python().display().to_string()),
@@ -424,7 +425,7 @@ print(f"echo:{prompt}")
         let outcome =
             tauri::async_runtime::block_on(run_project_acp(&state, "hello", None)).unwrap();
         assert_eq!(outcome.text, "stub reply: hello");
-        state.set_project(None).unwrap();
+        state.close_project().unwrap();
         assert!(tauri::async_runtime::block_on(run_project_acp(&state, "hello", None)).is_err());
     }
 }

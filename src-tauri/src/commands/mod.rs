@@ -8,7 +8,7 @@ pub mod settings;
 use crate::commands::agent::{AgentAcpView, AgentEvent, AgentRunView};
 use crate::commands::error::{CommandError, CommandResult};
 use crate::commands::plugins::{PluginDetail, PluginList, SourceFile, SymbolSummary};
-use crate::commands::project::{ProjectFile, ProjectTree, ProjectView};
+use crate::commands::project::{ProjectFile, ProjectTree, ProjectView, RecentProjectView};
 use crate::commands::runs::{
     ArtifactView, EventView, InputSelectionView, MetricView, ParamValue, RunView,
 };
@@ -286,6 +286,7 @@ pub fn confirm_close(app: tauri::AppHandle, state: tauri::State<'_, AppState>, c
         }
         std::thread::sleep(std::time::Duration::from_millis(400));
     }
+    let _ = state.close_project();
     app.exit(0);
 }
 
@@ -323,6 +324,15 @@ pub async fn open_project(
 
 #[tauri::command]
 #[specta::specta]
+pub fn open_project_at(
+    state: tauri::State<'_, AppState>,
+    root: String,
+) -> CommandResult<ProjectView> {
+    cmd(project::open_at(&state, std::path::Path::new(&root)))
+}
+
+#[tauri::command]
+#[specta::specta]
 pub fn open_example_project(state: tauri::State<'_, AppState>) -> CommandResult<ProjectView> {
     if !cfg!(debug_assertions) {
         return Err(CommandError::new(
@@ -343,7 +353,7 @@ pub fn get_open_project(state: tauri::State<'_, AppState>) -> CommandResult<Opti
 #[tauri::command]
 #[specta::specta]
 pub fn close_project(state: tauri::State<'_, AppState>) -> CommandResult<()> {
-    cmd(state.set_project(None))
+    cmd(state.close_project())
 }
 
 #[tauri::command]
@@ -359,6 +369,12 @@ pub fn read_project_file(
     relative_path: String,
 ) -> CommandResult<ProjectFile> {
     cmd(project::read_file(&state, &relative_path))
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn list_recent_projects(state: tauri::State<'_, AppState>) -> Vec<RecentProjectView> {
+    project::recent(&state)
 }
 
 #[tauri::command]
