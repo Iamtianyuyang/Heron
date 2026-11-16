@@ -1,0 +1,72 @@
+name: Bug report
+description: Something in Heron does not work as expected
+title: "[Bug] "
+labels: [bug]
+body:
+  - type: input
+    id: version
+    attributes:
+      label: Heron version and commit
+      description: Use the version shown by the app or `Cargo.toml`, and the commit if known.
+      placeholder: 0.0.1 (c4b3633)
+    validations:
+      required: true
+  - type: dropdown
+    id: surface
+    attributes:
+      label: Where
+      options:
+        - Desktop shell or Tauri command
+        - Plugin discovery or source reading
+        - Experiment run or validation
+        - Local agent (CLI or ACP)
+        - Network sidecar or skill library
+        - Research example or experiment script
+        - Documentation or build
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: Operating system
+      placeholder: Windows 11 26200
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment and setup
+      description: Python path and version, plugin ID, agent program, Go version when relevant, and any non-default paths.
+      placeholder: |
+        Python: C:\...\python.exe (3.13)
+        Plugin: example.numeric
+        HERON_DATA_DIR: C:\...\data
+    validations:
+      required: false
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Give the exact commands, UI actions, inputs, and order.
+      placeholder: |
+        1.
+        2.
+        3.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What happened, and what you expected
+      description: Describe the actual result and the result you expected.
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Error text or logs
+      description: Paste the exact error, test output, run ID, or log path. Remove API keys, tokens, and private paths first.
+      render: text
+    validations:
+      required: false

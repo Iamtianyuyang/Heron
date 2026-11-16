@@ -61,7 +61,7 @@ Heron does not yet have a merged-work review loop. This file records corrections
 
 ## Keep agent instructions short and canonical
 
-**Rule:** Keep `AGENTS.md` short. Put code rules in [docs/code-standards.md](docs/code-standards.md), architecture in [docs/architecture.md](docs/architecture.md), protocol details in [docs/plugin-spec.md](docs/plugin-spec.md), and recurring mistakes here. Link to those files instead of copying them.
+**Rule:** Keep `AGENTS.md` short. Put code rules in [docs/code-standards.md](docs/code-standards.md), architecture in [docs/architecture.md](docs/architecture.md), backend behavior in [docs/subsystems](docs/subsystems/README.md), protocol details in [docs/plugin-spec.md](docs/plugin-spec.md), and recurring mistakes here. Link to those files instead of copying them.
 
 **Why:** Long agent instructions drift out of date and are read less reliably. A small entry point with canonical references is easier to keep correct.
 

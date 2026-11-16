@@ -9,48 +9,41 @@ Heron is a local-first desktop application for understanding scientific code and
 - Windows 10/11 (x64), with the WebView2 runtime
 - Rust 1.99 (`x86_64-pc-windows-msvc`) and MSVC Build Tools
 - Go 1.26 or later on PATH; the Tauri build compiles the network sidecar
-- Node.js 24 and npm
 - A user-provided Python interpreter with NumPy and Matplotlib for scientific experiments; the platform does not bundle one
 
 Plugins live in the repository's `plugins/` directory during development, or in `<application data>/plugins/` in release builds. Set `HERON_PLUGINS_DIR` to use another directory. No plugins are bundled with this repository.
 
-## Installation and startup
+## Build and test
 
-The previous frontend and its npm configuration have been removed. The following commands describe the earlier setup and will not work until a new frontend is configured.
-
-```bash
-npm install
-npm run tauri dev      # Start the desktop app (Vite + Rust)
-```
-
-## Build
+The frontend is being rebuilt, so the desktop application cannot start yet. The backend still builds and is tested from the repository root.
 
 ```bash
-npm run build          # Type-check and build the frontend
-npm run tauri build    # Build a desktop installer (not yet verified)
+cargo build --workspace   # Rust workspace; the build script also builds the Go sidecar
+cargo test --workspace
+cargo clippy --workspace --all-targets -- -D warnings
 ```
 
-## Tests
+Go sidecar:
 
 ```bash
-cargo test --workspace   # Rust unit tests
-npm run typecheck        # Frontend type checking
+cd services/heron-network
+gofmt -l .
+go vet ./...
+go test ./...
 ```
 
-The previous E2E smoke test used the real application and WebDriver:
+Research example:
 
 ```bash
-cargo build -p heron-desktop
-npm run dev                                  # Terminal 1: Vite dev server
-"$HOME/.cargo/bin/tauri-driver" --native-driver .tools/msedgedriver/msedgedriver.exe   # Terminal 2
-npm run test:e2e                             # Terminal 3
+cd examples/ddpm-2d
+python -m unittest discover -s code/tests
 ```
 
-`msedgedriver` must match the installed Edge major version and be placed in `.tools/` (gitignored). Full E2E testing requires `HERON_PYTHON` to point to an interpreter with numpy and matplotlib, for example `.tools/pyenv/Scripts/python.exe`.
+The example requires NumPy and Matplotlib. There is no UI or E2E suite until the frontend is restored.
 
 ## CI
 
-The existing GitHub Actions workflow runs formatting, Clippy, Rust tests, frontend type checking, and a frontend build on `windows-latest`; it does not run E2E tests or build installers. Its npm steps require the removed frontend configuration and must be updated before they can pass.
+GitHub Actions on `windows-latest` runs Go formatting, vet, and tests for the sidecar, Rust formatting, Clippy, and workspace tests, and the DDPM example tests. It does not build an installer or run E2E tests.
 
 ## Coding Agent
 
@@ -61,13 +54,9 @@ In the previous interface, users configured an Agent program (for example, `C:\P
 
 An npm-installed `.cmd` cannot be spawned directly; point to `node.exe` and the adapter or CLI entry script instead.
 
-## Generating type bindings
+## Type bindings
 
-The previous frontend generated bindings after Rust command changes using the command below. The npm script and its output directory have been removed with the frontend.
-
-```bash
-npm run bindings         # Regenerate frontend/src/lib/bindings.ts (do not edit by hand)
-```
+`cargo run -p heron-desktop --bin export_bindings` regenerates `frontend/src/lib/bindings.ts`. The frontend directory is currently absent, so the command cannot succeed until it is restored.
 
 ## Research example
 
@@ -89,9 +78,10 @@ crates/
   heron-exec/        Experiment execution state machine
   heron-store/       SQLite, provenance, and hashes
 assets/brand/        Brand assets and icons
-docs/                Architecture, plugin protocol, and verification records
+docs/                Architecture, plugin protocol, subsystem references, bug-fix workflow, and verification records
 examples/ddpm-2d/    Research example project (DDPM 2D)
 plugins/             Plugin workspace for external technologies
+services/heron-network/  Go network sidecar
 ```
 
 ## Known limitations
@@ -100,9 +90,9 @@ plugins/             Plugin workspace for external technologies
 - The previous interface implemented plugin browsing, function and theory reading, parameter forms (including file selection), real experiment execution, history and previews, artifact export, settings, Python dependency checks, single-instance behavior, close confirmation, queue recovery, and C/C++/CUDA symbol indexing. The frontend has since been removed.
 - Coding Agent support includes single CLI invocations and single-turn ACP sessions; permissions were selected in the interface, and file diffs were displayed without being applied automatically. Local Codex 0.167.1 and Pi 1.5.2 single CLI invocations were verified through the desktop interface; real ACP adapters and Claude have not been verified. An npm `.cmd` cannot be run directly; use `node.exe` and the corresponding entry script.
 - CUDA indexing approximates CUDA with C++ syntax and may miss CUDA-specific constructs.
-- Real E2E runs require `HERON_PYTHON` to point to an interpreter with numpy and matplotlib; `HERON_DATA_DIR` can isolate run data.
+- The desktop UI is absent; the application cannot start and no E2E suite exists until a new frontend is added.
+- Building the network sidecar requires Go on PATH; the Tauri build script compiles it automatically.
 - If a Tauri build reports that `rc.exe` is missing, add the Windows SDK's `bin/<version>/x64` directory to PATH.
-- The previous debug build loaded `devUrl`, so its E2E test required the Vite dev server to be running first.
-- Only Windows has been verified. The user supplies the Python environment; it is not bundled.
+- Only Windows backend checks have been verified. The user supplies the Python environment; it is not bundled.
 - Building an installer requires downloading WiX or NSIS. Network access to GitHub download sources failed during verification, so the installer remains unverified.
-- CI covers builds and unit tests only; E2E and installer builds are not included.
+- CI covers Go and Rust checks plus example tests; installer and E2E builds are not included.

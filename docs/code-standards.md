@@ -11,7 +11,7 @@ These rules apply to project-owned code in every language. Third-party code and 
 - Put domain logic in its owning component. Keep entry points and transport adapters thin; avoid moving one-off logic into shared utilities.
 - Add shared code only when it is genuinely shared. Make side effects, external dependencies, and ownership clear at component boundaries.
 - Add a language-specific section here when the project adopts another language. Until then, apply these cross-language rules without imposing a framework or directory template.
-- Check relevant architecture and protocol documentation before changing a subsystem. Update the documentation when the change makes it inaccurate.
+- Check the relevant architecture, subsystem reference, and protocol documentation before changing a subsystem. Update the documentation when the change makes it inaccurate.
 
 ## Rust
 
@@ -47,7 +47,7 @@ References: [Python Packaging User Guide](https://github.com/pypa/packaging.pyth
 
 ## Testing
 
-References: Magpie's [Tests](https://github.com/yetone/magpie/blob/main/docs/code-standards.md#tests) and [Acceptance criteria](https://github.com/yetone/magpie/blob/main/docs/code-standards.md#acceptance-criteria). Apply the principles below to Heron; Magpie's release and PR automation does not apply here.
+References: Magpie's [Tests](https://github.com/yetone/magpie/blob/main/docs/code-standards.md#tests) and [Acceptance criteria](https://github.com/yetone/magpie/blob/main/docs/code-standards.md#acceptance-criteria). Apply the principles below to Heron; Magpie's release and PR automation does not apply here. The end-to-end repair sequence is in [bug-fix.md](bug-fix.md).
 
 - Test behavior that callers or users depend on. Tests should survive internal refactoring unless exact bytes, formats, or protocol output are the contract.
 - A bug fix includes a test that fails without the fix. Verify the failure names the broken behavior, then restore the fix and verify the test passes.
