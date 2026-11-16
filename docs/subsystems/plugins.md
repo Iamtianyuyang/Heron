@@ -1,0 +1,53 @@
+# Plugins
+
+## Responsibilities
+
+Discover on-disk plugins, validate their manifests and required files, and expose plugin metadata, theory, parameter definitions, symbols, and source to the desktop shell. A plugin adds external technology to Heron; it is not a research example.
+
+## Boundaries
+
+- Plugin code is not imported into the Tauri process. A plugin interacts with Heron only through its manifest and Runner protocol.
+- Discovery reads immediate child directories of the plugins root. A directory without `plugin.yaml` is ignored; deeper nesting is not scanned.
+- Research examples under `examples/` are not plugins and are never discovered here.
+- Heron reads plugin content. Any writes to a plugin directory happen through separate user or agent actions, not through discovery.
+
+## Source of truth
+
+- Manifest, parameter, and discovery rules: [`PluginManifest`](../../crates/heron-domain/src/manifest.rs), [`discover_plugins`](../../crates/heron-domain/src/discovery.rs), [`ParameterSpec`](../../crates/heron-domain/src/parameters.rs), [`is_safe_relative`](../../crates/heron-domain/src/paths.rs).
+- Read commands and symbol summaries: [`commands/plugins.rs`](../../src-tauri/src/commands/plugins.rs).
+- Plugins root resolution and state: [`default_paths`](../../src-tauri/src/lib.rs), [`AppState`](../../src-tauri/src/state.rs).
+- Protocol details: [Plugin protocol](../plugin-spec.md).
+
+## Runtime path
+
+1. `default_paths` chooses the plugins root: `plugins/` in a debug build, `<application data>/plugins/` in a release build, or the path in `HERON_PLUGINS_DIR`. `AppState::new` creates the directory.
+2. [`discover_plugins`](../../crates/heron-domain/src/discovery.rs) canonicalizes the root, scans immediate child directories containing `plugin.yaml`, validates each manifest and its required relative files, rejects paths outside the root, and groups results by plugin ID.
+3. A duplicate ID is reported as an error and none of the duplicates are listed. Bad manifests become per-plugin errors while valid plugins remain available.
+4. `list_plugins` merges discovery errors with summaries. `get_plugin` returns theory, assumptions, parameter views, and validation test paths that are missing from disk.
+5. `get_plugin_symbols` delegates to the indexer and attaches the current plugin revision. `read_plugin_source` returns a text file range after a confined-path check, a text-extension check, and the 2 MiB source limit.
+
+## State and contracts
+
+- A manifest uses schema version `0.1`; its ID uses lowercase letters, digits, `.`, `_`, or `-`, starting with a letter or digit. The theory path must be a safe relative Markdown path.
+- The Runner is `python` or `executable`. Python entries must be safe relative `.py` paths. Executable arguments may use only `{config}`, `{output}`, and `{plugin_root}`; Heron spawns processes directly without a shell.
+- Outputs accept `npz`, `png`, `gif`, and `json`. Validation checks compare named metrics using `lte`, `gte`, `lt`, `gt`, or `eq`; ordered comparisons require numbers, and equality also accepts booleans.
+- Plugin IDs are the stable identity used by runs, revisions, and symbol IDs. Renaming an ID creates a different plugin from the store and run history's perspective.
+- Plugin source reading is limited to `py`, `md`, `txt`, `toml`, `yaml`, `yml`, `json`, and `cfg` files.
+
+## Failure behavior
+
+- An unreadable root fails the list command. An unreadable or invalid plugin becomes an entry in `errors`; other plugins still load.
+- A missing required file, unsafe relative path, duplicate ID, or path escaping the root is rejected during discovery.
+- A missing theory file makes `get_plugin` fail; missing validation test files are returned in `missing_paths` rather than making discovery fail.
+- Source reads reject escapes, unsupported file types, reversed ranges, and files over 2 MiB.
+
+## Verification
+
+- `cargo test -p heron-domain -p heron-desktop` covers manifest validation, discovery, duplicate IDs, path confinement, and plugin commands.
+- Plugin command tests build temporary plugin directories instead of depending on a repository example.
+
+## Related
+
+- [Plugin protocol](../plugin-spec.md)
+- [Indexing](indexing.md)
+- [Execution](execution.md)

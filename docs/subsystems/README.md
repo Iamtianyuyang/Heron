@@ -1,0 +1,29 @@
+# Subsystem design references
+
+These pages describe current backend responsibilities, runtime paths, state, and contracts. Start with the subsystem relevant to your task, then follow its source links to verify the implementation you change.
+
+| Subsystem | Reference |
+| --- | --- |
+| Plugin discovery, manifests, validation, and read commands | [Plugins](plugins.md) |
+| Python and C-family symbol indexing, evidence links, stable IDs | [Indexing](indexing.md) |
+| Run lifecycle, Runner contract, cancellation, validation | [Execution](execution.md) |
+| SQLite records, migrations, revisions, hashes, artifacts | [Storage](storage.md) |
+| Local CLI and ACP agent integration | [Agent](agent.md) |
+| Go network sidecar, market search, skill library | [Network](network.md) |
+| Tauri shell, command registration, state, settings, close behavior | [Desktop shell](desktop-shell.md) |
+
+A subsystem can span several crates, the Tauri shell, and the Go sidecar. Its reference describes the behavior those parts provide together; it does not need to list every function.
+
+## Maintain a reference
+
+Update the owning reference in the same change when a change alters a documented responsibility, interface, state transition, runtime path, compatibility rule, or failure behavior. An internal refactor that preserves these contracts does not require a prose change.
+
+Keep each fact in one reference and link to it from agent instructions or other pages. Link to source files and named symbols rather than copying implementation details that change frequently. Explain field meanings and constraints that signatures alone do not express.
+
+For a new reference, include the responsibilities and boundaries, source of truth, main runtime paths, state transitions, important constraints, and existing verification commands. Include failure and compatibility behavior where relevant. Document current behavior separately from proposed changes; the proposal belongs in its issue or commit description.
+
+## Change and review notes
+
+For each affected subsystem, explain the observable change with its trigger and before/after behavior. Include changes to interfaces, state, compatibility, and failure behavior when relevant. Link the affected reference, implementation, and verification evidence. State when a refactor preserves the documented behavior.
+
+When reviewing a change, identify the affected runtime path, compare the claimed behavior with the base and head implementation, trace callers and state transitions beyond the changed lines, and check that the reference and source links still resolve. Report checks that were not run. A documentation update alone does not prove the implementation; tests and runtime evidence remain necessary for behavior changes.

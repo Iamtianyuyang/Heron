@@ -1,5 +1,7 @@
 # Architecture
 
+Backend subsystem references are indexed in [subsystems/README.md](subsystems/README.md).
+
 ## Processes and dependencies
 
 ```text
