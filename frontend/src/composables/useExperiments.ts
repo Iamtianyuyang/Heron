@@ -1,0 +1,610 @@
+import { computed, reactive, watch, type ComputedRef } from "vue";
+import type { WorkspaceApi } from "./useWorkspace";
+import {
+  appendFeedEvent,
+  publishFeedArtifacts,
+  publishFeedEvents,
+  publishFeedLogs,
+  publishFeedMessage,
+  publishFeedRun,
+  resetExperimentFeed,
+} from "./experimentFeed";
+import { errorMessage } from "../lib/errors";
+import { formatBytes } from "../lib/files";
+import {
+  initialDraft,
+  validateDraft,
+  type DraftValidation,
+  type ExperimentParameter,
+  type ParameterDraft,
+  type ParameterDraftValue,
+} from "../lib/experimentParameters";
+import type {
+  ExperimentArtifact,
+  ExperimentEvent,
+  ExperimentMetric,
+  ExperimentRun,
+  ProjectRunAdapter,
+  ProjectRunConfig,
+} from "../lib/projectRun";
+import { formatRunDuration, isActiveStatus, isPreviewableArtifact } from "../lib/projectRun";
+
+export type ConfigState =
+  | "idle"
+  | "loading"
+  | "ready"
+  | "missing"
+  | "unavailable"
+  | "error";
+
+export type ExperimentTab = "run" | string;
+
+export interface ExperimentsState {
+  projectRoot: string | null;
+  tab: ExperimentTab;
+  configState: ConfigState;
+  config: ProjectRunConfig | null;
+  configError: string | null;
+  draft: ParameterDraft;
+  inputLabels: Record<string, string>;
+  selectingInput: string | null;
+  validation: DraftValidation;
+  submitting: boolean;
+  canceling: boolean;
+  run: ExperimentRun | null;
+  runs: ExperimentRun[];
+  historyLoading: boolean;
+  events: ExperimentEvent[];
+  artifacts: ExperimentArtifact[];
+  metrics: ExperimentMetric[];
+  stdout: string;
+  stderr: string;
+  preview: { name: string; dataUrl: string } | null;
+  previewLoading: boolean;
+  exportedPath: string | null;
+  error: string | null;
+}
+
+export interface ExperimentsApi {
+  state: ExperimentsState;
+  parameters: ComputedRef<ExperimentParameter[]>;
+  activeRun: ComputedRef<boolean>;
+  runDisabledReason: ComputedRef<string | null>;
+  canRun: ComputedRef<boolean>;
+  interfaceMissing: ComputedRef<string[]>;
+  start(): void;
+  setTab(tab: ExperimentTab): void;
+  updateDraft(name: string, value: ParameterDraftValue): void;
+  selectInput(name: string): Promise<void>;
+  submit(): Promise<void>;
+  cancel(): Promise<void>;
+  selectRun(run: ExperimentRun): Promise<void>;
+  refresh(): Promise<void>;
+  previewArtifact(artifact: ExperimentArtifact): Promise<void>;
+  closePreview(): void;
+  exportArtifact(artifact: ExperimentArtifact): Promise<void>;
+  clearError(): void;
+  dispose(): void;
+}
+
+export interface ExperimentOptions {
+  pollIntervalMs?: number;
+}
+
+const EMPTY_VALIDATION: DraftValidation = {
+  valid: false,
+  errors: {},
+  payload: {},
+};
+
+export function useExperiments(
+  workspace: WorkspaceApi,
+  adapter: ProjectRunAdapter,
+  options: ExperimentOptions = {},
+): ExperimentsApi {
+  const pollIntervalMs = options.pollIntervalMs ?? 800;
+  const state = reactive<ExperimentsState>({
+    projectRoot: workspace.state.project?.root ?? null,
+    tab: "run",
+    configState: "idle",
+    config: null,
+    configError: null,
+    draft: {},
+    inputLabels: {},
+    selectingInput: null,
+    validation: EMPTY_VALIDATION,
+    submitting: false,
+    canceling: false,
+    run: null,
+    runs: [],
+    historyLoading: false,
+    events: [],
+    artifacts: [],
+    metrics: [],
+    stdout: "",
+    stderr: "",
+    preview: null,
+    previewLoading: false,
+    exportedPath: null,
+    error: null,
+  });
+
+  let loadToken = 0;
+  let detailToken = 0;
+  let pollTimer: ReturnType<typeof setTimeout> | undefined;
+  let disposed = false;
+
+  const parameters = computed<ExperimentParameter[]>(
+    () => state.config?.parameters ?? [],
+  );
+  const activeRun = computed(
+    () => state.run !== null && isActiveStatus(state.run.status),
+  );
+  const runDisabledReason = computed<string | null>(() => {
+    if (adapter.kind === "unavailable") {
+      return adapter.reason ?? "项目实验执行器未接入";
+    }
+    if (state.configState === "loading") {
+      return "正在读取项目运行配置";
+    }
+    if (state.configState === "missing") {
+      return "项目没有注册运行配置，无法生成参数或运行入口";
+    }
+    if (state.configState === "error") {
+      return state.configError ?? "项目运行配置读取失败";
+    }
+    if (state.configState !== "ready") {
+      return "项目运行配置尚未就绪";
+    }
+    if (state.submitting) {
+      return "正在提交运行";
+    }
+    if (activeRun.value) {
+      return "已有运行正在进行，请等待结束或取消";
+    }
+    if (!state.validation.valid) {
+      return "请修正参数校验错误";
+    }
+    return null;
+  });
+  const canRun = computed(() => runDisabledReason.value === null);
+  const interfaceMissing = computed(() => adapter.missing);
+
+  watch(
+    () => workspace.state.project?.root ?? null,
+    (root) => {
+      if (root === state.projectRoot) {
+        return;
+      }
+      void switchProject(root);
+    },
+  );
+
+  function start(): void {
+    void load();
+  }
+
+  async function load(): Promise<void> {
+    const token = ++loadToken;
+    const root = state.projectRoot;
+    state.error = null;
+    state.configError = null;
+    state.config = null;
+    state.configState = "loading";
+    state.draft = {};
+    state.inputLabels = {};
+    state.selectingInput = null;
+    state.validation = EMPTY_VALIDATION;
+    state.historyLoading = true;
+    state.run = null;
+    state.events = [];
+    state.artifacts = [];
+    state.metrics = [];
+    state.stdout = "";
+    state.stderr = "";
+    state.preview = null;
+    state.exportedPath = null;
+    stopPolling();
+
+    if (adapter.kind === "unavailable") {
+      state.configState = "unavailable";
+      state.historyLoading = false;
+      state.run = null;
+      state.runs = [];
+      resetExperimentFeed(root, "unavailable", adapter.reason);
+      return;
+    }
+
+    const [configResult, runsResult] = await Promise.allSettled([
+      adapter.getConfig(),
+      adapter.listRuns(),
+    ]);
+    if (disposed || token !== loadToken || root !== state.projectRoot) {
+      return;
+    }
+
+    if (configResult.status === "rejected") {
+      state.configState = "error";
+      state.configError = errorMessage(configResult.reason);
+    } else if (configResult.value === null) {
+      state.configState = "missing";
+    } else {
+      state.config = configResult.value;
+      state.configState = "ready";
+      state.draft = initialDraft(configResult.value.parameters);
+      state.validation = validateDraft(configResult.value.parameters, state.draft);
+    }
+
+    if (runsResult.status === "fulfilled") {
+      state.runs = runsResult.value;
+    } else {
+      state.error = errorMessage(runsResult.reason);
+      state.runs = [];
+    }
+    state.historyLoading = false;
+
+    const latest = state.runs[0] ?? null;
+    if (latest) {
+      state.run = latest;
+      resetExperimentFeed(root, latest.status, latest.error);
+      publishFeedRun(latest);
+      await loadDetails(latest);
+      if (isActiveStatus(latest.status)) {
+        schedulePoll();
+      }
+    } else {
+      state.run = null;
+      resetExperimentFeed(root, "idle", null);
+    }
+  }
+
+  async function switchProject(root: string | null): Promise<void> {
+    loadToken += 1;
+    detailToken += 1;
+    stopPolling();
+    state.projectRoot = root;
+    state.tab = "run";
+    state.configState = "idle";
+    state.config = null;
+    state.configError = null;
+    state.draft = {};
+    state.inputLabels = {};
+    state.selectingInput = null;
+    state.validation = EMPTY_VALIDATION;
+    state.submitting = false;
+    state.canceling = false;
+    state.run = null;
+    state.runs = [];
+    state.historyLoading = false;
+    state.events = [];
+    state.artifacts = [];
+    state.metrics = [];
+    state.stdout = "";
+    state.stderr = "";
+    state.preview = null;
+    state.previewLoading = false;
+    state.exportedPath = null;
+    state.error = null;
+    resetExperimentFeed(root, root ? "idle" : "unavailable", root ? null : "请先打开一个项目");
+    if (root) {
+      await load();
+    }
+  }
+
+  function setTab(tab: ExperimentTab): void {
+    state.tab = tab;
+  }
+
+  function updateDraft(name: string, value: ParameterDraftValue): void {
+    state.draft = { ...state.draft, [name]: value };
+    state.validation = validateDraft(parameters.value, state.draft);
+    state.error = null;
+  }
+
+  async function selectInput(name: string): Promise<void> {
+    if (adapter.kind === "unavailable") {
+      state.error = adapter.reason ?? "项目实验执行器未接入";
+      return;
+    }
+    state.selectingInput = name;
+    state.error = null;
+    try {
+      const selection = await adapter.selectInput(name);
+      if (!selection) {
+        return;
+      }
+      updateDraft(name, selection.value);
+      state.inputLabels = {
+        ...state.inputLabels,
+        [name]: `${selection.fileName} · ${formatBytes(selection.size)}`,
+      };
+    } catch (cause) {
+      state.error = errorMessage(cause);
+    } finally {
+      state.selectingInput = null;
+    }
+  }
+
+  async function submit(): Promise<void> {
+    if (state.submitting) {
+      state.error = "正在提交运行，请勿重复提交";
+      return;
+    }
+    if (activeRun.value) {
+      state.error = "已有运行正在进行，请等待结束或取消";
+      return;
+    }
+    if (adapter.kind === "unavailable") {
+      state.error = adapter.reason ?? "项目实验执行器未接入";
+      return;
+    }
+    if (state.configState !== "ready") {
+      state.error = runDisabledReason.value ?? "项目运行配置尚未就绪";
+      return;
+    }
+
+    const validation = validateDraft(parameters.value, state.draft);
+    state.validation = validation;
+    if (!validation.valid) {
+      state.error = "请修正参数校验错误后再运行";
+      return;
+    }
+
+    const root = state.projectRoot;
+    state.submitting = true;
+    state.error = null;
+    state.run = null;
+    state.events = [];
+    state.artifacts = [];
+    state.metrics = [];
+    state.stdout = "";
+    state.stderr = "";
+    state.preview = null;
+    state.previewLoading = false;
+    state.exportedPath = null;
+    resetExperimentFeed(root, "idle", "正在提交运行…");
+
+    try {
+      const run = await adapter.startRun({
+        parameters: validation.payload,
+        onEvent: (event) => {
+          if (root !== state.projectRoot) {
+            return;
+          }
+          appendEvent(event);
+          appendFeedEvent(event);
+        },
+      });
+      if (disposed || root !== state.projectRoot) {
+        return;
+      }
+      state.run = run;
+      state.runs = [run, ...state.runs.filter((item) => item.id !== run.id)];
+      publishFeedRun(run);
+      schedulePoll();
+      if (!isActiveStatus(run.status)) {
+        await loadDetails(run);
+      }
+    } catch (cause) {
+      if (root === state.projectRoot) {
+        state.error = errorMessage(cause);
+        publishFeedMessage(state.error);
+      }
+    } finally {
+      if (root === state.projectRoot) {
+        state.submitting = false;
+      }
+    }
+  }
+
+  async function cancel(): Promise<void> {
+    const run = state.run;
+    if (!run || !isActiveStatus(run.status)) {
+      return;
+    }
+    state.canceling = true;
+    state.error = null;
+    try {
+      await adapter.cancelRun(run.id);
+      schedulePoll();
+    } catch (cause) {
+      state.error = errorMessage(cause);
+    } finally {
+      state.canceling = false;
+    }
+  }
+
+  async function selectRun(run: ExperimentRun): Promise<void> {
+    if (state.run?.id === run.id && state.events.length > 0) {
+      if (isActiveStatus(run.status)) {
+        schedulePoll();
+      }
+      return;
+    }
+    state.run = run;
+    state.events = [];
+    state.artifacts = [];
+    state.metrics = [];
+    state.stdout = "";
+    state.stderr = "";
+    state.preview = null;
+    state.exportedPath = null;
+    state.error = null;
+    resetExperimentFeed(state.projectRoot, run.status, run.error);
+    publishFeedRun(run);
+    await loadDetails(run);
+    if (isActiveStatus(run.status)) {
+      schedulePoll();
+    } else {
+      stopPolling();
+    }
+  }
+
+  async function refresh(): Promise<void> {
+    await load();
+  }
+
+  async function loadDetails(run: ExperimentRun): Promise<void> {
+    const token = ++detailToken;
+    const root = state.projectRoot;
+    const runId = run.id;
+    const [eventsResult, artifactsResult, metricsResult, stdoutResult, stderrResult] =
+      await Promise.allSettled([
+        adapter.getEvents(runId, 0),
+        adapter.listArtifacts(runId),
+        adapter.getMetrics(runId),
+        adapter.readLog(runId, "stdout"),
+        adapter.readLog(runId, "stderr"),
+      ]);
+    if (
+      disposed ||
+      token !== detailToken ||
+      root !== state.projectRoot ||
+      state.run?.id !== runId
+    ) {
+      return;
+    }
+
+    if (eventsResult.status === "fulfilled") {
+      state.events = eventsResult.value;
+      publishFeedEvents(eventsResult.value);
+    }
+    if (artifactsResult.status === "fulfilled") {
+      state.artifacts = artifactsResult.value;
+      publishFeedArtifacts(artifactsResult.value);
+    }
+    if (metricsResult.status === "fulfilled") {
+      state.metrics = metricsResult.value;
+    }
+    state.stdout = stdoutResult.status === "fulfilled" ? stdoutResult.value : "";
+    state.stderr = stderrResult.status === "fulfilled" ? stderrResult.value : "";
+    publishFeedLogs(state.stdout, state.stderr);
+  }
+
+  function schedulePoll(): void {
+    stopPolling();
+    pollTimer = setTimeout(() => {
+      void poll();
+    }, pollIntervalMs);
+  }
+
+  function stopPolling(): void {
+    if (pollTimer !== undefined) {
+      clearTimeout(pollTimer);
+      pollTimer = undefined;
+    }
+  }
+
+  async function poll(): Promise<void> {
+    const run = state.run;
+    if (!run || !isActiveStatus(run.status)) {
+      return;
+    }
+    const root = state.projectRoot;
+    try {
+      const updated = await adapter.getRun(run.id);
+      if (disposed || root !== state.projectRoot || state.run?.id !== run.id) {
+        return;
+      }
+      state.run = updated;
+      state.runs = state.runs.map((item) =>
+        item.id === updated.id ? updated : item,
+      );
+      publishFeedRun(updated);
+      if (isActiveStatus(updated.status)) {
+        schedulePoll();
+      } else {
+        await loadDetails(updated);
+      }
+    } catch (cause) {
+      if (root === state.projectRoot) {
+        state.error = errorMessage(cause);
+      }
+    }
+  }
+
+  async function previewArtifact(artifact: ExperimentArtifact): Promise<void> {
+    if (!isPreviewableArtifact(artifact) || !state.run) {
+      return;
+    }
+    const runId = state.run.id;
+    state.previewLoading = true;
+    state.error = null;
+    try {
+      const dataUrl = await adapter.readArtifact(runId, artifact.name);
+      if (state.run?.id === runId) {
+        state.preview = { name: artifact.name, dataUrl };
+      }
+    } catch (cause) {
+      state.error = errorMessage(cause);
+    } finally {
+      state.previewLoading = false;
+    }
+  }
+
+  function closePreview(): void {
+    state.preview = null;
+  }
+
+  async function exportArtifact(artifact: ExperimentArtifact): Promise<void> {
+    if (!state.run) {
+      return;
+    }
+    const runId = state.run.id;
+    state.error = null;
+    try {
+      const destination = await adapter.exportArtifact(runId, artifact.name);
+      if (destination && state.run?.id === runId) {
+        state.exportedPath = destination;
+      }
+    } catch (cause) {
+      state.error = errorMessage(cause);
+    }
+  }
+
+  function appendEvent(event: ExperimentEvent): void {
+    if (state.events.some((existing) => existing.seq === event.seq)) {
+      return;
+    }
+    state.events = [...state.events, event].sort(
+      (left, right) => left.seq - right.seq,
+    );
+  }
+
+  function clearError(): void {
+    state.error = null;
+  }
+
+  function dispose(): void {
+    disposed = true;
+    loadToken += 1;
+    detailToken += 1;
+    stopPolling();
+  }
+
+  return {
+    state,
+    parameters,
+    activeRun,
+    runDisabledReason,
+    canRun,
+    interfaceMissing,
+    start,
+    setTab,
+    updateDraft,
+    selectInput,
+    submit,
+    cancel,
+    selectRun,
+    refresh,
+    previewArtifact,
+    closePreview,
+    exportArtifact,
+    clearError,
+    dispose,
+  };
+}
+
+export function experimentDurationLabel(run: ExperimentRun): string | null {
+  return formatRunDuration(run);
+}

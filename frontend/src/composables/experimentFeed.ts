@@ -1,0 +1,102 @@
+import { reactive, readonly } from "vue";
+import type {
+  ExperimentArtifact,
+  ExperimentEvent,
+  ExperimentRun,
+  RunStatus,
+} from "../lib/projectRun";
+
+export type FeedStatus = "unavailable" | "idle" | RunStatus;
+
+export interface ExperimentFeedState {
+  projectRoot: string | null;
+  runId: string | null;
+  status: FeedStatus;
+  validationStatus: string | null;
+  message: string | null;
+  events: ExperimentEvent[];
+  stdout: string;
+  stderr: string;
+  artifacts: ExperimentArtifact[];
+  parametersJson: string | null;
+  environmentJson: string | null;
+  updatedAt: number | null;
+}
+
+const state = reactive<ExperimentFeedState>(emptyFeed(null));
+
+// The experiments page writes here and the output drawer reads here.
+// A single project is open at a time, so one feed is enough.
+export const experimentFeed = readonly(state);
+
+export function resetExperimentFeed(
+  projectRoot: string | null,
+  status: FeedStatus,
+  message: string | null,
+): void {
+  Object.assign(state, emptyFeed(projectRoot));
+  state.status = status;
+  state.message = message;
+  state.updatedAt = Date.now();
+}
+
+export function publishFeedRun(
+  run: ExperimentRun,
+  artifacts: ExperimentArtifact[] = [],
+): void {
+  state.runId = run.id;
+  state.status = run.status;
+  state.validationStatus = run.validationStatus;
+  state.parametersJson = run.parametersJson;
+  state.environmentJson = run.environmentJson;
+  state.artifacts = artifacts;
+  state.message = run.error;
+  state.updatedAt = Date.now();
+}
+
+export function publishFeedMessage(message: string | null): void {
+  state.message = message;
+  state.updatedAt = Date.now();
+}
+
+export function appendFeedEvent(event: ExperimentEvent): void {
+  if (state.events.some((existing) => existing.seq === event.seq)) {
+    return;
+  }
+  state.events = [...state.events, event].sort((left, right) => left.seq - right.seq);
+  state.updatedAt = Date.now();
+}
+
+export function publishFeedEvents(events: ExperimentEvent[]): void {
+  for (const event of events) {
+    appendFeedEvent(event);
+  }
+}
+
+export function publishFeedLogs(stdout: string, stderr: string): void {
+  state.stdout = stdout;
+  state.stderr = stderr;
+  state.updatedAt = Date.now();
+}
+
+export function publishFeedArtifacts(artifacts: ExperimentArtifact[]): void {
+  state.artifacts = artifacts;
+  state.updatedAt = Date.now();
+}
+
+function emptyFeed(projectRoot: string | null): ExperimentFeedState {
+  return {
+    projectRoot,
+    runId: null,
+    status: "idle",
+    validationStatus: null,
+    message: null,
+    events: [],
+    stdout: "",
+    stderr: "",
+    artifacts: [],
+    parametersJson: null,
+    environmentJson: null,
+    updatedAt: null,
+  };
+}
