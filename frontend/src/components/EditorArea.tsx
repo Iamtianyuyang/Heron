@@ -1,13 +1,9 @@
-import {
-  useEffect,
-  useMemo,
-  useRef,
-  type KeyboardEvent as ReactKeyboardEvent,
-} from "react";
+import { lazy, Suspense, useEffect } from "react";
 import { basename } from "../lib/files";
-import { highlightLines } from "../lib/highlight";
 import type { ProjectFile, ProjectInfo } from "../lib/types";
 import { AlertIcon, CloseIcon } from "./Icons";
+
+const CodeEditor = lazy(() => import("./CodeEditor"));
 
 interface EditorAreaProps {
   project: ProjectInfo;
@@ -16,7 +12,6 @@ interface EditorAreaProps {
   file: ProjectFile | null;
   loading: boolean;
   error: string | null;
-  activeLine: number;
   onActiveLine: (line: number) => void;
   onSelectTab: (path: string) => void;
   onCloseTab: (path: string) => void;
@@ -32,7 +27,8 @@ function Welcome({ project }: { project: ProjectInfo }) {
         当前版本不写入文件。
       </p>
       <ul className="welcome-list">
-        <li>点击行号或使用 ↑ ↓ 移动当前行；状态栏显示行位置。</li>
+        <li>点击或拖选代码定位光标；↑ ↓ / PageUp / PageDown 移动，状态栏显示当前行。</li>
+        <li>代码为只读，可选择并复制文本。</li>
         <li>右侧渲染 theory/ 中的 Markdown 与 LaTeX 公式。</li>
         <li>Agent 在项目目录内运行，并把提议的修改留在会话里。</li>
       </ul>
@@ -50,54 +46,14 @@ export function EditorArea({
   file,
   loading,
   error,
-  activeLine,
   onActiveLine,
   onSelectTab,
   onCloseTab,
   onRetry,
 }: EditorAreaProps) {
-  const scrollRef = useRef<HTMLDivElement>(null);
-  const lines = useMemo(
-    () => (file ? file.content.split("\n") : []),
-    [file],
-  );
-  const tokens = useMemo(
-    () => (file ? highlightLines(file.path, file.content) : []),
-    [file],
-  );
-
   useEffect(() => {
     onActiveLine(1);
-    scrollRef.current?.scrollTo({ top: 0, left: 0 });
   }, [file?.path, selectedPath, onActiveLine]);
-
-  const moveTo = (line: number) => {
-    const next = Math.min(Math.max(1, line), Math.max(1, lines.length));
-    onActiveLine(next);
-    scrollRef.current
-      ?.querySelector(`[data-line="${next}"]`)
-      ?.scrollIntoView({ block: "nearest" });
-  };
-
-  const onKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
-    if (!file) {
-      return;
-    }
-    const jumps: Record<string, number> = {
-      ArrowDown: activeLine + 1,
-      ArrowUp: activeLine - 1,
-      PageDown: activeLine + 20,
-      PageUp: activeLine - 20,
-      Home: 1,
-      End: lines.length,
-    };
-    const next = jumps[event.key];
-    if (next === undefined) {
-      return;
-    }
-    event.preventDefault();
-    moveTo(next);
-  };
 
   const path = file?.path ?? selectedPath;
   const segments = path?.split("/") ?? [];
@@ -167,49 +123,15 @@ export function EditorArea({
             </button>
           </div>
         ) : file ? (
-          <div
-            className="code-scroll"
-            ref={scrollRef}
-            tabIndex={0}
-            role="group"
-            aria-label={`只读代码：${file.path}`}
-            onKeyDown={onKeyDown}
+          <Suspense
+            fallback={<div className="editor-loading">正在加载代码视图…</div>}
           >
-            <div className="code-block">
-              {lines.map((_line, index) => {
-                const lineNumber = index + 1;
-                return (
-                  <div
-                    key={lineNumber}
-                    data-line={lineNumber}
-                    className={`code-line${lineNumber === activeLine ? " is-active" : ""}`}
-                    onClick={() => {
-                      onActiveLine(lineNumber);
-                      scrollRef.current?.focus();
-                    }}
-                  >
-                    <span className="line-number" aria-hidden="true">
-                      {lineNumber}
-                    </span>
-                    <span className="line-source">
-                      {tokens[index]?.length ? (
-                        tokens[index].map((token, tokenIndex) => (
-                          <span
-                            key={tokenIndex}
-                            className={token.className}
-                          >
-                            {token.text}
-                          </span>
-                        ))
-                      ) : (
-                        <span> </span>
-                      )}
-                    </span>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
+            <CodeEditor
+              path={file.path}
+              content={file.content}
+              onActiveLine={onActiveLine}
+            />
+          </Suspense>
         ) : null}
       </div>
     </section>

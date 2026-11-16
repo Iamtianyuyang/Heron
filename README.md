@@ -36,7 +36,7 @@ The browser preview uses a fixture of the DDPM example. It cannot open local fol
 The frontend lives in `frontend/` and uses React, TypeScript, and Vite. The interface uses MiSans when it is installed and falls back to Segoe UI and the system Chinese sans stack; code and measurements use Consolas. This revision implements:
 
 - opening a local project folder, validated by `project.yaml` and the fixed top-level layout;
-- a read-only file tree and text code viewer with line navigation;
+- a read-only file tree and CodeMirror 6 code viewer with syntax highlighting, selection, and current-line status;
 - rendering of `theory/*.md`, including LaTeX formulas through KaTeX;
 - settings for a Python interpreter and an ACP adapter;
 - single-turn ACP Agent sessions inside the open project, with streaming text and permission prompts. Proposed file changes are displayed and are not applied by Heron.

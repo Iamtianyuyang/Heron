@@ -37,7 +37,8 @@ one soft offset shadow on the Agent composer and dialog.
   `Noto Sans SC`, and the system sans stack. MiSans is used when installed;
   otherwise the interface falls back to the system Chinese sans. No hosted font.
 - Code, paths, counts, and measurements: `Consolas`, `SFMono-Regular`,
-  `Cascadia Mono`, `Courier New`.
+  `Cascadia Mono`, `Courier New`. The CodeMirror editor uses the same stack and
+  the code colors defined in its theme extension.
 - Base 13px; panel labels 11px tracked uppercase; metadata 10–11px; code 12.5px
   on a 22px line; Markdown body 12.5px/1.75; Markdown h1 18px, h2 13px.
 - Chinese interface copy is written as Chinese, with spaces around Latin terms.
@@ -66,10 +67,11 @@ one soft offset shadow on the Agent composer and dialog.
   is tinted, not outlined.
 - **Explorer:** project name, client-side filter, expandable real tree, file type
   badges, root path, missing top-level directories, truncation note.
-- **Editor:** open-file tabs, real path breadcrumb, read-only code with line
-  numbers, active-line highlight, Python/Markdown token colors, keyboard line
-  navigation. Missing files, binary files, and files over 2 MiB get named errors
-  with retry.
+- **Editor:** open-file tabs, real path breadcrumb, and a lazily loaded
+  CodeMirror 6 view. It is read-only through `EditorState.readOnly`, with line
+  numbers, active-line highlight, selection, Python/Markdown syntax highlighting,
+  and default keyboard navigation; the cursor line feeds the status bar. Missing
+  files, binary files, and files over 2 MiB get named errors with retry.
 - **Theory:** one tab per real `theory/*.md` file; Markdown headings, lists, links,
   inline code, and LaTeX through KaTeX. A bottom note states that theory-to-code
   associations are not recorded yet.
@@ -110,8 +112,9 @@ animations that could hide content.
 - Controls carry accessible names; icon-only buttons have titles and labels.
 - Text contrast uses the ink/muted tokens on white or shell; placeholder text uses
   the muted token, not the faint token.
-- The read-only code region is keyboard-scrollable with arrows, Home, End, PageUp,
-  and PageDown; the active line is announced in the status bar.
+- The CodeMirror content is focusable and keyboard-navigable with arrows, Home,
+  End, PageUp, and PageDown; its selection and active line feed the status bar,
+  and the content carries `aria-readonly="true"`.
 - Dialogs use `role="dialog"`, `aria-modal`, Escape to close, and focus the Agent
   program field.
 

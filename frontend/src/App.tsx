@@ -78,28 +78,28 @@ export default function App() {
   }, [loadSettings]);
 
   useEffect(() => {
-    setPanels((current) => {
-      const next = { ...current };
-      if (width < 1180) {
-        if (next.theory) {
-          next.theory = false;
-          autoClosed.current.theory = true;
-        }
-      } else if (autoClosed.current.theory) {
-        next.theory = true;
-        autoClosed.current.theory = false;
-      }
-      if (width < 1000) {
-        if (next.explorer) {
-          next.explorer = false;
-          autoClosed.current.explorer = true;
-        }
-      } else if (autoClosed.current.explorer) {
-        next.explorer = true;
-        autoClosed.current.explorer = false;
-      }
-      return next;
-    });
+    if (width < 1180) {
+      autoClosed.current.theory = true;
+      setPanels((current) =>
+        current.theory ? { ...current, theory: false } : current,
+      );
+    } else if (autoClosed.current.theory) {
+      autoClosed.current.theory = false;
+      setPanels((current) =>
+        current.theory ? current : { ...current, theory: true },
+      );
+    }
+    if (width < 1000) {
+      autoClosed.current.explorer = true;
+      setPanels((current) =>
+        current.explorer ? { ...current, explorer: false } : current,
+      );
+    } else if (autoClosed.current.explorer) {
+      autoClosed.current.explorer = false;
+      setPanels((current) =>
+        current.explorer ? current : { ...current, explorer: true },
+      );
+    }
   }, [width]);
 
   useEffect(() => {
@@ -228,7 +228,6 @@ export default function App() {
               file={workspace.file}
               loading={workspace.fileLoading}
               error={workspace.fileError}
-              activeLine={activeLine}
               onActiveLine={setActiveLine}
               onSelectTab={workspace.selectFile}
               onCloseTab={workspace.closeFile}

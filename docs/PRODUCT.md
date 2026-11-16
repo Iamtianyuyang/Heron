@@ -44,7 +44,7 @@ Implemented backend capabilities (Rust crates and Tauri commands):
 
 Implemented frontend capabilities (0.0.1, `frontend/`):
 
-- Opening a local project folder validated by `project.yaml`, with a read-only real file tree and text code viewer; theory Markdown with LaTeX through KaTeX; single-turn ACP Agent sessions that run inside the open project, stream text, request permissions, and display proposed changes without applying them; settings for the Python interpreter and ACP adapter; honest labeled empty and error states.
+- Opening a local project folder validated by `project.yaml`, with a read-only real file tree and CodeMirror 6 code viewer; theory Markdown with LaTeX through KaTeX; single-turn ACP Agent sessions that run inside the open project, stream text, request permissions, and display proposed changes without applying them; settings for the Python interpreter and ACP adapter; honest labeled empty and error states.
 - A browser preview bridge exercises the workspace against a fixture of `examples/ddpm-2d`. It is development-only and cannot open local folders or connect an Agent.
 
 Removed and to be rebuilt:
