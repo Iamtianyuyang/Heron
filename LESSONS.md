@@ -66,3 +66,11 @@ Heron does not yet have a merged-work review loop. This file records corrections
 **Why:** Long agent instructions drift out of date and are read less reliably. A small entry point with canonical references is easier to keep correct.
 
 **Evidence:** On 2026-11-16 `AGENTS.md` was rewritten to follow the short-entry style used by [Magpie](https://github.com/yetone/magpie/blob/main/AGENTS.md), with its Rust rules moved into `docs/code-standards.md`.
+
+## Pin Go sources to LF in `.gitattributes`
+
+**Rule:** Keep `*.go text eol=lf` in `.gitattributes`. A fresh Windows checkout must leave Go files with LF, so `gofmt -l .` prints nothing.
+
+**Why:** Git for Windows with `core.autocrlf=true` writes CRLF on checkout. The files compile and tests pass, but the required `gofmt -l` check reports every Go file as unformatted. Fixing line endings only in one working tree does not survive a new checkout or worktree.
+
+**Evidence:** On 2026-11-16 a fresh worktree at `07cdbc0` reported all four `services/heron-network` Go files. `main` had no `.gitattributes`; adding the rule and `repository_test.go` fixed it. The test fails before the attribute exists and passes after.
