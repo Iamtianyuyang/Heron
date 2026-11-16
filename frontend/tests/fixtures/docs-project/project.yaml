@@ -1,0 +1,3 @@
+schema_version: "0.1"
+name: Heron docs fixture
+description: Test fixture for the theory reader. It is not a shipped example.

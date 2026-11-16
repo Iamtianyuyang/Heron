@@ -1,118 +1,565 @@
 import MarkdownIt from "markdown-it";
+import type {
+  Env,
+  MarkdownIt as MarkdownItInstance,
+  StateCore,
+  Token,
+} from "markdown-it";
 import katex from "katex";
-import "katex/dist/katex.min.css";
 
-const md = new MarkdownIt({
-  html: false,
-  linkify: true,
-  breaks: false,
-  typographer: false,
-});
+export interface DocHeading {
+  level: number;
+  text: string;
+  id: string;
+}
 
-md.inline.ruler.before("escape", "math_inline", (state, silent) => {
-  if (state.src.charCodeAt(state.pos) !== 0x24) {
-    return false;
+export type DocLinkKind =
+  | "external"
+  | "anchor"
+  | "doc"
+  | "code"
+  | "project"
+  | "missing";
+
+export interface DocLink {
+  href: string;
+  kind: DocLinkKind;
+  path: string | null;
+  anchor: string | null;
+  startLine: number | null;
+  endLine: number | null;
+  missing: boolean;
+}
+
+export interface DocumentRender {
+  html: string;
+  headings: DocHeading[];
+  links: DocLink[];
+}
+
+export interface CodeAssociation {
+  path: string;
+  startLine: number | null;
+  endLine: number | null;
+  missing: boolean;
+  count: number;
+}
+
+interface DocEnv extends Env {
+  docPath: string;
+  knownPaths: Set<string>;
+  headings: DocHeading[];
+  links: DocLink[];
+}
+
+const SAFE_PROTOCOL = /^(https?|mailto):/i;
+const SCHEME = /^[a-z][a-z0-9+.-]*:/i;
+
+function safeDecode(value: string): string {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
   }
-  if (state.src.charCodeAt(state.pos + 1) === 0x24) {
-    // The block rule owns `$$`.
-    return false;
+}
+
+function escapeAttribute(value: string): string {
+  return value
+    .replace(/&/g, "&amp;")
+    .replace(/"/g, "&quot;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;");
+}
+
+function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+function renderMath(
+  content: string,
+  displayMode: boolean,
+  errorBox: boolean,
+): string {
+  if (!errorBox) {
+    return katex.renderToString(content, {
+      displayMode,
+      throwOnError: false,
+      strict: "ignore",
+      trust: false,
+      errorColor: "#8a3b32",
+    });
   }
-  let end = state.pos + 1;
-  while (end < state.posMax) {
-    if (
-      state.src.charCodeAt(end) === 0x24 &&
-      state.src.charCodeAt(end - 1) !== 0x5c
-    ) {
-      break;
+  try {
+    return katex.renderToString(content, {
+      displayMode,
+      throwOnError: true,
+      strict: "ignore",
+      trust: false,
+    });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    return `<span class="katex-error" title="${escapeAttribute(message)}">${escapeHtml(content)}</span>`;
+  }
+}
+
+export function slugifyHeading(text: string): string {
+  let slug = "";
+  for (const character of text.trim().toLowerCase()) {
+    if (/[\p{L}\p{N}\p{M}_-]/u.test(character)) {
+      slug += character;
+    } else if (/\s/u.test(character)) {
+      slug += "-";
     }
-    end += 1;
   }
-  if (end >= state.posMax) {
-    return false;
-  }
-  if (!silent) {
-    const token = state.push("math_inline", "math", 0);
-    token.content = state.src.slice(state.pos + 1, end);
-    token.markup = "$";
-  }
-  state.pos = end + 1;
-  return true;
-});
+  return slug;
+}
 
-md.block.ruler.before(
-  "fence",
-  "math_block",
-  (state, startLine, endLine, silent) => {
-    const lineStart = state.bMarks[startLine] + state.tShift[startLine];
-    const lineEnd = state.eMarks[startLine];
-    const line = state.src.slice(lineStart, lineEnd).trim();
-    if (!line.startsWith("$$")) {
+export function normalizeProjectPath(path: string): string | null {
+  const parts = path.replace(/\\/g, "/").split("/");
+  const output: string[] = [];
+  for (const part of parts) {
+    if (!part || part === ".") {
+      continue;
+    }
+    if (part === "..") {
+      if (output.length === 0) {
+        return null;
+      }
+      output.pop();
+      continue;
+    }
+    output.push(part);
+  }
+  return output.length > 0 ? output.join("/") : null;
+}
+
+function resolveRelativePath(path: string, docPath: string): string | null {
+  const normalized = path.replace(/\\/g, "/");
+  if (normalized.startsWith("/")) {
+    return normalizeProjectPath(normalized.slice(1));
+  }
+  const base = docPath.split("/").slice(0, -1).join("/");
+  return normalizeProjectPath(base ? `${base}/${normalized}` : normalized);
+}
+
+export function parseLineAnchor(
+  fragment: string,
+): { startLine: number; endLine: number } | null {
+  const match = /^L(\d+)(?:C\d+)?(?:-L?(\d+)(?:C\d+)?)?$/i.exec(fragment.trim());
+  if (!match) {
+    return null;
+  }
+  const start = Number(match[1]);
+  if (!Number.isSafeInteger(start) || start < 1) {
+    return null;
+  }
+  const end = match[2] ? Number(match[2]) : start;
+  const safeEnd = Number.isSafeInteger(end) && end >= start ? end : start;
+  return { startLine: start, endLine: safeEnd };
+}
+
+export function lineRangeLabel(
+  link: Pick<DocLink, "startLine" | "endLine">,
+): string | null {
+  if (link.startLine === null) {
+    return null;
+  }
+  if (link.endLine === null || link.endLine === link.startLine) {
+    return `L${link.startLine}`;
+  }
+  return `L${link.startLine}–L${link.endLine}`;
+}
+
+export function classifyLink(
+  href: string,
+  docPath: string,
+  knownPaths: ReadonlySet<string>,
+): DocLink {
+  const raw = href.trim();
+  const empty: DocLink = {
+    href,
+    kind: "missing",
+    path: null,
+    anchor: null,
+    startLine: null,
+    endLine: null,
+    missing: true,
+  };
+  if (!raw) {
+    return empty;
+  }
+  if (raw.startsWith("#")) {
+    return {
+      href,
+      kind: "anchor",
+      path: null,
+      anchor: safeDecode(raw.slice(1)) || null,
+      startLine: null,
+      endLine: null,
+      missing: false,
+    };
+  }
+  if (/^(https?:|mailto:|ftp:|\/\/)/i.test(raw)) {
+    return {
+      href,
+      kind: "external",
+      path: null,
+      anchor: null,
+      startLine: null,
+      endLine: null,
+      missing: false,
+    };
+  }
+  if (SCHEME.test(raw) && !raw.startsWith("//")) {
+    return empty;
+  }
+
+  const hashIndex = raw.indexOf("#");
+  const rawPath = hashIndex >= 0 ? raw.slice(0, hashIndex) : raw;
+  const fragment = hashIndex >= 0 ? safeDecode(raw.slice(hashIndex + 1)) : "";
+  const decodedPath = safeDecode(rawPath);
+  if (!decodedPath) {
+    return empty;
+  }
+
+  const relative = resolveRelativePath(decodedPath, docPath);
+  const rootRelative = normalizeProjectPath(decodedPath);
+  let target: string | null = null;
+  if (relative && knownPaths.has(relative)) {
+    target = relative;
+  } else if (rootRelative && knownPaths.has(rootRelative)) {
+    target = rootRelative;
+  } else {
+    target = relative ?? rootRelative;
+  }
+  if (!target) {
+    return empty;
+  }
+
+  const lower = target.toLowerCase();
+  const isDoc = lower.endsWith(".md") || lower.endsWith(".markdown");
+  const isCode = target.startsWith("code/");
+  const exists = knownPaths.has(target);
+  const lines = isCode ? parseLineAnchor(fragment) : null;
+  const kind: DocLinkKind = isDoc
+    ? "doc"
+    : isCode
+      ? "code"
+      : exists
+        ? "project"
+        : "missing";
+
+  return {
+    href,
+    kind,
+    path: target,
+    anchor: isDoc && fragment && !lines ? fragment : null,
+    startLine: lines?.startLine ?? null,
+    endLine: lines?.endLine ?? null,
+    missing: !exists,
+  };
+}
+
+function describeLink(link: DocLink): string {
+  if (link.kind === "code" && link.path) {
+    const range = lineRangeLabel(link);
+    return range
+      ? `在源码中打开 ${link.path} · ${range}`
+      : `在源码中打开 ${link.path}`;
+  }
+  if (link.kind === "doc" && link.path) {
+    return link.anchor
+      ? `打开文档 ${link.path}#${link.anchor}`
+      : `打开文档 ${link.path}`;
+  }
+  if (link.kind === "project" && link.path) {
+    return `在源码中打开 ${link.path}`;
+  }
+  if (link.kind === "anchor" && link.anchor) {
+    return `跳到本节 ${link.anchor}`;
+  }
+  if (link.missing) {
+    return link.path ? `未找到 ${link.path}` : "链接目标不存在";
+  }
+  return link.href;
+}
+
+export function codeAssociations(
+  links: readonly DocLink[],
+): CodeAssociation[] {
+  const map = new Map<string, CodeAssociation>();
+  for (const link of links) {
+    if (link.kind !== "code" || !link.path) {
+      continue;
+    }
+    const key = `${link.path}\u0000${link.startLine ?? ""}\u0000${link.endLine ?? ""}`;
+    const existing = map.get(key);
+    if (existing) {
+      existing.count += 1;
+      existing.missing = existing.missing || link.missing;
+      continue;
+    }
+    map.set(key, {
+      path: link.path,
+      startLine: link.startLine,
+      endLine: link.endLine,
+      missing: link.missing,
+      count: 1,
+    });
+  }
+  return [...map.values()];
+}
+
+function inlineText(token: Token | undefined): string {
+  if (!token || token.type !== "inline" || !token.children) {
+    return "";
+  }
+  let text = "";
+  for (const child of token.children) {
+    if (
+      child.type === "text" ||
+      child.type === "code_inline" ||
+      child.type === "image" ||
+      child.type === "math_inline"
+    ) {
+      text += child.content;
+    } else if (child.type === "softbreak" || child.type === "hardbreak") {
+      text += " ";
+    }
+  }
+  return text.replace(/\s+/g, " ").trim();
+}
+
+function collectHeadings(state: StateCore): void {
+  const env = state.env as unknown as DocEnv;
+  const used = new Map<string, number>();
+  for (let index = 0; index < state.tokens.length; index += 1) {
+    const token = state.tokens[index];
+    if (token.type !== "heading_open") {
+      continue;
+    }
+    const text = inlineText(state.tokens[index + 1]);
+    const base = slugifyHeading(text) || `section-${env.headings.length + 1}`;
+    const count = used.get(base) ?? 0;
+    used.set(base, count + 1);
+    const id = count === 0 ? base : `${base}-${count}`;
+    token.attrSet("id", id);
+    env.headings.push({
+      level: Number(token.tag.slice(1)),
+      text: text || id,
+      id,
+    });
+  }
+}
+
+function mathPlugin(md: MarkdownItInstance, errorBox: boolean): void {
+  md.inline.ruler.before("escape", "math_inline", (state, silent) => {
+    if (state.src.charCodeAt(state.pos) !== 0x24) {
       return false;
     }
-    if (line.length > 4 && line.endsWith("$$")) {
-      if (!silent) {
-        const token = state.push("math_block", "math", 0);
-        token.content = line.slice(2, -2);
-        token.markup = "$$";
-        token.map = [startLine, startLine + 1];
+    if (state.src.charCodeAt(state.pos + 1) === 0x24) {
+      // The block rule owns `$$`.
+      return false;
+    }
+    let end = state.pos + 1;
+    while (end < state.posMax) {
+      if (
+        state.src.charCodeAt(end) === 0x24 &&
+        state.src.charCodeAt(end - 1) !== 0x5c
+      ) {
+        break;
       }
-      state.line = startLine + 1;
-      return true;
+      end += 1;
     }
-    const body: string[] = [];
-    const first = line.slice(2).trim();
-    if (first) {
-      body.push(first);
+    if (end >= state.posMax) {
+      return false;
     }
-    for (let next = startLine + 1; next < endLine; next += 1) {
-      const nextStart = state.bMarks[next] + state.tShift[next];
-      const nextEnd = state.eMarks[next];
-      const nextLine = state.src.slice(nextStart, nextEnd);
-      if (nextLine.trim() === "$$") {
+    if (!silent) {
+      const token = state.push("math_inline", "math", 0);
+      token.content = state.src.slice(state.pos + 1, end);
+      token.markup = "$";
+    }
+    state.pos = end + 1;
+    return true;
+  });
+
+  md.block.ruler.before(
+    "fence",
+    "math_block",
+    (state, startLine, endLine, silent) => {
+      const lineStart = state.bMarks[startLine] + state.tShift[startLine];
+      const lineEnd = state.eMarks[startLine];
+      const line = state.src.slice(lineStart, lineEnd).trim();
+      if (!line.startsWith("$$")) {
+        return false;
+      }
+      if (line.length > 4 && line.endsWith("$$")) {
         if (!silent) {
           const token = state.push("math_block", "math", 0);
-          token.content = body.join("\n");
+          token.content = line.slice(2, -2);
           token.markup = "$$";
-          token.map = [startLine, next + 1];
+          token.map = [startLine, startLine + 1];
         }
-        state.line = next + 1;
+        state.line = startLine + 1;
         return true;
       }
-      body.push(nextLine);
+      const body: string[] = [];
+      const first = line.slice(2).trim();
+      if (first) {
+        body.push(first);
+      }
+      for (let next = startLine + 1; next < endLine; next += 1) {
+        const nextStart = state.bMarks[next] + state.tShift[next];
+        const nextEnd = state.eMarks[next];
+        const nextLine = state.src.slice(nextStart, nextEnd);
+        if (nextLine.trim() === "$$") {
+          if (!silent) {
+            const token = state.push("math_block", "math", 0);
+            token.content = body.join("\n");
+            token.markup = "$$";
+            token.map = [startLine, next + 1];
+          }
+          state.line = next + 1;
+          return true;
+        }
+        body.push(nextLine);
+      }
+      return false;
+    },
+  );
+
+  md.renderer.rules.math_inline = (tokens, index) =>
+    `<span class="math-inline">${renderMath(tokens[index].content, false, errorBox)}</span>`;
+
+  md.renderer.rules.math_block = (tokens, index) =>
+    `<div class="math-block">${renderMath(tokens[index].content, true, errorBox)}</div>\n`;
+}
+
+function createMarkdown(docs: boolean): MarkdownItInstance {
+  const md = new MarkdownIt({
+    html: false,
+    linkify: true,
+    breaks: false,
+    typographer: false,
+  });
+
+  md.validateLink = (url: string): boolean => {
+    const value = url.trim();
+    if (!value) {
+      return false;
     }
-    return false;
-  },
-);
+    if (
+      value.startsWith("#") ||
+      value.startsWith("/") ||
+      value.startsWith("./") ||
+      value.startsWith("../")
+    ) {
+      return true;
+    }
+    if (SAFE_PROTOCOL.test(value)) {
+      return true;
+    }
+    return !SCHEME.test(value);
+  };
 
-md.renderer.rules.math_inline = (tokens, index) =>
-  `<span class="math-inline">${katex.renderToString(tokens[index].content, {
-    displayMode: false,
-    throwOnError: false,
-    strict: "ignore",
-    trust: false,
-    errorColor: "#8a3b32",
-  })}</span>`;
+  mathPlugin(md, docs);
 
-md.renderer.rules.math_block = (tokens, index) =>
-  `<div class="math-block">${katex.renderToString(tokens[index].content, {
-    displayMode: true,
-    throwOnError: false,
-    strict: "ignore",
-    trust: false,
-    errorColor: "#8a3b32",
-  })}</div>\n`;
+  if (!docs) {
+    const defaultLinkOpen =
+      md.renderer.rules.link_open ??
+      ((tokens, index, options, _env, self) =>
+        self.renderToken(tokens, index, options));
+    md.renderer.rules.link_open = (tokens, index, options, env, self) => {
+      tokens[index].attrSet("target", "_blank");
+      tokens[index].attrSet("rel", "noreferrer");
+      return defaultLinkOpen(tokens, index, options, env, self);
+    };
+    return md;
+  }
 
-const defaultLinkOpen =
-  md.renderer.rules.link_open ??
-  ((tokens, index, options, _env, self) =>
-    self.renderToken(tokens, index, options));
+  md.core.ruler.push("doc_heading_ids", collectHeadings);
 
-md.renderer.rules.link_open = (tokens, index, options, env, self) => {
-  tokens[index].attrSet("target", "_blank");
-  tokens[index].attrSet("rel", "noreferrer");
-  return defaultLinkOpen(tokens, index, options, env, self);
-};
+  md.renderer.rules.link_open = (tokens, index, options, env, self) => {
+    const token = tokens[index];
+    const docEnv = env as unknown as DocEnv;
+    const href = token.attrGet("href");
+    const link = classifyLink(
+      typeof href === "string" ? href : "",
+      docEnv.docPath,
+      docEnv.knownPaths,
+    );
+    docEnv.links.push(link);
+
+    token.attrJoin("class", "doc-link");
+    token.attrSet("data-doc-kind", link.kind);
+    if (link.path) {
+      token.attrSet("data-doc-path", link.path);
+    }
+    if (link.anchor) {
+      token.attrSet("data-doc-anchor", link.anchor);
+    }
+    if (link.startLine !== null) {
+      token.attrSet("data-doc-start", String(link.startLine));
+    }
+    if (link.endLine !== null) {
+      token.attrSet("data-doc-end", String(link.endLine));
+    }
+    if (link.missing) {
+      token.attrSet("data-doc-missing", "true");
+    }
+    if (link.kind === "external") {
+      token.attrSet("target", "_blank");
+      token.attrSet("rel", "noreferrer");
+    } else if (!token.attrGet("title")) {
+      token.attrSet("title", describeLink(link));
+    }
+    return self.renderToken(tokens, index, options);
+  };
+
+  md.renderer.rules.table_open = () => '<div class="table-scroll"><table>\n';
+  md.renderer.rules.table_close = () => "</table></div>\n";
+
+  md.renderer.rules.heading_close = (tokens, index, options, _env, self) => {
+    const open = tokens[index - 2];
+    const rawId =
+      open?.type === "heading_open" ? open.attrGet("id") : null;
+    const id =
+      typeof rawId === "string"
+        ? rawId
+        : rawId === null
+          ? null
+          : String(rawId);
+    const anchor = id
+      ? `<a class="doc-heading-anchor" href="#${escapeAttribute(id)}" data-doc-kind="anchor" data-doc-anchor="${escapeAttribute(id)}" aria-hidden="true" tabindex="-1">#</a>`
+      : "";
+    return `${anchor}${self.renderToken(tokens, index, options)}`;
+  };
+
+  return md;
+}
+
+const md = createMarkdown(false);
+const docMd = createMarkdown(true);
 
 export function renderMarkdown(source: string): string {
   return md.render(source);
+}
+
+export function renderDocument(
+  source: string,
+  docPath: string,
+  knownPaths: readonly string[],
+): DocumentRender {
+  const env: DocEnv = {
+    docPath,
+    knownPaths: new Set(knownPaths),
+    headings: [],
+    links: [],
+  };
+  const html = docMd.render(source, env);
+  return { html, headings: env.headings, links: env.links };
 }
