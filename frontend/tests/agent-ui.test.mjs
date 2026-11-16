@@ -1,0 +1,435 @@
+import assert from "node:assert/strict";
+import { after, before, test } from "node:test";
+import { fileURLToPath } from "node:url";
+import { createServer } from "vite";
+import { createSSRApp, h } from "vue";
+import { renderToString } from "vue/server-renderer";
+
+const frontendRoot = fileURLToPath(new URL("..", import.meta.url));
+const diffStub = "virtual:agent-diff-stub";
+
+const diffStubPlugin = {
+  name: "agent-diff-stub",
+  enforce: "pre",
+  resolveId(source) {
+    return source.endsWith("DiffViewer.vue") ? diffStub : null;
+  },
+  load(id) {
+    if (id !== diffStub) {
+      return null;
+    }
+    return `
+      import { defineComponent, h } from "vue";
+      export default defineComponent({
+        props: { path: String, original: String, modified: String },
+        setup(props) {
+          return () => h("div", { class: "diff-stub" }, props.path);
+        },
+      });
+    `;
+  },
+};
+
+let server;
+let transcript;
+let AgentMessage;
+let AgentTool;
+let AgentConfirmation;
+let AgentContextBar;
+let AgentPromptInput;
+
+before(async () => {
+  server = await createServer({
+    root: frontendRoot,
+    configFile: fileURLToPath(new URL("../vite.config.ts", import.meta.url)),
+    logLevel: "silent",
+    plugins: [diffStubPlugin],
+    server: { middlewareMode: true, hmr: false },
+    appType: "custom",
+  });
+  transcript = await server.ssrLoadModule("/src/composables/agentTranscript.ts");
+  AgentMessage = (
+    await server.ssrLoadModule("/src/components/agent/AgentMessage.vue")
+  ).default;
+  AgentTool = (
+    await server.ssrLoadModule("/src/components/agent/AgentTool.vue")
+  ).default;
+  AgentConfirmation = (
+    await server.ssrLoadModule("/src/components/agent/AgentConfirmation.vue")
+  ).default;
+  AgentContextBar = (
+    await server.ssrLoadModule("/src/components/agent/AgentContextBar.vue")
+  ).default;
+  AgentPromptInput = (
+    await server.ssrLoadModule("/src/components/agent/AgentPromptInput.vue")
+  ).default;
+});
+
+after(async () => {
+  await server?.close();
+});
+
+async function render(component, props = {}) {
+  const app = createSSRApp({
+    render: () => h(component, props),
+  });
+  return renderToString(app);
+}
+
+const permission = {
+  id: "7",
+  title: "Edit numerics.py",
+  options: [
+    { optionId: "allow_once", name: "Allow once", kind: "allow_once" },
+    { optionId: "reject_once", name: "Reject", kind: "reject_once" },
+  ],
+};
+
+test("transcript keeps text, tool, approval, and change events in order", () => {
+  const turn = transcript.emptyTurn();
+  transcript.appendText(turn, "检查文件。");
+  transcript.appendNotice(turn, "agent 请求执行工具调用");
+  transcript.applyPermission(turn, permission);
+  transcript.resolvePermission(turn, permission, "allow_once");
+  transcript.appendNotice(turn, "已授权权限请求：Edit numerics.py");
+  transcript.applyChange(turn, {
+    path: "src/numerics.py",
+    oldText: "a = 1\n",
+    newText: "a = 2\n",
+  });
+  transcript.finishTurn(turn, {
+    text: "检查文件。",
+    stopReason: "end_turn",
+    notices: [
+      "agent 请求执行工具调用",
+      "已授权权限请求：Edit numerics.py",
+      "agent 请求执行工具调用（shell）",
+    ],
+    changes: [
+      {
+        path: "src/numerics.py",
+        oldText: "a = 1\n",
+        newText: "a = 2\n",
+      },
+    ],
+  });
+
+  assert.equal(turn.text, "检查文件。");
+  assert.equal(turn.blocks.length, 3);
+  const [text, edit, shell] = turn.blocks;
+  assert.equal(text.type, "text");
+  assert.equal(edit.type, "tool");
+  assert.equal(edit.name, "Edit numerics.py");
+  assert.equal(edit.status, "changed");
+  assert.equal(edit.changes.length, 1);
+  assert.ok(edit.notes.includes("已授权权限请求：Edit numerics.py"));
+  assert.ok(edit.notes.includes("适配器返回文件修改：src/numerics.py"));
+  assert.equal(shell.type, "tool");
+  assert.equal(shell.name, "shell");
+  assert.equal(turn.changes.length, 1);
+  assert.equal(new Set(turn.notices).size, turn.notices.length);
+});
+
+test("coalesces consecutive identical tool notices", () => {
+  const turn = transcript.emptyTurn();
+  transcript.appendNotice(turn, "agent 请求执行工具调用");
+  transcript.appendNotice(turn, "agent 请求执行工具调用");
+  transcript.appendNotice(turn, "agent 请求执行工具调用");
+  transcript.appendNotice(turn, "agent 请求执行工具调用（Bash）");
+
+  assert.equal(turn.blocks.length, 2);
+  assert.equal(turn.blocks[0].events, 3);
+  assert.equal(turn.blocks[0].notes.length, 1);
+  assert.equal(turn.blocks[1].name, "Bash");
+  assert.equal(turn.blocks[1].events, 1);
+});
+
+test("transcript records a denied permission without inventing success", () => {
+  const turn = transcript.emptyTurn();
+  transcript.appendNotice(turn, "agent 请求执行工具调用");
+  transcript.applyPermission(turn, permission);
+  transcript.appendNotice(turn, "已授权权限请求：Edit numerics.py");
+  transcript.resolvePermission(turn, permission, "reject_once");
+  transcript.appendNotice(turn, "已授权权限请求：Edit numerics.py");
+
+  const tool = turn.blocks.find((block) => block.type === "tool");
+  assert.equal(tool.status, "denied");
+  assert.equal(tool.decision, "rejected");
+  assert.equal(tool.changes.length, 0);
+  assert.ok(!tool.notes.some((note) => note.includes("已授权")));
+});
+
+test("an allowed decision keeps the backend grant and rejects a denial", () => {
+  const turn = transcript.emptyTurn();
+  transcript.appendNotice(turn, "agent 请求执行工具调用");
+  transcript.applyPermission(turn, permission);
+  transcript.resolvePermission(turn, permission, "allow_once");
+  transcript.appendNotice(turn, "已授权权限请求：Edit numerics.py");
+  transcript.appendNotice(turn, "已拒绝权限请求：Edit numerics.py");
+
+  const tool = turn.blocks.find((block) => block.type === "tool");
+  assert.equal(tool.status, "approved");
+  assert.equal(tool.decision, "allowed");
+  assert.ok(tool.notes.some((note) => note.includes("已授权")));
+  assert.ok(!tool.notes.some((note) => note.includes("已拒绝")));
+});
+
+test("finishTurn reconciles streamed and unstreamed text", () => {
+  const streamed = transcript.emptyTurn();
+  transcript.appendText(streamed, "hello");
+  transcript.finishTurn(streamed, {
+    text: "hello world",
+    stopReason: "end_turn",
+    notices: [],
+    changes: [],
+  });
+  assert.equal(streamed.text, "hello world");
+  assert.equal(
+    streamed.blocks.filter((block) => block.type === "text").length,
+    1,
+  );
+
+  const empty = transcript.emptyTurn();
+  transcript.finishTurn(empty, {
+    text: "final answer",
+    stopReason: "end_turn",
+    notices: [],
+    changes: [],
+  });
+  assert.equal(empty.text, "final answer");
+  assert.equal(empty.blocks[0].type, "text");
+});
+
+test("restoreMessages migrates stored text, notices, and changes", () => {
+  const messages = transcript.restoreMessages([
+    { id: 1, role: "user", text: "inspect" },
+    {
+      id: 2,
+      role: "agent",
+      text: "done",
+      notices: [
+        "agent 请求执行工具调用（shell）",
+        "已授权权限请求：shell",
+      ],
+      changes: [{ path: "a.py", oldText: "1", newText: "2" }],
+    },
+    { id: "bad", role: "agent", text: "dropped" },
+    null,
+  ]);
+
+  assert.equal(messages.length, 2);
+  assert.equal(messages[0].role, "user");
+  const tool = messages[1].blocks.find((block) => block.type === "tool");
+  assert.equal(tool.status, "changed");
+  assert.equal(tool.name, "shell");
+  assert.equal(tool.changes[0].path, "a.py");
+});
+
+test("restoreMessages round-trips the block model", () => {
+  const turn = transcript.emptyTurn();
+  transcript.appendText(turn, "answer");
+  transcript.appendNotice(turn, "agent 请求执行工具调用（read）");
+  const stored = JSON.parse(
+    JSON.stringify([transcript.messageFromTurn(3, turn)]),
+  );
+  const restored = transcript.restoreMessages(stored);
+  assert.equal(restored.length, 1);
+  assert.equal(restored[0].text, "answer");
+  assert.equal(restored[0].blocks[1].type, "tool");
+  assert.equal(restored[0].blocks[1].name, "read");
+});
+
+test("parses permission and diff events defensively", () => {
+  const rawPermission = {
+    id: "7",
+    title: "Edit numerics.py",
+    options: [
+      { id: "allow_once", name: "Allow once", kind: "allow_once" },
+      { id: "reject_once", name: "Reject", kind: "reject_once" },
+    ],
+  };
+  assert.deepEqual(
+    transcript.parsePermission(JSON.stringify(rawPermission)),
+    permission,
+  );
+  assert.equal(transcript.parsePermission("not json"), null);
+  assert.equal(transcript.parsePermission(JSON.stringify({ title: "x" })), null);
+
+  assert.deepEqual(
+    transcript.parseChange(
+      JSON.stringify({ path: "a.py", old_text: "1", new_text: "2" }),
+    ),
+    { path: "a.py", oldText: "1", newText: "2" },
+  );
+  assert.deepEqual(
+    transcript.parseChange(
+      JSON.stringify({ path: "a.py", oldText: "1", newText: "2" }),
+    ),
+    { path: "a.py", oldText: "1", newText: "2" },
+  );
+  assert.equal(transcript.parseChange("{}"), null);
+});
+
+test("buildAgentPrompt carries project, file, selection, theory, and question", () => {
+  const prompt = transcript.buildAgentPrompt(
+    {
+      projectName: "Demo",
+      projectRoot: "C:\\projects\\demo",
+      filePath: "code/model.py",
+      startLine: 3,
+      endLine: 4,
+      selectionText: "x".repeat(6001),
+      theoryPath: "theory/model.md",
+    },
+    "解释这段代码",
+  );
+
+  assert.match(prompt, /当前项目：Demo/);
+  assert.match(prompt, /项目目录：C:\\projects\\demo/);
+  assert.match(prompt, /当前文件：code\/model\.py/);
+  assert.match(prompt, /选中范围：L3–L4/);
+  assert.match(prompt, /…（已截断）/);
+  assert.match(prompt, /theory\/model\.md（当前只是打开文档，未建立形式关联）/);
+  assert.match(prompt, /问题：解释这段代码/);
+  assert.ok(prompt.length < 6500);
+});
+
+test("agent message renders markdown, notices, and a streaming caret", async () => {
+  const html = await render(AgentMessage, {
+    role: "agent",
+    text: "```python\nprint(1)\n```",
+    blocks: [
+      { type: "text", text: "说明\n第二行" },
+      { type: "notice", text: "工具解析失败", error: true },
+    ],
+    streaming: true,
+  });
+
+  assert.match(html, /agent-markdown markdown/);
+  assert.match(html, /说明<br/);
+  assert.match(html, /工具解析失败/);
+  assert.match(html, /class="[^"]*is-error agent-notice/);
+  assert.match(html, /Agent 正在回复/);
+  assert.match(html, /stream-caret/);
+});
+
+test("user message stays plain text", async () => {
+  const html = await render(AgentMessage, {
+    role: "user",
+    text: "<b>不要执行</b>",
+    blocks: [],
+  });
+  assert.match(html, /&lt;b&gt;不要执行&lt;\/b&gt;/);
+  assert.doesNotMatch(html, /<b>不要执行<\/b>/);
+});
+
+test("tool card shows real events and labels missing parameters", async () => {
+  const html = await render(AgentTool, {
+    block: {
+      type: "tool",
+      name: "Edit numerics.py",
+      status: "changed",
+      decision: null,
+      events: 3,
+      notes: [
+        "agent 请求执行工具调用",
+        "已授权权限请求：Edit numerics.py",
+        "适配器返回文件修改：src/numerics.py",
+      ],
+      input: null,
+      output: null,
+      error: null,
+      changes: [
+        { path: "src/numerics.py", oldText: "a = 1\n", newText: "a = 2\n" },
+      ],
+    },
+  });
+
+  assert.match(html, /Edit numerics\.py/);
+  assert.match(html, /提议修改/);
+  assert.match(html, /×3/);
+  assert.match(html, /已授权权限请求/);
+  assert.match(html, /适配器未提供工具参数与输出/);
+  assert.match(html, /src\/numerics\.py/);
+  assert.match(html, /提议修改 · 未应用/);
+  assert.match(html, /diff-stub/);
+});
+
+test("tool card labels a denied permission", async () => {
+  const html = await render(AgentTool, {
+    block: {
+      type: "tool",
+      name: "Edit numerics.py",
+      status: "denied",
+      decision: "rejected",
+      events: 1,
+      notes: ["已拒绝权限请求：Edit numerics.py"],
+      input: null,
+      output: null,
+      error: null,
+      changes: [],
+    },
+  });
+  assert.match(html, /已拒绝/);
+  assert.doesNotMatch(html, /提议修改/);
+});
+
+test("confirmation renders adapter options and a safe timeout note", async () => {
+  const html = await render(AgentConfirmation, {
+    request: permission,
+    busy: false,
+  });
+  assert.match(html, /需要授权/);
+  assert.match(html, /Edit numerics\.py/);
+  assert.match(html, /Allow once/);
+  assert.match(html, /allow_once/);
+  assert.match(html, /Reject/);
+  assert.match(html, /reject_once/);
+  assert.match(html, /120 秒/);
+});
+
+test("context bar exposes full paths and the theory caveat", async () => {
+  const html = await render(AgentContextBar, {
+    context: {
+      projectName: "Demo",
+      projectRoot: "C:\\projects\\demo",
+      filePath: "code/model.py",
+      fileLabel: "model.py",
+      startLine: 3,
+      endLine: 4,
+      selectionText: "selected",
+      selectionChars: 8,
+      theoryPath: "theory/model.md",
+    },
+  });
+  assert.match(html, /Demo/);
+  assert.match(html, /model\.py/);
+  assert.match(html, /L3–4 · 8 字符/);
+  assert.match(html, /理论文档/);
+  assert.match(html, /C:\\projects\\demo/);
+  assert.match(html, /theory\/model\.md/);
+});
+
+test("prompt input exposes disabled and running states", async () => {
+  const disabled = await render(AgentPromptInput, {
+    modelValue: "",
+    disabled: true,
+    running: false,
+    placeholder: "先配置本地 Agent",
+    note: "未连接 · 配置后发送",
+  });
+  assert.match(disabled, /先配置本地 Agent/);
+  assert.match(disabled, /未连接 · 配置后发送/);
+  assert.match(disabled, /Enter 发送 · Shift\+Enter 换行/);
+  assert.match(disabled, /class="send-button"[^>]*disabled/);
+
+  const running = await render(AgentPromptInput, {
+    modelValue: "hello",
+    disabled: false,
+    running: true,
+    placeholder: "询问当前代码、算法或实验…",
+    note: "Kimi ACP · 单轮会话 · 项目目录",
+  });
+  assert.match(running, /停止/);
+  assert.doesNotMatch(running, /class="send-button"/);
+});

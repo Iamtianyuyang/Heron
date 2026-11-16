@@ -3,7 +3,7 @@ import { inject, ref, watch } from "vue";
 import { AgentSessionKey } from "../composables/useAgentSession";
 
 const agent = inject(AgentSessionKey)!;
-const { state } = agent;
+const { state, runtimeLabel } = agent;
 
 const program = ref("");
 const args = ref("");
@@ -47,11 +47,14 @@ async function save() {
       </header>
       <div class="agent-settings-body">
         <p class="agent-settings-help">
-          Agent 通过 ACP 在打开的项目目录内运行。填写适配器可执行文件和参数；
+          Agent 通过本地运行时在打开的项目目录内运行。填写可执行文件和参数；
           参数每行一个。解释是协助，不是验证结论。
         </p>
+        <p class="settings-runtime">
+          当前运行时：<strong>{{ runtimeLabel }}</strong>
+        </p>
         <label class="settings-field">
-          <span>ACP 适配器程序</span>
+          <span>Agent 程序</span>
           <input v-model="program" type="text" spellcheck="false" placeholder="可执行文件或解释器路径" />
         </label>
         <label class="settings-field">
@@ -61,7 +64,7 @@ async function save() {
         <div v-if="state.localAgents.length" class="detected-agents">
           <p class="detected-title">检测到的本机命令</p>
           <p class="agent-settings-help">
-            只作路径参考；这里只检测可执行命令，不验证它是否支持 ACP。
+            只作路径参考；这里只检测可执行命令，不验证它是否支持当前运行时。
           </p>
           <button
             v-for="item in state.localAgents"
@@ -90,3 +93,16 @@ async function save() {
     </section>
   </div>
 </template>
+
+<style scoped>
+.settings-runtime {
+  margin: -2px 0 9px;
+  color: var(--muted);
+  font-size: 10px;
+}
+
+.settings-runtime strong {
+  color: var(--ink);
+  font-weight: 600;
+}
+</style>

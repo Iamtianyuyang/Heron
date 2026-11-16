@@ -7,6 +7,7 @@ import type {
 } from "markdown-it";
 import katex from "katex";
 
+<<<<<<< HEAD
 export interface DocHeading {
   level: number;
   text: string;
@@ -357,6 +358,16 @@ function collectHeadings(state: StateCore): void {
 }
 
 function mathPlugin(md: MarkdownItInstance, errorBox: boolean): void {
+=======
+function createMarkdown(breaks: boolean) {
+  const md = new MarkdownIt({
+    html: false,
+    linkify: true,
+    breaks,
+    typographer: false,
+  });
+
+>>>>>>> feature/ui-agent
   md.inline.ruler.before("escape", "math_inline", (state, silent) => {
     if (state.src.charCodeAt(state.pos) !== 0x24) {
       return false;
@@ -431,6 +442,7 @@ function mathPlugin(md: MarkdownItInstance, errorBox: boolean): void {
       return false;
     },
   );
+<<<<<<< HEAD
 
   md.renderer.rules.math_inline = (tokens, index) =>
     `<span class="math-inline">${renderMath(tokens[index].content, false, errorBox)}</span>`;
@@ -439,11 +451,11 @@ function mathPlugin(md: MarkdownItInstance, errorBox: boolean): void {
     `<div class="math-block">${renderMath(tokens[index].content, true, errorBox)}</div>\n`;
 }
 
-function createMarkdown(docs: boolean): MarkdownItInstance {
+function createMarkdown(docs: boolean, breaks = false): MarkdownItInstance {
   const md = new MarkdownIt({
     html: false,
     linkify: true,
-    breaks: false,
+    breaks,
     typographer: false,
   });
 
@@ -544,9 +556,14 @@ function createMarkdown(docs: boolean): MarkdownItInstance {
 
 const md = createMarkdown(false);
 const docMd = createMarkdown(true);
+const agentMd = createMarkdown(false, true);
 
 export function renderMarkdown(source: string): string {
   return md.render(source);
+}
+
+export function renderAgentMarkdown(source: string): string {
+  return agentMd.render(source);
 }
 
 export function renderDocument(

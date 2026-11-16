@@ -2,32 +2,44 @@ import { computed, reactive, watch, type ComputedRef, type InjectionKey } from "
 import { errorMessage } from "../lib/errors";
 import { basename } from "../lib/files";
 import type {
-  AgentChange,
-  AgentEvent,
-  AgentResult,
   AppSettings,
   Bridge,
   LocalAgent,
   PermissionRequest,
 } from "../lib/types";
+import {
+  appendNotice,
+  appendText,
+  applyChange,
+  applyPermission,
+  buildAgentPrompt,
+  emptyTurn,
+  finishTurn,
+  messageFromTurn,
+  parseChange,
+  parsePermission,
+  resolvePermission,
+  restoreMessages,
+  userMessage,
+  type AgentContext,
+  type AgentMessage,
+  type AgentPromptContext,
+  type AgentTurn,
+} from "./agentTranscript";
 import type { WorkspaceApi } from "./useWorkspace";
 
-export interface AgentMessage {
-  id: number;
-  role: "user" | "agent";
-  text: string;
-  notices: string[];
-  changes: AgentChange[];
-}
+export type { AgentContext, AgentMessage } from "./agentTranscript";
 
 export interface AgentSessionState {
   messages: AgentMessage[];
+  live: AgentTurn | null;
   prompt: string;
   running: boolean;
-  streaming: string;
   permission: PermissionRequest | null;
   permissionBusy: boolean;
   error: string | null;
+  connected: boolean;
+  sendFailed: boolean;
   settings: AppSettings | null;
   settingsOpen: boolean;
   settingsLoading: boolean;
@@ -35,24 +47,17 @@ export interface AgentSessionState {
   localAgents: LocalAgent[];
 }
 
-export interface AgentContext {
-  filePath: string | null;
-  fileLabel: string;
-  startLine: number | null;
-  endLine: number | null;
-  selectionText: string;
-  theoryPath: string | null;
-}
-
 export interface AgentSessionApi {
   state: AgentSessionState;
   configured: ComputedRef<boolean>;
   label: ComputedRef<string>;
+  runtimeLabel: ComputedRef<string>;
   context: ComputedRef<AgentContext>;
   send(): Promise<void>;
   stop(): Promise<void>;
   respond(optionId: string): Promise<void>;
   clear(): void;
+  dismissError(): void;
   openSettings(): void;
   closeSettings(): void;
   saveSettings(program: string, args: string[]): Promise<void>;
@@ -62,73 +67,15 @@ export interface AgentSessionApi {
 
 export const AgentSessionKey: InjectionKey<AgentSessionApi> = Symbol("agent-session");
 
-function parsePermission(value: string): PermissionRequest | null {
-  try {
-    const data = JSON.parse(value) as {
-      id?: unknown;
-      title?: unknown;
-      options?: unknown;
-    };
-    if (typeof data.id !== "string") {
-      return null;
-    }
-    const options = Array.isArray(data.options)
-      ? data.options.flatMap((option) => {
-          if (
-            option &&
-            typeof option === "object" &&
-            typeof (option as Record<string, unknown>).id === "string" &&
-            typeof (option as Record<string, unknown>).name === "string"
-          ) {
-            const record = option as Record<string, unknown>;
-            return [
-              {
-                optionId: record.id as string,
-                name: record.name as string,
-                kind: typeof record.kind === "string" ? record.kind : "",
-              },
-            ];
-          }
-          return [];
-        })
-      : [];
-    return {
-      id: data.id,
-      title: typeof data.title === "string" ? data.title : "Coding Agent 请求权限",
-      options,
-    };
-  } catch {
-    return null;
-  }
-}
-
-function validMessages(value: unknown): AgentMessage[] {
-  if (!Array.isArray(value)) {
-    return [];
-  }
-  return value.flatMap((item) => {
-    if (
-      !item ||
-      typeof item !== "object" ||
-      typeof (item as AgentMessage).id !== "number" ||
-      ((item as AgentMessage).role !== "user" &&
-        (item as AgentMessage).role !== "agent") ||
-      typeof (item as AgentMessage).text !== "string"
-    ) {
-      return [];
-    }
-    const message = item as AgentMessage;
-    return [
-      {
-        id: message.id,
-        role: message.role,
-        text: message.text,
-        notices: Array.isArray(message.notices) ? message.notices : [],
-        changes: Array.isArray(message.changes) ? message.changes : [],
-      },
-    ];
-  });
-}
+const RUNTIME_LABELS: Record<string, string> = {
+  acp: "ACP 会话",
+  codex: "Codex CLI",
+  "codex-app-server": "Codex app-server",
+  claude: "Claude CLI",
+  opencode: "OpenCode ACP",
+  kimi: "Kimi ACP",
+  pi: "Pi CLI",
+};
 
 export function useAgentSession(
   bridge: Bridge,
@@ -136,12 +83,14 @@ export function useAgentSession(
 ): AgentSessionApi {
   const state = reactive<AgentSessionState>({
     messages: [],
+    live: null,
     prompt: "",
     running: false,
-    streaming: "",
     permission: null,
     permissionBusy: false,
     error: null,
+    connected: false,
+    sendFailed: false,
     settings: null,
     settingsOpen: false,
     settingsLoading: false,
@@ -160,16 +109,27 @@ export function useAgentSession(
       ? basename(state.settings.agentProgram)
       : "未配置",
   );
+  const runtimeLabel = computed(
+    () =>
+      RUNTIME_LABELS[state.settings?.agentRuntime ?? ""] ??
+      state.settings?.agentRuntime ??
+      "本地 Agent",
+  );
 
-  const context = computed(() => {
+  const context = computed<AgentContext>(() => {
+    const project = workspace.state.project;
     const filePath = workspace.state.file?.path ?? workspace.state.selectedPath;
     const selection = workspace.state.codeSelection;
+    const selectionText = selection?.text ?? "";
     return {
+      projectName: project?.name ?? "未打开项目",
+      projectRoot: project?.root ?? "",
       filePath,
       fileLabel: filePath ? basename(filePath) : "未选择文件",
       startLine: selection?.startLine ?? null,
       endLine: selection?.endLine ?? null,
-      selectionText: selection?.text ?? "",
+      selectionText,
+      selectionChars: selectionText.length,
       theoryPath: workspace.state.theoryPath,
     };
   });
@@ -180,7 +140,7 @@ export function useAgentSession(
       if (!raw) {
         return;
       }
-      const messages = validMessages(JSON.parse(raw));
+      const messages = restoreMessages(JSON.parse(raw));
       state.messages = messages;
       nextId = messages.reduce((max, message) => Math.max(max, message.id), 0) + 1;
     } catch {
@@ -215,41 +175,9 @@ export function useAgentSession(
     }
   }
 
-  function buildPrompt(question: string): string {
-    const lines = [
-      `当前项目：${workspace.state.project?.name ?? "未命名项目"}`,
-    ];
-    const filePath = context.value.filePath;
-    if (filePath) {
-      lines.push(`当前文件：${filePath}`);
-    }
-    const selection = workspace.state.codeSelection;
-    if (selection && selection.text.trim()) {
-      lines.push(`选中范围：L${selection.startLine}–L${selection.endLine}`);
-      lines.push("选中代码：");
-      lines.push("```");
-      const limit = 6000;
-      lines.push(
-        selection.text.length > limit
-          ? `${selection.text.slice(0, limit)}\n…（已截断）`
-          : selection.text,
-      );
-      lines.push("```");
-    } else if (selection) {
-      lines.push(`当前行：L${selection.startLine}`);
-    }
-    if (context.value.theoryPath) {
-      lines.push(
-        `当前理论文档：${context.value.theoryPath}（当前只是打开文档，未建立形式关联）`,
-      );
-    }
-    lines.push("");
-    lines.push(
-      "回答要求：区分源码可以直接证明的行为与尚未验证的理论推断；不要把解释当作验证结论，也不要声称执行过未运行的内容。",
-    );
-    lines.push("");
-    lines.push(`问题：${question}`);
-    return lines.join("\n");
+  function dismissError() {
+    state.error = null;
+    state.sendFailed = false;
   }
 
   async function send() {
@@ -258,52 +186,71 @@ export function useAgentSession(
       return;
     }
     if (!configured.value) {
-      state.error = "请先配置一个本地 ACP Agent。";
+      state.error = "请先配置一个本地 Agent。";
       state.settingsOpen = true;
       return;
     }
-    state.messages.push({
-      id: nextId++,
-      role: "user",
-      text: question,
-      notices: [],
-      changes: [],
-    });
+    const snapshot: AgentPromptContext = { ...context.value };
+    state.messages.push(userMessage(nextId++, question));
     state.prompt = "";
     state.running = true;
-    state.streaming = "";
+    state.live = emptyTurn();
     state.permission = null;
     state.error = null;
-    let accumulated = "";
+    state.sendFailed = false;
     try {
-      const result: AgentResult = await bridge.runProjectAgent(
-        buildPrompt(question),
-        (event: AgentEvent) => {
+      const result = await bridge.runProjectAgent(
+        buildAgentPrompt(snapshot, question),
+        (event) => {
+          const live = state.live;
+          if (!live) {
+            return;
+          }
           if (event.kind === "text") {
-            accumulated += event.value;
-            state.streaming = accumulated;
+            appendText(live, event.value);
+          } else if (event.kind === "notice") {
+            appendNotice(live, event.value);
+          } else if (event.kind === "diff") {
+            const change = parseChange(event.value);
+            if (change) {
+              applyChange(live, change);
+            } else {
+              appendNotice(live, "Agent 返回了无法解析的修改内容。", true);
+            }
           } else if (event.kind === "permission") {
             const request = parsePermission(event.value);
             if (request) {
               state.permission = request;
+              applyPermission(live, request);
             } else {
-              state.error = "Agent 发来了一个无法解析的权限请求。";
+              appendNotice(live, "Agent 发来了一个无法解析的权限请求。", true);
             }
           }
         },
       );
-      state.messages.push({
-        id: nextId++,
-        role: "agent",
-        text: result.text || accumulated || "Agent 结束了会话，但没有返回文本。",
-        notices: result.notices,
-        changes: result.changes,
-      });
+      const live = state.live;
+      if (live) {
+        finishTurn(live, result);
+        if (live.blocks.length === 0) {
+          appendNotice(live, "Agent 结束了会话，但没有返回文本。");
+        }
+        state.messages.push(messageFromTurn(nextId++, live));
+        state.live = null;
+      }
+      state.connected = true;
     } catch (cause) {
-      state.error = errorMessage(cause);
+      const message = errorMessage(cause);
+      state.error = message;
+      state.connected = false;
+      state.sendFailed = true;
+      const live = state.live;
+      if (live && live.blocks.length > 0) {
+        appendNotice(live, `会话失败：${message}`, true);
+        state.messages.push(messageFromTurn(nextId++, live));
+      }
+      state.live = null;
     } finally {
       state.running = false;
-      state.streaming = "";
       state.permission = null;
     }
   }
@@ -317,12 +264,16 @@ export function useAgentSession(
   }
 
   async function respond(optionId: string) {
-    if (!state.permission) {
+    const request = state.permission;
+    if (!request) {
       return;
     }
     state.permissionBusy = true;
     try {
-      await bridge.respondPermission(state.permission.id, optionId);
+      await bridge.respondPermission(request.id, optionId);
+      if (state.live) {
+        resolvePermission(state.live, request, optionId);
+      }
       state.permission = null;
     } catch (cause) {
       state.error = errorMessage(cause);
@@ -333,7 +284,10 @@ export function useAgentSession(
 
   function clear() {
     state.messages = [];
+    state.live = null;
+    state.permission = null;
     state.error = null;
+    state.sendFailed = false;
     saveHistory();
   }
 
@@ -355,6 +309,8 @@ export function useAgentSession(
         agentProgram: program,
         agentArgs: args,
       });
+      state.connected = false;
+      state.sendFailed = false;
       state.settingsOpen = false;
     } catch (cause) {
       state.error = errorMessage(cause);
@@ -371,20 +327,28 @@ export function useAgentSession(
     state,
     configured,
     label,
+    runtimeLabel,
     context,
     send,
     stop,
     respond,
     clear,
+    dismissError,
     openSettings,
     closeSettings,
     saveSettings,
     refreshAgents,
     dispose() {
-      saveHistory();
       if (state.running) {
         void bridge.cancelAgent().catch(() => undefined);
+        const live = state.live;
+        if (live && live.blocks.length > 0) {
+          appendNotice(live, "项目已关闭，会话被取消。");
+          state.messages.push(messageFromTurn(nextId++, live));
+        }
+        state.live = null;
       }
+      saveHistory();
     },
   };
 }

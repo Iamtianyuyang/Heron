@@ -40,6 +40,7 @@ export interface RecentProject {
 export interface AppSettings {
   python: string | null;
   agentProgram: string | null;
+  agentRuntime: string;
   agentArgs: string[];
   dataDir: string;
   pluginsRoot: string;

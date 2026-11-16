@@ -2,11 +2,11 @@
 import { computed, defineAsyncComponent, inject, nextTick, ref, watch } from "vue";
 import type { DockviewPanelApi } from "dockview-vue";
 import { AgentSessionKey } from "../composables/useAgentSession";
-import { basename } from "../lib/files";
-
-const DiffViewer = defineAsyncComponent(
-  () => import("./DiffViewer.vue"),
-);
+import AgentConfirmation from "./agent/AgentConfirmation.vue";
+import AgentContextBar from "./agent/AgentContextBar.vue";
+import AgentConversation from "./agent/AgentConversation.vue";
+import AgentMessage from "./agent/AgentMessage.vue";
+import AgentPromptInput from "./agent/AgentPromptInput.vue";
 
 const AgentSettingsDialog = defineAsyncComponent(
   () => import("./AgentSettingsDialog.vue"),
@@ -17,67 +17,126 @@ const props = defineProps<{
 }>();
 
 const agent = inject(AgentSessionKey)!;
-const { state, configured, label, context } = agent;
+const { state, configured, label, runtimeLabel, context } = agent;
 
-const scrollRef = ref<HTMLDivElement | null>(null);
-const selectedChangeIndex = ref(0);
+const conversation = ref<InstanceType<typeof AgentConversation> | null>(null);
 
-const pendingReview = computed(() => {
-  for (let index = state.messages.length - 1; index >= 0; index -= 1) {
-    const message = state.messages[index];
-    if (message.role === "agent" && message.changes.length > 0) {
-      return { message, changes: message.changes };
-    }
+type ConnectionStatus =
+  | "loading"
+  | "unconfigured"
+  | "ready"
+  | "running"
+  | "connected"
+  | "failed"
+  | "permission";
+
+const connection = computed<ConnectionStatus>(() => {
+  if (state.settingsLoading) {
+    return "loading";
   }
-  return null;
+  if (!configured.value) {
+    return "unconfigured";
+  }
+  if (state.permission) {
+    return "permission";
+  }
+  if (state.sendFailed) {
+    return "failed";
+  }
+  if (state.running) {
+    return "running";
+  }
+  return state.connected ? "connected" : "ready";
 });
 
-const selectedChange = computed(
-  () => pendingReview.value?.changes[selectedChangeIndex.value] ?? null,
-);
+const statusLabel = computed(() => {
+  switch (connection.value) {
+    case "loading":
+      return "读取设置";
+    case "unconfigured":
+      return "未连接";
+    case "permission":
+      return "需要授权";
+    case "failed":
+      return "连接失败";
+    case "running":
+      return "运行中";
+    case "connected":
+      return "已连接";
+    default:
+      return "已配置";
+  }
+});
 
-watch(
-  () => pendingReview.value?.message.id,
-  () => {
-    selectedChangeIndex.value = 0;
-  },
-);
+const statusHint = computed(() => {
+  switch (connection.value) {
+    case "loading":
+      return "正在读取本地 Agent 设置";
+    case "unconfigured":
+      return "尚未配置本地 Agent";
+    case "permission":
+      return "Agent 正在等待你的授权决定";
+    case "failed":
+      return state.error ?? "最近一次会话连接失败";
+    case "running":
+      return "Agent 正在回复";
+    case "connected":
+      return "最近一次会话已成功返回";
+    default:
+      return "发送消息时启动本地 Agent 会话";
+  }
+});
 
-watch(
-  () => [state.messages.length, state.streaming, state.permission, state.error],
-  () => {
-    void nextTick(() => {
-      const target = scrollRef.value;
-      if (target) {
-        target.scrollTop = target.scrollHeight;
-      }
-    });
-  },
-  { deep: true },
+const composerPlaceholder = computed(() => {
+  if (state.settingsLoading) {
+    return "正在读取 Agent 设置…";
+  }
+  if (!configured.value) {
+    return "先配置本地 Agent";
+  }
+  return "询问当前代码、算法或实验…";
+});
+
+const composerNote = computed(() => {
+  if (!configured.value) {
+    return "未连接 · 配置后发送";
+  }
+  return `${runtimeLabel.value} · 单轮会话 · 项目目录`;
+});
+
+const programTitle = computed(
+  () => state.settings?.agentProgram ?? "尚未配置 Agent 程序",
 );
 
 function hidePanel() {
   props.panelApi.close();
 }
 
-const contextLine = computed(() => {
-  if (context.value.startLine === null) {
-    return null;
-  }
-  return context.value.startLine === context.value.endLine
-    ? `L${context.value.startLine}`
-    : `L${context.value.startLine}–${context.value.endLine}`;
-});
+watch(
+  () => state.permission?.id,
+  (id) => {
+    if (id) {
+      void nextTick(() => conversation.value?.scrollToBottom());
+    }
+  },
+);
 </script>
 
 <template>
   <div class="panel agent-panel">
     <div class="agent-head">
       <span class="agent-name">Coding Agent</span>
-      <span class="agent-chip" :class="{ 'is-empty': !configured }">
+      <span
+        class="agent-status"
+        :class="`is-${connection}`"
+        role="status"
+        :title="statusHint"
+      >
+        {{ statusLabel }}
+      </span>
+      <span class="agent-chip" :class="{ 'is-empty': !configured }" :title="programTitle">
         {{ label }}
       </span>
-      <span v-if="state.running" class="agent-live">运行中</span>
       <span class="agent-head-spacer" />
       <button
         class="icon-button"
@@ -96,7 +155,7 @@ const contextLine = computed(() => {
         type="button"
         title="清空对话"
         aria-label="清空对话"
-        :disabled="state.messages.length === 0"
+        :disabled="state.messages.length === 0 && !state.live"
         @click="agent.clear"
       >
         <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true">
@@ -116,19 +175,10 @@ const contextLine = computed(() => {
       </button>
     </div>
 
-    <div class="agent-context">
-      <span v-if="context.filePath" class="context-chip" :title="context.filePath">
-        {{ context.fileLabel }}<span v-if="contextLine"> · {{ contextLine }}</span>
-      </span>
-      <span v-else class="context-chip is-empty">未选择文件</span>
-      <span v-if="context.theoryPath" class="context-chip is-theory" :title="context.theoryPath">
-        {{ basename(context.theoryPath) }}
-      </span>
-      <span class="context-note">上下文随提问发送</span>
-    </div>
+    <AgentContextBar :context="context" />
 
-    <div ref="scrollRef" class="agent-scroll" aria-live="polite">
-      <div v-if="state.messages.length === 0 && !state.running" class="agent-empty">
+    <AgentConversation ref="conversation">
+      <div v-if="state.messages.length === 0 && !state.live" class="agent-empty">
         <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <path d="M4.75 5.75h14.5v9.5h-8.1L6.4 18.4v-3.15H4.75z" />
           <path d="M8.5 9.5h.01M12 9.5h.01M15.5 9.5h.01" stroke-width="2.2" />
@@ -137,18 +187,18 @@ const contextLine = computed(() => {
           <p>正在读取 Agent 设置…</p>
         </template>
         <template v-else-if="!configured">
-          <h2>配置一个本地 Coding Agent</h2>
+          <h2>未连接 Coding Agent</h2>
           <p>
-            Agent 通过 ACP 在打开的项目目录内运行。配置程序与参数后，可从当前文件、选中代码和理论文档发起提问。
+            还没有配置本地 Agent。配置程序与参数后，Agent 会在打开的项目目录内运行；未配置时不会产生任何回复。
           </p>
           <button class="secondary-button" type="button" @click="agent.openSettings">
-            配置 ACP Agent
+            配置本地 Agent
           </button>
         </template>
         <template v-else>
           <h2>基于当前科研上下文提问</h2>
           <p>
-            Agent 会收到当前文件、选中范围和当前理论文档。解释只是协助，不是验证结论；只有源码、测试和运行记录能作为证据。
+            Agent 会收到当前项目、文件、选中范围和打开的理论文档。解释只是协助，不是验证结论；只有源码、测试和运行记录能作为证据。
           </p>
           <div class="agent-suggestions">
             <button
@@ -167,129 +217,166 @@ const contextLine = computed(() => {
             </button>
           </div>
           <p class="agent-small-note">
-            工具权限会在此请求；工具日志与自动化实验输出尚未接入。
+            工具调用与授权请求会出现在对话中；参数和输出只在适配器实际提供时显示。
           </p>
         </template>
       </div>
 
-      <div
+      <AgentMessage
         v-for="message in state.messages"
         :key="message.id"
-        class="agent-message"
-        :class="message.role === 'user' ? 'is-user' : 'is-agent'"
-      >
-        <template v-if="message.role === 'agent'">
-          <span class="message-role">AGENT</span>
-          <p class="message-text">{{ message.text }}</p>
-          <ul v-if="message.notices.length" class="agent-notices">
-            <li v-for="(notice, index) in message.notices" :key="index">{{ notice }}</li>
-          </ul>
-        </template>
-        <p v-else class="message-text">{{ message.text }}</p>
-      </div>
-
-      <div v-if="state.running" class="agent-message is-agent">
-        <span class="message-role">AGENT</span>
-        <p class="message-text">
-          {{ state.streaming || "正在读取项目并思考…" }}<span class="stream-caret" aria-hidden="true" />
-        </p>
-      </div>
-
-      <div v-if="pendingReview" class="agent-review">
-        <div class="agent-review-head">
-          <span class="agent-review-title">提议修改 · 未应用</span>
-          <span class="agent-review-note">应用、报告与提交尚未接入</span>
-        </div>
-        <div class="agent-change-tabs">
-          <button
-            v-for="(change, index) in pendingReview.changes"
-            :key="`${change.path}-${index}`"
-            class="agent-change-tab"
-            :class="{ 'is-active': index === selectedChangeIndex }"
-            type="button"
-            :title="change.path"
-            @click="selectedChangeIndex = index"
-          >
-            {{ change.path }}
-          </button>
-        </div>
-        <Suspense v-if="selectedChange">
-          <DiffViewer
-            :path="selectedChange.path"
-            :original="selectedChange.oldText ?? ''"
-            :modified="selectedChange.newText"
-          />
-          <template #fallback>
-            <p class="panel-loading">正在加载 Diff…</p>
-          </template>
-        </Suspense>
-        <div class="agent-review-actions">
-          <button
-            class="secondary-button is-small"
-            type="button"
-            disabled
-            title="应用修改、生成报告和提交的流程尚未接入"
-          >
-            应用修改
-          </button>
-        </div>
-      </div>
-
-      <div v-if="state.permission" class="permission-card" role="alertdialog" aria-label="Agent 权限请求">
-        <div class="permission-title">{{ state.permission.title }}</div>
-        <p>Agent 请求在项目目录内执行操作。选择一次响应；超时会被拒绝。</p>
-        <div class="permission-options">
-          <button
-            v-for="option in state.permission.options"
-            :key="option.optionId"
-            class="secondary-button is-small"
-            :class="{ 'is-primary': !option.kind.startsWith('reject') }"
-            type="button"
-            :disabled="state.permissionBusy"
-            @click="agent.respond(option.optionId)"
-          >
-            {{ option.name }}
-          </button>
-        </div>
-      </div>
-
-      <p v-if="state.error" class="agent-error" role="alert">{{ state.error }}</p>
-    </div>
-
-    <form class="agent-composer" @submit.prevent="agent.send">
-      <textarea
-        v-model="state.prompt"
-        rows="2"
-        :disabled="!configured || state.running"
-        :placeholder="configured ? '询问当前代码、算法或实验…' : '先配置本地 ACP Agent'"
-        aria-label="给 Coding Agent 的消息"
-        @keydown.enter.exact.prevent="agent.send"
+        :role="message.role"
+        :text="message.text"
+        :blocks="message.blocks"
       />
-      <div class="agent-composer-foot">
-        <span class="agent-small-note">ACP · 单轮 · 项目目录 · 工具由适配器管理</span>
-        <button
-          v-if="state.running"
-          class="secondary-button is-small"
-          type="button"
-          @click="agent.stop"
-        >
-          停止
-        </button>
-        <button
-          v-else
-          class="send-button"
-          type="submit"
-          :disabled="!configured || !state.prompt.trim()"
-          title="发送消息"
-          aria-label="发送消息"
-        >
-          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M12 19V5M6.5 10.5 12 5l5.5 5.5" />
-          </svg>
-        </button>
+
+      <AgentMessage
+        v-if="state.live"
+        role="agent"
+        :text="state.live.text"
+        :blocks="state.live.blocks"
+        streaming
+      />
+
+      <AgentConfirmation
+        v-if="state.permission"
+        :request="state.permission"
+        :busy="state.permissionBusy"
+        @respond="agent.respond"
+      />
+
+      <div v-if="state.error" class="agent-failure" role="alert">
+        <div class="agent-failure-head">
+          {{ state.sendFailed ? "连接失败" : "Agent 错误" }}
+        </div>
+        <p>{{ state.error }}</p>
+        <div class="agent-failure-actions">
+          <button class="secondary-button is-small" type="button" @click="agent.dismissError">
+            关闭
+          </button>
+          <button class="secondary-button is-small" type="button" @click="agent.openSettings">
+            检查设置
+          </button>
+        </div>
       </div>
-    </form>
+    </AgentConversation>
+
+    <AgentPromptInput
+      v-model="state.prompt"
+      :disabled="!configured || state.settingsLoading"
+      :running="state.running"
+      :placeholder="composerPlaceholder"
+      :note="composerNote"
+      @send="agent.send"
+      @stop="agent.stop"
+    />
 
     <AgentSettingsDialog v-if="state.settingsOpen" />
   </div>
 </template>
+
+<style scoped>
+.agent-head {
+  gap: 5px;
+  padding: 0 6px 0 9px;
+}
+
+.agent-status {
+  flex: none;
+  max-width: 84px;
+  overflow: hidden;
+  padding: 1px 5px;
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  background: var(--shell);
+  color: var(--muted);
+  font: 8.5px var(--mono);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.agent-status.is-connected {
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.agent-status.is-ready {
+  border-color: var(--line-strong);
+  background: var(--canvas);
+  color: var(--body);
+}
+
+.agent-status.is-running {
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.agent-status.is-running::before {
+  content: "";
+  display: inline-block;
+  width: 4px;
+  height: 4px;
+  margin-right: 3px;
+  border-radius: 50%;
+  background: var(--accent);
+  vertical-align: 1px;
+}
+
+.agent-status.is-permission {
+  border-color: #e3c9c3;
+  background: #fbf0ee;
+  color: var(--danger);
+}
+
+.agent-status.is-failed {
+  border-color: #ecd7d2;
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.agent-status.is-unconfigured {
+  border-color: var(--line);
+  background: var(--shell);
+  color: var(--muted);
+}
+
+.agent-head .agent-chip {
+  min-width: 0;
+  flex-shrink: 1;
+}
+
+.agent-head .icon-button {
+  width: 26px;
+  height: 26px;
+}
+
+.agent-failure {
+  margin: 8px 0;
+  padding: 7px 8px;
+  border: 1px solid #ecd7d2;
+  border-radius: 5px;
+  background: var(--danger-soft);
+}
+
+.agent-failure-head {
+  color: var(--danger);
+  font-size: 10.5px;
+  font-weight: 650;
+}
+
+.agent-failure p {
+  margin: 4px 0 6px;
+  color: var(--danger);
+  font-size: 10px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.agent-failure-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 5px;
+}
+</style>
