@@ -13,6 +13,19 @@ These rules apply to project-owned code in every language. Third-party code and 
 - Add a language-specific section here when the project adopts another language. Until then, apply these cross-language rules without imposing a framework or directory template.
 - Check the relevant architecture, subsystem reference, and protocol documentation before changing a subsystem. Update the documentation when the change makes it inaccurate.
 
+## Distribution and portability
+
+Heron is distributed software. Code must work on another machine, from another install directory, and with a clean user profile; the development checkout is not a deployment layout.
+
+- Do not hardcode developer-specific absolute paths, usernames, drive letters, repository locations, `.tools` binaries, or local tool installations in release or runtime paths. Development defaults may exist only behind explicit development or test configuration; release behavior must resolve installed resources and writable data from the application's runtime locations.
+- Resolve bundled resources relative to the installed application or resource directory, and user data from the platform application-data directory or an explicit `HERON_*` override. Never assume the process working directory or that a source tree is present.
+- Ask the operator for machine-specific executables such as Python or a coding agent through settings or environment variables, and validate them when used. Do not search for or assume a developer's installed locations.
+- Build-time tools may be required to produce an artifact, such as Go for the network sidecar, but the artifact must bundle its runtime resources. The installed application must not need the source checkout or the build toolchain.
+- Use `PathBuf` and platform path APIs rather than raw string concatenation. Handle spaces, non-ASCII characters, and Windows separators. Platform assumptions such as executable suffixes, path separators, and shell behavior must be explicit, centralized, and documented; do not leak one platform's assumptions into shared code.
+- Tests must use temporary directories and injected tool paths. They must not depend on the developer's home directory, a checked-in data directory, or a developer-installed interpreter unless that dependency is documented and CI installs it. A missing required tool should fail with a clear message or a documented skip.
+- Development-only shortcuts must be clearly gated by debug/test configuration, and the release path must never fall back to them.
+- A change that claims distribution readiness must be checked from the packaged layout, not only with `cargo test` in the checkout. If the packaged check cannot run, report it as not run and do not claim distribution-ready.
+
 ## Rust
 
 References: [Cargo](https://github.com/rust-lang/cargo) and [Rust API Guidelines](https://github.com/rust-lang/api-guidelines).
