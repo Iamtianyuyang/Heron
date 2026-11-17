@@ -277,7 +277,7 @@ test("parses permission and diff events defensively", () => {
   assert.equal(transcript.parseChange("{}"), null);
 });
 
-test("buildAgentPrompt carries project, file, selection, theory, and question", () => {
+test("buildAgentPrompt sends paths and ranges without selected code", () => {
   const prompt = transcript.buildAgentPrompt(
     {
       projectName: "Demo",
@@ -291,14 +291,16 @@ test("buildAgentPrompt carries project, file, selection, theory, and question", 
     "解释这段代码",
   );
 
-  assert.match(prompt, /当前项目：Demo/);
   assert.match(prompt, /项目目录：C:\\projects\\demo/);
   assert.match(prompt, /当前文件：code\/model\.py/);
-  assert.match(prompt, /选中范围：L3–L4/);
-  assert.match(prompt, /…（已截断）/);
+  assert.match(prompt, /选区范围：L3–L4/);
+  assert.match(prompt, /上下文只提供路径与范围/);
   assert.match(prompt, /theory\/model\.md（当前只是打开文档，未建立形式关联）/);
   assert.match(prompt, /问题：解释这段代码/);
-  assert.ok(prompt.length < 6500);
+  assert.doesNotMatch(prompt, /当前项目：Demo/);
+  assert.doesNotMatch(prompt, /选中代码/);
+  assert.doesNotMatch(prompt, /xxxx/);
+  assert.ok(prompt.length < 1000);
 });
 
 test("agent message renders markdown, notices, and a streaming caret", async () => {
@@ -411,7 +413,8 @@ test("context bar exposes full paths and the theory caveat", async () => {
   });
   assert.match(html, /Demo/);
   assert.match(html, /model\.py/);
-  assert.match(html, /L3–4 · 8 字符/);
+  assert.match(html, /L3–4/);
+  assert.doesNotMatch(html, /字符/);
   assert.match(html, /理论文档/);
   assert.match(html, /C:\\projects\\demo/);
   assert.match(html, /theory\/model\.md/);

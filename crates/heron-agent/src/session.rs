@@ -2,6 +2,7 @@ use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 
+use crate::runtime_defs::StreamFormat;
 use crate::{AcpChange, AcpOutcome, AcpRequest, EventCallback, PermissionBroker};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -112,19 +113,15 @@ pub async fn run_session(
     cancel: Arc<AtomicBool>,
     permissions: PermissionBroker,
 ) -> Result<SessionOutcome, String> {
-    match request.runtime {
-        Runtime::Acp | Runtime::OpenCode | Runtime::Kimi => {
-            let program = crate::launch::resolve_acp_program(&request.program)?;
-            let mut args = request.args;
-            if request.runtime != Runtime::Acp
-                && !args.iter().any(|arg| arg.eq_ignore_ascii_case("acp"))
-            {
-                args.insert(0, "acp".to_string());
-            }
+    let definition = request.runtime.def();
+    match definition.stream {
+        StreamFormat::Acp => {
+            let plan = (definition.build)(&request)?;
+            let program = crate::launch::resolve_acp_program(&plan.program)?;
             let outcome = crate::run_prompt(
                 AcpRequest {
                     program,
-                    args,
+                    args: plan.args,
                     cwd: request.cwd,
                     prompt: request.prompt,
                     timeout_secs: request.timeout_secs,
@@ -138,9 +135,9 @@ pub async fn run_session(
             .await?;
             Ok(outcome.into())
         }
-        Runtime::Codex | Runtime::Claude | Runtime::Pi => {
+        StreamFormat::Codex | StreamFormat::Claude | StreamFormat::Pi => {
             crate::native::run(request, on_event, cancel).await
         }
-        Runtime::CodexAppServer => crate::codex_app::run(request, on_event, cancel).await,
+        StreamFormat::CodexAppServer => crate::codex_app::run(request, on_event, cancel).await,
     }
 }

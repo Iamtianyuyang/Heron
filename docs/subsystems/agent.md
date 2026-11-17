@@ -2,7 +2,7 @@
 
 ## Responsibilities
 
-Run the user's locally configured coding agent from the desktop shell through one session interface: a single CLI invocation, an ACP session, or a Codex-native JSON session, and detect which known coding-agent CLIs are installed on the machine. Heron supplies the working directory, prompt, cancellation, permission decisions, and model choice; the agent supplies the response.
+Run the user's locally configured coding agent from the desktop shell through one session interface: a single CLI invocation, an ACP session, or a Codex-native JSON session, and detect which known coding-agent CLIs are installed on the machine. Runtime behavior is selected from a data-defined registry, not per-runtime code paths. Heron supplies the working directory, prompt, cancellation, permission decisions, and model choice; the agent supplies the response.
 
 ## Boundaries
 
@@ -15,9 +15,15 @@ Run the user's locally configured coding agent from the desktop shell through on
 - Process isolation is not presented as a security sandbox. An ACP adapter's own tools and permissions determine what it can do.
 - Model choice is best effort and runtime-owned. Heron lists models only when the installed runtime exposes a catalog; otherwise the operator types a model ID, and an empty value uses the runtime default. ACP adapters must advertise a model config option before Heron can select it.
 
+## Runtime definitions
+
+- [`runtime_defs.rs`](../../crates/heron-agent/src/runtime_defs.rs) holds one `RuntimeDef` per runtime: id, display name, detection command, stream format, model source, and a pure launch-plan builder. The registry rejects duplicate ids.
+- `run_session` and model discovery dispatch on those fields. ACP, native JSONL, and Codex app-server remain transport modules, but no per-runtime branch selects the parser or model catalog. Adding a runtime is a definition; a genuinely new wire format adds a parser.
+- The adapter shape follows OpenDesign's `RuntimeAgentDef` contract (Apache-2.0); Heron implements the pattern in Rust and keeps its interactive permission model.
+
 ## Desktop workspace
 
-- The Vue Coding Agent panel calls `run_project_agent` with a snapshot of the project name and root, current file, Monaco selection range/text, the open theory document (labeled as not formally associated), and an instruction to separate source-provable behavior from unverified inference. The context bar shows the project root, file path, selection range/character count with a selected-code preview, and the theory path before a turn is sent.
+- The Vue Coding Agent panel calls `run_project_agent` with the project root, current file path and selection range, the open theory document path (labeled as not formally associated), and an instruction to separate source-provable behavior from unverified inference. It does not send the selected code text; the Agent reads project files itself. The context bar shows the project root, file path, selection range, and theory path before a turn is sent.
 - Conversation history is stored per project in WebView local storage and restored when the project is reopened. It is not a backend or project-owned record yet. The session, storage key, and prompt context are bound to the project root, so switching projects starts a new session; hiding and reopening the panel keeps the current session.
 - The transcript keeps streamed text, tool-call notices, permission outcomes, and reported diffs in one ordered timeline. Consecutive identical adapter tool notices are coalesced with an event count. Text renders as Markdown with line breaks preserved; code blocks scroll horizontally. A stopped turn records `会话已停止。` and returns the panel to `已配置` instead of reporting a successful connection.
 - Codex user-message items are not tool calls; only real tool items become notices.
@@ -33,6 +39,7 @@ Run the user's locally configured coding agent from the desktop shell through on
 ## Source of truth
 
 - ACP session, permission broker, cancellation, and diff collection: [`heron-agent`](../../crates/heron-agent/src/lib.rs).
+- Runtime definitions, stream/model selection, and launch plans: [`runtime_defs.rs`](../../crates/heron-agent/src/runtime_defs.rs).
 - Coding Agent transcript, history migration, permission decisions, and prompt context: [`agentTranscript.ts`](../../frontend/src/composables/agentTranscript.ts).
 - Coding Agent session state, events, and settings: [`useAgentSession.ts`](../../frontend/src/composables/useAgentSession.ts); panel and AI Elements-style parts: [`AgentPanel.vue`](../../frontend/src/components/AgentPanel.vue) and [`components/agent/`](../../frontend/src/components/agent).
 - Unified runtime dispatch: [`session.rs`](../../crates/heron-agent/src/session.rs); Codex and Claude native streams: [`native.rs`](../../crates/heron-agent/src/native.rs).
@@ -93,7 +100,7 @@ Run the user's locally configured coding agent from the desktop shell through on
 
 ## Verification
 
-- `cargo test -p heron-agent` runs the ACP client against a fake adapter fixture, covers local agent detection with temporary directories, parses recorded Codex, Claude, and Pi JSONL fixtures, resolves an npm shim, and runs a fake Claude command through the real stream path.
+- `cargo test -p heron-agent` runs the ACP client against a fake adapter fixture, covers local agent detection with temporary directories, parses recorded Codex, Claude, and Pi JSONL fixtures, resolves an npm shim, runs a fake Claude command through the real stream path, and checks the runtime-definition registry (unique ids, stream/model source, and ACP argument insertion).
 - After changing the registry or search directories, run detection on this machine and compare it with the installed commands. Fixture tests alone do not prove real discovery.
 - After changing batch launch quoting, run a real npm `.cmd` agent (for example `codex --version`) through the single CLI path on Windows and inspect the output and exit code.
 - After changing a runtime, send a message through `probe_agent`. Recorded probes on this machine returned `OK`: Codex 0.169.0 (`completed`), Codex app-server 0.169.0 (`completed`, 7 streamed deltas), Claude Code 2.1.325 from the VS Code extension (`completed`, with a streamed text event), OpenCode 1.19.5 (`EndTurn`), Kimi 0.42.0 (`EndTurn`), and Pi 1.5.2 (`completed`, with a streamed text event). A PATH-installed Claude CLI was not available.

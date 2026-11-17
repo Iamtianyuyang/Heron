@@ -8,6 +8,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use crate::launch::agent_command;
+use crate::runtime_defs::{LaunchPlan, StreamFormat};
 use crate::session::{SessionOutcome, SessionRequest};
 use crate::EventCallback;
 
@@ -42,13 +43,15 @@ fn run_blocking(
     on_event: EventCallback,
     cancel: Arc<AtomicBool>,
 ) -> Result<SessionOutcome, String> {
-    let mut command = agent_command(
-        &request.program,
-        &native_args(
-            &request,
-            request.runtime == crate::Runtime::Claude && claude_supports_partial(&request.program),
-        ),
-    )?;
+    let definition = request.runtime.def();
+    if !matches!(
+        definition.stream,
+        StreamFormat::Codex | StreamFormat::Claude | StreamFormat::Pi
+    ) {
+        return Err(format!("运行时 {} 不是本地流", definition.id));
+    }
+    let plan = (definition.build)(&request)?;
+    let mut command = agent_command(&plan.program, &plan.args)?;
     command
         .current_dir(&request.cwd)
         .stdin(Stdio::piped())
@@ -56,12 +59,12 @@ fn run_blocking(
         .stderr(Stdio::piped());
     let mut child = command
         .spawn()
-        .map_err(|error| format!("无法启动 Codex: {error}"))?;
+        .map_err(|error| format!("无法启动 Agent: {error}"))?;
 
     let mut stdin = child
         .stdin
         .take()
-        .ok_or_else(|| "无法写入 Codex 标准输入".to_string())?;
+        .ok_or_else(|| "无法写入 Agent 标准输入".to_string())?;
     let prompt = request.prompt.clone();
     let writer = thread::spawn(move || {
         let _ = stdin.write_all(prompt.as_bytes());
@@ -71,10 +74,11 @@ fn run_blocking(
     let reader_state = state.clone();
     let reader_events = on_event.clone();
     let runtime = request.runtime;
+    let stream = runtime.def().stream;
     let stdout = child
         .stdout
         .take()
-        .ok_or_else(|| "无法读取 Codex 标准输出".to_string())?;
+        .ok_or_else(|| "无法读取 Agent 标准输出".to_string())?;
     let reader = thread::spawn(move || {
         let reader = BufReader::new(stdout);
         for line in reader.lines() {
@@ -84,13 +88,13 @@ fn run_blocking(
             if line.trim().is_empty() {
                 continue;
             }
-            let parsed = match runtime {
-                crate::Runtime::Claude => handle_claude_line(&line, &reader_state, &reader_events),
-                crate::Runtime::Pi => handle_pi_line(&line, &reader_state, &reader_events),
+            let parsed = match stream {
+                StreamFormat::Claude => handle_claude_line(&line, &reader_state, &reader_events),
+                StreamFormat::Pi => handle_pi_line(&line, &reader_state, &reader_events),
                 _ => handle_line(&line, &reader_state, &reader_events),
             };
             if let Err(error) = parsed {
-                reader_events("notice", &format!("Codex 事件解析失败: {error}"));
+                reader_events("notice", &format!("Agent 事件解析失败: {error}"));
             }
         }
     });
@@ -98,7 +102,7 @@ fn run_blocking(
     let mut stderr_pipe = child
         .stderr
         .take()
-        .ok_or_else(|| "无法读取 Codex 标准错误".to_string())?;
+        .ok_or_else(|| "无法读取 Agent 标准错误".to_string())?;
     let stderr_handle = thread::spawn(move || {
         let mut bytes = Vec::new();
         let _ = stderr_pipe.read_to_end(&mut bytes);
@@ -156,50 +160,68 @@ fn run_blocking(
     Ok(outcome(state))
 }
 
-fn native_args(request: &SessionRequest, claude_partial: bool) -> Vec<String> {
-    match request.runtime {
-        crate::Runtime::Claude => {
-            let mut args = vec![
-                "-p".into(),
-                "--output-format".into(),
-                "stream-json".into(),
-                "--verbose".into(),
-            ];
-            if claude_partial {
-                args.push("--include-partial-messages".into());
-            }
-            args.extend(request.args.iter().cloned());
-            if let Some(model) = request.model.as_deref() {
-                args.push("--model".into());
-                args.push(model.to_string());
-            }
-            match request.permission {
-                crate::PermissionPolicy::Auto => {
-                    args.push("--permission-mode".into());
-                    args.push("acceptEdits".into());
-                }
-                crate::PermissionPolicy::ReadOnly => {
-                    args.push("--permission-mode".into());
-                    args.push("plan".into());
-                }
-                crate::PermissionPolicy::Ask => {}
-            }
-            args
-        }
-        crate::Runtime::Pi => {
-            let mut args = vec!["-p".into(), "--mode".into(), "json".into()];
-            args.extend(request.args.iter().cloned());
-            if let Some(model) = request.model.as_deref() {
-                args.push("--model".into());
-                args.push(model.to_string());
-            }
-            if request.permission == crate::PermissionPolicy::ReadOnly {
-                args.push("--no-tools".into());
-            }
-            args
-        }
-        _ => codex_args(request),
+pub(crate) fn codex_plan(request: &SessionRequest) -> Result<LaunchPlan, String> {
+    Ok(LaunchPlan {
+        program: request.program.clone(),
+        args: codex_args(request),
+    })
+}
+
+pub(crate) fn claude_plan(request: &SessionRequest) -> Result<LaunchPlan, String> {
+    let partial = claude_supports_partial(&request.program);
+    Ok(LaunchPlan {
+        program: request.program.clone(),
+        args: claude_args(request, partial),
+    })
+}
+
+pub(crate) fn pi_plan(request: &SessionRequest) -> Result<LaunchPlan, String> {
+    Ok(LaunchPlan {
+        program: request.program.clone(),
+        args: pi_args(request),
+    })
+}
+
+fn claude_args(request: &SessionRequest, claude_partial: bool) -> Vec<String> {
+    let mut args = vec![
+        "-p".into(),
+        "--output-format".into(),
+        "stream-json".into(),
+        "--verbose".into(),
+    ];
+    if claude_partial {
+        args.push("--include-partial-messages".into());
     }
+    args.extend(request.args.iter().cloned());
+    if let Some(model) = request.model.as_deref() {
+        args.push("--model".into());
+        args.push(model.to_string());
+    }
+    match request.permission {
+        crate::PermissionPolicy::Auto => {
+            args.push("--permission-mode".into());
+            args.push("acceptEdits".into());
+        }
+        crate::PermissionPolicy::ReadOnly => {
+            args.push("--permission-mode".into());
+            args.push("plan".into());
+        }
+        crate::PermissionPolicy::Ask => {}
+    }
+    args
+}
+
+fn pi_args(request: &SessionRequest) -> Vec<String> {
+    let mut args = vec!["-p".into(), "--mode".into(), "json".into()];
+    args.extend(request.args.iter().cloned());
+    if let Some(model) = request.model.as_deref() {
+        args.push("--model".into());
+        args.push(model.to_string());
+    }
+    if request.permission == crate::PermissionPolicy::ReadOnly {
+        args.push("--no-tools".into());
+    }
+    args
 }
 
 fn claude_supports_partial(program: &Path) -> bool {
@@ -744,7 +766,7 @@ mod tests {
             permission: crate::PermissionPolicy::Ask,
         };
         assert_eq!(
-            native_args(&request, true),
+            claude_args(&request, true),
             vec![
                 "-p",
                 "--output-format",
@@ -756,7 +778,7 @@ mod tests {
             ]
         );
         assert_eq!(
-            native_args(&request, false),
+            claude_args(&request, false),
             vec![
                 "-p",
                 "--output-format",
@@ -804,7 +826,7 @@ mod tests {
             permission: crate::PermissionPolicy::Ask,
         };
         assert_eq!(
-            native_args(&request, false),
+            pi_args(&request),
             vec!["-p", "--mode", "json", "--model", "test"]
         );
     }
@@ -839,7 +861,7 @@ mod tests {
             permission: crate::PermissionPolicy::Ask,
         };
         assert_eq!(
-            native_args(&request, false),
+            pi_args(&request),
             vec!["-p", "--mode", "json", "--model", "provider/model"]
         );
     }
@@ -870,7 +892,7 @@ mod tests {
             model: None,
             permission: crate::PermissionPolicy::ReadOnly,
         };
-        let args = native_args(&claude, false);
+        let args = claude_args(&claude, false);
         assert!(args
             .windows(2)
             .any(|pair| pair == ["--permission-mode", "plan"]));
@@ -879,7 +901,7 @@ mod tests {
             permission: crate::PermissionPolicy::Auto,
             ..claude
         };
-        let args = native_args(&claude_auto, false);
+        let args = claude_args(&claude_auto, false);
         assert!(args
             .windows(2)
             .any(|pair| pair == ["--permission-mode", "acceptEdits"]));
@@ -894,9 +916,7 @@ mod tests {
             model: None,
             permission: crate::PermissionPolicy::ReadOnly,
         };
-        assert!(native_args(&pi, false)
-            .iter()
-            .any(|arg| arg == "--no-tools"));
+        assert!(pi_args(&pi).iter().any(|arg| arg == "--no-tools"));
     }
 
     #[cfg(windows)]

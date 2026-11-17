@@ -348,10 +348,7 @@ impl AppState {
 
     pub fn set_agent_runtime(&self, runtime: String) -> Result<(), String> {
         let runtime = runtime.trim().to_ascii_lowercase();
-        if !matches!(
-            runtime.as_str(),
-            "acp" | "codex" | "codex-app-server" | "claude" | "opencode" | "kimi" | "pi"
-        ) {
+        if heron_agent::runtime_def(&runtime).is_none() {
             return Err(format!("暂不支持的 Agent 运行时: {runtime}"));
         }
         self.update_config(|config| config.agent_runtime = Some(runtime))

@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use heron_agent::{agent_command, PermissionPolicy, Runtime, SessionRequest};
+use heron_agent::{agent_command, ModelSource, PermissionPolicy, Runtime, SessionRequest};
 
 use crate::commands::plugins::discover;
 use crate::state::AppState;
@@ -77,6 +77,9 @@ pub async fn list_models(
     let Some(parsed) = Runtime::parse(runtime.trim()) else {
         return Err(format!("未知 Agent 运行时: {runtime}"));
     };
+    let definition = parsed.def();
+    let permission =
+        PermissionPolicy::parse(&state.agent_permission()).unwrap_or(PermissionPolicy::Ask);
     let program = match program {
         Some(value) if !value.trim().is_empty() => {
             let path = PathBuf::from(value);
@@ -90,25 +93,31 @@ pub async fn list_models(
             .0
             .ok_or_else(|| "请先选择 Agent 程序".to_string())?,
     };
-    let models = match parsed {
-        Runtime::Acp | Runtime::OpenCode | Runtime::Kimi => {
-            let program = heron_agent::resolve_acp_program(&program)?;
-            let mut args = args;
-            if parsed != Runtime::Acp && !args.iter().any(|arg| arg.eq_ignore_ascii_case("acp")) {
-                args.insert(0, "acp".to_string());
-            }
+    let models = match definition.models {
+        ModelSource::Acp => {
             let cwd = state
                 .project_root()
                 .unwrap_or_else(|| state.data_dir.clone());
+            let request = SessionRequest {
+                runtime: parsed,
+                program: program.clone(),
+                args: args.clone(),
+                cwd: cwd.clone(),
+                prompt: String::new(),
+                timeout_secs: 30,
+                model: None,
+                permission,
+            };
+            let plan = (definition.build)(&request)?;
+            let program = heron_agent::resolve_acp_program(&plan.program)?;
             heron_agent::list_models(heron_agent::AcpRequest {
                 program,
-                args,
+                args: plan.args,
                 cwd,
                 prompt: String::new(),
                 timeout_secs: 30,
                 model: None,
-                permission: PermissionPolicy::parse(&state.agent_permission())
-                    .unwrap_or(PermissionPolicy::Ask),
+                permission,
             })
             .await?
             .into_iter()
@@ -119,12 +128,12 @@ pub async fn list_models(
             })
             .collect()
         }
-        Runtime::Codex | Runtime::CodexAppServer => {
+        ModelSource::CodexCatalog => {
             let (program, args) = codex_list_command(&program, &args);
             let output = run_capture(program, args, state.data_dir.clone(), 30).await?;
             parse_codex_models(&output)?
         }
-        Runtime::Pi => {
+        ModelSource::PiList => {
             let output = run_capture(
                 program,
                 vec!["--list-models".to_string()],
@@ -134,7 +143,7 @@ pub async fn list_models(
             .await?;
             parse_pi_models(&output)
         }
-        Runtime::Claude => Vec::new(),
+        ModelSource::None => Vec::new(),
     };
     Ok(models)
 }

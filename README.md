@@ -33,7 +33,7 @@ The workbench places three research areas and a Coding Agent into one desktop su
 - **项目资源 / 算法模块** — the real project tree and the filtered `code/` module index as tabs in the 232px left dock.
 - **Center surfaces** — 工作台 opens a read-only Monaco source view with an optional Markdown/KaTeX theory split; 算法 opens the real `code/` module index; 实验 opens experiment files; 文档 opens theory documents. The center keeps source selection, split state, and experiment choice when primary navigation changes.
 - **实验输出** — a collapsible drawer at the bottom of the center that names the not-yet-wired project run entry.
-- **Coding Agent** — a persistent 360px right-side panel that receives the current file, Monaco selection, and open theory document. It streams ACP text, asks explicit permission questions, and shows reported changes in a read-only Monaco Diff. Conversation history is stored per project in local storage and restored after closing and reopening the project.
+- **Coding Agent** — a persistent 360px right-side panel that receives the project root, current file, selection range, and open theory document. It streams ACP text, applies the selected permission policy, and shows reported changes in a read-only Monaco Diff. Conversation history is stored per project in local storage and restored after closing and reopening the project.
 
 The left and right docks can be resized; side widths normalize to 232px and 360px. The layout is saved per project and can be reset from the project menu. At narrower widths the left dock (below 1200px) and Agent (below 1000px) close automatically while primary navigation stays visible. Global search opens with `Ctrl/Cmd+K`. Agent settings expose the ACP program and arguments plus detected local commands as path suggestions.
 
@@ -92,7 +92,7 @@ The agent handles its own tools, login, and authorization. Heron does not instal
 
 The backend also retains a single CLI invocation command (`run_agent`), but the workspace panel does not expose it yet. On Windows, an npm `.cmd`/`.bat` program is launched through `cmd.exe` with quoted arguments, so a detected npm agent's path can be used as the CLI program. The backend also has Codex-native (`codex exec --json`), Codex app-server (`codex app-server --stdio`, per-token deltas), Claude-native (`claude -p --output-format stream-json`), OpenCode/Kimi ACP (`acp` subcommand), and Pi-native (`pi -p --mode json`) runtimes selected by `agent_runtime`; the workspace panel dispatches the saved runtime through `run_project_agent`.
 
-The Agent prompt includes the current file, the selected range and text, and the open theory document. It explicitly asks the Agent to distinguish source-provable behavior from unverified theoretical inference. The interface repeats that assistance is not validation: only source, tests, and run evidence count.
+The Agent prompt includes the project root, current file, selection range, and the open theory document path. It does not send the selected code text; the Agent reads project files itself. It explicitly asks the Agent to distinguish source-provable behavior from unverified theoretical inference. The interface repeats that assistance is not validation: only source, tests, and run evidence count.
 
 For the ACP-based runtimes, Heron resolves an npm `.cmd` shim to the `.exe` it names when possible; otherwise point to `node.exe` plus the adapter entry script.
 
@@ -123,6 +123,7 @@ frontend/            Vue 3 + TypeScript + Vite + Dockview + Monaco workspace
 src-tauri/           Tauri shell and command adapters
 crates/
   heron-domain/      Protocol types and shared models
+  heron-agent/       Data-defined runtime adapters and the coding-agent session engine
   heron-index/       Python symbol index
   heron-exec/        Experiment execution state machine
   heron-store/       SQLite, provenance, and hashes

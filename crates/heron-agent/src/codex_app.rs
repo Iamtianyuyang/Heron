@@ -8,6 +8,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use crate::launch::agent_command;
+use crate::runtime_defs::LaunchPlan;
 use crate::session::{SessionOutcome, SessionRequest};
 use crate::EventCallback;
 
@@ -50,8 +51,8 @@ fn run_blocking(
     on_event: EventCallback,
     cancel: Arc<AtomicBool>,
 ) -> Result<SessionOutcome, String> {
-    let (program, args) = app_server_command(&request)?;
-    let mut command = agent_command(&program, &args)?;
+    let plan = (request.runtime.def().build)(&request)?;
+    let mut command = agent_command(&plan.program, &plan.args)?;
     command
         .current_dir(&request.cwd)
         .stdin(Stdio::piped())
@@ -185,9 +186,7 @@ fn run_blocking(
     }
 }
 
-fn app_server_command(
-    request: &SessionRequest,
-) -> Result<(std::path::PathBuf, Vec<String>), String> {
+pub(crate) fn app_server_plan(request: &SessionRequest) -> Result<LaunchPlan, String> {
     let mut program = request.program.clone();
     let mut extra = request.args.clone();
     let mut args = Vec::new();
@@ -213,7 +212,7 @@ fn app_server_command(
         args.push("-c".to_string());
         args.push(format!("model=\"{model}\""));
     }
-    Ok((program, args))
+    Ok(LaunchPlan { program, args })
 }
 
 fn read_loop(
@@ -579,9 +578,9 @@ mod tests {
             model: Some("gpt-test".to_string()),
             permission: crate::PermissionPolicy::Ask,
         };
-        let (_, args) = app_server_command(&request).unwrap();
+        let plan = app_server_plan(&request).unwrap();
         assert_eq!(
-            args,
+            plan.args,
             vec![
                 "app-server".to_string(),
                 "--stdio".to_string(),

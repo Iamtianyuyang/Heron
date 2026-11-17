@@ -408,27 +408,15 @@ export function buildAgentPrompt(
   context: AgentPromptContext,
   question: string,
 ): string {
-  const lines = [
-    `当前项目：${context.projectName}`,
-    `项目目录：${context.projectRoot}`,
-  ];
+  const lines = [`项目目录：${context.projectRoot}`];
   if (context.filePath) {
     lines.push(`当前文件：${context.filePath}`);
   }
   if (context.startLine !== null) {
     if (context.selectionText.trim()) {
       lines.push(
-        `选中范围：L${context.startLine}–L${context.endLine ?? context.startLine}`,
+        `选区范围：L${context.startLine}–L${context.endLine ?? context.startLine}`,
       );
-      lines.push("选中代码：");
-      lines.push("```");
-      const limit = 6000;
-      lines.push(
-        context.selectionText.length > limit
-          ? `${context.selectionText.slice(0, limit)}\n…（已截断）`
-          : context.selectionText,
-      );
-      lines.push("```");
     } else {
       lines.push(`当前行：L${context.startLine}`);
     }
@@ -441,6 +429,7 @@ export function buildAgentPrompt(
     );
   }
   lines.push("");
+  lines.push("上下文只提供路径与范围；请直接读取项目文件获取内容。");
   lines.push(
     "回答要求：区分源码可以直接证明的行为与尚未验证的理论推断；不要把解释当作验证结论，也不要声称执行过未运行的内容。",
   );

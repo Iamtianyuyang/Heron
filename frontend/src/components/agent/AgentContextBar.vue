@@ -21,9 +21,6 @@ const range = computed(() => {
 });
 
 const selectionLabel = computed(() => {
-  if (props.context.selectionText.trim()) {
-    return `${range.value} · ${props.context.selectionChars} 字符`;
-  }
   return range.value;
 });
 
@@ -38,7 +35,7 @@ const summaryItems = computed(() => {
   if (selectionLabel.value) {
     items.push({
       text: selectionLabel.value,
-      title: `${range.value ?? "选区"} · ${props.context.selectionChars} 字符`,
+      title: `${range.value ?? "选区"}`,
     });
   }
   if (props.context.theoryPath) {
@@ -48,14 +45,6 @@ const summaryItems = computed(() => {
     items.push({ text: "仅项目目录", title: props.context.projectRoot });
   }
   return items;
-});
-
-const selectionPreview = computed(() => {
-  const text = props.context.selectionText;
-  if (!text.trim()) {
-    return "";
-  }
-  return text.length > 600 ? `${text.slice(0, 600)}\n…（仅显示前 600 字符）` : text;
 });
 </script>
 
@@ -113,7 +102,6 @@ const selectionPreview = computed(() => {
         <dd>
           <span v-if="selectionLabel">{{ selectionLabel }}</span>
           <span v-else>未选择代码</span>
-          <pre v-if="selectionPreview" class="agent-context-selection">{{ selectionPreview }}</pre>
         </dd>
         <dt>理论文档</dt>
         <dd>
@@ -124,7 +112,7 @@ const selectionPreview = computed(() => {
         </dd>
       </dl>
       <p class="agent-context-note">
-        以上内容会在发送消息时附加给 Agent；项目目录同时作为会话工作目录。
+        项目根、当前文件、选区范围与理论文档路径会随消息发送；选中代码正文不会自动发送，由 Agent 自行读取。
       </p>
     </div>
   </div>

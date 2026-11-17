@@ -22,9 +22,13 @@ mod codex_app;
 mod detect;
 mod launch;
 mod native;
+mod runtime_defs;
 mod session;
 pub use detect::{detect_local_agents, LocalAgent};
 pub use launch::{agent_command, is_batch_program, resolve_acp_program, resolve_node_shim};
+pub use runtime_defs::{
+    runtime_def, LaunchPlan, ModelSource, RuntimeDef, StreamFormat, RUNTIME_DEFS,
+};
 pub use session::{run_session, PermissionPolicy, Runtime, SessionOutcome, SessionRequest};
 
 #[derive(Debug, Clone)]
