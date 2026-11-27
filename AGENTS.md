@@ -4,6 +4,10 @@
 
 Write and review project-owned code against [code standards](docs/code-standards.md). Add future code standards there.
 
+## Local test window
+
+Keep a running desktop instance while changing the app and confirm every visible change in that window before reporting. Start Vite and the debug binary against an isolated `HERON_DATA_DIR` under `tmp/dev/` (see `tmp/dev/README.md` when present); screenshots or notes from that window are the interim evidence until the Windows Playwright run.
+
 ## Lessons
 
 Before changing code, read [LESSONS.md](LESSONS.md): corrections that changed how this project works.
