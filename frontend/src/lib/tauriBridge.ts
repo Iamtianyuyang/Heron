@@ -128,13 +128,22 @@ export function createTauriBridge(): Bridge {
         }),
       );
     },
-    async listLocalAgents() {
-      return (await commands.listLocalAgents()).map((agent): LocalAgent => ({
+    async listLocalAgents(scan = false) {
+      return (await commands.listLocalAgents(scan)).map((agent): LocalAgent => ({
         id: agent.id,
         name: agent.name,
         command: agent.command,
         path: agent.path,
       }));
+    },
+    async probeAgent(runtime, program, args, model) {
+      const view = await commands.probeAgent(
+        runtime,
+        nullIfEmpty(program),
+        args,
+        nullIfEmpty(model),
+      );
+      return { ok: view.ok, text: view.text, error: view.error };
     },
     async runProjectAgent(prompt, onEvent) {
       const channel = new Channel<AgentEventBinding>();

@@ -28,7 +28,7 @@ Theory, code, and experiment evidence stay linked in project files the user owns
 - Imported local Git repositories keep their history; remote repositories are cloned with the user's existing credentials. Heron never reads or stores passwords.
 - Papers are text PDFs with selection support; scanned PDFs can be viewed and region-linked with a clear limitation notice.
 - Experiments are user-registered run entries, plugin-protocol runners, or scripts; environment tools (Python, CUDA, coding agents) are detected on the current machine and never assumed from another machine.
-- Coding agents (Codex, Claude Code, Pi, or ACP adapters) run locally. The user chooses the agent per project and can switch it; Heron's conversation history stays with Heron.
+- Coding agents run locally: Codex, Codex app-server, Claude Code, Pi, and ACP runtimes for OpenCode, Kimi, Gemini CLI, Qwen Code, GitHub Copilot CLI, Goose, and Factory Droid, plus a custom ACP entry for any other adapter. The user chooses the agent per project and can switch it; Heron's conversation history stays with Heron.
 - A project is a Git repository of its own; nested code repositories are registered and committed separately. Large data and papers stay out of Git by default.
 - Only one Heron instance may write a project at a time; the project lock records machine, process, and start information.
 
@@ -38,7 +38,7 @@ Implemented backend capabilities (Rust crates and Tauri commands):
 
 - Plugin discovery and `plugin.yaml` validation; run lifecycle with queued/running/succeeded/failed/canceled/interrupted states, run gate, cancellation, and startup recovery.
 - Workspace project backend: open an existing project folder with `project.yaml`, read its file tree and UTF-8 text files, list recent projects, hold a per-project write lock, and run an ACP session inside the open project.
-- Local coding-agent discovery: a built-in registry of known CLI agents resolved from PATH, common user tool directories, and IDE-bundled Claude Code in development builds or with an explicit `HERON_AGENT_SCAN`; detection does not install or configure an agent.
+- Local coding-agent discovery: a built-in registry of known CLI agents resolved from PATH, common user tool directories, and IDE-bundled Claude Code on an explicit scan from the settings dialog (development builds scan on open, and `HERON_AGENT_SCAN` forces it); detection does not install or configure an agent. The settings dialog can test the entered program with a fixed message before saving.
 - Unified agent sessions: one session command dispatches ACP, Codex-native (exec or app-server), Claude-native, OpenCode, Kimi, or Pi; `probe_agent` sends a fixed message before onboarding calls an agent usable.
 - Artifact validation with SHA-256 hashes; export verification; SQLite provenance store.
 - Python and C/C++/CUDA symbol indexing via tree-sitter (static checks only).

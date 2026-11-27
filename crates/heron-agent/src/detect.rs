@@ -102,8 +102,8 @@ pub struct LocalAgent {
     pub path: String,
 }
 
-pub fn detect_local_agents() -> Vec<LocalAgent> {
-    if !scan_enabled() {
+pub fn detect_local_agents(force: bool) -> Vec<LocalAgent> {
+    if !scan_enabled(force) {
         return Vec::new();
     }
     let mut dirs: Vec<PathBuf> = std::env::var_os("PATH")
@@ -113,10 +113,10 @@ pub fn detect_local_agents() -> Vec<LocalAgent> {
     detect_with(&dirs, &ide_extension_roots())
 }
 
-fn scan_enabled() -> bool {
+fn scan_enabled(force: bool) -> bool {
     // Release builds must not assume a developer's installed tools; scanning is
-    // a development convenience or an explicit operator opt-in.
-    cfg!(debug_assertions) || std::env::var_os("HERON_AGENT_SCAN").is_some()
+    // a development convenience, an explicit operator action, or an opt-in env.
+    force || cfg!(debug_assertions) || std::env::var_os("HERON_AGENT_SCAN").is_some()
 }
 
 fn detect_with(dirs: &[PathBuf], ide_roots: &[PathBuf]) -> Vec<LocalAgent> {

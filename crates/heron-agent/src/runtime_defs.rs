@@ -39,6 +39,9 @@ pub struct RuntimeDef {
     pub command: &'static str,
     pub stream: StreamFormat,
     pub models: ModelSource,
+    /// Arguments every launch needs before the operator's own arguments.
+    /// Applied to ACP runtimes; user arguments never repeat them.
+    pub flags: &'static [&'static str],
     pub build: fn(&SessionRequest) -> Result<LaunchPlan, String>,
 }
 
@@ -53,37 +56,23 @@ impl std::fmt::Debug for RuntimeDef {
     }
 }
 
-fn acp_plan(request: &SessionRequest, ensure_acp: bool) -> Result<LaunchPlan, String> {
-    let mut args = request.args.clone();
-    if ensure_acp && !args.iter().any(|arg| arg.eq_ignore_ascii_case("acp")) {
-        args.insert(0, "acp".to_string());
-    }
+/// ACP runtimes launch the program with the operator's arguments as written.
+fn plain_plan(request: &SessionRequest) -> Result<LaunchPlan, String> {
     Ok(LaunchPlan {
         program: request.program.clone(),
-        args,
+        args: request.args.clone(),
     })
-}
-
-fn plain_acp_plan(request: &SessionRequest) -> Result<LaunchPlan, String> {
-    acp_plan(request, false)
-}
-
-fn opencode_plan(request: &SessionRequest) -> Result<LaunchPlan, String> {
-    acp_plan(request, true)
-}
-
-fn kimi_plan(request: &SessionRequest) -> Result<LaunchPlan, String> {
-    acp_plan(request, true)
 }
 
 pub static RUNTIME_DEFS: &[RuntimeDef] = &[
     RuntimeDef {
         id: "acp",
-        name: "Local adapter",
+        name: "Custom ACP",
         command: "",
         stream: StreamFormat::Acp,
         models: ModelSource::Acp,
-        build: plain_acp_plan,
+        flags: &[],
+        build: plain_plan,
     },
     RuntimeDef {
         id: "codex",
@@ -91,6 +80,7 @@ pub static RUNTIME_DEFS: &[RuntimeDef] = &[
         command: "codex",
         stream: StreamFormat::Codex,
         models: ModelSource::CodexCatalog,
+        flags: &[],
         build: crate::native::codex_plan,
     },
     RuntimeDef {
@@ -99,6 +89,7 @@ pub static RUNTIME_DEFS: &[RuntimeDef] = &[
         command: "codex",
         stream: StreamFormat::CodexAppServer,
         models: ModelSource::CodexCatalog,
+        flags: &[],
         build: crate::codex_app::app_server_plan,
     },
     RuntimeDef {
@@ -107,6 +98,7 @@ pub static RUNTIME_DEFS: &[RuntimeDef] = &[
         command: "claude",
         stream: StreamFormat::Claude,
         models: ModelSource::None,
+        flags: &[],
         build: crate::native::claude_plan,
     },
     RuntimeDef {
@@ -115,7 +107,8 @@ pub static RUNTIME_DEFS: &[RuntimeDef] = &[
         command: "opencode",
         stream: StreamFormat::Acp,
         models: ModelSource::Acp,
-        build: opencode_plan,
+        flags: &["acp"],
+        build: plain_plan,
     },
     RuntimeDef {
         id: "kimi",
@@ -123,7 +116,53 @@ pub static RUNTIME_DEFS: &[RuntimeDef] = &[
         command: "kimi",
         stream: StreamFormat::Acp,
         models: ModelSource::Acp,
-        build: kimi_plan,
+        flags: &["acp"],
+        build: plain_plan,
+    },
+    RuntimeDef {
+        id: "gemini",
+        name: "Gemini CLI",
+        command: "gemini",
+        stream: StreamFormat::Acp,
+        models: ModelSource::Acp,
+        flags: &["--acp"],
+        build: plain_plan,
+    },
+    RuntimeDef {
+        id: "qwen",
+        name: "Qwen Code",
+        command: "qwen",
+        stream: StreamFormat::Acp,
+        models: ModelSource::Acp,
+        flags: &["--acp"],
+        build: plain_plan,
+    },
+    RuntimeDef {
+        id: "copilot",
+        name: "GitHub Copilot CLI",
+        command: "copilot",
+        stream: StreamFormat::Acp,
+        models: ModelSource::Acp,
+        flags: &["--acp"],
+        build: plain_plan,
+    },
+    RuntimeDef {
+        id: "goose",
+        name: "Goose",
+        command: "goose",
+        stream: StreamFormat::Acp,
+        models: ModelSource::Acp,
+        flags: &["acp"],
+        build: plain_plan,
+    },
+    RuntimeDef {
+        id: "droid",
+        name: "Factory Droid",
+        command: "droid",
+        stream: StreamFormat::Acp,
+        models: ModelSource::Acp,
+        flags: &["exec", "--output-format", "acp"],
+        build: plain_plan,
     },
     RuntimeDef {
         id: "pi",
@@ -131,12 +170,36 @@ pub static RUNTIME_DEFS: &[RuntimeDef] = &[
         command: "pi",
         stream: StreamFormat::Pi,
         models: ModelSource::PiList,
+        flags: &[],
         build: crate::native::pi_plan,
     },
 ];
 
 pub fn runtime_def(id: &str) -> Option<&'static RuntimeDef> {
     RUNTIME_DEFS.iter().find(|definition| definition.id == id)
+}
+
+/// The final launch plan: the runtime's builder plus the flags its ACP mode
+/// needs. A flag the operator already passed is not repeated.
+pub fn launch_plan(
+    definition: &RuntimeDef,
+    request: &SessionRequest,
+) -> Result<LaunchPlan, String> {
+    let plan = (definition.build)(request)?;
+    if definition.stream != StreamFormat::Acp {
+        return Ok(plan);
+    }
+    let mut args: Vec<String> = definition
+        .flags
+        .iter()
+        .filter(|flag| !plan.args.iter().any(|arg| arg == *flag))
+        .map(|flag| (*flag).to_string())
+        .collect();
+    args.extend(plan.args);
+    Ok(LaunchPlan {
+        program: plan.program,
+        args,
+    })
 }
 
 impl Runtime {
@@ -149,6 +212,19 @@ impl Runtime {
 mod tests {
     use super::*;
     use std::collections::HashSet;
+
+    fn request(runtime: Runtime, args: &[&str]) -> SessionRequest {
+        SessionRequest {
+            runtime,
+            program: PathBuf::from("agent"),
+            args: args.iter().map(|arg| arg.to_string()).collect(),
+            cwd: PathBuf::from("/project"),
+            prompt: "hello".to_string(),
+            timeout_secs: 30,
+            model: None,
+            permission: crate::PermissionPolicy::Ask,
+        }
+    }
 
     #[test]
     fn registry_ids_are_unique_and_cover_every_runtime() {
@@ -167,6 +243,11 @@ mod tests {
             Runtime::Claude,
             Runtime::OpenCode,
             Runtime::Kimi,
+            Runtime::Gemini,
+            Runtime::Qwen,
+            Runtime::Copilot,
+            Runtime::Goose,
+            Runtime::Droid,
             Runtime::Pi,
         ] {
             assert!(
@@ -182,17 +263,12 @@ mod tests {
         let opencode = runtime_def("opencode").unwrap();
         assert_eq!(opencode.stream, StreamFormat::Acp);
         assert_eq!(opencode.models, ModelSource::Acp);
-        let request = SessionRequest {
-            runtime: Runtime::OpenCode,
-            program: PathBuf::from("opencode"),
-            args: Vec::new(),
-            cwd: PathBuf::from(r"C:\project"),
-            prompt: "hello".to_string(),
-            timeout_secs: 30,
-            model: None,
-            permission: crate::PermissionPolicy::Ask,
-        };
-        assert_eq!((opencode.build)(&request).unwrap().args, vec!["acp"]);
+        assert_eq!(
+            launch_plan(opencode, &request(Runtime::OpenCode, &[]))
+                .unwrap()
+                .args,
+            vec!["acp"]
+        );
 
         let codex = runtime_def("codex").unwrap();
         assert_eq!(codex.stream, StreamFormat::Codex);
@@ -202,6 +278,42 @@ mod tests {
         assert_eq!(
             runtime_def("codex-app-server").unwrap().stream,
             StreamFormat::CodexAppServer
+        );
+    }
+
+    #[test]
+    fn acp_flags_precede_operator_arguments_without_duplication() {
+        let gemini = runtime_def("gemini").unwrap();
+        assert_eq!(
+            launch_plan(gemini, &request(Runtime::Gemini, &["--model", "fast"]))
+                .unwrap()
+                .args,
+            vec!["--acp", "--model", "fast"]
+        );
+        assert_eq!(
+            launch_plan(gemini, &request(Runtime::Gemini, &["--acp"]))
+                .unwrap()
+                .args,
+            vec!["--acp"]
+        );
+
+        let droid = runtime_def("droid").unwrap();
+        assert_eq!(
+            launch_plan(droid, &request(Runtime::Droid, &[]))
+                .unwrap()
+                .args,
+            vec!["exec", "--output-format", "acp"]
+        );
+
+        // The generic adapter adds nothing: the operator supplies its ACP flag.
+        assert_eq!(
+            launch_plan(
+                runtime_def("acp").unwrap(),
+                &request(Runtime::Acp, &["--acp"])
+            )
+            .unwrap()
+            .args,
+            vec!["--acp"]
         );
     }
 }

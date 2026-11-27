@@ -56,8 +56,8 @@ pub struct AgentModelView {
     pub current: bool,
 }
 
-pub fn list_local_agents() -> Vec<LocalAgentView> {
-    heron_agent::detect_local_agents()
+pub fn list_local_agents(scan: bool) -> Vec<LocalAgentView> {
+    heron_agent::detect_local_agents(scan)
         .into_iter()
         .map(|agent| LocalAgentView {
             id: agent.id,
@@ -108,7 +108,7 @@ pub async fn list_models(
                 model: None,
                 permission,
             };
-            let plan = (definition.build)(&request)?;
+            let plan = heron_agent::launch_plan(definition, &request)?;
             let program = heron_agent::resolve_acp_program(&plan.program)?;
             heron_agent::list_models(heron_agent::AcpRequest {
                 program,
@@ -401,6 +401,7 @@ pub async fn probe(
     runtime: String,
     program: Option<String>,
     args: Vec<String>,
+    model: Option<String>,
 ) -> AgentProbeView {
     let runtime_name = runtime.clone();
     let Some(parsed) = Runtime::parse(runtime.trim()) else {
@@ -433,7 +434,7 @@ pub async fn probe(
         state.data_dir.clone(),
         PROBE_PROMPT,
         60,
-        state.agent_model(),
+        model.or_else(|| state.agent_model()),
         None,
     )
     .await
@@ -857,6 +858,7 @@ print(f"echo:{prompt}")
             "acp".to_string(),
             Some(python().display().to_string()),
             vec![script.display().to_string()],
+            None,
         ));
         assert!(view.ok, "{:?}", view.error);
         assert!(view.text.contains("stub reply"));

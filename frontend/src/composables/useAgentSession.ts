@@ -73,7 +73,7 @@ export interface AgentSessionApi {
     model: string,
   ): Promise<void>;
   setPermission(permission: string): Promise<void>;
-  refreshAgents(): Promise<void>;
+  refreshAgents(scan?: boolean): Promise<void>;
   refreshModels(runtime: string, program: string, args: string[]): Promise<void>;
   clearModels(): void;
   dispose(): void;
@@ -82,18 +82,23 @@ export interface AgentSessionApi {
 export const AgentSessionKey: InjectionKey<AgentSessionApi> = Symbol("agent-session");
 
 const RUNTIME_LABELS: Record<string, string> = {
-  acp: "本地适配器",
+  acp: "自定义 ACP",
   codex: "Codex CLI",
   "codex-app-server": "Codex app-server",
   claude: "Claude CLI",
   opencode: "OpenCode",
   kimi: "Kimi",
+  gemini: "Gemini CLI",
+  qwen: "Qwen Code",
+  copilot: "GitHub Copilot",
+  goose: "Goose",
+  droid: "Factory Droid",
   pi: "Pi CLI",
 };
 
-export const AGENT_RUNTIMES = Object.entries(RUNTIME_LABELS)
-  .filter(([id]) => id !== "acp")
-  .map(([id, label]) => ({ id, label }));
+export const AGENT_RUNTIMES = Object.entries(RUNTIME_LABELS).map(
+  ([id, label]) => ({ id, label }),
+);
 
 export function useAgentSession(
   bridge: Bridge,
@@ -191,9 +196,9 @@ export function useAgentSession(
     }
   }
 
-  async function refreshAgents() {
+  async function refreshAgents(scan = false) {
     try {
-      state.localAgents = await bridge.listLocalAgents();
+      state.localAgents = await bridge.listLocalAgents(scan);
     } catch {
       state.localAgents = [];
     }

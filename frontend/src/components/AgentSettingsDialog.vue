@@ -4,15 +4,21 @@ import {
   AGENT_RUNTIMES,
   AgentSessionKey,
 } from "../composables/useAgentSession";
+import { BridgeKey } from "../lib/bridge";
+import { errorMessage } from "../lib/errors";
 import type { LocalAgent } from "../lib/types";
 
 const agent = inject(AgentSessionKey)!;
+const bridge = inject(BridgeKey)!;
 const { state } = agent;
 
 const program = ref("");
 const args = ref("");
 const runtime = ref(AGENT_RUNTIMES[0]?.id ?? "codex");
 const model = ref("");
+const scanning = ref(false);
+const probing = ref(false);
+const probeResult = ref<{ ok: boolean; text: string } | null>(null);
 
 const RUNTIME_BY_AGENT: Record<string, string> = {
   codex: "codex",
@@ -20,6 +26,22 @@ const RUNTIME_BY_AGENT: Record<string, string> = {
   opencode: "opencode",
   kimi: "kimi",
   pi: "pi",
+  gemini: "gemini",
+  qwen: "qwen",
+  copilot: "copilot",
+  goose: "goose",
+  droid: "droid",
+};
+
+// Mirrors RuntimeDef::flags: the backend adds these itself, so the field stays empty.
+const RUNTIME_FLAGS: Record<string, string> = {
+  opencode: "acp",
+  kimi: "acp",
+  gemini: "--acp",
+  qwen: "--acp",
+  copilot: "--acp",
+  goose: "acp",
+  droid: "exec --output-format acp",
 };
 
 const argsList = () =>
@@ -31,6 +53,7 @@ const argsList = () =>
 const currentModel = computed(
   () => state.agentModels.find((item) => item.current) ?? null,
 );
+const runtimeFlags = computed(() => RUNTIME_FLAGS[runtime.value] ?? "");
 
 function refreshModels() {
   void agent.refreshModels(runtime.value, program.value, argsList());
@@ -45,6 +68,7 @@ watch(
       model.value = state.settings?.agentModel ?? "";
       runtime.value =
         state.settings?.agentRuntime ?? AGENT_RUNTIMES[0]?.id ?? "codex";
+      probeResult.value = null;
       refreshModels();
     }
   },
@@ -52,20 +76,52 @@ watch(
 );
 
 function onRuntimeChange(event: Event) {
-  const value = (event.target as HTMLSelectElement).value;
-  runtime.value = value;
+  runtime.value = (event.target as HTMLSelectElement).value;
   model.value = "";
+  probeResult.value = null;
   agent.clearModels();
 }
 
 function fillAgent(item: LocalAgent) {
   program.value = item.path;
+  args.value = "";
   model.value = "";
+  probeResult.value = null;
   const detected = RUNTIME_BY_AGENT[item.id];
   if (detected) {
     runtime.value = detected;
   }
   void nextTick(refreshModels);
+}
+
+async function scan() {
+  scanning.value = true;
+  try {
+    await agent.refreshAgents(true);
+  } finally {
+    scanning.value = false;
+  }
+}
+
+async function probe() {
+  probing.value = true;
+  probeResult.value = null;
+  try {
+    const result = await bridge.probeAgent(
+      runtime.value,
+      program.value,
+      argsList(),
+      model.value.trim(),
+    );
+    probeResult.value = {
+      ok: result.ok,
+      text: result.ok ? result.text.trim() : (result.error ?? "连接失败"),
+    };
+  } catch (cause) {
+    probeResult.value = { ok: false, text: errorMessage(cause) };
+  } finally {
+    probing.value = false;
+  }
 }
 
 async function save() {
@@ -97,7 +153,6 @@ async function save() {
         <label class="settings-field">
           <span>运行时</span>
           <select v-model="runtime" @change="onRuntimeChange">
-            <option v-if="runtime === 'acp'" value="acp">本地适配器</option>
             <option
               v-for="item in AGENT_RUNTIMES"
               :key="item.id"
@@ -113,7 +168,13 @@ async function save() {
         </label>
         <label class="settings-field">
           <span>参数</span>
-          <textarea v-model="args" rows="4" spellcheck="false" placeholder="每行一个参数" />
+          <textarea v-model="args" rows="3" spellcheck="false" placeholder="每行一个参数" />
+          <p v-if="runtimeFlags" class="agent-settings-help">
+            运行时自动附加 {{ runtimeFlags }}，参数里无需重复。
+          </p>
+          <p v-else-if="runtime === 'acp'" class="agent-settings-help">
+            自定义 ACP 需要自己填写适配器的 ACP 启动参数。
+          </p>
         </label>
         <label class="settings-field">
           <span>模型</span>
@@ -171,10 +232,23 @@ async function save() {
             当前默认：{{ currentModel.name }}
           </p>
         </label>
-        <div v-if="state.localAgents.length" class="detected-agents">
-          <p class="detected-title">检测到的本机命令</p>
+        <div class="detected-agents">
+          <div class="detected-head">
+            <p class="detected-title">检测到的本机命令</p>
+            <button
+              class="secondary-button is-small"
+              type="button"
+              :disabled="scanning"
+              @click="scan"
+            >
+              {{ scanning ? "扫描中…" : "扫描本机" }}
+            </button>
+          </div>
           <p class="agent-settings-help">
             只作路径参考；这里只检测可执行命令，不验证它是否支持当前运行时。
+          </p>
+          <p v-if="!state.localAgents.length" class="agent-settings-help">
+            没有找到已知命令；填写程序路径，或点“扫描本机”再试。
           </p>
           <button
             v-for="item in state.localAgents"
@@ -190,9 +264,15 @@ async function save() {
           </button>
         </div>
         <p v-if="state.error" class="inline-error" role="alert">{{ state.error }}</p>
+        <p v-if="probeResult" class="probe-result" :data-ok="probeResult.ok ? 'true' : null" role="status">
+          {{ probeResult.ok ? `连接成功：${probeResult.text}` : `连接失败：${probeResult.text}` }}
+        </p>
       </div>
       <footer class="agent-settings-foot">
         <span class="agent-small-note">只保存程序与参数；不安装或登录 Agent。</span>
+        <button class="secondary-button" type="button" :disabled="probing || !program.trim()" @click="probe">
+          {{ probing ? "连接中…" : "测试连接" }}
+        </button>
         <button class="secondary-button" type="button" :disabled="state.settingsSaving" @click="agent.closeSettings">
           取消
         </button>
@@ -218,5 +298,32 @@ async function save() {
 
 .model-field .secondary-button {
   flex: none;
+}
+
+.detected-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.detected-head .detected-title {
+  flex: 1;
+}
+
+.probe-result {
+  margin: 10px 0 0;
+  padding: 6px 8px;
+  border: 1px solid #e2dbe6;
+  border-radius: 4px;
+  background: var(--shell);
+  color: var(--ink);
+  font-size: 10.5px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+}
+
+.probe-result[data-ok="true"] {
+  border-color: #cfe0d4;
+  background: #f1f7f2;
 }
 </style>

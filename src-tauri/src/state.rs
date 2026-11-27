@@ -539,6 +539,11 @@ mod tests {
             "claude",
             "opencode",
             "kimi",
+            "gemini",
+            "qwen",
+            "copilot",
+            "goose",
+            "droid",
             "pi",
         ] {
             state.set_agent_runtime(runtime.to_string()).unwrap();

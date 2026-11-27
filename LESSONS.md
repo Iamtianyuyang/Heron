@@ -82,3 +82,11 @@ Heron does not yet have a merged-work review loop. This file records corrections
 **Why:** Temporary fixtures verify the logic in isolation; they cannot show that the real search order, environment variables, and installed programs are handled. A feature can pass every test and still find nothing on the actual machine.
 
 **Evidence:** On 2026-11-16 local coding-agent detection passed its fixture tests before the real run. Running it here found Codex, Kimi Code, OpenCode, and Antigravity CLI; isolated runs with a temporary `PATH`, user profile, and npm-style launchers also verified `.cmd` detection, `.exe` preference, and off-PATH user directories.
+
+## Do not platform-gate imports or tests used by both branches
+
+**Rule:** When a signature exists on every platform, import its types unconditionally and gate only the platform-specific code. Gate a `#[cfg(test)]` module per platform when none of its tests compile elsewhere.
+
+**Why:** `cfg(windows)` on a shared type or test module compiles on Windows and fails with `E0425`/unused imports elsewhere, so a non-Windows build silently rots.
+
+**Evidence:** On 2026-11-27 the Linux debug build failed in `crates/heron-agent/src/launch.rs`: `PathBuf` was imported under `cfg(windows)` while `resolve_acp_program` and `resolve_node_shim` use it on every platform, and the test module was Windows-only but compiled everywhere. The import is now unconditional, the tests are `cfg(all(test, windows))`, and `cargo clippy` on Linux is clean.

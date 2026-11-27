@@ -1,10 +1,8 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
-#[cfg(windows)]
-use std::path::PathBuf;
 
 pub fn is_batch_program(program: &Path) -> bool {
     program
@@ -196,7 +194,7 @@ fn comspec() -> PathBuf {
         .join("cmd.exe")
 }
 
-#[cfg(test)]
+#[cfg(all(test, windows))]
 mod tests {
     use super::*;
 

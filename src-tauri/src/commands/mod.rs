@@ -417,8 +417,8 @@ pub fn update_agent_permission(
 
 #[tauri::command]
 #[specta::specta]
-pub fn list_local_agents() -> Vec<LocalAgentView> {
-    agent::list_local_agents()
+pub fn list_local_agents(scan: bool) -> Vec<LocalAgentView> {
+    agent::list_local_agents(scan)
 }
 
 #[tauri::command]
@@ -439,8 +439,9 @@ pub async fn probe_agent(
     runtime: String,
     program: Option<String>,
     args: Vec<String>,
+    model: Option<String>,
 ) -> CommandResult<AgentProbeView> {
-    Ok(agent::probe(&state, runtime, program, args).await)
+    Ok(agent::probe(&state, runtime, program, args, model).await)
 }
 
 #[tauri::command]

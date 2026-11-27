@@ -62,6 +62,12 @@ export interface AgentModel {
   current: boolean;
 }
 
+export interface AgentProbe {
+  ok: boolean;
+  text: string;
+  error: string | null;
+}
+
 export interface AgentEvent {
   kind: string;
   value: string;
@@ -110,12 +116,18 @@ export interface Bridge {
   }): Promise<AppSettings>;
   updateAgentRuntime(runtime: string): Promise<AppSettings>;
   updateAgentPermission(permission: string): Promise<AppSettings>;
-  listLocalAgents(): Promise<LocalAgent[]>;
+  listLocalAgents(scan?: boolean): Promise<LocalAgent[]>;
   listAgentModels(
     runtime: string,
     program: string,
     args: string[],
   ): Promise<AgentModel[]>;
+  probeAgent(
+    runtime: string,
+    program: string,
+    args: string[],
+    model: string,
+  ): Promise<AgentProbe>;
   runProjectAgent(
     prompt: string,
     onEvent: (event: AgentEvent) => void,

@@ -33,9 +33,10 @@ pub async fn run(
     if request.prompt.trim().is_empty() {
         return Err("提示词不能为空".to_string());
     }
+    let label = request.runtime.def().name;
     tokio::task::spawn_blocking(move || run_blocking(request, on_event, cancel))
         .await
-        .map_err(|error| format!("Codex 会话失败: {error}"))?
+        .map_err(|error| format!("{label} 会话失败: {error}"))?
 }
 
 fn run_blocking(
@@ -123,7 +124,7 @@ fn run_blocking(
             break status.code();
         }
         if Instant::now() >= deadline {
-            // shortcut: killing Codex does not end tools it started; add a job object when timeout cleanup must be complete.
+            // shortcut: killing the CLI does not end tools it started; add a job object when timeout cleanup must be complete.
             timed_out = true;
             let _ = child.kill();
             let _ = child.wait();
@@ -136,18 +137,21 @@ fn run_blocking(
     let stderr = stderr_handle.join().unwrap_or_default();
 
     if timed_out {
-        return Err(format!("Codex 会话超过 {} 秒", request.timeout_secs));
+        return Err(format!(
+            "{} 会话超过 {} 秒",
+            definition.name, request.timeout_secs
+        ));
     }
     let mut state = state
         .lock()
-        .map_err(|_| "Codex 状态锁已损坏".to_string())?
+        .map_err(|_| "会话状态锁已损坏".to_string())?
         .clone();
     if cancelled {
         state.stop_reason = Some("Cancelled".to_string());
         return Ok(outcome(state));
     }
     if let Some(failure) = state.failure.take() {
-        return Err(format!("Codex 会话失败: {failure}"));
+        return Err(format!("{} 会话失败: {failure}", definition.name));
     }
     if exit_code != Some(0) || state.stop_reason.is_none() {
         let detail = stderr.trim();

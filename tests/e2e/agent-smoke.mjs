@@ -43,7 +43,10 @@ export default async function run({
   const runtimes = await evaluate(
     '[...document.querySelectorAll(".agent-settings select option")].map((el) => el.value)',
   );
-  assert.ok(!runtimes.includes("acp"), "runtime selector still offers the generic acp entry");
+  assert.ok(runtimes.includes("acp"), "runtime selector is missing the generic ACP entry");
+  for (const expected of ["gemini", "qwen", "copilot", "goose", "droid"]) {
+    assert.ok(runtimes.includes(expected), `runtime selector is missing ${expected}`);
+  }
 
   const opencode =
     (await evaluate(

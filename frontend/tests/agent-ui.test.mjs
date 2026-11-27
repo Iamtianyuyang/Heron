@@ -503,12 +503,78 @@ test("a cancelled turn is not presented as a successful connection", async () =>
   }
 });
 
-test("runtime choices hide the generic ACP entry", () => {
+test("runtime choices cover every local ACP agent plus the generic adapter", () => {
   assert.deepEqual(
     AGENT_RUNTIMES.map((item) => item.id),
-    ["codex", "codex-app-server", "claude", "opencode", "kimi", "pi"],
+    [
+      "acp",
+      "codex",
+      "codex-app-server",
+      "claude",
+      "opencode",
+      "kimi",
+      "gemini",
+      "qwen",
+      "copilot",
+      "goose",
+      "droid",
+      "pi",
+    ],
   );
-  assert.ok(AGENT_RUNTIMES.every((item) => !item.label.includes("ACP")));
+  assert.equal(
+    AGENT_RUNTIMES.find((item) => item.id === "acp")?.label,
+    "自定义 ACP",
+  );
+});
+
+test("settings dialog offers every runtime, a scan action, and a connection test", async () => {
+  const dialog = (
+    await server.ssrLoadModule("/src/components/AgentSettingsDialog.vue")
+  ).default;
+  const sessionModule = await server.ssrLoadModule(
+    "/src/composables/useAgentSession.ts",
+  );
+  const bridgeModule = await server.ssrLoadModule("/src/lib/bridge.ts");
+  const state = {
+    settingsOpen: true,
+    settings: null,
+    localAgents: [],
+    agentModels: [],
+    agentModelsLoading: false,
+    agentModelsError: null,
+    agentModelsFetched: false,
+    error: null,
+    settingsSaving: false,
+  };
+  const agent = {
+    state,
+    refreshModels() {},
+    clearModels() {},
+    async refreshAgents() {},
+    async saveSettings() {},
+    closeSettings() {},
+  };
+  const app = createSSRApp({ render: () => h(dialog) });
+  app.provide(sessionModule.AgentSessionKey, agent);
+  app.provide(bridgeModule.BridgeKey, {
+    probeAgent: async () => ({ ok: true, text: "OK", error: null }),
+  });
+  const html = await renderToString(app);
+
+  for (const label of [
+    "自定义 ACP",
+    "Gemini CLI",
+    "Qwen Code",
+    "GitHub Copilot",
+    "Goose",
+    "Factory Droid",
+  ]) {
+    assert.match(html, new RegExp(label));
+  }
+  assert.match(html, /扫描本机/);
+  assert.match(html, /测试连接/);
+  assert.match(html, /没有找到已知命令/);
+  assert.match(html, /自定义 ACP 需要自己填写适配器的 ACP 启动参数/);
 });
 
 test("model refresh keeps only the latest runtime result", async () => {

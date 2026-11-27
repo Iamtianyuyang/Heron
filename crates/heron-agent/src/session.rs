@@ -13,6 +13,11 @@ pub enum Runtime {
     Claude,
     OpenCode,
     Kimi,
+    Gemini,
+    Qwen,
+    Copilot,
+    Goose,
+    Droid,
     Pi,
 }
 
@@ -25,6 +30,11 @@ impl Runtime {
             "claude" => Some(Self::Claude),
             "opencode" => Some(Self::OpenCode),
             "kimi" => Some(Self::Kimi),
+            "gemini" => Some(Self::Gemini),
+            "qwen" => Some(Self::Qwen),
+            "copilot" => Some(Self::Copilot),
+            "goose" => Some(Self::Goose),
+            "droid" => Some(Self::Droid),
             "pi" => Some(Self::Pi),
             _ => None,
         }
@@ -38,6 +48,11 @@ impl Runtime {
             Self::Claude => "claude",
             Self::OpenCode => "opencode",
             Self::Kimi => "kimi",
+            Self::Gemini => "gemini",
+            Self::Qwen => "qwen",
+            Self::Copilot => "copilot",
+            Self::Goose => "goose",
+            Self::Droid => "droid",
             Self::Pi => "pi",
         }
     }
@@ -116,7 +131,7 @@ pub async fn run_session(
     let definition = request.runtime.def();
     match definition.stream {
         StreamFormat::Acp => {
-            let plan = (definition.build)(&request)?;
+            let plan = crate::runtime_defs::launch_plan(definition, &request)?;
             let program = crate::launch::resolve_acp_program(&plan.program)?;
             let outcome = crate::run_prompt(
                 AcpRequest {
