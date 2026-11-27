@@ -31,6 +31,8 @@ const RUNTIME_BY_AGENT: Record<string, string> = {
   copilot: "copilot",
   goose: "goose",
   droid: "droid",
+  cline: "cline",
+  cursor: "cursor",
 };
 
 // Mirrors RuntimeDef::flags: the backend adds these itself, so the field stays empty.
@@ -42,6 +44,8 @@ const RUNTIME_FLAGS: Record<string, string> = {
   copilot: "--acp",
   goose: "acp",
   droid: "exec --output-format acp",
+  cline: "--acp",
+  cursor: "acp",
 };
 
 const argsList = () =>

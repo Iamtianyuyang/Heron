@@ -93,6 +93,8 @@ const RUNTIME_LABELS: Record<string, string> = {
   copilot: "GitHub Copilot",
   goose: "Goose",
   droid: "Factory Droid",
+  cline: "Cline",
+  cursor: "Cursor CLI",
   pi: "Pi CLI",
 };
 

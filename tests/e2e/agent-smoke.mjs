@@ -44,7 +44,7 @@ export default async function run({
     '[...document.querySelectorAll(".agent-settings select option")].map((el) => el.value)',
   );
   assert.ok(runtimes.includes("acp"), "runtime selector is missing the generic ACP entry");
-  for (const expected of ["gemini", "qwen", "copilot", "goose", "droid"]) {
+  for (const expected of ["gemini", "qwen", "copilot", "goose", "droid", "cline", "cursor"]) {
     assert.ok(runtimes.includes(expected), `runtime selector is missing ${expected}`);
   }
 

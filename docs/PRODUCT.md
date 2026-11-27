@@ -28,7 +28,7 @@ Theory, code, and experiment evidence stay linked in project files the user owns
 - Imported local Git repositories keep their history; remote repositories are cloned with the user's existing credentials. Heron never reads or stores passwords.
 - Papers are text PDFs with selection support; scanned PDFs can be viewed and region-linked with a clear limitation notice.
 - Experiments are user-registered run entries, plugin-protocol runners, or scripts; environment tools (Python, CUDA, coding agents) are detected on the current machine and never assumed from another machine.
-- Coding agents run locally: Codex, Codex app-server, Claude Code, Pi, and ACP runtimes for OpenCode, Kimi, Gemini CLI, Qwen Code, GitHub Copilot CLI, Goose, and Factory Droid, plus a custom ACP entry for any other adapter. The user chooses the agent per project and can switch it; Heron's conversation history stays with Heron.
+- Coding agents run locally: Codex, Codex app-server, Claude Code, Pi, and ACP runtimes for OpenCode, Kimi, Gemini CLI, Qwen Code, GitHub Copilot CLI, Goose, Factory Droid, Cline, and Cursor CLI, plus a custom ACP entry for any other adapter. The user chooses the agent per project and can switch it; Heron's conversation history stays with Heron.
 - A project is a Git repository of its own; nested code repositories are registered and committed separately. Large data and papers stay out of Git by default.
 - Only one Heron instance may write a project at a time; the project lock records machine, process, and start information.
 

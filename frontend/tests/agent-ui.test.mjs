@@ -518,6 +518,8 @@ test("runtime choices cover every local ACP agent plus the generic adapter", () 
       "copilot",
       "goose",
       "droid",
+      "cline",
+      "cursor",
       "pi",
     ],
   );
@@ -568,6 +570,8 @@ test("settings dialog offers every runtime, a scan action, and a connection test
     "GitHub Copilot",
     "Goose",
     "Factory Droid",
+    "Cline",
+    "Cursor CLI",
   ]) {
     assert.match(html, new RegExp(label));
   }

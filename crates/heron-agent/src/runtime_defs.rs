@@ -165,6 +165,24 @@ pub static RUNTIME_DEFS: &[RuntimeDef] = &[
         build: plain_plan,
     },
     RuntimeDef {
+        id: "cline",
+        name: "Cline",
+        command: "cline",
+        stream: StreamFormat::Acp,
+        models: ModelSource::Acp,
+        flags: &["--acp"],
+        build: plain_plan,
+    },
+    RuntimeDef {
+        id: "cursor",
+        name: "Cursor CLI",
+        command: "cursor-agent",
+        stream: StreamFormat::Acp,
+        models: ModelSource::Acp,
+        flags: &["acp"],
+        build: plain_plan,
+    },
+    RuntimeDef {
         id: "pi",
         name: "Pi",
         command: "pi",
@@ -248,6 +266,8 @@ mod tests {
             Runtime::Copilot,
             Runtime::Goose,
             Runtime::Droid,
+            Runtime::Cline,
+            Runtime::Cursor,
             Runtime::Pi,
         ] {
             assert!(
@@ -303,6 +323,21 @@ mod tests {
                 .unwrap()
                 .args,
             vec!["exec", "--output-format", "acp"]
+        );
+
+        let cline = runtime_def("cline").unwrap();
+        assert_eq!(
+            launch_plan(cline, &request(Runtime::Cline, &[]))
+                .unwrap()
+                .args,
+            vec!["--acp"]
+        );
+        let cursor = runtime_def("cursor").unwrap();
+        assert_eq!(
+            launch_plan(cursor, &request(Runtime::Cursor, &[]))
+                .unwrap()
+                .args,
+            vec!["acp"]
         );
 
         // The generic adapter adds nothing: the operator supplies its ACP flag.

@@ -18,6 +18,8 @@ pub enum Runtime {
     Copilot,
     Goose,
     Droid,
+    Cline,
+    Cursor,
     Pi,
 }
 
@@ -35,6 +37,8 @@ impl Runtime {
             "copilot" => Some(Self::Copilot),
             "goose" => Some(Self::Goose),
             "droid" => Some(Self::Droid),
+            "cline" => Some(Self::Cline),
+            "cursor" => Some(Self::Cursor),
             "pi" => Some(Self::Pi),
             _ => None,
         }
@@ -53,6 +57,8 @@ impl Runtime {
             Self::Copilot => "copilot",
             Self::Goose => "goose",
             Self::Droid => "droid",
+            Self::Cline => "cline",
+            Self::Cursor => "cursor",
             Self::Pi => "pi",
         }
     }

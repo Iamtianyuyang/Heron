@@ -544,6 +544,8 @@ mod tests {
             "copilot",
             "goose",
             "droid",
+            "cline",
+            "cursor",
             "pi",
         ] {
             state.set_agent_runtime(runtime.to_string()).unwrap();
