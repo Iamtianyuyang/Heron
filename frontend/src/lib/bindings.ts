@@ -80,12 +80,16 @@ export type AgentChange_Deserialize = {
 	path: string,
 	old_text?: string | null,
 	new_text: string,
+	applied: boolean,
+	tool_call_id?: string | null,
 };
 
 export type AgentChange_Serialize = {
 	path: string,
 	old_text: string | null,
 	new_text: string,
+	applied: boolean,
+	tool_call_id: string | null,
 };
 
 export type AgentEvent = {

@@ -1,4 +1,5 @@
 use std::io::{BufRead, BufReader, Read, Write};
+use std::path::Path;
 use std::process::{ChildStdin, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -8,6 +9,7 @@ use std::time::{Duration, Instant};
 use crate::launch::agent_command;
 use crate::runtime_defs::LaunchPlan;
 use crate::session::{PermissionPolicy, SessionOutcome, SessionRequest};
+use crate::AcpChange;
 use crate::EventCallback;
 
 const SESSION_DIR: &str = ".heron/agent/pi";
@@ -49,6 +51,7 @@ struct RpcState {
     stop_reason: Option<String>,
     failure: Option<String>,
     settled: bool,
+    changes: Vec<AcpChange>,
 }
 
 pub async fn run(
@@ -69,11 +72,23 @@ fn run_blocking(
     on_event: EventCallback,
     cancel: Arc<AtomicBool>,
 ) -> Result<SessionOutcome, String> {
-    let plan = plan(&request)?;
+    let mut plan = plan(&request)?;
     let session_dir = request.cwd.join(SESSION_DIR);
     std::fs::create_dir_all(&session_dir)
         .map_err(|error| format!("无法创建 Pi 会话目录: {error}"))?;
 
+    let extension = if request.permission == PermissionPolicy::ReadOnly {
+        None
+    } else {
+        let directory =
+            tempfile::tempdir().map_err(|error| format!("无法准备 Pi 文件差异扩展: {error}"))?;
+        let path = directory.path().join("heron-file-changes.js");
+        std::fs::write(&path, include_str!("pi_file_changes.js"))
+            .map_err(|error| format!("无法准备 Pi 文件差异扩展: {error}"))?;
+        plan.args
+            .extend(["--extension".into(), path.to_string_lossy().into_owned()]);
+        Some(directory)
+    };
     let mut command = agent_command(&plan.program, &plan.args)?;
     command
         .current_dir(&request.cwd)
@@ -178,6 +193,7 @@ fn run_blocking(
     drop(writer);
     let _ = reader.join();
     let _ = child.wait();
+    drop(extension);
     let stderr = stderr_handle.join().unwrap_or_default();
 
     if timed_out {
@@ -192,7 +208,7 @@ fn run_blocking(
             text: state.text,
             stop_reason: Some("Cancelled".to_string()),
             notices: state.notices,
-            changes: Vec::new(),
+            changes: state.changes,
         });
     }
     if let Some(failure) = state.failure {
@@ -210,7 +226,7 @@ fn run_blocking(
         text: state.text,
         stop_reason: state.stop_reason.or(Some("completed".to_string())),
         notices: state.notices,
-        changes: Vec::new(),
+        changes: state.changes,
     })
 }
 
@@ -281,23 +297,25 @@ fn handle_event(
                 on_event("text", &suffix);
             }
         }
-        Some("tool_execution_start") => {
-            emit_tool(value, "running", state, on_event);
-        }
-        Some("tool_execution_update") => {
+        Some("tool_execution_start" | "tool_execution_update") => {
             emit_tool(value, "running", state, on_event);
         }
         Some("tool_execution_end") => {
-            let status = if value
-                .get("isError")
-                .and_then(|value| value.as_bool())
-                .unwrap_or(false)
-            {
-                "error"
-            } else {
-                "done"
-            };
-            emit_tool(value, status, state, on_event);
+            let failed = value.get("isError").and_then(|value| value.as_bool()) == Some(true);
+            emit_tool(
+                value,
+                if failed { "error" } else { "done" },
+                state,
+                on_event,
+            );
+            if let Some(change) = file_change(value) {
+                if let Ok(payload) = serde_json::to_string(&change) {
+                    on_event("diff", &payload);
+                }
+                if let Ok(mut state) = state.lock() {
+                    state.changes.push(change);
+                }
+            }
         }
         Some("extension_ui_request") => {
             let method = value
@@ -379,6 +397,40 @@ fn handle_event(
         _ => {}
     }
     false
+}
+
+fn file_change(event: &serde_json::Value) -> Option<AcpChange> {
+    if event.get("isError")?.as_bool()?
+        || !matches!(event.get("toolName")?.as_str()?, "edit" | "write")
+    {
+        return None;
+    }
+    let tool_call_id = event.get("toolCallId")?.as_str()?;
+    let change = event.pointer("/result/details/heronFileChange")?;
+    let path = change.get("path")?.as_str()?;
+    if tool_call_id.is_empty()
+        || path.is_empty()
+        || !Path::new(path)
+            .components()
+            .all(|part| matches!(part, std::path::Component::Normal(_)))
+    {
+        return None;
+    }
+    let old_text = match change.get("old_text")? {
+        serde_json::Value::Null => None,
+        value => Some(value.as_str()?.to_owned()),
+    };
+    let new_text = change.get("new_text")?.as_str()?;
+    if old_text.as_deref() == Some(new_text) {
+        return None;
+    }
+    Some(AcpChange {
+        path: path.to_owned(),
+        old_text,
+        new_text: new_text.to_owned(),
+        applied: true,
+        tool_call_id: Some(tool_call_id.to_owned()),
+    })
 }
 
 fn emit_tool(
@@ -494,7 +546,9 @@ mod tests {
     use super::*;
     use std::path::PathBuf;
 
-    fn callback() -> (EventCallback, Arc<Mutex<Vec<(String, String)>>>) {
+    type RecordedEvents = Arc<Mutex<Vec<(String, String)>>>;
+
+    fn callback() -> (EventCallback, RecordedEvents) {
         let events = Arc::new(Mutex::new(Vec::new()));
         let sink = events.clone();
         let callback: EventCallback = Arc::new(move |kind, value| {
@@ -569,6 +623,44 @@ mod tests {
         assert!(tools[0].1.contains("\"status\":\"running\""));
         assert!(tools[2].1.contains("\"status\":\"done\""));
         assert!(tools[2].1.contains("\"output\":\"hi\""));
+    }
+
+    #[test]
+    fn emits_only_confirmed_file_changes_with_their_tool_call_id() {
+        let (callback, events) = callback();
+        let state = Arc::new(Mutex::new(RpcState::default()));
+        let mut end = serde_json::json!({
+            "type": "tool_execution_end",
+            "toolName": "write",
+            "toolCallId": "write-1",
+            "isError": true,
+            "result": { "details": { "heronFileChange": {
+                "path": "code/new.txt", "old_text": null, "new_text": "written\n"
+            } } }
+        });
+        handle_event(&end, &state, &callback, None);
+        assert!(state.lock().unwrap().changes.is_empty());
+        end["isError"] = false.into();
+        end["result"]["details"]["heronFileChange"]["path"] = "../outside.txt".into();
+        handle_event(&end, &state, &callback, None);
+        assert!(state.lock().unwrap().changes.is_empty());
+        end["result"]["details"]["heronFileChange"]["path"] = "code/new.txt".into();
+        handle_event(&end, &state, &callback, None);
+        let state = state.lock().unwrap();
+        let change = &state.changes[0];
+        assert!(change.applied);
+        assert_eq!(change.tool_call_id.as_deref(), Some("write-1"));
+        assert_eq!(change.old_text, None);
+        assert_eq!(change.new_text, "written\n");
+        assert_eq!(
+            events
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|(kind, _)| kind == "diff")
+                .count(),
+            1
+        );
     }
 
     #[tokio::test]

@@ -77,6 +77,8 @@ export interface AgentChange {
   path: string;
   oldText: string | null;
   newText: string;
+  applied?: boolean;
+  toolCallId?: string;
 }
 
 export interface AgentResult {

@@ -55,6 +55,10 @@ pub struct AcpChange {
     pub path: String,
     pub old_text: Option<String>,
     pub new_text: String,
+    /// True when the agent already wrote the file (Pi tools do this).
+    pub applied: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tool_call_id: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -374,6 +378,8 @@ fn tool_changes(update: &SessionUpdate) -> Vec<AcpChange> {
                 path: diff.path.display().to_string(),
                 old_text: diff.old_text.clone(),
                 new_text: diff.new_text.clone(),
+                applied: false,
+                tool_call_id: None,
             }),
             _ => None,
         })

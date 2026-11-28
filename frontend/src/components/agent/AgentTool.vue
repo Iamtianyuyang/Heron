@@ -31,7 +31,10 @@ const status = computed(() => {
     case "error":
       return { label: "失败", tone: "danger" };
     case "changed":
-      return { label: "提议修改", tone: "accent" };
+      return {
+        label: props.block.changes.some((item) => item.applied) ? "已写入" : "提议修改",
+        tone: "accent",
+      };
     default:
       return { label: "已请求", tone: "quiet" };
   }
@@ -143,7 +146,7 @@ watch(
       </p>
 
       <template v-if="block.changes.length">
-        <div class="agent-tool-tabs" role="tablist" aria-label="提议修改的文件">
+        <div class="agent-tool-tabs" role="tablist" aria-label="修改的文件">
           <button
             v-for="(item, index) in block.changes"
             :key="item.path"
@@ -170,7 +173,7 @@ watch(
             </template>
           </Suspense>
         </div>
-        <div class="agent-tool-change-foot">
+        <div v-if="change && !change.applied" class="agent-tool-change-foot">
           <span>提议修改 · 未应用</span>
           <button
             class="secondary-button is-small"

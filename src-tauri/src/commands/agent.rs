@@ -33,6 +33,8 @@ pub struct AgentChange {
     pub path: String,
     pub old_text: Option<String>,
     pub new_text: String,
+    pub applied: bool,
+    pub tool_call_id: Option<String>,
 }
 
 #[derive(Debug, Clone, serde::Serialize, specta::Type)]
@@ -567,6 +569,8 @@ async fn run_at_with(
                 path: change.path,
                 old_text: change.old_text,
                 new_text: change.new_text,
+                applied: change.applied,
+                tool_call_id: change.tool_call_id,
             })
             .collect(),
     })
@@ -692,7 +696,7 @@ pub fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::{Path, PathBuf};
+    use std::path::PathBuf;
     use std::process::Command;
 
     const FAKE: &str = r#"

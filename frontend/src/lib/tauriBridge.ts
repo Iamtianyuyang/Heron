@@ -196,6 +196,8 @@ export function createTauriBridge(): Bridge {
           path: change.path,
           oldText: change.old_text,
           newText: change.new_text,
+          applied: change.applied,
+          toolCallId: change.tool_call_id ?? undefined,
         })),
       } satisfies AgentResult;
     },

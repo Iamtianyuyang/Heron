@@ -83,8 +83,10 @@ function hasChange(turn: AgentTurn, change: AgentChange): boolean {
   return turn.changes.some(
     (existing) =>
       existing.path === change.path &&
+      existing.toolCallId === change.toolCallId &&
       existing.oldText === change.oldText &&
-      existing.newText === change.newText,
+      existing.newText === change.newText &&
+      Boolean(existing.applied) === Boolean(change.applied),
   );
 }
 
@@ -348,24 +350,29 @@ export function applyChange(turn: AgentTurn, change: AgentChange): void {
     return;
   }
   if (!hasChange(turn, change)) {
-    turn.changes = turn.changes.filter((item) => item.path !== change.path);
+    turn.changes = turn.changes.filter(
+      (item) => item.path !== change.path || item.toolCallId !== change.toolCallId,
+    );
     turn.changes.push(change);
   }
-  const block = findTool(turn, null);
-  if (block) {
-    attachChange(block, change);
-    block.status = "changed";
+  let block = change.toolCallId
+    ? turn.blocks.find(
+        (item): item is AgentToolBlock => item.type === "tool" && item.id === change.toolCallId,
+      )
+    : findTool(turn, null);
+  if (!block) {
+    block = toolBlock("文件修改");
+    block.id = change.toolCallId;
+    turn.blocks.push(block);
+  }
+  attachChange(block, change);
+  block.status = "changed";
+  if (!change.applied) {
     const note = `适配器返回文件修改：${change.path}`;
     if (!block.notes.includes(note)) {
       block.notes.push(note);
     }
-    return;
   }
-  const created = toolBlock("文件修改");
-  created.status = "changed";
-  created.notes.push(`适配器返回文件修改：${change.path}`);
-  attachChange(created, change);
-  turn.blocks.push(created);
 }
 
 export function parseChange(value: string): AgentChange | null {
@@ -376,6 +383,8 @@ export function parseChange(value: string): AgentChange | null {
       new_text?: unknown;
       oldText?: unknown;
       newText?: unknown;
+      applied?: unknown;
+      tool_call_id?: unknown;
     };
     const newText =
       typeof data.new_text === "string"
@@ -392,7 +401,13 @@ export function parseChange(value: string): AgentChange | null {
         : typeof data.oldText === "string"
           ? data.oldText
           : null;
-    return { path: data.path, oldText, newText };
+    return {
+      path: data.path,
+      oldText,
+      newText,
+      ...(data.applied === true ? { applied: true } : {}),
+      ...(typeof data.tool_call_id === "string" ? { toolCallId: data.tool_call_id } : {}),
+    };
   } catch {
     return null;
   }
@@ -429,7 +444,7 @@ export function finishTurn(turn: AgentTurn, result: AgentResult): void {
     }
   }
   for (const change of result.changes) {
-    if (!turn.changes.some((item) => item.path === change.path)) {
+    if (!turn.changes.some((item) => item.path === change.path && item.toolCallId === change.toolCallId)) {
       applyChange(turn, change);
     }
   }
@@ -524,6 +539,8 @@ function validChange(value: unknown): AgentChange | null {
     path: value.path,
     oldText: typeof value.oldText === "string" ? value.oldText : null,
     newText: value.newText,
+    ...(value.applied === true ? { applied: true } : {}),
+    ...(typeof value.toolCallId === "string" ? { toolCallId: value.toolCallId } : {}),
   };
 }
 
@@ -563,6 +580,9 @@ function validBlocks(value: unknown): AgentBlock[] | null {
         status !== "approval" &&
         status !== "approved" &&
         status !== "denied" &&
+        status !== "running" &&
+        status !== "done" &&
+        status !== "error" &&
         status !== "changed"
       ) {
         return [];
@@ -577,6 +597,7 @@ function validBlocks(value: unknown): AgentBlock[] | null {
       return [
         {
           type: "tool",
+          id: typeof item.id === "string" ? item.id : undefined,
           name: item.name,
           status,
           decision,

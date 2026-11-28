@@ -575,6 +575,29 @@ test("tool events carry real input, output, and status", async () => {
   assert.match(html, /已完成/);
 });
 
+test("applied Pi changes follow their tool calls and survive transcript restore", async () => {
+  const turn = transcript.emptyTurn();
+  for (const id of ["edit-1", "edit-2"]) {
+    transcript.applyToolEvent(turn, { id, name: "edit", status: "done", input: "{}", output: "OK", error: "" });
+  }
+  const changes = ["edit-1", "edit-2"].map((id, index) => transcript.parseChange(JSON.stringify({
+    path: "code/example.txt",
+    old_text: `${index}`,
+    new_text: `${index + 1}`,
+    applied: true,
+    tool_call_id: id,
+  })));
+  transcript.applyChange(turn, changes[0]);
+  transcript.finishTurn(turn, { text: "", notices: [], stopReason: "completed", changes });
+
+  const [restored] = transcript.restoreMessages([transcript.messageFromTurn(1, turn)]);
+  assert.deepEqual(restored.blocks.map((block) => block.changes[0].newText), ["1", "2"]);
+  const html = await render(AgentTool, { block: restored.blocks[0] });
+  assert.match(html, /已写入/);
+  assert.match(html, /diff-stub/);
+  assert.doesNotMatch(html, /应用修改/);
+});
+
 test("settings dialog offers every runtime, a scan action, and a connection test", async () => {
   const dialog = (
     await server.ssrLoadModule("/src/components/AgentSettingsDialog.vue")
