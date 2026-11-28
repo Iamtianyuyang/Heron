@@ -90,3 +90,27 @@ Heron does not yet have a merged-work review loop. This file records corrections
 **Why:** `cfg(windows)` on a shared type or test module compiles on Windows and fails with `E0425`/unused imports elsewhere, so a non-Windows build silently rots.
 
 **Evidence:** On 2026-11-27 the Linux debug build failed in `crates/heron-agent/src/launch.rs`: `PathBuf` was imported under `cfg(windows)` while `resolve_acp_program` and `resolve_node_shim` use it on every platform, and the test module was Windows-only but compiled everywhere. The import is now unconditional, the tests are `cfg(all(test, windows))`, and `cargo clippy` on Linux is clean.
+
+## Integrate the tool, not only its side effect
+
+**Rule:** When Heron depends on an external agent extension or background service, Heron must detect it, configure it, start and stop it, and show its state before the feature is called integrated.
+
+**Why:** An installed Pi package can make a feature work while the application has no code for it. Users then cannot tell whether it is on, why it failed, how to repair it, or how to turn it off.
+
+**Evidence:** On 2026-11-28 Engram memory worked through `~/.pi/agent/settings.json` and a manually exported `PATH`, while `crates/`, `src-tauri/`, and `frontend/` contained zero Engram references. `docs/subsystems/memory.md` described an adopted design, not an implementation.
+
+## Test agent extensions on the installed host version
+
+**Rule:** Before adopting an agent-side extension, run it on the exact host version installed here. A vendor's documented version matrix or mock tests do not establish compatibility with ours.
+
+**Why:** Agent extension APIs move quickly. A memory path can pass its own contract tests for older hosts and still be unverified or broken on the version the user runs.
+
+**Evidence:** On 2026-11-28 claude-mem's Pi automatic capture was source-verified only for Pi 1.0.2 and 1.0.4, while this machine runs Pi 1.6.1; Hindsight and Engram were exercised against 1.6.1 before adoption.
+
+## Prefer one native binary for desktop background services
+
+**Rule:** For a service the desktop app manages, prefer a single portable binary with Windows builds over a Python, Node, or Bun runtime stack, and check the license before adoption.
+
+**Why:** Runtime stacks add installer size, startup failures, and platform-specific packaging; AGPL or GPL dependencies constrain a desktop distribution that declares no license.
+
+**Evidence:** On 2026-11-28 Hindsight required uv, embedded PostgreSQL, and an LLM for extraction; claude-mem required Node, Bun, and uv; Engram is one MIT-licensed Go binary with SQLite + FTS5 and Windows builds.
