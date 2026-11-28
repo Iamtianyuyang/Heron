@@ -15,7 +15,7 @@ use crate::commands::runs::{
     ArtifactView, EventView, InputSelectionView, MetricView, ParamValue, RunView,
 };
 use crate::commands::settings::{EnvCheck, SettingsView};
-use crate::memory::MemoryStatusView;
+use crate::memory::{MemoryObservationView, MemoryStatusView};
 use crate::state::AppState;
 use std::collections::BTreeMap;
 
@@ -502,22 +502,52 @@ pub fn respond_agent_permission(
 
 #[tauri::command]
 #[specta::specta]
-pub fn memory_status() -> CommandResult<MemoryStatusView> {
-    cmd(Ok(crate::memory::status()))
+pub fn memory_status(state: tauri::State<'_, AppState>) -> CommandResult<MemoryStatusView> {
+    cmd(Ok(crate::memory::status(state.project_root().as_deref())))
 }
 
 #[tauri::command]
 #[specta::specta]
-pub async fn memory_start() -> CommandResult<MemoryStatusView> {
-    let result = tauri::async_runtime::spawn_blocking(crate::memory::start).await;
+pub async fn memory_start(state: tauri::State<'_, AppState>) -> CommandResult<MemoryStatusView> {
+    let root = state.project_root();
+    let result =
+        tauri::async_runtime::spawn_blocking(move || crate::memory::start(root.as_deref())).await;
     cmd(result.map_err(|error| error.to_string())?)
 }
 
 #[tauri::command]
 #[specta::specta]
-pub async fn memory_stop() -> CommandResult<MemoryStatusView> {
-    let result = tauri::async_runtime::spawn_blocking(crate::memory::stop).await;
+pub async fn memory_stop(state: tauri::State<'_, AppState>) -> CommandResult<MemoryStatusView> {
+    let root = state.project_root();
+    let result =
+        tauri::async_runtime::spawn_blocking(move || crate::memory::stop(root.as_deref())).await;
     cmd(result.map_err(|error| error.to_string())?)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn memory_recent(
+    state: tauri::State<'_, AppState>,
+    limit: Option<u32>,
+) -> CommandResult<Vec<MemoryObservationView>> {
+    cmd(crate::memory::recent(
+        state.project_root().as_deref(),
+        limit.unwrap_or(20),
+    ))
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn memory_search(
+    state: tauri::State<'_, AppState>,
+    query: String,
+    limit: Option<u32>,
+) -> CommandResult<Vec<MemoryObservationView>> {
+    cmd(crate::memory::search(
+        state.project_root().as_deref(),
+        &query,
+        limit.unwrap_or(20),
+    ))
 }
 
 #[tauri::command]

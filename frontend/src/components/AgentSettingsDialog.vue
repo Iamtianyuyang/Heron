@@ -6,7 +6,7 @@ import {
 } from "../composables/useAgentSession";
 import { BridgeKey } from "../lib/bridge";
 import { errorMessage } from "../lib/errors";
-import type { LocalAgent, MemoryStatus } from "../lib/types";
+import type { LocalAgent, MemoryObservation, MemoryStatus } from "../lib/types";
 
 const agent = inject(AgentSessionKey)!;
 const bridge = inject(BridgeKey)!;
@@ -23,6 +23,10 @@ const memory = ref<MemoryStatus | null>(null);
 const memoryBusy = ref(false);
 const memoryMessage = ref("");
 const memoryError = ref("");
+const memoryItems = ref<MemoryObservation[]>([]);
+const memoryQuery = ref("");
+const memoryLoading = ref(false);
+const memorySelected = ref<number | null>(null);
 
 const RUNTIME_BY_AGENT: Record<string, string> = {
   codex: "codex",
@@ -140,10 +144,60 @@ async function refreshMemory() {
     const status = await bridge.memoryStatus?.();
     if (status) {
       memory.value = status;
+      memorySelected.value = null;
+      if (status.daemon) {
+        await loadRecent();
+      } else {
+        memoryItems.value = [];
+      }
     }
   } catch (cause) {
     memoryError.value = errorMessage(cause);
   }
+}
+
+async function loadRecent() {
+  const load = bridge.memoryRecent;
+  if (!load) {
+    return;
+  }
+  memoryLoading.value = true;
+  try {
+    memoryItems.value = await load(20);
+    memoryQuery.value = "";
+  } catch (cause) {
+    memoryError.value = errorMessage(cause);
+    memoryItems.value = [];
+  } finally {
+    memoryLoading.value = false;
+  }
+}
+
+async function searchMemory() {
+  const search = bridge.memorySearch;
+  if (!search) {
+    return;
+  }
+  const query = memoryQuery.value.trim();
+  if (!query) {
+    await loadRecent();
+    return;
+  }
+  memoryLoading.value = true;
+  memoryError.value = "";
+  try {
+    memoryItems.value = await search(query, 20);
+    memorySelected.value = null;
+  } catch (cause) {
+    memoryError.value = errorMessage(cause);
+    memoryItems.value = [];
+  } finally {
+    memoryLoading.value = false;
+  }
+}
+
+function toggleMemory(id: number) {
+  memorySelected.value = memorySelected.value === id ? null : id;
 }
 
 async function startMemory() {
@@ -398,6 +452,46 @@ async function save() {
               安装 Pi 记忆扩展
             </button>
           </div>
+          <div v-if="memory?.daemon" class="memory-browser">
+            <div class="memory-search">
+              <input
+                v-model="memoryQuery"
+                type="search"
+                placeholder="搜索项目记忆"
+                spellcheck="false"
+                @keyup.enter="searchMemory"
+              />
+              <button class="secondary-button is-small" type="button" @click="searchMemory">
+                搜索
+              </button>
+              <button class="secondary-button is-small" type="button" @click="loadRecent">
+                最近
+              </button>
+            </div>
+            <p v-if="memory?.project" class="agent-settings-help memory-project">
+              项目：{{ memory.project }}
+            </p>
+            <p v-else class="agent-settings-help">
+              Engram 还没有识别当前项目；先让 Pi 在这个项目里跑一轮。
+            </p>
+            <p v-if="memoryLoading" class="agent-settings-help">读取记忆…</p>
+            <p v-else-if="!memoryItems.length" class="agent-settings-help">还没有项目记忆。</p>
+            <ul v-else class="memory-list">
+              <li v-for="item in memoryItems" :key="item.id">
+                <button
+                  class="memory-item"
+                  type="button"
+                  :aria-expanded="memorySelected === item.id"
+                  @click="toggleMemory(item.id)"
+                >
+                  <span class="memory-item-title">{{ item.title }}</span>
+                  <span class="memory-item-meta">{{ item.type }} · {{ item.createdAt }}</span>
+                  <span class="memory-item-preview">{{ item.content }}</span>
+                </button>
+                <pre v-if="memorySelected === item.id" class="memory-item-body">{{ item.content }}</pre>
+              </li>
+            </ul>
+          </div>
           <p v-if="memory?.error" class="inline-error" role="alert">{{ memory.error }}</p>
           <p v-if="memoryError" class="inline-error" role="alert">{{ memoryError }}</p>
           <p v-if="memoryMessage" class="agent-settings-help" role="status">{{ memoryMessage }}</p>
@@ -472,6 +566,80 @@ async function save() {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
+}
+
+.memory-browser {
+  margin: 10px 0 4px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+
+.memory-search {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.memory-search input {
+  min-width: 0;
+  flex: 1;
+  padding: 6px 7px;
+  border: 1px solid var(--line-strong);
+  border-radius: 4px;
+  outline: none;
+}
+
+.memory-project {
+  margin-top: 6px;
+}
+
+.memory-list {
+  display: grid;
+  gap: 6px;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.memory-item {
+  width: 100%;
+  display: grid;
+  gap: 2px;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--canvas);
+  text-align: left;
+}
+
+.memory-item-title {
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.memory-item-meta {
+  color: var(--muted);
+  font-size: 10px;
+}
+
+.memory-item-preview {
+  display: -webkit-box;
+  overflow: hidden;
+  color: var(--body);
+  font-size: 10.5px;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.memory-item-body {
+  margin: 0;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-top: 0;
+  border-radius: 0 0 5px 5px;
+  background: var(--canvas);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .model-field {

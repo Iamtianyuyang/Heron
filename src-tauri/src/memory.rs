@@ -4,6 +4,8 @@
 //! installed binary, reports the local daemon and Pi package, and offers an
 //! explicit start, stop, and install action.
 
+use std::io::{Read, Write};
+use std::net::TcpStream;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
@@ -18,10 +20,23 @@ pub struct MemoryStatusView {
     pub port: Option<u16>,
     pub pi_package: Option<String>,
     pub pi_settings: Option<String>,
+    pub project: Option<String>,
     pub error: Option<String>,
 }
 
-pub fn status() -> MemoryStatusView {
+#[derive(Debug, Clone, Serialize, specta::Type)]
+pub struct MemoryObservationView {
+    pub id: u32,
+    #[serde(rename = "type")]
+    pub observation_type: String,
+    pub title: String,
+    pub content: String,
+    pub project: String,
+    pub scope: String,
+    pub created_at: String,
+}
+
+pub fn status(project_root: Option<&Path>) -> MemoryStatusView {
     let binary = find_binary();
     let mut status = MemoryStatusView {
         binary: binary.as_ref().map(|path| path.display().to_string()),
@@ -30,6 +45,7 @@ pub fn status() -> MemoryStatusView {
         port: None,
         pi_package: None,
         pi_settings: None,
+        project: None,
         error: None,
     };
     let Some(binary) = binary else {
@@ -47,6 +63,9 @@ pub fn status() -> MemoryStatusView {
             let daemon = parse_ps(&output);
             status.daemon = daemon.running;
             status.port = daemon.port;
+            if let (true, Some(port)) = (daemon.running, daemon.port) {
+                status.project = project_root.and_then(|root| current_project(port, root));
+            }
         }
         None => {
             status.error = Some("engram ps 执行失败".to_string());
@@ -57,7 +76,7 @@ pub fn status() -> MemoryStatusView {
     status
 }
 
-pub fn start() -> Result<MemoryStatusView, String> {
+pub fn start(project_root: Option<&Path>) -> Result<MemoryStatusView, String> {
     let binary = require_binary()?;
     let output = engram_command(&binary)
         .args(["run", "-d"])
@@ -71,15 +90,15 @@ pub fn start() -> Result<MemoryStatusView, String> {
     }
     let deadline = Instant::now() + Duration::from_secs(10);
     while Instant::now() < deadline {
-        if status().daemon {
-            return Ok(status());
+        if status(project_root).daemon {
+            return Ok(status(project_root));
         }
         std::thread::sleep(Duration::from_millis(250));
     }
     Err("Engram 已启动，但本地服务在 10 秒内没有响应".to_string())
 }
 
-pub fn stop() -> Result<MemoryStatusView, String> {
+pub fn stop(project_root: Option<&Path>) -> Result<MemoryStatusView, String> {
     let binary = require_binary()?;
     let output = engram_command(&binary)
         .arg("stop")
@@ -93,8 +112,8 @@ pub fn stop() -> Result<MemoryStatusView, String> {
     }
     let deadline = Instant::now() + Duration::from_secs(5);
     while Instant::now() < deadline {
-        if !status().daemon {
-            return Ok(status());
+        if !status(project_root).daemon {
+            return Ok(status(project_root));
         }
         std::thread::sleep(Duration::from_millis(100));
     }
@@ -183,6 +202,202 @@ fn command_text(binary: &Path, args: &[&str]) -> Option<String> {
     }
 }
 
+pub fn recent(
+    project_root: Option<&Path>,
+    limit: u32,
+) -> Result<Vec<MemoryObservationView>, String> {
+    let (project, port) = project_and_port(project_root)?;
+    let Some(project) = project else {
+        return Ok(Vec::new());
+    };
+    let path = format!(
+        "/observations/recent?project={}&limit={}",
+        encode(&project),
+        limit.clamp(1, 100)
+    );
+    observations(http_json(port, &path)?)
+}
+
+pub fn search(
+    project_root: Option<&Path>,
+    query: &str,
+    limit: u32,
+) -> Result<Vec<MemoryObservationView>, String> {
+    let query = query.trim();
+    if query.is_empty() {
+        return recent(project_root, limit);
+    }
+    let (project, port) = project_and_port(project_root)?;
+    let Some(project) = project else {
+        return Ok(Vec::new());
+    };
+    let path = format!(
+        "/search?q={}&project={}&limit={}",
+        encode(query),
+        encode(&project),
+        limit.clamp(1, 100)
+    );
+    observations(http_json(port, &path)?)
+}
+
+fn project_and_port(project_root: Option<&Path>) -> Result<(Option<String>, u16), String> {
+    let status = status(project_root);
+    if !status.daemon {
+        return Err("记忆服务未运行；请先在设置中启动 Engram。".to_string());
+    }
+    let port = status
+        .port
+        .ok_or_else(|| "无法读取 Engram 服务端口".to_string())?;
+    Ok((status.project, port))
+}
+
+fn observations(value: serde_json::Value) -> Result<Vec<MemoryObservationView>, String> {
+    let items = value
+        .as_array()
+        .ok_or_else(|| "Engram 返回了非数组的记忆列表".to_string())?;
+    Ok(items
+        .iter()
+        .filter_map(|item| {
+            Some(MemoryObservationView {
+                id: item.get("id")?.as_u64()? as u32,
+                observation_type: item
+                    .get("type")
+                    .and_then(|value| value.as_str())
+                    .unwrap_or("manual")
+                    .to_string(),
+                title: item
+                    .get("title")
+                    .and_then(|value| value.as_str())
+                    .unwrap_or_default()
+                    .to_string(),
+                content: item
+                    .get("content")
+                    .and_then(|value| value.as_str())
+                    .unwrap_or_default()
+                    .to_string(),
+                project: item
+                    .get("project")
+                    .and_then(|value| value.as_str())
+                    .unwrap_or_default()
+                    .to_string(),
+                scope: item
+                    .get("scope")
+                    .and_then(|value| value.as_str())
+                    .unwrap_or("project")
+                    .to_string(),
+                created_at: item
+                    .get("created_at")
+                    .and_then(|value| value.as_str())
+                    .unwrap_or_default()
+                    .to_string(),
+            })
+        })
+        .collect())
+}
+
+fn current_project(port: u16, root: &Path) -> Option<String> {
+    let path = format!(
+        "/project/current?cwd={}",
+        encode(&root.display().to_string())
+    );
+    http_json(port, &path)
+        .ok()?
+        .get("project")
+        .and_then(|value| value.as_str())
+        .filter(|value| !value.is_empty())
+        .map(ToString::to_string)
+}
+
+fn http_json(port: u16, path: &str) -> Result<serde_json::Value, String> {
+    let mut stream = TcpStream::connect(("127.0.0.1", port))
+        .map_err(|error| format!("无法连接 Engram 服务: {error}"))?;
+    stream
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .map_err(|error| error.to_string())?;
+    stream
+        .set_write_timeout(Some(Duration::from_secs(5)))
+        .map_err(|error| error.to_string())?;
+    let request = format!(
+        "GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAccept: application/json\r\nConnection: close\r\n\r\n"
+    );
+    stream
+        .write_all(request.as_bytes())
+        .map_err(|error| format!("无法请求 Engram 服务: {error}"))?;
+    let mut response = Vec::new();
+    stream
+        .read_to_end(&mut response)
+        .map_err(|error| format!("无法读取 Engram 响应: {error}"))?;
+    let split = response
+        .windows(4)
+        .position(|window| window == b"\r\n\r\n")
+        .ok_or_else(|| "Engram 响应缺少头部".to_string())?;
+    let head = String::from_utf8_lossy(&response[..split]).to_string();
+    let status = head
+        .lines()
+        .next()
+        .and_then(|line| line.split_whitespace().nth(1))
+        .and_then(|value| value.parse::<u16>().ok())
+        .ok_or_else(|| "Engram 响应状态行无效".to_string())?;
+    let body = &response[split + 4..];
+    let body = if head
+        .to_ascii_lowercase()
+        .contains("transfer-encoding: chunked")
+    {
+        decode_chunked(body)?
+    } else {
+        body.to_vec()
+    };
+    if status != 200 {
+        return Err(format!(
+            "Engram 返回 HTTP {status}: {}",
+            String::from_utf8_lossy(&body).trim()
+        ));
+    }
+    serde_json::from_slice(&body).map_err(|error| format!("Engram JSON 解析失败: {error}"))
+}
+
+fn decode_chunked(mut body: &[u8]) -> Result<Vec<u8>, String> {
+    let mut output = Vec::new();
+    loop {
+        let line_end = body
+            .windows(2)
+            .position(|window| window == b"\r\n")
+            .ok_or_else(|| "chunked 响应缺少长度".to_string())?;
+        let size = usize::from_str_radix(
+            String::from_utf8_lossy(&body[..line_end])
+                .split(';')
+                .next()
+                .unwrap_or_default()
+                .trim(),
+            16,
+        )
+        .map_err(|_| "chunked 响应长度无效".to_string())?;
+        body = &body[line_end + 2..];
+        if size == 0 {
+            break;
+        }
+        if body.len() < size + 2 {
+            return Err("chunked 响应被截断".to_string());
+        }
+        output.extend_from_slice(&body[..size]);
+        body = &body[size + 2..];
+    }
+    Ok(output)
+}
+
+fn encode(value: &str) -> String {
+    let mut output = String::new();
+    for byte in value.as_bytes() {
+        let byte = *byte;
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {
+            output.push(byte as char);
+        } else {
+            output.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    output
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct DaemonStatus {
     running: bool,
@@ -261,6 +476,31 @@ mod tests {
                 running: false,
                 port: None
             }
+        );
+    }
+
+    #[test]
+    fn parses_observations_and_encodes_query_values() {
+        let value = serde_json::json!([
+            {
+                "id": 2,
+                "type": "decision",
+                "title": "Spike decision",
+                "content": "SQLite plus FTS5",
+                "project": "project",
+                "scope": "project",
+                "created_at": "2026-11-28 10:33:11"
+            }
+        ]);
+        let items = observations(value).unwrap();
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].id, 2);
+        assert_eq!(items[0].observation_type, "decision");
+        assert_eq!(items[0].title, "Spike decision");
+        assert_eq!(encode("a/b c"), "a%2Fb%20c");
+        assert_eq!(
+            decode_chunked(b"4\r\nWiki\r\n5\r\npedia\r\n0\r\n\r\n").unwrap(),
+            b"Wikipedia"
         );
     }
 

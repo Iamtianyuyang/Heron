@@ -105,7 +105,18 @@ export interface MemoryStatus {
   port: number | null;
   piPackage: string | null;
   piSettings: string | null;
+  project: string | null;
   error: string | null;
+}
+
+export interface MemoryObservation {
+  id: number;
+  type: string;
+  title: string;
+  content: string;
+  project: string;
+  scope: string;
+  createdAt: string;
 }
 
 export interface Bridge {
@@ -149,4 +160,6 @@ export interface Bridge {
   memoryStart?(): Promise<MemoryStatus>;
   memoryStop?(): Promise<MemoryStatus>;
   memoryInstallPi?(): Promise<string>;
+  memoryRecent?(limit?: number): Promise<MemoryObservation[]>;
+  memorySearch?(query: string, limit?: number): Promise<MemoryObservation[]>;
 }

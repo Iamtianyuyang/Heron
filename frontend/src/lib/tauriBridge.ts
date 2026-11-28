@@ -12,6 +12,7 @@ import type {
   AppSettings,
   Bridge,
   LocalAgent,
+  MemoryObservation,
   MemoryStatus,
   ProjectEntry,
   ProjectInfo,
@@ -78,7 +79,28 @@ function memoryStatusView(
     port: view.port ?? null,
     piPackage: view.pi_package ?? null,
     piSettings: view.pi_settings ?? null,
+    project: view.project ?? null,
     error: view.error ?? null,
+  };
+}
+
+function memoryObservationView(view: {
+  id: number;
+  type: string;
+  title: string;
+  content: string;
+  project: string;
+  scope: string;
+  created_at: string;
+}): MemoryObservation {
+  return {
+    id: view.id,
+    type: view.type,
+    title: view.title,
+    content: view.content,
+    project: view.project,
+    scope: view.scope,
+    createdAt: view.created_at,
   };
 }
 
@@ -194,6 +216,14 @@ export function createTauriBridge(): Bridge {
     },
     async memoryInstallPi() {
       return commands.memoryInstallPi();
+    },
+    async memoryRecent(limit?: number) {
+      const items = await commands.memoryRecent(limit ?? null);
+      return items.map(memoryObservationView);
+    },
+    async memorySearch(query: string, limit?: number) {
+      const items = await commands.memorySearch(query, limit ?? null);
+      return items.map(memoryObservationView);
     },
     async respondPermission(id, optionId) {
       await commands.respondAgentPermission(id, optionId);

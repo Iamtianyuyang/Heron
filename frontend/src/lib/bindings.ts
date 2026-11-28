@@ -49,6 +49,8 @@ export const commands = {
 	memoryStart: (options?: InvokeOptions) => __TAURI_INVOKE<MemoryStatusView_Serialize>("memory_start", undefined, options),
 	memoryStop: (options?: InvokeOptions) => __TAURI_INVOKE<MemoryStatusView_Serialize>("memory_stop", undefined, options),
 	memoryInstallPi: (options?: InvokeOptions) => __TAURI_INVOKE<string>("memory_install_pi", undefined, options),
+	memoryRecent: (limit: number | null, options?: InvokeOptions) => __TAURI_INVOKE<MemoryObservationView[]>("memory_recent", { limit }, options),
+	memorySearch: (query: string, limit: number | null, options?: InvokeOptions) => __TAURI_INVOKE<MemoryObservationView[]>("memory_search", { query, limit }, options),
 	cancelAgentAcp: (options?: InvokeOptions) => __TAURI_INVOKE<null>("cancel_agent_acp", undefined, options),
 	respondAgentPermission: (permissionId: string, optionId: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("respond_agent_permission", { permissionId, optionId }, options),
 	exportArtifact: (runId: string, name: string, options?: InvokeOptions) => __TAURI_INVOKE<string | null>("export_artifact", { runId, name }, options),
@@ -196,6 +198,16 @@ export type LocalAgentView = {
 	path: string,
 };
 
+export type MemoryObservationView = {
+	id: number,
+	type: string,
+	title: string,
+	content: string,
+	project: string,
+	scope: string,
+	created_at: string,
+};
+
 export type MemoryStatusView = MemoryStatusView_Serialize | MemoryStatusView_Deserialize;
 
 export type MemoryStatusView_Deserialize = {
@@ -205,6 +217,7 @@ export type MemoryStatusView_Deserialize = {
 	port?: number | null,
 	pi_package?: string | null,
 	pi_settings?: string | null,
+	project?: string | null,
 	error?: string | null,
 };
 
@@ -215,6 +228,7 @@ export type MemoryStatusView_Serialize = {
 	port: number | null,
 	pi_package: string | null,
 	pi_settings: string | null,
+	project: string | null,
 	error: string | null,
 };
 

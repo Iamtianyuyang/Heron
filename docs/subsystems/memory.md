@@ -1,8 +1,9 @@
 # Memory
 
-> Status: service integration implemented. Heron detects the Engram binary, reports
-> the local daemon and the Pi package, and can start, stop, and install the Pi
-> package from the Coding Agent settings. It does not browse or edit memories yet.
+> Status: service integration and read-only project browsing implemented. Heron
+> detects the Engram binary, reports the local daemon and the Pi package, starts,
+> stops, and installs the Pi package from the Coding Agent settings, and lists or
+> searches the current project's memories through Engram's local HTTP API.
 
 ## Responsibilities
 
@@ -69,9 +70,12 @@ memory engine instead of a purpose-built layer or a heavier framework.
    package spec. Starting and stopping affect the shared local daemon. Every Engram
    subprocess runs with `ENGRAM_NO_UPDATE_CHECK=1` so a network update check cannot
    delay or fail a local operation.
-5. Heron does not read or edit memory content yet. A later slice may use the local
-   HTTP API for a read-only memory browser; memory capture and injection remain the
-   Pi package's responsibility.
+5. The memory section lists recent observations and searches them. Heron resolves
+   the project name with `GET /project/current?cwd=<project root>`, then reads
+   `GET /observations/recent` or `GET /search`; observations show title, type,
+   timestamp, and content. The browser is read-only: Heron does not create, edit,
+   pin, or delete memories, and capture/injection remain the Pi package's
+   responsibility.
 
 ## State and contracts
 
@@ -118,11 +122,14 @@ Manual spike on 2026-11-28 (Linux, Pi 1.6.1, `engram` 3.7.2,
   `停止记忆服务` stopped the daemon and the row changed to `未运行`; `启动记忆服务`
   started it again and the row returned to `已运行 · 端口 7437` with
   `记忆服务已启动。`.
+- The browser read the isolated spike store on port 7438: it showed
+  `项目：project`, the `Spike decision` observation with its type and timestamp,
+  expanded its content, and search for `SQLite` kept the matching item.
 
 Still open: Windows verification with the released `engram.exe`; a second wired agent
-(for example Kimi via `engram setup kimi`); a read-only memory browser; uninstall and
-repair actions; per-project enable/disable; and a `probe_agent` path that does not
-create a Pi session.
+(for example Kimi via `engram setup kimi`); memory editing, pinning, or deletion;
+uninstall and repair actions; per-project enable/disable; and a `probe_agent` path
+that does not create a Pi session.
 
 ## Open questions
 
