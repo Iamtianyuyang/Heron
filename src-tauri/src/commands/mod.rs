@@ -15,8 +15,10 @@ use crate::commands::runs::{
     ArtifactView, EventView, InputSelectionView, MetricView, ParamValue, RunView,
 };
 use crate::commands::settings::{EnvCheck, SettingsView};
+use crate::links::LinksView;
 use crate::memory::{MemoryObservationView, MemoryStatusView};
 use crate::state::AppState;
+use heron_domain::LinksFile;
 use std::collections::BTreeMap;
 
 fn cmd<T>(result: Result<T, String>) -> CommandResult<T> {
@@ -498,6 +500,28 @@ pub fn respond_agent_permission(
         &permission_id,
         &option_id,
     ))
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn load_links(state: tauri::State<'_, AppState>) -> CommandResult<LinksView> {
+    let root = state
+        .project_root()
+        .ok_or_else(|| CommandError::from("没有打开的项目".to_string()))?;
+    cmd(crate::links::load(&root))
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn save_links(
+    state: tauri::State<'_, AppState>,
+    file: LinksFile,
+    expected_hash: Option<String>,
+) -> CommandResult<LinksView> {
+    let root = state
+        .project_root()
+        .ok_or_else(|| CommandError::from("没有打开的项目".to_string()))?;
+    cmd(crate::links::save(&root, file, expected_hash))
 }
 
 #[tauri::command]

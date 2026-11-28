@@ -1,4 +1,5 @@
 mod commands;
+mod links;
 mod memory;
 mod state;
 
@@ -91,6 +92,8 @@ pub fn export_bindings() {
             commands::memory_install_pi,
             commands::memory_recent,
             commands::memory_search,
+            commands::load_links,
+            commands::save_links,
             commands::cancel_agent_acp,
             commands::respond_agent_permission,
             commands::export_artifact,
@@ -184,6 +187,8 @@ pub fn run() {
             commands::memory_install_pi,
             commands::memory_recent,
             commands::memory_search,
+            commands::load_links,
+            commands::save_links,
             commands::cancel_agent_acp,
             commands::respond_agent_permission,
             commands::export_artifact,

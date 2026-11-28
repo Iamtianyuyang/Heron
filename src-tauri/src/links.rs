@@ -1,0 +1,261 @@
+use std::fs;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+
+use heron_domain::{links_yaml, parse_links, LinksFile, LINKS_PATH};
+use serde::Serialize;
+use sha2::{Digest, Sha256};
+
+const MAX_LINKS_BYTES: u64 = 1024 * 1024;
+
+#[derive(Debug, Clone, Serialize, specta::Type)]
+pub struct LinksView {
+    pub path: String,
+    pub exists: bool,
+    pub hash: String,
+    pub file: LinksFile,
+}
+
+#[cfg(test)]
+pub fn links_path(root: &Path) -> PathBuf {
+    root.join(LINKS_PATH)
+}
+
+pub fn load(root: &Path) -> Result<LinksView, String> {
+    let root = root
+        .canonicalize()
+        .map_err(|error| format!("cannot resolve project root: {error}"))?;
+    let path = registry_path(&root)?;
+    let relative = LINKS_PATH.to_string();
+    if !path.exists() {
+        return Ok(LinksView {
+            path: relative,
+            exists: false,
+            hash: String::new(),
+            file: LinksFile::default(),
+        });
+    }
+    let metadata = fs::metadata(&path).map_err(|error| error.to_string())?;
+    if metadata.len() > MAX_LINKS_BYTES {
+        return Err("theory/links.yaml is larger than 1 MiB".to_string());
+    }
+    let bytes = fs::read(&path).map_err(|error| error.to_string())?;
+    let text = String::from_utf8(bytes.clone())
+        .map_err(|_| "theory/links.yaml is not valid UTF-8".to_string())?;
+    Ok(LinksView {
+        path: relative,
+        exists: true,
+        hash: hash_bytes(&bytes),
+        file: parse_links(&text)?,
+    })
+}
+
+pub fn save(
+    root: &Path,
+    file: LinksFile,
+    expected_hash: Option<String>,
+) -> Result<LinksView, String> {
+    let root = root
+        .canonicalize()
+        .map_err(|error| format!("cannot resolve project root: {error}"))?;
+    let theory = root.join("theory");
+    if !theory.exists() {
+        fs::create_dir_all(&theory).map_err(|error| write_error(error, &theory))?;
+    }
+    let theory = theory
+        .canonicalize()
+        .map_err(|error| format!("cannot resolve theory directory: {error}"))?;
+    if !theory.starts_with(&root) {
+        return Err("theory/ does not stay inside the project".to_string());
+    }
+    let path = theory.join("links.yaml");
+    if path.exists() {
+        let resolved = path
+            .canonicalize()
+            .map_err(|error| format!("cannot resolve theory/links.yaml: {error}"))?;
+        if !resolved.starts_with(&root) {
+            return Err("theory/links.yaml does not stay inside the project".to_string());
+        }
+    }
+    let exists = path.exists();
+    let current = if exists {
+        Some(hash_bytes(
+            &fs::read(&path).map_err(|error| error.to_string())?,
+        ))
+    } else {
+        None
+    };
+    match (exists, expected_hash.as_deref()) {
+        (true, Some(expected)) if current.as_deref() != Some(expected) => {
+            return Err(
+                "theory/links.yaml changed outside Heron; reload before saving".to_string(),
+            );
+        }
+        (true, None) => {
+            return Err("theory/links.yaml already exists; load it before saving".to_string());
+        }
+        (false, Some(_)) => {
+            return Err("theory/links.yaml was removed outside Heron".to_string());
+        }
+        _ => {}
+    }
+    let text = links_yaml(&file)?;
+    let parent = path
+        .parent()
+        .ok_or_else(|| "theory/links.yaml has no parent directory".to_string())?;
+    fs::create_dir_all(parent).map_err(|error| write_error(error, parent))?;
+    let mut temp =
+        tempfile::NamedTempFile::new_in(parent).map_err(|error| write_error(error, parent))?;
+    temp.write_all(text.as_bytes())
+        .map_err(|error| write_error(error, parent))?;
+    temp.as_file()
+        .sync_all()
+        .map_err(|error| write_error(error, parent))?;
+    temp.persist(&path)
+        .map_err(|error| write_error(error.error, &path))?;
+    load(&root)
+}
+
+fn registry_path(root: &Path) -> Result<PathBuf, String> {
+    let path = root.join(LINKS_PATH);
+    if !path.exists() {
+        return Ok(path);
+    }
+    let resolved = path
+        .canonicalize()
+        .map_err(|error| format!("cannot resolve theory/links.yaml: {error}"))?;
+    if !resolved.starts_with(root) {
+        return Err("theory/links.yaml does not stay inside the project".to_string());
+    }
+    Ok(resolved)
+}
+
+fn hash_bytes(bytes: &[u8]) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(bytes);
+    format!("sha256:{:x}", hasher.finalize())
+}
+
+fn write_error(error: std::io::Error, path: &Path) -> String {
+    let detail = format!("cannot write {}: {error}", path.display());
+    if error.kind() == std::io::ErrorKind::PermissionDenied {
+        format!("项目为只读，无法保存关联；请检查目录权限。{detail}")
+    } else {
+        detail
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use heron_domain::{CodeAnchor, Link, QuoteAnchor, TheoryAnchor};
+    use tempfile::tempdir;
+
+    fn file() -> LinksFile {
+        LinksFile {
+            schema: 1,
+            regions: Vec::new(),
+            links: vec![Link {
+                id: "lnk_one".to_string(),
+                region_id: None,
+                role: Default::default(),
+                theory: TheoryAnchor {
+                    path: "theory/ddpm.md".to_string(),
+                    heading: vec!["Training".to_string()],
+                    quote: QuoteAnchor {
+                        text: "noise prediction".to_string(),
+                        prefix: String::new(),
+                        suffix: String::new(),
+                        ordinal: 1,
+                        hash: "sha256:cccc".to_string(),
+                    },
+                },
+                code: CodeAnchor {
+                    path: "code/ddpm.py".to_string(),
+                    symbol: None,
+                    language: Some("python".to_string()),
+                    start: 10,
+                    end: 12,
+                    snippet: String::new(),
+                    hash: "sha256:dddd".to_string(),
+                },
+                note: String::new(),
+                source: Default::default(),
+                review: Default::default(),
+                muted: false,
+                created_at: String::new(),
+                updated_at: String::new(),
+            }],
+        }
+    }
+
+    #[test]
+    fn loads_an_absent_file_as_empty() {
+        let root = tempdir().unwrap();
+        let view = load(root.path()).unwrap();
+        assert!(!view.exists);
+        assert!(view.file.links.is_empty());
+    }
+
+    #[test]
+    fn saves_and_reloads_with_conflict_detection() {
+        let root = tempdir().unwrap();
+        let first = save(root.path(), file(), None).unwrap();
+        assert!(first.exists);
+        let second = save(root.path(), first.file.clone(), Some(first.hash.clone())).unwrap();
+        assert_eq!(second.file, first.file);
+        assert!(save(
+            root.path(),
+            first.file.clone(),
+            Some("sha256:stale".to_string())
+        )
+        .is_err());
+        assert!(save(root.path(), first.file.clone(), None).is_err());
+    }
+
+    #[test]
+    fn reports_a_removed_file_as_conflict() {
+        let root = tempdir().unwrap();
+        let first = save(root.path(), file(), None).unwrap();
+        fs::remove_file(links_path(root.path())).unwrap();
+        assert!(save(root.path(), first.file, Some(first.hash)).is_err());
+    }
+
+    #[test]
+    fn rejects_invalid_yaml_without_writing() {
+        let root = tempdir().unwrap();
+        fs::create_dir_all(root.path().join("theory")).unwrap();
+        fs::write(links_path(root.path()), "schema: 2\n").unwrap();
+        assert!(load(root.path()).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rejects_a_symlinked_registry_outside_the_project() {
+        use std::os::unix::fs::symlink;
+        let root = tempdir().unwrap();
+        let theory = root.path().join("theory");
+        fs::create_dir_all(&theory).unwrap();
+        let outside = tempdir().unwrap();
+        let target = outside.path().join("links.yaml");
+        fs::write(&target, "schema: 1\n").unwrap();
+        symlink(&target, theory.join("links.yaml")).unwrap();
+        assert!(load(root.path())
+            .unwrap_err()
+            .contains("inside the project"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn reports_read_only_projects() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = tempdir().unwrap();
+        let theory = root.path().join("theory");
+        fs::create_dir_all(&theory).unwrap();
+        let original = fs::metadata(&theory).unwrap().permissions();
+        fs::set_permissions(&theory, fs::Permissions::from_mode(0o555)).unwrap();
+        let result = save(root.path(), file(), None);
+        fs::set_permissions(&theory, original).unwrap();
+        assert!(result.unwrap_err().contains("只读"));
+    }
+}

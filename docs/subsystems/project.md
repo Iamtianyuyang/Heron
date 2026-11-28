@@ -7,7 +7,7 @@ Open and close an existing research project, validate its `project.yaml`, expose
 ## Boundaries
 
 - Only existing folders with a valid `project.yaml` open as projects. Creating a project, importing papers or repositories, editing files, and theory associations are not implemented here.
-- Project files are read-only through these commands. The commands write nothing inside a project except the transient `.heron.lock`; an ACP adapter may write through its own tools, and Heron never applies reported diffs automatically.
+- Project files are read-only through these commands, except `theory/links.yaml`: `save_links` writes that registry atomically under the project lock when the user saves associations. Other project files stay read-only; an ACP adapter may write through its own tools, and Heron never applies reported diffs automatically.
 - The application data directory is not part of the project. Recent projects live in `config.json`; the project tree hides dotfiles, VCS metadata, virtual environments, and build output.
 - The lock prevents a second Heron writer; it is not a security sandbox and does not control what a coding agent can write.
 
@@ -16,6 +16,7 @@ Open and close an existing research project, validate its `project.yaml`, expose
 - Manifest schema, fixed directories, and validation: [`parse_project_manifest`](../../crates/heron-domain/src/project.rs).
 - Open, close, tree, file reading, Git summary: [`commands/project.rs`](../../src-tauri/src/commands/project.rs).
 - Project session, lock record, recent list, and configuration persistence: [`AppState`](../../src-tauri/src/state.rs).
+- Association registry load/save and conflict checks: [`links.rs`](../../src-tauri/src/links.rs); schema and validation: [`heron-domain/links.rs`](../../crates/heron-domain/src/links.rs).
 - Command registration and development example shortcut: [`src-tauri/src/lib.rs`](../../src-tauri/src/lib.rs), [`commands/mod.rs`](../../src-tauri/src/commands/mod.rs).
 
 ## Runtime path

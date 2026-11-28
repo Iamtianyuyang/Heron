@@ -51,6 +51,8 @@ export const commands = {
 	memoryInstallPi: (options?: InvokeOptions) => __TAURI_INVOKE<string>("memory_install_pi", undefined, options),
 	memoryRecent: (limit: number | null, options?: InvokeOptions) => __TAURI_INVOKE<MemoryObservationView[]>("memory_recent", { limit }, options),
 	memorySearch: (query: string, limit: number | null, options?: InvokeOptions) => __TAURI_INVOKE<MemoryObservationView[]>("memory_search", { query, limit }, options),
+	loadLinks: (options?: InvokeOptions) => __TAURI_INVOKE<LinksView_Serialize>("load_links", undefined, options),
+	saveLinks: (file: LinksFile_Deserialize, expectedHash: string | null, options?: InvokeOptions) => __TAURI_INVOKE<LinksView_Serialize>("save_links", { file, expectedHash }, options),
 	cancelAgentAcp: (options?: InvokeOptions) => __TAURI_INVOKE<null>("cancel_agent_acp", undefined, options),
 	respondAgentPermission: (permissionId: string, optionId: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("respond_agent_permission", { permissionId, optionId }, options),
 	exportArtifact: (runId: string, name: string, options?: InvokeOptions) => __TAURI_INVOKE<string | null>("export_artifact", { runId, name }, options),
@@ -149,6 +151,28 @@ export type ArtifactView = {
 	sha256: string,
 };
 
+export type CodeAnchor = CodeAnchor_Serialize | CodeAnchor_Deserialize;
+
+export type CodeAnchor_Deserialize = {
+	path: string,
+	symbol?: string | null,
+	language?: string | null,
+	start: number,
+	end: number,
+	snippet?: string,
+	hash: string,
+};
+
+export type CodeAnchor_Serialize = {
+	path: string,
+	symbol: string | null,
+	language: string | null,
+	start: number,
+	end: number,
+	snippet: string,
+	hash: string,
+};
+
 export type CommandError = {
 	code: string,
 	message: string,
@@ -193,6 +217,66 @@ export type InputSelectionView = {
 	file_name: string,
 	sha256: string,
 	size: number | null,
+};
+
+export type Link = Link_Serialize | Link_Deserialize;
+
+export type Link_Deserialize = {
+	id: string,
+	region_id?: string | null,
+	role?: Role,
+	theory: TheoryAnchor_Deserialize,
+	code: CodeAnchor_Deserialize,
+	note?: string,
+	source?: Source,
+	review?: Review,
+	muted?: boolean,
+	created_at?: string,
+	updated_at?: string,
+};
+
+export type Link_Serialize = {
+	id: string,
+	region_id: string | null,
+	role: Role,
+	theory: TheoryAnchor_Serialize,
+	code: CodeAnchor_Serialize,
+	note: string,
+	source: Source,
+	review: Review,
+	muted: boolean,
+	created_at: string,
+	updated_at: string,
+};
+
+export type LinksFile = LinksFile_Serialize | LinksFile_Deserialize;
+
+export type LinksFile_Deserialize = {
+	schema: number,
+	regions?: Region_Deserialize[],
+	links?: Link_Deserialize[],
+};
+
+export type LinksFile_Serialize = {
+	schema: number,
+	regions: Region_Serialize[],
+	links: Link_Serialize[],
+};
+
+export type LinksView = LinksView_Serialize | LinksView_Deserialize;
+
+export type LinksView_Deserialize = {
+	path: string,
+	exists: boolean,
+	hash: string,
+	file: LinksFile_Deserialize,
+};
+
+export type LinksView_Serialize = {
+	path: string,
+	exists: boolean,
+	hash: string,
+	file: LinksFile_Serialize,
 };
 
 export type LocalAgentView = {
@@ -362,11 +446,65 @@ export type ProjectView_Serialize = {
 	missing_dirs: string[],
 };
 
+export type QuoteAnchor = QuoteAnchor_Serialize | QuoteAnchor_Deserialize;
+
+export type QuoteAnchor_Deserialize = {
+	text: string,
+	prefix?: string,
+	suffix?: string,
+	ordinal?: number,
+	hash: string,
+};
+
+export type QuoteAnchor_Serialize = {
+	text: string,
+	prefix: string,
+	suffix: string,
+	ordinal: number,
+	hash: string,
+};
+
 export type RecentProjectView = {
 	root: string,
 	name: string,
 	available: boolean,
 };
+
+export type Region = Region_Serialize | Region_Deserialize;
+
+export type RegionKind = "assumption" | "definition" | "derivation" | "objective" | "algorithm" | "experiment" | "caveat" | "other";
+
+export type Region_Deserialize = {
+	id: string,
+	parent_id?: string | null,
+	theory: TheoryRange_Deserialize,
+	kind: RegionKind,
+	label: string,
+	summary: string,
+	source: Source,
+	review: Review,
+	muted?: boolean,
+	created_at?: string,
+	updated_at?: string,
+};
+
+export type Region_Serialize = {
+	id: string,
+	parent_id: string | null,
+	theory: TheoryRange_Serialize,
+	kind: RegionKind,
+	label: string,
+	summary: string,
+	source: Source,
+	review: Review,
+	muted: boolean,
+	created_at: string,
+	updated_at: string,
+};
+
+export type Review = "draft" | "confirmed";
+
+export type Role = "implements" | "assumes" | "validates" | "caveat" | "reference";
 
 export type RunView = RunView_Serialize | RunView_Deserialize;
 
@@ -436,6 +574,8 @@ export type SettingsView_Serialize = {
 	version: string,
 };
 
+export type Source = "user" | "agent" | "import";
+
 export type SourceFile = SourceFile_Serialize | SourceFile_Deserialize;
 
 export type SourceFile_Deserialize = {
@@ -486,4 +626,34 @@ export type SymbolSummary_Serialize = {
 	end_line: number,
 	theory: SymbolLink_Serialize[],
 	validation: SymbolLink_Serialize[],
+};
+
+export type TheoryAnchor = TheoryAnchor_Serialize | TheoryAnchor_Deserialize;
+
+export type TheoryAnchor_Deserialize = {
+	path: string,
+	heading?: string[],
+	quote: QuoteAnchor_Deserialize,
+};
+
+export type TheoryAnchor_Serialize = {
+	path: string,
+	heading: string[],
+	quote: QuoteAnchor_Serialize,
+};
+
+export type TheoryRange = TheoryRange_Serialize | TheoryRange_Deserialize;
+
+export type TheoryRange_Deserialize = {
+	path: string,
+	heading?: string[],
+	start: QuoteAnchor_Deserialize,
+	end: QuoteAnchor_Deserialize,
+};
+
+export type TheoryRange_Serialize = {
+	path: string,
+	heading: string[],
+	start: QuoteAnchor_Serialize,
+	end: QuoteAnchor_Serialize,
 };

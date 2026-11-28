@@ -25,6 +25,7 @@ heron-exec = { path = "../crates/heron-exec" }
 heron-agent = { path = "../crates/heron-agent" }
 heron-network = { path = "../crates/heron-network" }
 base64 = "0.22"
+sha2 = "0.10"
 tauri-plugin-single-instance = "2"
 tauri-plugin-dialog = "2"
 tempfile = "3"

@@ -1,0 +1,451 @@
+use std::collections::HashSet;
+
+use serde::{Deserialize, Serialize};
+
+use crate::paths::is_safe_relative;
+
+pub const LINKS_SCHEMA: u32 = 1;
+pub const LINKS_PATH: &str = "theory/links.yaml";
+const MAX_QUOTE_TEXT: usize = 8192;
+const MAX_CONTEXT: usize = 256;
+const MAX_SNIPPET: usize = 4096;
+const MAX_NOTE: usize = 4096;
+const MAX_LABEL: usize = 200;
+const MAX_SUMMARY: usize = 2000;
+const MAX_ID: usize = 128;
+
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct LinksFile {
+    pub schema: u32,
+    #[serde(default)]
+    pub regions: Vec<Region>,
+    #[serde(default)]
+    pub links: Vec<Link>,
+}
+
+impl Default for LinksFile {
+    fn default() -> Self {
+        Self {
+            schema: LINKS_SCHEMA,
+            regions: Vec::new(),
+            links: Vec::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Region {
+    pub id: String,
+    #[serde(default)]
+    pub parent_id: Option<String>,
+    pub theory: TheoryRange,
+    pub kind: RegionKind,
+    pub label: String,
+    pub summary: String,
+    pub source: Source,
+    pub review: Review,
+    #[serde(default)]
+    pub muted: bool,
+    #[serde(default)]
+    pub created_at: String,
+    #[serde(default)]
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct TheoryRange {
+    pub path: String,
+    #[serde(default)]
+    pub heading: Vec<String>,
+    pub start: QuoteAnchor,
+    pub end: QuoteAnchor,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Link {
+    pub id: String,
+    #[serde(default)]
+    pub region_id: Option<String>,
+    #[serde(default)]
+    pub role: Role,
+    pub theory: TheoryAnchor,
+    pub code: CodeAnchor,
+    #[serde(default)]
+    pub note: String,
+    #[serde(default)]
+    pub source: Source,
+    #[serde(default)]
+    pub review: Review,
+    #[serde(default)]
+    pub muted: bool,
+    #[serde(default)]
+    pub created_at: String,
+    #[serde(default)]
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct TheoryAnchor {
+    pub path: String,
+    #[serde(default)]
+    pub heading: Vec<String>,
+    pub quote: QuoteAnchor,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct QuoteAnchor {
+    pub text: String,
+    #[serde(default)]
+    pub prefix: String,
+    #[serde(default)]
+    pub suffix: String,
+    #[serde(default = "default_ordinal")]
+    pub ordinal: u32,
+    pub hash: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct CodeAnchor {
+    pub path: String,
+    #[serde(default)]
+    pub symbol: Option<String>,
+    #[serde(default)]
+    pub language: Option<String>,
+    pub start: u32,
+    pub end: u32,
+    #[serde(default)]
+    pub snippet: String,
+    pub hash: String,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, specta::Type, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum RegionKind {
+    Assumption,
+    Definition,
+    Derivation,
+    Objective,
+    Algorithm,
+    Experiment,
+    Caveat,
+    Other,
+}
+
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, specta::Type, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Role {
+    #[default]
+    Implements,
+    Assumes,
+    Validates,
+    Caveat,
+    Reference,
+}
+
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, specta::Type, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Source {
+    #[default]
+    User,
+    Agent,
+    Import,
+}
+
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, specta::Type, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Review {
+    Draft,
+    #[default]
+    Confirmed,
+}
+
+fn default_ordinal() -> u32 {
+    1
+}
+
+impl Role {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Implements => "implements",
+            Self::Assumes => "assumes",
+            Self::Validates => "validates",
+            Self::Caveat => "caveat",
+            Self::Reference => "reference",
+        }
+    }
+}
+
+impl LinksFile {
+    pub fn sort(&mut self) {
+        self.regions.sort_by(|left, right| {
+            left.theory
+                .path
+                .cmp(&right.theory.path)
+                .then_with(|| left.theory.heading.cmp(&right.theory.heading))
+                .then_with(|| left.theory.start.text.cmp(&right.theory.start.text))
+                .then_with(|| left.id.cmp(&right.id))
+        });
+        self.links.sort_by(|left, right| {
+            left.theory
+                .path
+                .cmp(&right.theory.path)
+                .then_with(|| left.theory.heading.cmp(&right.theory.heading))
+                .then_with(|| left.code.path.cmp(&right.code.path))
+                .then_with(|| left.code.start.cmp(&right.code.start))
+                .then_with(|| left.id.cmp(&right.id))
+        });
+    }
+
+    pub fn validate(&self) -> Result<(), String> {
+        if self.schema != LINKS_SCHEMA {
+            return Err(format!(
+                "unsupported theory/links.yaml schema {}, expected {LINKS_SCHEMA}",
+                self.schema
+            ));
+        }
+        if self.regions.len() > 10_000 || self.links.len() > 100_000 {
+            return Err("theory/links.yaml is too large".to_string());
+        }
+        let mut region_ids = HashSet::new();
+        for region in &self.regions {
+            if !valid_id(&region.id) {
+                return Err(format!("invalid region id `{}`", region.id));
+            }
+            if !region_ids.insert(region.id.as_str()) {
+                return Err(format!("duplicate region id `{}`", region.id));
+            }
+            if !theory_path(&region.theory.path) {
+                return Err(format!("region `{}` has an invalid theory path", region.id));
+            }
+            validate_quote(&region.theory.start, &region.id)?;
+            validate_quote(&region.theory.end, &region.id)?;
+            validate_text("region label", &region.label, MAX_LABEL)?;
+            validate_text("region summary", &region.summary, MAX_SUMMARY)?;
+        }
+        for region in &self.regions {
+            if let Some(parent) = &region.parent_id {
+                if parent == &region.id {
+                    return Err(format!("region `{}` cannot be its own parent", region.id));
+                }
+                if !region_ids.contains(parent.as_str()) {
+                    return Err(format!(
+                        "region `{}` references missing parent `{parent}`",
+                        region.id
+                    ));
+                }
+            }
+            let mut seen = HashSet::new();
+            let mut current = region.parent_id.as_deref();
+            while let Some(id) = current {
+                if !seen.insert(id) {
+                    return Err(format!("region `{}` has a parent cycle", region.id));
+                }
+                current = self
+                    .regions
+                    .iter()
+                    .find(|candidate| candidate.id == id)
+                    .and_then(|candidate| candidate.parent_id.as_deref());
+            }
+        }
+
+        let mut link_ids = HashSet::new();
+        let mut edges = HashSet::new();
+        for link in &self.links {
+            if !valid_id(&link.id) {
+                return Err(format!("invalid link id `{}`", link.id));
+            }
+            if !link_ids.insert(link.id.as_str()) {
+                return Err(format!("duplicate link id `{}`", link.id));
+            }
+            if let Some(region_id) = &link.region_id {
+                if !region_ids.contains(region_id.as_str()) {
+                    return Err(format!(
+                        "link `{}` references missing region `{region_id}`",
+                        link.id
+                    ));
+                }
+            }
+            if !theory_path(&link.theory.path) {
+                return Err(format!("link `{}` has an invalid theory path", link.id));
+            }
+            if !code_path(&link.code.path) {
+                return Err(format!("link `{}` has an invalid code path", link.id));
+            }
+            validate_quote(&link.theory.quote, &link.id)?;
+            validate_code(&link.code, &link.id)?;
+            validate_text("link note", &link.note, MAX_NOTE)?;
+            let edge = format!(
+                "{}|{}|{}|{}|{}",
+                link.theory.path,
+                link.theory.quote.hash,
+                link.code.path,
+                link.code.hash,
+                link.role.as_str()
+            );
+            if !edges.insert(edge) {
+                return Err(format!("duplicate association `{}`", link.id));
+            }
+        }
+        Ok(())
+    }
+}
+
+pub fn parse_links(text: &str) -> Result<LinksFile, String> {
+    let file: LinksFile = serde_norway::from_str(text)
+        .map_err(|error| format!("invalid theory/links.yaml: {error}"))?;
+    file.validate()?;
+    Ok(file)
+}
+
+pub fn links_yaml(file: &LinksFile) -> Result<String, String> {
+    let mut file = file.clone();
+    file.validate()?;
+    file.sort();
+    serde_norway::to_string(&file)
+        .map_err(|error| format!("cannot write theory/links.yaml: {error}"))
+}
+
+fn valid_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= MAX_ID
+        && id.chars().all(|character| {
+            character.is_ascii_alphanumeric() || matches!(character, '_' | '-' | '.')
+        })
+}
+
+fn theory_path(path: &str) -> bool {
+    is_safe_relative(path) && path.starts_with("theory/") && path.ends_with(".md")
+}
+
+fn code_path(path: &str) -> bool {
+    is_safe_relative(path) && path.starts_with("code/")
+}
+
+fn validate_quote(quote: &QuoteAnchor, owner: &str) -> Result<(), String> {
+    validate_text("quote text", &quote.text, MAX_QUOTE_TEXT)?;
+    validate_text("quote prefix", &quote.prefix, MAX_CONTEXT)?;
+    validate_text("quote suffix", &quote.suffix, MAX_CONTEXT)?;
+    if quote.ordinal == 0 {
+        return Err(format!("`{owner}` has ordinal 0"));
+    }
+    if !quote.hash.starts_with("sha256:") || quote.hash.len() <= 7 {
+        return Err(format!("`{owner}` has an invalid quote hash"));
+    }
+    Ok(())
+}
+
+fn validate_code(code: &CodeAnchor, owner: &str) -> Result<(), String> {
+    if code.start == 0 || code.end < code.start {
+        return Err(format!("`{owner}` has an invalid code range"));
+    }
+    validate_text("code snippet", &code.snippet, MAX_SNIPPET)?;
+    if !code.hash.starts_with("sha256:") || code.hash.len() <= 7 {
+        return Err(format!("`{owner}` has an invalid code hash"));
+    }
+    if let Some(symbol) = &code.symbol {
+        validate_text("code symbol", symbol, 512)?;
+    }
+    Ok(())
+}
+
+fn validate_text(label: &str, value: &str, limit: usize) -> Result<(), String> {
+    if value.len() > limit {
+        return Err(format!("{label} exceeds {limit} bytes"));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const YAML: &str = r#"
+schema: 1
+regions:
+  - id: reg_one
+    theory:
+      path: theory/ddpm.md
+      heading: ["4. Training"]
+      start:
+        text: "start"
+        hash: "sha256:aaaa"
+      end:
+        text: "end"
+        hash: "sha256:bbbb"
+    kind: objective
+    label: "Loss"
+    summary: "Noise prediction"
+    source: user
+    review: confirmed
+links:
+  - id: lnk_one
+    region_id: reg_one
+    theory:
+      path: theory/ddpm.md
+      quote:
+        text: "noise prediction"
+        hash: "sha256:cccc"
+    code:
+      path: code/ddpm.py
+      start: 10
+      end: 12
+      hash: "sha256:dddd"
+"#;
+
+    #[test]
+    fn parses_and_round_trips_a_links_file() {
+        let file = parse_links(YAML).unwrap();
+        assert_eq!(file.regions.len(), 1);
+        assert_eq!(file.links[0].role, Role::Implements);
+        assert_eq!(file.links[0].review, Review::Confirmed);
+        let text = links_yaml(&file).unwrap();
+        let reparsed = parse_links(&text).unwrap();
+        assert_eq!(reparsed, file);
+    }
+
+    #[test]
+    fn rejects_escaping_paths_and_duplicate_edges() {
+        let mut file = parse_links(YAML).unwrap();
+        file.links[0].code.path = "../outside.py".to_string();
+        assert!(file.validate().is_err());
+
+        let mut file = parse_links(YAML).unwrap();
+        let mut duplicate = file.links[0].clone();
+        duplicate.id = "lnk_two".to_string();
+        file.links.push(duplicate);
+        assert!(file.validate().is_err());
+    }
+
+    #[test]
+    fn rejects_missing_parents_and_cycles() {
+        let mut file = parse_links(YAML).unwrap();
+        file.regions[0].parent_id = Some("missing".to_string());
+        assert!(file.validate().is_err());
+
+        let mut file = parse_links(YAML).unwrap();
+        let mut parent = file.regions[0].clone();
+        parent.id = "reg_parent".to_string();
+        file.regions[0].parent_id = Some(parent.id.clone());
+        parent.parent_id = Some("reg_one".to_string());
+        file.regions.push(parent);
+        assert!(file.validate().is_err());
+    }
+
+    #[test]
+    fn rejects_unsupported_schema_and_invalid_ids() {
+        let mut file = parse_links(YAML).unwrap();
+        file.schema = 2;
+        assert!(file.validate().is_err());
+
+        let mut file = parse_links(YAML).unwrap();
+        file.links[0].id = "bad id".to_string();
+        assert!(file.validate().is_err());
+    }
+}

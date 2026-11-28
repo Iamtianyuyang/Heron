@@ -1,8 +1,8 @@
 # Theory and code binding
 
-> Status: approved design (2026-11-29). Not implemented yet. Current projects can
-> only express one-way Markdown links from theory files into `code/`; Heron does
-> not persist bidirectional associations or regions today.
+> Status: schema and project storage implemented (2026-11-29); quote resolution,
+> the reading UI, and AI assistance are not wired yet. The existing docs reader
+> still displays only Markdown links from theory files into `code/`.
 
 ## Responsibilities
 
@@ -39,6 +39,13 @@ confirms them.
   with an atomic write. A read-only project allows viewing associations but
   disables creating or editing them.
 
+## Source of truth
+
+- Registry schema, validation, canonical YAML: [`links.rs`](../../crates/heron-domain/src/links.rs).
+- Project file load, atomic save, conflict detection: [`links.rs`](../../src-tauri/src/links.rs).
+- Commands and registration: [`commands/mod.rs`](../../src-tauri/src/commands/mod.rs), [`lib.rs`](../../src-tauri/src/lib.rs).
+- Existing Markdown link reader: [`markdown.ts`](../../frontend/src/lib/markdown.ts), [`TheoryPanel.vue`](../../frontend/src/panels/TheoryPanel.vue).
+
 ## File format
 
 `theory/links.yaml` is the single registry. It is readable, diffable, and travels
@@ -54,13 +61,13 @@ regions:
       path: theory/ddpm.md
       heading: ["4. 训练目标"]
       start:
-        quote: "DDPM 通常采用噪声预测"
+        text: "DDPM 通常采用噪声预测"
         prefix: "4.2 训练目标"
         suffix: ""
         ordinal: 1
         hash: "sha256:..."
       end:
-        quote: "并在实践中能够取得良好的生成效果。"
+        text: "并在实践中能够取得良好的生成效果。"
         prefix: ""
         suffix: "4.3"
         ordinal: 1
@@ -194,8 +201,8 @@ If no agent is configured, the actions are disabled with a clear explanation.
   lock.
 - Before writing, Heron re-reads the file and compares its hash with the loaded
   version. An external change is a conflict, not an overwrite.
-- Unknown fields and a future schema are not silently discarded; an unsupported
-  schema blocks writes with an upgrade message.
+- Unknown fields and a future schema are rejected with an error rather than
+  silently discarded; an unsupported schema blocks writes with an upgrade message.
 - The YAML writer produces canonical output. Hand-written comments may be
   reformatted; the registry is primarily edited through Heron.
 - A read-only project keeps the file readable for associations but disables
@@ -226,9 +233,16 @@ feature.
 
 ## Verification
 
-Planned tests:
+Implemented storage tests (`cargo test -p heron-domain`, `cargo test -p heron-desktop`):
 
-- Schema round-trip, unknown-field preservation, unsupported schema rejection.
+- Schema round-trip, unsupported schema, invalid IDs, duplicate edges and IDs.
+- Missing parents and parent cycles; path confinement and quote/code limits.
+- Atomic save, conflict detection, removed-file conflict, read-only project.
+- Invalid YAML leaves the existing file untouched.
+
+Still planned:
+
+- Schema round-trip, unknown-field rejection, unsupported schema rejection.
 - Nested region containment and partial-overlap rejection.
 - Path confinement, size limits, duplicate edges, stable ordering.
 - Quote resolution: exact, repeated text, prefix/suffix disambiguation, changed
@@ -241,8 +255,10 @@ Planned tests:
 
 ## Open questions
 
-- Choose the YAML crate (`serde_yaml_ng` is the current candidate); decide whether
-  comment loss is acceptable.
+- Comment loss on canonical YAML rewrites is accepted for schema 1; revisit only
+  if users need durable comments in the registry.
+- The project code symbol index is not wired to `code/` yet; the current
+  `heron-index` command serves plugin symbols.
 - Add project-level C-family symbol indexing or keep non-Python anchors on
   range/snippet only.
 - Import existing Markdown links and docstring `Theory:` references as `draft`

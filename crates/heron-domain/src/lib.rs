@@ -1,4 +1,5 @@
 pub mod discovery;
+pub mod links;
 pub mod manifest;
 pub mod parameters;
 pub mod paths;
@@ -6,6 +7,10 @@ pub mod project;
 pub mod protocol;
 
 pub use discovery::{discover_plugins, DiscoveredPlugin, DiscoveryReport, PluginLoadError};
+pub use links::{
+    links_yaml, parse_links, CodeAnchor, Link, LinksFile, QuoteAnchor, Region, RegionKind, Review,
+    Role, Source, TheoryAnchor, TheoryRange, LINKS_PATH, LINKS_SCHEMA,
+};
 pub use manifest::{
     CheckOp, CheckSpec, OutputSpec, PluginManifest, Runner, Science, ValidationIssue,
     ValidationSpec, DEFAULT_TIMEOUT_SECONDS, SUPPORTED_SCHEMA_VERSION,
