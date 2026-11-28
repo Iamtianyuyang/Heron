@@ -1,0 +1,125 @@
+# Memory
+
+> Status: adopted design for the Pi coding-agent integration. Not implemented yet.
+> The current behavior is unchanged: Heron keeps the conversation in WebView local
+> storage and each agent turn starts with a fresh session.
+
+## Responsibilities
+
+Provide cross-agent long-term memory for coding agents running inside an open Heron
+project, so the user does not have to re-explain project decisions after switching
+agents or restarting the app. Engram owns capture, storage, retrieval, and injection;
+Heron owns the project session, the transcript, and Pi process continuity.
+
+## Decision
+
+Use [Engram](https://github.com/Gentleman-Programming/engram) (MIT, v3.7.x) as the
+memory engine instead of a purpose-built layer or a heavier framework.
+
+- Engram is one Go binary (about 8.5 MB) with SQLite + FTS5, a local HTTP API, and an
+  official Pi package (`gentle-engram`). It ships Windows amd64/arm64 builds and needs
+  no Python, Bun, Docker, or vector database.
+- Its per-repository memory is shared by every wired agent (Pi, Claude Code, Codex,
+  Kimi, Cursor, and others), which is the cross-agent requirement.
+- The rejected alternatives: Hindsight has stronger automatic semantic memory but
+  needs a Python daemon, uv, embedded PostgreSQL, and an LLM for extraction;
+  claude-mem's Pi automatic capture is source-verified only for Pi 1.0.2/1.0.4 while
+  this machine runs Pi 1.6.1; Basic Memory is AGPL-3.0 and Serena is GPL-3.0, and
+  Heron declares no license today.
+
+## Boundaries
+
+- Engram memory is not project data. Its SQLite database lives in `~/.engram`
+  (`ENGRAM_DATA_DIR` overrides it); project files remain the source of truth for
+  theory, code, experiments, and research notes.
+- Heron does not implement its own fact extraction, does not maintain a second
+  `memory.md`, and does not inject a second memory message. The Pi package injects
+  the Memory Protocol at `before_agent_start` and captures prompts and session events.
+- Pi conversation continuity is a separate concern: the Pi RPC session and its
+  project-owned session files under `.heron/agent/pi/` keep the current conversation;
+  Engram keeps long-term, cross-session memory.
+- Enabling memory writes outside the project: the Pi package is installed into
+  Pi's settings and skills directory (`~/.pi/agent` by default). Heron must present
+  this as an explicit user action, never as a silent side effect of opening a project.
+- Engram memory is curated, not a transcript sink: the agent saves decisions and
+  session summaries and searches before repeating work. Retrieval is lexical
+  (SQLite FTS5); it is not semantic embedding search or a knowledge graph.
+- Engram Cloud is not used by default. The local SQLite database is authoritative;
+  Git Sync and Cloud are optional, user-configured features.
+
+## Runtime path (planned)
+
+1. Detect the `engram` executable and a local server. `engram serve [port]` listens on
+   `127.0.0.1:7437` by default; `GET /health` reports local service health. The shared
+   daemon is managed with `engram run -d`, `engram ps`, `engram stop`, and diagnosed
+   with `engram doctor`.
+2. Install the Pi integration with `engram setup pi`, which pins
+   `npm:gentle-engram@0.8.0` in Pi's settings and adds the companion skill. Pi loads
+   the extension in print, json, and rpc modes; it injects the Memory Protocol,
+   registers the native `mem_*` tools, captures the conversation, and recovers after
+   compaction. Pi 0.99+ has built-in MCP, but Pi uses the native tools instead of an
+   Engram MCP entry.
+3. Project resolution follows Engram's order: explicit project, then
+   `ENGRAM_PROJECT`, then working-directory detection. Heron already starts every
+   agent session with the project root as the working directory, so the open project
+   maps to the Engram project without a separate identifier.
+4. Heron surfaces memory status (binary, server, Pi package) and offers a
+   user-initiated enable action. A later slice may read the HTTP API for status or a
+   memory view; the first slice does not need it to make Pi memory work.
+
+## State and contracts
+
+- Heron stores no memory content. It may store the detected binary path, server
+  health, Pi package presence, and the enabled flag in application settings.
+- Engram's SQLite schema and HTTP API are Engram's contract. Heron must not open or
+  write `engram.db` directly and must not depend on table names.
+- The memory identity is the Engram project resolved from the project root; switching
+  Heron projects must not merge memories, and renaming a project must follow Engram's
+  explicit `engram init` guidance rather than silently rewriting history.
+- When Engram is unavailable, Pi still runs normally. Memory tools fail honestly and
+  the UI reports memory as unavailable; no mock memory is shown.
+
+## Failure behavior
+
+- Missing binary, stopped server, or missing Pi package disables memory for the
+  session with an actionable status; it does not block the Agent panel or a turn.
+- A background capture failure is reported by the Pi package as a warning and does not
+  interrupt the agent. Heron must not present a failed capture as saved memory.
+- Heron does not auto-restart a shared Engram server: one daemon can serve other
+  agents, and stopping or restarting it is an explicit user action.
+- A version mismatch between the binary, the server, and the Pi package is surfaced
+  with `engram doctor` guidance; Heron does not silently upgrade any of them.
+
+## Verification
+
+Not run yet; the following is the planned acceptance check for the implementation.
+
+- Unit coverage for whatever status parsing Heron adds; no test may assume a live
+  Engram installation.
+- Real Pi session in the desktop window: turn one saves a project decision, a new Pi
+  session in the same project recalls it, and the reply demonstrates the recalled
+  fact rather than repeating the prompt.
+- Cross-agent check: the same memory is retrievable from a second wired agent (for
+  example Kimi via `engram setup kimi`), proving the memory is shared and not stored
+  in Pi's session.
+- Restart the app and the Engram server independently; memory persists across the app
+  restart, and an intentionally stopped server produces the honest unavailable state.
+- Run the same check on Windows with the released `engram.exe` and `engram setup pi`,
+  because this document was written from Linux research.
+
+## Open questions
+
+- Bundle `engram.exe` as a Tauri sidecar, or require a user install and only detect it.
+- Read or edit memory through Engram's HTTP API in Heron, or keep Heron to status and
+  setup only.
+- Whether to export or Git-sync memory with the project, and whether `.heron/` should
+  also hold a portable memory export.
+- Whether the first implementation enables only Pi or also the other wired agents.
+
+## References
+
+- [Engram repository](https://github.com/Gentleman-Programming/engram) and
+  [DOCS.md](https://github.com/Gentleman-Programming/engram/blob/main/DOCS.md).
+- [Pi package](https://github.com/Gentleman-Programming/engram/tree/main/plugin/pi)
+  and [agent setup](https://github.com/Gentleman-Programming/engram/blob/main/docs/AGENT-SETUP.md).
+- [Agent](agent.md) for the Pi session and RPC work.

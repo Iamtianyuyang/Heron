@@ -10,6 +10,7 @@ These pages describe current backend responsibilities, runtime paths, state, and
 | Run lifecycle, Runner contract, cancellation, validation | [Execution](execution.md) |
 | SQLite records, migrations, revisions, hashes, artifacts | [Storage](storage.md) |
 | Local CLI and ACP agent integration | [Agent](agent.md) |
+| Cross-agent long-term memory through Engram | [Memory](memory.md) |
 | Go network sidecar, market search, skill library | [Network](network.md) |
 | Tauri shell, command registration, state, settings, close behavior | [Desktop shell](desktop-shell.md) |
 

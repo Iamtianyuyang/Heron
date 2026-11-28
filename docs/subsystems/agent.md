@@ -120,3 +120,4 @@ Run the user's locally configured coding agent from the desktop shell through on
 - [Desktop shell](desktop-shell.md)
 - [Workspace project](project.md)
 - [Plugins](plugins.md)
+- [Memory](memory.md)
