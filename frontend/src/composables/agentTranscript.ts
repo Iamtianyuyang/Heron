@@ -2,9 +2,12 @@ import type { AgentChange, AgentResult, PermissionRequest } from "../lib/types";
 
 export type AgentToolStatus =
   | "requested"
+  | "running"
   | "approval"
   | "approved"
   | "denied"
+  | "done"
+  | "error"
   | "changed";
 
 export interface AgentTextBlock {
@@ -22,6 +25,7 @@ export type AgentPermissionDecision = "allowed" | "rejected" | null;
 
 export interface AgentToolBlock {
   type: "tool";
+  id?: string;
   name: string;
   status: AgentToolStatus;
   decision: AgentPermissionDecision;
@@ -225,6 +229,73 @@ export function appendNotice(
     error: forceError || ERROR_NOTICE.test(text),
   });
   turn.notices.push(text);
+}
+
+export interface AgentToolEvent {
+  id: string;
+  name: string;
+  status: "running" | "done" | "error";
+  input: string;
+  output: string;
+  error: string;
+}
+
+export function parseToolEvent(value: string): AgentToolEvent | null {
+  try {
+    const data = JSON.parse(value) as Record<string, unknown>;
+    if (typeof data.name !== "string" || typeof data.status !== "string") {
+      return null;
+    }
+    if (data.status !== "running" && data.status !== "done" && data.status !== "error") {
+      return null;
+    }
+    const text = (field: unknown) => (typeof field === "string" ? field : "");
+    return {
+      id: text(data.id),
+      name: data.name,
+      status: data.status,
+      input: text(data.input),
+      output: text(data.output),
+      error: text(data.error),
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function applyToolEvent(turn: AgentTurn, event: AgentToolEvent): void {
+  const name = event.name.trim() || "工具调用";
+  let block =
+    (event.id
+      ? turn.blocks.find(
+          (item): item is AgentToolBlock =>
+            item.type === "tool" && item.id === event.id,
+        )
+      : undefined) ?? null;
+  if (!block) {
+    block = toolBlock(name);
+    turn.blocks.push(block);
+  }
+  if (event.id) {
+    block.id = event.id;
+  }
+  block.name = name;
+  block.events += 1;
+  block.status =
+    event.status === "error"
+      ? "error"
+      : event.status === "done"
+        ? "done"
+        : "running";
+  if (event.input && event.input !== "null") {
+    block.input = event.input;
+  }
+  if (event.output) {
+    block.output = event.output;
+  }
+  if (event.error) {
+    block.error = event.error;
+  }
 }
 
 export function applyPermission(

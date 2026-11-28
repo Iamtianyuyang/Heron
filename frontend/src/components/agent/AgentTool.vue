@@ -18,12 +18,18 @@ const selectedChange = ref(0);
 
 const status = computed(() => {
   switch (props.block.status) {
+    case "running":
+      return { label: "执行中", tone: "accent" };
     case "approval":
       return { label: "等待授权", tone: "warn" };
     case "approved":
       return { label: "已授权", tone: "accent" };
     case "denied":
       return { label: "已拒绝", tone: "danger" };
+    case "done":
+      return { label: "已完成", tone: "quiet" };
+    case "error":
+      return { label: "失败", tone: "danger" };
     case "changed":
       return { label: "提议修改", tone: "accent" };
     default:
@@ -49,7 +55,12 @@ watch(
 watch(
   () => props.block.status,
   (value) => {
-    if (value === "approval" || value === "changed" || value === "denied") {
+    if (
+      value === "approval" ||
+      value === "changed" ||
+      value === "denied" ||
+      value === "error"
+    ) {
       open.value = true;
     }
   },
@@ -118,11 +129,11 @@ watch(
           <dt>参数</dt>
           <dd><pre>{{ block.input }}</pre></dd>
         </template>
-        <template v-if="block.output !== null">
+        <template v-if="block.output">
           <dt>输出</dt>
           <dd><pre>{{ block.output }}</pre></dd>
         </template>
-        <template v-if="block.error !== null">
+        <template v-if="block.error">
           <dt>错误</dt>
           <dd class="is-error">{{ block.error }}</dd>
         </template>

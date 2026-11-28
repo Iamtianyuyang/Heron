@@ -44,6 +44,7 @@ export const commands = {
 	runAgentAcp: (pluginId: string | null, prompt: string, onEvent: Channel<AgentEvent>, options?: InvokeOptions) => __TAURI_INVOKE<AgentAcpView_Serialize>("run_agent_acp", { pluginId, prompt, onEvent }, options),
 	runProjectAgentAcp: (prompt: string, onEvent: Channel<AgentEvent>, options?: InvokeOptions) => __TAURI_INVOKE<AgentAcpView_Serialize>("run_project_agent_acp", { prompt, onEvent }, options),
 	runProjectAgent: (prompt: string, onEvent: Channel<AgentEvent>, options?: InvokeOptions) => __TAURI_INVOKE<AgentAcpView_Serialize>("run_project_agent", { prompt, onEvent }, options),
+	resetAgentSession: (options?: InvokeOptions) => __TAURI_INVOKE<boolean>("reset_agent_session", undefined, options),
 	cancelAgentAcp: (options?: InvokeOptions) => __TAURI_INVOKE<null>("cancel_agent_acp", undefined, options),
 	respondAgentPermission: (permissionId: string, optionId: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("respond_agent_permission", { permissionId, optionId }, options),
 	exportArtifact: (runId: string, name: string, options?: InvokeOptions) => __TAURI_INVOKE<string | null>("export_artifact", { runId, name }, options),

@@ -1,8 +1,8 @@
 # Memory
 
-> Status: adopted design for the Pi coding-agent integration. Not implemented yet.
-> The current behavior is unchanged: Heron keeps the conversation in WebView local
-> storage and each agent turn starts with a fresh session.
+> Status: adopted design, verified manually on one Linux machine. Heron does not yet
+> detect, install, or surface Engram; the integration currently depends on a user
+> install of the `engram` binary and the `gentle-engram` Pi package.
 
 ## Responsibilities
 
@@ -92,20 +92,23 @@ memory engine instead of a purpose-built layer or a heavier framework.
 
 ## Verification
 
-Not run yet; the following is the planned acceptance check for the implementation.
+Manual spike on 2026-11-28 (Linux, Pi 1.6.1, `engram` 3.7.2,
+`gentle-engram@0.8.0`):
 
-- Unit coverage for whatever status parsing Heron adds; no test may assume a live
-  Engram installation.
-- Real Pi session in the desktop window: turn one saves a project decision, a new Pi
-  session in the same project recalls it, and the reply demonstrates the recalled
-  fact rather than repeating the prompt.
-- Cross-agent check: the same memory is retrievable from a second wired agent (for
-  example Kimi via `engram setup kimi`), proving the memory is shared and not stored
-  in Pi's session.
-- Restart the app and the Engram server independently; memory persists across the app
-  restart, and an intentionally stopped server produces the honest unavailable state.
-- Run the same check on Windows with the released `engram.exe` and `engram setup pi`,
-  because this document was written from Linux research.
+- `engram doctor` returned 10 ok checks; `engram run -d` served
+  `127.0.0.1:7437`, and `engram save` / `engram search` round-tripped a memory.
+- In a real Pi session, the extension called `mem_current_project`, `mem_save`, and
+  `mem_search`; a new Pi process in the same project recalled the saved decision.
+- Inside the Heron desktop window with a real Pi turn, the tool card showed the real
+  `bash` arguments and output. After `清空对话` deleted `.heron/agent/pi`, a new Pi
+  session still quoted both stored memories, proving long-term memory is independent
+  of Pi's session file.
+- The reply also separated the current project's memory from the `engram-spike`
+  project, confirming project-scoped recall.
+
+Still open: Windows verification with the released `engram.exe`; a second wired agent
+(for example Kimi via `engram setup kimi`); Heron-side status, install, and an honest
+unavailable state; and a `probe_agent` path that does not create a Pi session.
 
 ## Open questions
 

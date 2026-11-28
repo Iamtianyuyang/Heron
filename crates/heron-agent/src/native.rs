@@ -21,7 +21,6 @@ struct CodexState {
     stop_reason: Option<String>,
     failure: Option<String>,
     tool_items: HashSet<String>,
-    pi_message_len: usize,
     claude_message_len: usize,
 }
 
@@ -47,7 +46,7 @@ fn run_blocking(
     let definition = request.runtime.def();
     if !matches!(
         definition.stream,
-        StreamFormat::Codex | StreamFormat::Claude | StreamFormat::Pi
+        StreamFormat::Codex | StreamFormat::Claude
     ) {
         return Err(format!("运行时 {} 不是本地流", definition.id));
     }
@@ -91,7 +90,6 @@ fn run_blocking(
             }
             let parsed = match stream {
                 StreamFormat::Claude => handle_claude_line(&line, &reader_state, &reader_events),
-                StreamFormat::Pi => handle_pi_line(&line, &reader_state, &reader_events),
                 _ => handle_line(&line, &reader_state, &reader_events),
             };
             if let Err(error) = parsed {
@@ -179,13 +177,6 @@ pub(crate) fn claude_plan(request: &SessionRequest) -> Result<LaunchPlan, String
     })
 }
 
-pub(crate) fn pi_plan(request: &SessionRequest) -> Result<LaunchPlan, String> {
-    Ok(LaunchPlan {
-        program: request.program.clone(),
-        args: pi_args(request),
-    })
-}
-
 fn claude_args(request: &SessionRequest, claude_partial: bool) -> Vec<String> {
     let mut args = vec![
         "-p".into(),
@@ -211,19 +202,6 @@ fn claude_args(request: &SessionRequest, claude_partial: bool) -> Vec<String> {
             args.push("plan".into());
         }
         crate::PermissionPolicy::Ask => {}
-    }
-    args
-}
-
-fn pi_args(request: &SessionRequest) -> Vec<String> {
-    let mut args = vec!["-p".into(), "--mode".into(), "json".into()];
-    args.extend(request.args.iter().cloned());
-    if let Some(model) = request.model.as_deref() {
-        args.push("--model".into());
-        args.push(model.to_string());
-    }
-    if request.permission == crate::PermissionPolicy::ReadOnly {
-        args.push("--no-tools".into());
     }
     args
 }
@@ -396,145 +374,6 @@ fn handle_claude_line(
                     }
                     state.stop_reason = Some("completed".to_string());
                 }
-            }
-        }
-        _ => {}
-    }
-    Ok(())
-}
-
-fn handle_pi_line(
-    line: &str,
-    state: &Arc<Mutex<CodexState>>,
-    on_event: &EventCallback,
-) -> Result<(), String> {
-    let value: serde_json::Value = serde_json::from_str(line).map_err(|error| error.to_string())?;
-    match value.get("type").and_then(|value| value.as_str()) {
-        Some("message_start") => {
-            if let Ok(mut state) = state.lock() {
-                state.pi_message_len = 0;
-            }
-        }
-        Some("message_update") => {
-            let Some(event) = value.get("assistantMessageEvent") else {
-                return Ok(());
-            };
-            if event.get("type").and_then(|value| value.as_str()) != Some("text_delta") {
-                return Ok(());
-            }
-            let delta = event
-                .get("delta")
-                .and_then(|value| value.as_str())
-                .unwrap_or_default();
-            if delta.is_empty() {
-                return Ok(());
-            }
-            let rendered = {
-                let mut state = state.lock().map_err(|_| "状态锁已损坏")?;
-                let boundary = state.pi_message_len == 0
-                    && !state.text.is_empty()
-                    && !state.text.ends_with('\n')
-                    && !delta.starts_with('\n');
-                let rendered = if boundary {
-                    format!("\n{delta}")
-                } else {
-                    delta.to_string()
-                };
-                state.text.push_str(&rendered);
-                state.pi_message_len += delta.len();
-                rendered
-            };
-            on_event("text", &rendered);
-        }
-        Some("message_end") => {
-            let Some(message) = value.get("message") else {
-                return Ok(());
-            };
-            if message.get("role").and_then(|value| value.as_str()) != Some("assistant") {
-                return Ok(());
-            }
-            let Some(blocks) = message.get("content").and_then(|value| value.as_array()) else {
-                return Ok(());
-            };
-            let mut full_text = String::new();
-            let mut tools = Vec::new();
-            for block in blocks {
-                match block.get("type").and_then(|value| value.as_str()) {
-                    Some("text") => {
-                        full_text.push_str(
-                            block
-                                .get("text")
-                                .and_then(|value| value.as_str())
-                                .unwrap_or_default(),
-                        );
-                    }
-                    Some("toolCall") | Some("tool_use") | Some("toolUse") => {
-                        let name = block
-                            .get("name")
-                            .and_then(|value| value.as_str())
-                            .unwrap_or("tool");
-                        tools.push(format!("agent 请求执行工具调用（{name}）"));
-                    }
-                    _ => {}
-                }
-            }
-            let (text, notices) = {
-                let mut state = state.lock().map_err(|_| "状态锁已损坏")?;
-                let streamed = state.pi_message_len;
-                let suffix = if full_text.len() > streamed {
-                    full_text.get(streamed..).unwrap_or_default().to_string()
-                } else {
-                    String::new()
-                };
-                let rendered = if !suffix.is_empty() {
-                    let boundary = streamed == 0
-                        && !state.text.is_empty()
-                        && !state.text.ends_with('\n')
-                        && !suffix.starts_with('\n');
-                    let rendered = if boundary {
-                        format!("\n{suffix}")
-                    } else {
-                        suffix
-                    };
-                    state.text.push_str(&rendered);
-                    rendered
-                } else {
-                    String::new()
-                };
-                state.pi_message_len = 0;
-                state.notices.extend(tools.iter().cloned());
-                (rendered, tools)
-            };
-            if !text.is_empty() {
-                on_event("text", &text);
-            }
-            for notice in notices {
-                on_event("notice", &notice);
-            }
-        }
-        Some("agent_settled") => {
-            let aborted = value
-                .get("aborted")
-                .and_then(|value| value.as_bool())
-                .unwrap_or(false);
-            if let Ok(mut state) = state.lock() {
-                if aborted {
-                    state.failure = Some("agent 已中止".to_string());
-                } else {
-                    state.stop_reason = Some("completed".to_string());
-                }
-            }
-        }
-        Some("error") => {
-            let message = value
-                .get("message")
-                .and_then(|value| value.as_str())
-                .unwrap_or_default();
-            if !message.is_empty() {
-                if let Ok(mut state) = state.lock() {
-                    state.notices.push(message.to_string());
-                }
-                on_event("notice", message);
             }
         }
         _ => {}
@@ -795,47 +634,6 @@ mod tests {
     }
 
     #[test]
-    fn parses_pi_events() {
-        let state = state();
-        let events = Arc::new(Mutex::new(Vec::<String>::new()));
-        let sink = events.clone();
-        let callback: EventCallback = Arc::new(move |kind, value| {
-            sink.lock().unwrap().push(format!("{kind}:{value}"));
-        });
-        for line in include_str!("../tests/fixtures/pi_events.jsonl").lines() {
-            handle_pi_line(line, &state, &callback).unwrap();
-        }
-        let state = state.lock().unwrap();
-        assert_eq!(state.text, "OK");
-        assert_eq!(state.stop_reason.as_deref(), Some("completed"));
-        let events = events.lock().unwrap();
-        let streamed: String = events
-            .iter()
-            .filter_map(|event| event.strip_prefix("text:"))
-            .collect();
-        assert_eq!(streamed, "OK");
-    }
-
-    #[test]
-    fn builds_pi_arguments() {
-        let request = SessionRequest {
-            runtime: crate::Runtime::Pi,
-            program: PathBuf::from("pi.exe"),
-            args: vec!["--model".to_string(), "test".to_string()],
-            cwd: PathBuf::from(r"C:\project"),
-            prompt: "hello".to_string(),
-            timeout_secs: 30,
-            model: None,
-
-            permission: crate::PermissionPolicy::Ask,
-        };
-        assert_eq!(
-            pi_args(&request),
-            vec!["-p", "--mode", "json", "--model", "test"]
-        );
-    }
-
-    #[test]
     fn appends_the_selected_model_to_native_arguments() {
         let request = SessionRequest {
             runtime: crate::Runtime::Codex,
@@ -852,22 +650,6 @@ mod tests {
         assert_eq!(args[args.len() - 3], "--model");
         assert_eq!(args[args.len() - 2], "gpt-test");
         assert_eq!(args[args.len() - 1], "-");
-
-        let request = SessionRequest {
-            runtime: crate::Runtime::Pi,
-            program: PathBuf::from("pi.exe"),
-            args: Vec::new(),
-            cwd: PathBuf::from(r"C:\project"),
-            prompt: "hello".to_string(),
-            timeout_secs: 30,
-            model: Some("provider/model".to_string()),
-
-            permission: crate::PermissionPolicy::Ask,
-        };
-        assert_eq!(
-            pi_args(&request),
-            vec!["-p", "--mode", "json", "--model", "provider/model"]
-        );
     }
 
     #[test]
@@ -909,18 +691,6 @@ mod tests {
         assert!(args
             .windows(2)
             .any(|pair| pair == ["--permission-mode", "acceptEdits"]));
-
-        let pi = SessionRequest {
-            runtime: crate::Runtime::Pi,
-            program: PathBuf::from("pi.exe"),
-            args: Vec::new(),
-            cwd: PathBuf::from(r"C:\project"),
-            prompt: "hello".to_string(),
-            timeout_secs: 30,
-            model: None,
-            permission: crate::PermissionPolicy::ReadOnly,
-        };
-        assert!(pi_args(&pi).iter().any(|arg| arg == "--no-tools"));
     }
 
     #[cfg(windows)]

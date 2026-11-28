@@ -11,7 +11,7 @@ Frontend (Vue 3 + Dockview) → Tauri commands → src-tauri → heron-agent / h
 ```
 
 - `heron-domain` defines `plugin.yaml`, project manifests, parameters, Runner I/O, and validation rules; it has no internal crate dependencies.
-- `heron-agent` defines data-driven runtime definitions, the generic session engine, ACP/native transports, detection, and model discovery.
+- `heron-agent` defines data-driven runtime definitions, the generic session engine, ACP/native/Pi RPC transports, detection, and model discovery.
 - `heron-index` parses Python and C/C++/CUDA with tree-sitter; link validation performs static checks only.
 - `heron-exec` launches a single Runner subprocess and manages timeouts, cancellation, and result validation; `heron-store` handles state persistence.
 - `heron-store` maintains SQLite data, plugin revisions (Git or content hashes), artifact hashes, and export verification.

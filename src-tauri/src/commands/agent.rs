@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 use std::io::Read;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -572,6 +572,33 @@ async fn run_at_with(
     })
 }
 
+/// Remove the Pi session owned by the open project so the next turn starts
+/// without prior agent context. The UI transcript is stored separately.
+pub fn reset_project_session(state: &AppState) -> Result<bool, String> {
+    let Some(root) = state.project_root() else {
+        return Ok(false);
+    };
+    clear_pi_session(&root)
+}
+
+fn clear_pi_session(root: &Path) -> Result<bool, String> {
+    let root = root
+        .canonicalize()
+        .map_err(|error| format!("无法读取项目目录: {error}"))?;
+    let directory = root.join(".heron").join("agent").join("pi");
+    if !directory.exists() {
+        return Ok(false);
+    }
+    let target = directory
+        .canonicalize()
+        .map_err(|error| format!("无法读取 Pi 会话目录: {error}"))?;
+    if !target.starts_with(&root) {
+        return Err("拒绝清理项目目录之外的 Pi 会话".to_string());
+    }
+    std::fs::remove_dir_all(&target).map_err(|error| format!("无法清理 Pi 会话: {error}"))?;
+    Ok(true)
+}
+
 pub fn run(
     state: &AppState,
     plugin_id: Option<&str>,
@@ -665,7 +692,7 @@ pub fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
     use std::process::Command;
 
     const FAKE: &str = r#"
@@ -681,6 +708,17 @@ print(f"echo:{prompt}")
             .expect("uv is required for agent tests");
         assert!(output.status.success());
         PathBuf::from(String::from_utf8(output.stdout).unwrap().trim())
+    }
+
+    #[test]
+    fn clears_the_project_pi_session() {
+        let temp = tempfile::tempdir().unwrap();
+        let session = temp.path().join(".heron/agent/pi");
+        std::fs::create_dir_all(&session).unwrap();
+        std::fs::write(session.join("heron.jsonl"), "{}").unwrap();
+        assert!(clear_pi_session(temp.path()).unwrap());
+        assert!(!session.exists());
+        assert!(!clear_pi_session(temp.path()).unwrap());
     }
 
     #[test]

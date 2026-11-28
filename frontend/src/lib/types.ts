@@ -134,4 +134,5 @@ export interface Bridge {
   ): Promise<AgentResult>;
   cancelAgent(): Promise<void>;
   respondPermission(id: string, optionId: string): Promise<void>;
+  resetAgentSession?(): Promise<boolean>;
 }

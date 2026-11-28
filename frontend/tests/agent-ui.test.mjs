@@ -529,6 +529,52 @@ test("runtime choices cover every local ACP agent plus the generic adapter", () 
   );
 });
 
+test("tool events carry real input, output, and status", async () => {
+  const turn = transcript.emptyTurn();
+  transcript.applyToolEvent(turn, {
+    id: "call-1",
+    name: "bash",
+    status: "running",
+    input: '{\n  "command": "echo hi"\n}',
+    output: "",
+    error: "",
+  });
+  transcript.applyToolEvent(turn, {
+    id: "call-1",
+    name: "bash",
+    status: "done",
+    input: '{\n  "command": "echo hi"\n}',
+    output: "hi",
+    error: "",
+  });
+  assert.equal(turn.blocks.length, 1);
+  const block = turn.blocks[0];
+  assert.equal(block.type, "tool");
+  assert.equal(block.id, "call-1");
+  assert.equal(block.status, "done");
+  assert.equal(block.events, 2);
+  assert.match(block.input ?? "", /echo hi/);
+  assert.equal(block.output, "hi");
+  assert.equal(block.error, null);
+
+  const parsed = transcript.parseToolEvent(
+    JSON.stringify({
+      id: "call-1",
+      name: "bash",
+      status: "error",
+      input: "{}",
+      output: "",
+      error: "exit 1",
+    }),
+  );
+  assert.equal(parsed?.status, "error");
+  assert.equal(transcript.parseToolEvent("not json"), null);
+
+  const html = await render(AgentTool, { block });
+  assert.match(html, /bash/);
+  assert.match(html, /已完成/);
+});
+
 test("settings dialog offers every runtime, a scan action, and a connection test", async () => {
   const dialog = (
     await server.ssrLoadModule("/src/components/AgentSettingsDialog.vue")

@@ -12,6 +12,7 @@ import {
   appendNotice,
   appendText,
   applyChange,
+  applyToolEvent,
   applyPermission,
   buildAgentPrompt,
   emptyTurn,
@@ -19,6 +20,7 @@ import {
   messageFromTurn,
   parseChange,
   parsePermission,
+  parseToolEvent,
   resolvePermission,
   restoreMessages,
   userMessage,
@@ -282,6 +284,13 @@ export function useAgentSession(
             appendText(live, event.value);
           } else if (event.kind === "notice") {
             appendNotice(live, event.value);
+          } else if (event.kind === "tool") {
+            const tool = parseToolEvent(event.value);
+            if (tool) {
+              applyToolEvent(live, tool);
+            } else {
+              appendNotice(live, "Agent 返回了无法解析的工具事件。", true);
+            }
           } else if (event.kind === "diff") {
             const change = parseChange(event.value);
             if (change) {
@@ -381,6 +390,9 @@ export function useAgentSession(
     state.error = null;
     state.sendFailed = false;
     saveHistory();
+    void bridge.resetAgentSession?.().catch((cause) => {
+      state.error = errorMessage(cause);
+    });
   }
 
   function openSettings() {

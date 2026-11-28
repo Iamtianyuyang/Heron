@@ -165,6 +165,9 @@ export function createTauriBridge(): Bridge {
     async cancelAgent() {
       await commands.cancelAgentAcp();
     },
+    async resetAgentSession() {
+      return commands.resetAgentSession();
+    },
     async respondPermission(id, optionId) {
       await commands.respondAgentPermission(id, optionId);
     },

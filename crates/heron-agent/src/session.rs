@@ -156,9 +156,10 @@ pub async fn run_session(
             .await?;
             Ok(outcome.into())
         }
-        StreamFormat::Codex | StreamFormat::Claude | StreamFormat::Pi => {
+        StreamFormat::Codex | StreamFormat::Claude => {
             crate::native::run(request, on_event, cancel).await
         }
+        StreamFormat::PiRpc => crate::pi_rpc::run(request, on_event, cancel).await,
         StreamFormat::CodexAppServer => crate::codex_app::run(request, on_event, cancel).await,
     }
 }

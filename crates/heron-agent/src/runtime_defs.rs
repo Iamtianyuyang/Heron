@@ -15,7 +15,7 @@ pub enum StreamFormat {
     Acp,
     Codex,
     Claude,
-    Pi,
+    PiRpc,
     CodexAppServer,
 }
 
@@ -186,10 +186,10 @@ pub static RUNTIME_DEFS: &[RuntimeDef] = &[
         id: "pi",
         name: "Pi",
         command: "pi",
-        stream: StreamFormat::Pi,
+        stream: StreamFormat::PiRpc,
         models: ModelSource::PiList,
         flags: &[],
-        build: crate::native::pi_plan,
+        build: crate::pi_rpc::plan,
     },
 ];
 

@@ -501,6 +501,12 @@ pub fn respond_agent_permission(
 
 #[tauri::command]
 #[specta::specta]
+pub fn reset_agent_session(state: tauri::State<'_, AppState>) -> CommandResult<bool> {
+    cmd(agent::reset_project_session(&state))
+}
+
+#[tauri::command]
+#[specta::specta]
 pub fn cancel_agent_acp(state: tauri::State<'_, AppState>) -> CommandResult<()> {
     cmd(agent::cancel_acp(&state))
 }

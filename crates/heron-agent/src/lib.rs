@@ -22,6 +22,7 @@ mod codex_app;
 mod detect;
 mod launch;
 mod native;
+mod pi_rpc;
 mod runtime_defs;
 mod session;
 pub use detect::{detect_local_agents, LocalAgent};
