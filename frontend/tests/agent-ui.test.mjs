@@ -623,6 +623,9 @@ test("settings dialog offers every runtime, a scan action, and a connection test
   }
   assert.match(html, /扫描本机/);
   assert.match(html, /测试连接/);
+  assert.match(html, /项目记忆（Engram）/);
+  assert.match(html, /启动记忆服务/);
+  assert.match(html, /Pi 扩展/);
   assert.match(html, /没有找到已知命令/);
   assert.match(html, /自定义 ACP 需要自己填写适配器的 ACP 启动参数/);
 });

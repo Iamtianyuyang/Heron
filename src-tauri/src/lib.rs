@@ -1,4 +1,5 @@
 mod commands;
+mod memory;
 mod state;
 
 use std::path::PathBuf;
@@ -84,6 +85,10 @@ pub fn export_bindings() {
             commands::run_project_agent_acp,
             commands::run_project_agent,
             commands::reset_agent_session,
+            commands::memory_status,
+            commands::memory_start,
+            commands::memory_stop,
+            commands::memory_install_pi,
             commands::cancel_agent_acp,
             commands::respond_agent_permission,
             commands::export_artifact,
@@ -171,6 +176,10 @@ pub fn run() {
             commands::run_project_agent_acp,
             commands::run_project_agent,
             commands::reset_agent_session,
+            commands::memory_status,
+            commands::memory_start,
+            commands::memory_stop,
+            commands::memory_install_pi,
             commands::cancel_agent_acp,
             commands::respond_agent_permission,
             commands::export_artifact,

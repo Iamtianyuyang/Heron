@@ -6,7 +6,7 @@ import {
 } from "../composables/useAgentSession";
 import { BridgeKey } from "../lib/bridge";
 import { errorMessage } from "../lib/errors";
-import type { LocalAgent } from "../lib/types";
+import type { LocalAgent, MemoryStatus } from "../lib/types";
 
 const agent = inject(AgentSessionKey)!;
 const bridge = inject(BridgeKey)!;
@@ -19,6 +19,10 @@ const model = ref("");
 const scanning = ref(false);
 const probing = ref(false);
 const probeResult = ref<{ ok: boolean; text: string } | null>(null);
+const memory = ref<MemoryStatus | null>(null);
+const memoryBusy = ref(false);
+const memoryMessage = ref("");
+const memoryError = ref("");
 
 const RUNTIME_BY_AGENT: Record<string, string> = {
   codex: "codex",
@@ -73,7 +77,10 @@ watch(
       runtime.value =
         state.settings?.agentRuntime ?? AGENT_RUNTIMES[0]?.id ?? "codex";
       probeResult.value = null;
+      memoryMessage.value = "";
+      memoryError.value = "";
       refreshModels();
+      refreshMemory();
     }
   },
   { immediate: true },
@@ -125,6 +132,66 @@ async function probe() {
     probeResult.value = { ok: false, text: errorMessage(cause) };
   } finally {
     probing.value = false;
+  }
+}
+
+async function refreshMemory() {
+  try {
+    const status = await bridge.memoryStatus?.();
+    if (status) {
+      memory.value = status;
+    }
+  } catch (cause) {
+    memoryError.value = errorMessage(cause);
+  }
+}
+
+async function startMemory() {
+  memoryBusy.value = true;
+  memoryError.value = "";
+  memoryMessage.value = "";
+  try {
+    const status = await bridge.memoryStart?.();
+    if (status) {
+      memory.value = status;
+      memoryMessage.value = "记忆服务已启动。";
+    }
+  } catch (cause) {
+    memoryError.value = errorMessage(cause);
+  } finally {
+    memoryBusy.value = false;
+  }
+}
+
+async function stopMemory() {
+  memoryBusy.value = true;
+  memoryError.value = "";
+  memoryMessage.value = "";
+  try {
+    const status = await bridge.memoryStop?.();
+    if (status) {
+      memory.value = status;
+      memoryMessage.value = "记忆服务已停止；Pi 仍可使用，但不会读写记忆。";
+    }
+  } catch (cause) {
+    memoryError.value = errorMessage(cause);
+  } finally {
+    memoryBusy.value = false;
+  }
+}
+
+async function installMemory() {
+  memoryBusy.value = true;
+  memoryError.value = "";
+  memoryMessage.value = "";
+  try {
+    const output = await bridge.memoryInstallPi?.();
+    memoryMessage.value = output?.trim() || "Pi 记忆扩展已安装。";
+    await refreshMemory();
+  } catch (cause) {
+    memoryError.value = errorMessage(cause);
+  } finally {
+    memoryBusy.value = false;
   }
 }
 
@@ -267,6 +334,74 @@ async function save() {
             <span class="detected-path">{{ item.path }}</span>
           </button>
         </div>
+        <div class="memory-section">
+          <div class="detected-head">
+            <p class="detected-title">项目记忆（Engram）</p>
+            <button
+              class="secondary-button is-small"
+              type="button"
+              :disabled="memoryBusy"
+              @click="refreshMemory"
+            >
+              刷新
+            </button>
+          </div>
+          <p class="agent-settings-help">
+            Engram 提供跨会话、跨 agent 的项目记忆。这里只管理本机服务和 Pi
+            扩展；安装与启停都需要你明确操作。
+          </p>
+          <div class="memory-status">
+            <div class="memory-row">
+              <span class="memory-label">Engram</span>
+              <span class="memory-value">{{ memory?.version || "未检测到" }}</span>
+            </div>
+            <div class="memory-row">
+              <span class="memory-label">记忆服务</span>
+              <span class="memory-value">
+                {{ memory?.daemon ? `已运行 · 端口 ${memory?.port ?? "?"}` : "未运行" }}
+              </span>
+            </div>
+            <div class="memory-row">
+              <span class="memory-label">Pi 扩展</span>
+              <span class="memory-value">{{ memory?.piPackage || "未安装" }}</span>
+            </div>
+          </div>
+          <p v-if="memory?.binary" class="agent-settings-help memory-path" :title="memory.binary">
+            {{ memory.binary }}
+          </p>
+          <div class="memory-actions">
+            <button
+              v-if="!memory?.daemon"
+              class="secondary-button is-small"
+              type="button"
+              :disabled="memoryBusy || !memory?.binary"
+              @click="startMemory"
+            >
+              启动记忆服务
+            </button>
+            <button
+              v-else
+              class="secondary-button is-small"
+              type="button"
+              :disabled="memoryBusy"
+              @click="stopMemory"
+            >
+              停止记忆服务
+            </button>
+            <button
+              v-if="!memory?.piPackage"
+              class="secondary-button is-small"
+              type="button"
+              :disabled="memoryBusy || !memory?.binary"
+              @click="installMemory"
+            >
+              安装 Pi 记忆扩展
+            </button>
+          </div>
+          <p v-if="memory?.error" class="inline-error" role="alert">{{ memory.error }}</p>
+          <p v-if="memoryError" class="inline-error" role="alert">{{ memoryError }}</p>
+          <p v-if="memoryMessage" class="agent-settings-help" role="status">{{ memoryMessage }}</p>
+        </div>
         <p v-if="state.error" class="inline-error" role="alert">{{ state.error }}</p>
         <p v-if="probeResult" class="probe-result" :data-ok="probeResult.ok ? 'true' : null" role="status">
           {{ probeResult.ok ? `连接成功：${probeResult.text}` : `连接失败：${probeResult.text}` }}
@@ -289,6 +424,56 @@ async function save() {
 </template>
 
 <style scoped>
+.memory-section {
+  width: 100%;
+  max-width: 100%;
+  padding: 12px 0 4px;
+  border-top: 1px solid var(--line);
+}
+
+.memory-status {
+  width: 100%;
+  max-width: 100%;
+  display: grid;
+  gap: 4px;
+  margin: 8px 0;
+}
+
+.memory-status div {
+  width: 100%;
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+}
+
+.memory-status dt {
+  flex: 0 0 88px;
+}
+
+.memory-status dt {
+  color: var(--muted);
+}
+
+.memory-status dd {
+  flex: 1 1 auto;
+  margin: 0;
+  min-width: 0;
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+
+.memory-path {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.memory-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
 .model-field {
   display: flex;
   align-items: center;

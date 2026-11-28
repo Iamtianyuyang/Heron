@@ -98,6 +98,16 @@ export interface PermissionRequest {
   options: PermissionOption[];
 }
 
+export interface MemoryStatus {
+  binary: string | null;
+  version: string | null;
+  daemon: boolean;
+  port: number | null;
+  piPackage: string | null;
+  piSettings: string | null;
+  error: string | null;
+}
+
 export interface Bridge {
   mode: "tauri" | "unavailable";
   openProject(): Promise<ProjectInfo | null>;
@@ -135,4 +145,8 @@ export interface Bridge {
   cancelAgent(): Promise<void>;
   respondPermission(id: string, optionId: string): Promise<void>;
   resetAgentSession?(): Promise<boolean>;
+  memoryStatus?(): Promise<MemoryStatus>;
+  memoryStart?(): Promise<MemoryStatus>;
+  memoryStop?(): Promise<MemoryStatus>;
+  memoryInstallPi?(): Promise<string>;
 }

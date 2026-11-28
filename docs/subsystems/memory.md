@@ -1,8 +1,8 @@
 # Memory
 
-> Status: adopted design, verified manually on one Linux machine. Heron does not yet
-> detect, install, or surface Engram; the integration currently depends on a user
-> install of the `engram` binary and the `gentle-engram` Pi package.
+> Status: service integration implemented. Heron detects the Engram binary, reports
+> the local daemon and the Pi package, and can start, stop, and install the Pi
+> package from the Coding Agent settings. It does not browse or edit memories yet.
 
 ## Responsibilities
 
@@ -63,14 +63,21 @@ memory engine instead of a purpose-built layer or a heavier framework.
    `ENGRAM_PROJECT`, then working-directory detection. Heron already starts every
    agent session with the project root as the working directory, so the open project
    maps to the Engram project without a separate identifier.
-4. Heron surfaces memory status (binary, server, Pi package) and offers a
-   user-initiated enable action. A later slice may read the HTTP API for status or a
-   memory view; the first slice does not need it to make Pi memory work.
+4. Heron surfaces memory status through `memory_status` and offers explicit
+   `memory_start`, `memory_stop`, and `memory_install_pi` commands. The Coding Agent
+   settings show the binary path and version, daemon state and port, and the Pi
+   package spec. Starting and stopping affect the shared local daemon. Every Engram
+   subprocess runs with `ENGRAM_NO_UPDATE_CHECK=1` so a network update check cannot
+   delay or fail a local operation.
+5. Heron does not read or edit memory content yet. A later slice may use the local
+   HTTP API for a read-only memory browser; memory capture and injection remain the
+   Pi package's responsibility.
 
 ## State and contracts
 
-- Heron stores no memory content. It may store the detected binary path, server
-  health, Pi package presence, and the enabled flag in application settings.
+- Heron stores no memory content and no Engram settings yet. The status view reports
+  the detected binary, version, daemon state and port, and the package spec read from
+  Pi's `settings.json`; nothing is cached across calls.
 - Engram's SQLite schema and HTTP API are Engram's contract. Heron must not open or
   write `engram.db` directly and must not depend on table names.
 - The memory identity is the Engram project resolved from the project root; switching
@@ -106,9 +113,16 @@ Manual spike on 2026-11-28 (Linux, Pi 1.6.1, `engram` 3.7.2,
 - The reply also separated the current project's memory from the `engram-spike`
   project, confirming project-scoped recall.
 
+- After the backend integration, the Coding Agent settings in the running desktop
+  window showed Engram 3.7.2, the daemon on port 7437, and `npm:gentle-engram@0.8.0`.
+  `停止记忆服务` stopped the daemon and the row changed to `未运行`; `启动记忆服务`
+  started it again and the row returned to `已运行 · 端口 7437` with
+  `记忆服务已启动。`.
+
 Still open: Windows verification with the released `engram.exe`; a second wired agent
-(for example Kimi via `engram setup kimi`); Heron-side status, install, and an honest
-unavailable state; and a `probe_agent` path that does not create a Pi session.
+(for example Kimi via `engram setup kimi`); a read-only memory browser; uninstall and
+repair actions; per-project enable/disable; and a `probe_agent` path that does not
+create a Pi session.
 
 ## Open questions
 

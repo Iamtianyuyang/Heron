@@ -15,6 +15,7 @@ use crate::commands::runs::{
     ArtifactView, EventView, InputSelectionView, MetricView, ParamValue, RunView,
 };
 use crate::commands::settings::{EnvCheck, SettingsView};
+use crate::memory::MemoryStatusView;
 use crate::state::AppState;
 use std::collections::BTreeMap;
 
@@ -497,6 +498,33 @@ pub fn respond_agent_permission(
         &permission_id,
         &option_id,
     ))
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn memory_status() -> CommandResult<MemoryStatusView> {
+    cmd(Ok(crate::memory::status()))
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn memory_start() -> CommandResult<MemoryStatusView> {
+    let result = tauri::async_runtime::spawn_blocking(crate::memory::start).await;
+    cmd(result.map_err(|error| error.to_string())?)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn memory_stop() -> CommandResult<MemoryStatusView> {
+    let result = tauri::async_runtime::spawn_blocking(crate::memory::stop).await;
+    cmd(result.map_err(|error| error.to_string())?)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn memory_install_pi() -> CommandResult<String> {
+    let result = tauri::async_runtime::spawn_blocking(crate::memory::install_pi).await;
+    cmd(result.map_err(|error| error.to_string())?)
 }
 
 #[tauri::command]

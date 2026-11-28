@@ -12,6 +12,7 @@ import type {
   AppSettings,
   Bridge,
   LocalAgent,
+  MemoryStatus,
   ProjectEntry,
   ProjectInfo,
   ProjectTree,
@@ -64,6 +65,20 @@ function toTree(tree: { entries: ProjectEntry[]; truncated: boolean }): ProjectT
   return {
     entries: tree.entries.map(toEntry),
     truncated: tree.truncated,
+  };
+}
+
+function memoryStatusView(
+  view: Awaited<ReturnType<typeof commands.memoryStatus>>,
+): MemoryStatus {
+  return {
+    binary: view.binary ?? null,
+    version: view.version ?? null,
+    daemon: view.daemon,
+    port: view.port ?? null,
+    piPackage: view.pi_package ?? null,
+    piSettings: view.pi_settings ?? null,
+    error: view.error ?? null,
   };
 }
 
@@ -167,6 +182,18 @@ export function createTauriBridge(): Bridge {
     },
     async resetAgentSession() {
       return commands.resetAgentSession();
+    },
+    async memoryStatus() {
+      return memoryStatusView(await commands.memoryStatus());
+    },
+    async memoryStart() {
+      return memoryStatusView(await commands.memoryStart());
+    },
+    async memoryStop() {
+      return memoryStatusView(await commands.memoryStop());
+    },
+    async memoryInstallPi() {
+      return commands.memoryInstallPi();
     },
     async respondPermission(id, optionId) {
       await commands.respondAgentPermission(id, optionId);

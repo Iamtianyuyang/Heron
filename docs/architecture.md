@@ -17,6 +17,7 @@ Frontend (Vue 3 + Dockview) → Tauri commands → src-tauri → heron-agent / h
 - `heron-store` maintains SQLite data, plugin revisions (Git or content hashes), artifact hashes, and export verification.
 - `src-tauri` handles command adaptation, state assembly, single-instance behavior, dialogs, and close interception.
 - `src-tauri` also owns the open-project session: it validates `project.yaml`, reads the project tree and text files, records recent projects, and holds `.heron.lock` in the project root.
+- `src-tauri/src/memory.rs` detects the local Engram binary and daemon, reports the Pi package, and exposes explicit start, stop, and install commands; Engram owns memory content and injection.
 - `heron-network` starts a Go sidecar on demand and exchanges JSON lines over standard input and output. The sidecar queries the Skills and MCP markets and installs GitHub skills at explicit commit IDs.
 
 ## Frontend

@@ -45,6 +45,10 @@ export const commands = {
 	runProjectAgentAcp: (prompt: string, onEvent: Channel<AgentEvent>, options?: InvokeOptions) => __TAURI_INVOKE<AgentAcpView_Serialize>("run_project_agent_acp", { prompt, onEvent }, options),
 	runProjectAgent: (prompt: string, onEvent: Channel<AgentEvent>, options?: InvokeOptions) => __TAURI_INVOKE<AgentAcpView_Serialize>("run_project_agent", { prompt, onEvent }, options),
 	resetAgentSession: (options?: InvokeOptions) => __TAURI_INVOKE<boolean>("reset_agent_session", undefined, options),
+	memoryStatus: (options?: InvokeOptions) => __TAURI_INVOKE<MemoryStatusView_Serialize>("memory_status", undefined, options),
+	memoryStart: (options?: InvokeOptions) => __TAURI_INVOKE<MemoryStatusView_Serialize>("memory_start", undefined, options),
+	memoryStop: (options?: InvokeOptions) => __TAURI_INVOKE<MemoryStatusView_Serialize>("memory_stop", undefined, options),
+	memoryInstallPi: (options?: InvokeOptions) => __TAURI_INVOKE<string>("memory_install_pi", undefined, options),
 	cancelAgentAcp: (options?: InvokeOptions) => __TAURI_INVOKE<null>("cancel_agent_acp", undefined, options),
 	respondAgentPermission: (permissionId: string, optionId: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("respond_agent_permission", { permissionId, optionId }, options),
 	exportArtifact: (runId: string, name: string, options?: InvokeOptions) => __TAURI_INVOKE<string | null>("export_artifact", { runId, name }, options),
@@ -190,6 +194,28 @@ export type LocalAgentView = {
 	name: string,
 	command: string,
 	path: string,
+};
+
+export type MemoryStatusView = MemoryStatusView_Serialize | MemoryStatusView_Deserialize;
+
+export type MemoryStatusView_Deserialize = {
+	binary?: string | null,
+	version?: string | null,
+	daemon: boolean,
+	port?: number | null,
+	pi_package?: string | null,
+	pi_settings?: string | null,
+	error?: string | null,
+};
+
+export type MemoryStatusView_Serialize = {
+	binary: string | null,
+	version: string | null,
+	daemon: boolean,
+	port: number | null,
+	pi_package: string | null,
+	pi_settings: string | null,
+	error: string | null,
 };
 
 export type MetricView = {
