@@ -1,0 +1,257 @@
+# Theory and code binding
+
+> Status: approved design (2026-11-29). Not implemented yet. Current projects can
+> only express one-way Markdown links from theory files into `code/`; Heron does
+> not persist bidirectional associations or regions today.
+
+## Responsibilities
+
+Connect arbitrary regions of a theory document with arbitrary regions of project
+code so the user can read theory and code together. Each association is explicit,
+project-owned, and bidirectional: opening a theory selection locates its code,
+and opening a code range locates the theory that explains it.
+
+The same page owns semantic regions: nested, human-editable partitions of a theory
+document that group the prose, formulas, assumptions, derivations, and algorithms
+for reading and coverage. AI may draft regions and code candidates; only the user
+confirms them.
+
+## Boundaries
+
+- Theory anchors are **rendered-text quotes**, not Markdown source offsets. A
+  selection is stored as its text plus prefix, suffix, ordinal, and hash. A
+  formula or table selection snaps to the whole block because rendered math cannot
+  be mapped back to individual source characters.
+- Code anchors prefer a project symbol, then a bounded snippet, then a line range.
+  Line numbers are display locations, not identity.
+- Region boundaries are quote anchors too. Regions may nest, but may only fully
+  contain each other or be disjoint; partial overlap is rejected.
+- `linked`, `stale`, and `missing` are computed on open, not stored. The file stores
+  user intent (`draft`/`confirmed`, `muted`) and anchors. Heron never silently
+  rewrites an anchor.
+- AI output is a draft. AI never writes `theory/links.yaml` directly, never
+  confirms its own suggestions, and is invoked only by an explicit user action.
+- The association is a user assertion, not a proof. Heron does not claim that the
+  theory is correct or that the code implements it faithfully.
+- Schema 1 covers theory and code only. Paper regions, experiment links, and
+  embedded annotations are later schema additions.
+- Links are project data: Heron writes `theory/links.yaml` under the project lock
+  with an atomic write. A read-only project allows viewing associations but
+  disables creating or editing them.
+
+## File format
+
+`theory/links.yaml` is the single registry. It is readable, diffable, and travels
+with the project. Schema version 1:
+
+```yaml
+schema: 1
+
+regions:
+  - id: reg_01J9...
+    parent_id: null
+    theory:
+      path: theory/ddpm.md
+      heading: ["4. 训练目标"]
+      start:
+        quote: "DDPM 通常采用噪声预测"
+        prefix: "4.2 训练目标"
+        suffix: ""
+        ordinal: 1
+        hash: "sha256:..."
+      end:
+        quote: "并在实践中能够取得良好的生成效果。"
+        prefix: ""
+        suffix: "4.3"
+        ordinal: 1
+        hash: "sha256:..."
+    kind: objective
+    label: "噪声预测损失"
+    summary: "把 ELBO 化简为预测噪声的 MSE。"
+    source: agent
+    review: draft
+    muted: false
+    created_at: "2026-11-29T02:00:00+08:00"
+    updated_at: "2026-11-29T02:00:00+08:00"
+
+links:
+  - id: lnk_01J9...
+    region_id: reg_01J9...
+    role: implements
+    theory:
+      path: theory/ddpm.md
+      heading: ["4. 训练目标"]
+      quote:
+        text: "在实际训练中，通常采用噪声预测的均方误差作为损失函数"
+        prefix: "上式表明"
+        suffix: "其中"
+        ordinal: 1
+        hash: "sha256:..."
+    code:
+      path: code/ddpm.py
+      symbol: "DDPM.p_losses"
+      language: python
+      start: 104
+      end: 109
+      snippet: "def p_losses(self, x0, t): ..."
+      hash: "sha256:..."
+    note: ""
+    source: user
+    review: confirmed
+    muted: false
+    created_at: "2026-11-29T02:05:00+08:00"
+    updated_at: "2026-11-29T02:05:00+08:00"
+```
+
+Fields:
+
+- `id`: stable random identifier; never reused.
+- `parent_id`: `null` or another region. Enforces nesting.
+- `kind`: `assumption`, `definition`, `derivation`, `objective`, `algorithm`,
+  `experiment`, `caveat`, or `other`.
+- `source`: `user`, `agent`, or `import`.
+- `review`: `draft` or `confirmed`. User-created items start confirmed; AI and
+  imported items start draft.
+- `muted`: a stale item the user chose to keep without review prompts.
+- `role`: `implements`, `assumes`, `validates`, `caveat`, or `reference`.
+  Defaults to `implements`.
+- `region_id`: optional; a link can also attach directly to a selection outside
+  any region.
+- `heading`: nearest heading path, used as a disambiguation hint.
+- `quote.prefix` / `quote.suffix`: short context used to resolve repeated text.
+- `quote.ordinal`: which occurrence of the same text to use when context is not
+  unique.
+- `code.snippet`: bounded selected code text used to re-locate a moved range.
+- All paths are project-relative and confined to the project root.
+
+Ordering is deterministic: regions by theory path and start position; links by
+theory path, heading order, code path, code start, and id. This keeps Git diffs
+small.
+
+## Resolution
+
+Statuses are computed on every load and after a file change.
+
+**Theory.** Render the document and search for the quote text within the heading
+section. Use prefix/suffix and ordinal to disambiguate. The hash is a fast path,
+not the primary identity. A unique match is `linked`; a changed quote is `stale`;
+a missing document or an ambiguous match is `missing`.
+
+**Regions.** Resolve `start` and `end` independently. A region is `linked` when
+both boundaries resolve, `stale` when they no longer match, and `missing` when the
+document is gone. Nesting is validated when writing and when boundaries move.
+
+**Code.** With a project symbol index, resolve `symbol`. If the symbol exists but
+the stored range hash differs, search for `snippet` inside the symbol; a unique
+match updates the display range in memory and stays `linked`. If the symbol is
+gone, use the stored range hash. A unique snippet match elsewhere in the file is
+`stale` (moved); no match is `missing`.
+
+**Combining.** Both sides linked is `linked`; any side stale is `stale`; any side
+missing is `missing`. The UI receives the state and reason per side, never a single
+opaque flag.
+
+**Review.** A stale or missing item enters the review queue. The user can confirm
+the new location (update anchors and hashes), rebind to another region or range,
+mute it, or delete it. Ignoring is not deleting. No automatic repair or deletion.
+
+## Runtime path
+
+1. Open a project and read `theory/links.yaml`. A missing file is an empty
+   registry; an invalid or unsupported schema is an error, not a silent reset.
+2. The frontend parses theory documents into headings, blocks, and rendered text;
+   it resolves quote anchors against the rendered content.
+3. The backend indexes project code and resolves symbols; the frontend receives
+   the symbol table and code anchors.
+4. The reading pane shows region boundaries, inline code chips, the code split,
+   the region navigator, and the impact bar. Scrolling the theory follows the
+   current region; manual interaction with the code pane pauses following.
+5. Creating a link uses the contextual buttons on either side. The user's manual
+   creation is confirmed; AI suggestions are drafts.
+
+## AI assistance
+
+AI runs only when the user asks. The default scope is the current section; a whole
+document is an explicit option.
+
+- **Partition** returns region boundaries, kind, label, and summary. It does not
+  return code candidates. The result is a draft that the user can edit, merge,
+  split, rename, re-parent, or reject.
+- **Explain** answers about the current selection, separating what the document
+  claims from what the code can prove.
+- **Find implementation** first recalls candidates from the project code index
+  (symbol names, file paths, heading keywords, and text similarity), then asks the
+  model to rank and explain only those candidates. The model returns paths,
+  symbols, ranges, reasons, and confidence; it does not read or write files.
+
+The assistant uses a separate read-only session of the user's configured coding
+agent. It never writes the registry; Heron writes only after the user confirms.
+If no agent is configured, the actions are disabled with a clear explanation.
+
+## Writing
+
+- The write is atomic (temporary file plus rename) and happens under the project
+  lock.
+- Before writing, Heron re-reads the file and compares its hash with the loaded
+  version. An external change is a conflict, not an overwrite.
+- Unknown fields and a future schema are not silently discarded; an unsupported
+  schema blocks writes with an upgrade message.
+- The YAML writer produces canonical output. Hand-written comments may be
+  reformatted; the registry is primarily edited through Heron.
+- A read-only project keeps the file readable for associations but disables
+  writing and shows the reason.
+
+## Coverage and impact
+
+A region counts as linked when it or a descendant has at least one confirmed
+`linked` association. Stale items are counted separately. Code coverage is counted
+by symbol or range, not by every file line.
+
+Impact analysis lists direct neighbors only: a theory region shows its code
+anchors, and a code range shows its theory regions. Transitive impact is a later
+feature.
+
+## Failure behavior
+
+- Missing or invalid `theory/links.yaml`: the project still opens; associations
+  are unavailable with an actionable error. Heron does not create the file until
+  the user saves a link.
+- Unsupported schema: refuse writes, keep the file intact, and explain the
+  version mismatch.
+- Ambiguous quote: mark `stale`, show the candidates, and require a user choice.
+- Missing code file or symbol: mark the code side `missing`; the theory remains
+  readable.
+- Read-only project: associations are view-only.
+- AI unavailable: manual regions and links still work.
+
+## Verification
+
+Planned tests:
+
+- Schema round-trip, unknown-field preservation, unsupported schema rejection.
+- Nested region containment and partial-overlap rejection.
+- Path confinement, size limits, duplicate edges, stable ordering.
+- Quote resolution: exact, repeated text, prefix/suffix disambiguation, changed
+  selection, moved paragraph, renamed heading, formula block.
+- Code resolution: symbol rename, moved symbol, added lines above a range,
+  snippet re-location, removed file, ambiguous snippet.
+- Atomic write, external conflict, read-only project.
+- Review actions: confirm, rebind, mute, delete.
+- Real desktop check: create a link from both sides, follow-reading, stale repair.
+
+## Open questions
+
+- Choose the YAML crate (`serde_yaml_ng` is the current candidate); decide whether
+  comment loss is acceptable.
+- Add project-level C-family symbol indexing or keep non-Python anchors on
+  range/snippet only.
+- Import existing Markdown links and docstring `Theory:` references as `draft`
+  suggestions; preview and never auto-confirm.
+- Paper and experiment targets require schema 2.
+
+## Related
+
+- [Workspace project](project.md) for the write lock and project ownership.
+- [Indexing](indexing.md) for symbol and evidence-link behavior.
+- [Agent](agent.md) for the coding-agent session used by AI assistance.
+- [Memory](memory.md) for the other cross-session context feature.
