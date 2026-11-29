@@ -253,12 +253,21 @@ Implemented quote tests (`npm test`, `frontend/tests/theory-anchors.test.mjs`):
 - Removed selection returns no range; hidden KaTeX MathML duplicates are skipped.
 - SHA-256 hashing is deterministic over normalized text.
 
-Real desktop check (2026-11-29): a stored region scrolled the reader to its
-`Training objective` quote and flashed the target paragraph. Selecting a
-paragraph and saving `建区域` appended a third region; selecting all of
-`code/ddpm.py` and clicking `关联代码` appended a second link. The strip showed
-the new region with one code location, and the association footer listed both
-links.
+Real desktop checks (2026-11-29, isolated project):
+
+- A stored region scrolled the reader to its `Training objective` quote and
+  flashed the target paragraph.
+- Selecting a paragraph and saving `建区域` appended a third region; selecting
+  all of `code/ddpm.py` and clicking `关联代码` appended a second link.
+- Restarting the app reloaded three regions and two links without an error; the
+  association footer listed both code ranges.
+- Editing the theory phrase outside Heron and clicking the region showed
+  `区域文字已变化，暂时无法定位` and did not jump.
+- Editing `theory/links.yaml` outside Heron and saving a region showed
+  `theory/links.yaml changed outside Heron; reload before saving`; the existing
+  file was unchanged.
+- Making `theory/` read-only and saving showed the read-only error with the
+  permission detail; the existing file was unchanged.
 
 Still planned:
 
