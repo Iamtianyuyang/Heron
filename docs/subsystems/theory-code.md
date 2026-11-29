@@ -25,8 +25,8 @@ confirms them.
   be mapped back to individual source characters.
 - Code anchors prefer a project symbol, then a bounded snippet, then a line range.
   Line numbers are display locations, not identity.
-- Region boundaries are quote anchors too. Regions may nest, but may only fully
-  contain each other or be disjoint; partial overlap is rejected.
+- Region boundaries are quote anchors too. Regions may nest through `parent_id`,
+  but rendered quote overlap is not validated yet.
 - `linked`, `stale`, and `missing` are computed on open, not stored. The file stores
   user intent (`draft`/`confirmed`, `muted`) and anchors. Heron never silently
   rewrites an anchor.
@@ -171,8 +171,10 @@ A code rebind stores the selected path, range, snippet, and hash. Ignoring a lin
 keeps the record with `muted: true` and hides it from the reader's association
 strip and review count. The review dialog lists ignored links and can restore
 their reminders. Deletion requires confirmation and removes only the link.
-Each operation uses the loaded registry hash. If an external edit prevents a save,
-the review dialog reports it and offers to reload the registry.
+Each operation uses the loaded registry hash. Saves also carry the project root
+captured when the registry was loaded; a project switch rejects the write instead
+of redirecting it to the new project. If an external edit prevents a save, the
+review dialog or footer reports it and offers to reload the registry.
 
 ## Runtime path
 

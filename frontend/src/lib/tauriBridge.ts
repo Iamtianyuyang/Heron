@@ -181,7 +181,7 @@ function theoryLinksView(
 
 function theoryLinksBinding(
   file: TheoryLinksFile,
-): Parameters<typeof commands.saveLinks>[0] {
+): Parameters<typeof commands.saveLinks>[1] {
   return {
     schema: file.schema,
     regions: file.regions.map((region) => ({
@@ -356,9 +356,13 @@ export function createTauriBridge(): Bridge {
     async loadTheoryLinks() {
       return theoryLinksView(await commands.loadLinks());
     },
-    async saveTheoryLinks(file, expectedHash) {
+    async saveTheoryLinks(file, expectedHash, projectRoot) {
       return theoryLinksView(
-        await commands.saveLinks(theoryLinksBinding(file), expectedHash),
+        await commands.saveLinks(
+          projectRoot,
+          theoryLinksBinding(file),
+          expectedHash,
+        ),
       );
     },
     async respondPermission(id, optionId) {

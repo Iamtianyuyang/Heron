@@ -148,18 +148,19 @@ async function persistFile(
   file: TheoryLinksView["file"],
 ): Promise<boolean> {
   if (saving.value || view !== linksView.value) {
+    linksError.value = "关联数据已更新，请重试。";
     return false;
   }
   const root = workspace.state.project?.root;
   const save = bridge.saveTheoryLinks;
-  if (!save) {
+  if (!save || !root) {
     linksError.value = "当前环境不支持保存关联。";
     return false;
   }
   saving.value = true;
   linksError.value = null;
   try {
-    const saved = await save(file, view.exists ? view.hash : null);
+    const saved = await save(file, view.exists ? view.hash : null, root);
     if (root !== workspace.state.project?.root) {
       return false;
     }
@@ -461,8 +462,13 @@ function openLinkReview() {
   const code = workspace.state.codeSelection;
   reviewCode.value = code?.text.trim() ? code : null;
   linkNotice.value = null;
-  reviewOpen.value = true;
-  reviewDialog.value?.showModal();
+  try {
+    reviewDialog.value?.showModal();
+    reviewOpen.value = true;
+  } catch (cause) {
+    reviewOpen.value = false;
+    linkNotice.value = errorMessage(cause);
+  }
 }
 
 function resetReview() {
@@ -485,6 +491,18 @@ async function anchorsFromSelection(selection: TheorySelection) {
   };
 }
 
+function utf8Slice(text: string, maxBytes: number): string {
+  const bytes = new TextEncoder().encode(text);
+  if (bytes.length <= maxBytes) {
+    return text;
+  }
+  let end = maxBytes;
+  while (end > 0 && (bytes[end] & 0xc0) === 0x80) {
+    end -= 1;
+  }
+  return new TextDecoder().decode(bytes.slice(0, end));
+}
+
 async function codeAnchorFromSelection(selection: CodeSelection) {
   const text = selection.text.trim();
   return {
@@ -493,7 +511,7 @@ async function codeAnchorFromSelection(selection: CodeSelection) {
     language: null,
     start: selection.startLine,
     end: selection.endLine,
-    snippet: text.slice(0, 4000),
+    snippet: utf8Slice(text, 4000),
     hash: await quoteHash(text),
   };
 }
@@ -671,6 +689,8 @@ function beginPathChange(nextPath: string | null) {
   if (nextKey === currentKey) {
     return;
   }
+  theorySelection.value = null;
+  closeRegionForm();
   saveScroll();
   currentKey = nextKey;
   suppressSave = true;
@@ -850,6 +870,11 @@ watch(
   [() => workspace.state.project?.root, () => workspace.state.theoryPath],
   () => reviewDialog.value?.close(),
 );
+onActivated(() => {
+  if (!saving.value) {
+    void refreshLinks();
+  }
+});
 onDeactivated(() => {
   reviewDialog.value?.close();
   saveScroll();
@@ -1049,7 +1074,12 @@ onBeforeUnmount(saveScroll);
       >
         关联代码
       </button>
-      <span v-if="linksError" class="inline-error">{{ linksError }}</span>
+      <template v-if="linksError">
+        <span class="inline-error">{{ linksError }}</span>
+        <button class="doc-region-link" type="button" @click="refreshLinks">
+          重新读取
+        </button>
+      </template>
     </footer>
 
     <footer
@@ -1231,6 +1261,7 @@ onBeforeUnmount(saveScroll);
               <button
                 v-if="staleLinkIds.has(link.id)"
                 type="button"
+                :aria-label="`重绑理论：${link.code.path}`"
                 :title="!reviewSelection ? '先在正文选择新位置，再打开复核' : undefined"
                 :disabled="!reviewSelection || saving"
                 @click="updateLinkTheory(link)"
@@ -1240,16 +1271,27 @@ onBeforeUnmount(saveScroll);
               <button
                 v-if="linkStatus(link) === 'missing'"
                 type="button"
+                :aria-label="`重绑代码：${link.code.path}`"
                 :title="!reviewCode ? '先在源码选择新位置，再打开复核' : undefined"
                 :disabled="!reviewCode || saving"
                 @click="updateLinkCode(link)"
               >
                 重绑代码
               </button>
-              <button type="button" :disabled="saving" @click="toggleLinkMute(link)">
+              <button
+                type="button"
+                :aria-label="`${link.muted ? '恢复提醒' : '忽略'}：${link.code.path}`"
+                :disabled="saving"
+                @click="toggleLinkMute(link)"
+              >
                 {{ link.muted ? "恢复提醒" : "忽略" }}
               </button>
-              <button type="button" :disabled="saving" @click="pendingDelete = link.id">
+              <button
+                type="button"
+                :aria-label="`删除：${link.code.path}`"
+                :disabled="saving"
+                @click="pendingDelete = link.id"
+              >
                 删除
               </button>
             </div>

@@ -515,12 +515,16 @@ pub fn load_links(state: tauri::State<'_, AppState>) -> CommandResult<LinksView>
 #[specta::specta]
 pub fn save_links(
     state: tauri::State<'_, AppState>,
+    project_root: String,
     file: LinksFile,
     expected_hash: Option<String>,
 ) -> CommandResult<LinksView> {
     let root = state
         .project_root()
         .ok_or_else(|| CommandError::from("没有打开的项目".to_string()))?;
+    if root.as_path() != std::path::Path::new(&project_root) {
+        return Err(CommandError::from("项目已切换，关联未保存".to_string()));
+    }
     cmd(crate::links::save(&root, file, expected_hash))
 }
 

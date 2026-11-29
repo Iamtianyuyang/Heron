@@ -260,5 +260,6 @@ export interface Bridge {
   saveTheoryLinks?(
     file: TheoryLinksFile,
     expectedHash: string | null,
+    projectRoot: string,
   ): Promise<TheoryLinksView>;
 }
