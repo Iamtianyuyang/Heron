@@ -6,10 +6,9 @@ const navigation = inject(NavigationKey)!;
 const { view, navigate } = navigation;
 
 const items: Array<{ id: PrimaryView; label: string }> = [
-  { id: "workspace", label: "工作台" },
+  { id: "workspace", label: "工作区" },
   { id: "algorithms", label: "算法" },
   { id: "experiments", label: "实验" },
-  { id: "docs", label: "文档" },
 ];
 </script>
 

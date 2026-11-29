@@ -8,6 +8,7 @@ import {
   type WorkspaceState,
 } from "../../composables/useWorkspace";
 import { NavigationKey, createNavigation } from "../../composables/useNavigation";
+import { WorkModeKey, useWorkMode } from "../../composables/useWorkMode";
 import type { ProjectInfo, RecentProject } from "../../lib/types";
 
 enableAutoUnmount(afterEach);
@@ -95,6 +96,7 @@ function mountAppBar(state: WorkspaceState = baseState()) {
       provide: {
         [WorkspaceKey]: workspace,
         [NavigationKey]: createNavigation(workspace),
+        [WorkModeKey]: useWorkMode(),
       },
     },
   });
@@ -113,7 +115,7 @@ describe("AppBar project switcher", () => {
     expect(wrapper.get(".project-switcher-name").text()).toBe(project.name);
     expect(wrapper.get(".project-switcher-path").text()).toBe(project.root);
     const views = wrapper.findAll(".primary-nav-item").map((item) => item.text());
-    expect(views).toEqual(["工作台", "算法", "实验", "文档"]);
+    expect(views).toEqual(["工作区", "算法", "实验"]);
     expect(wrapper.find(".app-bar").text()).not.toContain("Heron / Project");
   });
 

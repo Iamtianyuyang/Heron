@@ -28,6 +28,7 @@ import type {
   TheoryRegion,
 } from "../lib/types";
 import { quoteHash, type TheorySelection } from "../lib/theoryAnchors";
+import { regionTone } from "../lib/regionColors";
 import {
   codeAssociations,
   lineRangeLabel,
@@ -82,6 +83,15 @@ const currentRegions = computed(() => {
     (region) => region.theory.path === path && !region.muted,
   );
 });
+
+const docRegionHighlights = computed(() =>
+  currentRegions.value.map((region) => ({
+    id: region.id,
+    tone: regionTone(region.id),
+    start: region.theory.start,
+    end: region.theory.end,
+  })),
+);
 
 const selectedRegion = computed(
   () =>
@@ -165,6 +175,7 @@ async function persistFile(
       return false;
     }
     linksView.value = saved;
+    window.dispatchEvent(new Event("heron-links-changed"));
     return true;
   } catch (cause) {
     if (root === workspace.state.project?.root) {
@@ -351,6 +362,12 @@ function openRegion(region: TheoryRegion) {
     linkNotice.value = `区域文字已变化，暂时无法定位：${region.label}`;
   }
 }
+
+watch(
+  selectedRegionId,
+  (id) => reader.value?.setSelectedRegion(id),
+  { flush: "post" },
+);
 
 watch(
   () => workspace.state.project?.root,
@@ -1023,6 +1040,7 @@ onBeforeUnmount(saveScroll);
         v-else-if="rendered"
         ref="reader"
         :html="rendered.html"
+        :regions="docRegionHighlights"
         @navigate="handleNavigate"
         @selection="onTheorySelection"
       />

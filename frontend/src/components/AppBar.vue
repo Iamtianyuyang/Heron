@@ -10,6 +10,7 @@ import {
 } from "vue";
 import logo from "../../../assets/brand/icons/logo-128.png";
 import { NavigationKey } from "../composables/useNavigation";
+import { WorkModeKey } from "../composables/useWorkMode";
 import { WorkspaceKey } from "../composables/useWorkspace";
 import PrimaryNav from "./PrimaryNav.vue";
 
@@ -23,7 +24,10 @@ const emit = defineEmits<{
 
 const workspace = inject(WorkspaceKey)!;
 const navigation = inject(NavigationKey)!;
+const workMode = inject(WorkModeKey)!;
 const { state } = workspace;
+const { view } = navigation;
+const mode = workMode.mode;
 
 const menuOpen = ref(false);
 const switcher = ref<HTMLElement | null>(null);
@@ -359,6 +363,10 @@ function closeProject() {
           </svg>
           <span class="icon-button-label">导航</span>
         </button>
+        <div v-if="view === 'workspace'" class="work-mode-switch" role="group" aria-label="阅读模式">
+          <button type="button" :class="{ 'is-active': mode === 'theory' }" :aria-pressed="mode === 'theory'" @click="workMode.set('theory')">理论</button>
+          <button type="button" :class="{ 'is-active': mode === 'code' }" :aria-pressed="mode === 'code'" @click="workMode.set('code')">代码</button>
+        </div>
         <button class="icon-button" type="button" title="搜索项目文件 (Ctrl+K)" aria-label="搜索项目文件" @click="$emit('open-search')">
           <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true">
             <circle cx="10.5" cy="10.5" r="5.5" />

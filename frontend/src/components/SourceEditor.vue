@@ -7,11 +7,20 @@ import {
 import type { CodeSelection } from "../lib/types";
 import { monaco } from "../lib/monaco";
 
+export interface CodeMark {
+  id: string;
+  path: string;
+  start: number;
+  end: number;
+  tone: number;
+}
+
 const props = defineProps<{
   path: string;
   content: string;
   openPaths: string[];
   projectRoot: string;
+  marks?: CodeMark[];
 }>();
 
 const emit = defineEmits<{
@@ -22,6 +31,7 @@ const emit = defineEmits<{
 const host = ref<HTMLDivElement | null>(null);
 let editor: monaco.editor.IStandaloneCodeEditor | null = null;
 let currentPath: string | null = null;
+let markCollection: monaco.editor.IEditorDecorationsCollection | null = null;
 
 const models = new Map<string, monaco.editor.ITextModel>();
 const modelContent = new Map<string, string>();
@@ -64,6 +74,31 @@ function ensureModel(path: string, content: string): monaco.editor.ITextModel {
   models.set(path, model);
   modelContent.set(path, content);
   return model;
+}
+
+function applyMarks() {
+  if (!editor || !editor.getModel()) {
+    return;
+  }
+  if (!markCollection) {
+    markCollection = editor.createDecorationsCollection([]);
+  }
+  markCollection.set(
+    (props.marks ?? [])
+      .filter(
+        (mark) =>
+          mark.path === currentPath &&
+          mark.start >= 1 &&
+          mark.end >= mark.start,
+      )
+      .map((mark) => ({
+        range: new monaco.Range(mark.start, 1, mark.end, 1),
+        options: {
+          isWholeLine: true,
+          className: `heron-code-region tone-${mark.tone}`,
+        },
+      })),
+  );
 }
 
 function emitSelection() {
@@ -157,6 +192,7 @@ function activate(path: string, content: string) {
     editor.setScrollPosition({ scrollTop: 0, scrollLeft: 0 });
   }
   pruneModels();
+  applyMarks();
   emitSelection();
 }
 
@@ -198,6 +234,7 @@ function createEditor() {
     },
   });
   editor.onDidChangeCursorSelection(emitSelection);
+  applyMarks();
   restoreRememberedView(props.path);
   emitSelection();
 }
@@ -208,6 +245,7 @@ function destroyEditor() {
     editor.setModel(null);
     editor.dispose();
     editor = null;
+    markCollection = null;
   }
   for (const model of models.values()) {
     model.dispose();
@@ -236,6 +274,12 @@ watch(
     activate(path, content);
   },
   { flush: "post" },
+);
+
+watch(
+  () => props.marks,
+  () => applyMarks(),
+  { deep: true },
 );
 
 watch(

@@ -55,7 +55,7 @@ test("opens source, theory, and experiments through the existing targets", () =>
 
   navigation.openTheory("theory/ddpm.md");
   assert.deepEqual(workspace.calls.at(-1), ["theory", "theory/ddpm.md"]);
-  assert.equal(navigation.view.value, "docs");
+  assert.equal(navigation.view.value, "workspace");
 
   navigation.openExperiment("experiments/run_demo.py");
   assert.deepEqual(workspace.calls.at(-1), [

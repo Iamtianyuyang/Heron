@@ -9,6 +9,7 @@ import {
   ref,
   watch,
 } from "vue";
+import { BridgeKey } from "../lib/bridge";
 import { WorkspaceKey } from "../composables/useWorkspace";
 import {
   DEFAULT_SPLIT_RATIO,
@@ -20,6 +21,8 @@ import {
   resolveEditorLayout,
 } from "../lib/editorLayout";
 import { readEditorView, writeEditorView } from "../lib/editorSession";
+import { regionTone } from "../lib/regionColors";
+import type { TheoryLinksView } from "../lib/types";
 import { basename, languageLabel } from "../lib/files";
 import TheoryPanel from "./TheoryPanel.vue";
 
@@ -27,7 +30,11 @@ const SourceEditor = defineAsyncComponent(
   () => import("../components/SourceEditor.vue"),
 );
 
+const props = withDefaults(defineProps<{ embedded?: boolean }>(), {
+  embedded: false,
+});
 const workspace = inject(WorkspaceKey)!;
+const bridge = inject(BridgeKey)!;
 const projectRoot = workspace.state.project?.root ?? "";
 const storedView = readEditorView(projectRoot);
 
@@ -38,6 +45,7 @@ const dragging = ref(false);
 const bodyEl = ref<HTMLDivElement | null>(null);
 const bodyWidth = ref(0);
 const editorRef = ref<{ relayout: () => void } | null>(null);
+const linksView = ref<TheoryLinksView | null>(null);
 let resizeObserver: ResizeObserver | null = null;
 
 const hasTheory = computed(() => workspace.state.theoryPaths.length > 0);
@@ -101,6 +109,41 @@ const selectionLabel = computed(() => {
   }
   return `已选 ${selection.endLine - selection.startLine + 1} 行`;
 });
+
+const codeMarks = computed(() => {
+  const path = workspace.state.file?.path;
+  const view = linksView.value;
+  if (!path || !view) {
+    return [];
+  }
+  const regions = new Map(
+    view.file.regions.map((region) => [region.id, region]),
+  );
+  return view.file.links
+    .filter((link) => !link.muted && link.code.path === path)
+    .map((link) => {
+      const region = link.regionId ? regions.get(link.regionId) : undefined;
+      return {
+        id: link.id,
+        path: link.code.path,
+        start: link.code.start,
+        end: link.code.end,
+        tone: regionTone(region?.id ?? link.regionId ?? link.id),
+      };
+    });
+});
+
+async function loadCodeLinks() {
+  const load = bridge.loadTheoryLinks;
+  if (!load) {
+    return;
+  }
+  try {
+    linksView.value = await load();
+  } catch {
+    linksView.value = null;
+  }
+}
 
 const selectionTitle = computed(() => {
   const selection = workspace.state.codeSelection;
@@ -185,6 +228,8 @@ watch(mode, () => {
 });
 
 onMounted(() => {
+  void loadCodeLinks();
+  window.addEventListener("heron-links-changed", loadCodeLinks);
   if (!bodyEl.value) {
     return;
   }
@@ -196,6 +241,7 @@ onMounted(() => {
 });
 
 onBeforeUnmount(() => {
+  window.removeEventListener("heron-links-changed", loadCodeLinks);
   resizeObserver?.disconnect();
   resizeObserver = null;
 });
@@ -263,6 +309,7 @@ onBeforeUnmount(() => {
         {{ selectionLabel }}
       </span>
       <button
+        v-if="!props.embedded"
         class="split-toggle"
         :class="{ 'is-active': splitRequested }"
         type="button"
@@ -280,7 +327,7 @@ onBeforeUnmount(() => {
     </div>
 
     <div
-      v-if="mode === 'narrow'"
+      v-if="!props.embedded && mode === 'narrow'"
       class="source-narrow-bar"
     >
       <div
@@ -317,12 +364,12 @@ onBeforeUnmount(() => {
     <div
       ref="bodyEl"
       class="source-body"
-      :class="{ 'is-split': mode === 'split', 'is-narrow': mode === 'narrow' }"
-      :style="splitStyle"
+      :class="{ 'is-split': !props.embedded && mode === 'split', 'is-narrow': !props.embedded && mode === 'narrow' }"
+      :style="props.embedded ? undefined : splitStyle"
     >
       <div
         class="source-code"
-        v-show="mode !== 'narrow' || narrowView === 'code'"
+        v-show="props.embedded || mode !== 'narrow' || narrowView === 'code'"
       >
         <p v-if="!workspace.state.selectedPath" class="panel-empty-small">
           从左侧项目导航选择一个文件开始阅读。
@@ -336,6 +383,7 @@ onBeforeUnmount(() => {
                 :content="workspace.state.file.content"
                 :open-paths="workspace.state.openPaths"
                 :project-root="projectRoot"
+                :marks="codeMarks"
                 @line="workspace.setActiveLine"
                 @selection="workspace.setCodeSelection"
               />
@@ -366,7 +414,7 @@ onBeforeUnmount(() => {
         </template>
       </div>
 
-      <template v-if="mode === 'split'">
+      <template v-if="!props.embedded && mode === 'split'">
         <div
           class="split-handle"
           role="separator"
@@ -389,7 +437,7 @@ onBeforeUnmount(() => {
       </template>
 
       <div
-        v-if="mode !== 'code'"
+        v-if="!props.embedded && mode !== 'code'"
         v-show="mode === 'split' || narrowView === 'theory'"
         class="source-theory"
       >

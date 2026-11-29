@@ -13,6 +13,7 @@ import GlobalSearch from "./components/GlobalSearch.vue";
 import StartScreen from "./components/StartScreen.vue";
 import StatusBar from "./components/StatusBar.vue";
 import { NavigationKey, createNavigation } from "./composables/useNavigation";
+import { WorkModeKey, useWorkMode } from "./composables/useWorkMode";
 import { WorkspaceKey, useWorkspace } from "./composables/useWorkspace";
 import { BridgeKey, createBridge } from "./lib/bridge";
 
@@ -23,8 +24,10 @@ const WorkspaceView = defineAsyncComponent(
 const bridge = createBridge();
 const workspace = useWorkspace(bridge);
 const navigation = createNavigation(workspace);
+const workMode = useWorkMode();
 provide(WorkspaceKey, workspace);
 provide(NavigationKey, navigation);
+provide(WorkModeKey, workMode);
 provide(BridgeKey, bridge);
 
 const workspaceView = ref<{

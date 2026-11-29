@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref } from "vue";
+import { nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import "katex/dist/katex.min.css";
 import type { DocLink, DocLinkKind } from "../lib/markdown";
 import type { TheoryQuoteAnchor } from "../lib/types";
@@ -10,7 +10,17 @@ import {
   type TheorySelection,
 } from "../lib/theoryAnchors";
 
-defineProps<{ html: string }>();
+export interface DocRegionHighlight {
+  id: string;
+  tone: number;
+  start: TheoryQuoteAnchor;
+  end: TheoryQuoteAnchor;
+}
+
+const props = defineProps<{
+  html: string;
+  regions?: DocRegionHighlight[];
+}>();
 
 const emit = defineEmits<{
   navigate: [link: DocLink];
@@ -18,6 +28,104 @@ const emit = defineEmits<{
 }>();
 
 const root = ref<HTMLElement | null>(null);
+
+const selectedRegion = ref<string | null>(null);
+
+function clearHighlights() {
+  const container = root.value;
+  if (!container) {
+    return;
+  }
+  for (const mark of Array.from(container.querySelectorAll(".theory-region-mark")).reverse()) {
+    const parent = mark.parentNode;
+    if (!parent) {
+      continue;
+    }
+    while (mark.firstChild) {
+      parent.insertBefore(mark.firstChild, mark);
+    }
+    parent.removeChild(mark);
+  }
+  container.normalize();
+}
+
+function wrapTextNode(node: Text, start: number, end: number, tone: number, id: string) {
+  if (end <= start || !node.data.slice(start, end).trim()) {
+    return;
+  }
+  const selected = start === 0 ? node : node.splitText(start);
+  const tail = selected.splitText(Math.min(end - start, selected.length));
+  const mark = document.createElement("span");
+  mark.className = `theory-region-mark tone-${tone}`;
+  mark.dataset.regionId = id;
+  if (selectedRegion.value === id) {
+    mark.classList.add("is-selected");
+  }
+  tail.parentNode?.insertBefore(mark, tail);
+  mark.appendChild(selected);
+}
+
+function wrapRange(range: Range, tone: number, id: string) {
+  const container = root.value;
+  if (!container || range.collapsed) {
+    return;
+  }
+  const walker = document.createTreeWalker(
+    container,
+    NodeFilter.SHOW_TEXT,
+    {
+      acceptNode(node) {
+        if ((node.parentElement?.closest("script, style, noscript, .katex-mathml")) !== null) {
+          return NodeFilter.FILTER_REJECT;
+        }
+        return range.intersectsNode(node)
+          ? NodeFilter.FILTER_ACCEPT
+          : NodeFilter.FILTER_REJECT;
+      },
+    },
+  );
+  const nodes: Text[] = [];
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    nodes.push(node as Text);
+  }
+  for (const node of nodes) {
+    let start = 0;
+    let end = node.data.length;
+    if (node === range.startContainer) {
+      start = range.startOffset;
+    }
+    if (node === range.endContainer) {
+      end = range.endOffset;
+    }
+    wrapTextNode(node, start, end, tone, id);
+  }
+}
+
+function applyHighlights() {
+  const container = root.value;
+  if (!container) {
+    return;
+  }
+  clearHighlights();
+  for (const region of props.regions ?? []) {
+    const start = resolveQuote(container, region.start);
+    const end = resolveQuote(container, region.end);
+    if (!start || !end) {
+      continue;
+    }
+    const range = document.createRange();
+    range.setStart(start.range.startContainer, start.range.startOffset);
+    range.setEnd(end.range.endContainer, end.range.endOffset);
+    wrapRange(range, region.tone, region.id);
+  }
+}
+
+function setSelectedRegion(id: string | null) {
+  selectedRegion.value = id;
+  root.value?.querySelectorAll<HTMLElement>(".theory-region-mark").forEach((mark) => {
+    mark.classList.toggle("is-selected", mark.dataset.regionId === id);
+  });
+}
 
 const kinds = new Set<DocLinkKind>([
   "external",
@@ -95,9 +203,21 @@ function scheduleSelection() {
 
 onMounted(() => {
   document.addEventListener("selectionchange", scheduleSelection);
+  void nextTick(applyHighlights);
 });
 
+watch(
+  () => props.regions,
+  () => void nextTick(applyHighlights),
+  { deep: true },
+);
+watch(
+  () => props.html,
+  () => void nextTick(applyHighlights),
+);
+
 onBeforeUnmount(() => {
+  clearHighlights();
   document.removeEventListener("selectionchange", scheduleSelection);
   if (selectionFrame) {
     window.cancelAnimationFrame(selectionFrame);
@@ -143,7 +263,7 @@ function quoteResolves(quote: TheoryQuoteAnchor): boolean {
   return Boolean(root.value && resolveQuote(root.value, quote));
 }
 
-defineExpose({ scrollToAnchor, scrollToQuote, quoteResolves });
+defineExpose({ scrollToAnchor, scrollToQuote, quoteResolves, setSelectedRegion });
 </script>
 
 <template>

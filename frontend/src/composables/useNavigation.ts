@@ -38,7 +38,7 @@ export function createNavigation(workspace: WorkspaceApi): NavigationApi {
     },
     openTheory(path) {
       workspace.selectTheory(path);
-      view.value = "docs";
+      view.value = "workspace";
     },
     openExperiment(path) {
       workspace.selectExperiment(path);
