@@ -1,0 +1,76 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { JSDOM } from "jsdom";
+import {
+  captureQuote,
+  normalizeQuote,
+  quoteHash,
+  resolveQuote,
+  selectionQuote,
+} from "../src/lib/theoryAnchors.ts";
+
+function root(html) {
+  const dom = new JSDOM(`<article id="root">${html}</article>`);
+  return dom.window.document.getElementById("root");
+}
+
+function select(container, selector, start, end) {
+  const node = container.querySelector(selector).firstChild;
+  const range = container.ownerDocument.createRange();
+  range.setStart(node, start);
+  range.setEnd(node, end);
+  return range;
+}
+
+test("captures and resolves a text quote with context", () => {
+  const container = root("<p>Hello world, again.</p>");
+  const quote = captureQuote(container, select(container, "p", 6, 11));
+  assert.equal(quote.text, "world");
+  assert.equal(quote.prefix, "Hello ");
+  assert.equal(quote.suffix, ", again.");
+  assert.equal(quote.ordinal, 1);
+  const resolved = resolveQuote(container, quote);
+  assert.equal(resolved.range.toString(), "world");
+});
+
+test("uses occurrence and prefix to disambiguate repeated text", () => {
+  const container = root("<p>alpha</p><p>beta</p><p>alpha</p>");
+  const third = container.querySelectorAll("p")[2].firstChild;
+  const range = container.ownerDocument.createRange();
+  range.setStart(third, 0);
+  range.setEnd(third, 5);
+  const quote = captureQuote(container, range);
+  assert.equal(quote.ordinal, 2);
+  const resolved = resolveQuote(container, { ...quote, ordinal: 1 });
+  assert.equal(resolved.range.startContainer, container.querySelectorAll("p")[2].firstChild);
+});
+
+test("returns null when the selected text was removed", () => {
+  const container = root("<p>Hello world.</p>");
+  const quote = captureQuote(container, select(container, "p", 6, 11));
+  container.querySelector("p").textContent = "Hello there.";
+  assert.equal(resolveQuote(container, quote), null);
+});
+
+test("ignores hidden KaTeX MathML duplicates", () => {
+  const container = root(
+    '<p>before <span class="katex"><span class="katex-mathml">MATH</span><span class="katex-html">VISIBLE</span></span> after</p>',
+  );
+  const quote = captureQuote(container, select(container, "p", 0, 6));
+  assert.equal(quote.text, "before");
+  assert.doesNotMatch(quote.suffix, /MATH/);
+  assert.match(quote.suffix, /VISIBLE/);
+});
+
+test("hashes normalized quote text deterministically", async () => {
+  assert.equal(normalizeQuote("  a\r\nb  "), "a\nb");
+  const first = await quoteHash("world");
+  const second = await quoteHash("world");
+  assert.match(first, /^sha256:[0-9a-f]{64}$/);
+  assert.equal(first, second);
+});
+
+test("selectionQuote returns null without a document selection", () => {
+  const container = root("<p>Hello</p>");
+  assert.equal(selectionQuote(container), null);
+});

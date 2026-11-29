@@ -1,8 +1,8 @@
 # Theory and code binding
 
-> Status: schema and project storage implemented (2026-11-29); quote resolution,
-> the reading UI, and AI assistance are not wired yet. The existing docs reader
-> still displays only Markdown links from theory files into `code/`.
+> Status: schema, project storage, quote resolution, and a read-only region strip
+> implemented (2026-11-29); link creation, the code index, and AI assistance are
+> not wired yet.
 
 ## Responsibilities
 
@@ -238,32 +238,25 @@ Implemented storage tests (`cargo test -p heron-domain`, `cargo test -p heron-de
 - Schema round-trip, unsupported schema, invalid IDs, duplicate edges and IDs.
 - Missing parents and parent cycles; path confinement and quote/code limits.
 - Atomic save, conflict detection, removed-file conflict, read-only project.
-- Invalid YAML leaves the existing file untouched.
+- Invalid YAML leaves the existing file untouched; symlinks cannot escape the
+  project root.
+
+Implemented quote tests (`npm test`, `frontend/tests/theory-anchors.test.mjs`):
+
+- Exact selection with prefix/suffix, repeated text and occurrence disambiguation.
+- Removed selection returns no range; hidden KaTeX MathML duplicates are skipped.
+- SHA-256 hashing is deterministic over normalized text.
+
+Real desktop check (2026-11-29): a stored region scrolled the reader to its
+`Training objective` quote and flashed the target paragraph; the footer showed
+`前向过程` with one code location and `训练目标` unbound.
 
 Still planned:
 
-- Schema round-trip, unknown-field rejection, unsupported schema rejection.
-- Nested region containment and partial-overlap rejection.
-- Path confinement, size limits, duplicate edges, stable ordering.
-- Quote resolution: exact, repeated text, prefix/suffix disambiguation, changed
-  selection, moved paragraph, renamed heading, formula block.
 - Code resolution: symbol rename, moved symbol, added lines above a range,
   snippet re-location, removed file, ambiguous snippet.
-- Atomic write, external conflict, read-only project.
 - Review actions: confirm, rebind, mute, delete.
-- Real desktop check: create a link from both sides, follow-reading, stale repair.
-
-## Open questions
-
-- Comment loss on canonical YAML rewrites is accepted for schema 1; revisit only
-  if users need durable comments in the registry.
-- The project code symbol index is not wired to `code/` yet; the current
-  `heron-index` command serves plugin symbols.
-- Add project-level C-family symbol indexing or keep non-Python anchors on
-  range/snippet only.
-- Import existing Markdown links and docstring `Theory:` references as `draft`
-  suggestions; preview and never auto-confirm.
-- Paper and experiment targets require schema 2.
+- Real desktop check: create a link from both sides and repair a stale anchor.
 
 ## Related
 

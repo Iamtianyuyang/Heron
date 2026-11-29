@@ -1,0 +1,206 @@
+export interface QuoteSnapshot {
+  text: string;
+  prefix: string;
+  suffix: string;
+  ordinal: number;
+}
+
+export interface ResolvedQuote {
+  range: Range;
+  ordinal: number;
+}
+
+interface Segment {
+  node: Text;
+  start: number;
+  end: number;
+}
+
+const SHOW_TEXT = 4;
+const CONTEXT = 64;
+const IGNORED = "script, style, noscript, .katex-mathml, [hidden]";
+
+function textSegments(root: HTMLElement): { text: string; segments: Segment[] } {
+  const segments: Segment[] = [];
+  const walker = root.ownerDocument.createTreeWalker(root, SHOW_TEXT);
+  let text = "";
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    const value = node.nodeValue ?? "";
+    if (!value || node.parentElement?.closest(IGNORED)) {
+      continue;
+    }
+    const start = text.length;
+    text += value;
+    segments.push({ node: node as Text, start, end: text.length });
+  }
+  return { text, segments };
+}
+
+function positionAt(segments: Segment[], node: Node, offset: number): number | null {
+  const segment = segments.find((item) => item.node === node);
+  if (!segment) {
+    return null;
+  }
+  return segment.start + Math.min(Math.max(offset, 0), segment.node.data.length);
+}
+
+function rangeAt(segments: Segment[], start: number, end: number): Range | null {
+  const startSegment = segments.find(
+    (segment) => start >= segment.start && start < segment.end,
+  );
+  const endSegment = segments.find(
+    (segment) => end > segment.start && end <= segment.end,
+  );
+  if (!startSegment || !endSegment) {
+    return null;
+  }
+  const range = startSegment.node.ownerDocument.createRange();
+  range.setStart(startSegment.node, start - startSegment.start);
+  range.setEnd(endSegment.node, end - endSegment.start);
+  return range;
+}
+
+function contextScore(
+  text: string,
+  start: number,
+  end: number,
+  prefix: string,
+  suffix: string,
+): number {
+  let score = 0;
+  if (prefix) {
+    const before = text.slice(Math.max(0, start - prefix.length), start);
+    score += before.endsWith(prefix) ? prefix.length : commonSuffix(before, prefix);
+  }
+  if (suffix) {
+    const after = text.slice(end, end + suffix.length);
+    score += after.startsWith(suffix) ? suffix.length : commonPrefix(after, suffix);
+  }
+  return score;
+}
+
+function commonPrefix(left: string, right: string): number {
+  let index = 0;
+  while (index < left.length && index < right.length && left[index] === right[index]) {
+    index += 1;
+  }
+  return index;
+}
+
+function commonSuffix(left: string, right: string): number {
+  let index = 0;
+  while (
+    index < left.length &&
+    index < right.length &&
+    left[left.length - 1 - index] === right[right.length - 1 - index]
+  ) {
+    index += 1;
+  }
+  return index;
+}
+
+function occurrence(text: string, needle: string, before: number): number {
+  let ordinal = 1;
+  let index = text.indexOf(needle);
+  while (index !== -1 && index < before) {
+    ordinal += 1;
+    index = text.indexOf(needle, index + Math.max(needle.length, 1));
+  }
+  return ordinal;
+}
+
+export function captureQuote(
+  container: HTMLElement,
+  range: Range,
+): QuoteSnapshot | null {
+  if (range.collapsed || !container.contains(range.commonAncestorContainer)) {
+    return null;
+  }
+  const { text, segments } = textSegments(container);
+  const start = positionAt(segments, range.startContainer, range.startOffset);
+  const end = positionAt(segments, range.endContainer, range.endOffset);
+  if (start === null || end === null || end <= start) {
+    return null;
+  }
+  let from = start;
+  let to = end;
+  while (from < to && /\s/.test(text[from])) {
+    from += 1;
+  }
+  while (to > from && /\s/.test(text[to - 1])) {
+    to -= 1;
+  }
+  const quote = text.slice(from, to);
+  if (!quote) {
+    return null;
+  }
+  return {
+    text: quote,
+    prefix: text.slice(Math.max(0, from - CONTEXT), from),
+    suffix: text.slice(to, Math.min(text.length, to + CONTEXT)),
+    ordinal: occurrence(text, quote, from),
+  };
+}
+
+export function selectionQuote(container: HTMLElement): QuoteSnapshot | null {
+  const selection = container.ownerDocument.defaultView?.getSelection();
+  if (!selection || selection.rangeCount === 0) {
+    return null;
+  }
+  return captureQuote(container, selection.getRangeAt(0));
+}
+
+export function resolveQuote(
+  container: HTMLElement,
+  quote: Pick<QuoteSnapshot, "text" | "prefix" | "suffix" | "ordinal">,
+): ResolvedQuote | null {
+  if (!quote.text) {
+    return null;
+  }
+  const { text, segments } = textSegments(container);
+  const candidates: { start: number; score: number }[] = [];
+  let index = text.indexOf(quote.text);
+  while (index !== -1) {
+    candidates.push({
+      start: index,
+      score: contextScore(
+        text,
+        index,
+        index + quote.text.length,
+        quote.prefix,
+        quote.suffix,
+      ),
+    });
+    index = text.indexOf(quote.text, index + Math.max(quote.text.length, 1));
+  }
+  if (candidates.length === 0) {
+    return null;
+  }
+  const best = Math.max(...candidates.map((candidate) => candidate.score));
+  const matching = candidates.filter((candidate) => candidate.score === best);
+  const chosen = matching[Math.min(quote.ordinal - 1, matching.length - 1)];
+  if (!chosen) {
+    return null;
+  }
+  const range = rangeAt(segments, chosen.start, chosen.start + quote.text.length);
+  if (!range) {
+    return null;
+  }
+  return {
+    range,
+    ordinal: occurrence(text, quote.text, chosen.start),
+  };
+}
+
+export function normalizeQuote(text: string): string {
+  return text.replace(/\r\n?/g, "\n").trim().normalize("NFC");
+}
+
+export async function quoteHash(text: string): Promise<string> {
+  const bytes = new TextEncoder().encode(normalizeQuote(text));
+  const digest = await crypto.subtle.digest("SHA-256", bytes);
+  const hex = [...new Uint8Array(digest)]
+    .map((value) => value.toString(16).padStart(2, "0"))
+    .join("");
+  return `sha256:${hex}`;
+}

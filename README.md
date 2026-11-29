@@ -37,7 +37,7 @@ The workbench places three research areas and a Coding Agent into one desktop su
 
 The left and right docks can be resized; side widths normalize to 232px and 360px. The layout is saved per project and can be reset from the project menu. At narrower widths the left dock (below 1200px) and Agent (below 1000px) close automatically while primary navigation stays visible. Global search opens with `Ctrl/Cmd+K`. Agent settings expose the ACP program and arguments plus detected local commands as path suggestions.
 
-The current slice does not apply Agent changes, write reports or commits, stream tool logs, run project experiments, edit project files, create or import projects, build theory-to-code associations, read PDFs, browse plugins, or export artifacts. Those gaps are labeled rather than simulated. There is no browser preview fixture.
+The current slice does not apply Agent changes, write reports or commits, stream tool logs, run project experiments, edit project files, create or import projects, create theory-to-code associations (a stored registry loads read-only), read PDFs, browse plugins, or export artifacts. Those gaps are labeled rather than simulated. There is no browser preview fixture.
 
 ## Build
 
@@ -143,7 +143,7 @@ services/heron-network/  Go network sidecar
 - Coding Agent support in the workspace is ACP-only and single-turn. The backend has Codex and Claude native runtimes that were probed with a real message; Claude was reached through the binary bundled with a VS Code extension. Real third-party ACP adapters have not been verified in this interface.
 - CUDA indexing approximates CUDA with C++ syntax and may miss CUDA-specific constructs.
 - Real plugin runs and the previous integration tests require `HERON_PYTHON` to point to an interpreter with NumPy and Matplotlib; `HERON_DATA_DIR` can isolate run data.
-- The backend can open an existing project folder, read its file tree and text files, remember recent projects, hold a project write lock, and run an agent session inside it. Project creation and import, file editing, run registration, and theory associations are not implemented.
+- The backend can open an existing project folder, read its file tree and text files, remember recent projects, hold a project write lock, and run an agent session inside it. Project creation and import, file editing, run registration, and creating theory associations are not implemented; a stored `theory/links.yaml` loads as a read-only region strip.
 - A project lock left by a crash on another machine, or by a reused process ID, must be removed manually after confirming no other Heron is writing.
 - Building the network sidecar requires Go on PATH; the Tauri build script compiles it automatically.
 - If a Tauri build reports that `rc.exe` is missing, add the Windows SDK's `bin/<version>/x64` directory to PATH.

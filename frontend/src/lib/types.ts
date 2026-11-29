@@ -88,6 +88,98 @@ export interface AgentResult {
   changes: AgentChange[];
 }
 
+export interface TheoryQuoteAnchor {
+  text: string;
+  prefix: string;
+  suffix: string;
+  ordinal: number;
+  hash: string;
+}
+
+export interface TheoryRange {
+  path: string;
+  heading: string[];
+  start: TheoryQuoteAnchor;
+  end: TheoryQuoteAnchor;
+}
+
+export interface TheoryAnchor {
+  path: string;
+  heading: string[];
+  quote: TheoryQuoteAnchor;
+}
+
+export interface CodeAnchor {
+  path: string;
+  symbol: string | null;
+  language: string | null;
+  start: number;
+  end: number;
+  snippet: string;
+  hash: string;
+}
+
+export type RegionKind =
+  | "assumption"
+  | "definition"
+  | "derivation"
+  | "objective"
+  | "algorithm"
+  | "experiment"
+  | "caveat"
+  | "other";
+
+export type LinkRole =
+  | "implements"
+  | "assumes"
+  | "validates"
+  | "caveat"
+  | "reference";
+
+export type LinkSource = "user" | "agent" | "import";
+export type LinkReview = "draft" | "confirmed";
+
+export interface TheoryRegion {
+  id: string;
+  parentId: string | null;
+  theory: TheoryRange;
+  kind: RegionKind;
+  label: string;
+  summary: string;
+  source: LinkSource;
+  review: LinkReview;
+  muted: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface TheoryLink {
+  id: string;
+  regionId: string | null;
+  role: LinkRole;
+  theory: TheoryAnchor;
+  code: CodeAnchor;
+  note: string;
+  source: LinkSource;
+  review: LinkReview;
+  muted: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface TheoryLinksFile {
+  schema: number;
+  regions: TheoryRegion[];
+  links: TheoryLink[];
+}
+
+export interface TheoryLinksView {
+  path: string;
+  exists: boolean;
+  hash: string;
+  file: TheoryLinksFile;
+}
+
 export interface PermissionOption {
   optionId: string;
   name: string;
@@ -164,4 +256,9 @@ export interface Bridge {
   memoryInstallPi?(): Promise<string>;
   memoryRecent?(limit?: number): Promise<MemoryObservation[]>;
   memorySearch?(query: string, limit?: number): Promise<MemoryObservation[]>;
+  loadTheoryLinks?(): Promise<TheoryLinksView>;
+  saveTheoryLinks?(
+    file: TheoryLinksFile,
+    expectedHash: string | null,
+  ): Promise<TheoryLinksView>;
 }

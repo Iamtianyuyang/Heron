@@ -16,8 +16,11 @@ import {
 import DocReader from "../components/DocReader.vue";
 import { NavigationKey } from "../composables/useNavigation";
 import { WorkspaceKey } from "../composables/useWorkspace";
+import { BridgeKey } from "../lib/bridge";
+import { errorMessage } from "../lib/errors";
 import { basename } from "../lib/files";
 import { monaco } from "../lib/monaco";
+import type { TheoryLinksView, TheoryRegion } from "../lib/types";
 import {
   codeAssociations,
   lineRangeLabel,
@@ -28,11 +31,88 @@ import {
 
 const workspace = inject(WorkspaceKey)!;
 const navigation = inject(NavigationKey)!;
+const bridge = inject(BridgeKey)!;
 
 const scrollEl = ref<HTMLDivElement | null>(null);
 const reader = ref<InstanceType<typeof DocReader> | null>(null);
 const tocOpen = ref(false);
 const linkNotice = ref<string | null>(null);
+const linksView = ref<TheoryLinksView | null>(null);
+const linksError = ref<string | null>(null);
+
+const currentRegions = computed(() => {
+  const path = workspace.state.theoryPath;
+  if (!path) {
+    return [];
+  }
+  return (linksView.value?.file.regions ?? []).filter(
+    (region) => region.theory.path === path && !region.muted,
+  );
+});
+
+async function refreshLinks() {
+  const load = bridge.loadTheoryLinks;
+  if (!load) {
+    linksView.value = null;
+    return;
+  }
+  linksError.value = null;
+  try {
+    linksView.value = await load();
+  } catch (cause) {
+    linksError.value = errorMessage(cause);
+    linksView.value = null;
+  }
+}
+
+function regionLinks(region: TheoryRegion) {
+  return (linksView.value?.file.links ?? []).filter(
+    (link) =>
+      link.regionId === region.id &&
+      link.theory.path === region.theory.path &&
+      !link.muted,
+  );
+}
+
+function regionKindLabel(kind: TheoryRegion["kind"]): string {
+  switch (kind) {
+    case "assumption":
+      return "假设";
+    case "definition":
+      return "定义";
+    case "derivation":
+      return "推导";
+    case "objective":
+      return "目标";
+    case "algorithm":
+      return "算法";
+    case "experiment":
+      return "实验";
+    case "caveat":
+      return "注意";
+    default:
+      return "区域";
+  }
+}
+
+function regionTitle(region: TheoryRegion): string {
+  const links = regionLinks(region);
+  return links.length
+    ? `${region.label}：${links.map((link) => link.code.path).join("、")}`
+    : `${region.label}：尚未绑定代码`;
+}
+
+function openRegion(region: TheoryRegion) {
+  if (!reader.value?.scrollToQuote(region.theory.start)) {
+    linkNotice.value = `区域文字已变化，暂时无法定位：${region.label}`;
+  }
+}
+
+watch(
+  () => workspace.state.project?.root,
+  () => void refreshLinks(),
+  { immediate: true },
+);
 
 const knownPaths = computed(() =>
   (workspace.state.tree?.entries ?? [])
@@ -420,6 +500,33 @@ onBeforeUnmount(saveScroll);
     </div>
 
     <footer
+      v-if="rendered && (currentRegions.length || linksError)"
+      class="doc-regions"
+      aria-label="原理区域"
+    >
+      <span class="doc-associations-label">原理区域</span>
+      <div v-if="currentRegions.length" class="doc-region-list">
+        <button
+          v-for="region in currentRegions"
+          :key="region.id"
+          class="doc-region"
+          :class="{ 'is-draft': region.review === 'draft' }"
+          type="button"
+          :title="regionTitle(region)"
+          @click="openRegion(region)"
+        >
+          <span class="doc-region-kind">{{ regionKindLabel(region.kind) }}</span>
+          <span class="doc-region-label">{{ region.label }}</span>
+          <span v-if="regionLinks(region).length" class="doc-region-count">
+            {{ regionLinks(region).length }} 处代码
+          </span>
+          <span v-else class="doc-region-unbound">未绑定</span>
+        </button>
+      </div>
+      <span v-if="linksError" class="inline-error">{{ linksError }}</span>
+    </footer>
+
+    <footer
       v-if="rendered"
       class="doc-associations"
       aria-label="理论到代码的关联"
@@ -597,6 +704,70 @@ onBeforeUnmount(saveScroll);
   overflow: hidden;
   border-top: 1px solid var(--line);
   background: var(--canvas);
+}
+
+.doc-regions {
+  flex: none;
+  min-height: 32px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 10px;
+  overflow: hidden;
+  border-top: 1px solid var(--line);
+  background: var(--shell);
+}
+
+.doc-region-list {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow-x: auto;
+}
+
+.doc-region {
+  height: 23px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  padding: 0 7px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--canvas);
+  color: var(--body);
+  font-size: 10.5px;
+  white-space: nowrap;
+}
+
+.doc-region:hover {
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.doc-region.is-draft {
+  border-style: dashed;
+}
+
+.doc-region-kind {
+  color: var(--muted);
+  font: 9px var(--mono);
+}
+
+.doc-region-label {
+  font-weight: 600;
+}
+
+.doc-region-count {
+  color: var(--accent);
+  font: 9.5px var(--mono);
+}
+
+.doc-region-unbound {
+  color: var(--faint);
+  font: 9.5px var(--mono);
 }
 
 .doc-associations-label {

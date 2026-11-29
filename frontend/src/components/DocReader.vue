@@ -2,6 +2,8 @@
 import { ref } from "vue";
 import "katex/dist/katex.min.css";
 import type { DocLink, DocLinkKind } from "../lib/markdown";
+import type { TheoryQuoteAnchor } from "../lib/types";
+import { resolveQuote } from "../lib/theoryAnchors";
 
 defineProps<{ html: string }>();
 
@@ -67,7 +69,26 @@ function scrollToAnchor(anchor: string): boolean {
   return true;
 }
 
-defineExpose({ scrollToAnchor });
+function scrollToQuote(quote: TheoryQuoteAnchor): boolean {
+  if (!root.value) {
+    return false;
+  }
+  const resolved = resolveQuote(root.value, quote);
+  if (!resolved) {
+    return false;
+  }
+  const element = resolved.range.startContainer.parentElement;
+  const block = element?.closest("p, li, h1, h2, h3, h4, h5, h6, blockquote, td, th");
+  if (!block) {
+    return false;
+  }
+  block.scrollIntoView({ block: "center", inline: "nearest" });
+  block.classList.add("is-quote-target");
+  window.setTimeout(() => block.classList.remove("is-quote-target"), 1600);
+  return true;
+}
+
+defineExpose({ scrollToAnchor, scrollToQuote });
 </script>
 
 <template>
@@ -81,6 +102,11 @@ defineExpose({ scrollToAnchor });
 </template>
 
 <style scoped>
+.doc-markdown :deep(.is-quote-target) {
+  background: var(--accent-soft);
+  box-shadow: 0 0 0 1px var(--accent-line);
+}
+
 .doc-markdown {
   max-width: 800px;
   margin: 0 auto;

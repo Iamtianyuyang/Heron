@@ -15,6 +15,9 @@ import type {
   MemoryObservation,
   MemoryStatus,
   ProjectEntry,
+  TheoryLinksFile,
+  TheoryLinksView,
+  TheoryQuoteAnchor,
   ProjectInfo,
   ProjectTree,
   RecentProject,
@@ -101,6 +104,129 @@ function memoryObservationView(view: {
     project: view.project,
     scope: view.scope,
     createdAt: view.created_at,
+  };
+}
+
+function theoryQuote(view: {
+  text: string;
+  prefix: string;
+  suffix: string;
+  ordinal: number;
+  hash: string;
+}): TheoryQuoteAnchor {
+  return {
+    text: view.text,
+    prefix: view.prefix,
+    suffix: view.suffix,
+    ordinal: view.ordinal,
+    hash: view.hash,
+  };
+}
+
+function theoryLinksView(
+  view: Awaited<ReturnType<typeof commands.loadLinks>>,
+): TheoryLinksView {
+  return {
+    path: view.path,
+    exists: view.exists,
+    hash: view.hash,
+    file: {
+      schema: view.file.schema,
+      regions: view.file.regions.map((region) => ({
+        id: region.id,
+        parentId: region.parent_id,
+        theory: {
+          path: region.theory.path,
+          heading: region.theory.heading,
+          start: theoryQuote(region.theory.start),
+          end: theoryQuote(region.theory.end),
+        },
+        kind: region.kind,
+        label: region.label,
+        summary: region.summary,
+        source: region.source,
+        review: region.review,
+        muted: region.muted,
+        createdAt: region.created_at,
+        updatedAt: region.updated_at,
+      })),
+      links: view.file.links.map((link) => ({
+        id: link.id,
+        regionId: link.region_id,
+        role: link.role,
+        theory: {
+          path: link.theory.path,
+          heading: link.theory.heading,
+          quote: theoryQuote(link.theory.quote),
+        },
+        code: {
+          path: link.code.path,
+          symbol: link.code.symbol,
+          language: link.code.language,
+          start: link.code.start,
+          end: link.code.end,
+          snippet: link.code.snippet,
+          hash: link.code.hash,
+        },
+        note: link.note,
+        source: link.source,
+        review: link.review,
+        muted: link.muted,
+        createdAt: link.created_at,
+        updatedAt: link.updated_at,
+      })),
+    },
+  };
+}
+
+function theoryLinksBinding(
+  file: TheoryLinksFile,
+): Parameters<typeof commands.saveLinks>[0] {
+  return {
+    schema: file.schema,
+    regions: file.regions.map((region) => ({
+      id: region.id,
+      parent_id: region.parentId,
+      theory: {
+        path: region.theory.path,
+        heading: region.theory.heading,
+        start: theoryQuote(region.theory.start),
+        end: theoryQuote(region.theory.end),
+      },
+      kind: region.kind,
+      label: region.label,
+      summary: region.summary,
+      source: region.source,
+      review: region.review,
+      muted: region.muted,
+      created_at: region.createdAt,
+      updated_at: region.updatedAt,
+    })),
+    links: file.links.map((link) => ({
+      id: link.id,
+      region_id: link.regionId,
+      role: link.role,
+      theory: {
+        path: link.theory.path,
+        heading: link.theory.heading,
+        quote: theoryQuote(link.theory.quote),
+      },
+      code: {
+        path: link.code.path,
+        symbol: link.code.symbol,
+        language: link.code.language,
+        start: link.code.start,
+        end: link.code.end,
+        snippet: link.code.snippet,
+        hash: link.code.hash,
+      },
+      note: link.note,
+      source: link.source,
+      review: link.review,
+      muted: link.muted,
+      created_at: link.createdAt,
+      updated_at: link.updatedAt,
+    })),
   };
 }
 
@@ -226,6 +352,14 @@ export function createTauriBridge(): Bridge {
     async memorySearch(query: string, limit?: number) {
       const items = await commands.memorySearch(query, limit ?? null);
       return items.map(memoryObservationView);
+    },
+    async loadTheoryLinks() {
+      return theoryLinksView(await commands.loadLinks());
+    },
+    async saveTheoryLinks(file, expectedHash) {
+      return theoryLinksView(
+        await commands.saveLinks(theoryLinksBinding(file), expectedHash),
+      );
     },
     async respondPermission(id, optionId) {
       await commands.respondAgentPermission(id, optionId);
