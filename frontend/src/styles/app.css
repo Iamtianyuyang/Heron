@@ -2877,5 +2877,20 @@ body {
   }
 }
 
-/* debug */
-.monaco-editor .view-line.heron-code-region { background: #ffe3e3 !important; color: #b00020 !important; }
+.monaco-editor .heron-code-region.tone-0 { background: var(--region-0-soft) !important; }
+.heron-code-bar.tone-0 { background: var(--region-0); }
+.monaco-editor .heron-code-region.tone-1 { background: var(--region-1-soft) !important; }
+.heron-code-bar.tone-1 { background: var(--region-1); }
+.monaco-editor .heron-code-region.tone-2 { background: var(--region-2-soft) !important; }
+.heron-code-bar.tone-2 { background: var(--region-2); }
+.monaco-editor .heron-code-region.tone-3 { background: var(--region-3-soft) !important; }
+.heron-code-bar.tone-3 { background: var(--region-3); }
+.monaco-editor .heron-code-region.tone-4 { background: var(--region-4-soft) !important; }
+.heron-code-bar.tone-4 { background: var(--region-4); }
+.monaco-editor .heron-code-region.tone-5 { background: var(--region-5-soft) !important; }
+.heron-code-bar.tone-5 { background: var(--region-5); }
+.monaco-editor .heron-code-region.tone-6 { background: var(--region-6-soft) !important; }
+.heron-code-bar.tone-6 { background: var(--region-6); }
+.monaco-editor .heron-code-region.tone-7 { background: var(--region-7-soft) !important; }
+.heron-code-bar.tone-7 { background: var(--region-7); }
+.heron-code-bar { width: 3px !important; }

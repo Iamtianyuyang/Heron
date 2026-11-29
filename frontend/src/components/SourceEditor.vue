@@ -83,8 +83,7 @@ function applyMarks() {
   if (!markCollection) {
     markCollection = editor.createDecorationsCollection([]);
   }
-  markCollection.set(
-    (props.marks ?? [])
+  const next = (props.marks ?? [])
       .filter(
         (mark) =>
           mark.path === currentPath &&
@@ -96,9 +95,11 @@ function applyMarks() {
         options: {
           isWholeLine: true,
           className: `heron-code-region tone-${mark.tone}`,
+          inlineClassName: `heron-code-region tone-${mark.tone}`,
+          linesDecorationsClassName: `heron-code-bar tone-${mark.tone}`,
         },
-      })),
-  );
+      }));
+  markCollection.set(next);
 }
 
 function emitSelection() {
@@ -186,6 +187,8 @@ function activate(path: string, content: string) {
   }
   saveViewState(currentPath);
   currentPath = path;
+  markCollection?.clear();
+  markCollection = null;
   editor.setModel(model);
   if (!restoreRememberedView(path)) {
     editor.setPosition({ lineNumber: 1, column: 1 });
