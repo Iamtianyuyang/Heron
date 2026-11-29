@@ -139,7 +139,11 @@ function scrollToQuote(quote: TheoryQuoteAnchor): boolean {
   return true;
 }
 
-defineExpose({ scrollToAnchor, scrollToQuote });
+function quoteResolves(quote: TheoryQuoteAnchor): boolean {
+  return Boolean(root.value && resolveQuote(root.value, quote));
+}
+
+defineExpose({ scrollToAnchor, scrollToQuote, quoteResolves });
 </script>
 
 <template>

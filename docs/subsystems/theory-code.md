@@ -1,8 +1,9 @@
 # Theory and code binding
 
 > Status: schema, project storage, quote resolution, manual region/link creation,
-> and the read-only region strip implemented (2026-11-29); editing/review, the
-> code symbol index, and AI assistance are not wired yet.
+> read-only region strip, code-chip navigation, and stale/missing display
+> implemented (2026-11-29); editing/review, the code symbol index, and AI
+> assistance are not wired yet.
 
 ## Responsibilities
 
@@ -261,6 +262,11 @@ Real desktop checks (2026-11-29, isolated project):
   all of `code/ddpm.py` and clicking `关联代码` appended a second link.
 - Restarting the app reloaded three regions and two links without an error; the
   association footer listed both code ranges.
+- Clicking a code chip opened `code/ddpm.py` at line 1 in the source pane.
+- Changing the theory phrase made the affected chip read `理论文字已变化`;
+  clicking the region showed the stale notice.
+- Renaming the code file made both chips read `代码文件缺失`; clicking one showed
+  `关联代码不存在` and stayed in the theory pane.
 - Editing the theory phrase outside Heron and clicking the region showed
   `区域文字已变化，暂时无法定位` and did not jump.
 - Editing `theory/links.yaml` outside Heron and saving a region showed

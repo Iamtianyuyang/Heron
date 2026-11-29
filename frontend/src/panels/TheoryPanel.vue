@@ -323,9 +323,11 @@ function regionTitle(region: TheoryRegion): string {
 }
 
 function openRegistryLink(link: TheoryLink) {
-  if (!reader.value?.scrollToQuote(link.theory.quote)) {
-    linkNotice.value = `关联文字已变化：${link.code.path}`;
+  if (linkStatus(link) === "missing") {
+    linkNotice.value = `关联代码不存在：${link.code.path}`;
+    return;
   }
+  openCode(link.code.path, link.code.start);
 }
 
 function openRegion(region: TheoryRegion) {
@@ -370,6 +372,54 @@ const registryLinks = computed(() =>
   (linksView.value?.file.links ?? []).filter(
     (link) => link.theory.path === workspace.state.theoryPath && !link.muted,
   ),
+);
+
+const staleLinkIds = ref(new Set<string>());
+
+function refreshLinkStatus() {
+  const paths = new Set(knownPaths.value);
+  const stale = new Set<string>();
+  for (const link of registryLinks.value) {
+    if (!paths.has(link.code.path)) {
+      continue;
+    }
+    if (reader.value && !reader.value.quoteResolves(link.theory.quote)) {
+      stale.add(link.id);
+    }
+  }
+  staleLinkIds.value = stale;
+}
+
+function linkStatus(link: TheoryLink): "linked" | "stale" | "missing" {
+  if (
+    workspace.state.tree &&
+    !workspace.state.tree.truncated &&
+    !knownPaths.value.includes(link.code.path)
+  ) {
+    return "missing";
+  }
+  return staleLinkIds.value.has(link.id) ? "stale" : "linked";
+}
+
+function linkTitle(link: TheoryLink): string {
+  const range = `L${link.code.start}–L${link.code.end}`;
+  const status = linkStatus(link);
+  const suffix =
+    status === "missing"
+      ? " · 代码文件缺失"
+      : status === "stale"
+        ? " · 理论文字已变化"
+        : "";
+  return `${link.code.path} · ${range}${suffix}`;
+}
+
+watch(
+  [rendered, registryLinks, knownPaths],
+  async () => {
+    await nextTick();
+    refreshLinkStatus();
+  },
+  { immediate: true },
 );
 
 let currentKey: string | null = null;
@@ -812,8 +862,13 @@ onBeforeUnmount(saveScroll);
           v-for="link in registryLinks"
           :key="link.id"
           class="doc-association"
+          :class="{
+            'is-missing': linkStatus(link) === 'missing',
+            'is-stale': linkStatus(link) === 'stale',
+          }"
           type="button"
-          :title="`${link.code.path} · L${link.code.start}–L${link.code.end}`"
+          :title="linkTitle(link)"
+          :aria-label="linkTitle(link)"
           @click="openRegistryLink(link)"
         >
           <span class="doc-association-path">{{ link.code.path }}</span>
@@ -1161,6 +1216,11 @@ onBeforeUnmount(saveScroll);
   border-color: var(--accent-line);
   background: var(--accent-soft);
   color: var(--accent);
+}
+
+.doc-association.is-stale {
+  border-color: #d8b46a;
+  color: #8a6425;
 }
 
 .doc-association.is-missing {
