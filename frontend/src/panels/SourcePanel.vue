@@ -300,6 +300,7 @@ onBeforeUnmount(() => {
         只读
       </span>
       <span class="source-chip is-soft">{{ languageLabel(workspace.state.selectedPath) }}</span>
+      <span v-if="codeMarks.length" class="source-chip is-selection" title="当前文件有原理关联">{{ codeMarks.length }} 段关联</span>
       <span class="source-chip">L{{ workspace.state.activeLine }}</span>
       <span
         v-if="selectionLabel"
