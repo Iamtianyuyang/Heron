@@ -5,6 +5,7 @@ import { isTextPath } from "../lib/files";
 import type {
   Bridge,
   CodeSelection,
+  ProjectBinaryFile,
   ProjectFile,
   ProjectInfo,
   ProjectTree,
@@ -30,6 +31,7 @@ export interface WorkspaceState {
   theoryPaths: string[];
   theoryPath: string | null;
   theoryFile: ProjectFile | null;
+  theoryBinary: ProjectBinaryFile | null;
   theoryLoading: boolean;
   theoryError: string | null;
   experimentPaths: string[];
@@ -75,12 +77,16 @@ function codeFiles(tree: ProjectTree): string[] {
 
 function theoryFiles(tree: ProjectTree): string[] {
   return tree.entries
-    .filter(
-      (entry) =>
-        entry.kind === "file" &&
-        entry.path.startsWith("theory/") &&
-        entry.path.toLowerCase().endsWith(".md"),
-    )
+    .filter((entry) => {
+      if (entry.kind !== "file") {
+        return false;
+      }
+      const path = entry.path.toLowerCase();
+      if (path.startsWith("theory/")) {
+        return path.endsWith(".md") || path.endsWith(".pdf");
+      }
+      return path.startsWith("papers/") && path.endsWith(".pdf");
+    })
     .map((entry) => entry.path);
 }
 
@@ -142,6 +148,7 @@ export function useWorkspace(bridge: Bridge): WorkspaceApi {
     theoryPaths: [],
     theoryPath: null,
     theoryFile: null,
+    theoryBinary: null,
     theoryLoading: false,
     theoryError: null,
     experimentPaths: [],
@@ -213,9 +220,18 @@ export function useWorkspace(bridge: Bridge): WorkspaceApi {
     state.theoryLoading = true;
     state.theoryError = null;
     try {
-      state.theoryFile = await bridge.readProjectFile(path);
+      if (path.toLowerCase().endsWith(".pdf")) {
+        state.theoryFile = null;
+        state.theoryBinary = bridge.readProjectBinaryFile
+          ? await bridge.readProjectBinaryFile(path)
+          : null;
+      } else {
+        state.theoryBinary = null;
+        state.theoryFile = await bridge.readProjectFile(path);
+      }
     } catch (cause) {
       state.theoryFile = null;
+      state.theoryBinary = null;
       state.theoryError = errorMessage(cause);
     } finally {
       state.theoryLoading = false;
@@ -261,6 +277,7 @@ export function useWorkspace(bridge: Bridge): WorkspaceApi {
       state.file = null;
       state.fileError = null;
       state.theoryFile = null;
+      state.theoryBinary = null;
       state.theoryError = null;
       state.experimentFile = null;
       state.experimentError = null;
@@ -352,6 +369,7 @@ export function useWorkspace(bridge: Bridge): WorkspaceApi {
     state.theoryPaths = [];
     state.theoryPath = null;
     state.theoryFile = null;
+    state.theoryBinary = null;
     state.theoryError = null;
     state.experimentPaths = [];
     state.experimentPath = null;

@@ -59,6 +59,7 @@ function baseState(): WorkspaceState {
     theoryPaths: [],
     theoryPath: null,
     theoryFile: null,
+    theoryBinary: null,
     theoryLoading: false,
     theoryError: null,
     experimentPaths: [],

@@ -2876,3 +2876,6 @@ body {
     max-width: 230px;
   }
 }
+
+/* debug */
+.monaco-editor .view-line.heron-code-region { background: #ffe3e3 !important; color: #b00020 !important; }

@@ -264,6 +264,9 @@ export function createTauriBridge(): Bridge {
     async readProjectFile(path) {
       return await commands.readProjectFile(path);
     },
+    async readProjectBinaryFile(path) {
+      return await commands.readProjectBinaryFile(path);
+    },
     async getSettings() {
       return toSettings(await commands.getSettings());
     },

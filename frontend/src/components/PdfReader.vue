@@ -1,0 +1,448 @@
+<script setup lang="ts">
+import { nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import {
+  getDocument,
+  GlobalWorkerOptions,
+  TextLayer,
+  type PDFDocumentLoadingTask,
+  type PDFDocumentProxy,
+} from "pdfjs-dist";
+import workerSrc from "pdfjs-dist/build/pdf.worker.min.mjs?url";
+import type { TheoryQuoteAnchor } from "../lib/types";
+import {
+  applyRegionMarks,
+  clearRegionMarks,
+  setSelectedRegionMark,
+  type RegionHighlight,
+} from "../lib/theoryMarks";
+import {
+  captureQuote,
+  captureRegionAnchors,
+  resolveQuote,
+  type TheorySelection,
+} from "../lib/theoryAnchors";
+
+GlobalWorkerOptions.workerSrc = workerSrc;
+
+const props = defineProps<{
+  data: string;
+  name: string;
+  regions?: RegionHighlight[];
+}>();
+
+const emit = defineEmits<{
+  selection: [value: TheorySelection | null];
+}>();
+
+const scrollEl = ref<HTMLElement | null>(null);
+const pagesEl = ref<HTMLElement | null>(null);
+const error = ref<string | null>(null);
+const loading = ref(true);
+const selectedRegion = ref<string | null>(null);
+
+let pdf: PDFDocumentProxy | null = null;
+let loadingTask: PDFDocumentLoadingTask | null = null;
+let observer: IntersectionObserver | null = null;
+let loadToken = 0;
+const canvasRendered = new Set<number>();
+
+function base64ToBytes(value: string): Uint8Array {
+  const binary = atob(value);
+  const bytes = new Uint8Array(binary.length);
+  for (let index = 0; index < binary.length; index += 1) {
+    bytes[index] = binary.charCodeAt(index);
+  }
+  return bytes;
+}
+
+async function renderCanvas(pageIndex: number, wrapper: HTMLElement) {
+  if (!pdf || canvasRendered.has(pageIndex)) {
+    return;
+  }
+  canvasRendered.add(pageIndex);
+  const page = await pdf.getPage(pageIndex + 1);
+  const scale = wrapper.dataset.scale ? Number(wrapper.dataset.scale) : 1;
+  const viewport = page.getViewport({ scale });
+  const canvas = wrapper.querySelector("canvas");
+  if (!canvas) {
+    return;
+  }
+  const ratio = Math.min(window.devicePixelRatio || 1, 2);
+  canvas.width = Math.floor(viewport.width * ratio);
+  canvas.height = Math.floor(viewport.height * ratio);
+  canvas.style.width = `${viewport.width}px`;
+  canvas.style.height = `${viewport.height}px`;
+  const context = canvas.getContext("2d");
+  if (!context) {
+    return;
+  }
+  try {
+    await page.render({
+      canvas,
+      canvasContext: context,
+      viewport,
+      transform: ratio !== 1 ? [ratio, 0, 0, ratio, 0, 0] : undefined,
+    }).promise;
+  } catch {
+    canvasRendered.delete(pageIndex);
+  }
+}
+
+async function renderTextLayer(pageIndex: number, wrapper: HTMLElement) {
+  if (!pdf) {
+    return;
+  }
+  const layer = wrapper.querySelector<HTMLElement>(".pdf-text");
+  if (!layer || layer.childElementCount > 0) {
+    return;
+  }
+  const page = await pdf.getPage(pageIndex + 1);
+  const scale = wrapper.dataset.scale ? Number(wrapper.dataset.scale) : 1;
+  const viewport = page.getViewport({ scale });
+  try {
+    await new TextLayer({
+      textContentSource: await page.getTextContent(),
+      container: layer,
+      viewport,
+    }).render();
+    applyHighlights();
+  } catch {
+    // Text extraction can fail on damaged or scanned pages; the canvas stays readable.
+  }
+}
+
+function pageScale(width: number): number {
+  const available = (scrollEl.value?.clientWidth ?? 800) - 32;
+  return Math.min(3, Math.max(0.5, available / width));
+}
+
+async function buildPages(token: number) {
+  const container = pagesEl.value;
+  if (!pdf || !container) {
+    return;
+  }
+  container.replaceChildren();
+  canvasRendered.clear();
+  observer?.disconnect();
+  observer = new IntersectionObserver(
+    (entries) => {
+      for (const entry of entries) {
+        if (!entry.isIntersecting) {
+          continue;
+        }
+        const wrapper = entry.target as HTMLElement;
+        const index = Number(wrapper.dataset.page);
+        observer?.unobserve(wrapper);
+        void renderCanvas(index, wrapper);
+        void renderTextLayer(index, wrapper);
+      }
+    },
+    { root: scrollEl.value, rootMargin: "600px 0px" },
+  );
+  for (let pageIndex = 0; pageIndex < pdf.numPages; pageIndex += 1) {
+    if (token !== loadToken) {
+      return;
+    }
+    const page = await pdf.getPage(pageIndex + 1);
+    const unscaled = page.getViewport({ scale: 1 });
+    const scale = pageScale(unscaled.width);
+    const viewport = page.getViewport({ scale });
+    const wrapper = document.createElement("div");
+    wrapper.className = "pdf-page";
+    wrapper.dataset.page = String(pageIndex);
+    wrapper.dataset.scale = String(scale);
+    wrapper.style.width = `${viewport.width}px`;
+    wrapper.style.height = `${viewport.height}px`;
+    wrapper.style.setProperty("--total-scale-factor", String(scale));
+    wrapper.style.setProperty("--scale-round-x", "1px");
+    wrapper.style.setProperty("--scale-round-y", "1px");
+    const canvas = document.createElement("canvas");
+    const textLayer = document.createElement("div");
+    textLayer.className = "pdf-text";
+    wrapper.append(canvas, textLayer);
+    container.append(wrapper);
+    observer.observe(wrapper);
+  }
+  loading.value = false;
+}
+
+async function load() {
+  const token = ++loadToken;
+  loading.value = true;
+  error.value = null;
+  loadingTask?.destroy();
+  loadingTask = null;
+  pdf = null;
+  try {
+    loadingTask = getDocument({ data: base64ToBytes(props.data) });
+    pdf = await loadingTask.promise;
+    if (token !== loadToken) {
+      return;
+    }
+    await buildPages(token);
+  } catch (cause) {
+    if (token === loadToken) {
+      error.value =
+        cause instanceof Error ? cause.message : "无法解析这个 PDF 文件";
+      loading.value = false;
+    }
+  }
+}
+
+function applyHighlights() {
+  const container = pagesEl.value;
+  if (!container) {
+    return;
+  }
+  applyRegionMarks(container, props.regions ?? [], selectedRegion.value);
+}
+
+function setSelectedRegion(id: string | null) {
+  selectedRegion.value = id;
+  if (pagesEl.value) {
+    setSelectedRegionMark(pagesEl.value, id);
+  }
+}
+
+let selectionFrame = 0;
+
+function updateSelection() {
+  selectionFrame = 0;
+  const container = pagesEl.value;
+  const selection = container?.ownerDocument.defaultView?.getSelection();
+  if (
+    !container ||
+    !selection ||
+    selection.rangeCount === 0 ||
+    !selection.anchorNode ||
+    !container.contains(selection.anchorNode)
+  ) {
+    emit("selection", null);
+    return;
+  }
+  const range = selection.getRangeAt(0);
+  if (!range.toString().trim()) {
+    emit("selection", null);
+    return;
+  }
+  const quote = captureQuote(container, range);
+  const anchors = quote ? captureRegionAnchors(container, range) : null;
+  emit(
+    "selection",
+    quote && anchors ? { quote, start: anchors.start, end: anchors.end } : null,
+  );
+}
+
+function scheduleSelection() {
+  if (selectionFrame) {
+    return;
+  }
+  selectionFrame = window.requestAnimationFrame(updateSelection);
+}
+
+// Anchors store page-independent text quotes; resolution needs every text layer,
+// so pages outside the lazy-canvas window still get their text layer built.
+async function ensureTextLayers() {
+  if (!pdf || !pagesEl.value) {
+    return;
+  }
+  const wrappers = pagesEl.value.querySelectorAll<HTMLElement>(".pdf-page");
+  for (const wrapper of wrappers) {
+    if (wrapper.querySelector(".pdf-text")?.childElementCount === 0) {
+      await renderTextLayer(Number(wrapper.dataset.page), wrapper);
+    }
+  }
+}
+
+function scrollToPageOf(quote: TheoryQuoteAnchor): boolean {
+  const container = pagesEl.value;
+  if (!container) {
+    return false;
+  }
+  const resolved = resolveQuote(container, quote);
+  const wrapper = resolved?.range.startContainer.parentElement?.closest(".pdf-page");
+  if (!wrapper) {
+    return false;
+  }
+  wrapper.scrollIntoView({ block: "center", inline: "nearest" });
+  wrapper.classList.add("is-quote-target");
+  window.setTimeout(() => wrapper.classList.remove("is-quote-target"), 1600);
+  return true;
+}
+
+function scrollToQuote(quote: TheoryQuoteAnchor): boolean {
+  void ensureTextLayers().then(() => scrollToPageOf(quote));
+  return true;
+}
+
+function quoteResolves(quote: TheoryQuoteAnchor): boolean {
+  const container = pagesEl.value;
+  return Boolean(container && resolveQuote(container, quote));
+}
+
+function scrollToAnchor(_anchor: string): boolean {
+  return false;
+}
+
+function onResize() {
+  void buildPages(++loadToken).then(() => void ensureTextLayers());
+}
+
+let resizeTimer = 0;
+function scheduleResize() {
+  window.clearTimeout(resizeTimer);
+  resizeTimer = window.setTimeout(onResize, 250);
+}
+
+onMounted(() => {
+  document.addEventListener("selectionchange", scheduleSelection);
+  window.addEventListener("resize", scheduleResize);
+  void load();
+});
+
+watch(
+  () => props.data,
+  () => void load(),
+);
+
+watch(
+  () => props.regions,
+  () => void nextTick(() => {
+    applyHighlights();
+    void ensureTextLayers();
+  }),
+  { deep: true },
+);
+
+onBeforeUnmount(() => {
+  loadToken += 1;
+  document.removeEventListener("selectionchange", scheduleSelection);
+  window.removeEventListener("resize", scheduleResize);
+  window.clearTimeout(resizeTimer);
+  if (selectionFrame) {
+    window.cancelAnimationFrame(selectionFrame);
+  }
+  observer?.disconnect();
+  observer = null;
+  if (pagesEl.value) {
+    clearRegionMarks(pagesEl.value);
+  }
+  loadingTask?.destroy();
+  loadingTask = null;
+  pdf = null;
+});
+
+defineExpose({ scrollToQuote, quoteResolves, scrollToAnchor, setSelectedRegion });
+</script>
+
+<template>
+  <div
+    ref="scrollEl"
+    class="pdf-reader"
+    role="document"
+    :aria-label="name"
+    @mouseup="scheduleSelection"
+    @keyup="scheduleSelection"
+  >
+    <p v-if="loading" class="pdf-status">正在解析 {{ name }} …</p>
+    <p v-else-if="error" class="pdf-status is-error" role="alert">
+      {{ error }}
+    </p>
+    <div ref="pagesEl" class="pdf-pages" />
+  </div>
+</template>
+
+<style scoped>
+.pdf-reader {
+  height: 100%;
+  overflow: auto;
+  background: var(--shell);
+}
+
+.pdf-status {
+  margin: 16px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.pdf-status.is-error {
+  color: var(--danger);
+}
+
+.pdf-pages {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  padding: 16px;
+}
+</style>
+
+<style>
+/* The page wrapper and its text layer are built imperatively, so these rules cannot be scoped. */
+.pdf-page {
+  position: relative;
+  flex: none;
+  background: #fff;
+  box-shadow: 0 1px 3px rgb(0 0 0 / 14%);
+}
+
+.pdf-page.is-quote-target {
+  outline: 2px solid var(--accent-line);
+}
+
+.pdf-page canvas {
+  display: block;
+}
+.pdf-text {
+  position: absolute;
+  inset: 0;
+  overflow: clip;
+  opacity: 1;
+  line-height: 1;
+  text-align: initial;
+  letter-spacing: normal;
+  word-spacing: normal;
+  text-size-adjust: none;
+  forced-color-adjust: none;
+  transform-origin: 0 0;
+  caret-color: CanvasText;
+  z-index: 0;
+  --min-font-size: 1;
+  --text-scale-factor: calc(var(--total-scale-factor) * var(--min-font-size));
+  --min-font-size-inv: calc(1 / var(--min-font-size));
+}
+
+.pdf-text :is(span, br):not(.theory-region-mark) {
+  color: transparent;
+  position: absolute;
+  white-space: pre;
+  cursor: text;
+  transform-origin: 0% 0%;
+  user-select: text;
+}
+
+.pdf-text > :not(.markedContent),
+.pdf-text .markedContent span:not(.markedContent) {
+  z-index: 1;
+  --font-height: 0;
+  font-size: calc(var(--text-scale-factor) * var(--font-height));
+  --scale-x: 1;
+  --rotate: 0deg;
+  transform: rotate(var(--rotate)) scaleX(var(--scale-x))
+    scale(var(--min-font-size-inv));
+}
+
+.pdf-text .markedContent {
+  display: contents;
+}
+
+.pdf-text span[role="img"] {
+  user-select: none;
+  cursor: default;
+}
+
+.pdf-text ::selection {
+  background: rgb(0 100 255 / 28%);
+}
+</style>

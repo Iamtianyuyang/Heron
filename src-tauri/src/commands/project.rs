@@ -1,6 +1,7 @@
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
+use base64::Engine;
 use heron_domain::project::{parse_project_manifest, PROJECT_DIRS};
 
 use crate::state::{display_path, AppState};
@@ -8,6 +9,7 @@ use crate::state::{display_path, AppState};
 const MAX_ENTRIES: usize = 4000;
 const MAX_DEPTH: usize = 8;
 const MAX_FILE_BYTES: u64 = 2 * 1024 * 1024;
+const MAX_PDF_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_MANIFEST_BYTES: u64 = 64 * 1024;
 const SKIP_DIRS: &[&str] = &[
     ".git",
@@ -54,6 +56,12 @@ pub struct ProjectTree {
 pub struct ProjectFile {
     pub path: String,
     pub content: String,
+}
+
+#[derive(Debug, Clone, serde::Serialize, specta::Type)]
+pub struct ProjectBinaryFile {
+    pub path: String,
+    pub base64: String,
 }
 
 #[derive(Debug, Clone, serde::Serialize, specta::Type)]
@@ -142,6 +150,45 @@ pub fn read_file(state: &AppState, relative_path: &str) -> Result<ProjectFile, S
     Ok(ProjectFile {
         path: relative_path.to_string(),
         content,
+    })
+}
+
+pub fn read_binary_file(
+    state: &AppState,
+    relative_path: &str,
+) -> Result<ProjectBinaryFile, String> {
+    let root = require_root(state)?;
+    if !heron_domain::is_safe_relative(relative_path) {
+        return Err("文件路径必须是项目内的相对路径".to_string());
+    }
+    let path = root
+        .join(relative_path)
+        .canonicalize()
+        .map_err(|_| format!("文件不存在: {relative_path}"))?;
+    if !path.starts_with(&root) {
+        return Err("文件路径越出了项目目录".to_string());
+    }
+    let metadata = fs::metadata(&path).map_err(|error| error.to_string())?;
+    if !metadata.is_file() {
+        return Err("只能读取文件".to_string());
+    }
+    let extension = path
+        .extension()
+        .and_then(|value| value.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    if extension != "pdf" {
+        return Err(format!(
+            "`.{extension}` 不是支持的文献二进制格式（目前仅 PDF）"
+        ));
+    }
+    if metadata.len() > MAX_PDF_BYTES {
+        return Err("PDF 超过 64 MiB，暂不在阅读器中打开".to_string());
+    }
+    let bytes = fs::read(&path).map_err(|error| error.to_string())?;
+    Ok(ProjectBinaryFile {
+        path: relative_path.to_string(),
+        base64: base64::engine::general_purpose::STANDARD.encode(bytes),
     })
 }
 
@@ -339,6 +386,13 @@ mod tests {
         assert!(read_file(&state, "paper.pdf").is_err());
         assert!(read_file(&state, "../Cargo.toml").is_err());
         assert!(read_file(&state, "code/missing.py").is_err());
+        let binary = read_binary_file(&state, "paper.pdf").unwrap();
+        assert_eq!(binary.path, "paper.pdf");
+        // "%PDF" in base64.
+        assert!(binary.base64.starts_with("JVBERi0"));
+        assert!(read_binary_file(&state, "code/demo.py").is_err());
+        assert!(read_binary_file(&state, "../Cargo.toml").is_err());
+        assert!(read_binary_file(&state, "code/missing.pdf").is_err());
     }
 
     #[test]

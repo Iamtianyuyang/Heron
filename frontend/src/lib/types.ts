@@ -24,6 +24,11 @@ export interface ProjectFile {
   content: string;
 }
 
+export interface ProjectBinaryFile {
+  path: string;
+  base64: string;
+}
+
 export interface CodeSelection {
   path: string;
   startLine: number;
@@ -222,6 +227,7 @@ export interface Bridge {
   closeProject(): Promise<void>;
   getProjectTree(): Promise<ProjectTree>;
   readProjectFile(path: string): Promise<ProjectFile>;
+  readProjectBinaryFile?(path: string): Promise<ProjectBinaryFile>;
   getSettings(): Promise<AppSettings>;
   updateSettings(input: {
     python: string;

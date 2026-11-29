@@ -36,6 +36,7 @@ export const commands = {
 	closeProject: (options?: InvokeOptions) => __TAURI_INVOKE<null>("close_project", undefined, options),
 	getProjectTree: (options?: InvokeOptions) => __TAURI_INVOKE<ProjectTree_Serialize>("get_project_tree", undefined, options),
 	readProjectFile: (relativePath: string, options?: InvokeOptions) => __TAURI_INVOKE<ProjectFile>("read_project_file", { relativePath }, options),
+	readProjectBinaryFile: (relativePath: string, options?: InvokeOptions) => __TAURI_INVOKE<ProjectBinaryFile>("read_project_binary_file", { relativePath }, options),
 	listRecentProjects: (options?: InvokeOptions) => __TAURI_INVOKE<RecentProjectView[]>("list_recent_projects", undefined, options),
 	listLocalAgents: (scan: boolean, options?: InvokeOptions) => __TAURI_INVOKE<LocalAgentView[]>("list_local_agents", { scan }, options),
 	listAgentModels: (runtime: string, program: string | null, args: string[], options?: InvokeOptions) => __TAURI_INVOKE<AgentModelView[]>("list_agent_models", { runtime, program, args }, options),
@@ -391,6 +392,11 @@ export type PluginSummary = {
 	revision: string,
 	revision_kind: string,
 	dirty: boolean,
+};
+
+export type ProjectBinaryFile = {
+	path: string,
+	base64: string,
 };
 
 export type ProjectEntry = ProjectEntry_Serialize | ProjectEntry_Deserialize;

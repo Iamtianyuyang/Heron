@@ -14,6 +14,7 @@ import {
   watch,
 } from "vue";
 import DocReader from "../components/DocReader.vue";
+import PdfReader from "../components/PdfReader.vue";
 import { NavigationKey } from "../composables/useNavigation";
 import { WorkspaceKey } from "../composables/useWorkspace";
 import { BridgeKey } from "../lib/bridge";
@@ -42,7 +43,9 @@ const navigation = inject(NavigationKey)!;
 const bridge = inject(BridgeKey)!;
 
 const scrollEl = ref<HTMLDivElement | null>(null);
-const reader = ref<InstanceType<typeof DocReader> | null>(null);
+const reader = ref<
+  InstanceType<typeof DocReader> | InstanceType<typeof PdfReader> | null
+>(null);
 const tocOpen = ref(false);
 const linkNotice = ref<string | null>(null);
 const linksView = ref<TheoryLinksView | null>(null);
@@ -388,6 +391,12 @@ const rendered = computed(() => {
     return null;
   }
   return renderDocument(file.content, path, knownPaths.value);
+});
+
+const pdfBinary = computed(() => {
+  const path = workspace.state.theoryPath;
+  const binary = workspace.state.theoryBinary;
+  return path && binary?.path === path ? binary : null;
 });
 
 const tocHeadings = computed(() =>
@@ -1014,7 +1023,7 @@ onBeforeUnmount(saveScroll);
         v-if="workspace.state.theoryPaths.length === 0"
         class="panel-empty-small"
       >
-        theory/ 中没有 Markdown 文档。
+        theory/ 与 papers/ 中没有可阅读的文档。
       </p>
       <p v-else-if="workspace.state.theoryLoading" class="panel-loading">
         正在读取理论文档…
@@ -1036,6 +1045,14 @@ onBeforeUnmount(saveScroll);
           重新读取
         </button>
       </div>
+      <PdfReader
+        v-else-if="pdfBinary"
+        ref="reader"
+        :data="pdfBinary.base64"
+        :name="basename(workspace.state.theoryPath ?? '')"
+        :regions="docRegionHighlights"
+        @selection="onTheorySelection"
+      />
       <DocReader
         v-else-if="rendered"
         ref="reader"
@@ -1048,7 +1065,7 @@ onBeforeUnmount(saveScroll);
     </div>
 
     <footer
-      v-if="rendered && (currentRegions.length || linksError)"
+      v-if="(rendered || pdfBinary) && (currentRegions.length || linksError)"
       class="doc-regions"
       aria-label="原理区域"
     >
@@ -1101,7 +1118,7 @@ onBeforeUnmount(saveScroll);
     </footer>
 
     <footer
-      v-if="rendered"
+      v-if="rendered || pdfBinary"
       class="doc-associations"
       aria-label="理论到代码的关联"
     >

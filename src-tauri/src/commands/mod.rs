@@ -10,7 +10,9 @@ use crate::commands::agent::{
 };
 use crate::commands::error::{CommandError, CommandResult};
 use crate::commands::plugins::{PluginDetail, PluginList, SourceFile, SymbolSummary};
-use crate::commands::project::{ProjectFile, ProjectTree, ProjectView, RecentProjectView};
+use crate::commands::project::{
+    ProjectBinaryFile, ProjectFile, ProjectTree, ProjectView, RecentProjectView,
+};
 use crate::commands::runs::{
     ArtifactView, EventView, InputSelectionView, MetricView, ParamValue, RunView,
 };
@@ -374,6 +376,15 @@ pub fn read_project_file(
     relative_path: String,
 ) -> CommandResult<ProjectFile> {
     cmd(project::read_file(&state, &relative_path))
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn read_project_binary_file(
+    state: tauri::State<'_, AppState>,
+    relative_path: String,
+) -> CommandResult<ProjectBinaryFile> {
+    cmd(project::read_binary_file(&state, &relative_path))
 }
 
 #[tauri::command]
