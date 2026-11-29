@@ -55,6 +55,18 @@ confirms them.
 - PDF reader: [`PdfReader.vue`](../../frontend/src/components/PdfReader.vue), binary project file read in [`project.rs`](../../src-tauri/src/commands/project.rs) (`read_project_binary_file`, `.pdf` only, 64 MiB cap, base64 over IPC).
 - Region marking shared by both readers: [`theoryMarks.ts`](../../frontend/src/lib/theoryMarks.ts) (resolves quote anchors, wraps `.theory-region-mark` spans; tone comes from `regionTone` in [`regionColors.ts`](../../frontend/src/lib/regionColors.ts)).
 
+## Candidate suggestions
+
+`suggestCodeCandidates` ([candidates.ts](../../frontend/src/features/algorithms/candidates.ts))
+ranks public Python interfaces for a theory selection using explainable term
+overlap: name matches weigh 3, file-path matches 2, signature/docstring matches
+1. Stopwords and words shorter than three letters are dropped, CJK-only
+selections return no candidates rather than weak guesses, and every candidate
+carries the overlapping terms as its reason. The engine is tested
+(`candidates.spec.ts`); the UI wiring follows the floating creation bar and
+review drawer so suggestions appear next to the user's selection, never as
+auto-confirmed links.
+
 ## PDF pipeline
 
 `read_project_binary_file` returns the PDF as base64; `PdfReader.vue` decodes it
