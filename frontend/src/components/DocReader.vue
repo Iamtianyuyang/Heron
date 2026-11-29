@@ -1,14 +1,20 @@
 <script setup lang="ts">
-import { ref } from "vue";
+import { onBeforeUnmount, onMounted, ref } from "vue";
 import "katex/dist/katex.min.css";
 import type { DocLink, DocLinkKind } from "../lib/markdown";
 import type { TheoryQuoteAnchor } from "../lib/types";
-import { resolveQuote } from "../lib/theoryAnchors";
+import {
+  captureQuote,
+  captureRegionAnchors,
+  resolveQuote,
+  type TheorySelection,
+} from "../lib/theoryAnchors";
 
 defineProps<{ html: string }>();
 
 const emit = defineEmits<{
   navigate: [link: DocLink];
+  selection: [value: TheorySelection | null];
 }>();
 
 const root = ref<HTMLElement | null>(null);
@@ -55,6 +61,49 @@ function onClick(event: MouseEvent) {
   });
 }
 
+let selectionFrame = 0;
+
+function updateSelection() {
+  selectionFrame = 0;
+  const container = root.value;
+  const selection = container?.ownerDocument.defaultView?.getSelection();
+  if (
+    !container ||
+    !selection ||
+    selection.rangeCount === 0 ||
+    !selection.anchorNode ||
+    !container.contains(selection.anchorNode)
+  ) {
+    emit("selection", null);
+    return;
+  }
+  const range = selection.getRangeAt(0);
+  const quote = captureQuote(container, range);
+  const anchors = quote ? captureRegionAnchors(container, range) : null;
+  emit(
+    "selection",
+    quote && anchors ? { quote, start: anchors.start, end: anchors.end } : null,
+  );
+}
+
+function scheduleSelection() {
+  if (selectionFrame) {
+    return;
+  }
+  selectionFrame = window.requestAnimationFrame(updateSelection);
+}
+
+onMounted(() => {
+  document.addEventListener("selectionchange", scheduleSelection);
+});
+
+onBeforeUnmount(() => {
+  document.removeEventListener("selectionchange", scheduleSelection);
+  if (selectionFrame) {
+    window.cancelAnimationFrame(selectionFrame);
+  }
+});
+
 function scrollToAnchor(anchor: string): boolean {
   if (!root.value || !anchor) {
     return false;
@@ -78,7 +127,9 @@ function scrollToQuote(quote: TheoryQuoteAnchor): boolean {
     return false;
   }
   const element = resolved.range.startContainer.parentElement;
-  const block = element?.closest("p, li, h1, h2, h3, h4, h5, h6, blockquote, td, th");
+  const block = element?.closest(
+    "p, li, h1, h2, h3, h4, h5, h6, blockquote, td, th",
+  );
   if (!block) {
     return false;
   }
@@ -97,6 +148,8 @@ defineExpose({ scrollToAnchor, scrollToQuote });
     class="markdown doc-markdown"
     role="document"
     @click="onClick"
+    @mouseup="scheduleSelection"
+    @keyup="scheduleSelection"
     v-html="html"
   />
 </template>

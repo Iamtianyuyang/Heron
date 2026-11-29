@@ -1,8 +1,8 @@
 # Theory and code binding
 
-> Status: schema, project storage, quote resolution, and a read-only region strip
-> implemented (2026-11-29); link creation, the code index, and AI assistance are
-> not wired yet.
+> Status: schema, project storage, quote resolution, manual region/link creation,
+> and the read-only region strip implemented (2026-11-29); editing/review, the
+> code symbol index, and AI assistance are not wired yet.
 
 ## Responsibilities
 
@@ -173,8 +173,14 @@ mute it, or delete it. Ignoring is not deleting. No automatic repair or deletion
 4. The reading pane shows region boundaries, inline code chips, the code split,
    the region navigator, and the impact bar. Scrolling the theory follows the
    current region; manual interaction with the code pane pauses following.
-5. Creating a link uses the contextual buttons on either side. The user's manual
-   creation is confirmed; AI suggestions are drafts.
+5. Creating a region uses the current theory selection: the reader stores its
+   first and last 60 characters as start/end anchors. Creating a link uses the
+   current code selection and a selected region; the theory anchor is the region
+   start. Manual creation is confirmed; AI suggestions will be drafts.
+
+The manual slice writes both records through `save_links` with the hash loaded at
+open time. A conflict, read-only failure, or invalid record leaves the modal
+open and shows the backend error; the file is never overwritten silently.
 
 ## AI assistance
 
@@ -248,15 +254,19 @@ Implemented quote tests (`npm test`, `frontend/tests/theory-anchors.test.mjs`):
 - SHA-256 hashing is deterministic over normalized text.
 
 Real desktop check (2026-11-29): a stored region scrolled the reader to its
-`Training objective` quote and flashed the target paragraph; the footer showed
-`前向过程` with one code location and `训练目标` unbound.
+`Training objective` quote and flashed the target paragraph. Selecting a
+paragraph and saving `建区域` appended a third region; selecting all of
+`code/ddpm.py` and clicking `关联代码` appended a second link. The strip showed
+the new region with one code location, and the association footer listed both
+links.
 
 Still planned:
 
 - Code resolution: symbol rename, moved symbol, added lines above a range,
   snippet re-location, removed file, ambiguous snippet.
 - Review actions: confirm, rebind, mute, delete.
-- Real desktop check: create a link from both sides and repair a stale anchor.
+- Region/link editing, rebind, mute, delete, and the stale-anchor review queue.
+- Create a link from the code side without first opening the theory document.
 
 ## Related
 

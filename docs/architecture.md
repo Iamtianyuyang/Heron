@@ -46,7 +46,7 @@ The desktop frontend is a Vue 3 + TypeScript + Vite workspace in `frontend/`, us
 
 ## Project workspace
 
-An existing project folder opens one at a time through its `project.yaml` (schema `0.1`). Heron validates the manifest, reads the file tree and UTF-8 text files read-only, records the folder in the recent list, and holds a write lock for the session. Creating or importing projects, editing, run registration, and link creation are not implemented; the docs reader resolves stored regions into a read-only strip and displays explicit Markdown links into `code/`. See [Workspace project](subsystems/project.md).
+An existing project folder opens one at a time through its `project.yaml` (schema `0.1`). Heron validates the manifest, reads the file tree and UTF-8 text files read-only, records the folder in the recent list, and holds a write lock for the session. Creating or importing projects, editing, run registration, and association editing/review are not implemented; the docs reader resolves stored regions, supports manual region/link creation into `theory/links.yaml`, and displays explicit Markdown links into `code/`. See [Workspace project](subsystems/project.md).
 
 ## Data
 

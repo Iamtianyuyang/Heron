@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { JSDOM } from "jsdom";
 import {
   captureQuote,
+  captureRegionAnchors,
   normalizeQuote,
   quoteHash,
   resolveQuote,
@@ -42,7 +43,30 @@ test("uses occurrence and prefix to disambiguate repeated text", () => {
   const quote = captureQuote(container, range);
   assert.equal(quote.ordinal, 2);
   const resolved = resolveQuote(container, { ...quote, ordinal: 1 });
-  assert.equal(resolved.range.startContainer, container.querySelectorAll("p")[2].firstChild);
+  assert.equal(
+    resolved.range.startContainer,
+    container.querySelectorAll("p")[2].firstChild,
+  );
+});
+
+test("builds distinct start and end anchors for a region", () => {
+  const paragraph = "alpha beta gamma delta epsilon ".repeat(6).trimEnd();
+  const container = root(`<p>${paragraph}</p>`);
+  const anchors = captureRegionAnchors(
+    container,
+    select(container, "p", 0, paragraph.length),
+  );
+  assert.equal(anchors.start.text, paragraph.slice(0, 60));
+  assert.equal(anchors.end.text, paragraph.slice(-60));
+  assert.notEqual(anchors.start.text, anchors.end.text);
+  assert.equal(
+    resolveQuote(container, anchors.start).range.toString(),
+    anchors.start.text,
+  );
+  assert.equal(
+    resolveQuote(container, anchors.end).range.toString(),
+    anchors.end.text,
+  );
 });
 
 test("returns null when the selected text was removed", () => {

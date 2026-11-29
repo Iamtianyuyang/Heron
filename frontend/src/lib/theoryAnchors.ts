@@ -10,6 +10,12 @@ export interface ResolvedQuote {
   ordinal: number;
 }
 
+export interface TheorySelection {
+  quote: QuoteSnapshot;
+  start: QuoteSnapshot;
+  end: QuoteSnapshot;
+}
+
 interface Segment {
   node: Text;
   start: number;
@@ -20,7 +26,10 @@ const SHOW_TEXT = 4;
 const CONTEXT = 64;
 const IGNORED = "script, style, noscript, .katex-mathml, [hidden]";
 
-function textSegments(root: HTMLElement): { text: string; segments: Segment[] } {
+function textSegments(root: HTMLElement): {
+  text: string;
+  segments: Segment[];
+} {
   const segments: Segment[] = [];
   const walker = root.ownerDocument.createTreeWalker(root, SHOW_TEXT);
   let text = "";
@@ -36,15 +45,25 @@ function textSegments(root: HTMLElement): { text: string; segments: Segment[] } 
   return { text, segments };
 }
 
-function positionAt(segments: Segment[], node: Node, offset: number): number | null {
+function positionAt(
+  segments: Segment[],
+  node: Node,
+  offset: number,
+): number | null {
   const segment = segments.find((item) => item.node === node);
   if (!segment) {
     return null;
   }
-  return segment.start + Math.min(Math.max(offset, 0), segment.node.data.length);
+  return (
+    segment.start + Math.min(Math.max(offset, 0), segment.node.data.length)
+  );
 }
 
-function rangeAt(segments: Segment[], start: number, end: number): Range | null {
+function rangeAt(
+  segments: Segment[],
+  start: number,
+  end: number,
+): Range | null {
   const startSegment = segments.find(
     (segment) => start >= segment.start && start < segment.end,
   );
@@ -70,18 +89,26 @@ function contextScore(
   let score = 0;
   if (prefix) {
     const before = text.slice(Math.max(0, start - prefix.length), start);
-    score += before.endsWith(prefix) ? prefix.length : commonSuffix(before, prefix);
+    score += before.endsWith(prefix)
+      ? prefix.length
+      : commonSuffix(before, prefix);
   }
   if (suffix) {
     const after = text.slice(end, end + suffix.length);
-    score += after.startsWith(suffix) ? suffix.length : commonPrefix(after, suffix);
+    score += after.startsWith(suffix)
+      ? suffix.length
+      : commonPrefix(after, suffix);
   }
   return score;
 }
 
 function commonPrefix(left: string, right: string): number {
   let index = 0;
-  while (index < left.length && index < right.length && left[index] === right[index]) {
+  while (
+    index < left.length &&
+    index < right.length &&
+    left[index] === right[index]
+  ) {
     index += 1;
   }
   return index;
@@ -109,10 +136,10 @@ function occurrence(text: string, needle: string, before: number): number {
   return ordinal;
 }
 
-export function captureQuote(
+function selectionBounds(
   container: HTMLElement,
   range: Range,
-): QuoteSnapshot | null {
+): { text: string; from: number; to: number } | null {
   if (range.collapsed || !container.contains(range.commonAncestorContainer)) {
     return null;
   }
@@ -130,15 +157,39 @@ export function captureQuote(
   while (to > from && /\s/.test(text[to - 1])) {
     to -= 1;
   }
+  return to > from ? { text, from, to } : null;
+}
+
+function buildQuote(text: string, from: number, to: number): QuoteSnapshot {
   const quote = text.slice(from, to);
-  if (!quote) {
-    return null;
-  }
   return {
     text: quote,
     prefix: text.slice(Math.max(0, from - CONTEXT), from),
     suffix: text.slice(to, Math.min(text.length, to + CONTEXT)),
     ordinal: occurrence(text, quote, from),
+  };
+}
+
+export function captureQuote(
+  container: HTMLElement,
+  range: Range,
+): QuoteSnapshot | null {
+  const bounds = selectionBounds(container, range);
+  return bounds ? buildQuote(bounds.text, bounds.from, bounds.to) : null;
+}
+
+export function captureRegionAnchors(
+  container: HTMLElement,
+  range: Range,
+): { start: QuoteSnapshot; end: QuoteSnapshot } | null {
+  const bounds = selectionBounds(container, range);
+  if (!bounds) {
+    return null;
+  }
+  const size = Math.min(60, bounds.to - bounds.from);
+  return {
+    start: buildQuote(bounds.text, bounds.from, bounds.from + size),
+    end: buildQuote(bounds.text, bounds.to - size, bounds.to),
   };
 }
 
@@ -182,7 +233,11 @@ export function resolveQuote(
   if (!chosen) {
     return null;
   }
-  const range = rangeAt(segments, chosen.start, chosen.start + quote.text.length);
+  const range = rangeAt(
+    segments,
+    chosen.start,
+    chosen.start + quote.text.length,
+  );
   if (!range) {
     return null;
   }

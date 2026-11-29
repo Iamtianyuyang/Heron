@@ -56,7 +56,7 @@ Implemented frontend capabilities (0.0.1, `frontend/`):
 
 Removed and to be rebuilt:
 
-- Applying Agent changes, reports, commits, snapshots, tool-log streaming, plugin browsing, parameter forms, run history and previews, artifact export, project creation/import, file editing, theory-to-code associations, project experiment runs, and PDF reading.
+- Applying Agent changes, reports, commits, snapshots, tool-log streaming, plugin browsing, parameter forms, run history and previews, artifact export, project creation/import, file editing, association editing/review, project experiment runs, and PDF reading.
 
 Confirmed but not yet implemented product flows:
 

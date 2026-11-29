@@ -20,7 +20,13 @@ import { BridgeKey } from "../lib/bridge";
 import { errorMessage } from "../lib/errors";
 import { basename } from "../lib/files";
 import { monaco } from "../lib/monaco";
-import type { TheoryLinksView, TheoryRegion } from "../lib/types";
+import type {
+  RegionKind,
+  TheoryLink,
+  TheoryLinksView,
+  TheoryRegion,
+} from "../lib/types";
+import { quoteHash, type TheorySelection } from "../lib/theoryAnchors";
 import {
   codeAssociations,
   lineRangeLabel,
@@ -39,6 +45,27 @@ const tocOpen = ref(false);
 const linkNotice = ref<string | null>(null);
 const linksView = ref<TheoryLinksView | null>(null);
 const linksError = ref<string | null>(null);
+const theorySelection = ref<TheorySelection | null>(null);
+const selectedRegionId = ref<string | null>(null);
+const regionFormOpen = ref(false);
+const regionDraft = ref<TheorySelection | null>(null);
+const regionForm = ref({
+  kind: "definition" as RegionKind,
+  label: "",
+  summary: "",
+});
+const regionError = ref<string | null>(null);
+const saving = ref(false);
+
+const regionKinds: { value: RegionKind; label: string }[] = [
+  { value: "assumption", label: "假设" },
+  { value: "definition", label: "定义" },
+  { value: "derivation", label: "推导" },
+  { value: "objective", label: "目标" },
+  { value: "algorithm", label: "算法" },
+  { value: "experiment", label: "实验" },
+  { value: "caveat", label: "注意" },
+];
 
 const currentRegions = computed(() => {
   const path = workspace.state.theoryPath;
@@ -49,6 +76,25 @@ const currentRegions = computed(() => {
     (region) => region.theory.path === path && !region.muted,
   );
 });
+
+const selectedRegion = computed(
+  () =>
+    currentRegions.value.find(
+      (region) => region.id === selectedRegionId.value,
+    ) ?? null,
+);
+
+const canCreateRegion = computed(() =>
+  Boolean(theorySelection.value && linksView.value && !saving.value),
+);
+
+const canLinkCode = computed(
+  () =>
+    Boolean(selectedRegion.value) &&
+    Boolean(workspace.state.codeSelection?.text.trim()) &&
+    Boolean(linksView.value) &&
+    !saving.value,
+);
 
 async function refreshLinks() {
   const load = bridge.loadTheoryLinks;
@@ -63,6 +109,180 @@ async function refreshLinks() {
     linksError.value = errorMessage(cause);
     linksView.value = null;
   }
+}
+
+function onTheorySelection(value: TheorySelection | null) {
+  theorySelection.value = value;
+}
+
+function closeRegionForm() {
+  regionFormOpen.value = false;
+  regionDraft.value = null;
+  regionError.value = null;
+}
+
+function newId(): string {
+  const random =
+    globalThis.crypto?.randomUUID?.() ??
+    `${Date.now()}-${Math.random().toString(16).slice(2)}`;
+  return random.replace(/[^a-zA-Z0-9]/g, "").slice(0, 40);
+}
+
+async function persistFile(file: TheoryLinksView["file"]): Promise<boolean> {
+  const save = bridge.saveTheoryLinks;
+  if (!save) {
+    linksError.value = "当前环境不支持保存关联。";
+    return false;
+  }
+  saving.value = true;
+  linksError.value = null;
+  try {
+    const view = linksView.value;
+    linksView.value = await save(file, view?.exists ? view.hash : null);
+    return true;
+  } catch (cause) {
+    linksError.value = errorMessage(cause);
+    return false;
+  } finally {
+    saving.value = false;
+  }
+}
+
+function openRegionForm() {
+  if (!theorySelection.value) {
+    linkNotice.value = "先在正文中选择一段文字。";
+    return;
+  }
+  if (!linksView.value) {
+    linkNotice.value = linksError.value ?? "关联文件尚未加载。";
+    return;
+  }
+  regionDraft.value = theorySelection.value;
+  regionForm.value = {
+    kind: "definition",
+    label: theorySelection.value.quote.text.slice(0, 24),
+    summary: "",
+  };
+  regionError.value = null;
+  regionFormOpen.value = true;
+}
+
+async function saveRegion() {
+  const selection = regionDraft.value;
+  const view = linksView.value;
+  const path = workspace.state.theoryPath;
+  if (!selection || !view || !path) {
+    return;
+  }
+  const label = regionForm.value.label.trim();
+  if (!label) {
+    regionError.value = "请填写区域名称。";
+    return;
+  }
+  let start;
+  let end;
+  try {
+    start = { ...selection.start, hash: await quoteHash(selection.start.text) };
+    end = { ...selection.end, hash: await quoteHash(selection.end.text) };
+  } catch (cause) {
+    regionError.value = errorMessage(cause);
+    return;
+  }
+  const now = new Date().toISOString();
+  const region: TheoryRegion = {
+    id: `reg_${newId()}`,
+    parentId: null,
+    theory: {
+      path,
+      heading: [],
+      start,
+      end,
+    },
+    kind: regionForm.value.kind,
+    label,
+    summary: regionForm.value.summary.trim(),
+    source: "user",
+    review: "confirmed",
+    muted: false,
+    createdAt: now,
+    updatedAt: now,
+  };
+  const ok = await persistFile({
+    ...view.file,
+    regions: [...view.file.regions, region],
+  });
+  if (!ok) {
+    regionError.value = linksError.value ?? "保存失败。";
+    return;
+  }
+  selectedRegionId.value = region.id;
+  closeRegionForm();
+  linkNotice.value = `已建立区域「${label}」`;
+  document.defaultView?.getSelection()?.removeAllRanges();
+}
+
+async function createLink() {
+  const region = selectedRegion.value;
+  const selection = workspace.state.codeSelection;
+  const view = linksView.value;
+  if (!region) {
+    linkNotice.value = "先在底部选择一个原理区域。";
+    return;
+  }
+  if (!selection || !selection.text.trim()) {
+    linkNotice.value = "先在源码中选择一段代码。";
+    return;
+  }
+  if (!view) {
+    linkNotice.value = linksError.value ?? "关联文件尚未加载。";
+    return;
+  }
+  if (selection.startLine < 1 || selection.endLine < selection.startLine) {
+    linkNotice.value = "代码选区无效，请重新选择。";
+    return;
+  }
+  const selectedText = selection.text.trim();
+  const snippet = selectedText.slice(0, 4000);
+  let hash: string;
+  try {
+    hash = await quoteHash(selectedText);
+  } catch (cause) {
+    linkNotice.value = errorMessage(cause);
+    return;
+  }
+  const now = new Date().toISOString();
+  const link: TheoryLink = {
+    id: `lnk_${newId()}`,
+    regionId: region.id,
+    role: "implements",
+    theory: {
+      path: region.theory.path,
+      heading: region.theory.heading,
+      quote: region.theory.start,
+    },
+    code: {
+      path: selection.path,
+      symbol: null,
+      language: null,
+      start: selection.startLine,
+      end: selection.endLine,
+      snippet,
+      hash,
+    },
+    note: "",
+    source: "user",
+    review: "confirmed",
+    muted: false,
+    createdAt: now,
+    updatedAt: now,
+  };
+  const ok = await persistFile({
+    ...view.file,
+    links: [...view.file.links, link],
+  });
+  linkNotice.value = ok
+    ? `已关联 ${selection.path} → ${region.label}`
+    : (linksError.value ?? "保存失败。");
 }
 
 function regionLinks(region: TheoryRegion) {
@@ -102,7 +322,14 @@ function regionTitle(region: TheoryRegion): string {
     : `${region.label}：尚未绑定代码`;
 }
 
+function openRegistryLink(link: TheoryLink) {
+  if (!reader.value?.scrollToQuote(link.theory.quote)) {
+    linkNotice.value = `关联文字已变化：${link.code.path}`;
+  }
+}
+
 function openRegion(region: TheoryRegion) {
+  selectedRegionId.value = region.id;
   if (!reader.value?.scrollToQuote(region.theory.start)) {
     linkNotice.value = `区域文字已变化，暂时无法定位：${region.label}`;
   }
@@ -137,6 +364,12 @@ const tocHeadings = computed(() =>
 
 const associations = computed(() =>
   codeAssociations(rendered.value?.links ?? []),
+);
+
+const registryLinks = computed(() =>
+  (linksView.value?.file.links ?? []).filter(
+    (link) => link.theory.path === workspace.state.theoryPath && !link.muted,
+  ),
 );
 
 let currentKey: string | null = null;
@@ -252,8 +485,8 @@ function revealInSource(
       const model = candidate.getModel();
       return Boolean(
         model &&
-          model.getValueLength() === expectedContent.length &&
-          model.getValue() === expectedContent,
+        model.getValueLength() === expectedContent.length &&
+        model.getValue() === expectedContent,
       );
     });
     if (editor) {
@@ -382,10 +615,7 @@ onBeforeUnmount(saveScroll);
 </script>
 
 <template>
-  <div
-    class="panel theory-panel"
-    @keydown.esc="tocOpen = false"
-  >
+  <div class="panel theory-panel" @keydown.esc="tocOpen = false">
     <div
       v-if="workspace.state.theoryPaths.length"
       class="file-tabs"
@@ -426,14 +656,37 @@ onBeforeUnmount(saveScroll);
           目录
           <span class="doc-tool-count">{{ tocHeadings.length }}</span>
         </button>
+        <button
+          class="doc-tool"
+          type="button"
+          :disabled="!canCreateRegion"
+          :title="
+            theorySelection
+              ? '用当前选区建立原理区域'
+              : '先在正文中选择一段文字'
+          "
+          @click="openRegionForm"
+        >
+          建区域
+        </button>
+        <button
+          class="doc-tool"
+          type="button"
+          :disabled="!canLinkCode"
+          :title="
+            selectedRegion
+              ? workspace.state.codeSelection
+                ? '把当前代码选区关联到选中区域'
+                : '先在源码中选择一段代码'
+              : '先在底部选择一个原理区域'
+          "
+          @click="createLink"
+        >
+          关联代码
+        </button>
       </div>
       <div v-if="tocOpen" class="doc-toc-backdrop" @click="tocOpen = false" />
-      <div
-        v-show="tocOpen"
-        id="doc-toc"
-        class="doc-toc"
-        aria-label="文档目录"
-      >
+      <div v-show="tocOpen" id="doc-toc" class="doc-toc" aria-label="文档目录">
         <button
           v-for="heading in tocHeadings"
           :key="heading.id"
@@ -467,10 +720,7 @@ onBeforeUnmount(saveScroll);
       >
         theory/ 中没有 Markdown 文档。
       </p>
-      <p
-        v-else-if="workspace.state.theoryLoading"
-        class="panel-loading"
-      >
+      <p v-else-if="workspace.state.theoryLoading" class="panel-loading">
         正在读取理论文档…
       </p>
       <div
@@ -484,7 +734,7 @@ onBeforeUnmount(saveScroll);
           type="button"
           @click="
             workspace.state.theoryPath &&
-              workspace.selectTheory(workspace.state.theoryPath)
+            workspace.selectTheory(workspace.state.theoryPath)
           "
         >
           重新读取
@@ -495,6 +745,7 @@ onBeforeUnmount(saveScroll);
         ref="reader"
         :html="rendered.html"
         @navigate="handleNavigate"
+        @selection="onTheorySelection"
       />
       <p v-else class="panel-empty-small">选择一个理论文档开始阅读。</p>
     </div>
@@ -510,12 +761,17 @@ onBeforeUnmount(saveScroll);
           v-for="region in currentRegions"
           :key="region.id"
           class="doc-region"
-          :class="{ 'is-draft': region.review === 'draft' }"
+          :class="{
+            'is-draft': region.review === 'draft',
+            'is-active': region.id === selectedRegionId,
+          }"
           type="button"
           :title="regionTitle(region)"
           @click="openRegion(region)"
         >
-          <span class="doc-region-kind">{{ regionKindLabel(region.kind) }}</span>
+          <span class="doc-region-kind">{{
+            regionKindLabel(region.kind)
+          }}</span>
           <span class="doc-region-label">{{ region.label }}</span>
           <span v-if="regionLinks(region).length" class="doc-region-count">
             {{ regionLinks(region).length }} 处代码
@@ -523,6 +779,22 @@ onBeforeUnmount(saveScroll);
           <span v-else class="doc-region-unbound">未绑定</span>
         </button>
       </div>
+      <button
+        v-if="currentRegions.length"
+        class="doc-region-link"
+        type="button"
+        :disabled="!canLinkCode"
+        :title="
+          selectedRegion
+            ? workspace.state.codeSelection
+              ? '把当前代码选区关联到选中区域'
+              : '先在源码中选择一段代码'
+            : '先点击一个区域'
+        "
+        @click="createLink"
+      >
+        关联代码
+      </button>
       <span v-if="linksError" class="inline-error">{{ linksError }}</span>
     </footer>
 
@@ -532,7 +804,23 @@ onBeforeUnmount(saveScroll);
       aria-label="理论到代码的关联"
     >
       <span class="doc-associations-label">关联代码</span>
-      <div v-if="associations.length" class="doc-association-list">
+      <div
+        v-if="associations.length || registryLinks.length"
+        class="doc-association-list"
+      >
+        <button
+          v-for="link in registryLinks"
+          :key="link.id"
+          class="doc-association"
+          type="button"
+          :title="`${link.code.path} · L${link.code.start}–L${link.code.end}`"
+          @click="openRegistryLink(link)"
+        >
+          <span class="doc-association-path">{{ link.code.path }}</span>
+          <span class="doc-association-lines">
+            L{{ link.code.start }}–{{ link.code.end }}
+          </span>
+        </button>
         <button
           v-for="association in associations"
           :key="`${association.path}:${association.startLine}:${association.endLine}`"
@@ -549,16 +837,10 @@ onBeforeUnmount(saveScroll);
           >
             {{ lineRangeLabel(association) }}
           </span>
-          <span
-            v-if="association.count > 1"
-            class="doc-association-count"
-          >
+          <span v-if="association.count > 1" class="doc-association-count">
             ×{{ association.count }}
           </span>
-          <span
-            v-if="association.missing"
-            class="doc-association-missing"
-          >
+          <span v-if="association.missing" class="doc-association-missing">
             缺失
           </span>
         </button>
@@ -571,6 +853,79 @@ onBeforeUnmount(saveScroll);
       </template>
     </footer>
   </div>
+
+  <Teleport to="body">
+    <div
+      v-if="regionFormOpen"
+      class="region-dialog-backdrop"
+      @click.self="regionFormOpen = false"
+    >
+      <section
+        class="region-dialog"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="region-dialog-title"
+      >
+        <header class="region-dialog-header">
+          <h2 id="region-dialog-title">建立原理区域</h2>
+          <button
+            class="region-dialog-close"
+            type="button"
+            aria-label="关闭"
+            @click="regionFormOpen = false"
+          >
+            ×
+          </button>
+        </header>
+        <p v-if="theorySelection" class="region-dialog-quote">
+          {{ theorySelection.quote.text }}
+        </p>
+        <label class="region-field">
+          <span>类型</span>
+          <select v-model="regionForm.kind">
+            <option
+              v-for="kind in regionKinds"
+              :key="kind.value"
+              :value="kind.value"
+            >
+              {{ kind.label }}
+            </option>
+          </select>
+        </label>
+        <label class="region-field">
+          <span>名称</span>
+          <input
+            v-model.trim="regionForm.label"
+            maxlength="80"
+            placeholder="例如：前向过程"
+          />
+        </label>
+        <label class="region-field">
+          <span>摘要</span>
+          <textarea
+            v-model.trim="regionForm.summary"
+            maxlength="600"
+            rows="3"
+            placeholder="这一段在原理中起什么作用（可选）"
+          />
+        </label>
+        <p v-if="regionError" class="region-dialog-error" role="alert">
+          {{ regionError }}
+        </p>
+        <footer class="region-dialog-actions">
+          <button type="button" @click="regionFormOpen = false">取消</button>
+          <button
+            class="is-primary"
+            type="button"
+            :disabled="saving"
+            @click="saveRegion"
+          >
+            {{ saving ? "保存中…" : "保存区域" }}
+          </button>
+        </footer>
+      </section>
+    </div>
+  </Teleport>
 </template>
 
 <style scoped>
@@ -869,6 +1224,148 @@ onBeforeUnmount(saveScroll);
   .doc-association-hint {
     display: none;
   }
+}
+
+.doc-region.is-active {
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.doc-region-link {
+  flex: none;
+  height: 23px;
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--shell);
+  color: var(--body);
+  font: 10.5px var(--sans);
+}
+
+.doc-region-link:hover:not(:disabled) {
+  border-color: var(--accent-line);
+  color: var(--accent);
+}
+
+.doc-tool:disabled,
+.doc-region-link:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.region-dialog-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: rgba(12, 20, 24, 0.38);
+}
+
+.region-dialog {
+  width: min(420px, 100%);
+  max-height: calc(100vh - 32px);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  overflow: auto;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--canvas);
+  box-shadow: 0 16px 44px rgba(20, 32, 38, 0.22);
+}
+
+.region-dialog-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.region-dialog h2 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.region-dialog-close {
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font: 20px/1 var(--sans);
+  cursor: pointer;
+}
+
+.region-dialog-quote {
+  max-height: 82px;
+  margin: 0;
+  overflow: auto;
+  padding: 8px 10px;
+  border-left: 2px solid var(--accent-line);
+  background: var(--shell);
+  color: var(--muted);
+  font: 11px/1.55 var(--mono);
+  white-space: pre-wrap;
+}
+
+.region-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.region-field input,
+.region-field select,
+.region-field textarea {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--canvas);
+  color: var(--body);
+  font: 12px/1.5 var(--sans);
+}
+
+.region-field textarea {
+  resize: vertical;
+}
+
+.region-dialog-error {
+  margin: 0;
+  color: var(--danger);
+  font-size: 11px;
+}
+
+.region-dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.region-dialog-actions button {
+  height: 28px;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--shell);
+  color: var(--body);
+  font: 11.5px var(--sans);
+}
+
+.region-dialog-actions .is-primary {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: #fff;
+}
+
+.region-dialog-actions button:disabled {
+  opacity: 0.5;
 }
 
 @media (prefers-reduced-motion: no-preference) {
