@@ -162,6 +162,9 @@ async function buildPages(token: number) {
     wrapper.append(canvas, textLayer);
     container.append(wrapper);
     observer.observe(wrapper);
+    if (pageIndex === 0) {
+      loading.value = false;
+    }
   }
   loading.value = false;
 }

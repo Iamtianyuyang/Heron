@@ -37,7 +37,7 @@ The workbench places three research areas and a Coding Agent into one desktop su
 
 The left and right docks can be resized; side widths normalize to 232px and 360px. The layout is saved per project and can be reset from the project menu. At narrower widths the left dock (below 1200px) and Agent (below 1000px) close automatically while primary navigation stays visible. Global search opens with `Ctrl/Cmd+K`. Agent settings expose the ACP program and arguments plus detected local commands as path suggestions.
 
-The current slice does not apply Agent changes, write reports or commits, stream tool logs, run project experiments, edit project files, create or import projects, edit/delete theory-to-code associations (manual creation and a stored registry are implemented), read PDFs, browse plugins, or export artifacts. Those gaps are labeled rather than simulated. There is no browser preview fixture.
+The current slice does not apply Agent changes, write reports or commits, stream tool logs, run project experiments, edit project files, create or import projects, edit/delete theory-to-code associations (manual creation and a stored registry are implemented), read scanned (image-only) PDFs, browse plugins, or export artifacts. Those gaps are labeled rather than simulated. There is no browser preview fixture.
 
 ## Build
 
@@ -136,7 +136,7 @@ services/heron-network/  Go network sidecar
 
 ## Known limitations
 
-- The Vue workbench is a first IDE slice. Applying Agent changes, reports, commits, snapshots, tool-log streaming, project runs and history, project creation/import, file editing, associations, PDF reading, plugin browsing, and artifact export are not implemented.
+- The Vue workbench is a first IDE slice. Applying Agent changes, reports, commits, snapshots, tool-log streaming, project runs and history, project creation/import, file editing, associations, scanned-PDF OCR, plugin browsing, and artifact export are not implemented.
 - The Agent conversation is stored in the WebView's local storage per project; it is not yet a project-owned file or a backend record.
 - Agent math explanations are assistance. The UI asks the adapter to separate source-provable behavior from unverified inference, but no automated verification exists.
 - Git state is shown only when the project folder is its own repository. The bundled example is nested inside the Heron repository, so the workspace reports that it has no project repository.

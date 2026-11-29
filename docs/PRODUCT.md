@@ -26,7 +26,7 @@ Theory, code, and experiment evidence stay linked in project files the user owns
 
 - A project is a real folder with a fixed top-level layout: `project.yaml`, `code/`, `papers/`, `theory/`, `experiments/`, `research/`, plus `data/`. Imported content keeps its own internal structure.
 - Imported local Git repositories keep their history; remote repositories are cloned with the user's existing credentials. Heron never reads or stores passwords.
-- Papers are text PDFs with selection support; scanned PDFs can be viewed and region-linked with a clear limitation notice.
+- Papers are text PDFs with selection support; scanned PDFs can be viewed, and linking inside them requires OCR, which is not implemented.
 - Experiments are user-registered run entries, plugin-protocol runners, or scripts; environment tools (Python, CUDA, coding agents) are detected on the current machine and never assumed from another machine.
 - Coding agents run locally: Codex, Codex app-server, Claude Code, Pi, and ACP runtimes for OpenCode, Kimi, Gemini CLI, Qwen Code, GitHub Copilot CLI, Goose, Factory Droid, Cline, and Cursor CLI, plus a custom ACP entry for any other adapter. The user chooses the agent per project and can switch it; Heron's conversation history stays with Heron.
 - A project is a Git repository of its own; nested code repositories are registered and committed separately. Large data and papers stay out of Git by default.

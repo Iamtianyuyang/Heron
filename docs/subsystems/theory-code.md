@@ -1,9 +1,9 @@
 # Theory and code binding
 
 > Status: schema, project storage, quote resolution, manual region/link creation,
-> region strip, code-chip navigation, and manual review of stale associations
-> are implemented (2026-11-29). Code symbol resolution and AI assistance are
-> planned.
+> region strip, code-chip navigation, manual review of stale associations, and
+> text-PDF reading with selection anchors are implemented (2026-11-30). Code
+> symbol resolution and AI assistance are planned.
 
 ## Responsibilities
 
@@ -22,7 +22,12 @@ confirms them.
 - Theory anchors are **rendered-text quotes**, not Markdown source offsets. A
   selection is stored as its text plus prefix, suffix, ordinal, and hash. A
   formula or table selection snaps to the whole block because rendered math cannot
-  be mapped back to individual source characters.
+  be mapped back to individual source characters. PDF selections use the same
+  anchor shape over the rendered PDF text layer; the anchor is document-wide, not
+  page-scoped, so resolution scans the page text in reading order.
+- Scanned PDFs render as images without a text layer. They can be viewed but not
+  selected or linked until OCR exists; Heron shows the pages and creates no
+  anchors.
 - Code anchors prefer a project symbol, then a bounded snippet, then a line range.
   Line numbers are display locations, not identity.
 - Region boundaries are quote anchors too. Regions may nest through `parent_id`,
@@ -45,7 +50,21 @@ confirms them.
 - Registry schema, validation, canonical YAML: [`links.rs`](../../crates/heron-domain/src/links.rs).
 - Project file load, atomic save, conflict detection: [`links.rs`](../../src-tauri/src/links.rs).
 - Commands and registration: [`commands/mod.rs`](../../src-tauri/src/commands/mod.rs), [`lib.rs`](../../src-tauri/src/lib.rs).
+- Theory document lists and loading: [`useWorkspace.ts`](../../frontend/src/composables/useWorkspace.ts) (`theory/*.md`, `theory/*.pdf`, `papers/*.pdf`).
 - Existing Markdown link reader: [`markdown.ts`](../../frontend/src/lib/markdown.ts), [`TheoryPanel.vue`](../../frontend/src/panels/TheoryPanel.vue).
+- PDF reader: [`PdfReader.vue`](../../frontend/src/components/PdfReader.vue), binary project file read in [`project.rs`](../../src-tauri/src/commands/project.rs) (`read_project_binary_file`, `.pdf` only, 64 MiB cap, base64 over IPC).
+- Region marking shared by both readers: [`theoryMarks.ts`](../../frontend/src/lib/theoryMarks.ts) (resolves quote anchors, wraps `.theory-region-mark` spans; tone comes from `regionTone` in [`regionColors.ts`](../../frontend/src/lib/regionColors.ts)).
+
+## PDF pipeline
+
+`read_project_binary_file` returns the PDF as base64; `PdfReader.vue` decodes it
+and renders pages with pdf.js (`pdfjs-dist`). Each page draws a canvas lazily
+through an IntersectionObserver while every text layer is built eagerly, because
+quote resolution needs the full document text. The text-layer spans reuse the
+same `.theory-region-mark` spells as Markdown, so region colors and selection
+anchors behave identically. Page scale derives from the pane width; a resize
+rebuilds the view and re-resolves marks. The text-layer CSS is unscoped on
+purpose: PDF.js creates the spans imperatively, outside Vue's scope attributes.
 
 ## File format
 

@@ -208,5 +208,5 @@ caret is the one authored motion. All motion is removed under
 
 Applying Agent changes, reports, commits, snapshots, tool-log streaming, project
 runs and run history, project creation/import, editing, automatic or validated
-theory-to-code inference beyond explicit Markdown links, PDF reading, plugin
+theory-to-code inference beyond explicit Markdown links, scanned-PDF OCR, plugin
 browsing, and artifact export.
