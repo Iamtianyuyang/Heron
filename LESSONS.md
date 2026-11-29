@@ -114,3 +114,11 @@ Heron does not yet have a merged-work review loop. This file records corrections
 **Why:** Runtime stacks add installer size, startup failures, and platform-specific packaging; AGPL or GPL dependencies constrain a desktop distribution that declares no license.
 
 **Evidence:** On 2026-11-28 Hindsight required uv, embedded PostgreSQL, and an LLM for extraction; claude-mem required Node, Bun, and uv; Engram is one MIT-licensed Go binary with SQLite + FTS5 and Windows builds.
+
+## Paint Monaco line ranges with inline and gutter decorations
+
+**Rule:** To color a line range in the embedded Monaco editor, set `inlineClassName` and `linesDecorationsClassName`; do not rely on whole-line `className`.
+
+**Why:** Under WebKitGTK the whole-line class was applied to the decoration model but produced no visible line background. The inline class paints the text span and the gutter class paints a stable bar, so both modes remain visible.
+
+**Evidence:** On 2026-11-30 linked code ranges showed no color in the Heron desktop window despite two decorations; switching to inline plus gutter classes made the ranges visible in the same window.
