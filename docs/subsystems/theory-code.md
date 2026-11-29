@@ -1,9 +1,9 @@
 # Theory and code binding
 
 > Status: schema, project storage, quote resolution, manual region/link creation,
-> read-only region strip, code-chip navigation, and stale/missing display
-> implemented (2026-11-29); editing/review, the code symbol index, and AI
-> assistance are not wired yet.
+> region strip, code-chip navigation, and manual review of stale associations
+> are implemented (2026-11-29). Code symbol resolution and AI assistance are
+> planned.
 
 ## Responsibilities
 
@@ -159,9 +159,20 @@ gone, use the stored range hash. A unique snippet match elsewhere in the file is
 missing is `missing`. The UI receives the state and reason per side, never a single
 opaque flag.
 
-**Review.** A stale or missing item enters the review queue. The user can confirm
-the new location (update anchors and hashes), rebind to another region or range,
-mute it, or delete it. Ignoring is not deleting. No automatic repair or deletion.
+**Review.** The reader lists associations for the current document whose theory
+quote no longer resolves or whose code file is absent from a complete project
+file tree. For links anchored to their region's start, the reader also checks the
+end boundary. A link can show both issues at once.
+
+Select the replacement text or code before opening `复核`. A theory rebind stores
+fresh quote anchors. If the link uses its region's start anchor, the rebind moves
+both region boundaries and updates links sharing that anchor in the same write.
+A code rebind stores the selected path, range, snippet, and hash. Ignoring a link
+keeps the record with `muted: true` and hides it from the reader's association
+strip and review count. The review dialog lists ignored links and can restore
+their reminders. Deletion requires confirmation and removes only the link.
+Each operation uses the loaded registry hash. If an external edit prevents a save,
+the review dialog reports it and offers to reload the registry.
 
 ## Runtime path
 
@@ -274,13 +285,20 @@ Real desktop checks (2026-11-29, isolated project):
   file was unchanged.
 - Making `theory/` read-only and saving showed the read-only error with the
   permission detail; the existing file was unchanged.
+- The review queue showed both theory and code issues for the same link. Updating
+  the theory selection saved both region boundaries and the link quote. Rebinding
+  a renamed code file saved its new path and selected lines.
+- Ignoring and restoring a link toggled its stored mute flag. Canceling deletion
+  preserved the registry; confirming removed the link and kept its region.
+- After an external YAML edit, saving from review failed without overwriting the
+  file. Reloading from the dialog let the user retry and preserve the external edit.
 
 Still planned:
 
 - Code resolution: symbol rename, moved symbol, added lines above a range,
   snippet re-location, removed file, ambiguous snippet.
-- Review actions: confirm, rebind, mute, delete.
-- Region/link editing, rebind, mute, delete, and the stale-anchor review queue.
+- Review suggested locations from code symbol or snippet resolution.
+- General region editing and review across documents.
 - Create a link from the code side without first opening the theory document.
 
 ## Related

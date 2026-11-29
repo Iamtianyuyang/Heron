@@ -21,6 +21,7 @@ import { errorMessage } from "../lib/errors";
 import { basename } from "../lib/files";
 import { monaco } from "../lib/monaco";
 import type {
+  CodeSelection,
   RegionKind,
   TheoryLink,
   TheoryLinksView,
@@ -55,6 +56,11 @@ const regionForm = ref({
   summary: "",
 });
 const regionError = ref<string | null>(null);
+const reviewDialog = ref<HTMLDialogElement | null>(null);
+const reviewOpen = ref(false);
+const reviewSelection = ref<TheorySelection | null>(null);
+const reviewCode = ref<CodeSelection | null>(null);
+const pendingDelete = ref<string | null>(null);
 const saving = ref(false);
 
 const regionKinds: { value: RegionKind; label: string }[] = [
@@ -102,12 +108,21 @@ async function refreshLinks() {
     linksView.value = null;
     return;
   }
+  const root = workspace.state.project?.root;
+  linksView.value = null;
   linksError.value = null;
+  if (!root) {
+    return;
+  }
   try {
-    linksView.value = await load();
+    const view = await load();
+    if (root === workspace.state.project?.root) {
+      linksView.value = view;
+    }
   } catch (cause) {
-    linksError.value = errorMessage(cause);
-    linksView.value = null;
+    if (root === workspace.state.project?.root) {
+      linksError.value = errorMessage(cause);
+    }
   }
 }
 
@@ -128,7 +143,14 @@ function newId(): string {
   return random.replace(/[^a-zA-Z0-9]/g, "").slice(0, 40);
 }
 
-async function persistFile(file: TheoryLinksView["file"]): Promise<boolean> {
+async function persistFile(
+  view: TheoryLinksView,
+  file: TheoryLinksView["file"],
+): Promise<boolean> {
+  if (saving.value || view !== linksView.value) {
+    return false;
+  }
+  const root = workspace.state.project?.root;
   const save = bridge.saveTheoryLinks;
   if (!save) {
     linksError.value = "当前环境不支持保存关联。";
@@ -137,11 +159,16 @@ async function persistFile(file: TheoryLinksView["file"]): Promise<boolean> {
   saving.value = true;
   linksError.value = null;
   try {
-    const view = linksView.value;
-    linksView.value = await save(file, view?.exists ? view.hash : null);
+    const saved = await save(file, view.exists ? view.hash : null);
+    if (root !== workspace.state.project?.root) {
+      return false;
+    }
+    linksView.value = saved;
     return true;
   } catch (cause) {
-    linksError.value = errorMessage(cause);
+    if (root === workspace.state.project?.root) {
+      linksError.value = errorMessage(cause);
+    }
     return false;
   } finally {
     saving.value = false;
@@ -179,11 +206,9 @@ async function saveRegion() {
     regionError.value = "请填写区域名称。";
     return;
   }
-  let start;
-  let end;
+  let anchors;
   try {
-    start = { ...selection.start, hash: await quoteHash(selection.start.text) };
-    end = { ...selection.end, hash: await quoteHash(selection.end.text) };
+    anchors = await anchorsFromSelection(selection);
   } catch (cause) {
     regionError.value = errorMessage(cause);
     return;
@@ -195,8 +220,7 @@ async function saveRegion() {
     theory: {
       path,
       heading: [],
-      start,
-      end,
+      ...anchors,
     },
     kind: regionForm.value.kind,
     label,
@@ -207,7 +231,7 @@ async function saveRegion() {
     createdAt: now,
     updatedAt: now,
   };
-  const ok = await persistFile({
+  const ok = await persistFile(view, {
     ...view.file,
     regions: [...view.file.regions, region],
   });
@@ -241,11 +265,9 @@ async function createLink() {
     linkNotice.value = "代码选区无效，请重新选择。";
     return;
   }
-  const selectedText = selection.text.trim();
-  const snippet = selectedText.slice(0, 4000);
-  let hash: string;
+  let code;
   try {
-    hash = await quoteHash(selectedText);
+    code = await codeAnchorFromSelection(selection);
   } catch (cause) {
     linkNotice.value = errorMessage(cause);
     return;
@@ -260,15 +282,7 @@ async function createLink() {
       heading: region.theory.heading,
       quote: region.theory.start,
     },
-    code: {
-      path: selection.path,
-      symbol: null,
-      language: null,
-      start: selection.startLine,
-      end: selection.endLine,
-      snippet,
-      hash,
-    },
+    code,
     note: "",
     source: "user",
     review: "confirmed",
@@ -276,7 +290,7 @@ async function createLink() {
     createdAt: now,
     updatedAt: now,
   };
-  const ok = await persistFile({
+  const ok = await persistFile(view, {
     ...view.file,
     links: [...view.file.links, link],
   });
@@ -368,23 +382,44 @@ const associations = computed(() =>
   codeAssociations(rendered.value?.links ?? []),
 );
 
-const registryLinks = computed(() =>
+const documentLinks = computed(() =>
   (linksView.value?.file.links ?? []).filter(
-    (link) => link.theory.path === workspace.state.theoryPath && !link.muted,
+    (link) => link.theory.path === workspace.state.theoryPath,
   ),
 );
+const registryLinks = computed(() =>
+  documentLinks.value.filter((link) => !link.muted),
+);
+
+function linkedRegion(link: TheoryLink) {
+  if (!link.regionId) {
+    return undefined;
+  }
+  return linksView.value?.file.regions.find((region) => {
+    const { path, start } = region.theory;
+    const { quote } = link.theory;
+    return (
+      region.id === link.regionId && path === link.theory.path &&
+      start.text === quote.text && start.prefix === quote.prefix &&
+      start.suffix === quote.suffix && start.ordinal === quote.ordinal
+    );
+  });
+}
 
 const staleLinkIds = ref(new Set<string>());
 
 function refreshLinkStatus() {
-  const paths = new Set(knownPaths.value);
   const stale = new Set<string>();
-  for (const link of registryLinks.value) {
-    if (!paths.has(link.code.path)) {
-      continue;
-    }
-    if (reader.value && !reader.value.quoteResolves(link.theory.quote)) {
-      stale.add(link.id);
+  const doc = reader.value;
+  if (doc) {
+    for (const link of documentLinks.value) {
+      const region = linkedRegion(link);
+      if (
+        !doc.quoteResolves(link.theory.quote) ||
+        (region && !doc.quoteResolves(region.theory.end))
+      ) {
+        stale.add(link.id);
+      }
     }
   }
   staleLinkIds.value = stale;
@@ -403,18 +438,169 @@ function linkStatus(link: TheoryLink): "linked" | "stale" | "missing" {
 
 function linkTitle(link: TheoryLink): string {
   const range = `L${link.code.start}–L${link.code.end}`;
-  const status = linkStatus(link);
-  const suffix =
-    status === "missing"
-      ? " · 代码文件缺失"
-      : status === "stale"
-        ? " · 理论文字已变化"
-        : "";
-  return `${link.code.path} · ${range}${suffix}`;
+  return [link.code.path, range, ...linkIssues(link)].join(" · ");
+}
+
+const attentionLinks = computed(() =>
+  registryLinks.value.filter((link) => linkStatus(link) !== "linked"),
+);
+const reviewLinks = computed(() => [
+  ...attentionLinks.value,
+  ...documentLinks.value.filter((link) => link.muted),
+]);
+
+function linkIssues(link: TheoryLink): string[] {
+  const issues: string[] = [];
+  if (linkStatus(link) === "missing") issues.push("代码文件缺失");
+  if (staleLinkIds.value.has(link.id)) issues.push("理论文字已变化");
+  return issues;
+}
+
+function openLinkReview() {
+  reviewSelection.value = theorySelection.value;
+  const code = workspace.state.codeSelection;
+  reviewCode.value = code?.text.trim() ? code : null;
+  linkNotice.value = null;
+  reviewOpen.value = true;
+  reviewDialog.value?.showModal();
+}
+
+function resetReview() {
+  reviewOpen.value = false;
+  reviewSelection.value = null;
+  reviewCode.value = null;
+  pendingDelete.value = null;
+}
+
+async function reloadReview() {
+  pendingDelete.value = null;
+  linkNotice.value = null;
+  await refreshLinks();
+}
+
+async function anchorsFromSelection(selection: TheorySelection) {
+  return {
+    start: { ...selection.start, hash: await quoteHash(selection.start.text) },
+    end: { ...selection.end, hash: await quoteHash(selection.end.text) },
+  };
+}
+
+async function codeAnchorFromSelection(selection: CodeSelection) {
+  const text = selection.text.trim();
+  return {
+    path: selection.path,
+    symbol: null,
+    language: null,
+    start: selection.startLine,
+    end: selection.endLine,
+    snippet: text.slice(0, 4000),
+    hash: await quoteHash(text),
+  };
+}
+
+async function updateLinkTheory(link: TheoryLink) {
+  const selection = reviewSelection.value;
+  const view = linksView.value;
+  if (!selection || !view) {
+    return;
+  }
+  let anchors;
+  try {
+    anchors = await anchorsFromSelection(selection);
+  } catch (cause) {
+    linksError.value = errorMessage(cause);
+    return;
+  }
+  if (selection !== reviewSelection.value) {
+    return;
+  }
+  const now = new Date().toISOString();
+  const region = linkedRegion(link);
+  const ok = await persistFile(view, {
+    ...view.file,
+    regions: view.file.regions.map((item) =>
+      item.id === region?.id
+        ? { ...item, theory: { ...item.theory, ...anchors }, updatedAt: now }
+        : item,
+    ),
+    links: view.file.links.map((item) =>
+      item.id === link.id || (region && linkedRegion(item)?.id === region.id)
+        ? {
+            ...item,
+            theory: { ...item.theory, quote: anchors.start },
+            review: item.id === link.id ? "confirmed" : item.review,
+            updatedAt: now,
+          }
+        : item,
+    ),
+  });
+  if (ok) linkNotice.value = "已更新理论位置。";
+}
+
+async function updateLinkCode(link: TheoryLink) {
+  const selection = reviewCode.value;
+  const view = linksView.value;
+  if (!selection || !view) {
+    return;
+  }
+  if (selection.startLine < 1 || selection.endLine < selection.startLine) {
+    linksError.value = "代码选区无效，请重新选择。";
+    return;
+  }
+  let code;
+  try {
+    code = await codeAnchorFromSelection(selection);
+  } catch (cause) {
+    linksError.value = errorMessage(cause);
+    return;
+  }
+  if (selection !== reviewCode.value) {
+    return;
+  }
+  const ok = await persistFile(view, {
+    ...view.file,
+    links: view.file.links.map((item) =>
+      item.id === link.id
+        ? { ...item, code, review: "confirmed", updatedAt: new Date().toISOString() }
+        : item,
+    ),
+  });
+  if (ok) linkNotice.value = "已更新代码位置。";
+}
+
+async function toggleLinkMute(link: TheoryLink) {
+  const view = linksView.value;
+  if (!view) {
+    return;
+  }
+  const ok = await persistFile(view, {
+    ...view.file,
+    links: view.file.links.map((item) =>
+      item.id === link.id
+        ? { ...item, muted: !item.muted, updatedAt: new Date().toISOString() }
+        : item,
+    ),
+  });
+  if (ok) linkNotice.value = link.muted ? "已恢复关联提醒。" : "已忽略关联提醒。";
+}
+
+async function deleteLink(link: TheoryLink) {
+  const view = linksView.value;
+  if (!view) {
+    return;
+  }
+  const ok = await persistFile(view, {
+    ...view.file,
+    links: view.file.links.filter((item) => item.id !== link.id),
+  });
+  if (ok) {
+    pendingDelete.value = null;
+    linkNotice.value = "已删除关联。";
+  }
 }
 
 watch(
-  [rendered, registryLinks, knownPaths],
+  [reader, rendered, documentLinks],
   async () => {
     await nextTick();
     refreshLinkStatus();
@@ -660,7 +846,14 @@ onActivated(() => {
   void applyPendingScroll();
 });
 
-onDeactivated(saveScroll);
+watch(
+  [() => workspace.state.project?.root, () => workspace.state.theoryPath],
+  () => reviewDialog.value?.close(),
+);
+onDeactivated(() => {
+  reviewDialog.value?.close();
+  saveScroll();
+});
 onBeforeUnmount(saveScroll);
 </script>
 
@@ -734,6 +927,17 @@ onBeforeUnmount(saveScroll);
         >
           关联代码
         </button>
+        <button
+          v-if="reviewLinks.length"
+          class="doc-tool"
+          :class="{ 'is-warning': attentionLinks.length }"
+          type="button"
+          title="复核当前文档的关联"
+          @mousedown.prevent
+          @click="openLinkReview"
+        >
+          复核 <span v-if="attentionLinks.length">{{ attentionLinks.length }}</span>
+        </button>
       </div>
       <div v-if="tocOpen" class="doc-toc-backdrop" @click="tocOpen = false" />
       <div v-show="tocOpen" id="doc-toc" class="doc-toc" aria-label="文档目录">
@@ -750,7 +954,7 @@ onBeforeUnmount(saveScroll);
       </div>
     </div>
 
-    <div v-if="linkNotice" class="doc-link-notice" role="status">
+    <div v-if="linkNotice && !reviewOpen" class="doc-link-notice" role="status">
       <span>{{ linkNotice }}</span>
       <button class="text-button" type="button" @click="linkNotice = null">
         关闭
@@ -980,6 +1184,87 @@ onBeforeUnmount(saveScroll);
         </footer>
       </section>
     </div>
+    <dialog
+      ref="reviewDialog"
+      class="region-dialog review-dialog"
+      aria-labelledby="review-dialog-title"
+      @close="resetReview"
+    >
+      <header class="region-dialog-header">
+        <h2 id="review-dialog-title">复核关联</h2>
+        <button
+          class="region-dialog-close"
+          type="button"
+          aria-label="关闭"
+          @click="reviewDialog?.close()"
+        >
+          ×
+        </button>
+      </header>
+      <template v-if="reviewLinks.length">
+        <p v-if="reviewSelection" class="region-dialog-quote">
+          新理论位置：{{ reviewSelection.quote.text }}
+        </p>
+        <p v-if="reviewCode" class="review-hint">
+          新代码位置：{{ reviewCode.path }} L{{ reviewCode.startLine }}–L{{ reviewCode.endLine }}
+        </p>
+        <p v-if="!reviewSelection && !reviewCode && attentionLinks.length" class="review-hint">
+          重绑前，请在正文或源码中选中新位置，再打开复核。
+        </p>
+        <ul class="review-list">
+          <li v-for="link in reviewLinks" :key="link.id" class="review-item">
+            <div class="review-meta">
+              <span>{{ linkTitle(link) }}</span>
+              <span v-if="link.muted">已忽略</span>
+            </div>
+            <p class="review-quote" :title="link.theory.quote.text">
+              {{ linkedRegion(link)?.label ?? link.theory.quote.text }}
+            </p>
+            <div v-if="pendingDelete === link.id" class="region-dialog-actions review-actions">
+              <span>删除这条关联？</span>
+              <button type="button" :disabled="saving" @click="pendingDelete = null">取消</button>
+              <button class="is-danger" type="button" :disabled="saving" @click="deleteLink(link)">
+                确认删除
+              </button>
+            </div>
+            <div v-else class="region-dialog-actions review-actions">
+              <button
+                v-if="staleLinkIds.has(link.id)"
+                type="button"
+                :title="!reviewSelection ? '先在正文选择新位置，再打开复核' : undefined"
+                :disabled="!reviewSelection || saving"
+                @click="updateLinkTheory(link)"
+              >
+                {{ linkedRegion(link) ? "更新区域位置" : "重绑理论" }}
+              </button>
+              <button
+                v-if="linkStatus(link) === 'missing'"
+                type="button"
+                :title="!reviewCode ? '先在源码选择新位置，再打开复核' : undefined"
+                :disabled="!reviewCode || saving"
+                @click="updateLinkCode(link)"
+              >
+                重绑代码
+              </button>
+              <button type="button" :disabled="saving" @click="toggleLinkMute(link)">
+                {{ link.muted ? "恢复提醒" : "忽略" }}
+              </button>
+              <button type="button" :disabled="saving" @click="pendingDelete = link.id">
+                删除
+              </button>
+            </div>
+          </li>
+        </ul>
+      </template>
+      <p v-else-if="linksView" class="review-hint">当前文档没有待复核的关联。</p>
+      <template v-if="linksError">
+        <p class="region-dialog-error" role="alert">{{ linksError }}</p>
+        <div class="region-dialog-actions">
+          <button type="button" :disabled="saving" @click="reloadReview">重新读取关联</button>
+        </div>
+      </template>
+      <p v-else-if="linkNotice" class="review-hint" role="status">{{ linkNotice }}</p>
+    </dialog>
   </Teleport>
 </template>
 
@@ -1022,6 +1307,11 @@ onBeforeUnmount(saveScroll);
   border-color: var(--accent-line);
   background: var(--accent-soft);
   color: var(--accent);
+}
+
+.doc-tool.is-warning {
+  border-color: #d8b46a;
+  color: #8a6425;
 }
 
 .doc-tool-count {
@@ -1426,6 +1716,71 @@ onBeforeUnmount(saveScroll);
 
 .region-dialog-actions button:disabled {
   opacity: 0.5;
+}
+
+.review-dialog {
+  width: min(540px, calc(100% - 32px));
+  max-height: calc(100% - 32px);
+  overflow: auto;
+  color: var(--body);
+}
+
+.review-dialog:not([open]) {
+  display: none;
+}
+
+.review-dialog::backdrop {
+  background: rgb(20 32 38 / 22%);
+}
+
+.review-hint,
+.review-quote {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.review-list {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.review-item {
+  display: grid;
+  gap: 8px;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--shell);
+}
+
+.review-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  overflow-wrap: anywhere;
+  font-size: 12px;
+}
+
+.review-quote {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.review-actions {
+  flex-wrap: wrap;
+  align-items: center;
+  font-size: 12px;
+}
+
+.review-actions .is-danger {
+  color: var(--danger);
 }
 
 @media (prefers-reduced-motion: no-preference) {
