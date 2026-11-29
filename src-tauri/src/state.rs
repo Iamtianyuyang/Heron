@@ -152,7 +152,24 @@ fn process_is_running(pid: u32) -> bool {
         .any(|line| line.split(',').any(|field| field.trim_matches('"') == pid))
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
+fn process_is_running(pid: u32) -> bool {
+    let dir = Path::new("/proc").join(pid.to_string());
+    if !dir.exists() {
+        return false;
+    }
+    // A reused pid belongs to another program; compare against our own comm so a
+    // renamed Heron build still recognizes its own live lock.
+    match (
+        fs::read_to_string(dir.join("comm")),
+        fs::read_to_string("/proc/self/comm"),
+    ) {
+        (Ok(comm), Ok(own)) => comm == own,
+        _ => true,
+    }
+}
+
+#[cfg(all(not(windows), not(target_os = "linux")))]
 fn process_is_running(_pid: u32) -> bool {
     true
 }
@@ -509,6 +526,32 @@ mod tests {
         let lock_path = project.join(PROJECT_LOCK_FILE);
         let mut child = std::process::Command::new("cmd")
             .args(["/C", "exit"])
+            .spawn()
+            .unwrap();
+        let dead_pid = child.id();
+        child.wait().unwrap();
+        let stale = ProjectLockRecord {
+            machine: machine_name(),
+            pid: dead_pid,
+            started_at: 1,
+        };
+        fs::write(&lock_path, serde_json::to_vec(&stale).unwrap()).unwrap();
+        let state = open_state(&temp.path().join("data"));
+        state.open_project(project, "Demo").unwrap();
+        let record: ProjectLockRecord =
+            serde_json::from_slice(&fs::read(&lock_path).unwrap()).unwrap();
+        assert_eq!(record.pid, std::process::id());
+        assert!(record.started_at > stale.started_at);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn takes_over_a_lock_from_a_dead_process() {
+        let temp = tempfile::tempdir().unwrap();
+        let project = project_dir(temp.path(), "project");
+        let lock_path = project.join(PROJECT_LOCK_FILE);
+        let mut child = std::process::Command::new("sh")
+            .args(["-c", "exit"])
             .spawn()
             .unwrap();
         let dead_pid = child.id();

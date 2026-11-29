@@ -122,3 +122,11 @@ Heron does not yet have a merged-work review loop. This file records corrections
 **Why:** Under WebKitGTK the whole-line class was applied to the decoration model but produced no visible line background. The inline class paints the text span and the gutter class paints a stable bar, so both modes remain visible.
 
 **Evidence:** On 2026-11-30 linked code ranges showed no color in the Heron desktop window despite two decorations; switching to inline plus gutter classes made the ranges visible in the same window.
+
+## Recover stale project locks on every platform
+
+**Rule:** A project lock whose recorded process is gone must be taken over automatically on Linux as well as Windows; never ship a platform branch that reports every pid as alive.
+
+**Why:** The lock only exists to protect concurrent writers. A hardcoded `true` turns a crash or a killed window into a project that can never be opened again without manually deleting `.heron.lock`, and the error text asks the user to do exactly that.
+
+**Evidence:** On 2026-11-30 the Linux desktop instance was killed during a PDF check and the restarted app refused to reopen the project (`项目已被锁定：机器 unknown，进程 68268`). `process_is_running` was `#[cfg(not(windows))] { true }`. It now reads `/proc/<pid>/comm` on Linux and compares it with `/proc/self/comm`, with a regression test that takes over a dead process's lock.
