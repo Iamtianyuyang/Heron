@@ -2,7 +2,7 @@
 import { computed, inject, nextTick, ref, watch } from "vue";
 import { NavigationKey } from "../../composables/useNavigation";
 import { WorkspaceKey } from "../../composables/useWorkspace";
-import { basename, isTextPath } from "../../lib/files";
+import { basename, extensionOf, isTextPath } from "../../lib/files";
 import ExplorerIcon from "./ExplorerIcon.vue";
 import {
   ancestorPaths,
@@ -174,6 +174,11 @@ function focusFirstRow() {
 }
 
 function openFile(path: string) {
+  if (extensionOf(path) === "pdf") {
+    notice.value = null;
+    navigation.openTheory(path);
+    return;
+  }
   if (!isTextPath(path)) {
     notice.value = `${basename(path)} 不是可预览的文本文件`;
     return;

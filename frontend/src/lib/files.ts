@@ -45,6 +45,12 @@ export function isTextPath(path: string): boolean {
   return TEXT_EXTENSIONS.has(extensionOf(path));
 }
 
+/** Files the theory reader can open: Markdown documents and text PDFs. */
+export function isTheoryReadable(path: string): boolean {
+  const extension = extensionOf(path);
+  return extension === "md" || extension === "markdown" || extension === "pdf";
+}
+
 export function basename(path: string): string {
   const normalized = path.replace(/\\/g, "/");
   return normalized.split("/").pop() ?? path;

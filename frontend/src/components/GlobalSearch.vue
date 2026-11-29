@@ -2,7 +2,7 @@
 import { computed, inject, onMounted, ref, watch } from "vue";
 import { NavigationKey } from "../composables/useNavigation";
 import { WorkspaceKey } from "../composables/useWorkspace";
-import { isTextPath } from "../lib/files";
+import { extensionOf, isTextPath } from "../lib/files";
 
 const props = defineProps<{ open: boolean }>();
 const emit = defineEmits<{ close: [] }>();
@@ -16,7 +16,11 @@ const input = ref<HTMLInputElement | null>(null);
 const entries = computed(() => {
   const all = workspace.state.tree?.entries ?? [];
   return all
-    .filter((entry) => entry.kind === "file" && isTextPath(entry.path))
+    .filter(
+      (entry) =>
+        entry.kind === "file" &&
+        (isTextPath(entry.path) || extensionOf(entry.path) === "pdf"),
+    )
     .map((entry) => entry.path);
 });
 
@@ -48,7 +52,9 @@ function close() {
 }
 
 function openPath(path: string) {
-  if (path.startsWith("theory/") && path.toLowerCase().endsWith(".md")) {
+  if (extensionOf(path) === "pdf") {
+    navigation.openTheory(path);
+  } else if (path.startsWith("theory/") && path.toLowerCase().endsWith(".md")) {
     navigation.openTheory(path);
   } else if (path.startsWith("experiments/")) {
     navigation.openExperiment(path);
@@ -112,7 +118,7 @@ onMounted(() => {
         >
           <span class="search-result-path">{{ path }}</span>
           <span class="search-result-kind">
-            {{ path.startsWith("theory/") ? "理论" : path.startsWith("experiments/") ? "实验" : "源码" }}
+            {{ extensionOf(path) === "pdf" ? "论文" : path.startsWith("theory/") ? "理论" : path.startsWith("experiments/") ? "实验" : "源码" }}
           </span>
         </button>
         <p v-if="results.length === 0" class="panel-empty-small">
