@@ -3,7 +3,14 @@ fn main() {
         .parent()
         .unwrap();
     let service = root.join("services/heron-network");
-    let executable = root.join(".tools/heron-network.exe");
+    let target_os = std::env::var("CARGO_CFG_TARGET_OS").expect("target operating system");
+    let name = if target_os == "windows" {
+        "heron-network.exe"
+    } else {
+        "heron-network"
+    };
+    println!("cargo:rustc-env=HERON_NETWORK_SIDECAR={name}");
+    let executable = root.join(".tools").join(name);
     println!("cargo:rerun-if-changed={}", service.display());
     std::fs::create_dir_all(executable.parent().unwrap()).expect("create tools directory");
     let status = std::process::Command::new("go")

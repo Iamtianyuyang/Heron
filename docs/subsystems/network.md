@@ -14,17 +14,20 @@ Search the Skills and MCP markets and manage a local skill library through a Go 
 ## Source of truth
 
 - Rust process bridge and JSON-lines client: [`NetworkService`](../../crates/heron-network/src/lib.rs).
-- Sidecar build and bundling: [`build.rs`](../../src-tauri/build.rs), [`tauri.conf.json`](../../src-tauri/tauri.conf.json).
+- Sidecar naming and path resolution: [`sidecar.rs`](../../src-tauri/src/sidecar.rs).
+- Sidecar build and bundling: [`build.rs`](../../src-tauri/build.rs), [`tauri.conf.json`](../../src-tauri/tauri.conf.json), [`tauri.windows.conf.json`](../../src-tauri/tauri.windows.conf.json), [`tauri.linux.conf.json`](../../src-tauri/tauri.linux.conf.json).
 - Tauri commands and lazy service ownership: [`commands/mod.rs`](../../src-tauri/src/commands/mod.rs), [`AppState`](../../src-tauri/src/state.rs).
 - Go protocol, search, and library: [`main.go`](../../services/heron-network/main.go), [`library.go`](../../services/heron-network/library.go).
 
 ## Build and runtime path
 
-1. The Tauri build script runs `go build` in `services/heron-network` and writes `.tools/heron-network.exe`. Go must be on PATH.
-2. A release bundle includes that executable as a resource; a debug build uses the `.tools` path directly.
-3. The first network command starts `NetworkService` lazily with `HERON_LIBRARY_ROOT` set to `<data>/library`. The process is kept in `AppState` behind a mutex and killed and waited for on drop.
-4. Rust sends one JSON object per line with an `id` and receives one JSON response with the same `id`, either a `result` or an `error`. Responses are limited to 8 MiB per line.
-5. A protocol or service error drops the service handle so the next command starts a fresh sidecar.
+1. The Tauri build script names the sidecar after the target OS (`heron-network.exe` on Windows, `heron-network` elsewhere), runs `go build` in `services/heron-network`, and writes it under `.tools/`. Go must be on PATH.
+2. The platform config ships that file into the bundle: `tauri.windows.conf.json` maps `../.tools/heron-network.exe` to `heron-network.exe`, and `tauri.linux.conf.json` maps `../.tools/heron-network` to `heron-network`. A debug build uses the `.tools` path directly; a release bundle uses the Tauri resource directory.
+3. Sidecar names and paths come from `src-tauri/src/sidecar.rs`, which is unit-tested for Windows, Linux, and macOS naming. Do not hardcode `heron-network.exe` outside that module and the platform configs.
+4. A bundle for another platform must be built on that platform (Windows installers on Windows, deb/AppImage in Linux such as WSL), so `.tools/heron-network` holds a Linux executable. The Go sources themselves are platform-independent.
+5. The first network command starts `NetworkService` lazily with `HERON_LIBRARY_ROOT` set to `<data>/library`. The process is kept in `AppState` behind a mutex and killed and waited for on drop.
+6. Rust sends one JSON object per line with an `id` and receives one JSON response with the same `id`, either a `result` or an `error`. Responses are limited to 8 MiB per line.
+7. A protocol or service error drops the service handle so the next command starts a fresh sidecar.
 
 ## Protocol
 

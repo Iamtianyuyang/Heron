@@ -155,6 +155,22 @@ Heron does not yet have a merged-work review loop. This file records corrections
 
 **Evidence:** On 2026-11-30 a Windows desktop IPC test imported a `src/` project successfully but `save_links` returned `项目已切换，关联未保存` for the root returned by the import command.
 
+## Name platform artifacts from the target OS in one place
+
+**Rule:** When a build produces a platform-specific file name (sidecar, helper binary), derive it from the compiled target's OS in one small module that is unit-tested for every supported platform, and keep each platform's bundle resource mapping in its own `tauri.<platform>.conf.json`.
+
+**Why:** A hardcoded `.exe` builds fine on Windows and silently produces a wrong resource name and a missing runtime path on Linux, so the app starts but its sidecar never does. One tested module keeps the debug path, the release resource path, and the bundle mapping in agreement.
+
+**Evidence:** On 2026-11-30 `src-tauri/src/commands/mod.rs` joined `heron-network.exe` for both the debug and resource paths while `build.rs` wrote `.tools/heron-network.exe` unconditionally; a Linux bundle shipped no matching sidecar. `src-tauri/src/sidecar.rs` now derives the name from `CARGO_CFG_TARGET_OS` (`heron-network.exe` on Windows, `heron-network` elsewhere), `tauri.windows.conf.json` and `tauri.linux.conf.json` map the matching file, and unit tests cover Windows, Linux, and macOS naming plus both layouts.
+
+## Install CJK fonts before judging Linux UI text
+
+**Rule:** On a fresh Linux image, install `fonts-noto-cjk` (plus `fonts-noto-color-emoji` where emoji appear) before checking Chinese text in a window. A screenshot full of box glyphs is a missing-font environment gap, not a rendering bug in the app.
+
+**Why:** WSL and minimal server images ship no CJK fonts. The window layout and WebKit rendering can be perfectly correct while every Chinese character shows as a box, which invites a false bug report and wasted debugging.
+
+**Evidence:** On 2026-11-30 the AppImage startup page under WSL Xvfb showed only boxes (screenshot `tmp/dev/appimage-window.png`). After `apt-get install -y fonts-noto-cjk fonts-noto-color-emoji`, the same AppImage rendered the same page with correct Chinese text and layout (`tmp/dev/appimage-window-cjk.png`); no application change was involved.
+
 ## Recover stale project locks on every platform
 
 **Rule:** A project lock whose recorded process is gone must be taken over automatically on Linux as well as Windows; never ship a platform branch that reports every pid as alive.
