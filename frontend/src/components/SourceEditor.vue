@@ -4,7 +4,7 @@ import {
   readEditorViewMemory,
   writeEditorViewMemory,
 } from "../lib/editorSession";
-import type { CodeSelection } from "../lib/types";
+import type { CodeAnchor, CodeSelection } from "../lib/types";
 import { monaco } from "../lib/monaco";
 
 export interface CodeMark {
@@ -21,6 +21,7 @@ const props = defineProps<{
   openPaths: string[];
   projectRoot: string;
   marks?: CodeMark[];
+  revealTarget?: Pick<CodeAnchor, "path" | "start"> | null;
 }>();
 
 const emit = defineEmits<{
@@ -31,6 +32,7 @@ const emit = defineEmits<{
 const host = ref<HTMLDivElement | null>(null);
 let editor: monaco.editor.IStandaloneCodeEditor | null = null;
 let currentPath: string | null = null;
+let revealedTarget: typeof props.revealTarget;
 let markCollection: monaco.editor.IEditorDecorationsCollection | null = null;
 
 const models = new Map<string, monaco.editor.ITextModel>();
@@ -266,8 +268,24 @@ function saveCurrentView() {
   saveViewState(currentPath);
 }
 
+function revealRequestedLine() {
+  const target = props.revealTarget;
+  const model = editor?.getModel();
+  if (
+    !editor || !target || target === revealedTarget ||
+    target.path !== currentPath || !model
+  ) {
+    return;
+  }
+  revealedTarget = target;
+  const position = model.validatePosition({ lineNumber: target.start, column: 1 });
+  editor.setPosition(position);
+  editor.revealLineInCenter(position.lineNumber);
+}
+
 onMounted(() => {
   createEditor();
+  revealRequestedLine();
   window.addEventListener("beforeunload", saveCurrentView);
 });
 
@@ -275,9 +293,12 @@ watch(
   () => [props.path, props.content] as const,
   ([path, content]) => {
     activate(path, content);
+    revealRequestedLine();
   },
   { flush: "post" },
 );
+
+watch(() => props.revealTarget, revealRequestedLine);
 
 watch(
   () => props.marks,

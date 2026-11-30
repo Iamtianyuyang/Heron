@@ -12,7 +12,7 @@ import {
 import { WorkModeKey, type WorkMode } from "../composables/useWorkMode";
 import { WorkspaceKey } from "../composables/useWorkspace";
 import { BridgeKey } from "../lib/bridge";
-import type { TheoryLinksView } from "../lib/types";
+import type { TheoryLink, TheoryLinksView } from "../lib/types";
 import SourcePanel from "../panels/SourcePanel.vue";
 import TheoryPanel from "../panels/TheoryPanel.vue";
 
@@ -154,9 +154,33 @@ function endDrag(event: PointerEvent) {
 
 const theoryPane = ref<HTMLElement | null>(null);
 const linksView = ref<TheoryLinksView | null>(null);
+const followLinks = computed(() => {
+  const firstLinkByRegion = new Map<string, TheoryLink>();
+  const file = linksView.value?.file;
+  if (file) {
+    const regionIds = new Set(
+      file.regions
+        .filter((region) => region.theory.path === workspace.state.theoryPath)
+        .map((region) => region.id),
+    );
+    for (const link of file.links) {
+      const id = link.regionId;
+      if (id && !link.muted && regionIds.has(id) && !firstLinkByRegion.has(id)) {
+        firstLinkByRegion.set(id, link);
+      }
+    }
+  }
+  return firstLinkByRegion;
+});
 const followPaused = ref(false);
-const followingRegionId = ref<string | null>(null);
+const followTarget = ref<{ regionId: string; path: string; start: number } | null>(null);
 let followFrame = 0;
+
+watch([() => workspace.state.selectedPath, workMode.mode], ([path, mode]) => {
+  if (mode !== "theory" || followTarget.value?.path !== path) {
+    followTarget.value = null;
+  }
+});
 
 async function loadLinks() {
   const load = bridge.loadTheoryLinks;
@@ -176,43 +200,48 @@ function onTheoryScroll() {
   }
   followFrame = window.requestAnimationFrame(() => {
     followFrame = 0;
+    if (followPaused.value || workMode.mode.value !== "theory") {
+      return;
+    }
     const pane = theoryPane.value;
-    const view = linksView.value;
-    if (!pane || !view) {
+    const links = followLinks.value;
+    if (!pane || links.size === 0) {
       return;
     }
     const paneRect = pane.getBoundingClientRect();
     const bandTop = paneRect.top + paneRect.height * 0.2;
     const bandBottom = paneRect.top + paneRect.height * 0.6;
-    let hit: string | null = null;
     for (const mark of pane.querySelectorAll<HTMLElement>(
       ".theory-region-mark[data-region-id]",
     )) {
-      const rect = mark.getBoundingClientRect();
-      if (rect.bottom >= bandTop && rect.top <= bandBottom) {
-        hit = mark.dataset.regionId ?? null;
-        break;
+      const id = mark.dataset.regionId;
+      if (!id) {
+        continue;
       }
-    }
-    if (!hit || hit === followingRegionId.value) {
+      const link = links.get(id);
+      if (!link) {
+        continue;
+      }
+      const rect = mark.getBoundingClientRect();
+      if (rect.bottom < bandTop || rect.top > bandBottom) {
+        continue;
+      }
+      if (id !== followTarget.value?.regionId) {
+        workspace.selectCode(link.code.path);
+        followTarget.value = { regionId: id, path: link.code.path, start: link.code.start };
+      }
       return;
     }
-    const region = view.file.regions.find((item) => item.id === hit);
-    const link = view.file.links.find(
-      (item) => !item.muted && item.regionId === hit,
-    );
-    if (!region || !link || region.theory.path !== workspace.state.theoryPath) {
-      return;
-    }
-    followingRegionId.value = hit;
-    workspace.selectCode(link.code.path);
-    workspace.setActiveLine(link.code.start);
   });
+}
+
+function pauseFollowing() {
+  followPaused.value = true;
+  followTarget.value = null;
 }
 
 function resumeFollowing() {
   followPaused.value = false;
-  followingRegionId.value = null;
 }
 
 onMounted(() => {
@@ -303,10 +332,10 @@ onBeforeUnmount(() => {
         v-show="collapsedSide !== 'right'"
         class="unified-pane"
         aria-label="源代码"
-        @wheel.passive="followPaused = true"
-        @pointerdown="followPaused = true"
+        @wheel.passive="pauseFollowing"
+        @pointerdown="pauseFollowing"
       >
-        <SourcePanel embedded />
+        <SourcePanel embedded :reveal-target="followTarget" />
       </section>
     </div>
   </div>

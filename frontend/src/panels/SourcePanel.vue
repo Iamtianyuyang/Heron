@@ -22,7 +22,7 @@ import {
 } from "../lib/editorLayout";
 import { readEditorView, writeEditorView } from "../lib/editorSession";
 import { regionTone } from "../lib/regionColors";
-import type { TheoryLinksView } from "../lib/types";
+import type { CodeAnchor, TheoryLinksView } from "../lib/types";
 import { basename, languageLabel } from "../lib/files";
 import TheoryPanel from "./TheoryPanel.vue";
 
@@ -30,7 +30,10 @@ const SourceEditor = defineAsyncComponent(
   () => import("../components/SourceEditor.vue"),
 );
 
-const props = withDefaults(defineProps<{ embedded?: boolean }>(), {
+const props = withDefaults(defineProps<{
+  embedded?: boolean;
+  revealTarget?: Pick<CodeAnchor, "path" | "start"> | null;
+}>(), {
   embedded: false,
 });
 const workspace = inject(WorkspaceKey)!;
@@ -385,6 +388,7 @@ onBeforeUnmount(() => {
                 :open-paths="workspace.state.openPaths"
                 :project-root="projectRoot"
                 :marks="codeMarks"
+                :reveal-target="props.revealTarget"
                 @line="workspace.setActiveLine"
                 @selection="workspace.setCodeSelection"
               />

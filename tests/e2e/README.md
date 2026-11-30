@@ -24,4 +24,19 @@ To verify Pi file changes, configure a working Pi CLI in the isolated desktop ap
 HERON_E2E_ISOLATED=1 CDP_URL=http://127.0.0.1:9224 node tests/e2e/run.mjs tests/e2e/pi-diff.mjs
 ```
 
+To verify theory-primary following, open a disposable copy of the DDPM example
+with two nearby Markdown regions, one unlinked (or linked only through a muted
+link) and a later region linked to a code line beyond line 1. Leave the code
+file and Markdown document open in the workspace. Pass the two region IDs
+from `theory/links.yaml` and the expected line label. The check scrolls both
+regions into the follow band and checks the current line inside Monaco at both
+1440 and 960 CSS pixels.
+
+```powershell
+$env:HERON_E2E_ISOLATED = '1'
+$env:HERON_E2E_FOLLOW = 'reg_forward,reg_training,L170'
+$env:CDP_URL = 'http://127.0.0.1:9224'
+node tests/e2e/run.mjs tests/e2e/theory-follow.mjs
+```
+
 A plain browser page without Tauri IPC is not valid evidence. Unit, SSR, and jsdom tests supplement this check; they do not replace it.

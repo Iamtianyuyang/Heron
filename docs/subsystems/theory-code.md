@@ -98,9 +98,11 @@ Both panes follow each other, with the active mode choosing the master:
   theory region and scrolls the document to its quote. Wheel scrolling does
   not move the cursor, so browsing code does not retarget the theory pane,
   and leaving the linked range keeps the last region.
-- Theory-primary: scrolling the document brings each region that crosses the
-  upper-middle band into view and opens its first link in the code pane.
-  Plain prose does not retarget the code. Scrolling or clicking the code pane
+- Theory-primary: scrolling follows the first region in the upper-middle
+  band with an unmuted link. It opens the file and centers the cursor at the
+  start of that region's first unmuted link, keeping focus in the reader.
+  Unlinked regions, regions with only muted links, and plain prose leave the
+  code position alone. Scrolling or clicking the code pane
   pauses the follow and shows a 已暂停 · 恢复跟随 chip in the theory pane;
   the chip resumes it.
 
@@ -443,6 +445,13 @@ Real desktop checks (2026-11-29, isolated project):
   preserved the registry; confirming removed the link and kept its region.
 - After an external YAML edit, saving from review failed without overwriting the
   file. Reloading from the dialog let the user retry and preserve the external edit.
+
+Real Linux desktop checks (2026-11-30, isolated DDPM project):
+
+- At 1440 and 960 CSS pixels, scrolling past an unlinked region centered
+  Monaco on `code/ddpm.py` line 170 and kept focus in the reader.
+- A region with only a muted link was skipped when the next region targeted
+  another file. Monaco opened `code/tests/test_ddpm.py` at line 40.
 
 Still planned:
 
