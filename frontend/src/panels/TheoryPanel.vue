@@ -10,6 +10,7 @@ import {
   onActivated,
   onBeforeUnmount,
   onDeactivated,
+  onMounted,
   ref,
   watch,
 } from "vue";
@@ -602,13 +603,20 @@ async function askAgentForPartition() {
     return;
   }
   // Anchors resolve against rendered text, so the agent must quote the
-  // rendered document rather than the Markdown source.
-  const text = (documentContainer()?.innerText ?? workspace.state.theoryFile?.content ?? "").trim();
+  // rendered document rather than the Markdown source. PDF text layers build
+  // lazily, so wait for all pages before composing the prompt.
+  partitionBusy.value = true;
+  const pdfReader = reader.value as { documentText?: () => Promise<string> } | null;
+  const text = (
+    pdfReader?.documentText
+      ? await pdfReader.documentText()
+      : documentContainer()?.innerText ?? workspace.state.theoryFile?.content ?? ""
+  ).trim();
   if (!text) {
+    partitionBusy.value = false;
     linkNotice.value = "正文尚未渲染完成，稍后再试。";
     return;
   }
-  partitionBusy.value = true;
   agent.state.prompt = buildPartitionRequest({
     theoryPath: path,
     text,
@@ -1428,7 +1436,13 @@ onDeactivated(() => {
   }
   saveScroll();
 });
-onBeforeUnmount(saveScroll);
+onMounted(() => {
+  window.addEventListener("pdf-text-ready", refreshLinkStatus);
+});
+onBeforeUnmount(() => {
+  window.removeEventListener("pdf-text-ready", refreshLinkStatus);
+  saveScroll();
+});
 </script>
 
 <template>

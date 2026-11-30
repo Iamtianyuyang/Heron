@@ -190,12 +190,18 @@ manual link.
 
 `read_project_binary_file` returns the PDF as base64; `PdfReader.vue` decodes it
 and renders pages with pdf.js (`pdfjs-dist`). Each page draws a canvas lazily
-through an IntersectionObserver while every text layer is built eagerly, because
-quote resolution needs the full document text. The text-layer spans reuse the
-same `.theory-region-mark` spells as Markdown, so region colors and selection
-anchors behave identically. Page scale derives from the pane width; a resize
-rebuilds the view and re-resolves marks. The text-layer CSS is unscoped on
-purpose: PDF.js creates the spans imperatively, outside Vue's scope attributes.
+through an IntersectionObserver. Text layers are built in the background for
+every page after the pages mount (`ensureTextLayers`), because quote resolution
+and AI partitioning need the whole document text; the reader dispatches
+`pdf-text-ready` when the pass finishes so link status is recomputed. The
+text-layer spans reuse the same `.theory-region-mark` spells as Markdown, so
+region colors and selection anchors behave identically. Region marks are applied
+incrementally: re-applying the same set keeps existing spans and wraps only
+added or changed regions, which keeps adoption responsive on long papers
+(measured 3.2 s for a full 11-region re-wrap vs 0.3 s for one added region on a
+25-page PDF). Page scale derives from the pane width; a resize rebuilds the view
+and re-resolves marks. The text-layer CSS is unscoped on purpose: PDF.js creates
+the spans imperatively, outside Vue's scope attributes.
 
 ## File format
 
@@ -471,6 +477,10 @@ Real Linux desktop checks (2026-11-30, isolated DDPM project):
   matched the PDF text layer, and adopting them wrote 10 agent regions that
   tint the PDF pages. One inspector read raced a slow repaint, so the last row
   briefly stayed visible while its region was already saved.
+- With all 25 page text layers built and 11 regions present, a full mark
+  re-apply took 3.2 s in the real window; adding one region took 0.3 s after
+  the incremental path landed. The review chip stayed absent, so no link was
+  reported stale once every page's text existed.
 
 Still planned:
 

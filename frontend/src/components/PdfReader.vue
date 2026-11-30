@@ -93,13 +93,14 @@ async function renderTextLayer(pageIndex: number, wrapper: HTMLElement) {
     return;
   }
   const layer = wrapper.querySelector<HTMLElement>(".pdf-text");
-  if (!layer || layer.childElementCount > 0) {
+  if (!layer || layer.childElementCount > 0 || layer.dataset.building) {
     return;
   }
-  const page = await pdf.getPage(pageIndex + 1);
-  const scale = wrapper.dataset.scale ? Number(wrapper.dataset.scale) : 1;
-  const viewport = page.getViewport({ scale });
+  layer.dataset.building = "1";
   try {
+    const page = await pdf.getPage(pageIndex + 1);
+    const scale = wrapper.dataset.scale ? Number(wrapper.dataset.scale) : 1;
+    const viewport = page.getViewport({ scale });
     await new TextLayer({
       textContentSource: await page.getTextContent(),
       container: layer,
@@ -108,6 +109,8 @@ async function renderTextLayer(pageIndex: number, wrapper: HTMLElement) {
     applyHighlights();
   } catch {
     // Text extraction can fail on damaged or scanned pages; the canvas stays readable.
+  } finally {
+    layer.dataset.building = "";
   }
 }
 
@@ -183,6 +186,7 @@ async function load() {
       return;
     }
     await buildPages(token);
+    void ensureTextLayers();
   } catch (cause) {
     if (token === loadToken) {
       error.value =
@@ -246,15 +250,30 @@ function scheduleSelection() {
 // Anchors store page-independent text quotes; resolution needs every text layer,
 // so pages outside the lazy-canvas window still get their text layer built.
 async function ensureTextLayers() {
+  const token = loadToken;
   if (!pdf || !pagesEl.value) {
     return;
   }
-  const wrappers = pagesEl.value.querySelectorAll<HTMLElement>(".pdf-page");
+  const wrappers = [
+    ...pagesEl.value.querySelectorAll<HTMLElement>(".pdf-page"),
+  ];
   for (const wrapper of wrappers) {
+    if (token !== loadToken) {
+      return;
+    }
     if (wrapper.querySelector(".pdf-text")?.childElementCount === 0) {
       await renderTextLayer(Number(wrapper.dataset.page), wrapper);
     }
   }
+  if (token === loadToken) {
+    window.dispatchEvent(new Event("pdf-text-ready"));
+  }
+}
+
+/** Wait for every page's text layer, then return the page text in reading order. */
+async function documentText(): Promise<string> {
+  await ensureTextLayers();
+  return pagesEl.value?.innerText ?? "";
 }
 
 function scrollToPageOf(quote: TheoryQuoteAnchor): boolean {
@@ -335,7 +354,7 @@ onBeforeUnmount(() => {
   pdf = null;
 });
 
-defineExpose({ scrollToQuote, quoteResolves, scrollToAnchor, setSelectedRegion });
+defineExpose({ scrollToQuote, quoteResolves, scrollToAnchor, setSelectedRegion, documentText });
 </script>
 
 <template>
