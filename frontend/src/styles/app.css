@@ -503,6 +503,46 @@ button:disabled {
   flex-wrap: wrap;
 }
 
+.start-create {
+  display: grid;
+  gap: 8px;
+  max-width: 440px;
+  margin-top: 12px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--canvas);
+}
+
+.start-create-field {
+  display: grid;
+  gap: 4px;
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+.start-create-field input {
+  height: 32px;
+  padding: 0 9px;
+  border: 1px solid var(--line-strong);
+  border-radius: 6px;
+  background: var(--shell);
+  color: var(--ink);
+  font-size: 13px;
+}
+
+.start-create-hint {
+  margin: 0;
+  color: var(--muted);
+  font-size: 11.5px;
+  line-height: 1.6;
+}
+
+.start-create-actions {
+  display: flex;
+  gap: 8px;
+}
+
 .inline-error {
   margin: 14px 0 0;
   padding: 7px 9px;

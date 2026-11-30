@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { ref } from "vue";
 import logo from "../../../assets/brand/icons/logo-128.png";
 import type { RecentProject } from "../lib/types";
 
@@ -10,10 +11,21 @@ defineProps<{
   recentLoading: boolean;
 }>();
 
-defineEmits<{
+const emit = defineEmits<{
   open: [];
+  create: [name: string];
   "open-recent": [root: string];
 }>();
+
+const creating = ref(false);
+const projectName = ref("");
+
+function submitCreate() {
+  const name = projectName.value.trim();
+  if (name) {
+    emit("create", name);
+  }
+}
 </script>
 
 <template>
@@ -30,10 +42,38 @@ defineEmits<{
         项目文件留在本机，阅读不依赖云端。
       </p>
       <div class="start-actions">
-        <button class="primary-button" type="button" :disabled="busy || !available" @click="$emit('open')">
+        <button class="primary-button" type="button" :disabled="busy || !available" @click="emit('open')">
           打开项目
         </button>
+        <button
+          class="secondary-button"
+          type="button"
+          :disabled="busy || !available"
+          @click="creating = !creating"
+        >
+          新建项目
+        </button>
       </div>
+      <form v-if="creating" class="start-create" @submit.prevent="submitCreate">
+        <label class="start-create-field">
+          <span>项目名称</span>
+          <input
+            v-model.trim="projectName"
+            maxlength="80"
+            placeholder="例如：ddpm-paper"
+            :disabled="busy"
+          />
+        </label>
+        <p class="start-create-hint">
+          选一个位置后，Heron 会创建项目文件夹和 code/、theory/、papers/、experiments/ 等目录。
+        </p>
+        <div class="start-create-actions">
+          <button class="primary-button" type="submit" :disabled="busy || !projectName.trim()">
+            选择位置并创建
+          </button>
+          <button class="secondary-button" type="button" @click="creating = false">取消</button>
+        </div>
+      </form>
       <p v-if="error" class="inline-error" role="alert">{{ error }}</p>
       <section class="recent-section" aria-labelledby="recent-title">
         <div class="section-head">

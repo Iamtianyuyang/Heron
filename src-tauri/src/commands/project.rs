@@ -83,6 +83,45 @@ pub fn open_at(state: &AppState, root: &Path) -> Result<ProjectView, String> {
     Ok(view)
 }
 
+pub fn create_at(state: &AppState, parent: &Path, name: &str) -> Result<ProjectView, String> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err("项目名称不能为空".to_string());
+    }
+    if name.chars().count() > 80 {
+        return Err("项目名称不能超过 80 个字符".to_string());
+    }
+    if name == "."
+        || name == ".."
+        || name.chars().any(|c| {
+            matches!(c, '/' | '\\' | '<' | '>' | ':' | '"' | '|' | '?' | '*') || c.is_control()
+        })
+    {
+        return Err("项目名称不能包含路径分隔符或特殊字符".to_string());
+    }
+    let parent = parent
+        .canonicalize()
+        .map_err(|_| format!("上级目录不可用: {}", parent.display()))?;
+    if !parent.is_dir() {
+        return Err("请选择一个上级文件夹".to_string());
+    }
+    let root = parent.join(name);
+    if root.exists() {
+        return Err(format!("目录已存在: {}", root.display()));
+    }
+    fs::create_dir(&root).map_err(|error| format!("无法创建项目目录: {error}"))?;
+    for dir in PROJECT_DIRS {
+        fs::create_dir_all(root.join(dir)).map_err(|error| format!("无法创建 {dir}/: {error}"))?;
+    }
+    let escaped = name.replace('\\', "\\\\").replace('"', "\\\"");
+    fs::write(
+        root.join("project.yaml"),
+        format!("schema_version: \"0.1\"\nname: \"{escaped}\"\n"),
+    )
+    .map_err(|error| format!("无法写入 project.yaml: {error}"))?;
+    open_at(state, &root)
+}
+
 pub fn current(state: &AppState) -> Result<Option<ProjectView>, String> {
     let Some(root) = state.project_root() else {
         return Ok(None);
@@ -485,5 +524,42 @@ mod tests {
                 .unwrap()
                 .available
         );
+    }
+
+    #[test]
+    fn creates_a_project_with_the_default_layout() {
+        let temp = tempfile::tempdir().unwrap();
+        let state = open_state(temp.path());
+        let view = create_at(&state, temp.path(), "  New Project  ").unwrap();
+        assert_eq!(view.name, "New Project");
+        let root = temp.path().join("New Project");
+        for dir in PROJECT_DIRS {
+            assert!(root.join(dir).is_dir(), "missing {dir}");
+        }
+        let manifest = fs::read_to_string(root.join("project.yaml")).unwrap();
+        let parsed = parse_project_manifest(&manifest).unwrap();
+        assert_eq!(parsed.name, "New Project");
+        assert_eq!(state.project_root().unwrap(), root.canonicalize().unwrap());
+    }
+
+    #[test]
+    fn keeps_punctuation_in_the_created_manifest() {
+        let temp = tempfile::tempdir().unwrap();
+        let state = open_state(temp.path());
+        let view = create_at(&state, temp.path(), "O'Brien study").unwrap();
+        assert_eq!(view.name, "O'Brien study");
+    }
+
+    #[test]
+    fn rejects_invalid_or_existing_project_dirs() {
+        let temp = tempfile::tempdir().unwrap();
+        let state = open_state(temp.path());
+        assert!(create_at(&state, temp.path(), "   ").is_err());
+        assert!(create_at(&state, temp.path(), "a/b").is_err());
+        assert!(create_at(&state, temp.path(), "..").is_err());
+        assert!(create_at(&state, temp.path(), "bad*name").is_err());
+        fs::create_dir_all(temp.path().join("taken")).unwrap();
+        assert!(create_at(&state, temp.path(), "taken").is_err());
+        assert!(create_at(&state, &temp.path().join("missing"), "x").is_err());
     }
 }

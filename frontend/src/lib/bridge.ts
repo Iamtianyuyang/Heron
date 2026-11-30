@@ -15,6 +15,8 @@ function createUnavailableBridge(): Bridge {
     mode: "unavailable",
     openProject: () => unavailable(),
     openProjectAt: () => unavailable(),
+    createProject: () => unavailable(),
+    createProjectAt: () => unavailable(),
     listRecentProjects: () => unavailable(),
     getOpenProject: () => unavailable(),
     closeProject: () => unavailable(),

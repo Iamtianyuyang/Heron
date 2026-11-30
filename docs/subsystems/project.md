@@ -6,7 +6,7 @@ Open and close an existing research project, validate its `project.yaml`, expose
 
 ## Boundaries
 
-- Only existing folders with a valid `project.yaml` open as projects. Creating a project, importing papers or repositories, editing files, and theory associations are not implemented here.
+- Only existing folders with a valid `project.yaml` open as projects. Creating a new scaffolded project is supported; importing an existing repository or copying papers into a project, editing files, and theory associations are not implemented here.
 - Project files are read-only through these commands, except `theory/links.yaml`: `save_links` writes that registry atomically under the project lock when the user saves associations. Other project files stay read-only; an ACP adapter may write through its own tools, and Heron never applies reported diffs automatically.
 - The application data directory is not part of the project. Recent projects live in `config.json`; the project tree hides dotfiles, VCS metadata, virtual environments, and build output.
 - The lock prevents a second Heron writer; it is not a security sandbox and does not control what a coding agent can write.
@@ -22,6 +22,7 @@ Open and close an existing research project, validate its `project.yaml`, expose
 ## Runtime path
 
 1. `open_project` shows a folder dialog; `open_project_at` opens a known path, and `open_example_project` opens `examples/ddpm-2d` in debug builds only. Each path ends in the internal `open_at`.
+1b. `create_project` asks for the project name in the start screen, shows a folder dialog for the parent location, and calls `create_project_at`, which validates the name (non-empty, at most 80 characters, no path separators or Windows-reserved characters, no control characters), refuses an existing target directory or a missing parent, creates the project folder with `code/`, `papers/`, `theory/`, `experiments/`, `research/`, and `data/`, writes a minimal `project.yaml`, and opens it through `open_at`.
 2. The folder is canonicalized, `project.yaml` is read with a 64 KiB limit, and the manifest must use schema version `0.1` with a non-empty name. Missing `code/`, `papers/`, `theory/`, `experiments/`, `research/`, or `data/` directories are reported but do not prevent opening.
 3. `AppState::open_project` acquires `.heron.lock`, replaces the previous session (releasing its lock), and records the project at the front of the recent list. Opening the same folder again is a no-op that refreshes its recent entry.
 4. `get_project_tree` walks the folder depth-first, listing directories before files, and stops at 4000 entries or depth 8; it reports truncation instead of failing. Hidden entries, symlinks, and runtime directories are skipped.
@@ -29,9 +30,16 @@ Open and close an existing research project, validate its `project.yaml`, expose
 6. `get_open_project` re-reads the manifest and Git state. If the folder or manifest is no longer valid, the session is closed and the error is returned.
 7. `close_project` releases the lock and forgets the session. Application shutdown and `confirm_close` also release it; `AppState` drop releases it as a final guard.
 
+## Verification
+
+- Rust tests create a project in a temporary parent, assert the six directories and a parseable `project.yaml`, and reject empty names, path separators, `..`, Windows-reserved characters, existing targets, and missing parents.
+- A real Linux window created `tmp/dev/created-check` through the `create_project_at` IPC, showed the six directories after reload, and opened the project automatically.
+- The start screen form opened the native folder picker with the requested name; canceling the picker returned to the form without an error. Typing a path into the GTK picker could not be automated on this machine, so the dialog-driven creation is covered by the backend path above and the Windows checklist.
+
 ## State and contracts
 
-- `project.yaml` holds `schema_version`, `name`, and an optional `description`; unknown fields and unsupported schema versions are rejected.
+- `project.yaml` holds `schema_version`, `name`, and an optional `description`; unknown fields and unsupported schema versions are rejected. A created project starts with `schema_version: "0.1"` and an escaped quoted name.
+- A created project folder must not already exist; the parent must exist. Creation is not transactional beyond removing nothing it did not create: an interrupted creation can leave a partial folder that the user can delete and retry.
 - The Git summary reports branch, short revision, and dirty state only when the project folder is the root of its own repository. A project nested inside another repository reports no revision.
 - The project lock file is `.heron.lock` in the project root and records machine name, process ID, and start time in Unix seconds.
 - On the same machine, a lock whose process is no longer running is replaced. A lock from another machine or a malformed lock is refused with the holder information; the user must confirm no other Heron is writing before removing it.

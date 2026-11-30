@@ -340,6 +340,47 @@ pub fn open_project_at(
 
 #[tauri::command]
 #[specta::specta]
+pub async fn create_project(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, AppState>,
+    name: String,
+) -> CommandResult<Option<ProjectView>> {
+    use tauri_plugin_dialog::DialogExt;
+    let (sender, receiver) = std::sync::mpsc::channel();
+    app.dialog()
+        .file()
+        .set_title("选择新项目的位置")
+        .pick_folder(move |path| {
+            let _ = sender.send(path);
+        });
+    let Some(path) = receiver
+        .recv()
+        .map_err(|error| CommandError::from(error.to_string()))?
+    else {
+        return Ok(None);
+    };
+    let parent = path
+        .into_path()
+        .map_err(|error| CommandError::from(error.to_string()))?;
+    Ok(Some(project::create_at(&state, &parent, &name)?))
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn create_project_at(
+    state: tauri::State<'_, AppState>,
+    parent: String,
+    name: String,
+) -> CommandResult<ProjectView> {
+    cmd(project::create_at(
+        &state,
+        std::path::Path::new(&parent),
+        &name,
+    ))
+}
+
+#[tauri::command]
+#[specta::specta]
 pub fn open_example_project(state: tauri::State<'_, AppState>) -> CommandResult<ProjectView> {
     if !cfg!(debug_assertions) {
         return Err(CommandError::new(

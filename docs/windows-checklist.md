@@ -21,6 +21,13 @@ dialog) in the result table at the end.
 
 ## 1. Workspace shell
 
+- [ ] Start screen 新建项目: enter a name, choose a parent folder, and confirm the
+      new project opens with `project.yaml` and the six fixed directories. An
+      empty name, an existing folder, or a name with path separators shows an
+      error and creates nothing.
+- [ ] Clicking 新建项目 without a folder picker selection (Cancel) returns to the
+      form without an error.
+
 - [ ] Open a project with `code/`, `theory/`, `papers/`; theory left, code
       right; both panes scroll independently.
 - [ ] `理论 / 代码` switch changes the ratio; each mode remembers its split

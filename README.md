@@ -48,7 +48,7 @@ npm install
 npm run tauri dev      # 启动桌面应用（Vite + Rust）
 ```
 
-打开一个本地项目文件夹即可。项目约定目录：`code/`（算法实现）、`theory/`（Markdown 理论文档）、`papers/`（PDF 论文）、`experiments/`（实验脚本）、`data/`。
+打开一个本地项目文件夹即可；没有现成项目时，在开始界面点「新建项目」，Heron 会生成 `project.yaml` 和 `code/`、`theory/`、`papers/`、`experiments/` 等目录。项目约定目录：`code/`（算法实现）、`theory/`（Markdown 理论文档）、`papers/`（PDF 论文）、`experiments/`（实验脚本）、`data/`。
 
 带自己的论文和仓库：把仓库源码放进 `code/`，论文 PDF 放进 `papers/`，根目录写一个最小 `project.yaml`（`schema_version: "0.1"` 和 `name`）。打开后按句选中论文里的一个步骤 → 建区域 → `问 AI`，草稿会给出代码区间与依据，逐条复核即可。也可以直接点「AI 分区」，让 Agent 先给出整篇的草稿区域，再逐条确认。
 
