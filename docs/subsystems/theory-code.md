@@ -119,9 +119,13 @@ redirect the agent. The same constraints as the parser are restated to the
 agent (project-relative paths, real line numbers, at most three candidates,
 JSON block only).
 
-Suggested entries stay drafts (`source: agent`, `review: draft`) until the user
-confirms; only then are they written to `theory/links.yaml`. UI wiring follows
-the floating creation bar and the review drawer.
+The region footer exposes 问 AI: it sends `buildAlignmentRequest` through the
+shared agent session, waits for the turn, parses the reply, and shows each
+suggestion as a row with the code span, confidence, the agent's quote, and its
+evidence. 采纳 writes a confirmed link with `source: agent` and stores the
+evidence as the link note; × drops one suggestion. An empty or malformed reply
+leaves the list empty and tells the user to fall back to local candidates or a
+manual link.
 
 ## PDF pipeline
 

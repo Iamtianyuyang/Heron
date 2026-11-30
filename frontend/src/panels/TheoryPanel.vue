@@ -16,6 +16,12 @@ import {
 import DocReader from "../components/DocReader.vue";
 import PdfReader from "../components/PdfReader.vue";
 import { AlgorithmIndexKey } from "../features/algorithms/useAlgorithmIndex";
+import { AgentSessionKey } from "../composables/useAgentSession";
+import {
+  buildAlignmentRequest,
+  parseAgentSuggestions,
+  type AgentSuggestion,
+} from "../lib/agentDrafts";
 import {
   suggestCodeCandidates,
   type CandidateFile,
@@ -47,6 +53,7 @@ import {
 const workspace = inject(WorkspaceKey)!;
 const navigation = inject(NavigationKey)!;
 const algorithmIndex = inject(AlgorithmIndexKey, null);
+const agent = inject(AgentSessionKey, null);
 const bridge = inject(BridgeKey)!;
 
 const scrollEl = ref<HTMLDivElement | null>(null);
@@ -341,6 +348,7 @@ const candidateFiles = computed<CandidateFile[]>(() => {
 
 watch(selectedRegionId, () => {
   candidates.value = null;
+  agentDrafts.value = null;
 });
 
 function findCandidates() {
@@ -418,6 +426,106 @@ async function linkCandidate(candidate: CodeCandidate) {
   if (ok) {
     candidates.value = null;
     linkNotice.value = `已关联 ${candidate.path} → ${region.label}`;
+  }
+}
+
+const agentDrafts = ref<AgentSuggestion[] | null>(null);
+const agentBusy = ref(false);
+
+function canAskAgent(): boolean {
+  return Boolean(
+    selectedRegion.value &&
+      agent &&
+      !agent.state.running &&
+      !agentBusy.value,
+  );
+}
+
+async function askAgentForAlignment() {
+  const region = selectedRegion.value;
+  if (!region || !agent) {
+    return;
+  }
+  if (agent.state.running) {
+    linkNotice.value = "Agent 正在运行，等这一轮结束再试。";
+    return;
+  }
+  agentBusy.value = true;
+  agent.state.prompt = buildAlignmentRequest({
+    theoryPath: region.theory.path,
+    quote: region.theory.start.text,
+  });
+  try {
+    await agent.send();
+  } finally {
+    agentBusy.value = false;
+  }
+  const reply = [...agent.state.messages]
+    .reverse()
+    .find((message) => message.role === "agent");
+  const suggestions = reply ? parseAgentSuggestions(reply.text) : [];
+  candidates.value = null;
+  if (suggestions.length === 0) {
+    agentDrafts.value = null;
+    linkNotice.value = "AI 没有返回可用的对应草稿；可先用本地候选或手动关联。";
+    return;
+  }
+  agentDrafts.value = suggestions;
+}
+
+function dismissDraft(suggestion: AgentSuggestion) {
+  const next = (agentDrafts.value ?? []).filter((item) => item !== suggestion);
+  agentDrafts.value = next.length ? next : null;
+}
+
+async function adoptDraft(suggestion: AgentSuggestion) {
+  const region = selectedRegion.value;
+  const view = linksView.value;
+  if (!region || !view) {
+    return;
+  }
+  let code;
+  try {
+    const file = await bridge.readProjectFile(suggestion.path);
+    const text = file.content
+      .split(/\r?\n/)
+      .slice(suggestion.start - 1, suggestion.end)
+      .join("\n");
+    code = await codeAnchorFromSelection({
+      path: suggestion.path,
+      startLine: suggestion.start,
+      endLine: suggestion.end,
+      text,
+    });
+  } catch (cause) {
+    linkNotice.value = errorMessage(cause);
+    return;
+  }
+  const now = new Date().toISOString();
+  const link: TheoryLink = {
+    id: `lnk_${newId()}`,
+    regionId: region.id,
+    role: "implements",
+    theory: {
+      path: region.theory.path,
+      heading: region.theory.heading,
+      quote: region.theory.start,
+    },
+    code,
+    note: suggestion.evidence,
+    source: "agent",
+    review: "confirmed",
+    muted: false,
+    createdAt: now,
+    updatedAt: now,
+  };
+  const ok = await persistFile(view, {
+    ...view.file,
+    links: [...view.file.links, link],
+  });
+  if (ok) {
+    dismissDraft(suggestion);
+    linkNotice.value = `已采纳 AI 草稿：${suggestion.path} → ${region.label}`;
   }
 }
 
@@ -1389,6 +1497,66 @@ onBeforeUnmount(saveScroll);
           ×
         </button>
       </div>
+      <button
+        v-if="selectedRegion && agent"
+        class="doc-region-link"
+        type="button"
+        :disabled="!canAskAgent()"
+        :title="
+          agent.state.running
+            ? 'Agent 正在运行，结束后再试'
+            : '让本地 Agent 为当前区域找实现；返回草稿后由你逐条确认'
+        "
+        @click="askAgentForAlignment"
+      >
+        {{ agentBusy ? "询问中…" : "问 AI" }}
+      </button>
+      <div
+        v-if="agentDrafts && agentDrafts.length"
+        class="doc-candidates"
+        aria-label="AI 对应草稿"
+      >
+        <div class="doc-candidate-list">
+          <div
+            v-for="(draft, index) in agentDrafts"
+            :key="`${draft.path}:${draft.start}:${index}`"
+            class="doc-candidate doc-draft"
+          >
+            <div class="doc-draft-body">
+              <span class="doc-draft-head">
+                <span class="doc-candidate-symbol"
+                  >{{ draft.path }} · L{{ draft.start }}–{{ draft.end }}</span
+                >
+                <span
+                  v-if="draft.confidence !== null"
+                  class="doc-draft-confidence"
+                  >{{ Math.round(draft.confidence * 100) }}%</span
+                >
+              </span>
+              <span class="doc-draft-quote">{{ draft.quote }}</span>
+              <span v-if="draft.evidence" class="doc-draft-evidence">{{
+                draft.evidence
+              }}</span>
+            </div>
+            <button
+              class="doc-candidate-link"
+              type="button"
+              :title="`采纳并关联到「${selectedRegion?.label ?? ''}」`"
+              @click="adoptDraft(draft)"
+            >
+              采纳
+            </button>
+            <button
+              class="doc-candidate-close"
+              type="button"
+              aria-label="忽略这条草稿"
+              @click="dismissDraft(draft)"
+            >
+              ×
+            </button>
+          </div>
+        </div>
+      </div>
       <template v-if="linksError">
         <span class="inline-error">{{ linksError }}</span>
         <button class="doc-region-link" type="button" @click="refreshLinks">
@@ -2286,6 +2454,46 @@ onBeforeUnmount(saveScroll);
   background: transparent;
   color: var(--muted);
   cursor: pointer;
+}
+
+.doc-draft {
+  align-items: flex-start;
+}
+
+.doc-draft-body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  max-width: 420px;
+  padding: 3px 6px;
+}
+
+.doc-draft-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.doc-draft-confidence {
+  color: var(--accent);
+  font-size: 11px;
+}
+
+.doc-draft-quote {
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.doc-draft-evidence {
+  overflow: hidden;
+  color: var(--faint);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 @media (prefers-reduced-motion: no-preference) {
