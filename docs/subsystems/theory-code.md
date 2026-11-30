@@ -421,8 +421,12 @@ document is an explicit option.
   inventing a range. Markdown and text-PDF documents both work; the prompt uses
   the reader's rendered text (`innerText` of `.doc-markdown` or `.pdf-pages`),
   so PDF drafts anchor to the same text layer a user selection uses.
-- **Explain** answers about the current selection, separating what the document
-  claims from what the code can prove (planned).
+- **Explain** (问原理 on the selection bar) sends the selected passage, fenced
+  as data, and the selected region's code links (path, range, role label) to the
+  agent. The prompt asks for a concise Chinese explanation, how the linked code
+  implements it, and an explicit statement of uncertainty; it does not require
+  JSON. The reply stays in the Coding Agent transcript; nothing is written to
+  the project.
 - **Find implementation** first recalls candidates from the project code index
   (symbol names, file paths, heading keywords, and text similarity), then asks the
   model to rank and explain only those candidates. The model returns paths,
@@ -557,6 +561,10 @@ Real Linux desktop checks (2026-11-30, isolated DDPM project):
   `code/ddpm.py L44–L51 · 实现` line, and its note.
 - Editing the note input on a 全部关联 row showed 已更新关联备注 and stored
   `note: 手工备注：噪声预测损失` in `theory/links.yaml`.
+- Selecting the Training objective passage and clicking 问原理 sent the fenced
+  quote to live Codex; the reply explained the noise-prediction objective,
+  listed the meanings of the symbols, and marked the implementation as
+  unverified because no code region was selected.
 
 Still planned:
 

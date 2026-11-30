@@ -88,6 +88,9 @@ dialog) in the result table at the end.
       used): permission 只读; 问 AI returns draft rows with span, confidence,
       quote, and evidence; 采纳 writes `source: agent` with the evidence as
       the note; × dismisses.
+- [ ] Select a passage and click 问原理 in the floating bar: the agent explains
+      it in the right panel; with a linked region selected, the prompt lists its
+      code ranges.
 - [ ] Select at least 200 characters of a section, click AI 分区, and confirm
       the notice says 仅当前选段 and every draft quotes that section; without a
       selection the same action partitions the whole document.

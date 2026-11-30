@@ -21,6 +21,7 @@ import { AgentSessionKey } from "../composables/useAgentSession";
 import { WorkModeKey } from "../composables/useWorkMode";
 import {
   buildAlignmentRequest,
+  buildExplainRequest,
   parseAgentSuggestions,
   type AgentSuggestion,
 } from "../lib/agentDrafts";
@@ -727,6 +728,33 @@ async function adoptAllProposals() {
   } finally {
     proposalsBusy.value = false;
   }
+}
+
+async function askAgentToExplain() {
+  const selection = theorySelection.value;
+  if (!agent || !selection) {
+    return;
+  }
+  if (agent.state.running) {
+    linkNotice.value = "Agent 正在运行，等这一轮结束再试。";
+    return;
+  }
+  const region = selectedRegion.value;
+  const links = region
+    ? regionLinks(region).map((link) => ({
+        path: link.code.path,
+        start: link.code.start,
+        end: link.code.end,
+        role: linkRoleLabel(link.role),
+      }))
+    : [];
+  agent.state.prompt = buildExplainRequest({
+    theoryPath: workspace.state.theoryPath ?? "",
+    quote: selection.quote.text,
+    links,
+  });
+  linkNotice.value = "已把这段原理发给 Agent，回答会出现在右侧对话里。";
+  await agent.send();
 }
 
 const agentDrafts = ref<AgentSuggestion[] | null>(null);
@@ -2773,6 +2801,17 @@ onBeforeUnmount(() => {
       @click="createLink"
     >
       关联代码
+    </button>
+    <button
+      v-if="agent"
+      class="selection-bar-action"
+      type="button"
+      :disabled="agent.state.running"
+      title="让本地 Agent 解释这段原理；已选区域时会结合它的代码关联"
+      @mousedown.prevent
+      @click="askAgentToExplain"
+    >
+      问原理
     </button>
   </div>
 </template>
