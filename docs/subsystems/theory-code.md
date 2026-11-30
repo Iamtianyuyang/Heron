@@ -104,11 +104,13 @@ actions, takes focus on open, closes on Escape or ×, and returns focus to the
 ranks public Python interfaces for a theory selection using explainable term
 overlap: name matches weigh 2, file-path matches 2, signature/docstring matches
 1, and a docstring that shares at least three distinct terms earns a +2
-passage bonus so a name echo cannot outrank a paragraph-level match. Test files
-are excluded (they belong to validation, not implementation), stopwords and
-words shorter than three letters are dropped, CJK-only selections return no
-candidates rather than weak guesses, and every candidate carries the
-overlapping terms as its reason. The engine is tested
+passage bonus so a name echo cannot outrank a paragraph-level match. Simple
+plurals fold (encodings/encoding), equal scores prefer functions over methods
+(a method's qualified name echoes its class tokens), test files are excluded
+(they belong to validation, not implementation), stopwords and words shorter
+than three letters are dropped, CJK-only selections return no candidates
+rather than weak guesses, and every candidate carries the overlapping terms as
+its reason. The engine is tested
 (`candidates.spec.ts`). The region footer exposes 找实现: it ranks candidates
 for the selected region's quote, each row shows the symbol, path, line range,
 and overlapping terms, a row click opens that code range, and 关联 creates the
