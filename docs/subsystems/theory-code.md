@@ -175,6 +175,25 @@ for confirmation, then reported `已将「测试覆盖与验证边界」并入�
 `The network … predicts the noise` while its end moved to the source's later
 text, and both links belong to the target.
 
+## Splitting a region
+
+With a region selected and text selected inside it, the footer offers 拆分. The
+split boundary is the start of the selection: the original region keeps its id,
+label, summary, links, and evidence with the left range, while a new region
+labeled `<label>（续）` takes the right range with a fresh color and empty
+summary under the same parent. The boundary must lie strictly inside the
+region's resolved range and both halves must be non-empty, otherwise a notice
+explains why nothing was written; the registry changes in one save and can be
+undone. `splitRegion` ([regionSplit.ts](../../frontend/src/lib/regionSplit.ts))
+applies the transformation.
+
+Verified in the real window: selecting one character in the middle of
+实验设置与产物 and clicking 拆分 reported `已拆分区域「实验设置与产物」，新增
+「实验设置与产物（续）」。` The file went from 8 to 9 regions, the original end
+quote moved to the text before the boundary (`SiLU layers with 128 units…`), the
+new region started at `Training: 5000 Adam…`, and all 7 links stayed on the
+original region.
+
 ## Region hierarchy
 
 Regions can nest. The edit card adds 上级区域 listing the current document's

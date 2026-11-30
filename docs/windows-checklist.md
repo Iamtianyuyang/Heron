@@ -70,6 +70,9 @@ dialog) in the result table at the end.
       picker listing all documents; filtering and choosing a region writes a
       confirmed link and updates the chips; ArrowUp/ArrowDown plus Enter pick a
       row; Escape closes the picker.
+- [ ] With a region selected and text selected inside it, 拆分 splits at the
+      selection start: the original keeps its links and a `<name>（续）` region
+      takes the right half; a boundary at the edge is refused.
 - [ ] 编辑 offers 合并 with a two-step confirm; merging two regions moves their
       links/evidence, extends the target quote, removes the source, and reports
       the moved count.

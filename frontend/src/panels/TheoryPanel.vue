@@ -50,6 +50,7 @@ import { currentHeadingId } from "../lib/tocCurrent";
 import { readTheoryScroll, rememberTheoryScroll } from "../lib/theorySession";
 import { descendantIds, regionEntries } from "../lib/regionTree";
 import { mergeRegions } from "../lib/regionMerge";
+import { splitRegion } from "../lib/regionSplit";
 import { pushUndo } from "../lib/undoHistory";
 import type { PdfBookmark } from "../lib/pdfBookmarks";
 import type {
@@ -110,6 +111,96 @@ const regionMenuOpen = ref(false);
 const overviewOpen = ref(false);
 const regionPickOpen = ref(false);
 const regionMenuTrigger = ref<HTMLButtonElement | null>(null);
+
+async function splitSelectedRegion() {
+  const view = linksView.value;
+  const region = selectedRegion.value;
+  const container = documentContainer();
+  const selection = window.getSelection();
+  if (!view || !region) {
+    return;
+  }
+  if (
+    !container ||
+    !selection ||
+    selection.rangeCount === 0 ||
+    selection.isCollapsed
+  ) {
+    linkNotice.value = "先在区域内部选中一段文字，作为拆分位置。";
+    return;
+  }
+  const selected = selection.getRangeAt(0);
+  if (
+    !container.contains(selected.startContainer) ||
+    !container.contains(selected.endContainer)
+  ) {
+    linkNotice.value = "选区不在正文中，无法拆分。";
+    return;
+  }
+  const start = resolveQuote(container, region.theory.start);
+  const end = resolveQuote(container, region.theory.end);
+  if (!start || !end) {
+    linkNotice.value = "区域文字已变化，暂时无法拆分。";
+    return;
+  }
+  const boundary = document.createRange();
+  boundary.setStart(selected.startContainer, selected.startOffset);
+  boundary.collapse(true);
+  if (
+    start.range.compareBoundaryPoints(Range.START_TO_START, boundary) >= 0 ||
+    boundary.compareBoundaryPoints(Range.START_TO_START, end.range) >= 0
+  ) {
+    linkNotice.value = "拆分位置必须在区域内部。";
+    return;
+  }
+  const leftRange = document.createRange();
+  leftRange.setStart(start.range.startContainer, start.range.startOffset);
+  leftRange.setEnd(selected.startContainer, selected.startOffset);
+  const rightRange = document.createRange();
+  rightRange.setStart(selected.startContainer, selected.startOffset);
+  rightRange.setEnd(end.range.endContainer, end.range.endOffset);
+  if (leftRange.collapsed || rightRange.collapsed) {
+    linkNotice.value = "拆分位置太靠近区域边界。";
+    return;
+  }
+  const left = captureRegionAnchors(container, leftRange);
+  const right = captureRegionAnchors(container, rightRange);
+  if (!left || !right) {
+    linkNotice.value = "无法计算拆分后的区域范围。";
+    return;
+  }
+  const anchors = {
+    left: {
+      start: { ...left.start, hash: await quoteHash(left.start.text) },
+      end: { ...left.end, hash: await quoteHash(left.end.text) },
+    },
+    right: {
+      start: { ...right.start, hash: await quoteHash(right.start.text) },
+      end: { ...right.end, hash: await quoteHash(right.end.text) },
+    },
+  };
+  const label = `${region.label}（续）`;
+  const result = splitRegion(
+    view.file,
+    region.id,
+    `reg_${newId()}`,
+    label,
+    unusedTone(view),
+    anchors,
+  );
+  if (!result) {
+    return;
+  }
+  const ok = await persistFile(view, result.file);
+  if (!ok) {
+    linkNotice.value = linksError.value ?? "拆分失败。";
+    return;
+  }
+  selectedRegionId.value = result.newRegionId;
+  selection.removeAllRanges();
+  theorySelection.value = null;
+  linkNotice.value = `已拆分区域「${region.label}」，新增「${label}」。`;
+}
 
 async function mergeEditingRegion() {
   const view = linksView.value;
@@ -2972,6 +3063,16 @@ onBeforeUnmount(() => {
         @click="editRegion(selectedRegion)"
       >
         编辑
+      </button>
+      <button
+        v-if="selectedRegion && theorySelection"
+        class="doc-region-link"
+        type="button"
+        title="以当前选区的起点为界，把区域拆成前后两个"
+        @mousedown.prevent
+        @click="splitSelectedRegion"
+      >
+        拆分
       </button>
       <button
         v-if="selectedRegion"
