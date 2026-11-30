@@ -71,7 +71,10 @@ Escape to close; 关联代码 is enabled once a region is selected and a code ra
 is chosen. The bar keeps the selection alive (`mousedown.prevent`), hides while
 the region card is open, on document scroll, on Escape, and whenever the
 selection clears. The document header keeps its buttons as the discoverable
-fallback; the review dialog stays a dialog.
+fallback and adds a 区域 menu listing every region in the document with its
+color dot and link count, so a region can be selected from the header (short
+tab path) instead of tabbing to the footer chips; the review dialog stays a
+dialog.
 
 ## Candidate suggestions
 

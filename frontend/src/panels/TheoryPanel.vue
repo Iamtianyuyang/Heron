@@ -61,6 +61,7 @@ const reader = ref<
   InstanceType<typeof DocReader> | InstanceType<typeof PdfReader> | null
 >(null);
 const tocOpen = ref(false);
+const regionMenuOpen = ref(false);
 const linkNotice = ref<string | null>(null);
 const linksView = ref<TheoryLinksView | null>(null);
 const linksError = ref<string | null>(null);
@@ -1026,6 +1027,7 @@ function beginPathChange(nextPath: string | null) {
     pendingRestore = null;
   }
   tocOpen.value = false;
+  regionMenuOpen.value = false;
   linkNotice.value = null;
 }
 
@@ -1207,7 +1209,11 @@ onBeforeUnmount(saveScroll);
 <template>
   <div
   class="panel theory-panel"
-  @keydown.esc="tocOpen = false; selectionBar = null"
+  @keydown.esc="
+    tocOpen = false;
+    regionMenuOpen = false;
+    selectionBar = null;
+  "
 >
     <div
       v-if="workspace.state.theoryPaths.length"
@@ -1235,6 +1241,20 @@ onBeforeUnmount(saveScroll);
         <span class="source-path-text" :title="workspace.state.theoryPath">
           {{ workspace.state.theoryPath }}
         </span>
+        <button
+          v-if="currentRegions.length"
+          class="doc-tool"
+          :class="{ 'is-active': regionMenuOpen }"
+          type="button"
+          aria-haspopup="true"
+          :aria-expanded="regionMenuOpen"
+          aria-controls="doc-region-menu"
+          title="原理区域"
+          @click="regionMenuOpen = !regionMenuOpen"
+        >
+          区域
+          <span class="doc-tool-count">{{ currentRegions.length }}</span>
+        </button>
         <button
           v-if="tocHeadings.length"
           class="doc-tool"
@@ -1300,6 +1320,37 @@ onBeforeUnmount(saveScroll);
           @click="jumpToHeading(heading.id)"
         >
           {{ heading.text }}
+        </button>
+      </div>
+      <div
+        v-if="regionMenuOpen"
+        class="doc-toc-backdrop"
+        @click="regionMenuOpen = false"
+      />
+      <div
+        v-show="regionMenuOpen"
+        id="doc-region-menu"
+        class="doc-toc"
+        aria-label="原理区域"
+      >
+        <button
+          v-for="region in currentRegions"
+          :key="region.id"
+          class="doc-toc-item doc-region-menu-item"
+          type="button"
+          @click="
+            openRegion(region);
+            regionMenuOpen = false;
+          "
+        >
+          <span
+            class="doc-region-tone"
+            :class="`tone-${regionTone(region.id, region.color)}`"
+          />
+          <span class="doc-region-menu-label">{{ region.label }}</span>
+          <span class="doc-region-menu-count"
+            >{{ regionLinks(region).length }} 处代码</span
+          >
         </button>
       </div>
     </div>
@@ -2361,6 +2412,26 @@ onBeforeUnmount(saveScroll);
 
 .review-actions .is-danger {
   color: var(--danger);
+}
+
+.doc-region-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+}
+
+.doc-region-menu-label {
+  overflow: hidden;
+  max-width: 220px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.doc-region-menu-count {
+  margin-left: auto;
+  color: var(--faint);
+  font-size: 11px;
 }
 
 .doc-candidates {
