@@ -4,18 +4,26 @@ import { buildAlignmentOverview } from "../lib/alignmentOverview";
 import { regionTone } from "../lib/regionColors";
 import type { TheoryLinksFile } from "../lib/types";
 
-const props = defineProps<{ file: TheoryLinksFile; paths: string[] }>();
+const props = defineProps<{
+  file: TheoryLinksFile;
+  paths: string[];
+  codePaths?: string[];
+}>();
 const emit = defineEmits<{
   close: [];
   select: [payload: { path: string; regionId: string | null }];
+  "select-code": [payload: { path: string; line: number | null }];
 }>();
 
 const overview = computed(() =>
-  buildAlignmentOverview(props.file, props.paths),
+  buildAlignmentOverview(props.file, props.paths, props.codePaths ?? []),
 );
 const hasContent = computed(
   () => overview.value.regions > 0 || overview.value.links > 0,
 );
+const tab = ref<"theory" | "code">("theory");
+const CODE_LIMIT = 200;
+const codeRows = computed(() => overview.value.code.slice(0, CODE_LIMIT));
 const closeButton = ref<HTMLButtonElement | null>(null);
 
 function onKeydown(event: KeyboardEvent) {
@@ -27,6 +35,10 @@ function onKeydown(event: KeyboardEvent) {
 
 function pick(path: string, regionId: string | null) {
   emit("select", { path, regionId });
+}
+
+function pickCode(path: string, line: number | null) {
+  emit("select-code", { path, line });
 }
 
 onMounted(() => {
@@ -72,7 +84,30 @@ onBeforeUnmount(() => {
             ×
           </button>
         </header>
-        <div class="overview-body">
+        <div class="overview-tabs" role="tablist" aria-label="总览视图">
+          <button
+            class="overview-tab"
+            :class="{ 'is-active': tab === 'theory' }"
+            type="button"
+            role="tab"
+            :aria-selected="tab === 'theory'"
+            @click="tab = 'theory'"
+          >
+            原理
+          </button>
+          <button
+            class="overview-tab"
+            :class="{ 'is-active': tab === 'code' }"
+            type="button"
+            role="tab"
+            :aria-selected="tab === 'code'"
+            @click="tab = 'code'"
+          >
+            代码
+            <span class="overview-tab-count">{{ overview.code.length }}</span>
+          </button>
+        </div>
+        <div v-if="tab === 'theory'" class="overview-body">
           <p v-if="!hasContent" class="overview-empty">
             还没有分区和关联。先在理论文档中建立区域，再用 AI
             分区或全部找实现。
@@ -126,8 +161,50 @@ onBeforeUnmount(() => {
             </ul>
           </div>
         </div>
+        <div v-else class="overview-body">
+          <p class="overview-code-summary">
+            {{ overview.code.length }} 个代码文件 · {{ overview.linkedCode }}
+            个已关联 · {{ overview.unlinkedCode }} 个未关联
+          </p>
+          <p v-if="!overview.code.length" class="overview-empty">
+            项目里还没有可统计的代码文件。
+          </p>
+          <ul v-else class="overview-regions overview-code-list">
+            <li v-for="file in codeRows" :key="file.path">
+              <button
+                class="overview-region overview-code-row"
+                type="button"
+                :aria-label="`打开代码：${file.path}`"
+                :title="`打开 ${file.path}`"
+                @click="pickCode(file.path, file.firstLine)"
+              >
+                <span class="overview-doc-path">{{ file.path }}</span>
+                <span
+                  class="overview-region-count"
+                  :class="{ 'is-unbound': file.links === 0 }"
+                >
+                  {{
+                    file.links === 0
+                      ? "未关联"
+                      : `${file.links} 条关联 · ${file.regions} 个区域`
+                  }}
+                </span>
+              </button>
+            </li>
+          </ul>
+          <p
+            v-if="overview.code.length > codeRows.length"
+            class="overview-doc-empty"
+          >
+            仅显示前 {{ CODE_LIMIT }} 个文件，共 {{ overview.code.length }} 个。
+          </p>
+        </div>
         <footer class="overview-footer">
-          点击区域打开对应文档并定位到该段原文。
+          {{
+            tab === "theory"
+              ? "点击区域打开对应文档并定位到该段原文。"
+              : "点击文件打开源码；有对应关系时跳到第一条关联所在行。"
+          }}
         </footer>
       </section>
     </div>
@@ -162,7 +239,6 @@ onBeforeUnmount(() => {
   justify-content: space-between;
   gap: 12px;
   padding: 14px 16px 10px;
-  border-bottom: 1px solid var(--line);
 }
 
 .overview-header h2 {
@@ -196,6 +272,35 @@ onBeforeUnmount(() => {
   color: var(--ink, inherit);
 }
 
+.overview-tabs {
+  display: flex;
+  gap: 4px;
+  padding: 0 12px 8px;
+  border-bottom: 1px solid var(--line);
+}
+
+.overview-tab {
+  padding: 4px 10px;
+  border: none;
+  border-radius: 6px;
+  background: none;
+  color: var(--muted);
+  cursor: pointer;
+  font-size: 12px;
+}
+
+.overview-tab.is-active {
+  background: var(--shell);
+  color: var(--ink, inherit);
+  font-weight: 600;
+}
+
+.overview-tab-count {
+  margin-left: 4px;
+  color: var(--muted);
+  font-weight: 400;
+}
+
 .overview-body {
   flex: 1;
   min-height: 0;
@@ -208,6 +313,12 @@ onBeforeUnmount(() => {
   color: var(--muted);
   font-size: 12px;
   text-align: center;
+}
+
+.overview-code-summary {
+  margin: 2px 6px 8px;
+  color: var(--muted);
+  font-size: 12px;
 }
 
 .overview-doc + .overview-doc {
@@ -235,6 +346,7 @@ onBeforeUnmount(() => {
 }
 
 .overview-doc-path {
+  flex: 1;
   overflow: hidden;
   color: inherit;
   font-size: 13px;
@@ -296,6 +408,19 @@ onBeforeUnmount(() => {
 
 .overview-region-count.is-unbound {
   color: var(--warn, #b26a00);
+}
+
+.overview-code-list {
+  margin: 0;
+}
+
+.overview-code-row {
+  padding-left: 6px;
+}
+
+.overview-code-row .overview-doc-path {
+  font-size: 12px;
+  font-weight: 500;
 }
 
 .overview-footer {

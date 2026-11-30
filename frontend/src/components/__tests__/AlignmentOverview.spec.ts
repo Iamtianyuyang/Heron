@@ -38,7 +38,11 @@ const file: TheoryLinksFile = {
 
 function mountOverview() {
   return mount(AlignmentOverview, {
-    props: { file, paths: ["theory/ddpm.md", "theory/other.md"] },
+    props: {
+      file,
+      paths: ["theory/ddpm.md", "theory/other.md"],
+      codePaths: ["code/ddpm.py", "code/unused.py"],
+    },
     global: { stubs: { teleport: true } },
   });
 }
@@ -53,6 +57,19 @@ describe("AlignmentOverview", () => {
     expect(text).toContain("训练目标");
     expect(text).toContain("未绑定");
     expect(text).toContain("尚无区域");
+  });
+
+  it("switches to the code tab and opens a file", async () => {
+    const wrapper = mountOverview();
+    await wrapper.findAll(".overview-tab")[1].trigger("click");
+    const text = wrapper.text();
+    expect(text).toContain("2 个代码文件");
+    expect(text).toContain("2 个未关联");
+    expect(text).toContain("code/unused.py");
+    await wrapper.find(".overview-code-row").trigger("click");
+    expect(wrapper.emitted("select-code")?.[0]).toEqual([
+      { path: "code/ddpm.py", line: null },
+    ]);
   });
 
   it("emits the document and region to open", async () => {

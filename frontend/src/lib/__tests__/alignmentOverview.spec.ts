@@ -103,6 +103,26 @@ describe("buildAlignmentOverview", () => {
     expect(ddpm.unbound).toBe(1);
   });
 
+  it("groups links by code file and counts uncovered files", () => {
+    const overview = buildAlignmentOverview(
+      file,
+      ["theory/ddpm.md"],
+      ["code/a.py", "code/b.py", "code/c.py"],
+    );
+    expect(overview.code.map((item) => item.path)).toEqual([
+      "code/a.py",
+      "code/b.py",
+      "code/c.py",
+    ]);
+    expect(overview.code[0]).toMatchObject({
+      links: 3,
+      regions: 1,
+      firstLine: 1,
+    });
+    expect(overview.code[1]).toMatchObject({ links: 0, regions: 0, firstLine: null });
+    expect(overview).toMatchObject({ linkedCode: 1, unlinkedCode: 2 });
+  });
+
   it("counts evidence on a region and on its links", () => {
     const ddpm = buildAlignmentOverview(file, ["theory/ddpm.md"]).docs[0];
     expect(ddpm.regions[0]).toMatchObject({ links: 1, evidence: 2 });

@@ -20,13 +20,26 @@ export interface OverviewDoc {
   links: number;
 }
 
+export interface OverviewCodeFile {
+  path: string;
+  /** Non-muted links whose code anchor points at this file. */
+  links: number;
+  /** Distinct regions those links belong to. */
+  regions: number;
+  /** Smallest linked line, for opening the file at a useful position. */
+  firstLine: number | null;
+}
+
 export interface AlignmentOverview {
   docs: OverviewDoc[];
+  code: OverviewCodeFile[];
   regions: number;
   unbound: number;
   links: number;
   loose: number;
   evidence: number;
+  linkedCode: number;
+  unlinkedCode: number;
 }
 
 /**
@@ -38,6 +51,7 @@ export interface AlignmentOverview {
 export function buildAlignmentOverview(
   file: TheoryLinksFile,
   paths: string[],
+  codePaths: string[] = [],
 ): AlignmentOverview {
   const regions = file.regions.filter((region) => !region.muted);
   const links = file.links.filter((link) => !link.muted);
@@ -83,12 +97,45 @@ export function buildAlignmentOverview(
       links: docLinks.length - loose,
     };
   });
+  const codeOrdered: string[] = [];
+  for (const path of [
+    ...codePaths,
+    ...links.map((link) => link.code.path),
+  ]) {
+    if (!codeOrdered.includes(path)) {
+      codeOrdered.push(path);
+    }
+  }
+  const code = codeOrdered
+    .map((path): OverviewCodeFile => {
+      const own = links.filter((link) => link.code.path === path);
+      const linkedRegions = new Set(
+        own
+          .map((link) => link.regionId)
+          .filter((id): id is string => id !== null && regionIds.has(id)),
+      );
+      return {
+        path,
+        links: own.length,
+        regions: linkedRegions.size,
+        firstLine: own.length
+          ? Math.min(...own.map((link) => link.code.start))
+          : null,
+      };
+    })
+    .sort((left, right) =>
+      right.links - left.links ||
+      left.path.localeCompare(right.path),
+    );
   return {
     docs,
+    code,
     regions: regions.length,
     unbound: docs.reduce((sum, doc) => sum + doc.unbound, 0),
     links: links.length,
     loose: docs.reduce((sum, doc) => sum + doc.loose, 0),
     evidence: evidence.length,
+    linkedCode: code.filter((item) => item.links > 0).length,
+    unlinkedCode: code.filter((item) => item.links === 0).length,
   };
 }

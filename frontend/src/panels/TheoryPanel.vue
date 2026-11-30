@@ -1285,6 +1285,21 @@ function onFocusRegion(event: Event) {
   void nextTick(() => tryFocusPendingRegion());
 }
 
+const overviewCodePaths = computed(() =>
+  knownPaths.value.filter((path) => path.startsWith("code/")),
+);
+
+function onOverviewSelectCode(payload: {
+  path: string;
+  line: number | null;
+}) {
+  overviewOpen.value = false;
+  if (!payload.path) {
+    return;
+  }
+  navigation.openCode(payload.path, payload.line ?? undefined);
+}
+
 function onOverviewSelect(payload: {
   path: string;
   regionId: string | null;
@@ -2715,8 +2730,10 @@ onBeforeUnmount(() => {
     v-if="overviewOpen && linksView"
     :file="linksView.file"
     :paths="workspace.state.theoryPaths"
+    :code-paths="overviewCodePaths"
     @close="overviewOpen = false"
     @select="onOverviewSelect"
+    @select-code="onOverviewSelectCode"
   />
 
   <EvidencePreview

@@ -485,6 +485,13 @@ document opens it, and clicking a region opens its document, scrolls to the
 quote, and selects the region through the same pending-focus path global search
 uses. Totals appear in the header.
 
+The 代码 tab counts the project's `code/` files plus any file referenced by a
+link: each row shows its non-muted link count and distinct linked regions,
+linked files first, and files without links stay listed as 未关联. Clicking a
+file opens it in the source panel and jumps to the first linked line when the
+file has links. The list renders at most 200 rows and notes the total when it
+truncates.
+
 Impact analysis lists direct neighbors only: a theory region shows its code
 anchors, and a code range shows its theory regions. Transitive impact is a later
 feature.
@@ -603,6 +610,10 @@ Real Linux desktop checks (2026-11-30, isolated DDPM project):
   dialog, scrolled the reader (scrollTop 509), and selected the quoted passage;
   Escape closed a reopened dialog. After adding `theory/notes.md`, the header
   read `2 个文档`, and clicking its row switched the reader to `theory/notes.md`.
+- The 代码 tab reported `2 个代码文件 · 1 个已关联 · 1 个未关联`. Clicking
+  `code/ddpm.py` (`7 条关联 · 7 个区域`) closed the dialog, opened the file, and
+  the source header showed `L44`, the first linked line;
+  `code/tests/test_ddpm.py` was listed as 未关联.
 - Selecting the Training objective passage and clicking 问原理 sent the fenced
   quote to live Codex; the reply explained the noise-prediction objective,
   listed the meanings of the symbols, and marked the implementation as
