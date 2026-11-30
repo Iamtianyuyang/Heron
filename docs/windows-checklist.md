@@ -68,7 +68,8 @@ dialog) in the result table at the end.
       quote, and evidence; 采纳 writes `source: agent` with the evidence as
       the note; × dismisses.
 - [ ] AI 分区 on a Markdown document returns draft regions in the footer;
-      采纳 creates a colored `source: agent` region and 忽略 drops one row.
+      采纳 creates a colored `source: agent` region, 全部采纳 writes all
+      locatable drafts in one save, and 忽略 drops one row.
       Repeat on a text PDF: drafts quote the text layer and adoption tints the
       PDF pages.
 - [ ] With no agent configured, 问 AI explains instead of running.

@@ -367,7 +367,9 @@ document is an explicit option.
   quote, deduplicates, and caps the list at 12. The drafts render in a footer
   panel; 采纳 resolves both boundaries against the current document (whitespace
   differences tolerated by `resolveQuoteLoose`), creates a confirmed
-  `source: agent` region with the next palette tone, and 忽略 drops one row. A
+  `source: agent` region with the next palette tone, and 忽略 drops one row.
+  全部采纳 resolves every draft and writes all usable regions in one save,
+  reporting how many could not be located. A
   quote that cannot be located tells the user to ignore that draft instead of
   inventing a range. Markdown and text-PDF documents both work; the prompt uses
   the reader's rendered text (`innerText` of `.doc-markdown` or `.pdf-pages`),
@@ -471,8 +473,8 @@ Real Linux desktop checks (2026-11-30, isolated DDPM project):
 - A region with only a muted link was skipped when the next region targeted
   another file. Monaco opened `code/tests/test_ddpm.py` at line 40.
 - `AI 分区` on the DDPM document returned 9 drafts from live Codex; every quote
-  matched the rendered text, and adopting all 9 wrote `source: agent` regions
-  with palette tones and repainted the document.
+  matched the rendered text. Adopting all 9 with 全部采纳 wrote them in one
+  save, produced 9 agent regions, and repainted the document.
 - `AI 分区` on the 25-page DDPM arXiv PDF returned 10 drafts; every quote
   matched the PDF text layer, and adopting them wrote 10 agent regions that
   tint the PDF pages. One inspector read raced a slow repaint, so the last row

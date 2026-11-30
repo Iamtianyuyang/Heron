@@ -644,13 +644,12 @@ function dismissPartitionDraft(draft: PartitionDraft) {
   partitionDrafts.value = next.length ? next : null;
 }
 
-async function adoptPartitionDraft(draft: PartitionDraft) {
-  const view = linksView.value;
-  const path = workspace.state.theoryPath;
-  const container = documentContainer();
-  if (!view || !path || !container) {
-    return;
-  }
+async function regionFromDraft(
+  draft: PartitionDraft,
+  container: HTMLElement,
+  path: string,
+  tone: number,
+): Promise<TheoryRegion | null> {
   const at = { prefix: "", suffix: "", ordinal: 1 };
   const start =
     resolveQuote(container, { ...at, text: draft.quote }) ??
@@ -659,19 +658,17 @@ async function adoptPartitionDraft(draft: PartitionDraft) {
     resolveQuote(container, { ...at, text: draft.endQuote }) ??
     resolveQuoteLoose(container, draft.endQuote);
   if (!start || !end) {
-    linkNotice.value = "草稿引文无法在正文中定位，可能已被编辑；请忽略这条草稿。";
-    return;
+    return null;
   }
-  const range = document.createRange();
+  const range = container.ownerDocument.createRange();
   range.setStart(start.range.startContainer, start.range.startOffset);
   range.setEnd(end.range.endContainer, end.range.endOffset);
   const anchors = range.collapsed ? null : captureRegionAnchors(container, range);
   if (!anchors) {
-    linkNotice.value = "草稿的起止引用顺序无效；请忽略这条草稿。";
-    return;
+    return null;
   }
   const now = new Date().toISOString();
-  const region: TheoryRegion = {
+  return {
     id: `reg_${newId()}`,
     parentId: null,
     theory: {
@@ -686,10 +683,24 @@ async function adoptPartitionDraft(draft: PartitionDraft) {
     source: "agent",
     review: "confirmed",
     muted: false,
-    color: unusedTone(view),
+    color: tone,
     createdAt: now,
     updatedAt: now,
   };
+}
+
+async function adoptPartitionDraft(draft: PartitionDraft) {
+  const view = linksView.value;
+  const path = workspace.state.theoryPath;
+  const container = documentContainer();
+  if (!view || !path || !container) {
+    return;
+  }
+  const region = await regionFromDraft(draft, container, path, unusedTone(view));
+  if (!region) {
+    linkNotice.value = "草稿引文无法在正文中定位，可能已被编辑；请忽略这条草稿。";
+    return;
+  }
   const ok = await persistFile(view, {
     ...view.file,
     regions: [...view.file.regions, region],
@@ -698,6 +709,55 @@ async function adoptPartitionDraft(draft: PartitionDraft) {
     dismissPartitionDraft(draft);
     selectedRegionId.value = region.id;
     linkNotice.value = `已采纳分区「${draft.label}」`;
+  }
+}
+
+async function adoptAllPartitionDrafts() {
+  const view = linksView.value;
+  const path = workspace.state.theoryPath;
+  const container = documentContainer();
+  const drafts = partitionDrafts.value;
+  if (!view || !path || !container || !drafts?.length || partitionBusy.value) {
+    return;
+  }
+  const used = new Set(
+    view.file.regions.flatMap((item) => (item.color === null ? [] : [item.color])),
+  );
+  const regions: TheoryRegion[] = [];
+  const adopted: PartitionDraft[] = [];
+  let missed = 0;
+  partitionBusy.value = true;
+  try {
+    for (const draft of drafts) {
+      let tone = 0;
+      while (tone < 7 && used.has(tone)) {
+        tone += 1;
+      }
+      const region = await regionFromDraft(draft, container, path, tone);
+      if (!region) {
+        missed += 1;
+        continue;
+      }
+      used.add(tone);
+      regions.push(region);
+      adopted.push(draft);
+    }
+    if (regions.length === 0) {
+      linkNotice.value = "这些草稿都无法在正文中定位；请忽略或重新分区。";
+      return;
+    }
+    const ok = await persistFile(view, {
+      ...view.file,
+      regions: [...view.file.regions, ...regions],
+    });
+    if (ok) {
+      const rest = drafts.filter((draft) => !adopted.includes(draft));
+      partitionDrafts.value = rest.length ? rest : null;
+      selectedRegionId.value = regions[regions.length - 1].id;
+      linkNotice.value = `已采纳 ${regions.length} 个分区${missed ? `，${missed} 个无法定位` : ""}`;
+    }
+  } finally {
+    partitionBusy.value = false;
   }
 }
 
@@ -1936,6 +1996,16 @@ onBeforeUnmount(() => {
       aria-label="AI 分区草稿"
     >
       <span class="doc-associations-label">AI 分区</span>
+      <button
+        v-if="partitionDrafts.length > 1"
+        class="doc-region-link doc-partition-all"
+        type="button"
+        :disabled="partitionBusy"
+        title="采纳所有能在正文中定位的分区草稿"
+        @click="adoptAllPartitionDrafts"
+      >
+        全部采纳
+      </button>
       <div class="doc-candidate-list">
         <div
           v-for="(draft, index) in partitionDrafts"
@@ -2352,6 +2422,10 @@ onBeforeUnmount(() => {
 }
 
 .doc-partitions .doc-candidate-list {
+  margin-bottom: 6px;
+}
+
+.doc-partition-all {
   margin-bottom: 6px;
 }
 
