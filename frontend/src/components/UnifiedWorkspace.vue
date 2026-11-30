@@ -190,6 +190,12 @@ watch([() => workspace.state.theoryPath, () => workspace.state.project?.root], (
   followTarget.value = null;
 });
 
+watch(
+  () => workspace.state.selectedPath,
+  () => { followGeneration += 1; },
+  { flush: "sync" },
+);
+
 watch([() => workspace.state.selectedPath, workMode.mode], ([path, mode]) => {
   if (mode !== "theory" || followTarget.value?.path !== path) {
     followTarget.value = null;

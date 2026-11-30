@@ -341,6 +341,7 @@ const linksView = ref<TheoryLinksView | null>(null);
 let linksRoot: string | null = null;
 let projectGeneration = 0;
 let linksGeneration = 0;
+let partitionRequest = 0;
 const loadedRegistryGenerations = new WeakMap<TheoryLinksView, number>();
 watch(() => workspace.state.project?.root, () => { projectGeneration++; }, { flush: "sync" });
 function currentLinks(view: TheoryLinksView | null, generation: number): boolean {
@@ -459,6 +460,7 @@ async function refreshLinks() {
   const request = ++linksGeneration;
   const generation = projectGeneration;
   linksRoot = null;
+  linksError.value = null;
   const load = bridge.loadTheoryLinks;
   if (!load) {
     linksView.value = null;
@@ -475,6 +477,7 @@ async function refreshLinks() {
       linksRoot = root;
       loadedRegistryGenerations.set(view, request);
       linksView.value = view;
+      linksError.value = null;
     }
   } catch (cause) {
     if (request === linksGeneration && generation === projectGeneration && root === workspace.state.project?.root) {
@@ -1282,45 +1285,61 @@ async function askAgentForPartition() {
   // Anchors resolve against rendered text, so the agent must quote the
   // rendered document rather than the Markdown source. PDF text layers build
   // lazily, so wait for all pages before composing the prompt.
+  const generation = projectGeneration;
+  const request = ++partitionRequest;
+  const isCurrent = () =>
+    request === partitionRequest &&
+    generation === projectGeneration &&
+    workspace.state.theoryPath === path;
   partitionBusy.value = true;
-  const pdfReader = reader.value as { documentText?: () => Promise<string> } | null;
-  const text = (
-    pdfReader?.documentText
-      ? await pdfReader.documentText()
-      : documentContainer()?.innerText ?? workspace.state.theoryFile?.content ?? ""
-  ).trim();
-  if (!text) {
-    partitionBusy.value = false;
-    linkNotice.value = "正文尚未渲染完成，稍后再试。";
-    return;
-  }
-  const source = partitionSource({
-    selection: theorySelection.value?.quote.text,
-    document: text,
-  });
-  agent.state.prompt = buildPartitionRequest({
-    theoryPath: path,
-    text: source.text,
-    scoped: source.scoped,
-  });
   try {
+    const pdfReader = reader.value as { documentText?: () => Promise<string> } | null;
+    const text = (
+      pdfReader?.documentText
+        ? await pdfReader.documentText()
+        : documentContainer()?.innerText ?? workspace.state.theoryFile?.content ?? ""
+    ).trim();
+    if (!isCurrent()) {
+      return;
+    }
+    if (!text) {
+      linkNotice.value = "正文尚未渲染完成，稍后再试。";
+      return;
+    }
+    const source = partitionSource({
+      selection: theorySelection.value?.quote.text,
+      document: text,
+    });
+    if (!isCurrent()) {
+      return;
+    }
+    agent.state.prompt = buildPartitionRequest({
+      theoryPath: path,
+      text: source.text,
+      scoped: source.scoped,
+    });
     await agent.send();
+    if (!isCurrent()) {
+      return;
+    }
+    const reply = [...agent.state.messages]
+      .reverse()
+      .find((message) => message.role === "agent");
+    const drafts = reply ? parsePartitionDrafts(reply.text, source.text) : [];
+    if (drafts.length === 0) {
+      partitionDrafts.value = null;
+      linkNotice.value = "AI 没有返回可用的分区草稿；可继续手动建立区域。";
+      return;
+    }
+    partitionDrafts.value = drafts;
+    linkNotice.value = `AI 返回 ${drafts.length} 个分区草稿（${
+      source.scoped ? "仅当前选段" : "整篇文档"
+    }），请逐条确认。`;
   } finally {
-    partitionBusy.value = false;
+    if (request === partitionRequest) {
+      partitionBusy.value = false;
+    }
   }
-  const reply = [...agent.state.messages]
-    .reverse()
-    .find((message) => message.role === "agent");
-  const drafts = reply ? parsePartitionDrafts(reply.text, source.text) : [];
-  if (drafts.length === 0) {
-    partitionDrafts.value = null;
-    linkNotice.value = "AI 没有返回可用的分区草稿；可继续手动建立区域。";
-    return;
-  }
-  partitionDrafts.value = drafts;
-  linkNotice.value = `AI 返回 ${drafts.length} 个分区草稿（${
-    source.scoped ? "仅当前选段" : "整篇文档"
-  }），请逐条确认。`;
 }
 
 function dismissPartitionDraft(draft: PartitionDraft) {
@@ -1987,6 +2006,21 @@ watch(
     if (generation === codeResolutionGeneration && currentLinks(view, project)) codeResolutions.value = Object.fromEntries(results);
   },
   { immediate: true },
+);
+
+watch(
+  () => workspace.state.project?.root,
+  () => {
+    linksRoot = null;
+    linksView.value = null;
+    linksError.value = null;
+    codeResolutions.value = {};
+    staleLinkIds.value = new Set();
+    partitionRequest += 1;
+    partitionBusy.value = false;
+    partitionDrafts.value = null;
+  },
+  { flush: "sync" },
 );
 
 function codeStatus(link: TheoryLink): CodeResolution["status"] {
@@ -2738,6 +2772,8 @@ function handleNavigate(link: DocLink) {
 watch(
   () => workspace.state.theoryPath,
   (next) => {
+    partitionRequest += 1;
+    partitionBusy.value = false;
     partitionDrafts.value = null;
     pdfBookmarks.value = [];
     pdfPage.value = null;

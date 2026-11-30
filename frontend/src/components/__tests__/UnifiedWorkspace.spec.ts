@@ -1,4 +1,5 @@
 import { enableAutoUnmount, flushPromises, mount } from "@vue/test-utils";
+import { nextTick, reactive } from "vue";
 import { afterEach, expect, it, vi } from "vitest";
 import UnifiedWorkspace from "../UnifiedWorkspace.vue";
 import SourcePanel from "../../panels/SourcePanel.vue";
@@ -12,6 +13,12 @@ vi.mock("../../panels/SourcePanel.vue", () => ({
 vi.mock("../../panels/TheoryPanel.vue", () => ({ default: { render: () => null } }));
 enableAutoUnmount(afterEach);
 afterEach(() => localStorage.clear());
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((done) => { resolve = done; });
+  return { promise, resolve };
+}
 
 function mountWorkspace({
   workspace = { state: { project: { root: "fixture" } } },
@@ -105,6 +112,50 @@ it("does not let an older registry load replace the latest project", async () =>
   await new Promise<void>((resolve) => window.requestAnimationFrame(() => resolve()));
   await flushPromises();
   expect(selectCode).toHaveBeenCalledExactlyOnceWith("code/new.py");
+});
+
+it("manual file selection cancels a slow theory follow", async () => {
+  const theoryPath = "theory/a.md";
+  const state = reactive({
+    project: { root: "fixture" },
+    theoryPath,
+    selectedPath: "code/start.py",
+  });
+  const selectCode = vi.fn();
+  const read = deferred<{ content: string }>();
+  let readStarted!: () => void;
+  const started = new Promise<void>((resolve) => { readStarted = resolve; });
+  const readProjectFile = vi.fn(() => {
+    readStarted();
+    return read.promise;
+  });
+  const wrapper = mountWorkspace({
+    workspace: { state, selectCode },
+    bridge: {
+      readProjectFile,
+      loadTheoryLinks: async () => ({ file: {
+        regions: [{ id: "reg_a", theory: { path: theoryPath } }],
+        links: [{ id: "lnk_a", regionId: "reg_a", muted: false, code: { path: "code/a.py", start: 1, end: 1, snippet: "target" } }],
+      } }),
+    },
+  });
+  await flushPromises();
+  const pane = wrapper.get("#unified-theory-pane");
+  vi.spyOn(pane.element, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 200, 100));
+  const mark = document.createElement("span");
+  mark.className = "theory-region-mark";
+  mark.dataset.regionId = "reg_a";
+  vi.spyOn(mark, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 30, 100, 10));
+  pane.element.append(mark);
+  mark.dispatchEvent(new Event("scroll"));
+  await new Promise<void>((resolve) => window.requestAnimationFrame(() => resolve()));
+  await started;
+  state.selectedPath = "code/manual.py";
+  await nextTick();
+  read.resolve({ content: "target" });
+  await flushPromises();
+  await new Promise<void>((resolve) => window.requestAnimationFrame(() => resolve()));
+  expect(selectCode).not.toHaveBeenCalled();
 });
 
 it("does not follow a stale code snippet", async () => {

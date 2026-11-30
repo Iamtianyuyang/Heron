@@ -115,7 +115,8 @@ Both panes follow each other, with the active mode choosing the master:
   Unlinked regions, regions with only muted links, and plain prose leave the
   code position alone. Scrolling or clicking the code pane
   pauses the follow and shows a 已暂停 · 恢复跟随 chip in the theory pane;
-  the chip resumes it.
+  the chip resumes it. A manual file selection also invalidates a follow still
+  resolving its target, so a late read cannot switch the selection back.
 
 Follow state is per-session, not stored. Region marks are read from the
 rendered DOM, so the same logic covers Markdown and PDF pages.
@@ -715,6 +716,9 @@ document is an explicit option.
   the notice names the scope. Drafts whose quotes do not appear in the supplied
   text are dropped, so an agent that reads the project on its own cannot return
   regions from outside a scoped selection.
+  The operation captures its project and document before waiting for PDF text;
+  changing either discards the request after the read and after the agent turn,
+  before prompt, draft, or notice state can reach the new project.
   The reply contract is `{"regions":[{"quote","end_quote","kind","label","summary","confidence"}]}`;
   every quote must appear verbatim in the supplied text. `parsePartitionDrafts`
   ([partitionDrafts.ts](../../frontend/src/lib/partitionDrafts.ts)) drops entries
