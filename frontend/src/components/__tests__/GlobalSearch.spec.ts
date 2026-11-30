@@ -1,9 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { enableAutoUnmount, mount } from "@vue/test-utils";
+import { enableAutoUnmount, flushPromises, mount } from "@vue/test-utils";
 import { reactive } from "vue";
 import GlobalSearch from "../GlobalSearch.vue";
 import { NavigationKey } from "../../composables/useNavigation";
 import { WorkspaceKey } from "../../composables/useWorkspace";
+import { BridgeKey } from "../../lib/bridge";
 
 enableAutoUnmount(afterEach);
 
@@ -25,12 +26,29 @@ function mountSearch() {
       },
     },
   });
+  const bridge = {
+    loadTheoryLinks: vi.fn(async () => ({
+      file: {
+        regions: [
+          {
+            id: "reg_training",
+            theory: { path: "theory/ddpm.md", start: { text: "The network predicts the noise" } },
+            label: "训练目标",
+            summary: "把 ELBO 化简为噪声预测的 MSE。",
+            muted: false,
+          },
+        ],
+        links: [],
+      },
+    })),
+  };
   const wrapper = mount(GlobalSearch, {
     props: { open: true },
     global: {
       provide: {
         [WorkspaceKey]: workspace,
         [NavigationKey]: navigation,
+        [BridgeKey]: bridge,
       },
     },
   });
@@ -53,5 +71,24 @@ describe("GlobalSearch paper PDFs", () => {
     await wrapper.findAll(".search-result")[0].trigger("click");
     expect(navigation.openTheory).toHaveBeenCalledWith("papers/ddpm.pdf");
     expect(navigation.openCode).not.toHaveBeenCalled();
+  });
+
+  it("finds a region by label and asks the theory panel to focus it", async () => {
+    const { wrapper, navigation } = mountSearch();
+    await flushPromises();
+    const events: CustomEvent[] = [];
+    const listener = (event: Event) => events.push(event as CustomEvent);
+    window.addEventListener("heron-focus-region", listener);
+    await wrapper.get("input").setValue("训练目标");
+    const results = wrapper.findAll(".search-result");
+    expect(results[0].text()).toContain("训练目标");
+    expect(results[0].text()).toContain("区域");
+    await results[0].trigger("click");
+    window.removeEventListener("heron-focus-region", listener);
+    expect(navigation.openTheory).toHaveBeenCalledWith("theory/ddpm.md");
+    expect(events[0]?.detail).toEqual({
+      path: "theory/ddpm.md",
+      regionId: "reg_training",
+    });
   });
 });

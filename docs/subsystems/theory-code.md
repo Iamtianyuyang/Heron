@@ -90,8 +90,16 @@ suggestion in all five, with line-verified spans and concrete evidence. The
 intended division of labor therefore holds on this sample: lexical retrieval
 for passages that name their concept, agent drafts for the rest.
 
-## Cross-pane following
+## Searching regions
 
+The global search (Ctrl/Cmd+K) also indexes non-muted regions from
+`theory/links.yaml`, ranked by label, then summary, then quote match. Choosing a
+region dispatches `heron-focus-region` with its document path and id; the theory
+panel switches documents when needed, waits for the document and registry, then
+selects the region and scrolls to its quote. Region rows show the label, the
+document path, and a 区域 tag.
+
+## Cross-pane following
 Both panes follow each other, with the active mode choosing the master:
 
 - Code-primary: moving the cursor into a linked code range selects that
@@ -508,6 +516,9 @@ Real Linux desktop checks (2026-11-30, isolated DDPM project):
 - Renaming a region through 编辑 updated the chip and `links.yaml`; 删除 with a
   one-link region asked for confirmation, then removed the region and the link
   together (9 → 8 regions, 8 → 7 links).
+- Searching `余弦` in the global search listed the 余弦噪声调度 region with its
+  document path; choosing it closed the dialog, selected the region chip, and
+  scrolled the document to the noise-schedule passage.
 
 Still planned:
 

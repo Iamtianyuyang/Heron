@@ -2,16 +2,20 @@
 import { computed, inject, onMounted, ref, watch } from "vue";
 import { NavigationKey } from "../composables/useNavigation";
 import { WorkspaceKey } from "../composables/useWorkspace";
+import { BridgeKey } from "../lib/bridge";
 import { extensionOf, isTextPath } from "../lib/files";
+import type { TheoryLinksView } from "../lib/types";
 
 const props = defineProps<{ open: boolean }>();
 const emit = defineEmits<{ close: [] }>();
 
 const workspace = inject(WorkspaceKey)!;
 const navigation = inject(NavigationKey)!;
+const bridge = inject(BridgeKey, null);
 const query = ref("");
 const selected = ref(0);
 const input = ref<HTMLInputElement | null>(null);
+const linksView = ref<TheoryLinksView | null>(null);
 
 const entries = computed(() => {
   const all = workspace.state.tree?.entries ?? [];
@@ -24,13 +28,83 @@ const entries = computed(() => {
     .map((entry) => entry.path);
 });
 
-const results = computed(() => {
+type SearchResult =
+  | { kind: "file"; key: string; path: string; primary: string; secondary: string; tag: string }
+  | { kind: "region"; key: string; path: string; regionId: string; primary: string; secondary: string; tag: string };
+
+function fileTag(path: string): string {
+  return extensionOf(path) === "pdf"
+    ? "论文"
+    : path.startsWith("theory/")
+      ? "理论"
+      : path.startsWith("experiments/")
+        ? "实验"
+        : "源码";
+}
+
+const regionEntries = computed(() =>
+  (linksView.value?.file.regions ?? [])
+    .filter((region) => !region.muted)
+    .map((region) => ({
+      id: region.id,
+      path: region.theory.path,
+      label: region.label,
+      summary: region.summary,
+      quote: region.theory.start.text,
+    })),
+);
+
+const results = computed<SearchResult[]>(() => {
   const needle = query.value.trim().toLowerCase();
-  const list = needle
-    ? entries.value.filter((path) => path.toLowerCase().includes(needle))
-    : entries.value;
-  return list.slice(0, 14);
+  const fileResults = entries.value
+    .filter((path) => !needle || path.toLowerCase().includes(needle))
+    .map<SearchResult>((path) => ({
+      kind: "file",
+      key: `file:${path}`,
+      path,
+      primary: path,
+      secondary: "",
+      tag: fileTag(path),
+    }));
+  if (!needle) {
+    return fileResults.slice(0, 14);
+  }
+  const regions = regionEntries.value
+    .map((region) => {
+      const rank = region.label.toLowerCase().includes(needle)
+        ? 0
+        : region.summary.toLowerCase().includes(needle)
+          ? 1
+          : region.quote.toLowerCase().includes(needle)
+            ? 2
+            : -1;
+      return { region, rank };
+    })
+    .filter((item) => item.rank >= 0)
+    .sort((left, right) => left.rank - right.rank)
+    .map<SearchResult>(({ region }) => ({
+      kind: "region",
+      key: `region:${region.id}`,
+      path: region.path,
+      regionId: region.id,
+      primary: region.label,
+      secondary: region.path,
+      tag: "区域",
+    }));
+  return [...regions, ...fileResults].slice(0, 14);
 });
+
+async function loadLinks() {
+  const load = bridge?.loadTheoryLinks;
+  if (!load) {
+    return;
+  }
+  try {
+    linksView.value = await load();
+  } catch {
+    linksView.value = null;
+  }
+}
 
 watch(
   () => props.open,
@@ -38,6 +112,7 @@ watch(
     if (open) {
       query.value = "";
       selected.value = 0;
+      void loadLinks();
       requestAnimationFrame(() => input.value?.focus());
     }
   },
@@ -49,6 +124,20 @@ watch(results, () => {
 
 function close() {
   emit("close");
+}
+
+function openResult(result: SearchResult) {
+  if (result.kind === "region") {
+    window.dispatchEvent(
+      new CustomEvent("heron-focus-region", {
+        detail: { path: result.path, regionId: result.regionId },
+      }),
+    );
+    navigation.openTheory(result.path);
+  } else {
+    openPath(result.path);
+  }
+  close();
 }
 
 function openPath(path: string) {
@@ -76,11 +165,12 @@ function onKeydown(event: KeyboardEvent) {
     selected.value = Math.max(selected.value - 1, 0);
   } else if (event.key === "Enter" && results.value[selected.value]) {
     event.preventDefault();
-    openPath(results.value[selected.value]);
+    openResult(results.value[selected.value]);
   }
 }
 
 onMounted(() => {
+  void loadLinks();
   if (props.open) {
     input.value?.focus();
   }
@@ -99,30 +189,29 @@ onMounted(() => {
           ref="input"
           v-model="query"
           type="search"
-          placeholder="搜索项目文件…"
-          aria-label="搜索项目文件"
+          placeholder="搜索文件、原理区域…"
+          aria-label="搜索文件与原理区域"
           spellcheck="false"
         />
         <span class="search-hint">Esc 关闭</span>
       </div>
       <div class="search-results">
         <button
-          v-for="(path, index) in results"
-          :key="path"
+          v-for="(result, index) in results"
+          :key="result.key"
           class="search-result"
           :class="{ 'is-active': index === selected }"
           type="button"
-          :title="path"
+          :title="result.kind === 'region' ? result.secondary : result.path"
           @mouseenter="selected = index"
-          @click="openPath(path)"
+          @click="openResult(result)"
         >
-          <span class="search-result-path">{{ path }}</span>
-          <span class="search-result-kind">
-            {{ extensionOf(path) === "pdf" ? "论文" : path.startsWith("theory/") ? "理论" : path.startsWith("experiments/") ? "实验" : "源码" }}
-          </span>
+          <span class="search-result-path">{{ result.primary }}</span>
+          <span v-if="result.secondary" class="search-result-secondary">{{ result.secondary }}</span>
+          <span class="search-result-kind">{{ result.tag }}</span>
         </button>
         <p v-if="results.length === 0" class="panel-empty-small">
-          {{ query ? "没有匹配的文件。" : "项目还没有可搜索的文件。" }}
+          {{ query ? "没有匹配的文件或区域。" : "项目还没有可搜索的文件。" }}
         </p>
       </div>
     </section>

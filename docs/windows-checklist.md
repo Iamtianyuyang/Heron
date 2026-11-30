@@ -52,6 +52,8 @@ dialog) in the result table at the end.
 
 - [ ] `papers/*.pdf` appears in the theory tabs and opens from the tree and
       from global search (Ctrl/Cmd+K, 论文 label).
+- [ ] Global search matches theory regions by label, summary, or quote; choosing
+      a region opens its document, selects the region, and scrolls to it.
 - [ ] A 25-page two-column paper renders; scrolling lazily paints pages.
 - [ ] Drag-select PDF text → floating bar → create a region; the region tints
       the PDF text; the region persists in `links.yaml` with the PDF path.

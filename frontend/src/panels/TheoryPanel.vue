@@ -1177,6 +1177,52 @@ watch(
   { flush: "post" },
 );
 
+let pendingFocusRegion: string | null = null;
+
+function tryFocusPendingRegion(attempt = 0) {
+  const id = pendingFocusRegion;
+  const path = workspace.state.theoryPath;
+  if (!id || !path || !linksView.value) {
+    return;
+  }
+  if (workspace.state.theoryFile?.path !== path) {
+    return;
+  }
+  const region = linksView.value.file.regions.find(
+    (item) => item.id === id && item.theory.path === path && !item.muted,
+  );
+  if (!region) {
+    return;
+  }
+  if (!reader.value) {
+    if (attempt < 60) {
+      window.requestAnimationFrame(() => tryFocusPendingRegion(attempt + 1));
+    }
+    return;
+  }
+  pendingFocusRegion = null;
+  openRegion(region);
+}
+
+// Global search jumps to a stored region through this window event.
+function onFocusRegion(event: Event) {
+  const detail = (event as CustomEvent<{ path?: string; regionId?: string }>)
+    .detail;
+  if (!detail?.regionId) {
+    return;
+  }
+  pendingFocusRegion = detail.regionId;
+  if (detail.path && detail.path !== workspace.state.theoryPath) {
+    workspace.selectTheory(detail.path);
+  }
+  void nextTick(() => tryFocusPendingRegion());
+}
+
+watch(
+  [() => workspace.state.theoryPath, () => workspace.state.theoryFile?.path, linksView],
+  () => void nextTick(() => tryFocusPendingRegion()),
+);
+
 watch(
   () => workspace.state.project?.root,
   () => void refreshLinks(),
@@ -1723,9 +1769,11 @@ onDeactivated(() => {
 });
 onMounted(() => {
   window.addEventListener("pdf-text-ready", refreshLinkStatus);
+  window.addEventListener("heron-focus-region", onFocusRegion);
 });
 onBeforeUnmount(() => {
   window.removeEventListener("pdf-text-ready", refreshLinkStatus);
+  window.removeEventListener("heron-focus-region", onFocusRegion);
   saveScroll();
 });
 </script>

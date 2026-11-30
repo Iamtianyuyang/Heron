@@ -2928,6 +2928,15 @@ body {
   text-overflow: ellipsis;
 }
 
+.search-result-secondary {
+  max-width: 45%;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 11px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
 .search-result-kind {
   color: var(--muted);
   font-size: 11px;
