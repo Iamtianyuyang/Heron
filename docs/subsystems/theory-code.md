@@ -411,6 +411,25 @@ inline matches still worked. Searching "Adam" in the Markdown document reported
 matches with 85 highlighted ranges; "attention is all you need" reported
 `1 / 1`; Escape removed the highlight group.
 
+## PDF links
+
+Each page gets transparent hit areas over its Link annotations, inside a
+`.pdf-links` layer above the text layer; text selection still works everywhere
+outside those rectangles. Internal destinations are resolved lazily on click
+with `getDestination`/`getPageIndex` through
+[`bookmarkPageIndex`](../../frontend/src/lib/pdfBookmarks.ts) and scroll the
+target page to the top. External `http(s)` URLs are handed to the system opener
+through `open_external_url`, which rejects any other scheme and uses
+`xdg-open`, `rundll32 url.dll,FileProtocolHandler`, or `open` per platform.
+Damaged annotations are ignored, and a zoom rebuild recreates the hit areas with
+the new scale.
+
+Verified on `papers/attention.pdf`: all 113 link annotations rendered (18
+external, 95 internal); clicking citations moved the reader to 5000–5500px
+(the references), `javascript:` was rejected by the backend while an `https`
+URL opened through the system opener with `BROWSER=/bin/true`, an external hit
+area raised no error notice, and zooming to 110% rebuilt all 113 hit areas.
+
 ## PDF zoom
 
 The PDF reader shows a zoom control at its bottom-right: -, the current

@@ -409,6 +409,23 @@ pub fn copy_text(app: tauri::AppHandle, text: String) -> CommandResult<()> {
 
 #[tauri::command]
 #[specta::specta]
+pub fn open_external_url(url: String) -> CommandResult<()> {
+    let target = project::validate_external_url(&url).map_err(CommandError::from)?;
+    #[cfg(target_os = "linux")]
+    let spawned = std::process::Command::new("xdg-open").arg(target).spawn();
+    #[cfg(target_os = "windows")]
+    let spawned = std::process::Command::new("rundll32")
+        .args(["url.dll,FileProtocolHandler", target])
+        .spawn();
+    #[cfg(target_os = "macos")]
+    let spawned = std::process::Command::new("open").arg(target).spawn();
+    spawned
+        .map(|_| ())
+        .map_err(|error| CommandError::from(error.to_string()))
+}
+
+#[tauri::command]
+#[specta::specta]
 pub fn export_alignment_at(path: String, contents: String) -> CommandResult<String> {
     let destination = std::path::PathBuf::from(path);
     project::write_export(&destination, &contents).map_err(CommandError::from)?;

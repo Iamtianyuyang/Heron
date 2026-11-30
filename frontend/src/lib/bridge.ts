@@ -19,6 +19,7 @@ function createUnavailableBridge(): Bridge {
     createProjectAt: () => unavailable(),
     copyText: () => unavailable(),
     exportAlignment: () => unavailable(),
+    openExternalUrl: () => unavailable(),
     searchProject: () => unavailable(),
     listRecentProjects: () => unavailable(),
     getOpenProject: () => unavailable(),

@@ -8,7 +8,7 @@ import {
   type PDFDocumentProxy,
 } from "pdfjs-dist";
 import workerSrc from "pdfjs-dist/build/pdf.worker.min.mjs?url";
-import { flattenPdfBookmarks, resolvePdfBookmarks, type PdfBookmark } from "../lib/pdfBookmarks";
+import { bookmarkPageIndex, flattenPdfBookmarks, resolvePdfBookmarks, type PdfBookmark } from "../lib/pdfBookmarks";
 import { clampPdfZoom, rememberedZoom, rememberZoom } from "../lib/pdfZoom";
 import type { TheoryQuoteAnchor } from "../lib/types";
 import {
@@ -36,6 +36,7 @@ const emit = defineEmits<{
   selection: [value: TheorySelection | null];
   bookmarks: [value: PdfBookmark[]];
   page: [value: { page: number; count: number }];
+  "open-url": [url: string];
 }>();
 
 const scrollEl = ref<HTMLElement | null>(null);
@@ -91,6 +92,79 @@ async function renderCanvas(pageIndex: number, wrapper: HTMLElement) {
     }).promise;
   } catch {
     canvasRendered.delete(pageIndex);
+  }
+}
+
+const destPages = new Map<string, number | null>();
+
+async function jumpToDest(dest: string | unknown[]) {
+  if (!pdf) return;
+  const key = JSON.stringify(dest);
+  if (!destPages.has(key)) {
+    destPages.set(key, await bookmarkPageIndex(pdf, dest).catch(() => null));
+  }
+  const index = destPages.get(key);
+  if (index !== null && index !== undefined) {
+    scrollToPageNumber(index + 1);
+  }
+}
+
+/** Transparent hit areas over PDF link annotations; text selection stays elsewhere. */
+async function renderLinks(pageIndex: number, wrapper: HTMLElement) {
+  const pdfDocument = pdf;
+  if (!pdfDocument) return;
+  const token = loadToken;
+  try {
+    const page = await pdfDocument.getPage(pageIndex + 1);
+    const annotations: Array<{
+      subtype?: string;
+      rect?: number[];
+      url?: string;
+      dest?: string | unknown[] | null;
+    }> = await page.getAnnotations({ intent: "display" });
+    const scale = wrapper.dataset.scale ? Number(wrapper.dataset.scale) : 1;
+    const viewport = page.getViewport({ scale });
+    const layer = document.createElement("div");
+    layer.className = "pdf-links";
+    for (const annotation of annotations) {
+      if (annotation.subtype !== "Link" || !Array.isArray(annotation.rect)) continue;
+      const url =
+        typeof annotation.url === "string" && /^https?:\/\//i.test(annotation.url)
+          ? annotation.url
+          : null;
+      const dest = annotation.dest ?? null;
+      if (!url && !dest) continue;
+      const [x1, y1] = viewport.convertToViewportPoint(annotation.rect[0], annotation.rect[1]);
+      const [x2, y2] = viewport.convertToViewportPoint(annotation.rect[2], annotation.rect[3]);
+      const left = Math.min(x1, x2);
+      const top = Math.min(y1, y2);
+      const width = Math.abs(x2 - x1);
+      const height = Math.abs(y2 - y1);
+      if (width < 2 || height < 2) continue;
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "pdf-link";
+      button.style.left = `${left}px`;
+      button.style.top = `${top}px`;
+      button.style.width = `${width}px`;
+      button.style.height = `${height}px`;
+      button.title = url ?? "跳转到引用位置";
+      button.setAttribute("aria-label", button.title);
+      if (url) {
+        button.addEventListener("click", (event) => {
+          event.preventDefault();
+          emit("open-url", url);
+        });
+      } else if (dest) {
+        button.addEventListener("click", () => void jumpToDest(dest));
+      }
+      layer.append(button);
+    }
+    if (token === loadToken && pdf === pdfDocument) {
+      wrapper.append(layer);
+    }
+  } catch {
+    // Damaged link annotations are optional; reading continues without them.
   }
 }
 
@@ -219,6 +293,7 @@ async function buildPages(token: number) {
     wrapper.append(canvas, textLayer);
     container.append(wrapper);
     observer.observe(wrapper);
+    void renderLinks(pageIndex, wrapper);
     if (pageIndex === 0) {
       loading.value = false;
     }
@@ -392,15 +467,19 @@ function quoteResolves(quote: TheoryQuoteAnchor): boolean {
   return Boolean(container && resolveQuote(container, quote));
 }
 
-function scrollToBookmark(bookmark: PdfBookmark): boolean {
-  if (!pdf || bookmark.page === null) return false;
-  const page = pagesEl.value?.querySelector<HTMLElement>(`.pdf-page[data-page="${bookmark.page - 1}"]`);
+function scrollToPageNumber(pageNumber: number): boolean {
+  const page = pagesEl.value?.querySelector<HTMLElement>(`.pdf-page[data-page="${pageNumber - 1}"]`);
   const container = scrollEl.value;
   if (!page || !container) return false;
   // Align inside this scroller directly: scrollIntoView also moves ancestors
   // and WebKitGTK left the page short of the top by the header height.
   container.scrollTo({ top: container.scrollTop + page.getBoundingClientRect().top - container.getBoundingClientRect().top });
   return true;
+}
+
+function scrollToBookmark(bookmark: PdfBookmark): boolean {
+  if (!pdf || bookmark.page === null) return false;
+  return scrollToPageNumber(bookmark.page);
 }
 
 function scrollToAnchor(_anchor: string): boolean {
@@ -577,6 +656,29 @@ defineExpose({ scrollToQuote, quoteResolves, scrollToAnchor, scrollToBookmark, s
   flex: none;
   background: #fff;
   box-shadow: 0 1px 3px rgb(0 0 0 / 14%);
+}
+
+.pdf-links {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+}
+
+.pdf-link {
+  position: absolute;
+  padding: 0;
+  border: 0;
+  border-radius: 2px;
+  background: transparent;
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+.pdf-link:hover,
+.pdf-link:focus-visible {
+  background: rgb(47 111 237 / 12%);
+  outline: 1px solid rgb(47 111 237 / 35%);
 }
 
 .pdf-page.is-quote-target {

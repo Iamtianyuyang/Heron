@@ -271,6 +271,9 @@ export function createTauriBridge(): Bridge {
     async exportAlignment(defaultName, contents) {
       return commands.exportAlignment(defaultName, contents);
     },
+    async openExternalUrl(url) {
+      await commands.openExternalUrl(url);
+    },
     async searchProject(query, limit = 60) {
       const hits = await commands.searchProject(query, limit);
       return hits.map((hit) => ({

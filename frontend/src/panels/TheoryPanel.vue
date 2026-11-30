@@ -1999,6 +1999,19 @@ async function copyAlignment() {
   }
 }
 
+async function openExternalLink(url: string) {
+  const open = bridge.openExternalUrl;
+  if (!open) {
+    linkNotice.value = "当前环境不支持打开链接。";
+    return;
+  }
+  try {
+    await open(url);
+  } catch (cause) {
+    linkNotice.value = `无法打开链接：${errorMessage(cause)}`;
+  }
+}
+
 async function exportAlignment() {
   const view = linksView.value;
   const path = workspace.state.theoryPath;
@@ -2925,6 +2938,7 @@ onBeforeUnmount(() => {
         :regions="docRegionHighlights"
         @bookmarks="pdfBookmarks = $event"
         @page="pdfPage = $event"
+        @open-url="openExternalLink"
         @selection="onTheorySelection"
       />
       <DocReader
