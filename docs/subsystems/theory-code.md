@@ -357,9 +357,11 @@ quote no longer resolves or whose code file is absent from a complete project
 file tree. For links anchored to their region's start, the reader also checks the
 end boundary. A link can show both issues at once. The drawer opens whenever the
 document has any association and adds a 全部关联 section: every non-muted link
-with its region label, code range, source (手动/AI/导入), a role select, and an
-打开 button. Changing the role rewrites that link's `role` through the same
-validated save path; the association chip title shows the role label.
+with its region label, code range, source (手动/AI/导入), a role select, a note
+input, and an 打开 button. Changing the role or the note rewrites only that
+link's `role` or `note` (trimmed, at most 500 characters) through the same
+validated save path; the association chip title shows the role label, and the
+note appears in the Markdown export.
 
 Select the replacement text or code before opening `复核`. A theory rebind stores
 fresh quote anchors. If the link uses its region's start anchor, the rebind moves
@@ -553,6 +555,8 @@ Real Linux desktop checks (2026-11-30, isolated DDPM project):
 - 复制对齐摘要 on the DDPM project reported success, and `wl-paste` read back a
   Markdown summary beginning `# 对齐摘要：theory/ddpm.md` with the region, quote,
   `code/ddpm.py L44–L51 · 实现` line, and its note.
+- Editing the note input on a 全部关联 row showed 已更新关联备注 and stored
+  `note: 手工备注：噪声预测损失` in `theory/links.yaml`.
 
 Still planned:
 

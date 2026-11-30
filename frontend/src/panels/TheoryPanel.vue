@@ -1356,6 +1356,27 @@ function onRoleChange(link: TheoryLink, event: Event) {
   void setLinkRole(link, (event.target as HTMLSelectElement).value as LinkRole);
 }
 
+async function setLinkNote(link: TheoryLink, event: Event) {
+  const view = linksView.value;
+  if (!view) {
+    return;
+  }
+  const note = (event.target as HTMLInputElement).value.trim().slice(0, 500);
+  if (note === link.note) {
+    return;
+  }
+  const now = new Date().toISOString();
+  const ok = await persistFile(view, {
+    ...view.file,
+    links: view.file.links.map((item) =>
+      item.id === link.id ? { ...item, note, updatedAt: now } : item,
+    ),
+  });
+  if (ok) {
+    linkNotice.value = note ? "已更新关联备注。" : "已清空关联备注。";
+  }
+}
+
 async function copyAlignment() {
   const view = linksView.value;
   const path = workspace.state.theoryPath;
@@ -2687,6 +2708,14 @@ onBeforeUnmount(() => {
             <p class="review-quote">
               {{ link.code.path }} · L{{ link.code.start }}–{{ link.code.end }}
             </p>
+            <input
+              class="review-note"
+              :value="link.note"
+              maxlength="500"
+              placeholder="备注（可选）"
+              :aria-label="`关联备注：${link.code.path}`"
+              @change="setLinkNote(link, $event)"
+            />
             <div class="region-dialog-actions review-actions">
               <label class="review-role">
                 <span>类型</span>
@@ -3345,6 +3374,16 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 6px;
   color: var(--muted);
+  font-size: 11.5px;
+}
+
+.review-note {
+  height: 26px;
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--canvas);
+  color: var(--body);
   font-size: 11.5px;
 }
 
