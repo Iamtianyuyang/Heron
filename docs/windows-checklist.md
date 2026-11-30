@@ -140,6 +140,9 @@ dialog) in the result table at the end.
       selects; changing a role persists and the chip title shows the new role.
 - [ ] A 备注 edited in 全部关联 persists to `theory/links.yaml` and appears in
       复制对齐摘要.
+- [ ] 导出摘要 opens the native save dialog with `<doc>·对齐摘要.md` and a
+      Markdown filter; saving writes the summary and reports the path, Escape
+      reports 已取消导出.
 - [ ] Change a link role, then Ctrl+Z with focus outside the note field and
       code editor: the previous role returns with 已撤销上一步改动; Ctrl+Y (and
       Ctrl+Shift+Z) re-applies it with 已重做上一步改动; a new edit hides 重做;

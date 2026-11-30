@@ -409,6 +409,43 @@ pub fn copy_text(app: tauri::AppHandle, text: String) -> CommandResult<()> {
 
 #[tauri::command]
 #[specta::specta]
+pub fn export_alignment_at(path: String, contents: String) -> CommandResult<String> {
+    let destination = std::path::PathBuf::from(path);
+    project::write_export(&destination, &contents).map_err(CommandError::from)?;
+    Ok(destination.display().to_string())
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn export_alignment(
+    app: tauri::AppHandle,
+    default_name: String,
+    contents: String,
+) -> CommandResult<Option<String>> {
+    use tauri_plugin_dialog::DialogExt;
+    let (sender, receiver) = std::sync::mpsc::channel();
+    app.dialog()
+        .file()
+        .set_file_name(&default_name)
+        .add_filter("Markdown", &["md"])
+        .save_file(move |path| {
+            let _ = sender.send(path);
+        });
+    let Some(path) = receiver
+        .recv()
+        .map_err(|error| CommandError::from(error.to_string()))?
+    else {
+        return Ok(None);
+    };
+    let destination = path
+        .into_path()
+        .map_err(|error| CommandError::from(error.to_string()))?;
+    project::write_export(&destination, &contents).map_err(CommandError::from)?;
+    Ok(Some(destination.display().to_string()))
+}
+
+#[tauri::command]
+#[specta::specta]
 pub fn open_example_project(state: tauri::State<'_, AppState>) -> CommandResult<ProjectView> {
     if !cfg!(debug_assertions) {
         return Err(CommandError::new(

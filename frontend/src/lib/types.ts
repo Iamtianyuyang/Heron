@@ -242,6 +242,7 @@ export interface Bridge {
   createProject(name: string): Promise<ProjectInfo | null>;
   createProjectAt(parent: string, name: string): Promise<ProjectInfo>;
   copyText?(text: string): Promise<void>;
+  exportAlignment?(defaultName: string, contents: string): Promise<string | null>;
   searchProject?(query: string, limit?: number): Promise<ProjectSearchHit[]>;
   listRecentProjects(): Promise<RecentProject[]>;
   getOpenProject(): Promise<ProjectInfo | null>;

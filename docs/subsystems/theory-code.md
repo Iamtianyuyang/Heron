@@ -386,6 +386,22 @@ marked 未绑定代码, and links without a region are listed under 未归入区
 Muted items are omitted, the order follows the registry's deterministic order,
 and nothing is written to the project.
 
+## Exporting to a file
+
+导出摘要 builds the same Markdown with `buildAlignmentMarkdown` and opens the
+native save dialog with a default name of `<document>·对齐摘要.md` and a
+Markdown filter. The chosen path is written atomically (temporary file plus
+rename, at most 5 MiB) and reported as `已导出对齐摘要：<path>`; cancelling
+reports `已取消导出。`. The write path lives in
+[`write_export`](../../src-tauri/src/commands/project.rs) and is also exposed as
+`export_alignment_at` for tests and future scripted exports.
+
+Verified in the real window: 导出摘要 opened a Save File dialog showing
+`ddpm·对齐摘要.md` and the Markdown filter; Enter wrote a 2505-byte file
+beginning `# 对齐摘要：theory/ddpm.md` and the drawer reported the path.
+`export_alignment_at` wrote the same content to a temporary path, and a missing
+directory was rejected. Escape cancelled the dialog with `已取消导出。`.
+
 ## File format
 
 `theory/links.yaml` is the single registry. It is readable, diffable, and travels

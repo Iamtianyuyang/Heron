@@ -166,6 +166,32 @@ pub fn tree(state: &AppState) -> Result<ProjectTree, String> {
 const MAX_SEARCH_LINE: usize = 300;
 const MAX_SEARCH_FILES: usize = 1200;
 
+const MAX_EXPORT_BYTES: u64 = 5 * 1024 * 1024;
+
+/// Write an alignment export atomically; the destination directory must exist.
+pub fn write_export(destination: &Path, contents: &str) -> Result<(), String> {
+    if contents.len() as u64 > MAX_EXPORT_BYTES {
+        return Err("导出的内容超过 5 MiB".to_string());
+    }
+    let parent = destination
+        .parent()
+        .filter(|path| !path.as_os_str().is_empty())
+        .ok_or_else(|| "导出路径缺少目录".to_string())?;
+    if !parent.is_dir() {
+        return Err(format!("导出目录不存在：{}", parent.display()));
+    }
+    use std::io::Write;
+    let mut temp = tempfile::NamedTempFile::new_in(parent).map_err(|error| error.to_string())?;
+    temp.write_all(contents.as_bytes())
+        .map_err(|error| error.to_string())?;
+    temp.as_file()
+        .sync_all()
+        .map_err(|error| error.to_string())?;
+    temp.persist(destination)
+        .map_err(|error| error.error.to_string())?;
+    Ok(())
+}
+
 /// Case-insensitive text search over project text files, capped by file count
 /// and hit count so a large checkout cannot stall the caller.
 pub fn search_root(
@@ -489,6 +515,16 @@ fn relative(root: &Path, path: &Path) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn writes_alignment_exports_and_rejects_missing_dirs() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("alignment.md");
+        write_export(&path, "# 对齐摘要\n").unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), "# 对齐摘要\n");
+        assert!(write_export(&dir.path().join("missing/out.md"), "x").is_err());
+        assert!(write_export(&path, &"x".repeat((MAX_EXPORT_BYTES + 1) as usize)).is_err());
+    }
 
     fn write_project(root: &Path) {
         fs::create_dir_all(root.join("code/tests")).unwrap();

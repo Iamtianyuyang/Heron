@@ -1823,6 +1823,27 @@ async function copyAlignment() {
   }
 }
 
+async function exportAlignment() {
+  const view = linksView.value;
+  const path = workspace.state.theoryPath;
+  const save = bridge.exportAlignment;
+  if (!view || !path) {
+    return;
+  }
+  if (!save) {
+    linkNotice.value = "当前环境不支持导出。";
+    return;
+  }
+  const text = buildAlignmentMarkdown(view.file, path);
+  const base = basename(path).replace(/\.[^.]+$/, "");
+  try {
+    const saved = await save(`${base}·对齐摘要.md`, text);
+    linkNotice.value = saved ? `已导出对齐摘要：${saved}` : "已取消导出。";
+  } catch (cause) {
+    linkNotice.value = `导出失败：${errorMessage(cause)}`;
+  }
+}
+
 const attentionLinks = computed(() =>
   registryLinks.value.filter((link) => linkStatus(link) !== "linked"),
 );
@@ -3287,6 +3308,14 @@ onBeforeUnmount(() => {
           @click="copyAlignment"
         >
           复制对齐摘要
+        </button>
+        <button
+          class="doc-region-link"
+          type="button"
+          title="把当前文档的对齐关系导出为 Markdown 文件"
+          @click="exportAlignment"
+        >
+          导出摘要
         </button>
         <button
           class="region-dialog-close"
