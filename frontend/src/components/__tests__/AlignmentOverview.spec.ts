@@ -72,6 +72,69 @@ describe("AlignmentOverview", () => {
     ]);
   });
 
+  it("lists muted and loose links in the review tab", async () => {
+    const reviewFile: TheoryLinksFile = {
+      ...file,
+      links: [
+        {
+          id: "lnk_muted",
+          regionId: "reg_train",
+          role: "implements",
+          theory: { path: "theory/ddpm.md", heading: [], quote: quote("被忽略的段落") },
+          code: {
+            path: "code/a.py",
+            symbol: null,
+            language: "python",
+            start: 3,
+            end: 4,
+            snippet: "",
+            hash: "sha256:1",
+          },
+          note: "",
+          source: "user",
+          review: "confirmed",
+          muted: true,
+          createdAt: "",
+          updatedAt: "",
+        },
+        {
+          id: "lnk_loose",
+          regionId: null,
+          role: "implements",
+          theory: { path: "theory/ddpm.md", heading: [], quote: quote("没有区域的段落") },
+          code: {
+            path: "code/b.py",
+            symbol: null,
+            language: "python",
+            start: 7,
+            end: 8,
+            snippet: "",
+            hash: "sha256:2",
+          },
+          note: "",
+          source: "user",
+          review: "confirmed",
+          muted: false,
+          createdAt: "",
+          updatedAt: "",
+        },
+      ],
+    };
+    const wrapper = mount(AlignmentOverview, {
+      props: { file: reviewFile, paths: ["theory/ddpm.md"] },
+      global: { stubs: { teleport: true } },
+    });
+    const tabs = wrapper.findAll(".overview-tab");
+    await tabs[2].trigger("click");
+    expect(wrapper.findAll(".overview-review-row")).toHaveLength(2);
+    expect(wrapper.text()).toContain("已忽略");
+    expect(wrapper.text()).toContain("未归入区域");
+    await wrapper.findAll(".overview-review-row")[0].trigger("click");
+    expect(wrapper.emitted("select")?.[0]).toEqual([
+      { path: "theory/ddpm.md", regionId: "reg_train" },
+    ]);
+  });
+
   it("emits the document and region to open", async () => {
     const wrapper = mountOverview();
     await wrapper.find(".overview-region").trigger("click");

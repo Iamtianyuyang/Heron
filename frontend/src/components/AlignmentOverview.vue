@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { buildAlignmentOverview } from "../lib/alignmentOverview";
+import { reviewBuckets } from "../lib/reviewLinks";
 import { regionTone } from "../lib/regionColors";
 import type { TheoryLinksFile } from "../lib/types";
 
@@ -21,8 +22,18 @@ const overview = computed(() =>
 const hasContent = computed(
   () => overview.value.regions > 0 || overview.value.links > 0,
 );
-const tab = ref<"theory" | "code">("theory");
+const tab = ref<"theory" | "code" | "review">("theory");
 const CODE_LIMIT = 200;
+const review = computed(() => reviewBuckets(props.file));
+const reviewRows = computed(() => [
+  ...review.value.muted.map((link) => ({ link, kind: "muted" as const })),
+  ...review.value.loose.map((link) => ({ link, kind: "loose" as const })),
+]);
+
+function quoteSnippet(text: string): string {
+  return text.replace(/\s+/g, " ").trim().slice(0, 80);
+}
+
 const codeRows = computed(() => overview.value.code.slice(0, CODE_LIMIT));
 const closeButton = ref<HTMLButtonElement | null>(null);
 
@@ -106,6 +117,18 @@ onBeforeUnmount(() => {
             代码
             <span class="overview-tab-count">{{ overview.code.length }}</span>
           </button>
+          <button
+            v-if="reviewRows.length"
+            class="overview-tab"
+            :class="{ 'is-active': tab === 'review' }"
+            type="button"
+            role="tab"
+            :aria-selected="tab === 'review'"
+            @click="tab = 'review'"
+          >
+            复核
+            <span class="overview-tab-count">{{ reviewRows.length }}</span>
+          </button>
         </div>
         <div v-if="tab === 'theory'" class="overview-body">
           <p v-if="!hasContent" class="overview-empty">
@@ -161,7 +184,7 @@ onBeforeUnmount(() => {
             </ul>
           </div>
         </div>
-        <div v-else class="overview-body">
+        <div v-else-if="tab === 'code'" class="overview-body">
           <p class="overview-code-summary">
             {{ overview.code.length }} 个代码文件 · {{ overview.linkedCode }}
             个已关联 · {{ overview.unlinkedCode }} 个未关联
@@ -199,11 +222,44 @@ onBeforeUnmount(() => {
             仅显示前 {{ CODE_LIMIT }} 个文件，共 {{ overview.code.length }} 个。
           </p>
         </div>
+        <div v-else class="overview-body">
+          <p class="overview-code-summary">
+            {{ review.muted.length }} 条已忽略 · {{ review.loose.length }} 条未归入区域
+          </p>
+          <p v-if="!reviewRows.length" class="overview-empty">
+            没有需要复核的关联。
+          </p>
+          <ul v-else class="overview-regions overview-review-list">
+            <li v-for="row in reviewRows" :key="row.link.id">
+              <button
+                class="overview-region overview-review-row"
+                type="button"
+                :title="row.link.theory.quote.text"
+                @click="pick(row.link.theory.path, row.link.regionId)"
+              >
+                <span class="overview-review-text">
+                  {{ quoteSnippet(row.link.theory.quote.text) }}
+                </span>
+                <span class="overview-review-meta">
+                  {{ row.link.code.path }} L{{ row.link.code.start }}–L{{ row.link.code.end }}
+                </span>
+                <span
+                  class="overview-region-count"
+                  :class="{ 'is-unbound': row.kind === 'muted' }"
+                >
+                  {{ row.kind === "muted" ? "已忽略" : "未归入区域" }}
+                </span>
+              </button>
+            </li>
+          </ul>
+        </div>
         <footer class="overview-footer">
           {{
             tab === "theory"
               ? "点击区域打开对应文档并定位到该段原文。"
-              : "点击文件打开源码；有对应关系时跳到第一条关联所在行。"
+              : tab === "code"
+                ? "点击文件打开源码；有对应关系时跳到第一条关联所在行。"
+                : "点击一条打开对应文档；已忽略的关联在文档复核抽屉里恢复。"
           }}
         </footer>
       </section>
@@ -390,6 +446,20 @@ onBeforeUnmount(() => {
 .overview-region:hover,
 .overview-region:focus-visible {
   background: var(--shell);
+}
+
+.overview-review-text {
+  flex: 1;
+  overflow: hidden;
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.overview-review-meta {
+  flex: none;
+  color: var(--muted);
+  font-size: 11px;
 }
 
 .overview-region-label {

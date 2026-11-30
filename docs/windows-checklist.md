@@ -62,6 +62,8 @@ dialog) in the result table at the end.
 - [ ] The 区域 title counts bound and unbound regions; 下一个未绑定 selects the
       next unbound region and scrolls to its quote.
 - [ ] 总览 opens a project-wide dialog with document, region, link, and
+      When muted or region-less links exist, 复核 lists them with badges and
+      opens the document on click.
       evidence counts; a region row jumps to its document and quote, a document
       row switches documents, and Escape closes it. The 代码 tab lists code files
       with link/region counts and 未关联 for uncovered files; clicking a linked

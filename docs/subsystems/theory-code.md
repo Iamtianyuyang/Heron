@@ -386,6 +386,20 @@ offset; after a full restart the project reopened `papers/attention.pdf`, and
 switching to `theory/ddpm.md` restored scrollTop 983 with no PDF offset key
 written.
 
+## Project-wide review tab
+
+When the registry has muted links or non-muted links whose region is missing or
+muted, 总览 gains a 复核 tab counting both. Rows show the quote, code path and
+range, and a 已忽略 / 未归入区域 badge; clicking a row opens that document and
+selects its region when one remains. Stale detection still requires the
+document to be rendered, so stale links stay in the per-document review drawer,
+where muting, rebinding, and deletion live. `reviewBuckets` in
+[`reviewLinks.ts`](../../frontend/src/lib/reviewLinks.ts) builds the lists.
+
+Verified on a copy with one muted link and one link with no region: the dialog
+showed 原理 / 代码 2 / 复核 2, the two rows carried their badges and code
+ranges, and clicking the muted row closed the dialog on its document.
+
 ## Markdown current section
 
 The Markdown 目录 highlights the section containing the reading position. On
