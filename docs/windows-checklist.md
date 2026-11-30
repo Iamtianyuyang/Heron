@@ -154,6 +154,9 @@ dialog) in the result table at the end.
 - [ ] 导出摘要 opens the native save dialog with `<doc>·对齐摘要.md` and a
       Markdown filter; saving writes the summary and reports the path, Escape
       reports 已取消导出.
+- [ ] With a configured agent and unbound regions, AI 全部找实现 processes
+      them one by one with progress; each result is a draft row that writes a
+      confirmed link only after 采纳, and 停止 AI 批量 ends the queue.
 - [ ] Change a link role, then Ctrl+Z with focus outside the note field and
       code editor: the previous role returns with 已撤销上一步改动; Ctrl+Y (and
       Ctrl+Shift+Z) re-applies it with 已重做上一步改动; a new edit hides 重做;

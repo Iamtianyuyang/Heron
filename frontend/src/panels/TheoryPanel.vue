@@ -1426,11 +1426,13 @@ async function adoptAllPartitionDrafts() {
   }
 }
 
-async function adoptDraft(suggestion: AgentSuggestion) {
-  const region = selectedRegion.value;
+async function adoptSuggestionForRegion(
+  region: TheoryRegion,
+  suggestion: AgentSuggestion,
+): Promise<boolean> {
   const view = linksView.value;
-  if (!region || !view) {
-    return;
+  if (!view) {
+    return false;
   }
   let code;
   try {
@@ -1447,7 +1449,7 @@ async function adoptDraft(suggestion: AgentSuggestion) {
     });
   } catch (cause) {
     linkNotice.value = errorMessage(cause);
-    return;
+    return false;
   }
   const now = new Date().toISOString();
   const link: TheoryLink = {
@@ -1472,9 +1474,112 @@ async function adoptDraft(suggestion: AgentSuggestion) {
     links: [...view.file.links, link],
   });
   if (ok) {
-    dismissDraft(suggestion);
     linkNotice.value = `已采纳 AI 草稿：${suggestion.path} → ${region.label}`;
   }
+  return ok;
+}
+
+async function adoptDraft(suggestion: AgentSuggestion) {
+  const region = selectedRegion.value;
+  if (!region) {
+    return;
+  }
+  if (await adoptSuggestionForRegion(region, suggestion)) {
+    dismissDraft(suggestion);
+  }
+}
+
+interface BatchDraft {
+  regionId: string;
+  regionLabel: string;
+  suggestion: AgentSuggestion;
+}
+
+const BATCH_LIMIT = 8;
+const batchDrafts = ref<BatchDraft[]>([]);
+const batchBusy = ref(false);
+const batchCancel = ref(false);
+const batchProgress = ref<{ done: number; total: number } | null>(null);
+
+async function askAiForAllUnbound() {
+  if (!agent) {
+    return;
+  }
+  if (agent.state.running || batchBusy.value) {
+    linkNotice.value = "Agent 正在运行，等这一轮结束再试。";
+    return;
+  }
+  const queue = unboundRegions.value.slice(0, BATCH_LIMIT);
+  if (!queue.length) {
+    linkNotice.value = "所有区域都已绑定代码。";
+    return;
+  }
+  batchDrafts.value = [];
+  batchBusy.value = true;
+  batchCancel.value = false;
+  let empty = 0;
+  try {
+    for (const [index, region] of queue.entries()) {
+      if (batchCancel.value) {
+        break;
+      }
+      batchProgress.value = { done: index, total: queue.length };
+      linkNotice.value = `AI 正在为 ${queue.length} 个区域找实现（${index + 1}/${queue.length}）：${region.label}`;
+      const before = agent.state.messages.length;
+      agent.state.prompt = buildAlignmentRequest({
+        theoryPath: region.theory.path,
+        quote: region.theory.start.text,
+      });
+      try {
+        await agent.send();
+      } catch {
+        empty += 1;
+        continue;
+      }
+      const reply = [...agent.state.messages.slice(before)]
+        .reverse()
+        .find((message) => message.role === "agent");
+      const suggestions = reply ? parseAgentSuggestions(reply.text) : [];
+      if (!suggestions.length) {
+        empty += 1;
+        continue;
+      }
+      batchDrafts.value = [
+        ...batchDrafts.value,
+        {
+          regionId: region.id,
+          regionLabel: region.label,
+          suggestion: suggestions[0],
+        },
+      ];
+    }
+  } finally {
+    batchBusy.value = false;
+    batchProgress.value = null;
+  }
+  const stopped = batchCancel.value ? "（已停止后续区域）" : "";
+  linkNotice.value = `AI 批量找实现结束：${batchDrafts.value.length} 条草稿${
+    empty ? `，${empty} 个区域没有结果` : ""
+  }${stopped}。`;
+  batchCancel.value = false;
+}
+
+async function adoptBatchDraft(draft: BatchDraft) {
+  const region = linksView.value?.file.regions.find(
+    (item) => item.id === draft.regionId,
+  );
+  if (!region) {
+    linkNotice.value = "区域已不存在，这条草稿已作废。";
+    batchDrafts.value = batchDrafts.value.filter((item) => item !== draft);
+    return;
+  }
+  if (await adoptSuggestionForRegion(region, draft.suggestion)) {
+    batchDrafts.value = batchDrafts.value.filter((item) => item !== draft);
+  }
+}
+
+function dismissBatchDraft(draft: BatchDraft) {
+  batchDrafts.value = batchDrafts.value.filter((item) => item !== draft);
 }
 
 function pickRegionForLink() {
@@ -3051,6 +3156,25 @@ onBeforeUnmount(() => {
         全部找实现
       </button>
       <button
+        v-if="agent && unboundRegions.length && !batchBusy"
+        class="doc-region-link"
+        type="button"
+        :disabled="agent.state.running || saving"
+        title="让本地 Agent 为每个未绑定区域各出一份对应草稿；采纳前不写入"
+        @click="askAiForAllUnbound"
+      >
+        AI 全部找实现
+      </button>
+      <button
+        v-if="batchBusy"
+        class="doc-region-link is-warning"
+        type="button"
+        title="停止后续区域；当前这一轮会先完成"
+        @click="batchCancel = true"
+      >
+        停止 AI 批量
+      </button>
+      <button
         v-if="unboundRegions.length"
         class="doc-region-link"
         type="button"
@@ -3270,6 +3394,54 @@ onBeforeUnmount(() => {
           重新读取
         </button>
       </template>
+    </footer>
+
+    <footer
+      v-if="batchBusy || batchDrafts.length"
+      class="doc-partitions"
+      aria-label="AI 批量找实现"
+    >
+      <span class="doc-associations-label">AI 全部找实现</span>
+      <span v-if="batchBusy" class="doc-association-hint">
+        {{
+          batchProgress
+            ? `正在处理 ${batchProgress.done + 1} / ${batchProgress.total}`
+            : "正在准备…"
+        }}
+      </span>
+      <div v-if="batchDrafts.length" class="doc-candidate-list">
+        <div
+          v-for="draft in batchDrafts"
+          :key="`${draft.regionId}:${draft.suggestion.path}:${draft.suggestion.start}`"
+          class="doc-candidate doc-draft"
+        >
+          <div class="doc-draft-body">
+            <span class="doc-draft-head">
+              <span class="doc-candidate-symbol">{{ draft.regionLabel }}</span>
+              <span class="doc-candidate-note">
+                {{ draft.suggestion.path }} L{{ draft.suggestion.start }}–L{{ draft.suggestion.end }}
+              </span>
+            </span>
+            <span class="doc-candidate-note">{{ draft.suggestion.evidence }}</span>
+          </div>
+          <button
+            class="doc-candidate-link"
+            type="button"
+            :title="`为「${draft.regionLabel}」建立这条关联`"
+            @click="adoptBatchDraft(draft)"
+          >
+            采纳
+          </button>
+          <button
+            class="doc-candidate-close"
+            type="button"
+            aria-label="忽略这条批量草稿"
+            @click="dismissBatchDraft(draft)"
+          >
+            ×
+          </button>
+        </div>
+      </div>
     </footer>
 
     <footer

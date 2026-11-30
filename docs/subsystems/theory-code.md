@@ -227,6 +227,25 @@ Verified in the real window: opening the `code/ddpm.py` L44–51 link from the
 区域内 footer listed 前向加噪与终点近似, 反向采样, and 复现范围 in the source
 header; clicking the first chip selected 前向加噪与终点近似 in the theory footer.
 
+## Batch AI alignment
+
+When a configured agent exists and regions are unbound, the footer offers
+AI 全部找实现. It processes up to eight unbound regions in order: for each it
+reuses the per-region alignment prompt, waits for the turn, and keeps only the
+first parsed suggestion as a batch draft row showing the region, code path and
+range, and the agent's evidence. Drafts are listed in a footer panel and are
+written only when 采纳 is clicked, which creates a confirmed `agent` link for
+that region; × discards a row. The progress notice names the current region,
+and 停止 AI 批量 ends the queue after the running turn. Regions without a valid
+reply are counted in the final notice. The queue is capped at eight to bound
+token use.
+
+Verified with the live agent in the main window on a copy of the DDPM project
+(one unbound region): the batch reported `正在处理 1 / 1`, finished with one
+draft in about 20 seconds, and adopting it stored a confirmed `agent` link for
+反向采样 at `code/ddpm.py` L202 with the panel cleared and the total at eight
+links.
+
 ## Candidate suggestions
 
 `suggestCodeCandidates` ([candidates.ts](../../frontend/src/features/algorithms/candidates.ts))
