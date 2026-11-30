@@ -261,6 +261,38 @@ export function resolveQuote(
   };
 }
 
+/**
+ * Case-insensitive occurrences of a query across the container's visible text,
+ * returned as DOM ranges in reading order. Walks the same text nodes as quote
+ * resolution, so matches can cross element boundaries inside PDF text layers.
+ */
+export function findTextRanges(
+  root: HTMLElement,
+  query: string,
+  limit = 200,
+): Range[] {
+  const needle = query.trim().toLocaleLowerCase();
+  if (!needle) {
+    return [];
+  }
+  const { text, segments } = textSegments(root);
+  const haystack = text.toLocaleLowerCase();
+  const ranges: Range[] = [];
+  let from = 0;
+  while (ranges.length < limit) {
+    const at = haystack.indexOf(needle, from);
+    if (at === -1) {
+      break;
+    }
+    const range = rangeAt(segments, at, at + needle.length);
+    if (range) {
+      ranges.push(range);
+    }
+    from = at + needle.length;
+  }
+  return ranges;
+}
+
 export function normalizeQuote(text: string): string {
   return text.replace(/\r\n?/g, "\n").trim().normalize("NFC");
 }

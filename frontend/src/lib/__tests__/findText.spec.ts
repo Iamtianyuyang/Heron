@@ -1,0 +1,34 @@
+import { describe, expect, it } from "vitest";
+import { findTextRanges } from "../theoryAnchors";
+
+function container(html: string): HTMLElement {
+  const element = document.createElement("div");
+  element.innerHTML = html;
+  return element;
+}
+
+describe("findTextRanges", () => {
+  it("finds case-insensitive matches across element boundaries", () => {
+    const root = container(
+      "<p>Self-<span>Attention</span> is all you need. SELF-ATTENTION again.</p>",
+    );
+    const ranges = findTextRanges(root, "self-attention");
+    expect(ranges.map((range) => range.toString())).toEqual([
+      "Self-Attention",
+      "SELF-ATTENTION",
+    ]);
+  });
+
+  it("skips hidden math, ignores blank queries, and respects the limit", () => {
+    const root = container(
+      '<p>loss <span class="katex-mathml">loss</span> loss loss</p>',
+    );
+    expect(findTextRanges(root, "loss").map((range) => range.toString())).toEqual([
+      "loss",
+      "loss",
+      "loss",
+    ]);
+    expect(findTextRanges(root, "   ")).toEqual([]);
+    expect(findTextRanges(root, "loss", 2)).toHaveLength(2);
+  });
+});

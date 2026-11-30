@@ -57,6 +57,7 @@ import type {
 } from "../lib/types";
 import {
   captureRegionAnchors,
+  findTextRanges,
   quoteHash,
   resolveQuote,
   resolveQuoteLoose,
@@ -89,6 +90,12 @@ const tocOpen = ref(false);
 const tocTrigger = ref<HTMLButtonElement | null>(null);
 const pdfBookmarks = ref<PdfBookmark[]>([]);
 const pdfPage = ref<{ page: number; count: number } | null>(null);
+const findOpen = ref(false);
+const findQuery = ref("");
+const findIndex = ref(0);
+const findMatches = ref<Range[]>([]);
+const findInput = ref<HTMLInputElement | null>(null);
+let findTimer = 0;
 const regionMenuOpen = ref(false);
 const overviewOpen = ref(false);
 const regionMenuTrigger = ref<HTMLButtonElement | null>(null);
@@ -841,6 +848,73 @@ function documentContainer(): HTMLElement | null {
   return (
     scrollEl.value?.querySelector<HTMLElement>(".doc-markdown, .pdf-pages") ?? null
   );
+}
+
+function revealFindMatch(index: number) {
+  const range = findMatches.value[index];
+  if (!range) return;
+  const selection = window.getSelection();
+  selection?.removeAllRanges();
+  selection?.addRange(range);
+  range.startContainer.parentElement?.scrollIntoView({ block: "center" });
+}
+
+function runFind(reset = true) {
+  const container = documentContainer();
+  findMatches.value = container ? findTextRanges(container, findQuery.value) : [];
+  findIndex.value = reset ? 0 : Math.min(findIndex.value, Math.max(0, findMatches.value.length - 1));
+  revealFindMatch(findIndex.value);
+}
+
+function stepFind(delta: number) {
+  if (!findMatches.value.length) {
+    runFind();
+    return;
+  }
+  const count = findMatches.value.length;
+  findIndex.value = (findIndex.value + delta + count) % count;
+  revealFindMatch(findIndex.value);
+}
+
+function openFind() {
+  findOpen.value = true;
+  void nextTick(() => findInput.value?.focus());
+  if (findQuery.value) runFind();
+}
+
+function closeFind() {
+  findOpen.value = false;
+  window.getSelection()?.removeAllRanges();
+}
+
+function scheduleFind() {
+  window.clearTimeout(findTimer);
+  findTimer = window.setTimeout(() => runFind(), 150);
+}
+
+function onFindKeydown(event: KeyboardEvent) {
+  if (event.key === "Enter") {
+    event.preventDefault();
+    stepFind(event.shiftKey ? -1 : 1);
+  } else if (event.key === "Escape") {
+    event.preventDefault();
+    closeFind();
+  }
+}
+
+// Later pages append matches, so keep the current index while text arrives.
+function onPdfTextReady() {
+  refreshLinkStatus();
+  if (findOpen.value && findQuery.value.trim()) runFind(false);
+}
+
+function onGlobalKeydown(event: KeyboardEvent) {
+  if (event.key !== "f" || !(event.ctrlKey || event.metaKey) || event.altKey) return;
+  const target = event.target instanceof Element ? event.target : null;
+  if (target?.closest(".monaco-editor, input, textarea, select, [contenteditable=true]")) return;
+  if (!workspace.state.theoryPath) return;
+  event.preventDefault();
+  openFind();
 }
 
 function canPartition(): boolean {
@@ -2018,6 +2092,8 @@ watch(
     partitionDrafts.value = null;
     pdfBookmarks.value = [];
     pdfPage.value = null;
+    findOpen.value = false;
+    findMatches.value = [];
     beginPathChange(next);
   },
   { immediate: true },
@@ -2086,12 +2162,15 @@ onDeactivated(() => {
   saveScroll();
 });
 onMounted(() => {
-  window.addEventListener("pdf-text-ready", refreshLinkStatus);
+  window.addEventListener("pdf-text-ready", onPdfTextReady);
   window.addEventListener("heron-focus-region", onFocusRegion);
+  window.addEventListener("keydown", onGlobalKeydown);
 });
 onBeforeUnmount(() => {
-  window.removeEventListener("pdf-text-ready", refreshLinkStatus);
+  window.removeEventListener("pdf-text-ready", onPdfTextReady);
   window.removeEventListener("heron-focus-region", onFocusRegion);
+  window.removeEventListener("keydown", onGlobalKeydown);
+  window.clearTimeout(findTimer);
   saveScroll();
 });
 </script>
@@ -2180,6 +2259,17 @@ onBeforeUnmount(() => {
           <span class="doc-tool-count">{{ pdfBinary ? pdfBookmarks.length : tocHeadings.length }}</span>
         </button>
         <button
+          class="doc-tool"
+          :class="{ 'is-active': findOpen }"
+          type="button"
+          title="在文档中查找（Ctrl/Cmd+F）"
+          aria-controls="doc-find"
+          :aria-expanded="findOpen"
+          @click="findOpen ? closeFind() : openFind()"
+        >
+          查找
+        </button>
+        <button
           v-if="agent"
           class="doc-tool"
           type="button"
@@ -2261,6 +2351,53 @@ onBeforeUnmount(() => {
             {{ heading.text }}
           </button>
         </template>
+      </div>
+      <div v-if="findOpen" id="doc-find" class="doc-find" role="search" aria-label="在文档中查找">
+        <input
+          ref="findInput"
+          v-model="findQuery"
+          class="doc-find-input"
+          type="search"
+          placeholder="在文档中查找"
+          aria-label="查找内容"
+          @input="scheduleFind"
+          @keydown="onFindKeydown"
+        />
+        <span class="doc-find-count" aria-live="polite">
+          {{
+            !findQuery.trim()
+              ? ""
+              : findMatches.length
+                ? `${findIndex + 1} / ${findMatches.length}`
+                : "无匹配"
+          }}
+        </span>
+        <button
+          class="doc-find-step"
+          type="button"
+          title="上一个匹配（Shift+Enter）"
+          :disabled="!findMatches.length"
+          @click="stepFind(-1)"
+        >
+          上一个
+        </button>
+        <button
+          class="doc-find-step"
+          type="button"
+          title="下一个匹配（Enter）"
+          :disabled="!findMatches.length"
+          @click="stepFind(1)"
+        >
+          下一个
+        </button>
+        <button
+          class="doc-find-step"
+          type="button"
+          aria-label="关闭查找"
+          @click="closeFind"
+        >
+          ×
+        </button>
       </div>
       <div
         v-if="regionMenuOpen"
@@ -3241,6 +3378,60 @@ onBeforeUnmount(() => {
 .doc-toc-item.is-current {
   background: var(--accent-soft);
   color: var(--accent);
+}
+
+.doc-find {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 8px;
+  z-index: 32;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--canvas);
+  box-shadow: 0 10px 28px rgba(20, 32, 38, 0.14);
+}
+
+.doc-find-input {
+  width: 180px;
+  padding: 4px 6px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--shell);
+  color: var(--body);
+  font-size: 12px;
+}
+
+.doc-find-count {
+  min-width: 46px;
+  color: var(--muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+
+.doc-find-step {
+  padding: 4px 6px;
+  border: none;
+  border-radius: 4px;
+  background: none;
+  color: var(--muted);
+  cursor: pointer;
+  font-size: 11px;
+}
+
+.doc-find-step:hover:not(:disabled),
+.doc-find-step:focus-visible {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.doc-find-step:disabled {
+  cursor: default;
+  opacity: 0.45;
 }
 
 .doc-page-indicator {

@@ -245,6 +245,25 @@ the list reopened; returning to the top showed `1 / 15` with no highlight. A
 PDF without bookmarks showed `1 / 24` and no 目录; switching to Markdown
 removed the indicator and restored the heading list.
 
+## Finding text
+
+Ctrl/Cmd+F or the toolbar's 查找 opens a find bar over the rendered document.
+`findTextRanges` in [`theoryAnchors.ts`](../../frontend/src/lib/theoryAnchors.ts)
+walks the same visible text nodes as quote resolution (hidden math excluded),
+matches case-insensitively across element boundaries, and stops at 200 ranges.
+The current match is highlighted with a DOM selection and centered; Enter and
+Shift+Enter cycle with wraparound, and Escape closes the bar and clears the
+selection. The shortcut is ignored inside Monaco, inputs, and contenteditable
+hosts, so the code editor keeps its own find. When PDF text layers finish
+building, an open search re-runs without resetting its position, because later
+pages only append matches.
+
+Verified on Linux/WebKitGTK: in *Attention Is All You Need*, "self-attention"
+reported `1 / 24` with the matched text selected, Enter showed `2 / 24`, and
+Shift+Enter returned to `1 / 24`; Escape closed the bar and cleared the
+selection. In the Markdown document, "Adam" reported `1 / 2` with the match
+selected. Ctrl+F dispatched from an input left the bar closed.
+
 ## Exporting the alignment
 
 复核 includes 复制对齐摘要: it builds a deterministic Markdown summary from the
