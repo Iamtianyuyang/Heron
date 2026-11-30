@@ -9,6 +9,7 @@ import {
 } from "pdfjs-dist";
 import workerSrc from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import { flattenPdfBookmarks, resolvePdfBookmarks, type PdfBookmark } from "../lib/pdfBookmarks";
+import { clampPdfZoom } from "../lib/pdfZoom";
 import type { TheoryQuoteAnchor } from "../lib/types";
 import {
   applyRegionMarks,
@@ -42,6 +43,8 @@ const pagesEl = ref<HTMLElement | null>(null);
 const error = ref<string | null>(null);
 const loading = ref(true);
 const selectedRegion = ref<string | null>(null);
+const zoom = ref(1);
+let zoomTimer = 0;
 
 let pdf: PDFDocumentProxy | null = null;
 let loadingTask: PDFDocumentLoadingTask | null = null;
@@ -119,7 +122,54 @@ async function renderTextLayer(pageIndex: number, wrapper: HTMLElement) {
 
 function pageScale(width: number): number {
   const available = (scrollEl.value?.clientWidth ?? 800) - 32;
-  return Math.min(3, Math.max(0.5, available / width));
+  return Math.min(5, Math.max(0.25, (available / width) * zoom.value));
+}
+
+
+
+/** First page starting at or below the viewport top, plus how far it began above. */
+function scrollAnchor(): { index: number; offset: number } | null {
+  const scroll = scrollEl.value;
+  if (!scroll) return null;
+  const top = scroll.getBoundingClientRect().top;
+  const pages = [...scroll.querySelectorAll<HTMLElement>(".pdf-page")];
+  let index = 0;
+  for (const [i, page] of pages.entries()) {
+    if (page.getBoundingClientRect().top >= top - 1) {
+      index = i;
+      break;
+    }
+    index = i;
+  }
+  const page = pages[index];
+  if (!page) return null;
+  return { index, offset: Math.max(0, top - page.getBoundingClientRect().top) };
+}
+
+async function rebuildForZoom(anchor: { index: number; offset: number } | null) {
+  const token = ++loadToken;
+  await buildPages(token);
+  if (token !== loadToken) return;
+  const scroll = scrollEl.value;
+  const page = scroll?.querySelectorAll<HTMLElement>(".pdf-page")[anchor?.index ?? 0];
+  if (scroll && page) {
+    const relative = page.getBoundingClientRect().top - scroll.getBoundingClientRect().top + scroll.scrollTop;
+    scroll.scrollTop = relative + (anchor?.offset ?? 0);
+  }
+  void ensureTextLayers();
+}
+
+function scheduleZoom(next: number) {
+  const value = clampPdfZoom(next);
+  if (value === zoom.value) return;
+  const anchor = scrollAnchor();
+  zoom.value = value;
+  window.clearTimeout(zoomTimer);
+  zoomTimer = window.setTimeout(() => void rebuildForZoom(anchor), 120);
+}
+
+function onZoomWheel(event: WheelEvent) {
+  scheduleZoom(zoom.value + (event.deltaY < 0 ? 0.1 : -0.1));
 }
 
 async function buildPages(token: number) {
@@ -398,6 +448,7 @@ onBeforeUnmount(() => {
     window.cancelAnimationFrame(pageFrame);
     pageFrame = 0;
   }
+  window.clearTimeout(zoomTimer);
   observer?.disconnect();
   observer = null;
   if (pagesEl.value) {
@@ -412,28 +463,91 @@ defineExpose({ scrollToQuote, quoteResolves, scrollToAnchor, scrollToBookmark, s
 </script>
 
 <template>
-  <div
-    ref="scrollEl"
-    class="pdf-reader"
-    role="document"
-    :aria-label="name"
-    @scroll.passive="onPagesScroll"
-    @mouseup="scheduleSelection"
-    @keyup="scheduleSelection"
-  >
-    <p v-if="loading" class="pdf-status">正在解析 {{ name }} …</p>
-    <p v-else-if="error" class="pdf-status is-error" role="alert">
-      {{ error }}
-    </p>
-    <div ref="pagesEl" class="pdf-pages" />
+  <div class="pdf-shell">
+    <div
+      ref="scrollEl"
+      class="pdf-reader"
+      role="document"
+      :aria-label="name"
+      @scroll.passive="onPagesScroll"
+      @mouseup="scheduleSelection"
+      @keyup="scheduleSelection"
+      @wheel.ctrl.prevent="onZoomWheel"
+    >
+      <p v-if="loading" class="pdf-status">正在解析 {{ name }} …</p>
+      <p v-else-if="error" class="pdf-status is-error" role="alert">
+        {{ error }}
+      </p>
+      <div ref="pagesEl" class="pdf-pages" />
+    </div>
+    <div class="pdf-zoom" role="group" aria-label="缩放">
+      <button type="button" aria-label="缩小" title="缩小（Ctrl+滚轮）" :disabled="zoom <= 0.5" @click="scheduleZoom(zoom - 0.1)">
+        -
+      </button>
+      <button type="button" class="pdf-zoom-value" title="恢复 100%" @click="scheduleZoom(1)">
+        {{ Math.round(zoom * 100) }}%
+      </button>
+      <button type="button" aria-label="放大" title="放大（Ctrl+滚轮）" :disabled="zoom >= 3" @click="scheduleZoom(zoom + 0.1)">
+        +
+      </button>
+    </div>
   </div>
 </template>
 
 <style scoped>
+.pdf-shell {
+  position: relative;
+  height: 100%;
+}
+
 .pdf-reader {
   height: 100%;
   overflow: auto;
   background: var(--shell);
+}
+
+.pdf-zoom {
+  position: absolute;
+  right: 12px;
+  bottom: 12px;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--canvas);
+  box-shadow: 0 4px 14px rgb(20 32 38 / 16%);
+}
+
+.pdf-zoom button {
+  min-width: 24px;
+  height: 22px;
+  padding: 0 5px;
+  border: none;
+  border-radius: 4px;
+  background: none;
+  color: var(--muted);
+  cursor: pointer;
+  font-size: 12px;
+}
+
+.pdf-zoom button:hover:not(:disabled),
+.pdf-zoom button:focus-visible {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.pdf-zoom button:disabled {
+  cursor: default;
+  opacity: 0.4;
+}
+
+.pdf-zoom-value {
+  min-width: 42px !important;
+  color: var(--body) !important;
+  font-variant-numeric: tabular-nums;
 }
 
 .pdf-status {

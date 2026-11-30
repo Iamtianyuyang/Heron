@@ -313,6 +313,22 @@ selected. Ctrl+F dispatched from an input left the bar closed. Searching
 "attention is all you need" matched the two-line title as `1 / 1` with
 `Attention Is All You Need` selected.
 
+## PDF zoom
+
+The PDF reader shows a zoom control at its bottom-right: -, the current
+percentage (click to reset to 100%), and +, stepping 5% within 50–300%.
+Ctrl+wheel over the paper zooms in 10% steps. A zoom change rebuilds the page
+wrappers after 120ms and restores the first page under the viewport together
+with its offset, so the reading position survives. Text layers, region marks,
+bookmark pages, the page counter, and find are rebuilt from the new scale;
+`clampPdfZoom` ([pdfZoom.ts](../../frontend/src/lib/pdfZoom.ts)) enforces the
+range.
+
+Verified on `papers/ddpm.pdf` (11 regions, 8 marks rendered in the visible
+layers): each page width grew from 376 to 451px at 120%, the region marks
+survived the rebuild, clicking the percentage restored 100%, a synthetic
+Ctrl+wheel set 110%, and finding "diffusion" reported `1 / 4` after zooming.
+
 ## Exporting the alignment
 
 复核 includes 复制对齐摘要: it builds a deterministic Markdown summary from the

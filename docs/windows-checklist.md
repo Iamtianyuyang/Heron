@@ -81,6 +81,9 @@ dialog) in the result table at the end.
       rows with `path:line` and the matching line; choosing one opens the file
       with Monaco scrolled to and focused on that line.
 - [ ] A 25-page two-column paper renders; scrolling lazily paints pages.
+- [ ] PDF zoom: - / + step 5%, the percentage resets to 100%, Ctrl+wheel
+      zooms, the reading page stays put, and region colors plus find still work
+      after a zoom.
 - [ ] Open a PDF with embedded bookmarks (for example *Attention Is All You
       Need*). 目录 shows nested entries with page numbers (Training on 7); the
       header shows `1 / 15`, and page 1 has no highlighted section. Choosing
