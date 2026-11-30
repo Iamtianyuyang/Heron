@@ -122,8 +122,12 @@ rendered DOM, so the same logic covers Markdown and PDF pages.
 Selecting theory text raises a floating bar next to the selection with two
 actions: 建区域 opens an inline card (no modal) anchored under the selection
 with the quote prefilled, the name field focused, type and summary fields, and
-Escape to close; 关联代码 is enabled once a region is selected and a code range
-is chosen. The bar keeps the selection alive (`mousedown.prevent`), hides while
+Escape to close; 关联代码 is enabled once a code range is chosen. With a region
+selected it links straight to that region; without one it opens the code-first
+picker (RegionPicker) listing every non-muted region across all documents with
+a label/path filter, and choosing a row creates a confirmed user link from the
+selected code range to that region, including regions from other documents.
+An empty project reports that a theory region must be created first. The bar keeps the selection alive (`mousedown.prevent`), hides while
 the region card is open, on document scroll, on Escape, and whenever the
 selection clears. The document header keeps its buttons as the discoverable
 fallback and adds a 区域 menu listing every region in the document with its
@@ -140,6 +144,14 @@ inline drawer anchored to the bottom of the theory pane (no modal): it lists
 the stale or muted links of the current document with rebind, mute, and delete
 actions, takes focus on open, closes on Escape or ×, and returns focus to the
 复核 trigger; switching project or document closes it.
+
+Code-first linking was verified in the real window on the DDPM project: with
+all 230 lines of `code/ddpm.py` selected, 关联代码 opened a picker reporting 8
+regions, the filter 采样 left only 反向采样, and picking it showed
+`已关联 code/ddpm.py → 反向采样`. `theory/links.yaml` gained a confirmed link
+with `region_id` of 反向采样, `theory/ddpm.md`, `code/ddpm.py` L1–L230, and the
+code chips changed from 7 to 8 段关联 while the footer showed 1 处代码 under
+反向采样. Escape closed a reopened picker.
 
 ## Candidate suggestions
 

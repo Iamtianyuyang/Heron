@@ -18,6 +18,7 @@ import DocReader from "../components/DocReader.vue";
 import AlignmentOverview from "../components/AlignmentOverview.vue";
 import EvidencePreview from "../components/EvidencePreview.vue";
 import PdfReader from "../components/PdfReader.vue";
+import RegionPicker from "../components/RegionPicker.vue";
 import { AlgorithmIndexKey } from "../features/algorithms/useAlgorithmIndex";
 import { AgentSessionKey } from "../composables/useAgentSession";
 import { WorkModeKey } from "../composables/useWorkMode";
@@ -98,6 +99,7 @@ const findInput = ref<HTMLInputElement | null>(null);
 let findTimer = 0;
 const regionMenuOpen = ref(false);
 const overviewOpen = ref(false);
+const regionPickOpen = ref(false);
 const regionMenuTrigger = ref<HTMLButtonElement | null>(null);
 
 function regionMenuButtons(): HTMLButtonElement[] {
@@ -208,10 +210,19 @@ const canCreateRegion = computed(() =>
 
 const canLinkCode = computed(
   () =>
-    Boolean(selectedRegion.value) &&
     Boolean(workspace.state.codeSelection?.text.trim()) &&
     Boolean(linksView.value) &&
     !saving.value,
+);
+
+const pickableRegions = computed(() =>
+  (linksView.value?.file.regions ?? [])
+    .filter((region) => !region.muted)
+    .map((region) => ({
+      id: region.id,
+      label: region.label,
+      path: region.theory.path,
+    })),
 );
 
 async function refreshLinks() {
@@ -1166,14 +1177,41 @@ async function adoptDraft(suggestion: AgentSuggestion) {
   }
 }
 
+function pickRegionForLink() {
+  regionPickOpen.value = true;
+}
+
+function onRegionPicked(id: string) {
+  regionPickOpen.value = false;
+  const region = linksView.value?.file.regions.find(
+    (item) => item.id === id && !item.muted,
+  );
+  if (region) {
+    void createLinkForRegion(region);
+  }
+}
+
 async function createLink() {
-  const region = selectedRegion.value;
   const selection = workspace.state.codeSelection;
-  const view = linksView.value;
-  if (!region) {
-    linkNotice.value = "先在底部选择一个原理区域。";
+  if (!selection || !selection.text.trim()) {
+    linkNotice.value = "先在源码中选择一段代码。";
     return;
   }
+  if (!selectedRegion.value) {
+    if (!pickableRegions.value.length) {
+      linkNotice.value = "还没有原理区域；先在论文中建立区域。";
+      return;
+    }
+    // Code-first flow: pick the target region from every document.
+    pickRegionForLink();
+    return;
+  }
+  await createLinkForRegion(selectedRegion.value);
+}
+
+async function createLinkForRegion(region: TheoryRegion) {
+  const selection = workspace.state.codeSelection;
+  const view = linksView.value;
   if (!selection || !selection.text.trim()) {
     linkNotice.value = "先在源码中选择一段代码。";
     return;
@@ -2303,7 +2341,9 @@ onBeforeUnmount(() => {
               ? workspace.state.codeSelection
                 ? '把当前代码选区关联到选中区域'
                 : '先在源码中选择一段代码'
-              : '先在底部选择一个原理区域'
+              : workspace.state.codeSelection
+                ? '把当前代码选区关联到任一原理区域'
+                : '先在源码中选择一段代码'
           "
           @click="createLink"
         >
@@ -2573,7 +2613,9 @@ onBeforeUnmount(() => {
             ? workspace.state.codeSelection
               ? '把当前代码选区关联到选中区域'
               : '先在源码中选择一段代码'
-            : '先点击一个区域'
+            : workspace.state.codeSelection
+              ? '把当前代码选区关联到任一原理区域'
+              : '先在源码中选择一段代码'
         "
         @click="createLink"
       >
@@ -2933,6 +2975,13 @@ onBeforeUnmount(() => {
       </button>
     </footer>
   </div>
+
+  <RegionPicker
+    v-if="regionPickOpen"
+    :regions="pickableRegions"
+    @close="regionPickOpen = false"
+    @select="onRegionPicked"
+  />
 
   <AlignmentOverview
     v-if="overviewOpen && linksView"

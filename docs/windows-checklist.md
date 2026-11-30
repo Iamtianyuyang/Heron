@@ -61,6 +61,9 @@ dialog) in the result table at the end.
       row switches documents, and Escape closes it. The 代码 tab lists code files
       with link/region counts and 未关联 for uncovered files; clicking a linked
       file opens it at the first linked line.
+- [ ] With code selected and no region selected, 关联代码 opens the region
+      picker listing all documents; filtering and choosing a region writes a
+      confirmed link and updates the chips; Escape closes the picker.
 - [ ] Select a region chip: 编辑 reopens the card with its stored kind, label,
       summary, and quote; saving updates the chip and `links.yaml`. 删除 asks
       for a second click, then removes the region and its links together.
