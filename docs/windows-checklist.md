@@ -110,6 +110,10 @@ dialog) in the result table at the end.
       复制对齐摘要.
 - [ ] 加证据 on a link stores an `evidence` entry (schema upgrades to 2), shows
       a file chip, and the × removes it; 复制对齐摘要 lists the evidence path.
+- [ ] Clicking a png/jpg/webp evidence chip opens the image preview; Escape or
+      the backdrop closes it, and a non-image chip only shows its name.
+- [ ] Clicking a png/jpg/webp evidence chip opens the image preview; Escape or
+      the backdrop closes it, and a non-image chip only shows its name.
 - [ ] 复制对齐摘要 in the review drawer puts a Markdown summary on the Windows
       clipboard (paste into an editor): regions with quotes, code links with
       role labels and notes, unbound regions marked, muted items omitted.

@@ -10,6 +10,7 @@ const MAX_ENTRIES: usize = 4000;
 const MAX_DEPTH: usize = 8;
 const MAX_FILE_BYTES: u64 = 2 * 1024 * 1024;
 const MAX_PDF_BYTES: u64 = 64 * 1024 * 1024;
+const MAX_IMAGE_BYTES: u64 = 20 * 1024 * 1024;
 const MAX_MANIFEST_BYTES: u64 = 64 * 1024;
 const SKIP_DIRS: &[&str] = &[
     ".git",
@@ -323,13 +324,20 @@ pub fn read_binary_file(
         .and_then(|value| value.to_str())
         .unwrap_or_default()
         .to_ascii_lowercase();
-    if extension != "pdf" {
+    let (limit, label) = match extension.as_str() {
+        "pdf" => (MAX_PDF_BYTES, "PDF"),
+        "png" | "jpg" | "jpeg" | "webp" => (MAX_IMAGE_BYTES, "图片"),
+        _ => {
+            return Err(format!(
+                "`.{extension}` 不是支持的二进制格式（PDF 或 png/jpg/webp）"
+            ))
+        }
+    };
+    if metadata.len() > limit {
         return Err(format!(
-            "`.{extension}` 不是支持的文献二进制格式（目前仅 PDF）"
+            "{label} 超过 {} MiB，暂不打开",
+            limit / (1024 * 1024)
         ));
-    }
-    if metadata.len() > MAX_PDF_BYTES {
-        return Err("PDF 超过 64 MiB，暂不在阅读器中打开".to_string());
     }
     let bytes = fs::read(&path).map_err(|error| error.to_string())?;
     Ok(ProjectBinaryFile {
@@ -499,6 +507,7 @@ mod tests {
         .unwrap();
         fs::write(root.join("theory/demo.md"), "# Demo theory\n").unwrap();
         fs::write(root.join("paper.pdf"), "%PDF-1.4").unwrap();
+        fs::write(root.join("code/plot.png"), [0x89, b'P', b'N', b'G']).unwrap();
     }
 
     fn open_state(data: &Path) -> AppState {
@@ -537,8 +546,11 @@ mod tests {
         // "%PDF" in base64.
         assert!(binary.base64.starts_with("JVBERi0"));
         assert!(read_binary_file(&state, "code/demo.py").is_err());
+        let image = read_binary_file(&state, "code/plot.png").unwrap();
+        assert!(image.base64.starts_with("iVBORw"));
         assert!(read_binary_file(&state, "../Cargo.toml").is_err());
         assert!(read_binary_file(&state, "code/missing.pdf").is_err());
+        assert!(read_binary_file(&state, "code/plot.txt").is_err());
     }
 
     #[test]

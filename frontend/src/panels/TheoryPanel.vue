@@ -15,6 +15,7 @@ import {
   watch,
 } from "vue";
 import DocReader from "../components/DocReader.vue";
+import EvidencePreview from "../components/EvidencePreview.vue";
 import PdfReader from "../components/PdfReader.vue";
 import { AlgorithmIndexKey } from "../features/algorithms/useAlgorithmIndex";
 import { AgentSessionKey } from "../composables/useAgentSession";
@@ -1425,6 +1426,44 @@ async function setLinkNote(link: TheoryLink, event: Event) {
   }
 }
 
+const evidencePreview = ref<{
+  path: string;
+  base64: string;
+  mime: string;
+} | null>(null);
+
+function imageMime(path: string): string | null {
+  const extension = path.split(".").pop()?.toLowerCase();
+  if (extension === "png") {
+    return "image/png";
+  }
+  if (extension === "jpg" || extension === "jpeg") {
+    return "image/jpeg";
+  }
+  if (extension === "webp") {
+    return "image/webp";
+  }
+  return null;
+}
+
+async function previewEvidence(entry: TheoryEvidence) {
+  const mime = imageMime(entry.path);
+  if (!mime) {
+    linkNotice.value = "只有 png/jpg/webp 证据可以在应用内预览。";
+    return;
+  }
+  const read = bridge.readProjectBinaryFile;
+  if (!read) {
+    return;
+  }
+  try {
+    const file = await read(entry.path);
+    evidencePreview.value = { path: entry.path, base64: file.base64, mime };
+  } catch (cause) {
+    linkNotice.value = errorMessage(cause);
+  }
+}
+
 const evidencePicker = ref<string | null>(null);
 
 function linkEvidence(link: TheoryLink): TheoryEvidence[] {
@@ -2644,6 +2683,14 @@ onBeforeUnmount(() => {
     </footer>
   </div>
 
+  <EvidencePreview
+    v-if="evidencePreview"
+    :path="evidencePreview.path"
+    :base64="evidencePreview.base64"
+    :mime="evidencePreview.mime"
+    @close="evidencePreview = null"
+  />
+
   <Teleport to="body">
     <div
       v-if="regionFormOpen"
@@ -2839,7 +2886,13 @@ onBeforeUnmount(() => {
                 class="review-evidence-chip"
                 :title="item.path"
               >
-                {{ basename(item.path) }}
+                <button
+                  class="review-evidence-name"
+                  type="button"
+                  @click="previewEvidence(item)"
+                >
+                  {{ basename(item.path) }}
+                </button>
                 <button
                   type="button"
                   :aria-label="`移除证据：${item.path}`"
@@ -3569,6 +3622,15 @@ onBeforeUnmount(() => {
   border-radius: 999px;
   background: var(--accent-soft);
   font-size: 11px;
+}
+
+.review-evidence-name {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--body);
+  font-size: 11px;
+  cursor: pointer;
 }
 
 .review-evidence-chip button {

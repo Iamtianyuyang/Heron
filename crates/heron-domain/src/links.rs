@@ -217,7 +217,9 @@ impl LinksFile {
                 .then_with(|| left.id.cmp(&right.id))
         });
         self.evidence.sort_by(|left, right| {
-            left.path.cmp(&right.path).then_with(|| left.id.cmp(&right.id))
+            left.path
+                .cmp(&right.path)
+                .then_with(|| left.id.cmp(&right.id))
         });
         self.links.sort_by(|left, right| {
             left.theory
@@ -240,9 +242,7 @@ impl LinksFile {
         if self.schema == LINKS_SCHEMA_V1 && !self.evidence.is_empty() {
             return Err("schema 1 cannot carry evidence entries".to_string());
         }
-        if self.regions.len() > 10_000
-            || self.links.len() > 100_000
-            || self.evidence.len() > 10_000
+        if self.regions.len() > 10_000 || self.links.len() > 100_000 || self.evidence.len() > 10_000
         {
             return Err("theory/links.yaml is too large".to_string());
         }

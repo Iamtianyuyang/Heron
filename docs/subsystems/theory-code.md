@@ -59,7 +59,7 @@ validation instead of being repaired.
 - Commands and registration: [`commands/mod.rs`](../../src-tauri/src/commands/mod.rs), [`lib.rs`](../../src-tauri/src/lib.rs).
 - Theory document lists and loading: [`useWorkspace.ts`](../../frontend/src/composables/useWorkspace.ts) (`theory/*.md`, `theory/*.pdf`, `papers/*.pdf`).
 - Existing Markdown link reader: [`markdown.ts`](../../frontend/src/lib/markdown.ts), [`TheoryPanel.vue`](../../frontend/src/panels/TheoryPanel.vue).
-- PDF reader: [`PdfReader.vue`](../../frontend/src/components/PdfReader.vue), binary project file read in [`project.rs`](../../src-tauri/src/commands/project.rs) (`read_project_binary_file`, `.pdf` only, 64 MiB cap, base64 over IPC).
+- PDF reader: [`PdfReader.vue`](../../frontend/src/components/PdfReader.vue), binary project file read in [`project.rs`](../../src-tauri/src/commands/project.rs) (`read_project_binary_file`: PDFs up to 64 MiB and png/jpg/webp images up to 20 MiB, base64 over IPC).
 - Region marking shared by both readers: [`theoryMarks.ts`](../../frontend/src/lib/theoryMarks.ts) (resolves quote anchors, wraps `.theory-region-mark` spans; tone comes from `regionTone` in [`regionColors.ts`](../../frontend/src/lib/regionColors.ts)).
 
 ## Baselines
@@ -374,7 +374,7 @@ document has any association and adds a 全部关联 section: every non-muted li
 with its region label, code range, source (手动/AI/导入), a role select, a note
 input, an evidence row, and an 打开 button. 加证据 lists files under
 `experiments/`, `data/`, and `papers/` plus common artifact extensions; choosing
-one stores an evidence entry for that link, and the chip's × removes it. Changing the role or the note rewrites only that
+one stores an evidence entry for that link, and the chip's × removes it. Clicking a png/jpg/webp chip reads the image (20 MiB cap) and opens a preview modal; Escape or the backdrop closes it. Changing the role or the note rewrites only that
 link's `role` or `note` (trimmed, at most 500 characters) through the same
 validated save path; the association chip title shows the role label, and the
 note appears in the Markdown export.
@@ -584,6 +584,8 @@ Real Linux desktop checks (2026-11-30, isolated DDPM project):
   entry, upgraded the file to `schema: 2`, and rendered a README.md chip; the ×
   removed the entry (`evidence: []`), and 复制对齐摘要 then contained
   `证据：experiments/README.md` once re-added.
+- Clicking an attached `loss.png` chip opened the preview modal with a
+  1800×1125 PNG decoded from `data:image/png;base64,…`; Escape closed it.
 - On the DDPM project the 区域 title read `区域 8 · 已绑定 7 · 未绑定 1`; clicking
   下一个未绑定 selected 反向采样 and scrolled the reader to its quote.
 - Selecting the Training objective passage and clicking 问原理 sent the fenced
