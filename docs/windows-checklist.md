@@ -46,7 +46,8 @@ dialog) in the result table at the end.
       counts cycle with Enter/Shift+Enter, and Escape closes and clears. Inside
       the code editor Ctrl+F stays Monaco's find. A phrase broken across two
       PDF lines (the paper title) still matches.
-- [ ] 目录 lists h2/h3 and jumps; per-document scroll restores on return.
+- [ ] 目录 lists h2/h3, highlights the section at the reading position while
+      scrolling, and jumps; per-document scroll restores on return.
 - [ ] 区域 menu opens with click/Enter/Arrow, ArrowUp/Down wrap, Home/End,
       Esc returns focus to the trigger; selecting an entry marks the region.
 - [ ] Select text → floating bar appears at the selection; 建区域 opens the

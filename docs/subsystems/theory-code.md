@@ -257,6 +257,19 @@ the list reopened; returning to the top showed `1 / 15` with no highlight. A
 PDF without bookmarks showed `1 / 24` and no 目录; switching to Markdown
 removed the indicator and restored the heading list.
 
+## Markdown current section
+
+The Markdown 目录 highlights the section containing the reading position. On
+open and on panel scroll (one animation frame), [tocCurrent.ts](../../frontend/src/lib/tocCurrent.ts)
+picks the last h2/h3 whose top has reached 24px below the panel's top edge. No
+entry is highlighted while the reader is above the first heading, and the list
+scrolls the current entry into view when it opens, matching the PDF bookmark
+behaviour. Switching documents clears the highlight.
+
+Verified on the DDPM Markdown document (6 headings): scrolling to Sampling and
+reopening 目录 highlighted Sampling; scrolling to Training objective and
+reopening highlighted Training objective.
+
 ## Finding text
 
 Ctrl/Cmd+F or the toolbar's 查找 opens a find bar over the rendered document.

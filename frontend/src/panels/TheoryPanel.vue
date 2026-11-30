@@ -46,6 +46,7 @@ import { BridgeKey } from "../lib/bridge";
 import { errorMessage } from "../lib/errors";
 import { basename } from "../lib/files";
 import { monaco } from "../lib/monaco";
+import { currentHeadingId } from "../lib/tocCurrent";
 import type { PdfBookmark } from "../lib/pdfBookmarks";
 import type {
   CodeSelection,
@@ -91,6 +92,8 @@ const tocOpen = ref(false);
 const tocTrigger = ref<HTMLButtonElement | null>(null);
 const pdfBookmarks = ref<PdfBookmark[]>([]);
 const pdfPage = ref<{ page: number; count: number } | null>(null);
+const tocCurrentId = ref<string | null>(null);
+let tocFrame = 0;
 const findOpen = ref(false);
 const findQuery = ref("");
 const findIndex = ref(0);
@@ -1931,9 +1934,37 @@ const currentBookmarkIndex = computed(() => {
   return best;
 });
 
+function updateTocCurrent() {
+  const container = documentContainer();
+  const scroll = scrollEl.value;
+  if (!container || !scroll || pdfBinary.value) return;
+  const line = scroll.getBoundingClientRect().top + 24;
+  const entries = tocHeadings.value.flatMap((heading) => {
+    const element = container.querySelector<HTMLElement>(`#${CSS.escape(heading.id)}`);
+    return element
+      ? [{ id: heading.id, top: element.getBoundingClientRect().top - scroll.getBoundingClientRect().top }]
+      : [];
+  });
+  tocCurrentId.value = currentHeadingId(entries, line - scroll.getBoundingClientRect().top);
+}
+
+function scheduleTocUpdate() {
+  if (tocFrame) return;
+  tocFrame = window.requestAnimationFrame(() => {
+    tocFrame = 0;
+    updateTocCurrent();
+  });
+}
+
+function onPanelScroll() {
+  saveScroll();
+  if (!pdfBinary.value) scheduleTocUpdate();
+}
+
 async function toggleToc() {
   tocOpen.value = !tocOpen.value;
   if (!tocOpen.value) return;
+  if (!pdfBinary.value) updateTocCurrent();
   await nextTick();
   document.getElementById("doc-toc")?.querySelector(".is-current")?.scrollIntoView({ block: "nearest" });
 }
@@ -2209,6 +2240,10 @@ onBeforeUnmount(() => {
   window.removeEventListener("heron-focus-region", onFocusRegion);
   window.removeEventListener("keydown", onGlobalKeydown);
   window.clearTimeout(findTimer);
+  if (tocFrame) {
+    window.cancelAnimationFrame(tocFrame);
+    tocFrame = 0;
+  }
   saveScroll();
 });
 </script>
@@ -2384,6 +2419,7 @@ onBeforeUnmount(() => {
             v-for="heading in tocHeadings"
             :key="heading.id"
             class="doc-toc-item"
+            :class="{ 'is-current': heading.id === tocCurrentId }"
             type="button"
             :style="{ paddingLeft: `${12 + (heading.level - 2) * 14}px` }"
             @click="jumpToHeading(heading.id)"
@@ -2487,7 +2523,7 @@ onBeforeUnmount(() => {
       class="theory-scroll"
       tabindex="0"
       aria-label="文档正文"
-      @scroll.passive="saveScroll"
+      @scroll.passive="onPanelScroll"
     >
       <p
         v-if="workspace.state.theoryPaths.length === 0"
