@@ -155,6 +155,25 @@ code chips changed from 7 to 8 段关联 while the footer showed 1 处代码 und
 反向采样. Escape closed a reopened picker. In a later run, ArrowDown twice plus
 Enter selected 前向加噪与终点近似 with the same persisted link and notice.
 
+## Region hierarchy
+
+Regions can nest. The edit card adds 上级区域 listing the current document's
+other regions (the region itself and its descendants are excluded, so the
+parent chain cannot cycle); 无（顶层） clears the parent. The registry stores
+`parent_id`. The 区域 menu orders parents before children and indents a child by
+14px per level, using [regionTree.ts](../../frontend/src/lib/regionTree.ts); a
+missing or cyclic parent renders as a root so malformed data still shows every
+region once. Deleting a region that still has children is refused with
+`该区域包含子区域，请先删除子区域` before any confirmation step. Coverage and
+link counts stay per region: a parent with only linked children shows 未绑定,
+and the child reports its own links.
+
+Verified in the real window on the DDPM project: all eight menu entries started
+at 12px; setting 反向采样's parent to 前向加噪与终点近似 wrote
+`parent_id: reg_ff04…`, moved the child directly after its parent at 26px, and
+deleting the parent was refused with the region count unchanged; choosing
+无（顶层） cleared `parent_id` and returned the entry to 12px.
+
 ## Candidate suggestions
 
 `suggestCodeCandidates` ([candidates.ts](../../frontend/src/features/algorithms/candidates.ts))
@@ -575,8 +594,8 @@ If no agent is configured, the actions are disabled with a clear explanation.
 
 ## Coverage and impact
 
-A region counts as linked when it or a descendant has at least one confirmed
-`linked` association. The 区域 button title reports `区域 N · 已绑定 X ·
+A region counts as linked when it has at least one confirmed `linked`
+association; child regions are counted separately. The 区域 button title reports `区域 N · 已绑定 X ·
 未绑定 Y`, the region menu labels regions without links as 未绑定, and
 下一个未绑定 cycles through the unbound regions in document order, selecting
 each and scrolling the reader to its quote. Stale items are counted separately. Code coverage is counted

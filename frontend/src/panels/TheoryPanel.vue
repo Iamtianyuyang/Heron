@@ -47,6 +47,7 @@ import { errorMessage } from "../lib/errors";
 import { basename } from "../lib/files";
 import { monaco } from "../lib/monaco";
 import { currentHeadingId } from "../lib/tocCurrent";
+import { descendantIds, regionEntries } from "../lib/regionTree";
 import { pushUndo } from "../lib/undoHistory";
 import type { PdfBookmark } from "../lib/pdfBookmarks";
 import type {
@@ -187,6 +188,7 @@ const regionForm = ref({
   kind: "definition" as RegionKind,
   label: "",
   summary: "",
+  parentId: null as string | null,
 });
 const regionError = ref<string | null>(null);
 const reviewDrawer = ref<HTMLElement | null>(null);
@@ -215,6 +217,19 @@ const currentRegions = computed(() => {
   return (linksView.value?.file.regions ?? []).filter(
     (region) => region.theory.path === path && !region.muted,
   );
+});
+
+const regionEntriesView = computed(() => regionEntries(currentRegions.value));
+
+const parentOptions = computed(() => {
+  const editing = regionEditingId.value;
+  const blocked = editing ? descendantIds(currentRegions.value, editing) : new Set<string>();
+  return regionEntriesView.value
+    .filter(({ region }) => region.id !== editing && !blocked.has(region.id))
+    .map(({ region, depth }) => ({
+      id: region.id,
+      label: `${"— ".repeat(depth)}${region.label}`,
+    }));
 });
 
 const docRegionHighlights = computed(() =>
@@ -393,6 +408,7 @@ function openRegionForm() {
     kind: "definition",
     label: theorySelection.value.quote.text.slice(0, 24),
     summary: "",
+    parentId: null,
   };
   regionError.value = null;
   regionFormOpen.value = true;
@@ -435,6 +451,14 @@ async function saveRegion() {
     ? view.file.regions.find((item) => item.id === regionEditingId.value)
     : undefined;
   if (editing) {
+    const blocked = descendantIds(currentRegions.value, editing.id);
+    const parentId =
+      regionForm.value.parentId &&
+      regionForm.value.parentId !== editing.id &&
+      !blocked.has(regionForm.value.parentId) &&
+      currentRegions.value.some((item) => item.id === regionForm.value.parentId)
+        ? regionForm.value.parentId
+        : null;
     const now = new Date().toISOString();
     const ok = await persistFile(view, {
       ...view.file,
@@ -445,6 +469,7 @@ async function saveRegion() {
               kind: regionForm.value.kind,
               label,
               summary: regionForm.value.summary.trim(),
+              parentId,
               updatedAt: now,
             }
           : item,
@@ -511,6 +536,10 @@ function editRegion(region: TheoryRegion) {
     kind: region.kind,
     label: region.label,
     summary: region.summary,
+    parentId:
+      region.parentId && currentRegions.value.some((item) => item.id === region.parentId)
+        ? region.parentId
+        : null,
   };
   regionError.value = null;
   regionFormOpen.value = true;
@@ -2575,10 +2604,11 @@ onBeforeUnmount(() => {
         @keydown="onRegionMenuKeydown"
       >
         <button
-          v-for="region in currentRegions"
+          v-for="{ region, depth } in regionEntriesView"
           :key="region.id"
           class="doc-toc-item doc-region-menu-item"
           type="button"
+          :style="{ paddingLeft: `${12 + depth * 14}px` }"
           @click="
             openRegion(region);
             regionMenuOpen = false;
@@ -3158,6 +3188,19 @@ onBeforeUnmount(() => {
               :value="kind.value"
             >
               {{ kind.label }}
+            </option>
+          </select>
+        </label>
+        <label v-if="regionEditingId" class="region-field">
+          <span>上级区域</span>
+          <select v-model="regionForm.parentId">
+            <option :value="null">无（顶层）</option>
+            <option
+              v-for="option in parentOptions"
+              :key="option.id"
+              :value="option.id"
+            >
+              {{ option.label }}
             </option>
           </select>
         </label>
