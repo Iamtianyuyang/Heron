@@ -86,6 +86,8 @@ dialog) in the result table at the end.
 - [ ] With no agent configured, 问 AI explains instead of running.
 - [ ] Review drawer: stale or muted links listed; 重绑/忽略/删除 work; Esc
       closes and focus returns to 复核; switching documents closes it.
+- [ ] With any links present, 复核 also lists 全部关联 with source and role
+      selects; changing a role persists and the chip title shows the new role.
 
 ## 5. Following
 

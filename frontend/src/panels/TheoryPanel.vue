@@ -42,6 +42,7 @@ import { basename } from "../lib/files";
 import { monaco } from "../lib/monaco";
 import type {
   CodeSelection,
+  LinkRole,
   RegionKind,
   TheoryLink,
   TheoryLinksView,
@@ -1316,7 +1317,40 @@ function linkStatus(link: TheoryLink): "linked" | "stale" | "missing" {
 
 function linkTitle(link: TheoryLink): string {
   const range = `L${link.code.start}–L${link.code.end}`;
-  return [link.code.path, range, ...linkIssues(link)].join(" · ");
+  return [roleLabel(link.role), link.code.path, range, ...linkIssues(link)].join(" · ");
+}
+
+const linkRoles: { value: LinkRole; label: string }[] = [
+  { value: "implements", label: "实现" },
+  { value: "assumes", label: "假设" },
+  { value: "validates", label: "验证" },
+  { value: "caveat", label: "注意" },
+  { value: "reference", label: "参考" },
+];
+
+function roleLabel(role: LinkRole): string {
+  return linkRoles.find((item) => item.value === role)?.label ?? "实现";
+}
+
+async function setLinkRole(link: TheoryLink, role: LinkRole) {
+  const view = linksView.value;
+  if (!view || link.role === role) {
+    return;
+  }
+  const now = new Date().toISOString();
+  const ok = await persistFile(view, {
+    ...view.file,
+    links: view.file.links.map((item) =>
+      item.id === link.id ? { ...item, role, updatedAt: now } : item,
+    ),
+  });
+  if (ok) {
+    linkNotice.value = `已更新关联类型：${roleLabel(role)}`;
+  }
+}
+
+function onRoleChange(link: TheoryLink, event: Event) {
+  void setLinkRole(link, (event.target as HTMLSelectElement).value as LinkRole);
 }
 
 const attentionLinks = computed(() =>
@@ -1883,11 +1917,11 @@ onBeforeUnmount(() => {
           关联代码
         </button>
         <button
-          v-if="reviewLinks.length"
+          v-if="registryLinks.length || reviewLinks.length"
           class="doc-tool"
           :class="{ 'is-warning': attentionLinks.length }"
           type="button"
-          title="复核当前文档的关联"
+          title="复核或管理当前文档的关联"
           ref="reviewTrigger"
           @mousedown.prevent
           @click="openLinkReview"
@@ -2588,6 +2622,49 @@ onBeforeUnmount(() => {
         </ul>
       </template>
       <p v-else-if="linksView" class="review-hint">当前文档没有待复核的关联。</p>
+      <section v-if="registryLinks.length" class="review-all" aria-label="全部关联">
+        <h3>全部关联</h3>
+        <ul class="review-list">
+          <li
+            v-for="link in registryLinks"
+            :key="`all:${link.id}`"
+            class="review-item"
+          >
+            <div class="review-meta">
+              <span>{{ linkedRegion(link)?.label ?? link.theory.quote.text }}</span>
+              <span class="review-source">{{
+                link.source === "agent"
+                  ? "AI"
+                  : link.source === "import"
+                    ? "导入"
+                    : "手动"
+              }}</span>
+            </div>
+            <p class="review-quote">
+              {{ link.code.path }} · L{{ link.code.start }}–{{ link.code.end }}
+            </p>
+            <div class="region-dialog-actions review-actions">
+              <label class="review-role">
+                <span>类型</span>
+                <select
+                  :value="link.role"
+                  :aria-label="`关联类型：${link.code.path}`"
+                  @change="onRoleChange(link, $event)"
+                >
+                  <option
+                    v-for="role in linkRoles"
+                    :key="role.value"
+                    :value="role.value"
+                  >
+                    {{ role.label }}
+                  </option>
+                </select>
+              </label>
+              <button type="button" @click="openRegistryLink(link)">打开</button>
+            </div>
+          </li>
+        </ul>
+      </section>
       <template v-if="linksError">
         <p class="region-dialog-error" role="alert">{{ linksError }}</p>
         <div class="region-dialog-actions">
@@ -3204,6 +3281,36 @@ onBeforeUnmount(() => {
   flex-wrap: wrap;
   align-items: center;
   font-size: 12px;
+}
+
+.review-all h3 {
+  margin: 0 0 8px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.review-source {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.review-role {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+.review-role select {
+  height: 24px;
+  padding: 0 4px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--canvas);
+  color: var(--body);
+  font-size: 11.5px;
 }
 
 .review-actions .is-danger {

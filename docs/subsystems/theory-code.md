@@ -342,7 +342,11 @@ opaque flag.
 **Review.** The reader lists associations for the current document whose theory
 quote no longer resolves or whose code file is absent from a complete project
 file tree. For links anchored to their region's start, the reader also checks the
-end boundary. A link can show both issues at once.
+end boundary. A link can show both issues at once. The drawer opens whenever the
+document has any association and adds a 全部关联 section: every non-muted link
+with its region label, code range, source (手动/AI/导入), a role select, and an
+打开 button. Changing the role rewrites that link's `role` through the same
+validated save path; the association chip title shows the role label.
 
 Select the replacement text or code before opening `复核`. A theory rebind stores
 fresh quote anchors. If the link uses its region's start anchor, the rebind moves
@@ -519,6 +523,9 @@ Real Linux desktop checks (2026-11-30, isolated DDPM project):
 - Searching `余弦` in the global search listed the 余弦噪声调度 region with its
   document path; choosing it closed the dialog, selected the region chip, and
   scrolled the document to the noise-schedule passage.
+- The 复核 drawer listed all 7 document links under 全部关联 with their source;
+  changing one role to 验证 wrote `role: validates`, showed the update notice,
+  and the chip title changed to `验证 · code/ddpm.py · L44–L51`.
 
 Still planned:
 
