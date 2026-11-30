@@ -16,8 +16,12 @@ afterEach(() => localStorage.clear());
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
-  const promise = new Promise<T>((done) => { resolve = done; });
-  return { promise, resolve };
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((done, fail) => {
+    resolve = done;
+    reject = fail;
+  });
+  return { promise, resolve, reject };
 }
 
 function mountWorkspace({
@@ -112,6 +116,27 @@ it("does not let an older registry load replace the latest project", async () =>
   await new Promise<void>((resolve) => window.requestAnimationFrame(() => resolve()));
   await flushPromises();
   expect(selectCode).toHaveBeenCalledExactlyOnceWith("code/new.py");
+});
+
+it("keeps the latest project's links when an older load fails", async () => {
+  const theoryPath = "theory/a.md";
+  const state = reactive({ project: { root: "project-a" }, theoryPath });
+  const oldLoad = deferred<unknown>();
+  const loadTheoryLinks = vi.fn()
+    .mockReturnValueOnce(oldLoad.promise)
+    .mockResolvedValueOnce({ file: {
+      regions: [{ id: "reg_a", theory: { path: theoryPath } }],
+      links: [{ id: "lnk_a", regionId: "reg_a", muted: false, code: { path: "code/new.py", start: 1, end: 1, snippet: "target" } }],
+    } });
+  const wrapper = mountWorkspace({ workspace: { state }, bridge: { loadTheoryLinks } });
+  await flushPromises();
+  state.project = { root: "project-b" };
+  await flushPromises();
+  const setup = (wrapper.vm.$ as unknown as { setupState: { linksView: { file: { links: { code: { path: string } }[] } } | null } }).setupState;
+  expect(setup.linksView?.file.links[0].code.path).toBe("code/new.py");
+  oldLoad.reject(new Error("old project failed"));
+  await flushPromises();
+  expect(setup.linksView?.file.links[0].code.path).toBe("code/new.py");
 });
 
 it("manual file selection cancels a slow theory follow", async () => {

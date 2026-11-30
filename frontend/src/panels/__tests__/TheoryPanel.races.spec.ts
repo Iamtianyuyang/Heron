@@ -14,8 +14,12 @@ afterEach(() => localStorage.clear());
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
-  const promise = new Promise<T>((done) => { resolve = done; });
-  return { promise, resolve };
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((done, fail) => {
+    resolve = done;
+    reject = fail;
+  });
+  return { promise, resolve, reject };
 }
 
 interface PanelView {
@@ -36,6 +40,7 @@ interface PanelSetup {
   partitionDrafts: unknown[] | null;
   partitionBusy: boolean;
   refreshLinks: () => Promise<void>;
+  persistFile: (view: PanelView, file: PanelView["file"], recordUndo?: boolean) => Promise<boolean>;
   askAgentForPartition: () => Promise<void>;
   openLinkReview: () => void;
   openRegistryLink: (link: TheoryLink) => Promise<void>;
@@ -71,7 +76,7 @@ function fixture() {
   const link = view.file.links[0];
   const state = reactive({ project: { root: "project-a", codeRoots: ["code"] }, theoryPath: "theory/a.md", theoryFile: { path: "theory/a.md", content: "Theory" }, theoryBinary: null, theoryLoading: false, tree: null, file: null, selectedPath: null, activeLine: 1, codeSelection: null, theoryPaths: ["theory/a.md"] });
   const navigation = { openCode: vi.fn(), codeJump: ref(null) };
-  const bridge = { loadTheoryLinks: vi.fn().mockResolvedValue(view), readProjectFile: vi.fn().mockResolvedValue({ content: "target" }), copyText: vi.fn(), exportAlignment: vi.fn() };
+  const bridge = { loadTheoryLinks: vi.fn().mockResolvedValue(view), readProjectFile: vi.fn().mockResolvedValue({ content: "target" }), copyText: vi.fn(), exportAlignment: vi.fn(), saveTheoryLinks: vi.fn() };
   const agent = {
     state: reactive({ running: false, prompt: "", messages: [] as { role: string; text: string }[] }),
     send: vi.fn().mockResolvedValue(undefined),
@@ -105,6 +110,44 @@ it("ignores a late component refresh response", async () => {
   await oldRefresh;
   await flushPromises();
   expect(setup.linksView?.file.links[0].code.path).toBe("code/new.py");
+  f.wrapper.unmount();
+});
+
+it("ignores a late refresh failure after a newer registry succeeds", async () => {
+  const f = fixture();
+  await flushPromises();
+  const oldFailure = deferred<PanelView>();
+  f.bridge.loadTheoryLinks
+    .mockReturnValueOnce(oldFailure.promise)
+    .mockResolvedValueOnce(makeView("code/new.py"));
+  const setup = panelSetup(f.wrapper);
+  const oldRefresh = setup.refreshLinks();
+  const latestRefresh = setup.refreshLinks();
+  await latestRefresh;
+  await flushPromises();
+  expect(setup.linksView?.file.links[0].code.path).toBe("code/new.py");
+  expect(setup.linksError).toBeNull();
+  oldFailure.reject(new Error("old registry failed"));
+  await oldRefresh;
+  await flushPromises();
+  expect(setup.linksError).toBeNull();
+  expect(setup.linksView?.file.links[0].code.path).toBe("code/new.py");
+  f.wrapper.unmount();
+});
+
+it("rejects saving a registry view that is no longer current", async () => {
+  const f = fixture();
+  await flushPromises();
+  const setup = panelSetup(f.wrapper);
+  const staleView = setup.linksView!;
+  f.bridge.loadTheoryLinks.mockResolvedValueOnce(makeView("code/new.py"));
+  await setup.refreshLinks();
+  await flushPromises();
+  expect(setup.linksView).not.toBe(staleView);
+  const saved = await setup.persistFile(staleView, staleView.file);
+  expect(saved).toBe(false);
+  expect(f.bridge.saveTheoryLinks).not.toHaveBeenCalled();
+  expect(setup.linksError).toBe("关联数据已更新，请重试。");
   f.wrapper.unmount();
 });
 
