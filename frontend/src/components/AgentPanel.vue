@@ -237,6 +237,7 @@ watch(
           :role="message.role"
           :text="message.text"
           :blocks="message.blocks"
+          :task="message.task"
         />
 
         <AgentMessage
@@ -244,6 +245,7 @@ watch(
           role="agent"
           :text="state.live.text"
           :blocks="state.live.blocks"
+          :task="state.live.task"
           streaming
         />
 
