@@ -32,7 +32,14 @@ confirms them.
   Line numbers are display locations, not identity.
 - Region boundaries are quote anchors too. Regions may nest through `parent_id`,
   but rendered quote overlap is not validated yet.
-- `linked`, `stale`, and `missing` are computed on open, not stored. The file stores
+- A region may store a palette tone (`color: 0..7`, the same eight identity
+colors the reader paints on both sides). New regions take the first unused
+tone; the user can change it from the swatch under the document; files without
+the field fall back to a stable hash of the region id, so old
+`theory/links.yaml` files keep their colors. Invalid tones (> 7) fail
+validation instead of being repaired.
+
+`linked`, `stale`, and `missing` are computed on open, not stored. The file stores
   user intent (`draft`/`confirmed`, `muted`) and anchors. Heron never silently
   rewrites an anchor.
 - AI output is a draft. AI never writes `theory/links.yaml` directly, never
@@ -140,6 +147,7 @@ regions:
         suffix: "4.3"
         ordinal: 1
         hash: "sha256:..."
+    color: 2
     kind: objective
     label: "噪声预测损失"
     summary: "把 ELBO 化简为预测噪声的 MSE。"

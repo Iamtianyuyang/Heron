@@ -13,6 +13,7 @@ const MAX_NOTE: usize = 4096;
 const MAX_LABEL: usize = 200;
 const MAX_SUMMARY: usize = 2000;
 const MAX_ID: usize = 128;
+const MAX_REGION_TONE: u8 = 7;
 
 #[derive(Debug, Clone, Serialize, Deserialize, specta::Type, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -48,6 +49,9 @@ pub struct Region {
     pub review: Review,
     #[serde(default)]
     pub muted: bool,
+    /// Palette tone (0..=7) for the region identity color.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<u8>,
     #[serde(default)]
     pub created_at: String,
     #[serde(default)]
@@ -228,6 +232,14 @@ impl LinksFile {
             validate_quote(&region.theory.end, &region.id)?;
             validate_text("region label", &region.label, MAX_LABEL)?;
             validate_text("region summary", &region.summary, MAX_SUMMARY)?;
+            if let Some(color) = region.color {
+                if color > MAX_REGION_TONE {
+                    return Err(format!(
+                        "region `{}` has an invalid color tone {color}",
+                        region.id
+                    ));
+                }
+            }
         }
         for region in &self.regions {
             if let Some(parent) = &region.parent_id {
@@ -408,6 +420,18 @@ links:
         let text = links_yaml(&file).unwrap();
         let reparsed = parse_links(&text).unwrap();
         assert_eq!(reparsed, file);
+    }
+
+    #[test]
+    fn stores_a_region_color_tone() {
+        let mut file = parse_links(YAML).unwrap();
+        assert_eq!(file.regions[0].color, None);
+        file.regions[0].color = Some(3);
+        let text = links_yaml(&file).unwrap();
+        assert!(text.contains("color: 3"));
+        assert_eq!(parse_links(&text).unwrap().regions[0].color, Some(3));
+        file.regions[0].color = Some(8);
+        assert!(file.validate().is_err());
     }
 
     #[test]

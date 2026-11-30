@@ -69,6 +69,63 @@
   box-shadow: inset 0 -2px 0 var(--region, var(--muted));
 }
 
+/* Region color swatch and palette picker share the tone vocabulary above. */
+.doc-region-tone {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--region, var(--muted));
+  box-shadow: inset 0 0 0 1px rgb(0 0 0 / 12%);
+  cursor: pointer;
+}
+.doc-region-tone.tone-0 { --region: var(--region-0); }
+.doc-region-tone.tone-1 { --region: var(--region-1); }
+.doc-region-tone.tone-2 { --region: var(--region-2); }
+.doc-region-tone.tone-3 { --region: var(--region-3); }
+.doc-region-tone.tone-4 { --region: var(--region-4); }
+.doc-region-tone.tone-5 { --region: var(--region-5); }
+.doc-region-tone.tone-6 { --region: var(--region-6); }
+.doc-region-tone.tone-7 { --region: var(--region-7); }
+.doc-color-picker {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--canvas);
+}
+.doc-color-picker-label {
+  margin-right: 2px;
+  color: var(--muted);
+  font-size: 11.5px;
+}
+.doc-color-swatch {
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--region, var(--muted));
+  color: #fff;
+  font-size: 9px;
+  cursor: pointer;
+}
+.doc-color-swatch[aria-pressed="true"] {
+  box-shadow: 0 0 0 2px var(--canvas), 0 0 0 3px var(--region, var(--muted));
+}
+.doc-color-swatch.tone-0 { --region: var(--region-0); }
+.doc-color-swatch.tone-1 { --region: var(--region-1); }
+.doc-color-swatch.tone-2 { --region: var(--region-2); }
+.doc-color-swatch.tone-3 { --region: var(--region-3); }
+.doc-color-swatch.tone-4 { --region: var(--region-4); }
+.doc-color-swatch.tone-5 { --region: var(--region-5); }
+.doc-color-swatch.tone-6 { --region: var(--region-6); }
+.doc-color-swatch.tone-7 { --region: var(--region-7); }
+
 .monaco-editor .view-line.heron-code-region.tone-0 { background: var(--region-0-soft); box-shadow: inset 3px 0 0 var(--region-0); }
 .monaco-editor .view-line.heron-code-region.tone-1 { background: var(--region-1-soft); box-shadow: inset 3px 0 0 var(--region-1); }
 .monaco-editor .view-line.heron-code-region.tone-2 { background: var(--region-2-soft); box-shadow: inset 3px 0 0 var(--region-2); }

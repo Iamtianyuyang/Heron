@@ -154,6 +154,7 @@ export interface TheoryRegion {
   source: LinkSource;
   review: LinkReview;
   muted: boolean;
+  color: number | null;
   createdAt: string;
   updatedAt: string;
 }

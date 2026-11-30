@@ -90,7 +90,7 @@ const currentRegions = computed(() => {
 const docRegionHighlights = computed(() =>
   currentRegions.value.map((region) => ({
     id: region.id,
-    tone: regionTone(region.id),
+    tone: regionTone(region.id, region.color),
     start: region.theory.start,
     end: region.theory.end,
   })),
@@ -229,6 +229,14 @@ async function saveRegion() {
     return;
   }
   const now = new Date().toISOString();
+  // Auto-assign the first unused palette tone; the user can recolor it later.
+  const used = new Set(
+    view.file.regions.flatMap((item) => (item.color === null ? [] : [item.color])),
+  );
+  let tone = 0;
+  while (tone < 7 && used.has(tone)) {
+    tone += 1;
+  }
   const region: TheoryRegion = {
     id: `reg_${newId()}`,
     parentId: null,
@@ -243,6 +251,7 @@ async function saveRegion() {
     source: "user",
     review: "confirmed",
     muted: false,
+    color: tone,
     createdAt: now,
     updatedAt: now,
   };
@@ -357,6 +366,32 @@ function openRegistryLink(link: TheoryLink) {
     return;
   }
   openCode(link.code.path, link.code.start);
+}
+
+const colorPicker = ref<string | null>(null);
+const pickerRegion = computed(
+  () =>
+    currentRegions.value.find((region) => region.id === colorPicker.value) ??
+    null,
+);
+
+async function setRegionColor(region: TheoryRegion, tone: number) {
+  const view = linksView.value;
+  if (!view) {
+    return;
+  }
+  const ok = await persistFile(view, {
+    ...view.file,
+    regions: view.file.regions.map((item) =>
+      item.id === region.id
+        ? { ...item, color: tone, updatedAt: new Date().toISOString() }
+        : item,
+    ),
+  });
+  if (ok) {
+    colorPicker.value = null;
+    linkNotice.value = "已更新区域颜色。";
+  }
 }
 
 function openRegion(region: TheoryRegion) {
@@ -1083,6 +1118,23 @@ onBeforeUnmount(saveScroll);
           :title="regionTitle(region)"
           @click="openRegion(region)"
         >
+          <span
+            class="doc-region-tone"
+            :class="`tone-${regionTone(region.id, region.color)}`"
+            role="button"
+            tabindex="0"
+            :aria-label="`更改区域颜色：${region.label}`"
+            :title="'更改区域颜色'"
+            @click.stop.prevent="
+              colorPicker = colorPicker === region.id ? null : region.id
+            "
+            @keydown.enter.stop.prevent="
+              colorPicker = colorPicker === region.id ? null : region.id
+            "
+            @keydown.space.stop.prevent="
+              colorPicker = colorPicker === region.id ? null : region.id
+            "
+          />
           <span class="doc-region-kind">{{
             regionKindLabel(region.kind)
           }}</span>
@@ -1091,6 +1143,26 @@ onBeforeUnmount(saveScroll);
             {{ regionLinks(region).length }} 处代码
           </span>
           <span v-else class="doc-region-unbound">未绑定</span>
+        </button>
+      </div>
+      <div
+        v-if="pickerRegion"
+        class="doc-color-picker"
+        role="group"
+        aria-label="区域颜色"
+      >
+        <span class="doc-color-picker-label">区域颜色</span>
+        <button
+          v-for="tone in 8"
+          :key="tone"
+          class="doc-color-swatch"
+          :class="`tone-${tone - 1}`"
+          type="button"
+          :aria-label="`颜色 ${tone}`"
+          :aria-pressed="regionTone(pickerRegion.id, pickerRegion.color) === tone - 1"
+          @click="setRegionColor(pickerRegion, tone - 1)"
+        >
+          <span v-if="regionTone(pickerRegion.id, pickerRegion.color) === tone - 1">✓</span>
         </button>
       </div>
       <button

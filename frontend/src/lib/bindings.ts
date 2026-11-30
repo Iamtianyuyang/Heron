@@ -490,6 +490,8 @@ export type Region_Deserialize = {
 	source: Source,
 	review: Review,
 	muted?: boolean,
+	/**  Palette tone (0..=7) for the region identity color. */
+	color?: number | null,
 	created_at?: string,
 	updated_at?: string,
 };
@@ -504,6 +506,8 @@ export type Region_Serialize = {
 	source: Source,
 	review: Review,
 	muted: boolean,
+	/**  Palette tone (0..=7) for the region identity color. */
+	color?: number,
 	created_at: string,
 	updated_at: string,
 };

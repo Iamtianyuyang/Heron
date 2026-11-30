@@ -128,7 +128,7 @@ const codeMarks = computed(() => {
         path: link.code.path,
         start: link.code.start,
         end: link.code.end,
-        tone: regionTone(region?.id ?? link.regionId ?? link.id),
+        tone: regionTone(region?.id ?? link.regionId ?? link.id, region?.color ?? null),
       };
     });
 });
