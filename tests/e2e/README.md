@@ -39,4 +39,16 @@ $env:CDP_URL = 'http://127.0.0.1:9224'
 node tests/e2e/run.mjs tests/e2e/theory-follow.mjs
 ```
 
+To verify importing a repository and persisting a link to a configured source
+root through the real desktop IPC, start an isolated instance and run:
+
+```powershell
+$env:HERON_E2E_ISOLATED = '1'
+$env:CDP_URL = 'http://127.0.0.1:9224'
+node tests/e2e/run.mjs tests/e2e/import-links.mjs
+```
+
+The scenario creates a disposable project under `tmp/dev/` and rejects a save
+with a different project root before checking save and reload of `src/model.py`.
+
 A plain browser page without Tauri IPC is not valid evidence. Unit, SSR, and jsdom tests supplement this check; they do not replace it.

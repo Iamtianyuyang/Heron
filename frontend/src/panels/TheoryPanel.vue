@@ -1095,6 +1095,7 @@ async function askAgentForAlignment() {
   agent.state.prompt = buildAlignmentRequest({
     theoryPath: region.theory.path,
     quote: region.theory.start.text,
+    codeRoots: workspace.state.project?.codeRoots,
   });
   try {
     await agent.send();
@@ -1567,6 +1568,7 @@ async function askAiForAllUnbound() {
       agent.state.prompt = buildAlignmentRequest({
         theoryPath: region.theory.path,
         quote: region.theory.start.text,
+        codeRoots: workspace.state.project?.codeRoots,
       });
       try {
         await agent.send();

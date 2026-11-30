@@ -413,7 +413,7 @@ fn theory_path(path: &str) -> bool {
 }
 
 fn code_path(path: &str) -> bool {
-    is_safe_relative(path) && path.starts_with("code/")
+    is_safe_relative(path)
 }
 
 fn validate_quote(quote: &QuoteAnchor, owner: &str) -> Result<(), String> {
@@ -496,6 +496,14 @@ links:
         let text = links_yaml(&file).unwrap();
         let reparsed = parse_links(&text).unwrap();
         assert_eq!(reparsed, file);
+    }
+
+    #[test]
+    fn round_trips_code_links_outside_the_default_root() {
+        let mut file = parse_links(YAML).unwrap();
+        file.links[0].code.path = "src/model.py".to_string();
+        let text = links_yaml(&file).unwrap();
+        assert_eq!(parse_links(&text).unwrap(), file);
     }
 
     #[test]

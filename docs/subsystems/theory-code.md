@@ -301,7 +301,7 @@ collapsed, and at most eight suggestions survive. An empty result means "no
 credible correspondence" and must be shown as such, not padded.
 
 `buildAlignmentRequest` composes the one-shot prompt for a selected passage: it
-names the theory path, fences the quote, and declares the quoted text to be
+names the theory path and the configured code roots (defaulting to `code/`), fences the quote, and declares the quoted text to be
 data rather than instructions, so a paper that contains imperative text cannot
 redirect the agent. The same constraints as the parser are restated to the
 agent (project-relative paths, real line numbers, at most three candidates,
