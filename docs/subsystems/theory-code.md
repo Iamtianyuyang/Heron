@@ -70,6 +70,32 @@ overlapping terms as its reason. The engine is tested
 review drawer so suggestions appear next to the user's selection, never as
 auto-confirmed links.
 
+## AI alignment drafts
+
+The agent is an assistant, never an author: it drafts suggestions that the user
+accepts one by one. The reply contract is a fenced JSON block (prose around it
+is ignored, the last block wins):
+
+```json
+{"suggestions": [
+  {"quote": "exact paper text", "path": "code/impl.py", "start": 52, "end": 59,
+   "evidence": "why these ranges correspond", "confidence": 0.8}
+]}
+```
+
+`parseAgentSuggestions` ([agentDrafts.ts](../../frontend/src/lib/agentDrafts.ts))
+validates the block: the quote must be non-empty and at most 2000 characters,
+paths must stay project-relative (no absolute paths, drive letters, or `..`),
+line ranges must be positive integers with `end >= start` and at most 400 lines,
+evidence is capped at 500 characters, confidence is optional and must lie in
+0..1. Invalid entries are dropped rather than repaired, duplicates are
+collapsed, and at most eight suggestions survive. An empty result means "no
+credible correspondence" and must be shown as such, not padded.
+
+Suggested entries stay drafts (`source: agent`, `review: draft`) until the user
+confirms; only then are they written to `theory/links.yaml`. UI wiring follows
+the floating creation bar and the review drawer.
+
 ## PDF pipeline
 
 `read_project_binary_file` returns the PDF as base64; `PdfReader.vue` decodes it
