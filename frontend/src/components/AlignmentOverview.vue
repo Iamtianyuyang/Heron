@@ -1,9 +1,13 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import ContextMenu, {
+  type ContextMenuEntry,
+  type ContextMenuState,
+} from "./ContextMenu.vue";
 import { buildAlignmentOverview } from "../lib/alignmentOverview";
 import { reviewBuckets } from "../lib/reviewLinks";
 import { regionTone } from "../lib/regionColors";
-import type { TheoryLinksFile } from "../lib/types";
+import type { TheoryLink, TheoryLinksFile } from "../lib/types";
 
 const props = defineProps<{
   file: TheoryLinksFile;
@@ -16,6 +20,8 @@ const emit = defineEmits<{
   "select-code": [payload: { path: string; line: number | null }];
   restore: [id: string];
   remove: [id: string];
+  review: [payload: { path: string; linkId: string }];
+  toggle: [id: string];
 }>();
 
 const overview = computed(() =>
@@ -28,6 +34,8 @@ const tab = ref<"theory" | "code" | "review">("theory");
 const CODE_LIMIT = 200;
 const review = computed(() => reviewBuckets(props.file));
 const pendingRemove = ref<string | null>(null);
+const contextMenu = ref<ContextMenuState | null>(null);
+const contextMenuLinkId = ref<string | null>(null);
 const reviewRows = computed(() => [
   ...review.value.muted.map((link) => ({ link, kind: "muted" as const })),
   ...review.value.loose.map((link) => ({ link, kind: "loose" as const })),
@@ -54,6 +62,126 @@ function pick(path: string, regionId: string | null) {
 function pickCode(path: string, line: number | null) {
   emit("select-code", { path, line });
 }
+
+function pointerAnchor(event: MouseEvent): { x: number; y: number } {
+  return { x: event.clientX, y: event.clientY };
+}
+
+function elementAnchor(element: HTMLElement): { x: number; y: number } {
+  const bounds = element.getBoundingClientRect();
+  return { x: bounds.left, y: bounds.bottom };
+}
+
+function isContextMenuKey(event: KeyboardEvent): boolean {
+  return event.key === "ContextMenu" || (event.shiftKey && event.key === "F10");
+}
+
+function reviewMenuItems(row: { link: TheoryLink; kind: "muted" | "loose" }): ContextMenuEntry[] {
+  return [
+    {
+      id: `overview:${row.link.id}:code`,
+      label: "打开代码",
+      select: () => pickCode(row.link.code.path, row.link.code.start),
+    },
+    {
+      id: `overview:${row.link.id}:review`,
+      label: "打开复核",
+      select: () => emit("review", {
+        path: row.link.theory.path,
+        linkId: row.link.id,
+      }),
+    },
+    { kind: "separator", id: `overview:${row.link.id}:separator` },
+    {
+      id: `overview:${row.link.id}:toggle`,
+      label: row.kind === "muted" ? "恢复提醒" : "忽略",
+      select: () => emit("toggle", row.link.id),
+    },
+    {
+      id: `overview:${row.link.id}:delete`,
+      label: pendingRemove.value === row.link.id ? "确认删除" : "删除",
+      danger: true,
+      select: () => {
+        if (pendingRemove.value === row.link.id) {
+          emit("remove", row.link.id);
+        } else {
+          pendingRemove.value = row.link.id;
+        }
+      },
+    },
+  ];
+}
+
+function openReviewContextMenu(
+  row: { link: TheoryLink; kind: "muted" | "loose" },
+  anchor: { x: number; y: number },
+  returnFocus: HTMLElement | null,
+): void {
+  contextMenuLinkId.value = row.link.id;
+  contextMenu.value = {
+    anchor,
+    items: reviewMenuItems(row),
+    returnFocus,
+    ariaLabel: `${row.link.code.path} 的关联操作`,
+  };
+}
+
+function onReviewContextMenu(
+  row: { link: TheoryLink; kind: "muted" | "loose" },
+  event: MouseEvent,
+): void {
+  if (event.target instanceof Element && event.target.closest("input, textarea, select, [contenteditable=true]")) {
+    return;
+  }
+  event.preventDefault();
+  event.stopPropagation();
+  const element = event.currentTarget as HTMLElement;
+  const focused = event.target instanceof Element
+    ? event.target.closest<HTMLElement>("button")
+    : null;
+  openReviewContextMenu(
+    row,
+    pointerAnchor(event),
+    focused ?? element.querySelector<HTMLElement>("button") ?? element,
+  );
+}
+
+function onReviewRowKeydown(
+  row: { link: TheoryLink; kind: "muted" | "loose" },
+  event: KeyboardEvent,
+): void {
+  if (
+    !isContextMenuKey(event) ||
+    event.defaultPrevented ||
+    (event.target instanceof Element && event.target.closest("input, textarea, select, [contenteditable=true]"))
+  ) {
+    return;
+  }
+  event.preventDefault();
+  const element = event.currentTarget as HTMLElement;
+  const focused = event.target instanceof Element
+    ? event.target.closest<HTMLElement>("button")
+    : null;
+  openReviewContextMenu(row, elementAnchor(element), focused ?? element.querySelector<HTMLElement>("button") ?? element);
+}
+
+function closeContextMenu(): void {
+  const linkId = contextMenuLinkId.value;
+  contextMenu.value = null;
+  contextMenuLinkId.value = null;
+  void nextTick(() => {
+    const row = [...document.querySelectorAll<HTMLElement>(".overview-review-item")]
+      .find((element) => element.dataset.reviewLinkId === linkId);
+    const target = row?.querySelector<HTMLElement>(".overview-review-row")
+      ?? document.querySelector<HTMLElement>(".overview-tab[aria-selected='true']");
+    target?.focus();
+  });
+}
+
+watch(tab, () => {
+  contextMenu.value = null;
+  contextMenuLinkId.value = null;
+});
 
 onMounted(() => {
   window.addEventListener("keydown", onKeydown);
@@ -237,6 +365,9 @@ onBeforeUnmount(() => {
               v-for="row in reviewRows"
               :key="row.link.id"
               class="overview-review-item"
+              :data-review-link-id="row.link.id"
+              @contextmenu="onReviewContextMenu(row, $event)"
+              @keydown="onReviewRowKeydown(row, $event)"
             >
               <button
                 class="overview-region overview-review-row"
@@ -298,6 +429,11 @@ onBeforeUnmount(() => {
       </section>
     </div>
   </Teleport>
+  <ContextMenu
+    v-if="contextMenu"
+    :state="contextMenu"
+    @close="closeContextMenu"
+  />
 </template>
 
 <style scoped>

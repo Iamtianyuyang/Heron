@@ -1,0 +1,316 @@
+import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
+import { nextTick, reactive } from "vue";
+import { afterEach, expect, it, vi } from "vitest";
+import TheoryPanel from "../TheoryPanel.vue";
+import { WorkspaceKey } from "../../composables/useWorkspace";
+import { NavigationKey } from "../../composables/useNavigation";
+import { BridgeKey } from "../../lib/bridge";
+import type { TheoryLink, TheoryRegion } from "../../lib/types";
+
+vi.mock("../../lib/monaco", () => ({ monaco: { editor: { getEditors: () => [] } } }));
+vi.stubGlobal("CSS", {});
+
+afterEach(() => {
+  localStorage.clear();
+  document.body.innerHTML = "";
+});
+
+const quote = { text: "Theory", prefix: "", suffix: "", ordinal: 1, hash: "sha256:0" };
+
+function region(): TheoryRegion {
+  return {
+    id: "reg_a", parentId: null, muted: false, color: 0,
+    theory: { path: "theory/a.md", heading: [], start: quote, end: quote },
+    kind: "definition", label: "Theory", summary: "", source: "user",
+    review: "confirmed", createdAt: "", updatedAt: "",
+  };
+}
+
+function link(muted = false): TheoryLink {
+  return {
+    id: "lnk_a", regionId: "reg_a", muted, role: "implements", note: "",
+    source: "user", review: "confirmed", createdAt: "", updatedAt: "",
+    theory: { path: "theory/a.md", heading: [], quote },
+    code: { path: "code/a.py", start: 1, end: 1, snippet: "target", hash: "sha256:1", language: null, symbol: null },
+  };
+}
+
+function makeView(options: { region?: boolean; muted?: boolean } = {}) {
+  return {
+    file: {
+      regions: options.region ? [region()] : [],
+      links: options.muted ? [link(true)] : [],
+      evidence: [],
+    },
+    hash: "hash-a",
+    exists: true,
+  };
+}
+
+interface MountOptions {
+  pdf?: boolean;
+  view?: ReturnType<typeof makeView>;
+  codeSelection?: { path: string; startLine: number; endLine: number; text: string } | null;
+}
+
+function mountPanel(options: MountOptions = {}) {
+  const view = options.view ?? makeView();
+  const state = reactive({
+    project: { root: "project-a", codeRoots: ["code"] },
+    theoryPath: options.pdf ? "theory/a.pdf" : "theory/a.md",
+    theoryFile: options.pdf
+      ? null
+      : { path: "theory/a.md", content: "# Theory\n\nThe target passage is selected." },
+    theoryBinary: options.pdf ? { path: "theory/a.pdf", base64: "" } : null,
+    theoryLoading: false,
+    theoryError: null,
+    theoryPaths: [options.pdf ? "theory/a.pdf" : "theory/a.md"],
+    tree: null,
+    file: options.codeSelection
+      ? { path: options.codeSelection.path, content: "target" }
+      : null,
+    selectedPath: options.codeSelection?.path ?? null,
+    activeLine: options.codeSelection?.startLine ?? 1,
+    codeSelection: options.codeSelection ?? null,
+  });
+  const navigation = { openCode: vi.fn(), codeJump: { value: null } };
+  const bridge = {
+    loadTheoryLinks: vi.fn().mockResolvedValue(view),
+    readProjectFile: vi.fn().mockResolvedValue({ content: "target" }),
+    saveTheoryLinks: vi.fn().mockResolvedValue(view),
+    copyText: vi.fn().mockResolvedValue(undefined),
+  };
+  const wrapper = mount(TheoryPanel, {
+    attachTo: document.body,
+    global: {
+      provide: {
+        [WorkspaceKey]: { state, setActiveLine: vi.fn() },
+        [NavigationKey]: navigation,
+        [BridgeKey]: bridge,
+      },
+      stubs: {
+        teleport: true,
+        AgentSessionKey: { template: "<div />" },
+        DocReader: {
+          props: ["html"],
+          template: '<article class="doc-markdown" v-html="html" />',
+          methods: { quoteResolves: () => true, setSelectedRegion: () => {} },
+        },
+        PdfReader: {
+          template: '<div class="pdf-pages">PDF target passage</div>',
+          methods: { quoteResolves: () => true, setSelectedRegion: () => {} },
+        },
+        AlignmentOverview: {
+          template: "<div />",
+        },
+        RegionPicker: {
+          props: ["regions"],
+          template: '<div class="region-picker-stub" />',
+        },
+        EvidencePreview: { template: "<div />" },
+      },
+    },
+  });
+  return { wrapper, state, bridge, navigation, view };
+}
+
+function setupOf(wrapper: VueWrapper) {
+  return (wrapper.vm.$ as unknown as { setupState: {
+    regionFormOpen: boolean;
+    regionForm: { label: string };
+    regionDraft: { quote: { text: string } } | null;
+    regionPickOpen: boolean;
+    pendingDelete: string | null;
+    openLinkReview: () => void;
+  } }).setupState;
+}
+
+function selectText(wrapper: VueWrapper, selector: string, text: string) {
+  const container = wrapper.get(selector).element;
+  const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT);
+  let node: Node | null = null;
+  while (walker.nextNode()) {
+    if (walker.currentNode.textContent?.includes(text)) {
+      node = walker.currentNode;
+      break;
+    }
+  }
+  if (!node) {
+    throw new Error(`text not found: ${text}`);
+  }
+  const start = node.textContent?.indexOf(text) ?? -1;
+  const range = document.createRange();
+  range.setStart(node, start);
+  range.setEnd(node, start + text.length);
+  Object.defineProperty(range, "getBoundingClientRect", {
+    value: () => new DOMRect(40, 50, 120, 20),
+  });
+  const selection = window.getSelection();
+  selection?.removeAllRanges();
+  selection?.addRange(range);
+  return container as HTMLElement;
+}
+
+async function settle() {
+  await nextTick();
+  await nextTick();
+  await flushPromises();
+}
+
+function menuItems(): HTMLElement[] {
+  return [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')];
+}
+
+function itemByLabel(label: string): HTMLElement {
+  const item = menuItems().find(
+    (candidate) => candidate.querySelector(".context-menu-label")?.textContent === label,
+  );
+  if (!item) {
+    throw new Error(`menu item not found: ${label}`);
+  }
+  return item;
+}
+
+function labels(): string[] {
+  return menuItems().map(
+    (item) => item.querySelector(".context-menu-label")?.textContent ?? "",
+  );
+}
+
+async function openContextMenu(element: HTMLElement) {
+  element.dispatchEvent(new MouseEvent("contextmenu", {
+    bubbles: true,
+    cancelable: true,
+    clientX: 40,
+    clientY: 50,
+  }));
+  await settle();
+}
+
+it("opens the selection menu without clearing the selection and disables linking without code", async () => {
+  const { wrapper, bridge } = mountPanel();
+  await settle();
+  const target = selectText(wrapper, ".doc-markdown", "target passage");
+  await openContextMenu(target);
+
+  expect(labels()).toEqual(["复制", "建区域", "关联代码"]);
+  expect(window.getSelection()?.toString()).toBe("target passage");
+  const linkCode = itemByLabel("关联代码");
+  expect(linkCode.getAttribute("aria-disabled")).toBe("true");
+  expect(
+    document.getElementById(linkCode.getAttribute("aria-describedby") ?? "")?.textContent,
+  ).toContain("先在源码中选择一段代码");
+
+  itemByLabel("复制").click();
+  await settle();
+  expect(bridge.copyText).toHaveBeenCalledWith("target passage");
+  expect(document.querySelector('[role="menu"]')).toBeNull();
+});
+
+it("creates a region from the selection menu with the existing inline card", async () => {
+  const { wrapper } = mountPanel();
+  await settle();
+  const target = selectText(wrapper, ".doc-markdown", "target passage");
+  await openContextMenu(target);
+  itemByLabel("建区域").click();
+  await settle();
+
+  const setup = setupOf(wrapper);
+  expect(setup.regionFormOpen).toBe(true);
+  expect(setup.regionForm.label).toBe("target passage");
+  expect(setup.regionDraft?.quote.text).toBe("target passage");
+});
+
+it("opens the existing region picker when linking a selection with a code selection", async () => {
+  const { wrapper } = mountPanel({
+    view: makeView({ region: true }),
+    codeSelection: { path: "code/a.py", startLine: 1, endLine: 1, text: "target" },
+  });
+  await settle();
+  const target = selectText(wrapper, ".doc-markdown", "target passage");
+  await openContextMenu(target);
+  itemByLabel("关联代码").click();
+  await settle();
+
+  expect(setupOf(wrapper).regionPickOpen).toBe(true);
+});
+
+it("opens the selection menu from a PDF text-layer selection", async () => {
+  const { wrapper } = mountPanel({ pdf: true });
+  await settle();
+  const target = selectText(wrapper, ".pdf-pages", "PDF target passage");
+  await openContextMenu(target);
+  expect(labels()).toEqual(["复制", "建区域", "关联代码"]);
+});
+
+it("opens the selection menu with Shift+F10 and restores focus on Escape", async () => {
+  const { wrapper } = mountPanel();
+  await settle();
+  const scroll = wrapper.get(".theory-scroll").element as HTMLElement;
+  scroll.focus();
+  selectText(wrapper, ".doc-markdown", "target passage");
+  scroll.dispatchEvent(new KeyboardEvent("keydown", {
+    key: "F10",
+    shiftKey: true,
+    bubbles: true,
+    cancelable: true,
+  }));
+  await settle();
+  expect(document.querySelector('[role="menu"]')).not.toBeNull();
+  const menu = document.querySelector<HTMLElement>('[role="menu"]')!;
+  menu.dispatchEvent(new KeyboardEvent("keydown", {
+    key: "Escape",
+    bubbles: true,
+    cancelable: true,
+  }));
+  await settle();
+  expect(document.querySelector('[role="menu"]')).toBeNull();
+  expect(document.activeElement).toBe(scroll);
+});
+
+it("opens a review-row menu and requires confirmation before deleting", async () => {
+  const { wrapper, bridge } = mountPanel({ view: makeView({ region: true, muted: true }) });
+  await settle();
+  setupOf(wrapper).openLinkReview();
+  await settle();
+  const row = wrapper.get('[data-review-link-id="lnk_a"]');
+  await openContextMenu(row.element as HTMLElement);
+  expect(labels()).toEqual(["打开代码", "打开复核", "恢复提醒", "删除"]);
+
+  itemByLabel("删除").click();
+  await settle();
+  expect(bridge.saveTheoryLinks).not.toHaveBeenCalled();
+  expect(setupOf(wrapper).pendingDelete).toBe("lnk_a");
+  const currentRow = wrapper.get('[data-review-link-id="lnk_a"]');
+  expect(currentRow.text()).toContain("确认删除");
+
+  await currentRow.get("button.is-danger").trigger("click");
+  await settle();
+  expect(bridge.saveTheoryLinks).toHaveBeenCalledTimes(1);
+  expect((bridge.saveTheoryLinks.mock.calls[0][0] as { links: TheoryLink[] }).links).toHaveLength(0);
+});
+
+it("routes review-row menu actions through the existing code, review, and mute flows", async () => {
+  const { wrapper, bridge, navigation } = mountPanel({
+    view: makeView({ region: true, muted: true }),
+  });
+  await settle();
+  setupOf(wrapper).openLinkReview();
+  await settle();
+
+  await openContextMenu(wrapper.get('[data-review-link-id="lnk_a"]').element as HTMLElement);
+  itemByLabel("打开代码").click();
+  await settle();
+  expect(navigation.openCode).toHaveBeenCalledWith("code/a.py");
+
+  await openContextMenu(wrapper.get('[data-review-link-id="lnk_a"]').element as HTMLElement);
+  itemByLabel("打开复核").click();
+  await settle();
+  expect(document.activeElement).toBe(wrapper.get(".doc-review-drawer").element);
+
+  await openContextMenu(wrapper.get('[data-review-link-id="lnk_a"]').element as HTMLElement);
+  itemByLabel("恢复提醒").click();
+  await settle();
+  expect(bridge.saveTheoryLinks).toHaveBeenCalledTimes(1);
+  expect((bridge.saveTheoryLinks.mock.calls[0][0] as { links: TheoryLink[] }).links[0].muted).toBe(false);
+});

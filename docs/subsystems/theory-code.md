@@ -159,6 +159,18 @@ code chips changed from 7 to 8 段关联 while the footer showed 1 处代码 und
 反向采样. Escape closed a reopened picker. In a later run, ArrowDown twice plus
 Enter selected 前向加噪与终点近似 with the same persisted link and notice.
 
+Right-clicking a selection in a Markdown or PDF text layer opens a shared
+context menu with 复制, 建区域, and 关联代码. The selected range stays active
+while the menu has focus. 建区域 reuses the inline region card and its prefilled
+quote; 关联代码 reuses the code-first region picker and is disabled with an
+explanation until code is selected. Right-clicking an association row in the
+overview review tab or the document review drawer offers 打开代码, 打开复核,
+忽略/恢复提醒, and 删除. Delete writes nothing on the first choice: it sets the
+existing pending-delete state, and only the subsequent 确认删除 removes the link.
+Shift+F10 and the Menu key open the same menus for a focused row or selection;
+Escape, arrows, viewport clamping, and focus restoration come from the shared
+[ContextMenu](../../frontend/src/components/ContextMenu.vue).
+
 ## Merging regions
 
 The edit card adds 合并: a select of the current document's other regions (the
