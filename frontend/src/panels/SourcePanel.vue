@@ -22,6 +22,7 @@ import {
 } from "../lib/editorLayout";
 import { readEditorView, writeEditorView } from "../lib/editorSession";
 import { regionTone } from "../lib/regionColors";
+import { resolveCodeRange } from "../lib/codeAnchors";
 import type { CodeAnchor, TheoryLinksView } from "../lib/types";
 import { basename, languageLabel } from "../lib/files";
 import TheoryPanel from "./TheoryPanel.vue";
@@ -115,6 +116,7 @@ const selectionLabel = computed(() => {
 
 const codeMarks = computed(() => {
   const path = workspace.state.file?.path;
+  const content = workspace.state.file?.content;
   const view = linksView.value;
   if (!path || !view) {
     return [];
@@ -125,12 +127,14 @@ const codeMarks = computed(() => {
   return view.file.links
     .filter((link) => !link.muted && link.code.path === path)
     .map((link) => {
+      const range = content === undefined ? null : resolveCodeRange(content, link.code);
+      const located = range && range.status !== "stale" ? range : link.code;
       const region = link.regionId ? regions.get(link.regionId) : undefined;
       return {
         id: link.id,
         path: link.code.path,
-        start: link.code.start,
-        end: link.code.end,
+        start: located.start,
+        end: located.end,
         tone: regionTone(region?.id ?? link.regionId ?? link.id, region?.color ?? null),
       };
     });

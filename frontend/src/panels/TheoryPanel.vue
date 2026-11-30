@@ -54,6 +54,7 @@ import {
   resolveQuoteLoose,
   type TheorySelection,
 } from "../lib/theoryAnchors";
+import { resolveCodeRange } from "../lib/codeAnchors";
 import { regionTone } from "../lib/regionColors";
 import {
   codeAssociations,
@@ -1019,12 +1020,28 @@ function regionTitle(region: TheoryRegion): string {
     : `${region.label}：尚未绑定代码`;
 }
 
-function openRegistryLink(link: TheoryLink) {
+async function openRegistryLink(link: TheoryLink) {
   if (linkStatus(link) === "missing") {
     linkNotice.value = `关联代码不存在：${link.code.path}`;
     return;
   }
-  openCode(link.code.path, link.code.start);
+  let line = link.code.start;
+  try {
+    const file = await bridge.readProjectFile(link.code.path);
+    const resolved = resolveCodeRange(file.content, link.code);
+    if (resolved.status === "stale") {
+      linkNotice.value = "关联代码已变化，无法定位原区间；请在复核中重新绑定。";
+      return;
+    }
+    if (resolved.status === "moved") {
+      line = resolved.start;
+      linkNotice.value = `关联代码已移动：L${link.code.start}–L${link.code.end} → L${resolved.start}–L${resolved.end}`;
+    }
+  } catch (cause) {
+    linkNotice.value = errorMessage(cause);
+    return;
+  }
+  openCode(link.code.path, line);
 }
 
 const colorPicker = ref<string | null>(null);

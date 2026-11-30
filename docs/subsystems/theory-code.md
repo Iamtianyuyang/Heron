@@ -312,11 +312,15 @@ a missing document or an ambiguous match is `missing`.
 both boundaries resolve, `stale` when they no longer match, and `missing` when the
 document is gone. Nesting is validated when writing and when boundaries move.
 
-**Code.** With a project symbol index, resolve `symbol`. If the symbol exists but
-the stored range hash differs, search for `snippet` inside the symbol; a unique
-match updates the display range in memory and stays `linked`. If the symbol is
-gone, use the stored range hash. A unique snippet match elsewhere in the file is
-`stale` (moved); no match is `missing`.
+**Code.** The frontend resolves a code anchor against the file text
+(`resolveCodeRange` in [codeAnchors.ts](../../frontend/src/lib/codeAnchors.ts)).
+If the stored range's text still equals the snippet, the range is `exact`.
+Otherwise a unique snippet match elsewhere in the file yields `moved` and the
+new start/end lines; an ambiguous or missing snippet is `stale`, never guessed.
+Code marks and link jumps use the resolved range, and a moved jump reports the
+old and new lines in the notice. Symbol-level re-location through the index is
+still planned; `missing` continues to mean the file is absent from a complete
+project tree.
 
 **Combining.** Both sides linked is `linked`; any side stale is `stale`; any side
 missing is `missing`. The UI receives the state and reason per side, never a single
@@ -492,6 +496,10 @@ Real Linux desktop checks (2026-11-30, isolated DDPM project):
 - On a project with 9 unbound regions, 全部找实现 proposed 8 candidates (1
   region had none); 全部采纳 wrote 8 links in one save, the code header showed
   `8 段关联`, and the footer chips showed the bound counts.
+- After inserting three lines at the top of `code/ddpm.py` outside Heron,
+  clicking a chip stored at L44–L51 showed `关联代码已移动：L44–L51 →
+  L47–L52`, jumped to L47, and the relocated marks appeared over the new
+  lines.
 
 Still planned:
 
