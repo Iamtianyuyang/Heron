@@ -1,3 +1,4 @@
+import { nextTick } from "vue";
 import { afterEach, describe, expect, it } from "vitest";
 import { enableAutoUnmount, mount } from "@vue/test-utils";
 import AlignmentOverview from "../AlignmentOverview.vue";
@@ -35,6 +36,73 @@ const file: TheoryLinksFile = {
   links: [],
   evidence: [],
 };
+
+function reviewFile(): TheoryLinksFile {
+  return {
+    ...file,
+    links: [
+      {
+        id: "lnk_muted",
+        regionId: "reg_train",
+        role: "implements",
+        theory: { path: "theory/ddpm.md", heading: [], quote: quote("被忽略的段落") },
+        code: { path: "code/a.py", symbol: null, language: "python", start: 3, end: 4, snippet: "", hash: "sha256:1" },
+        note: "", source: "user", review: "confirmed", muted: true, createdAt: "", updatedAt: "",
+      },
+      {
+        id: "lnk_loose",
+        regionId: null,
+        role: "implements",
+        theory: { path: "theory/ddpm.md", heading: [], quote: quote("没有区域的段落") },
+        code: { path: "code/b.py", symbol: null, language: "python", start: 7, end: 8, snippet: "", hash: "sha256:2" },
+        note: "", source: "user", review: "confirmed", muted: false, createdAt: "", updatedAt: "",
+      },
+    ],
+  };
+}
+
+function mountReview() {
+  return mount(AlignmentOverview, {
+    attachTo: document.body,
+    props: { file: reviewFile(), paths: ["theory/ddpm.md"] },
+    global: { stubs: { teleport: true } },
+  });
+}
+
+async function settle() {
+  await nextTick();
+  await nextTick();
+}
+
+function menuItems(): HTMLElement[] {
+  return [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')];
+}
+
+function itemByLabel(label: string): HTMLElement {
+  const item = menuItems().find(
+    (candidate) => candidate.querySelector(".context-menu-label")?.textContent === label,
+  );
+  if (!item) {
+    throw new Error(`menu item not found: ${label}`);
+  }
+  return item;
+}
+
+function labels(): string[] {
+  return menuItems().map(
+    (item) => item.querySelector(".context-menu-label")?.textContent ?? "",
+  );
+}
+
+async function openContextMenu(element: HTMLElement) {
+  element.dispatchEvent(new MouseEvent("contextmenu", {
+    bubbles: true,
+    cancelable: true,
+    clientX: 40,
+    clientY: 50,
+  }));
+  await settle();
+}
 
 function mountOverview() {
   return mount(AlignmentOverview, {
@@ -145,6 +213,72 @@ describe("AlignmentOverview", () => {
     expect(wrapper.emitted("select")?.[1]).toEqual([
       { path: "theory/other.md", regionId: null },
     ]);
+  });
+
+  it("opens association actions from the review row context menu", async () => {
+    const wrapper = mountReview();
+    await wrapper.findAll(".overview-tab")[2].trigger("click");
+    const row = wrapper.findAll(".overview-review-item")[0];
+    await openContextMenu(row.element as HTMLElement);
+    expect(labels()).toEqual(["打开代码", "打开复核", "恢复提醒", "删除"]);
+
+    itemByLabel("打开代码").click();
+    await settle();
+    expect(wrapper.emitted("select-code")?.[0]).toEqual([
+      { path: "code/a.py", line: 3 },
+    ]);
+
+    await openContextMenu(row.element as HTMLElement);
+    itemByLabel("打开复核").click();
+    await settle();
+    expect(wrapper.emitted("review")?.[0]).toEqual([
+      { path: "theory/ddpm.md", linkId: "lnk_muted" },
+    ]);
+
+    await openContextMenu(row.element as HTMLElement);
+    itemByLabel("恢复提醒").click();
+    await settle();
+    expect(wrapper.emitted("toggle")?.[0]).toEqual(["lnk_muted"]);
+  });
+
+  it("keeps the existing two-step delete for a loose association", async () => {
+    const wrapper = mountReview();
+    await wrapper.findAll(".overview-tab")[2].trigger("click");
+    const row = wrapper.findAll(".overview-review-item")[1];
+    await openContextMenu(row.element as HTMLElement);
+    itemByLabel("删除").click();
+    await settle();
+    expect(wrapper.emitted("remove")).toBeUndefined();
+    const currentRow = wrapper.findAll(".overview-review-item")[1];
+    expect(currentRow.text()).toContain("确认删除");
+
+    await currentRow.get(".overview-review-action.is-danger").trigger("click");
+    expect(wrapper.emitted("remove")?.[0]).toEqual(["lnk_loose"]);
+  });
+
+  it("opens a row menu with Shift+F10 and restores row focus on Escape", async () => {
+    const wrapper = mountReview();
+    await wrapper.findAll(".overview-tab")[2].trigger("click");
+    const row = wrapper.findAll(".overview-review-row")[0].element as HTMLElement;
+    row.focus();
+    expect(document.activeElement).toBe(row);
+    row.dispatchEvent(new KeyboardEvent("keydown", {
+      key: "F10",
+      shiftKey: true,
+      bubbles: true,
+      cancelable: true,
+    }));
+    await settle();
+    expect(labels()).toEqual(["打开代码", "打开复核", "恢复提醒", "删除"]);
+    const menu = document.querySelector<HTMLElement>('[role="menu"]')!;
+    menu.dispatchEvent(new KeyboardEvent("keydown", {
+      key: "Escape",
+      bubbles: true,
+      cancelable: true,
+    }));
+    await settle();
+    expect(document.querySelector('[role="menu"]')).toBeNull();
+    expect(document.activeElement).toBe(wrapper.findAll(".overview-review-row")[0].element);
   });
 
   it("closes on Escape and on the backdrop", async () => {

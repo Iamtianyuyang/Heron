@@ -14,6 +14,10 @@ import {
   ref,
   watch,
 } from "vue";
+import ContextMenu, {
+  type ContextMenuEntry,
+  type ContextMenuState,
+} from "../components/ContextMenu.vue";
 import DocReader from "../components/DocReader.vue";
 import AlignmentOverview from "../components/AlignmentOverview.vue";
 import EvidencePreview from "../components/EvidencePreview.vue";
@@ -64,6 +68,7 @@ import type {
   TheoryRegion,
 } from "../lib/types";
 import {
+  captureQuote,
   captureRegionAnchors,
   findTextRanges,
   quoteHash,
@@ -111,6 +116,8 @@ let findTimer = 0;
 const regionMenuOpen = ref(false);
 const overviewOpen = ref(false);
 const regionPickOpen = ref(false);
+const contextMenu = ref<ContextMenuState | null>(null);
+const contextMenuLinkId = ref<string | null>(null);
 const regionMenuTrigger = ref<HTMLButtonElement | null>(null);
 
 async function splitSelectedRegion() {
@@ -342,10 +349,11 @@ let linksRoot: string | null = null;
 let projectGeneration = 0;
 let linksGeneration = 0;
 let partitionRequest = 0;
-const loadedRegistryGenerations = new WeakMap<TheoryLinksView, number>();
+let currentLinksGeneration = 0;
+let skipContextFocus = false;
 watch(() => workspace.state.project?.root, () => { projectGeneration++; }, { flush: "sync" });
 function currentLinks(view: TheoryLinksView | null, generation: number): boolean {
-  return !!view && view === linksView.value && linksRoot === workspace.state.project?.root && generation === projectGeneration && loadedRegistryGenerations.get(view) === linksGeneration;
+  return !!view && view === linksView.value && linksRoot === workspace.state.project?.root && generation === projectGeneration && currentLinksGeneration === linksGeneration;
 }
 const linksError = ref<string | null>(null);
 const theorySelection = ref<TheorySelection | null>(null);
@@ -475,7 +483,7 @@ async function refreshLinks() {
     const view = await load();
     if (request === linksGeneration && generation === projectGeneration && root === workspace.state.project?.root) {
       linksRoot = root;
-      loadedRegistryGenerations.set(view, request);
+      currentLinksGeneration = request;
       linksView.value = view;
       linksError.value = null;
     }
@@ -558,7 +566,7 @@ async function persistFile(
     }
     const request = ++linksGeneration;
     linksRoot = root;
-    loadedRegistryGenerations.set(saved, request);
+    currentLinksGeneration = request;
     linksView.value = saved;
     if (recordUndo) {
       undoStack.value = pushUndo(undoStack.value, view.file);
@@ -1703,6 +1711,295 @@ async function createLinkForRegion(region: TheoryRegion) {
   linkNotice.value = ok
     ? `已关联 ${selection.path} → ${region.label}`
     : (linksError.value ?? "保存失败。");
+}
+
+function pointerAnchor(event: MouseEvent): { x: number; y: number } {
+  return { x: event.clientX, y: event.clientY };
+}
+
+function elementAnchor(element: HTMLElement): { x: number; y: number } {
+  const bounds = element.getBoundingClientRect();
+  return { x: bounds.left, y: bounds.bottom };
+}
+
+function isContextMenuKey(event: KeyboardEvent): boolean {
+  return event.key === "ContextMenu" || (event.shiftKey && event.key === "F10");
+}
+
+function isTextEditingTarget(target: EventTarget | null): boolean {
+  return target instanceof Element && Boolean(
+    target.closest("input, textarea, select, [contenteditable=true]"),
+  );
+}
+
+function currentTheorySelection(): {
+  selection: TheorySelection;
+  range: Range;
+} | null {
+  const container = documentContainer();
+  const selection = window.getSelection();
+  if (
+    !container ||
+    !selection ||
+    selection.rangeCount === 0 ||
+    selection.isCollapsed
+  ) {
+    return null;
+  }
+  const range = selection.getRangeAt(0);
+  if (!container.contains(range.commonAncestorContainer)) {
+    return null;
+  }
+  const quote = captureQuote(container, range);
+  const anchors = captureRegionAnchors(container, range);
+  return quote && anchors
+    ? { selection: { quote, start: anchors.start, end: anchors.end }, range }
+    : null;
+}
+
+async function copyTheorySelection() {
+  const text = theorySelection.value?.quote.text ?? "";
+  const copy = bridge.copyText;
+  if (!text) {
+    return;
+  }
+  if (!copy) {
+    linkNotice.value = "当前环境不支持复制。";
+    return;
+  }
+  try {
+    await copy(text);
+    linkNotice.value = "已复制选区文字。";
+  } catch (cause) {
+    linkNotice.value = `复制失败：${errorMessage(cause)}`;
+  }
+}
+
+function selectionMenuItems(): ContextMenuEntry[] {
+  const codeSelected = Boolean(workspace.state.codeSelection?.text.trim());
+  const regionReason = !linksView.value
+    ? (linksError.value ?? "关联文件尚未加载。")
+    : saving.value
+      ? "正在保存关联"
+      : undefined;
+  const linkReason = !codeSelected
+    ? "先在源码中选择一段代码"
+    : !linksView.value
+      ? (linksError.value ?? "关联文件尚未加载。")
+      : saving.value
+        ? "正在保存关联"
+        : undefined;
+  return [
+    {
+      id: "selection:copy",
+      label: "复制",
+      disabledReason: bridge.copyText ? undefined : "当前环境不支持复制",
+      select: copyTheorySelection,
+    },
+    {
+      id: "selection:region",
+      label: "建区域",
+      disabledReason: regionReason,
+      select: openRegionForm,
+    },
+    {
+      id: "selection:link",
+      label: "关联代码",
+      disabledReason: linkReason,
+      select: createLink,
+    },
+  ];
+}
+
+function openSelectionContextMenu(
+  current: { selection: TheorySelection; range: Range },
+  anchor: { x: number; y: number },
+): void {
+  theorySelection.value = current.selection;
+  placeSelectionBar();
+  const preserved = current.range.cloneRange();
+  contextMenuLinkId.value = null;
+  skipContextFocus = false;
+  contextMenu.value = {
+    anchor,
+    items: selectionMenuItems(),
+    returnFocus: scrollEl.value,
+    ariaLabel: "选区操作",
+    restoreSelection: () => {
+      const selection = window.getSelection();
+      selection?.removeAllRanges();
+      selection?.addRange(preserved);
+    },
+  };
+}
+
+function onTheoryContextMenu(event: MouseEvent): void {
+  const current = currentTheorySelection();
+  if (!current) {
+    return;
+  }
+  event.preventDefault();
+  event.stopPropagation();
+  openSelectionContextMenu(current, pointerAnchor(event));
+}
+
+function reviewLinkMenuItems(link: TheoryLink): ContextMenuEntry[] {
+  const disabledReason = saving.value ? "正在保存关联" : undefined;
+  return [
+    {
+      id: `review:${link.id}:code`,
+      label: "打开代码",
+      select: () => openRegistryLink(link),
+    },
+    {
+      id: `review:${link.id}:review`,
+      label: "打开复核",
+      select: focusReviewDrawer,
+    },
+    { kind: "separator", id: `review:${link.id}:separator` },
+    {
+      id: `review:${link.id}:toggle`,
+      label: link.muted ? "恢复提醒" : "忽略",
+      disabledReason,
+      select: () => toggleLinkMute(link),
+    },
+    {
+      id: `review:${link.id}:delete`,
+      label: pendingDelete.value === link.id ? "确认删除" : "删除",
+      danger: true,
+      disabledReason,
+      select: () => requestLinkDelete(link),
+    },
+  ];
+}
+
+function openReviewLinkContextMenu(
+  link: TheoryLink,
+  anchor: { x: number; y: number },
+  returnFocus: HTMLElement | null,
+): void {
+  contextMenuLinkId.value = link.id;
+  skipContextFocus = false;
+  contextMenu.value = {
+    anchor,
+    items: reviewLinkMenuItems(link),
+    returnFocus,
+    ariaLabel: `${link.code.path} 的关联操作`,
+  };
+}
+
+function onReviewLinkContextMenu(link: TheoryLink, event: MouseEvent): void {
+  if (isTextEditingTarget(event.target)) {
+    return;
+  }
+  event.preventDefault();
+  event.stopPropagation();
+  const row = event.currentTarget as HTMLElement;
+  const focused = event.target instanceof Element
+    ? event.target.closest<HTMLElement>("button")
+    : null;
+  openReviewLinkContextMenu(
+    link,
+    pointerAnchor(event),
+    focused ?? row.querySelector<HTMLElement>("button") ?? row,
+  );
+}
+
+function closeTheoryContextMenu(): void {
+  const menu = contextMenu.value;
+  const linkId = contextMenuLinkId.value;
+  const skipFocus = skipContextFocus;
+  skipContextFocus = false;
+  contextMenu.value = null;
+  contextMenuLinkId.value = null;
+  void nextTick(() => {
+    if (skipFocus) {
+      return;
+    }
+    if (linkId) {
+      const row = [...document.querySelectorAll<HTMLElement>("[data-review-link-id]")]
+        .find((element) => element.dataset.reviewLinkId === linkId);
+      const target = row?.querySelector<HTMLElement>("button");
+      if (target) {
+        target.focus();
+      } else {
+        reviewDrawer.value?.focus();
+      }
+      return;
+    }
+    if (regionFormOpen.value) {
+      regionNameInput.value?.focus();
+      return;
+    }
+    if (!regionPickOpen.value) {
+      menu?.returnFocus?.focus();
+      menu?.restoreSelection?.();
+    }
+  });
+}
+
+function focusReviewDrawer(): void {
+  skipContextFocus = true;
+  reviewOpen.value = true;
+  void nextTick(() => reviewDrawer.value?.focus());
+}
+
+function requestLinkDelete(link: TheoryLink): void {
+  if (pendingDelete.value === link.id) {
+    void deleteLink(link);
+    return;
+  }
+  pendingDelete.value = link.id;
+  linkNotice.value = "再次选择“确认删除”以删除这条关联。";
+}
+
+function onTheoryPanelKeydown(event: KeyboardEvent): void {
+  if (!isContextMenuKey(event) || event.defaultPrevented || isTextEditingTarget(event.target)) {
+    return;
+  }
+  const target = event.target instanceof Element ? event.target : null;
+  const row = target?.closest<HTMLElement>("[data-review-link-id]");
+  if (row) {
+    const id = row.dataset.reviewLinkId;
+    const link = linksView.value?.file.links.find((item) => item.id === id);
+    if (link) {
+      event.preventDefault();
+      openReviewLinkContextMenu(
+        link,
+        elementAnchor(row),
+        target?.closest<HTMLElement>("button") ?? row.querySelector<HTMLElement>("button") ?? row,
+      );
+    }
+    return;
+  }
+  if (!scrollEl.value?.contains(event.target as Node)) {
+    return;
+  }
+  const current = currentTheorySelection();
+  if (!current) {
+    return;
+  }
+  event.preventDefault();
+  const bounds = current.range.getBoundingClientRect();
+  const anchor = bounds.width || bounds.height
+    ? { x: bounds.left, y: bounds.bottom }
+    : elementAnchor(scrollEl.value);
+  openSelectionContextMenu(current, anchor);
+}
+
+function onOverviewReviewLink(payload: { path: string; linkId: string }): void {
+  overviewOpen.value = false;
+  if (payload.path && payload.path !== workspace.state.theoryPath) {
+    workspace.selectTheory(payload.path);
+  }
+  openLinkReview();
+}
+
+function onOverviewToggleLink(id: string) {
+  const link = linksView.value?.file.links.find((item) => item.id === id);
+  if (link) {
+    void toggleLinkMute(link);
+  }
 }
 
 function regionLinks(region: TheoryRegion) {
@@ -2876,6 +3173,7 @@ onBeforeUnmount(() => {
 <template>
   <div
   class="panel theory-panel"
+  @keydown="onTheoryPanelKeydown"
   @keydown.esc="
     tocOpen = false;
     regionMenuOpen = false;
@@ -3170,6 +3468,7 @@ onBeforeUnmount(() => {
       tabindex="0"
       aria-label="文档正文"
       @scroll.passive="onPanelScroll"
+      @contextmenu="onTheoryContextMenu"
     >
       <p
         v-if="workspace.state.theoryPaths.length === 0"
@@ -3753,6 +4052,8 @@ onBeforeUnmount(() => {
     @select-code="onOverviewSelectCode"
     @restore="restoreOverviewLink"
     @remove="removeOverviewLink"
+    @review="onOverviewReviewLink"
+    @toggle="onOverviewToggleLink"
   />
 
   <EvidencePreview
@@ -3918,7 +4219,13 @@ onBeforeUnmount(() => {
           重绑前，请在正文或源码中选中新位置，再打开复核。
         </p>
         <ul class="review-list">
-          <li v-for="link in reviewLinks" :key="link.id" class="review-item">
+          <li
+            v-for="link in reviewLinks"
+            :key="link.id"
+            class="review-item"
+            :data-review-link-id="link.id"
+            @contextmenu="onReviewLinkContextMenu(link, $event)"
+          >
             <div class="review-meta">
               <span>{{ linkTitle(link) }}</span>
               <span v-if="link.muted">已忽略</span>
@@ -3982,6 +4289,8 @@ onBeforeUnmount(() => {
             v-for="link in registryLinks"
             :key="`all:${link.id}`"
             class="review-item"
+            :data-review-link-id="link.id"
+            @contextmenu="onReviewLinkContextMenu(link, $event)"
           >
             <div class="review-meta">
               <span>{{ linkedRegion(link)?.label ?? link.theory.quote.text }}</span>
@@ -4084,7 +4393,7 @@ onBeforeUnmount(() => {
   </section>
 
   <div
-    v-if="selectionBar && theorySelection && !regionFormOpen"
+    v-if="selectionBar && theorySelection && !regionFormOpen && !contextMenu"
     class="selection-bar"
     :style="{ left: `${selectionBar.left}px`, top: `${selectionBar.top}px` }"
     role="toolbar"
@@ -4122,6 +4431,12 @@ onBeforeUnmount(() => {
       问原理
     </button>
   </div>
+
+  <ContextMenu
+    v-if="contextMenu"
+    :state="contextMenu"
+    @close="closeTheoryContextMenu"
+  />
 </template>
 
 <style scoped>

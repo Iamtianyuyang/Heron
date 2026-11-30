@@ -16,6 +16,7 @@ export interface ContextMenuState {
   items: ContextMenuEntry[];
   returnFocus: HTMLElement | null;
   ariaLabel: string;
+  restoreSelection?: () => void;
 }
 </script>
 
@@ -118,6 +119,7 @@ function openNow(): void {
   void nextTick(() => {
     focusFirstAction();
     placeMenu();
+    props.state.restoreSelection?.();
   });
 }
 
@@ -131,6 +133,7 @@ function close(restoreFocus: boolean): void {
     if (target?.isConnected) {
       target.focus();
     }
+    props.state.restoreSelection?.();
   }
   emit("close");
 }
