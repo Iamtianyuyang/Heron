@@ -4,7 +4,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::paths::is_safe_relative;
 
-pub const LINKS_SCHEMA: u32 = 1;
+pub const LINKS_SCHEMA: u32 = 2;
+pub const LINKS_SCHEMA_V1: u32 = 1;
 pub const LINKS_PATH: &str = "theory/links.yaml";
 const MAX_QUOTE_TEXT: usize = 8192;
 const MAX_CONTEXT: usize = 256;
@@ -23,6 +24,8 @@ pub struct LinksFile {
     pub regions: Vec<Region>,
     #[serde(default)]
     pub links: Vec<Link>,
+    #[serde(default)]
+    pub evidence: Vec<Evidence>,
 }
 
 impl Default for LinksFile {
@@ -31,6 +34,7 @@ impl Default for LinksFile {
             schema: LINKS_SCHEMA,
             regions: Vec::new(),
             links: Vec::new(),
+            evidence: Vec::new(),
         }
     }
 }
@@ -90,6 +94,22 @@ pub struct Link {
     pub created_at: String,
     #[serde(default)]
     pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Evidence {
+    pub id: String,
+    #[serde(default)]
+    pub link_id: Option<String>,
+    #[serde(default)]
+    pub region_id: Option<String>,
+    /// Project-relative path to an experiment artifact or output file.
+    pub path: String,
+    #[serde(default)]
+    pub note: String,
+    #[serde(default)]
+    pub created_at: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, specta::Type, PartialEq, Eq)]
@@ -196,6 +216,9 @@ impl LinksFile {
                 .then_with(|| left.theory.start.text.cmp(&right.theory.start.text))
                 .then_with(|| left.id.cmp(&right.id))
         });
+        self.evidence.sort_by(|left, right| {
+            left.path.cmp(&right.path).then_with(|| left.id.cmp(&right.id))
+        });
         self.links.sort_by(|left, right| {
             left.theory
                 .path
@@ -208,13 +231,19 @@ impl LinksFile {
     }
 
     pub fn validate(&self) -> Result<(), String> {
-        if self.schema != LINKS_SCHEMA {
+        if self.schema != LINKS_SCHEMA && self.schema != LINKS_SCHEMA_V1 {
             return Err(format!(
                 "unsupported theory/links.yaml schema {}, expected {LINKS_SCHEMA}",
                 self.schema
             ));
         }
-        if self.regions.len() > 10_000 || self.links.len() > 100_000 {
+        if self.schema == LINKS_SCHEMA_V1 && !self.evidence.is_empty() {
+            return Err("schema 1 cannot carry evidence entries".to_string());
+        }
+        if self.regions.len() > 10_000
+            || self.links.len() > 100_000
+            || self.evidence.len() > 10_000
+        {
             return Err("theory/links.yaml is too large".to_string());
         }
         let mut region_ids = HashSet::new();
@@ -305,14 +334,54 @@ impl LinksFile {
                 return Err(format!("duplicate association `{}`", link.id));
             }
         }
+
+        let mut evidence_ids = HashSet::new();
+        for evidence in &self.evidence {
+            if !valid_id(&evidence.id) {
+                return Err(format!("invalid evidence id `{}`", evidence.id));
+            }
+            if !evidence_ids.insert(evidence.id.as_str()) {
+                return Err(format!("duplicate evidence id `{}`", evidence.id));
+            }
+            if evidence.link_id.is_none() && evidence.region_id.is_none() {
+                return Err(format!(
+                    "evidence `{}` must reference a link or a region",
+                    evidence.id
+                ));
+            }
+            if let Some(link_id) = &evidence.link_id {
+                if !link_ids.contains(link_id.as_str()) {
+                    return Err(format!(
+                        "evidence `{}` references missing link `{link_id}`",
+                        evidence.id
+                    ));
+                }
+            }
+            if let Some(region_id) = &evidence.region_id {
+                if !region_ids.contains(region_id.as_str()) {
+                    return Err(format!(
+                        "evidence `{}` references missing region `{region_id}`",
+                        evidence.id
+                    ));
+                }
+            }
+            if !is_safe_relative(&evidence.path) {
+                return Err(format!("evidence `{}` has an invalid path", evidence.id));
+            }
+            validate_text("evidence note", &evidence.note, MAX_NOTE)?;
+        }
         Ok(())
     }
 }
 
 pub fn parse_links(text: &str) -> Result<LinksFile, String> {
-    let file: LinksFile = serde_norway::from_str(text)
+    let mut file: LinksFile = serde_norway::from_str(text)
         .map_err(|error| format!("invalid theory/links.yaml: {error}"))?;
     file.validate()?;
+    if file.schema == LINKS_SCHEMA_V1 {
+        // Upgrade in memory so the next save writes the current schema.
+        file.schema = LINKS_SCHEMA;
+    }
     Ok(file)
 }
 
@@ -488,9 +557,61 @@ links:
     }
 
     #[test]
+    fn upgrades_schema_one_and_round_trips_evidence() {
+        let mut file = parse_links(YAML).unwrap();
+        assert_eq!(file.schema, LINKS_SCHEMA);
+        file.evidence.push(Evidence {
+            id: "ev_one".to_string(),
+            link_id: Some("lnk_one".to_string()),
+            region_id: None,
+            path: "experiments/artifacts/loss.png".to_string(),
+            note: "training loss".to_string(),
+            created_at: String::new(),
+        });
+        let text = links_yaml(&file).unwrap();
+        assert!(text.contains("schema: 2"));
+        assert!(text.contains("experiments/artifacts/loss.png"));
+        let reparsed = parse_links(&text).unwrap();
+        assert_eq!(reparsed.evidence, file.evidence);
+    }
+
+    #[test]
+    fn rejects_invalid_evidence_entries() {
+        let mut file = parse_links(YAML).unwrap();
+        file.evidence.push(Evidence {
+            id: "ev_one".to_string(),
+            link_id: Some("lnk_one".to_string()),
+            region_id: None,
+            path: "experiments/loss.png".to_string(),
+            note: String::new(),
+            created_at: String::new(),
+        });
+        file.schema = LINKS_SCHEMA_V1;
+        assert!(file.validate().is_err(), "schema 1 must not carry evidence");
+
+        file.schema = LINKS_SCHEMA;
+        file.evidence[0].link_id = None;
+        file.evidence[0].region_id = None;
+        assert!(file.validate().is_err(), "evidence needs a target");
+
+        file.evidence[0].link_id = Some("missing".to_string());
+        assert!(file.validate().is_err(), "unknown link target");
+
+        file.evidence[0].link_id = Some("lnk_one".to_string());
+        file.evidence[0].path = "../outside.png".to_string();
+        assert!(file.validate().is_err(), "escaping evidence path");
+
+        file.evidence[0].path = "experiments/loss.png".to_string();
+        let mut duplicate = file.evidence[0].clone();
+        duplicate.path = "experiments/other.png".to_string();
+        file.evidence.push(duplicate);
+        assert!(file.validate().is_err(), "duplicate evidence id");
+    }
+
+    #[test]
     fn rejects_unsupported_schema_and_invalid_ids() {
         let mut file = parse_links(YAML).unwrap();
-        file.schema = 2;
+        file.schema = 3;
         assert!(file.validate().is_err());
 
         let mut file = parse_links(YAML).unwrap();

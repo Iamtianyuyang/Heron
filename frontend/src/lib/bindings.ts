@@ -217,6 +217,28 @@ export type EventView_Serialize = {
 	message: string | null,
 };
 
+export type Evidence = Evidence_Serialize | Evidence_Deserialize;
+
+export type Evidence_Deserialize = {
+	id: string,
+	link_id?: string | null,
+	region_id?: string | null,
+	/**  Project-relative path to an experiment artifact or output file. */
+	path: string,
+	note?: string,
+	created_at?: string,
+};
+
+export type Evidence_Serialize = {
+	id: string,
+	link_id: string | null,
+	region_id: string | null,
+	/**  Project-relative path to an experiment artifact or output file. */
+	path: string,
+	note: string,
+	created_at: string,
+};
+
 export type InputSelectionView = {
 	value: string,
 	file_name: string,
@@ -260,12 +282,14 @@ export type LinksFile_Deserialize = {
 	schema: number,
 	regions?: Region_Deserialize[],
 	links?: Link_Deserialize[],
+	evidence?: Evidence_Deserialize[],
 };
 
 export type LinksFile_Serialize = {
 	schema: number,
 	regions: Region_Serialize[],
 	links: Link_Serialize[],
+	evidence: Evidence_Serialize[],
 };
 
 export type LinksView = LinksView_Serialize | LinksView_Deserialize;

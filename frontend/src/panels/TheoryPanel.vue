@@ -47,6 +47,7 @@ import type {
   CodeSelection,
   LinkRole,
   RegionKind,
+  TheoryEvidence,
   TheoryLink,
   TheoryLinksView,
   TheoryRegion,
@@ -478,6 +479,9 @@ async function deleteRegion(region: TheoryRegion) {
     ...view.file,
     regions: view.file.regions.filter((item) => item.id !== region.id),
     links: view.file.links.filter((link) => link.regionId !== region.id),
+    evidence: (view.file.evidence ?? []).filter(
+      (item) => item.regionId !== region.id,
+    ),
   });
   pendingRegionDelete.value = null;
   if (ok) {
@@ -1421,6 +1425,68 @@ async function setLinkNote(link: TheoryLink, event: Event) {
   }
 }
 
+const evidencePicker = ref<string | null>(null);
+
+function linkEvidence(link: TheoryLink): TheoryEvidence[] {
+  return (linksView.value?.file.evidence ?? []).filter(
+    (item) => item.linkId === link.id,
+  );
+}
+
+function evidenceCandidates(): string[] {
+  const entries = workspace.state.tree?.entries ?? [];
+  return entries
+    .filter(
+      (entry) =>
+        entry.kind === "file" &&
+        (/^(experiments|data|papers)\//.test(entry.path) ||
+          /\.(png|jpe?g|svg|pdf|json|csv|tsv|log|txt|npz|npy)$/i.test(entry.path)),
+    )
+    .map((entry) => entry.path)
+    .slice(0, 500);
+}
+
+async function addEvidence(link: TheoryLink, path: string) {
+  const view = linksView.value;
+  if (!view || !path) {
+    return;
+  }
+  const entry: TheoryEvidence = {
+    id: `ev_${newId()}`,
+    linkId: link.id,
+    regionId: null,
+    path,
+    note: "",
+    createdAt: new Date().toISOString(),
+  };
+  const ok = await persistFile(view, {
+    ...view.file,
+    evidence: [...(view.file.evidence ?? []), entry],
+  });
+  evidencePicker.value = null;
+  if (ok) {
+    linkNotice.value = `已挂上证据：${basename(path)}`;
+  }
+}
+
+function onEvidenceChange(link: TheoryLink, event: Event) {
+  void addEvidence(link, (event.target as HTMLSelectElement).value);
+}
+
+async function removeEvidence(entry: TheoryEvidence) {
+  const view = linksView.value;
+  if (!view) {
+    return;
+  }
+  const ok = await persistFile(view, {
+    ...view.file,
+    evidence: (view.file.evidence ?? []).filter((item) => item.id !== entry.id),
+  });
+  if (ok) {
+    linkNotice.value = `已移除证据：${basename(entry.path)}`;
+  }
+}
+
 async function copyAlignment() {
   const view = linksView.value;
   const path = workspace.state.theoryPath;
@@ -1608,6 +1674,9 @@ async function deleteLink(link: TheoryLink) {
   const ok = await persistFile(view, {
     ...view.file,
     links: view.file.links.filter((item) => item.id !== link.id),
+    evidence: (view.file.evidence ?? []).filter(
+      (item) => item.linkId !== link.id,
+    ),
   });
   if (ok) {
     pendingDelete.value = null;
@@ -2763,6 +2832,48 @@ onBeforeUnmount(() => {
             <p class="review-quote">
               {{ link.code.path }} · L{{ link.code.start }}–{{ link.code.end }}
             </p>
+            <div v-if="linkEvidence(link).length" class="review-evidence">
+              <span
+                v-for="item in linkEvidence(link)"
+                :key="item.id"
+                class="review-evidence-chip"
+                :title="item.path"
+              >
+                {{ basename(item.path) }}
+                <button
+                  type="button"
+                  :aria-label="`移除证据：${item.path}`"
+                  @click="removeEvidence(item)"
+                >
+                  ×
+                </button>
+              </span>
+            </div>
+            <div class="review-evidence-add">
+              <select
+                v-if="evidencePicker === link.id"
+                :value="''"
+                :aria-label="`选择证据文件：${link.code.path}`"
+                @change="onEvidenceChange(link, $event)"
+              >
+                <option value="">选择项目文件…</option>
+                <option
+                  v-for="path in evidenceCandidates()"
+                  :key="path"
+                  :value="path"
+                >
+                  {{ path }}
+                </option>
+              </select>
+              <button
+                v-else
+                type="button"
+                title="把项目里的实验产物或输出文件挂到这条关联"
+                @click="evidencePicker = evidencePicker === link.id ? null : link.id"
+              >
+                加证据
+              </button>
+            </div>
             <input
               class="review-note"
               :value="link.note"
@@ -3440,6 +3551,40 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 6px;
   color: var(--muted);
+  font-size: 11.5px;
+}
+
+.review-evidence {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.review-evidence-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 6px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--accent-soft);
+  font-size: 11px;
+}
+
+.review-evidence-chip button {
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.review-evidence-add select {
+  height: 26px;
+  max-width: 320px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--canvas);
+  color: var(--body);
   font-size: 11.5px;
 }
 

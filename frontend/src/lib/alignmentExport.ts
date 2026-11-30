@@ -31,6 +31,11 @@ export function buildAlignmentMarkdown(
       lines.push(region.summary, "");
     }
     lines.push(`> ${region.theory.start.text.replace(/\s+/g, " ").trim()}`, "");
+    for (const item of file.evidence ?? []) {
+      if (item.regionId === region.id) {
+        lines.push(`- 证据：\`${item.path}\``);
+      }
+    }
     const own = links.filter((link) => link.regionId === region.id);
     if (own.length === 0) {
       lines.push("- 未绑定代码", "");
@@ -43,6 +48,11 @@ export function buildAlignmentMarkdown(
       const note = link.note.replace(/\s+/g, " ").trim();
       if (note) {
         lines.push(`  - ${note}`);
+      }
+      for (const item of file.evidence ?? []) {
+        if (item.linkId === link.id) {
+          lines.push(`  - 证据：\`${item.path}\``);
+        }
       }
     }
     lines.push("");

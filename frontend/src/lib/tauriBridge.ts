@@ -176,6 +176,14 @@ function theoryLinksView(
         createdAt: link.created_at,
         updatedAt: link.updated_at,
       })),
+      evidence: view.file.evidence.map((item) => ({
+        id: item.id,
+        linkId: item.link_id,
+        regionId: item.region_id,
+        path: item.path,
+        note: item.note,
+        createdAt: item.created_at,
+      })),
     },
   };
 }
@@ -228,6 +236,14 @@ function theoryLinksBinding(
       muted: link.muted,
       created_at: link.createdAt,
       updated_at: link.updatedAt,
+    })),
+    evidence: (file.evidence ?? []).map((item) => ({
+      id: item.id,
+      link_id: item.linkId,
+      region_id: item.regionId,
+      path: item.path,
+      note: item.note,
+      created_at: item.createdAt,
     })),
   };
 }

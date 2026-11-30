@@ -154,6 +154,24 @@ const file: TheoryLinksFile = {
       updatedAt: "",
     },
   ],
+  evidence: [
+    {
+      id: "ev_loss",
+      linkId: "lnk_1",
+      regionId: null,
+      path: "experiments/artifacts/loss.png",
+      note: "",
+      createdAt: "",
+    },
+    {
+      id: "ev_region",
+      linkId: null,
+      regionId: "reg_free",
+      path: "data/samples.npz",
+      note: "",
+      createdAt: "",
+    },
+  ],
 };
 
 describe("buildAlignmentMarkdown", () => {
@@ -165,13 +183,16 @@ describe("buildAlignmentMarkdown", () => {
     expect(text).toContain("- `code/ddpm.py` L44–L51 · 实现");
     expect(text).toContain("  - MSE loss");
     expect(text).toContain("- `code/tests/test_ddpm.py` L40–L43 · 验证");
+    expect(text).toContain("  - 证据：`experiments/artifacts/loss.png`");
     expect(text).not.toContain("code/old.py");
     expect(text).not.toContain("别的文档");
   });
 
   it("marks unbound regions and lists links without a region", () => {
     const text = buildAlignmentMarkdown(file, "theory/ddpm.md");
-    expect(text).toContain("## 采样\n\n> 采样\n\n- 未绑定代码");
+    expect(text).toContain("## 采样");
+    expect(text).toContain("- 未绑定代码");
+    expect(text).toContain("- 证据：`data/samples.npz`");
     expect(text).toContain("## 未归入区域的关联");
     expect(text).toContain("一段没有区域的引文 → `code/extra.py` L5–L6 · 参考");
   });

@@ -179,10 +179,20 @@ export interface TheoryLink {
   updatedAt: string;
 }
 
+export interface TheoryEvidence {
+  id: string;
+  linkId: string | null;
+  regionId: string | null;
+  path: string;
+  note: string;
+  createdAt: string;
+}
+
 export interface TheoryLinksFile {
   schema: number;
   regions: TheoryRegion[];
   links: TheoryLink[];
+  evidence?: TheoryEvidence[];
 }
 
 export interface TheoryLinksView {

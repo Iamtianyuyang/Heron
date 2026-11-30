@@ -230,7 +230,7 @@ loaded registry for the current document (`buildAlignmentMarkdown` in
 the system clipboard through the `copy_text` command
 (`tauri-plugin-clipboard-manager`). Every non-muted region appears with its
 summary and quote; its non-muted links follow with path, line range, and role
-label (实现/假设/验证/注意/参考), plus the link note. Regions without links are
+label (实现/假设/验证/注意/参考), plus the link note and evidence paths. Regions without links are
 marked 未绑定代码, and links without a region are listed under 未归入区域的关联.
 Muted items are omitted, the order follows the registry's deterministic order,
 and nothing is written to the project.
@@ -238,7 +238,9 @@ and nothing is written to the project.
 ## File format
 
 `theory/links.yaml` is the single registry. It is readable, diffable, and travels
-with the project. Schema version 1:
+with the project. Schema version 2 adds optional `evidence` entries; schema 1
+files still load and are upgraded in memory, so the next save writes schema 2.
+Schema 1 files must not carry evidence. Schema version 2:
 
 ```yaml
 schema: 1
@@ -300,8 +302,20 @@ links:
     updated_at: "2026-11-29T02:05:00+08:00"
 ```
 
+evidence:
+  - id: ev_01J9...
+    link_id: lnk_01J9...
+    region_id: null
+    path: experiments/artifacts/loss.png
+    note: ""
+    created_at: "2026-11-30T03:00:00+08:00"
+
 Fields:
 
+- `evidence.link_id` / `evidence.region_id`: at least one target; both must
+  exist in the same file. Deleting a link or region removes its evidence.
+- `evidence.path`: project-relative path to an experiment artifact or output
+  file; escapes are rejected.
 - `id`: stable random identifier; never reused.
 - `parent_id`: `null` or another region. Enforces nesting.
 - `kind`: `assumption`, `definition`, `derivation`, `objective`, `algorithm`,
@@ -358,7 +372,9 @@ file tree. For links anchored to their region's start, the reader also checks th
 end boundary. A link can show both issues at once. The drawer opens whenever the
 document has any association and adds a 全部关联 section: every non-muted link
 with its region label, code range, source (手动/AI/导入), a role select, a note
-input, and an 打开 button. Changing the role or the note rewrites only that
+input, an evidence row, and an 打开 button. 加证据 lists files under
+`experiments/`, `data/`, and `papers/` plus common artifact extensions; choosing
+one stores an evidence entry for that link, and the chip's × removes it. Changing the role or the note rewrites only that
 link's `role` or `note` (trimmed, at most 500 characters) through the same
 validated save path; the association chip title shows the role label, and the
 note appears in the Markdown export.
@@ -564,6 +580,10 @@ Real Linux desktop checks (2026-11-30, isolated DDPM project):
   `code/ddpm.py L44–L51 · 实现` line, and its note.
 - Editing the note input on a 全部关联 row showed 已更新关联备注 and stored
   `note: 手工备注：噪声预测损失` in `theory/links.yaml`.
+- 加证据 on a link stored `experiments/README.md` under a new `evidence`
+  entry, upgraded the file to `schema: 2`, and rendered a README.md chip; the ×
+  removed the entry (`evidence: []`), and 复制对齐摘要 then contained
+  `证据：experiments/README.md` once re-added.
 - On the DDPM project the 区域 title read `区域 8 · 已绑定 7 · 未绑定 1`; clicking
   下一个未绑定 selected 反向采样 and scrolled the reader to its quote.
 - Selecting the Training objective passage and clicking 问原理 sent the fenced

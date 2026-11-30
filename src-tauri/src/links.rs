@@ -155,6 +155,7 @@ mod tests {
         LinksFile {
             schema: 1,
             regions: Vec::new(),
+            evidence: Vec::new(),
             links: vec![Link {
                 id: "lnk_one".to_string(),
                 region_id: None,
@@ -225,7 +226,7 @@ mod tests {
     fn rejects_invalid_yaml_without_writing() {
         let root = tempdir().unwrap();
         fs::create_dir_all(root.path().join("theory")).unwrap();
-        fs::write(links_path(root.path()), "schema: 2\n").unwrap();
+        fs::write(links_path(root.path()), "schema: 99\n").unwrap();
         assert!(load(root.path()).is_err());
     }
 
