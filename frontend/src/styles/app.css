@@ -56,6 +56,12 @@
   border-radius: 2px;
   background: color-mix(in srgb, var(--region, var(--muted)) 15%, transparent);
 }
+/* All find matches share a soft amber; the active match stays a text selection. */
+::highlight(doc-find) {
+  background-color: rgb(255 199 64 / 38%);
+  color: inherit;
+}
+
 .theory-region-mark.tone-0 { --region: var(--region-0); }
 .theory-region-mark.tone-1 { --region: var(--region-1); }
 .theory-region-mark.tone-2 { --region: var(--region-2); }

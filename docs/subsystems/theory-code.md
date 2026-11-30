@@ -335,7 +335,10 @@ selected. Ctrl+F dispatched from an input left the bar closed. Searching
 "Self-\nattention", "self-attention" and "selfattention" each reported
 `1 / 2`; the first selected `Self- attention` and Enter moved to the inline
 `Selfattention`, while a query with a space did not match. On the PDF, all 24
-inline matches still worked.
+inline matches still worked. Searching "Adam" in the Markdown document reported
+`1 / 2` with two `doc-find` ranges, and "attention" in the PDF reported 85
+matches with 85 highlighted ranges; "attention is all you need" reported
+`1 / 1`; Escape removed the highlight group.
 
 ## PDF zoom
 

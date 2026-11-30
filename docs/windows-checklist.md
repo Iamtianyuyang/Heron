@@ -42,9 +42,10 @@ dialog) in the result table at the end.
 ## 2. Theory reading (Markdown)
 
 - [ ] KaTeX blocks render and scroll horizontally on overflow.
-- [ ] Ctrl+F and 查找 open the find bar; matches are selected and centered,
-      counts cycle with Enter/Shift+Enter, and Escape closes and clears. Inside
-      the code editor Ctrl+F stays Monaco's find. A phrase broken across two
+- [ ] Ctrl+F and 查找 open the find bar; all matches are tinted, the current
+      one is selected and centered, counts cycle with Enter/Shift+Enter, and
+      Escape closes and clears the tints. Inside the code editor Ctrl+F stays
+      Monaco's find. A phrase broken across two
       PDF lines (the paper title) still matches, and searching a hyphenated
       word finds it when the line breaks after the hyphen.
 - [ ] 目录 lists h2/h3, highlights the section at the reading position while

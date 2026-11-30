@@ -931,6 +931,33 @@ function documentContainer(): HTMLElement | null {
   );
 }
 
+const FIND_HIGHLIGHT = "doc-find";
+type HighlightCtor = new (...ranges: Range[]) => unknown;
+type HighlightRegistry = {
+  set(name: string, value: unknown): void;
+  delete(name: string): void;
+};
+
+function highlightSupport(): { registry: HighlightRegistry; Highlight: HighlightCtor } | null {
+  const HighlightClass = (globalThis as { Highlight?: HighlightCtor }).Highlight;
+  const registry = (CSS as unknown as { highlights?: HighlightRegistry }).highlights;
+  return HighlightClass && registry ? { registry, Highlight: HighlightClass } : null;
+}
+
+function applyFindHighlights() {
+  const support = highlightSupport();
+  if (!support) return;
+  if (!findMatches.value.length) {
+    support.registry.delete(FIND_HIGHLIGHT);
+    return;
+  }
+  support.registry.set(FIND_HIGHLIGHT, new support.Highlight(...findMatches.value));
+}
+
+function clearFindHighlights() {
+  highlightSupport()?.registry.delete(FIND_HIGHLIGHT);
+}
+
 function revealFindMatch(index: number) {
   const range = findMatches.value[index];
   if (!range) return;
@@ -944,6 +971,7 @@ function runFind(reset = true) {
   const container = documentContainer();
   findMatches.value = container ? findTextRanges(container, findQuery.value) : [];
   findIndex.value = reset ? 0 : Math.min(findIndex.value, Math.max(0, findMatches.value.length - 1));
+  applyFindHighlights();
   revealFindMatch(findIndex.value);
 }
 
@@ -966,6 +994,7 @@ function openFind() {
 function closeFind() {
   findOpen.value = false;
   window.getSelection()?.removeAllRanges();
+  clearFindHighlights();
 }
 
 function scheduleFind() {
@@ -2259,6 +2288,7 @@ watch(
     pdfPage.value = null;
     findOpen.value = false;
     findMatches.value = [];
+    clearFindHighlights();
     beginPathChange(next);
   },
   { immediate: true },
@@ -2336,6 +2366,7 @@ onBeforeUnmount(() => {
   window.removeEventListener("heron-focus-region", onFocusRegion);
   window.removeEventListener("keydown", onGlobalKeydown);
   window.clearTimeout(findTimer);
+  clearFindHighlights();
   if (tocFrame) {
     window.cancelAnimationFrame(tocFrame);
     tocFrame = 0;
