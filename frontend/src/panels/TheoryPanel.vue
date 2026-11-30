@@ -28,6 +28,11 @@ import {
   type CandidateFile,
   type CodeCandidate,
 } from "../features/algorithms/candidates";
+import {
+  buildPartitionRequest,
+  parsePartitionDrafts,
+  type PartitionDraft,
+} from "../lib/partitionDrafts";
 import { NavigationKey } from "../composables/useNavigation";
 import { WorkspaceKey } from "../composables/useWorkspace";
 import { BridgeKey } from "../lib/bridge";
@@ -41,7 +46,13 @@ import type {
   TheoryLinksView,
   TheoryRegion,
 } from "../lib/types";
-import { quoteHash, type TheorySelection } from "../lib/theoryAnchors";
+import {
+  captureRegionAnchors,
+  quoteHash,
+  resolveQuote,
+  resolveQuoteLoose,
+  type TheorySelection,
+} from "../lib/theoryAnchors";
 import { regionTone } from "../lib/regionColors";
 import {
   codeAssociations,
@@ -312,6 +323,17 @@ function openRegionForm() {
   void nextTick(() => regionNameInput.value?.focus());
 }
 
+function unusedTone(view: TheoryLinksView): number {
+  const used = new Set(
+    view.file.regions.flatMap((item) => (item.color === null ? [] : [item.color])),
+  );
+  let tone = 0;
+  while (tone < 7 && used.has(tone)) {
+    tone += 1;
+  }
+  return tone;
+}
+
 async function saveRegion() {
   const selection = regionDraft.value;
   const view = linksView.value;
@@ -332,14 +354,6 @@ async function saveRegion() {
     return;
   }
   const now = new Date().toISOString();
-  // Auto-assign the first unused palette tone; the user can recolor it later.
-  const used = new Set(
-    view.file.regions.flatMap((item) => (item.color === null ? [] : [item.color])),
-  );
-  let tone = 0;
-  while (tone < 7 && used.has(tone)) {
-    tone += 1;
-  }
   const region: TheoryRegion = {
     id: `reg_${newId()}`,
     parentId: null,
@@ -354,7 +368,7 @@ async function saveRegion() {
     source: "user",
     review: "confirmed",
     muted: false,
-    color: tone,
+    color: unusedTone(view),
     createdAt: now,
     updatedAt: now,
   };
@@ -549,6 +563,130 @@ function dismissDraft(suggestion: AgentSuggestion) {
   agentDrafts.value = next.length ? next : null;
 }
 
+const partitionDrafts = ref<PartitionDraft[] | null>(null);
+const partitionBusy = ref(false);
+
+function canPartition(): boolean {
+  return Boolean(
+    agent &&
+      workspace.state.theoryFile &&
+      !pdfBinary.value &&
+      !agent.state.running &&
+      !partitionBusy.value,
+  );
+}
+
+function partitionTitle(): string {
+  if (!agent) {
+    return "先配置本地 Agent";
+  }
+  if (pdfBinary.value) {
+    return "PDF 的文字层暂不作为分区引用；可先转成 Markdown 再分区";
+  }
+  if (agent.state.running) {
+    return "Agent 正在运行，等这一轮结束再试";
+  }
+  return "让本地 Agent 把当前论文划分成可对齐代码的语义区域；返回草稿后逐条确认";
+}
+
+async function askAgentForPartition() {
+  const file = workspace.state.theoryFile;
+  const path = workspace.state.theoryPath;
+  if (!agent || !file || !path || pdfBinary.value) {
+    return;
+  }
+  if (agent.state.running) {
+    linkNotice.value = "Agent 正在运行，等这一轮结束再试。";
+    return;
+  }
+  partitionBusy.value = true;
+  // Anchors resolve against rendered text, so the agent must quote the
+  // rendered document rather than the Markdown source.
+  const container = scrollEl.value?.querySelector<HTMLElement>(".doc-markdown");
+  agent.state.prompt = buildPartitionRequest({
+    theoryPath: path,
+    text: container?.innerText ?? file.content,
+  });
+  try {
+    await agent.send();
+  } finally {
+    partitionBusy.value = false;
+  }
+  const reply = [...agent.state.messages]
+    .reverse()
+    .find((message) => message.role === "agent");
+  const drafts = reply ? parsePartitionDrafts(reply.text) : [];
+  if (drafts.length === 0) {
+    partitionDrafts.value = null;
+    linkNotice.value = "AI 没有返回可用的分区草稿；可继续手动建立区域。";
+    return;
+  }
+  partitionDrafts.value = drafts;
+  linkNotice.value = `AI 返回 ${drafts.length} 个分区草稿，请逐条确认。`;
+}
+
+function dismissPartitionDraft(draft: PartitionDraft) {
+  const next = (partitionDrafts.value ?? []).filter((item) => item !== draft);
+  partitionDrafts.value = next.length ? next : null;
+}
+
+async function adoptPartitionDraft(draft: PartitionDraft) {
+  const view = linksView.value;
+  const path = workspace.state.theoryPath;
+  const container = scrollEl.value?.querySelector<HTMLElement>(".doc-markdown");
+  if (!view || !path || !container) {
+    return;
+  }
+  const at = { prefix: "", suffix: "", ordinal: 1 };
+  const start =
+    resolveQuote(container, { ...at, text: draft.quote }) ??
+    resolveQuoteLoose(container, draft.quote);
+  const end =
+    resolveQuote(container, { ...at, text: draft.endQuote }) ??
+    resolveQuoteLoose(container, draft.endQuote);
+  if (!start || !end) {
+    linkNotice.value = "草稿引文无法在正文中定位，可能已被编辑；请忽略这条草稿。";
+    return;
+  }
+  const range = document.createRange();
+  range.setStart(start.range.startContainer, start.range.startOffset);
+  range.setEnd(end.range.endContainer, end.range.endOffset);
+  const anchors = range.collapsed ? null : captureRegionAnchors(container, range);
+  if (!anchors) {
+    linkNotice.value = "草稿的起止引用顺序无效；请忽略这条草稿。";
+    return;
+  }
+  const now = new Date().toISOString();
+  const region: TheoryRegion = {
+    id: `reg_${newId()}`,
+    parentId: null,
+    theory: {
+      path,
+      heading: [],
+      start: { ...anchors.start, hash: await quoteHash(anchors.start.text) },
+      end: { ...anchors.end, hash: await quoteHash(anchors.end.text) },
+    },
+    kind: draft.kind,
+    label: draft.label,
+    summary: draft.summary,
+    source: "agent",
+    review: "confirmed",
+    muted: false,
+    color: unusedTone(view),
+    createdAt: now,
+    updatedAt: now,
+  };
+  const ok = await persistFile(view, {
+    ...view.file,
+    regions: [...view.file.regions, region],
+  });
+  if (ok) {
+    dismissPartitionDraft(draft);
+    selectedRegionId.value = region.id;
+    linkNotice.value = `已采纳分区「${draft.label}」`;
+  }
+}
+
 async function adoptDraft(suggestion: AgentSuggestion) {
   const region = selectedRegion.value;
   const view = linksView.value;
@@ -679,6 +817,8 @@ function regionKindLabel(kind: TheoryRegion["kind"]): string {
       return "实验";
     case "caveat":
       return "注意";
+    case "other":
+      return "其他";
     default:
       return "区域";
   }
@@ -1213,7 +1353,10 @@ function handleNavigate(link: DocLink) {
 
 watch(
   () => workspace.state.theoryPath,
-  (next) => beginPathChange(next),
+  (next) => {
+    partitionDrafts.value = null;
+    beginPathChange(next);
+  },
   { immediate: true },
 );
 
@@ -1347,6 +1490,16 @@ onBeforeUnmount(saveScroll);
         >
           目录
           <span class="doc-tool-count">{{ tocHeadings.length }}</span>
+        </button>
+        <button
+          v-if="agent"
+          class="doc-tool"
+          type="button"
+          :disabled="!canPartition()"
+          :title="partitionTitle()"
+          @click="askAgentForPartition"
+        >
+          {{ partitionBusy ? "分区中…" : "AI 分区" }}
         </button>
         <button
           class="doc-tool"
@@ -1756,6 +1909,64 @@ onBeforeUnmount(saveScroll);
         </span>
       </template>
     </footer>
+
+    <footer
+      v-if="partitionDrafts && partitionDrafts.length"
+      class="doc-partitions"
+      aria-label="AI 分区草稿"
+    >
+      <span class="doc-associations-label">AI 分区</span>
+      <div class="doc-candidate-list">
+        <div
+          v-for="(draft, index) in partitionDrafts"
+          :key="`${draft.label}:${index}`"
+          class="doc-candidate doc-draft"
+        >
+          <div class="doc-draft-body">
+            <span class="doc-draft-head">
+              <span class="doc-candidate-symbol"
+                >{{ regionKindLabel(draft.kind) }} · {{ draft.label }}</span
+              >
+              <span
+                v-if="draft.confidence !== null"
+                class="doc-draft-confidence"
+                >{{ Math.round(draft.confidence * 100) }}%</span
+              >
+            </span>
+            <span class="doc-draft-quote"
+              >{{ draft.quote }} … {{ draft.endQuote }}</span
+            >
+            <span v-if="draft.summary" class="doc-draft-evidence">{{
+              draft.summary
+            }}</span>
+          </div>
+          <button
+            class="doc-candidate-link"
+            type="button"
+            :title="`建立区域「${draft.label}」`"
+            @click="adoptPartitionDraft(draft)"
+          >
+            采纳
+          </button>
+          <button
+            class="doc-candidate-close"
+            type="button"
+            aria-label="忽略这个分区草稿"
+            @click="dismissPartitionDraft(draft)"
+          >
+            ×
+          </button>
+        </div>
+      </div>
+      <button
+        class="doc-candidate-close"
+        type="button"
+        aria-label="关闭 AI 分区草稿"
+        @click="partitionDrafts = null"
+      >
+        ×
+      </button>
+    </footer>
   </div>
 
   <Teleport to="body">
@@ -2103,6 +2314,25 @@ onBeforeUnmount(saveScroll);
   overflow: hidden;
   border-top: 1px solid var(--line);
   background: var(--shell);
+}
+
+.doc-partitions {
+  flex: none;
+  display: block;
+  max-height: 34%;
+  overflow: auto;
+  padding: 6px 10px;
+  border-top: 1px solid var(--line);
+  background: var(--shell);
+}
+
+.doc-partitions .doc-associations-label {
+  display: block;
+  margin-bottom: 6px;
+}
+
+.doc-partitions .doc-candidate-list {
+  margin-bottom: 6px;
 }
 
 .doc-region-list {

@@ -7,6 +7,7 @@ import {
   normalizeQuote,
   quoteHash,
   resolveQuote,
+  resolveQuoteLoose,
   selectionQuote,
 } from "../src/lib/theoryAnchors.ts";
 
@@ -47,6 +48,18 @@ test("uses occurrence and prefix to disambiguate repeated text", () => {
     resolved.range.startContainer,
     container.querySelectorAll("p")[2].firstChild,
   );
+});
+
+test("resolves a draft quote that differs only in whitespace", () => {
+  const container = root("<p>First line here.</p><p>Second part there.</p>");
+  const resolved = resolveQuoteLoose(
+    container,
+    "First line\nhere.  Second part\nthere.",
+  );
+  assert.ok(resolved);
+  assert.equal(resolved.range.startContainer.data, "First line here.");
+  assert.equal(resolved.range.endContainer.data, "Second part there.");
+  assert.equal(resolveQuoteLoose(container, "missing text"), null);
 });
 
 test("builds distinct start and end anchors for a region", () => {

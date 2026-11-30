@@ -15,21 +15,24 @@ const MAX_QUOTE = 2000;
 const MAX_EVIDENCE = 500;
 const MAX_SPAN = 400;
 
-function codeBlockJson(text: string): unknown {
+/**
+ * The last fenced JSON block, or the last balanced object that starts with the
+ * marker (agents sometimes drop the fence). Returns null when neither parses.
+ */
+export function replyJson(text: string, marker: string): unknown {
   const blocks = [...text.matchAll(/```(?:json)?\s*\n([\s\S]*?)```/g)];
   if (blocks.length > 0) {
     try {
       return JSON.parse(blocks[blocks.length - 1][1]);
     } catch {
-      // Fall through to the bare-object path; agents sometimes drop the fence.
+      // Fall through to the bare-object path.
     }
   }
-  return bareSuggestionsJson(text);
+  return bareObjectJson(text, marker);
 }
 
-/** Last balanced `{"suggestions": ...}` object, ignoring braces inside strings. */
-function bareSuggestionsJson(text: string): unknown {
-  const marker = '{"suggestions"';
+/** Last balanced object beginning with `marker`, ignoring braces in strings. */
+function bareObjectJson(text: string, marker: string): unknown {
   let candidate: unknown = null;
   let from = text.indexOf(marker);
   while (from !== -1) {
@@ -94,7 +97,7 @@ function validLine(value: unknown): value is number {
  * empty list means the agent found no credible correspondence.
  */
 export function parseAgentSuggestions(text: string): AgentSuggestion[] {
-  const payload = codeBlockJson(text);
+  const payload = replyJson(text, '{"suggestions"');
   if (!payload || typeof payload !== "object") {
     return [];
   }

@@ -352,15 +352,26 @@ open and shows the backend error; the file is never overwritten silently.
 AI runs only when the user asks. The default scope is the current section; a whole
 document is an explicit option.
 
-- **Partition** returns region boundaries, kind, label, and summary. It does not
-  return code candidates. The result is a draft that the user can edit, merge,
-  split, rename, re-parent, or reject.
+- **Partition** (`AI 分区` in the document header) sends the document's rendered
+  text, not the Markdown source, because anchors resolve against rendered text.
+  The reply contract is `{"regions":[{"quote","end_quote","kind","label","summary","confidence"}]}`;
+  every quote must appear verbatim in the supplied text. `parsePartitionDrafts`
+  ([partitionDrafts.ts](../../frontend/src/lib/partitionDrafts.ts)) drops entries
+  with an unknown kind, a missing boundary, an empty label, or an oversized
+  quote, deduplicates, and caps the list at 12. The drafts render in a footer
+  panel; 采纳 resolves both boundaries against the current document (whitespace
+  differences tolerated by `resolveQuoteLoose`), creates a confirmed
+  `source: agent` region with the next palette tone, and 忽略 drops one row. A
+  quote that cannot be located tells the user to ignore that draft instead of
+  inventing a range. PDF documents are rejected with an explanation because
+  their text layer is not used as a stable partition source yet.
 - **Explain** answers about the current selection, separating what the document
-  claims from what the code can prove.
+  claims from what the code can prove (planned).
 - **Find implementation** first recalls candidates from the project code index
   (symbol names, file paths, heading keywords, and text similarity), then asks the
   model to rank and explain only those candidates. The model returns paths,
   symbols, ranges, reasons, and confidence; it does not read or write files.
+  The local candidate strip and the `问 AI` draft flow implement this today.
 
 The assistant uses a separate read-only session of the user's configured coding
 agent. It never writes the registry; Heron writes only after the user confirms.
@@ -452,6 +463,9 @@ Real Linux desktop checks (2026-11-30, isolated DDPM project):
   Monaco on `code/ddpm.py` line 170 and kept focus in the reader.
 - A region with only a muted link was skipped when the next region targeted
   another file. Monaco opened `code/tests/test_ddpm.py` at line 40.
+- `AI 分区` on the DDPM document returned 9 drafts from live Codex; every quote
+  matched the rendered text, and adopting all 9 wrote `source: agent` regions
+  with palette tones and repainted the document.
 
 Still planned:
 

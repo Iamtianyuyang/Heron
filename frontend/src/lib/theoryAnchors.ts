@@ -251,6 +251,42 @@ export function normalizeQuote(text: string): string {
   return text.replace(/\r\n?/g, "\n").trim().normalize("NFC");
 }
 
+/**
+ * Resolve a quote that may differ from the rendered text only in whitespace.
+ * Used for AI draft adoption: agents copy text from a plain rendering and may
+ * join lines with a different separator. Stored anchors keep using the strict
+ * resolver.
+ */
+export function resolveQuoteLoose(
+  container: HTMLElement,
+  text: string,
+): ResolvedQuote | null {
+  const needle = text.replace(/\s+/g, "");
+  if (!needle) {
+    return null;
+  }
+  const content = textSegments(container);
+  const map: number[] = [];
+  let normalized = "";
+  for (let index = 0; index < content.text.length; index += 1) {
+    const char = content.text[index];
+    if (!/\s/.test(char)) {
+      normalized += char;
+      map.push(index);
+    }
+  }
+  const found = normalized.indexOf(needle);
+  if (found === -1) {
+    return null;
+  }
+  const range = rangeAt(
+    content.segments,
+    map[found],
+    map[found + needle.length - 1] + 1,
+  );
+  return range ? { range, ordinal: 1 } : null;
+}
+
 export async function quoteHash(text: string): Promise<string> {
   const bytes = new TextEncoder().encode(normalizeQuote(text));
   const digest = await crypto.subtle.digest("SHA-256", bytes);
