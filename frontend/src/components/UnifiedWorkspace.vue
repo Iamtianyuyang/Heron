@@ -75,6 +75,11 @@ function restorePane() {
   void nextTick(() => divider.value?.focus());
 }
 
+function resetRatio() {
+  ratios[workMode.mode.value] = workMode.mode.value === "theory" ? 0.64 : 0.36;
+  persistLayout();
+}
+
 function collapsePane(side: "left" | "right") {
   collapsed.value[workMode.mode.value] = side;
   persistLayout();
@@ -194,6 +199,8 @@ onMounted(() => {
         @keydown.right.prevent="nudge(1)"
         @keydown.home.prevent="collapsePane('left')"
         @keydown.end.prevent="collapsePane('right')"
+        @keydown.enter.prevent="collapsePane('left')"
+        @dblclick.prevent="resetRatio"
       />
       <section
         v-show="collapsedSide !== 'right'"

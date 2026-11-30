@@ -35,6 +35,19 @@ it("restores the resized split and keyboard focus after collapsing", async () =>
   expect(wrapper.get(selector).attributes("aria-valuenow")).toBe("61");
 });
 
+it("collapses the theory pane on Enter and resets the split on double click", async () => {
+  const wrapper = mountWorkspace();
+  const selector = '[role="separator"]';
+  await wrapper.get(selector).trigger("keydown", { key: "ArrowLeft" });
+  expect(wrapper.get(selector).attributes("aria-valuenow")).toBe("61");
+  await wrapper.get(selector).trigger("dblclick");
+  expect(wrapper.get(selector).attributes("aria-valuenow")).toBe("64");
+  await wrapper.get(selector).trigger("keydown", { key: "Enter" });
+  const restore = wrapper.get('button[aria-label="展开理论窗格"]');
+  await restore.trigger("click");
+  expect(wrapper.get(selector).attributes("aria-valuenow")).toBe("64");
+});
+
 it("can reverse an edge drag before release and restores the last expanded width", async () => {
   const wrapper = mountWorkspace();
   const panes = wrapper.get(".unified-panes").element;
