@@ -3,6 +3,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import UnifiedWorkspace from "../UnifiedWorkspace.vue";
 import { useWorkMode, WorkModeKey } from "../../composables/useWorkMode";
 import { WorkspaceKey } from "../../composables/useWorkspace";
+import { BridgeKey } from "../../lib/bridge";
 
 vi.mock("../../panels/SourcePanel.vue", () => ({ default: {} }));
 vi.mock("../../panels/TheoryPanel.vue", () => ({ default: {} }));
@@ -16,6 +17,7 @@ function mountWorkspace() {
       provide: {
         [WorkModeKey]: useWorkMode(),
         [WorkspaceKey]: { state: { project: { root: "fixture" } } },
+        [BridgeKey]: { mode: "unavailable" },
       },
     },
   });

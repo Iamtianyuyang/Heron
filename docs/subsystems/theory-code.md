@@ -64,12 +64,20 @@ validation instead of being repaired.
 
 ## Cross-pane following
 
-In code-primary mode (`理论 / 代码` switch), moving the cursor into a linked
-code range locates its region in the theory pane: the region is selected and
-the document scrolls to its quote. Wheel scrolling does not move the cursor,
-so browsing code does not retarget the theory pane, and leaving the linked
-range keeps the last region. Theory-primary scroll-follow and its
-pause/resume affordance are not implemented yet.
+Both panes follow each other, with the active mode choosing the master:
+
+- Code-primary: moving the cursor into a linked code range selects that
+  theory region and scrolls the document to its quote. Wheel scrolling does
+  not move the cursor, so browsing code does not retarget the theory pane,
+  and leaving the linked range keeps the last region.
+- Theory-primary: scrolling the document brings each region that crosses the
+  upper-middle band into view and opens its first link in the code pane.
+  Plain prose does not retarget the code. Scrolling or clicking the code pane
+  pauses the follow and shows a 已暂停 · 恢复跟随 chip in the theory pane;
+  the chip resumes it.
+
+Follow state is per-session, not stored. Region marks are read from the
+rendered DOM, so the same logic covers Markdown and PDF pages.
 
 ## Creating from a selection
 

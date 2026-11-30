@@ -1,11 +1,23 @@
 <script setup lang="ts">
-import { computed, inject, nextTick, onMounted, reactive, ref, watch } from "vue";
+import {
+  computed,
+  inject,
+  nextTick,
+  onBeforeUnmount,
+  onMounted,
+  reactive,
+  ref,
+  watch,
+} from "vue";
 import { WorkModeKey, type WorkMode } from "../composables/useWorkMode";
 import { WorkspaceKey } from "../composables/useWorkspace";
+import { BridgeKey } from "../lib/bridge";
+import type { TheoryLinksView } from "../lib/types";
 import SourcePanel from "../panels/SourcePanel.vue";
 import TheoryPanel from "../panels/TheoryPanel.vue";
 
 const workspace = inject(WorkspaceKey)!;
+const bridge = inject(BridgeKey)!;
 const workMode = inject(WorkModeKey)!;
 const root = workspace.state.project?.root ?? "project";
 
@@ -140,11 +152,86 @@ function endDrag(event: PointerEvent) {
   }
 }
 
+const theoryPane = ref<HTMLElement | null>(null);
+const linksView = ref<TheoryLinksView | null>(null);
+const followPaused = ref(false);
+const followingRegionId = ref<string | null>(null);
+let followFrame = 0;
+
+async function loadLinks() {
+  const load = bridge.loadTheoryLinks;
+  if (!load) {
+    return;
+  }
+  try {
+    linksView.value = await load();
+  } catch {
+    linksView.value = null;
+  }
+}
+
+function onTheoryScroll() {
+  if (workMode.mode.value !== "theory" || followPaused.value || followFrame) {
+    return;
+  }
+  followFrame = window.requestAnimationFrame(() => {
+    followFrame = 0;
+    const pane = theoryPane.value;
+    const view = linksView.value;
+    if (!pane || !view) {
+      return;
+    }
+    const paneRect = pane.getBoundingClientRect();
+    const bandTop = paneRect.top + paneRect.height * 0.2;
+    const bandBottom = paneRect.top + paneRect.height * 0.6;
+    let hit: string | null = null;
+    for (const mark of pane.querySelectorAll<HTMLElement>(
+      ".theory-region-mark[data-region-id]",
+    )) {
+      const rect = mark.getBoundingClientRect();
+      if (rect.bottom >= bandTop && rect.top <= bandBottom) {
+        hit = mark.dataset.regionId ?? null;
+        break;
+      }
+    }
+    if (!hit || hit === followingRegionId.value) {
+      return;
+    }
+    const region = view.file.regions.find((item) => item.id === hit);
+    const link = view.file.links.find(
+      (item) => !item.muted && item.regionId === hit,
+    );
+    if (!region || !link || region.theory.path !== workspace.state.theoryPath) {
+      return;
+    }
+    followingRegionId.value = hit;
+    workspace.selectCode(link.code.path);
+    workspace.setActiveLine(link.code.start);
+  });
+}
+
+function resumeFollowing() {
+  followPaused.value = false;
+  followingRegionId.value = null;
+}
+
 onMounted(() => {
   const saved = window.localStorage.getItem(storage.mode);
   if (saved === "theory" || saved === "code") {
     workMode.set(saved);
   }
+  void loadLinks();
+  window.addEventListener("heron-links-changed", loadLinks);
+  theoryPane.value?.addEventListener("scroll", onTheoryScroll, {
+    capture: true,
+    passive: true,
+  });
+});
+
+onBeforeUnmount(() => {
+  window.removeEventListener("heron-links-changed", loadLinks);
+  theoryPane.value?.removeEventListener("scroll", onTheoryScroll, true);
+  window.cancelAnimationFrame(followFrame);
 });
 
 </script>
@@ -160,9 +247,19 @@ onMounted(() => {
       <section
         id="unified-theory-pane"
         v-show="collapsedSide !== 'left'"
+        ref="theoryPane"
         class="unified-pane"
         aria-label="理论文档"
       >
+        <div v-if="followPaused && workMode.mode.value === 'theory'" class="follow-chip">
+          <button
+            type="button"
+            title="继续让理论滚动带动代码定位"
+            @click="resumeFollowing"
+          >
+            已暂停 · 恢复跟随
+          </button>
+        </div>
         <TheoryPanel />
       </section>
       <div v-if="collapsedSide" class="unified-collapsed">
@@ -206,6 +303,8 @@ onMounted(() => {
         v-show="collapsedSide !== 'right'"
         class="unified-pane"
         aria-label="源代码"
+        @wheel.passive="followPaused = true"
+        @pointerdown="followPaused = true"
       >
         <SourcePanel embedded />
       </section>
@@ -229,11 +328,37 @@ onMounted(() => {
 }
 
 .unified-pane {
+  position: relative;
   min-width: 0;
   min-height: 0;
   display: flex;
   flex-direction: column;
   overflow: hidden;
+}
+
+.follow-chip {
+  position: absolute;
+  top: 6px;
+  right: 10px;
+  z-index: 20;
+}
+
+.follow-chip button {
+  height: 24px;
+  padding: 0 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  background: var(--canvas);
+  color: var(--muted);
+  font-size: 11.5px;
+  cursor: pointer;
+  box-shadow: 0 2px 6px rgb(20 32 38 / 10%);
+}
+
+.follow-chip button:hover,
+.follow-chip button:focus-visible {
+  color: var(--accent);
+  border-color: var(--accent-line);
 }
 
 .unified-pane > :deep(.panel) {
