@@ -63,6 +63,9 @@ dialog) in the result table at the end.
       shows both chips (footer + header count).
 - [ ] 找实现 lists candidates with reasons; a row jump opens that code range;
       关联 writes one link.
+- [ ] 全部找实现 on several unbound regions proposes one candidate per region
+      (naming regions with none); 全部采纳 writes the usable links in one save
+      and the footer chips show their code counts.
 - [ ] Configure a local agent (Codex CLI is what the development machine
       used): permission 只读; 问 AI returns draft rows with span, confidence,
       quote, and evidence; 采纳 writes `source: agent` with the evidence as

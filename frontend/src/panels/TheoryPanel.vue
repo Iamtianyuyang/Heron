@@ -464,31 +464,23 @@ function jumpToCandidate(candidate: CodeCandidate) {
   candidates.value = null;
 }
 
-async function linkCandidate(candidate: CodeCandidate) {
-  const region = selectedRegion.value;
-  const view = linksView.value;
-  if (!region || !view) {
-    return;
-  }
-  let code;
-  try {
-    const file = await bridge.readProjectFile(candidate.path);
-    const text = file.content
-      .split(/\r?\n/)
-      .slice(candidate.start - 1, candidate.end)
-      .join("\n");
-    code = await codeAnchorFromSelection({
-      path: candidate.path,
-      startLine: candidate.start,
-      endLine: candidate.end,
-      text,
-    });
-  } catch (cause) {
-    linkNotice.value = errorMessage(cause);
-    return;
-  }
+async function linkFromCandidate(
+  region: TheoryRegion,
+  candidate: CodeCandidate,
+): Promise<TheoryLink> {
+  const file = await bridge.readProjectFile(candidate.path);
+  const text = file.content
+    .split(/\r?\n/)
+    .slice(candidate.start - 1, candidate.end)
+    .join("\n");
+  const code = await codeAnchorFromSelection({
+    path: candidate.path,
+    startLine: candidate.start,
+    endLine: candidate.end,
+    text,
+  });
   const now = new Date().toISOString();
-  const link: TheoryLink = {
+  return {
     id: `lnk_${newId()}`,
     regionId: region.id,
     role: "implements",
@@ -505,6 +497,21 @@ async function linkCandidate(candidate: CodeCandidate) {
     createdAt: now,
     updatedAt: now,
   };
+}
+
+async function linkCandidate(candidate: CodeCandidate) {
+  const region = selectedRegion.value;
+  const view = linksView.value;
+  if (!region || !view) {
+    return;
+  }
+  let link;
+  try {
+    link = await linkFromCandidate(region, candidate);
+  } catch (cause) {
+    linkNotice.value = errorMessage(cause);
+    return;
+  }
   const ok = await persistFile(view, {
     ...view.file,
     links: [...view.file.links, link],
@@ -512,6 +519,113 @@ async function linkCandidate(candidate: CodeCandidate) {
   if (ok) {
     candidates.value = null;
     linkNotice.value = `已关联 ${candidate.path} → ${region.label}`;
+  }
+}
+
+interface LinkProposal {
+  region: TheoryRegion;
+  candidate: CodeCandidate;
+}
+
+const linkProposals = ref<LinkProposal[] | null>(null);
+const proposalsBusy = ref(false);
+
+const unboundRegions = computed(() =>
+  currentRegions.value.filter((region) => regionLinks(region).length === 0),
+);
+
+function suggestAllLinks() {
+  if (candidateFiles.value.length === 0) {
+    linkNotice.value = "算法索引尚未就绪，稍后再试。";
+    return;
+  }
+  const proposals: LinkProposal[] = [];
+  let empty = 0;
+  for (const region of unboundRegions.value) {
+    const [top] = suggestCodeCandidates(
+      region.theory.start.text,
+      candidateFiles.value,
+      1,
+    );
+    if (top) {
+      proposals.push({ region, candidate: top });
+    } else {
+      empty += 1;
+    }
+  }
+  linkProposals.value = proposals.length ? proposals : null;
+  if (proposals.length === 0) {
+    linkNotice.value = "没有找到可用的候选实现；可在代码区手动选择区间后关联。";
+    return;
+  }
+  linkNotice.value = `为 ${proposals.length} 个未绑定区域找到候选实现，请逐条确认${
+    empty ? `；${empty} 个区域没有候选` : ""
+  }。`;
+}
+
+function dismissProposal(proposal: LinkProposal) {
+  const next = (linkProposals.value ?? []).filter((item) => item !== proposal);
+  linkProposals.value = next.length ? next : null;
+}
+
+async function adoptProposal(proposal: LinkProposal) {
+  const view = linksView.value;
+  if (!view) {
+    return;
+  }
+  let link;
+  try {
+    link = await linkFromCandidate(proposal.region, proposal.candidate);
+  } catch (cause) {
+    linkNotice.value = errorMessage(cause);
+    return;
+  }
+  const ok = await persistFile(view, {
+    ...view.file,
+    links: [...view.file.links, link],
+  });
+  if (ok) {
+    dismissProposal(proposal);
+    linkNotice.value = `已关联 ${proposal.candidate.path} → ${proposal.region.label}`;
+  }
+}
+
+async function adoptAllProposals() {
+  const view = linksView.value;
+  const proposals = linkProposals.value;
+  if (!view || !proposals?.length || proposalsBusy.value) {
+    return;
+  }
+  proposalsBusy.value = true;
+  const links: TheoryLink[] = [];
+  const adopted: LinkProposal[] = [];
+  let failed = 0;
+  try {
+    for (const proposal of proposals) {
+      try {
+        links.push(await linkFromCandidate(proposal.region, proposal.candidate));
+        adopted.push(proposal);
+      } catch {
+        failed += 1;
+      }
+    }
+    if (links.length === 0) {
+      linkNotice.value = "候选实现都无法读取；请重新选择区域或手动关联。";
+      return;
+    }
+    const ok = await persistFile(view, {
+      ...view.file,
+      links: [...view.file.links, ...links],
+    });
+    if (ok) {
+      const rest = proposals.filter((proposal) => !adopted.includes(proposal));
+      linkProposals.value = rest.length ? rest : null;
+      linkNotice.value = `已关联 ${links.length} 个区域${
+        failed ? `，${failed} 个候选读取失败` : ""
+      }`;
+    }
+  } finally {
+    proposalsBusy.value = false;
   }
 }
 
@@ -1811,6 +1925,20 @@ onBeforeUnmount(() => {
         关联代码
       </button>
       <button
+        v-if="unboundRegions.length"
+        class="doc-region-link"
+        type="button"
+        :disabled="proposalsBusy || candidateFiles.length === 0"
+        :title="
+          candidateFiles.length === 0
+            ? '算法索引尚未就绪'
+            : `为 ${unboundRegions.length} 个未绑定区域各找一条候选实现，逐条确认后才写入`
+        "
+        @click="suggestAllLinks"
+      >
+        全部找实现
+      </button>
+      <button
         v-if="selectedRegion"
         class="doc-region-link"
         type="button"
@@ -1858,6 +1986,70 @@ onBeforeUnmount(() => {
           type="button"
           aria-label="关闭候选列表"
           @click="candidates = null"
+        >
+          ×
+        </button>
+      </div>
+      <div
+        v-if="linkProposals && linkProposals.length"
+        class="doc-candidates"
+        aria-label="批量候选实现"
+      >
+        <div class="doc-candidate-list">
+          <div
+            v-for="(proposal, index) in linkProposals"
+            :key="`${proposal.region.id}:${proposal.candidate.path}:${index}`"
+            class="doc-candidate"
+          >
+            <button
+              class="doc-candidate-jump"
+              type="button"
+              :title="proposal.candidate.reason"
+              @click="jumpToCandidate(proposal.candidate)"
+            >
+              <span class="doc-candidate-symbol"
+                >{{ proposal.region.label }} ← {{ proposal.candidate.symbol }}</span
+              >
+              <span class="doc-candidate-path"
+                >{{ proposal.candidate.path }} · L{{ proposal.candidate.start }}–{{
+                  proposal.candidate.end
+                }}</span
+              >
+              <span class="doc-candidate-reason">{{ proposal.candidate.reason }}</span>
+            </button>
+            <button
+              class="doc-candidate-link"
+              type="button"
+              :title="`关联到「${proposal.region.label}」`"
+              @click="adoptProposal(proposal)"
+            >
+              采纳
+            </button>
+            <button
+              class="doc-candidate-close"
+              type="button"
+              aria-label="忽略这条候选"
+              @click="dismissProposal(proposal)"
+            >
+              ×
+            </button>
+          </div>
+        </div>
+        <button
+          v-if="linkProposals.length > 1"
+          class="doc-region-link"
+          type="button"
+          :disabled="proposalsBusy"
+          title="采纳所有候选实现并写入关联"
+          @click="adoptAllProposals"
+        >
+          全部采纳
+        </button>
+        <button
+          class="doc-candidate-close"
+          type="button"
+          aria-label="关闭批量候选"
+          @click="linkProposals = null"
         >
           ×
         </button>

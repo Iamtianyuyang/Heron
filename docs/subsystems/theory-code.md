@@ -147,6 +147,12 @@ and overlapping terms, a row click opens that code range, and 关联 creates the
 link through the same validated save path only when the user clicks it. AI
 drafts still go through the review drawer instead.
 
+全部找实现 extends the same engine to every unbound region: it takes the top
+candidate per region, reports how many regions had no candidate, and lists
+`区域 ← 符号` rows. 采纳 writes one link; 全部采纳 reads every candidate file
+and writes all usable links in one save, skipping files that fail to read and
+reporting the counts. Nothing is written before a click.
+
 ## AI alignment drafts
 
 The agent is an assistant, never an author: it drafts suggestions that the user
@@ -483,6 +489,9 @@ Real Linux desktop checks (2026-11-30, isolated DDPM project):
   re-apply took 3.2 s in the real window; adding one region took 0.3 s after
   the incremental path landed. The review chip stayed absent, so no link was
   reported stale once every page's text existed.
+- On a project with 9 unbound regions, 全部找实现 proposed 8 candidates (1
+  region had none); 全部采纳 wrote 8 links in one save, the code header showed
+  `8 段关联`, and the footer chips showed the bound counts.
 
 Still planned:
 
