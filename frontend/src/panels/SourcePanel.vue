@@ -127,12 +127,12 @@ const codeMarks = computed(() => {
   );
   return view.file.links
     .filter((link) => !link.muted && link.code.path === path)
-    .map((link) => {
-      const range = content === undefined ? null : resolveCodeRange(content, link.code);
-      const located = range && range.status !== "stale" ? range : link.code;
+    .flatMap((link) => {
+      const located = content === undefined ? null : resolveCodeRange(content, link.code);
+      if (!located || located.status === "stale") return [];
       const region = link.regionId ? regions.get(link.regionId) : undefined;
       const tone = regionTone(region?.id ?? link.regionId ?? link.id, region?.color ?? null);
-      return {
+      return [{
         id: link.id,
         path: link.code.path,
         start: located.start,
@@ -141,7 +141,7 @@ const codeMarks = computed(() => {
         region: region
           ? { id: region.id, label: region.label, path: region.theory.path, tone }
           : null,
-      };
+      }];
     });
 });
 
@@ -155,15 +155,25 @@ function focusRegion(region: LineRegion) {
   );
 }
 
+let linksGeneration = 0;
+watch(() => workspace.state.project?.root, () => {
+  linksGeneration++;
+  linksView.value = null;
+  void loadCodeLinks();
+}, { flush: "sync" });
+
 async function loadCodeLinks() {
   const load = bridge.loadTheoryLinks;
   if (!load) {
     return;
   }
+  const request = ++linksGeneration;
+  const root = workspace.state.project?.root;
   try {
-    linksView.value = await load();
+    const view = await load();
+    if (request === linksGeneration && root === workspace.state.project?.root) linksView.value = view;
   } catch {
-    linksView.value = null;
+    if (request === linksGeneration && root === workspace.state.project?.root) linksView.value = null;
   }
 }
 
@@ -263,6 +273,7 @@ onMounted(() => {
 });
 
 onBeforeUnmount(() => {
+  linksGeneration++;
   window.removeEventListener("heron-links-changed", loadCodeLinks);
   resizeObserver?.disconnect();
   resizeObserver = null;

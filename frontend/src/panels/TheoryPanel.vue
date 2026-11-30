@@ -71,7 +71,7 @@ import {
   resolveQuoteLoose,
   type TheorySelection,
 } from "../lib/theoryAnchors";
-import { resolveCodeRange } from "../lib/codeAnchors";
+import { resolveCodeRange, resolveCodeFile, type CodeResolution } from "../lib/codeAnchors";
 import { LINK_ROLES as linkRoles, linkRoleLabel } from "../lib/linkRoles";
 import { buildAlignmentMarkdown } from "../lib/alignmentExport";
 import { regionTone } from "../lib/regionColors";
@@ -338,6 +338,15 @@ function onRegionMenuKeydown(event: KeyboardEvent) {
 }
 const linkNotice = ref<string | null>(null);
 const linksView = ref<TheoryLinksView | null>(null);
+let linksRoot: string | null = null;
+let projectGeneration = 0;
+let linksGeneration = 0;
+let partitionRequest = 0;
+const loadedRegistryGenerations = new WeakMap<TheoryLinksView, number>();
+watch(() => workspace.state.project?.root, () => { projectGeneration++; }, { flush: "sync" });
+function currentLinks(view: TheoryLinksView | null, generation: number): boolean {
+  return !!view && view === linksView.value && linksRoot === workspace.state.project?.root && generation === projectGeneration && loadedRegistryGenerations.get(view) === linksGeneration;
+}
 const linksError = ref<string | null>(null);
 const theorySelection = ref<TheorySelection | null>(null);
 const selectedRegionId = ref<string | null>(null);
@@ -448,24 +457,30 @@ const pickableRegions = computed(() =>
 );
 
 async function refreshLinks() {
+  const request = ++linksGeneration;
+  const generation = projectGeneration;
+  linksRoot = null;
+  linksError.value = null;
   const load = bridge.loadTheoryLinks;
   if (!load) {
     linksView.value = null;
     return;
   }
   const root = workspace.state.project?.root;
-  linksView.value = null;
-  linksError.value = null;
   if (!root) {
+    linksView.value = null;
     return;
   }
   try {
     const view = await load();
-    if (root === workspace.state.project?.root) {
+    if (request === linksGeneration && generation === projectGeneration && root === workspace.state.project?.root) {
+      linksRoot = root;
+      loadedRegistryGenerations.set(view, request);
       linksView.value = view;
+      linksError.value = null;
     }
   } catch (cause) {
-    if (root === workspace.state.project?.root) {
+    if (request === linksGeneration && generation === projectGeneration && root === workspace.state.project?.root) {
       linksError.value = errorMessage(cause);
     }
   }
@@ -524,7 +539,7 @@ async function persistFile(
   file: TheoryLinksView["file"],
   recordUndo = true,
 ): Promise<boolean> {
-  if (saving.value || view !== linksView.value) {
+  if (saving.value || !currentLinks(view, projectGeneration)) {
     linksError.value = "关联数据已更新，请重试。";
     return false;
   }
@@ -541,6 +556,9 @@ async function persistFile(
     if (root !== workspace.state.project?.root) {
       return false;
     }
+    const request = ++linksGeneration;
+    linksRoot = root;
+    loadedRegistryGenerations.set(saved, request);
     linksView.value = saved;
     if (recordUndo) {
       undoStack.value = pushUndo(undoStack.value, view.file);
@@ -789,7 +807,7 @@ watch(selectedRegionId, () => {
 // Code-primary mode: the cursor entering a linked code range locates its theory
 // region. Scrolling does not move the cursor, so wheel reading stays put.
 watch(
-  () => [workspace.state.selectedPath, workspace.state.activeLine] as const,
+  () => [workspace.state.selectedPath, workspace.state.activeLine, workspace.state.file] as const,
   ([path, line]) => {
     if (workMode?.mode.value !== "code" || !path || !linksView.value) {
       return;
@@ -800,8 +818,11 @@ watch(
         !link.muted &&
         link.regionId &&
         link.code.path === path &&
-        line >= link.code.start &&
-        line <= link.code.end,
+        workspace.state.file?.path === path &&
+        (() => {
+          const range = resolveCodeRange(workspace.state.file!.content, link.code);
+          return range.status !== "stale" && line >= range.start && line <= range.end;
+        })(),
     );
     if (!hit?.regionId || hit.regionId === selectedRegionId.value) {
       return;
@@ -1265,45 +1286,63 @@ async function askAgentForPartition() {
   // Anchors resolve against rendered text, so the agent must quote the
   // rendered document rather than the Markdown source. PDF text layers build
   // lazily, so wait for all pages before composing the prompt.
+  const generation = projectGeneration;
+  const request = ++partitionRequest;
+  const isCurrent = () =>
+    request === partitionRequest &&
+    generation === projectGeneration &&
+    workspace.state.theoryPath === path;
   partitionBusy.value = true;
-  const pdfReader = reader.value as { documentText?: () => Promise<string> } | null;
-  const text = (
-    pdfReader?.documentText
-      ? await pdfReader.documentText()
-      : documentContainer()?.innerText ?? workspace.state.theoryFile?.content ?? ""
-  ).trim();
-  if (!text) {
-    partitionBusy.value = false;
-    linkNotice.value = "正文尚未渲染完成，稍后再试。";
-    return;
-  }
-  const source = partitionSource({
-    selection: theorySelection.value?.quote.text,
-    document: text,
-  });
-  agent.state.prompt = buildPartitionRequest({
-    theoryPath: path,
-    text: source.text,
-    scoped: source.scoped,
-  });
   let drafts: PartitionDraft[] = [];
   try {
-    await agent.send({ partition: (reply) => {
-      drafts = parsePartitionDrafts(reply, source.text);
-      return drafts.length;
-    } });
+    const pdfReader = reader.value as { documentText?: () => Promise<string> } | null;
+    const text = (
+      pdfReader?.documentText
+        ? await pdfReader.documentText()
+        : documentContainer()?.innerText ?? workspace.state.theoryFile?.content ?? ""
+    ).trim();
+    if (!isCurrent()) {
+      return;
+    }
+    if (!text) {
+      linkNotice.value = "正文尚未渲染完成，稍后再试。";
+      return;
+    }
+    const source = partitionSource({
+      selection: theorySelection.value?.quote.text,
+      document: text,
+    });
+    if (!isCurrent()) {
+      return;
+    }
+    agent.state.prompt = buildPartitionRequest({
+      theoryPath: path,
+      text: source.text,
+      scoped: source.scoped,
+    });
+    await agent.send({
+      partition: (reply) => {
+        drafts = parsePartitionDrafts(reply, source.text);
+        return drafts.length;
+      },
+    });
+    if (!isCurrent()) {
+      return;
+    }
+    if (drafts.length === 0) {
+      partitionDrafts.value = null;
+      linkNotice.value = "AI 没有返回可用的分区草稿；可继续手动建立区域。";
+      return;
+    }
+    partitionDrafts.value = drafts;
+    linkNotice.value = `AI 返回 ${drafts.length} 个分区草稿（${
+      source.scoped ? "仅当前选段" : "整篇文档"
+    }），请逐条确认。`;
   } finally {
-    partitionBusy.value = false;
+    if (request === partitionRequest) {
+      partitionBusy.value = false;
+    }
   }
-  if (drafts.length === 0) {
-    partitionDrafts.value = null;
-    linkNotice.value = "AI 没有返回可用的分区草稿；可继续手动建立区域。";
-    return;
-  }
-  partitionDrafts.value = drafts;
-  linkNotice.value = `AI 返回 ${drafts.length} 个分区草稿（${
-    source.scoped ? "仅当前选段" : "整篇文档"
-  }），请逐条确认。`;
 }
 
 function dismissPartitionDraft(draft: PartitionDraft) {
@@ -1706,6 +1745,9 @@ function regionTitle(region: TheoryRegion): string {
 }
 
 async function openRegistryLink(link: TheoryLink) {
+  const view = linksView.value;
+  const generation = projectGeneration;
+  if (!currentLinks(view, generation)) return;
   if (linkStatus(link) === "missing") {
     linkNotice.value = `关联代码不存在：${link.code.path}`;
     return;
@@ -1713,6 +1755,7 @@ async function openRegistryLink(link: TheoryLink) {
   let line = link.code.start;
   try {
     const file = await bridge.readProjectFile(link.code.path);
+    if (!currentLinks(view, generation)) return;
     const resolved = resolveCodeRange(file.content, link.code);
     if (resolved.status === "stale") {
       linkNotice.value = "关联代码已变化，无法定位原区间；请在复核中重新绑定。";
@@ -1723,7 +1766,7 @@ async function openRegistryLink(link: TheoryLink) {
       linkNotice.value = `关联代码已移动：L${link.code.start}–L${link.code.end} → L${resolved.start}–L${resolved.end}`;
     }
   } catch (cause) {
-    linkNotice.value = errorMessage(cause);
+    if (currentLinks(view, generation)) linkNotice.value = errorMessage(cause);
     return;
   }
   openCode(link.code.path, line);
@@ -1815,15 +1858,30 @@ const overviewCodePaths = computed(() =>
   ),
 );
 
-function onOverviewSelectCode(payload: {
+async function onOverviewSelectCode(payload: {
   path: string;
   line: number | null;
 }) {
   overviewOpen.value = false;
-  if (!payload.path) {
+  if (!payload.path) return;
+  const view = linksView.value;
+  const generation = projectGeneration;
+  if (!currentLinks(view, generation)) return;
+  const link = view?.file.links.find((item) =>
+    !item.muted && item.code.path === payload.path && item.code.start === payload.line,
+  );
+  if (!link) {
+    navigation.openCode(payload.path);
     return;
   }
-  navigation.openCode(payload.path, payload.line ?? undefined);
+  const result = await resolveCodeFile(link.code, bridge.readProjectFile, workspace.state.tree);
+  if (!currentLinks(view, generation)) return;
+  if (result.status === "exact" || result.status === "moved") {
+    navigation.openCode(payload.path, result.start);
+  } else {
+    linkNotice.value = "关联代码无法定位，请在复核中重新绑定。";
+    navigation.openCode(payload.path);
+  }
 }
 
 function onOverviewSelect(payload: {
@@ -1932,20 +1990,63 @@ function refreshLinkStatus() {
   staleLinkIds.value = stale;
 }
 
-function linkStatus(link: TheoryLink): "linked" | "stale" | "missing" {
-  if (
-    workspace.state.tree &&
-    !workspace.state.tree.truncated &&
-    !knownPaths.value.includes(link.code.path)
-  ) {
-    return "missing";
+const codeResolutions = ref<Record<string, CodeResolution>>({});
+let codeResolutionGeneration = 0;
+watch(
+  [documentLinks, () => workspace.state.tree, () => workspace.state.file],
+  async ([links]) => {
+    const generation = ++codeResolutionGeneration;
+    const view = linksView.value;
+    const project = projectGeneration;
+    codeResolutions.value = {};
+    if (!currentLinks(view, project)) return;
+    const results = await Promise.all(links.map(async (link) => {
+      const file = workspace.state.file;
+      const result = file?.path === link.code.path
+        ? resolveCodeRange(file.content, link.code)
+        : await resolveCodeFile(link.code, bridge.readProjectFile, workspace.state.tree);
+      return [link.id, result] as const;
+    }));
+    if (generation === codeResolutionGeneration && currentLinks(view, project)) codeResolutions.value = Object.fromEntries(results);
+  },
+  { immediate: true },
+);
+
+watch(
+  () => workspace.state.project?.root,
+  () => {
+    linksRoot = null;
+    linksView.value = null;
+    linksError.value = null;
+    codeResolutions.value = {};
+    staleLinkIds.value = new Set();
+    partitionRequest += 1;
+    partitionBusy.value = false;
+    partitionDrafts.value = null;
+  },
+  { flush: "sync" },
+);
+
+function codeStatus(link: TheoryLink): CodeResolution["status"] {
+  return codeResolutions.value[link.id]?.status ?? "unavailable";
+}
+
+function linkStatus(link: TheoryLink): "linked" | "stale" | "missing" | "unavailable" {
+  const status = codeStatus(link);
+  if (status === "missing" || status === "unavailable") return status;
+  return status === "stale" || staleLinkIds.value.has(link.id) ? "stale" : "linked";
+}
+
+function codeLocation(link: TheoryLink): string {
+  const result = codeResolutions.value[link.id];
+  if (result?.status === "exact" || result?.status === "moved") {
+    return `L${result.start}–L${result.end}${result.status === "moved" ? "（已移动）" : ""}`;
   }
-  return staleLinkIds.value.has(link.id) ? "stale" : "linked";
+  return `原 L${link.code.start}–L${link.code.end}（未定位）`;
 }
 
 function linkTitle(link: TheoryLink): string {
-  const range = `L${link.code.start}–L${link.code.end}`;
-  return [linkRoleLabel(link.role), link.code.path, range, ...linkIssues(link)].join(" · ");
+  return [linkRoleLabel(link.role), link.code.path, codeLocation(link), ...linkIssues(link)].join(" · ");
 }
 
 async function setLinkRole(link: TheoryLink, role: LinkRole) {
@@ -2090,22 +2191,34 @@ async function removeEvidence(entry: TheoryEvidence) {
   }
 }
 
+async function alignmentText(view: TheoryLinksView, path: string): Promise<string> {
+  const links = view.file.links.filter((link) => link.theory.path === path && !link.muted);
+  const results = await Promise.all(links.map(async (link) => [
+    link.id,
+    await resolveCodeFile(link.code, bridge.readProjectFile, workspace.state.tree),
+  ] as const));
+  return buildAlignmentMarkdown(view.file, path, Object.fromEntries(results));
+}
+
 async function copyAlignment() {
   const view = linksView.value;
   const path = workspace.state.theoryPath;
   if (!view || !path) {
     return;
   }
-  const text = buildAlignmentMarkdown(view.file, path);
+  const generation = projectGeneration;
+  if (!currentLinks(view, generation)) return;
+  const text = await alignmentText(view, path);
+  if (!currentLinks(view, generation)) return;
   if (!bridge.copyText) {
     linkNotice.value = "当前环境不支持复制。";
     return;
   }
   try {
     await bridge.copyText(text);
-    linkNotice.value = "已复制对齐摘要到剪贴板。";
+    if (currentLinks(view, generation)) linkNotice.value = "已复制对齐摘要到剪贴板。";
   } catch (cause) {
-    linkNotice.value = `复制失败：${errorMessage(cause)}`;
+    if (currentLinks(view, generation)) linkNotice.value = `复制失败：${errorMessage(cause)}`;
   }
 }
 
@@ -2167,13 +2280,16 @@ async function exportAlignment() {
     linkNotice.value = "当前环境不支持导出。";
     return;
   }
-  const text = buildAlignmentMarkdown(view.file, path);
+  const generation = projectGeneration;
+  if (!currentLinks(view, generation)) return;
+  const text = await alignmentText(view, path);
+  if (!currentLinks(view, generation)) return;
   const base = basename(path).replace(/\.[^.]+$/, "");
   try {
     const saved = await save(`${base}·对齐摘要.md`, text);
-    linkNotice.value = saved ? `已导出对齐摘要：${saved}` : "已取消导出。";
+    if (currentLinks(view, generation)) linkNotice.value = saved ? `已导出对齐摘要：${saved}` : "已取消导出。";
   } catch (cause) {
-    linkNotice.value = `导出失败：${errorMessage(cause)}`;
+    if (currentLinks(view, generation)) linkNotice.value = `导出失败：${errorMessage(cause)}`;
   }
 }
 
@@ -2187,7 +2303,11 @@ const reviewLinks = computed(() => [
 
 function linkIssues(link: TheoryLink): string[] {
   const issues: string[] = [];
-  if (linkStatus(link) === "missing") issues.push("代码文件缺失");
+  const status = codeStatus(link);
+  if (status === "missing") issues.push("代码文件缺失");
+  if (status === "unavailable") issues.push("代码暂不可读取");
+  if (status === "stale") issues.push("代码片段已变化或存在歧义");
+  if (status === "moved") issues.push("代码位置已移动");
   if (staleLinkIds.value.has(link.id)) issues.push("理论文字已变化");
   return issues;
 }
@@ -2656,6 +2776,8 @@ function handleNavigate(link: DocLink) {
 watch(
   () => workspace.state.theoryPath,
   (next) => {
+    partitionRequest += 1;
+    partitionBusy.value = false;
     partitionDrafts.value = null;
     pdfBookmarks.value = [];
     pdfPage.value = null;
@@ -2735,6 +2857,8 @@ onMounted(() => {
   window.addEventListener("keydown", onGlobalKeydown);
 });
 onBeforeUnmount(() => {
+  projectGeneration++;
+  linksGeneration++;
   window.removeEventListener("pdf-text-ready", onPdfTextReady);
   window.removeEventListener("heron-focus-region", onFocusRegion);
   window.removeEventListener("keydown", onGlobalKeydown);
@@ -3499,7 +3623,7 @@ onBeforeUnmount(() => {
           class="doc-association"
           :class="{
             'is-missing': linkStatus(link) === 'missing',
-            'is-stale': linkStatus(link) === 'stale',
+            'is-stale': linkStatus(link) === 'stale' || linkStatus(link) === 'unavailable',
           }"
           type="button"
           :title="linkTitle(link)"
@@ -3508,7 +3632,7 @@ onBeforeUnmount(() => {
         >
           <span class="doc-association-path">{{ link.code.path }}</span>
           <span class="doc-association-lines">
-            L{{ link.code.start }}–{{ link.code.end }}
+            {{ codeLocation(link) }}
           </span>
         </button>
         <button
@@ -3821,7 +3945,7 @@ onBeforeUnmount(() => {
                 {{ linkedRegion(link) ? "更新区域位置" : "重绑理论" }}
               </button>
               <button
-                v-if="linkStatus(link) === 'missing'"
+                v-if="['missing', 'stale', 'unavailable'].includes(codeStatus(link))"
                 type="button"
                 :aria-label="`重绑代码：${link.code.path}`"
                 :title="!reviewCode ? '先在源码选择新位置，再打开复核' : undefined"
@@ -3870,7 +3994,7 @@ onBeforeUnmount(() => {
               }}</span>
             </div>
             <p class="review-quote">
-              {{ link.code.path }} · L{{ link.code.start }}–{{ link.code.end }}
+              {{ link.code.path }} · {{ codeLocation(link) }}
             </p>
             <div v-if="linkEvidence(link).length" class="review-evidence">
               <span

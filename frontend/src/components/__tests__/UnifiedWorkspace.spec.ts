@@ -1,4 +1,5 @@
 import { enableAutoUnmount, flushPromises, mount } from "@vue/test-utils";
+import { nextTick, reactive } from "vue";
 import { afterEach, expect, it, vi } from "vitest";
 import UnifiedWorkspace from "../UnifiedWorkspace.vue";
 import SourcePanel from "../../panels/SourcePanel.vue";
@@ -12,6 +13,16 @@ vi.mock("../../panels/SourcePanel.vue", () => ({
 vi.mock("../../panels/TheoryPanel.vue", () => ({ default: { render: () => null } }));
 enableAutoUnmount(afterEach);
 afterEach(() => localStorage.clear());
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((done, fail) => {
+    resolve = done;
+    reject = fail;
+  });
+  return { promise, resolve, reject };
+}
 
 function mountWorkspace({
   workspace = { state: { project: { root: "fixture" } } },
@@ -76,17 +87,141 @@ it("can reverse an edge drag before release and restores the last expanded width
   expect(wrapper.get('[role="separator"]').attributes("aria-valuenow")).toBe("75");
 });
 
+it("does not let an older registry load replace the latest project", async () => {
+  let finishOld!: (value: unknown) => void;
+  const oldLoad = new Promise((resolve) => { finishOld = resolve; });
+  const theoryPath = "theory/a.md";
+  const makeView = (path: string) => ({ file: {
+    regions: [{ id: "reg_a", theory: { path: theoryPath } }],
+    links: [{ id: "lnk_a", regionId: "reg_a", muted: false, code: { path, start: 1, end: 1, snippet: "target" } }],
+  } });
+  const selectCode = vi.fn();
+  const loadTheoryLinks = vi.fn().mockReturnValueOnce(oldLoad).mockResolvedValue(makeView("code/new.py"));
+  const wrapper = mountWorkspace({
+    workspace: { state: { project: { root: "fixture" }, theoryPath }, selectCode },
+    bridge: { loadTheoryLinks, readProjectFile: async () => ({ content: "target" }) },
+  });
+  window.dispatchEvent(new Event("heron-links-changed"));
+  await flushPromises();
+  finishOld(makeView("code/old.py"));
+  await flushPromises();
+  const pane = wrapper.get("#unified-theory-pane");
+  vi.spyOn(pane.element, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 200, 100));
+  const mark = document.createElement("span");
+  mark.className = "theory-region-mark";
+  mark.dataset.regionId = "reg_a";
+  vi.spyOn(mark, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 30, 100, 10));
+  pane.element.append(mark);
+  mark.dispatchEvent(new Event("scroll"));
+  await new Promise<void>((resolve) => window.requestAnimationFrame(() => resolve()));
+  await flushPromises();
+  expect(selectCode).toHaveBeenCalledExactlyOnceWith("code/new.py");
+});
+
+it("keeps the latest project's links when an older load fails", async () => {
+  const theoryPath = "theory/a.md";
+  const state = reactive({ project: { root: "project-a" }, theoryPath });
+  const oldLoad = deferred<unknown>();
+  const loadTheoryLinks = vi.fn()
+    .mockReturnValueOnce(oldLoad.promise)
+    .mockResolvedValueOnce({ file: {
+      regions: [{ id: "reg_a", theory: { path: theoryPath } }],
+      links: [{ id: "lnk_a", regionId: "reg_a", muted: false, code: { path: "code/new.py", start: 1, end: 1, snippet: "target" } }],
+    } });
+  const wrapper = mountWorkspace({ workspace: { state }, bridge: { loadTheoryLinks } });
+  await flushPromises();
+  state.project = { root: "project-b" };
+  await flushPromises();
+  const setup = (wrapper.vm.$ as unknown as { setupState: { linksView: { file: { links: { code: { path: string } }[] } } | null } }).setupState;
+  expect(setup.linksView?.file.links[0].code.path).toBe("code/new.py");
+  oldLoad.reject(new Error("old project failed"));
+  await flushPromises();
+  expect(setup.linksView?.file.links[0].code.path).toBe("code/new.py");
+});
+
+it("manual file selection cancels a slow theory follow", async () => {
+  const theoryPath = "theory/a.md";
+  const state = reactive({
+    project: { root: "fixture" },
+    theoryPath,
+    selectedPath: "code/start.py",
+  });
+  const selectCode = vi.fn();
+  const read = deferred<{ content: string }>();
+  let readStarted!: () => void;
+  const started = new Promise<void>((resolve) => { readStarted = resolve; });
+  const readProjectFile = vi.fn(() => {
+    readStarted();
+    return read.promise;
+  });
+  const wrapper = mountWorkspace({
+    workspace: { state, selectCode },
+    bridge: {
+      readProjectFile,
+      loadTheoryLinks: async () => ({ file: {
+        regions: [{ id: "reg_a", theory: { path: theoryPath } }],
+        links: [{ id: "lnk_a", regionId: "reg_a", muted: false, code: { path: "code/a.py", start: 1, end: 1, snippet: "target" } }],
+      } }),
+    },
+  });
+  await flushPromises();
+  const pane = wrapper.get("#unified-theory-pane");
+  vi.spyOn(pane.element, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 200, 100));
+  const mark = document.createElement("span");
+  mark.className = "theory-region-mark";
+  mark.dataset.regionId = "reg_a";
+  vi.spyOn(mark, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 30, 100, 10));
+  pane.element.append(mark);
+  mark.dispatchEvent(new Event("scroll"));
+  await new Promise<void>((resolve) => window.requestAnimationFrame(() => resolve()));
+  await started;
+  state.selectedPath = "code/manual.py";
+  await nextTick();
+  read.resolve({ content: "target" });
+  await flushPromises();
+  await new Promise<void>((resolve) => window.requestAnimationFrame(() => resolve()));
+  expect(selectCode).not.toHaveBeenCalled();
+});
+
+it("does not follow a stale code snippet", async () => {
+  const selectCode = vi.fn();
+  const theoryPath = "theory/a.md";
+  const wrapper = mountWorkspace({
+    workspace: { state: { project: { root: "fixture" }, theoryPath }, selectCode },
+    bridge: {
+      readProjectFile: async () => ({ content: "changed" }),
+      loadTheoryLinks: async () => ({ file: {
+        regions: [{ id: "reg_a", theory: { path: theoryPath } }],
+        links: [{ id: "lnk_a", regionId: "reg_a", muted: false, code: { path: "code/a.py", start: 1, end: 1, snippet: "original" } }],
+      } }),
+    },
+  });
+  await flushPromises();
+  const pane = wrapper.get("#unified-theory-pane");
+  vi.spyOn(pane.element, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 200, 100));
+  const mark = document.createElement("span");
+  mark.className = "theory-region-mark";
+  mark.dataset.regionId = "reg_a";
+  vi.spyOn(mark, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 30, 100, 10));
+  pane.element.append(mark);
+  mark.dispatchEvent(new Event("scroll"));
+  await new Promise<void>((resolve) => window.requestAnimationFrame(() => resolve()));
+  await flushPromises();
+  expect(selectCode).not.toHaveBeenCalled();
+});
+
 it.each(["unlinked", "muted"])("follows the next linked region when the first is %s", async (firstRegion) => {
   const theoryPath = "theory/ddpm.md";
   const selectCode = vi.fn();
   const wrapper = mountWorkspace({
     workspace: { state: { project: { root: "fixture" }, theoryPath }, selectCode },
     bridge: {
+      readProjectFile: async () => ({ content: `${"\n".repeat(169)}target` }),
       loadTheoryLinks: async () => ({
         file: {
           regions: ["reg_forward", "reg_training"].map((id) => ({ id, theory: { path: theoryPath } })),
           links: [
-            { regionId: "reg_training", muted: false, code: { path: "code/ddpm.py", start: 170 } },
+            { regionId: "reg_training", muted: false, code: { path: "code/ddpm.py", start: 167, end: 167, snippet: "target" } },
             ...(firstRegion === "muted"
               ? [{ regionId: "reg_forward", muted: true, code: { path: "code/ddpm.py", start: 1 } }]
               : []),
@@ -109,6 +244,7 @@ it.each(["unlinked", "muted"])("follows the next linked region when the first is
   }
   reader.dispatchEvent(new Event("scroll"));
   await new Promise<void>((resolve) => window.requestAnimationFrame(() => resolve()));
+  await flushPromises();
   expect(selectCode).toHaveBeenCalledExactlyOnceWith("code/ddpm.py");
   expect(wrapper.getComponent(SourcePanel).props("revealTarget")).toEqual({
     regionId: "reg_training",

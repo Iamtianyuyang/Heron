@@ -1,0 +1,100 @@
+import { mount } from "@vue/test-utils";
+import { beforeEach, expect, it, vi } from "vitest";
+import SourceEditor from "../SourceEditor.vue";
+
+const fake = vi.hoisted(() => {
+  const state = { marks: [] as number[], collectionCreations: 0 };
+  function model(content: string) {
+    return {
+      content,
+      getValue() { return this.content; },
+      setValue(value: string) {
+        this.content = value;
+        state.marks = [];
+      },
+      dispose() {},
+    };
+  }
+  let activeModel: ReturnType<typeof model> | null = null;
+  const collection = {
+    set(marks: { range: { startLineNumber: number } }[]) {
+      state.marks = marks.map((mark) => mark.range.startLineNumber);
+    },
+    clear() { state.marks = []; },
+  };
+  const editor = {
+    getModel: () => activeModel,
+    setModel: (next: ReturnType<typeof model>) => { activeModel = next; },
+    createDecorationsCollection: () => {
+      state.collectionCreations += 1;
+      return collection;
+    },
+    saveViewState: () => null,
+    restoreViewState: () => {},
+    getSelection: () => null,
+    onDidChangeCursorSelection: () => {},
+    setPosition: () => {},
+    setScrollPosition: () => {},
+    dispose: () => {},
+  };
+  return {
+    state,
+    editor,
+    model,
+    activate: (next: ReturnType<typeof model>) => { activeModel = next; },
+  };
+});
+vi.mock("../../lib/monaco", () => ({ monaco: {
+  Range: class { constructor(public startLineNumber: number) {} },
+  editor: {
+    createModel: (content: string) => fake.model(content),
+    create: (_host: HTMLElement, options: { model: ReturnType<typeof fake.model> }) => {
+      fake.activate(options.model);
+      return fake.editor;
+    },
+  },
+} }));
+
+beforeEach(() => {
+  fake.state.marks = [];
+  fake.state.collectionCreations = 0;
+});
+
+it("reapplies unchanged marks after only the same-file content changes", async () => {
+  const marks = [{ id: "link", path: "code/a.py", start: 1, end: 1, tone: 0 }];
+  const wrapper = mount(SourceEditor, { props: {
+    path: "code/a.py", content: "target", openPaths: ["code/a.py"], projectRoot: "fixture", marks,
+  } });
+  expect(fake.state.marks).toEqual([1]);
+  await wrapper.setProps({ content: "added\ntarget" });
+  expect(fake.state.marks).toEqual([1]);
+  wrapper.unmount();
+});
+
+it("applies decorations only for the newly active file", async () => {
+  const marks = [
+    { id: "old", path: "code/a.py", start: 1, end: 1, tone: 0 },
+    { id: "new", path: "code/b.py", start: 5, end: 5, tone: 1 },
+  ];
+  const wrapper = mount(SourceEditor, { props: {
+    path: "code/a.py", content: "first", openPaths: ["code/a.py", "code/b.py"], projectRoot: "fixture", marks,
+  } });
+  expect(fake.state.marks).toEqual([1]);
+  await wrapper.setProps({ path: "code/b.py", content: "second" });
+  expect(fake.state.marks).toEqual([5]);
+  wrapper.unmount();
+});
+
+it("reuses one decorations collection across repeated flushes", async () => {
+  const marks = [{ id: "link", path: "code/a.py", start: 1, end: 1, tone: 0 }];
+  const wrapper = mount(SourceEditor, { props: {
+    path: "code/a.py", content: "target", openPaths: ["code/a.py"], projectRoot: "fixture", marks,
+  } });
+  expect(fake.state.collectionCreations).toBe(1);
+  await wrapper.setProps({ marks: [{ ...marks[0], start: 2, end: 2 }] });
+  await wrapper.setProps({ content: "target\nnext" });
+  await wrapper.setProps({ marks: [{ ...marks[0], start: 2, end: 2 }] });
+  expect(fake.state.collectionCreations).toBe(1);
+  expect(fake.state.marks).toEqual([2]);
+  wrapper.unmount();
+});

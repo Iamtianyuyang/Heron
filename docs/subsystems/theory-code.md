@@ -29,7 +29,10 @@ confirms them.
   selected or linked until OCR exists; Heron shows the pages and creates no
   anchors.
 - Code anchors prefer a project symbol, then a bounded snippet, then a line range.
-  Line numbers are display locations, not identity.
+  Line numbers are display locations, not identity. Registry loads and navigation
+  are scoped to the project that started them; a late response cannot overwrite,
+  jump, or export on behalf of a newly opened project. Registry saves compare the
+  public display root with the backend's canonical session root.
 - Region boundaries are quote anchors too. Regions may nest through `parent_id`,
   but rendered quote overlap is not validated yet.
 - A region may store a palette tone (`color: 0..7`, the same eight identity
@@ -112,7 +115,8 @@ Both panes follow each other, with the active mode choosing the master:
   Unlinked regions, regions with only muted links, and plain prose leave the
   code position alone. Scrolling or clicking the code pane
   pauses the follow and shows a 已暂停 · 恢复跟随 chip in the theory pane;
-  the chip resumes it.
+  the chip resumes it. A manual file selection also invalidates a follow still
+  resolving its target, so a late read cannot switch the selection back.
 
 Follow state is per-session, not stored. Region marks are read from the
 rendered DOM, so the same logic covers Markdown and PDF pages.
@@ -215,8 +219,9 @@ deleting the parent was refused with the region count unchanged; choosing
 
 ## Code-side region chips
 
-The source header lists the distinct theory regions whose stored code range
-covers the active line, with their tone dots, up to three chips. Clicking a chip
+The source header lists the distinct theory regions whose resolved code range
+covers the active line, with their tone dots, up to three chips. Stale or
+unreadable anchors do not produce marks or chips. Clicking a chip
 dispatches `heron-focus-region`, which opens the region's document if needed and
 scrolls/selects that region — the reverse of the theory-to-code chips. Loose
 links without a region do not appear, duplicate regions are collapsed, and the
@@ -642,18 +647,21 @@ document is gone. Nesting is validated when writing and when boundaries move.
 If the stored range's text still equals the snippet, the range is `exact`.
 Otherwise a unique snippet match elsewhere in the file yields `moved` and the
 new start/end lines; an ambiguous or missing snippet is `stale`, never guessed.
-Code marks and link jumps use the resolved range, and a moved jump reports the
-old and new lines in the notice. Symbol-level re-location through the index is
-still planned; `missing` continues to mean the file is absent from a complete
-project tree.
+Code marks, cursor following, theory scrolling, link jumps, and alignment exports
+use the resolved range. Monaco applies marks after a same-file model refresh so
+model edits cannot discard a moved decoration. A moved jump reports the old and new lines; exports label
+the new range as moved. A stale anchor produces no mark or automatic jump, and
+review offers code rebinding. `missing` means the file is absent from a complete
+project tree; a failed read or an incomplete tree cannot establish absence and
+is `unavailable`. Exports label unresolved stored ranges as historical, not
+located. Symbol-level re-location through the index is still planned.
 
 **Combining.** Both sides linked is `linked`; any side stale is `stale`; any side
 missing is `missing`. The UI receives the state and reason per side, never a single
 opaque flag.
 
 **Review.** The reader lists associations for the current document whose theory
-quote no longer resolves or whose code file is absent from a complete project
-file tree. For links anchored to their region's start, the reader also checks the
+quote no longer resolves or whose code anchor is stale, missing, or unavailable. For links anchored to their region's start, the reader also checks the
 end boundary. A link can show both issues at once. The drawer opens whenever the
 document has any association and adds a 全部关联 section: every non-muted link
 with its region label, code range, source (手动/AI/导入), a role select, a note
@@ -708,6 +716,9 @@ document is an explicit option.
   the notice names the scope. Drafts whose quotes do not appear in the supplied
   text are dropped, so an agent that reads the project on its own cannot return
   regions from outside a scoped selection.
+  The operation captures its project and document before waiting for PDF text;
+  changing either discards the request after the read and after the agent turn,
+  before prompt, draft, or notice state can reach the new project.
   The reply contract is `{"regions":[{"quote","end_quote","kind","label","summary","confidence"}]}`;
   every quote must appear verbatim in the supplied text. `parsePartitionDrafts`
   ([partitionDrafts.ts](../../frontend/src/lib/partitionDrafts.ts)) drops entries

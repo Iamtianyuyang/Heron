@@ -22,7 +22,7 @@ export function resolveCodeRange(
   const end = Math.max(start, Math.min(code.end, lines.length));
   const slice = lines.slice(start - 1, end).join("\n").trim();
   const snippet = code.snippet.trim();
-  if (snippet && slice === snippet) {
+  if (snippet && code.start === start && code.end === end && slice === snippet) {
     return { start, end, status: "exact" };
   }
   if (snippet) {
@@ -34,4 +34,22 @@ export function resolveCodeRange(
     }
   }
   return { start, end, status: "stale" };
+}
+
+export type CodeResolution = ResolvedCodeRange | { status: "missing" | "unavailable" };
+
+/** A failed read is not evidence that a file is missing. */
+export async function resolveCodeFile(
+  code: CodeAnchor,
+  read: (path: string) => Promise<{ content: string }>,
+  tree?: { truncated: boolean; entries: { kind: string; path: string }[] } | null,
+): Promise<CodeResolution> {
+  if (tree && !tree.truncated && !tree.entries.some((entry) => entry.kind === "file" && entry.path === code.path)) {
+    return { status: "missing" };
+  }
+  try {
+    return resolveCodeRange((await read(code.path)).content, code);
+  } catch {
+    return { status: "unavailable" };
+  }
 }
