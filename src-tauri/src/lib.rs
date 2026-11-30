@@ -74,6 +74,7 @@ pub fn export_bindings() {
             commands::open_project_at,
             commands::create_project,
             commands::create_project_at,
+            commands::copy_text,
             commands::open_example_project,
             commands::get_open_project,
             commands::close_project,
@@ -115,6 +116,7 @@ pub fn export_bindings() {
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             if let Some(window) = app.get_webview_window("main") {
                 let _ = window.set_focus();
@@ -172,6 +174,7 @@ pub fn run() {
             commands::open_project_at,
             commands::create_project,
             commands::create_project_at,
+            commands::copy_text,
             commands::open_example_project,
             commands::get_open_project,
             commands::close_project,

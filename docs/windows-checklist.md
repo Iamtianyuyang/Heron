@@ -98,6 +98,9 @@ dialog) in the result table at the end.
       closes and focus returns to 复核; switching documents closes it.
 - [ ] With any links present, 复核 also lists 全部关联 with source and role
       selects; changing a role persists and the chip title shows the new role.
+- [ ] 复制对齐摘要 in the review drawer puts a Markdown summary on the Windows
+      clipboard (paste into an editor): regions with quotes, code links with
+      role labels and notes, unbound regions marked, muted items omitted.
 
 ## 5. Following
 

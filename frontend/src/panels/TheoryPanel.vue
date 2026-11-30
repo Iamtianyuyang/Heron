@@ -58,6 +58,8 @@ import {
   type TheorySelection,
 } from "../lib/theoryAnchors";
 import { resolveCodeRange } from "../lib/codeAnchors";
+import { LINK_ROLES as linkRoles, linkRoleLabel } from "../lib/linkRoles";
+import { buildAlignmentMarkdown } from "../lib/alignmentExport";
 import { regionTone } from "../lib/regionColors";
 import {
   codeAssociations,
@@ -1330,19 +1332,7 @@ function linkStatus(link: TheoryLink): "linked" | "stale" | "missing" {
 
 function linkTitle(link: TheoryLink): string {
   const range = `L${link.code.start}–L${link.code.end}`;
-  return [roleLabel(link.role), link.code.path, range, ...linkIssues(link)].join(" · ");
-}
-
-const linkRoles: { value: LinkRole; label: string }[] = [
-  { value: "implements", label: "实现" },
-  { value: "assumes", label: "假设" },
-  { value: "validates", label: "验证" },
-  { value: "caveat", label: "注意" },
-  { value: "reference", label: "参考" },
-];
-
-function roleLabel(role: LinkRole): string {
-  return linkRoles.find((item) => item.value === role)?.label ?? "实现";
+  return [linkRoleLabel(link.role), link.code.path, range, ...linkIssues(link)].join(" · ");
 }
 
 async function setLinkRole(link: TheoryLink, role: LinkRole) {
@@ -1358,12 +1348,31 @@ async function setLinkRole(link: TheoryLink, role: LinkRole) {
     ),
   });
   if (ok) {
-    linkNotice.value = `已更新关联类型：${roleLabel(role)}`;
+    linkNotice.value = `已更新关联类型：${linkRoleLabel(role)}`;
   }
 }
 
 function onRoleChange(link: TheoryLink, event: Event) {
   void setLinkRole(link, (event.target as HTMLSelectElement).value as LinkRole);
+}
+
+async function copyAlignment() {
+  const view = linksView.value;
+  const path = workspace.state.theoryPath;
+  if (!view || !path) {
+    return;
+  }
+  const text = buildAlignmentMarkdown(view.file, path);
+  if (!bridge.copyText) {
+    linkNotice.value = "当前环境不支持复制。";
+    return;
+  }
+  try {
+    await bridge.copyText(text);
+    linkNotice.value = "已复制对齐摘要到剪贴板。";
+  } catch (cause) {
+    linkNotice.value = `复制失败：${errorMessage(cause)}`;
+  }
 }
 
 const attentionLinks = computed(() =>
@@ -1932,7 +1941,7 @@ onBeforeUnmount(() => {
           关联代码
         </button>
         <button
-          v-if="registryLinks.length || reviewLinks.length"
+          v-if="registryLinks.length || reviewLinks.length || currentRegions.length"
           class="doc-tool"
           :class="{ 'is-warning': attentionLinks.length }"
           type="button"
@@ -2560,6 +2569,14 @@ onBeforeUnmount(() => {
   >
       <header class="doc-review-header">
         <h2 id="review-drawer-title">复核关联</h2>
+        <button
+          class="doc-region-link"
+          type="button"
+          title="把当前文档的区域与关联复制为 Markdown"
+          @click="copyAlignment"
+        >
+          复制对齐摘要
+        </button>
         <button
           class="region-dialog-close"
           type="button"
@@ -3243,11 +3260,12 @@ onBeforeUnmount(() => {
 .doc-review-header {
   display: flex;
   align-items: center;
+  gap: 8px;
   justify-content: space-between;
 }
 
 .doc-review-header h2 {
-  margin: 0;
+  margin: 0 auto 0 0;
   font-size: 13px;
   font-weight: 600;
 }

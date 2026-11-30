@@ -33,6 +33,7 @@ export const commands = {
 	openProjectAt: (root: string, options?: InvokeOptions) => __TAURI_INVOKE<ProjectView_Serialize>("open_project_at", { root }, options),
 	createProject: (name: string, options?: InvokeOptions) => __TAURI_INVOKE<ProjectView_Serialize | null>("create_project", { name }, options),
 	createProjectAt: (parent: string, name: string, options?: InvokeOptions) => __TAURI_INVOKE<ProjectView_Serialize>("create_project_at", { parent, name }, options),
+	copyText: (text: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("copy_text", { text }, options),
 	openExampleProject: (options?: InvokeOptions) => __TAURI_INVOKE<ProjectView_Serialize>("open_example_project", undefined, options),
 	getOpenProject: (options?: InvokeOptions) => __TAURI_INVOKE<ProjectView_Serialize | null>("get_open_project", undefined, options),
 	closeProject: (options?: InvokeOptions) => __TAURI_INVOKE<null>("close_project", undefined, options),

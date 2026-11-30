@@ -222,6 +222,19 @@ added or changed regions, which keeps adoption responsive on long papers
 and re-resolves marks. The text-layer CSS is unscoped on purpose: PDF.js creates
 the spans imperatively, outside Vue's scope attributes.
 
+## Exporting the alignment
+
+复核 includes 复制对齐摘要: it builds a deterministic Markdown summary from the
+loaded registry for the current document (`buildAlignmentMarkdown` in
+[alignmentExport.ts](../../frontend/src/lib/alignmentExport.ts)) and writes it to
+the system clipboard through the `copy_text` command
+(`tauri-plugin-clipboard-manager`). Every non-muted region appears with its
+summary and quote; its non-muted links follow with path, line range, and role
+label (实现/假设/验证/注意/参考), plus the link note. Regions without links are
+marked 未绑定代码, and links without a region are listed under 未归入区域的关联.
+Muted items are omitted, the order follows the registry's deterministic order,
+and nothing is written to the project.
+
 ## File format
 
 `theory/links.yaml` is the single registry. It is readable, diffable, and travels
@@ -537,6 +550,9 @@ Real Linux desktop checks (2026-11-30, isolated DDPM project):
   paper. The live run also exposed that selections starting on an element
   boundary inside hidden math produced no anchor; `selectionBounds` now snaps
   missing endpoints to the nearest included text node.
+- 复制对齐摘要 on the DDPM project reported success, and `wl-paste` read back a
+  Markdown summary beginning `# 对齐摘要：theory/ddpm.md` with the region, quote,
+  `code/ddpm.py L44–L51 · 实现` line, and its note.
 
 Still planned:
 

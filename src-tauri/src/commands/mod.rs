@@ -381,6 +381,16 @@ pub fn create_project_at(
 
 #[tauri::command]
 #[specta::specta]
+pub fn copy_text(app: tauri::AppHandle, text: String) -> CommandResult<()> {
+    use tauri_plugin_clipboard_manager::ClipboardExt;
+    app.clipboard()
+        .write_text(text)
+        .map_err(|error| CommandError::from(error.to_string()))?;
+    Ok(())
+}
+
+#[tauri::command]
+#[specta::specta]
 pub fn open_example_project(state: tauri::State<'_, AppState>) -> CommandResult<ProjectView> {
     if !cfg!(debug_assertions) {
         return Err(CommandError::new(

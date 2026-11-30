@@ -249,6 +249,9 @@ export function createTauriBridge(): Bridge {
     async createProjectAt(parent, name) {
       return toProject(await commands.createProjectAt(parent, name));
     },
+    async copyText(text) {
+      await commands.copyText(text);
+    },
     async listRecentProjects() {
       return (await commands.listRecentProjects()).map(toRecent);
     },

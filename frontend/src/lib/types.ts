@@ -225,6 +225,7 @@ export interface Bridge {
   openProjectAt(root: string): Promise<ProjectInfo>;
   createProject(name: string): Promise<ProjectInfo | null>;
   createProjectAt(parent: string, name: string): Promise<ProjectInfo>;
+  copyText?(text: string): Promise<void>;
   listRecentProjects(): Promise<RecentProject[]>;
   getOpenProject(): Promise<ProjectInfo | null>;
   closeProject(): Promise<void>;
