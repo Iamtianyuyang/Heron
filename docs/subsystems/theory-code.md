@@ -363,8 +363,9 @@ document is an explicit option.
   differences tolerated by `resolveQuoteLoose`), creates a confirmed
   `source: agent` region with the next palette tone, and 忽略 drops one row. A
   quote that cannot be located tells the user to ignore that draft instead of
-  inventing a range. PDF documents are rejected with an explanation because
-  their text layer is not used as a stable partition source yet.
+  inventing a range. Markdown and text-PDF documents both work; the prompt uses
+  the reader's rendered text (`innerText` of `.doc-markdown` or `.pdf-pages`),
+  so PDF drafts anchor to the same text layer a user selection uses.
 - **Explain** answers about the current selection, separating what the document
   claims from what the code can prove (planned).
 - **Find implementation** first recalls candidates from the project code index
@@ -466,6 +467,10 @@ Real Linux desktop checks (2026-11-30, isolated DDPM project):
 - `AI 分区` on the DDPM document returned 9 drafts from live Codex; every quote
   matched the rendered text, and adopting all 9 wrote `source: agent` regions
   with palette tones and repainted the document.
+- `AI 分区` on the 25-page DDPM arXiv PDF returned 10 drafts; every quote
+  matched the PDF text layer, and adopting them wrote 10 agent regions that
+  tint the PDF pages. One inspector read raced a slow repaint, so the last row
+  briefly stayed visible while its region was already saved.
 
 Still planned:
 

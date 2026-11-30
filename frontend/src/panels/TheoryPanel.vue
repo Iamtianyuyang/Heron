@@ -566,11 +566,17 @@ function dismissDraft(suggestion: AgentSuggestion) {
 const partitionDrafts = ref<PartitionDraft[] | null>(null);
 const partitionBusy = ref(false);
 
+/** The element whose text nodes back quote anchors: Markdown or PDF pages. */
+function documentContainer(): HTMLElement | null {
+  return (
+    scrollEl.value?.querySelector<HTMLElement>(".doc-markdown, .pdf-pages") ?? null
+  );
+}
+
 function canPartition(): boolean {
   return Boolean(
     agent &&
-      workspace.state.theoryFile &&
-      !pdfBinary.value &&
+      (workspace.state.theoryFile || pdfBinary.value) &&
       !agent.state.running &&
       !partitionBusy.value,
   );
@@ -580,9 +586,6 @@ function partitionTitle(): string {
   if (!agent) {
     return "先配置本地 Agent";
   }
-  if (pdfBinary.value) {
-    return "PDF 的文字层暂不作为分区引用；可先转成 Markdown 再分区";
-  }
   if (agent.state.running) {
     return "Agent 正在运行，等这一轮结束再试";
   }
@@ -590,22 +593,25 @@ function partitionTitle(): string {
 }
 
 async function askAgentForPartition() {
-  const file = workspace.state.theoryFile;
   const path = workspace.state.theoryPath;
-  if (!agent || !file || !path || pdfBinary.value) {
+  if (!agent || !path) {
     return;
   }
   if (agent.state.running) {
     linkNotice.value = "Agent 正在运行，等这一轮结束再试。";
     return;
   }
-  partitionBusy.value = true;
   // Anchors resolve against rendered text, so the agent must quote the
   // rendered document rather than the Markdown source.
-  const container = scrollEl.value?.querySelector<HTMLElement>(".doc-markdown");
+  const text = (documentContainer()?.innerText ?? workspace.state.theoryFile?.content ?? "").trim();
+  if (!text) {
+    linkNotice.value = "正文尚未渲染完成，稍后再试。";
+    return;
+  }
+  partitionBusy.value = true;
   agent.state.prompt = buildPartitionRequest({
     theoryPath: path,
-    text: container?.innerText ?? file.content,
+    text,
   });
   try {
     await agent.send();
@@ -633,7 +639,7 @@ function dismissPartitionDraft(draft: PartitionDraft) {
 async function adoptPartitionDraft(draft: PartitionDraft) {
   const view = linksView.value;
   const path = workspace.state.theoryPath;
-  const container = scrollEl.value?.querySelector<HTMLElement>(".doc-markdown");
+  const container = documentContainer();
   if (!view || !path || !container) {
     return;
   }
