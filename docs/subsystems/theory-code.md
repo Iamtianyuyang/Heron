@@ -73,6 +73,12 @@ papers; class-level matching counts a method of the expected class as a hit.
 | 2 | Attention Is All You Need · annotated-transformer | 9 | 8 | 8 |
 | 3 | GPT-2 · nanoGPT | 8 | 2 | 6 |
 
+Reproduce with `npm run bench:align` (`scripts/bench-align.mjs`): it replays
+the annotation files in `scripts/align-baselines.json`, prints each passage's
+top-3, and exits non-zero when a present pair falls below its recorded
+baseline. The pair-2 and pair-3 fixtures are local clones under `tmp/`, so the
+script reports those pairs as skipped when the clones are absent.
+
 Pair 3 exposes the boundary: its model section names no class directly
 ("Transformer based architecture", "vocabulary expanded to 50,257"), while the
 code is organized around generic names (GPT, Block, GPTConfig).

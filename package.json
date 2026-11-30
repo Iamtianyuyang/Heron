@@ -11,7 +11,8 @@
     "typecheck": "npm run typecheck --workspace frontend",
     "test": "npm run test --workspace frontend",
     "test:e2e": "node tests/e2e/run.mjs tests/e2e/agent-smoke.mjs",
-    "tauri": "tauri"
+    "tauri": "tauri",
+    "bench:align": "node --import ./frontend/tests/register-loader.mjs scripts/bench-align.mjs"
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2.12.4",

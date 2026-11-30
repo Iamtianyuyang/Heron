@@ -54,6 +54,7 @@ npm run tauri dev      # 启动桌面应用（Vite + Rust）
 ```bash
 npm run typecheck      # vue-tsc
 npm run test           # vitest + node:test（前端）
+npm run bench:align    # 论文段落→代码候选的召回基线（可重跑）
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace

@@ -1,0 +1,55 @@
+[
+  {
+    "name": "DDPM x ddpm-2d",
+    "project": "examples/ddpm-2d",
+    "files": ["code/ddpm.py"],
+    "baseline": { "recall1": 10, "recall3": 10, "total": 12 },
+    "annotations": [
+      ["DDPM learns to reverse a gradual noising process", ["train_ddpm", "sample_ddpm"]],
+      ["Given a data point x0, the forward process produces", ["train_ddpm"]],
+      ["where alpha_t = 1 - beta_t and alpha_bar_t is the cumulative product", ["train_ddpm", "cosine_schedule"]],
+      ["A single sample is obtained as x_t = sqrt(alpha_bar_t) x0 + sqrt(1 - alpha_bar_t) epsilon", ["train_ddpm"]],
+      ["At the end of the chain, x_T is approximately Gaussian noise, so generation can start from a standard normal sample", ["sample_ddpm"]],
+      ["The network epsilon_theta(x_t, t) predicts the noise that produced x_t", ["train_ddpm", "time_features"]],
+      ["The simplified objective is the mean squared error between the predicted noise and the true noise", ["train_ddpm"]],
+      ["The demo uses the cosine schedule from Nichol and Dhariwal", ["cosine_schedule"]],
+      ["Data: eight Gaussians on a circle of radius 3.5 with standard deviation 0.28", ["eight_gaussians"]],
+      ["Sampling applies the learned reverse transitions step by step", ["sample_ddpm"]],
+      ["Model: two hidden SiLU layers with 128 units and 16 sinusoidal time features", ["time_features"]],
+      ["Training: 5000 Adam steps with batch size 256", ["train_ddpm"]]
+    ]
+  },
+  {
+    "name": "Attention x annotated-transformer",
+    "project": "tmp/dev/attn-demo",
+    "files": ["code/the_annotated_transformer.py"],
+    "baseline": { "recall1": 8, "recall3": 8, "total": 9 },
+    "annotations": [
+      ["Multi-Head Attention as described in section", ["MultiHeadedAttention"]],
+      ["position-wise fully connected feed-forward network", ["PositionwiseFeedForward"]],
+      ["We employ a residual connection around each of the two sub-layers", ["SublayerConnection"]],
+      ["LayerNorm(x + Sublayer(x))", ["LayerNorm"]],
+      ["positional encodings to the input embeddings at the bottoms of the encoder and decoder stacks", ["PositionalEncoding"]],
+      ["Scaled Dot-Product Attention", ["attention", "MultiHeadedAttention"]],
+      ["we compute the dot products of the query with all keys", ["attention"]],
+      ["EncoderDecoder makes it easy to build models that combine these components", ["EncoderDecoder"]],
+      ["the encoder is composed of a stack of identical layers", ["Encoder", "EncoderLayer"]]
+    ]
+  },
+  {
+    "name": "GPT-2 x nanoGPT",
+    "project": "tmp/dev/gpt-demo",
+    "files": ["code/model.py", "code/train.py"],
+    "baseline": { "recall1": 2, "recall3": 6, "total": 8 },
+    "annotations": [
+      ["Layer normalization was moved to the input of each sub-block", ["LayerNorm", "Block"]],
+      ["an additional layer normalization was added after the final self-attention block", ["LayerNorm", "Block"]],
+      ["We scale the weights of residual layers at initialization by a factor", ["Block", "GPT"]],
+      ["The vocabulary is expanded to 50,257", ["GPTConfig", "GPT"]],
+      ["we increase the context size from 512 to 1024 tokens", ["GPTConfig", "GPT"]],
+      ["We use a Transformer based architecture for our LMs", ["GPT", "Block"]],
+      ["self-attention block", ["CausalSelfAttention", "Block"]],
+      ["feed-forward network", ["MLP", "Block"]]
+    ]
+  }
+]
