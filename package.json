@@ -1,7 +1,7 @@
 {
   "name": "heron",
   "private": true,
-  "version": "0.0.32",
+  "version": "0.0.33",
   "workspaces": [
     "frontend"
   ],

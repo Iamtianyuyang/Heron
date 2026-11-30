@@ -128,6 +128,9 @@ dialog) in the result table at the end.
       selects; changing a role persists and the chip title shows the new role.
 - [ ] A 备注 edited in 全部关联 persists to `theory/links.yaml` and appears in
       复制对齐摘要.
+- [ ] Change a link role, then Ctrl+Z with focus outside the note field and
+      code editor: the previous role returns with 已撤销上一步改动; inside the
+      note field Ctrl+Z stays local; the 撤销 button restores it too.
 - [ ] 加证据 on a link stores an `evidence` entry (schema upgrades to 2), shows
       a file chip, and the × removes it; 复制对齐摘要 lists the evidence path.
 - [ ] Clicking a png/jpg/webp evidence chip opens the image preview; Escape or

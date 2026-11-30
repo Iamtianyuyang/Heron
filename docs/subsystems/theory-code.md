@@ -257,6 +257,23 @@ the list reopened; returning to the top showed `1 / 15` with no highlight. A
 PDF without bookmarks showed `1 / 24` and no 目录; switching to Markdown
 removed the indicator and restored the heading list.
 
+## Undo
+
+Every successful registry save — creating, editing, or deleting a region or
+link, changing a role, note, color, mute state, or evidence — pushes the
+previous `TheoryLinksFile` onto an in-memory stack capped at 50 entries. The
+stack is cleared when the project changes. Ctrl/Cmd+Z outside Monaco and form
+fields, or the 撤销 toolbar button that appears while the stack is non-empty,
+saves the newest snapshot through the same hash-guarded write and reports
+`已撤销上一步改动`. A failed save keeps the entry, and an external edit
+surfaces the conflict error instead of overwriting; undo history is not
+persisted across restarts.
+
+Verified in the real window: changing a link role from 假设 (assumes) to 实现
+(implements) wrote `role: implements`, and a real Ctrl+Z restored `role:
+assumes`; Ctrl+Z inside the note input left the registry unchanged, and the
+撤销 button performed the same restore.
+
 ## Markdown current section
 
 The Markdown 目录 highlights the section containing the reading position. On

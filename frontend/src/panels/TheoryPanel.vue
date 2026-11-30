@@ -47,6 +47,7 @@ import { errorMessage } from "../lib/errors";
 import { basename } from "../lib/files";
 import { monaco } from "../lib/monaco";
 import { currentHeadingId } from "../lib/tocCurrent";
+import { pushUndo } from "../lib/undoHistory";
 import type { PdfBookmark } from "../lib/pdfBookmarks";
 import type {
   CodeSelection,
@@ -93,6 +94,7 @@ const tocTrigger = ref<HTMLButtonElement | null>(null);
 const pdfBookmarks = ref<PdfBookmark[]>([]);
 const pdfPage = ref<{ page: number; count: number } | null>(null);
 const tocCurrentId = ref<string | null>(null);
+const undoStack = ref<TheoryLinksView["file"][]>([]);
 let tocFrame = 0;
 const findOpen = ref(false);
 const findQuery = ref("");
@@ -104,6 +106,19 @@ const regionMenuOpen = ref(false);
 const overviewOpen = ref(false);
 const regionPickOpen = ref(false);
 const regionMenuTrigger = ref<HTMLButtonElement | null>(null);
+
+async function undoLastChange() {
+  const view = linksView.value;
+  const snapshot = undoStack.value[undoStack.value.length - 1];
+  if (!view || !snapshot || saving.value) {
+    return;
+  }
+  const ok = await persistFile(view, snapshot, false);
+  if (ok) {
+    undoStack.value = undoStack.value.slice(0, -1);
+    linkNotice.value = "已撤销上一步改动。";
+  }
+}
 
 function regionMenuButtons(): HTMLButtonElement[] {
   const menu = document.getElementById("doc-region-menu");
@@ -301,6 +316,7 @@ function newId(): string {
 async function persistFile(
   view: TheoryLinksView,
   file: TheoryLinksView["file"],
+  recordUndo = true,
 ): Promise<boolean> {
   if (saving.value || view !== linksView.value) {
     linksError.value = "关联数据已更新，请重试。";
@@ -320,6 +336,9 @@ async function persistFile(
       return false;
     }
     linksView.value = saved;
+    if (recordUndo) {
+      undoStack.value = pushUndo(undoStack.value, view.file);
+    }
     window.dispatchEvent(new Event("heron-links-changed"));
     return true;
   } catch (cause) {
@@ -922,10 +941,23 @@ function onPdfTextReady() {
   if (findOpen.value && findQuery.value.trim()) runFind(false);
 }
 
-function onGlobalKeydown(event: KeyboardEvent) {
-  if (event.key !== "f" || !(event.ctrlKey || event.metaKey) || event.altKey) return;
+function inEditableTarget(event: KeyboardEvent): boolean {
   const target = event.target instanceof Element ? event.target : null;
-  if (target?.closest(".monaco-editor, input, textarea, select, [contenteditable=true]")) return;
+  return Boolean(
+    target?.closest(".monaco-editor, input, textarea, select, [contenteditable=true]"),
+  );
+}
+
+function onGlobalKeydown(event: KeyboardEvent) {
+  if (!(event.ctrlKey || event.metaKey) || event.altKey) return;
+  if (inEditableTarget(event)) return;
+  if (event.key.toLowerCase() === "z" && !event.shiftKey) {
+    if (!undoStack.value.length) return;
+    event.preventDefault();
+    void undoLastChange();
+    return;
+  }
+  if (event.key !== "f") return;
   if (!workspace.state.theoryPath) return;
   event.preventDefault();
   openFind();
@@ -1443,7 +1475,10 @@ watch(
 
 watch(
   () => workspace.state.project?.root,
-  () => void refreshLinks(),
+  () => {
+    undoStack.value = [];
+    void refreshLinks();
+  },
   { immediate: true },
 );
 
@@ -2341,6 +2376,16 @@ onBeforeUnmount(() => {
           @click="findOpen ? closeFind() : openFind()"
         >
           查找
+        </button>
+        <button
+          v-if="undoStack.length"
+          class="doc-tool"
+          type="button"
+          :disabled="saving"
+          title="撤销上一步关联或区域改动（Ctrl/Cmd+Z）"
+          @click="undoLastChange"
+        >
+          撤销
         </button>
         <button
           v-if="agent"
