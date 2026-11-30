@@ -49,6 +49,7 @@ import { monaco } from "../lib/monaco";
 import { currentHeadingId } from "../lib/tocCurrent";
 import { readTheoryScroll, rememberTheoryScroll } from "../lib/theorySession";
 import { descendantIds, regionEntries } from "../lib/regionTree";
+import { mergeRegions } from "../lib/regionMerge";
 import { pushUndo } from "../lib/undoHistory";
 import type { PdfBookmark } from "../lib/pdfBookmarks";
 import type {
@@ -109,6 +110,72 @@ const regionMenuOpen = ref(false);
 const overviewOpen = ref(false);
 const regionPickOpen = ref(false);
 const regionMenuTrigger = ref<HTMLButtonElement | null>(null);
+
+async function mergeEditingRegion() {
+  const view = linksView.value;
+  const editing = regionEditingId.value
+    ? view?.file.regions.find((item) => item.id === regionEditingId.value)
+    : undefined;
+  const targetId = mergeTargetId.value;
+  if (!view || !editing || !targetId) {
+    return;
+  }
+  if (!mergeConfirm.value) {
+    mergeConfirm.value = true;
+    return;
+  }
+  const target = currentRegions.value.find((item) => item.id === targetId);
+  const container = documentContainer();
+  if (!target || target.theory.path !== editing.theory.path) {
+    regionError.value = "只能合并同一文档中的区域。";
+    return;
+  }
+  if (!container) {
+    regionError.value = "文档尚未就绪，暂时无法合并。";
+    return;
+  }
+  const ranges: { start: Range; end: Range }[] = [];
+  for (const region of [editing, target]) {
+    const start = resolveQuote(container, region.theory.start);
+    const end = resolveQuote(container, region.theory.end);
+    if (!start || !end) {
+      regionError.value = `区域「${region.label}」在正文中无法定位，无法合并。`;
+      return;
+    }
+    ranges.push({ start: start.range, end: end.range });
+  }
+  const [first, second] = ranges;
+  const firstStart =
+    first.start.compareBoundaryPoints(Range.START_TO_START, second.start) <= 0
+      ? first.start
+      : second.start;
+  const lastEnd =
+    first.end.compareBoundaryPoints(Range.END_TO_END, second.end) >= 0
+      ? first.end
+      : second.end;
+  const union = document.createRange();
+  union.setStart(firstStart.startContainer, firstStart.startOffset);
+  union.setEnd(lastEnd.endContainer, lastEnd.endOffset);
+  const anchors = captureRegionAnchors(container, union);
+  if (!anchors) {
+    regionError.value = "无法计算合并后的区域范围。";
+    return;
+  }
+  const start = { ...anchors.start, hash: await quoteHash(anchors.start.text) };
+  const end = { ...anchors.end, hash: await quoteHash(anchors.end.text) };
+  const moved = view.file.links.filter((link) => link.regionId === editing.id).length;
+  const ok = await persistFile(
+    view,
+    mergeRegions(view.file, editing.id, target.id, { start, end }),
+  );
+  if (!ok) {
+    regionError.value = linksError.value ?? "合并失败。";
+    return;
+  }
+  selectedRegionId.value = target.id;
+  closeRegionForm();
+  linkNotice.value = `已将「${editing.label}」并入「${target.label}」，移动 ${moved} 条关联。`;
+}
 
 async function undoLastChange() {
   const view = linksView.value;
@@ -185,6 +252,8 @@ const selectedRegionId = ref<string | null>(null);
 const regionFormOpen = ref(false);
 const regionDraft = ref<TheorySelection | null>(null);
 const regionEditingId = ref<string | null>(null);
+const mergeTargetId = ref<string | null>(null);
+const mergeConfirm = ref(false);
 const regionForm = ref({
   kind: "definition" as RegionKind,
   label: "",
@@ -221,6 +290,15 @@ const currentRegions = computed(() => {
 });
 
 const regionEntriesView = computed(() => regionEntries(currentRegions.value));
+
+const mergeOptions = computed(() => {
+  const editing = regionEditingId.value;
+  if (!editing) return [];
+  const blocked = descendantIds(currentRegions.value, editing);
+  return currentRegions.value
+    .filter((region) => region.id !== editing && !blocked.has(region.id))
+    .map((region) => ({ id: region.id, label: region.label }));
+});
 
 const parentOptions = computed(() => {
   const editing = regionEditingId.value;
@@ -338,6 +416,8 @@ function closeRegionForm() {
   regionDraft.value = null;
   regionEditingId.value = null;
   regionError.value = null;
+  mergeTargetId.value = null;
+  mergeConfirm.value = false;
 }
 
 function newId(): string {
@@ -405,6 +485,8 @@ function openRegionForm() {
   }
   regionDraft.value = theorySelection.value;
   regionEditingId.value = null;
+  mergeTargetId.value = null;
+  mergeConfirm.value = false;
   regionForm.value = {
     kind: "definition",
     label: theorySelection.value.quote.text.slice(0, 24),
@@ -533,6 +615,8 @@ const candidatesLoading = ref(false);
 function editRegion(region: TheoryRegion) {
   regionEditingId.value = region.id;
   regionDraft.value = null;
+  mergeTargetId.value = null;
+  mergeConfirm.value = false;
   regionForm.value = {
     kind: region.kind,
     label: region.label,
@@ -3295,6 +3379,30 @@ onBeforeUnmount(() => {
             placeholder="这一段在原理中起什么作用（可选）"
           />
         </label>
+        <div v-if="regionEditingId && mergeOptions.length" class="region-field region-merge">
+          <span>合并</span>
+          <div class="region-merge-row">
+            <select v-model="mergeTargetId" @change="mergeConfirm = false">
+              <option :value="null">并入其他区域…</option>
+              <option
+                v-for="option in mergeOptions"
+                :key="option.id"
+                :value="option.id"
+              >
+                {{ option.label }}
+              </option>
+            </select>
+            <button
+              class="is-danger"
+              type="button"
+              :disabled="!mergeTargetId || saving"
+              :title="mergeConfirm ? '再次点击确认合并；来源区域会删除' : '把当前区域并入所选区域'"
+              @click="mergeEditingRegion"
+            >
+              {{ mergeConfirm ? "确认合并" : "合并" }}
+            </button>
+          </div>
+        </div>
         <p v-if="regionError" class="region-dialog-error" role="alert">
           {{ regionError }}
         </p>
@@ -4117,6 +4225,33 @@ onBeforeUnmount(() => {
   margin: 0;
   color: var(--danger);
   font-size: 11px;
+}
+
+.region-merge-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.region-merge-row select {
+  flex: 1;
+  min-width: 0;
+}
+
+.region-merge-row button {
+  flex: none;
+  padding: 5px 10px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--canvas);
+  color: var(--danger);
+  cursor: pointer;
+  font-size: 12px;
+}
+
+.region-merge-row button:disabled {
+  cursor: default;
+  opacity: 0.5;
 }
 
 .region-dialog-actions {

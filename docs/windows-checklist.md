@@ -70,6 +70,9 @@ dialog) in the result table at the end.
       picker listing all documents; filtering and choosing a region writes a
       confirmed link and updates the chips; ArrowUp/ArrowDown plus Enter pick a
       row; Escape closes the picker.
+- [ ] 编辑 offers 合并 with a two-step confirm; merging two regions moves their
+      links/evidence, extends the target quote, removes the source, and reports
+      the moved count.
 - [ ] 编辑 shows 上级区域 without the region itself or its descendants; choosing a
       parent writes `parent_id` and indents the child under it in 区域; 无（顶层）
       clears it; deleting a parent is refused until children are removed.

@@ -155,6 +155,26 @@ code chips changed from 7 to 8 段关联 while the footer showed 1 处代码 und
 反向采样. Escape closed a reopened picker. In a later run, ArrowDown twice plus
 Enter selected 前向加噪与终点近似 with the same persisted link and notice.
 
+## Merging regions
+
+The edit card adds 合并: a select of the current document's other regions (the
+region itself and its descendants are excluded) and a two-step button — the
+first click becomes 确认合并, the second performs the merge. Both regions must
+resolve in the rendered text; the target's anchors are recomputed from the union
+range (start from the earlier region, end from the later one), source links and
+evidence move to the target, child regions reparent to it, and the source region
+is removed in a single save. The target keeps its label, summary, and kind. A
+region that no longer resolves reports `区域「…」在正文中无法定位，无法合并。`
+and nothing is written; different documents are refused.
+`mergeRegions` ([regionMerge.ts](../../frontend/src/lib/regionMerge.ts)) applies
+the registry transformation.
+
+Verified in the real window: merging 测试覆盖与验证边界 into 噪声预测目标 asked
+for confirmation, then reported `已将「测试覆盖与验证边界」并入「噪声预测目标」，移动
+1 条关联。`; the file kept 7 regions and 7 links, the target's start stayed at
+`The network … predicts the noise` while its end moved to the source's later
+text, and both links belong to the target.
+
 ## Region hierarchy
 
 Regions can nest. The edit card adds 上级区域 listing the current document's
