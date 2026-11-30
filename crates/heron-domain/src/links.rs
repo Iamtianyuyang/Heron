@@ -333,7 +333,14 @@ fn valid_id(id: &str) -> bool {
 }
 
 fn theory_path(path: &str) -> bool {
-    is_safe_relative(path) && path.starts_with("theory/") && path.ends_with(".md")
+    if !is_safe_relative(path) {
+        return false;
+    }
+    let lower = path.to_ascii_lowercase();
+    let markdown = lower.starts_with("theory/") && lower.ends_with(".md");
+    let theory_pdf = lower.starts_with("theory/") && lower.ends_with(".pdf");
+    let paper_pdf = lower.starts_with("papers/") && lower.ends_with(".pdf");
+    markdown || theory_pdf || paper_pdf
 }
 
 fn code_path(path: &str) -> bool {
@@ -420,6 +427,24 @@ links:
         let text = links_yaml(&file).unwrap();
         let reparsed = parse_links(&text).unwrap();
         assert_eq!(reparsed, file);
+    }
+
+    #[test]
+    fn accepts_markdown_and_pdf_theory_paths() {
+        let mut file = parse_links(YAML).unwrap();
+        for path in ["theory/ddpm.md", "theory/notes.pdf", "papers/ddpm.pdf"] {
+            file.regions[0].theory.path = path.to_string();
+            assert!(file.validate().is_ok(), "{path} should be accepted");
+        }
+        for path in [
+            "papers/notes.md",
+            "theory/plot.png",
+            "code/ddpm.py",
+            "../x.pdf",
+        ] {
+            file.regions[0].theory.path = path.to_string();
+            assert!(file.validate().is_err(), "{path} should be rejected");
+        }
     }
 
     #[test]
