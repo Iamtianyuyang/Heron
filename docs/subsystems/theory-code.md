@@ -62,6 +62,24 @@ validation instead of being repaired.
 - PDF reader: [`PdfReader.vue`](../../frontend/src/components/PdfReader.vue), binary project file read in [`project.rs`](../../src-tauri/src/commands/project.rs) (`read_project_binary_file`, `.pdf` only, 64 MiB cap, base64 over IPC).
 - Region marking shared by both readers: [`theoryMarks.ts`](../../frontend/src/lib/theoryMarks.ts) (resolves quote anchors, wraps `.theory-region-mark` spans; tone comes from `regionTone` in [`regionColors.ts`](../../frontend/src/lib/regionColors.ts)).
 
+## Baselines
+
+Three hand-annotated pairs measure how far local retrieval goes against real
+papers; class-level matching counts a method of the expected class as a hit.
+
+| Pair | Paper / repo | Passages | recall@1 | recall@3 |
+| --- | --- | --- | --- | --- |
+| 1 | DDPM · ddpm-2d example | 12 | 10 | 10 |
+| 2 | Attention Is All You Need · annotated-transformer | 9 | 8 | 8 |
+| 3 | GPT-2 · nanoGPT | 8 | 2 | 6 |
+
+Pair 3 exposes the boundary: its model section names no class directly
+("Transformer based architecture", "vocabulary expanded to 50,257"), while the
+code is organized around generic names (GPT, Block, GPTConfig). Live Codex
+runs on the missed passages returned the right spans with concrete evidence in
+all three pairs, so the intended division of labor holds: lexical retrieval
+for passages that name their concept, agent drafts for the rest.
+
 ## Cross-pane following
 
 Both panes follow each other, with the active mode choosing the master:
