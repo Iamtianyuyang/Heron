@@ -82,9 +82,11 @@ are excluded (they belong to validation, not implementation), stopwords and
 words shorter than three letters are dropped, CJK-only selections return no
 candidates rather than weak guesses, and every candidate carries the
 overlapping terms as its reason. The engine is tested
-(`candidates.spec.ts`); the UI wiring follows the floating creation bar and
-review drawer so suggestions appear next to the user's selection, never as
-auto-confirmed links.
+(`candidates.spec.ts`). The region footer exposes 找实现: it ranks candidates
+for the selected region's quote, each row shows the symbol, path, line range,
+and overlapping terms, a row click opens that code range, and 关联 creates the
+link through the same validated save path only when the user clicks it. AI
+drafts still go through the review drawer instead.
 
 ## AI alignment drafts
 

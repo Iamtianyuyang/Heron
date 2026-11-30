@@ -15,6 +15,12 @@ import {
 } from "vue";
 import DocReader from "../components/DocReader.vue";
 import PdfReader from "../components/PdfReader.vue";
+import { AlgorithmIndexKey } from "../features/algorithms/useAlgorithmIndex";
+import {
+  suggestCodeCandidates,
+  type CandidateFile,
+  type CodeCandidate,
+} from "../features/algorithms/candidates";
 import { NavigationKey } from "../composables/useNavigation";
 import { WorkspaceKey } from "../composables/useWorkspace";
 import { BridgeKey } from "../lib/bridge";
@@ -40,6 +46,7 @@ import {
 
 const workspace = inject(WorkspaceKey)!;
 const navigation = inject(NavigationKey)!;
+const algorithmIndex = inject(AlgorithmIndexKey, null);
 const bridge = inject(BridgeKey)!;
 
 const scrollEl = ref<HTMLDivElement | null>(null);
@@ -295,6 +302,105 @@ async function saveRegion() {
   closeRegionForm();
   linkNotice.value = `已建立区域「${label}」`;
   document.defaultView?.getSelection()?.removeAllRanges();
+}
+
+const candidates = ref<CodeCandidate[] | null>(null);
+const candidatesLoading = ref(false);
+const candidateFiles = computed<CandidateFile[]>(() => {
+  const index = algorithmIndex?.state.index;
+  if (!index) {
+    return [];
+  }
+  return index.modules.map((module) => ({
+    path: module.path,
+    module: {
+      doc: module.doc,
+      summary: module.summary,
+      interfaces: module.interfaces,
+    },
+  }));
+});
+
+watch(selectedRegionId, () => {
+  candidates.value = null;
+});
+
+function findCandidates() {
+  const region = selectedRegion.value;
+  if (!region) {
+    return;
+  }
+  if (candidateFiles.value.length === 0) {
+    linkNotice.value = "算法索引尚未就绪，稍后再试。";
+    return;
+  }
+  candidatesLoading.value = true;
+  candidates.value = suggestCodeCandidates(
+    region.theory.start.text,
+    candidateFiles.value,
+    5,
+  );
+  candidatesLoading.value = false;
+  if (candidates.value.length === 0) {
+    linkNotice.value = "没有找到候选实现；可在代码区手动选择区间后关联。";
+  }
+}
+
+function jumpToCandidate(candidate: CodeCandidate) {
+  workspace.selectCode(candidate.path);
+  workspace.setActiveLine(candidate.start);
+  candidates.value = null;
+}
+
+async function linkCandidate(candidate: CodeCandidate) {
+  const region = selectedRegion.value;
+  const view = linksView.value;
+  if (!region || !view) {
+    return;
+  }
+  let code;
+  try {
+    const file = await bridge.readProjectFile(candidate.path);
+    const text = file.content
+      .split(/\r?\n/)
+      .slice(candidate.start - 1, candidate.end)
+      .join("\n");
+    code = await codeAnchorFromSelection({
+      path: candidate.path,
+      startLine: candidate.start,
+      endLine: candidate.end,
+      text,
+    });
+  } catch (cause) {
+    linkNotice.value = errorMessage(cause);
+    return;
+  }
+  const now = new Date().toISOString();
+  const link: TheoryLink = {
+    id: `lnk_${newId()}`,
+    regionId: region.id,
+    role: "implements",
+    theory: {
+      path: region.theory.path,
+      heading: region.theory.heading,
+      quote: region.theory.start,
+    },
+    code,
+    note: "",
+    source: "user",
+    review: "confirmed",
+    muted: false,
+    createdAt: now,
+    updatedAt: now,
+  };
+  const ok = await persistFile(view, {
+    ...view.file,
+    links: [...view.file.links, link],
+  });
+  if (ok) {
+    candidates.value = null;
+    linkNotice.value = `已关联 ${candidate.path} → ${region.label}`;
+  }
 }
 
 async function createLink() {
@@ -1213,6 +1319,58 @@ onBeforeUnmount(saveScroll);
       >
         关联代码
       </button>
+      <button
+        v-if="selectedRegion"
+        class="doc-region-link"
+        type="button"
+        :disabled="candidatesLoading || candidateFiles.length === 0"
+        title="用本地候选检索找到这段原理最可能的实现"
+        @click="findCandidates"
+      >
+        找实现
+      </button>
+      <div
+        v-if="candidates && candidates.length"
+        class="doc-candidates"
+        aria-label="候选实现"
+      >
+        <div class="doc-candidate-list">
+          <div
+            v-for="candidate in candidates"
+            :key="`${candidate.path}:${candidate.start}`"
+            class="doc-candidate"
+          >
+            <button
+              class="doc-candidate-jump"
+              type="button"
+              :title="candidate.reason"
+              @click="jumpToCandidate(candidate)"
+            >
+              <span class="doc-candidate-symbol">{{ candidate.symbol }}</span>
+              <span class="doc-candidate-path"
+                >{{ candidate.path }} · L{{ candidate.start }}–{{ candidate.end }}</span
+              >
+              <span class="doc-candidate-reason">{{ candidate.reason }}</span>
+            </button>
+            <button
+              class="doc-candidate-link"
+              type="button"
+              :title="`把 ${candidate.path} L${candidate.start}–${candidate.end} 关联到「${selectedRegion?.label ?? ''}」`"
+              @click="linkCandidate(candidate)"
+            >
+              关联
+            </button>
+          </div>
+        </div>
+        <button
+          class="doc-candidate-close"
+          type="button"
+          aria-label="关闭候选列表"
+          @click="candidates = null"
+        >
+          ×
+        </button>
+      </div>
       <template v-if="linksError">
         <span class="inline-error">{{ linksError }}</span>
         <button class="doc-region-link" type="button" @click="refreshLinks">
@@ -1991,6 +2149,99 @@ onBeforeUnmount(saveScroll);
 
 .review-actions .is-danger {
   color: var(--danger);
+}
+
+.doc-candidates {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--canvas);
+}
+
+.doc-candidate-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.doc-candidate {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.doc-candidate-jump {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+  padding: 3px 6px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--ink);
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.doc-candidate-jump:hover {
+  background: var(--shell);
+}
+
+.doc-candidate-symbol {
+  font-family: var(--mono);
+  font-size: 11.5px;
+  color: var(--ink-strong);
+}
+
+.doc-candidate-path {
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.doc-candidate-reason {
+  overflow: hidden;
+  max-width: 260px;
+  color: var(--faint);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.doc-candidate-link {
+  flex: none;
+  height: 22px;
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--canvas);
+  color: var(--ink);
+  font-size: 11.5px;
+  cursor: pointer;
+}
+
+.doc-candidate-link:hover {
+  border-color: var(--accent-line);
+  color: var(--accent);
+}
+
+.doc-candidate-close {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
 }
 
 @media (prefers-reduced-motion: no-preference) {

@@ -1,8 +1,19 @@
-import type { ParsedPythonModule } from "./python";
+export interface CandidateInterface {
+  name: string;
+  line: number;
+  endLine: number;
+  signature: string;
+  doc: string;
+  isPublic: boolean;
+}
 
 export interface CandidateFile {
   path: string;
-  module: ParsedPythonModule;
+  module: {
+    doc: string;
+    summary: string;
+    interfaces: CandidateInterface[];
+  };
 }
 
 export interface CodeCandidate {
