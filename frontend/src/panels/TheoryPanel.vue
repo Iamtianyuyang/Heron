@@ -635,6 +635,22 @@ const unboundRegions = computed(() =>
   currentRegions.value.filter((region) => regionLinks(region).length === 0),
 );
 
+const regionSummaryTitle = computed(() => {
+  const total = currentRegions.value.length;
+  const unbound = unboundRegions.value.length;
+  return `区域 ${total} · 已绑定 ${total - unbound} · 未绑定 ${unbound}`;
+});
+
+function nextUnbound() {
+  const list = unboundRegions.value;
+  if (list.length === 0) {
+    linkNotice.value = "所有区域都已绑定代码。";
+    return;
+  }
+  const index = list.findIndex((region) => region.id === selectedRegionId.value);
+  openRegion(list[(index + 1) % list.length]);
+}
+
 function suggestAllLinks() {
   if (candidateFiles.value.length === 0) {
     linkNotice.value = "算法索引尚未就绪，稍后再试。";
@@ -1939,7 +1955,7 @@ onBeforeUnmount(() => {
           aria-haspopup="true"
           :aria-expanded="regionMenuOpen"
           aria-controls="doc-region-menu"
-          title="原理区域"
+          :title="regionSummaryTitle"
           @click="regionMenuOpen ? (regionMenuOpen = false) : openRegionMenuAndFocus()"
           @keydown.down.prevent="openRegionMenuAndFocus"
           @keydown.up.prevent="openRegionMenuAndFocus"
@@ -2054,9 +2070,11 @@ onBeforeUnmount(() => {
             :class="`tone-${regionTone(region.id, region.color)}`"
           />
           <span class="doc-region-menu-label">{{ region.label }}</span>
-          <span class="doc-region-menu-count"
-            >{{ regionLinks(region).length }} 处代码</span
-          >
+          <span class="doc-region-menu-count">{{
+            regionLinks(region).length
+              ? `${regionLinks(region).length} 处代码`
+              : "未绑定"
+          }}</span>
         </button>
       </div>
     </div>
@@ -2215,6 +2233,15 @@ onBeforeUnmount(() => {
         @click="suggestAllLinks"
       >
         全部找实现
+      </button>
+      <button
+        v-if="unboundRegions.length"
+        class="doc-region-link"
+        type="button"
+        title="选中并滚动到下一个未绑定代码的区域"
+        @click="nextUnbound"
+      >
+        下一个未绑定
       </button>
       <button
         v-if="selectedRegion"

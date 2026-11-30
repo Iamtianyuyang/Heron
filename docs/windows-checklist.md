@@ -50,6 +50,8 @@ dialog) in the result table at the end.
 - [ ] Region swatch opens the eight-color picker; picking a color updates the
       document tint and the Monaco line marks, and `theory/links.yaml` gains
       `color: N` (open the file in a text editor to confirm).
+- [ ] The 区域 title counts bound and unbound regions; 下一个未绑定 selects the
+      next unbound region and scrolls to its quote.
 - [ ] Select a region chip: 编辑 reopens the card with its stored kind, label,
       summary, and quote; saving updates the chip and `links.yaml`. 删除 asks
       for a second click, then removes the region and its links together.

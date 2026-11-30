@@ -453,7 +453,10 @@ If no agent is configured, the actions are disabled with a clear explanation.
 ## Coverage and impact
 
 A region counts as linked when it or a descendant has at least one confirmed
-`linked` association. Stale items are counted separately. Code coverage is counted
+`linked` association. The 区域 button title reports `区域 N · 已绑定 X ·
+未绑定 Y`, the region menu labels regions without links as 未绑定, and
+下一个未绑定 cycles through the unbound regions in document order, selecting
+each and scrolling the reader to its quote. Stale items are counted separately. Code coverage is counted
 by symbol or range, not by every file line.
 
 Impact analysis lists direct neighbors only: a theory region shows its code
@@ -561,6 +564,8 @@ Real Linux desktop checks (2026-11-30, isolated DDPM project):
   `code/ddpm.py L44–L51 · 实现` line, and its note.
 - Editing the note input on a 全部关联 row showed 已更新关联备注 and stored
   `note: 手工备注：噪声预测损失` in `theory/links.yaml`.
+- On the DDPM project the 区域 title read `区域 8 · 已绑定 7 · 未绑定 1`; clicking
+  下一个未绑定 selected 反向采样 and scrolled the reader to its quote.
 - Selecting the Training objective passage and clicking 问原理 sent the fenced
   quote to live Codex; the reply explained the noise-prediction objective,
   listed the meanings of the symbols, and marked the implementation as
