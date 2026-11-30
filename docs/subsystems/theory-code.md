@@ -122,7 +122,12 @@ fallback and adds a 区域 menu listing every region in the document with its
 color dot and link count, so a region can be selected from the header (short
 tab path) instead of tabbing to the footer chips. The menu opens on click,
 Enter, or Arrow keys, supports ArrowUp/Down/Home/End navigation with wrap,
-and Escape closes it and returns focus to the trigger. Review opens as an
+and Escape closes it and returns focus to the trigger. Selecting a region in
+the footer adds 编辑 and 删除 next to 找实现: 编辑 reopens the same card with the
+stored kind, label, summary, and quote, and saving rewrites that region in
+place; 删除 asks for a second click, then removes the region together with its
+links in one save and reports how many links went with it. A region that still
+has child regions is refused until the children are removed. Review opens as an
 inline drawer anchored to the bottom of the theory pane (no modal): it lists
 the stale or muted links of the current document with rebind, mute, and delete
 actions, takes focus on open, closes on Escape or ×, and returns focus to the
@@ -500,13 +505,16 @@ Real Linux desktop checks (2026-11-30, isolated DDPM project):
   clicking a chip stored at L44–L51 showed `关联代码已移动：L44–L51 →
   L47–L52`, jumped to L47, and the relocated marks appeared over the new
   lines.
+- Renaming a region through 编辑 updated the chip and `links.yaml`; 删除 with a
+  one-link region asked for confirmation, then removed the region and the link
+  together (9 → 8 regions, 8 → 7 links).
 
 Still planned:
 
 - Code resolution: symbol rename, moved symbol, added lines above a range,
   snippet re-location, removed file, ambiguous snippet.
 - Review suggested locations from code symbol or snippet resolution.
-- General region editing and review across documents.
+- Region review across documents and region merge/split.
 - Create a link from the code side without first opening the theory document.
 
 ## Related

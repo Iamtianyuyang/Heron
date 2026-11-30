@@ -123,6 +123,7 @@ const theorySelection = ref<TheorySelection | null>(null);
 const selectedRegionId = ref<string | null>(null);
 const regionFormOpen = ref(false);
 const regionDraft = ref<TheorySelection | null>(null);
+const regionEditingId = ref<string | null>(null);
 const regionForm = ref({
   kind: "definition" as RegionKind,
   label: "",
@@ -172,6 +173,13 @@ const selectedRegion = computed(
       (region) => region.id === selectedRegionId.value,
     ) ?? null,
 );
+
+const regionCardQuote = computed(() => {
+  const editing = regionEditingId.value
+    ? currentRegions.value.find((item) => item.id === regionEditingId.value)
+    : null;
+  return editing?.theory.start.text ?? theorySelection.value?.quote.text ?? "";
+});
 
 const canCreateRegion = computed(() =>
   Boolean(theorySelection.value && linksView.value && !saving.value),
@@ -244,6 +252,7 @@ function onTheorySelection(value: TheorySelection | null) {
 function closeRegionForm() {
   regionFormOpen.value = false;
   regionDraft.value = null;
+  regionEditingId.value = null;
   regionError.value = null;
 }
 
@@ -306,6 +315,7 @@ function openRegionForm() {
     return;
   }
   regionDraft.value = theorySelection.value;
+  regionEditingId.value = null;
   regionForm.value = {
     kind: "definition",
     label: theorySelection.value.quote.text.slice(0, 24),
@@ -340,12 +350,42 @@ async function saveRegion() {
   const selection = regionDraft.value;
   const view = linksView.value;
   const path = workspace.state.theoryPath;
-  if (!selection || !view || !path) {
+  if (!view || !path || (!selection && !regionEditingId.value)) {
     return;
   }
   const label = regionForm.value.label.trim();
   if (!label) {
     regionError.value = "请填写区域名称。";
+    return;
+  }
+  const editing = regionEditingId.value
+    ? view.file.regions.find((item) => item.id === regionEditingId.value)
+    : undefined;
+  if (editing) {
+    const now = new Date().toISOString();
+    const ok = await persistFile(view, {
+      ...view.file,
+      regions: view.file.regions.map((item) =>
+        item.id === editing.id
+          ? {
+              ...item,
+              kind: regionForm.value.kind,
+              label,
+              summary: regionForm.value.summary.trim(),
+              updatedAt: now,
+            }
+          : item,
+      ),
+    });
+    if (!ok) {
+      regionError.value = linksError.value ?? "保存失败。";
+      return;
+    }
+    closeRegionForm();
+    linkNotice.value = `已更新区域「${label}」`;
+    return;
+  }
+  if (!selection) {
     return;
   }
   let anchors;
@@ -390,6 +430,59 @@ async function saveRegion() {
 
 const candidates = ref<CodeCandidate[] | null>(null);
 const candidatesLoading = ref(false);
+
+function editRegion(region: TheoryRegion) {
+  regionEditingId.value = region.id;
+  regionDraft.value = null;
+  regionForm.value = {
+    kind: region.kind,
+    label: region.label,
+    summary: region.summary,
+  };
+  regionError.value = null;
+  regionFormOpen.value = true;
+  const width = 372;
+  regionCard.value = {
+    left: Math.max(12, window.innerWidth / 2 - width / 2),
+    top: Math.max(12, Math.min(96, window.innerHeight - 420)),
+  };
+  void nextTick(() => regionNameInput.value?.focus());
+}
+
+const pendingRegionDelete = ref<string | null>(null);
+
+async function deleteRegion(region: TheoryRegion) {
+  const view = linksView.value;
+  if (!view) {
+    return;
+  }
+  if (view.file.regions.some((item) => item.parentId === region.id)) {
+    linkNotice.value = "该区域包含子区域，请先删除子区域。";
+    return;
+  }
+  const linkCount = view.file.links.filter(
+    (link) => link.regionId === region.id,
+  ).length;
+  if (pendingRegionDelete.value !== region.id) {
+    pendingRegionDelete.value = region.id;
+    linkNotice.value = `再次点击「确认删除」：删除区域「${region.label}」会同时删除 ${linkCount} 条关联。`;
+    return;
+  }
+  const ok = await persistFile(view, {
+    ...view.file,
+    regions: view.file.regions.filter((item) => item.id !== region.id),
+    links: view.file.links.filter((link) => link.regionId !== region.id),
+  });
+  pendingRegionDelete.value = null;
+  if (ok) {
+    if (selectedRegionId.value === region.id) {
+      selectedRegionId.value = null;
+    }
+    linkNotice.value = `已删除区域「${region.label}」${
+      linkCount ? `及 ${linkCount} 条关联` : ""
+    }`;
+  }
+}
 const candidateFiles = computed<CandidateFile[]>(() => {
   const index = algorithmIndex?.state.index;
   if (!index) {
@@ -408,6 +501,7 @@ const candidateFiles = computed<CandidateFile[]>(() => {
 watch(selectedRegionId, () => {
   candidates.value = null;
   agentDrafts.value = null;
+  pendingRegionDelete.value = null;
 });
 
 // Code-primary mode: the cursor entering a linked code range locates its theory
@@ -1965,6 +2059,25 @@ onBeforeUnmount(() => {
       >
         找实现
       </button>
+      <button
+        v-if="selectedRegion"
+        class="doc-region-link"
+        type="button"
+        title="修改区域的类型、名称和摘要"
+        @click="editRegion(selectedRegion)"
+      >
+        编辑
+      </button>
+      <button
+        v-if="selectedRegion"
+        class="doc-region-link"
+        :class="{ 'is-warning': pendingRegionDelete === selectedRegion.id }"
+        type="button"
+        :title="`删除区域及其关联`"
+        @click="deleteRegion(selectedRegion)"
+      >
+        {{ pendingRegionDelete === selectedRegion.id ? "确认删除" : "删除" }}
+      </button>
       <div
         v-if="candidates && candidates.length"
         class="doc-candidates"
@@ -2275,21 +2388,23 @@ onBeforeUnmount(() => {
       :style="regionCardStyle"
       role="dialog"
       aria-labelledby="region-dialog-title"
-      @keydown.esc="regionFormOpen = false"
+      @keydown.esc="closeRegionForm()"
     >
       <header class="region-card-header">
-        <h2 id="region-dialog-title">建立原理区域</h2>
+        <h2 id="region-dialog-title">{{
+          regionEditingId ? "编辑原理区域" : "建立原理区域"
+        }}</h2>
         <button
           class="region-dialog-close"
           type="button"
           aria-label="关闭"
-          @click="regionFormOpen = false"
+          @click="closeRegionForm()"
         >
           ×
         </button>
       </header>
-        <p v-if="theorySelection" class="region-dialog-quote">
-          {{ theorySelection.quote.text }}
+        <p v-if="regionCardQuote" class="region-dialog-quote">
+          {{ regionCardQuote }}
         </p>
         <label class="region-field">
           <span>类型</span>
@@ -2325,7 +2440,7 @@ onBeforeUnmount(() => {
           {{ regionError }}
         </p>
         <footer class="region-dialog-actions">
-          <button type="button" @click="regionFormOpen = false">取消</button>
+          <button type="button" @click="closeRegionForm()">取消</button>
           <button
             class="is-primary"
             type="button"
