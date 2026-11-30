@@ -61,7 +61,7 @@ export interface AgentSessionApi {
   label: ComputedRef<string>;
   runtimeLabel: ComputedRef<string>;
   context: ComputedRef<AgentContext>;
-  send(): Promise<void>;
+  send(options?: { partition: (text: string) => number }): Promise<void>;
   stop(): Promise<void>;
   respond(optionId: string): Promise<void>;
   clear(): void;
@@ -254,7 +254,7 @@ export function useAgentSession(
     state.sendFailed = false;
   }
 
-  async function send() {
+  async function send(options?: { partition: (text: string) => number }) {
     const question = state.prompt.trim();
     if (!question || state.running) {
       return;
@@ -265,10 +265,13 @@ export function useAgentSession(
       return;
     }
     const snapshot: AgentPromptContext = { ...context.value };
-    state.messages.push(userMessage(nextId++, question));
+    const message = userMessage(nextId++, question);
+    if (options?.partition) message.task = { kind: "partition", status: "pending" };
+    state.messages.push(message);
     state.prompt = "";
     state.running = true;
     state.live = emptyTurn();
+    if (options?.partition) state.live.task = { kind: "partition", status: "pending" };
     state.permission = null;
     state.error = null;
     state.sendFailed = false;
@@ -318,6 +321,12 @@ export function useAgentSession(
         } else if (live.blocks.length === 0) {
           appendNotice(live, "Agent 结束了会话，但没有返回文本。");
         }
+        if (live.task && options?.partition) {
+          const count = cancelled ? 0 : options.partition(live.text);
+          live.task = count > 0
+            ? { kind: "partition", status: "success", count }
+            : { kind: "partition", status: "failed" };
+        }
         state.messages.push(messageFromTurn(nextId++, live));
         state.live = null;
         state.connected = !cancelled;
@@ -330,8 +339,9 @@ export function useAgentSession(
       state.connected = false;
       state.sendFailed = true;
       const live = state.live;
-      if (live && live.blocks.length > 0) {
+      if (live && (live.blocks.length > 0 || live.task)) {
         appendNotice(live, `会话失败：${message}`, true);
+        if (live.task) live.task = { kind: "partition", status: "failed" };
         state.messages.push(messageFromTurn(nextId++, live));
       }
       state.live = null;

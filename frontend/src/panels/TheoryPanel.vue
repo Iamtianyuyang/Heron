@@ -1286,15 +1286,15 @@ async function askAgentForPartition() {
     text: source.text,
     scoped: source.scoped,
   });
+  let drafts: PartitionDraft[] = [];
   try {
-    await agent.send();
+    await agent.send({ partition: (reply) => {
+      drafts = parsePartitionDrafts(reply, source.text);
+      return drafts.length;
+    } });
   } finally {
     partitionBusy.value = false;
   }
-  const reply = [...agent.state.messages]
-    .reverse()
-    .find((message) => message.role === "agent");
-  const drafts = reply ? parsePartitionDrafts(reply.text, source.text) : [];
   if (drafts.length === 0) {
     partitionDrafts.value = null;
     linkNotice.value = "AI 没有返回可用的分区草稿；可继续手动建立区域。";
