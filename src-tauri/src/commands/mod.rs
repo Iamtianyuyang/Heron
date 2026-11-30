@@ -340,6 +340,41 @@ pub fn open_project_at(
 
 #[tauri::command]
 #[specta::specta]
+pub async fn import_project(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, AppState>,
+) -> CommandResult<Option<ProjectView>> {
+    use tauri_plugin_dialog::DialogExt;
+    let (sender, receiver) = std::sync::mpsc::channel();
+    app.dialog()
+        .file()
+        .set_title("导入已有的代码仓库或文档文件夹")
+        .pick_folder(move |path| {
+            let _ = sender.send(path);
+        });
+    let Some(path) = receiver
+        .recv()
+        .map_err(|error| CommandError::from(error.to_string()))?
+    else {
+        return Ok(None);
+    };
+    let root = path
+        .into_path()
+        .map_err(|error| CommandError::from(error.to_string()))?;
+    Ok(Some(project::import_at(&state, &root)?))
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn import_project_at(
+    state: tauri::State<'_, AppState>,
+    root: String,
+) -> CommandResult<ProjectView> {
+    cmd(project::import_at(&state, std::path::Path::new(&root)))
+}
+
+#[tauri::command]
+#[specta::specta]
 pub async fn create_project(
     app: tauri::AppHandle,
     state: tauri::State<'_, AppState>,

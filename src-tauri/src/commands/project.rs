@@ -130,6 +130,31 @@ pub fn create_at(state: &AppState, parent: &Path, name: &str) -> Result<ProjectV
     open_at(state, &root)
 }
 
+pub fn import_at(state: &AppState, root: &Path) -> Result<ProjectView, String> {
+    let canonical = root
+        .canonicalize()
+        .map_err(|_| format!("目录不可用: {}", root.display()))?;
+    if !canonical.is_dir() {
+        return Err("请选择一个文件夹".to_string());
+    }
+    let manifest = canonical.join("project.yaml");
+    if !manifest.exists() {
+        let name = canonical
+            .file_name()
+            .and_then(|value| value.to_str())
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .unwrap_or("project");
+        let escaped = name.replace('\\', "\\\\").replace('"', "\\\"");
+        fs::write(
+            &manifest,
+            format!("schema_version: \"0.1\"\nname: \"{escaped}\"\n"),
+        )
+        .map_err(|error| format!("无法写入 project.yaml: {error}"))?;
+    }
+    open_at(state, &canonical)
+}
+
 pub fn current(state: &AppState) -> Result<Option<ProjectView>, String> {
     let Some(root) = state.project_root() else {
         return Ok(None);
@@ -618,6 +643,38 @@ mod tests {
         let state = open_state(temp.path());
         assert!(open_at(&state, temp.path()).is_err());
         assert!(tree(&state).is_err());
+    }
+
+    #[test]
+    fn imports_a_plain_folder_and_keeps_existing_manifests() {
+        let temp = tempfile::tempdir().unwrap();
+        let repo = temp.path().join("open-sora");
+        fs::create_dir_all(repo.join("src")).unwrap();
+        fs::write(repo.join("README.md"), "# Open Sora\n").unwrap();
+        let state = open_state(temp.path());
+        assert!(open_at(&state, &repo).is_err());
+        let view = import_at(&state, &repo).unwrap();
+        assert_eq!(view.name, "open-sora");
+        assert!(repo.join("project.yaml").is_file());
+        // The repo layout is left alone; no skeleton directories are created.
+        assert!(!repo.join("theory").exists());
+
+        let other = temp.path().join("custom");
+        fs::create_dir_all(&other).unwrap();
+        fs::write(
+            other.join("project.yaml"),
+            "schema_version: \"0.1\"\nname: Custom Project\n",
+        )
+        .unwrap();
+        let view = import_at(&state, &other).unwrap();
+        assert_eq!(view.name, "Custom Project");
+        assert!(fs::read_to_string(other.join("project.yaml"))
+            .unwrap()
+            .contains("Custom Project"));
+
+        let file = temp.path().join("notes.md");
+        fs::write(&file, "x").unwrap();
+        assert!(import_at(&state, &file).is_err());
     }
 
     #[test]

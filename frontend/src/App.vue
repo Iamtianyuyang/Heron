@@ -106,6 +106,7 @@ function onKeyDown(event: KeyboardEvent) {
       :recent="workspace.state.recent"
       :recent-loading="workspace.state.recentLoading"
       @open="workspace.openDialog"
+      @import="workspace.importProject"
       @create="workspace.createProject"
       @open-recent="workspace.openRecent"
     />

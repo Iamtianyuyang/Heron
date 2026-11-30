@@ -13,6 +13,7 @@ defineProps<{
 
 const emit = defineEmits<{
   open: [];
+  import: [];
   create: [name: string];
   "open-recent": [root: string];
 }>();
@@ -53,7 +54,18 @@ function submitCreate() {
         >
           新建项目
         </button>
+        <button
+          class="secondary-button start-import"
+          type="button"
+          :disabled="busy || !available"
+          @click="emit('import')"
+        >
+          导入文件夹
+        </button>
       </div>
+      <p class="start-import-hint">
+        导入已有的代码仓库：在原地补一个 project.yaml 就能打开，不移动、不复制任何文件。
+      </p>
       <form v-if="creating" class="start-create" @submit.prevent="submitCreate">
         <label class="start-create-field">
           <span>项目名称</span>
@@ -97,7 +109,7 @@ function submitCreate() {
           </span>
         </button>
       </section>
-      <p class="start-note">当前只读：项目文件编辑、运行记录和理论关联尚未接入。</p>
+      <p class="start-note">源码编辑与运行记录尚未接入；理论关联已保存在项目的 theory/links.yaml。</p>
     </section>
     <aside class="start-map" aria-label="工作区区域">
       <p class="map-title">工作区</p>

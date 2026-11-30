@@ -26,4 +26,10 @@ describe("StartScreen project creation", () => {
       wrapper.get('.start-create button[type="submit"]').attributes("disabled"),
     ).toBeDefined();
   });
+
+  it("emits import for an existing folder", async () => {
+    const wrapper = mount(StartScreen, { props });
+    await wrapper.get(".start-import").trigger("click");
+    expect(wrapper.emitted("import")).toHaveLength(1);
+  });
 });

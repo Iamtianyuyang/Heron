@@ -265,6 +265,13 @@ export function createTauriBridge(): Bridge {
     async createProjectAt(parent, name) {
       return toProject(await commands.createProjectAt(parent, name));
     },
+    async importProject() {
+      const view = await commands.importProject();
+      return view ? toProject(view) : null;
+    },
+    async importProjectAt(root) {
+      return toProject(await commands.importProjectAt(root));
+    },
     async copyText(text) {
       await commands.copyText(text);
     },

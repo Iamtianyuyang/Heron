@@ -241,6 +241,8 @@ export interface Bridge {
   openProjectAt(root: string): Promise<ProjectInfo>;
   createProject(name: string): Promise<ProjectInfo | null>;
   createProjectAt(parent: string, name: string): Promise<ProjectInfo>;
+  importProject(): Promise<ProjectInfo | null>;
+  importProjectAt(root: string): Promise<ProjectInfo>;
   copyText?(text: string): Promise<void>;
   exportAlignment?(defaultName: string, contents: string): Promise<string | null>;
   openExternalUrl?(url: string): Promise<void>;

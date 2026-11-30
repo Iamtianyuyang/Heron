@@ -544,6 +544,13 @@ button:disabled {
   line-height: 1.6;
 }
 
+.start-import-hint {
+  margin: 8px 0 0;
+  color: var(--muted);
+  font-size: 11.5px;
+  line-height: 1.6;
+}
+
 .start-create-actions {
   display: flex;
   gap: 8px;

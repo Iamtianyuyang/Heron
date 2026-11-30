@@ -27,6 +27,11 @@ dialog) in the result table at the end.
       error and creates nothing.
 - [ ] Clicking 新建项目 without a folder picker selection (Cancel) returns to the
       form without an error.
+- [ ] Start screen 导入文件夹: choose a plain repository folder with code and a
+      PDF but no `project.yaml`; a `project.yaml` named after the folder appears
+      in place, nothing is moved or created besides that file, and the project
+      opens with its original layout. Cancelling the picker returns to the start
+      screen without an error.
 
 - [ ] Open a project with `code/`, `theory/`, `papers/`; theory left, code
       right; both panes scroll independently.
