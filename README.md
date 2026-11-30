@@ -47,7 +47,7 @@ Heron 把这件事变成项目的一部分：
 
 ## 快速开始
 
-依赖：Rust 工具链、Node.js 24+、Python（带 NumPy/Matplotlib，实验用）、Go（构建网络 sidecar 时需要）。Windows 需要 WebView2 运行时。
+依赖：Rust 1.100.1+、Node.js 22+（已在 22.17.1 验证）、Python（带 NumPy/Matplotlib，实验用）、Go（构建网络 sidecar 时需要）。Windows 需要 WebView2 运行时。
 
 ```bash
 npm install

@@ -34,7 +34,7 @@ The desktop frontend is a Vue 3 + TypeScript + Vite workspace in `frontend/`, us
 - AI partition requests are tagged in the Agent transcript. Their streamed response stays in collapsed raw details; completion shows a draft count or a parsing failure, while ordinary chat retains its Markdown rendering. The task metadata and original text survive transcript restoration. Draft creation and acceptance remain in the document reader.
 - Project commands validate `project.yaml`, confine all reads to the project root, reject unsafe relative paths, skip hidden and common runtime directories, and stop text reads at 2 MiB. Git branch and revision are reported only when the project folder is its own repository.
 - The project session, recent-project list, and project lock live in `AppState`. Opening a project through a recent entry uses `open_project_at`; closing it releases the lock.
-- Project creation and import, file editing, automatic theory-to-code inference (explicit Markdown links are shown in the docs reader), project run entries, Agent apply/report/commit, and tool-log streaming are not implemented in this frontend slice.
+- Project creation, in-place import, and recent-project reopening are implemented. File editing, automatic theory-to-code inference (explicit Markdown links are shown in the docs reader), project run entries, Agent apply/report/commit, and tool-log streaming are not implemented in this frontend slice.
 
 
 ## Run lifecycle
