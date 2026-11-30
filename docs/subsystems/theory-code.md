@@ -174,6 +174,20 @@ at 12px; setting 反向采样's parent to 前向加噪与终点近似 wrote
 deleting the parent was refused with the region count unchanged; choosing
 无（顶层） cleared `parent_id` and returned the entry to 12px.
 
+## Code-side region chips
+
+The source header lists the distinct theory regions whose stored code range
+covers the active line, with their tone dots, up to three chips. Clicking a chip
+dispatches `heron-focus-region`, which opens the region's document if needed and
+scrolls/selects that region — the reverse of the theory-to-code chips. Loose
+links without a region do not appear, duplicate regions are collapsed, and the
+list follows the editor's active line, so moving the cursor updates it. The
+lookup uses [codeLineRegions.ts](../../frontend/src/lib/codeLineRegions.ts).
+
+Verified in the real window: opening the `code/ddpm.py` L44–51 link from the
+区域内 footer listed 前向加噪与终点近似, 反向采样, and 复现范围 in the source
+header; clicking the first chip selected 前向加噪与终点近似 in the theory footer.
+
 ## Candidate suggestions
 
 `suggestCodeCandidates` ([candidates.ts](../../frontend/src/features/algorithms/candidates.ts))

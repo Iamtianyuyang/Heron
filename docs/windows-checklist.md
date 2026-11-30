@@ -89,6 +89,9 @@ dialog) in the result table at the end.
 - [ ] PDF zoom: - / + step 5%, the percentage resets to 100%, Ctrl+wheel
       zooms, the reading page stays put, and region colors plus find still work
       after a zoom; switching to Markdown and back keeps the zoom.
+- [ ] Put the cursor on a linked code line: the source header lists the
+      covering regions with tone dots; clicking one selects and scrolls to that
+      region in the theory pane.
 - [ ] Open a PDF with embedded bookmarks (for example *Attention Is All You
       Need*). 目录 shows nested entries with page numbers (Training on 7); the
       header shows `1 / 15`, and page 1 has no highlighted section. Choosing

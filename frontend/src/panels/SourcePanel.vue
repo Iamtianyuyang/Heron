@@ -23,6 +23,7 @@ import {
 import { readEditorView, writeEditorView } from "../lib/editorSession";
 import { regionTone } from "../lib/regionColors";
 import { resolveCodeRange } from "../lib/codeAnchors";
+import { regionsOnLine, type LineRegion } from "../lib/codeLineRegions";
 import type { CodeAnchor, TheoryLinksView } from "../lib/types";
 import { basename, languageLabel } from "../lib/files";
 import TheoryPanel from "./TheoryPanel.vue";
@@ -130,15 +131,29 @@ const codeMarks = computed(() => {
       const range = content === undefined ? null : resolveCodeRange(content, link.code);
       const located = range && range.status !== "stale" ? range : link.code;
       const region = link.regionId ? regions.get(link.regionId) : undefined;
+      const tone = regionTone(region?.id ?? link.regionId ?? link.id, region?.color ?? null);
       return {
         id: link.id,
         path: link.code.path,
         start: located.start,
         end: located.end,
-        tone: regionTone(region?.id ?? link.regionId ?? link.id, region?.color ?? null),
+        tone,
+        region: region
+          ? { id: region.id, label: region.label, path: region.theory.path, tone }
+          : null,
       };
     });
 });
+
+const lineRegions = computed(() => regionsOnLine(codeMarks.value, workspace.state.activeLine));
+
+function focusRegion(region: LineRegion) {
+  window.dispatchEvent(
+    new CustomEvent("heron-focus-region", {
+      detail: { path: region.path, regionId: region.id },
+    }),
+  );
+}
 
 async function loadCodeLinks() {
   const load = bridge.loadTheoryLinks;
@@ -308,6 +323,20 @@ onBeforeUnmount(() => {
       </span>
       <span class="source-chip is-soft">{{ languageLabel(workspace.state.selectedPath) }}</span>
       <span v-if="codeMarks.length" class="source-chip is-selection" title="当前文件有原理关联">{{ codeMarks.length }} 段关联</span>
+      <button
+        v-for="region in lineRegions.slice(0, 3)"
+        :key="region.id"
+        class="source-chip is-region"
+        type="button"
+        :title="`跳到原文区域：${region.label}`"
+        @click="focusRegion(region)"
+      >
+        <span
+          class="doc-region-tone"
+          :class="`tone-${region.tone}`"
+        />
+        {{ region.label }}
+      </button>
       <span class="source-chip">L{{ workspace.state.activeLine }}</span>
       <span
         v-if="selectionLabel"
@@ -495,6 +524,23 @@ onBeforeUnmount(() => {
   border-color: var(--accent-line);
   background: var(--accent-soft);
   color: var(--accent);
+}
+
+.source-chip.is-region {
+  border-color: var(--line-strong);
+  color: var(--body);
+  cursor: pointer;
+}
+
+.source-chip.is-region:hover,
+.source-chip.is-region:focus-visible {
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
+}
+
+.source-chip.is-region .doc-region-tone {
+  width: 7px;
+  height: 7px;
 }
 
 .source-editor-frame {
