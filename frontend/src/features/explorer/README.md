@@ -41,6 +41,17 @@ Expansion resets when the backend finishes loading a different project root.
 The initial tree expands only the ancestors of the current primary selection;
 it does not copy expansion state from the previous project.
 
+## Context menus
+
+Right-clicking a file, a directory, or empty space opens the shared
+`ContextMenu` component. File menus open or copy the project-relative path;
+directories expand/collapse, copy, and refresh; blank areas clear a failed
+search or refresh, and an initial load exposes only a disabled refresh item.
+`Shift+F10` and the Menu key open the active row's menu from its bounding
+rectangle. Menus close on Escape, Tab, outside pointerdown, external focus,
+outside scroll, resize, or window blur, and action closures capture the row and
+project root they were opened with.
+
 ## Algorithm tab
 
 `AlgorithmExplorer` intentionally shows an empty state. The current project API
