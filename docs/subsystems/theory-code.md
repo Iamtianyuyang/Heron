@@ -223,15 +223,27 @@ and re-resolves marks. The text-layer CSS is unscoped on purpose: PDF.js creates
 the spans imperatively, outside Vue's scope attributes.
 
 The toolbar's 目录 shows embedded PDF bookmarks in document order with nested
-indentation. The reader uses PDF.js `getOutline`, `getDestination`, and
-`getPageIndex` to resolve internal targets on demand, following the
+indentation and one-based page numbers. The reader uses PDF.js `getOutline`,
+`getDestination`, and `getPageIndex` to resolve internal targets once when the
+document loads, following the
 [PDF.js viewer](https://github.com/mozilla/pdf.js/blob/v6.5.438/web/pdf_outline_viewer.js)
-pattern. Heron jumps to the target page, not to a zoom or position within the
-page. It skips external targets and omits the control when no internal bookmark
-is available. A failed jump leaves the paper readable and displays a notice.
-On Linux/WebKitGTK, *Attention Is All You Need* showed 22 bookmarks; choosing
-Training scrolled to page 7. Switching to a PDF without bookmarks hid 目录;
-switching to Markdown restored its heading list.
+pattern. Unresolvable bookmarks stay listed but do not jump; external targets
+are skipped, and 目录 is hidden when no internal bookmark remains. A click sets
+the reader's scroll position directly instead of using `scrollIntoView`, which
+on WebKitGTK left the target page one header height below the top. Heron jumps
+to the page, not to a zoom or position within it.
+
+The header also shows the current page as `7 / 15`, updated from the scroll
+position on animation frames. The bookmark list highlights the section whose
+page is the greatest one reached, so front matter with no bookmark shows no
+highlight and appendices that jump backwards still select correctly.
+
+On Linux/WebKitGTK, *Attention Is All You Need* showed 22 bookmarks
+(Introduction on page 2, Training on page 7). Choosing Training scrolled page 7
+to the top, changed the indicator to `7 / 15`, and highlighted Training when
+the list reopened; returning to the top showed `1 / 15` with no highlight. A
+PDF without bookmarks showed `1 / 24` and no 目录; switching to Markdown
+removed the indicator and restored the heading list.
 
 ## Exporting the alignment
 

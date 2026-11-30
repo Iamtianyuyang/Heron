@@ -6,14 +6,16 @@ type BookmarkNode = {
   items: BookmarkNode[];
 };
 
-export type PdfBookmark = {
+export type PdfBookmarkTarget = {
   title: string;
   dest: NonNullable<BookmarkNode["dest"]>;
   depth: number;
 };
 
-export function flattenPdfBookmarks(nodes: BookmarkNode[]): PdfBookmark[] {
-  const result: PdfBookmark[] = [];
+export type PdfBookmark = PdfBookmarkTarget & { /** One-based page number. */ page: number | null };
+
+export function flattenPdfBookmarks(nodes: BookmarkNode[]): PdfBookmarkTarget[] {
+  const result: PdfBookmarkTarget[] = [];
   const pending = nodes.map((node) => ({ node, depth: 0 })).reverse();
   while (pending.length) {
     const { node, depth } = pending.pop()!;
@@ -27,9 +29,22 @@ export function flattenPdfBookmarks(nodes: BookmarkNode[]): PdfBookmark[] {
   return result;
 }
 
+export async function resolvePdfBookmarks(
+  pdf: Pick<PDFDocumentProxy, "getDestination" | "getPageIndex" | "numPages">,
+  targets: PdfBookmarkTarget[],
+): Promise<PdfBookmark[]> {
+  const pages = await Promise.all(
+    targets.map((target) => bookmarkPageIndex(pdf, target.dest).catch(() => null)),
+  );
+  return targets.map((target, index) => ({
+    ...target,
+    page: pages[index] === null ? null : pages[index]! + 1,
+  }));
+}
+
 export async function bookmarkPageIndex(
   pdf: Pick<PDFDocumentProxy, "getDestination" | "getPageIndex" | "numPages">,
-  dest: PdfBookmark["dest"],
+  dest: PdfBookmarkTarget["dest"],
 ): Promise<number | null> {
   const target: unknown = (typeof dest === "string" ? await pdf.getDestination(dest) : dest)?.[0];
   let index: number;

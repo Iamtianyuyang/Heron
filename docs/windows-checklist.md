@@ -73,9 +73,12 @@ dialog) in the result table at the end.
       with Monaco scrolled to and focused on that line.
 - [ ] A 25-page two-column paper renders; scrolling lazily paints pages.
 - [ ] Open a PDF with embedded bookmarks (for example *Attention Is All You
-      Need*). 目录 shows nested entries; Training jumps to page 7. Escape
-      closes the list and returns focus. A PDF without bookmarks hides 目录;
-      switching to Markdown restores the heading list.
+      Need*). 目录 shows nested entries with page numbers (Training on 7); the
+      header shows `1 / 15`, and page 1 has no highlighted section. Choosing
+      Training puts page 7 at the top, shows `7 / 15`, and reopens with
+      Training highlighted. Escape closes the list and returns focus. A PDF
+      without bookmarks shows `1 / 24` and hides 目录; switching to Markdown
+      removes the page counter and restores the heading list.
 - [ ] Drag-select PDF text → floating bar → create a region; the region tints
       the PDF text; the region persists in `links.yaml` with the PDF path.
 - [ ] An image-only PDF renders as pages and shows the no-text limitation; no

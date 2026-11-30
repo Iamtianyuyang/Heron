@@ -8,7 +8,7 @@ import {
   type PDFDocumentProxy,
 } from "pdfjs-dist";
 import workerSrc from "pdfjs-dist/build/pdf.worker.min.mjs?url";
-import { bookmarkPageIndex, flattenPdfBookmarks, type PdfBookmark } from "../lib/pdfBookmarks";
+import { flattenPdfBookmarks, resolvePdfBookmarks, type PdfBookmark } from "../lib/pdfBookmarks";
 import type { TheoryQuoteAnchor } from "../lib/types";
 import {
   applyRegionMarks,
@@ -34,6 +34,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   selection: [value: TheorySelection | null];
   bookmarks: [value: PdfBookmark[]];
+  page: [value: { page: number; count: number }];
 }>();
 
 const scrollEl = ref<HTMLElement | null>(null);
@@ -182,6 +183,7 @@ async function load() {
   loadingTask = null;
   pdf = null;
   emit("bookmarks", []);
+  currentPage = 1;
   try {
     loadingTask = getDocument({ data: base64ToBytes(props.data) });
     const document = await loadingTask.promise;
@@ -190,11 +192,15 @@ async function load() {
     }
     pdf = document;
     await buildPages(token);
+    currentPage = 1;
+    emit("page", { page: 1, count: document.numPages });
     void ensureTextLayers();
     // A damaged bookmark tree must not prevent reading the pages.
     const outline = await document.getOutline().catch(() => null);
     if (pdf === document && outline) {
-      emit("bookmarks", flattenPdfBookmarks(outline));
+      const targets = flattenPdfBookmarks(outline);
+      const resolved = await resolvePdfBookmarks(document, targets);
+      if (pdf === document) emit("bookmarks", resolved);
     }
   } catch (cause) {
     if (token === loadToken) {
@@ -285,6 +291,30 @@ async function documentText(): Promise<string> {
   return pagesEl.value?.innerText ?? "";
 }
 
+let currentPage = 1;
+let pageFrame = 0;
+
+function emitCurrentPage() {
+  if (!pdf || !scrollEl.value) return;
+  const top = scrollEl.value.getBoundingClientRect().top;
+  let page = 1;
+  for (const wrapper of scrollEl.value.querySelectorAll<HTMLElement>(".pdf-page")) {
+    if (wrapper.getBoundingClientRect().top - top > 60) break;
+    page = Number(wrapper.dataset.page) + 1;
+  }
+  if (page === currentPage) return;
+  currentPage = page;
+  emit("page", { page, count: pdf.numPages });
+}
+
+function onPagesScroll() {
+  if (pageFrame) return;
+  pageFrame = window.requestAnimationFrame(() => {
+    pageFrame = 0;
+    emitCurrentPage();
+  });
+}
+
 function scrollToPageOf(quote: TheoryQuoteAnchor): boolean {
   const container = pagesEl.value;
   if (!container) {
@@ -311,14 +341,14 @@ function quoteResolves(quote: TheoryQuoteAnchor): boolean {
   return Boolean(container && resolveQuote(container, quote));
 }
 
-async function scrollToBookmark(bookmark: PdfBookmark): Promise<boolean> {
-  const document = pdf;
-  if (!document) return false;
-  const index = await bookmarkPageIndex(document, bookmark.dest).catch(() => null);
-  if (index === null || pdf !== document) return false;
-  const page = pagesEl.value?.querySelector<HTMLElement>(`.pdf-page[data-page="${index}"]`);
-  if (!page) return false;
-  page.scrollIntoView({ block: "start", inline: "nearest" });
+function scrollToBookmark(bookmark: PdfBookmark): boolean {
+  if (!pdf || bookmark.page === null) return false;
+  const page = pagesEl.value?.querySelector<HTMLElement>(`.pdf-page[data-page="${bookmark.page - 1}"]`);
+  const container = scrollEl.value;
+  if (!page || !container) return false;
+  // Align inside this scroller directly: scrollIntoView also moves ancestors
+  // and WebKitGTK left the page short of the top by the header height.
+  container.scrollTo({ top: container.scrollTop + page.getBoundingClientRect().top - container.getBoundingClientRect().top });
   return true;
 }
 
@@ -364,6 +394,10 @@ onBeforeUnmount(() => {
   if (selectionFrame) {
     window.cancelAnimationFrame(selectionFrame);
   }
+  if (pageFrame) {
+    window.cancelAnimationFrame(pageFrame);
+    pageFrame = 0;
+  }
   observer?.disconnect();
   observer = null;
   if (pagesEl.value) {
@@ -383,6 +417,7 @@ defineExpose({ scrollToQuote, quoteResolves, scrollToAnchor, scrollToBookmark, s
     class="pdf-reader"
     role="document"
     :aria-label="name"
+    @scroll.passive="onPagesScroll"
     @mouseup="scheduleSelection"
     @keyup="scheduleSelection"
   >

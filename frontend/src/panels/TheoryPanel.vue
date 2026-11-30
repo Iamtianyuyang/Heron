@@ -88,6 +88,7 @@ const reader = ref<
 const tocOpen = ref(false);
 const tocTrigger = ref<HTMLButtonElement | null>(null);
 const pdfBookmarks = ref<PdfBookmark[]>([]);
+const pdfPage = ref<{ page: number; count: number } | null>(null);
 const regionMenuOpen = ref(false);
 const overviewOpen = ref(false);
 const regionMenuTrigger = ref<HTMLButtonElement | null>(null);
@@ -1802,6 +1803,29 @@ function closeToc() {
   tocTrigger.value?.focus();
 }
 
+// Highlight the bookmark whose page starts the current section. Picking the
+// greatest reached page also survives appendices that jump backwards.
+const currentBookmarkIndex = computed(() => {
+  const page = pdfPage.value?.page;
+  if (!pdfBinary.value || !page) return -1;
+  let best = -1;
+  let bestPage = 0;
+  pdfBookmarks.value.forEach((bookmark, index) => {
+    if (bookmark.page !== null && bookmark.page <= page && bookmark.page > bestPage) {
+      best = index;
+      bestPage = bookmark.page;
+    }
+  });
+  return best;
+});
+
+async function toggleToc() {
+  tocOpen.value = !tocOpen.value;
+  if (!tocOpen.value) return;
+  await nextTick();
+  document.getElementById("doc-toc")?.querySelector(".is-current")?.scrollIntoView({ block: "nearest" });
+}
+
 function jumpToHeading(id: string) {
   if (tocOpen.value) closeToc();
   if (!scrollToAnchor(id)) {
@@ -1809,12 +1833,11 @@ function jumpToHeading(id: string) {
   }
 }
 
-async function jumpToBookmark(bookmark: PdfBookmark) {
+function jumpToBookmark(bookmark: PdfBookmark) {
   const current = reader.value;
   closeToc();
   if (!current || !("scrollToBookmark" in current)) return;
-  const found = await current.scrollToBookmark(bookmark);
-  if (!found && reader.value === current) {
+  if (!current.scrollToBookmark(bookmark)) {
     linkNotice.value = `无法跳到书签「${bookmark.title}」所在页。`;
   }
 }
@@ -1994,6 +2017,7 @@ watch(
   (next) => {
     partitionDrafts.value = null;
     pdfBookmarks.value = [];
+    pdfPage.value = null;
     beginPathChange(next);
   },
   { immediate: true },
@@ -2107,6 +2131,13 @@ onBeforeUnmount(() => {
         <span class="source-path-text" :title="workspace.state.theoryPath">
           {{ workspace.state.theoryPath }}
         </span>
+        <span
+          v-if="pdfBinary && pdfPage"
+          class="doc-page-indicator"
+          :title="`第 ${pdfPage.page} 页，共 ${pdfPage.count} 页`"
+        >
+          {{ pdfPage.page }} / {{ pdfPage.count }}
+        </span>
         <button
           v-if="workspace.state.theoryPaths.length"
           class="doc-tool"
@@ -2142,7 +2173,7 @@ onBeforeUnmount(() => {
           :aria-expanded="tocOpen"
           aria-controls="doc-toc"
           :title="pdfBinary ? 'PDF 书签' : '文档目录'"
-          @click="tocOpen = !tocOpen"
+          @click="toggleToc"
           @keydown.esc="closeToc"
         >
           目录
@@ -2208,12 +2239,14 @@ onBeforeUnmount(() => {
             v-for="(bookmark, index) in pdfBookmarks"
             :key="index"
             class="doc-toc-item"
+            :class="{ 'is-current': index === currentBookmarkIndex }"
             type="button"
             :style="{ paddingLeft: `${12 + Math.min(bookmark.depth, 6) * 14}px` }"
             :title="bookmark.title"
             @click="jumpToBookmark(bookmark)"
           >
-            {{ bookmark.title }}
+            <span class="doc-toc-label">{{ bookmark.title }}</span>
+            <span v-if="bookmark.page" class="doc-toc-page">{{ bookmark.page }}</span>
           </button>
         </template>
         <template v-else>
@@ -2313,6 +2346,7 @@ onBeforeUnmount(() => {
         :name="basename(workspace.state.theoryPath ?? '')"
         :regions="docRegionHighlights"
         @bookmarks="pdfBookmarks = $event"
+        @page="pdfPage = $event"
         @selection="onTheorySelection"
       />
       <DocReader
@@ -3172,7 +3206,9 @@ onBeforeUnmount(() => {
 }
 
 .doc-toc-item {
-  display: block;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
   width: 100%;
   padding: 6px 10px;
   overflow: hidden;
@@ -3187,9 +3223,31 @@ onBeforeUnmount(() => {
   white-space: nowrap;
 }
 
-.doc-toc-item:hover {
+.doc-toc-label {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.doc-toc-page {
+  flex: none;
+  color: var(--muted);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.doc-toc-item:hover,
+.doc-toc-item.is-current {
   background: var(--accent-soft);
   color: var(--accent);
+}
+
+.doc-page-indicator {
+  flex: none;
+  color: var(--muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
 }
 
 .doc-link-notice {
