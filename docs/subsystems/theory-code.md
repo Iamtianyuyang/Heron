@@ -75,8 +75,11 @@ fallback and adds a 区域 menu listing every region in the document with its
 color dot and link count, so a region can be selected from the header (short
 tab path) instead of tabbing to the footer chips. The menu opens on click,
 Enter, or Arrow keys, supports ArrowUp/Down/Home/End navigation with wrap,
-and Escape closes it and returns focus to the trigger; the review dialog stays a
-dialog.
+and Escape closes it and returns focus to the trigger. Review opens as an
+inline drawer anchored to the bottom of the theory pane (no modal): it lists
+the stale or muted links of the current document with rebind, mute, and delete
+actions, takes focus on open, closes on Escape or ×, and returns focus to the
+复核 trigger; switching project or document closes it.
 
 ## Candidate suggestions
 

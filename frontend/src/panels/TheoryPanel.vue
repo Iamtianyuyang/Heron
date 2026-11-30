@@ -114,7 +114,8 @@ const regionForm = ref({
   summary: "",
 });
 const regionError = ref<string | null>(null);
-const reviewDialog = ref<HTMLDialogElement | null>(null);
+const reviewDrawer = ref<HTMLElement | null>(null);
+const reviewTrigger = ref<HTMLButtonElement | null>(null);
 const reviewOpen = ref(false);
 const reviewSelection = ref<TheorySelection | null>(null);
 const reviewCode = ref<CodeSelection | null>(null);
@@ -823,13 +824,13 @@ function openLinkReview() {
   const code = workspace.state.codeSelection;
   reviewCode.value = code?.text.trim() ? code : null;
   linkNotice.value = null;
-  try {
-    reviewDialog.value?.showModal();
-    reviewOpen.value = true;
-  } catch (cause) {
-    reviewOpen.value = false;
-    linkNotice.value = errorMessage(cause);
-  }
+  reviewOpen.value = true;
+  void nextTick(() => reviewDrawer.value?.focus());
+}
+
+function closeReview() {
+  resetReview();
+  void nextTick(() => reviewTrigger.value?.focus());
 }
 
 function resetReview() {
@@ -1231,7 +1232,11 @@ onActivated(() => {
 
 watch(
   [() => workspace.state.project?.root, () => workspace.state.theoryPath],
-  () => reviewDialog.value?.close(),
+  () => {
+    if (reviewOpen.value) {
+      resetReview();
+    }
+  },
 );
 onActivated(() => {
   if (!saving.value) {
@@ -1239,7 +1244,9 @@ onActivated(() => {
   }
 });
 onDeactivated(() => {
-  reviewDialog.value?.close();
+  if (reviewOpen.value) {
+    resetReview();
+  }
   saveScroll();
 });
 onBeforeUnmount(saveScroll);
@@ -1345,6 +1352,7 @@ onBeforeUnmount(saveScroll);
           :class="{ 'is-warning': attentionLinks.length }"
           type="button"
           title="复核当前文档的关联"
+          ref="reviewTrigger"
           @mousedown.prevent
           @click="openLinkReview"
         >
@@ -1788,19 +1796,23 @@ onBeforeUnmount(saveScroll);
           </button>
         </footer>
     </div>
-    <dialog
-      ref="reviewDialog"
-      class="region-dialog review-dialog"
-      aria-labelledby="review-dialog-title"
-      @close="resetReview"
-    >
-      <header class="region-dialog-header">
-        <h2 id="review-dialog-title">复核关联</h2>
+  </Teleport>
+
+  <section
+    v-if="reviewOpen"
+    ref="reviewDrawer"
+    class="doc-review-drawer"
+    aria-labelledby="review-drawer-title"
+    tabindex="-1"
+    @keydown.esc="closeReview"
+  >
+      <header class="doc-review-header">
+        <h2 id="review-drawer-title">复核关联</h2>
         <button
           class="region-dialog-close"
           type="button"
-          aria-label="关闭"
-          @click="reviewDialog?.close()"
+          aria-label="关闭复核"
+          @click="closeReview"
         >
           ×
         </button>
@@ -1880,8 +1892,7 @@ onBeforeUnmount(saveScroll);
         </div>
       </template>
       <p v-else-if="linkNotice" class="review-hint" role="status">{{ linkNotice }}</p>
-    </dialog>
-  </Teleport>
+  </section>
 
   <div
     v-if="selectionBar && theorySelection && !regionFormOpen"
@@ -1915,6 +1926,7 @@ onBeforeUnmount(saveScroll);
 
 <style scoped>
 .theory-panel {
+  position: relative;
   position: relative;
   container-type: inline-size;
 }
@@ -2392,19 +2404,34 @@ onBeforeUnmount(saveScroll);
   opacity: 0.5;
 }
 
-.review-dialog {
-  width: min(540px, calc(100% - 32px));
-  max-height: calc(100% - 32px);
+.doc-review-drawer {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 35;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-height: min(60vh, 480px);
+  padding: 12px 14px;
   overflow: auto;
   color: var(--body);
+  background: var(--canvas);
+  border-top: 1px solid var(--line-strong);
+  box-shadow: 0 -8px 24px rgb(20 32 38 / 12%);
 }
 
-.review-dialog:not([open]) {
-  display: none;
+.doc-review-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
 }
 
-.review-dialog::backdrop {
-  background: rgb(20 32 38 / 22%);
+.doc-review-header h2 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
 }
 
 .review-hint,
