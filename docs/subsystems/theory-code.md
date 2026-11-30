@@ -92,6 +92,13 @@ evidence is capped at 500 characters, confidence is optional and must lie in
 collapsed, and at most eight suggestions survive. An empty result means "no
 credible correspondence" and must be shown as such, not padded.
 
+`buildAlignmentRequest` composes the one-shot prompt for a selected passage: it
+names the theory path, fences the quote, and declares the quoted text to be
+data rather than instructions, so a paper that contains imperative text cannot
+redirect the agent. The same constraints as the parser are restated to the
+agent (project-relative paths, real line numbers, at most three candidates,
+JSON block only).
+
 Suggested entries stay drafts (`source: agent`, `review: draft`) until the user
 confirms; only then are they written to `theory/links.yaml`. UI wiring follows
 the floating creation bar and the review drawer.
