@@ -2104,6 +2104,40 @@ async function copyAlignment() {
   }
 }
 
+async function restoreOverviewLink(id: string) {
+  const view = linksView.value;
+  const link = view?.file.links.find((item) => item.id === id);
+  if (!view || !link) {
+    return;
+  }
+  const ok = await persistFile(view, {
+    ...view.file,
+    links: view.file.links.map((item) =>
+      item.id === id
+        ? { ...item, muted: false, updatedAt: new Date().toISOString() }
+        : item,
+    ),
+  });
+  if (ok) {
+    linkNotice.value = "已恢复关联提醒。";
+  }
+}
+
+async function removeOverviewLink(id: string) {
+  const view = linksView.value;
+  if (!view) {
+    return;
+  }
+  const ok = await persistFile(view, {
+    ...view.file,
+    links: view.file.links.filter((item) => item.id !== id),
+    evidence: (view.file.evidence ?? []).filter((item) => item.linkId !== id),
+  });
+  if (ok) {
+    linkNotice.value = "已删除关联。";
+  }
+}
+
 async function openExternalLink(url: string) {
   const open = bridge.openExternalUrl;
   if (!open) {
@@ -3588,6 +3622,8 @@ onBeforeUnmount(() => {
     @close="overviewOpen = false"
     @select="onOverviewSelect"
     @select-code="onOverviewSelectCode"
+    @restore="restoreOverviewLink"
+    @remove="removeOverviewLink"
   />
 
   <EvidencePreview

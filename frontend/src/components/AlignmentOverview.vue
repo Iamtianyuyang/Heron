@@ -14,6 +14,8 @@ const emit = defineEmits<{
   close: [];
   select: [payload: { path: string; regionId: string | null }];
   "select-code": [payload: { path: string; line: number | null }];
+  restore: [id: string];
+  remove: [id: string];
 }>();
 
 const overview = computed(() =>
@@ -25,6 +27,7 @@ const hasContent = computed(
 const tab = ref<"theory" | "code" | "review">("theory");
 const CODE_LIMIT = 200;
 const review = computed(() => reviewBuckets(props.file));
+const pendingRemove = ref<string | null>(null);
 const reviewRows = computed(() => [
   ...review.value.muted.map((link) => ({ link, kind: "muted" as const })),
   ...review.value.loose.map((link) => ({ link, kind: "loose" as const })),
@@ -230,7 +233,11 @@ onBeforeUnmount(() => {
             没有需要复核的关联。
           </p>
           <ul v-else class="overview-regions overview-review-list">
-            <li v-for="row in reviewRows" :key="row.link.id">
+            <li
+              v-for="row in reviewRows"
+              :key="row.link.id"
+              class="overview-review-item"
+            >
               <button
                 class="overview-region overview-review-row"
                 type="button"
@@ -249,6 +256,32 @@ onBeforeUnmount(() => {
                 >
                   {{ row.kind === "muted" ? "已忽略" : "未归入区域" }}
                 </span>
+              </button>
+              <button
+                v-if="row.kind === 'muted'"
+                class="overview-review-action"
+                type="button"
+                title="恢复这条关联的提醒"
+                @click="emit('restore', row.link.id)"
+              >
+                恢复
+              </button>
+              <button
+                v-else
+                class="overview-review-action is-danger"
+                type="button"
+                :title="
+                  pendingRemove === row.link.id
+                    ? '再次点击确认删除这条关联'
+                    : '删除这条没有区域的关联'
+                "
+                @click="
+                  pendingRemove === row.link.id
+                    ? emit('remove', row.link.id)
+                    : (pendingRemove = row.link.id)
+                "
+              >
+                {{ pendingRemove === row.link.id ? "确认删除" : "删除" }}
               </button>
             </li>
           </ul>
@@ -446,6 +479,38 @@ onBeforeUnmount(() => {
 .overview-region:hover,
 .overview-region:focus-visible {
   background: var(--shell);
+}
+
+.overview-review-item {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.overview-review-item .overview-review-row {
+  flex: 1;
+  min-width: 0;
+}
+
+.overview-review-action {
+  flex: none;
+  padding: 3px 6px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--canvas);
+  color: var(--muted);
+  cursor: pointer;
+  font-size: 11px;
+}
+
+.overview-review-action:hover,
+.overview-review-action:focus-visible {
+  border-color: var(--accent-line);
+  color: var(--accent);
+}
+
+.overview-review-action.is-danger {
+  color: var(--danger);
 }
 
 .overview-review-text {

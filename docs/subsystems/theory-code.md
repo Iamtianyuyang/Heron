@@ -391,14 +391,18 @@ written.
 When the registry has muted links or non-muted links whose region is missing or
 muted, 总览 gains a 复核 tab counting both. Rows show the quote, code path and
 range, and a 已忽略 / 未归入区域 badge; clicking a row opens that document and
-selects its region when one remains. Stale detection still requires the
+selects its region when one remains. Muted rows offer 恢复, which writes
+`muted: false` through the usual hash-guarded save; loose rows offer a two-step
+删除 that removes the link and its evidence. Stale detection still requires the
 document to be rendered, so stale links stay in the per-document review drawer,
-where muting, rebinding, and deletion live. `reviewBuckets` in
+where muting and rebinding live. `reviewBuckets` in
 [`reviewLinks.ts`](../../frontend/src/lib/reviewLinks.ts) builds the lists.
 
 Verified on a copy with one muted link and one link with no region: the dialog
 showed 原理 / 代码 2 / 复核 2, the two rows carried their badges and code
-ranges, and clicking the muted row closed the dialog on its document.
+ranges, and clicking the muted row closed the dialog on its document. Restoring
+the muted row removed it and cleared `muted`; deleting the loose row through
+删除 → 确认删除 removed it and took the file from 7 to 6 links.
 
 ## Markdown current section
 
