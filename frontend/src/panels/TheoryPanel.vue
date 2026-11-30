@@ -62,6 +62,45 @@ const reader = ref<
 >(null);
 const tocOpen = ref(false);
 const regionMenuOpen = ref(false);
+const regionMenuTrigger = ref<HTMLButtonElement | null>(null);
+
+function regionMenuButtons(): HTMLButtonElement[] {
+  const menu = document.getElementById("doc-region-menu");
+  return menu
+    ? Array.from(menu.querySelectorAll<HTMLButtonElement>(".doc-region-menu-item"))
+    : [];
+}
+
+function openRegionMenuAndFocus() {
+  regionMenuOpen.value = true;
+  void nextTick(() => regionMenuButtons()[0]?.focus());
+}
+
+function onRegionMenuKeydown(event: KeyboardEvent) {
+  const buttons = regionMenuButtons();
+  if (buttons.length === 0) {
+    return;
+  }
+  const current = buttons.indexOf(document.activeElement as HTMLButtonElement);
+  let next = -1;
+  if (event.key === "ArrowDown") {
+    next = (current + 1) % buttons.length;
+  } else if (event.key === "ArrowUp") {
+    next = (current - 1 + buttons.length) % buttons.length;
+  } else if (event.key === "Home") {
+    next = 0;
+  } else if (event.key === "End") {
+    next = buttons.length - 1;
+  } else if (event.key === "Escape") {
+    regionMenuOpen.value = false;
+    regionMenuTrigger.value?.focus();
+    return;
+  } else {
+    return;
+  }
+  event.preventDefault();
+  buttons[next].focus();
+}
 const linkNotice = ref<string | null>(null);
 const linksView = ref<TheoryLinksView | null>(null);
 const linksError = ref<string | null>(null);
@@ -1243,6 +1282,7 @@ onBeforeUnmount(saveScroll);
         </span>
         <button
           v-if="currentRegions.length"
+          ref="regionMenuTrigger"
           class="doc-tool"
           :class="{ 'is-active': regionMenuOpen }"
           type="button"
@@ -1250,7 +1290,9 @@ onBeforeUnmount(saveScroll);
           :aria-expanded="regionMenuOpen"
           aria-controls="doc-region-menu"
           title="原理区域"
-          @click="regionMenuOpen = !regionMenuOpen"
+          @click="regionMenuOpen ? (regionMenuOpen = false) : openRegionMenuAndFocus()"
+          @keydown.down.prevent="openRegionMenuAndFocus"
+          @keydown.up.prevent="openRegionMenuAndFocus"
         >
           区域
           <span class="doc-tool-count">{{ currentRegions.length }}</span>
@@ -1332,6 +1374,7 @@ onBeforeUnmount(saveScroll);
         id="doc-region-menu"
         class="doc-toc"
         aria-label="原理区域"
+        @keydown="onRegionMenuKeydown"
       >
         <button
           v-for="region in currentRegions"

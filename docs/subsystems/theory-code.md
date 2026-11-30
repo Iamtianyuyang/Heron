@@ -73,7 +73,9 @@ the region card is open, on document scroll, on Escape, and whenever the
 selection clears. The document header keeps its buttons as the discoverable
 fallback and adds a 区域 menu listing every region in the document with its
 color dot and link count, so a region can be selected from the header (short
-tab path) instead of tabbing to the footer chips; the review dialog stays a
+tab path) instead of tabbing to the footer chips. The menu opens on click,
+Enter, or Arrow keys, supports ArrowUp/Down/Home/End navigation with wrap,
+and Escape closes it and returns focus to the trigger; the review dialog stays a
 dialog.
 
 ## Candidate suggestions
