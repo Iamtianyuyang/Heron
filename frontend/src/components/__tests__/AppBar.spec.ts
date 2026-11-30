@@ -25,6 +25,7 @@ const project: ProjectInfo = {
   revision: null,
   dirty: false,
   missingDirs: [],
+  codeRoots: [],
 };
 
 const currentRecent: RecentProject = {

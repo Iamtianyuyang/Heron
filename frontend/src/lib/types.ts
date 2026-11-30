@@ -6,6 +6,7 @@ export interface ProjectInfo {
   revision: string | null;
   dirty: boolean;
   missingDirs: string[];
+  codeRoots: string[];
 }
 
 export interface ProjectEntry {

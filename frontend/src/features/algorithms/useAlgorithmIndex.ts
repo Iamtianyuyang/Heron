@@ -45,11 +45,14 @@ export function useAlgorithmIndex(
     state.loading = true;
     state.error = null;
     try {
-      const index = await buildAlgorithmIndex({
-        entries: tree.entries,
-        readFile: (path) =>
-          bridge.readProjectFile(path).then((file) => file.content),
-      });
+      const index = await buildAlgorithmIndex(
+        {
+          entries: tree.entries,
+          readFile: (path) =>
+            bridge.readProjectFile(path).then((file) => file.content),
+        },
+        { codeRoots: workspace.state.project?.codeRoots },
+      );
       if (generation === current) {
         state.index = index;
       }

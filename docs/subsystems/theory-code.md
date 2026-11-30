@@ -770,7 +770,7 @@ document opens it, and clicking a region opens its document, scrolls to the
 quote, and selects the region through the same pending-focus path global search
 uses. Totals appear in the header.
 
-The 代码 tab counts the project's `code/` files plus any file referenced by a
+The 代码 tab counts the project's files under `code_roots` (`code/` by default, configurable in `project.yaml`) plus any file referenced by a
 link: each row shows its non-muted link count and distinct linked regions,
 linked files first, and files without links stay listed as 未关联. Clicking a
 file opens it in the source panel and jumps to the first linked line when the

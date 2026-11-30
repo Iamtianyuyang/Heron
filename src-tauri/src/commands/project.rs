@@ -38,6 +38,7 @@ pub struct ProjectView {
     pub revision: Option<String>,
     pub dirty: bool,
     pub missing_dirs: Vec<String>,
+    pub code_roots: Vec<String>,
 }
 
 #[derive(Debug, Clone, serde::Serialize, specta::Type)]
@@ -146,11 +147,18 @@ pub fn import_at(state: &AppState, root: &Path) -> Result<ProjectView, String> {
             .filter(|value| !value.is_empty())
             .unwrap_or("project");
         let escaped = name.replace('\\', "\\\\").replace('"', "\\\"");
-        fs::write(
-            &manifest,
-            format!("schema_version: \"0.1\"\nname: \"{escaped}\"\n"),
-        )
-        .map_err(|error| format!("无法写入 project.yaml: {error}"))?;
+        let mut text = format!("schema_version: \"0.1\"\nname: \"{escaped}\"\n");
+        let roots = infer_code_roots(&canonical);
+        if roots != ["code"] {
+            text.push_str("code_roots:\n");
+            for root in &roots {
+                text.push_str(&format!(
+                    "  - \"{}\"\n",
+                    root.replace('\\', "\\\\").replace('"', "\\\"")
+                ));
+            }
+        }
+        fs::write(&manifest, text).map_err(|error| format!("无法写入 project.yaml: {error}"))?;
     }
     open_at(state, &canonical)
 }
@@ -426,8 +434,14 @@ fn view_for(root: &Path) -> Result<ProjectView, String> {
     let text = fs::read_to_string(&manifest_path)
         .map_err(|error| format!("无法读取 project.yaml: {error}"))?;
     let manifest = parse_project_manifest(&text)?;
+    let code_roots = if manifest.code_roots.is_empty() {
+        vec!["code".to_string()]
+    } else {
+        manifest.code_roots.clone()
+    };
     let missing_dirs = PROJECT_DIRS
         .iter()
+        .filter(|name| **name != "code" || code_roots.iter().any(|root| root == "code"))
         .filter(|name| !root.join(name).is_dir())
         .map(|name| name.to_string())
         .collect();
@@ -443,7 +457,107 @@ fn view_for(root: &Path) -> Result<ProjectView, String> {
         revision,
         dirty,
         missing_dirs,
+        code_roots,
     })
+}
+
+const SOURCE_EXTENSIONS: [&str; 24] = [
+    "py", "rs", "c", "cc", "cpp", "cxx", "h", "hpp", "hh", "cu", "cuh", "go", "java", "kt", "js",
+    "jsx", "mjs", "ts", "tsx", "vue", "m", "mm", "swift", "jl",
+];
+
+const NON_CODE_TOP_DIRS: [&str; 16] = [
+    "theory",
+    "papers",
+    "experiments",
+    "research",
+    "data",
+    "docs",
+    "doc",
+    "tests",
+    "test",
+    "node_modules",
+    "target",
+    "dist",
+    "build",
+    "venv",
+    "__pycache__",
+    "site-packages",
+];
+
+const SKIPPED_NESTED_DIRS: [&str; 6] = [
+    "node_modules",
+    "target",
+    "dist",
+    "build",
+    "__pycache__",
+    "venv",
+];
+
+fn infer_code_roots(root: &Path) -> Vec<String> {
+    if root.join("code").is_dir() {
+        return vec!["code".to_string()];
+    }
+    let Ok(entries) = fs::read_dir(root) else {
+        return vec!["code".to_string()];
+    };
+    let mut roots = Vec::new();
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().to_string();
+        let lower = name.to_lowercase();
+        if name.starts_with('.')
+            || lower == ".venv"
+            || NON_CODE_TOP_DIRS.contains(&lower.as_str())
+            || !entry.path().is_dir()
+        {
+            continue;
+        }
+        if contains_source_file(&entry.path(), 4) {
+            roots.push(name);
+        }
+        if roots.len() >= heron_domain::project::MAX_CODE_ROOTS {
+            break;
+        }
+    }
+    roots.sort();
+    if roots.is_empty() {
+        vec!["code".to_string()]
+    } else {
+        roots
+    }
+}
+
+fn contains_source_file(dir: &Path, depth: usize) -> bool {
+    if depth == 0 {
+        return false;
+    }
+    let Ok(entries) = fs::read_dir(dir) else {
+        return false;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().to_string();
+        if name.starts_with('.') {
+            continue;
+        }
+        let path = entry.path();
+        if path.is_dir() {
+            let lower = name.to_lowercase();
+            if SKIPPED_NESTED_DIRS.contains(&lower.as_str()) {
+                continue;
+            }
+            if contains_source_file(&path, depth - 1) {
+                return true;
+            }
+        } else if let Some(extension) = path.extension().and_then(|value| value.to_str()) {
+            if SOURCE_EXTENSIONS
+                .iter()
+                .any(|candidate| candidate.eq_ignore_ascii_case(extension))
+            {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 fn git_state(root: &Path) -> (Option<String>, Option<String>, bool) {
@@ -651,6 +765,9 @@ mod tests {
         let repo = temp.path().join("open-sora");
         fs::create_dir_all(repo.join("src")).unwrap();
         fs::write(repo.join("README.md"), "# Open Sora\n").unwrap();
+        fs::write(repo.join("src/model.py"), "x = 1\n").unwrap();
+        fs::create_dir_all(repo.join("docs")).unwrap();
+        fs::write(repo.join("docs/guide.md"), "# guide\n").unwrap();
         let state = open_state(temp.path());
         assert!(open_at(&state, &repo).is_err());
         let view = import_at(&state, &repo).unwrap();
@@ -658,6 +775,12 @@ mod tests {
         assert!(repo.join("project.yaml").is_file());
         // The repo layout is left alone; no skeleton directories are created.
         assert!(!repo.join("theory").exists());
+        // Source files outside code/ are found and recorded as code roots.
+        let manifest = fs::read_to_string(repo.join("project.yaml")).unwrap();
+        assert!(manifest.contains("code_roots"));
+        assert!(manifest.contains("src"));
+        assert_eq!(view.code_roots, vec!["src"]);
+        assert!(!view.missing_dirs.iter().any(|dir| dir == "code"));
 
         let other = temp.path().join("custom");
         fs::create_dir_all(&other).unwrap();
@@ -671,6 +794,17 @@ mod tests {
         assert!(fs::read_to_string(other.join("project.yaml"))
             .unwrap()
             .contains("Custom Project"));
+        // An existing manifest is never rewritten, so custom roots are kept.
+        assert_eq!(view.code_roots, vec!["code"]);
+
+        let conventional = temp.path().join("with-code");
+        fs::create_dir_all(conventional.join("code")).unwrap();
+        fs::write(conventional.join("code/main.py"), "x = 1\n").unwrap();
+        fs::write(conventional.join("notes.md"), "# notes\n").unwrap();
+        let view = import_at(&state, &conventional).unwrap();
+        let manifest = fs::read_to_string(conventional.join("project.yaml")).unwrap();
+        assert!(!manifest.contains("code_roots"));
+        assert_eq!(view.code_roots, vec!["code"]);
 
         let file = temp.path().join("notes.md");
         fs::write(&file, "x").unwrap();

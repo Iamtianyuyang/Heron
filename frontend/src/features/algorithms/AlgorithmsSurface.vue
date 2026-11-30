@@ -148,7 +148,7 @@ function parameterFlag(item: AlgorithmInterface["parameters"][number]): string {
         <div>
           <h1>算法模块</h1>
           <p>
-            从 code/ 实现与函数 docstring 索引；入口只校验文件、标题和测试函数存在。
+            从 code_roots 下的实现与函数 docstring 索引；入口只校验文件、标题和测试函数存在。
           </p>
         </div>
         <span class="view-count">

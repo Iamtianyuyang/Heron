@@ -1,3 +1,4 @@
+import { isCodePath } from "../../lib/codeRoots";
 import { errorMessage } from "../../lib/errors";
 import { isTextPath } from "../../lib/files";
 import type { ProjectEntry } from "../../lib/types";
@@ -28,6 +29,7 @@ export interface AlgorithmIndexSource {
 
 export interface AlgorithmIndexOptions {
   maxFiles?: number;
+  codeRoots?: string[];
 }
 
 function depth(path: string): number {
@@ -160,7 +162,7 @@ export async function buildAlgorithmIndex(
     .filter(
       (entry) =>
         entry.kind === "file" &&
-        entry.path.startsWith("code/") &&
+        isCodePath(entry.path, options.codeRoots) &&
         isTextPath(entry.path) &&
         !isTestPath(entry.path),
     )

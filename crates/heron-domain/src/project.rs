@@ -1,5 +1,7 @@
 use serde::Deserialize;
 
+use crate::paths::is_safe_relative;
+
 pub const PROJECT_SCHEMA_VERSION: &str = "0.1";
 pub const PROJECT_DIRS: [&str; 6] = [
     "code",
@@ -17,6 +19,37 @@ pub struct ProjectManifest {
     pub name: String,
     #[serde(default)]
     pub description: Option<String>,
+    /// Directories whose files count as code. Empty means `["code"]`.
+    #[serde(default)]
+    pub code_roots: Vec<String>,
+}
+
+pub const MAX_CODE_ROOTS: usize = 16;
+
+pub fn validate_code_roots(roots: &[String]) -> Result<(), String> {
+    if roots.len() > MAX_CODE_ROOTS {
+        return Err(format!(
+            "project.yaml: code_roots supports at most {MAX_CODE_ROOTS} entries"
+        ));
+    }
+    let mut seen = std::collections::BTreeSet::new();
+    for root in roots {
+        let trimmed = root.trim();
+        if trimmed.is_empty() || trimmed != root {
+            return Err("project.yaml: code_roots entries must not be blank".to_string());
+        }
+        if !is_safe_relative(trimmed) || trimmed == "." || trimmed == ".." {
+            return Err(format!(
+                "project.yaml: code_roots entry `{trimmed}` must be a relative directory"
+            ));
+        }
+        if !seen.insert(trimmed) {
+            return Err(format!(
+                "project.yaml: duplicate code_roots entry `{trimmed}`"
+            ));
+        }
+    }
+    Ok(())
 }
 
 pub fn parse_project_manifest(text: &str) -> Result<ProjectManifest, String> {
@@ -31,6 +64,7 @@ pub fn parse_project_manifest(text: &str) -> Result<ProjectManifest, String> {
     if manifest.name.trim().is_empty() {
         return Err("project.yaml: name must not be empty".to_string());
     }
+    validate_code_roots(&manifest.code_roots)?;
     Ok(manifest)
 }
 
@@ -46,6 +80,29 @@ mod tests {
         .unwrap();
         assert_eq!(manifest.name, "DDPM 2D");
         assert_eq!(manifest.description.as_deref(), Some("Toy diffusion."));
+    }
+
+    #[test]
+    fn parses_code_roots() {
+        let manifest = parse_project_manifest(
+            "schema_version: \"0.1\"\nname: Repo\ncode_roots:\n  - src\n  - models\n",
+        )
+        .unwrap();
+        assert_eq!(manifest.code_roots, vec!["src", "models"]);
+        let manifest = parse_project_manifest("schema_version: \"0.1\"\nname: Repo\n").unwrap();
+        assert!(manifest.code_roots.is_empty());
+        assert!(parse_project_manifest(
+            "schema_version: \"0.1\"\nname: Repo\ncode_roots:\n  - ../escape\n"
+        )
+        .is_err());
+        assert!(parse_project_manifest(
+            "schema_version: \"0.1\"\nname: Repo\ncode_roots:\n  - a\n  - a\n"
+        )
+        .is_err());
+        assert!(parse_project_manifest(
+            "schema_version: \"0.1\"\nname: Repo\ncode_roots:\n  - \"\"\n"
+        )
+        .is_err());
     }
 
     #[test]

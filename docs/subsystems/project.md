@@ -22,7 +22,7 @@ Open and close an existing research project, validate its `project.yaml`, expose
 ## Runtime path
 
 1. `open_project` shows a folder dialog; `open_project_at` opens a known path, and `open_example_project` opens `examples/ddpm-2d` in debug builds only. Each path ends in the internal `open_at`.
-1a. `import_project` shows a folder dialog and calls `import_project_at`, which canonicalizes the folder, refuses non-directories, writes `schema_version: "0.1"` with the folder name when `project.yaml` is missing (keeping any existing manifest untouched), and opens it through `open_at`. The start screen's 导入文件夹 button uses this path.
+1a. `import_project` shows a folder dialog and calls `import_project_at`, which canonicalizes the folder, refuses non-directories, writes `schema_version: "0.1"` with the folder name when `project.yaml` is missing (keeping any existing manifest untouched), and opens it through `open_at`. The generated manifest records `code_roots` inferred from top-level folders: `code/` when present, otherwise every top-level directory (skipping docs, tests, build/vendor folders) that contains a source file within four levels. The start screen's 导入文件夹 button uses this path.
 1b. `create_project` asks for the project name in the start screen, shows a folder dialog for the parent location, and calls `create_project_at`, which validates the name (non-empty, at most 80 characters, no path separators or Windows-reserved characters, no control characters), refuses an existing target directory or a missing parent, creates the project folder with `code/`, `papers/`, `theory/`, `experiments/`, `research/`, and `data/`, writes a minimal `project.yaml`, and opens it through `open_at`.
 2. The folder is canonicalized, `project.yaml` is read with a 64 KiB limit, and the manifest must use schema version `0.1` with a non-empty name. Missing `code/`, `papers/`, `theory/`, `experiments/`, `research/`, or `data/` directories are reported but do not prevent opening.
 3. `AppState::open_project` acquires `.heron.lock`, replaces the previous session (releasing its lock), and records the project at the front of the recent list. Opening the same folder again is a no-op that refreshes its recent entry.
@@ -33,7 +33,7 @@ Open and close an existing research project, validate its `project.yaml`, expose
 
 ## Verification
 
-- Rust tests create a project in a temporary parent, assert the six directories and a parseable `project.yaml`, and reject empty names, path separators, `..`, Windows-reserved characters, existing targets, and missing parents. An import test opens a plain folder (refused by `open_at` first), asserts the manifest is named after the folder and no scaffold directories appear, keeps an existing manifest, and rejects a file path.
+- Rust tests create a project in a temporary parent, assert the six directories and a parseable `project.yaml`, and reject empty names, path separators, `..`, Windows-reserved characters, existing targets, and missing parents. An import test opens a plain folder (refused by `open_at` first), asserts the manifest is named after the folder and no scaffold directories appear, keeps an existing manifest, infers `src` as a code root while skipping an empty docs folder, keeps `code/` as the default when it exists, and rejects a file path. Domain tests parse and reject malformed `code_roots`.
 - A real Linux window created `tmp/dev/created-check` through the `create_project_at` IPC, showed the six directories after reload, and opened the project automatically.
 - The start screen form opened the native folder picker with the requested name; canceling the picker returned to the form without an error. Typing a path into the GTK picker could not be automated on this machine, so the dialog-driven creation is covered by the backend path above and the Windows checklist.
 - Rust search tests cover case-insensitive hits with line numbers, short-query
@@ -56,7 +56,8 @@ line through the theory panel's jump path.
 
 ## State and contracts
 
-- `project.yaml` holds `schema_version`, `name`, and an optional `description`; unknown fields and unsupported schema versions are rejected. A created project starts with `schema_version: "0.1"` and an escaped quoted name.
+- `project.yaml` holds `schema_version`, `name`, an optional `description`, and an optional `code_roots` list (at most 16 safe relative directories, no duplicates, `code/` when omitted); unknown fields and unsupported schema versions are rejected. A created project starts with `schema_version: "0.1"` and an escaped quoted name.
+- `ProjectView.code_roots` always carries the effective roots. `missing_dirs` keeps reporting the six scaffold directories but stops listing `code/` when the project's roots do not include it.
 - A created project folder must not already exist; the parent must exist. Creation is not transactional beyond removing nothing it did not create: an interrupted creation can leave a partial folder that the user can delete and retry.
 - The Git summary reports branch, short revision, and dirty state only when the project folder is the root of its own repository. A project nested inside another repository reports no revision.
 - The project lock file is `.heron.lock` in the project root and records machine name, process ID, and start time in Unix seconds.

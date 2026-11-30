@@ -14,6 +14,7 @@ function fakeBridge(): Bridge {
       revision: null,
       dirty: false,
       missingDirs: [],
+      codeRoots: [],
     }),
     getProjectTree: async () => ({
       truncated: false,

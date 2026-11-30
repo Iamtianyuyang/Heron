@@ -473,6 +473,7 @@ export type ProjectView_Deserialize = {
 	revision?: string | null,
 	dirty: boolean,
 	missing_dirs: string[],
+	code_roots: string[],
 };
 
 export type ProjectView_Serialize = {
@@ -483,6 +484,7 @@ export type ProjectView_Serialize = {
 	revision: string | null,
 	dirty: boolean,
 	missing_dirs: string[],
+	code_roots: string[],
 };
 
 export type QuoteAnchor = QuoteAnchor_Serialize | QuoteAnchor_Deserialize;

@@ -43,6 +43,7 @@ import {
 import { NavigationKey } from "../composables/useNavigation";
 import { WorkspaceKey } from "../composables/useWorkspace";
 import { BridgeKey } from "../lib/bridge";
+import { isCodePath } from "../lib/codeRoots";
 import { errorMessage } from "../lib/errors";
 import { basename } from "../lib/files";
 import { monaco } from "../lib/monaco";
@@ -1807,7 +1808,9 @@ function onFocusRegion(event: Event) {
 }
 
 const overviewCodePaths = computed(() =>
-  knownPaths.value.filter((path) => path.startsWith("code/")),
+  knownPaths.value.filter((path) =>
+    isCodePath(path, workspace.state.project?.codeRoots),
+  ),
 );
 
 function onOverviewSelectCode(payload: {
@@ -3533,7 +3536,7 @@ onBeforeUnmount(() => {
       <template v-else>
         <span class="doc-association-empty">尚未建立关联</span>
         <span class="doc-association-hint">
-          在文档中链接 code/ 文件后显示
+          在文档中链接代码文件后显示
         </span>
       </template>
     </footer>

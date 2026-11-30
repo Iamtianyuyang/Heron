@@ -1,4 +1,5 @@
 import { reactive, type InjectionKey } from "vue";
+import { isCodePath } from "../lib/codeRoots";
 import { readEditorTabs, writeEditorTabs } from "../lib/editorSession";
 import { errorMessage } from "../lib/errors";
 import { readTheoryPath, rememberTheoryPath } from "../lib/theorySession";
@@ -69,12 +70,12 @@ function chooseDefault(paths: string[], preferred: string): string | null {
   return paths.find((path) => path === preferred) ?? paths[0] ?? null;
 }
 
-function codeFiles(tree: ProjectTree): string[] {
+function codeFiles(tree: ProjectTree, roots?: string[]): string[] {
   return tree.entries
     .filter(
       (entry) =>
         entry.kind === "file" &&
-        entry.path.startsWith("code/") &&
+        isCodePath(entry.path, roots) &&
         isTextPath(entry.path),
     )
     .map((entry) => entry.path);
@@ -265,7 +266,7 @@ export function useWorkspace(bridge: Bridge): WorkspaceApi {
     try {
       const tree = await bridge.getProjectTree();
       state.tree = tree;
-      const code = codeFiles(tree);
+      const code = codeFiles(tree, project.codeRoots);
       const theory = theoryFiles(tree);
       const experiments = experimentFiles(tree);
       const defaultCode = chooseDefault(code, "code/ddpm.py");

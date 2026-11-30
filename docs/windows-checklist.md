@@ -32,6 +32,10 @@ dialog) in the result table at the end.
       in place, nothing is moved or created besides that file, and the project
       opens with its original layout. Cancelling the picker returns to the start
       screen without an error.
+- [ ] The imported `project.yaml` lists `code_roots` for source folders outside
+      `code/` (for example `src`), the 算法模块 tab indexes Python files there,
+      and the alignment overview 代码 tab counts them. Adding another folder to
+      `code_roots` by hand and reopening the project picks it up.
 
 - [ ] Open a project with `code/`, `theory/`, `papers/`; theory left, code
       right; both panes scroll independently.

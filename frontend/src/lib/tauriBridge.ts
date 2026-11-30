@@ -32,6 +32,7 @@ function toProject(view: ProjectView_Serialize): ProjectInfo {
     revision: view.revision,
     dirty: view.dirty,
     missingDirs: view.missing_dirs,
+    codeRoots: view.code_roots,
   };
 }
 
