@@ -76,6 +76,37 @@ it("can reverse an edge drag before release and restores the last expanded width
   expect(wrapper.get('[role="separator"]').attributes("aria-valuenow")).toBe("75");
 });
 
+it("does not let an older registry load replace the latest project", async () => {
+  let finishOld!: (value: unknown) => void;
+  const oldLoad = new Promise((resolve) => { finishOld = resolve; });
+  const theoryPath = "theory/a.md";
+  const makeView = (path: string) => ({ file: {
+    regions: [{ id: "reg_a", theory: { path: theoryPath } }],
+    links: [{ id: "lnk_a", regionId: "reg_a", muted: false, code: { path, start: 1, end: 1, snippet: "target" } }],
+  } });
+  const selectCode = vi.fn();
+  const loadTheoryLinks = vi.fn().mockReturnValueOnce(oldLoad).mockResolvedValue(makeView("code/new.py"));
+  const wrapper = mountWorkspace({
+    workspace: { state: { project: { root: "fixture" }, theoryPath }, selectCode },
+    bridge: { loadTheoryLinks, readProjectFile: async () => ({ content: "target" }) },
+  });
+  window.dispatchEvent(new Event("heron-links-changed"));
+  await flushPromises();
+  finishOld(makeView("code/old.py"));
+  await flushPromises();
+  const pane = wrapper.get("#unified-theory-pane");
+  vi.spyOn(pane.element, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 200, 100));
+  const mark = document.createElement("span");
+  mark.className = "theory-region-mark";
+  mark.dataset.regionId = "reg_a";
+  vi.spyOn(mark, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 30, 100, 10));
+  pane.element.append(mark);
+  mark.dispatchEvent(new Event("scroll"));
+  await new Promise<void>((resolve) => window.requestAnimationFrame(() => resolve()));
+  await flushPromises();
+  expect(selectCode).toHaveBeenCalledExactlyOnceWith("code/new.py");
+});
+
 it("does not follow a stale code snippet", async () => {
   const selectCode = vi.fn();
   const theoryPath = "theory/a.md";

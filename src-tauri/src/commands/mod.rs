@@ -680,6 +680,14 @@ pub fn load_links(state: tauri::State<'_, AppState>) -> CommandResult<LinksView>
     cmd(crate::links::load(&root))
 }
 
+fn ensure_same_project(root: &std::path::Path, project_root: &str) -> CommandResult<()> {
+    let display = crate::state::display_path(root);
+    if project_root != display {
+        return Err(CommandError::from("项目已切换，关联未保存".to_string()));
+    }
+    Ok(())
+}
+
 #[tauri::command]
 #[specta::specta]
 pub fn save_links(
@@ -691,9 +699,9 @@ pub fn save_links(
     let root = state
         .project_root()
         .ok_or_else(|| CommandError::from("没有打开的项目".to_string()))?;
-    if root.as_path() != std::path::Path::new(&project_root) {
-        return Err(CommandError::from("项目已切换，关联未保存".to_string()));
-    }
+    // The public project root is display-normalized; preserve the backend's
+    // canonical identity rather than re-parsing that display path.
+    ensure_same_project(&root, &project_root)?;
     cmd(crate::links::save(&root, file, expected_hash))
 }
 
@@ -791,4 +799,16 @@ pub fn read_plugin_source(
         start_line,
         end_line,
     ))
+}
+
+#[cfg(test)]
+mod project_root_tests {
+    use super::ensure_same_project;
+
+    #[test]
+    fn accepts_display_root_for_a_canonical_windows_project() {
+        let root = std::path::Path::new(r"\\?\C:\projects\demo");
+        assert!(ensure_same_project(root, r"C:\projects\demo").is_ok());
+        assert!(ensure_same_project(root, r"C:\projects\other").is_err());
+    }
 }

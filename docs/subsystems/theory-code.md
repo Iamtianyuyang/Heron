@@ -29,7 +29,10 @@ confirms them.
   selected or linked until OCR exists; Heron shows the pages and creates no
   anchors.
 - Code anchors prefer a project symbol, then a bounded snippet, then a line range.
-  Line numbers are display locations, not identity.
+  Line numbers are display locations, not identity. Registry loads and navigation
+  are scoped to the project that started them; a late response cannot overwrite,
+  jump, or export on behalf of a newly opened project. Registry saves compare the
+  public display root with the backend's canonical session root.
 - Region boundaries are quote anchors too. Regions may nest through `parent_id`,
   but rendered quote overlap is not validated yet.
 - A region may store a palette tone (`color: 0..7`, the same eight identity
@@ -644,7 +647,8 @@ If the stored range's text still equals the snippet, the range is `exact`.
 Otherwise a unique snippet match elsewhere in the file yields `moved` and the
 new start/end lines; an ambiguous or missing snippet is `stale`, never guessed.
 Code marks, cursor following, theory scrolling, link jumps, and alignment exports
-use the resolved range. A moved jump reports the old and new lines; exports label
+use the resolved range. Monaco applies marks after a same-file model refresh so
+model edits cannot discard a moved decoration. A moved jump reports the old and new lines; exports label
 the new range as moved. A stale anchor produces no mark or automatic jump, and
 review offers code rebinding. `missing` means the file is absent from a complete
 project tree; a failed read or an incomplete tree cannot establish absence and

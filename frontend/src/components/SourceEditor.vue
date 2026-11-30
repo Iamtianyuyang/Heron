@@ -184,6 +184,7 @@ function activate(path: string, content: string) {
     if (editor.getModel() !== model) {
       editor.setModel(model);
     }
+    applyMarks();
     emitSelection();
     return;
   }
@@ -303,7 +304,7 @@ watch(() => props.revealTarget, revealRequestedLine);
 watch(
   () => props.marks,
   () => applyMarks(),
-  { deep: true },
+  { deep: true, flush: "post" },
 );
 
 watch(

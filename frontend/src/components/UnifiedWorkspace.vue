@@ -177,6 +177,13 @@ const followPaused = ref(false);
 const followTarget = ref<{ regionId: string; path: string; start: number } | null>(null);
 let followFrame = 0;
 let followGeneration = 0;
+let linksGeneration = 0;
+
+watch(() => workspace.state.project?.root, () => {
+  linksGeneration++;
+  linksView.value = null;
+  void loadLinks();
+}, { flush: "sync" });
 
 watch([() => workspace.state.theoryPath, () => workspace.state.project?.root], () => {
   followGeneration++;
@@ -194,10 +201,13 @@ async function loadLinks() {
   if (!load) {
     return;
   }
+  const request = ++linksGeneration;
+  const root = workspace.state.project?.root;
   try {
-    linksView.value = await load();
+    const view = await load();
+    if (request === linksGeneration && root === workspace.state.project?.root) linksView.value = view;
   } catch {
-    linksView.value = null;
+    if (request === linksGeneration && root === workspace.state.project?.root) linksView.value = null;
   }
 }
 
@@ -271,6 +281,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   followGeneration++;
+  linksGeneration++;
   window.removeEventListener("heron-links-changed", loadLinks);
   theoryPane.value?.removeEventListener("scroll", onTheoryScroll, true);
   window.cancelAnimationFrame(followFrame);

@@ -338,6 +338,14 @@ function onRegionMenuKeydown(event: KeyboardEvent) {
 }
 const linkNotice = ref<string | null>(null);
 const linksView = ref<TheoryLinksView | null>(null);
+let linksRoot: string | null = null;
+let projectGeneration = 0;
+let linksGeneration = 0;
+const loadedRegistryGenerations = new WeakMap<TheoryLinksView, number>();
+watch(() => workspace.state.project?.root, () => { projectGeneration++; }, { flush: "sync" });
+function currentLinks(view: TheoryLinksView | null, generation: number): boolean {
+  return !!view && view === linksView.value && linksRoot === workspace.state.project?.root && generation === projectGeneration && loadedRegistryGenerations.get(view) === linksGeneration;
+}
 const linksError = ref<string | null>(null);
 const theorySelection = ref<TheorySelection | null>(null);
 const selectedRegionId = ref<string | null>(null);
@@ -448,24 +456,28 @@ const pickableRegions = computed(() =>
 );
 
 async function refreshLinks() {
+  const request = ++linksGeneration;
+  const generation = projectGeneration;
+  linksRoot = null;
   const load = bridge.loadTheoryLinks;
   if (!load) {
     linksView.value = null;
     return;
   }
   const root = workspace.state.project?.root;
-  linksView.value = null;
-  linksError.value = null;
   if (!root) {
+    linksView.value = null;
     return;
   }
   try {
     const view = await load();
-    if (root === workspace.state.project?.root) {
+    if (request === linksGeneration && generation === projectGeneration && root === workspace.state.project?.root) {
+      linksRoot = root;
+      loadedRegistryGenerations.set(view, request);
       linksView.value = view;
     }
   } catch (cause) {
-    if (root === workspace.state.project?.root) {
+    if (request === linksGeneration && generation === projectGeneration && root === workspace.state.project?.root) {
       linksError.value = errorMessage(cause);
     }
   }
@@ -524,7 +536,7 @@ async function persistFile(
   file: TheoryLinksView["file"],
   recordUndo = true,
 ): Promise<boolean> {
-  if (saving.value || view !== linksView.value) {
+  if (saving.value || !currentLinks(view, projectGeneration)) {
     linksError.value = "关联数据已更新，请重试。";
     return false;
   }
@@ -541,6 +553,9 @@ async function persistFile(
     if (root !== workspace.state.project?.root) {
       return false;
     }
+    const request = ++linksGeneration;
+    linksRoot = root;
+    loadedRegistryGenerations.set(saved, request);
     linksView.value = saved;
     if (recordUndo) {
       undoStack.value = pushUndo(undoStack.value, view.file);
@@ -1707,6 +1722,9 @@ function regionTitle(region: TheoryRegion): string {
 }
 
 async function openRegistryLink(link: TheoryLink) {
+  const view = linksView.value;
+  const generation = projectGeneration;
+  if (!currentLinks(view, generation)) return;
   if (linkStatus(link) === "missing") {
     linkNotice.value = `关联代码不存在：${link.code.path}`;
     return;
@@ -1714,6 +1732,7 @@ async function openRegistryLink(link: TheoryLink) {
   let line = link.code.start;
   try {
     const file = await bridge.readProjectFile(link.code.path);
+    if (!currentLinks(view, generation)) return;
     const resolved = resolveCodeRange(file.content, link.code);
     if (resolved.status === "stale") {
       linkNotice.value = "关联代码已变化，无法定位原区间；请在复核中重新绑定。";
@@ -1724,7 +1743,7 @@ async function openRegistryLink(link: TheoryLink) {
       linkNotice.value = `关联代码已移动：L${link.code.start}–L${link.code.end} → L${resolved.start}–L${resolved.end}`;
     }
   } catch (cause) {
-    linkNotice.value = errorMessage(cause);
+    if (currentLinks(view, generation)) linkNotice.value = errorMessage(cause);
     return;
   }
   openCode(link.code.path, line);
@@ -1822,7 +1841,10 @@ async function onOverviewSelectCode(payload: {
 }) {
   overviewOpen.value = false;
   if (!payload.path) return;
-  const link = linksView.value?.file.links.find((item) =>
+  const view = linksView.value;
+  const generation = projectGeneration;
+  if (!currentLinks(view, generation)) return;
+  const link = view?.file.links.find((item) =>
     !item.muted && item.code.path === payload.path && item.code.start === payload.line,
   );
   if (!link) {
@@ -1830,6 +1852,7 @@ async function onOverviewSelectCode(payload: {
     return;
   }
   const result = await resolveCodeFile(link.code, bridge.readProjectFile, workspace.state.tree);
+  if (!currentLinks(view, generation)) return;
   if (result.status === "exact" || result.status === "moved") {
     navigation.openCode(payload.path, result.start);
   } else {
@@ -1950,7 +1973,10 @@ watch(
   [documentLinks, () => workspace.state.tree, () => workspace.state.file],
   async ([links]) => {
     const generation = ++codeResolutionGeneration;
+    const view = linksView.value;
+    const project = projectGeneration;
     codeResolutions.value = {};
+    if (!currentLinks(view, project)) return;
     const results = await Promise.all(links.map(async (link) => {
       const file = workspace.state.file;
       const result = file?.path === link.code.path
@@ -1958,7 +1984,7 @@ watch(
         : await resolveCodeFile(link.code, bridge.readProjectFile, workspace.state.tree);
       return [link.id, result] as const;
     }));
-    if (generation === codeResolutionGeneration) codeResolutions.value = Object.fromEntries(results);
+    if (generation === codeResolutionGeneration && currentLinks(view, project)) codeResolutions.value = Object.fromEntries(results);
   },
   { immediate: true },
 );
@@ -2142,16 +2168,19 @@ async function copyAlignment() {
   if (!view || !path) {
     return;
   }
+  const generation = projectGeneration;
+  if (!currentLinks(view, generation)) return;
   const text = await alignmentText(view, path);
+  if (!currentLinks(view, generation)) return;
   if (!bridge.copyText) {
     linkNotice.value = "当前环境不支持复制。";
     return;
   }
   try {
     await bridge.copyText(text);
-    linkNotice.value = "已复制对齐摘要到剪贴板。";
+    if (currentLinks(view, generation)) linkNotice.value = "已复制对齐摘要到剪贴板。";
   } catch (cause) {
-    linkNotice.value = `复制失败：${errorMessage(cause)}`;
+    if (currentLinks(view, generation)) linkNotice.value = `复制失败：${errorMessage(cause)}`;
   }
 }
 
@@ -2213,13 +2242,16 @@ async function exportAlignment() {
     linkNotice.value = "当前环境不支持导出。";
     return;
   }
+  const generation = projectGeneration;
+  if (!currentLinks(view, generation)) return;
   const text = await alignmentText(view, path);
+  if (!currentLinks(view, generation)) return;
   const base = basename(path).replace(/\.[^.]+$/, "");
   try {
     const saved = await save(`${base}·对齐摘要.md`, text);
-    linkNotice.value = saved ? `已导出对齐摘要：${saved}` : "已取消导出。";
+    if (currentLinks(view, generation)) linkNotice.value = saved ? `已导出对齐摘要：${saved}` : "已取消导出。";
   } catch (cause) {
-    linkNotice.value = `导出失败：${errorMessage(cause)}`;
+    if (currentLinks(view, generation)) linkNotice.value = `导出失败：${errorMessage(cause)}`;
   }
 }
 
@@ -2785,6 +2817,8 @@ onMounted(() => {
   window.addEventListener("keydown", onGlobalKeydown);
 });
 onBeforeUnmount(() => {
+  projectGeneration++;
+  linksGeneration++;
   window.removeEventListener("pdf-text-ready", onPdfTextReady);
   window.removeEventListener("heron-focus-region", onFocusRegion);
   window.removeEventListener("keydown", onGlobalKeydown);

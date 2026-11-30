@@ -155,15 +155,25 @@ function focusRegion(region: LineRegion) {
   );
 }
 
+let linksGeneration = 0;
+watch(() => workspace.state.project?.root, () => {
+  linksGeneration++;
+  linksView.value = null;
+  void loadCodeLinks();
+}, { flush: "sync" });
+
 async function loadCodeLinks() {
   const load = bridge.loadTheoryLinks;
   if (!load) {
     return;
   }
+  const request = ++linksGeneration;
+  const root = workspace.state.project?.root;
   try {
-    linksView.value = await load();
+    const view = await load();
+    if (request === linksGeneration && root === workspace.state.project?.root) linksView.value = view;
   } catch {
-    linksView.value = null;
+    if (request === linksGeneration && root === workspace.state.project?.root) linksView.value = null;
   }
 }
 
@@ -263,6 +273,7 @@ onMounted(() => {
 });
 
 onBeforeUnmount(() => {
+  linksGeneration++;
   window.removeEventListener("heron-links-changed", loadCodeLinks);
   resizeObserver?.disconnect();
   resizeObserver = null;
