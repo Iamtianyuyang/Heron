@@ -1,0 +1,109 @@
+# Windows verification checklist
+
+Every user-visible feature must be exercised in the real WebView2 window
+before a release claims Windows support. The Linux side is covered by the
+desktop checks in `tmp/dev/README.md` and the automated gates; this page lists
+what a Windows machine must repeat, item by item, with pass criteria.
+
+Run against the current `main` and record the commit and version (settings
+dialog) in the result table at the end.
+
+## 0. Environment and gates
+
+- Windows 10/11 x64 with the WebView2 runtime; Rust MSVC toolchain; Node 24;
+  Go on `PATH` (the Tauri build compiles the network sidecar).
+- `cargo fmt --all -- --check`
+- `cargo clippy --workspace --all-targets -- -D warnings`
+- `cargo test --workspace`
+- `npm run typecheck`, `npm run test`, `npm run build`
+- `npm run bench:align` (pair 1 must print 10/12; pairs 2-3 may skip)
+- `npm run tauri dev` starts and the start screen renders.
+
+## 1. Workspace shell
+
+- [ ] Open a project with `code/`, `theory/`, `papers/`; theory left, code
+      right; both panes scroll independently.
+- [ ] `理论 / 代码` switch changes the ratio; each mode remembers its split
+      after a restart (per project).
+- [ ] Splitter: drag previews the split; release past 10%/90% collapses that
+      pane; the 32px strip restores the previous width and focus returns to
+      the divider; `←/→` nudge; `Home/End` collapse theory/code; `Enter`
+      collapses theory, then restores from the strip; double-click resets.
+      Double-click fallback: if `dblclick` is not synthesized under WebView2
+      touchpads, note it; keyboard paths must still pass.
+
+## 2. Theory reading (Markdown)
+
+- [ ] KaTeX blocks render and scroll horizontally on overflow.
+- [ ] 目录 lists h2/h3 and jumps; per-document scroll restores on return.
+- [ ] 区域 menu opens with click/Enter/Arrow, ArrowUp/Down wrap, Home/End,
+      Esc returns focus to the trigger; selecting an entry marks the region.
+- [ ] Select text → floating bar appears at the selection; 建区域 opens the
+      inline card with the quote prefilled and the name focused; Esc closes.
+- [ ] Region swatch opens the eight-color picker; picking a color updates the
+      document tint and the Monaco line marks, and `theory/links.yaml` gains
+      `color: N` (open the file in a text editor to confirm).
+- [ ] Old `links.yaml` without `color` keeps stable colors.
+
+## 3. Paper PDFs
+
+- [ ] `papers/*.pdf` appears in the theory tabs and opens from the tree and
+      from global search (Ctrl/Cmd+K, 论文 label).
+- [ ] A 25-page two-column paper renders; scrolling lazily paints pages.
+- [ ] Drag-select PDF text → floating bar → create a region; the region tints
+      the PDF text; the region persists in `links.yaml` with the PDF path.
+- [ ] An image-only PDF renders as pages and shows the no-text limitation; no
+      selection is produced.
+- [ ] Switching theory tabs between Markdown and PDF keeps each reader's
+      scroll.
+
+## 4. Links and AI drafts
+
+- [ ] 关联代码 with a selected region and a code selection writes a link and
+      shows both chips (footer + header count).
+- [ ] 找实现 lists candidates with reasons; a row jump opens that code range;
+      关联 writes one link.
+- [ ] Configure a local agent (Codex CLI is what the development machine
+      used): permission 只读; 问 AI returns draft rows with span, confidence,
+      quote, and evidence; 采纳 writes `source: agent` with the evidence as
+      the note; × dismisses.
+- [ ] With no agent configured, 问 AI explains instead of running.
+- [ ] Review drawer: stale or muted links listed; 重绑/忽略/删除 work; Esc
+      closes and focus returns to 复核; switching documents closes it.
+
+## 5. Following
+
+- [ ] Code-primary: move the cursor into a linked range → the theory region
+      is selected and scrolled into view; wheel scrolling alone does not
+      retarget.
+- [ ] Theory-primary: scroll regions across the upper-middle band → the code
+      pane opens the linked range; plain prose does not retarget.
+- [ ] Wheel or click the code pane → 已暂停 · 恢复跟随 chip appears; the chip
+      resumes.
+
+## 6. Agent panel and project session
+
+- [ ] Agent transcript, permission cards, and read-only diff render.
+- [ ] Kill the app while a project is open, restart, reopen the same project:
+      the stale lock is taken over automatically (no manual `.heron.lock`
+      deletion).
+- [ ] Recent projects open; the project switcher lists them with paths.
+
+## 7. Installer
+
+- [ ] `npm run tauri build` produces an installer; installing and launching
+      keeps the plugin/sidecar paths working; uninstalling leaves project
+      folders untouched.
+
+## Result
+
+| Section | Pass | Fail | Notes (commit, version, WebView2 build) |
+| --- | --- | --- | --- |
+| 0 Environment | | | |
+| 1 Shell | | | |
+| 2 Theory | | | |
+| 3 PDF | | | |
+| 4 Links/AI | | | |
+| 5 Following | | | |
+| 6 Session | | | |
+| 7 Installer | | | |

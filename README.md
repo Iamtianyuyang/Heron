@@ -62,7 +62,7 @@ cargo test --workspace
 
 每个可见功能都要在真实桌面窗口里验证过才进入发布；Linux（WebKitGTK）与 Windows（WebView2）都是目标平台，当前开发机为 Linux。
 
-项目结构与约定见 [AGENTS.md](AGENTS.md)、[架构说明](docs/architecture.md)、[子系统文档](docs/subsystems/README.md) 与 [经验教训](LESSONS.md)。
+Windows 上的人工验证项见 [Windows 验证清单](docs/windows-checklist.md)。项目结构与约定见 [AGENTS.md](AGENTS.md)、[架构说明](docs/architecture.md)、[子系统文档](docs/subsystems/README.md) 与 [经验教训](LESSONS.md)。
 
 ## 路线图
 
