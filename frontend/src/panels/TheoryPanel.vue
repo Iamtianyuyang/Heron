@@ -1293,6 +1293,7 @@ async function askAgentForPartition() {
     generation === projectGeneration &&
     workspace.state.theoryPath === path;
   partitionBusy.value = true;
+  let drafts: PartitionDraft[] = [];
   try {
     const pdfReader = reader.value as { documentText?: () => Promise<string> } | null;
     const text = (
@@ -1319,14 +1320,15 @@ async function askAgentForPartition() {
       text: source.text,
       scoped: source.scoped,
     });
-    await agent.send();
+    await agent.send({
+      partition: (reply) => {
+        drafts = parsePartitionDrafts(reply, source.text);
+        return drafts.length;
+      },
+    });
     if (!isCurrent()) {
       return;
     }
-    const reply = [...agent.state.messages]
-      .reverse()
-      .find((message) => message.role === "agent");
-    const drafts = reply ? parsePartitionDrafts(reply.text, source.text) : [];
     if (drafts.length === 0) {
       partitionDrafts.value = null;
       linkNotice.value = "AI 没有返回可用的分区草稿；可继续手动建立区域。";

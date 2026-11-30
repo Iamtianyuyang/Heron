@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from "vue";
 import { renderAgentMarkdown } from "../../lib/markdown";
-import type { AgentBlock } from "../../composables/agentTranscript";
+import type { AgentBlock, PartitionTask } from "../../composables/agentTranscript";
 import AgentTool from "./AgentTool.vue";
 
 const props = defineProps<{
@@ -9,6 +9,7 @@ const props = defineProps<{
   text: string;
   blocks: AgentBlock[];
   streaming?: boolean;
+  task?: PartitionTask;
 }>();
 
 const renderedBlocks = computed(() =>
@@ -25,7 +26,19 @@ const streamingLabel = computed(() =>
 
 <template>
   <div class="agent-message" :class="role === 'user' ? 'is-user' : 'is-agent'">
-    <template v-if="role === 'user'">
+    <template v-if="task?.kind === 'partition'">
+      <p class="partition-summary" role="status">
+        <template v-if="role === 'user'">AI 分区请求</template>
+        <template v-else-if="task.status === 'success'">已生成 {{ task.count }} 个分区草稿，请在文档区域逐条确认。</template>
+        <template v-else-if="task.status === 'failed'">AI 分区未能生成可用草稿，无法解析响应或请求未完成。</template>
+        <template v-else>正在生成分区草稿…</template>
+      </p>
+      <details v-if="text" class="partition-details">
+        <summary>{{ role === 'user' ? '查看原始提示词' : '查看原始响应' }}</summary>
+        <pre>{{ text }}</pre>
+      </details>
+    </template>
+    <template v-else-if="role === 'user'">
       <p class="message-text">{{ text }}</p>
     </template>
     <template v-else>
@@ -78,6 +91,18 @@ const streamingLabel = computed(() =>
 .agent-message.is-agent {
   padding: 0 1px;
   color: var(--body);
+}
+
+.partition-summary { margin: 0; overflow-wrap: anywhere; }
+.partition-details { max-width: 100%; min-width: 0; margin-top: 4px; }
+.partition-details summary { cursor: pointer; color: var(--muted); }
+.partition-details pre {
+  max-width: 100%;
+  max-height: 240px;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: 10px/1.55 var(--mono);
 }
 
 .message-text {

@@ -83,6 +83,42 @@ async function render(component, props = {}) {
   return renderToString(app);
 }
 
+test("partition messages show a compact result with closed raw details", async () => {
+  const prompt = await render(AgentMessage, {
+    role: "user", text: "SECRET PROMPT", blocks: [],
+    task: { kind: "partition", status: "pending" },
+  });
+  assert.match(prompt, /AI 分区/);
+  assert.match(prompt, /<details(?![^>]*\bopen\b)/);
+  assert.match(prompt, /SECRET PROMPT/);
+
+  const result = await render(AgentMessage, {
+    role: "agent", text: '{"regions":[]}', blocks: [{ type: "text", text: '{"regions":[]}' }],
+    task: { kind: "partition", status: "success", count: 9 },
+  });
+  assert.match(result, /9 个分区草稿/);
+  assert.match(result, /<details(?![^>]*\bopen\b)/);
+  assert.match(result, /regions/);
+  assert.doesNotMatch(result, /agent-markdown/);
+
+  const failure = await render(AgentMessage, {
+    role: "agent", text: "unparseable reply", blocks: [{ type: "text", text: "unparseable reply" }],
+    task: { kind: "partition", status: "failed" },
+  });
+  assert.match(failure, /无法解析/);
+  assert.match(failure, /unparseable reply/);
+  assert.match(failure, /<details(?![^>]*\bopen\b)/);
+});
+
+test("partition metadata survives transcript restoration", () => {
+  const [message] = transcript.restoreMessages([{ id: 1, role: "agent", text: "raw", blocks: [],
+    task: { kind: "partition", status: "success", count: 2 } }]);
+  assert.deepEqual(message.task, { kind: "partition", status: "success", count: 2 });
+  const [broken] = transcript.restoreMessages([{ id: 1, role: "agent", text: "raw", blocks: [],
+    task: { kind: "partition", status: "success" } }]);
+  assert.deepEqual(broken.task, { kind: "partition", status: "failed" });
+});
+
 const permission = {
   id: "7",
   title: "Edit numerics.py",
@@ -498,6 +534,12 @@ test("a cancelled turn is not presented as a successful connection", async () =>
     const last = session.state.messages.at(-1);
     assert.ok(last.notices.includes("会话已停止。"));
     assert.ok(!last.notices.includes("Agent 结束了会话，但没有返回文本。"));
+    session.state.prompt = "partition prompt";
+    let parsed = false;
+    await session.send({ partition: () => { parsed = true; return 1; } });
+    assert.equal(parsed, false);
+    assert.equal(session.state.messages.at(-1).text, "partial");
+    assert.equal(session.state.messages.at(-1).task.status, "failed");
   } finally {
     globalThis.window = previousWindow;
   }

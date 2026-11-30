@@ -177,11 +177,13 @@ test("valid parameters submit once and real run details reach the UI and feed", 
     resolveStart = resolve;
   });
   let startCalls = 0;
+  let finished = false;
   const adapter = fakeAdapter({
     startRun: () => {
       startCalls += 1;
       return pending;
     },
+    getRun: async () => run(finished ? "succeeded" : "queued"),
   });
   const api = useExperiments(workspace, adapter, { pollIntervalMs: 5 });
 
@@ -218,6 +220,7 @@ test("valid parameters submit once and real run details reach the UI and feed", 
   assert.equal(api.canRun.value, false);
   assert.equal(experimentFeed.status, "queued");
 
+  finished = true;
   await waitFor(
     () => api.state.run?.status === "succeeded" && api.state.artifacts.length > 0,
   );

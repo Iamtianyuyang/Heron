@@ -39,7 +39,13 @@ export interface AgentToolBlock {
 
 export type AgentBlock = AgentTextBlock | AgentNoticeBlock | AgentToolBlock;
 
+export type PartitionTask =
+  | { kind: "partition"; status: "pending" }
+  | { kind: "partition"; status: "success"; count: number }
+  | { kind: "partition"; status: "failed" };
+
 export interface AgentTurn {
+  task?: PartitionTask;
   text: string;
   blocks: AgentBlock[];
   notices: string[];
@@ -657,6 +663,21 @@ function turnFromLegacy(message: Record<string, unknown>): AgentTurn {
   return turn;
 }
 
+function restorePartitionTask(value: unknown): PartitionTask | undefined {
+  if (!isRecord(value) || value.kind !== "partition") {
+    return undefined;
+  }
+  if (value.status === "success") {
+    return typeof value.count === "number" && Number.isInteger(value.count) && value.count > 0
+      ? { kind: "partition", status: "success", count: value.count }
+      : { kind: "partition", status: "failed" };
+  }
+  if (value.status === "pending" || value.status === "failed") {
+    return { kind: "partition", status: value.status };
+  }
+  return undefined;
+}
+
 export function restoreMessages(value: unknown): AgentMessage[] {
   if (!Array.isArray(value)) {
     return [];
@@ -670,11 +691,13 @@ export function restoreMessages(value: unknown): AgentMessage[] {
     ) {
       return [];
     }
+    const task = restorePartitionTask(item.task);
     if (item.role === "user") {
       return [
         {
           id: item.id,
           role: "user",
+          task,
           text: item.text,
           blocks: [],
           notices: [],
@@ -688,6 +711,7 @@ export function restoreMessages(value: unknown): AgentMessage[] {
       {
         id: item.id,
         role: "agent",
+        task,
         text: turn.text,
         blocks: turn.blocks,
         notices: turn.notices,
@@ -712,6 +736,7 @@ export function messageFromTurn(id: number, turn: AgentTurn): AgentMessage {
   return {
     id,
     role: "agent",
+    task: turn.task,
     text: turn.text,
     blocks: turn.blocks,
     notices: turn.notices,
