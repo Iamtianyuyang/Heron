@@ -1,23 +1,29 @@
-import { enableAutoUnmount, mount } from "@vue/test-utils";
+import { enableAutoUnmount, flushPromises, mount } from "@vue/test-utils";
 import { afterEach, expect, it, vi } from "vitest";
 import UnifiedWorkspace from "../UnifiedWorkspace.vue";
+import SourcePanel from "../../panels/SourcePanel.vue";
 import { useWorkMode, WorkModeKey } from "../../composables/useWorkMode";
 import { WorkspaceKey } from "../../composables/useWorkspace";
 import { BridgeKey } from "../../lib/bridge";
 
-vi.mock("../../panels/SourcePanel.vue", () => ({ default: {} }));
-vi.mock("../../panels/TheoryPanel.vue", () => ({ default: {} }));
+vi.mock("../../panels/SourcePanel.vue", () => ({
+  default: { props: ["embedded", "revealTarget"], render: () => null },
+}));
+vi.mock("../../panels/TheoryPanel.vue", () => ({ default: { render: () => null } }));
 enableAutoUnmount(afterEach);
 afterEach(() => localStorage.clear());
 
-function mountWorkspace() {
+function mountWorkspace({
+  workspace = { state: { project: { root: "fixture" } } },
+  bridge = { mode: "unavailable" },
+}: { workspace?: object; bridge?: object } = {}) {
   return mount(UnifiedWorkspace, {
     attachTo: document.body,
     global: {
       provide: {
         [WorkModeKey]: useWorkMode(),
-        [WorkspaceKey]: { state: { project: { root: "fixture" } } },
-        [BridgeKey]: { mode: "unavailable" },
+        [WorkspaceKey]: workspace,
+        [BridgeKey]: bridge,
       },
     },
   });
@@ -68,4 +74,45 @@ it("can reverse an edge drag before release and restores the last expanded width
   await divider.trigger("pointerup", { pointerId });
   await wrapper.get('button[aria-label="展开代码窗格"]').trigger("click");
   expect(wrapper.get('[role="separator"]').attributes("aria-valuenow")).toBe("75");
+});
+
+it.each(["unlinked", "muted"])("follows the next linked region when the first is %s", async (firstRegion) => {
+  const theoryPath = "theory/ddpm.md";
+  const selectCode = vi.fn();
+  const wrapper = mountWorkspace({
+    workspace: { state: { project: { root: "fixture" }, theoryPath }, selectCode },
+    bridge: {
+      loadTheoryLinks: async () => ({
+        file: {
+          regions: ["reg_forward", "reg_training"].map((id) => ({ id, theory: { path: theoryPath } })),
+          links: [
+            { regionId: "reg_training", muted: false, code: { path: "code/ddpm.py", start: 170 } },
+            ...(firstRegion === "muted"
+              ? [{ regionId: "reg_forward", muted: true, code: { path: "code/ddpm.py", start: 1 } }]
+              : []),
+          ],
+        },
+      }),
+    },
+  });
+  await flushPromises();
+  const pane = wrapper.get("#unified-theory-pane");
+  vi.spyOn(pane.element, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 200, 100));
+  const reader = document.createElement("div");
+  pane.element.append(reader);
+  for (const [id, top] of [["reg_forward", 30], ["reg_training", 50]] as const) {
+    const mark = document.createElement("span");
+    mark.className = "theory-region-mark";
+    mark.dataset.regionId = id;
+    vi.spyOn(mark, "getBoundingClientRect").mockReturnValue(new DOMRect(0, top, 100, 10));
+    reader.append(mark);
+  }
+  reader.dispatchEvent(new Event("scroll"));
+  await new Promise<void>((resolve) => window.requestAnimationFrame(() => resolve()));
+  expect(selectCode).toHaveBeenCalledExactlyOnceWith("code/ddpm.py");
+  expect(wrapper.getComponent(SourcePanel).props("revealTarget")).toEqual({
+    regionId: "reg_training",
+    path: "code/ddpm.py",
+    start: 170,
+  });
 });

@@ -76,8 +76,10 @@ dialog) in the result table at the end.
 - [ ] Code-primary: move the cursor into a linked range → the theory region
       is selected and scrolled into view; wheel scrolling alone does not
       retarget.
-- [ ] Theory-primary: scroll regions across the upper-middle band → the code
-      pane opens the linked range; plain prose does not retarget.
+- [ ] Theory-primary: scroll an unlinked or muted-link region and a later linked
+      region into the upper-middle band together. Monaco centers on the later
+      region's linked code line and the reader retains focus. Plain prose leaves
+      the code position unchanged. See the [Playwright scenario](../tests/e2e/README.md).
 - [ ] Wheel or click the code pane → 已暂停 · 恢复跟随 chip appears; the chip
       resumes.
 
