@@ -94,9 +94,9 @@ dialog) in the result table at the end.
       rows with `path:line` and the matching line; choosing one opens the file
       with Monaco scrolled to and focused on that line.
 - [ ] A 25-page two-column paper renders; scrolling lazily paints pages.
-- [ ] PDF link annotations: citations jump within the paper; external URLs
-      open in the system browser; non-http schemes are refused; links still
-      work after a zoom.
+- [ ] PDF link annotations: citations jump within the paper to the reference
+      line (not just the page top); external URLs open in the system browser;
+      non-http schemes are refused; links still work after a zoom.
 - [ ] PDF zoom: - / + step 5%, the percentage resets to 100%, Ctrl+wheel
       zooms, the reading page stays put, and region colors plus find still work
       after a zoom; switching to Markdown and back keeps the zoom.

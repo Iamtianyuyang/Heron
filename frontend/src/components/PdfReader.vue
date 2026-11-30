@@ -95,17 +95,44 @@ async function renderCanvas(pageIndex: number, wrapper: HTMLElement) {
   }
 }
 
-const destPages = new Map<string, number | null>();
+const destTargets = new Map<string, { page: number; top: number } | null>();
+
+/** Page plus the XYZ top offset for an internal destination, resolved once. */
+async function resolveDest(dest: string | unknown[]) {
+  if (!pdf) return null;
+  const key = JSON.stringify(dest);
+  const cached = destTargets.get(key);
+  if (cached !== undefined) return cached;
+  let target: { page: number; top: number } | null = null;
+  try {
+    const index = await bookmarkPageIndex(pdf, dest);
+    if (index !== null) {
+      let top = 0;
+      const explicit =
+        typeof dest === "string" ? await pdf.getDestination(dest) : dest;
+      const topValue = Array.isArray(explicit) ? explicit[3] : null;
+      if (typeof topValue === "number") {
+        const page = await pdf.getPage(index + 1);
+        const wrapper = pagesEl.value?.querySelector<HTMLElement>(
+          `.pdf-page[data-page="${index}"]`,
+        );
+        const scale = wrapper?.dataset.scale ? Number(wrapper.dataset.scale) : 1;
+        const [, y] = page.getViewport({ scale }).convertToViewportPoint(0, topValue);
+        if (Number.isFinite(y)) top = Math.max(0, y);
+      }
+      target = { page: index, top };
+    }
+  } catch {
+    target = null;
+  }
+  destTargets.set(key, target);
+  return target;
+}
 
 async function jumpToDest(dest: string | unknown[]) {
-  if (!pdf) return;
-  const key = JSON.stringify(dest);
-  if (!destPages.has(key)) {
-    destPages.set(key, await bookmarkPageIndex(pdf, dest).catch(() => null));
-  }
-  const index = destPages.get(key);
-  if (index !== null && index !== undefined) {
-    scrollToPageNumber(index + 1);
+  const target = await resolveDest(dest);
+  if (target) {
+    scrollToPageNumber(target.page + 1, target.top);
   }
 }
 
@@ -467,13 +494,18 @@ function quoteResolves(quote: TheoryQuoteAnchor): boolean {
   return Boolean(container && resolveQuote(container, quote));
 }
 
-function scrollToPageNumber(pageNumber: number): boolean {
+function scrollToPageNumber(pageNumber: number, topOffset = 0): boolean {
   const page = pagesEl.value?.querySelector<HTMLElement>(`.pdf-page[data-page="${pageNumber - 1}"]`);
   const container = scrollEl.value;
   if (!page || !container) return false;
   // Align inside this scroller directly: scrollIntoView also moves ancestors
   // and WebKitGTK left the page short of the top by the header height.
-  container.scrollTo({ top: container.scrollTop + page.getBoundingClientRect().top - container.getBoundingClientRect().top });
+  const pageTop =
+    container.scrollTop + page.getBoundingClientRect().top - container.getBoundingClientRect().top;
+  const max = Math.max(0, container.scrollHeight - container.clientHeight);
+  container.scrollTo({ top: Math.min(max, Math.max(0, pageTop + topOffset)) });
+  page.classList.add("is-quote-target");
+  window.setTimeout(() => page.classList.remove("is-quote-target"), 1600);
   return true;
 }
 

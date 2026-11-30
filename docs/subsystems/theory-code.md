@@ -417,8 +417,11 @@ Each page gets transparent hit areas over its Link annotations, inside a
 `.pdf-links` layer above the text layer; text selection still works everywhere
 outside those rectangles. Internal destinations are resolved lazily on click
 with `getDestination`/`getPageIndex` through
-[`bookmarkPageIndex`](../../frontend/src/lib/pdfBookmarks.ts) and scroll the
-target page to the top. External `http(s)` URLs are handed to the system opener
+[`bookmarkPageIndex`](../../frontend/src/lib/pdfBookmarks.ts); when the
+destination is an XYZ target, its top coordinate is converted through the
+page viewport so the reader lands at that line inside the page (clamped to the
+scroll range) instead of the page top, and the page flashes briefly. Bookmarks
+still scroll to the page top. External `http(s)` URLs are handed to the system opener
 through `open_external_url`, which rejects any other scheme and uses
 `xdg-open`, `rundll32 url.dll,FileProtocolHandler`, or `open` per platform.
 Damaged annotations are ignored, and a zoom rebuild recreates the hit areas with
@@ -429,6 +432,8 @@ external, 95 internal); clicking citations moved the reader to 5000–5500px
 (the references), `javascript:` was rejected by the backend while an `https`
 URL opened through the system opener with `BROWSER=/bin/true`, an external hit
 area raised no error notice, and zooming to 110% rebuilt all 113 hit areas.
+The first citation on page 2 landed on page 11 with a 207px within-page offset
+and the target page flash.
 
 ## PDF zoom
 
