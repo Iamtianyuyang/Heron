@@ -8,6 +8,7 @@ import {
   type PDFDocumentProxy,
 } from "pdfjs-dist";
 import workerSrc from "pdfjs-dist/build/pdf.worker.min.mjs?url";
+import { bookmarkPageIndex, flattenPdfBookmarks, type PdfBookmark } from "../lib/pdfBookmarks";
 import type { TheoryQuoteAnchor } from "../lib/types";
 import {
   applyRegionMarks,
@@ -32,6 +33,7 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   selection: [value: TheorySelection | null];
+  bookmarks: [value: PdfBookmark[]];
 }>();
 
 const scrollEl = ref<HTMLElement | null>(null);
@@ -179,14 +181,21 @@ async function load() {
   loadingTask?.destroy();
   loadingTask = null;
   pdf = null;
+  emit("bookmarks", []);
   try {
     loadingTask = getDocument({ data: base64ToBytes(props.data) });
-    pdf = await loadingTask.promise;
+    const document = await loadingTask.promise;
     if (token !== loadToken) {
       return;
     }
+    pdf = document;
     await buildPages(token);
     void ensureTextLayers();
+    // A damaged bookmark tree must not prevent reading the pages.
+    const outline = await document.getOutline().catch(() => null);
+    if (pdf === document && outline) {
+      emit("bookmarks", flattenPdfBookmarks(outline));
+    }
   } catch (cause) {
     if (token === loadToken) {
       error.value =
@@ -302,6 +311,17 @@ function quoteResolves(quote: TheoryQuoteAnchor): boolean {
   return Boolean(container && resolveQuote(container, quote));
 }
 
+async function scrollToBookmark(bookmark: PdfBookmark): Promise<boolean> {
+  const document = pdf;
+  if (!document) return false;
+  const index = await bookmarkPageIndex(document, bookmark.dest).catch(() => null);
+  if (index === null || pdf !== document) return false;
+  const page = pagesEl.value?.querySelector<HTMLElement>(`.pdf-page[data-page="${index}"]`);
+  if (!page) return false;
+  page.scrollIntoView({ block: "start", inline: "nearest" });
+  return true;
+}
+
 function scrollToAnchor(_anchor: string): boolean {
   return false;
 }
@@ -354,7 +374,7 @@ onBeforeUnmount(() => {
   pdf = null;
 });
 
-defineExpose({ scrollToQuote, quoteResolves, scrollToAnchor, setSelectedRegion, documentText });
+defineExpose({ scrollToQuote, quoteResolves, scrollToAnchor, scrollToBookmark, setSelectedRegion, documentText });
 </script>
 
 <template>

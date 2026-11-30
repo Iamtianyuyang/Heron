@@ -222,6 +222,17 @@ added or changed regions, which keeps adoption responsive on long papers
 and re-resolves marks. The text-layer CSS is unscoped on purpose: PDF.js creates
 the spans imperatively, outside Vue's scope attributes.
 
+The toolbar's 目录 shows embedded PDF bookmarks in document order with nested
+indentation. The reader uses PDF.js `getOutline`, `getDestination`, and
+`getPageIndex` to resolve internal targets on demand, following the
+[PDF.js viewer](https://github.com/mozilla/pdf.js/blob/v6.5.438/web/pdf_outline_viewer.js)
+pattern. Heron jumps to the target page, not to a zoom or position within the
+page. It skips external targets and omits the control when no internal bookmark
+is available. A failed jump leaves the paper readable and displays a notice.
+On Linux/WebKitGTK, *Attention Is All You Need* showed 22 bookmarks; choosing
+Training scrolled to page 7. Switching to a PDF without bookmarks hid 目录;
+switching to Markdown restored its heading list.
+
 ## Exporting the alignment
 
 复核 includes 复制对齐摘要: it builds a deterministic Markdown summary from the

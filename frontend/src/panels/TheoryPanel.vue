@@ -45,6 +45,7 @@ import { BridgeKey } from "../lib/bridge";
 import { errorMessage } from "../lib/errors";
 import { basename } from "../lib/files";
 import { monaco } from "../lib/monaco";
+import type { PdfBookmark } from "../lib/pdfBookmarks";
 import type {
   CodeSelection,
   LinkRole,
@@ -85,6 +86,8 @@ const reader = ref<
   InstanceType<typeof DocReader> | InstanceType<typeof PdfReader> | null
 >(null);
 const tocOpen = ref(false);
+const tocTrigger = ref<HTMLButtonElement | null>(null);
+const pdfBookmarks = ref<PdfBookmark[]>([]);
 const regionMenuOpen = ref(false);
 const overviewOpen = ref(false);
 const regionMenuTrigger = ref<HTMLButtonElement | null>(null);
@@ -1794,10 +1797,25 @@ function scrollToAnchor(anchor: string): boolean {
   return reader.value?.scrollToAnchor(anchor) ?? false;
 }
 
-function jumpToHeading(id: string) {
+function closeToc() {
   tocOpen.value = false;
+  tocTrigger.value?.focus();
+}
+
+function jumpToHeading(id: string) {
+  if (tocOpen.value) closeToc();
   if (!scrollToAnchor(id)) {
     linkNotice.value = `未找到锚点：#${id}`;
+  }
+}
+
+async function jumpToBookmark(bookmark: PdfBookmark) {
+  const current = reader.value;
+  closeToc();
+  if (!current || !("scrollToBookmark" in current)) return;
+  const found = await current.scrollToBookmark(bookmark);
+  if (!found && reader.value === current) {
+    linkNotice.value = `无法跳到书签「${bookmark.title}」所在页。`;
   }
 }
 
@@ -1975,6 +1993,7 @@ watch(
   () => workspace.state.theoryPath,
   (next) => {
     partitionDrafts.value = null;
+    pdfBookmarks.value = [];
     beginPathChange(next);
   },
   { immediate: true },
@@ -2115,18 +2134,19 @@ onBeforeUnmount(() => {
           <span class="doc-tool-count">{{ currentRegions.length }}</span>
         </button>
         <button
-          v-if="tocHeadings.length"
+          v-if="tocHeadings.length || pdfBookmarks.length"
+          ref="tocTrigger"
           class="doc-tool"
           :class="{ 'is-active': tocOpen }"
           type="button"
-          aria-haspopup="true"
           :aria-expanded="tocOpen"
           aria-controls="doc-toc"
-          title="文档目录"
+          :title="pdfBinary ? 'PDF 书签' : '文档目录'"
           @click="tocOpen = !tocOpen"
+          @keydown.esc="closeToc"
         >
           目录
-          <span class="doc-tool-count">{{ tocHeadings.length }}</span>
+          <span class="doc-tool-count">{{ pdfBinary ? pdfBookmarks.length : tocHeadings.length }}</span>
         </button>
         <button
           v-if="agent"
@@ -2181,18 +2201,33 @@ onBeforeUnmount(() => {
           复核 <span v-if="attentionLinks.length">{{ attentionLinks.length }}</span>
         </button>
       </div>
-      <div v-if="tocOpen" class="doc-toc-backdrop" @click="tocOpen = false" />
-      <div v-show="tocOpen" id="doc-toc" class="doc-toc" aria-label="文档目录">
-        <button
-          v-for="heading in tocHeadings"
-          :key="heading.id"
-          class="doc-toc-item"
-          type="button"
-          :style="{ paddingLeft: `${12 + (heading.level - 2) * 14}px` }"
-          @click="jumpToHeading(heading.id)"
-        >
-          {{ heading.text }}
-        </button>
+      <div v-if="tocOpen" class="doc-toc-backdrop" @click="closeToc" />
+      <div v-show="tocOpen" id="doc-toc" class="doc-toc" aria-label="文档目录" @keydown.esc="closeToc">
+        <template v-if="pdfBinary">
+          <button
+            v-for="(bookmark, index) in pdfBookmarks"
+            :key="index"
+            class="doc-toc-item"
+            type="button"
+            :style="{ paddingLeft: `${12 + Math.min(bookmark.depth, 6) * 14}px` }"
+            :title="bookmark.title"
+            @click="jumpToBookmark(bookmark)"
+          >
+            {{ bookmark.title }}
+          </button>
+        </template>
+        <template v-else>
+          <button
+            v-for="heading in tocHeadings"
+            :key="heading.id"
+            class="doc-toc-item"
+            type="button"
+            :style="{ paddingLeft: `${12 + (heading.level - 2) * 14}px` }"
+            @click="jumpToHeading(heading.id)"
+          >
+            {{ heading.text }}
+          </button>
+        </template>
       </div>
       <div
         v-if="regionMenuOpen"
@@ -2272,10 +2307,12 @@ onBeforeUnmount(() => {
       </div>
       <PdfReader
         v-else-if="pdfBinary"
+        :key="pdfBinary.path"
         ref="reader"
         :data="pdfBinary.base64"
         :name="basename(workspace.state.theoryPath ?? '')"
         :regions="docRegionHighlights"
+        @bookmarks="pdfBookmarks = $event"
         @selection="onTheorySelection"
       />
       <DocReader
