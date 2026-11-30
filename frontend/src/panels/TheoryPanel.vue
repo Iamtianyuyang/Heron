@@ -15,6 +15,7 @@ import {
   watch,
 } from "vue";
 import DocReader from "../components/DocReader.vue";
+import AlignmentOverview from "../components/AlignmentOverview.vue";
 import EvidencePreview from "../components/EvidencePreview.vue";
 import PdfReader from "../components/PdfReader.vue";
 import { AlgorithmIndexKey } from "../features/algorithms/useAlgorithmIndex";
@@ -85,6 +86,7 @@ const reader = ref<
 >(null);
 const tocOpen = ref(false);
 const regionMenuOpen = ref(false);
+const overviewOpen = ref(false);
 const regionMenuTrigger = ref<HTMLButtonElement | null>(null);
 
 function regionMenuButtons(): HTMLButtonElement[] {
@@ -1283,6 +1285,23 @@ function onFocusRegion(event: Event) {
   void nextTick(() => tryFocusPendingRegion());
 }
 
+function onOverviewSelect(payload: {
+  path: string;
+  regionId: string | null;
+}) {
+  overviewOpen.value = false;
+  if (!payload.path) {
+    return;
+  }
+  if (payload.path !== workspace.state.theoryPath) {
+    workspace.selectTheory(payload.path);
+  }
+  if (payload.regionId) {
+    pendingFocusRegion = payload.regionId;
+    void nextTick(() => tryFocusPendingRegion());
+  }
+}
+
 watch(
   [() => workspace.state.theoryPath, () => workspace.state.theoryFile?.path, linksView],
   () => void nextTick(() => tryFocusPendingRegion()),
@@ -2055,6 +2074,15 @@ onBeforeUnmount(() => {
           {{ workspace.state.theoryPath }}
         </span>
         <button
+          v-if="workspace.state.theoryPaths.length"
+          class="doc-tool"
+          type="button"
+          title="所有理论文档的分区与关联覆盖，点击区域可跳转"
+          @click="overviewOpen = true"
+        >
+          总览
+        </button>
+        <button
           v-if="currentRegions.length"
           ref="regionMenuTrigger"
           class="doc-tool"
@@ -2682,6 +2710,14 @@ onBeforeUnmount(() => {
       </button>
     </footer>
   </div>
+
+  <AlignmentOverview
+    v-if="overviewOpen && linksView"
+    :file="linksView.file"
+    :paths="workspace.state.theoryPaths"
+    @close="overviewOpen = false"
+    @select="onOverviewSelect"
+  />
 
   <EvidencePreview
     v-if="evidencePreview"

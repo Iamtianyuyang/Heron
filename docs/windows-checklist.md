@@ -52,6 +52,9 @@ dialog) in the result table at the end.
       `color: N` (open the file in a text editor to confirm).
 - [ ] The 区域 title counts bound and unbound regions; 下一个未绑定 selects the
       next unbound region and scrolls to its quote.
+- [ ] 总览 opens a project-wide dialog with document, region, link, and
+      evidence counts; a region row jumps to its document and quote, a document
+      row switches documents, and Escape closes it.
 - [ ] Select a region chip: 编辑 reopens the card with its stored kind, label,
       summary, and quote; saving updates the chip and `links.yaml`. 删除 asks
       for a second click, then removes the region and its links together.

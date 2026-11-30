@@ -475,6 +475,16 @@ A region counts as linked when it or a descendant has at least one confirmed
 each and scrolling the reader to its quote. Stale items are counted separately. Code coverage is counted
 by symbol or range, not by every file line.
 
+The document toolbar's 总览 opens a project-wide overview: one row per theory
+document with its region and link counts, then its non-muted regions with link
+and evidence counts (evidence on the region itself or on its links). Muted
+regions and links are excluded. Documents come from the project tree, and
+documents still referenced by regions or links are appended, so orphaned
+content stays visible; a document without regions shows 尚无区域. Clicking a
+document opens it, and clicking a region opens its document, scrolls to the
+quote, and selects the region through the same pending-focus path global search
+uses. Totals appear in the header.
+
 Impact analysis lists direct neighbors only: a theory region shows its code
 anchors, and a code range shows its theory regions. Transitive impact is a later
 feature.
@@ -588,6 +598,11 @@ Real Linux desktop checks (2026-11-30, isolated DDPM project):
   1800×1125 PNG decoded from `data:image/png;base64,…`; Escape closed it.
 - On the DDPM project the 区域 title read `区域 8 · 已绑定 7 · 未绑定 1`; clicking
   下一个未绑定 selected 反向采样 and scrolled the reader to its quote.
+- 总览 on the DDPM project reported `1 个文档 · 8 个区域 · 7 条关联 · 1 个未绑定`;
+  the 复现范围 row showed `1 条关联 · 2 个证据`. Clicking 噪声预测目标 closed the
+  dialog, scrolled the reader (scrollTop 509), and selected the quoted passage;
+  Escape closed a reopened dialog. After adding `theory/notes.md`, the header
+  read `2 个文档`, and clicking its row switched the reader to `theory/notes.md`.
 - Selecting the Training objective passage and clicking 问原理 sent the fenced
   quote to live Codex; the reply explained the noise-prediction objective,
   listed the meanings of the symbols, and marked the implementation as
