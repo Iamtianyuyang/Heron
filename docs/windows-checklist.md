@@ -45,7 +45,8 @@ dialog) in the result table at the end.
 - [ ] Ctrl+F and 查找 open the find bar; matches are selected and centered,
       counts cycle with Enter/Shift+Enter, and Escape closes and clears. Inside
       the code editor Ctrl+F stays Monaco's find. A phrase broken across two
-      PDF lines (the paper title) still matches.
+      PDF lines (the paper title) still matches, and searching a hyphenated
+      word finds it when the line breaks after the hyphen.
 - [ ] 目录 lists h2/h3, highlights the section at the reading position while
       scrolling, and jumps; per-document scroll restores on return.
 - [ ] 区域 menu opens with click/Enter/Arrow, ArrowUp/Down wrap, Home/End,
@@ -86,7 +87,7 @@ dialog) in the result table at the end.
 - [ ] A 25-page two-column paper renders; scrolling lazily paints pages.
 - [ ] PDF zoom: - / + step 5%, the percentage resets to 100%, Ctrl+wheel
       zooms, the reading page stays put, and region colors plus find still work
-      after a zoom.
+      after a zoom; switching to Markdown and back keeps the zoom.
 - [ ] Open a PDF with embedded bookmarks (for example *Attention Is All You
       Need*). 目录 shows nested entries with page numbers (Training on 7); the
       header shows `1 / 15`, and page 1 has no highlighted section. Choosing

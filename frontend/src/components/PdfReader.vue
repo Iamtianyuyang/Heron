@@ -9,7 +9,7 @@ import {
 } from "pdfjs-dist";
 import workerSrc from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import { flattenPdfBookmarks, resolvePdfBookmarks, type PdfBookmark } from "../lib/pdfBookmarks";
-import { clampPdfZoom } from "../lib/pdfZoom";
+import { clampPdfZoom, rememberedZoom, rememberZoom } from "../lib/pdfZoom";
 import type { TheoryQuoteAnchor } from "../lib/types";
 import {
   applyRegionMarks,
@@ -43,7 +43,7 @@ const pagesEl = ref<HTMLElement | null>(null);
 const error = ref<string | null>(null);
 const loading = ref(true);
 const selectedRegion = ref<string | null>(null);
-const zoom = ref(1);
+const zoom = ref(rememberedZoom());
 let zoomTimer = 0;
 
 let pdf: PDFDocumentProxy | null = null;
@@ -164,6 +164,7 @@ function scheduleZoom(next: number) {
   if (value === zoom.value) return;
   const anchor = scrollAnchor();
   zoom.value = value;
+  rememberZoom(value);
   window.clearTimeout(zoomTimer);
   zoomTimer = window.setTimeout(() => void rebuildForZoom(anchor), 120);
 }

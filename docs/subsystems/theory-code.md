@@ -315,8 +315,9 @@ Ctrl/Cmd+F or the toolbar's 查找 opens a find bar over the rendered document.
 `findTextRanges` in [`theoryAnchors.ts`](../../frontend/src/lib/theoryAnchors.ts)
 walks the same visible text nodes as quote resolution (hidden math excluded),
 matches case-insensitively across element boundaries with whitespace runs
-folded (line breaks and non-breaking spaces included), and stops at 200
-ranges.
+folded (line breaks and non-breaking spaces included) and hyphenated words
+joined, so "self-\nattention" and "self-attention" both match either query, and
+stops at 200 ranges.
 The current match is highlighted with a DOM selection and centered; Enter and
 Shift+Enter cycle with wraparound, and Escape closes the bar and clears the
 selection. The shortcut is ignored inside Monaco, inputs, and contenteditable
@@ -330,7 +331,11 @@ Shift+Enter returned to `1 / 24`; Escape closed the bar and cleared the
 selection. In the Markdown document, "Adam" reported `1 / 2` with the match
 selected. Ctrl+F dispatched from an input left the bar closed. Searching
 "attention is all you need" matched the two-line title as `1 / 1` with
-`Attention Is All You Need` selected.
+`Attention Is All You Need` selected. In a Markdown fixture with
+"Self-\nattention", "self-attention" and "selfattention" each reported
+`1 / 2`; the first selected `Self- attention` and Enter moved to the inline
+`Selfattention`, while a query with a space did not match. On the PDF, all 24
+inline matches still worked.
 
 ## PDF zoom
 
@@ -341,12 +346,15 @@ wrappers after 120ms and restores the first page under the viewport together
 with its offset, so the reading position survives. Text layers, region marks,
 bookmark pages, the page counter, and find are rebuilt from the new scale;
 `clampPdfZoom` ([pdfZoom.ts](../../frontend/src/lib/pdfZoom.ts)) enforces the
-range.
+range. The last zoom is remembered for the session, so switching documents and
+returning keeps it.
 
 Verified on `papers/ddpm.pdf` (11 regions, 8 marks rendered in the visible
 layers): each page width grew from 376 to 451px at 120%, the region marks
 survived the rebuild, clicking the percentage restored 100%, a synthetic
 Ctrl+wheel set 110%, and finding "diffusion" reported `1 / 4` after zooming.
+On the attention paper, 120% came back after switching to Markdown and back
+(376px base width grew again).
 
 ## Exporting the alignment
 

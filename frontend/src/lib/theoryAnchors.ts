@@ -261,15 +261,31 @@ export function resolveQuote(
   };
 }
 
-/** Lowercase and fold whitespace runs to one space, keeping source offsets. */
+/**
+ * Lowercase, fold whitespace runs to one space, and join hyphenated words
+ * (including "self-\nattention" line breaks) so phrases match on both sides.
+ * Offsets map back to the original text.
+ */
 function foldWhitespace(text: string): { text: string; map: number[] } {
   let folded = "";
   const map: number[] = [];
   let pending = -1;
+  let join = false;
   for (let index = 0; index < text.length; index += 1) {
     const char = text[index];
+    if (char === "-" && folded && /\p{L}/u.test(folded[folded.length - 1])) {
+      let next = index + 1;
+      while (next < text.length && /\s/.test(text[next])) {
+        next += 1;
+      }
+      if (next < text.length && /\p{L}/u.test(text[next])) {
+        pending = -1;
+        join = true;
+        continue;
+      }
+    }
     if (/\s/.test(char)) {
-      if (pending < 0 && folded) {
+      if (!join && pending < 0 && folded) {
         pending = index;
       }
       continue;
@@ -281,6 +297,7 @@ function foldWhitespace(text: string): { text: string; map: number[] } {
     }
     map.push(index);
     folded += char.toLocaleLowerCase();
+    join = false;
   }
   return { text: folded, map };
 }

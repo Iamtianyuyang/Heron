@@ -30,6 +30,21 @@ describe("findTextRanges", () => {
     );
   });
 
+  it("joins hyphenated line breaks and hyphenated words", () => {
+    const root = container(
+      "<p>Self-\nattention is powerful. Self- attention too. selfattention.</p>",
+    );
+    const ranges = findTextRanges(root, "self-attention");
+    expect(ranges).toHaveLength(3);
+    expect(ranges[0].toString().replace(/\s+/g, " ")).toBe(
+      "Self- attention",
+    );
+    expect(findTextRanges(root, "selfattention")).toHaveLength(3);
+    expect(
+      findTextRanges(container("<p>self-\nattention only</p>"), "self attention"),
+    ).toHaveLength(0);
+  });
+
   it("skips hidden math, ignores blank queries, and respects the limit", () => {
     const root = container(
       '<p>loss <span class="katex-mathml">loss</span> loss loss</p>',
