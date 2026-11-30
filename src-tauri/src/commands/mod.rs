@@ -44,13 +44,16 @@ async fn call_network(
     request: NetworkRequest,
 ) -> CommandResult<String> {
     use tauri::Manager;
+    let target_os = std::env::consts::OS;
     let executable = if cfg!(debug_assertions) {
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../.tools/heron-network.exe")
+        crate::sidecar::debug_path(std::path::Path::new(env!("CARGO_MANIFEST_DIR")), target_os)
     } else {
-        app.path()
-            .resource_dir()
-            .map_err(|error| CommandError::from(error.to_string()))?
-            .join("heron-network.exe")
+        crate::sidecar::resource_path(
+            &app.path()
+                .resource_dir()
+                .map_err(|error| CommandError::from(error.to_string()))?,
+            target_os,
+        )
     };
     let network = state.network.clone();
     let data_dir = state.data_dir.clone();

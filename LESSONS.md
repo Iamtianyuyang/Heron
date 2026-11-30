@@ -155,6 +155,14 @@ Heron does not yet have a merged-work review loop. This file records corrections
 
 **Evidence:** On 2026-11-30 a Windows desktop IPC test imported a `src/` project successfully but `save_links` returned `项目已切换，关联未保存` for the root returned by the import command.
 
+## Name platform artifacts from the target OS in one place
+
+**Rule:** When a build produces a platform-specific file name (sidecar, helper binary), derive it from the compiled target's OS in one small module that is unit-tested for every supported platform, and keep each platform's bundle resource mapping in its own `tauri.<platform>.conf.json`.
+
+**Why:** A hardcoded `.exe` builds fine on Windows and silently produces a wrong resource name and a missing runtime path on Linux, so the app starts but its sidecar never does. One tested module keeps the debug path, the release resource path, and the bundle mapping in agreement.
+
+**Evidence:** On 2026-11-30 `src-tauri/src/commands/mod.rs` joined `heron-network.exe` for both the debug and resource paths while `build.rs` wrote `.tools/heron-network.exe` unconditionally; a Linux bundle shipped no matching sidecar. `src-tauri/src/sidecar.rs` now derives the name from `CARGO_CFG_TARGET_OS` (`heron-network.exe` on Windows, `heron-network` elsewhere), `tauri.windows.conf.json` and `tauri.linux.conf.json` map the matching file, and unit tests cover Windows, Linux, and macOS naming plus both layouts.
+
 ## Recover stale project locks on every platform
 
 **Rule:** A project lock whose recorded process is gone must be taken over automatically on Linux as well as Windows; never ship a platform branch that reports every pid as alive.

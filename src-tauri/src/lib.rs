@@ -1,6 +1,7 @@
 mod commands;
 mod links;
 mod memory;
+mod sidecar;
 mod state;
 
 use std::path::PathBuf;
