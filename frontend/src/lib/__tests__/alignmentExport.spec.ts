@@ -197,6 +197,17 @@ describe("buildAlignmentMarkdown", () => {
     expect(text).toContain("一段没有区域的引文 → `code/extra.py` L5–L6 · 参考");
   });
 
+  it("exports moved positions and labels unresolved stored locations", () => {
+    const text = buildAlignmentMarkdown(file, "theory/ddpm.md", {
+      lnk_1: { status: "moved", start: 47, end: 54 },
+      lnk_2: { status: "stale", start: 40, end: 43 },
+      lnk_loose: { status: "unavailable" },
+    });
+    expect(text).toContain("`code/ddpm.py` L47–L54（已移动）");
+    expect(text).toContain("`code/tests/test_ddpm.py` 原 L40–L43（片段失效或有歧义，未定位）");
+    expect(text).toContain("`code/extra.py` 原 L5–L6（无法读取，未定位）");
+  });
+
   it("handles a document without regions or links", () => {
     expect(buildAlignmentMarkdown(file, "theory/empty.md")).toBe(
       "# 对齐摘要：theory/empty.md\n\n（尚无区域或关联）\n",

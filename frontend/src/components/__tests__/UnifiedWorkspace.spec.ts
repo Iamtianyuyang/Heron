@@ -76,17 +76,45 @@ it("can reverse an edge drag before release and restores the last expanded width
   expect(wrapper.get('[role="separator"]').attributes("aria-valuenow")).toBe("75");
 });
 
+it("does not follow a stale code snippet", async () => {
+  const selectCode = vi.fn();
+  const theoryPath = "theory/a.md";
+  const wrapper = mountWorkspace({
+    workspace: { state: { project: { root: "fixture" }, theoryPath }, selectCode },
+    bridge: {
+      readProjectFile: async () => ({ content: "changed" }),
+      loadTheoryLinks: async () => ({ file: {
+        regions: [{ id: "reg_a", theory: { path: theoryPath } }],
+        links: [{ id: "lnk_a", regionId: "reg_a", muted: false, code: { path: "code/a.py", start: 1, end: 1, snippet: "original" } }],
+      } }),
+    },
+  });
+  await flushPromises();
+  const pane = wrapper.get("#unified-theory-pane");
+  vi.spyOn(pane.element, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 200, 100));
+  const mark = document.createElement("span");
+  mark.className = "theory-region-mark";
+  mark.dataset.regionId = "reg_a";
+  vi.spyOn(mark, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 30, 100, 10));
+  pane.element.append(mark);
+  mark.dispatchEvent(new Event("scroll"));
+  await new Promise<void>((resolve) => window.requestAnimationFrame(() => resolve()));
+  await flushPromises();
+  expect(selectCode).not.toHaveBeenCalled();
+});
+
 it.each(["unlinked", "muted"])("follows the next linked region when the first is %s", async (firstRegion) => {
   const theoryPath = "theory/ddpm.md";
   const selectCode = vi.fn();
   const wrapper = mountWorkspace({
     workspace: { state: { project: { root: "fixture" }, theoryPath }, selectCode },
     bridge: {
+      readProjectFile: async () => ({ content: `${"\n".repeat(169)}target` }),
       loadTheoryLinks: async () => ({
         file: {
           regions: ["reg_forward", "reg_training"].map((id) => ({ id, theory: { path: theoryPath } })),
           links: [
-            { regionId: "reg_training", muted: false, code: { path: "code/ddpm.py", start: 170 } },
+            { regionId: "reg_training", muted: false, code: { path: "code/ddpm.py", start: 167, end: 167, snippet: "target" } },
             ...(firstRegion === "muted"
               ? [{ regionId: "reg_forward", muted: true, code: { path: "code/ddpm.py", start: 1 } }]
               : []),
@@ -109,6 +137,7 @@ it.each(["unlinked", "muted"])("follows the next linked region when the first is
   }
   reader.dispatchEvent(new Event("scroll"));
   await new Promise<void>((resolve) => window.requestAnimationFrame(() => resolve()));
+  await flushPromises();
   expect(selectCode).toHaveBeenCalledExactlyOnceWith("code/ddpm.py");
   expect(wrapper.getComponent(SourcePanel).props("revealTarget")).toEqual({
     regionId: "reg_training",

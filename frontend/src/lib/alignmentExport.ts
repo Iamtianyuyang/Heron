@@ -1,5 +1,6 @@
 import { linkRoleLabel } from "./linkRoles";
-import type { TheoryLinksFile } from "./types";
+import type { TheoryLink, TheoryLinksFile } from "./types";
+import type { CodeResolution } from "./codeAnchors";
 
 /**
  * Deterministic Markdown summary of the current document's alignment: every
@@ -9,7 +10,17 @@ import type { TheoryLinksFile } from "./types";
 export function buildAlignmentMarkdown(
   file: TheoryLinksFile,
   theoryPath: string,
+  resolutions?: Record<string, CodeResolution>,
 ): string {
+  function codeLocation(link: TheoryLink): string {
+    const result = resolutions?.[link.id];
+    if (!resolutions) return `L${link.code.start}–L${link.code.end}`;
+    if (result?.status === "exact" || result?.status === "moved") {
+      return `L${result.start}–L${result.end}${result.status === "moved" ? "（已移动）" : ""}`;
+    }
+    const label = result?.status === "missing" ? "文件缺失" : result?.status === "stale" ? "片段失效或有歧义" : "无法读取";
+    return `原 L${link.code.start}–L${link.code.end}（${label}，未定位）`;
+  }
   const regions = file.regions.filter(
     (region) => region.theory.path === theoryPath && !region.muted,
   );
@@ -43,7 +54,7 @@ export function buildAlignmentMarkdown(
     }
     for (const link of own) {
       lines.push(
-        `- \`${link.code.path}\` L${link.code.start}–L${link.code.end} · ${linkRoleLabel(link.role)}`,
+        `- \`${link.code.path}\` ${codeLocation(link)} · ${linkRoleLabel(link.role)}`,
       );
       const note = link.note.replace(/\s+/g, " ").trim();
       if (note) {
@@ -61,7 +72,7 @@ export function buildAlignmentMarkdown(
     lines.push("## 未归入区域的关联", "");
     for (const link of loose) {
       lines.push(
-        `- ${link.theory.quote.text.replace(/\s+/g, " ").trim()} → \`${link.code.path}\` L${link.code.start}–L${link.code.end} · ${linkRoleLabel(link.role)}`,
+        `- ${link.theory.quote.text.replace(/\s+/g, " ").trim()} → \`${link.code.path}\` ${codeLocation(link)} · ${linkRoleLabel(link.role)}`,
       );
     }
     lines.push("");

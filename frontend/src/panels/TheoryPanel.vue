@@ -71,7 +71,7 @@ import {
   resolveQuoteLoose,
   type TheorySelection,
 } from "../lib/theoryAnchors";
-import { resolveCodeRange } from "../lib/codeAnchors";
+import { resolveCodeRange, resolveCodeFile, type CodeResolution } from "../lib/codeAnchors";
 import { LINK_ROLES as linkRoles, linkRoleLabel } from "../lib/linkRoles";
 import { buildAlignmentMarkdown } from "../lib/alignmentExport";
 import { regionTone } from "../lib/regionColors";
@@ -789,7 +789,7 @@ watch(selectedRegionId, () => {
 // Code-primary mode: the cursor entering a linked code range locates its theory
 // region. Scrolling does not move the cursor, so wheel reading stays put.
 watch(
-  () => [workspace.state.selectedPath, workspace.state.activeLine] as const,
+  () => [workspace.state.selectedPath, workspace.state.activeLine, workspace.state.file] as const,
   ([path, line]) => {
     if (workMode?.mode.value !== "code" || !path || !linksView.value) {
       return;
@@ -800,8 +800,11 @@ watch(
         !link.muted &&
         link.regionId &&
         link.code.path === path &&
-        line >= link.code.start &&
-        line <= link.code.end,
+        workspace.state.file?.path === path &&
+        (() => {
+          const range = resolveCodeRange(workspace.state.file!.content, link.code);
+          return range.status !== "stale" && line >= range.start && line <= range.end;
+        })(),
     );
     if (!hit?.regionId || hit.regionId === selectedRegionId.value) {
       return;
@@ -1813,15 +1816,26 @@ const overviewCodePaths = computed(() =>
   ),
 );
 
-function onOverviewSelectCode(payload: {
+async function onOverviewSelectCode(payload: {
   path: string;
   line: number | null;
 }) {
   overviewOpen.value = false;
-  if (!payload.path) {
+  if (!payload.path) return;
+  const link = linksView.value?.file.links.find((item) =>
+    !item.muted && item.code.path === payload.path && item.code.start === payload.line,
+  );
+  if (!link) {
+    navigation.openCode(payload.path);
     return;
   }
-  navigation.openCode(payload.path, payload.line ?? undefined);
+  const result = await resolveCodeFile(link.code, bridge.readProjectFile, workspace.state.tree);
+  if (result.status === "exact" || result.status === "moved") {
+    navigation.openCode(payload.path, result.start);
+  } else {
+    linkNotice.value = "关联代码无法定位，请在复核中重新绑定。";
+    navigation.openCode(payload.path);
+  }
 }
 
 function onOverviewSelect(payload: {
@@ -1930,20 +1944,45 @@ function refreshLinkStatus() {
   staleLinkIds.value = stale;
 }
 
-function linkStatus(link: TheoryLink): "linked" | "stale" | "missing" {
-  if (
-    workspace.state.tree &&
-    !workspace.state.tree.truncated &&
-    !knownPaths.value.includes(link.code.path)
-  ) {
-    return "missing";
+const codeResolutions = ref<Record<string, CodeResolution>>({});
+let codeResolutionGeneration = 0;
+watch(
+  [documentLinks, () => workspace.state.tree, () => workspace.state.file],
+  async ([links]) => {
+    const generation = ++codeResolutionGeneration;
+    codeResolutions.value = {};
+    const results = await Promise.all(links.map(async (link) => {
+      const file = workspace.state.file;
+      const result = file?.path === link.code.path
+        ? resolveCodeRange(file.content, link.code)
+        : await resolveCodeFile(link.code, bridge.readProjectFile, workspace.state.tree);
+      return [link.id, result] as const;
+    }));
+    if (generation === codeResolutionGeneration) codeResolutions.value = Object.fromEntries(results);
+  },
+  { immediate: true },
+);
+
+function codeStatus(link: TheoryLink): CodeResolution["status"] {
+  return codeResolutions.value[link.id]?.status ?? "unavailable";
+}
+
+function linkStatus(link: TheoryLink): "linked" | "stale" | "missing" | "unavailable" {
+  const status = codeStatus(link);
+  if (status === "missing" || status === "unavailable") return status;
+  return status === "stale" || staleLinkIds.value.has(link.id) ? "stale" : "linked";
+}
+
+function codeLocation(link: TheoryLink): string {
+  const result = codeResolutions.value[link.id];
+  if (result?.status === "exact" || result?.status === "moved") {
+    return `L${result.start}–L${result.end}${result.status === "moved" ? "（已移动）" : ""}`;
   }
-  return staleLinkIds.value.has(link.id) ? "stale" : "linked";
+  return `原 L${link.code.start}–L${link.code.end}（未定位）`;
 }
 
 function linkTitle(link: TheoryLink): string {
-  const range = `L${link.code.start}–L${link.code.end}`;
-  return [linkRoleLabel(link.role), link.code.path, range, ...linkIssues(link)].join(" · ");
+  return [linkRoleLabel(link.role), link.code.path, codeLocation(link), ...linkIssues(link)].join(" · ");
 }
 
 async function setLinkRole(link: TheoryLink, role: LinkRole) {
@@ -2088,13 +2127,22 @@ async function removeEvidence(entry: TheoryEvidence) {
   }
 }
 
+async function alignmentText(view: TheoryLinksView, path: string): Promise<string> {
+  const links = view.file.links.filter((link) => link.theory.path === path && !link.muted);
+  const results = await Promise.all(links.map(async (link) => [
+    link.id,
+    await resolveCodeFile(link.code, bridge.readProjectFile, workspace.state.tree),
+  ] as const));
+  return buildAlignmentMarkdown(view.file, path, Object.fromEntries(results));
+}
+
 async function copyAlignment() {
   const view = linksView.value;
   const path = workspace.state.theoryPath;
   if (!view || !path) {
     return;
   }
-  const text = buildAlignmentMarkdown(view.file, path);
+  const text = await alignmentText(view, path);
   if (!bridge.copyText) {
     linkNotice.value = "当前环境不支持复制。";
     return;
@@ -2165,7 +2213,7 @@ async function exportAlignment() {
     linkNotice.value = "当前环境不支持导出。";
     return;
   }
-  const text = buildAlignmentMarkdown(view.file, path);
+  const text = await alignmentText(view, path);
   const base = basename(path).replace(/\.[^.]+$/, "");
   try {
     const saved = await save(`${base}·对齐摘要.md`, text);
@@ -2185,7 +2233,11 @@ const reviewLinks = computed(() => [
 
 function linkIssues(link: TheoryLink): string[] {
   const issues: string[] = [];
-  if (linkStatus(link) === "missing") issues.push("代码文件缺失");
+  const status = codeStatus(link);
+  if (status === "missing") issues.push("代码文件缺失");
+  if (status === "unavailable") issues.push("代码暂不可读取");
+  if (status === "stale") issues.push("代码片段已变化或存在歧义");
+  if (status === "moved") issues.push("代码位置已移动");
   if (staleLinkIds.value.has(link.id)) issues.push("理论文字已变化");
   return issues;
 }
@@ -3497,7 +3549,7 @@ onBeforeUnmount(() => {
           class="doc-association"
           :class="{
             'is-missing': linkStatus(link) === 'missing',
-            'is-stale': linkStatus(link) === 'stale',
+            'is-stale': linkStatus(link) === 'stale' || linkStatus(link) === 'unavailable',
           }"
           type="button"
           :title="linkTitle(link)"
@@ -3506,7 +3558,7 @@ onBeforeUnmount(() => {
         >
           <span class="doc-association-path">{{ link.code.path }}</span>
           <span class="doc-association-lines">
-            L{{ link.code.start }}–{{ link.code.end }}
+            {{ codeLocation(link) }}
           </span>
         </button>
         <button
@@ -3819,7 +3871,7 @@ onBeforeUnmount(() => {
                 {{ linkedRegion(link) ? "更新区域位置" : "重绑理论" }}
               </button>
               <button
-                v-if="linkStatus(link) === 'missing'"
+                v-if="['missing', 'stale', 'unavailable'].includes(codeStatus(link))"
                 type="button"
                 :aria-label="`重绑代码：${link.code.path}`"
                 :title="!reviewCode ? '先在源码选择新位置，再打开复核' : undefined"
@@ -3868,7 +3920,7 @@ onBeforeUnmount(() => {
               }}</span>
             </div>
             <p class="review-quote">
-              {{ link.code.path }} · L{{ link.code.start }}–{{ link.code.end }}
+              {{ link.code.path }} · {{ codeLocation(link) }}
             </p>
             <div v-if="linkEvidence(link).length" class="review-evidence">
               <span

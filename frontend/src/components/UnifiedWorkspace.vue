@@ -12,6 +12,7 @@ import {
 import { WorkModeKey, type WorkMode } from "../composables/useWorkMode";
 import { WorkspaceKey } from "../composables/useWorkspace";
 import { BridgeKey } from "../lib/bridge";
+import { resolveCodeFile } from "../lib/codeAnchors";
 import type { TheoryLink, TheoryLinksView } from "../lib/types";
 import SourcePanel from "../panels/SourcePanel.vue";
 import TheoryPanel from "../panels/TheoryPanel.vue";
@@ -175,6 +176,12 @@ const followLinks = computed(() => {
 const followPaused = ref(false);
 const followTarget = ref<{ regionId: string; path: string; start: number } | null>(null);
 let followFrame = 0;
+let followGeneration = 0;
+
+watch([() => workspace.state.theoryPath, () => workspace.state.project?.root], () => {
+  followGeneration++;
+  followTarget.value = null;
+});
 
 watch([() => workspace.state.selectedPath, workMode.mode], ([path, mode]) => {
   if (mode !== "theory" || followTarget.value?.path !== path) {
@@ -198,7 +205,8 @@ function onTheoryScroll() {
   if (workMode.mode.value !== "theory" || followPaused.value || followFrame) {
     return;
   }
-  followFrame = window.requestAnimationFrame(() => {
+  const generation = ++followGeneration;
+  followFrame = window.requestAnimationFrame(async () => {
     followFrame = 0;
     if (followPaused.value || workMode.mode.value !== "theory") {
       return;
@@ -227,8 +235,11 @@ function onTheoryScroll() {
         continue;
       }
       if (id !== followTarget.value?.regionId) {
+        const result = await resolveCodeFile(link.code, bridge.readProjectFile, workspace.state.tree);
+        if (generation !== followGeneration || followPaused.value || workMode.mode.value !== "theory") return;
+        if (result.status !== "exact" && result.status !== "moved") continue;
         workspace.selectCode(link.code.path);
-        followTarget.value = { regionId: id, path: link.code.path, start: link.code.start };
+        followTarget.value = { regionId: id, path: link.code.path, start: result.start };
       }
       return;
     }
@@ -236,6 +247,7 @@ function onTheoryScroll() {
 }
 
 function pauseFollowing() {
+  followGeneration++;
   followPaused.value = true;
   followTarget.value = null;
 }
@@ -258,6 +270,7 @@ onMounted(() => {
 });
 
 onBeforeUnmount(() => {
+  followGeneration++;
   window.removeEventListener("heron-links-changed", loadLinks);
   theoryPane.value?.removeEventListener("scroll", onTheoryScroll, true);
   window.cancelAnimationFrame(followFrame);

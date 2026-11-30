@@ -127,12 +127,12 @@ const codeMarks = computed(() => {
   );
   return view.file.links
     .filter((link) => !link.muted && link.code.path === path)
-    .map((link) => {
-      const range = content === undefined ? null : resolveCodeRange(content, link.code);
-      const located = range && range.status !== "stale" ? range : link.code;
+    .flatMap((link) => {
+      const located = content === undefined ? null : resolveCodeRange(content, link.code);
+      if (!located || located.status === "stale") return [];
       const region = link.regionId ? regions.get(link.regionId) : undefined;
       const tone = regionTone(region?.id ?? link.regionId ?? link.id, region?.color ?? null);
-      return {
+      return [{
         id: link.id,
         path: link.code.path,
         start: located.start,
@@ -141,7 +141,7 @@ const codeMarks = computed(() => {
         region: region
           ? { id: region.id, label: region.label, path: region.theory.path, tone }
           : null,
-      };
+      }];
     });
 });
 
