@@ -387,6 +387,11 @@ document is an explicit option.
 
 - **Partition** (`AI 分区` in the document header) sends the document's rendered
   text, not the Markdown source, because anchors resolve against rendered text.
+  A selection of at least 200 characters scopes the request to that passage
+  (`partitionSource`); shorter selections fall back to the whole document, and
+  the notice names the scope. Drafts whose quotes do not appear in the supplied
+  text are dropped, so an agent that reads the project on its own cannot return
+  regions from outside a scoped selection.
   The reply contract is `{"regions":[{"quote","end_quote","kind","label","summary","confidence"}]}`;
   every quote must appear verbatim in the supplied text. `parsePartitionDrafts`
   ([partitionDrafts.ts](../../frontend/src/lib/partitionDrafts.ts)) drops entries
@@ -526,6 +531,12 @@ Real Linux desktop checks (2026-11-30, isolated DDPM project):
 - The 复核 drawer listed all 7 document links under 全部关联 with their source;
   changing one role to 验证 wrote `role: validates`, showed the update notice,
   and the chip title changed to `验证 · code/ddpm.py · L44–L51`.
+- Selecting the 483-character Training objective section and clicking AI 分区
+  returned 4 drafts with the notice `（仅当前选段）`, all quoting that section;
+  the same request without a selection had returned 9–11 drafts across the
+  paper. The live run also exposed that selections starting on an element
+  boundary inside hidden math produced no anchor; `selectionBounds` now snaps
+  missing endpoints to the nearest included text node.
 
 Still planned:
 

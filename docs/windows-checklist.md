@@ -85,6 +85,9 @@ dialog) in the result table at the end.
       used): permission 只读; 问 AI returns draft rows with span, confidence,
       quote, and evidence; 采纳 writes `source: agent` with the evidence as
       the note; × dismisses.
+- [ ] Select at least 200 characters of a section, click AI 分区, and confirm
+      the notice says 仅当前选段 and every draft quotes that section; without a
+      selection the same action partitions the whole document.
 - [ ] AI 分区 on a Markdown document returns draft regions in the footer;
       采纳 creates a colored `source: agent` region, 全部采纳 writes all
       locatable drafts in one save, and 忽略 drops one row.

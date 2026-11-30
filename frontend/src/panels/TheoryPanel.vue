@@ -32,6 +32,8 @@ import {
 import {
   buildPartitionRequest,
   parsePartitionDrafts,
+  partitionSource,
+  PARTITION_SELECTION_MIN,
   type PartitionDraft,
 } from "../lib/partitionDrafts";
 import { NavigationKey } from "../composables/useNavigation";
@@ -800,6 +802,10 @@ function partitionTitle(): string {
   if (agent.state.running) {
     return "Agent 正在运行，等这一轮结束再试";
   }
+  const selected = theorySelection.value?.quote.text.trim().length ?? 0;
+  if (selected >= PARTITION_SELECTION_MIN) {
+    return `让本地 Agent 只对当前选段（${selected} 字）分区；返回草稿后逐条确认`;
+  }
   return "让本地 Agent 把当前论文划分成可对齐代码的语义区域；返回草稿后逐条确认";
 }
 
@@ -827,9 +833,14 @@ async function askAgentForPartition() {
     linkNotice.value = "正文尚未渲染完成，稍后再试。";
     return;
   }
+  const source = partitionSource({
+    selection: theorySelection.value?.quote.text,
+    document: text,
+  });
   agent.state.prompt = buildPartitionRequest({
     theoryPath: path,
-    text,
+    text: source.text,
+    scoped: source.scoped,
   });
   try {
     await agent.send();
@@ -839,14 +850,16 @@ async function askAgentForPartition() {
   const reply = [...agent.state.messages]
     .reverse()
     .find((message) => message.role === "agent");
-  const drafts = reply ? parsePartitionDrafts(reply.text) : [];
+  const drafts = reply ? parsePartitionDrafts(reply.text, source.text) : [];
   if (drafts.length === 0) {
     partitionDrafts.value = null;
     linkNotice.value = "AI 没有返回可用的分区草稿；可继续手动建立区域。";
     return;
   }
   partitionDrafts.value = drafts;
-  linkNotice.value = `AI 返回 ${drafts.length} 个分区草稿，请逐条确认。`;
+  linkNotice.value = `AI 返回 ${drafts.length} 个分区草稿（${
+    source.scoped ? "仅当前选段" : "整篇文档"
+  }），请逐条确认。`;
 }
 
 function dismissPartitionDraft(draft: PartitionDraft) {
@@ -1884,6 +1897,7 @@ onBeforeUnmount(() => {
           type="button"
           :disabled="!canPartition()"
           :title="partitionTitle()"
+          @mousedown.prevent
           @click="askAgentForPartition"
         >
           {{ partitionBusy ? "分区中…" : "AI 分区" }}
@@ -1897,6 +1911,7 @@ onBeforeUnmount(() => {
               ? '用当前选区建立原理区域'
               : '先在正文中选择一段文字'
           "
+          @mousedown.prevent
           @click="openRegionForm"
         >
           建区域

@@ -111,3 +111,16 @@ test("selectionQuote returns null without a document selection", () => {
   const container = root("<p>Hello</p>");
   assert.equal(selectionQuote(container), null);
 });
+
+test("captures a selection that starts and ends on element boundaries", () => {
+  const container = root(
+    '<p>alpha <span class="katex-mathml">X</span>beta</p><p>gamma delta</p>',
+  );
+  const paragraphs = container.querySelectorAll("p");
+  const range = container.ownerDocument.createRange();
+  range.setStart(paragraphs[0], 0);
+  range.setEnd(paragraphs[1], paragraphs[1].childNodes.length);
+  const quote = captureQuote(container, range);
+  assert.ok(quote);
+  assert.equal(quote.text, "alpha betagamma delta");
+});

@@ -1594,7 +1594,7 @@ checksum = "e17592d60ebacc7d5e169f4663c5f84f9161cc90328abcfe8456f41e4dfcb284"
 
 [[package]]
 name = "heron-agent"
-version = "0.0.16"
+version = "0.0.17"
 dependencies = [
  "agent-client-protocol",
  "serde",
@@ -1605,7 +1605,7 @@ dependencies = [
 
 [[package]]
 name = "heron-desktop"
-version = "0.0.16"
+version = "0.0.17"
 dependencies = [
  "base64 0.22.1",
  "heron-agent",
@@ -1629,7 +1629,7 @@ dependencies = [
 
 [[package]]
 name = "heron-domain"
-version = "0.0.16"
+version = "0.0.17"
 dependencies = [
  "serde",
  "serde_json",
@@ -1640,7 +1640,7 @@ dependencies = [
 
 [[package]]
 name = "heron-exec"
-version = "0.0.16"
+version = "0.0.17"
 dependencies = [
  "heron-domain",
  "serde_json",
@@ -1651,7 +1651,7 @@ dependencies = [
 
 [[package]]
 name = "heron-index"
-version = "0.0.16"
+version = "0.0.17"
 dependencies = [
  "heron-domain",
  "tempfile",
@@ -1663,7 +1663,7 @@ dependencies = [
 
 [[package]]
 name = "heron-network"
-version = "0.0.16"
+version = "0.0.17"
 dependencies = [
  "serde",
  "serde_json",
@@ -1672,7 +1672,7 @@ dependencies = [
 
 [[package]]
 name = "heron-store"
-version = "0.0.16"
+version = "0.0.17"
 dependencies = [
  "git2",
  "rusqlite",
@@ -3703,7 +3703,7 @@ dependencies = [
 
 [[package]]
 name = "specta-serde"
-version = "0.0.16"
+version = "0.0.17"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "69fbb7f8846160cc2924352f5a3b199281742ea335b6b4328d886a44d398e417"
 dependencies = [
@@ -3712,7 +3712,7 @@ dependencies = [
 
 [[package]]
 name = "specta-typescript"
-version = "0.0.16"
+version = "0.0.17"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b96519dc9b060d66e50b55ab10fb550bbf56c7576b9c9cca467d580a53cd473d"
 dependencies = [
@@ -3721,7 +3721,7 @@ dependencies = [
 
 [[package]]
 name = "specta-util"
-version = "0.0.16"
+version = "0.0.17"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ed24b868f6dec27caa846d02ea7ba6568fea4676dc7ebf27f2ca407f6b787d05"
 dependencies = [

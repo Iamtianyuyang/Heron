@@ -144,8 +144,22 @@ function selectionBounds(
     return null;
   }
   const { text, segments } = textSegments(container);
-  const start = positionAt(segments, range.startContainer, range.startOffset);
-  const end = positionAt(segments, range.endContainer, range.endOffset);
+  let start = positionAt(segments, range.startContainer, range.startOffset);
+  let end = positionAt(segments, range.endContainer, range.endOffset);
+  // Selections can start or end on an element boundary or inside hidden math.
+  // Snap a missing endpoint to the nearest included text node in the range.
+  if (start === null) {
+    const first = segments.find((segment) => range.intersectsNode(segment.node));
+    start = first ? first.start : null;
+  }
+  if (end === null) {
+    for (let index = segments.length - 1; index >= 0; index -= 1) {
+      if (range.intersectsNode(segments[index].node)) {
+        end = segments[index].end;
+        break;
+      }
+    }
+  }
   if (start === null || end === null || end <= start) {
     return null;
   }
