@@ -125,8 +125,9 @@ with the quote prefilled, the name field focused, type and summary fields, and
 Escape to close; 关联代码 is enabled once a code range is chosen. With a region
 selected it links straight to that region; without one it opens the code-first
 picker (RegionPicker) listing every non-muted region across all documents with
-a label/path filter, and choosing a row creates a confirmed user link from the
-selected code range to that region, including regions from other documents.
+a label/path filter; ArrowUp/ArrowDown move the highlighted row and Enter
+chooses it (or click a row), creating a confirmed user link from the selected
+code range to that region, including regions from other documents.
 An empty project reports that a theory region must be created first. The bar keeps the selection alive (`mousedown.prevent`), hides while
 the region card is open, on document scroll, on Escape, and whenever the
 selection clears. The document header keeps its buttons as the discoverable
@@ -151,7 +152,8 @@ regions, the filter 采样 left only 反向采样, and picking it showed
 `已关联 code/ddpm.py → 反向采样`. `theory/links.yaml` gained a confirmed link
 with `region_id` of 反向采样, `theory/ddpm.md`, `code/ddpm.py` L1–L230, and the
 code chips changed from 7 to 8 段关联 while the footer showed 1 处代码 under
-反向采样. Escape closed a reopened picker.
+反向采样. Escape closed a reopened picker. In a later run, ArrowDown twice plus
+Enter selected 前向加噪与终点近似 with the same persisted link and notice.
 
 ## Candidate suggestions
 
@@ -270,9 +272,10 @@ surfaces the conflict error instead of overwriting; undo history is not
 persisted across restarts.
 
 Verified in the real window: changing a link role from 假设 (assumes) to 实现
-(implements) wrote `role: implements`, and a real Ctrl+Z restored `role:
-assumes`; Ctrl+Z inside the note input left the registry unchanged, and the
-撤销 button performed the same restore.
+(implements) wrote `role: implements`; real Ctrl+Z restored `role: assumes`,
+real Ctrl+Y re-applied `role: implements`, and a further role change made the
+重做 button disappear. Ctrl+Z inside the note input left the registry
+unchanged, and the 撤销 button performed the same restore.
 
 ## Markdown current section
 

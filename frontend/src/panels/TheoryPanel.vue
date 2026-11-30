@@ -95,6 +95,7 @@ const pdfBookmarks = ref<PdfBookmark[]>([]);
 const pdfPage = ref<{ page: number; count: number } | null>(null);
 const tocCurrentId = ref<string | null>(null);
 const undoStack = ref<TheoryLinksView["file"][]>([]);
+const redoStack = ref<TheoryLinksView["file"][]>([]);
 let tocFrame = 0;
 const findOpen = ref(false);
 const findQuery = ref("");
@@ -113,10 +114,27 @@ async function undoLastChange() {
   if (!view || !snapshot || saving.value) {
     return;
   }
+  const current = view.file;
   const ok = await persistFile(view, snapshot, false);
   if (ok) {
     undoStack.value = undoStack.value.slice(0, -1);
+    redoStack.value = pushUndo(redoStack.value, current);
     linkNotice.value = "已撤销上一步改动。";
+  }
+}
+
+async function redoLastChange() {
+  const view = linksView.value;
+  const snapshot = redoStack.value[redoStack.value.length - 1];
+  if (!view || !snapshot || saving.value) {
+    return;
+  }
+  const current = view.file;
+  const ok = await persistFile(view, snapshot, false);
+  if (ok) {
+    redoStack.value = redoStack.value.slice(0, -1);
+    undoStack.value = pushUndo(undoStack.value, current);
+    linkNotice.value = "已重做上一步改动。";
   }
 }
 
@@ -338,6 +356,7 @@ async function persistFile(
     linksView.value = saved;
     if (recordUndo) {
       undoStack.value = pushUndo(undoStack.value, view.file);
+      redoStack.value = [];
     }
     window.dispatchEvent(new Event("heron-links-changed"));
     return true;
@@ -951,7 +970,19 @@ function inEditableTarget(event: KeyboardEvent): boolean {
 function onGlobalKeydown(event: KeyboardEvent) {
   if (!(event.ctrlKey || event.metaKey) || event.altKey) return;
   if (inEditableTarget(event)) return;
-  if (event.key.toLowerCase() === "z" && !event.shiftKey) {
+  if (event.key.toLowerCase() === "z" && event.shiftKey) {
+    if (!redoStack.value.length) return;
+    event.preventDefault();
+    void redoLastChange();
+    return;
+  }
+  if (event.key.toLowerCase() === "y") {
+    if (!redoStack.value.length) return;
+    event.preventDefault();
+    void redoLastChange();
+    return;
+  }
+  if (event.key.toLowerCase() === "z") {
     if (!undoStack.value.length) return;
     event.preventDefault();
     void undoLastChange();
@@ -1477,6 +1508,7 @@ watch(
   () => workspace.state.project?.root,
   () => {
     undoStack.value = [];
+    redoStack.value = [];
     void refreshLinks();
   },
   { immediate: true },
@@ -2386,6 +2418,16 @@ onBeforeUnmount(() => {
           @click="undoLastChange"
         >
           撤销
+        </button>
+        <button
+          v-if="redoStack.length"
+          class="doc-tool"
+          type="button"
+          :disabled="saving"
+          title="重做上一步撤销（Ctrl/Cmd+Shift+Z）"
+          @click="redoLastChange"
+        >
+          重做
         </button>
         <button
           v-if="agent"

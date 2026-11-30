@@ -64,7 +64,8 @@ dialog) in the result table at the end.
       file opens it at the first linked line.
 - [ ] With code selected and no region selected, 关联代码 opens the region
       picker listing all documents; filtering and choosing a region writes a
-      confirmed link and updates the chips; Escape closes the picker.
+      confirmed link and updates the chips; ArrowUp/ArrowDown plus Enter pick a
+      row; Escape closes the picker.
 - [ ] Select a region chip: 编辑 reopens the card with its stored kind, label,
       summary, and quote; saving updates the chip and `links.yaml`. 删除 asks
       for a second click, then removes the region and its links together.
@@ -129,8 +130,9 @@ dialog) in the result table at the end.
 - [ ] A 备注 edited in 全部关联 persists to `theory/links.yaml` and appears in
       复制对齐摘要.
 - [ ] Change a link role, then Ctrl+Z with focus outside the note field and
-      code editor: the previous role returns with 已撤销上一步改动; inside the
-      note field Ctrl+Z stays local; the 撤销 button restores it too.
+      code editor: the previous role returns with 已撤销上一步改动; Ctrl+Y (and
+      Ctrl+Shift+Z) re-applies it with 已重做上一步改动; a new edit hides 重做;
+      inside the note field Ctrl+Z stays local; the 撤销 button restores it too.
 - [ ] 加证据 on a link stores an `evidence` entry (schema upgrades to 2), shows
       a file chip, and the × removes it; 复制对齐摘要 lists the evidence path.
 - [ ] Clicking a png/jpg/webp evidence chip opens the image preview; Escape or

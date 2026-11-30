@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 
 export interface PickerRegion {
   id: string;
@@ -11,6 +11,7 @@ const props = defineProps<{ regions: PickerRegion[] }>();
 const emit = defineEmits<{ close: []; select: [id: string] }>();
 const query = ref("");
 const input = ref<HTMLInputElement | null>(null);
+const activeIndex = ref(0);
 
 const filtered = computed(() => {
   const needle = query.value.trim().toLocaleLowerCase();
@@ -23,6 +24,30 @@ const filtered = computed(() => {
       region.path.toLocaleLowerCase().includes(needle),
   );
 });
+
+watch(query, () => {
+  activeIndex.value = 0;
+});
+
+watch(filtered, (rows) => {
+  activeIndex.value = Math.min(activeIndex.value, Math.max(0, rows.length - 1));
+});
+
+function onInputKeydown(event: KeyboardEvent) {
+  if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+    event.preventDefault();
+    const step = event.key === "ArrowDown" ? 1 : -1;
+    const count = filtered.value.length;
+    if (!count) return;
+    activeIndex.value = Math.min(Math.max(activeIndex.value + step, 0), count - 1);
+    return;
+  }
+  if (event.key === "Enter") {
+    event.preventDefault();
+    const row = filtered.value[activeIndex.value];
+    if (row) emit("select", row.id);
+  }
+}
 
 function onKeydown(event: KeyboardEvent) {
   if (event.key === "Escape") {
@@ -70,16 +95,19 @@ onBeforeUnmount(() => {
             type="search"
             placeholder="筛选区域名称或文档"
             aria-label="筛选原理区域"
+            @keydown="onInputKeydown"
           />
           <p v-if="!filtered.length" class="region-pick-empty">
             {{ regions.length ? "没有匹配的区域。" : "还没有原理区域；先在论文中建立区域。" }}
           </p>
           <ul v-else class="region-pick-list">
-            <li v-for="region in filtered" :key="region.id">
+            <li v-for="(region, index) in filtered" :key="region.id">
               <button
                 class="region-pick-row"
+                :class="{ 'is-active': index === activeIndex }"
                 type="button"
                 :title="`${region.path} · ${region.label}`"
+                @mousemove="activeIndex = index"
                 @click="emit('select', region.id)"
               >
                 <span class="region-pick-label">{{ region.label }}</span>
@@ -204,6 +232,7 @@ onBeforeUnmount(() => {
 }
 
 .region-pick-row:hover,
+.region-pick-row.is-active,
 .region-pick-row:focus-visible {
   background: var(--accent-soft);
 }

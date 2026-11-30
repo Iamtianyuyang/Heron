@@ -33,6 +33,15 @@ describe("RegionPicker", () => {
     expect(wrapper.emitted("select")?.[0]).toEqual(["reg_other"]);
   });
 
+  it("moves the active row with arrows and selects with Enter", async () => {
+    const wrapper = mountPicker();
+    const input = wrapper.find("input");
+    await input.trigger("keydown", { key: "ArrowDown" });
+    expect(wrapper.findAll(".region-pick-row")[1].classes()).toContain("is-active");
+    await input.trigger("keydown", { key: "Enter" });
+    expect(wrapper.emitted("select")?.[0]).toEqual(["reg_sample"]);
+  });
+
   it("explains an empty project and closes on Escape", async () => {
     const wrapper = mountPicker([]);
     expect(wrapper.text()).toContain("还没有原理区域");
