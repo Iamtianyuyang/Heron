@@ -250,7 +250,9 @@ removed the indicator and restored the heading list.
 Ctrl/Cmd+F or the toolbar's 查找 opens a find bar over the rendered document.
 `findTextRanges` in [`theoryAnchors.ts`](../../frontend/src/lib/theoryAnchors.ts)
 walks the same visible text nodes as quote resolution (hidden math excluded),
-matches case-insensitively across element boundaries, and stops at 200 ranges.
+matches case-insensitively across element boundaries with whitespace runs
+folded (line breaks and non-breaking spaces included), and stops at 200
+ranges.
 The current match is highlighted with a DOM selection and centered; Enter and
 Shift+Enter cycle with wraparound, and Escape closes the bar and clears the
 selection. The shortcut is ignored inside Monaco, inputs, and contenteditable
@@ -262,7 +264,9 @@ Verified on Linux/WebKitGTK: in *Attention Is All You Need*, "self-attention"
 reported `1 / 24` with the matched text selected, Enter showed `2 / 24`, and
 Shift+Enter returned to `1 / 24`; Escape closed the bar and cleared the
 selection. In the Markdown document, "Adam" reported `1 / 2` with the match
-selected. Ctrl+F dispatched from an input left the bar closed.
+selected. Ctrl+F dispatched from an input left the bar closed. Searching
+"attention is all you need" matched the two-line title as `1 / 1` with
+`Attention Is All You Need` selected.
 
 ## Exporting the alignment
 

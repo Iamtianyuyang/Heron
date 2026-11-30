@@ -19,6 +19,17 @@ describe("findTextRanges", () => {
     ]);
   });
 
+  it("matches phrases across line breaks and non-breaking spaces", () => {
+    const root = container(
+      "<p>Attention\n<span>is\u00a0all</span> you\n need.</p>",
+    );
+    const ranges = findTextRanges(root, "attention is all you need");
+    expect(ranges).toHaveLength(1);
+    expect(ranges[0].toString().replace(/\s+/g, " ")).toBe(
+      "Attention is all you need",
+    );
+  });
+
   it("skips hidden math, ignores blank queries, and respects the limit", () => {
     const root = container(
       '<p>loss <span class="katex-mathml">loss</span> loss loss</p>',

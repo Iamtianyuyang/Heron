@@ -261,30 +261,59 @@ export function resolveQuote(
   };
 }
 
+/** Lowercase and fold whitespace runs to one space, keeping source offsets. */
+function foldWhitespace(text: string): { text: string; map: number[] } {
+  let folded = "";
+  const map: number[] = [];
+  let pending = -1;
+  for (let index = 0; index < text.length; index += 1) {
+    const char = text[index];
+    if (/\s/.test(char)) {
+      if (pending < 0 && folded) {
+        pending = index;
+      }
+      continue;
+    }
+    if (pending >= 0) {
+      map.push(pending);
+      folded += " ";
+      pending = -1;
+    }
+    map.push(index);
+    folded += char.toLocaleLowerCase();
+  }
+  return { text: folded, map };
+}
+
 /**
  * Case-insensitive occurrences of a query across the container's visible text,
  * returned as DOM ranges in reading order. Walks the same text nodes as quote
- * resolution, so matches can cross element boundaries inside PDF text layers.
+ * resolution, so matches can cross element boundaries inside PDF text layers,
+ * and folds whitespace runs so a phrase spanning a PDF line break still matches.
  */
 export function findTextRanges(
   root: HTMLElement,
   query: string,
   limit = 200,
 ): Range[] {
-  const needle = query.trim().toLocaleLowerCase();
+  const needle = foldWhitespace(query).text;
   if (!needle) {
     return [];
   }
   const { text, segments } = textSegments(root);
-  const haystack = text.toLocaleLowerCase();
+  const haystack = foldWhitespace(text);
   const ranges: Range[] = [];
   let from = 0;
   while (ranges.length < limit) {
-    const at = haystack.indexOf(needle, from);
+    const at = haystack.text.indexOf(needle, from);
     if (at === -1) {
       break;
     }
-    const range = rangeAt(segments, at, at + needle.length);
+    const last = at + needle.length - 1;
+    if (last >= haystack.map.length) {
+      break;
+    }
+    const range = rangeAt(segments, haystack.map[at], haystack.map[last] + 1);
     if (range) {
       ranges.push(range);
     }
