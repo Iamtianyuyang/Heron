@@ -2,6 +2,12 @@
 import { computed, inject, nextTick, ref, watch } from "vue";
 import { NavigationKey } from "../../composables/useNavigation";
 import { WorkspaceKey } from "../../composables/useWorkspace";
+import ContextMenu, {
+  type ContextMenuEntry,
+  type ContextMenuState,
+} from "../../components/ContextMenu.vue";
+import { BridgeKey } from "../../lib/bridge";
+import { errorMessage } from "../../lib/errors";
 import { basename, extensionOf, isTextPath } from "../../lib/files";
 import ExplorerIcon from "./ExplorerIcon.vue";
 import {
@@ -21,6 +27,7 @@ import {
 
 const workspace = inject(WorkspaceKey)!;
 const navigation = inject(NavigationKey)!;
+const bridge = inject(BridgeKey)!;
 const state = workspace.state;
 
 const query = ref("");
@@ -29,6 +36,7 @@ const activePath = ref<string | null>(null);
 const notice = ref<string | null>(null);
 const treeEl = ref<HTMLElement | null>(null);
 const searchInput = ref<HTMLInputElement | null>(null);
+const contextMenu = ref<ContextMenuState | null>(null);
 let treeRoot: string | null = null;
 
 const skeletonWidths = ["68%", "54%", "61%", "42%", "57%", "48%", "63%"];
@@ -99,6 +107,7 @@ const failure = computed(() => {
   }
   return null;
 });
+const refreshing = computed(() => state.treeLoading || state.busy);
 const footText = computed(() => {
   if (notice.value) {
     return notice.value;
@@ -193,6 +202,256 @@ function openFile(path: string) {
   }
 }
 
+function pointerAnchor(event: MouseEvent): { x: number; y: number } {
+  return { x: event.clientX, y: event.clientY };
+}
+
+function elementAnchor(element: HTMLElement): { x: number; y: number } {
+  const bounds = element.getBoundingClientRect();
+  return { x: bounds.left, y: bounds.bottom };
+}
+
+async function copyProjectPath(path: string): Promise<void> {
+  const copy = bridge.copyText;
+  if (!copy) {
+    notice.value = "当前环境不支持复制项目路径";
+    return;
+  }
+  try {
+    await copy(path);
+    notice.value = `已复制项目路径：${path}`;
+  } catch (cause) {
+    notice.value = `复制失败：${errorMessage(cause)}`;
+  }
+}
+
+function refreshProject(root: string | null): void {
+  if (state.project?.root !== root) {
+    return;
+  }
+  retry();
+}
+
+function setDirectoryExpanded(path: string, open: boolean): void {
+  const next = new Set(expanded.value);
+  if (open) {
+    next.add(path);
+  } else {
+    next.delete(path);
+  }
+  expanded.value = next;
+}
+
+function openFileContextMenu(
+  row: ExplorerRow,
+  anchor: { x: number; y: number },
+  returnFocus: HTMLElement | null,
+): void {
+  const path = row.path;
+  const name = row.name;
+  const canOpen = row.previewable || extensionOf(path) === "pdf";
+  const canCopy = Boolean(bridge.copyText);
+  const items: ContextMenuEntry[] = [
+    {
+      id: `open:${path}`,
+      label: "打开",
+      shortcut: "Enter",
+      disabledReason: canOpen
+        ? undefined
+        : `${name} 不是可预览的文本文件`,
+      select: () => openFile(path),
+    },
+    { kind: "separator", id: `separator:${path}:open` },
+    {
+      id: `copy-path:${path}`,
+      label: "复制项目路径",
+      disabledReason: canCopy ? undefined : "当前环境不支持复制项目路径",
+      select: () => copyProjectPath(path),
+    },
+  ];
+  contextMenu.value = {
+    anchor,
+    items,
+    returnFocus,
+    ariaLabel: `${name} 的操作`,
+  };
+}
+
+function openDirectoryContextMenu(
+  row: ExplorerRow,
+  anchor: { x: number; y: number },
+  returnFocus: HTMLElement | null,
+): void {
+  const path = row.path;
+  const name = row.name;
+  const wasExpanded = expanded.value.has(path);
+  const searching = Boolean(trimmedQuery.value);
+  const targetOpen = searching ? true : !wasExpanded;
+  const root = state.project?.root ?? null;
+  const refreshReason = refreshing.value ? "正在读取项目资源" : undefined;
+  const items: ContextMenuEntry[] = [
+    {
+      id: `toggle:${path}`,
+      label: searching ? "展开" : wasExpanded ? "收起" : "展开",
+      shortcut: searching ? undefined : wasExpanded ? "←" : "→",
+      select: () => {
+        if (searching) {
+          query.value = "";
+          expandPath(path);
+          focusPath(path);
+          return;
+        }
+        setDirectoryExpanded(path, targetOpen);
+      },
+    },
+    {
+      id: `copy-path:${path}`,
+      label: "复制路径",
+      disabledReason: bridge.copyText
+        ? undefined
+        : "当前环境不支持复制项目路径",
+      select: () => copyProjectPath(path),
+    },
+    { kind: "separator", id: `separator:${path}:refresh` },
+    {
+      id: `refresh:${path}`,
+      label: "刷新",
+      disabledReason: refreshReason,
+      select: () => refreshProject(root),
+    },
+  ];
+  contextMenu.value = {
+    anchor,
+    items,
+    returnFocus,
+    ariaLabel: `${name} 的操作`,
+  };
+}
+
+function openRowContextMenu(
+  row: ExplorerRow,
+  anchor: { x: number; y: number },
+  returnFocus: HTMLElement | null,
+): void {
+  activePath.value = row.path;
+  returnFocus?.focus();
+  if (row.kind === "dir") {
+    openDirectoryContextMenu(row, anchor, returnFocus);
+  } else {
+    openFileContextMenu(row, anchor, returnFocus);
+  }
+}
+
+function openBlankContextMenu(
+  anchor: { x: number; y: number },
+  returnFocus: HTMLElement | null,
+): void {
+  const root = state.project?.root ?? null;
+  const loading = refreshing.value;
+  const noResults = Boolean(trimmedQuery.value) && rows.value.length === 0;
+  const failed = !state.tree && Boolean(state.error);
+  const items: ContextMenuEntry[] = [];
+
+  if (!loading) {
+    if (noResults) {
+      items.push(
+        {
+          id: "clear-search",
+          label: "清除搜索",
+          select: clearSearch,
+        },
+        { kind: "separator", id: "separator:blank:search" },
+      );
+    }
+    items.push({
+      id: "refresh-project",
+      label: failed ? "重试" : "刷新",
+      select: () => refreshProject(root),
+    });
+  } else {
+    items.push({
+      id: "refresh-project",
+      label: "刷新",
+      disabledReason: "正在读取项目资源",
+      select: () => refreshProject(root),
+    });
+  }
+
+  contextMenu.value = {
+    anchor,
+    items,
+    returnFocus,
+    ariaLabel: "项目资源操作",
+  };
+}
+
+function onTreeContextMenu(event: MouseEvent): void {
+  const target = event.target;
+  const rowElement =
+    target instanceof Element
+      ? target.closest<HTMLElement>(".explorer-row")
+      : null;
+  if (rowElement) {
+    const index = Number(rowElement.dataset.index);
+    const row = rows.value[index];
+    if (row?.selectable) {
+      openRowContextMenu(row, pointerAnchor(event), rowElement);
+      return;
+    }
+  }
+  openBlankContextMenu(pointerAnchor(event), searchInput.value);
+}
+
+function onBlankContextMenu(event: MouseEvent): void {
+  openBlankContextMenu(pointerAnchor(event), searchInput.value);
+}
+
+function isContextMenuKey(event: KeyboardEvent): boolean {
+  return (
+    event.key === "ContextMenu" ||
+    (event.shiftKey && event.key === "F10")
+  );
+}
+
+function activeRowElement(): HTMLElement | null {
+  if (activeIndex.value < 0) {
+    return null;
+  }
+  return (
+    treeEl.value?.querySelector<HTMLElement>(
+      `[data-index="${activeIndex.value}"]`,
+    ) ?? null
+  );
+}
+
+function onPanelKeydown(event: KeyboardEvent): void {
+  if (!isContextMenuKey(event) || event.defaultPrevented) {
+    return;
+  }
+  const target = event.target;
+  if (
+    target instanceof Element &&
+    target.closest("input, textarea, [contenteditable=true]")
+  ) {
+    return;
+  }
+  event.preventDefault();
+  const row = activeRow.value;
+  const rowElement = activeRowElement();
+  if (row && rowElement) {
+    openRowContextMenu(row, elementAnchor(rowElement), rowElement);
+    return;
+  }
+  const anchorElement =
+    treeEl.value ??
+    (event.currentTarget instanceof HTMLElement
+      ? event.currentTarget
+      : null);
+  if (anchorElement) {
+    openBlankContextMenu(elementAnchor(anchorElement), searchInput.value);
+  }
+}
+
 function activateRow(row: ExplorerRow) {
   if (!row.selectable) {
     return;
@@ -213,6 +472,17 @@ function activateRow(row: ExplorerRow) {
 }
 
 function onTreeKeydown(event: KeyboardEvent) {
+  if (isContextMenuKey(event)) {
+    event.preventDefault();
+    const row = activeRow.value;
+    const rowElement = activeRowElement();
+    if (row && rowElement) {
+      openRowContextMenu(row, elementAnchor(rowElement), rowElement);
+    } else if (treeEl.value) {
+      openBlankContextMenu(elementAnchor(treeEl.value), searchInput.value);
+    }
+    return;
+  }
   const index = activeIndex.value;
   const row = activeRow.value;
   if (index < 0 || !row) {
@@ -321,10 +591,17 @@ watch(rows, (next) => {
 watch(trimmedQuery, () => {
   notice.value = null;
 });
+
+watch(
+  () => [state.project?.root ?? null, state.tree] as const,
+  () => {
+    contextMenu.value = null;
+  },
+);
 </script>
 
 <template>
-  <div class="panel explorer-panel">
+  <div class="panel explorer-panel" @keydown="onPanelKeydown">
     <div class="explorer-toolbar">
       <div class="explorer-search">
         <svg
@@ -386,6 +663,7 @@ watch(trimmedQuery, () => {
       v-if="state.treeLoading && !state.tree"
       class="explorer-skeleton"
       role="status"
+      @contextmenu.prevent="onBlankContextMenu"
     >
       <span class="sr-only">正在读取项目资源…</span>
       <span
@@ -400,6 +678,7 @@ watch(trimmedQuery, () => {
       v-else-if="!state.tree && state.error"
       class="explorer-message is-error"
       role="alert"
+      @contextmenu.prevent="onBlankContextMenu"
     >
       <p>{{ state.error }}</p>
       <button class="secondary-button" type="button" @click="retry">
@@ -407,11 +686,19 @@ watch(trimmedQuery, () => {
       </button>
     </div>
 
-    <p v-else-if="!state.tree" class="explorer-message">
+    <p
+      v-else-if="!state.tree"
+      class="explorer-message"
+      @contextmenu.prevent="onBlankContextMenu"
+    >
       项目资源尚未加载。
     </p>
 
-    <p v-else-if="nodes.length === 0" class="explorer-message">
+    <p
+      v-else-if="nodes.length === 0"
+      class="explorer-message"
+      @contextmenu.prevent="onBlankContextMenu"
+    >
       项目中没有可显示的文件或目录。
     </p>
 
@@ -419,6 +706,7 @@ watch(trimmedQuery, () => {
       v-else-if="trimmedQuery && rows.length === 0"
       class="explorer-message"
       role="status"
+      @contextmenu.prevent="onBlankContextMenu"
     >
       没有匹配“{{ trimmedQuery }}”的文件或目录。
     </p>
@@ -431,6 +719,7 @@ watch(trimmedQuery, () => {
       :aria-label="treeLabel"
       :aria-busy="state.treeLoading"
       @keydown="onTreeKeydown"
+      @contextmenu.prevent="onTreeContextMenu"
     >
       <template v-for="(row, index) in rows" :key="row.key">
         <div
@@ -497,6 +786,12 @@ watch(trimmedQuery, () => {
       {{ footText }}
     </p>
   </div>
+
+  <ContextMenu
+    v-if="contextMenu"
+    :state="contextMenu"
+    @close="contextMenu = null"
+  />
 </template>
 
 <style scoped>
