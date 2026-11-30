@@ -42,6 +42,8 @@ dialog) in the result table at the end.
 ## 2. Theory reading (Markdown)
 
 - [ ] KaTeX blocks render and scroll horizontally on overflow.
+- [ ] Reopen the app on a project: the last theory document opens; a Markdown
+      document restores its reading offset, while PDFs start at the top.
 - [ ] Ctrl+F and 查找 open the find bar; all matches are tinted, the current
       one is selected and centered, counts cycle with Enter/Shift+Enter, and
       Escape closes and clears the tints. Inside the code editor Ctrl+F stays

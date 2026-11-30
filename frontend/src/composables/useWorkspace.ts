@@ -1,6 +1,7 @@
 import { reactive, type InjectionKey } from "vue";
 import { readEditorTabs, writeEditorTabs } from "../lib/editorSession";
 import { errorMessage } from "../lib/errors";
+import { readTheoryPath, rememberTheoryPath } from "../lib/theorySession";
 import { isTextPath } from "../lib/files";
 import type {
   Bridge,
@@ -219,6 +220,7 @@ export function useWorkspace(bridge: Bridge): WorkspaceApi {
 
   async function loadTheory(path: string) {
     state.theoryPath = path;
+    rememberTheoryPath(state.project?.root ?? null, path);
     state.theoryLoading = true;
     state.theoryError = null;
     try {
@@ -265,7 +267,10 @@ export function useWorkspace(bridge: Bridge): WorkspaceApi {
       const theory = theoryFiles(tree);
       const experiments = experimentFiles(tree);
       const defaultCode = chooseDefault(code, "code/ddpm.py");
-      const defaultTheory = chooseDefault(theory, "theory/ddpm.md");
+      const defaultTheory = chooseDefault(
+        theory,
+        readTheoryPath(project.root) ?? "theory/ddpm.md",
+      );
       const defaultExperiment = chooseDefault(
         experiments,
         "experiments/README.md",

@@ -47,6 +47,7 @@ import { errorMessage } from "../lib/errors";
 import { basename } from "../lib/files";
 import { monaco } from "../lib/monaco";
 import { currentHeadingId } from "../lib/tocCurrent";
+import { readTheoryScroll, rememberTheoryScroll } from "../lib/theorySession";
 import { descendantIds, regionEntries } from "../lib/regionTree";
 import { pushUndo } from "../lib/undoHistory";
 import type { PdfBookmark } from "../lib/pdfBookmarks";
@@ -2047,12 +2048,23 @@ function memoryKey(path: string): string {
   return `${workspace.state.project?.root ?? ""}::${path}`;
 }
 
+let scrollStoreTimer = 0;
+
 function saveScroll() {
   selectionBar.value = null;
   if (suppressSave || !currentKey || !scrollEl.value) {
     return;
   }
-  scrollMemory.set(currentKey, scrollEl.value.scrollTop);
+  const top = scrollEl.value.scrollTop;
+  const key = currentKey;
+  scrollMemory.set(key, top);
+  // Only Markdown restores to a pixel offset after a restart; PDF pages are
+  // rebuilt asynchronously, so their position stays session-only.
+  if (workspace.state.theoryFile?.path !== workspace.state.theoryPath) {
+    return;
+  }
+  window.clearTimeout(scrollStoreTimer);
+  scrollStoreTimer = window.setTimeout(() => rememberTheoryScroll(key, top), 400);
 }
 
 function scrollToAnchor(anchor: string): boolean {
@@ -2155,6 +2167,14 @@ async function applyPendingScroll() {
   suppressSave = false;
 }
 
+function sessionScroll(key: string | null, path: string | null): number | null {
+  if (!key) return null;
+  const remembered = scrollMemory.get(key);
+  if (remembered !== undefined) return remembered;
+  if (!path || path.toLowerCase().endsWith(".pdf")) return null;
+  return readTheoryScroll(key);
+}
+
 function beginPathChange(nextPath: string | null) {
   const nextKey = nextPath ? memoryKey(nextPath) : null;
   if (nextKey === currentKey) {
@@ -2170,7 +2190,7 @@ function beginPathChange(nextPath: string | null) {
     pendingAnchorPath = null;
   }
   if (!pendingAnchor && nextKey) {
-    pendingRestore = scrollMemory.get(nextKey) ?? 0;
+    pendingRestore = sessionScroll(nextKey, nextPath) ?? 0;
   } else if (!nextKey) {
     pendingRestore = null;
   }
@@ -2354,7 +2374,7 @@ onActivated(() => {
   suppressSave = true;
   pendingAnchor = null;
   pendingAnchorPath = null;
-  pendingRestore = scrollMemory.get(currentKey) ?? 0;
+  pendingRestore = sessionScroll(currentKey, workspace.state.theoryPath) ?? 0;
   void applyPendingScroll();
 });
 
@@ -2387,6 +2407,7 @@ onBeforeUnmount(() => {
   window.removeEventListener("heron-focus-region", onFocusRegion);
   window.removeEventListener("keydown", onGlobalKeydown);
   window.clearTimeout(findTimer);
+  window.clearTimeout(scrollStoreTimer);
   clearFindHighlights();
   if (tocFrame) {
     window.cancelAnimationFrame(tocFrame);

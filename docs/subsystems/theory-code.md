@@ -310,6 +310,24 @@ real Ctrl+Y re-applied `role: implements`, and a further role change made the
 重做 button disappear. Ctrl+Z inside the note input left the registry
 unchanged, and the 撤销 button performed the same restore.
 
+## Reading continuity across restarts
+
+The last opened theory document is remembered per project root, and Markdown
+scroll offsets are stored for each `project::document` key in localStorage
+through [theorySession.ts](../../frontend/src/lib/theorySession.ts). Opening a
+project restores that document and switching to it restores the offset; PDFs
+keep their position only for the session because pages and text layers are
+rebuilt asynchronously. Missing or invalid values are ignored, and blocked
+storage silently falls back to the session-only behavior. The store is
+debounced by 400ms and captures its key when scheduled, so switching
+documents cannot write one document's offset under another.
+
+Verified on the isolated window: scrolling the DDPM Markdown to Sampling
+(983px) and switching to `papers/attention.pdf` stored only the Markdown
+offset; after a full restart the project reopened `papers/attention.pdf`, and
+switching to `theory/ddpm.md` restored scrollTop 983 with no PDF offset key
+written.
+
 ## Markdown current section
 
 The Markdown 目录 highlights the section containing the reading position. On
