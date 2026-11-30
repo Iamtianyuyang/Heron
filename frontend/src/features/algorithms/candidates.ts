@@ -53,6 +53,19 @@ function scoreTerms(terms: Set<string>, text: string, weight: number) {
   return { score: hits.length * weight, hits };
 }
 
+function isTestPath(path: string): boolean {
+  const lower = path.toLowerCase();
+  if (/\/(tests?|__tests__)\//.test(lower)) {
+    return true;
+  }
+  const name = lower.split("/").pop() ?? "";
+  return (
+    /^test_.*\.py$/.test(name) ||
+    /_test\.py$/.test(name) ||
+    /\.(test|spec)\./.test(name)
+  );
+}
+
 /**
  * Rank code interfaces that plausibly implement a theory selection, using
  * name, docstring, and file-path overlap. Deterministic and explainable: the
@@ -70,16 +83,22 @@ export function suggestCodeCandidates(
   }
   const candidates: CodeCandidate[] = [];
   for (const file of files) {
+    if (isTestPath(file.path)) {
+      continue;
+    }
     const pathHit = scoreTerms(terms, file.path, 2);
     const moduleHit = scoreTerms(terms, file.module.doc, 1);
     for (const item of file.module.interfaces) {
       if (!item.isPublic) {
         continue;
       }
-      const nameHit = scoreTerms(terms, item.name, 3);
+      const nameHit = scoreTerms(terms, item.name, 2);
       const docHit = scoreTerms(terms, `${item.signature} ${item.doc}`, 1);
+      const docTerms = new Set([...docHit.hits, ...moduleHit.hits]);
+      // Multiple docstring terms make a passage-shaped match, not a name echo.
+      const coverage = docTerms.size >= 3 ? 2 : 0;
       const score =
-        nameHit.score + docHit.score + pathHit.score + moduleHit.score;
+        nameHit.score + docHit.score + pathHit.score + moduleHit.score + coverage;
       if (score === 0) {
         continue;
       }

@@ -78,6 +78,44 @@ describe("suggestCodeCandidates", () => {
     expect(suggestCodeCandidates("ε = 1 − ᾱ", files)).toEqual([]);
   });
 
+  it("excludes test files from implementation candidates", () => {
+    const tests = parsePythonModule(
+      [
+        "def forward_process_adds_gaussian_noise():",
+        '    """Forward process test."""',
+        "    pass",
+      ].join("\n"),
+    );
+    const candidates = suggestCodeCandidates(
+      "forward process adds gaussian noise",
+      [...files, { path: "code/tests/test_diffusion.py", module: tests }],
+    );
+    expect(candidates.some((item) => item.path.includes("tests/"))).toBe(
+      false,
+    );
+  });
+
+  it("prefers a passage-shaped docstring match over a single name term", () => {
+    const named = parsePythonModule(
+      ["def process(x):", '    """Run."""', "    return x"].join("\n"),
+    );
+    const passage = parsePythonModule(
+      [
+        "def run_pipeline(x):",
+        '    """The forward process adds gaussian noise to each sample."""',
+        "    return x",
+      ].join("\n"),
+    );
+    const candidates = suggestCodeCandidates(
+      "The forward process adds Gaussian noise to each sample",
+      [
+        { path: "code/named.py", module: named },
+        { path: "code/passage.py", module: passage },
+      ],
+    );
+    expect(candidates[0].symbol).toBe("run_pipeline");
+  });
+
   it("honors the limit and orders deterministically", () => {
     const selection = "noise schedule reverse transitions training denoising";
     const top = suggestCodeCandidates(selection, files, 1);

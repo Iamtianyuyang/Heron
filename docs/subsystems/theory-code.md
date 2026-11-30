@@ -59,10 +59,13 @@ confirms them.
 
 `suggestCodeCandidates` ([candidates.ts](../../frontend/src/features/algorithms/candidates.ts))
 ranks public Python interfaces for a theory selection using explainable term
-overlap: name matches weigh 3, file-path matches 2, signature/docstring matches
-1. Stopwords and words shorter than three letters are dropped, CJK-only
-selections return no candidates rather than weak guesses, and every candidate
-carries the overlapping terms as its reason. The engine is tested
+overlap: name matches weigh 2, file-path matches 2, signature/docstring matches
+1, and a docstring that shares at least three distinct terms earns a +2
+passage bonus so a name echo cannot outrank a paragraph-level match. Test files
+are excluded (they belong to validation, not implementation), stopwords and
+words shorter than three letters are dropped, CJK-only selections return no
+candidates rather than weak guesses, and every candidate carries the
+overlapping terms as its reason. The engine is tested
 (`candidates.spec.ts`); the UI wiring follows the floating creation bar and
 review drawer so suggestions appear next to the user's selection, never as
 auto-confirmed links.
