@@ -178,3 +178,19 @@ Heron does not yet have a merged-work review loop. This file records corrections
 **Why:** The lock only exists to protect concurrent writers. A hardcoded `true` turns a crash or a killed window into a project that can never be opened again without manually deleting `.heron.lock`, and the error text asks the user to do exactly that.
 
 **Evidence:** On 2026-11-30 the Linux desktop instance was killed during a PDF check and the restarted app refused to reopen the project (`项目已被锁定：机器 unknown，进程 68268`). `process_is_running` was `#[cfg(not(windows))] { true }`. It now reads `/proc/<pid>/comm` on Linux and compares it with `/proc/self/comm`, with a regression test that takes over a dead process's lock.
+
+## Drive the desktop UI through its own controls
+
+**Rule:** To verify a window flow, click what the user clicks (a recent-project row, 打开, a menu item) instead of invoking the command behind it. When a script clicks by coordinate, recompute the rect after every layout change that click causes, such as a selection bar or a menu.
+
+**Why:** A command can return success while the window never updates, because the frontend applies the result only inside its own handler. A raw invoke then reports "ok" on an unchanged screen, and a stale coordinate lands outside the target after the layout shifts, so both look like broken features when they are not.
+
+**Evidence:** On 2026-11-30 a CDP check called `open_project_at` for `tmp/dev/e2e-import-pPvpMr`, printed "ok", and found no `.explorer-row`; clicking the same project's recent-project button opened it and the tree appeared. A theory-menu attempt right-clicked at coordinates captured before the selection bar appeared and saw nothing; recomputing from `selection.getRangeAt(0)` after the bar rendered opened 复制/建区域/关联代码 in the real window.
+
+## Read a merged document, not only its diff
+
+**Rule:** After merging text documents, read the merged result. A clean merge can interleave two bullets into one broken sentence.
+
+**Why:** Line-based merges do not know that two edits touch the same sentence, so Git reports no conflict while the page no longer reads as instructions. The next reader then follows a bullet that starts one instruction and ends another.
+
+**Evidence:** On 2026-11-30 `docs/windows-checklist.md:73-80` had the 复核/恢复/删除 bullet spliced into the middle of the 总览 bullet ("…region, link, and" then "When muted or region-less links exist…" then "evidence counts…"), left by an earlier merge of the alignment-overview review tab. The two bullets were split apart again.

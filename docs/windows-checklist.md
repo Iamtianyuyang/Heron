@@ -47,6 +47,12 @@ dialog) in the result table at the end.
       collapses theory, then restores from the strip; double-click resets.
       Double-click fallback: if `dblclick` is not synthesized under WebView2
       touchpads, note it; keyboard paths must still pass.
+- [ ] Right-click a file, a folder, and the tree background in 项目资源: the file
+      menu offers 打开 and 复制项目路径, the folder menu offers 展开/收起, 复制路径,
+      and 刷新, and the background menu offers 刷新 (清除搜索 while a search is
+      active, 重试 after a load failure). ArrowUp/Down move, Enter runs an item,
+      Escape closes and returns focus to the tree; the menu stays inside the
+      window near the edges and scrolls with the tree.
 
 ## 2. Theory reading (Markdown)
 
@@ -63,6 +69,10 @@ dialog) in the result table at the end.
       scrolling, and jumps; per-document scroll restores on return.
 - [ ] 区域 menu opens with click/Enter/Arrow, ArrowUp/Down wrap, Home/End,
       Esc returns focus to the trigger; selecting an entry marks the region.
+- [ ] Select theory text and right-click inside the selection: the 选区操作 menu
+      opens with 复制, 建区域, and 关联代码 (问原理 appears once an Agent is
+      configured); Escape closes it, focus returns to the reader, and the
+      selection is restored so 建区域 still pre-fills the quote.
 - [ ] Select text → floating bar appears at the selection; 建区域 opens the
       inline card with the quote prefilled and the name focused; Esc closes.
 - [ ] Region swatch opens the eight-color picker; picking a color updates the
@@ -71,13 +81,13 @@ dialog) in the result table at the end.
 - [ ] The 区域 title counts bound and unbound regions; 下一个未绑定 selects the
       next unbound region and scrolls to its quote.
 - [ ] 总览 opens a project-wide dialog with document, region, link, and
-      When muted or region-less links exist, 复核 lists them with badges and
-      opens the document on click; 恢复 unmutes a row and a two-step 删除 removes
-      a region-less link.
       evidence counts; a region row jumps to its document and quote, a document
       row switches documents, and Escape closes it. The 代码 tab lists code files
       with link/region counts and 未关联 for uncovered files; clicking a linked
       file opens it at the first linked line.
+- [ ] When muted or region-less links exist, 复核 lists them with badges and
+      opens the document on click; 恢复 unmutes a row and a two-step 删除 removes
+      a region-less link.
 - [ ] With code selected and no region selected, 关联代码 opens the region
       picker listing all documents; filtering and choosing a region writes a
       confirmed link and updates the chips; ArrowUp/ArrowDown plus Enter pick a
