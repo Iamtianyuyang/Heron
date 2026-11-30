@@ -48,9 +48,9 @@ Right-clicking a file, a directory, or empty space opens the shared
 directories expand/collapse, copy, and refresh; blank areas clear a failed
 search or refresh, and an initial load exposes only a disabled refresh item.
 `Shift+F10` and the Menu key open the active row's menu from its bounding
-rectangle. Menus close on Escape, Tab, outside pointerdown, scroll, resize, or
-window blur, and action closures capture the row and project root they were
-opened with.
+rectangle. Menus close on Escape, Tab, outside pointerdown, external focus,
+outside scroll, resize, or window blur, and action closures capture the row and
+project root they were opened with.
 
 ## Algorithm tab
 

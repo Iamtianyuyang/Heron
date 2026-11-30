@@ -161,9 +161,8 @@ function onKeydown(event: KeyboardEvent): void {
       close(true);
       return;
     case "Tab":
-      event.preventDefault();
       event.stopPropagation();
-      close(true);
+      close(false);
       return;
     case "ArrowDown":
       event.preventDefault();
@@ -199,7 +198,19 @@ function onPointerDown(event: PointerEvent): void {
   close(false);
 }
 
-function onScroll(): void {
+function onFocusIn(event: FocusEvent): void {
+  const target = event.target as Node | null;
+  if (menuEl.value?.contains(target)) {
+    return;
+  }
+  close(false);
+}
+
+function onScroll(event: Event): void {
+  const target = event.target;
+  if (target instanceof Node && menuEl.value?.contains(target)) {
+    return;
+  }
   close(false);
 }
 
@@ -226,6 +237,7 @@ watch(
 
 onMounted(() => {
   document.addEventListener("pointerdown", onPointerDown, true);
+  document.addEventListener("focusin", onFocusIn, true);
   window.addEventListener("scroll", onScroll, true);
   window.addEventListener("resize", onResize);
   window.addEventListener("blur", onWindowBlur);
@@ -234,6 +246,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   document.removeEventListener("pointerdown", onPointerDown, true);
+  document.removeEventListener("focusin", onFocusIn, true);
   window.removeEventListener("scroll", onScroll, true);
   window.removeEventListener("resize", onResize);
   window.removeEventListener("blur", onWindowBlur);

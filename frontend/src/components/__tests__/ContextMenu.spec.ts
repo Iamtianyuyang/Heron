@@ -100,11 +100,19 @@ async function settle(): Promise<void> {
   await nextTick();
 }
 
-async function press(key: string, init: KeyboardEventInit = {}): Promise<void> {
-  menuElement().dispatchEvent(
-    new KeyboardEvent("keydown", { key, bubbles: true, ...init }),
-  );
+async function press(
+  key: string,
+  init: KeyboardEventInit = {},
+): Promise<KeyboardEvent> {
+  const event = new KeyboardEvent("keydown", {
+    key,
+    bubbles: true,
+    cancelable: true,
+    ...init,
+  });
+  menuElement().dispatchEvent(event);
   await nextTick();
+  return event;
 }
 
 describe("ContextMenu", () => {
@@ -215,15 +223,24 @@ describe("ContextMenu", () => {
     expect(disabledWrapper.emitted("close")).toBeUndefined();
   });
 
-  it("closes with Escape and Tab and restores the trigger", async () => {
-    for (const key of ["Escape", "Tab"]) {
+  it("closes with Escape and restores the trigger", async () => {
+    const state = makeState([action("a", "动作一")]);
+    const trigger = state.returnFocus as HTMLElement;
+    const wrapper = mountMenu(state);
+    await settle();
+    await press("Escape");
+    expect(wrapper.emitted("close")).toHaveLength(1);
+    expect(document.activeElement).toBe(trigger);
+  });
+
+  it("closes with Tab and Shift+Tab without preventing natural focus movement", async () => {
+    for (const shiftKey of [false, true]) {
       const state = makeState([action("a", "动作一")]);
-      const trigger = state.returnFocus as HTMLElement;
       const wrapper = mountMenu(state);
       await settle();
-      await press(key);
+      const event = await press("Tab", { shiftKey });
+      expect(event.defaultPrevented).toBe(false);
       expect(wrapper.emitted("close")).toHaveLength(1);
-      expect(document.activeElement).toBe(trigger);
       wrapper.unmount();
     }
   });
@@ -256,6 +273,34 @@ describe("ContextMenu", () => {
     );
     await nextTick();
     expect(wrapper.emitted("close")).toBeUndefined();
+  });
+
+  it("closes when focus moves to an external Ctrl+K-style control", async () => {
+    const external = document.createElement("input");
+    external.setAttribute("aria-label", "全局搜索");
+    document.body.appendChild(external);
+    const wrapper = mountMenu(makeState([action("a", "动作一")]));
+    await settle();
+    external.focus();
+    await nextTick();
+    expect(wrapper.emitted("close")).toHaveLength(1);
+    expect(document.activeElement).toBe(external);
+  });
+
+  it("ignores scroll inside the menu and keeps keyboard navigation working", async () => {
+    const wrapper = mountMenu(
+      makeState([
+        action("a", "动作一"),
+        action("b", "动作二"),
+        action("c", "动作三"),
+      ]),
+    );
+    await settle();
+    menuElement().dispatchEvent(new Event("scroll"));
+    await nextTick();
+    expect(wrapper.emitted("close")).toBeUndefined();
+    await press("End");
+    expect(document.activeElement).toBe(itemByLabel("动作三"));
   });
 
   it("places the menu down-right when it fits", async () => {
@@ -291,8 +336,10 @@ describe("ContextMenu", () => {
       makeState([action("a", "动作一")], { anchor: { x: 760, y: 560 } }),
     );
     const menu = menuElement();
-    menu.getBoundingClientRect = () => rect(120, 100);
+    const measure = vi.fn(() => rect(120, 100));
+    menu.getBoundingClientRect = measure;
     await settle();
+    expect(measure).toHaveBeenCalled();
     expect(menu.style.left).toBe("640px");
     expect(menu.style.top).toBe("460px");
     wrapper.unmount();

@@ -391,6 +391,68 @@ describe("ProjectExplorer context menus", () => {
     expect(menuElement()).not.toBeNull();
   });
 
+  it("does not hijack Shift+F10 on the clear-search button", async () => {
+    const { wrapper } = mountExplorer();
+    await settle();
+    await wrapper.get('input[type="search"]').setValue("no-such-file");
+    await settle();
+    const clear = wrapper.get(".explorer-clear");
+    (clear.element as HTMLElement).focus();
+
+    clear.element.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "F10",
+        shiftKey: true,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+    await settle();
+
+    expect(menuElement()).toBeNull();
+    expect(document.activeElement).toBe(clear.element);
+  });
+
+  it("does not hijack Shift+F10 on the error retry button", async () => {
+    const { wrapper } = mountExplorer(
+      baseState({ tree: null, error: "项目资源读取失败" }),
+    );
+    await settle();
+    const retry = wrapper.get(".explorer-message.is-error button");
+    (retry.element as HTMLElement).focus();
+
+    retry.element.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "F10",
+        shiftKey: true,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+    await settle();
+
+    expect(menuElement()).toBeNull();
+    expect(document.activeElement).toBe(retry.element);
+  });
+
+  it("restores the trigger when a background tree update closes the menu", async () => {
+    const { wrapper, workspace } = mountExplorer();
+    await settle();
+    const row = wrapper.get('[data-path="code/model.py"]');
+    openContextMenu(wrapper, '[data-path="code/model.py"]');
+    await settle();
+    expect(document.activeElement).toBe(itemByLabel("打开"));
+
+    workspace.state.tree = {
+      entries: [...tree.entries],
+      truncated: false,
+    };
+    await settle();
+
+    expect(menuElement()).toBeNull();
+    expect(document.activeElement).toBe(row.element);
+  });
+
   it("replaces an open menu when another row is right-clicked", async () => {
     const { wrapper } = mountExplorer();
     await settle();

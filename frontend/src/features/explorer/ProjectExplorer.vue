@@ -424,15 +424,22 @@ function activeRowElement(): HTMLElement | null {
   );
 }
 
+function isInteractivePanelTarget(target: EventTarget | null): boolean {
+  return (
+    target instanceof Element &&
+    Boolean(
+      target.closest(
+        "button, a[href], input, textarea, select, [contenteditable=true], [role=button], [role=link]",
+      ),
+    )
+  );
+}
+
 function onPanelKeydown(event: KeyboardEvent): void {
   if (!isContextMenuKey(event) || event.defaultPrevented) {
     return;
   }
-  const target = event.target;
-  if (
-    target instanceof Element &&
-    target.closest("input, textarea, [contenteditable=true]")
-  ) {
+  if (isInteractivePanelTarget(event.target)) {
     return;
   }
   event.preventDefault();
@@ -531,6 +538,21 @@ function retry() {
   void workspace.refresh();
 }
 
+function closeContextMenu(): void {
+  const menu = contextMenu.value;
+  if (!menu) {
+    return;
+  }
+  const active = document.activeElement;
+  if (active instanceof HTMLElement && active.closest(".context-menu")) {
+    const target = menu.returnFocus;
+    if (target?.isConnected) {
+      target.focus();
+    }
+  }
+  contextMenu.value = null;
+}
+
 watch(
   () => [state.project?.root ?? null, state.tree, state.treeLoading] as const,
   ([root, tree, loading]) => {
@@ -595,7 +617,7 @@ watch(trimmedQuery, () => {
 watch(
   () => [state.project?.root ?? null, state.tree] as const,
   () => {
-    contextMenu.value = null;
+    closeContextMenu();
   },
 );
 </script>
