@@ -4,89 +4,98 @@
 
 ## Platform
 
-web
+Windows and Linux desktop applications built with Tauri. Windows renders the frontend through WebView2; Linux uses WebKitGTK. Windows is the current validation machine; Linux still requires a real packaged-build and desktop validation.
 
 ## Stack
 
-delegated: Vue 3 + TypeScript + Vite in `frontend/`, with Dockview for the dockable workbench and Monaco for source and diff reading; tauri-specta bindings live at `frontend/src/lib/bindings.ts`. Rendered by the Tauri desktop shell on Windows 10/11 through WebView2. There is no browser preview fixture.
+delegated: Vue 3 + TypeScript + Vite in `frontend/`, with Dockview for the docked workbench, Monaco for read-only source and diff views, Markdown/KaTeX for theory, and pdf.js for PDFs. A Tauri 2 shell and Rust crates provide project, indexing, run, storage, agent, and network services; the desktop shell also integrates Engram memory. `tauri-specta` bindings live at `frontend/src/lib/bindings.ts`. A Go sidecar handles Skills and MCP market requests. There is no browser preview fixture.
 
 ## Users
 
-Individual researchers and engineers who read scientific code, reproduce papers, and run experiments on their own machine. They keep source code, papers, theory notes, experiment records, and agent conversations in one project folder. They are technical, skeptical of unverifiable claims, and work locally with their own Python environment and coding agents.
+Individual researchers and engineers who read scientific code, reproduce papers, and run experiments on their own machine. They keep source code, papers, theory notes, and experiment files in one project folder; Heron's agent conversations stay in local app storage. They are technical, skeptical of unverifiable claims, and work locally with their own Python environment and coding agents.
 
 ## Product Purpose
 
-Heron is a continuous research space: a local-first desktop app that connects scientific theory, source code, experiment runs, and validation evidence in one project. Users can start from a paper and reproduce it, or import existing code and understand the theory behind it. Local coding agents participate in the work without replacing the researcher's judgment. Success means a researcher can trace any claim back to its code, theory source, run, and report.
+Heron is a local-first desktop research workspace for reading scientific code beside the theory that explains it. It opens a project folder, renders Markdown theory and text PDFs next to read-only source, and lets the user create explicit, project-owned associations between rendered theory passages and code ranges. Local coding agents can answer questions and draft associations; only user confirmation writes project data. The backend records plugin-run provenance, but project experiment execution is not yet connected to the desktop UI.
 
 ## Positioning
 
-Theory, code, and experiment evidence stay linked in project files the user owns: theory documents attach to code selections and paper regions, runs record parameters, environment, and artifact hashes, and every agent modification produces a report committed with its code. A neighboring note-taking or code-reading tool could not truthfully copy this because the links, provenance, and review trail are persisted project data, not UI decoration.
+The durable difference is that associations are project data, not UI state: quote anchors, code anchors, roles, notes, evidence, source, review state, and colors live in `theory/links.yaml`, and text-PDF selections use the same model. Opening a theory region locates its code, opening a code range locates its theory, and stale anchors are reviewed rather than silently rewritten. Agent output remains a draft, not proof, and Heron never applies agent-reported changes automatically.
 
 ## Operating Context
 
 - A project is a real folder with a fixed top-level layout: `project.yaml`, `code/`, `papers/`, `theory/`, `experiments/`, `research/`, plus `data/`. Imported content keeps its own internal structure.
-- Imported local Git repositories keep their history; remote repositories are cloned with the user's existing credentials. Heron never reads or stores passwords.
+- An existing folder can be opened, a plain folder can be imported in place by adding `project.yaml`, and a new project can be scaffolded. Remote-repository cloning is not implemented. Heron never reads or stores repository passwords.
 - Papers are text PDFs with selection support; scanned PDFs can be viewed, and linking inside them requires OCR, which is not implemented.
-- Experiments are user-registered run entries, plugin-protocol runners, or scripts; environment tools (Python, CUDA, coding agents) are detected on the current machine and never assumed from another machine.
-- Coding agents run locally: Codex, Codex app-server, Claude Code, Pi, and ACP runtimes for OpenCode, Kimi, Gemini CLI, Qwen Code, GitHub Copilot CLI, Goose, Factory Droid, Cline, and Cursor CLI, plus a custom ACP entry for any other adapter. The user chooses the agent per project and can switch it; Heron's conversation history stays with Heron.
-- A project is a Git repository of its own; nested code repositories are registered and committed separately. Large data and papers stay out of Git by default.
+- Experiment files under `experiments/` can be browsed in the Experiments surface. Project-scoped experiment execution, parameter schemas, run history, and artifact previews are not connected; the backend plugin Runner protocol is implemented separately.
+- Coding agents run locally: Codex, Codex app-server, Claude Code, Pi, and ACP runtimes for OpenCode, Kimi, Gemini CLI, Qwen Code, GitHub Copilot CLI, Goose, Factory Droid, Cline, and Cursor CLI, plus a custom ACP entry for any other adapter. Detection is best effort; Heron does not install, log in to, or configure the agent. The user chooses the agent per project, and Heron keeps its conversation history locally.
+- Optional Engram long-term memory is managed from the Coding Agent settings; Engram owns capture, storage, retrieval, and injection.
+- Heron reports Git branch, revision, and dirty state only when the project root is its own repository. It does not initialize, commit, or rewrite repositories.
+- Project files are read-only except `theory/links.yaml`, which Heron writes atomically under the project lock. The application data directory, settings, SQLite run records, and recent-project list are separate from project content.
 - Only one Heron instance may write a project at a time; the project lock records machine, process, and start information.
 
 ## Capabilities and Constraints
 
 Implemented backend capabilities (Rust crates and Tauri commands):
 
-- Plugin discovery and `plugin.yaml` validation; run lifecycle with queued/running/succeeded/failed/canceled/interrupted states, run gate, cancellation, and startup recovery.
-- Workspace project backend: open an existing project folder with `project.yaml`, read its file tree and UTF-8 text files, list recent projects, hold a per-project write lock, and run an ACP session inside the open project.
-- Local coding-agent discovery: a built-in registry of known CLI agents resolved from PATH, common user tool directories, and IDE-bundled Claude Code on an explicit scan from the settings dialog (development builds scan on open, and `HERON_AGENT_SCAN` forces it); detection does not install or configure an agent. The settings dialog can test the entered program with a fixed message before saving.
-- Unified agent sessions: one session command dispatches ACP, Codex-native (exec or app-server), Claude-native, OpenCode, Kimi, or Pi; `probe_agent` sends a fixed message before onboarding calls an agent usable.
-- Artifact validation with SHA-256 hashes; export verification; SQLite provenance store.
-- Python and C/C++/CUDA symbol indexing via tree-sitter (static checks only).
-- Go network sidecar for Skills and MCP market queries and GitHub skill installation at explicit commits.
+- Plugin discovery and `plugin.yaml` validation, plugin metadata/source reads, and a run lifecycle with queued/running/succeeded/failed/canceled/interrupted states, cancellation, startup recovery, validation, artifact hashing, and a SQLite provenance store.
+- Workspace project backend: open an existing folder, import in place, create a scaffold, read the file tree and UTF-8 text files, read PDF and image binaries, search project text, list recent projects, report Git state, index configured `code_roots`, and hold a per-project write lock.
+- Theory registry backend: validate, load, atomically save, and conflict-check `theory/links.yaml`, including regions, links, evidence, colors, and schema upgrades.
+- Local coding-agent discovery and unified sessions across the runtimes listed above, with fixed-message probes, model discovery, a permission broker, cancellation, Pi session continuity, and Pi file-change snapshots for diff display.
+- Python and C/C++/CUDA symbol indexing through tree-sitter; theory and validation references are checked statically, not executed.
+- Optional Engram memory status, start/stop, Pi-package installation, and read-only project-memory browsing.
+- Go network sidecar for Skills and MCP market queries and GitHub skill installation at explicit commits. MCP installation and project-level skill enablement are not implemented.
 
-Implemented frontend capabilities (0.0.1, `frontend/`):
+Implemented desktop frontend:
 
-- Opening a local project folder validated by `project.yaml`, with real recent projects and the backend project lock.
-- A global 54px top bar with a project dropdown switcher, centered primary navigation (工作台/算法/实验/文档) and working search, navigation, Agent, and settings actions.
-- A three-region workbench: project resources and algorithm modules as tabs on the left; one center panel that switches between source, algorithm index, experiments, and theory docs (with an optional source/math split); a persistent Coding Agent on the right; and a collapsible experiment-output drawer at the bottom of the center.
-- Global project-file search with `Ctrl/Cmd+K` and keyboard navigation. Source tabs, per-file cursor/scroll/selection, split state, and experiment selection survive primary navigation; open tabs and scroll restore after reopening the project.
-- Source reading reserves a readable theory width in the split and degrades to `源码 / 数学原理` tabs when the centre is too narrow, labels files as read-only, and shows when no formal code-to-theory mapping exists.
-- The Coding Agent panel receives the current file, Monaco selection, and open theory document; streams ACP text; asks explicit adapter permission questions; shows reported changes in a read-only Monaco Diff; stores conversation history per project in local storage; exposes ACP program/arguments settings and detected local commands as path suggestions.
-- Per-project layout persistence with fixed 232px/360px side widths, responsive left/Agent auto-hide, Agent hide/reopen, layout reset, honest empty/error states, and labeled gaps for apply/commit, tool logs, associations, editing, and project runs.
+- Opening, creating, and importing projects from the start screen, with real recent projects, project-lock errors, Git state, and a recent-project switcher.
+- A Dockview workbench with project resources and algorithm modules as left tabs, a center surface, a persistent Coding Agent dock on the right, and a collapsible output drawer. Side widths are normalized to 232px and 360px; layout is stored per project and adapts by hiding the left and Agent docks on narrower windows.
+- A unified theory/code workspace with draggable 64/36 and 36/64 reading modes, collapsible panes, per-file source tabs, read-only Monaco, per-file cursor/selection/scroll restoration, and per-project layout restoration.
+- Markdown and text-PDF reading with KaTeX, outline navigation, find, PDF bookmarks, page counter, zoom, internal citation links, external URL opening, and reading-position restoration.
+- Theory regions and code links backed by `theory/links.yaml`: create from selections, choose a color, edit, nest, merge, split, delete, link from code or theory, follow the active pane, review stale or muted links, attach evidence, preview image evidence, undo/redo, copy an alignment summary, and export it to a file.
+- Global project search across file paths, theory regions, and file contents, with code hits opening at their line.
+- An algorithm surface derived from Python files under `code_roots`, top-level functions and class methods, and `Theory:`/`Validation:` docstring references, with local filtering and static reference status.
+- A Coding Agent panel with runtime/model selection, connection states, permission choices, streamed replies, tool cards, read-only Monaco diffs, per-project history, detected-agent suggestions, settings, and Engram memory controls.
+- An Experiments surface with experiment tabs and placeholders for parameters, execution control, run history, logs, and artifacts. Its project-run adapter currently reports that the required backend commands are missing, so the page shows a blocker instead of inventing runs.
 
-Removed and to be rebuilt:
+Backend-only or not connected in the desktop UI:
 
-- Applying Agent changes, reports, commits, snapshots, tool-log streaming, plugin browsing, parameter forms, run history and previews, artifact export, project creation/import, file editing, association editing/review, project experiment runs, and PDF reading.
+- Plugin browsing, plugin parameter forms, plugin-run history, and plugin artifact export have backend commands but no desktop UI.
+- Skills/MCP market search and skill installation have a backend sidecar but no dedicated frontend surface.
+- Project-scoped experiment run commands are absent. The output drawer therefore has no real project run feed, and the Experiments page cannot start a run.
+- ACP tool cards receive notices and diffs but not adapter tool parameters, outputs, or structured success/failure details.
+- Experiment artifacts can be attached to a link as a manual evidence path; automatic run-to-evidence linking does not exist.
 
-Confirmed but not yet implemented product flows:
+Not implemented:
 
-- Project creation and import (paper, local repository, remote repository) and empty-project entry points. The project lock and recent-project list now exist in the backend.
-- Workspace layout: the Vue slice implements a global primary navigation, project resources, algorithm modules, source, mathematics, experiments/output, global search, and a persistent Coding Agent panel; editing, run-history panels, and the remaining research surfaces are still to be built.
-- Theory-to-code and theory-to-paper associations with automatic colors, tag entries, version checks, and draft states; user-initiated agent analysis only.
-- Modification tasks: Agent changes are shown as a Diff, but Heron does not apply them or produce reports, commits, and snapshots. The Agent prompt asks the adapter to separate source-provable behavior from unverified inference.
-- Project-level approval modes (ask, auto-approve in-project, full access); the Agent panel currently exposes the ACP adapter's own permission choices for individual tool requests.
+- Applying Agent changes, reports, commits, snapshots, and tool-log streaming from the desktop Agent panel.
+- File editing, remote-repository cloning, OCR for scanned papers, collaboration, and a plugin/market UI.
+- Association tags and explicit document version checks. Current draft/confirmed state, source, muting, and stale detection are anchor-based.
+- A separate experiment-link or embedded-annotation schema. Associations currently cover theory (including text PDFs) and code.
+- Project-wide export/restore and automatic reproduction or validation of results.
 
-No demo plugins are bundled. The repository ships one research example at `examples/ddpm-2d`.
+No plugins are bundled. The repository ships one research example at `examples/ddpm-2d`.
 
 ## Brand Commitments
 
-The current frontend direction is a user-directed research IDE and Coding Agent workbench. Its visual language is adapted from [Cursor's DESIGN.md](https://github.com/VoltAgent/awesome-design-md/blob/main/design-md/cursor/DESIGN.md) for code-first reading and from [Linear's DESIGN.md](https://github.com/VoltAgent/awesome-design-md/blob/main/design-md/linear.app/DESIGN.md) for precise, restrained hierarchy: a warm-white app ground (`#f7f7f4`), white paper panels, thin hairlines, compact controls, and one scarce deep-blue accent (`#08466d`). The marketing hero, card stack, and CTA rhythm of those references are deliberately not copied. The Coding Agent is a persistent, dockable panel on the right that serves the research surfaces rather than a separate module. The earlier `assigned.html` direction is historical for this branch; the actual Heron logo and project-owned brand assets remain.
+The frontend is a light, paper-like desktop research IDE: white panels, a pale cool shell (`#f6f8f8`), dark blue-green ink (`#132a31`), thin hairlines (`#e3ebec`), compact controls, and one deep-blue accent (`#08466d`). The Coding Agent is a persistent right-hand dock serving the research surfaces rather than a separate module. There is no marketing hero, card stack, invented demo content, or second brand color.
 
 ## Evidence on Hand
 
-- `examples/ddpm-2d`: a working NumPy DDPM 2D research project following the fixed layout; runs in about 10 seconds on CPU.
-- The Vue workbench in `frontend/`, exercised in the real Tauri desktop window with the DDPM example, including Dockview layout, Monaco selection, Agent streaming, permission choices, display-only Diff review, settings, and conversation restore. Agent behavior was exercised with the project's fake ACP fixture; real vendor ACP adapters were not verified.
-- `docs/plugin-spec.md`: the plugin protocol contract.
-- Real run artifacts, provenance files, and hashed outputs produced by the backend during development; no marketing claims, customers, or benchmarks exist.
+- `examples/ddpm-2d`: a working NumPy DDPM 2D research project following the fixed layout; the example experiment takes about 10 seconds on CPU and is explicitly not a reproduction of published results.
+- Real desktop checks for the workspace, theory/PDF reading, associations, review/export, and live Agent runtimes are recorded in [the subsystem references](subsystems/README.md). Windows is the current validation machine; Linux still needs a real packaged-build check.
+- `docs/plugin-spec.md` defines the plugin protocol. There are tests for link storage and anchoring, PDF bookmarks and zoom, agent transcripts and runtimes, and the algorithm index.
+- Agent sessions have been exercised with real local runtimes; runtime availability still depends on what is installed and configured on the user's machine.
+- There are no customers, marketing benchmarks, or release claims. Missing capabilities are labeled in the interface and in this document.
 
 ## Product Principles
 
-1. **Local-first, user-owned.** Project files are readable and migratable; the database is only a rebuildable index. Export and restore are always available.
-2. **Understand before computing.** Theory, code, and evidence are linked explicitly; a run is not a reproduction, and a confirmation is not scientific proof.
-3. **User-initiated, never silent.** Analysis, agent tasks, repository writes, and destructive actions start only on the user's request and are recorded.
-4. **Provenance over persuasion.** Hashes, reports, commits, and snapshots make results auditable; unverifiable states are labeled, not hidden.
-5. **Quiet, focused work.** The interface recedes behind the research artifact: one accent color, restrained surfaces, real content in the first viewport, no invented demos.
+1. **Local-first, user-owned.** Project content and `theory/links.yaml` are plain files; app state and run provenance stay outside the project. Exporting an alignment summary does not require a cloud service.
+2. **Understand before computing.** Theory and code are linked explicitly; a run is not a reproduction, validation is not scientific proof, and an agent draft is not a confirmation.
+3. **User-initiated, never silent.** Analysis, agent tasks, AI drafts, repository writes, and destructive actions start only on the user's request and are recorded.
+4. **Provenance over persuasion.** Backend runs record revisions, parameters, environment, and artifact hashes; associations record source and review state; unverifiable states are labeled rather than filled with mock data.
+5. **Quiet, focused work.** The interface recedes behind the research artifact: one accent color, restrained surfaces, real content in the first viewport, and no invented demos.
 
 ## Accessibility & Inclusion
 
-No product-specific standard has been established beyond standard desktop keyboard navigation and readable text sizes.
+No product-specific accessibility conformance target is documented. The current frontend includes keyboard navigation, ARIA labels, visible focus styles, and reduced-motion CSS; assistive-technology validation is not recorded.
