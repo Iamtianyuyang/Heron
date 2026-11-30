@@ -75,9 +75,13 @@ papers; class-level matching counts a method of the expected class as a hit.
 
 Pair 3 exposes the boundary: its model section names no class directly
 ("Transformer based architecture", "vocabulary expanded to 50,257"), while the
-code is organized around generic names (GPT, Block, GPTConfig). Live Codex
-runs on the missed passages returned the right spans with concrete evidence in
-all three pairs, so the intended division of labor holds: lexical retrieval
+code is organized around generic names (GPT, Block, GPTConfig).
+
+On five passages that local retrieval missed (one formula paragraph in pair 1,
+the positional-encoding paragraph in pair 2, three generic passages in pair 3),
+live Codex drafts returned the expected class or function as their first
+suggestion in all five, with line-verified spans and concrete evidence. The
+intended division of labor therefore holds on this sample: lexical retrieval
 for passages that name their concept, agent drafts for the rest.
 
 ## Cross-pane following
