@@ -65,11 +65,13 @@ validation instead of being repaired.
 ## Creating from a selection
 
 Selecting theory text raises a floating bar next to the selection with two
-actions: 建区域 opens the region form prefilled from the selection, and 关联代码
-is enabled once a region is selected and a code range is chosen. The bar keeps
-the selection alive (`mousedown.prevent`), hides while the region form is open,
-on document scroll, on Escape, and whenever the selection clears. The document
-header keeps its buttons as the discoverable fallback.
+actions: 建区域 opens an inline card (no modal) anchored under the selection
+with the quote prefilled, the name field focused, type and summary fields, and
+Escape to close; 关联代码 is enabled once a region is selected and a code range
+is chosen. The bar keeps the selection alive (`mousedown.prevent`), hides while
+the region card is open, on document scroll, on Escape, and whenever the
+selection clears. The document header keeps its buttons as the discoverable
+fallback; the review dialog stays a dialog.
 
 ## Candidate suggestions
 

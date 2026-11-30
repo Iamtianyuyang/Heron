@@ -225,6 +225,14 @@ async function persistFile(
   }
 }
 
+const regionCard = ref<{ left: number; top: number } | null>(null);
+const regionNameInput = ref<HTMLInputElement | null>(null);
+const regionCardStyle = computed(() =>
+  regionCard.value
+    ? { left: `${regionCard.value.left}px`, top: `${regionCard.value.top}px` }
+    : {},
+);
+
 function openRegionForm() {
   if (!theorySelection.value) {
     linkNotice.value = "先在正文中选择一段文字。";
@@ -242,6 +250,16 @@ function openRegionForm() {
   };
   regionError.value = null;
   regionFormOpen.value = true;
+  const anchor = selectionBar.value ?? {
+    left: Math.max(16, window.innerWidth / 2 - 190),
+    top: 96,
+  };
+  const width = 372;
+  regionCard.value = {
+    left: Math.max(12, Math.min(anchor.left, window.innerWidth - width - 12)),
+    top: Math.min(anchor.top + 6, Math.max(12, window.innerHeight - 420)),
+  };
+  void nextTick(() => regionNameInput.value?.focus());
 }
 
 async function saveRegion() {
@@ -1443,26 +1461,23 @@ onBeforeUnmount(saveScroll);
   <Teleport to="body">
     <div
       v-if="regionFormOpen"
-      class="region-dialog-backdrop"
-      @click.self="regionFormOpen = false"
+      class="region-card"
+      :style="regionCardStyle"
+      role="dialog"
+      aria-labelledby="region-dialog-title"
+      @keydown.esc="regionFormOpen = false"
     >
-      <section
-        class="region-dialog"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="region-dialog-title"
-      >
-        <header class="region-dialog-header">
-          <h2 id="region-dialog-title">建立原理区域</h2>
-          <button
-            class="region-dialog-close"
-            type="button"
-            aria-label="关闭"
-            @click="regionFormOpen = false"
-          >
-            ×
-          </button>
-        </header>
+      <header class="region-card-header">
+        <h2 id="region-dialog-title">建立原理区域</h2>
+        <button
+          class="region-dialog-close"
+          type="button"
+          aria-label="关闭"
+          @click="regionFormOpen = false"
+        >
+          ×
+        </button>
+      </header>
         <p v-if="theorySelection" class="region-dialog-quote">
           {{ theorySelection.quote.text }}
         </p>
@@ -1481,6 +1496,7 @@ onBeforeUnmount(saveScroll);
         <label class="region-field">
           <span>名称</span>
           <input
+            ref="regionNameInput"
             v-model.trim="regionForm.label"
             maxlength="80"
             placeholder="例如：前向过程"
@@ -1509,7 +1525,6 @@ onBeforeUnmount(saveScroll);
             {{ saving ? "保存中…" : "保存区域" }}
           </button>
         </footer>
-      </section>
     </div>
     <dialog
       ref="reviewDialog"
@@ -1970,6 +1985,35 @@ onBeforeUnmount(saveScroll);
 .doc-region-link:disabled {
   opacity: 0.45;
   cursor: default;
+}
+
+.region-card {
+  position: fixed;
+  z-index: 50;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: 372px;
+  max-height: min(480px, 72vh);
+  padding: 12px 14px;
+  overflow: auto;
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+  background: var(--canvas);
+  box-shadow: 0 12px 32px rgb(0 0 0 / 16%);
+}
+
+.region-card-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.region-card-header h2 {
+  margin: 0;
+  color: var(--ink-strong);
+  font-size: 14px;
+  font-weight: 650;
 }
 
 .region-dialog-backdrop {
