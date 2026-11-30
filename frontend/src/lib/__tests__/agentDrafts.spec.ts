@@ -21,6 +21,18 @@ describe("parseAgentSuggestions", () => {
     expect(result[0]).toMatchObject(valid);
   });
 
+  it("accepts a bare suggestions object without a fence", () => {
+    const text = `分析完成：\n{"suggestions": [{"quote": "q", "path": "code/a.py", "start": 3, "end": 4}]}\n以上。`;
+    const result = parseAgentSuggestions(text);
+    expect(result).toHaveLength(1);
+    expect(result[0].path).toBe("code/a.py");
+  });
+
+  it("matches braces inside quoted strings", () => {
+    const text = '{"suggestions": [{"quote": "a } b", "path": "code/a.py", "start": 1, "end": 2}]}';
+    expect(parseAgentSuggestions(text)).toHaveLength(1);
+  });
+
   it("returns nothing without a JSON block", () => {
     expect(parseAgentSuggestions("I could not find a matching implementation.")).toEqual([]);
     expect(parseAgentSuggestions("```json\n{broken\n```")).toEqual([]);

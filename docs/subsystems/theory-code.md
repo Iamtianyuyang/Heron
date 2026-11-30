@@ -104,7 +104,9 @@ is ignored, the last block wins):
 ```
 
 `parseAgentSuggestions` ([agentDrafts.ts](../../frontend/src/lib/agentDrafts.ts))
-validates the block: the quote must be non-empty and at most 2000 characters,
+accepts the last fenced JSON block, or, when the agent omits the fence, the
+last balanced `{"suggestions": …}` object (braces inside strings are matched).
+It validates the payload: the quote must be non-empty and at most 2000 characters,
 paths must stay project-relative (no absolute paths, drive letters, or `..`),
 line ranges must be positive integers with `end >= start` and at most 400 lines,
 evidence is capped at 500 characters, confidence is optional and must lie in

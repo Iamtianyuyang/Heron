@@ -17,15 +17,56 @@ const MAX_SPAN = 400;
 
 function codeBlockJson(text: string): unknown {
   const blocks = [...text.matchAll(/```(?:json)?\s*\n([\s\S]*?)```/g)];
-  if (blocks.length === 0) {
-    return null;
+  if (blocks.length > 0) {
+    try {
+      return JSON.parse(blocks[blocks.length - 1][1]);
+    } catch {
+      // Fall through to the bare-object path; agents sometimes drop the fence.
+    }
   }
-  const body = blocks[blocks.length - 1][1];
-  try {
-    return JSON.parse(body);
-  } catch {
-    return null;
+  return bareSuggestionsJson(text);
+}
+
+/** Last balanced `{"suggestions": ...}` object, ignoring braces inside strings. */
+function bareSuggestionsJson(text: string): unknown {
+  const marker = '{"suggestions"';
+  let candidate: unknown = null;
+  let from = text.indexOf(marker);
+  while (from !== -1) {
+    let depth = 0;
+    let inString = false;
+    let escaped = false;
+    for (let index = from; index < text.length; index += 1) {
+      const char = text[index];
+      if (inString) {
+        if (escaped) {
+          escaped = false;
+        } else if (char === "\\") {
+          escaped = true;
+        } else if (char === '"') {
+          inString = false;
+        }
+        continue;
+      }
+      if (char === '"') {
+        inString = true;
+      } else if (char === "{") {
+        depth += 1;
+      } else if (char === "}") {
+        depth -= 1;
+        if (depth === 0) {
+          try {
+            candidate = JSON.parse(text.slice(from, index + 1));
+          } catch {
+            // Keep looking; the model may have produced broken JSON earlier.
+          }
+          break;
+        }
+      }
+    }
+    from = text.indexOf(marker, from + 1);
   }
+  return candidate;
 }
 
 function safeRelative(path: string): boolean {
