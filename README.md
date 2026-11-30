@@ -45,7 +45,7 @@ Heron 把这件事变成项目的一部分：
 
 ## 快速开始
 
-依赖：Rust 工具链、Node.js 24+、Python（带 NumPy/Matplotlib，实验用）、Go（构建网络 sidecar 时需要）。Windows 需要 WebView2 运行时。
+依赖：Rust 工具链、Node.js 24+、Python（带 NumPy/Matplotlib，实验用）、Go（构建网络 sidecar 时需要）。Windows 需要 WebView2 运行时；Linux 需要 WebKitGTK 4.1（`libwebkit2gtk-4.1-0`）与中文字体（如 `fonts-noto-cjk`），缺字体时界面的中文会显示成方框。
 
 ```bash
 npm install
