@@ -691,7 +691,7 @@ pub fn save_links(
     let root = state
         .project_root()
         .ok_or_else(|| CommandError::from("没有打开的项目".to_string()))?;
-    if root.as_path() != std::path::Path::new(&project_root) {
+    if crate::state::display_path(&root) != project_root {
         return Err(CommandError::from("项目已切换，关联未保存".to_string()));
     }
     cmd(crate::links::save(&root, file, expected_hash))

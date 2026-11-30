@@ -123,6 +123,38 @@ Heron does not yet have a merged-work review loop. This file records corrections
 
 **Evidence:** On 2026-11-30 linked code ranges showed no color in the Heron desktop window despite two decorations; switching to inline plus gutter classes made the ranges visible in the same window.
 
+## Verify the actual merge gate and desktop coverage
+
+**Rule:** Before accepting automated or community changes, check the default branch's effective protection and required checks. For desktop behavior changes, require the real-window checks described in the code standards; a green CI run alone is not evidence that those checks ran.
+
+**Why:** A workflow can exist without being required on the default branch, and unit tests cannot establish what the desktop application renders or how its real IPC behaves.
+
+**Evidence:** On 2026-11-30 GitHub reported `main` as unprotected and returned no applicable branch rules. `.github/workflows/ci.yml` ran backend and frontend checks but did not run the real Tauri-window Playwright suite. No merged GitHub pull requests were returned, so this observation does not establish that a particular PR bypassed review.
+
+## Trace new project layouts through every consumer
+
+**Rule:** Before merging a new project layout or configurable source root, exercise indexing, link save and reload, and both single and batch AI alignment with a non-default root.
+
+**Why:** Discovering files in a new root does not guarantee that storage validators and agent prompts accept or search those same paths.
+
+**Evidence:** On 2026-11-30 the in-place import indexed `src/`, while link validation still required `code/` and both AI alignment requests instructed the agent to read `code/`.
+
+## Create imported manifests without following existing paths
+
+**Rule:** When importing an existing folder, create missing project metadata with an exclusive create operation; test dangling symlinks as well as ordinary existing files.
+
+**Why:** A path existence check follows a dangling symlink and a subsequent write can create its target outside the selected project, including when the filesystem changes between the check and write.
+
+**Evidence:** On 2026-11-30 `import_at` used `exists()` followed by `fs::write` for `project.yaml`, allowing a dangling manifest symlink to redirect creation to a writable path outside the imported folder.
+
+## Compare project paths in their IPC representation
+
+**Rule:** When a command checks a project path sent back by the frontend, compare it with the same representation returned to the frontend, and exercise the guard in a real Windows desktop window.
+
+**Why:** Windows canonical paths can carry a `\\?\` prefix that display paths omit. Comparing the raw internal path to the displayed path rejects valid writes even though both name the same project.
+
+**Evidence:** On 2026-11-30 a Windows desktop IPC test imported a `src/` project successfully but `save_links` returned `项目已切换，关联未保存` for the root returned by the import command.
+
 ## Recover stale project locks on every platform
 
 **Rule:** A project lock whose recorded process is gone must be taken over automatically on Linux as well as Windows; never ship a platform branch that reports every pid as alive.

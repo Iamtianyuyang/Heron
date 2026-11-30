@@ -1,3 +1,5 @@
+import { normalizedCodeRoots } from "./codeRoots";
+
 export interface AgentSuggestion {
   /** Exact text copied from the theory document; the user reviews it in place. */
   quote: string;
@@ -154,8 +156,10 @@ export function parseAgentSuggestions(text: string): AgentSuggestion[] {
 export function buildAlignmentRequest(input: {
   theoryPath: string;
   quote: string;
+  codeRoots?: string[];
 }): string {
   const quote = input.quote.trim().slice(0, MAX_QUOTE);
+  const roots = normalizedCodeRoots(input.codeRoots).map((root) => JSON.stringify(root)).join("、");
   return [
     "你在协助用户把理论文档中的一个段落对应到项目源码。",
     `理论文档：${input.theoryPath}`,
@@ -166,7 +170,7 @@ export function buildAlignmentRequest(input: {
     `"""`,
     "",
     "任务：",
-    "1. 阅读项目 code/ 下的源码，只依据实际读到的文件。",
+    `1. 阅读项目源码目录 ${roots} 下的源码，只依据实际读到的文件。`,
     "2. 找出最可能实现这段原理的代码区间，最多 3 个候选；找不到可信实现就返回空列表。",
     "3. 每条候选给出：原文精确引用 quote、项目相对路径 path、起止行 start/end、对应依据 evidence（具体到实现的步骤或变量），可选 confidence（0 到 1）。",
     '4. 只输出一个 json 代码块，格式为 {"suggestions":[...]}，不要输出代码块之外的内容。',

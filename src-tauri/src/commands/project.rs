@@ -1,4 +1,5 @@
 use std::fs;
+use std::io::Write;
 use std::path::{Component, Path, PathBuf};
 
 use base64::Engine;
@@ -158,7 +159,12 @@ pub fn import_at(state: &AppState, root: &Path) -> Result<ProjectView, String> {
                 ));
             }
         }
-        fs::write(&manifest, text).map_err(|error| format!("无法写入 project.yaml: {error}"))?;
+        fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&manifest)
+            .and_then(|mut file| file.write_all(text.as_bytes()))
+            .map_err(|error| format!("无法写入 project.yaml: {error}"))?;
     }
     open_at(state, &canonical)
 }
@@ -809,6 +815,28 @@ mod tests {
         let file = temp.path().join("notes.md");
         fs::write(&file, "x").unwrap();
         assert!(import_at(&state, &file).is_err());
+    }
+
+    #[cfg(any(unix, windows))]
+    #[test]
+    fn import_rejects_dangling_manifest_symlink() {
+        let temp = tempfile::tempdir().unwrap();
+        let repo = temp.path().join("repo");
+        fs::create_dir(&repo).unwrap();
+        let outside = temp.path().join("outside.yaml");
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&outside, repo.join("project.yaml")).unwrap();
+        #[cfg(windows)]
+        if let Err(error) = std::os::windows::fs::symlink_file(&outside, repo.join("project.yaml"))
+        {
+            if error.raw_os_error() == Some(1314) {
+                return; // Windows may require developer mode or symlink privileges.
+            }
+            panic!("could not create test symlink: {error}");
+        }
+        let state = open_state(temp.path());
+        assert!(import_at(&state, &repo).is_err());
+        assert!(!outside.exists());
     }
 
     #[test]

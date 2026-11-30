@@ -6,7 +6,7 @@ Open and close an existing research project, validate its `project.yaml`, expose
 
 ## Boundaries
 
-- Folders with a valid `project.yaml` open as projects, and a plain folder can be imported in place: `import_project_at` writes a minimal `project.yaml` (name from the folder) only when none exists and then opens it. Import never moves, copies, or scaffolds anything, so an existing repository keeps its layout. Creating a new scaffolded project is supported; copying papers into a project, editing files, and theory associations are not implemented here.
+- Folders with a valid `project.yaml` open as projects, and a plain folder can be imported in place: `import_project_at` creates a minimal `project.yaml` (name from the folder) only when none exists and then opens it. Creation is exclusive and rejects a dangling manifest symlink or a path created concurrently. Import never moves, copies, or scaffolds anything, so an existing repository keeps its layout. Creating a new scaffolded project is supported; copying papers into a project, editing files, and theory associations are not implemented here.
 - Project files are read-only through these commands, except `theory/links.yaml`: `save_links` writes that registry atomically under the project lock when the user saves associations. Other project files stay read-only; an ACP adapter may write through its own tools, and Heron never applies reported diffs automatically.
 - The application data directory is not part of the project. Recent projects live in `config.json`; the project tree hides dotfiles, VCS metadata, virtual environments, and build output.
 - The lock prevents a second Heron writer; it is not a security sandbox and does not control what a coding agent can write.
