@@ -62,6 +62,15 @@ validation instead of being repaired.
 - PDF reader: [`PdfReader.vue`](../../frontend/src/components/PdfReader.vue), binary project file read in [`project.rs`](../../src-tauri/src/commands/project.rs) (`read_project_binary_file`, `.pdf` only, 64 MiB cap, base64 over IPC).
 - Region marking shared by both readers: [`theoryMarks.ts`](../../frontend/src/lib/theoryMarks.ts) (resolves quote anchors, wraps `.theory-region-mark` spans; tone comes from `regionTone` in [`regionColors.ts`](../../frontend/src/lib/regionColors.ts)).
 
+## Creating from a selection
+
+Selecting theory text raises a floating bar next to the selection with two
+actions: 建区域 opens the region form prefilled from the selection, and 关联代码
+is enabled once a region is selected and a code range is chosen. The bar keeps
+the selection alive (`mousedown.prevent`), hides while the region form is open,
+on document scroll, on Escape, and whenever the selection clears. The document
+header keeps its buttons as the discoverable fallback.
+
 ## Candidate suggestions
 
 `suggestCodeCandidates` ([candidates.ts](../../frontend/src/features/algorithms/candidates.ts))

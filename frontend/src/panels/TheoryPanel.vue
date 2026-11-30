@@ -139,8 +139,36 @@ async function refreshLinks() {
   }
 }
 
+const selectionBar = ref<{ left: number; top: number } | null>(null);
+
+function placeSelectionBar() {
+  const selection = document.defaultView?.getSelection();
+  if (!selection || selection.rangeCount === 0) {
+    selectionBar.value = null;
+    return;
+  }
+  const range = selection.getRangeAt(0);
+  const rect = range.getBoundingClientRect();
+  if (!rect || (rect.width === 0 && rect.height === 0)) {
+    selectionBar.value = null;
+    return;
+  }
+  const width = 200;
+  const left = Math.min(
+    Math.max(8, rect.left),
+    Math.max(8, window.innerWidth - width - 8),
+  );
+  const top = rect.top > 52 ? rect.top - 42 : rect.bottom + 8;
+  selectionBar.value = { left, top };
+}
+
 function onTheorySelection(value: TheorySelection | null) {
   theorySelection.value = value;
+  if (value) {
+    placeSelectionBar();
+  } else {
+    selectionBar.value = null;
+  }
 }
 
 function closeRegionForm() {
@@ -704,6 +732,7 @@ function memoryKey(path: string): string {
 }
 
 function saveScroll() {
+  selectionBar.value = null;
   if (suppressSave || !currentKey || !scrollEl.value) {
     return;
   }
@@ -944,7 +973,10 @@ onBeforeUnmount(saveScroll);
 </script>
 
 <template>
-  <div class="panel theory-panel" @keydown.esc="tocOpen = false">
+  <div
+  class="panel theory-panel"
+  @keydown.esc="tocOpen = false; selectionBar = null"
+>
     <div
       v-if="workspace.state.theoryPaths.length"
       class="file-tabs"
@@ -1415,6 +1447,35 @@ onBeforeUnmount(saveScroll);
       <p v-else-if="linkNotice" class="review-hint" role="status">{{ linkNotice }}</p>
     </dialog>
   </Teleport>
+
+  <div
+    v-if="selectionBar && theorySelection && !regionFormOpen"
+    class="selection-bar"
+    :style="{ left: `${selectionBar.left}px`, top: `${selectionBar.top}px` }"
+    role="toolbar"
+    aria-label="选区操作"
+  >
+    <button
+      class="selection-bar-action"
+      type="button"
+      :disabled="!canCreateRegion"
+      title="用当前选区建立原理区域"
+      @mousedown.prevent
+      @click="openRegionForm"
+    >
+      建区域
+    </button>
+    <button
+      class="selection-bar-action"
+      type="button"
+      :disabled="!canLinkCode"
+      title="在源码中选择一段代码后，把它关联到选中的原理区域"
+      @mousedown.prevent
+      @click="createLink"
+    >
+      关联代码
+    </button>
+  </div>
 </template>
 
 <style scoped>
