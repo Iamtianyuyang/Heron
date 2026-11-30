@@ -1,10 +1,10 @@
 <script setup lang="ts">
-import { computed, inject, onMounted, ref, watch } from "vue";
+import { computed, inject, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { NavigationKey } from "../composables/useNavigation";
 import { WorkspaceKey } from "../composables/useWorkspace";
 import { BridgeKey } from "../lib/bridge";
 import { extensionOf, isTextPath } from "../lib/files";
-import type { TheoryLinksView } from "../lib/types";
+import type { ProjectSearchHit, TheoryLinksView } from "../lib/types";
 
 const props = defineProps<{ open: boolean }>();
 const emit = defineEmits<{ close: [] }>();
@@ -16,6 +16,8 @@ const query = ref("");
 const selected = ref(0);
 const input = ref<HTMLInputElement | null>(null);
 const linksView = ref<TheoryLinksView | null>(null);
+const hits = ref<ProjectSearchHit[]>([]);
+let searchTimer = 0;
 
 const entries = computed(() => {
   const all = workspace.state.tree?.entries ?? [];
@@ -30,7 +32,8 @@ const entries = computed(() => {
 
 type SearchResult =
   | { kind: "file"; key: string; path: string; primary: string; secondary: string; tag: string }
-  | { kind: "region"; key: string; path: string; regionId: string; primary: string; secondary: string; tag: string };
+  | { kind: "region"; key: string; path: string; regionId: string; primary: string; secondary: string; tag: string }
+  | { kind: "hit"; key: string; path: string; line: number; primary: string; secondary: string; tag: string };
 
 function fileTag(path: string): string {
   return extensionOf(path) === "pdf"
@@ -91,7 +94,36 @@ const results = computed<SearchResult[]>(() => {
       secondary: region.path,
       tag: "区域",
     }));
-  return [...regions, ...fileResults].slice(0, 14);
+  const hitResults = hits.value.map<SearchResult>((hit) => ({
+    kind: "hit",
+    key: `hit:${hit.path}:${hit.line}`,
+    path: hit.path,
+    line: hit.line,
+    primary: `${hit.path}:${hit.line}`,
+    secondary: hit.text,
+    tag: "内容",
+  }));
+  return [...regions, ...hitResults, ...fileResults].slice(0, 18);
+});
+
+watch(query, () => {
+  window.clearTimeout(searchTimer);
+  const needle = query.value.trim();
+  const search = bridge?.searchProject;
+  if (!search || needle.length < 2) {
+    hits.value = [];
+    return;
+  }
+  searchTimer = window.setTimeout(async () => {
+    try {
+      const found = await search(needle, 40);
+      if (query.value.trim() === needle) {
+        hits.value = found;
+      }
+    } catch {
+      hits.value = [];
+    }
+  }, 150);
 });
 
 async function loadLinks() {
@@ -127,6 +159,11 @@ function close() {
 }
 
 function openResult(result: SearchResult) {
+  if (result.kind === "hit") {
+    navigation.openCode(result.path, result.line);
+    close();
+    return;
+  }
   if (result.kind === "region") {
     window.dispatchEvent(
       new CustomEvent("heron-focus-region", {
@@ -175,6 +212,10 @@ onMounted(() => {
     input.value?.focus();
   }
 });
+
+onBeforeUnmount(() => {
+  window.clearTimeout(searchTimer);
+});
 </script>
 
 <template>
@@ -211,7 +252,7 @@ onMounted(() => {
           <span class="search-result-kind">{{ result.tag }}</span>
         </button>
         <p v-if="results.length === 0" class="panel-empty-small">
-          {{ query ? "没有匹配的文件或区域。" : "项目还没有可搜索的文件。" }}
+          {{ query ? "没有匹配的文件、区域或内容。" : "项目还没有可搜索的文件。" }}
         </p>
       </div>
     </section>

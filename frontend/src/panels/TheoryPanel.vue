@@ -1710,6 +1710,18 @@ function openCode(path: string, line: number | null) {
   }
 }
 
+watch(
+  () => navigation.codeJump.value,
+  (target) => {
+    if (!target) {
+      return;
+    }
+    navigation.consumeCodeJump();
+    openCode(target.path, target.line);
+  },
+  { immediate: true },
+);
+
 function openAssociation(association: CodeAssociation) {
   if (association.missing) {
     linkNotice.value = `关联目标不存在：${association.path}`;

@@ -381,6 +381,24 @@ pub fn create_project_at(
 
 #[tauri::command]
 #[specta::specta]
+pub async fn search_project(
+    state: tauri::State<'_, AppState>,
+    query: String,
+    limit: Option<u32>,
+) -> CommandResult<Vec<project::SearchHit>> {
+    let root = state
+        .project_root()
+        .ok_or_else(|| CommandError::new("no_project", "当前没有打开的项目"))?;
+    let hits = tauri::async_runtime::spawn_blocking(move || {
+        project::search_root(&root, &query, limit.map(|value| value as usize))
+    })
+    .await
+    .map_err(|error| CommandError::from(error.to_string()))??;
+    Ok(hits)
+}
+
+#[tauri::command]
+#[specta::specta]
 pub fn copy_text(app: tauri::AppHandle, text: String) -> CommandResult<()> {
     use tauri_plugin_clipboard_manager::ClipboardExt;
     app.clipboard()

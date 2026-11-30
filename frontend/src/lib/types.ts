@@ -108,6 +108,12 @@ export interface TheoryRange {
   end: TheoryQuoteAnchor;
 }
 
+export interface ProjectSearchHit {
+  path: string;
+  line: number;
+  text: string;
+}
+
 export interface TheoryAnchor {
   path: string;
   heading: string[];
@@ -226,6 +232,7 @@ export interface Bridge {
   createProject(name: string): Promise<ProjectInfo | null>;
   createProjectAt(parent: string, name: string): Promise<ProjectInfo>;
   copyText?(text: string): Promise<void>;
+  searchProject?(query: string, limit?: number): Promise<ProjectSearchHit[]>;
   listRecentProjects(): Promise<RecentProject[]>;
   getOpenProject(): Promise<ProjectInfo | null>;
   closeProject(): Promise<void>;

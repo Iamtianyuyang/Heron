@@ -35,6 +35,23 @@ Open and close an existing research project, validate its `project.yaml`, expose
 - Rust tests create a project in a temporary parent, assert the six directories and a parseable `project.yaml`, and reject empty names, path separators, `..`, Windows-reserved characters, existing targets, and missing parents.
 - A real Linux window created `tmp/dev/created-check` through the `create_project_at` IPC, showed the six directories after reload, and opened the project automatically.
 - The start screen form opened the native folder picker with the requested name; canceling the picker returned to the form without an error. Typing a path into the GTK picker could not be automated on this machine, so the dialog-driven creation is covered by the backend path above and the Windows checklist.
+- Rust search tests cover case-insensitive hits with line numbers, short-query
+  rejection, hidden-directory exclusion, binary-extension exclusion, and the hit
+  limit. In the real window, searching `noise` listed `code/ddpm.py:48`;
+  clicking that row closed the palette and left the code pane with the line chip
+  and Monaco cursor on line 48.
+
+## Search
+
+`search_project(query, limit)` scans project text files case-insensitively in a
+background thread. It skips hidden entries, VCS/build directories, symlinks,
+files over 2 MiB, non-text extensions, and `theory/links.yaml`, whose registry
+metadata repeats theory text. Hits stop at `limit` (default 60, capped at 200)
+or after 1200 scanned files and return `{path, line, text}` with the matching
+line trimmed to 300 characters. The query must be 2–200 characters. The global
+palette debounces queries, lists 内容 rows after regions and before path
+matches, and `navigation.openCode(path, line)` opens the file and reveals the
+line through the theory panel's jump path.
 
 ## State and contracts
 

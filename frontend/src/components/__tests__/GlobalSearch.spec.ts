@@ -27,6 +27,11 @@ function mountSearch() {
     },
   });
   const bridge = {
+    searchProject: vi.fn(async (query: string) =>
+      query.toLowerCase().includes("solve")
+        ? [{ path: "code/ddpm.py", line: 3, text: "def solve():" }]
+        : [],
+    ),
     loadTheoryLinks: vi.fn(async () => ({
       file: {
         regions: [
@@ -90,5 +95,16 @@ describe("GlobalSearch paper PDFs", () => {
       path: "theory/ddpm.md",
       regionId: "reg_training",
     });
+  });
+
+  it("finds project content and opens the file at the hit line", async () => {
+    const { wrapper, navigation } = mountSearch();
+    await wrapper.get("input").setValue("solve");
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    const results = wrapper.findAll(".search-result");
+    expect(results[0].text()).toContain("code/ddpm.py:3");
+    expect(results[0].text()).toContain("内容");
+    await results[0].trigger("click");
+    expect(navigation.openCode).toHaveBeenCalledWith("code/ddpm.py", 3);
   });
 });

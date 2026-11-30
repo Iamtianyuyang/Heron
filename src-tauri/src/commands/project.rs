@@ -65,6 +65,13 @@ pub struct ProjectBinaryFile {
 }
 
 #[derive(Debug, Clone, serde::Serialize, specta::Type)]
+pub struct SearchHit {
+    pub path: String,
+    pub line: u32,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, serde::Serialize, specta::Type)]
 pub struct RecentProjectView {
     pub root: String,
     pub name: String,
@@ -153,6 +160,106 @@ pub fn tree(state: &AppState) -> Result<ProjectTree, String> {
     let mut truncated = false;
     walk(&root, &root, 0, &mut entries, &mut truncated);
     Ok(ProjectTree { entries, truncated })
+}
+
+const MAX_SEARCH_LINE: usize = 300;
+const MAX_SEARCH_FILES: usize = 1200;
+
+/// Case-insensitive text search over project text files, capped by file count
+/// and hit count so a large checkout cannot stall the caller.
+pub fn search_root(
+    root: &Path,
+    query: &str,
+    limit: Option<usize>,
+) -> Result<Vec<SearchHit>, String> {
+    let needle = query.trim().to_lowercase();
+    if needle.chars().count() < 2 {
+        return Err("搜索词至少需要 2 个字符".to_string());
+    }
+    if needle.chars().count() > 200 {
+        return Err("搜索词过长".to_string());
+    }
+    let limit = limit.unwrap_or(60).clamp(1, 200);
+    let mut hits = Vec::new();
+    let mut scanned = 0usize;
+    let mut stack = vec![(root.to_path_buf(), 0usize)];
+    while let Some((dir, depth)) = stack.pop() {
+        if hits.len() >= limit || scanned >= MAX_SEARCH_FILES {
+            break;
+        }
+        let Ok(read) = fs::read_dir(&dir) else {
+            continue;
+        };
+        let mut children: Vec<_> = read.filter_map(|entry| entry.ok()).collect();
+        children.sort_by_key(|entry| entry.file_name());
+        for entry in children {
+            if hits.len() >= limit || scanned >= MAX_SEARCH_FILES {
+                break;
+            }
+            let name = entry.file_name().to_string_lossy().to_string();
+            if name.starts_with('.') {
+                continue;
+            }
+            let Ok(kind) = entry.file_type() else {
+                continue;
+            };
+            if kind.is_symlink() {
+                continue;
+            }
+            let path = entry.path();
+            if kind.is_dir() {
+                if depth >= MAX_DEPTH || SKIP_DIRS.contains(&name.as_str()) {
+                    continue;
+                }
+                stack.push((path, depth + 1));
+                continue;
+            }
+            if !kind.is_file() {
+                continue;
+            }
+            let extension = path
+                .extension()
+                .and_then(|value| value.to_str())
+                .unwrap_or_default()
+                .to_lowercase();
+            if !TEXT_EXTENSIONS.contains(&extension.as_str()) {
+                continue;
+            }
+            let Ok(metadata) = entry.metadata() else {
+                continue;
+            };
+            if metadata.len() > MAX_FILE_BYTES {
+                continue;
+            }
+            let relative_path = relative(root, &path);
+            // Registry metadata repeats theory text and is not search content.
+            if relative_path == "theory/links.yaml" {
+                continue;
+            }
+            let Ok(bytes) = fs::read(&path) else {
+                continue;
+            };
+            let Ok(content) = String::from_utf8(bytes) else {
+                continue;
+            };
+            scanned += 1;
+            for (index, line) in content.lines().enumerate() {
+                if !line.to_lowercase().contains(&needle) {
+                    continue;
+                }
+                let text: String = line.trim().chars().take(MAX_SEARCH_LINE).collect();
+                hits.push(SearchHit {
+                    path: relative_path.clone(),
+                    line: (index + 1) as u32,
+                    text,
+                });
+                if hits.len() >= limit {
+                    break;
+                }
+            }
+        }
+    }
+    Ok(hits)
 }
 
 pub fn read_file(state: &AppState, relative_path: &str) -> Result<ProjectFile, String> {
@@ -548,6 +655,43 @@ mod tests {
         let state = open_state(temp.path());
         let view = create_at(&state, temp.path(), "O'Brien study").unwrap();
         assert_eq!(view.name, "O'Brien study");
+    }
+
+    #[test]
+    fn searches_project_text_case_insensitively_with_line_numbers() {
+        let temp = tempfile::tempdir().unwrap();
+        write_project(temp.path());
+        let state = open_state(temp.path());
+        open_at(&state, temp.path()).unwrap();
+        let root = state.project_root().unwrap();
+        let hits = search_root(&root, "solve", Some(10)).unwrap();
+        assert!(hits.iter().any(|hit| {
+            hit.path == "code/demo.py" && hit.line == 1 && hit.text.contains("def solve")
+        }));
+        let hits = search_root(&root, "DEMO THEORY", Some(10)).unwrap();
+        assert!(hits
+            .iter()
+            .any(|hit| hit.path == "theory/demo.md" && hit.line == 1));
+    }
+
+    #[test]
+    fn search_rejects_short_queries_and_skips_hidden_and_binary_files() {
+        let temp = tempfile::tempdir().unwrap();
+        write_project(temp.path());
+        fs::create_dir_all(temp.path().join(".hidden")).unwrap();
+        fs::write(
+            temp.path().join(".hidden/secret.py"),
+            "def solve():\n    pass\n",
+        )
+        .unwrap();
+        let state = open_state(temp.path());
+        open_at(&state, temp.path()).unwrap();
+        let root = state.project_root().unwrap();
+        assert!(search_root(&root, "x", None).is_err());
+        let hits = search_root(&root, "solve", None).unwrap();
+        assert!(!hits.iter().any(|hit| hit.path.contains(".hidden")));
+        assert!(search_root(&root, "%PDF", None).unwrap().is_empty());
+        assert_eq!(search_root(&root, "def", Some(1)).unwrap().len(), 1);
     }
 
     #[test]

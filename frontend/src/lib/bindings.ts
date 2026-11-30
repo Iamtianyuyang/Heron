@@ -34,6 +34,7 @@ export const commands = {
 	createProject: (name: string, options?: InvokeOptions) => __TAURI_INVOKE<ProjectView_Serialize | null>("create_project", { name }, options),
 	createProjectAt: (parent: string, name: string, options?: InvokeOptions) => __TAURI_INVOKE<ProjectView_Serialize>("create_project_at", { parent, name }, options),
 	copyText: (text: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("copy_text", { text }, options),
+	searchProject: (query: string, limit: number | null, options?: InvokeOptions) => __TAURI_INVOKE<SearchHit[]>("search_project", { query, limit }, options),
 	openExampleProject: (options?: InvokeOptions) => __TAURI_INVOKE<ProjectView_Serialize>("open_example_project", undefined, options),
 	getOpenProject: (options?: InvokeOptions) => __TAURI_INVOKE<ProjectView_Serialize | null>("get_open_project", undefined, options),
 	closeProject: (options?: InvokeOptions) => __TAURI_INVOKE<null>("close_project", undefined, options),
@@ -559,6 +560,12 @@ export type RunView_Serialize = {
 	created_at: number | null,
 	started_at: number | null,
 	finished_at: number | null,
+};
+
+export type SearchHit = {
+	path: string,
+	line: number,
+	text: string,
 };
 
 export type SettingsView = SettingsView_Serialize | SettingsView_Deserialize;
