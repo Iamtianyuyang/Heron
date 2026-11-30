@@ -5,6 +5,7 @@ export interface CandidateInterface {
   signature: string;
   doc: string;
   isPublic: boolean;
+  isMethod?: boolean;
 }
 
 export interface CandidateFile {
@@ -22,6 +23,7 @@ export interface CodeCandidate {
   end: number;
   symbol: string;
   score: number;
+  isMethod: boolean;
   /** Which overlap produced the hit, e.g. "名称: noise, schedule". */
   reason: string;
 }
@@ -49,7 +51,14 @@ export function candidateTerms(text: string): string[] {
     if (raw.length < 3 || STOPWORDS.has(raw)) {
       continue;
     }
-    terms.push(raw);
+    // Fold simple plurals so "encodings" matches "encoding" and "alphas" "alpha".
+    const term =
+      raw.length > 3 && raw.endsWith("s") && !raw.endsWith("ss")
+        ? raw.slice(0, -1)
+        : raw;
+    if (!terms.includes(term)) {
+      terms.push(term);
+    }
   }
   return terms;
 }
@@ -130,6 +139,7 @@ export function suggestCodeCandidates(
         end: item.endLine,
         symbol: item.name,
         score,
+        isMethod: item.isMethod ?? false,
         reason: parts.join("；"),
       });
     }
@@ -137,6 +147,7 @@ export function suggestCodeCandidates(
   candidates.sort(
     (left, right) =>
       right.score - left.score ||
+      Number(left.isMethod) - Number(right.isMethod) ||
       left.path.localeCompare(right.path) ||
       left.start - right.start,
   );

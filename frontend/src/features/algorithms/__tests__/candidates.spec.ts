@@ -46,6 +46,14 @@ describe("candidateTerms", () => {
   it("skips CJK-only text", () => {
     expect(candidateTerms("前向过程加入高斯噪声")).toEqual([]);
   });
+
+  it("folds simple plurals", () => {
+    expect(candidateTerms("positional encodings and steps")).toEqual([
+      "positional",
+      "encoding",
+      "step",
+    ]);
+  });
 });
 
 describe("suggestCodeCandidates", () => {
@@ -114,6 +122,22 @@ describe("suggestCodeCandidates", () => {
       ],
     );
     expect(candidates[0].symbol).toBe("run_pipeline");
+  });
+
+  it("prefers a function over a method on equal scores", () => {
+    const source = [
+      "class MultiHeadedAttention:",
+      "    def forward(self, x):",
+      "        return x",
+      "",
+      "def attention(q):",
+      "    return q",
+    ].join("\n");
+    const candidates = suggestCodeCandidates("attention", [
+      { path: "code/attn.py", module: parsePythonModule(source) },
+    ]);
+    expect(candidates[0].symbol).toBe("attention");
+    expect(candidates[0].isMethod).toBe(false);
   });
 
   it("honors the limit and orders deterministically", () => {
