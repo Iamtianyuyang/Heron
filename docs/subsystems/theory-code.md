@@ -62,6 +62,15 @@ validation instead of being repaired.
 - PDF reader: [`PdfReader.vue`](../../frontend/src/components/PdfReader.vue), binary project file read in [`project.rs`](../../src-tauri/src/commands/project.rs) (`read_project_binary_file`, `.pdf` only, 64 MiB cap, base64 over IPC).
 - Region marking shared by both readers: [`theoryMarks.ts`](../../frontend/src/lib/theoryMarks.ts) (resolves quote anchors, wraps `.theory-region-mark` spans; tone comes from `regionTone` in [`regionColors.ts`](../../frontend/src/lib/regionColors.ts)).
 
+## Cross-pane following
+
+In code-primary mode (`理论 / 代码` switch), moving the cursor into a linked
+code range locates its region in the theory pane: the region is selected and
+the document scrolls to its quote. Wheel scrolling does not move the cursor,
+so browsing code does not retarget the theory pane, and leaving the linked
+range keeps the last region. Theory-primary scroll-follow and its
+pause/resume affordance are not implemented yet.
+
 ## Creating from a selection
 
 Selecting theory text raises a floating bar next to the selection with two

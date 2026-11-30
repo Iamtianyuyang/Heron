@@ -17,6 +17,7 @@ import DocReader from "../components/DocReader.vue";
 import PdfReader from "../components/PdfReader.vue";
 import { AlgorithmIndexKey } from "../features/algorithms/useAlgorithmIndex";
 import { AgentSessionKey } from "../composables/useAgentSession";
+import { WorkModeKey } from "../composables/useWorkMode";
 import {
   buildAlignmentRequest,
   parseAgentSuggestions,
@@ -54,6 +55,7 @@ const workspace = inject(WorkspaceKey)!;
 const navigation = inject(NavigationKey)!;
 const algorithmIndex = inject(AlgorithmIndexKey, null);
 const agent = inject(AgentSessionKey, null);
+const workMode = inject(WorkModeKey, null);
 const bridge = inject(BridgeKey)!;
 
 const scrollEl = ref<HTMLDivElement | null>(null);
@@ -391,6 +393,34 @@ watch(selectedRegionId, () => {
   candidates.value = null;
   agentDrafts.value = null;
 });
+
+// Code-primary mode: the cursor entering a linked code range locates its theory
+// region. Scrolling does not move the cursor, so wheel reading stays put.
+watch(
+  () => [workspace.state.selectedPath, workspace.state.activeLine] as const,
+  ([path, line]) => {
+    if (workMode?.mode.value !== "code" || !path || !linksView.value) {
+      return;
+    }
+    const view = linksView.value;
+    const hit = view.file.links.find(
+      (link) =>
+        !link.muted &&
+        link.regionId &&
+        link.code.path === path &&
+        line >= link.code.start &&
+        line <= link.code.end,
+    );
+    if (!hit?.regionId || hit.regionId === selectedRegionId.value) {
+      return;
+    }
+    const region = view.file.regions.find((item) => item.id === hit.regionId);
+    if (!region || region.theory.path !== workspace.state.theoryPath) {
+      return;
+    }
+    openRegion(region);
+  },
+);
 
 function findCandidates() {
   const region = selectedRegion.value;
