@@ -17,6 +17,11 @@ under `dist/releases/<version>/` so the previous stable build remains available.
   links live in the project's `theory/links.yaml`.
 - Correct the README's workspace split claim; the two modes default to
   55/45 and 45/55 rather than 65/35.
+- Verify the packaged 0.0.60 build: NSIS installed with the bundled sidecar;
+  the same-commit verifier build opened DDPM, copied
+  `code/ddpm.py:L6-L6`, and ran the experiment successfully. The deb and
+  extracted AppImage also opened DDPM and ran the experiment. MSI elevation
+  and AppImage FUSE mounting remain unverified.
 
 ## 0.0.59 — 2026-12-01
 

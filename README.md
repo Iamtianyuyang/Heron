@@ -77,7 +77,7 @@ npm run tauri build -- --bundles nsis,msi        # Windows
 npm run tauri build -- --bundles deb,appimage    # Linux
 ```
 
-默认安装包输出到工作区根目录的 `target/release/bundle/`；如果设置了 `CARGO_TARGET_DIR`，则输出到 `$CARGO_TARGET_DIR/release/bundle/`。本地构建的 0.0.59 安装包与 `SHA256SUMS.txt` 已复制到 `dist/releases/0.0.59/`；`dist/` 被 Git 忽略，因此新克隆的仓库不包含这些文件。Windows 直接运行 `Heron_<version>_x64-setup.exe` 或安装 `.msi`；Linux 用 `sudo apt install ./Heron_<version>_amd64.deb`，AppImage 先 `chmod +x` 再运行。Linux 需要 WebKitGTK 4.1 与中文字体。
+默认安装包输出到工作区根目录的 `target/release/bundle/`；如果设置了 `CARGO_TARGET_DIR`，则输出到 `$CARGO_TARGET_DIR/release/bundle/`。本地构建的 0.0.60 安装包与 `SHA256SUMS.txt` 已复制到 `dist/releases/0.0.60/`；0.0.51–0.0.59 的安装包仍保留。`dist/` 被 Git 忽略，因此新克隆的仓库不包含这些文件。Windows 直接运行 `Heron_<version>_x64-setup.exe` 或安装 `.msi`；Linux 用 `sudo apt install ./Heron_<version>_amd64.deb`，AppImage 先 `chmod +x` 再运行。Linux 需要 WebKitGTK 4.1 与中文字体。
 
 ## 开发与测试
 
@@ -90,7 +90,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 ```
 
-每个可见功能都要在真实桌面窗口里验证过才进入发布。0.0.59 的 Windows 验收使用同提交、仅 identifier 不同的构建（NSIS 安装目录 exe 受环境中其他实例的单实例锁限制，未直接启动）：安装包已静默安装并核对包内 sidecar，WebView2 中打开 DDPM 项目、复制代码位置写入剪贴板、运行实验成功并通过验证。Linux 上 deb 安装并打开 DDPM、复制代码位置写入剪贴板；AppImage 解包启动、打开 DDPM、复制代码位置并运行实验成功并通过验证。Windows MSI 已构建，但本机未做提权安装；AppImage 使用标准解包方式，未验证 FUSE 挂载路径。0.0.58 的 deb/AppImage 实验运行与取消验证仍然保留。取消运行后的进程树清理由 Windows Job Object 与 Linux systemd scope 的自动化测试覆盖。
+每个可见功能都要在真实桌面窗口里验证过才进入发布。0.0.60 的 Windows 验收使用同提交、仅 identifier 不同的构建（环境中其他 Heron 实例持有单实例锁，NSIS 安装目录程序未直接进入界面）：安装包已静默安装并核对包内 sidecar；WebView2 中打开 DDPM 项目、复制代码位置写入剪贴板并显示提示、运行实验成功并通过验证。Linux 上 deb 安装后运行 DDPM 实验成功；AppImage 解包启动后同样运行成功。Windows MSI 已构建，但本机未做提权安装；AppImage 使用标准解包方式，未验证 FUSE 挂载路径。0.0.59 及更早版本的发布证据仍然保留。取消运行后的进程树清理由 Windows Job Object 与 Linux systemd scope 的自动化测试覆盖。
 
 Windows 上的人工验证项见 [Windows 验证清单](docs/windows-checklist.md)。项目结构与约定见 [AGENTS.md](AGENTS.md)、[架构说明](docs/architecture.md)、[子系统文档](docs/subsystems/README.md) 与 [经验教训](LESSONS.md)。
 
