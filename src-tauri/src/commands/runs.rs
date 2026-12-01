@@ -305,6 +305,7 @@ pub(crate) fn spawn_worker(
             output_dir: run_dir,
             python,
             cancel,
+            require_cleanup: false,
         });
         persist(&db, &run_id, &checks, &outcome);
         if let Ok(mut registry) = registry.lock() {

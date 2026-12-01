@@ -1,4 +1,5 @@
 import json
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -8,6 +9,31 @@ options = dict(zip(arguments[0::2], arguments[1::2]))
 config = json.loads(Path(options["--config"]).read_text(encoding="utf-8"))
 output = Path(options["--output"])
 mode = config.get("parameters", {}).get("mode", "ok")
+
+if mode.startswith("tree-"):
+    child_code = '''
+import sys, time
+from pathlib import Path
+out = Path(sys.argv[1])
+(out / "descendant-ready").write_text("ready")
+deadline = time.monotonic() + 10
+while time.monotonic() < deadline:
+    if (out / "release-descendant").exists():
+        (out / "descendant-wrote").write_text("alive")
+        break
+    time.sleep(0.02)
+'''
+    subprocess.Popen(
+        [sys.executable, "-c", child_code, str(output)],
+        start_new_session=mode == "tree-escape",
+    )
+    deadline = time.monotonic() + 10
+    while not (output / "descendant-ready").exists():
+        if time.monotonic() > deadline:
+            raise RuntimeError("descendant did not start")
+        time.sleep(0.02)
+    if mode not in ("tree-exit", "tree-escape"):
+        time.sleep(30)
 
 with (output / "events.jsonl").open("w", encoding="utf-8") as events:
     for index in range(3):

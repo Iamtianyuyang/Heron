@@ -235,7 +235,9 @@ pub fn start(
         })?;
     let run_id = format!("project-{}", next_run_id());
     state.try_begin_project_run(&run_id, loaded.root.clone())?;
-    let result = (|| {
+    let mut row_inserted = false;
+    let mut marker_created = false;
+    let result: Result<RunView, String> = (|| {
         let run_dir = state.data_dir.join("runs").join(&run_id);
         fs::create_dir_all(&run_dir).map_err(|error| error.to_string())?;
         fs::copy(&loaded.manifest_source, run_dir.join("experiment.yaml"))
@@ -298,6 +300,9 @@ pub fn start(
             experiment_id: Some(loaded.experiment.id.clone()),
         };
         state.db.insert_run(&new_run)?;
+        row_inserted = true;
+        crate::state::mark_project_run(&state.data_dir, &loaded.root, &run_id)?;
+        marker_created = true;
         let stored = state
             .db
             .get_run(&run_id)?
@@ -341,7 +346,22 @@ pub fn start(
         }
         Ok(view(stored))
     })();
-    if result.is_err() {
+    if let Err(error) = &result {
+        let message = if marker_created {
+            match crate::state::clear_project_run_marker(&state.data_dir, &loaded.root, &run_id) {
+                Ok(()) => error.clone(),
+                Err(cleanup) => {
+                    let combined = format!("{error}; 清理标记未解除: {cleanup}");
+                    let _ = state.db.finish(&run_id, "failed", None, Some(&combined));
+                    return Err(combined);
+                }
+            }
+        } else {
+            error.clone()
+        };
+        if row_inserted {
+            let _ = state.db.finish(&run_id, "failed", None, Some(&message));
+        }
         state.finish_project_run(&run_id);
     }
     result
@@ -351,12 +371,31 @@ struct WorkerCleanup {
     registry: Arc<std::sync::Mutex<std::collections::HashMap<String, Arc<AtomicBool>>>>,
     active: Arc<std::sync::Mutex<Option<ActiveProjectRun>>>,
     run_id: String,
+    root: PathBuf,
+    data_dir: PathBuf,
+    confirmed: bool,
 }
 
 impl Drop for WorkerCleanup {
     fn drop(&mut self) {
         if let Ok(mut registry) = self.registry.lock() {
             registry.remove(&self.run_id);
+        }
+        // The durable receipt distinguishes "cleanup confirmed, marker removal
+        // interrupted" from "cleanup never confirmed". A run's recorded status
+        // always keeps the execution outcome; lock release never rewrites it.
+        if !self.confirmed {
+            eprintln!("project run {}: 进程清理未确认，项目保持锁定", self.run_id);
+            return;
+        }
+        if let Err(error) =
+            crate::state::finish_project_run_cleanup(&self.data_dir, &self.root, &self.run_id)
+        {
+            eprintln!(
+                "project run {}: 清理已确认但标记未解除，项目保持锁定（重启后可恢复）: {error}",
+                self.run_id
+            );
+            return;
         }
         if let Ok(mut active) = self.active.lock() {
             if active
@@ -388,22 +427,37 @@ fn spawn_worker(
     let registry = state.cancel.clone();
     let active = state.project_run.clone();
     let python = state.python_path();
+    let data_dir = state.data_dir.clone();
     let checks = manifest.validation.checks.clone();
     let parameters: serde_json::Map<String, serde_json::Value> =
         serde_json::from_str(parameters_json).unwrap_or_default();
     let worker_run = run_id.clone();
     std::thread::spawn(move || {
-        let _cleanup = WorkerCleanup {
+        let mut cleanup = WorkerCleanup {
             registry: registry.clone(),
             active: active.clone(),
             run_id: worker_run.clone(),
+            root: root.clone(),
+            data_dir,
+            confirmed: false,
         };
         let _guard = gate.lock().expect("run gate poisoned");
         if cancel.load(Ordering::Relaxed) {
             let _ = db.finish(&worker_run, "canceled", None, None);
+            cleanup.confirmed = true;
             return;
         }
-        let _ = db.mark_running(&worker_run);
+        if let Err(error) = db.mark_running(&worker_run) {
+            // No process was launched, so releasing the project is safe.
+            let _ = db.finish(
+                &worker_run,
+                "failed",
+                None,
+                Some(&format!("cannot mark run running: {error}")),
+            );
+            cleanup.confirmed = true;
+            return;
+        }
         let outcome = heron_exec::execute(RunRequest {
             manifest: &manifest,
             config: RunConfig {
@@ -414,7 +468,9 @@ fn spawn_worker(
             output_dir: run_dir,
             python,
             cancel,
+            require_cleanup: true,
         });
+        cleanup.confirmed = outcome.cleanup_confirmed;
         persist(&db, &worker_run, &checks, &outcome);
     });
     Ok(())
@@ -627,6 +683,9 @@ validation:
 "#;
 
     fn python() -> PathBuf {
+        if let Some(path) = std::env::var_os("HERON_TEST_PYTHON") {
+            return PathBuf::from(path);
+        }
         let output = std::process::Command::new("uv")
             .args(["python", "find"])
             .output()
@@ -719,8 +778,18 @@ validation:
             .open_project(project_b.canonicalize().unwrap(), "B")
             .is_err());
         assert!(state.close_project().is_err());
+        let ready = Path::new(&run.run_dir).join("events.jsonl");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while !ready.exists() && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert!(ready.exists(), "runner did not start");
         cancel(&state, &run.id).unwrap();
         let _ = wait(&state, &run.id);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while state.project_run.lock().unwrap().is_some() && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
         state
             .open_project(project_b.canonicalize().unwrap(), "B")
             .unwrap();
@@ -791,6 +860,202 @@ validation:
         );
     }
 
+    fn insert_run(state: &AppState, root: &Path, id: &str, running: bool) {
+        state
+            .db
+            .insert_run(&NewRun {
+                id: id.to_string(),
+                plugin_id: "project-test-project".to_string(),
+                plugin_version: "0.1.0".to_string(),
+                revision: "test".to_string(),
+                revision_kind: "content_hash".to_string(),
+                dirty: false,
+                parameters: "{}".to_string(),
+                input_hash: "hash".to_string(),
+                environment: "{}".to_string(),
+                run_dir: state.data_dir.join("runs").join(id).display().to_string(),
+                project_root: Some(root.to_string_lossy().to_string()),
+                experiment_id: Some("test-project".to_string()),
+            })
+            .unwrap();
+        if running {
+            state.db.mark_running(id).unwrap();
+        }
+    }
+
+    fn pending_marker(data: &Path, root: &Path) -> PathBuf {
+        let key = heron_store::sha256_hex(root.to_string_lossy().as_bytes());
+        data.join("run-markers").join(format!("{key}.pending"))
+    }
+
+    fn receipt_marker(data: &Path, root: &Path) -> PathBuf {
+        let key = heron_store::sha256_hex(root.to_string_lossy().as_bytes());
+        data.join("run-markers").join(format!("{key}.cleaned"))
+    }
+
+    #[test]
+    fn unconfirmed_cleanup_keeps_project_blocked_after_restart() {
+        let (projects, data) = fixture();
+        let root = projects.path().join("project").canonicalize().unwrap();
+        let state = make_state(&projects, &data);
+        state.open_project(root.clone(), "Project").unwrap();
+        state
+            .try_begin_project_run("unconfirmed", root.clone())
+            .unwrap();
+        insert_run(&state, &root, "unconfirmed", true);
+        crate::state::mark_project_run(data.path(), &root, "unconfirmed").unwrap();
+        drop(WorkerCleanup {
+            registry: state.cancel.clone(),
+            active: state.project_run.clone(),
+            run_id: "unconfirmed".into(),
+            root: root.clone(),
+            data_dir: data.path().to_path_buf(),
+            confirmed: false,
+        });
+        assert!(state.close_project().is_err());
+        drop(state);
+        let restarted = make_state(&projects, &data);
+        let error = restarted.open_project(root.clone(), "Project").unwrap_err();
+        assert!(error.contains("清理尚未确认"), "{error}");
+        crate::state::clear_project_run_marker(data.path(), &root, "unconfirmed").unwrap();
+        restarted.open_project(root, "Project").unwrap();
+    }
+
+    #[test]
+    fn confirmed_cleanup_releases_project_marker() {
+        let (projects, data) = fixture();
+        let root = projects.path().join("project").canonicalize().unwrap();
+        let state = make_state(&projects, &data);
+        state.open_project(root.clone(), "Project").unwrap();
+        state
+            .try_begin_project_run("confirmed", root.clone())
+            .unwrap();
+        insert_run(&state, &root, "confirmed", true);
+        crate::state::mark_project_run(data.path(), &root, "confirmed").unwrap();
+        drop(WorkerCleanup {
+            registry: state.cancel.clone(),
+            active: state.project_run.clone(),
+            run_id: "confirmed".into(),
+            root,
+            data_dir: data.path().to_path_buf(),
+            confirmed: true,
+        });
+        state.close_project().unwrap();
+    }
+
+    #[test]
+    fn marker_removal_failure_keeps_active_without_rewriting_run_status() {
+        let (projects, data) = fixture();
+        let root = projects.path().join("project").canonicalize().unwrap();
+        let state = make_state(&projects, &data);
+        state.open_project(root.clone(), "Project").unwrap();
+        state
+            .try_begin_project_run("mismatch", root.clone())
+            .unwrap();
+        insert_run(&state, &root, "mismatch", true);
+        state
+            .db
+            .finish("mismatch", "succeeded", Some(0), None)
+            .unwrap();
+        crate::state::mark_project_run(data.path(), &root, "mismatch").unwrap();
+        fs::write(pending_marker(data.path(), &root), "another-run").unwrap();
+        drop(WorkerCleanup {
+            registry: state.cancel.clone(),
+            active: state.project_run.clone(),
+            run_id: "mismatch".into(),
+            root: root.clone(),
+            data_dir: data.path().to_path_buf(),
+            confirmed: true,
+        });
+        assert!(state.close_project().is_err(), "active marker was released");
+        let stored = state.db.get_run("mismatch").unwrap().unwrap();
+        assert_eq!(stored.status, "succeeded");
+        assert_eq!(stored.error, None);
+        assert!(pending_marker(data.path(), &root).exists());
+    }
+
+    #[test]
+    fn startup_without_marker_storage_keeps_run_active_and_blocks_open() {
+        let (projects, data) = fixture();
+        let root = projects.path().join("project").canonicalize().unwrap();
+        let state = make_state(&projects, &data);
+        insert_run(&state, &root, "unmarked", true);
+        // Occupy the marker directory path with a file so no marker can be written.
+        fs::write(data.path().join("run-markers"), "blocked").unwrap();
+        drop(state);
+        let restarted = make_state(&projects, &data);
+        assert_eq!(
+            restarted.db.get_run("unmarked").unwrap().unwrap().status,
+            "running",
+            "a run without recovery evidence must not be interrupted"
+        );
+        let error = restarted.open_project(root.clone(), "Project").unwrap_err();
+        assert!(error.contains("清理尚未确认"), "{error}");
+        fs::remove_file(data.path().join("run-markers")).unwrap();
+        drop(restarted);
+        let reopened = make_state(&projects, &data);
+        assert!(reopened
+            .open_project(root.clone(), "Project")
+            .unwrap_err()
+            .contains("清理尚未确认"));
+        crate::state::clear_project_run_marker(data.path(), &root, "unmarked").unwrap();
+        reopened.open_project(root, "Project").unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn read_only_project_root_does_not_change_run_recovery() {
+        use std::os::unix::fs::PermissionsExt;
+        let (projects, data) = fixture();
+        let root = projects.path().join("project").canonicalize().unwrap();
+        let state = make_state(&projects, &data);
+        state.open_project(root.clone(), "Project").unwrap();
+        fs::set_permissions(&root, fs::Permissions::from_mode(0o555)).unwrap();
+        let run = start(&state, BTreeMap::new(), None).unwrap();
+        let finished = wait(&state, &run.id);
+        fs::set_permissions(&root, fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(finished.status, "succeeded", "{:?}", finished.error);
+        assert!(!pending_marker(data.path(), &root).exists());
+        state.close_project().unwrap();
+    }
+
+    #[test]
+    fn restart_clears_marker_left_between_queue_and_launch() {
+        let (projects, data) = fixture();
+        let root = projects.path().join("project").canonicalize().unwrap();
+        let state = make_state(&projects, &data);
+        insert_run(&state, &root, "not-launched", false);
+        crate::state::mark_project_run(data.path(), &root, "not-launched").unwrap();
+        drop(state);
+        let restarted = make_state(&projects, &data);
+        restarted.open_project(root.clone(), "Project").unwrap();
+        assert!(!root.join(".heron.run-pending").exists());
+        assert_eq!(
+            restarted
+                .db
+                .get_run("not-launched")
+                .unwrap()
+                .unwrap()
+                .status,
+            "interrupted"
+        );
+    }
+
+    #[test]
+    fn restart_resolves_confirmed_cleanup_receipt() {
+        let (projects, data) = fixture();
+        let root = projects.path().join("project").canonicalize().unwrap();
+        let state = make_state(&projects, &data);
+        insert_run(&state, &root, "cleaned", true);
+        crate::state::mark_project_run(data.path(), &root, "cleaned").unwrap();
+        crate::state::confirm_project_run_cleanup(data.path(), &root, "cleaned").unwrap();
+        drop(state);
+        let restarted = make_state(&projects, &data);
+        restarted.open_project(root.clone(), "Project").unwrap();
+        assert!(!pending_marker(data.path(), &root).exists());
+        assert!(!receipt_marker(data.path(), &root).exists());
+    }
+
     #[test]
     fn bounds_utf8_log_tail() {
         let (_, data) = fixture();
@@ -836,11 +1101,16 @@ validation:
                 experiment_id: Some("test-project".to_string()),
             })
             .unwrap();
+        state.db.mark_running("stale").unwrap();
         drop(state);
         let restarted = make_state(&projects, &data);
-        restarted
-            .open_project(project.canonicalize().unwrap(), "Project")
-            .unwrap();
+        let root = project.canonicalize().unwrap();
+        assert!(restarted
+            .open_project(root.clone(), "Project")
+            .unwrap_err()
+            .contains("清理尚未确认"));
+        crate::state::clear_project_run_marker(data.path(), &root, "stale").unwrap();
+        restarted.open_project(root, "Project").unwrap();
         let stored = restarted.db.get_run("stale").unwrap().unwrap();
         assert_eq!(stored.status, "interrupted");
         assert_eq!(list(&restarted).unwrap().len(), 1);

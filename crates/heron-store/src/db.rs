@@ -220,7 +220,7 @@ impl Database {
     pub fn interrupt_active(&self) -> Result<usize, String> {
         self.connect()?
             .execute(
-                "UPDATE runs SET status = 'interrupted', error = 'application restarted', finished_at = ?1 WHERE status IN ('running')",
+                "UPDATE runs SET status = 'interrupted', error = 'application restarted', finished_at = ?1 WHERE project_root IS NULL AND status IN ('running')",
                 params![now_ms()],
             )
             .map_err(|error| error.to_string())
@@ -258,6 +258,27 @@ impl Database {
             .collect::<Result<Vec<_>, _>>()
             .map_err(|error| error.to_string());
         rows
+    }
+
+    pub fn active_project_runs(&self) -> Result<Vec<(String, String, String)>, String> {
+        let connection = self.connect()?;
+        let mut statement = connection.prepare("SELECT id, project_root, status FROM runs WHERE project_root IS NOT NULL AND status IN ('queued', 'running')")
+            .map_err(|error| error.to_string())?;
+        let rows = statement
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+            .map_err(|error| error.to_string())?;
+        rows.collect::<Result<Vec<_>, _>>()
+            .map_err(|error| error.to_string())
+    }
+
+    pub fn interrupt_project_run(&self, id: &str) -> Result<(), String> {
+        self.connect()?
+            .execute(
+                "UPDATE runs SET status = 'interrupted', error = 'application restarted', finished_at = ?2 WHERE id = ?1 AND status IN ('queued', 'running')",
+                params![id, now_ms()],
+            )
+            .map_err(|error| error.to_string())?;
+        Ok(())
     }
 
     pub fn interrupt_active_project_runs(&self) -> Result<usize, String> {
