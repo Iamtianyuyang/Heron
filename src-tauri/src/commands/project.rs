@@ -1004,6 +1004,20 @@ pub struct AppliedAgentChange {
     pub created: bool,
 }
 
+fn publish_replace(temp: &Path, target: &Path, expected: &str) -> Result<(), String> {
+    if fs::symlink_metadata(target)
+        .map(|metadata| metadata.file_type().is_symlink())
+        .unwrap_or(true)
+    {
+        return Err("目标文件在应用前发生变化，未应用".to_string());
+    }
+    let bytes = fs::read(target).map_err(|error| format!("无法复核目标文件: {error}"))?;
+    if bytes.len() as u64 > MAX_FILE_BYTES || bytes != expected.as_bytes() {
+        return Err("文件内容已变化，未应用；请重新读取并核对".to_string());
+    }
+    rename_with_retry(temp, target).map_err(|error| format!("无法替换目标文件: {error}"))
+}
+
 fn publish_new_file(temp: &Path, target: &Path) -> Result<(), String> {
     match fs::hard_link(temp, target) {
         Ok(()) => {
@@ -1170,6 +1184,9 @@ pub fn apply_agent_change(
             if canonical_target_protected(canonical_name) {
                 return Err("Agent 修改目标解析为受保护的项目文件".to_string());
             }
+            if metadata.len() > MAX_FILE_BYTES {
+                return Err("目标文件超过 2 MiB，未应用".to_string());
+            }
             let bytes =
                 fs::read(&canonical).map_err(|error| format!("无法读取目标文件: {error}"))?;
             if bytes.len() as u64 > MAX_FILE_BYTES {
@@ -1182,7 +1199,7 @@ pub fn apply_agent_change(
     };
     if existing.as_deref() == Some(new_text.as_str()) {
         return Ok(AppliedAgentChange {
-            path: relative_path.to_string(),
+            path: relative_path.replace('\\', "/"),
             created: false,
         });
     }
@@ -1228,20 +1245,7 @@ pub fn apply_agent_change(
             return Err("目标父目录在应用前发生变化，未应用".to_string());
         }
         if existing.is_some() {
-            #[cfg(windows)]
-            {
-                let backup = parent.join(format!(".heron-apply-backup-{}", std::process::id()));
-                fs::rename(&target, &backup)
-                    .map_err(|error| format!("无法准备替换目标文件: {error}"))?;
-                if let Err(error) = rename_with_retry(&temp, &target) {
-                    let _ = fs::rename(&backup, &target);
-                    return Err(format!("无法替换目标文件，原文件已保留: {error}"));
-                }
-                let _ = fs::remove_file(backup);
-            }
-            #[cfg(not(windows))]
-            rename_with_retry(&temp, &target)
-                .map_err(|error| format!("无法替换目标文件: {error}"))?;
+            publish_replace(&temp, &target, existing.as_deref().unwrap_or_default())?;
         } else {
             publish_new_file(&temp, &target)?;
         }
@@ -1252,7 +1256,7 @@ pub fn apply_agent_change(
     }
     result?;
     Ok(AppliedAgentChange {
-        path: relative_path.to_string(),
+        path: relative_path.replace('\\', "/"),
         created: existing.is_none(),
     })
 }
@@ -1449,6 +1453,54 @@ mod apply_agent_change_tests {
                 "{path}"
             );
         }
+    }
+
+    #[test]
+    fn rejects_an_oversized_existing_target_before_reading_it() {
+        let (root, _data, state) = fixture();
+        fs::write(
+            root.path().join("code/large.py"),
+            vec![b'x'; MAX_FILE_BYTES as usize + 1],
+        )
+        .unwrap();
+        assert!(apply_agent_change(
+            &state,
+            &display(&state),
+            "code/large.py",
+            Some("x".into()),
+            "y".into()
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn publish_replace_rechecks_content_and_preserves_a_changed_target() {
+        let dir = tempfile::tempdir().unwrap();
+        let temp = dir.path().join("temp.py");
+        let target = dir.path().join("target.py");
+        fs::write(&temp, "new\n").unwrap();
+        fs::write(&target, "external\n").unwrap();
+        assert!(publish_replace(&temp, &target, "old\n").is_err());
+        assert_eq!(fs::read_to_string(&target).unwrap(), "external\n");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn returns_forward_slash_paths() {
+        let (root, _data, state) = fixture();
+        let result = apply_agent_change(
+            &state,
+            &display(&state),
+            r"code\demo.py",
+            Some("old\n".into()),
+            "new\n".into(),
+        )
+        .unwrap();
+        assert_eq!(result.path, "code/demo.py");
+        assert_eq!(
+            fs::read_to_string(root.path().join("code/demo.py")).unwrap(),
+            "new\n"
+        );
     }
 
     #[test]

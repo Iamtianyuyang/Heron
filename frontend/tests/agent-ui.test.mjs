@@ -883,6 +883,31 @@ test("applying an agent change uses the session project and waits for the file r
   }
 });
 
+test("a write followed by a project switch is marked applied with a refresh warning", async () => {
+  const previousWindow = globalThis.window;
+  globalThis.window = { localStorage: { getItem: () => null, setItem: () => {} } };
+  try {
+    const root = String.raw`C:\projects\demo`;
+    const change = { path: "code/demo.py", oldText: "old", newText: "new", applied: false };
+    const workspace = {
+      state: { project: { name: "Demo", root }, selectedPath: "code/demo.py", file: { path: "code/demo.py", content: "old" }, codeSelection: null, theoryPath: null },
+      refresh: async () => { workspace.state.project = { name: "Other", root: String.raw`C:\projects\other` }; },
+      reloadCode: async () => {},
+      selectCode: () => {},
+    };
+    const session = useAgentSession({
+      getSettings: async () => ({ python: "", agentProgram: "agent.exe", agentRuntime: "acp", agentArgs: [], agentModel: null, dataDir: "", pluginsRoot: "", version: "0.0.63" }),
+      listRuntimeCapabilities: async () => [],
+      listLocalAgents: async () => [],
+      applyAgentChange: async () => ({ path: change.path, created: false }),
+    }, workspace);
+    await assert.rejects(() => session.applyAgentFileChange(change), /已写入原项目/);
+    assert.equal(change.applied, true);
+  } finally {
+    globalThis.window = previousWindow;
+  }
+});
+
 test("a created agent file is selected and reread without reloading another open tab", async () => {
   const previousWindow = globalThis.window;
   globalThis.window = { localStorage: { getItem: () => null, setItem: () => {} } };

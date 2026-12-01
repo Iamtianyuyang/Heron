@@ -73,7 +73,7 @@ line through the theory panel's jump path.
 - A missing or invalid manifest, a folder that is not a directory, a lock conflict, or an unreadable lock fails the open command and leaves the previous session untouched.
 - Tree and file commands fail with `请先打开一个项目` when no project is open.
 - A file that escapes the project, is not a regular file, is too large, or is not supported text returns an error rather than a partial preview.
-- An Agent proposal fails without writing when the project switched, the old text does not match, a missing file was proposed as an edit, the parent is missing or escapes, or the target is protected. New files are published without replacing a concurrently created target. An external editor can still change a file after the final check; that residual TOCTOU window is not a security sandbox.
+- An Agent proposal fails without writing when the project switched, the old text does not match, a missing file was proposed as an edit, the parent is missing or escapes, or the target is protected. New files are published without replacing a concurrently created target. Immediately before replacing an existing file, Heron re-reads it and aborts if it changed. An external editor can still change a file after that final re-read; that residual TOCTOU window is not a security sandbox.
 - A lock conflict message names the holding machine, process, and start time. Removing a foreign or malformed lock is a manual user action.
 
 ## Verification

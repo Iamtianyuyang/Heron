@@ -474,12 +474,15 @@ export function useAgentSession(
     if (!root || workspace.state.project?.root !== root) throw new Error("项目已切换，不能应用旧会话的修改");
     if (!bridge.applyAgentChange) throw new Error("当前环境不支持应用 Agent 修改");
     const result = await bridge.applyAgentChange(root, change.path, change.oldText, change.newText);
-    if (workspace.state.project?.root !== root) {
-      throw new Error("项目已切换，修改可能已写入原项目；请重新打开核对");
-    }
     change.applied = true;
+    if (workspace.state.project?.root !== root) {
+      throw new Error("已写入原项目，但项目已切换，未刷新当前工作区");
+    }
     const selected = workspace.state.selectedPath === result.path;
     await workspace.refresh();
+    if (workspace.state.project?.root !== root) {
+      throw new Error("已写入原项目，但项目已切换，未刷新当前工作区");
+    }
     if (result.created) {
       workspace.selectCode(result.path);
       await workspace.reloadCode(result.path);
