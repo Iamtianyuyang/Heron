@@ -3,6 +3,30 @@
 Heron uses `0.0.<build>` versions. Installer artifacts for each version are kept
 under `dist/releases/<version>/` so the previous stable build remains available.
 
+## 0.0.59 — 2026-12-01
+
+- Add 复制代码位置 to the read-only code editor's context menu. It copies a
+  project-relative range such as `code/ddpm.py:L3-L5`; an empty selection uses
+  the cursor line, a reversed selection is normalized, and a trailing
+  column-one line is excluded.
+- Guard the action across project and file switches: it is disabled while a
+  project, tree, or file is loading, and a request generation prevents a late
+  clipboard write from an old workspace.
+- Document the action and the current WebView2 limitation: Monaco's native Copy
+  menu item does not write the selection to the system clipboard; Ctrl+C and
+  复制代码位置 remain available.
+- Verify the action in a real Windows WebView2 window with the matching debug
+  backend: the menu copies `code/ddpm.py:L1-L1` to the system clipboard, and
+  Shift+F10 opens the same action.
+- Verify the packaged 0.0.59 build: the NSIS installer was silently installed
+  and its sidecar inspected; because other running instances owned the
+  single-instance lock, the UI run used an otherwise identical verifier build
+  with a different identifier and completed a validated 20-step DDPM experiment.
+  Linux deb and AppImage launched under Xvfb with CJK fonts and copied
+  `code/ddpm.py:L6-L6`; the AppImage also completed a validated 20-step run.
+  The MSI was built and payload-checked, but elevated installation was not
+  exercised.
+
 ## 0.0.58 — 2026-12-01
 
 - Merge the project experiment runner with the agent and theory updates made on

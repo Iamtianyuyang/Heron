@@ -230,6 +230,18 @@ Shift+F10 and the Menu key open the same menus for a focused row or selection;
 Escape, arrows, viewport clamping, and focus restoration come from the shared
 [ContextMenu](../../frontend/src/components/ContextMenu.vue).
 
+The read-only code editor keeps Monaco's native context menu and adds
+复制代码位置. It copies a project-relative location such as
+`code/ddpm.py:L3-L5`; an empty selection uses the cursor line, a reversed
+selection is normalized, and a multi-line selection ending at column one excludes
+that trailing line. The action is disabled while the project or file is
+switching, and a request generation prevents an old clipboard write from
+completing after the workspace changes. The implementation is in
+[SourceEditor.vue](../../frontend/src/components/SourceEditor.vue) and
+[SourcePanel.vue](../../frontend/src/panels/SourcePanel.vue). On WebView2 the
+native Copy menu item currently does not write the selection to the system
+clipboard; Ctrl+C works, and 复制代码位置 remains available.
+
 ## Merging regions
 
 The edit card adds 合并: a select of the current document's other regions (the

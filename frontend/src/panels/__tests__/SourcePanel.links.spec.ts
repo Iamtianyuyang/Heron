@@ -54,6 +54,30 @@ function makeView(path: string): PanelView {
   };
 }
 
+it("disables copying the old file while another file or project loads", async () => {
+  const state = reactive({
+    project: { root: "project-a", codeRoots: ["code"] },
+    selectedPath: "code/a.py", openPaths: ["code/a.py", "code/b.py"],
+    file: { path: "code/a.py", content: "target" }, fileLoading: false, treeLoading: false,
+    activeLine: 1, codeSelection: null, theoryPaths: [], theoryPath: null, tree: null,
+  });
+  const wrapper = shallowMount(SourcePanel, {
+    global: { provide: { [WorkspaceKey]: { state }, [BridgeKey]: {} } },
+  });
+  await flushPromises();
+  const setup = (wrapper.vm.$ as unknown as { setupState: { canCopyLocation: (path: string, root: string) => boolean } }).setupState;
+  expect(setup.canCopyLocation("code/a.py", "project-a")).toBe(true);
+  state.selectedPath = "code/b.py";
+  state.fileLoading = true;
+  expect(setup.canCopyLocation("code/a.py", "project-a")).toBe(false);
+  state.project = { root: "project-b", codeRoots: ["code"] };
+  state.selectedPath = "code/a.py";
+  state.treeLoading = true;
+  state.fileLoading = false;
+  expect(setup.canCopyLocation("code/a.py", "project-b")).toBe(false);
+  wrapper.unmount();
+});
+
 it("ignores late success and failure from the previous project", async () => {
   const state = reactive({
     project: { root: "project-a", codeRoots: ["code"] },

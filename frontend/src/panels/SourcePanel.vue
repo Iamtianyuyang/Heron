@@ -195,6 +195,29 @@ const narrowTitle = computed(
     `并排阅读需要至少 ${MIN_SPLIT_WIDTH}px 的内容宽度；当前 ${Math.round(bodyWidth.value)}px。收起左侧或 Agent 面板后可恢复分栏。`,
 );
 
+const copyContextGeneration = ref(0);
+watch(
+  () => [
+    workspace.state.project?.root,
+    workspace.state.selectedPath,
+    workspace.state.file,
+    workspace.state.fileLoading,
+    workspace.state.treeLoading,
+  ] as const,
+  () => { copyContextGeneration.value++; },
+  { flush: "sync" },
+);
+
+function getCopyContextGeneration(): number {
+  return copyContextGeneration.value;
+}
+
+function canCopyLocation(path: string, root: string): boolean {
+  const state = workspace.state;
+  return state.project?.root === root && state.selectedPath === path &&
+    state.file?.path === path && !state.fileLoading && !state.treeLoading;
+}
+
 function retry() {
   if (workspace.state.selectedPath) {
     workspace.selectCode(workspace.state.selectedPath);
@@ -437,11 +460,14 @@ onBeforeUnmount(() => {
           <div v-if="workspace.state.file" class="source-editor-frame">
             <Suspense>
               <SourceEditor
+                :key="workspace.state.project?.root"
                 ref="editorRef"
                 :path="workspace.state.file.path"
                 :content="workspace.state.file.content"
                 :open-paths="workspace.state.openPaths"
-                :project-root="projectRoot"
+                :project-root="workspace.state.project?.root ?? ''"
+                :can-copy-location="canCopyLocation"
+                :copy-context-generation="getCopyContextGeneration"
                 :marks="codeMarks"
                 :reveal-target="props.revealTarget"
                 @line="workspace.setActiveLine"
