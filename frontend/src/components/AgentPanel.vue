@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, inject, nextTick, ref, watch } from "vue";
-import type { DockviewPanelApi } from "dockview-vue";
 import { AgentSessionKey } from "../composables/useAgentSession";
 import AgentConfirmation from "./agent/AgentConfirmation.vue";
 import AgentContextBar from "./agent/AgentContextBar.vue";
@@ -12,9 +11,7 @@ const AgentSettingsDialog = defineAsyncComponent(
   () => import("./AgentSettingsDialog.vue"),
 );
 
-const props = defineProps<{
-  panelApi: DockviewPanelApi;
-}>();
+const emit = defineEmits<{ hide: [] }>();
 
 const agent = inject(AgentSessionKey)!;
 const { state, configured, runtimeLabel, context } = agent;
@@ -110,7 +107,7 @@ const programTitle = computed(
 );
 
 function hidePanel() {
-  props.panelApi.close();
+  emit("hide");
 }
 
 watch(

@@ -61,7 +61,7 @@ function saveLayout() {
   }
   try {
     rememberVisibleWidths();
-    window.localStorage.setItem(responsiveKey, JSON.stringify({ autoClosed, sideWidths }));
+    window.localStorage.setItem(responsiveKey, JSON.stringify({ autoClosed, sideWidths, viewportWidth: window.innerWidth }));
     window.localStorage.setItem(storageKey(), JSON.stringify(dockApi.toJSON()));
   } catch {
     // A layout that cannot be persisted still works for this session.
@@ -173,10 +173,16 @@ function toggleAgent() {
 }
 
 function openSettings() {
+  autoClosed.agent = false;
   if (!hasAgent()) {
     openAgent();
   }
   agent.openSettings();
+}
+
+function hideAgent() {
+  autoClosed.agent = false;
+  closeAgent();
 }
 
 function createDefaultLayout() {
@@ -195,25 +201,26 @@ function createDefaultLayout() {
   dockApi.getPanel("center")?.api.setActive();
 }
 
-function applyResponsive() {
+function applyResponsive(previousWidth?: number) {
   if (!dockApi) {
     return;
   }
-  if (viewportWidth.value < 1200) {
+  const width = viewportWidth.value;
+  if (width < 1200 && (previousWidth === undefined || previousWidth >= 1200)) {
     if (hasLeft()) {
       closeLeft();
       autoClosed.left = true;
     }
-  } else if (autoClosed.left) {
+  } else if (width >= 1200 && autoClosed.left) {
     openLeft();
     autoClosed.left = false;
   }
-  if (viewportWidth.value < 1000) {
+  if (width < 1000 && (previousWidth === undefined || previousWidth >= 1000)) {
     if (hasAgent()) {
       closeAgent();
       autoClosed.agent = true;
     }
-  } else if (autoClosed.agent) {
+  } else if (width >= 1000 && autoClosed.agent) {
     openAgent();
     autoClosed.agent = false;
   }
@@ -222,17 +229,23 @@ function applyResponsive() {
 function onReady(event: DockviewReadyEvent) {
   dockApi = event.api;
   let restored = false;
+  let previousWidth: number | undefined;
   try {
     const responsive = window.localStorage.getItem(responsiveKey);
     if (responsive) {
       const saved = JSON.parse(responsive);
-      autoClosed.left = saved.autoClosed?.left === true;
-      autoClosed.agent = saved.autoClosed?.agent === true;
-      const left = saved.sideWidths?.left;
-      const agent = saved.sideWidths?.agent;
+      autoClosed.left = saved?.autoClosed?.left === true;
+      autoClosed.agent = saved?.autoClosed?.agent === true;
+      const left = saved?.sideWidths?.left;
+      const agent = saved?.sideWidths?.agent;
+      if (typeof saved?.viewportWidth === "number" && Number.isFinite(saved.viewportWidth) && saved.viewportWidth > 0) previousWidth = saved.viewportWidth;
       if (typeof left === "number" && Number.isFinite(left) && left >= 220 && left <= 240) sideWidths.left = left;
       if (typeof agent === "number" && Number.isFinite(agent) && agent >= 320 && agent <= 420) sideWidths.agent = agent;
     }
+  } catch {
+    // Invalid responsive metadata must not discard the saved Dockview layout.
+  }
+  try {
     const saved = window.localStorage.getItem(storageKey());
     if (saved) {
       dockApi.fromJSON(JSON.parse(saved));
@@ -246,7 +259,7 @@ function onReady(event: DockviewReadyEvent) {
   } else {
     dockApi.getPanel("center")?.api.setActive();
   }
-  applyResponsive();
+  applyResponsive(restored ? previousWidth : undefined);
   applyConstraints();
   layoutSubscription = dockApi.onDidLayoutChange(scheduleSave);
   scheduleSave();
@@ -268,8 +281,8 @@ function onResize() {
   viewportWidth.value = window.innerWidth;
 }
 
-watch(viewportWidth, () => {
-  applyResponsive();
+watch(viewportWidth, (_width, previousWidth) => {
+  applyResponsive(previousWidth);
 });
 
 defineExpose({ resetLayout, toggleNav, toggleAgent, openSettings });
@@ -302,8 +315,8 @@ onBeforeUnmount(() => {
       <template #panel-center>
         <CenterWorkspace />
       </template>
-      <template #panel-agent="{ api }">
-        <AgentPanel :panel-api="api" />
+      <template #panel-agent>
+        <AgentPanel @hide="hideAgent" />
       </template>
       <template #watermark>
         <div class="dock-watermark">正在准备工作区…</div>
