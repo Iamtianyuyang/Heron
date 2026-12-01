@@ -89,6 +89,11 @@ memory engine instead of a purpose-built layer or a heavier framework.
   explicit `engram init` guidance rather than silently rewriting history.
 - When Engram is unavailable, Pi still runs normally. Memory tools fail honestly and
   the UI reports memory as unavailable; no mock memory is shown.
+- The settings browser keeps list states distinct: a project with no saved memory, a
+  query with no match, and a failed request each show their own message, and the list
+  is cleared before a request so stale rows never sit under a new query. Only the
+  latest request may update the list; an older response that resolves later is
+  discarded.
 
 ## Failure behavior
 

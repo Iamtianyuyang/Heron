@@ -19,6 +19,74 @@ def main():
     pending_id = None
     permission_id = None
     prompt = ""
+    config_options = {
+        "model": {
+            "id": "model",
+            "name": "Model",
+            "category": "model",
+            "type": "select",
+            "currentValue": "fast",
+            "options": [
+                {"value": "fast", "name": "Fast"},
+                {"value": "slow", "name": "Slow"},
+            ],
+        },
+        "thought_level": {
+            "id": "thought_level",
+            "name": "Thought level",
+            "description": "How much thinking the agent spends.",
+            "category": "thought_level",
+            "type": "select",
+            "currentValue": "medium",
+            "options": [
+                {"value": "low", "name": "Low"},
+                {"value": "medium", "name": "Medium"},
+                {"value": "high", "name": "High"},
+            ],
+        },
+        "mode": {
+            "id": "mode",
+            "name": "Mode",
+            "category": "mode",
+            "type": "select",
+            "currentValue": "code",
+            "options": [
+                {"value": "code", "name": "Code"},
+                {"value": "ask", "name": "Ask"},
+            ],
+        },
+        "fast_mode": {
+            "id": "fast_mode",
+            "name": "Fast mode",
+            "type": "boolean",
+            "currentValue": False,
+        },
+        "custom_flag": {
+            "id": "custom_flag",
+            "name": "Custom flag",
+            "category": "_custom",
+            "type": "select",
+            "currentValue": "off",
+            "options": [
+                {"value": "off", "name": "Off"},
+                {"value": "on", "name": "On"},
+            ],
+        },
+    }
+
+    def options_payload():
+        return list(config_options.values())
+
+    def apply_model(value):
+        config_options["model"]["currentValue"] = value
+        levels = ["low", "medium"] if value == "slow" else ["low", "medium", "high"]
+        thought = config_options["thought_level"]
+        thought["options"] = [
+            {"value": level, "name": level.title()} for level in levels
+        ]
+        if thought["currentValue"] not in levels:
+            thought["currentValue"] = levels[0]
+
     while True:
         message = read_message()
         if message is None:
@@ -53,7 +121,43 @@ def main():
             send({
                 "jsonrpc": "2.0",
                 "id": request_id,
-                "result": {"sessionId": session_id},
+                "result": {
+                    "sessionId": session_id,
+                    "configOptions": options_payload(),
+                },
+            })
+        elif method == "session/set_config_option":
+            params = message.get("params", {})
+            config_id = params.get("configId")
+            if config_id not in config_options:
+                send({
+                    "jsonrpc": "2.0",
+                    "id": request_id,
+                    "error": {"code": -32602, "message": f"unknown config {config_id}"},
+                })
+                continue
+            if config_options[config_id].get("type") == "boolean":
+                value = bool(params.get("value"))
+            else:
+                value = params.get("value")
+                allowed = [
+                    option["value"] for option in config_options[config_id].get("options", [])
+                ]
+                if value not in allowed:
+                    send({
+                        "jsonrpc": "2.0",
+                        "id": request_id,
+                        "error": {"code": -32602, "message": f"bad value {value}"},
+                    })
+                    continue
+            if config_id == "model":
+                apply_model(value)
+            else:
+                config_options[config_id]["currentValue"] = value
+            send({
+                "jsonrpc": "2.0",
+                "id": request_id,
+                "result": {"configOptions": options_payload()},
             })
         elif method == "session/prompt":
             prompt = "".join(

@@ -2,7 +2,11 @@ import { computed, reactive, watch, type ComputedRef, type InjectionKey } from "
 import { errorMessage } from "../lib/errors";
 import { basename } from "../lib/files";
 import type {
+  AgentCatalog,
+  AgentConfigSelection,
   AgentModel,
+  AgentRuntimeCapabilities,
+  AgentRuntimeSettings,
   AppSettings,
   Bridge,
   LocalAgent,
@@ -33,6 +37,12 @@ import type { WorkspaceApi } from "./useWorkspace";
 
 export type { AgentContext, AgentMessage } from "./agentTranscript";
 
+export type AgentSettingsSection =
+  | "connection"
+  | "model"
+  | "reasoning"
+  | "advanced";
+
 export interface AgentSessionState {
   messages: AgentMessage[];
   live: AgentTurn | null;
@@ -45,6 +55,7 @@ export interface AgentSessionState {
   sendFailed: boolean;
   settings: AppSettings | null;
   settingsOpen: boolean;
+  settingsSection: AgentSettingsSection;
   settingsLoading: boolean;
   settingsSaving: boolean;
   permissionSaving: boolean;
@@ -53,6 +64,11 @@ export interface AgentSessionState {
   agentModelsLoading: boolean;
   agentModelsError: string | null;
   agentModelsFetched: boolean;
+  runtimeCapabilities: AgentRuntimeCapabilities[];
+  runtimeSettings: AgentRuntimeSettings | null;
+  agentCatalog: AgentCatalog | null;
+  agentCatalogLoading: boolean;
+  agentCatalogError: string | null;
 }
 
 export interface AgentSessionApi {
@@ -66,17 +82,27 @@ export interface AgentSessionApi {
   respond(optionId: string): Promise<void>;
   clear(): void;
   dismissError(): void;
-  openSettings(): void;
+  openSettings(section?: AgentSettingsSection | Event): void;
   closeSettings(): void;
   saveSettings(
     program: string,
     args: string[],
     runtime: string,
     model: string,
+    reasoning?: string | null,
+    config?: AgentConfigSelection[],
   ): Promise<void>;
   setPermission(permission: string): Promise<void>;
   refreshAgents(scan?: boolean): Promise<void>;
   refreshModels(runtime: string, program: string, args: string[]): Promise<void>;
+  refreshCatalog(
+    runtime: string,
+    program: string,
+    args: string[],
+    model: string | null,
+  ): Promise<void>;
+  loadRuntimeSettings(runtime: string): Promise<AgentRuntimeSettings | null>;
+  loadCapabilities(): Promise<void>;
   clearModels(): void;
   dispose(): void;
 }
@@ -120,6 +146,7 @@ export function useAgentSession(
     sendFailed: false,
     settings: null,
     settingsOpen: false,
+    settingsSection: "connection",
     settingsLoading: false,
     settingsSaving: false,
     permissionSaving: false,
@@ -128,6 +155,11 @@ export function useAgentSession(
     agentModelsLoading: false,
     agentModelsError: null,
     agentModelsFetched: false,
+    runtimeCapabilities: [],
+    runtimeSettings: null,
+    agentCatalog: null,
+    agentCatalogLoading: false,
+    agentCatalogError: null,
   });
   let modelRequest = 0;
 
@@ -193,6 +225,9 @@ export function useAgentSession(
     state.settingsLoading = true;
     try {
       state.settings = await bridge.getSettings();
+      if (state.settings?.agentRuntime) {
+        void loadRuntimeSettings(state.settings.agentRuntime);
+      }
     } catch (cause) {
       state.error = errorMessage(cause);
     } finally {
@@ -208,36 +243,80 @@ export function useAgentSession(
     }
   }
 
-  async function refreshModels(
+  async function refreshCatalog(
     runtime: string,
     program: string,
     args: string[],
+    model: string | null,
   ) {
     const request = ++modelRequest;
     state.agentModels = [];
     state.agentModelsError = null;
     state.agentModelsFetched = false;
+    state.agentCatalog = null;
+    state.agentCatalogError = null;
     if (!program.trim()) {
       state.agentModelsLoading = false;
+      state.agentCatalogLoading = false;
       return;
     }
     state.agentModelsLoading = true;
+    state.agentCatalogLoading = true;
     try {
-      const models = await bridge.listAgentModels(runtime, program, args);
+      const catalog = await bridge.listAgentCatalog(
+        runtime,
+        program,
+        args,
+        model,
+      );
       if (request !== modelRequest) {
         return;
       }
-      state.agentModels = models;
+      state.agentCatalog = catalog;
+      state.agentModels = catalog.models;
       state.agentModelsFetched = true;
+      state.agentModelsError = catalog.discoveryError;
     } catch (cause) {
       if (request !== modelRequest) {
         return;
       }
-      state.agentModelsError = errorMessage(cause);
+      state.agentCatalogError = errorMessage(cause);
+      state.agentModelsError = state.agentCatalogError;
     } finally {
       if (request === modelRequest) {
         state.agentModelsLoading = false;
+        state.agentCatalogLoading = false;
       }
+    }
+  }
+
+  async function refreshModels(
+    runtime: string,
+    program: string,
+    args: string[],
+  ) {
+    await refreshCatalog(runtime, program, args, null);
+  }
+
+  async function loadCapabilities() {
+    try {
+      state.runtimeCapabilities = await bridge.listRuntimeCapabilities();
+    } catch {
+      state.runtimeCapabilities = [];
+    }
+  }
+
+  async function loadRuntimeSettings(
+    runtime: string,
+  ): Promise<AgentRuntimeSettings | null> {
+    state.error = null;
+    try {
+      const settings = await bridge.getAgentSettings(runtime);
+      state.runtimeSettings = settings;
+      return settings;
+    } catch (cause) {
+      state.error = errorMessage(cause);
+      return null;
     }
   }
 
@@ -247,6 +326,9 @@ export function useAgentSession(
     state.agentModelsError = null;
     state.agentModelsLoading = false;
     state.agentModelsFetched = false;
+    state.agentCatalog = null;
+    state.agentCatalogError = null;
+    state.agentCatalogLoading = false;
   }
 
   function dismissError() {
@@ -405,7 +487,9 @@ export function useAgentSession(
     });
   }
 
-  function openSettings() {
+  function openSettings(section?: AgentSettingsSection | Event) {
+    state.settingsSection =
+      typeof section === "string" ? section : "connection";
     state.settingsOpen = true;
     void refreshAgents();
   }
@@ -419,20 +503,43 @@ export function useAgentSession(
     args: string[],
     runtime: string,
     model: string,
+    reasoning: string | null = null,
+    config: AgentConfigSelection[] = [],
   ) {
     state.settingsSaving = true;
     state.error = null;
     try {
-      let settings = await bridge.updateSettings({
-        python: state.settings?.python ?? "",
-        agentProgram: program,
-        agentArgs: args,
-        agentModel: model,
+      const previousRuntime = state.settings?.agentRuntime ?? "";
+      const capability = state.runtimeCapabilities.find(
+        (entry) => entry.runtime === runtime,
+      );
+      // Never send a value the selected runtime cannot understand. ACP reads
+      // reasoning from the session config options, not the native field. Until
+      // capabilities have loaded, send both and let the backend validate.
+      const source = capability?.reasoning.source;
+      const reasoningValue =
+        !capability ||
+        (capability.reasoning.state !== "unsupported" &&
+          source !== "acp_session" &&
+          source !== "none")
+          ? reasoning?.trim() || null
+          : null;
+      const configValue =
+        !capability || source === "acp_session" ? config : [];
+      const saved = await bridge.updateAgentSettings(runtime, {
+        runtime,
+        program: program.trim() ? program.trim() : null,
+        args,
+        model: model.trim() ? model.trim() : null,
+        reasoning: reasoningValue,
+        config: configValue,
       });
-      if (runtime !== settings.agentRuntime) {
-        settings = await bridge.updateAgentRuntime(runtime);
+      state.runtimeSettings = saved;
+      if (runtime !== previousRuntime) {
+        state.settings = await bridge.updateAgentRuntime(runtime);
+      } else {
+        state.settings = await bridge.getSettings();
       }
-      state.settings = settings;
       state.connected = false;
       state.sendFailed = false;
       state.settingsOpen = false;
@@ -445,6 +552,7 @@ export function useAgentSession(
 
   loadHistory();
   void loadSettings();
+  void loadCapabilities();
   watch(() => state.messages, saveHistory, { deep: true });
 
   return {
@@ -464,6 +572,9 @@ export function useAgentSession(
     setPermission,
     refreshAgents,
     refreshModels,
+    refreshCatalog,
+    loadRuntimeSettings,
+    loadCapabilities,
     clearModels,
     dispose() {
       if (state.running) {

@@ -1130,7 +1130,14 @@ function dismissDraft(suggestion: AgentSuggestion) {
 }
 
 const partitionDrafts = ref<PartitionDraft[] | null>(null);
+const partitionScope = ref<string | null>(null);
 const partitionBusy = ref(false);
+
+watch(partitionDrafts, (drafts) => {
+  if (!drafts?.length) {
+    partitionScope.value = null;
+  }
+});
 
 /** The element whose text nodes back quote anchors: Markdown or PDF pages. */
 function documentContainer(): HTMLElement | null {
@@ -1280,6 +1287,9 @@ function partitionTitle(): string {
   if (selected >= PARTITION_SELECTION_MIN) {
     return `让本地 Agent 只对当前选段（${selected} 字）分区；返回草稿后逐条确认`;
   }
+  if (selected > 0 && selected < PARTITION_SELECTION_MIN) {
+    return `当前选区只有 ${selected} 字，不足以自动分区；请扩大选区，或清除选区后明确对整篇文档分区`;
+  }
   return "让本地 Agent 把当前论文划分成可对齐代码的语义区域；返回草稿后逐条确认";
 }
 
@@ -1324,10 +1334,15 @@ async function askAgentForPartition() {
     if (!isCurrent()) {
       return;
     }
+    if (source.shortSelection) {
+      linkNotice.value = `当前选区只有 ${source.originalLength} 字，不足以自动分区；请扩大选区，或清除选区后明确对整篇文档分区。`;
+      return;
+    }
     agent.state.prompt = buildPartitionRequest({
       theoryPath: path,
       text: source.text,
       scoped: source.scoped,
+      truncated: source.truncated,
     });
     await agent.send({
       partition: (reply) => {
@@ -1344,9 +1359,12 @@ async function askAgentForPartition() {
       return;
     }
     partitionDrafts.value = drafts;
-    linkNotice.value = `AI 返回 ${drafts.length} 个分区草稿（${
-      source.scoped ? "仅当前选段" : "整篇文档"
-    }），请逐条确认。`;
+    partitionScope.value = source.scoped
+      ? "仅当前选段"
+      : source.truncated
+        ? `仅文档前 ${source.text.length} 字符（原文 ${source.originalLength} 字符）`
+        : "整篇文档";
+    linkNotice.value = `AI 返回 ${drafts.length} 个分区草稿（${partitionScope.value}），请逐条确认。`;
   } finally {
     if (request === partitionRequest) {
       partitionBusy.value = false;
@@ -4006,6 +4024,7 @@ onBeforeUnmount(() => {
       aria-label="AI 分区草稿"
     >
       <span class="doc-associations-label">AI 分区</span>
+      <span v-if="partitionScope" class="doc-association-hint">{{ partitionScope }}</span>
       <button
         v-if="partitionDrafts.length > 1"
         class="doc-region-link doc-partition-all"

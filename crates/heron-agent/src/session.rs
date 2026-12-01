@@ -97,6 +97,14 @@ impl PermissionPolicy {
     }
 }
 
+/// One ACP session configuration selection. `option_id` is the protocol id
+/// (`thought_level`, `mode`, or an extension id), never a display name.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct SessionConfigSelection {
+    pub option_id: String,
+    pub value: String,
+}
+
 #[derive(Debug, Clone)]
 pub struct SessionRequest {
     pub runtime: Runtime,
@@ -106,6 +114,8 @@ pub struct SessionRequest {
     pub prompt: String,
     pub timeout_secs: u64,
     pub model: Option<String>,
+    pub reasoning: Option<String>,
+    pub config: Vec<SessionConfigSelection>,
     pub permission: PermissionPolicy,
 }
 
@@ -147,6 +157,8 @@ pub async fn run_session(
                     prompt: request.prompt,
                     timeout_secs: request.timeout_secs,
                     model: request.model,
+                    reasoning: request.reasoning,
+                    config: request.config,
                     permission: request.permission,
                 },
                 on_event,

@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -160,6 +160,46 @@ fn sync_directory(directory: &Path) -> Result<(), String> {
     Ok(())
 }
 
+#[derive(Debug, Clone, Default)]
+pub struct RuntimeSettings {
+    pub program: Option<String>,
+    pub args: Vec<String>,
+    pub model: Option<String>,
+    pub reasoning: Option<String>,
+    pub config: Vec<heron_agent::SessionConfigSelection>,
+}
+
+fn normalize_setting_value(
+    value: Option<String>,
+    max_chars: usize,
+    message: &str,
+) -> Result<Option<String>, String> {
+    match value {
+        Some(value) if !value.trim().is_empty() => {
+            let value = value.trim().to_string();
+            if value.chars().count() > max_chars || value.chars().any(char::is_control) {
+                return Err(message.to_string());
+            }
+            Ok(Some(value))
+        }
+        _ => Ok(None),
+    }
+}
+
+#[derive(Debug, Default, Clone, Serialize, Deserialize)]
+struct StoredRuntimeSettings {
+    #[serde(default)]
+    program: Option<String>,
+    #[serde(default)]
+    args: Vec<String>,
+    #[serde(default)]
+    model: Option<String>,
+    #[serde(default)]
+    reasoning: Option<String>,
+    #[serde(default)]
+    config: Vec<heron_agent::SessionConfigSelection>,
+}
+
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
 struct StoredConfig {
     #[serde(default)]
@@ -174,6 +214,10 @@ struct StoredConfig {
     agent_model: Option<String>,
     #[serde(default)]
     agent_permission: Option<String>,
+    /// Per-runtime program/args/model/reasoning/config. The global agent fields
+    /// above remain for backward compatibility and mirror the current runtime.
+    #[serde(default)]
+    agent_runtimes: BTreeMap<String, StoredRuntimeSettings>,
     #[serde(default)]
     recent_projects: Vec<RecentProject>,
 }
@@ -383,6 +427,29 @@ impl AppState {
             .map(PathBuf::from)
             .filter(|path| path.is_file())
             .map(|path| path.display().to_string());
+        // One-time migration from the global agent fields: they belong to the
+        // runtime that was current when the file was written. Other runtimes
+        // start empty, so switching runtimes never applies incompatible values.
+        let legacy_runtime = config
+            .agent_runtime
+            .take()
+            .unwrap_or_else(|| "acp".to_string());
+        let has_legacy = config.agent_program.is_some()
+            || !config.agent_args.is_empty()
+            || config.agent_model.is_some();
+        if config.agent_runtimes.is_empty() && has_legacy {
+            config.agent_runtimes.insert(
+                legacy_runtime.clone(),
+                StoredRuntimeSettings {
+                    program: config.agent_program.clone(),
+                    args: config.agent_args.clone(),
+                    model: config.agent_model.clone(),
+                    reasoning: None,
+                    config: Vec::new(),
+                },
+            );
+        }
+        config.agent_runtime = Some(legacy_runtime);
         let db = Database::open(data_dir.join("heron.db"))?;
         // Run markers live under the data directory, so recovery never depends
         // on project write access. A queued row never launched a process, and a
@@ -633,16 +700,28 @@ impl AppState {
             .map(PathBuf::from)
     }
 
-    pub fn agent_config(&self) -> (Option<PathBuf>, Vec<String>) {
+    pub fn agent_settings(&self, runtime: &str) -> RuntimeSettings {
         self.config
             .lock()
-            .map(|config| {
-                (
-                    config.agent_program.clone().map(PathBuf::from),
-                    config.agent_args.clone(),
-                )
+            .ok()
+            .and_then(|config| config.agent_runtimes.get(runtime).cloned())
+            .map(|settings| RuntimeSettings {
+                program: settings.program,
+                args: settings.args,
+                model: settings.model,
+                reasoning: settings.reasoning,
+                config: settings.config,
             })
-            .unwrap_or((None, Vec::new()))
+            .unwrap_or_default()
+    }
+
+    pub fn agent_config(&self) -> (Option<PathBuf>, Vec<String>) {
+        self.agent_config_for(&self.agent_runtime())
+    }
+
+    pub fn agent_config_for(&self, runtime: &str) -> (Option<PathBuf>, Vec<String>) {
+        let settings = self.agent_settings(runtime);
+        (settings.program.map(PathBuf::from), settings.args)
     }
 
     pub fn agent_runtime(&self) -> String {
@@ -654,10 +733,11 @@ impl AppState {
     }
 
     pub fn agent_model(&self) -> Option<String> {
-        self.config
-            .lock()
-            .ok()
-            .and_then(|config| config.agent_model.clone())
+        self.agent_model_for(&self.agent_runtime())
+    }
+
+    pub fn agent_model_for(&self, runtime: &str) -> Option<String> {
+        self.agent_settings(runtime).model
     }
 
     pub fn agent_permission(&self) -> String {
@@ -681,15 +761,36 @@ impl AppState {
         if heron_agent::runtime_def(&runtime).is_none() {
             return Err(format!("暂不支持的 Agent 运行时: {runtime}"));
         }
-        self.update_config(|config| config.agent_runtime = Some(runtime))
+        self.update_config(|config| {
+            let entry = config.agent_runtimes.get(&runtime).cloned();
+            config.agent_runtime = Some(runtime.clone());
+            // Keep the legacy mirrors pointing at the runtime that is now
+            // current. Old callers still read them through `update_settings`.
+            config.agent_program = entry.as_ref().and_then(|entry| entry.program.clone());
+            config.agent_args = entry
+                .as_ref()
+                .map(|entry| entry.args.clone())
+                .unwrap_or_default();
+            config.agent_model = entry.as_ref().and_then(|entry| entry.model.clone());
+        })
     }
 
-    pub fn set_agent(
+    /// Persist settings for one runtime. Invalid or incompatible reasoning
+    /// values are rejected here so a runtime switch can never send a value the
+    /// new runtime does not understand.
+    pub fn set_agent_settings(
         &self,
+        runtime: String,
         program: Option<String>,
         args: Vec<String>,
         model: Option<String>,
+        reasoning: Option<String>,
+        config: Vec<heron_agent::SessionConfigSelection>,
     ) -> Result<(), String> {
+        let runtime = runtime.trim().to_ascii_lowercase();
+        let Some(definition) = heron_agent::runtime_def(&runtime) else {
+            return Err(format!("暂不支持的 Agent 运行时: {runtime}"));
+        };
         let path = match program {
             Some(value) if !value.trim().is_empty() => {
                 let path = PathBuf::from(value.trim());
@@ -705,22 +806,81 @@ impl AppState {
             .map(|arg| arg.trim().to_string())
             .filter(|arg| !arg.is_empty())
             .collect();
-        let model = match model {
-            Some(value) if !value.trim().is_empty() => {
-                let value = value.trim().to_string();
-                if value.chars().count() > 200 || value.chars().any(char::is_control) {
-                    return Err("Agent 模型名称无效".to_string());
-                }
-                Some(value)
+        let model = normalize_setting_value(model, 200, "Agent 模型名称无效")?;
+        let reasoning = normalize_setting_value(reasoning, 64, "思考强度取值无效")?;
+        if reasoning.is_some() {
+            let capability = &definition.capabilities.reasoning;
+            if capability.state == heron_agent::CapabilityState::Unsupported {
+                return Err(format!("{} 不支持思考强度设置", definition.name));
             }
-            _ => None,
-        };
+            if let Some(value) = reasoning.as_deref() {
+                let safe = value
+                    .chars()
+                    .all(|ch| ch.is_ascii_alphanumeric() || ch == '-' || ch == '_');
+                if !safe {
+                    return Err("思考强度取值无效".to_string());
+                }
+                if capability.source == heron_agent::ReasoningSource::Static
+                    && !capability.values.contains(&value)
+                {
+                    return Err(format!("{} 不支持思考强度取值: {value}", definition.name));
+                }
+            }
+        }
+        let mut configs = Vec::new();
+        for selection in config {
+            let option_id = selection.option_id.trim().to_string();
+            let value = selection.value.trim().to_string();
+            if option_id.is_empty()
+                || option_id.chars().count() > 200
+                || option_id.chars().any(char::is_control)
+                || value.chars().count() > 200
+                || value.chars().any(char::is_control)
+            {
+                return Err("会话配置项无效".to_string());
+            }
+            if definition.stream != heron_agent::StreamFormat::Acp {
+                return Err(format!("{} 不支持 ACP 会话配置项", definition.name));
+            }
+            configs.retain(|existing: &heron_agent::SessionConfigSelection| {
+                existing.option_id != option_id
+            });
+            configs.push(heron_agent::SessionConfigSelection { option_id, value });
+        }
         let program = path.map(|path| path.display().to_string());
+        let entry = StoredRuntimeSettings {
+            program,
+            args,
+            model,
+            reasoning,
+            config: configs,
+        };
         self.update_config(|config| {
-            config.agent_program = program;
-            config.agent_args = args;
-            config.agent_model = model;
+            config.agent_runtimes.insert(runtime.clone(), entry.clone());
+            if config.agent_runtime.as_deref().unwrap_or("acp") == runtime {
+                config.agent_program = entry.program.clone();
+                config.agent_args = entry.args.clone();
+                config.agent_model = entry.model.clone();
+            }
         })
+    }
+
+    pub fn set_agent(
+        &self,
+        program: Option<String>,
+        args: Vec<String>,
+        model: Option<String>,
+    ) -> Result<(), String> {
+        let runtime = self.agent_runtime();
+        let current = self.agent_settings(&runtime);
+        self.set_agent_settings(
+            runtime,
+            program,
+            args,
+            model,
+            current.reasoning,
+            current.config,
+        )
     }
 
     pub fn set_python(&self, python: Option<String>) -> Result<(), String> {
@@ -895,6 +1055,177 @@ mod tests {
             serde_json::from_slice(&fs::read(&lock_path).unwrap()).unwrap();
         assert_eq!(record.pid, std::process::id());
         assert!(record.started_at > stale.started_at);
+    }
+
+    #[test]
+    fn migrates_legacy_agent_fields_to_the_current_runtime_only() {
+        let temp = tempfile::tempdir().unwrap();
+        let data = temp.path().join("data");
+        fs::create_dir_all(&data).unwrap();
+        let program = temp.path().join("legacy-agent.exe");
+        fs::write(&program, b"stub").unwrap();
+        let legacy = serde_json::json!({
+            "agent_program": program.display().to_string(),
+            "agent_runtime": "codex",
+            "agent_args": ["--full-auto"],
+            "agent_model": "legacy-model"
+        });
+        fs::write(
+            data.join("config.json"),
+            serde_json::to_vec_pretty(&legacy).unwrap(),
+        )
+        .unwrap();
+
+        let state = open_state(&data);
+        assert_eq!(state.agent_runtime(), "codex");
+        let codex = state.agent_settings("codex");
+        assert_eq!(
+            codex.program.as_deref(),
+            Some(program.display().to_string().as_str())
+        );
+        assert_eq!(codex.args, vec!["--full-auto".to_string()]);
+        assert_eq!(codex.model.as_deref(), Some("legacy-model"));
+
+        let claude = state.agent_settings("claude");
+        assert!(claude.program.is_none());
+        assert!(claude.args.is_empty());
+        assert!(claude.model.is_none());
+    }
+
+    #[test]
+    fn keeps_runtime_settings_separate_and_rejects_incompatible_values() {
+        let temp = tempfile::tempdir().unwrap();
+        let data = temp.path().join("data");
+        let first = temp.path().join("codex.exe");
+        let second = temp.path().join("claude.exe");
+        fs::write(&first, b"stub").unwrap();
+        fs::write(&second, b"stub").unwrap();
+        let state = open_state(&data);
+
+        state
+            .set_agent_settings(
+                "codex".to_string(),
+                Some(first.display().to_string()),
+                vec!["--full-auto".to_string()],
+                Some("gpt-test".to_string()),
+                Some("high".to_string()),
+                Vec::new(),
+            )
+            .unwrap();
+        state
+            .set_agent_settings(
+                "claude".to_string(),
+                Some(second.display().to_string()),
+                Vec::new(),
+                Some("sonnet".to_string()),
+                None,
+                Vec::new(),
+            )
+            .unwrap();
+
+        let codex = state.agent_settings("codex");
+        assert_eq!(codex.model.as_deref(), Some("gpt-test"));
+        assert_eq!(codex.reasoning.as_deref(), Some("high"));
+        let claude = state.agent_settings("claude");
+        assert_eq!(claude.model.as_deref(), Some("sonnet"));
+        assert!(claude.reasoning.is_none());
+        assert_ne!(codex.program, claude.program);
+
+        // Claude declares reasoning unsupported, so it must never persist a value.
+        let error = state
+            .set_agent_settings(
+                "claude".to_string(),
+                Some(second.display().to_string()),
+                Vec::new(),
+                Some("sonnet".to_string()),
+                Some("high".to_string()),
+                Vec::new(),
+            )
+            .unwrap_err();
+        assert!(error.contains("不支持思考强度"));
+
+        // Native runtimes reject ACP session config selections.
+        let selection = heron_agent::SessionConfigSelection {
+            option_id: "thought_level".to_string(),
+            value: "high".to_string(),
+        };
+        let error = state
+            .set_agent_settings(
+                "codex".to_string(),
+                Some(first.display().to_string()),
+                Vec::new(),
+                Some("gpt-test".to_string()),
+                Some("high".to_string()),
+                vec![selection.clone()],
+            )
+            .unwrap_err();
+        assert!(error.contains("不支持 ACP 会话配置项"));
+
+        // ACP accepts the same selection and keeps it per runtime.
+        state
+            .set_agent_settings(
+                "acp".to_string(),
+                None,
+                Vec::new(),
+                None,
+                None,
+                vec![selection],
+            )
+            .unwrap();
+        let acp = state.agent_settings("acp");
+        assert_eq!(acp.config.len(), 1);
+        assert_eq!(acp.config[0].option_id, "thought_level");
+        assert!(state.agent_settings("codex").config.is_empty());
+    }
+
+    #[test]
+    fn switching_runtime_mirrors_its_settings_into_the_legacy_fields() {
+        let temp = tempfile::tempdir().unwrap();
+        let data = temp.path().join("data");
+        let codex = temp.path().join("codex.exe");
+        let pi = temp.path().join("pi.exe");
+        fs::write(&codex, b"stub").unwrap();
+        fs::write(&pi, b"stub").unwrap();
+        let state = open_state(&data);
+        state
+            .set_agent_settings(
+                "codex".to_string(),
+                Some(codex.display().to_string()),
+                vec!["--full-auto".to_string()],
+                Some("gpt-test".to_string()),
+                None,
+                Vec::new(),
+            )
+            .unwrap();
+        state
+            .set_agent_settings(
+                "pi".to_string(),
+                Some(pi.display().to_string()),
+                Vec::new(),
+                Some("pi-test".to_string()),
+                Some("high".to_string()),
+                Vec::new(),
+            )
+            .unwrap();
+
+        state.set_agent_runtime("codex".to_string()).unwrap();
+        let config = state.config.lock().unwrap();
+        assert_eq!(
+            config.agent_program.as_deref(),
+            Some(codex.display().to_string().as_str())
+        );
+        assert_eq!(config.agent_args, vec!["--full-auto".to_string()]);
+        assert_eq!(config.agent_model.as_deref(), Some("gpt-test"));
+        drop(config);
+
+        state.set_agent_runtime("pi".to_string()).unwrap();
+        let config = state.config.lock().unwrap();
+        assert_eq!(
+            config.agent_program.as_deref(),
+            Some(pi.display().to_string().as_str())
+        );
+        assert!(config.agent_args.is_empty());
+        assert_eq!(config.agent_model.as_deref(), Some("pi-test"));
     }
 
     #[test]

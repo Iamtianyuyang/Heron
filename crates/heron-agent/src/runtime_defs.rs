@@ -19,13 +19,250 @@ pub enum StreamFormat {
     CodexAppServer,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum ModelSource {
     Acp,
     CodexCatalog,
     PiList,
     None,
 }
+
+/// How the runtime can report a capability.
+///
+/// `DiscoveryFailed` is a runtime observation, not a static declaration: the
+/// catalog command uses it when discovery was attempted and failed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CapabilityState {
+    Static,
+    Discovered,
+    Unsupported,
+    DiscoveryFailed,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReasoningSource {
+    ModelCatalog,
+    AcpSession,
+    Static,
+    None,
+}
+
+impl CapabilityState {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Static => "static",
+            Self::Discovered => "discovered",
+            Self::Unsupported => "unsupported",
+            Self::DiscoveryFailed => "discovery_failed",
+        }
+    }
+}
+
+impl ReasoningSource {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::ModelCatalog => "model_catalog",
+            Self::AcpSession => "acp_session",
+            Self::Static => "static",
+            Self::None => "none",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct CapabilitySupport {
+    pub state: CapabilityState,
+    pub detail: &'static str,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct ModelCapability {
+    pub source: ModelSource,
+    /// True when the runtime can enumerate its catalog without a prompt.
+    pub auto_discover: bool,
+    pub state: CapabilityState,
+    pub detail: &'static str,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct ReasoningCapability {
+    pub source: ReasoningSource,
+    pub state: CapabilityState,
+    /// True when the selectable values change with the selected model.
+    pub model_dependent: bool,
+    /// Transport key used by the adapter (Codex config key, ACP option id is
+    /// discovered at session time and left empty here).
+    pub option_id: Option<&'static str>,
+    /// Declared values for static capabilities; discovered runtimes fill these
+    /// from their catalog.
+    pub values: &'static [&'static str],
+    pub default: Option<&'static str>,
+    pub detail: &'static str,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct RuntimeCapabilities {
+    pub model: ModelCapability,
+    pub reasoning: ReasoningCapability,
+    pub tools: CapabilitySupport,
+    pub plugins: CapabilitySupport,
+    pub mcp: CapabilitySupport,
+}
+
+const fn support(state: CapabilityState, detail: &'static str) -> CapabilitySupport {
+    CapabilitySupport { state, detail }
+}
+
+const fn model_capability(
+    source: ModelSource,
+    auto_discover: bool,
+    state: CapabilityState,
+    detail: &'static str,
+) -> ModelCapability {
+    ModelCapability {
+        source,
+        auto_discover,
+        state,
+        detail,
+    }
+}
+
+const fn reasoning_capability(
+    source: ReasoningSource,
+    state: CapabilityState,
+    model_dependent: bool,
+    option_id: Option<&'static str>,
+    values: &'static [&'static str],
+    default: Option<&'static str>,
+    detail: &'static str,
+) -> ReasoningCapability {
+    ReasoningCapability {
+        source,
+        state,
+        model_dependent,
+        option_id,
+        values,
+        default,
+        detail,
+    }
+}
+
+const DISCOVERED_TOOLS: CapabilitySupport = support(
+    CapabilityState::Discovered,
+    "运行时会在会话事件中报告工具调用；统一工具清单由 Phase 2 接入。",
+);
+const ACP_PLUGINS: CapabilitySupport = support(
+    CapabilityState::Discovered,
+    "ACP 会话可能报告插件或扩展能力；统一清单由 Phase 2 接入。",
+);
+const ACP_MCP: CapabilitySupport = support(
+    CapabilityState::Discovered,
+    "ACP 会话可能报告 MCP 服务；统一清单由 Phase 2 接入。",
+);
+const NATIVE_PLUGINS_UNSUPPORTED: CapabilitySupport = support(
+    CapabilityState::Unsupported,
+    "该运行时的插件由 CLI 自身配置管理，Heron 尚未接入清单或控制接口。",
+);
+const NATIVE_MCP: CapabilitySupport = support(
+    CapabilityState::Discovered,
+    "MCP 服务由 CLI 配置文件管理；Heron 尚未读取其清单。",
+);
+const PI_MCP_UNSUPPORTED: CapabilitySupport =
+    support(CapabilityState::Unsupported, "Pi 不提供 MCP 服务清单接口。");
+
+const ACP_MODEL: ModelCapability = model_capability(
+    ModelSource::Acp,
+    true,
+    CapabilityState::Discovered,
+    "打开 ACP 会话时从 SessionConfigOption 读取模型列表。",
+);
+const CODEX_MODEL: ModelCapability = model_capability(
+    ModelSource::CodexCatalog,
+    true,
+    CapabilityState::Discovered,
+    "运行 `codex debug models` 读取模型目录与思考强度。",
+);
+const PI_MODEL: ModelCapability = model_capability(
+    ModelSource::PiList,
+    true,
+    CapabilityState::Discovered,
+    "运行 `pi --list-models` 读取模型列表。",
+);
+const NO_MODEL: ModelCapability = model_capability(
+    ModelSource::None,
+    false,
+    CapabilityState::Unsupported,
+    "该 CLI 不提供机器可读的模型目录；只能在高级设置里手动填写模型 ID。",
+);
+
+const ACP_REASONING: ReasoningCapability = reasoning_capability(
+    ReasoningSource::AcpSession,
+    CapabilityState::Discovered,
+    true,
+    None,
+    &[],
+    None,
+    "从 ACP 会话的 thought_level 等配置项读取；切换模型后重新读取，避免发送过期值。",
+);
+const CODEX_REASONING: ReasoningCapability = reasoning_capability(
+    ReasoningSource::ModelCatalog,
+    CapabilityState::Discovered,
+    true,
+    Some("model_reasoning_effort"),
+    &[],
+    None,
+    "按所选模型的 supported_reasoning_levels 提供取值；以 Codex 配置项传给 CLI。",
+);
+const CLAUDE_REASONING: ReasoningCapability = reasoning_capability(
+    ReasoningSource::None,
+    CapabilityState::Unsupported,
+    false,
+    None,
+    &[],
+    None,
+    "Claude CLI 未提供可切换的思考强度参数。",
+);
+const PI_REASONING: ReasoningCapability = reasoning_capability(
+    ReasoningSource::Static,
+    CapabilityState::Static,
+    false,
+    Some("--thinking"),
+    &["off", "minimal", "low", "medium", "high", "xhigh", "max"],
+    None,
+    "Pi CLI 的 --thinking 提供固定取值；切换模型不会改变可选值。",
+);
+
+const ACP_CAPABILITIES: RuntimeCapabilities = RuntimeCapabilities {
+    model: ACP_MODEL,
+    reasoning: ACP_REASONING,
+    tools: DISCOVERED_TOOLS,
+    plugins: ACP_PLUGINS,
+    mcp: ACP_MCP,
+};
+const CODEX_CAPABILITIES: RuntimeCapabilities = RuntimeCapabilities {
+    model: CODEX_MODEL,
+    reasoning: CODEX_REASONING,
+    tools: DISCOVERED_TOOLS,
+    plugins: NATIVE_PLUGINS_UNSUPPORTED,
+    mcp: NATIVE_MCP,
+};
+const CLAUDE_CAPABILITIES: RuntimeCapabilities = RuntimeCapabilities {
+    model: NO_MODEL,
+    reasoning: CLAUDE_REASONING,
+    tools: DISCOVERED_TOOLS,
+    plugins: NATIVE_PLUGINS_UNSUPPORTED,
+    mcp: NATIVE_MCP,
+};
+const PI_CAPABILITIES: RuntimeCapabilities = RuntimeCapabilities {
+    model: PI_MODEL,
+    reasoning: PI_REASONING,
+    tools: DISCOVERED_TOOLS,
+    plugins: NATIVE_PLUGINS_UNSUPPORTED,
+    mcp: PI_MCP_UNSUPPORTED,
+};
 
 #[derive(Debug, Clone)]
 pub struct LaunchPlan {
@@ -39,6 +276,8 @@ pub struct RuntimeDef {
     pub command: &'static str,
     pub stream: StreamFormat,
     pub models: ModelSource,
+    /// Data-driven description of what the runtime can report or control.
+    pub capabilities: RuntimeCapabilities,
     /// Arguments every launch needs before the operator's own arguments.
     /// Applied to ACP runtimes; user arguments never repeat them.
     pub flags: &'static [&'static str],
@@ -71,6 +310,7 @@ pub static RUNTIME_DEFS: &[RuntimeDef] = &[
         command: "",
         stream: StreamFormat::Acp,
         models: ModelSource::Acp,
+        capabilities: ACP_CAPABILITIES,
         flags: &[],
         build: plain_plan,
     },
@@ -80,6 +320,7 @@ pub static RUNTIME_DEFS: &[RuntimeDef] = &[
         command: "codex",
         stream: StreamFormat::Codex,
         models: ModelSource::CodexCatalog,
+        capabilities: CODEX_CAPABILITIES,
         flags: &[],
         build: crate::native::codex_plan,
     },
@@ -89,6 +330,7 @@ pub static RUNTIME_DEFS: &[RuntimeDef] = &[
         command: "codex",
         stream: StreamFormat::CodexAppServer,
         models: ModelSource::CodexCatalog,
+        capabilities: CODEX_CAPABILITIES,
         flags: &[],
         build: crate::codex_app::app_server_plan,
     },
@@ -98,6 +340,7 @@ pub static RUNTIME_DEFS: &[RuntimeDef] = &[
         command: "claude",
         stream: StreamFormat::Claude,
         models: ModelSource::None,
+        capabilities: CLAUDE_CAPABILITIES,
         flags: &[],
         build: crate::native::claude_plan,
     },
@@ -107,6 +350,7 @@ pub static RUNTIME_DEFS: &[RuntimeDef] = &[
         command: "opencode",
         stream: StreamFormat::Acp,
         models: ModelSource::Acp,
+        capabilities: ACP_CAPABILITIES,
         flags: &["acp"],
         build: plain_plan,
     },
@@ -116,6 +360,7 @@ pub static RUNTIME_DEFS: &[RuntimeDef] = &[
         command: "kimi",
         stream: StreamFormat::Acp,
         models: ModelSource::Acp,
+        capabilities: ACP_CAPABILITIES,
         flags: &["acp"],
         build: plain_plan,
     },
@@ -125,6 +370,7 @@ pub static RUNTIME_DEFS: &[RuntimeDef] = &[
         command: "gemini",
         stream: StreamFormat::Acp,
         models: ModelSource::Acp,
+        capabilities: ACP_CAPABILITIES,
         flags: &["--acp"],
         build: plain_plan,
     },
@@ -134,6 +380,7 @@ pub static RUNTIME_DEFS: &[RuntimeDef] = &[
         command: "qwen",
         stream: StreamFormat::Acp,
         models: ModelSource::Acp,
+        capabilities: ACP_CAPABILITIES,
         flags: &["--acp"],
         build: plain_plan,
     },
@@ -143,6 +390,7 @@ pub static RUNTIME_DEFS: &[RuntimeDef] = &[
         command: "copilot",
         stream: StreamFormat::Acp,
         models: ModelSource::Acp,
+        capabilities: ACP_CAPABILITIES,
         flags: &["--acp"],
         build: plain_plan,
     },
@@ -152,6 +400,7 @@ pub static RUNTIME_DEFS: &[RuntimeDef] = &[
         command: "goose",
         stream: StreamFormat::Acp,
         models: ModelSource::Acp,
+        capabilities: ACP_CAPABILITIES,
         flags: &["acp"],
         build: plain_plan,
     },
@@ -161,6 +410,7 @@ pub static RUNTIME_DEFS: &[RuntimeDef] = &[
         command: "droid",
         stream: StreamFormat::Acp,
         models: ModelSource::Acp,
+        capabilities: ACP_CAPABILITIES,
         flags: &["exec", "--output-format", "acp"],
         build: plain_plan,
     },
@@ -170,6 +420,7 @@ pub static RUNTIME_DEFS: &[RuntimeDef] = &[
         command: "cline",
         stream: StreamFormat::Acp,
         models: ModelSource::Acp,
+        capabilities: ACP_CAPABILITIES,
         flags: &["--acp"],
         build: plain_plan,
     },
@@ -179,6 +430,7 @@ pub static RUNTIME_DEFS: &[RuntimeDef] = &[
         command: "cursor-agent",
         stream: StreamFormat::Acp,
         models: ModelSource::Acp,
+        capabilities: ACP_CAPABILITIES,
         flags: &["acp"],
         build: plain_plan,
     },
@@ -188,6 +440,7 @@ pub static RUNTIME_DEFS: &[RuntimeDef] = &[
         command: "pi",
         stream: StreamFormat::PiRpc,
         models: ModelSource::PiList,
+        capabilities: PI_CAPABILITIES,
         flags: &[],
         build: crate::pi_rpc::plan,
     },
@@ -240,6 +493,8 @@ mod tests {
             prompt: "hello".to_string(),
             timeout_secs: 30,
             model: None,
+            reasoning: None,
+            config: Vec::new(),
             permission: crate::PermissionPolicy::Ask,
         }
     }
@@ -298,6 +553,57 @@ mod tests {
         assert_eq!(
             runtime_def("codex-app-server").unwrap().stream,
             StreamFormat::CodexAppServer
+        );
+    }
+
+    #[test]
+    fn capabilities_describe_model_and_reasoning_support() {
+        let acp = runtime_def("opencode").unwrap();
+        assert_eq!(acp.capabilities.model.state, CapabilityState::Discovered);
+        assert!(acp.capabilities.model.auto_discover);
+        assert_eq!(
+            acp.capabilities.reasoning.source,
+            ReasoningSource::AcpSession
+        );
+        assert!(acp.capabilities.reasoning.model_dependent);
+        assert!(acp.capabilities.reasoning.option_id.is_none());
+
+        let codex = runtime_def("codex").unwrap();
+        assert_eq!(
+            codex.capabilities.reasoning.source,
+            ReasoningSource::ModelCatalog
+        );
+        assert_eq!(
+            codex.capabilities.reasoning.option_id,
+            Some("model_reasoning_effort")
+        );
+        assert!(codex.capabilities.reasoning.model_dependent);
+
+        let claude = runtime_def("claude").unwrap();
+        assert_eq!(
+            claude.capabilities.model.state,
+            CapabilityState::Unsupported
+        );
+        assert!(!claude.capabilities.model.auto_discover);
+        assert_eq!(
+            claude.capabilities.reasoning.state,
+            CapabilityState::Unsupported
+        );
+        assert!(!claude.capabilities.reasoning.model_dependent);
+
+        let pi = runtime_def("pi").unwrap();
+        assert_eq!(pi.capabilities.reasoning.source, ReasoningSource::Static);
+        assert_eq!(pi.capabilities.reasoning.state, CapabilityState::Static);
+        assert_eq!(pi.capabilities.reasoning.option_id, Some("--thinking"));
+        assert!(pi.capabilities.reasoning.values.contains(&"high"));
+        assert!(!pi.capabilities.reasoning.model_dependent);
+        assert_eq!(
+            runtime_def("codex").unwrap().capabilities.plugins.state,
+            CapabilityState::Unsupported
+        );
+        assert_eq!(
+            runtime_def("acp").unwrap().capabilities.tools.state,
+            CapabilityState::Discovered
         );
     }
 

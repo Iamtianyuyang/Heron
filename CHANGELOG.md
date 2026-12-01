@@ -3,6 +3,15 @@
 Heron uses `0.0.<build>` versions. Installer artifacts for each version are kept
 under `dist/releases/<version>/` so the previous stable build remains available.
 
+## 0.0.58 — 2026-12-01
+
+- Merge the project experiment runner with the agent and theory updates made on
+  the main line: per-runtime model and reasoning capabilities, validated runtime
+  settings, clearer memory status rows, whole-region KaTeX highlighting, and an
+  explicit AI partition scope.
+- Include the AppImage Python environment fix and the packaged experiment
+  verification from 0.0.55.
+
 ## 0.0.55 — 2026-12-01
 
 - Strip the `PYTHONHOME`/`PYTHONPATH` values injected by the AppImage runtime

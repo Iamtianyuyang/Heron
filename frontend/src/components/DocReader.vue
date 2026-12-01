@@ -170,7 +170,7 @@ function scrollToQuote(quote: TheoryQuoteAnchor): boolean {
   }
   const element = resolved.range.startContainer.parentElement;
   const block = element?.closest(
-    "p, li, h1, h2, h3, h4, h5, h6, blockquote, td, th",
+    "p, li, h1, h2, h3, h4, h5, h6, blockquote, td, th, .math-block",
   );
   if (!block) {
     return false;

@@ -7,7 +7,8 @@ pub mod runs;
 pub mod settings;
 
 use crate::commands::agent::{
-    AgentAcpView, AgentEvent, AgentModelView, AgentProbeView, AgentRunView, LocalAgentView,
+    AgentAcpView, AgentCatalogView, AgentConfigSelectionView, AgentEvent, AgentModelView,
+    AgentProbeView, AgentRunView, AgentRuntimeSettingsView, AgentRuntimeView, LocalAgentView,
 };
 use crate::commands::error::{CommandError, CommandResult};
 use crate::commands::plugins::{PluginDetail, PluginList, SourceFile, SymbolSummary};
@@ -733,6 +734,49 @@ pub async fn list_agent_models(
     args: Vec<String>,
 ) -> CommandResult<Vec<AgentModelView>> {
     cmd(agent::list_models(&state, runtime, program, args).await)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn list_runtime_capabilities() -> Vec<AgentRuntimeView> {
+    agent::list_runtime_capabilities()
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn list_agent_catalog(
+    state: tauri::State<'_, AppState>,
+    runtime: String,
+    program: Option<String>,
+    args: Vec<String>,
+    model: Option<String>,
+) -> CommandResult<AgentCatalogView> {
+    cmd(agent::list_agent_catalog(&state, runtime, program, args, model).await)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn get_agent_settings(
+    state: tauri::State<'_, AppState>,
+    runtime: String,
+) -> CommandResult<AgentRuntimeSettingsView> {
+    cmd(settings::agent_settings(&state, runtime))
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn update_agent_settings(
+    state: tauri::State<'_, AppState>,
+    runtime: String,
+    program: Option<String>,
+    args: Vec<String>,
+    model: Option<String>,
+    reasoning: Option<String>,
+    config: Vec<AgentConfigSelectionView>,
+) -> CommandResult<AgentRuntimeSettingsView> {
+    cmd(settings::update_agent_settings(
+        &state, runtime, program, args, model, reasoning, config,
+    ))
 }
 
 #[tauri::command]

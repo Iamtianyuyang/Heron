@@ -56,6 +56,79 @@ pub struct AgentModelView {
     pub id: String,
     pub name: String,
     pub current: bool,
+    pub default_reasoning: Option<String>,
+    pub reasoning_levels: Vec<AgentReasoningValueView>,
+}
+
+#[derive(Debug, Clone, serde::Serialize, specta::Type)]
+pub struct AgentReasoningValueView {
+    pub id: String,
+    pub name: String,
+}
+
+#[derive(Debug, Clone, serde::Serialize, specta::Type)]
+pub struct AgentReasoningView {
+    pub state: String,
+    pub source: String,
+    pub model_dependent: bool,
+    pub option_id: Option<String>,
+    pub values: Vec<AgentReasoningValueView>,
+    pub default: Option<String>,
+    pub detail: String,
+}
+
+#[derive(Debug, Clone, serde::Serialize, specta::Type)]
+pub struct AgentCapabilityView {
+    pub state: String,
+    pub detail: String,
+}
+
+#[derive(Debug, Clone, serde::Serialize, specta::Type)]
+pub struct AgentConfigOptionView {
+    pub id: String,
+    pub name: String,
+    pub description: Option<String>,
+    pub category: Option<String>,
+    pub kind: String,
+    pub current: Option<String>,
+    pub values: Vec<AgentReasoningValueView>,
+}
+
+#[derive(Debug, Clone, serde::Serialize, specta::Type)]
+pub struct AgentRuntimeView {
+    pub runtime: String,
+    pub name: String,
+    /// Launch flags the backend appends itself; the settings UI shows them so
+    /// the definition has a single source of truth.
+    pub flags: Vec<String>,
+    pub model: AgentCapabilityView,
+    pub reasoning: AgentReasoningView,
+    pub tools: AgentCapabilityView,
+    pub plugins: AgentCapabilityView,
+    pub mcp: AgentCapabilityView,
+}
+
+#[derive(Debug, Clone, serde::Serialize, specta::Type)]
+pub struct AgentCatalogView {
+    pub models: Vec<AgentModelView>,
+    pub config_options: Vec<AgentConfigOptionView>,
+    pub discovery_error: Option<String>,
+}
+
+#[derive(Debug, Clone, serde::Serialize, specta::Type)]
+pub struct AgentRuntimeSettingsView {
+    pub runtime: String,
+    pub program: Option<String>,
+    pub args: Vec<String>,
+    pub model: Option<String>,
+    pub reasoning: Option<String>,
+    pub config: Vec<AgentConfigSelectionView>,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+pub struct AgentConfigSelectionView {
+    pub option_id: String,
+    pub value: String,
 }
 
 pub fn list_local_agents(scan: bool) -> Vec<LocalAgentView> {
@@ -70,18 +143,97 @@ pub fn list_local_agents(scan: bool) -> Vec<LocalAgentView> {
         .collect()
 }
 
+pub fn list_runtime_capabilities() -> Vec<AgentRuntimeView> {
+    heron_agent::RUNTIME_DEFS
+        .iter()
+        .filter(|definition| !definition.id.is_empty())
+        .map(|definition| {
+            let capabilities = &definition.capabilities;
+            AgentRuntimeView {
+                runtime: definition.id.to_string(),
+                name: definition.name.to_string(),
+                flags: definition
+                    .flags
+                    .iter()
+                    .map(|flag| flag.to_string())
+                    .collect(),
+                model: AgentCapabilityView {
+                    state: capabilities.model.state.as_str().to_string(),
+                    detail: capabilities.model.detail.to_string(),
+                },
+                reasoning: AgentReasoningView {
+                    state: capabilities.reasoning.state.as_str().to_string(),
+                    source: capabilities.reasoning.source.as_str().to_string(),
+                    model_dependent: capabilities.reasoning.model_dependent,
+                    option_id: capabilities.reasoning.option_id.map(str::to_string),
+                    values: capabilities
+                        .reasoning
+                        .values
+                        .iter()
+                        .map(|value| AgentReasoningValueView {
+                            id: (*value).to_string(),
+                            name: (*value).to_string(),
+                        })
+                        .collect(),
+                    default: capabilities.reasoning.default.map(str::to_string),
+                    detail: capabilities.reasoning.detail.to_string(),
+                },
+                tools: AgentCapabilityView {
+                    state: capabilities.tools.state.as_str().to_string(),
+                    detail: capabilities.tools.detail.to_string(),
+                },
+                plugins: AgentCapabilityView {
+                    state: capabilities.plugins.state.as_str().to_string(),
+                    detail: capabilities.plugins.detail.to_string(),
+                },
+                mcp: AgentCapabilityView {
+                    state: capabilities.mcp.state.as_str().to_string(),
+                    detail: capabilities.mcp.detail.to_string(),
+                },
+            }
+        })
+        .collect()
+}
+
 pub async fn list_models(
     state: &AppState,
     runtime: String,
     program: Option<String>,
     args: Vec<String>,
 ) -> Result<Vec<AgentModelView>, String> {
+    let (parsed, definition, program) = catalog_program(state, &runtime, program)?;
+    Ok(load_catalog(state, parsed, definition, program, args, None)
+        .await?
+        .models)
+}
+
+pub async fn list_agent_catalog(
+    state: &AppState,
+    runtime: String,
+    program: Option<String>,
+    args: Vec<String>,
+    model: Option<String>,
+) -> Result<AgentCatalogView, String> {
+    let (parsed, definition, program) = catalog_program(state, &runtime, program)?;
+    match load_catalog(state, parsed, definition, program, args, model).await {
+        Ok(catalog) => Ok(catalog),
+        Err(error) => Ok(AgentCatalogView {
+            models: Vec::new(),
+            config_options: Vec::new(),
+            discovery_error: Some(error),
+        }),
+    }
+}
+
+fn catalog_program(
+    state: &AppState,
+    runtime: &str,
+    program: Option<String>,
+) -> Result<(Runtime, &'static heron_agent::RuntimeDef, PathBuf), String> {
     let Some(parsed) = Runtime::parse(runtime.trim()) else {
         return Err(format!("未知 Agent 运行时: {runtime}"));
     };
     let definition = parsed.def();
-    let permission =
-        PermissionPolicy::parse(&state.agent_permission()).unwrap_or(PermissionPolicy::Ask);
     let program = match program {
         Some(value) if !value.trim().is_empty() => {
             let path = PathBuf::from(value);
@@ -91,11 +243,29 @@ pub async fn list_models(
             path
         }
         _ => state
-            .agent_config()
+            .agent_config_for(definition.id)
             .0
             .ok_or_else(|| "请先选择 Agent 程序".to_string())?,
     };
-    let models = match definition.models {
+    Ok((parsed, definition, program))
+}
+
+async fn load_catalog(
+    state: &AppState,
+    parsed: Runtime,
+    definition: &'static heron_agent::RuntimeDef,
+    program: PathBuf,
+    args: Vec<String>,
+    model: Option<String>,
+) -> Result<AgentCatalogView, String> {
+    let permission =
+        PermissionPolicy::parse(&state.agent_permission()).unwrap_or(PermissionPolicy::Ask);
+    let mut catalog = AgentCatalogView {
+        models: Vec::new(),
+        config_options: Vec::new(),
+        discovery_error: None,
+    };
+    match definition.models {
         ModelSource::Acp => {
             let cwd = state
                 .project_root()
@@ -107,33 +277,68 @@ pub async fn list_models(
                 cwd: cwd.clone(),
                 prompt: String::new(),
                 timeout_secs: 30,
-                model: None,
+                model: model.clone(),
+                reasoning: None,
+                config: Vec::new(),
                 permission,
             };
             let plan = heron_agent::launch_plan(definition, &request)?;
             let program = heron_agent::resolve_acp_program(&plan.program)?;
-            heron_agent::list_models(heron_agent::AcpRequest {
+            let discovered = heron_agent::list_catalog(heron_agent::AcpRequest {
                 program,
                 args: plan.args,
                 cwd,
                 prompt: String::new(),
                 timeout_secs: 30,
-                model: None,
+                model,
+                reasoning: None,
+                config: Vec::new(),
                 permission,
             })
-            .await?
-            .into_iter()
-            .map(|model| AgentModelView {
-                id: model.id,
-                name: model.name,
-                current: model.current,
-            })
-            .collect()
+            .await?;
+            catalog.models = discovered
+                .models
+                .into_iter()
+                .map(|model| AgentModelView {
+                    id: model.id,
+                    name: model.name,
+                    current: model.current,
+                    default_reasoning: model.default_reasoning,
+                    reasoning_levels: model
+                        .reasoning_values
+                        .into_iter()
+                        .map(|value| AgentReasoningValueView {
+                            id: value.value,
+                            name: value.name,
+                        })
+                        .collect(),
+                })
+                .collect();
+            catalog.config_options = discovered
+                .config_options
+                .into_iter()
+                .map(|option| AgentConfigOptionView {
+                    id: option.id,
+                    name: option.name,
+                    description: option.description,
+                    category: option.category,
+                    kind: option.kind,
+                    current: option.current,
+                    values: option
+                        .values
+                        .into_iter()
+                        .map(|value| AgentReasoningValueView {
+                            id: value.value,
+                            name: value.name,
+                        })
+                        .collect(),
+                })
+                .collect();
         }
         ModelSource::CodexCatalog => {
             let (program, args) = codex_list_command(&program, &args);
             let output = run_capture(program, args, state.data_dir.clone(), 30).await?;
-            parse_codex_models(&output)?
+            catalog.models = parse_codex_models(&output)?;
         }
         ModelSource::PiList => {
             let output = run_capture(
@@ -143,11 +348,11 @@ pub async fn list_models(
                 30,
             )
             .await?;
-            parse_pi_models(&output)
+            catalog.models = parse_pi_models(&output);
         }
-        ModelSource::None => Vec::new(),
-    };
-    Ok(models)
+        ModelSource::None => {}
+    }
+    Ok(catalog)
 }
 
 fn codex_list_command(program: &std::path::Path, args: &[String]) -> (PathBuf, Vec<String>) {
@@ -199,10 +404,37 @@ fn parse_codex_models(output: &str) -> Result<Vec<AgentModelView>, String> {
                 .get("display_name")
                 .and_then(|value| value.as_str())
                 .unwrap_or(id);
+            let default_reasoning = model
+                .get("default_reasoning_level")
+                .and_then(|value| value.as_str())
+                .map(str::to_string);
+            let reasoning_levels = model
+                .get("supported_reasoning_levels")
+                .and_then(|value| value.as_array())
+                .map(|levels| {
+                    levels
+                        .iter()
+                        .filter_map(|level| {
+                            let id = level.get("effort").and_then(|value| value.as_str())?;
+                            let name = level
+                                .get("description")
+                                .and_then(|value| value.as_str())
+                                .filter(|value| !value.trim().is_empty())
+                                .unwrap_or(id);
+                            Some(AgentReasoningValueView {
+                                id: id.to_string(),
+                                name: name.to_string(),
+                            })
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
             Some(AgentModelView {
                 id: id.to_string(),
                 name: name.to_string(),
                 current: false,
+                default_reasoning,
+                reasoning_levels,
             })
         })
         .collect())
@@ -227,6 +459,8 @@ fn parse_pi_models(output: &str) -> Vec<AgentModelView> {
                 id,
                 name: model.to_string(),
                 current: false,
+                default_reasoning: None,
+                reasoning_levels: Vec::new(),
             })
         })
         .collect()
@@ -421,13 +655,14 @@ pub async fn probe(
             (path, args)
         }
         _ => {
-            let (program, args) = state.agent_config();
+            let (program, args) = state.agent_config_for(parsed.def().id);
             let Some(program) = program else {
                 return probe_failure(runtime_name, "请先选择 Agent 程序".to_string());
             };
             (program, args)
         }
     };
+    let settings = state.agent_settings(parsed.def().id);
     match run_at_with(
         state,
         parsed,
@@ -436,7 +671,9 @@ pub async fn probe(
         state.data_dir.clone(),
         PROBE_PROMPT,
         60,
-        model.or_else(|| state.agent_model()),
+        model.or_else(|| settings.model.clone()),
+        settings.reasoning.clone(),
+        settings.config.clone(),
         None,
     )
     .await
@@ -476,17 +713,23 @@ async fn run_at(
     prompt: &str,
     on_event: Option<tauri::ipc::Channel<AgentEvent>>,
 ) -> Result<AgentAcpView, String> {
-    let (program, args) = state.agent_config();
-    let program = program.ok_or_else(|| "请先在设置中配置 Agent 程序与参数".to_string())?;
+    let settings = state.agent_settings(runtime.as_str());
+    let program = settings
+        .program
+        .clone()
+        .map(PathBuf::from)
+        .ok_or_else(|| "请先在设置中配置 Agent 程序与参数".to_string())?;
     run_at_with(
         state,
         runtime,
         program,
-        args,
+        settings.args.clone(),
         cwd,
         prompt,
         300,
-        state.agent_model(),
+        settings.model.clone(),
+        settings.reasoning.clone(),
+        settings.config.clone(),
         on_event,
     )
     .await
@@ -502,6 +745,8 @@ async fn run_at_with(
     prompt: &str,
     timeout_secs: u64,
     model: Option<String>,
+    reasoning: Option<String>,
+    config: Vec<heron_agent::SessionConfigSelection>,
     on_event: Option<tauri::ipc::Channel<AgentEvent>>,
 ) -> Result<AgentAcpView, String> {
     if !program.is_file() {
@@ -543,6 +788,8 @@ async fn run_at_with(
             prompt: prompt.to_string(),
             timeout_secs,
             model,
+            reasoning,
+            config,
             permission: PermissionPolicy::parse(&state.agent_permission())
                 .unwrap_or(PermissionPolicy::Ask),
         },
@@ -925,7 +1172,7 @@ print(f"echo:{prompt}")
     fn parses_codex_model_catalog() {
         let models = parse_codex_models(
             r#"{"models":[
-                {"slug":"group/cheap","display_name":"Cheap","visibility":"list"},
+                {"slug":"group/cheap","display_name":"Cheap","visibility":"list","default_reasoning_level":"high","supported_reasoning_levels":[{"effort":"high","description":""},{"effort":"max"}]},
                 {"slug":"hidden/model","display_name":"Hidden","visibility":"hide"},
                 {"slug":"group/cheap","display_name":"Duplicate","visibility":"list"},
                 {"slug":"gpt-test","display_name":"GPT Test","visibility":"list"}
@@ -935,6 +1182,9 @@ print(f"echo:{prompt}")
         assert_eq!(models.len(), 2);
         assert_eq!(models[0].id, "group/cheap");
         assert_eq!(models[0].name, "Cheap");
+        assert_eq!(models[0].default_reasoning.as_deref(), Some("high"));
+        assert_eq!(models[0].reasoning_levels[0].name, "high");
+        assert_eq!(models[0].reasoning_levels[1].name, "max");
         assert_eq!(models[1].id, "gpt-test");
         assert!(models.iter().all(|model| !model.current));
     }

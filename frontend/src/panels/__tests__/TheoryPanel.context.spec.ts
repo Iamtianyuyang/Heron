@@ -131,6 +131,8 @@ function setupOf(wrapper: VueWrapper) {
     undoStack: unknown[];
     redoStack: unknown[];
     openLinkReview: () => void;
+    askAgentForPartition: () => Promise<void>;
+    partitionScope: string | null;
   } }).setupState;
 }
 
@@ -388,4 +390,45 @@ it("opens More from the keyboard and restores focus on Escape or selection", asy
   expect(document.querySelector('[role="menu"]')).toBeNull();
   expect(f.wrapper.find("#doc-find").exists()).toBe(true);
   expect(document.activeElement).toBe(f.wrapper.get(".doc-find-input").element);
+});
+
+it("asks before widening a short selection to the whole document", async () => {
+  const { wrapper, agent } = mountPanel({ agent: true });
+  await settle();
+  const target = selectText(wrapper, ".doc-markdown", "target passage");
+  await openContextMenu(target);
+
+  await setupOf(wrapper).askAgentForPartition();
+  await settle();
+
+  expect(agent.send).not.toHaveBeenCalled();
+  expect(wrapper.text()).toContain("当前选区只有 14 字");
+  expect(wrapper.text()).toContain("清除选区后明确对整篇文档分区");
+});
+
+it("shows the scope of accepted partition drafts in the existing draft strip", async () => {
+  const { wrapper, agent } = mountPanel({ agent: true });
+  await settle();
+  const reply = JSON.stringify({
+    regions: [
+      {
+        quote: "The target passage",
+        end_quote: "is selected.",
+        kind: "definition",
+        label: "目标段",
+        summary: "",
+      },
+    ],
+  });
+  agent.send.mockImplementationOnce(async (options: { partition: (text: string) => number }) => {
+    options.partition(`\`\`\`json\n${reply}\n\`\`\``);
+  });
+
+  await setupOf(wrapper).askAgentForPartition();
+  await settle();
+
+  expect(agent.send).toHaveBeenCalledTimes(1);
+  expect(setupOf(wrapper).partitionScope).toBe("整篇文档");
+  expect(wrapper.get(".doc-partitions").text()).toContain("整篇文档");
+  expect(wrapper.get(".doc-partitions").text()).toContain("目标段");
 });

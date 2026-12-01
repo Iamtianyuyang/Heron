@@ -48,7 +48,11 @@ export const commands = {
 	readProjectBinaryFile: (relativePath: string, options?: InvokeOptions) => __TAURI_INVOKE<ProjectBinaryFile>("read_project_binary_file", { relativePath }, options),
 	listRecentProjects: (options?: InvokeOptions) => __TAURI_INVOKE<RecentProjectView[]>("list_recent_projects", undefined, options),
 	listLocalAgents: (scan: boolean, options?: InvokeOptions) => __TAURI_INVOKE<LocalAgentView[]>("list_local_agents", { scan }, options),
-	listAgentModels: (runtime: string, program: string | null, args: string[], options?: InvokeOptions) => __TAURI_INVOKE<AgentModelView[]>("list_agent_models", { runtime, program, args }, options),
+	listAgentModels: (runtime: string, program: string | null, args: string[], options?: InvokeOptions) => __TAURI_INVOKE<AgentModelView_Serialize[]>("list_agent_models", { runtime, program, args }, options),
+	listRuntimeCapabilities: (options?: InvokeOptions) => __TAURI_INVOKE<AgentRuntimeView_Serialize[]>("list_runtime_capabilities", undefined, options),
+	listAgentCatalog: (runtime: string, program: string | null, args: string[], model: string | null, options?: InvokeOptions) => __TAURI_INVOKE<AgentCatalogView_Serialize>("list_agent_catalog", { runtime, program, args, model }, options),
+	getAgentSettings: (runtime: string, options?: InvokeOptions) => __TAURI_INVOKE<AgentRuntimeSettingsView_Serialize>("get_agent_settings", { runtime }, options),
+	updateAgentSettings: (runtime: string, program: string | null, args: string[], model: string | null, reasoning: string | null, config: AgentConfigSelectionView[], options?: InvokeOptions) => __TAURI_INVOKE<AgentRuntimeSettingsView_Serialize>("update_agent_settings", { runtime, program, args, model, reasoning, config }, options),
 	probeAgent: (runtime: string, program: string | null, args: string[], model: string | null, options?: InvokeOptions) => __TAURI_INVOKE<AgentProbeView_Serialize>("probe_agent", { runtime, program, args, model }, options),
 	runAgent: (pluginId: string | null, prompt: string, options?: InvokeOptions) => __TAURI_INVOKE<AgentRunView_Serialize>("run_agent", { pluginId, prompt }, options),
 	runAgentAcp: (pluginId: string | null, prompt: string, onEvent: Channel<AgentEvent>, options?: InvokeOptions) => __TAURI_INVOKE<AgentAcpView_Serialize>("run_agent_acp", { pluginId, prompt, onEvent }, options),
@@ -98,6 +102,25 @@ export type AgentAcpView_Serialize = {
 	changes: AgentChange_Serialize[],
 };
 
+export type AgentCapabilityView = {
+	state: string,
+	detail: string,
+};
+
+export type AgentCatalogView = AgentCatalogView_Serialize | AgentCatalogView_Deserialize;
+
+export type AgentCatalogView_Deserialize = {
+	models: AgentModelView_Deserialize[],
+	config_options: AgentConfigOptionView_Deserialize[],
+	discovery_error?: string | null,
+};
+
+export type AgentCatalogView_Serialize = {
+	models: AgentModelView_Serialize[],
+	config_options: AgentConfigOptionView_Serialize[],
+	discovery_error: string | null,
+};
+
 export type AgentChange = AgentChange_Serialize | AgentChange_Deserialize;
 
 export type AgentChange_Deserialize = {
@@ -116,15 +139,54 @@ export type AgentChange_Serialize = {
 	tool_call_id: string | null,
 };
 
+export type AgentConfigOptionView = AgentConfigOptionView_Serialize | AgentConfigOptionView_Deserialize;
+
+export type AgentConfigOptionView_Deserialize = {
+	id: string,
+	name: string,
+	description?: string | null,
+	category?: string | null,
+	kind: string,
+	current?: string | null,
+	values: AgentReasoningValueView[],
+};
+
+export type AgentConfigOptionView_Serialize = {
+	id: string,
+	name: string,
+	description: string | null,
+	category: string | null,
+	kind: string,
+	current: string | null,
+	values: AgentReasoningValueView[],
+};
+
+export type AgentConfigSelectionView = {
+	option_id: string,
+	value: string,
+};
+
 export type AgentEvent = {
 	kind: string,
 	value: string,
 };
 
-export type AgentModelView = {
+export type AgentModelView = AgentModelView_Serialize | AgentModelView_Deserialize;
+
+export type AgentModelView_Deserialize = {
 	id: string,
 	name: string,
 	current: boolean,
+	default_reasoning?: string | null,
+	reasoning_levels: AgentReasoningValueView[],
+};
+
+export type AgentModelView_Serialize = {
+	id: string,
+	name: string,
+	current: boolean,
+	default_reasoning: string | null,
+	reasoning_levels: AgentReasoningValueView[],
 };
 
 export type AgentProbeView = AgentProbeView_Serialize | AgentProbeView_Deserialize;
@@ -145,6 +207,33 @@ export type AgentProbeView_Serialize = {
 	error: string | null,
 };
 
+export type AgentReasoningValueView = {
+	id: string,
+	name: string,
+};
+
+export type AgentReasoningView = AgentReasoningView_Serialize | AgentReasoningView_Deserialize;
+
+export type AgentReasoningView_Deserialize = {
+	state: string,
+	source: string,
+	model_dependent: boolean,
+	option_id?: string | null,
+	values: AgentReasoningValueView[],
+	default?: string | null,
+	detail: string,
+};
+
+export type AgentReasoningView_Serialize = {
+	state: string,
+	source: string,
+	model_dependent: boolean,
+	option_id: string | null,
+	values: AgentReasoningValueView[],
+	default: string | null,
+	detail: string,
+};
+
 export type AgentRunView = AgentRunView_Serialize | AgentRunView_Deserialize;
 
 export type AgentRunView_Deserialize = {
@@ -159,6 +248,58 @@ export type AgentRunView_Serialize = {
 	stdout: string,
 	stderr: string,
 	timed_out: boolean,
+};
+
+export type AgentRuntimeSettingsView = AgentRuntimeSettingsView_Serialize | AgentRuntimeSettingsView_Deserialize;
+
+export type AgentRuntimeSettingsView_Deserialize = {
+	runtime: string,
+	program?: string | null,
+	args: string[],
+	model?: string | null,
+	reasoning?: string | null,
+	config: AgentConfigSelectionView[],
+};
+
+export type AgentRuntimeSettingsView_Serialize = {
+	runtime: string,
+	program: string | null,
+	args: string[],
+	model: string | null,
+	reasoning: string | null,
+	config: AgentConfigSelectionView[],
+};
+
+export type AgentRuntimeView = AgentRuntimeView_Serialize | AgentRuntimeView_Deserialize;
+
+export type AgentRuntimeView_Deserialize = {
+	runtime: string,
+	name: string,
+	/**
+	 *  Launch flags the backend appends itself; the settings UI shows them so
+	 *  the definition has a single source of truth.
+	 */
+	flags: string[],
+	model: AgentCapabilityView,
+	reasoning: AgentReasoningView_Deserialize,
+	tools: AgentCapabilityView,
+	plugins: AgentCapabilityView,
+	mcp: AgentCapabilityView,
+};
+
+export type AgentRuntimeView_Serialize = {
+	runtime: string,
+	name: string,
+	/**
+	 *  Launch flags the backend appends itself; the settings UI shows them so
+	 *  the definition has a single source of truth.
+	 */
+	flags: string[],
+	model: AgentCapabilityView,
+	reasoning: AgentReasoningView_Serialize,
+	tools: AgentCapabilityView,
+	plugins: AgentCapabilityView,
+	mcp: AgentCapabilityView,
 };
 
 export type AppInfo = {

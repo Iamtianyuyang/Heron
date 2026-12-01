@@ -650,18 +650,26 @@ test("settings dialog offers every runtime, a scan action, and a connection test
   const bridgeModule = await server.ssrLoadModule("/src/lib/bridge.ts");
   const state = {
     settingsOpen: true,
+    settingsSection: "connection",
     settings: null,
     localAgents: [],
     agentModels: [],
     agentModelsLoading: false,
     agentModelsError: null,
     agentModelsFetched: false,
+    runtimeCapabilities: [],
+    runtimeSettings: null,
+    agentCatalog: null,
+    agentCatalogLoading: false,
+    agentCatalogError: null,
     error: null,
     settingsSaving: false,
   };
   const agent = {
     state,
     refreshModels() {},
+    refreshCatalog: async () => {},
+    loadRuntimeSettings: async () => null,
     clearModels() {},
     async refreshAgents() {},
     async saveSettings() {},
@@ -688,11 +696,11 @@ test("settings dialog offers every runtime, a scan action, and a connection test
   }
   assert.match(html, /扫描本机/);
   assert.match(html, /测试连接/);
-  assert.match(html, /项目记忆（Engram）/);
-  assert.match(html, /启动记忆服务/);
-  assert.match(html, /Pi 扩展/);
   assert.match(html, /没有找到已知命令/);
   assert.match(html, /自定义 ACP 需要自己填写适配器的 ACP 启动参数/);
+  for (const label of ["连接", "模型", "思考强度", "高级参数"]) {
+    assert.match(html, new RegExp(label));
+  }
 });
 
 test("model refresh keeps only the latest runtime result", async () => {
@@ -721,6 +729,17 @@ test("model refresh keeps only the latest runtime result", async () => {
       }),
       listAgentModels: (runtime) =>
         new Promise((resolve) => pending.set(runtime, resolve)),
+      listAgentCatalog: (runtime) =>
+        new Promise((resolve) => pending.set(runtime, resolve)),
+      listRuntimeCapabilities: async () => [],
+      getAgentSettings: async (runtime) => ({
+        runtime,
+        program: null,
+        args: [],
+        model: null,
+        reasoning: null,
+        config: [],
+      }),
       listLocalAgents: async () => [],
       runProjectAgent: async () => ({
         text: "",
@@ -731,6 +750,14 @@ test("model refresh keeps only the latest runtime result", async () => {
       cancelAgent: async () => {},
       respondPermission: async () => {},
       updateSettings: async () => ({}),
+      updateAgentSettings: async (runtime) => ({
+        runtime,
+        program: null,
+        args: [],
+        model: null,
+        reasoning: null,
+        config: [],
+      }),
       updateAgentRuntime: async () => ({}),
     };
     const workspace = {
@@ -746,15 +773,350 @@ test("model refresh keeps only the latest runtime result", async () => {
     await new Promise((resolve) => setTimeout(resolve, 20));
     const first = session.refreshModels("kimi", "kimi.exe", []);
     const second = session.refreshModels("codex", "codex.cmd", []);
-    pending.get("codex")([{ id: "new", name: "New", current: false }]);
+    pending.get("codex")({
+      models: [{ id: "new", name: "New", current: false, defaultReasoning: null, reasoningLevels: [] }],
+      configOptions: [],
+      discoveryError: null,
+    });
     await second;
-    pending.get("kimi")([{ id: "old", name: "Old", current: false }]);
+    pending.get("kimi")({
+      models: [{ id: "old", name: "Old", current: false, defaultReasoning: null, reasoningLevels: [] }],
+      configOptions: [],
+      discoveryError: null,
+    });
     await first;
     assert.deepEqual(
       session.state.agentModels.map((model) => model.id),
       ["new"],
     );
     assert.equal(session.state.agentModelsFetched, true);
+  } finally {
+    globalThis.window = previousWindow;
+  }
+});
+
+function capability(runtime, reasoning) {
+  const support = { state: "discovered", detail: "" };
+  return {
+    runtime,
+    name: runtime,
+    flags: [],
+    model: { state: "discovered", detail: "" },
+    reasoning,
+    tools: support,
+    plugins: support,
+    mcp: support,
+  };
+}
+
+test("settings dialog renders options for the selected model and hides unsupported reasoning", async () => {
+  const dialog = (
+    await server.ssrLoadModule("/src/components/AgentSettingsDialog.vue")
+  ).default;
+  const sessionModule = await server.ssrLoadModule(
+    "/src/composables/useAgentSession.ts",
+  );
+  const bridgeModule = await server.ssrLoadModule("/src/lib/bridge.ts");
+
+  async function renderDialog(runtime, runtimeCapabilities, models, configOptions = []) {
+    const state = {
+      settingsOpen: true,
+      settingsSection: "reasoning",
+      settings: {
+        python: "",
+        agentProgram: "agent.exe",
+        agentRuntime: runtime,
+        agentArgs: [],
+        agentModel: models[0]?.id ?? null,
+        agentPermission: "ask",
+        dataDir: "",
+        pluginsRoot: "",
+        version: "0.0.1",
+      },
+      localAgents: [],
+      agentModels: models,
+      agentModelsLoading: false,
+      agentModelsError: null,
+      agentModelsFetched: true,
+      runtimeCapabilities,
+      runtimeSettings: null,
+      agentCatalog: { models, configOptions, discoveryError: null },
+      agentCatalogLoading: false,
+      agentCatalogError: null,
+      error: null,
+      settingsSaving: false,
+    };
+    const agent = {
+      state,
+      refreshModels() {},
+      refreshCatalog: async () => {},
+      loadRuntimeSettings: async () => null,
+      clearModels() {},
+      async refreshAgents() {},
+      async saveSettings() {},
+      closeSettings() {},
+    };
+    const app = createSSRApp({ render: () => h(dialog) });
+    app.provide(sessionModule.AgentSessionKey, agent);
+    app.provide(bridgeModule.BridgeKey, {
+      probeAgent: async () => ({ ok: true, text: "OK", error: null }),
+    });
+    return renderToString(app);
+  }
+
+  const model = {
+    id: "gpt-test",
+    name: "GPT Test",
+    current: true,
+    defaultReasoning: "medium",
+    reasoningLevels: [
+      { id: "low", name: "Low" },
+      { id: "high", name: "High" },
+    ],
+  };
+  const codex = capability("codex", {
+    state: "discovered",
+    source: "model_catalog",
+    modelDependent: true,
+    optionId: "model_reasoning_effort",
+    values: [],
+    default: null,
+    detail: "",
+  });
+  const html = await renderDialog("codex", [codex], [model]);
+  assert.match(html, /data-reasoning-state="ready"/);
+  assert.match(html, /value="low"/);
+  assert.match(html, /value="high"/);
+  assert.match(html, /当前模型：GPT Test/);
+
+  const claude = capability("claude", {
+    state: "unsupported",
+    source: "none",
+    modelDependent: false,
+    optionId: null,
+    values: [],
+    default: null,
+    detail: "Claude CLI 不支持思考强度设置。",
+  });
+  const hidden = await renderDialog("claude", [claude], []);
+  assert.match(hidden, /data-reasoning-state="unsupported"/);
+  assert.match(hidden, /已隐藏不可用的开关/);
+  assert.doesNotMatch(hidden, /data-reasoning-state="ready"/);
+
+  const pi = capability("pi", {
+    state: "static",
+    source: "static",
+    modelDependent: false,
+    optionId: "--thinking",
+    values: ["low", "high", "max"].map((id) => ({ id, name: id })),
+    default: null,
+    detail: "",
+  });
+  const staticHtml = await renderDialog("pi", [pi], []);
+  assert.match(staticHtml, /data-reasoning-state="ready"/);
+  assert.match(staticHtml, /value="high"/);
+
+  // Older ACP agents expose the option under a plain id with no category; the
+  // dialog must still render it as the reasoning control, not as a raw option.
+  const acp = capability("acp", {
+    state: "discovered",
+    source: "acp_session",
+    modelDependent: true,
+    optionId: null,
+    values: [],
+    default: null,
+    detail: "",
+  });
+  const acpOption = {
+    id: "reasoning",
+    name: "Reasoning",
+    description: null,
+    category: null,
+    kind: "select",
+    current: "medium",
+    values: [{ id: "medium", name: "Medium" }],
+  };
+  const acpHtml = await renderDialog("acp", [acp], [], [acpOption]);
+  assert.match(acpHtml, /data-reasoning-state="ready"/);
+  assert.match(acpHtml, /value="medium"/);
+  assert.match(acpHtml, /ACP 配置项 reasoning/);
+});
+
+test("per-runtime saves never send unsupported reasoning and keep ACP config separate", async () => {
+  const storage = new Map();
+  const previousWindow = globalThis.window;
+  globalThis.window = {
+    localStorage: {
+      getItem: (key) => storage.get(key) ?? null,
+      setItem: (key, value) => storage.set(key, String(value)),
+      removeItem: (key) => storage.delete(key),
+      clear: () => storage.clear(),
+    },
+  };
+  try {
+    const calls = [];
+    const bridge = {
+      getSettings: async () => ({ agentRuntime: "claude" }),
+      getAgentSettings: async (runtime) => ({
+        runtime,
+        program: null,
+        args: [],
+        model: null,
+        reasoning: null,
+        config: [],
+      }),
+      listAgentCatalog: async () => ({
+        models: [],
+        configOptions: [],
+        discoveryError: null,
+      }),
+      listRuntimeCapabilities: async () => [],
+      listLocalAgents: async () => [],
+      updateAgentSettings: async (runtime, settings) => {
+        calls.push({ runtime, settings });
+        return { ...settings, runtime };
+      },
+      updateAgentRuntime: async () => ({ agentRuntime: "codex" }),
+      runProjectAgent: async () => ({
+        text: "",
+        stopReason: null,
+        notices: [],
+        changes: [],
+      }),
+      cancelAgent: async () => {},
+      respondPermission: async () => {},
+    };
+    const workspace = { state: { project: null } };
+    const session = useAgentSession(bridge, workspace);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    session.state.runtimeCapabilities = [
+      capability("codex", {
+        state: "discovered",
+        source: "model_catalog",
+        modelDependent: true,
+        optionId: "model_reasoning_effort",
+        values: [],
+        default: null,
+        detail: "",
+      }),
+      capability("claude", {
+        state: "unsupported",
+        source: "none",
+        modelDependent: false,
+        optionId: null,
+        values: [],
+        default: null,
+        detail: "",
+      }),
+    ];
+
+    await session.saveSettings("agent.exe", [], "claude", "sonnet", "high", [
+      { optionId: "thought_level", value: "high" },
+    ]);
+    assert.equal(calls.at(-1).settings.reasoning, null);
+    assert.deepEqual(calls.at(-1).settings.config, []);
+
+    await session.saveSettings("codex.exe", [], "codex", "gpt-test", "high", []);
+    assert.equal(calls.at(-1).settings.reasoning, "high");
+    assert.equal(calls.at(-1).settings.model, "gpt-test");
+
+    const acp = capability("acp", {
+      state: "discovered",
+      source: "acp_session",
+      modelDependent: true,
+      optionId: null,
+      values: [],
+      default: null,
+      detail: "",
+    });
+    session.state.runtimeCapabilities.push(acp);
+    await session.saveSettings("agent.exe", [], "acp", "", "", [
+      { optionId: "thought_level", value: "high" },
+    ]);
+    assert.equal(calls.at(-1).settings.reasoning, null);
+    assert.deepEqual(calls.at(-1).settings.config, [
+      { optionId: "thought_level", value: "high" },
+    ]);
+
+    session.state.runtimeCapabilities.push(
+      capability("pi", {
+        state: "static",
+        source: "static",
+        modelDependent: false,
+        optionId: "--thinking",
+        values: [{ id: "high", name: "high" }],
+        default: null,
+        detail: "",
+      }),
+    );
+    await session.saveSettings("pi.exe", [], "pi", "", "high", []);
+    assert.equal(calls.at(-1).settings.reasoning, "high");
+    assert.deepEqual(calls.at(-1).settings.config, []);
+
+    // Before capabilities load, keep the values and let the backend validate
+    // instead of silently dropping a saved reasoning or ACP config.
+    await session.saveSettings("agent.exe", [], "custom-acp", "", "high", [
+      { optionId: "thought_level", value: "high" },
+    ]);
+    assert.equal(calls.at(-1).settings.reasoning, "high");
+    assert.deepEqual(calls.at(-1).settings.config, [
+      { optionId: "thought_level", value: "high" },
+    ]);
+  } finally {
+    globalThis.window = previousWindow;
+  }
+});
+
+test("catalog discovery failure is reported separately from unsupported capability", async () => {
+  const storage = new Map();
+  const previousWindow = globalThis.window;
+  globalThis.window = {
+    localStorage: {
+      getItem: (key) => storage.get(key) ?? null,
+      setItem: (key, value) => storage.set(key, String(value)),
+      removeItem: (key) => storage.delete(key),
+      clear: () => storage.clear(),
+    },
+  };
+  try {
+    const bridge = {
+      getSettings: async () => ({}),
+      getAgentSettings: async (runtime) => ({
+        runtime,
+        program: null,
+        args: [],
+        model: null,
+        reasoning: null,
+        config: [],
+      }),
+      listRuntimeCapabilities: async () => [],
+      listAgentCatalog: async (runtime) => ({
+        models: [],
+        configOptions: [],
+        discoveryError: runtime === "codex" ? "读取模型列表失败: exit 1" : null,
+      }),
+      listLocalAgents: async () => [],
+      runProjectAgent: async () => ({
+        text: "",
+        stopReason: null,
+        notices: [],
+        changes: [],
+      }),
+      cancelAgent: async () => {},
+      respondPermission: async () => {},
+    };
+    const session = useAgentSession(bridge, { state: { project: null } });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    await session.refreshCatalog("codex", "codex.cmd", [], null);
+    assert.equal(session.state.agentModelsError, "读取模型列表失败: exit 1");
+    assert.equal(session.state.agentModelsFetched, true);
+    assert.equal(session.state.agentModelsLoading, false);
+
+    await session.refreshCatalog("acp", "agent.exe", [], null);
+    assert.equal(session.state.agentModelsError, null);
+    assert.equal(session.state.agentModelsFetched, true);
+    assert.deepEqual(session.state.agentModels, []);
   } finally {
     globalThis.window = previousWindow;
   }
