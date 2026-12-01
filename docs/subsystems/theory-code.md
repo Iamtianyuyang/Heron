@@ -1,9 +1,9 @@
 # Theory and code binding
 
 > Status: schema, project storage, quote resolution, manual region/link creation,
-> region strip, code-chip navigation, manual review of stale associations, and
-> text-PDF reading with selection anchors are implemented (2026-11-30). Code
-> symbol resolution and AI assistance are planned.
+> region strip, code-chip navigation, manual review of stale associations,
+> whole-formula highlighting, and text-PDF reading with selection anchors are
+> implemented (2026-12-01). Code symbol resolution and AI assistance are planned.
 
 ## Responsibilities
 
@@ -25,6 +25,16 @@ confirms them.
   be mapped back to individual source characters. PDF selections use the same
   anchor shape over the rendered PDF text layer; the anchor is document-wide, not
   page-scoped, so resolution scans the page text in reading order.
+- A resolved region that intersects a rendered KaTeX formula highlights the whole
+  formula. `theoryMarks.ts` decorates the existing `.katex` root with
+  `.theory-region-mark.theory-formula-mark` and the region tone instead of
+  wrapping text nodes inside `.katex-html`. Inline, display, and multiline
+  formulas use the same root decoration. Selecting the region toggles
+  `is-selected` on that root; clearing or replacing the region removes only the
+  decoration classes and `data-region-id`, leaving KaTeX's DOM and layout
+  untouched. Display and multiline quote navigation uses the enclosing
+  `.math-block` as its scroll target. Plain prose still uses text-node
+  `.theory-region-mark` spans.
 - Scanned PDFs render as images without a text layer. They can be viewed but not
   selected or linked until OCR exists; Heron shows the pages and creates no
   anchors.
@@ -63,7 +73,7 @@ validation instead of being repaired.
 - Theory document lists and loading: [`useWorkspace.ts`](../../frontend/src/composables/useWorkspace.ts) (`theory/*.md`, `theory/*.pdf`, `papers/*.pdf`).
 - Existing Markdown link reader: [`markdown.ts`](../../frontend/src/lib/markdown.ts), [`TheoryPanel.vue`](../../frontend/src/panels/TheoryPanel.vue).
 - PDF reader: [`PdfReader.vue`](../../frontend/src/components/PdfReader.vue), binary project file read in [`project.rs`](../../src-tauri/src/commands/project.rs) (`read_project_binary_file`: PDFs up to 64 MiB and png/jpg/webp images up to 20 MiB, base64 over IPC).
-- Region marking shared by both readers: [`theoryMarks.ts`](../../frontend/src/lib/theoryMarks.ts) (resolves quote anchors, wraps `.theory-region-mark` spans; tone comes from `regionTone` in [`regionColors.ts`](../../frontend/src/lib/regionColors.ts)).
+- Region marking shared by both readers: [`theoryMarks.ts`](../../frontend/src/lib/theoryMarks.ts) (resolves quote anchors; wraps `.theory-region-mark` spans for prose and decorates the existing `.katex` root with `.theory-formula-mark` for formulas; tone comes from `regionTone` in [`regionColors.ts`](../../frontend/src/lib/regionColors.ts)).
 
 ## Baselines
 

@@ -13,12 +13,15 @@ export interface RegionHighlight {
   end: TheoryQuoteAnchor;
 }
 
-/** Unwrap every region mark, restoring the original text nodes. */
+/** Remove every region decoration, restoring prose text nodes and keeping KaTeX roots intact. */
 export function clearRegionMarks(container: HTMLElement) {
+  let removedText = false;
   for (const mark of Array.from(container.querySelectorAll(".theory-region-mark")).reverse()) {
-    unwrapMark(mark);
+    removedText = removeRegionMark(mark) || removedText;
   }
-  container.normalize();
+  if (removedText) {
+    container.normalize();
+  }
   appliedSignatures.delete(container);
 }
 
@@ -31,6 +34,26 @@ function unwrapMark(mark: Element) {
     parent.insertBefore(mark.firstChild, mark);
   }
   parent.removeChild(mark);
+}
+
+/**
+ * Remove a region decoration. Text marks are wrapper spans and get unwrapped;
+ * formula marks are the existing KaTeX root, so only the decoration classes and
+ * dataset entry are removed. Returns true when text nodes were unwrapped.
+ */
+function removeRegionMark(mark: Element): boolean {
+  if (mark.classList.contains("theory-formula-mark")) {
+    mark.classList.remove("theory-region-mark", "theory-formula-mark", "is-selected");
+    for (const name of Array.from(mark.classList)) {
+      if (/^tone-\d+$/.test(name)) {
+        mark.classList.remove(name);
+      }
+    }
+    delete (mark as HTMLElement).dataset.regionId;
+    return false;
+  }
+  unwrapMark(mark);
+  return true;
 }
 
 /**
@@ -50,7 +73,11 @@ function signature(region: RegionHighlight): string {
   ].join("\u0000");
 }
 
-/** Wrap each resolved region in `.theory-region-mark` spans; works over any text DOM (Markdown reader or PDF text layer). */
+/**
+ * Apply resolved regions over any text DOM (Markdown reader or PDF text layer).
+ * Prose is wrapped in `.theory-region-mark` spans; a formula intersecting a
+ * region is decorated once at its KaTeX root.
+ */
 export function applyRegionMarks(
   container: HTMLElement,
   regions: RegionHighlight[],
@@ -58,18 +85,17 @@ export function applyRegionMarks(
 ) {
   const previous = appliedSignatures.get(container);
   const wanted = new Map(regions.map((region) => [region.id, region]));
-  let removed = false;
+  let removedText = false;
   for (const mark of Array.from(
     container.querySelectorAll<HTMLElement>(".theory-region-mark"),
   )) {
     const id = mark.dataset.regionId ?? "";
     const region = wanted.get(id);
     if (!region || !previous || previous.get(id) !== signature(region)) {
-      unwrapMark(mark);
-      removed = true;
+      removedText = removeRegionMark(mark) || removedText;
     }
   }
-  if (removed) {
+  if (removedText) {
     container.normalize();
   }
   const present = new Set(
@@ -127,6 +153,30 @@ function wrapTextNode(
   mark.appendChild(selected);
 }
 
+function markFormula(
+  formula: HTMLElement,
+  tone: number,
+  id: string,
+  selectedId: string | null,
+) {
+  // One element cannot carry two region identities. Keep the first region's
+  // decoration rather than replacing it and losing that region's color.
+  if (formula.classList.contains("theory-region-mark")) {
+    return;
+  }
+  formula.classList.add("theory-region-mark", "theory-formula-mark", `tone-${tone}`);
+  formula.dataset.regionId = id;
+  if (selectedId === id) {
+    formula.classList.add("is-selected");
+  }
+}
+
+function formulaRootsInRange(container: HTMLElement, range: Range): HTMLElement[] {
+  return Array.from(container.querySelectorAll<HTMLElement>(".katex")).filter(
+    (formula) => range.intersectsNode(formula),
+  );
+}
+
 function wrapRange(
   container: HTMLElement,
   range: Range,
@@ -137,12 +187,18 @@ function wrapRange(
   if (range.collapsed) {
     return;
   }
+  // KaTeX emits one deeply nested span per symbol. Wrapping those text nodes
+  // produces fragmented highlights and can change math layout, so decorate the
+  // formula root once and skip its internals.
+  for (const formula of formulaRootsInRange(container, range)) {
+    markFormula(formula, tone, id, selectedId);
+  }
   const walker = container.ownerDocument.createTreeWalker(container, SHOW_TEXT, {
     acceptNode(node) {
       if (!range.intersectsNode(node)) {
         return FILTER_REJECT;
       }
-      return node.parentElement?.closest("script, style, noscript, .katex-mathml")
+      return node.parentElement?.closest("script, style, noscript, .katex-mathml, .katex")
         ? FILTER_REJECT
         : FILTER_ACCEPT;
     },
