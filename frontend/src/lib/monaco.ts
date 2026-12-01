@@ -1,4 +1,6 @@
 import * as monaco from "monaco-editor/editor/editor.api";
+import "monaco-editor/editor/contrib/contextmenu/browser/contextmenu";
+import "monaco-editor/editor/contrib/clipboard/browser/clipboard";
 import "monaco-editor/languages/definitions/python/register";
 import "monaco-editor/languages/definitions/markdown/register";
 import EditorWorker from "monaco-editor/editor/editor.worker?worker";

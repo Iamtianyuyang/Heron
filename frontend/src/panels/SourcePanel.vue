@@ -437,11 +437,12 @@ onBeforeUnmount(() => {
           <div v-if="workspace.state.file" class="source-editor-frame">
             <Suspense>
               <SourceEditor
+                :key="workspace.state.project?.root"
                 ref="editorRef"
                 :path="workspace.state.file.path"
                 :content="workspace.state.file.content"
                 :open-paths="workspace.state.openPaths"
-                :project-root="projectRoot"
+                :project-root="workspace.state.project?.root ?? ''"
                 :marks="codeMarks"
                 :reveal-target="props.revealTarget"
                 @line="workspace.setActiveLine"

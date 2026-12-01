@@ -1,5 +1,7 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { inject, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { BridgeKey } from "../lib/bridge";
+import { errorMessage } from "../lib/errors";
 import {
   readEditorViewMemory,
   writeEditorViewMemory,
@@ -31,6 +33,9 @@ const emit = defineEmits<{
   scroll: [];
 }>();
 
+const bridge = inject(BridgeKey, null);
+const copyNotice = ref("");
+const editorProjectRoot = props.projectRoot;
 const host = ref<HTMLDivElement | null>(null);
 let editor: monaco.editor.IStandaloneCodeEditor | null = null;
 let currentPath: string | null = null;
@@ -241,6 +246,31 @@ function createEditor() {
       horizontalScrollbarSize: 10,
     },
   });
+  editor.addAction({
+    id: "heron.copyCodeLocation",
+    label: "复制代码位置",
+    contextMenuGroupId: "navigation",
+    contextMenuOrder: 1.5,
+    run: async () => {
+      const selection = editor?.getSelection();
+      const path = currentPath;
+      if (!selection || !editor?.getModel() || !path || path !== props.path || props.projectRoot !== editorProjectRoot) return;
+      const start = selection.startLineNumber;
+      const end = !selection.isEmpty() && selection.endLineNumber > start && selection.endColumn === 1
+        ? selection.endLineNumber - 1
+        : selection.endLineNumber;
+      if (!bridge?.copyText) {
+        copyNotice.value = "当前环境不支持复制。";
+        return;
+      }
+      try {
+        await bridge.copyText(`${path}:L${start}-L${end}`);
+        if (editor && currentPath === path && props.projectRoot === editorProjectRoot) copyNotice.value = "已复制代码位置。";
+      } catch (cause) {
+        if (editor && currentPath === path && props.projectRoot === editorProjectRoot) copyNotice.value = `复制失败：${errorMessage(cause)}`;
+      }
+    },
+  });
   editor.onDidChangeCursorSelection(emitSelection);
   editor.onDidScrollChange(() => emit("scroll"));
   editor.onDidLayoutChange(() => emit("scroll"));
@@ -342,6 +372,7 @@ onMounted(() => {
 watch(
   () => [props.path, props.content] as const,
   ([path, content]) => {
+    copyNotice.value = "";
     activate(path, content);
     revealRequestedLine();
   },
@@ -374,4 +405,21 @@ defineExpose({ relayout, getLineAnchor });
 
 <template>
   <div ref="host" class="code-editor" />
+  <p v-if="copyNotice" class="copy-notice" role="status">{{ copyNotice }}</p>
 </template>
+
+<style scoped>
+.copy-notice {
+  position: absolute;
+  right: 12px;
+  bottom: 12px;
+  z-index: 2;
+  margin: 0;
+  padding: 6px 10px;
+  border: 1px solid #e3ebec;
+  border-radius: 4px;
+  background: #fff;
+  color: #223840;
+  font-size: 12px;
+}
+</style>
