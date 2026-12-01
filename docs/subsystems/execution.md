@@ -18,7 +18,8 @@ Validate a plugin run, prepare its inputs and provenance, launch the Runner subp
 
 ## Source of truth
 
-- Run commands, staging, persistence, and server-side validation: [`commands/runs.rs`](../../src-tauri/src/commands/runs.rs).
+- Plugin run commands, staging, persistence, and server-side validation: [`commands/runs.rs`](../../src-tauri/src/commands/runs.rs).
+- Project experiment startup, project-owned runs, marker handling, and artifact access: [`commands/project_runs.rs`](../../src-tauri/src/commands/project_runs.rs).
 - Subprocess lifecycle and result verification: [`heron-exec`](../../crates/heron-exec/src/lib.rs).
 - Run protocol types: [`protocol.rs`](../../crates/heron-domain/src/protocol.rs).
 - Stored run records: [Storage](storage.md).
@@ -38,7 +39,7 @@ Validate a plugin run, prepare its inputs and provenance, launch the Runner subp
 
 - Execution statuses are `queued`, `running`, `succeeded`, `failed`, `canceled`, and `interrupted`.
 - Validation status is `not_run` unless execution succeeded; `passed`/`failed` reflect the declared metric checks only.
-- On application startup, `running` rows become `interrupted`; `queued` rows resume. Closing the window while a run is active is blocked.
+- Startup recovery differs by run kind. For legacy plugin runs, `running` rows become `interrupted` and `queued` rows resume. Project runs are never resumed: both `queued` and `running` project rows become `interrupted` after their recovery evidence is established, and an unresolved project row stays active and blocks that project (see [Workspace project](project.md)). Closing the window while a run is active is blocked.
 - The Runner receives `--config <run.json> --output <run_dir>` for Python. Executable runners receive only the declared placeholders. The working directory is the plugin root.
 - `result.json` paths must be relative to the run directory. Artifacts are registered with size and SHA-256; later reads verify both.
 - Inline artifact reads are limited to 20 MiB; exports are verified before being written.
