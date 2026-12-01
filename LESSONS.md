@@ -202,3 +202,11 @@ Heron does not yet have a merged-work review loop. This file records corrections
 **Why:** Line-based merges do not know that two edits touch the same sentence, so Git reports no conflict while the page no longer reads as instructions. The next reader then follows a bullet that starts one instruction and ends another.
 
 **Evidence:** On 2026-11-30 `docs/windows-checklist.md:73-80` had the 复核/恢复/删除 bullet spliced into the middle of the 总览 bullet ("…region, link, and" then "When muted or region-less links exist…" then "evidence counts…"), left by an earlier merge of the alignment-overview review tab. The two bullets were split apart again.
+
+## Drive desktop verification through the real display and input path
+
+**Rule:** For window verification, launch the app on its real display, send input to that same display, and read the resulting UI. A successful IPC invoke or a synthetic DOM event is not evidence that the UI changed. On Linux Xvfb, pass `DISPLAY` to `xdotool` and `import`; launch with `setsid` and an explicit `XDG_RUNTIME_DIR` rather than inheriting a root D-Bus session.
+
+**Why:** Synthetic coordinates and the wrong display both produce screenshots that look like application failures. They hide the real state and can send the next agent debugging code that is not broken.
+
+**Evidence:** On 2026-11-30 a synthetic `contextmenu` event in WebView2 produced anchor `{x:0,y:800}` and an offscreen menu, while a real drag and right-click worked. On 2026-12-01 the 0.0.53 Linux harness captured a black workspace because `xdotool` clicked default `:0` while the app ran on `:110`; after `DISPLAY=:110` the deb and AppImage both opened the DDPM workspace. A direct `open_project_at` IPC call returned a project DTO while the start screen stayed visible.

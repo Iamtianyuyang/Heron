@@ -3,6 +3,22 @@
 Heron uses `0.0.<build>` versions. Installer artifacts for each version are kept
 under `dist/releases/<version>/` so the previous stable build remains available.
 
+## 0.0.53 — 2026-12-01
+
+- Refine workspace proportions and panel chrome: a 32px primary toolbar/header
+  height, 20px source chips, and at least 11px secondary labels, counts, and
+  Agent context text.
+- Remove the duplicate Agent title inside the Agent panel; the dock tab carries
+  the panel name and the internal header shows only runtime state and controls.
+- Keep project layouts under collision-free encoded keys, preserve legacy data
+  during migration, and make layout reset a tombstone that neither resurrects
+  old layout nor deletes a colliding project's data.
+- Keep the theory path row's primary actions visible at 1440 and 960; move
+  directory, find, AI partition, create-region, undo, and redo into a
+  keyboard-accessible 更多 menu without losing disabled reasons or shortcuts.
+- Document the known limitation that manual sidebar drags below the responsive
+  breakpoint are not persisted across close and reopen.
+
 ## 0.0.52 — 2026-12-01
 
 - Add right-click menus to project files and folders, theory selections, and

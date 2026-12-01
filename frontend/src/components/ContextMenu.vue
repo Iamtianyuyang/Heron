@@ -4,6 +4,7 @@ export type ContextMenuEntry =
       kind?: "action";
       id: string;
       label: string;
+      title?: string;
       shortcut?: string;
       disabledReason?: string;
       danger?: boolean;
@@ -286,6 +287,7 @@ onBeforeUnmount(() => {
           data-context-action
           :data-action-id="item.id"
           :aria-label="item.label"
+          :title="item.title"
           :tabindex="item.id === activeItemId ? 0 : -1"
           :aria-disabled="item.disabledReason ? 'true' : undefined"
           :aria-describedby="

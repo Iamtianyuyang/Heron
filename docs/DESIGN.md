@@ -54,7 +54,8 @@ separate from the document.
 - Code, paths, and measurements: `JetBrains Mono`, `Consolas`,
   `SFMono-Regular`, `Cascadia Mono`, `Courier New`.
 - Start heading 28px/600; primary navigation 13px; body and tree rows 14px;
-  panel labels and counts 10.5–11px; file and Dockview tabs 12.5px; Monaco code
+  panel labels, secondary controls, and counts are at least 11px; file and
+  Dockview tabs are 12.5px; Monaco code
   13px/22px; the docs reader 14.5px/1.75 with an 800px reading cap; other
   Markdown surfaces keep 13.5px/1.7.
 - The references keep large display at weight 400. In the workbench, short
@@ -64,8 +65,10 @@ separate from the document.
 ## Layout
 
 - Global top bar 54px; workspace dock fills the middle; status bar 26px.
+  Primary panel tabs/toolbars and the Agent control header use a shared 32px
+  height; secondary source/theory path rows use 30px.
 - The first layer is always the global top bar: Heron mark, project switcher,
-  centered primary navigation (**工作台 / 算法 / 实验 / 文档**), Git state when
+  centered primary navigation (**工作区 / 算法 / 实验**), Git state when
   space allows, navigation toggle, global search, Coding Agent toggle, settings.
   The window uses native operating-system chrome, so no custom drag region
   competes with these controls.
@@ -76,20 +79,29 @@ separate from the document.
   other recent project exists. The menu closes on outside pointerdown, Tab, or
   Escape; arrow keys, Home, and End move between actions, and Escape returns
   focus to the switcher.
-- Below it, the default dock is three regions:
-  - left 232px group with **项目资源** and **算法模块** as tabs;
-  - centre single Dockview panel whose own header is hidden;
-  - right 360px, full-height **Coding Agent**.
-- The centre owns the working surfaces: **工作台** (source with an optional
-  source/math split), **算法** (a real `code/` module index), **实验** (experiment
-  files), and **文档** (theory Markdown/KaTeX). Only one is visible at a time;
-  the others stay cached so source scroll, selection, split state, and experiment
-  selection survive navigation.
+- Below it, the default dock has three regions:
+  - left 220px group with **项目资源** and **算法模块** as tabs;
+  - centre **工作区** with the theory document and read-only source side by side
+    as two resizable panels, each with its own tab row;
+  - right 320px initially, full-height **Coding Agent**.
+- The centre owns the working surfaces: **工作区** (theory/source split),
+  **算法** (a real `code/` module index), and **实验** (experiment files). Only
+  one is visible at a time; the others stay cached so source scroll, selection,
+  split state, theory document state, and experiment selection survive
+  navigation.
+- The theory path row keeps **总览**, **区域**, **关联代码**, **复核**, and
+  **更多** visible at 1440 and 960. The path ellipsizes before any primary action
+  clips; directory, find, AI partition, create-region, undo, and redo live in the
+  keyboard-accessible **更多** menu.
 - A 30px **实验输出** drawer sits at the bottom of the centre and expands to
   150px. It names the missing project-run entry instead of occupying source space
   permanently.
 - Dockview handles only the left/right dock and remembers per project width and
-  visibility. At widths below 1200px the left group closes; below 1000px the
+  visibility. Automatically hidden panels return with their saved widths when
+  space permits, including after reloading a narrow window; panels explicitly
+  hidden by the user remain hidden. A panel manually reopened below its
+  breakpoint stays open through small resizes and reloads until the threshold
+  is crossed again. At widths below 1200px the left group closes; below 1000px the
   Agent closes. The global navigation remains visible and uncramped.
 - The project name is a dropdown switcher with recent projects and real actions;
   it is not plain text or a `Heron / Project` breadcrumb. Global search is a
@@ -131,8 +143,9 @@ separate from the document.
   footer with the file and optional `#Lx-Ly` range; the footer says
   **尚未建立关联** when no link exists and marks targets that are missing. No
   association is inferred.
-- **Coding Agent:** persistent right panel, 320–420px wide. Header with the
-  configured runtime, settings, clear, and hide. Settings select the runtime
+- **Coding Agent:** persistent right panel, 320–420px wide. The Dockview tab
+  carries the panel title; the internal control header shows only the configured
+  runtime, settings, clear, and hide, without a duplicate title. Settings select the runtime
   (ACP, Codex, Codex app-server, Claude, OpenCode, Kimi, or Pi) plus the program
   and arguments. Context chips show the project, current file/selection, and the
   open theory document. Messages stream from the selected runtime; ACP

@@ -149,8 +149,8 @@ const summaryItems = computed(() => {
 
 .agent-context-label {
   flex: none;
-  color: var(--faint);
-  font-size: 9px;
+  color: var(--muted);
+  font-size: 11px;
 }
 
 .agent-context-items {
@@ -201,12 +201,12 @@ const summaryItems = computed(() => {
   border: 1px solid var(--line);
   border-radius: 8px;
   background: var(--shell);
-  font-size: 10px;
+  font-size: 11px;
 }
 
 .agent-context-details dt {
-  color: var(--faint);
-  font-size: 9.5px;
+  color: var(--muted);
+  font-size: 11px;
 }
 
 .agent-context-details dd {
@@ -221,7 +221,7 @@ const summaryItems = computed(() => {
 
 .agent-context-details code {
   color: var(--muted);
-  font: 9px/1.5 var(--mono);
+  font: 11px/1.5 var(--mono);
   overflow-wrap: anywhere;
 }
 
@@ -233,20 +233,20 @@ const summaryItems = computed(() => {
   border: 1px solid var(--line);
   border-radius: 5px;
   background: var(--canvas);
-  font: 9px/1.5 var(--mono);
+  font: 11px/1.5 var(--mono);
   white-space: pre-wrap;
 }
 
 .agent-context-caveat {
-  color: var(--faint);
-  font-size: 9px;
+  color: var(--muted);
+  font-size: 11px;
   line-height: 1.45;
 }
 
 .agent-context-note {
   margin: 7px 1px 0;
-  color: var(--faint);
-  font-size: 9px;
+  color: var(--muted);
+  font-size: 11px;
   line-height: 1.5;
 }
 </style>

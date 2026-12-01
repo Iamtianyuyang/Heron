@@ -51,4 +51,22 @@ node tests/e2e/run.mjs tests/e2e/import-links.mjs
 The scenario creates a disposable project under `tmp/dev/` and rejects a save
 with a different project root before checking save and reload of `src/model.py`.
 
+To verify workspace proportions, keyboard resizing, navigation across the three
+main surfaces, and split restoration at 1440 and 960 CSS pixels, open a recent
+project with source and theory files in an isolated instance, then run:
+
+```powershell
+$env:HERON_E2E_ISOLATED = '1'
+$env:CDP_URL = 'http://127.0.0.1:9224'
+$env:HERON_E2E_SHOTS = 'tmp/dev/workspace-shots'
+node tests/e2e/run.mjs tests/e2e/workspace-layout.mjs
+node tests/e2e/run.mjs tests/e2e/workspace-responsive.mjs
+```
+
+The responsive check resets the isolated layout and exercises explicit visibility,
+independent breakpoint crossings, narrow reload, and malformed metadata. To check
+project-specific visibility, configure two distinct recent projects in the
+isolated data directory and set `HERON_E2E_PROJECT_A` and `HERON_E2E_PROJECT_B`
+to their full roots before running `tests/e2e/workspace-project-layout.mjs`.
+
 A plain browser page without Tauri IPC is not valid evidence. Unit, SSR, and jsdom tests supplement this check; they do not replace it.
