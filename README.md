@@ -96,7 +96,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 ```
 
-每个可见功能都要在真实桌面窗口里验证过才进入发布。0.0.63 的 Windows NSIS 已安装并产出真实界面证据；机器上同时运行着其他 Heron 实例，直接启动安装目录程序会因单实例锁立即退出，因此界面验收使用同一提交、仅更改应用 identifier 的独立构建：代码选区菜单可用，「复制代码与位置」写入 `code/ddpm.py:L8-L8`，DDPM 20 步实验成功（`project-1796158919785-7580`，验证通过、4 项产物）。Linux 上 deb 安装后 20 步实验成功（`project-1796159092659-2273`，验证通过、4 项产物），AppImage 解包后也完成了 20 步实验（`project-1796159170789-2718`，验证通过、4 项产物）。Windows MSI 已构建并核对内容，但未做提权安装；AppImage 未验证 FUSE 挂载路径。0.0.62 及更早版本的发布证据仍然保留。取消运行后的进程树清理由 Windows Job Object 与 Linux systemd scope 的自动化测试覆盖。
+每个可见功能都要在真实桌面窗口里验证过才进入发布。0.0.63 的 Windows NSIS 已安装并核对 sidecar；机器上同时运行着其他 Heron 实例，直接启动安装目录程序会因单实例锁立即退出，因此界面验收使用同一提交、仅更改应用 identifier 的独立构建：代码选区菜单可用，「复制代码与位置」写入 `code/ddpm.py:L8-L8`，DDPM 20 步实验成功（`project-1796158919785-7580`，验证通过、4 项产物）。Linux 上 deb 安装后 20 步实验成功（`project-1796159092659-2273`，验证通过、4 项产物），AppImage 解包后也完成了 20 步实验（`project-1796159170789-2718`，验证通过、4 项产物）。Windows MSI 已构建并核对内容，但未做提权安装；AppImage 未验证 FUSE 挂载路径。0.0.62 及更早版本的发布证据仍然保留。取消运行后的进程树清理由 Windows Job Object 与 Linux systemd scope 的自动化测试覆盖。
 
 Windows 上的人工验证项见 [Windows 验证清单](docs/windows-checklist.md)。项目结构与约定见 [AGENTS.md](AGENTS.md)、[架构说明](docs/architecture.md)、[子系统文档](docs/subsystems/README.md) 与 [经验教训](LESSONS.md)。
 
