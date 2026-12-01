@@ -21,6 +21,13 @@ under `dist/releases/<version>/` so the previous stable build remains available.
   longer shows through.
 - Add real Windows acceptance and `docs/images/selection-context-menu.png` /
   `docs/images/theory-selection-menu.png` to the README.
+- Verify the 0.0.62 packages: Windows NSIS installed with the sidecar, and a
+  same-commit build differing only in application identifier showed the real
+  code-selection menu and copied `code/ddpm.py:L8-L8` plus the selected code.
+  The Linux deb completed `project-1796152505841-2445` with validation passed
+  and four artifacts; the extracted AppImage opened DDPM. MSI elevation,
+  AppImage FUSE mounting, and an experiment inside the AppImage remain
+  unverified.
 
 ## 0.0.61 — 2026-12-01
 
