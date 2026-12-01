@@ -70,7 +70,7 @@ npm run tauri build -- --bundles nsis,msi        # Windows
 npm run tauri build -- --bundles deb,appimage    # Linux
 ```
 
-安装包输出到 `src-tauri/target/release/bundle/`。0.0.52 的 Windows NSIS/MSI 与 Linux deb/AppImage 放在 `dist/releases/0.0.52/`，同目录的 `SHA256SUMS.txt` 记录校验值；`dist/releases/0.0.51/` 保留上一稳定版本。Windows 直接运行 `Heron_<version>_x64-setup.exe` 或安装 `.msi`；Linux 用 `sudo apt install ./Heron_<version>_amd64.deb`，AppImage 先 `chmod +x` 再运行。Linux 需要 WebKitGTK 4.1 与中文字体。
+默认安装包输出到工作区根目录的 `target/release/bundle/`；如果设置了 `CARGO_TARGET_DIR`，则输出到 `$CARGO_TARGET_DIR/release/bundle/`。本地构建的 0.0.52 安装包与 `SHA256SUMS.txt` 已复制到 `dist/releases/0.0.52/`；`dist/` 被 Git 忽略，因此新克隆的仓库不包含这些文件。Windows 直接运行 `Heron_<version>_x64-setup.exe` 或安装 `.msi`；Linux 用 `sudo apt install ./Heron_<version>_amd64.deb`，AppImage 先 `chmod +x` 再运行。Linux 需要 WebKitGTK 4.1 与中文字体。
 
 ## 开发与测试
 

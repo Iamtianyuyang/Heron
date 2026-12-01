@@ -187,6 +187,14 @@ Heron does not yet have a merged-work review loop. This file records corrections
 
 **Evidence:** On 2026-11-30 a CDP check called `open_project_at` for `tmp/dev/e2e-import-pPvpMr`, printed "ok", and found no `.explorer-row`; clicking the same project's recent-project button opened it and the tree appeared. A theory-menu attempt right-clicked at coordinates captured before the selection bar appeared and saw nothing; recomputing from `selection.getRangeAt(0)` after the bar rendered opened 复制/建区域/关联代码 in the real window.
 
+## Verify release artifact claims against the actual build
+
+**Rule:** Check the effective Cargo target directory and Git ignore rules before documenting where installers are available. Distinguish locally copied artifacts from files included in a checkout or published release.
+
+**Why:** A workspace build writes under its workspace target directory, or an overridden `CARGO_TARGET_DIR`; ignored local release files are unavailable to someone cloning the repository.
+
+**Evidence:** On 2026-12-01 the 0.0.52 Windows installers were built under `target/release/bundle/`, while the WSL build used `CARGO_TARGET_DIR`. The README named `src-tauri/target/release/bundle/` and described `dist/releases/0.0.52/` without saying that `.gitignore` excludes `dist/`.
+
 ## Read a merged document, not only its diff
 
 **Rule:** After merging text documents, read the merged result. A clean merge can interleave two bullets into one broken sentence.
