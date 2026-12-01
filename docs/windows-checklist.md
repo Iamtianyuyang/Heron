@@ -70,9 +70,9 @@ dialog) in the result table at the end.
 - [ ] 区域 menu opens with click/Enter/Arrow, ArrowUp/Down wrap, Home/End,
       Esc returns focus to the trigger; selecting an entry marks the region.
 - [ ] Select theory text and right-click inside the selection: the 选区操作 menu
-      opens with 复制, 建区域, and 关联代码 (问原理 appears once an Agent is
-      configured); Escape closes it, focus returns to the reader, and the
-      selection is restored so 建区域 still pre-fills the quote.
+      opens with 复制, 建区域, and 关联代码; Escape closes it, focus returns to
+      the reader, and the selection is restored so 建区域 still pre-fills the
+      quote.
 - [ ] Select text → floating bar appears at the selection; 建区域 opens the
       inline card with the quote prefilled and the name focused; Esc closes.
 - [ ] Region swatch opens the eight-color picker; picking a color updates the

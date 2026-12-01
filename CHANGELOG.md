@@ -12,7 +12,9 @@ under `dist/releases/<version>/` so the previous stable build remains available.
   stale link views, and late async responses; keep stale links in review instead
   of acting on wrong files.
 - Package the local network sidecar per target platform, with separate Windows
-  and Linux Tauri resources.
+  and Linux Tauri resources. 0.0.52 ships Windows NSIS/MSI and Linux deb/AppImage
+  installers; NSIS, deb, and AppImage were installed or launched with the bundled
+  sidecar on their target platforms.
 - Run TypeScript Node tests through the standard `npm test` script and keep the
   experiment submission test deterministic.
 - Refresh README screenshots, product status, architecture, and subsystem notes.

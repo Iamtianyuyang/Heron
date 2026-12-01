@@ -60,6 +60,18 @@ npm run tauri dev      # 启动桌面应用（Vite + Rust）
 
 带自己的论文和仓库：点「导入文件夹」选中仓库所在的文件夹，Heron 会在原地补一个 `project.yaml` 后直接打开，不移动、不复制任何文件，论文 PDF 也照常阅读。导入时会自动识别放源码的目录：有 `code/` 就用 `code/`，否则从顶层目录里挑出含源码的那些（比如 `src/`、`models/`），写进 `project.yaml` 的 `code_roots`；算法索引、找实现和代码覆盖统计都按这份清单来，想调整直接改这一行。打开后按句选中论文里的一个步骤 → 建区域 → `问 AI`，草稿会给出代码区间与依据，逐条复核即可。也可以直接点「AI 分区」，让 Agent 先给出整篇的草稿区域，再逐条确认。
 
+## 构建安装包
+
+需要先按要求装好 Rust 1.100.1、Node.js 22+ 和 Go。Windows 与 Linux 的安装包分别构建：
+
+```bash
+npm ci
+npm run tauri build -- --bundles nsis,msi        # Windows
+npm run tauri build -- --bundles deb,appimage    # Linux
+```
+
+安装包输出到 `src-tauri/target/release/bundle/`。0.0.52 的 Windows NSIS/MSI 与 Linux deb/AppImage 放在 `dist/releases/0.0.52/`，同目录的 `SHA256SUMS.txt` 记录校验值；`dist/releases/0.0.51/` 保留上一稳定版本。Windows 直接运行 `Heron_<version>_x64-setup.exe` 或安装 `.msi`；Linux 用 `sudo apt install ./Heron_<version>_amd64.deb`，AppImage 先 `chmod +x` 再运行。Linux 需要 WebKitGTK 4.1 与中文字体。
+
 ## 开发与测试
 
 ```bash
@@ -71,7 +83,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 ```
 
-每个可见功能都要在真实桌面窗口里验证过才进入发布；Windows（WebView2）与 Linux（WebKitGTK）都是目标平台，当前验证机为 Windows，Linux 仍需真实安装包验证。
+每个可见功能都要在真实桌面窗口里验证过才进入发布。0.0.52 已在 Windows（NSIS 安装、WebView2）和 Linux（deb 安装与 AppImage 运行、WebKitGTK，含中文字体）上实际启动并打开项目；Windows MSI 已构建并核对包内 sidecar，但本机未做提权安装。
 
 Windows 上的人工验证项见 [Windows 验证清单](docs/windows-checklist.md)。项目结构与约定见 [AGENTS.md](AGENTS.md)、[架构说明](docs/architecture.md)、[子系统文档](docs/subsystems/README.md) 与 [经验教训](LESSONS.md)。
 
