@@ -263,7 +263,7 @@ pub fn read_events(output_dir: &Path, after: u64) -> Result<Vec<EventLine>, Stri
         .collect())
 }
 
-fn strip_appimage_python_env(command: &mut Command) {
+pub(crate) fn strip_appimage_python_env(command: &mut Command) {
     let Some(appdir) = std::env::var_os("APPDIR").map(PathBuf::from) else {
         return;
     };

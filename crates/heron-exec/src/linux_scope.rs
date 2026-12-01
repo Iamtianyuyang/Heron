@@ -170,6 +170,7 @@ pub(super) fn run(
         .stderr(Stdio::from(stderr))
         .env("SYSTEMD_BUS_TIMEOUT", "5s")
         .process_group(0);
+    super::strip_appimage_python_env(&mut launcher);
     let mut child = launcher
         .spawn()
         .map_err(|e| format!("cannot start systemd scope: {e}"))?;
