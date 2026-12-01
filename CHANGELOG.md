@@ -7,10 +7,14 @@ under `dist/releases/<version>/` so the previous stable build remains available.
 
 - Merge the project experiment runner with the agent and theory updates made on
   the main line: per-runtime model and reasoning capabilities, validated runtime
-  settings, clearer memory status rows, whole-region KaTeX highlighting, and an
+  settings, clearer memory status rows, a dual-pane theory layout with connector
+  lines and a stable split hint, whole-region KaTeX highlighting, and an
   explicit AI partition scope.
 - Include the AppImage Python environment fix and the packaged experiment
   verification from 0.0.55.
+- Rebuild and verify the 0.0.58 Windows NSIS, Linux deb, and Linux AppImage
+  packages against the merged source; all three open the DDPM example and run a
+  validated experiment.
 
 ## 0.0.55 — 2026-12-01
 
