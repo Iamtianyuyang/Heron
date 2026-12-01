@@ -68,7 +68,7 @@ separate from the document.
   Primary panel tabs/toolbars and the Agent control header use a shared 32px
   height; secondary source/theory path rows use 30px.
 - The first layer is always the global top bar: Heron mark, project switcher,
-  centered primary navigation (**工作台 / 算法 / 实验 / 文档**), Git state when
+  centered primary navigation (**工作区 / 算法 / 实验**), Git state when
   space allows, navigation toggle, global search, Coding Agent toggle, settings.
   The window uses native operating-system chrome, so no custom drag region
   competes with these controls.
@@ -83,11 +83,15 @@ separate from the document.
   - left 232px group with **项目资源** and **算法模块** as tabs;
   - centre single Dockview panel whose own header is hidden;
   - right 320px initially, full-height **Coding Agent**.
-- The centre owns the working surfaces: **工作台** (source with an optional
-  source/math split), **算法** (a real `code/` module index), **实验** (experiment
-  files), and **文档** (theory Markdown/KaTeX). Only one is visible at a time;
-  the others stay cached so source scroll, selection, split state, and experiment
+- The centre owns the working surfaces: **工作区** (source with an optional
+  source/theory split), **算法** (a real `code/` module index), and **实验**
+  (experiment files). Only one is visible at a time; the others stay cached so
+  source scroll, selection, split state, theory document state, and experiment
   selection survive navigation.
+- The theory path row keeps **总览**, **区域**, **关联代码**, **复核**, and
+  **更多** visible at 1440 and 960. The path ellipsizes before any primary action
+  clips; directory, find, AI partition, create-region, undo, and redo live in the
+  keyboard-accessible **更多** menu.
 - A 30px **实验输出** drawer sits at the bottom of the centre and expands to
   150px. It names the missing project-run entry instead of occupying source space
   permanently.
