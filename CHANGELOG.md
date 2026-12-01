@@ -3,6 +3,26 @@
 Heron uses `0.0.<build>` versions. Installer artifacts for each version are kept
 under `dist/releases/<version>/` so the previous stable build remains available.
 
+## 0.0.60 — 2026-12-01
+
+- Make long and structured experiment metrics readable: a metric whose value is
+  long or JSON-shaped takes a full-width row and wraps instead of overlapping
+  its neighbors.
+- Clear the previous file's “已复制代码位置” notice as soon as the selected
+  project or file changes, including while a slow new file is still loading.
+  Same-file refreshes keep the notice, and stale asynchronous results remain
+  guarded.
+- Correct the start-screen note to describe the actual behavior: source opens
+  read-only, run records live in the application data directory, and theory
+  links live in the project's `theory/links.yaml`.
+- Correct the README's workspace split claim; the two modes default to
+  55/45 and 45/55 rather than 65/35.
+- Verify the packaged 0.0.60 build: NSIS installed with the bundled sidecar;
+  the same-commit verifier build opened DDPM, copied
+  `code/ddpm.py:L6-L6`, and ran the experiment successfully. The deb and
+  extracted AppImage also opened DDPM and ran the experiment. MSI elevation
+  and AppImage FUSE mounting remain unverified.
+
 ## 0.0.59 — 2026-12-01
 
 - Add 复制代码位置 to the read-only code editor's context menu. It copies a

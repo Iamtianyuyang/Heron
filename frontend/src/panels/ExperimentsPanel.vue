@@ -8,6 +8,7 @@ import {
   watch,
 } from "vue";
 import { WorkspaceKey } from "../composables/useWorkspace";
+import ExperimentMetrics from "../components/ExperimentMetrics.vue";
 import {
   experimentDurationLabel,
   useExperiments,
@@ -617,12 +618,7 @@ function inputValue(parameter: ExperimentParameter): string {
 
                 <div v-if="state.metrics.length > 0" class="exp-subsection">
                   <h3>指标</h3>
-                  <dl class="exp-metrics">
-                    <div v-for="metric in state.metrics" :key="metric.name">
-                      <dt>{{ metric.name }}</dt>
-                      <dd>{{ metric.value }}</dd>
-                    </div>
-                  </dl>
+                  <ExperimentMetrics :metrics="state.metrics" />
                 </div>
 
                 <div class="exp-subsection">
@@ -1218,34 +1214,6 @@ function inputValue(parameter: ExperimentParameter): string {
 .exp-pre.is-stderr {
   border-color: #ecd7d2;
   color: var(--danger);
-}
-
-.exp-metrics {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
-  gap: 4px 14px;
-  margin: 0;
-}
-
-.exp-metrics div {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: 8px;
-  font-size: 10.5px;
-}
-
-.exp-metrics dt {
-  overflow: hidden;
-  color: var(--muted);
-  font-family: var(--mono);
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-
-.exp-metrics dd {
-  margin: 0;
-  color: var(--ink);
-  font-family: var(--mono);
 }
 
 .exp-artifacts {
