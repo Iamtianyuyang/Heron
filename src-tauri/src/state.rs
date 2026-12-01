@@ -188,6 +188,12 @@ struct ProjectSession {
     _lock: ProjectLock,
 }
 
+#[derive(Debug, Clone)]
+pub(crate) struct ActiveProjectRun {
+    pub run_id: String,
+    pub root: PathBuf,
+}
+
 pub struct AppState {
     pub data_dir: PathBuf,
     pub plugins_root: PathBuf,
@@ -196,6 +202,7 @@ pub struct AppState {
     project: Mutex<Option<ProjectSession>>,
     pub db: Database,
     pub(crate) gate: Arc<Mutex<()>>,
+    pub(crate) project_run: Arc<Mutex<Option<ActiveProjectRun>>>,
     pub(crate) cancel: Arc<Mutex<HashMap<String, Arc<AtomicBool>>>>,
     pub(crate) agent_cancel: Arc<Mutex<Option<Arc<AtomicBool>>>>,
     pub(crate) agent_permissions: Arc<Mutex<Option<heron_agent::PermissionBroker>>>,
@@ -228,6 +235,7 @@ impl AppState {
             .filter(|path| path.is_file())
             .map(|path| path.display().to_string());
         let db = Database::open(data_dir.join("heron.db"))?;
+        db.interrupt_active_project_runs()?;
         db.interrupt_active()?;
         Ok(Self {
             data_dir,
@@ -237,6 +245,7 @@ impl AppState {
             project: Mutex::new(None),
             db,
             gate: Arc::new(Mutex::new(())),
+            project_run: Arc::new(Mutex::new(None)),
             cancel: Arc::new(Mutex::new(HashMap::new())),
             agent_cancel: Arc::new(Mutex::new(None)),
             agent_permissions: Arc::new(Mutex::new(None)),
@@ -251,6 +260,47 @@ impl AppState {
             .unwrap_or(false)
     }
 
+    pub(crate) fn try_begin_project_run(&self, run_id: &str, root: PathBuf) -> Result<(), String> {
+        let mut active = self
+            .project_run
+            .lock()
+            .map_err(|_| "project run lock poisoned".to_string())?;
+        if let Some(current) = active.as_ref() {
+            return Err(format!(
+                "项目实验正在运行（{}），请等待结束或取消",
+                current.run_id
+            ));
+        }
+        *active = Some(ActiveProjectRun {
+            run_id: run_id.to_string(),
+            root,
+        });
+        Ok(())
+    }
+
+    pub(crate) fn finish_project_run(&self, run_id: &str) {
+        if let Ok(mut active) = self.project_run.lock() {
+            if active
+                .as_ref()
+                .is_some_and(|current| current.run_id == run_id)
+            {
+                *active = None;
+            }
+        }
+    }
+
+    pub fn cancel_all_and_wait(&self, timeout: std::time::Duration) {
+        if let Ok(registry) = self.cancel.lock() {
+            for flag in registry.values() {
+                flag.store(true, std::sync::atomic::Ordering::Relaxed);
+            }
+        }
+        let deadline = std::time::Instant::now() + timeout;
+        while self.has_active_runs() && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+    }
+
     pub fn project_root(&self) -> Option<PathBuf> {
         self.project
             .lock()
@@ -259,6 +309,15 @@ impl AppState {
     }
 
     pub fn open_project(&self, root: PathBuf, name: &str) -> Result<(), String> {
+        if self
+            .project_run
+            .lock()
+            .ok()
+            .and_then(|active| active.as_ref().map(|run| run.root.clone()))
+            .is_some_and(|active_root| active_root != root)
+        {
+            return Err("项目实验正在运行，完成或取消后才能切换项目".to_string());
+        }
         let mut guard = self
             .project
             .lock()
@@ -280,6 +339,14 @@ impl AppState {
     }
 
     pub fn close_project(&self) -> Result<(), String> {
+        if self
+            .project_run
+            .lock()
+            .map(|active| active.is_some())
+            .unwrap_or(true)
+        {
+            return Err("项目实验正在运行，完成或取消后才能关闭项目".to_string());
+        }
         let session = self
             .project
             .lock()

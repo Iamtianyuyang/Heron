@@ -220,7 +220,11 @@ pub fn run() {
         .expect("error while building Heron")
         .run(|app, event| {
             if let tauri::RunEvent::Exit = event {
-                let _ = app.state::<AppState>().close_project();
+                let state = app.state::<AppState>();
+                state.cancel_all_and_wait(std::time::Duration::from_secs(15));
+                if let Err(error) = state.close_project() {
+                    eprintln!("Heron exit left the project open: {error}");
+                }
             }
         });
 }

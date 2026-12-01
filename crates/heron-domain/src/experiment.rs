@@ -57,7 +57,7 @@ impl ProjectExperimentManifest {
         issues
     }
 
-    fn as_plugin_manifest(&self) -> PluginManifest {
+    pub fn as_plugin_manifest(&self) -> PluginManifest {
         PluginManifest {
             schema_version: self.schema_version.clone(),
             id: project_manifest_id(&self.id),

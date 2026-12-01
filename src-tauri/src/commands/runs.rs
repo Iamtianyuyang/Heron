@@ -255,7 +255,7 @@ pub fn start(
     Ok(view(stored))
 }
 
-fn event_view(event: heron_domain::protocol::EventLine) -> EventView {
+pub(crate) fn event_view(event: heron_domain::protocol::EventLine) -> EventView {
     EventView {
         seq: event.seq as u32,
         ts: event.ts,
@@ -271,7 +271,7 @@ fn event_view(event: heron_domain::protocol::EventLine) -> EventView {
     }
 }
 
-fn spawn_worker(
+pub(crate) fn spawn_worker(
     state: &AppState,
     manifest: heron_domain::manifest::PluginManifest,
     plugin_root: std::path::PathBuf,
@@ -320,7 +320,7 @@ pub fn resume_queued(state: &AppState) -> Result<(), String> {
         .db
         .list_runs(None)?
         .into_iter()
-        .filter(|run| run.status == "queued")
+        .filter(|run| run.status == "queued" && run.project_root.is_none())
         .map(view)
         .collect();
     for run in queued {
@@ -351,7 +351,7 @@ pub fn resume_queued(state: &AppState) -> Result<(), String> {
     Ok(())
 }
 
-fn persist(
+pub(crate) fn persist(
     db: &heron_store::Database,
     run_id: &str,
     checks: &[heron_domain::manifest::CheckSpec],
@@ -488,7 +488,7 @@ pub fn log(state: &AppState, run_id: &str, stream: &str) -> Result<String, Strin
     })
 }
 
-fn verified_artifact(
+pub(crate) fn verified_artifact(
     state: &AppState,
     run_id: &str,
     name: &str,
@@ -556,7 +556,7 @@ pub fn cancel(state: &AppState, run_id: &str) -> Result<(), String> {
     }
 }
 
-fn view(run: heron_store::RunRecord) -> RunView {
+pub(crate) fn view(run: heron_store::RunRecord) -> RunView {
     RunView {
         id: run.id,
         plugin_id: run.plugin_id,
@@ -578,7 +578,7 @@ fn view(run: heron_store::RunRecord) -> RunView {
     }
 }
 
-fn stage_file_parameters(
+pub(crate) fn stage_file_parameters(
     data_dir: &std::path::Path,
     run_dir: &std::path::Path,
     manifest: &heron_domain::manifest::PluginManifest,
@@ -648,7 +648,7 @@ fn stage_file_parameters(
     Ok(files)
 }
 
-fn parameter_json(
+pub(crate) fn parameter_json(
     manifest: &heron_domain::manifest::PluginManifest,
     name: &str,
     value: ParamValue,
@@ -668,7 +668,7 @@ fn parameter_json(
     }
 }
 
-fn environment_summary(state: &AppState) -> String {
+pub(crate) fn environment_summary(state: &AppState) -> String {
     serde_json::json!({
         "os": std::env::consts::OS,
         "arch": std::env::consts::ARCH,
@@ -677,7 +677,7 @@ fn environment_summary(state: &AppState) -> String {
     .to_string()
 }
 
-fn next_run_id() -> String {
+pub(crate) fn next_run_id() -> String {
     let millis = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|duration| duration.as_millis())

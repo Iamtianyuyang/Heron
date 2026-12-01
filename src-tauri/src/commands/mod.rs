@@ -2,6 +2,7 @@ pub mod agent;
 pub mod error;
 pub mod plugins;
 pub mod project;
+pub mod project_runs;
 pub mod runs;
 pub mod settings;
 
@@ -289,14 +290,14 @@ pub async fn export_artifact(
 #[specta::specta]
 pub fn confirm_close(app: tauri::AppHandle, state: tauri::State<'_, AppState>, cancel: bool) {
     if cancel {
-        if let Ok(registry) = state.cancel.lock() {
-            for flag in registry.values() {
-                flag.store(true, std::sync::atomic::Ordering::Relaxed);
-            }
-        }
-        std::thread::sleep(std::time::Duration::from_millis(400));
+        state.cancel_all_and_wait(std::time::Duration::from_secs(15));
     }
-    let _ = state.close_project();
+    if state.has_active_runs() {
+        return;
+    }
+    if state.close_project().is_err() {
+        return;
+    }
     app.exit(0);
 }
 

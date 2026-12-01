@@ -1,0 +1,779 @@
+use std::collections::BTreeMap;
+use std::fs;
+use std::io::{Read, Seek, SeekFrom};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+
+use sha2::{Digest, Sha256};
+
+use heron_domain::manifest::PluginManifest;
+use heron_domain::protocol::{RunConfig, PROTOCOL_SCHEMA_VERSION};
+use heron_domain::{project_manifest_id, ProjectExperimentManifest, EXPERIMENT_PATH};
+use heron_exec::RunRequest;
+
+use crate::commands::plugins::{parameter_views, ParameterView};
+use crate::commands::runs::{
+    environment_summary, event_view, next_run_id, parameter_json, persist, stage_file_parameters,
+    view, ArtifactView, EventView, InputSelectionView, MetricView, ParamValue, RunView,
+};
+use crate::state::{ActiveProjectRun, AppState};
+
+const MAX_EXPERIMENT_BYTES: u64 = 256 * 1024;
+const MAX_LOG_BYTES: usize = 64 * 1024;
+const MAX_INLINE_ARTIFACT: u64 = 20 * 1024 * 1024;
+const MAX_RESULT_BYTES: u64 = 1024 * 1024;
+
+#[derive(Debug, Clone, serde::Serialize, specta::Type)]
+pub struct ProjectRunOutputView {
+    pub name: String,
+    pub format: String,
+}
+
+#[derive(Debug, Clone, serde::Serialize, specta::Type)]
+pub struct ProjectRunConfigView {
+    pub experiment_id: String,
+    pub experiment_name: String,
+    pub runner_kind: String,
+    pub entry: String,
+    pub timeout_seconds: u64,
+    pub parameters: Vec<ParameterView>,
+    pub outputs: Vec<ProjectRunOutputView>,
+}
+
+struct LoadedExperiment {
+    root: PathBuf,
+    identity: String,
+    experiment: ProjectExperimentManifest,
+    plugin: PluginManifest,
+    manifest_source: PathBuf,
+    manifest_sha256: String,
+}
+
+fn project_identity(state: &AppState) -> Result<(PathBuf, String), String> {
+    let root = state
+        .project_root()
+        .ok_or_else(|| "没有打开的项目".to_string())?;
+    let canonical = root.canonicalize().map_err(|error| error.to_string())?;
+    let identity = canonical.to_string_lossy().to_string();
+    Ok((canonical, identity))
+}
+
+fn owned_run(state: &AppState, run_id: &str) -> Result<(heron_store::RunRecord, PathBuf), String> {
+    let (root, _) = project_identity(state)?;
+    let run = state
+        .db
+        .get_run(run_id)?
+        .ok_or_else(|| format!("run `{run_id}` not found"))?;
+    let stored = run
+        .project_root
+        .as_deref()
+        .ok_or_else(|| format!("run `{run_id}` is not a project run"))?;
+    let stored_root = Path::new(stored)
+        .canonicalize()
+        .map_err(|_| format!("run `{run_id}` project is unavailable"))?;
+    if stored_root != root {
+        return Err(format!("run `{run_id}` belongs to another project"));
+    }
+    Ok((run, root))
+}
+
+fn load_experiment(state: &AppState) -> Result<Option<LoadedExperiment>, String> {
+    let (root, identity) = project_identity(state)?;
+    let path = root.join(EXPERIMENT_PATH);
+    if !path.is_file() {
+        return Ok(None);
+    }
+    let canonical = path.canonicalize().map_err(|error| error.to_string())?;
+    if !canonical.starts_with(&root) {
+        return Err("experiments/experiment.yaml escapes the project root".to_string());
+    }
+    let metadata = fs::metadata(&canonical).map_err(|error| error.to_string())?;
+    if metadata.len() > MAX_EXPERIMENT_BYTES {
+        return Err("experiments/experiment.yaml exceeds 256 KiB".to_string());
+    }
+    let text = fs::read_to_string(&canonical).map_err(|error| error.to_string())?;
+    let manifest_sha256 = heron_store::sha256_hex(text.as_bytes());
+    let experiment = ProjectExperimentManifest::parse(&text)?;
+    let plugin = experiment.as_plugin_manifest();
+    let runner_path = match &plugin.runner {
+        heron_domain::Runner::Python { entry, .. } => root.join(entry),
+        heron_domain::Runner::Executable { path, .. } => root.join(path),
+    }
+    .canonicalize()
+    .map_err(|_| "experiment runner entry is missing".to_string())?;
+    if !runner_path.starts_with(&root) || !runner_path.is_file() {
+        return Err("experiment runner entry escapes the project root".to_string());
+    }
+    Ok(Some(LoadedExperiment {
+        root,
+        identity,
+        experiment,
+        plugin,
+        manifest_source: canonical,
+        manifest_sha256,
+    }))
+}
+
+fn config_view(loaded: &LoadedExperiment) -> ProjectRunConfigView {
+    ProjectRunConfigView {
+        experiment_id: loaded.experiment.id.clone(),
+        experiment_name: loaded.experiment.name.clone(),
+        runner_kind: loaded.experiment.runner_kind().to_string(),
+        entry: loaded.experiment.entry().to_string(),
+        timeout_seconds: loaded.experiment.runner.timeout_seconds(),
+        parameters: parameter_views(&loaded.plugin),
+        outputs: loaded
+            .experiment
+            .outputs
+            .iter()
+            .map(|output| ProjectRunOutputView {
+                name: output.name.clone(),
+                format: output.format.clone(),
+            })
+            .collect(),
+    }
+}
+
+pub fn config(state: &AppState) -> Result<Option<ProjectRunConfigView>, String> {
+    Ok(load_experiment(state)?.as_ref().map(config_view))
+}
+
+pub async fn select_input(
+    app: &tauri::AppHandle,
+    state: &AppState,
+    parameter: &str,
+) -> Result<Option<InputSelectionView>, String> {
+    use heron_domain::parameters::ParameterSpec;
+    use tauri_plugin_dialog::DialogExt;
+    let loaded = load_experiment(state)?
+        .ok_or_else(|| "项目没有 experiments/experiment.yaml 运行配置".to_string())?;
+    let ParameterSpec::File(spec) = loaded
+        .plugin
+        .parameters
+        .get(parameter)
+        .ok_or_else(|| format!("未知文件参数 `{parameter}`"))?
+    else {
+        return Err(format!("参数 `{parameter}` 不是文件参数"));
+    };
+    let extension = spec
+        .format
+        .trim()
+        .trim_start_matches('.')
+        .to_ascii_lowercase();
+    let (sender, receiver) = std::sync::mpsc::channel();
+    app.dialog()
+        .file()
+        .add_filter(spec.format.as_str(), &[extension.as_str()])
+        .pick_file(move |path| {
+            let _ = sender.send(path);
+        });
+    let Some(path) = receiver.recv().map_err(|error| error.to_string())? else {
+        return Ok(None);
+    };
+    let path = path.into_path().map_err(|error| error.to_string())?;
+    let metadata = fs::metadata(&path).map_err(|error| error.to_string())?;
+    if !metadata.is_file() {
+        return Err("请选择文件".to_string());
+    }
+    const MAX_INPUT: u64 = 50 * 1024 * 1024;
+    if metadata.len() > MAX_INPUT {
+        return Err("输入文件不得超过 50 MB".to_string());
+    }
+    let file_name = path
+        .file_name()
+        .and_then(|value| value.to_str())
+        .ok_or_else(|| "文件名不可用".to_string())?
+        .to_string();
+    let bytes = fs::read(&path).map_err(|error| error.to_string())?;
+    let sha256 = heron_store::sha256_hex(&bytes);
+    let value = format!("{sha256}/{file_name}");
+    let destination = state.data_dir.join("inputs").join(&value);
+    if !destination.is_file() {
+        fs::create_dir_all(destination.parent().unwrap()).map_err(|error| error.to_string())?;
+        fs::write(&destination, &bytes).map_err(|error| error.to_string())?;
+    }
+    Ok(Some(InputSelectionView {
+        value,
+        file_name,
+        sha256,
+        size: metadata.len() as f64,
+    }))
+}
+
+pub fn start(
+    state: &AppState,
+    parameters: BTreeMap<String, ParamValue>,
+    events: Option<tauri::ipc::Channel<EventView>>,
+) -> Result<RunView, String> {
+    let loaded = load_experiment(state)?
+        .ok_or_else(|| "项目没有 experiments/experiment.yaml 运行配置".to_string())?;
+    let parameters = parameters
+        .into_iter()
+        .map(|(name, value)| {
+            let json = parameter_json(&loaded.plugin, &name, value);
+            (name, json)
+        })
+        .collect();
+    let config = RunConfig {
+        schema_version: PROTOCOL_SCHEMA_VERSION.to_string(),
+        parameters,
+    };
+    let mut validated = loaded
+        .plugin
+        .validate_run_config(&config)
+        .map_err(|issues| {
+            issues
+                .iter()
+                .map(|issue| format!("{}: {}", issue.field, issue.message))
+                .collect::<Vec<_>>()
+                .join("; ")
+        })?;
+    let run_id = format!("project-{}", next_run_id());
+    state.try_begin_project_run(&run_id, loaded.root.clone())?;
+    let result = (|| {
+        let run_dir = state.data_dir.join("runs").join(&run_id);
+        fs::create_dir_all(&run_dir).map_err(|error| error.to_string())?;
+        fs::copy(&loaded.manifest_source, run_dir.join("experiment.yaml"))
+            .map_err(|error| error.to_string())?;
+        let input_files = stage_file_parameters(
+            &state.data_dir,
+            &run_dir,
+            &loaded.plugin,
+            &mut validated.parameters,
+        )?;
+        let parameters_json =
+            serde_json::to_string(&validated.parameters).map_err(|error| error.to_string())?;
+        let revision = heron_store::revision(&loaded.root)?;
+        let revision_kind = match revision.kind {
+            heron_store::RevisionKind::Git => "git",
+            heron_store::RevisionKind::ContentHash => "content_hash",
+        };
+        let environment = environment_summary(state);
+        let input_hash = heron_store::sha256_hex(
+            serde_json::json!({ "parameters": &validated.parameters, "files": &input_files })
+                .to_string()
+                .as_bytes(),
+        );
+        let provenance = serde_json::json!({
+            "run_id": run_id,
+            "project_root": loaded.identity,
+            "experiment_id": loaded.experiment.id,
+            "manifest_id": project_manifest_id(&loaded.experiment.id),
+            "manifest_sha256": loaded.manifest_sha256,
+            "runner_entry": loaded.experiment.entry(),
+            "revision": revision.id,
+            "revision_kind": revision_kind,
+            "dirty": revision.dirty,
+            "parameters": validated.parameters,
+            "input_files": input_files,
+            "input_hash": input_hash,
+            "environment": environment,
+        });
+        fs::write(
+            run_dir.join("provenance.json"),
+            serde_json::to_vec_pretty(&provenance).map_err(|error| error.to_string())?,
+        )
+        .map_err(|error| error.to_string())?;
+        let new_run = heron_store::NewRun {
+            id: run_id.clone(),
+            plugin_id: project_manifest_id(&loaded.experiment.id),
+            plugin_version: if loaded.experiment.version.trim().is_empty() {
+                "0.1.0".to_string()
+            } else {
+                loaded.experiment.version.clone()
+            },
+            revision: revision.id,
+            revision_kind: revision_kind.to_string(),
+            dirty: revision.dirty,
+            parameters: parameters_json,
+            input_hash,
+            environment,
+            run_dir: run_dir.display().to_string(),
+            project_root: Some(loaded.identity.clone()),
+            experiment_id: Some(loaded.experiment.id.clone()),
+        };
+        state.db.insert_run(&new_run)?;
+        let stored = state
+            .db
+            .get_run(&run_id)?
+            .ok_or_else(|| "run record missing".to_string())?;
+        let relay_dir = run_dir.clone();
+        spawn_worker(
+            state,
+            loaded.plugin.clone(),
+            loaded.root.clone(),
+            run_id.clone(),
+            run_dir,
+            &new_run.parameters,
+        )?;
+        if let Some(channel) = events {
+            let registry = state.cancel.clone();
+            let relay_run = run_id.clone();
+            std::thread::spawn(move || {
+                let mut cursor = 0_u64;
+                loop {
+                    if let Ok(batch) = heron_exec::tail_events(&relay_dir, cursor) {
+                        for event in batch {
+                            cursor = event.seq;
+                            let _ = channel.send(event_view(event));
+                        }
+                    }
+                    let active = registry
+                        .lock()
+                        .map(|registry| registry.contains_key(&relay_run))
+                        .unwrap_or(false);
+                    if !active {
+                        if let Ok(batch) = heron_exec::tail_events(&relay_dir, cursor) {
+                            for event in batch {
+                                let _ = channel.send(event_view(event));
+                            }
+                        }
+                        break;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(200));
+                }
+            });
+        }
+        Ok(view(stored))
+    })();
+    if result.is_err() {
+        state.finish_project_run(&run_id);
+    }
+    result
+}
+
+struct WorkerCleanup {
+    registry: Arc<std::sync::Mutex<std::collections::HashMap<String, Arc<AtomicBool>>>>,
+    active: Arc<std::sync::Mutex<Option<ActiveProjectRun>>>,
+    run_id: String,
+}
+
+impl Drop for WorkerCleanup {
+    fn drop(&mut self) {
+        if let Ok(mut registry) = self.registry.lock() {
+            registry.remove(&self.run_id);
+        }
+        if let Ok(mut active) = self.active.lock() {
+            if active
+                .as_ref()
+                .is_some_and(|current| current.run_id == self.run_id)
+            {
+                *active = None;
+            }
+        }
+    }
+}
+
+fn spawn_worker(
+    state: &AppState,
+    manifest: PluginManifest,
+    root: PathBuf,
+    run_id: String,
+    run_dir: PathBuf,
+    parameters_json: &str,
+) -> Result<(), String> {
+    let cancel = Arc::new(AtomicBool::new(false));
+    state
+        .cancel
+        .lock()
+        .map_err(|_| "cancel registry is poisoned".to_string())?
+        .insert(run_id.clone(), cancel.clone());
+    let gate = state.gate.clone();
+    let db = state.db.clone();
+    let registry = state.cancel.clone();
+    let active = state.project_run.clone();
+    let python = state.python_path();
+    let checks = manifest.validation.checks.clone();
+    let parameters: serde_json::Map<String, serde_json::Value> =
+        serde_json::from_str(parameters_json).unwrap_or_default();
+    let worker_run = run_id.clone();
+    std::thread::spawn(move || {
+        let _cleanup = WorkerCleanup {
+            registry: registry.clone(),
+            active: active.clone(),
+            run_id: worker_run.clone(),
+        };
+        let _guard = gate.lock().expect("run gate poisoned");
+        let _ = db.mark_running(&worker_run);
+        let outcome = heron_exec::execute(RunRequest {
+            manifest: &manifest,
+            config: RunConfig {
+                schema_version: PROTOCOL_SCHEMA_VERSION.to_string(),
+                parameters,
+            },
+            plugin_root: root,
+            output_dir: run_dir,
+            python,
+            cancel,
+        });
+        persist(&db, &worker_run, &checks, &outcome);
+    });
+    Ok(())
+}
+
+pub fn get(state: &AppState, run_id: &str) -> Result<RunView, String> {
+    owned_run(state, run_id).map(|(run, _)| view(run))
+}
+
+pub fn list(state: &AppState) -> Result<Vec<RunView>, String> {
+    let (_, identity) = project_identity(state)?;
+    state
+        .db
+        .list_project_runs(&identity)
+        .map(|runs| runs.into_iter().map(view).collect())
+}
+
+pub fn cancel(state: &AppState, run_id: &str) -> Result<(), String> {
+    let (run, _) = owned_run(state, run_id)?;
+    if !matches!(run.status.as_str(), "queued" | "running") {
+        return Ok(());
+    }
+    let registry = state
+        .cancel
+        .lock()
+        .map_err(|_| "cancel registry is poisoned".to_string())?;
+    match registry.get(run_id) {
+        Some(flag) => {
+            flag.store(true, Ordering::Relaxed);
+            Ok(())
+        }
+        None => Err(format!("run `{run_id}` is not active")),
+    }
+}
+
+pub fn events(state: &AppState, run_id: &str, after: u64) -> Result<Vec<EventView>, String> {
+    let (run, _) = owned_run(state, run_id)?;
+    heron_exec::read_events(&PathBuf::from(run.run_dir), after)
+        .map(|events| events.into_iter().map(event_view).collect())
+}
+
+pub fn artifacts(state: &AppState, run_id: &str) -> Result<Vec<ArtifactView>, String> {
+    owned_run(state, run_id)?;
+    state.db.artifacts(run_id).map(|artifacts| {
+        artifacts
+            .into_iter()
+            .map(|artifact| ArtifactView {
+                name: artifact.name,
+                path: artifact.path,
+                size: artifact.size as f64,
+                sha256: artifact.sha256,
+            })
+            .collect()
+    })
+}
+
+pub fn metrics(state: &AppState, run_id: &str) -> Result<Vec<MetricView>, String> {
+    let (run, _) = owned_run(state, run_id)?;
+    let path = Path::new(&run.run_dir).join("result.json");
+    let Ok(metadata) = fs::metadata(&path) else {
+        return Ok(Vec::new());
+    };
+    if metadata.len() > MAX_RESULT_BYTES {
+        return Err("result.json exceeds 1 MiB".to_string());
+    }
+    let text = fs::read_to_string(path).map_err(|error| error.to_string())?;
+    let result: heron_domain::ResultManifest =
+        serde_json::from_str(&text).map_err(|error| format!("invalid result.json: {error}"))?;
+    let mut metrics: Vec<MetricView> = result
+        .metrics
+        .into_iter()
+        .map(|(name, value)| MetricView {
+            name,
+            value: match value {
+                serde_json::Value::String(value) => value,
+                value => value.to_string(),
+            },
+        })
+        .collect();
+    metrics.sort_by(|left, right| left.name.cmp(&right.name));
+    Ok(metrics)
+}
+
+fn log_tail(path: &Path) -> Result<String, String> {
+    let mut file = fs::File::open(path).map_err(|error| error.to_string())?;
+    let length = file.metadata().map_err(|error| error.to_string())?.len();
+    let start = length.saturating_sub(MAX_LOG_BYTES as u64);
+    file.seek(SeekFrom::Start(start))
+        .map_err(|error| error.to_string())?;
+    let mut bytes = Vec::with_capacity((length - start) as usize);
+    file.take(MAX_LOG_BYTES as u64)
+        .read_to_end(&mut bytes)
+        .map_err(|error| error.to_string())?;
+    let first = bytes
+        .iter()
+        .position(|byte| (byte & 0xc0) != 0x80)
+        .unwrap_or(bytes.len());
+    Ok(String::from_utf8_lossy(&bytes[first..]).into_owned())
+}
+
+pub fn log(state: &AppState, run_id: &str, stream: &str) -> Result<String, String> {
+    let (run, _) = owned_run(state, run_id)?;
+    let name = match stream {
+        "stdout" => "stdout.log",
+        "stderr" => "stderr.log",
+        _ => return Err("stream must be stdout or stderr".to_string()),
+    };
+    log_tail(&Path::new(&run.run_dir).join(name))
+}
+
+fn hash_file(path: &Path) -> Result<String, String> {
+    let mut file = fs::File::open(path).map_err(|error| error.to_string())?;
+    let mut hasher = Sha256::new();
+    let mut buffer = [0_u8; 64 * 1024];
+    loop {
+        let read = file.read(&mut buffer).map_err(|error| error.to_string())?;
+        if read == 0 {
+            break;
+        }
+        hasher.update(&buffer[..read]);
+    }
+    Ok(format!("{:x}", hasher.finalize()))
+}
+
+fn verified_artifact(state: &AppState, run_id: &str, name: &str) -> Result<(PathBuf, u64), String> {
+    let (run, _) = owned_run(state, run_id)?;
+    let artifact = state
+        .db
+        .artifacts(run_id)?
+        .into_iter()
+        .find(|artifact| artifact.name == name)
+        .ok_or_else(|| format!("artifact `{name}` is not registered"))?;
+    if !heron_domain::is_safe_relative(&artifact.path) {
+        return Err("artifact path is not safe".to_string());
+    }
+    let run_root = Path::new(&run.run_dir)
+        .canonicalize()
+        .map_err(|error| error.to_string())?;
+    let path = Path::new(&run.run_dir)
+        .join(&artifact.path)
+        .canonicalize()
+        .map_err(|_| format!("artifact `{name}` is missing"))?;
+    if !path.starts_with(&run_root) || !path.is_file() {
+        return Err("artifact path escapes the run directory".to_string());
+    }
+    let size = fs::metadata(&path)
+        .map_err(|error| error.to_string())?
+        .len();
+    if size != artifact.size || hash_file(&path)? != artifact.sha256 {
+        return Err(format!(
+            "artifact `{name}` does not match the recorded hash"
+        ));
+    }
+    Ok((path, size))
+}
+
+pub fn artifact(state: &AppState, run_id: &str, name: &str) -> Result<String, String> {
+    use base64::Engine;
+    let (path, size) = verified_artifact(state, run_id, name)?;
+    if size > MAX_INLINE_ARTIFACT {
+        return Err("artifact exceeds the 20 MiB inline limit".to_string());
+    }
+    let bytes = fs::read(&path).map_err(|error| error.to_string())?;
+    let mime = match path.extension().and_then(|value| value.to_str()) {
+        Some("png") => "image/png",
+        Some("gif") => "image/gif",
+        Some("json") => "application/json",
+        _ => "application/octet-stream",
+    };
+    Ok(format!(
+        "data:{mime};base64,{}",
+        base64::engine::general_purpose::STANDARD.encode(bytes)
+    ))
+}
+
+pub fn export_to(
+    state: &AppState,
+    run_id: &str,
+    name: &str,
+    destination: &Path,
+) -> Result<(), String> {
+    let (path, _) = verified_artifact(state, run_id, name)?;
+    fs::copy(path, destination)
+        .map(|_| ())
+        .map_err(|error| error.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use heron_store::NewRun;
+
+    const FAKE: &str = include_str!("../../../crates/heron-exec/tests/fixtures/fake_runner.py");
+    const MANIFEST: &str = r#"
+schema_version: "0.1"
+id: test-project
+name: Project Test
+version: "0.1.0"
+runner:
+  kind: python
+  entry: experiments/runner.py
+  timeout_seconds: 30
+parameters:
+  mode: { type: string, required: true, default: ok }
+outputs:
+  - { name: preview, format: json }
+validation:
+  checks:
+    - { metric: ok, op: eq, value: 1 }
+"#;
+
+    fn python() -> PathBuf {
+        let output = std::process::Command::new("uv")
+            .args(["python", "find"])
+            .output()
+            .expect("uv is required for project run tests");
+        assert!(output.status.success());
+        PathBuf::from(String::from_utf8(output.stdout).unwrap().trim())
+    }
+
+    fn fixture() -> (tempfile::TempDir, tempfile::TempDir) {
+        let projects = tempfile::tempdir().unwrap();
+        let project = projects.path().join("project");
+        fs::create_dir_all(project.join("experiments")).unwrap();
+        fs::write(project.join(EXPERIMENT_PATH), MANIFEST).unwrap();
+        fs::write(project.join("experiments/runner.py"), FAKE).unwrap();
+        (projects, tempfile::tempdir().unwrap())
+    }
+
+    fn make_state(projects: &tempfile::TempDir, data: &tempfile::TempDir) -> AppState {
+        AppState::new(
+            data.path().to_path_buf(),
+            projects.path().join("plugins"),
+            Some(python()),
+        )
+        .unwrap()
+    }
+
+    fn wait(state: &AppState, id: &str) -> RunView {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        loop {
+            let run = get(state, id).unwrap();
+            if matches!(
+                run.status.as_str(),
+                "succeeded" | "failed" | "canceled" | "interrupted"
+            ) {
+                return run;
+            }
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+    }
+
+    #[test]
+    fn starts_and_exposes_a_project_run() {
+        let (projects, data) = fixture();
+        let state = make_state(&projects, &data);
+        let project = projects.path().join("project");
+        state
+            .open_project(project.canonicalize().unwrap(), "Project")
+            .unwrap();
+        let config = config(&state).unwrap().unwrap();
+        assert_eq!(config.experiment_id, "test-project");
+        let run = start(&state, BTreeMap::new(), None).unwrap();
+        assert_eq!(run.status, "queued");
+        let finished = wait(&state, &run.id);
+        assert_eq!(finished.status, "succeeded", "{:?}", finished.error);
+        assert_eq!(finished.validation_status, "passed");
+        assert_eq!(list(&state).unwrap().len(), 1);
+        assert_eq!(artifacts(&state, &run.id).unwrap().len(), 1);
+        assert!(artifact(&state, &run.id, "preview")
+            .unwrap()
+            .starts_with("data:application/json;base64,"));
+        cancel(&state, &run.id).unwrap();
+        let run_dir = Path::new(&finished.run_dir);
+        assert!(run_dir.join("experiment.yaml").is_file());
+        let provenance = fs::read_to_string(run_dir.join("provenance.json")).unwrap();
+        assert!(provenance.contains("manifest_sha256"));
+        assert!(provenance.contains("runner_entry"));
+    }
+
+    #[test]
+    fn enforces_one_active_run_and_project_ownership() {
+        let (projects, data) = fixture();
+        let state = make_state(&projects, &data);
+        let project_a = projects.path().join("project");
+        state
+            .open_project(project_a.canonicalize().unwrap(), "A")
+            .unwrap();
+        let run = start(
+            &state,
+            BTreeMap::from([("mode".to_string(), ParamValue::Text("sleep".into()))]),
+            None,
+        )
+        .unwrap();
+        assert!(start(&state, BTreeMap::new(), None).is_err());
+        let project_b = projects.path().join("other");
+        fs::create_dir_all(project_b.join("experiments")).unwrap();
+        fs::write(project_b.join(EXPERIMENT_PATH), MANIFEST).unwrap();
+        fs::write(project_b.join("experiments/runner.py"), FAKE).unwrap();
+        assert!(state
+            .open_project(project_b.canonicalize().unwrap(), "B")
+            .is_err());
+        assert!(state.close_project().is_err());
+        cancel(&state, &run.id).unwrap();
+        let _ = wait(&state, &run.id);
+        state
+            .open_project(project_b.canonicalize().unwrap(), "B")
+            .unwrap();
+        assert!(get(&state, &run.id).is_err());
+        assert!(list(&state).unwrap().is_empty());
+        assert!(cancel(&state, &run.id).is_err());
+    }
+
+    #[test]
+    fn bounds_utf8_log_tail() {
+        let (_, data) = fixture();
+        let path = data.path().join("large.log");
+        let mut text = "x".repeat(MAX_LOG_BYTES);
+        text.push('界');
+        fs::write(&path, text).unwrap();
+        let tail = log_tail(&path).unwrap();
+        assert!(tail.ends_with('界'));
+        assert!(tail.len() <= MAX_LOG_BYTES + 3);
+    }
+
+    #[test]
+    fn startup_interrupts_project_runs_and_does_not_resume_them() {
+        let (projects, data) = fixture();
+        let project = projects.path().join("project");
+        let run_dir = data.path().join("runs/stale");
+        fs::create_dir_all(&run_dir).unwrap();
+        let state = make_state(&projects, &data);
+        state
+            .open_project(project.canonicalize().unwrap(), "Project")
+            .unwrap();
+        state
+            .db
+            .insert_run(&NewRun {
+                id: "stale".to_string(),
+                plugin_id: "project-test-project".to_string(),
+                plugin_version: "0.1.0".to_string(),
+                revision: "test".to_string(),
+                revision_kind: "content_hash".to_string(),
+                dirty: false,
+                parameters: "{}".to_string(),
+                input_hash: "hash".to_string(),
+                environment: "{}".to_string(),
+                run_dir: run_dir.display().to_string(),
+                project_root: Some(
+                    project
+                        .canonicalize()
+                        .unwrap()
+                        .to_string_lossy()
+                        .to_string(),
+                ),
+                experiment_id: Some("test-project".to_string()),
+            })
+            .unwrap();
+        drop(state);
+        let restarted = make_state(&projects, &data);
+        restarted
+            .open_project(project.canonicalize().unwrap(), "Project")
+            .unwrap();
+        let stored = restarted.db.get_run("stale").unwrap().unwrap();
+        assert_eq!(stored.status, "interrupted");
+        assert_eq!(list(&restarted).unwrap().len(), 1);
+        assert!(!restarted.has_active_runs());
+    }
+}
