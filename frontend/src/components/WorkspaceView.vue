@@ -35,7 +35,7 @@ const autoClosed = { left: false, agent: false };
 let dockApi: DockviewApi | null = null;
 let layoutSubscription: { dispose: () => void } | null = null;
 let saveTimer: number | undefined;
-let sizeTimer: number | undefined;
+const widthTimers = new Map<string, number>();
 const viewportWidth = ref(window.innerWidth);
 
 // A project switch changes workspace state before this view unmounts.
@@ -61,14 +61,12 @@ function scheduleSave() {
   saveTimer = window.setTimeout(saveLayout, 250);
 }
 
-function normalizeSideWidths() {
-  dockApi?.getPanel("resources")?.api.setSize({ width: 232 });
-  dockApi?.getPanel("agent")?.api.setSize({ width: 360 });
-}
-
-function scheduleNormalizeSizes(delay = 80) {
-  window.clearTimeout(sizeTimer);
-  sizeTimer = window.setTimeout(normalizeSideWidths, delay);
+function setInitialWidth(panel: string, width: number) {
+  window.clearTimeout(widthTimers.get(panel));
+  widthTimers.set(panel, window.setTimeout(() => {
+    dockApi?.getPanel(panel)?.api.setSize({ width });
+    widthTimers.delete(panel);
+  }, 80));
 }
 
 function applyConstraints() {
@@ -110,7 +108,7 @@ function openLeft() {
   });
   dockApi.getPanel("resources")?.api.setActive();
   applyConstraints();
-  scheduleNormalizeSizes();
+  setInitialWidth("resources", 232);
 }
 
 function closeLeft() {
@@ -131,12 +129,12 @@ function openAgent() {
     component: "agent",
     title: "Coding Agent",
     position: { referencePanel: "center", direction: "right" },
-    initialWidth: 360,
+    initialWidth: 320,
     minimumWidth: 320,
     maximumWidth: 420,
   });
   applyConstraints();
-  scheduleNormalizeSizes();
+  setInitialWidth("agent", 320);
 }
 
 function closeAgent() {
@@ -227,7 +225,6 @@ function onReady(event: DockviewReadyEvent) {
   }
   applyResponsive();
   applyConstraints();
-  scheduleNormalizeSizes(120);
   layoutSubscription = dockApi.onDidLayoutChange(scheduleSave);
   scheduleSave();
 }
@@ -239,7 +236,6 @@ function resetLayout() {
   createDefaultLayout();
   applyResponsive();
   applyConstraints();
-  scheduleNormalizeSizes();
 }
 
 function onResize() {
@@ -248,7 +244,6 @@ function onResize() {
 
 watch(viewportWidth, () => {
   applyResponsive();
-  scheduleNormalizeSizes(160);
 });
 
 defineExpose({ resetLayout, toggleNav, toggleAgent, openSettings });
@@ -261,7 +256,7 @@ onBeforeUnmount(() => {
   window.removeEventListener("resize", onResize);
   agent.dispose();
   window.clearTimeout(saveTimer);
-  window.clearTimeout(sizeTimer);
+  for (const timer of widthTimers.values()) window.clearTimeout(timer);
   saveLayout();
   layoutSubscription?.dispose();
   layoutSubscription = null;

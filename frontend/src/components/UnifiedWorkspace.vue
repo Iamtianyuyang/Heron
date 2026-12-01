@@ -41,8 +41,8 @@ function storedCollapse(mode: WorkMode): "left" | "right" | null {
 }
 
 const ratios = reactive<Record<WorkMode, number>>({
-  theory: storedRatio("theory", 0.64),
-  code: storedRatio("code", 0.36),
+  theory: storedRatio("theory", 0.55),
+  code: storedRatio("code", 0.45),
 });
 const panes = ref<HTMLDivElement | null>(null);
 const divider = ref<HTMLElement | null>(null);
@@ -89,7 +89,7 @@ function restorePane() {
 }
 
 function resetRatio() {
-  ratios[workMode.mode.value] = workMode.mode.value === "theory" ? 0.64 : 0.36;
+  ratios[workMode.mode.value] = workMode.mode.value === "theory" ? 0.55 : 0.45;
   persistLayout();
 }
 

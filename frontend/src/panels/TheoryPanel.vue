@@ -4457,7 +4457,7 @@ onBeforeUnmount(() => {
 }
 
 .doc-tool {
-  height: 22px;
+  height: 24px;
   display: inline-flex;
   align-items: center;
   gap: 5px;
@@ -4467,7 +4467,7 @@ onBeforeUnmount(() => {
   border-radius: 5px;
   background: var(--canvas);
   color: var(--muted);
-  font-size: 10.5px;
+  font-size: 11px;
 }
 
 .doc-tool:hover {

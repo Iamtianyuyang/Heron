@@ -79,7 +79,7 @@ separate from the document.
 - Below it, the default dock is three regions:
   - left 232px group with **项目资源** and **算法模块** as tabs;
   - centre single Dockview panel whose own header is hidden;
-  - right 360px, full-height **Coding Agent**.
+  - right 320px initially, full-height **Coding Agent**.
 - The centre owns the working surfaces: **工作台** (source with an optional
   source/math split), **算法** (a real `code/` module index), **实验** (experiment
   files), and **文档** (theory Markdown/KaTeX). Only one is visible at a time;
@@ -89,7 +89,7 @@ separate from the document.
   150px. It names the missing project-run entry instead of occupying source space
   permanently.
 - Dockview handles only the left/right dock and remembers per project width and
-  visibility. At widths below 1200px the left group closes; below 1000px the
+  visibility; resizing the window does not reset the user's saved widths. At widths below 1200px the left group closes; below 1000px the
   Agent closes. The global navigation remains visible and uncramped.
 - The project name is a dropdown switcher with recent projects and real actions;
   it is not plain text or a `Heron / Project` breadcrumb. Global search is a

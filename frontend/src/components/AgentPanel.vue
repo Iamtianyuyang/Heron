@@ -296,7 +296,7 @@ watch(
 <style scoped>
 .agent-head {
   flex: none;
-  height: 50px;
+  height: 44px;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -337,7 +337,7 @@ watch(
   max-width: 150px;
   overflow: hidden;
   color: var(--muted);
-  font: 9.5px var(--mono);
+  font: 10.5px var(--sans);
   white-space: nowrap;
   text-overflow: ellipsis;
 }
@@ -349,7 +349,7 @@ watch(
   gap: 4px;
   margin-left: auto;
   color: var(--muted);
-  font-size: 9.5px;
+  font-size: 10.5px;
   white-space: nowrap;
 }
 
