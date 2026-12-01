@@ -89,7 +89,9 @@ separate from the document.
   150px. It names the missing project-run entry instead of occupying source space
   permanently.
 - Dockview handles only the left/right dock and remembers per project width and
-  visibility; resizing the window does not reset the user's saved widths. At widths below 1200px the left group closes; below 1000px the
+  visibility. Automatically hidden panels return with their saved widths when
+  space permits, including after reloading a narrow window; panels explicitly
+  hidden by the user remain hidden. At widths below 1200px the left group closes; below 1000px the
   Agent closes. The global navigation remains visible and uncramped.
 - The project name is a dropdown switcher with recent projects and real actions;
   it is not plain text or a `Heron / Project` breadcrumb. Global search is a

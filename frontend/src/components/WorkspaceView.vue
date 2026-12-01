@@ -31,6 +31,7 @@ provide(AlgorithmIndexKey, algorithmIndex);
 
 const requiredPanels = ["center"] as const;
 const autoClosed = { left: false, agent: false };
+const sideWidths = { left: 232, agent: 320 };
 
 let dockApi: DockviewApi | null = null;
 let layoutSubscription: { dispose: () => void } | null = null;
@@ -40,9 +41,18 @@ const viewportWidth = ref(window.innerWidth);
 
 // A project switch changes workspace state before this view unmounts.
 const layoutKey = `heron.workspace.layout.v5:${workspace.state.project?.root ?? "project"}`;
+const responsiveKey = `${layoutKey}:responsive`;
 
 function storageKey(): string {
   return layoutKey;
+}
+
+function rememberVisibleWidths() {
+  if (!dockApi || widthTimers.size) return;
+  const left = dockApi.getPanel("resources")?.api.width;
+  const agentWidth = dockApi.getPanel("agent")?.api.width;
+  if (window.innerWidth >= 1200 && left) sideWidths.left = left;
+  if (window.innerWidth >= 1000 && agentWidth) sideWidths.agent = agentWidth;
 }
 
 function saveLayout() {
@@ -50,6 +60,8 @@ function saveLayout() {
     return;
   }
   try {
+    rememberVisibleWidths();
+    window.localStorage.setItem(responsiveKey, JSON.stringify({ autoClosed, sideWidths }));
     window.localStorage.setItem(storageKey(), JSON.stringify(dockApi.toJSON()));
   } catch {
     // A layout that cannot be persisted still works for this session.
@@ -57,6 +69,7 @@ function saveLayout() {
 }
 
 function scheduleSave() {
+  rememberVisibleWidths();
   window.clearTimeout(saveTimer);
   saveTimer = window.setTimeout(saveLayout, 250);
 }
@@ -96,7 +109,7 @@ function openLeft() {
     component: "resources",
     title: "项目资源",
     position: { referencePanel: "center", direction: "left" },
-    initialWidth: 232,
+    initialWidth: sideWidths.left,
     minimumWidth: 220,
     maximumWidth: 240,
   });
@@ -108,7 +121,7 @@ function openLeft() {
   });
   dockApi.getPanel("resources")?.api.setActive();
   applyConstraints();
-  setInitialWidth("resources", 232);
+  setInitialWidth("resources", sideWidths.left);
 }
 
 function closeLeft() {
@@ -129,12 +142,12 @@ function openAgent() {
     component: "agent",
     title: "Coding Agent",
     position: { referencePanel: "center", direction: "right" },
-    initialWidth: 320,
+    initialWidth: sideWidths.agent,
     minimumWidth: 320,
     maximumWidth: 420,
   });
   applyConstraints();
-  setInitialWidth("agent", 320);
+  setInitialWidth("agent", sideWidths.agent);
 }
 
 function closeAgent() {
@@ -210,6 +223,16 @@ function onReady(event: DockviewReadyEvent) {
   dockApi = event.api;
   let restored = false;
   try {
+    const responsive = window.localStorage.getItem(responsiveKey);
+    if (responsive) {
+      const saved = JSON.parse(responsive);
+      autoClosed.left = saved.autoClosed?.left === true;
+      autoClosed.agent = saved.autoClosed?.agent === true;
+      const left = saved.sideWidths?.left;
+      const agent = saved.sideWidths?.agent;
+      if (typeof left === "number" && Number.isFinite(left) && left >= 220 && left <= 240) sideWidths.left = left;
+      if (typeof agent === "number" && Number.isFinite(agent) && agent >= 320 && agent <= 420) sideWidths.agent = agent;
+    }
     const saved = window.localStorage.getItem(storageKey());
     if (saved) {
       dockApi.fromJSON(JSON.parse(saved));
@@ -231,8 +254,11 @@ function onReady(event: DockviewReadyEvent) {
 
 function resetLayout() {
   window.localStorage.removeItem(storageKey());
+  window.localStorage.removeItem(responsiveKey);
   autoClosed.left = false;
   autoClosed.agent = false;
+  sideWidths.left = 232;
+  sideWidths.agent = 320;
   createDefaultLayout();
   applyResponsive();
   applyConstraints();
