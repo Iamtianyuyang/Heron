@@ -31,6 +31,13 @@ const reasoning = ref("");
 const reasoningMessage = ref("");
 const configValues = ref<Record<string, string>>({});
 const configTouched = ref<Record<string, boolean>>({});
+const runtimeSettingsLoading = ref(false);
+let runtimeSettingsRequest = 0;
+let catalogRequest = 0;
+let pendingSavedConfig: AgentConfigSelection[] | null = null;
+const savedConfig = ref<AgentConfigSelection[]>([]);
+const runtimeSettingsError = ref("");
+const acceptedCatalogInputs = ref<string | null>(null);
 const scanning = ref(false);
 const probing = ref(false);
 const probeResult = ref<{ ok: boolean; text: string } | null>(null);
@@ -107,6 +114,12 @@ const advancedOptions = computed(() =>
     (option) => option.category !== "model" && !isReasoningOption(option),
   ),
 );
+const unverifiedSavedConfig = computed(() => {
+  if (runtimeSettingsError.value) return true;
+  if (reasoningCapability.value?.source !== "acp_session" || savedConfig.value.length === 0) return false;
+  if (state.agentCatalogLoading || state.agentCatalogError || state.agentModelsError || !state.agentCatalog || state.agentCatalog.discoveryError || acceptedCatalogInputs.value !== catalogInputs()) return true;
+  return savedConfig.value.some((saved) => !catalogOptions.value.some((option) => option.id === saved.optionId));
+});
 const selectedModel = computed(
   () => state.agentModels.find((item) => item.id === model.value) ?? null,
 );
@@ -127,14 +140,20 @@ const filteredModels = computed(() => {
 });
 
 const reasoningState = computed<
-  "unsupported" | "failed" | "needs-model" | "ready"
+  "loading" | "unsupported" | "failed" | "empty" | "needs-model" | "ready"
 >(() => {
   const capability = reasoningCapability.value;
+  if (state.agentCatalogLoading) {
+    return "loading";
+  }
   if (!capability || capability.state === "unsupported") {
     return "unsupported";
   }
-  if (capability.state === "discovery_failed") {
+  if ((capability.source === "acp_session" && (state.agentCatalogError || state.agentModelsError || state.agentCatalog?.discoveryError)) || capability.state === "discovery_failed") {
     return "failed";
+  }
+  if (capability.source === "acp_session" && state.agentCatalog && catalogOptions.value.length === 0) {
+    return "empty";
   }
   if (acpReasoningOption.value) {
     return "ready";
@@ -199,8 +218,8 @@ function capabilityLabel(capability: AgentCapability | undefined): string {
   return labels[capability.state] ?? capability.state;
 }
 
-function reconcileReasoning(reset: boolean) {
-  if (reasoningState.value === "needs-model") {
+function reconcileReasoning() {
+  if (state.agentCatalogLoading || reasoningState.value === "needs-model" || reasoningState.value === "failed" || reasoningState.value === "empty") {
     return;
   }
   if (reasoningState.value !== "ready") {
@@ -208,9 +227,6 @@ function reconcileReasoning(reset: boolean) {
     return;
   }
   const allowed = reasoningValues.value.map((item) => item.id);
-  if (reset) {
-    reasoning.value = "";
-  }
   if (reasoning.value && !allowed.includes(reasoning.value)) {
     reasoning.value = "";
     reasoningMessage.value = "已清除不适用于当前模型的思考强度。";
@@ -224,33 +240,69 @@ function reconcileReasoning(reset: boolean) {
   }
 }
 
-async function loadModels(resetReasoning = false) {
-  reasoningMessage.value = "";
-  await agent.refreshCatalog(
-    runtime.value,
-    program.value,
-    argsList(),
-    model.value.trim() || null,
-  );
-  if (resetReasoning) {
-    reasoning.value = "";
-    reconcileReasoning(true);
+function catalogInputs(): string {
+  return JSON.stringify([runtime.value, program.value, argsList(), model.value.trim() || null]);
+}
+
+async function loadModels() {
+  const request = ++catalogRequest;
+  const target = [runtime.value, program.value, argsList(), model.value.trim() || null] as const;
+  await agent.refreshCatalog(...target);
+  const current = [runtime.value, program.value, argsList(), model.value.trim() || null] as const;
+  if (request !== catalogRequest || JSON.stringify(target) !== JSON.stringify(current)) return;
+  if (state.agentCatalogLoading || state.agentCatalogError || state.agentModelsError || !state.agentCatalog || state.agentCatalog.discoveryError) return;
+  acceptedCatalogInputs.value = JSON.stringify(target);
+  for (const option of advancedOptions.value) {
+    if (configValues.value[option.id] === undefined) {
+      configValues.value[option.id] = option.current ?? "";
+    }
   }
+  for (const selection of savedConfig.value) {
+    const option = advancedOptions.value.find((item) => item.id === selection.optionId);
+    if (option && option.values.some((item) => item.id === selection.value)) {
+      configValues.value[option.id] = selection.value;
+      configTouched.value[option.id] = true;
+    }
+  }
+  const option = acpReasoningOption.value;
+  if (pendingSavedConfig && option) {
+    const saved = pendingSavedConfig.find((item) => item.optionId === option.id);
+    if (saved) reasoning.value = saved.value;
+    pendingSavedConfig = null;
+  }
+  reconcileReasoning();
 }
 
 async function loadRuntimeSettings(target: string) {
-  const saved = await agent.loadRuntimeSettings(target);
-  program.value = saved?.program ?? "";
-  args.value = saved?.args.join("\n") ?? "";
-  model.value = saved?.model ?? "";
-  reasoning.value = saved?.reasoning ?? "";
-  configValues.value = {};
-  configTouched.value = {};
-  for (const selection of saved?.config ?? []) {
-    configValues.value[selection.optionId] = selection.value;
-    configTouched.value[selection.optionId] = true;
+  const request = ++runtimeSettingsRequest;
+  runtimeSettingsLoading.value = true;
+  try {
+    const saved = await agent.loadRuntimeSettings(target);
+    if (request !== runtimeSettingsRequest || runtime.value !== target) return;
+    if (!saved) {
+      runtimeSettingsError.value = "无法读取该运行时的已保存设置；重试成功前不会覆盖现有配置。";
+      return;
+    }
+    runtimeSettingsError.value = "";
+    program.value = saved?.program ?? "";
+    args.value = saved?.args.join("\n") ?? "";
+    model.value = saved?.model ?? "";
+    reasoning.value = saved?.reasoning ?? "";
+    configValues.value = {};
+    configTouched.value = {};
+    savedConfig.value = saved?.config ?? [];
+    pendingSavedConfig = saved?.config ?? [];
+    for (const selection of saved?.config ?? []) {
+      const option = catalogOptions.value.find((item) => item.id === selection.optionId);
+      const values = option?.values.map((item) => item.id) ?? [];
+      if (option && values.length === 0) continue;
+      configValues.value[selection.optionId] = selection.value;
+      configTouched.value[selection.optionId] = !!option && values.includes(selection.value);
+    }
+  } finally {
+    if (request === runtimeSettingsRequest) runtimeSettingsLoading.value = false;
   }
-  await loadModels();
+  if (request === runtimeSettingsRequest && runtime.value === target) void loadModels();
 }
 
 function onRuntimeChange(event: Event) {
@@ -258,6 +310,7 @@ function onRuntimeChange(event: Event) {
   probeResult.value = null;
   modelQuery.value = "";
   reasoningMessage.value = "";
+  catalogRequest++;
   agent.clearModels();
   void loadRuntimeSettings(runtime.value);
 }
@@ -271,13 +324,13 @@ function fillAgent(item: LocalAgent) {
   if (detected) {
     runtime.value = detected;
   }
-  void nextTick(() => loadModels(true));
+  void nextTick(() => loadModels());
 }
 
 async function chooseModel(id: string, isDefault: boolean) {
   model.value = isDefault ? "" : id;
   reasoningMessage.value = "";
-  await loadModels(true);
+  await loadModels();
 }
 
 async function scan() {
@@ -416,6 +469,7 @@ async function installMemory() {
 }
 
 async function save() {
+  if (state.agentCatalogLoading || runtimeSettingsLoading.value || unverifiedSavedConfig.value || runtimeSettingsError.value) return;
   const selections: AgentConfigSelection[] = [];
   if (acpReasoningOption.value && reasoning.value) {
     selections.push({
@@ -427,6 +481,12 @@ async function save() {
     const value = configValues.value[option.id];
     if (value && configTouched.value[option.id]) {
       selections.push({ optionId: option.id, value });
+    }
+  }
+  for (const saved of savedConfig.value) {
+    const option = advancedOptions.value.find((item) => item.id === saved.optionId);
+    if (option?.values.some((item) => item.id === saved.value) && !configTouched.value[saved.optionId] && !selections.some((item) => item.optionId === saved.optionId)) {
+      selections.push(saved);
     }
   }
   const nativeReasoning =
@@ -461,18 +521,6 @@ watch(
   { immediate: true },
 );
 
-watch(
-  () => [state.agentCatalog, effectiveModel.value?.id ?? ""],
-  () => {
-    for (const option of advancedOptions.value) {
-      if (configValues.value[option.id] === undefined) {
-        configValues.value[option.id] = option.current ?? "";
-      }
-    }
-    reconcileReasoning(false);
-  },
-  { immediate: true },
-);
 </script>
 
 <template>
@@ -682,22 +730,28 @@ watch(
                 · 来源：ACP 会话配置
               </template>
             </p>
-            <p v-if="reasoningState === 'unsupported'" class="agent-settings-help" data-reasoning-state="unsupported">
+            <p v-if="reasoningState === 'loading'" class="agent-settings-help" data-reasoning-state="loading">
+              正在读取该运行时的思考强度…
+            </p>
+            <p v-else-if="reasoningState === 'unsupported'" class="agent-settings-help" data-reasoning-state="unsupported">
               {{ reasoningCapability.detail || "该运行时或模型不支持思考强度。" }}
               已隐藏不可用的开关。
             </p>
             <div v-else-if="reasoningState === 'failed'" class="model-state is-error" data-reasoning-state="failed">
-              <p>{{ reasoningCapability.detail || "思考强度发现失败。" }}</p>
+              <p>{{ state.agentModelsError || state.agentCatalogError || state.agentCatalog?.discoveryError || reasoningCapability.detail || "思考强度发现失败。" }}</p>
               <button class="secondary-button is-small" type="button" @click="loadModels()">
                 重试
               </button>
             </div>
+            <p v-else-if="reasoningState === 'empty'" class="agent-settings-help" data-reasoning-state="empty">
+              发现结果没有 ACP 配置项；可刷新重试。
+            </p>
             <p v-else-if="reasoningState === 'needs-model'" class="agent-settings-help" data-reasoning-state="needs-model">
               思考强度取决于模型；请先在“模型”分区选择模型，或等待模型列表加载完成。
             </p>
             <label v-else class="settings-field" data-reasoning-state="ready">
               <span>思考强度</span>
-              <select v-model="reasoning" @change="reasoningMessage = ''">
+              <select v-model="reasoning" :disabled="runtimeSettingsLoading || state.agentCatalogLoading" @change="reasoningMessage = ''">
                 <option value="">运行时默认</option>
                 <option
                   v-for="item in reasoningValues"
@@ -733,7 +787,7 @@ watch(
               type="text"
               spellcheck="false"
               placeholder="留空使用 Agent 默认模型"
-              @change="loadModels(true)"
+              @change="loadModels()"
             />
           </label>
           <div v-if="advancedOptions.length" class="advanced-config">
@@ -900,7 +954,14 @@ watch(
         <button class="secondary-button" type="button" :disabled="state.settingsSaving" @click="agent.closeSettings">
           取消
         </button>
-        <button class="primary-button" type="button" :disabled="state.settingsSaving" @click="save">
+        <p v-if="runtimeSettingsError" class="agent-settings-help foot-alert" role="alert">
+          {{ runtimeSettingsError }}
+          <button class="secondary-button is-small" type="button" :disabled="runtimeSettingsLoading" @click="loadRuntimeSettings(runtime)">重试读取</button>
+        </p>
+        <p v-else-if="unverifiedSavedConfig && !state.agentCatalogLoading && !runtimeSettingsLoading" class="agent-settings-help foot-alert" role="alert">
+          无法验证已保存的 ACP 配置，请刷新模型后重试；现有配置不会被覆盖。
+        </p>
+        <button class="primary-button" type="button" :disabled="state.settingsSaving || state.agentCatalogLoading || runtimeSettingsLoading || unverifiedSavedConfig || !!runtimeSettingsError" @click="save">
           {{ state.settingsSaving ? "保存中…" : "保存" }}
         </button>
       </footer>
@@ -909,6 +970,8 @@ watch(
 </template>
 
 <style scoped>
+.agent-settings-foot { flex-wrap: wrap; }
+.foot-alert { flex: 1 0 100%; order: -1; margin: 0; }
 .agent-settings-nav {
   display: flex;
   flex-wrap: wrap;
