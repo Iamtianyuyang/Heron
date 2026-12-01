@@ -25,6 +25,7 @@ const props = defineProps<{
   projectRoot: string;
   canCopyLocation?: (path: string, root: string) => boolean;
   copyContextGeneration?: () => number;
+  copyContextIdentity?: () => readonly [string | undefined, string | null];
   marks?: CodeMark[];
   revealTarget?: Pick<CodeAnchor, "path" | "start"> | null;
 }>();
@@ -383,6 +384,12 @@ onMounted(() => {
   revealRequestedLine();
   window.addEventListener("beforeunload", saveCurrentView);
 });
+
+watch(
+  () => props.copyContextIdentity?.(),
+  () => { copyNotice.value = ""; },
+  { flush: "sync" },
+);
 
 watch(
   () => [props.path, props.projectRoot] as const,
