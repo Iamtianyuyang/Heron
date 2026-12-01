@@ -28,6 +28,7 @@ import { regionsOnLine, type LineRegion } from "../lib/codeLineRegions";
 import type { CodeAnchor, TheoryLinksView } from "../lib/types";
 import { basename, languageLabel } from "../lib/files";
 import TheoryPanel from "./TheoryPanel.vue";
+import CodeContextMenu from "../components/CodeContextMenu.vue";
 
 const SourceEditor = defineAsyncComponent(
   () => import("../components/SourceEditor.vue"),
@@ -50,6 +51,7 @@ const ratio = ref(storedView?.ratio ?? DEFAULT_SPLIT_RATIO);
 const narrowView = ref<"code" | "theory">("code");
 const dragging = ref(false);
 const bodyEl = ref<HTMLDivElement | null>(null);
+const codeContextMenu = ref<{ open: (position: { x: number; y: number }) => void } | null>(null);
 const bodyWidth = ref(0);
 const editorRef = ref<{
   relayout: () => void;
@@ -462,6 +464,7 @@ onBeforeUnmount(() => {
         </p>
         <template v-else>
           <div v-if="workspace.state.file" class="source-editor-frame">
+            <CodeContextMenu ref="codeContextMenu" :links="linksView" />
             <Suspense>
               <SourceEditor
                 :key="workspace.state.project?.root"
@@ -476,6 +479,7 @@ onBeforeUnmount(() => {
                 :marks="codeMarks"
                 :reveal-target="props.revealTarget"
                 @line="workspace.setActiveLine"
+                @contextmenu="codeContextMenu?.open($event)"
                 @selection="workspace.setCodeSelection"
                 @scroll="emit('scroll')"
               />

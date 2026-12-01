@@ -35,6 +35,8 @@ const fake = vi.hoisted(() => {
     restoreViewState: () => {},
     getSelection: () => null,
     onDidChangeCursorSelection: () => {},
+    onContextMenu: () => ({ dispose() {} }),
+    onKeyDown: () => ({ dispose() {} }),
     onDidScrollChange: () => ({ dispose() {} }),
     onDidLayoutChange: () => ({ dispose() {} }),
     getScrolledVisiblePosition: () => ({ top: 30, left: 5, height: 22 }),

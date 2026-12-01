@@ -34,6 +34,7 @@ const emit = defineEmits<{
   line: [line: number];
   selection: [selection: CodeSelection];
   scroll: [];
+  contextmenu: [position: { x: number; y: number }];
 }>();
 
 const bridge = inject(BridgeKey, null);
@@ -250,6 +251,28 @@ function createEditor() {
       verticalScrollbarSize: 10,
       horizontalScrollbarSize: 10,
     },
+  });
+  editor.onContextMenu((event) => {
+    const selection = editor?.getSelection();
+    if (!selection || selection.isEmpty()) {
+      // Keep Monaco's own native menu for a cursor or empty selection.
+      return;
+    }
+    event.event.preventDefault();
+    emit("selection", { path: currentPath!, startLine: selection.startLineNumber, endLine: selection.endLineNumber, text: editor!.getModel()!.getValueInRange(selection) });
+    emit("contextmenu", { x: event.event.posx, y: event.event.posy });
+  });
+  editor.onKeyDown((event) => {
+    const isShortcut = event.browserEvent.key === "ContextMenu" || (event.browserEvent.key === "F10" && event.browserEvent.shiftKey);
+    if (!isShortcut) return;
+    const selection = editor?.getSelection();
+    if (!selection || selection.isEmpty()) return;
+    const position = editor?.getScrolledVisiblePosition(selection.getPosition());
+    if (!position) return;
+    event.preventDefault();
+    emit("selection", { path: currentPath!, startLine: selection.startLineNumber, endLine: selection.endLineNumber, text: editor!.getModel()!.getValueInRange(selection) });
+    const bounds = host.value?.getBoundingClientRect();
+    emit("contextmenu", { x: (bounds?.left ?? 0) + position.left + 8, y: (bounds?.top ?? 0) + position.top + position.height });
   });
   copyLocationAction = editor.addAction({
     id: "heron.copyCodeLocation",

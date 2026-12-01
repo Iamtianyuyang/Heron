@@ -3,8 +3,8 @@
 > Status: schema, project storage, quote resolution, manual region/link creation,
 > region strip, code-chip navigation, manual review of stale associations,
 > whole-formula highlighting, text-PDF reading with selection anchors, and the
-> split layout with theory-to-code connector lines are implemented (2026-12-01).
-> Code symbol resolution and AI assistance are planned.
+> split layout with theory-to-code connector lines and bidirectional selection
+> menus are implemented (2026-12-01). Code symbol resolution is still planned.
 
 ## Responsibilities
 
@@ -230,17 +230,42 @@ Shift+F10 and the Menu key open the same menus for a focused row or selection;
 Escape, arrows, viewport clamping, and focus restoration come from the shared
 [ContextMenu](../../frontend/src/components/ContextMenu.vue).
 
-The read-only code editor keeps Monaco's native context menu and adds
-复制代码位置. It copies a project-relative location such as
-`code/ddpm.py:L3-L5`; an empty selection uses the cursor line, a reversed
-selection is normalized, and a multi-line selection ending at column one excludes
-that trailing line. The action is disabled while the project or file is
-switching, and a request generation prevents an old clipboard write from
-completing after the workspace changes. The implementation is in
-[SourceEditor.vue](../../frontend/src/components/SourceEditor.vue) and
-[SourcePanel.vue](../../frontend/src/panels/SourcePanel.vue). On WebView2 the
-native Copy menu item currently does not write the selection to the system
-clipboard; Ctrl+C works, and 复制代码位置 remains available.
+The theory selection menu also exposes 复制公式 LaTeX only when the whole
+selection belongs to one rendered inline or display formula and KaTeX retains
+its original TeX annotation. Partial formulas and ordinary prose never produce
+guessed source. A selection inside a saved region adds 打开关联代码 and
+编辑关联; 打开关联代码 opens the linked code at its resolved line, while
+编辑关联 reuses the review drawer. The theory action is labeled
+AI 解读与代码对照: it sends the selected quote and existing code context, while
+发送至 Agent only fills the prompt and explicitly leaves it unsent. An
+unconfigured session opens settings instead of sending, a running session is
+not interrupted, and failures remain visible. Creating a link from the theory
+menu freezes the code selection, project root, and registry generation before
+opening the region picker; changing any of them before confirmation leaves the
+registry untouched and reports that nothing was saved.
+
+The read-only code editor keeps Monaco's native menu for an empty selection and
+intercepts only a non-empty right-click, Shift+F10, or the ContextMenu key for
+the shared keyboard [ContextMenu](../../frontend/src/components/ContextMenu.vue).
+The code selection menu copies code alone or code with its project-relative
+path and line range, locates an intersecting resolved theory link, and edits
+or deletes it after confirmation. Cancelling edit/delete writes nothing.
+关联理论 / 检索候选 can link a manually chosen saved region, preserve the code
+selection while the user creates a new theory region, or offer local candidates.
+The code-side AI action is labeled AI 解读与理论对照.
+[CodeContextMenu.vue](../../frontend/src/components/CodeContextMenu.vue) sends
+registry changes to [TheoryPanel.vue](../../frontend/src/panels/TheoryPanel.vue)
+through the typed `heron:theory-registry-save` request, so code-side changes
+reuse the existing hash/root generation checks, atomic backend save, undo stack,
+and `heron-links-changed` refresh. A request carries the project root and is
+claimed synchronously by only the first ready theory panel for that project;
+other panels and panels for another project reject it without writing. A missing
+theory-panel handler also fails without writing. New links use the same
+[codeAnchorFromSelection](../../frontend/src/lib/codeAnchors.ts)
+helper as theory-side creation, including UTF-8-bounded snippets and SHA-256 hashes.
+Monaco retains its generation-guarded 复制代码位置 keyboard action and Ctrl+C.
+The original editor integration is in [SourceEditor.vue](../../frontend/src/components/SourceEditor.vue)
+and [SourcePanel.vue](../../frontend/src/panels/SourcePanel.vue).
 
 ## Merging regions
 
@@ -397,6 +422,13 @@ evidence. 采纳 writes a confirmed link with `source: agent` and stores the
 evidence as the link note; × drops one suggestion. An empty or malformed reply
 leaves the list empty and tells the user to fall back to local candidates or a
 manual link.
+
+The reverse lookup in [theoryCandidates.ts](../../frontend/src/lib/theoryCandidates.ts)
+uses the same term normalization against non-muted saved regions. It shows the
+matched identifiers and exact region quote, never creates a relationship before
+a click, and reports an empty result instead of guessing from weak CJK-only
+matches. Its scope is explicitly the saved registry, not every unpartitioned
+Markdown/PDF passage; full-document semantic retrieval remains future work.
 
 ## PDF pipeline
 
@@ -837,7 +869,9 @@ document is an explicit option.
 
 The assistant uses a separate read-only session of the user's configured coding
 agent. It never writes the registry; Heron writes only after the user confirms.
-If no agent is configured, the actions are disabled with a clear explanation.
+If no agent is configured, existing draft actions are disabled with a clear
+explanation; the selection comparison and handoff actions open Agent settings
+instead of sending a request.
 
 ## Writing
 
@@ -1017,8 +1051,7 @@ Still planned:
 - Code resolution: symbol rename, moved symbol, added lines above a range,
   snippet re-location, removed file, ambiguous snippet.
 - Review suggested locations from code symbol or snippet resolution.
-- Region review across documents and region merge/split.
-- Create a link from the code side without first opening the theory document.
+- Full-text or semantic candidate search across passages without saved regions.
 
 ## Related
 

@@ -184,6 +184,23 @@ export function buildAlignmentRequest(input: {
  * data so the agent can compare the claim with the implementation without
  * being steered by text inside the paper.
  */
+function quoteBlock(text: string): string {
+  return `"""\n${text.trim().slice(0, MAX_QUOTE)}\n"""`;
+}
+
+export function buildCodeExplainRequest(input: {
+  path: string;
+  start: number;
+  end: number;
+  text: string;
+  links: Array<{ path: string; quote: string; label: string }>;
+}): string {
+  const links = input.links.length
+    ? input.links.map(link => `- ${link.label || "未命名理论"}（${link.path}）\n${quoteBlock(link.quote)}`).join("\n")
+    : "暂无已关联理论；请先明确说明需要检索候选，不要将未验证的概念当成既有对应关系。";
+  return `请对照解释下面代码选区与已关联理论，按“含义、映射、差异或限制”输出简洁说明；先说明现有信息能否验证，不确定就明确写不确定。不要修改代码，也不要把对照描述当成实验结论。\n代码：${input.path} L${input.start}–L${input.end}\n${quoteBlock(input.text)}\n关联理论：\n${links}`;
+}
+
 export function buildExplainRequest(input: {
   theoryPath: string;
   quote: string;
