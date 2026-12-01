@@ -25,8 +25,7 @@ under `dist/releases/<version>/` so the previous stable build remains available.
   reports version 0.0.64 with its `heron-network.exe` sidecar; the Linux deb and
   AppImage were extracted and launched with the Chinese interface. Linux ACP
   application remains unverified in this release.
-- Version bump only; 0.0.63 installers remain available under
-  `dist/releases/0.0.63/`.
+- 0.0.63 installers remain available under `dist/releases/0.0.63/`.
 
 ## 0.0.63 — 2026-12-01
 
