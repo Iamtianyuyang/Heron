@@ -23,6 +23,8 @@ const props = defineProps<{
   content: string;
   openPaths: string[];
   projectRoot: string;
+  canCopyLocation?: (path: string, root: string) => boolean;
+  copyContextGeneration?: () => number;
   marks?: CodeMark[];
   revealTarget?: Pick<CodeAnchor, "path" | "start"> | null;
 }>();
@@ -36,11 +38,13 @@ const emit = defineEmits<{
 const bridge = inject(BridgeKey, null);
 const copyNotice = ref("");
 const editorProjectRoot = props.projectRoot;
+let copyGeneration = 0;
 const host = ref<HTMLDivElement | null>(null);
 let editor: monaco.editor.IStandaloneCodeEditor | null = null;
 let currentPath: string | null = null;
 let revealedTarget: typeof props.revealTarget;
 let markCollection: monaco.editor.IEditorDecorationsCollection | null = null;
+let copyLocationAction: monaco.IDisposable | null = null;
 
 const models = new Map<string, monaco.editor.ITextModel>();
 const modelContent = new Map<string, string>();
@@ -246,7 +250,7 @@ function createEditor() {
       horizontalScrollbarSize: 10,
     },
   });
-  editor.addAction({
+  copyLocationAction = editor.addAction({
     id: "heron.copyCodeLocation",
     label: "复制代码位置",
     contextMenuGroupId: "navigation",
@@ -254,7 +258,11 @@ function createEditor() {
     run: async () => {
       const selection = editor?.getSelection();
       const path = currentPath;
-      if (!selection || !editor?.getModel() || !path || path !== props.path || props.projectRoot !== editorProjectRoot) return;
+      if (
+        !selection || !editor?.getModel() || !path || path !== props.path ||
+        props.projectRoot !== editorProjectRoot ||
+        (props.canCopyLocation && !props.canCopyLocation(path, editorProjectRoot))
+      ) return;
       const start = selection.startLineNumber;
       const end = !selection.isEmpty() && selection.endLineNumber > start && selection.endColumn === 1
         ? selection.endLineNumber - 1
@@ -263,11 +271,16 @@ function createEditor() {
         copyNotice.value = "当前环境不支持复制。";
         return;
       }
+      const generation = ++copyGeneration;
+      const contextGeneration = props.copyContextGeneration?.();
+      const stillCurrent = () =>
+        editor && generation === copyGeneration &&
+        contextGeneration === props.copyContextGeneration?.();
       try {
         await bridge.copyText(`${path}:L${start}-L${end}`);
-        if (editor && currentPath === path && props.projectRoot === editorProjectRoot) copyNotice.value = "已复制代码位置。";
+        if (stillCurrent()) copyNotice.value = "已复制代码位置。";
       } catch (cause) {
-        if (editor && currentPath === path && props.projectRoot === editorProjectRoot) copyNotice.value = `复制失败：${errorMessage(cause)}`;
+        if (stillCurrent()) copyNotice.value = `复制失败：${errorMessage(cause)}`;
       }
     },
   });
@@ -280,6 +293,8 @@ function createEditor() {
 }
 
 function destroyEditor() {
+  copyLocationAction?.dispose();
+  copyLocationAction = null;
   saveViewState(currentPath);
   if (editor) {
     editor.setModel(null);
@@ -370,6 +385,21 @@ onMounted(() => {
 });
 
 watch(
+  () => props.copyContextGeneration?.(),
+  () => { copyNotice.value = ""; },
+  { flush: "sync" },
+);
+
+watch(
+  () => [props.path, props.projectRoot] as const,
+  () => {
+    copyGeneration++;
+    copyNotice.value = "";
+  },
+  { flush: "sync" },
+);
+
+watch(
   () => [props.path, props.content] as const,
   ([path, content]) => {
     copyNotice.value = "";
@@ -396,6 +426,7 @@ watch(
 );
 
 onBeforeUnmount(() => {
+  copyGeneration++;
   window.removeEventListener("beforeunload", saveCurrentView);
   destroyEditor();
 });

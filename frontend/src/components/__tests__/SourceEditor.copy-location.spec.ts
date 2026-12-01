@@ -7,8 +7,9 @@ const fake = vi.hoisted(() => {
   let action: { run: () => unknown } | null = null;
   let selection = { startLineNumber: 3, endLineNumber: 5, endColumn: 2, positionLineNumber: 5, isEmpty: () => false };
   let model: { getValue: () => string; dispose: () => void } | null = null;
+  const disposeAction = vi.fn();
   const editor = {
-    addAction: (value: { run: () => unknown }) => { action = value; return { dispose() {} }; },
+    addAction: (value: { run: () => unknown }) => { action = value; return { dispose: disposeAction }; },
     getSelection: () => selection,
     getModel: () => model,
     setModel: (value: typeof model) => { model = value; },
@@ -17,7 +18,7 @@ const fake = vi.hoisted(() => {
     restoreViewState() {}, setPosition() {}, setScrollPosition() {},
     onDidChangeCursorSelection() {}, onDidScrollChange() {}, onDidLayoutChange() {}, dispose() {},
   };
-  return { editor, setModel: (value: typeof model) => { model = value; }, getAction: () => action, setSelection: (value: typeof selection) => { selection = value; } };
+  return { editor, disposeAction, setModel: (value: typeof model) => { model = value; }, getAction: () => action, setSelection: (value: typeof selection) => { selection = value; } };
 });
 vi.mock("../../lib/monaco", () => ({ monaco: {
   Range: class {},
@@ -28,7 +29,17 @@ vi.mock("../../lib/monaco", () => ({ monaco: {
 } }));
 
 beforeEach(() => {
+  fake.disposeAction.mockClear();
   fake.setSelection({ startLineNumber: 3, endLineNumber: 5, endColumn: 2, positionLineNumber: 5, isEmpty: () => false });
+});
+
+it("disposes the Monaco action when the editor unmounts", () => {
+  const wrapper = mount(SourceEditor, {
+    props: { path: "code/a.py", content: "a", openPaths: ["code/a.py"], projectRoot: "project" },
+    global: { provide: { [BridgeKey as symbol]: { copyText: vi.fn() } } },
+  });
+  wrapper.unmount();
+  expect(fake.disposeAction).toHaveBeenCalledOnce();
 });
 
 it("copies the active selection as a project-relative code location", async () => {
@@ -92,6 +103,77 @@ it("does not show an old copy result after switching files", async () => {
   await wrapper.setProps({ path: "code/b.py", content: "b" });
   finish();
   await pending;
+  expect(wrapper.find('[role="status"]').exists()).toBe(false);
+  wrapper.unmount();
+});
+
+it.each(["success", "failure"] as const)("ignores an old %s after A → B → A", async (result) => {
+  let resolve!: () => void;
+  let reject!: (error: Error) => void;
+  const copyText = vi.fn(() => new Promise<void>((done, fail) => { resolve = done; reject = fail; }));
+  const wrapper = mount(SourceEditor, {
+    props: { path: "code/a.py", content: "a", openPaths: ["code/a.py", "code/b.py"], projectRoot: "first" },
+    global: { provide: { [BridgeKey as symbol]: { copyText } } },
+  });
+  const pending = fake.getAction()!.run();
+  await wrapper.setProps({ path: "code/b.py", content: "b" });
+  await wrapper.setProps({ path: "code/a.py", content: "a" });
+  if (result === "success") resolve(); else reject(new Error("old failure"));
+  await pending;
+  await wrapper.vm.$nextTick();
+  expect(wrapper.find('[role="status"]').exists()).toBe(false);
+  wrapper.unmount();
+});
+
+it.each(["success", "failure"] as const)("ignores copy %s after unmount", async (result) => {
+  let resolve!: () => void;
+  let reject!: (error: Error) => void;
+  const copyText = vi.fn(() => new Promise<void>((done, fail) => { resolve = done; reject = fail; }));
+  const wrapper = mount(SourceEditor, {
+    props: { path: "code/a.py", content: "a", openPaths: ["code/a.py"], projectRoot: "first" },
+    global: { provide: { [BridgeKey as symbol]: { copyText } } },
+  });
+  const pending = fake.getAction()!.run();
+  wrapper.unmount();
+  if (result === "success") resolve(); else reject(new Error("late failure"));
+  await pending;
+  expect(fake.disposeAction).toHaveBeenCalledOnce();
+});
+
+it("refuses a stale file while workspace switches project or selected path", async () => {
+  const copyText = vi.fn().mockResolvedValue(undefined);
+  const current = { root: "first", selected: "code/a.py", file: "code/a.py", loading: false };
+  const canCopyLocation = (path: string, root: string) =>
+    current.root === root && current.selected === path && current.file === path && !current.loading;
+  const wrapper = mount(SourceEditor, {
+    props: { path: "code/a.py", content: "a", openPaths: ["code/a.py"], projectRoot: "first", canCopyLocation },
+    global: { provide: { [BridgeKey as symbol]: { copyText } } },
+  });
+  current.selected = "code/b.py";
+  current.loading = true;
+  await fake.getAction()!.run();
+  current.root = "second";
+  current.selected = "code/a.py";
+  current.loading = false;
+  await fake.getAction()!.run();
+  expect(copyText).not.toHaveBeenCalled();
+  wrapper.unmount();
+});
+
+it("ignores completion after the workspace selects A → B → A before the file prop changes", async () => {
+  let finish!: () => void;
+  let generation = 1;
+  const copyText = vi.fn(() => new Promise<void>((resolve) => { finish = resolve; }));
+  const wrapper = mount(SourceEditor, {
+    props: { path: "code/a.py", content: "a", openPaths: ["code/a.py"], projectRoot: "first", copyContextGeneration: () => generation },
+    global: { provide: { [BridgeKey as symbol]: { copyText } } },
+  });
+  const pending = fake.getAction()!.run();
+  generation++;
+  generation++;
+  finish();
+  await pending;
+  await wrapper.vm.$nextTick();
   expect(wrapper.find('[role="status"]').exists()).toBe(false);
   wrapper.unmount();
 });
