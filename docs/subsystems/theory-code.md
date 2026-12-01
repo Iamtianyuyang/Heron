@@ -137,7 +137,11 @@ the region card is open, on document scroll, on Escape, and whenever the
 selection clears. The document header keeps its buttons as the discoverable
 fallback and adds a 区域 menu listing every region in the document with its
 color dot and link count, so a region can be selected from the header (short
-tab path) instead of tabbing to the footer chips. The menu opens on click,
+tab path) instead of tabbing to the footer chips. The path row keeps 总览, 区域,
+关联代码, 复核, and 更多 visible; the path itself shrinks with ellipsis. 更多 opens
+the shared keyboard context menu for 目录, 查找, AI 分区 when an agent exists,
+建区域, and 撤销/重做 when those stacks are non-empty. Each entry keeps its
+existing disabled reason and action. The menu opens on click,
 Enter, or Arrow keys, supports ArrowUp/Down/Home/End navigation with wrap,
 and Escape closes it and returns focus to the trigger. Selecting a region in
 the footer adds 编辑 and 删除 next to 找实现: 编辑 reopens the same card with the
@@ -344,13 +348,14 @@ added or changed regions, which keeps adoption responsive on long papers
 and re-resolves marks. The text-layer CSS is unscoped on purpose: PDF.js creates
 the spans imperatively, outside Vue's scope attributes.
 
-The toolbar's 目录 shows embedded PDF bookmarks in document order with nested
+The 更多 menu's 目录 action shows embedded PDF bookmarks in document order with nested
 indentation and one-based page numbers. The reader uses PDF.js `getOutline`,
 `getDestination`, and `getPageIndex` to resolve internal targets once when the
 document loads, following the
 [PDF.js viewer](https://github.com/mozilla/pdf.js/blob/v6.5.438/web/pdf_outline_viewer.js)
 pattern. Unresolvable bookmarks stay listed but do not jump; external targets
-are skipped, and 目录 is hidden when no internal bookmark remains. A click sets
+are skipped, and 目录 is disabled with an explanation when no internal bookmark
+remains. A click sets
 the reader's scroll position directly instead of using `scrollIntoView`, which
 on WebKitGTK left the target page one header height below the top. Heron jumps
 to the page, not to a zoom or position within it.
@@ -373,7 +378,7 @@ Every successful registry save — creating, editing, or deleting a region or
 link, changing a role, note, color, mute state, or evidence — pushes the
 previous `TheoryLinksFile` onto an in-memory stack capped at 50 entries. The
 stack is cleared when the project changes. Ctrl/Cmd+Z outside Monaco and form
-fields, or the 撤销 toolbar button that appears while the stack is non-empty,
+fields, or 撤销 in the 更多 menu while the stack is non-empty,
 saves the newest snapshot through the same hash-guarded write and reports
 `已撤销上一步改动`. A failed save keeps the entry, and an external edit
 surfaces the conflict error instead of overwriting; undo history is not
@@ -436,7 +441,7 @@ reopening highlighted Training objective.
 
 ## Finding text
 
-Ctrl/Cmd+F or the toolbar's 查找 opens a find bar over the rendered document.
+Ctrl/Cmd+F or 查找 in the 更多 menu opens a find bar over the rendered document.
 `findTextRanges` in [`theoryAnchors.ts`](../../frontend/src/lib/theoryAnchors.ts)
 walks the same visible text nodes as quote resolution (hidden math excluded),
 matches case-insensitively across element boundaries with whitespace runs
