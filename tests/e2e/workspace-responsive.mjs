@@ -96,7 +96,8 @@ export default async function run({ page, setViewport }) {
       await agent.waitFor({ state: "detached" });
       await page.waitForTimeout(500);
       await page.evaluate((value) => {
-        const key = Object.keys(localStorage).find((item) => item.startsWith("heron.workspace.layout.v5:") && item.endsWith(":responsive"));
+        const root = document.querySelector(".project-switcher-path")?.textContent;
+        const key = `heron.workspace.layout.v5:project:${encodeURIComponent(root)}:responsive`;
         if (!key) throw new Error("responsive metadata key missing");
         localStorage.setItem(key, value);
       }, broken);

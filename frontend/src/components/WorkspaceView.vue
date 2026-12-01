@@ -7,6 +7,7 @@ import {
   type DockviewReadyEvent,
 } from "dockview-vue";
 import "dockview-vue/dist/styles/dockview.css";
+import { readWorkspaceLayout, workspaceLayoutKeys, clearWorkspaceLayout } from "../lib/workspaceLayoutStorage";
 import { BridgeKey } from "../lib/bridge";
 import { WorkspaceKey } from "../composables/useWorkspace";
 import {
@@ -40,11 +41,10 @@ const widthTimers = new Map<string, number>();
 const viewportWidth = ref(window.innerWidth);
 
 // A project switch changes workspace state before this view unmounts.
-const layoutKey = `heron.workspace.layout.v5:${workspace.state.project?.root ?? "project"}`;
-const responsiveKey = `${layoutKey}:responsive`;
+const layoutKeys = workspaceLayoutKeys(workspace.state.project?.root ?? "project");
 
 function storageKey(): string {
-  return layoutKey;
+  return layoutKeys.layout;
 }
 
 function rememberVisibleWidths() {
@@ -61,7 +61,7 @@ function saveLayout() {
   }
   try {
     rememberVisibleWidths();
-    window.localStorage.setItem(responsiveKey, JSON.stringify({ autoClosed, sideWidths, viewportWidth: window.innerWidth }));
+    window.localStorage.setItem(layoutKeys.responsive, JSON.stringify({ autoClosed, sideWidths, viewportWidth: window.innerWidth }));
     window.localStorage.setItem(storageKey(), JSON.stringify(dockApi.toJSON()));
   } catch {
     // A layout that cannot be persisted still works for this session.
@@ -231,7 +231,7 @@ function onReady(event: DockviewReadyEvent) {
   let restored = false;
   let previousWidth: number | undefined;
   try {
-    const responsive = window.localStorage.getItem(responsiveKey);
+    const responsive = readWorkspaceLayout(window.localStorage, workspace.state.project?.root ?? "project").responsive;
     if (responsive) {
       const saved = JSON.parse(responsive);
       autoClosed.left = saved?.autoClosed?.left === true;
@@ -246,7 +246,7 @@ function onReady(event: DockviewReadyEvent) {
     // Invalid responsive metadata must not discard the saved Dockview layout.
   }
   try {
-    const saved = window.localStorage.getItem(storageKey());
+    const saved = readWorkspaceLayout(window.localStorage, workspace.state.project?.root ?? "project").layout;
     if (saved) {
       dockApi.fromJSON(JSON.parse(saved));
       restored = requiredPanels.every((id) => Boolean(dockApi?.getPanel(id)));
@@ -266,8 +266,7 @@ function onReady(event: DockviewReadyEvent) {
 }
 
 function resetLayout() {
-  window.localStorage.removeItem(storageKey());
-  window.localStorage.removeItem(responsiveKey);
+  clearWorkspaceLayout(window.localStorage, workspace.state.project?.root ?? "project");
   autoClosed.left = false;
   autoClosed.agent = false;
   sideWidths.left = 232;
