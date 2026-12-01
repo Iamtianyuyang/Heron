@@ -568,6 +568,8 @@ mod tests {
             prompt: "hello".to_string(),
             timeout_secs: 30,
             model: None,
+            reasoning: None,
+            config: Vec::new(),
             permission,
         }
     }
@@ -686,6 +688,8 @@ mod tests {
                 .to_string(),
             timeout_secs: 120,
             model: None,
+            reasoning: None,
+            config: Vec::new(),
             permission: PermissionPolicy::Ask,
         };
         let outcome = run(request, callback, Arc::new(AtomicBool::new(false)))

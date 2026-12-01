@@ -6,16 +6,31 @@ import {
 } from "../composables/useAgentSession";
 import { BridgeKey } from "../lib/bridge";
 import { errorMessage } from "../lib/errors";
-import type { LocalAgent, MemoryObservation, MemoryStatus } from "../lib/types";
+import type {
+  AgentCapability,
+  AgentConfigOption,
+  AgentConfigSelection,
+  LocalAgent,
+  MemoryObservation,
+  MemoryStatus,
+} from "../lib/types";
 
 const agent = inject(AgentSessionKey)!;
 const bridge = inject(BridgeKey)!;
 const { state } = agent;
 
+type Section = "connection" | "model" | "reasoning" | "advanced";
+
+const section = ref<Section>("connection");
 const program = ref("");
 const args = ref("");
 const runtime = ref(AGENT_RUNTIMES[0]?.id ?? "codex");
 const model = ref("");
+const modelQuery = ref("");
+const reasoning = ref("");
+const reasoningMessage = ref("");
+const configValues = ref<Record<string, string>>({});
+const configTouched = ref<Record<string, boolean>>({});
 const scanning = ref(false);
 const probing = ref(false);
 const probeResult = ref<{ ok: boolean; text: string } | null>(null);
@@ -56,45 +71,186 @@ const RUNTIME_FLAGS: Record<string, string> = {
   cursor: "acp",
 };
 
+const SECTIONS: { id: Section; label: string }[] = [
+  { id: "connection", label: "连接" },
+  { id: "model", label: "模型" },
+  { id: "reasoning", label: "思考强度" },
+  { id: "advanced", label: "高级参数" },
+];
+
 const argsList = () =>
   args.value
     .split("\n")
     .map((value) => value.trim())
     .filter(Boolean);
 
-const currentModel = computed(
+const capabilities = computed(
+  () =>
+    state.runtimeCapabilities.find((item) => item.runtime === runtime.value) ??
+    null,
+);
+const reasoningCapability = computed(() => capabilities.value?.reasoning ?? null);
+const runtimeFlags = computed(() => RUNTIME_FLAGS[runtime.value] ?? "");
+const catalogOptions = computed<AgentConfigOption[]>(
+  () => state.agentCatalog?.configOptions ?? [],
+);
+const acpReasoningOption = computed(
+  () =>
+    catalogOptions.value.find((option) => option.category === "thought_level") ??
+    null,
+);
+const advancedOptions = computed(() =>
+  catalogOptions.value.filter(
+    (option) => option.category !== "model" && option.category !== "thought_level",
+  ),
+);
+const selectedModel = computed(
+  () => state.agentModels.find((item) => item.id === model.value) ?? null,
+);
+const defaultModel = computed(
   () => state.agentModels.find((item) => item.current) ?? null,
 );
-const runtimeFlags = computed(() => RUNTIME_FLAGS[runtime.value] ?? "");
+const effectiveModel = computed(() => selectedModel.value ?? defaultModel.value);
+const filteredModels = computed(() => {
+  const query = modelQuery.value.trim().toLowerCase();
+  if (!query) {
+    return state.agentModels;
+  }
+  return state.agentModels.filter(
+    (item) =>
+      item.id.toLowerCase().includes(query) ||
+      item.name.toLowerCase().includes(query),
+  );
+});
 
-function refreshModels() {
-  void agent.refreshModels(runtime.value, program.value, argsList());
+const reasoningState = computed<
+  "unsupported" | "failed" | "needs-model" | "ready"
+>(() => {
+  const capability = reasoningCapability.value;
+  if (!capability || capability.state === "unsupported") {
+    return "unsupported";
+  }
+  if (capability.state === "discovery_failed") {
+    return "failed";
+  }
+  if (acpReasoningOption.value) {
+    return "ready";
+  }
+  if (effectiveModel.value) {
+    return effectiveModel.value.reasoningLevels.length ? "ready" : "unsupported";
+  }
+  if (capability.modelDependent) {
+    return "needs-model";
+  }
+  return capability.values.length ? "ready" : "unsupported";
+});
+
+const reasoningValues = computed(() => {
+  if (acpReasoningOption.value) {
+    return acpReasoningOption.value.values;
+  }
+  if (effectiveModel.value?.reasoningLevels.length) {
+    return effectiveModel.value.reasoningLevels;
+  }
+  if (reasoningCapability.value?.modelDependent) {
+    return [];
+  }
+  return reasoningCapability.value?.values ?? [];
+});
+
+const modelListState = computed(() => {
+  if (state.agentModelsLoading) {
+    return "loading";
+  }
+  if (state.agentCatalogError) {
+    return "error";
+  }
+  if (state.agentModelsError) {
+    return "discovery-failed";
+  }
+  if (capabilities.value?.model.state === "unsupported") {
+    return "unsupported";
+  }
+  if (state.agentModelsFetched) {
+    return state.agentModels.length ? "ready" : "empty";
+  }
+  return "idle";
+});
+
+function capabilityLabel(capability: AgentCapability | undefined): string {
+  if (!capability) {
+    return "未知";
+  }
+  const labels: Record<string, string> = {
+    static: "固定内置",
+    discovered: "运行时发现",
+    unsupported: "不支持",
+    discovery_failed: "发现失败",
+  };
+  return labels[capability.state] ?? capability.state;
 }
 
-watch(
-  () => [state.settingsOpen, state.settings],
-  () => {
-    if (state.settingsOpen) {
-      program.value = state.settings?.agentProgram ?? "";
-      args.value = state.settings?.agentArgs.join("\n") ?? "";
-      model.value = state.settings?.agentModel ?? "";
-      runtime.value =
-        state.settings?.agentRuntime ?? AGENT_RUNTIMES[0]?.id ?? "codex";
-      probeResult.value = null;
-      memoryMessage.value = "";
-      memoryError.value = "";
-      refreshModels();
-      refreshMemory();
-    }
-  },
-  { immediate: true },
-);
+function reconcileReasoning(reset: boolean) {
+  if (reasoningState.value === "needs-model") {
+    return;
+  }
+  if (reasoningState.value !== "ready") {
+    reasoning.value = "";
+    return;
+  }
+  const allowed = reasoningValues.value.map((item) => item.id);
+  if (reset) {
+    reasoning.value = "";
+  }
+  if (reasoning.value && !allowed.includes(reasoning.value)) {
+    reasoning.value = "";
+    reasoningMessage.value = "已清除不适用于当前模型的思考强度。";
+  }
+  if (!reasoning.value) {
+    reasoning.value =
+      acpReasoningOption.value?.current ??
+      effectiveModel.value?.defaultReasoning ??
+      reasoningCapability.value?.default ??
+      "";
+  }
+}
+
+async function loadModels(resetReasoning = false) {
+  reasoningMessage.value = "";
+  await agent.refreshCatalog(
+    runtime.value,
+    program.value,
+    argsList(),
+    model.value.trim() || null,
+  );
+  if (resetReasoning) {
+    reasoning.value = "";
+    reconcileReasoning(true);
+  }
+}
+
+async function loadRuntimeSettings(target: string) {
+  const saved = await agent.loadRuntimeSettings(target);
+  program.value = saved?.program ?? "";
+  args.value = saved?.args.join("\n") ?? "";
+  model.value = saved?.model ?? "";
+  reasoning.value = saved?.reasoning ?? "";
+  configValues.value = {};
+  configTouched.value = {};
+  for (const selection of saved?.config ?? []) {
+    configValues.value[selection.optionId] = selection.value;
+    configTouched.value[selection.optionId] = true;
+  }
+  await loadModels();
+}
 
 function onRuntimeChange(event: Event) {
   runtime.value = (event.target as HTMLSelectElement).value;
-  model.value = "";
   probeResult.value = null;
+  modelQuery.value = "";
+  reasoningMessage.value = "";
   agent.clearModels();
+  void loadRuntimeSettings(runtime.value);
 }
 
 function fillAgent(item: LocalAgent) {
@@ -106,7 +262,13 @@ function fillAgent(item: LocalAgent) {
   if (detected) {
     runtime.value = detected;
   }
-  void nextTick(refreshModels);
+  void nextTick(() => loadModels(true));
+}
+
+async function chooseModel(id: string, isDefault: boolean) {
+  model.value = isDefault ? "" : id;
+  reasoningMessage.value = "";
+  await loadModels(true);
 }
 
 async function scan() {
@@ -250,13 +412,62 @@ async function installMemory() {
 }
 
 async function save() {
+  const selections: AgentConfigSelection[] = [];
+  if (acpReasoningOption.value && reasoning.value) {
+    selections.push({
+      optionId: acpReasoningOption.value.id,
+      value: reasoning.value,
+    });
+  }
+  for (const option of advancedOptions.value) {
+    const value = configValues.value[option.id];
+    if (value && configTouched.value[option.id]) {
+      selections.push({ optionId: option.id, value });
+    }
+  }
+  const nativeReasoning =
+    reasoningCapability.value?.source === "model_catalog"
+      ? reasoning.value || null
+      : null;
   await agent.saveSettings(
     program.value,
     argsList(),
     runtime.value,
     model.value.trim(),
+    nativeReasoning,
+    selections,
   );
 }
+
+watch(
+  () => [state.settingsOpen, state.settings, state.settingsSection],
+  () => {
+    if (state.settingsOpen) {
+      section.value = state.settingsSection;
+      probeResult.value = null;
+      memoryMessage.value = "";
+      memoryError.value = "";
+      runtime.value =
+        state.settings?.agentRuntime ?? AGENT_RUNTIMES[0]?.id ?? "codex";
+      void loadRuntimeSettings(runtime.value);
+      refreshMemory();
+    }
+  },
+  { immediate: true },
+);
+
+watch(
+  () => [state.agentCatalog, effectiveModel.value?.id ?? ""],
+  () => {
+    for (const option of advancedOptions.value) {
+      if (configValues.value[option.id] === undefined) {
+        configValues.value[option.id] = option.current ?? "";
+      }
+    }
+    reconcileReasoning(false);
+  },
+  { immediate: true },
+);
 </script>
 
 <template>
@@ -270,239 +481,412 @@ async function save() {
           </svg>
         </button>
       </header>
+      <nav class="agent-settings-nav" role="tablist" aria-label="设置分区">
+        <button
+          v-for="item in SECTIONS"
+          :key="item.id"
+          class="agent-settings-tab"
+          type="button"
+          role="tab"
+          :aria-selected="section === item.id"
+          :data-active="section === item.id ? 'true' : null"
+          @click="section = item.id"
+        >
+          {{ item.label }}
+        </button>
+      </nav>
       <div class="agent-settings-body">
-        <p class="agent-settings-help">
-          Agent 通过本地运行时在打开的项目目录内运行。先选择运行时，再填写
-          可执行文件和参数；参数每行一个。解释是协助，不是验证结论。
-        </p>
-        <label class="settings-field">
-          <span>运行时</span>
-          <select v-model="runtime" @change="onRuntimeChange">
-            <option
-              v-for="item in AGENT_RUNTIMES"
-              :key="item.id"
-              :value="item.id"
-            >
-              {{ item.label }}
-            </option>
-          </select>
-        </label>
-        <label class="settings-field">
-          <span>Agent 程序</span>
-          <input v-model="program" type="text" spellcheck="false" placeholder="可执行文件或解释器路径" />
-        </label>
-        <label class="settings-field">
-          <span>参数</span>
-          <textarea v-model="args" rows="3" spellcheck="false" placeholder="每行一个参数" />
-          <p v-if="runtimeFlags" class="agent-settings-help">
-            运行时自动附加 {{ runtimeFlags }}，参数里无需重复。
+        <section v-if="section === 'connection'" class="settings-section" role="tabpanel" aria-label="连接">
+          <p class="agent-settings-help">
+            Agent 通过本地运行时在打开的项目目录内运行。先选择运行时，再填写
+            可执行文件和参数；参数每行一个。解释是协助，不是验证结论。
           </p>
-          <p v-else-if="runtime === 'acp'" class="agent-settings-help">
-            自定义 ACP 需要自己填写适配器的 ACP 启动参数。
+          <label class="settings-field">
+            <span>运行时</span>
+            <select v-model="runtime" data-runtime-select @change="onRuntimeChange">
+              <option
+                v-for="item in AGENT_RUNTIMES"
+                :key="item.id"
+                :value="item.id"
+              >
+                {{ item.label }}
+              </option>
+            </select>
+          </label>
+          <p v-if="capabilities" class="capability-line">
+            模型：{{ capabilityLabel(capabilities.model) }} · 思考强度：{{
+              capabilityLabel(capabilities.reasoning)
+            }}
           </p>
-        </label>
-        <label class="settings-field">
-          <span>模型</span>
-          <div
-            class="model-field"
-            :data-models-state="
-              state.agentModelsLoading
-                ? 'loading'
-                : state.agentModelsError
-                  ? 'error'
-                  : state.agentModelsFetched
-                    ? 'ready'
-                    : 'idle'
-            "
-          >
+          <label class="settings-field">
+            <span>Agent 程序</span>
             <input
-              v-model="model"
+              v-model="program"
               type="text"
-              list="agent-model-options"
               spellcheck="false"
-              placeholder="留空使用 Agent 默认模型"
+              placeholder="可执行文件或解释器路径"
+              @change="loadModels()"
             />
+          </label>
+          <label class="settings-field">
+            <span>参数</span>
+            <textarea
+              v-model="args"
+              rows="3"
+              spellcheck="false"
+              placeholder="每行一个参数"
+              @change="loadModels()"
+            />
+            <p v-if="runtimeFlags" class="agent-settings-help">
+              运行时自动附加 {{ runtimeFlags }}；参数里无需重复，重复时以手动参数为准。
+            </p>
+            <p v-else-if="runtime === 'acp'" class="agent-settings-help">
+              自定义 ACP 需要自己填写适配器的 ACP 启动参数。
+            </p>
+          </label>
+          <div class="detected-agents">
+            <div class="detected-head">
+              <p class="detected-title">检测到的本机命令</p>
+              <button
+                class="secondary-button is-small"
+                type="button"
+                :disabled="scanning"
+                @click="scan"
+              >
+                {{ scanning ? "扫描中…" : "扫描本机" }}
+              </button>
+            </div>
+            <p class="agent-settings-help">
+              只作路径参考；这里只检测可执行命令，不验证它是否支持当前运行时。
+            </p>
+            <p v-if="!state.localAgents.length" class="agent-settings-help">
+              没有找到已知命令；填写程序路径，或点“扫描本机”再试。
+            </p>
+            <button
+              v-for="item in state.localAgents"
+              :key="item.id"
+              class="detected-agent"
+              type="button"
+              :title="item.path"
+              @click="fillAgent(item)"
+            >
+              <span class="detected-name">{{ item.name }}</span>
+              <span class="detected-command">{{ item.command }}</span>
+              <span class="detected-path">{{ item.path }}</span>
+            </button>
+          </div>
+        </section>
+
+        <section v-else-if="section === 'model'" class="settings-section" role="tabpanel" aria-label="模型">
+          <div class="detected-head">
+            <p class="detected-title">模型</p>
             <button
               class="secondary-button is-small"
               type="button"
               :disabled="state.agentModelsLoading || !program.trim()"
-              @click="refreshModels"
+              data-refresh-models
+              @click="loadModels()"
             >
-              {{ state.agentModelsLoading ? "读取中…" : "读取模型" }}
+              {{ state.agentModelsLoading ? "读取中…" : "刷新" }}
             </button>
           </div>
-          <datalist id="agent-model-options">
-            <option
-              v-for="item in state.agentModels"
+          <p class="agent-settings-help">
+            打开设置或切换运行时后自动读取；可搜索并按模型切换思考强度。
+          </p>
+          <label class="settings-field model-search">
+            <span>搜索模型</span>
+            <input
+              v-model="modelQuery"
+              type="search"
+              spellcheck="false"
+              placeholder="按名称或 ID 过滤"
+            />
+          </label>
+          <div class="model-list" :data-model-state="modelListState" role="listbox" aria-label="可用模型">
+            <p v-if="modelListState === 'loading'" class="agent-settings-help">
+              正在读取可用模型…
+            </p>
+            <div v-else-if="modelListState === 'error'" class="model-state is-error" role="alert">
+              <p>{{ state.agentCatalogError }}</p>
+              <button class="secondary-button is-small" type="button" @click="loadModels()">
+                重试
+              </button>
+            </div>
+            <div v-else-if="modelListState === 'discovery-failed'" class="model-state is-error" role="alert">
+              <p>模型发现失败：{{ state.agentModelsError }}</p>
+              <button class="secondary-button is-small" type="button" @click="loadModels()">
+                重试
+              </button>
+            </div>
+            <p v-else-if="modelListState === 'unsupported'" class="agent-settings-help">
+              该运行时不提供模型发现；可在“高级参数”中手动填写模型 ID。
+            </p>
+            <p v-else-if="modelListState === 'empty'" class="agent-settings-help">
+              运行时没有返回模型列表；可刷新后重试，或在“高级参数”中手动填写模型 ID。
+            </p>
+            <p v-else-if="modelListState === 'idle'" class="agent-settings-help">
+              {{ program.trim() ? "尚未读取模型，点“刷新”加载。" : "先填写 Agent 程序，再读取模型。" }}
+            </p>
+            <p v-else-if="filteredModels.length === 0" class="agent-settings-help">
+              没有匹配“{{ modelQuery.trim() }}”的模型。
+            </p>
+            <button
+              v-for="item in filteredModels"
               :key="item.id"
-              :value="item.id"
-              :data-current="item.current ? 'true' : null"
-            >
-              {{ item.name }}{{ item.current ? "（当前默认）" : "" }}
-            </option>
-          </datalist>
-          <p v-if="state.agentModelsLoading" class="agent-settings-help">
-            正在读取可用模型…
-          </p>
-          <p v-else-if="state.agentModelsError" class="inline-error" role="alert">
-            {{ state.agentModelsError }}
-          </p>
-          <p v-else-if="!state.agentModelsFetched && program" class="agent-settings-help">
-            点击“读取模型”加载当前运行时的模型；也可手动输入模型 ID，留空使用默认。
-          </p>
-          <p v-else-if="state.agentModels.length === 0" class="agent-settings-help">
-            该运行时未提供模型列表；可手动输入模型 ID，留空使用默认。
-          </p>
-          <p v-else-if="!model && currentModel" class="agent-settings-help">
-            当前默认：{{ currentModel.name }}
-          </p>
-        </label>
-        <div class="detected-agents">
-          <div class="detected-head">
-            <p class="detected-title">检测到的本机命令</p>
-            <button
-              class="secondary-button is-small"
+              class="model-option"
               type="button"
-              :disabled="scanning"
-              @click="scan"
+              role="option"
+              :aria-selected="model ? item.id === model : item.current"
+              :data-selected="(model ? item.id === model : item.current) ? 'true' : null"
+              @click="chooseModel(item.id, item.current)"
             >
-              {{ scanning ? "扫描中…" : "扫描本机" }}
-            </button>
-          </div>
-          <p class="agent-settings-help">
-            只作路径参考；这里只检测可执行命令，不验证它是否支持当前运行时。
-          </p>
-          <p v-if="!state.localAgents.length" class="agent-settings-help">
-            没有找到已知命令；填写程序路径，或点“扫描本机”再试。
-          </p>
-          <button
-            v-for="item in state.localAgents"
-            :key="item.id"
-            class="detected-agent"
-            type="button"
-            :title="item.path"
-            @click="fillAgent(item)"
-          >
-            <span class="detected-name">{{ item.name }}</span>
-            <span class="detected-command">{{ item.command }}</span>
-            <span class="detected-path">{{ item.path }}</span>
-          </button>
-        </div>
-        <div class="memory-section">
-          <div class="detected-head">
-            <p class="detected-title">项目记忆（Engram）</p>
-            <button
-              class="secondary-button is-small"
-              type="button"
-              :disabled="memoryBusy"
-              @click="refreshMemory"
-            >
-              刷新
-            </button>
-          </div>
-          <p class="agent-settings-help">
-            Engram 提供跨会话、跨 agent 的项目记忆。这里只管理本机服务和 Pi
-            扩展；安装与启停都需要你明确操作。
-          </p>
-          <div class="memory-status">
-            <div class="memory-row">
-              <span class="memory-label">Engram</span>
-              <span class="memory-value">{{ memory?.version || "未检测到" }}</span>
-            </div>
-            <div class="memory-row">
-              <span class="memory-label">记忆服务</span>
-              <span class="memory-value">
-                {{ memory?.daemon ? `已运行 · 端口 ${memory?.port ?? "?"}` : "未运行" }}
+              <span class="model-option-main">
+                <span class="model-option-name">{{ item.name }}</span>
+                <code class="model-option-id">{{ item.id }}</code>
               </span>
-            </div>
-            <div class="memory-row">
-              <span class="memory-label">Pi 扩展</span>
-              <span class="memory-value">{{ memory?.piPackage || "未安装" }}</span>
-            </div>
+              <span v-if="item.current" class="model-tag">默认</span>
+              <span v-if="item.reasoningLevels.length" class="model-tag is-reasoning">
+                {{ item.reasoningLevels.length }} 档思考
+              </span>
+            </button>
           </div>
-          <p v-if="memory?.binary" class="agent-settings-help memory-path" :title="memory.binary">
-            {{ memory.binary }}
+          <p v-if="model" class="agent-settings-help">
+            已选择 {{ model }}；留空表示使用运行时默认模型。
           </p>
-          <div class="memory-actions">
-            <button
-              v-if="!memory?.daemon"
-              class="secondary-button is-small"
-              type="button"
-              :disabled="memoryBusy || !memory?.binary"
-              @click="startMemory"
-            >
-              启动记忆服务
-            </button>
-            <button
-              v-else
-              class="secondary-button is-small"
-              type="button"
-              :disabled="memoryBusy"
-              @click="stopMemory"
-            >
-              停止记忆服务
-            </button>
-            <button
-              v-if="!memory?.piPackage"
-              class="secondary-button is-small"
-              type="button"
-              :disabled="memoryBusy || !memory?.binary"
-              @click="installMemory"
-            >
-              安装 Pi 记忆扩展
-            </button>
-          </div>
-          <div v-if="memory?.daemon" class="memory-browser">
-            <div class="memory-search">
-              <input
-                v-model="memoryQuery"
-                type="search"
-                placeholder="搜索项目记忆"
-                spellcheck="false"
-                @keyup.enter="searchMemory"
-              />
-              <button class="secondary-button is-small" type="button" @click="searchMemory">
-                搜索
-              </button>
-              <button class="secondary-button is-small" type="button" @click="loadRecent">
-                最近
+          <p v-else-if="defaultModel" class="agent-settings-help">
+            当前使用运行时默认：{{ defaultModel.name }}。
+          </p>
+        </section>
+
+        <section v-else-if="section === 'reasoning'" class="settings-section" role="tabpanel" aria-label="思考强度">
+          <p class="agent-settings-help">
+            只显示当前运行时和所选模型实际支持的取值；模型变化后会重新计算。
+          </p>
+          <template v-if="!reasoningCapability">
+            <p class="agent-settings-help">
+              尚未获取到该运行时的能力描述；重新打开设置或刷新模型后重试。
+            </p>
+          </template>
+          <template v-else>
+            <p class="capability-line">
+              状态：{{ capabilityLabel(reasoningCapability) }}
+              <template v-if="reasoningCapability.source === 'model_catalog'">
+                · 来源：模型目录
+              </template>
+              <template v-else-if="reasoningCapability.source === 'acp_session'">
+                · 来源：ACP 会话配置
+              </template>
+            </p>
+            <p v-if="reasoningState === 'unsupported'" class="agent-settings-help" data-reasoning-state="unsupported">
+              {{ reasoningCapability.detail || "该运行时或模型不支持思考强度。" }}
+              已隐藏不可用的开关。
+            </p>
+            <div v-else-if="reasoningState === 'failed'" class="model-state is-error" data-reasoning-state="failed">
+              <p>{{ reasoningCapability.detail || "思考强度发现失败。" }}</p>
+              <button class="secondary-button is-small" type="button" @click="loadModels()">
+                重试
               </button>
             </div>
-            <p v-if="memory?.project" class="agent-settings-help memory-project">
-              项目：{{ memory.project }}
+            <p v-else-if="reasoningState === 'needs-model'" class="agent-settings-help" data-reasoning-state="needs-model">
+              思考强度取决于模型；请先在“模型”分区选择模型，或等待模型列表加载完成。
             </p>
-            <p v-else class="agent-settings-help">
-              Engram 还没有识别当前项目；先让 Pi 在这个项目里跑一轮。
-            </p>
-            <p v-if="memoryLoading" class="agent-settings-help">读取记忆…</p>
-            <p v-else-if="!memoryItems.length" class="agent-settings-help">还没有项目记忆。</p>
-            <ul v-else class="memory-list">
-              <li v-for="item in memoryItems" :key="item.id">
-                <button
-                  class="memory-item"
-                  type="button"
-                  :aria-expanded="memorySelected === item.id"
-                  @click="toggleMemory(item.id)"
+            <label v-else class="settings-field" data-reasoning-state="ready">
+              <span>思考强度</span>
+              <select v-model="reasoning" @change="reasoningMessage = ''">
+                <option value="">运行时默认</option>
+                <option
+                  v-for="item in reasoningValues"
+                  :key="item.id"
+                  :value="item.id"
                 >
-                  <span class="memory-item-title">{{ item.title }}</span>
-                  <span class="memory-item-meta">{{ item.type }} · {{ item.createdAt }}</span>
-                  <span class="memory-item-preview">{{ item.content }}</span>
-                </button>
-                <pre v-if="memorySelected === item.id" class="memory-item-body">{{ item.content }}</pre>
-              </li>
-            </ul>
+                  {{ item.name }}
+                </option>
+              </select>
+            </label>
+            <p v-if="reasoningMessage" class="agent-settings-help" role="status">
+              {{ reasoningMessage }}
+            </p>
+            <p v-if="acpReasoningOption" class="agent-settings-help">
+              该取值来自 ACP 配置项 {{ acpReasoningOption.id }}，保存后通过会话配置请求应用。
+            </p>
+            <p v-else-if="effectiveModel" class="agent-settings-help">
+              当前模型：{{ effectiveModel.name }}；默认取值：{{
+                effectiveModel.defaultReasoning || "由运行时决定"
+              }}。
+            </p>
+          </template>
+        </section>
+
+        <section v-else class="settings-section" role="tabpanel" aria-label="高级参数">
+          <p class="agent-settings-help">
+            手动模型 ID 仅作为模型发现不可用时的兜底；非模型、非思考强度的协议配置也在这里。
+          </p>
+          <label class="settings-field">
+            <span>手动模型 ID</span>
+            <input
+              v-model="model"
+              type="text"
+              spellcheck="false"
+              placeholder="留空使用 Agent 默认模型"
+              @change="loadModels(true)"
+            />
+          </label>
+          <div v-if="advancedOptions.length" class="advanced-config">
+            <p class="detected-title">协议配置</p>
+            <label
+              v-for="option in advancedOptions"
+              :key="option.id"
+              class="settings-field"
+            >
+              <span>{{ option.name }} <code>{{ option.id }}</code></span>
+              <select
+                v-model="configValues[option.id]"
+                @change="configTouched[option.id] = true"
+              >
+                <option
+                  v-for="value in option.values"
+                  :key="value.id"
+                  :value="value.id"
+                >
+                  {{ value.name }}
+                </option>
+              </select>
+              <p v-if="option.description" class="agent-settings-help">
+                {{ option.description }}
+              </p>
+            </label>
           </div>
-          <p v-if="memory?.error" class="inline-error" role="alert">{{ memory.error }}</p>
-          <p v-if="memoryError" class="inline-error" role="alert">{{ memoryError }}</p>
-          <p v-if="memoryMessage" class="agent-settings-help" role="status">{{ memoryMessage }}</p>
-        </div>
+          <div v-if="capabilities" class="capability-notes">
+            <p class="detected-title">工具、插件与 MCP（只读）</p>
+            <p class="agent-settings-help">
+              工具：{{ capabilityLabel(capabilities.tools) }}。{{ capabilities.tools.detail }}
+            </p>
+            <p class="agent-settings-help">
+              插件：{{ capabilityLabel(capabilities.plugins) }}。{{ capabilities.plugins.detail }}
+            </p>
+            <p class="agent-settings-help">
+              MCP：{{ capabilityLabel(capabilities.mcp) }}。{{ capabilities.mcp.detail }}
+            </p>
+            <p class="agent-settings-help">
+              本阶段只报告能力状态，不提供工具或插件的启停开关。
+            </p>
+          </div>
+          <div class="memory-section">
+            <div class="detected-head">
+              <p class="detected-title">项目记忆（Engram）</p>
+              <button
+                class="secondary-button is-small"
+                type="button"
+                :disabled="memoryBusy"
+                @click="refreshMemory"
+              >
+                刷新
+              </button>
+            </div>
+            <p class="agent-settings-help">
+              Engram 提供跨会话、跨 agent 的项目记忆。这里只管理本机服务和 Pi
+              扩展；安装与启停都需要你明确操作。
+            </p>
+            <div class="memory-status">
+              <div class="memory-row">
+                <span class="memory-label">Engram</span>
+                <span class="memory-value">{{ memory?.version || "未检测到" }}</span>
+              </div>
+              <div class="memory-row">
+                <span class="memory-label">记忆服务</span>
+                <span class="memory-value">
+                  {{ memory?.daemon ? `已运行 · 端口 ${memory?.port ?? "?"}` : "未运行" }}
+                </span>
+              </div>
+              <div class="memory-row">
+                <span class="memory-label">Pi 扩展</span>
+                <span class="memory-value">{{ memory?.piPackage || "未安装" }}</span>
+              </div>
+            </div>
+            <p v-if="memory?.binary" class="agent-settings-help memory-path" :title="memory.binary">
+              {{ memory.binary }}
+            </p>
+            <div class="memory-actions">
+              <button
+                v-if="!memory?.daemon"
+                class="secondary-button is-small"
+                type="button"
+                :disabled="memoryBusy || !memory?.binary"
+                @click="startMemory"
+              >
+                启动记忆服务
+              </button>
+              <button
+                v-else
+                class="secondary-button is-small"
+                type="button"
+                :disabled="memoryBusy"
+                @click="stopMemory"
+              >
+                停止记忆服务
+              </button>
+              <button
+                v-if="!memory?.piPackage"
+                class="secondary-button is-small"
+                type="button"
+                :disabled="memoryBusy || !memory?.binary"
+                @click="installMemory"
+              >
+                安装 Pi 记忆扩展
+              </button>
+            </div>
+            <div v-if="memory?.daemon" class="memory-browser">
+              <div class="memory-search">
+                <input
+                  v-model="memoryQuery"
+                  type="search"
+                  placeholder="搜索项目记忆"
+                  spellcheck="false"
+                  @keyup.enter="searchMemory"
+                />
+                <button class="secondary-button is-small" type="button" @click="searchMemory">
+                  搜索
+                </button>
+                <button class="secondary-button is-small" type="button" @click="loadRecent">
+                  最近
+                </button>
+              </div>
+              <p v-if="memory?.project" class="agent-settings-help memory-project">
+                项目：{{ memory.project }}
+              </p>
+              <p v-else class="agent-settings-help">
+                Engram 还没有识别当前项目；先让 Pi 在这个项目里跑一轮。
+              </p>
+              <p v-if="memoryLoading" class="agent-settings-help">读取记忆…</p>
+              <p v-else-if="!memoryItems.length" class="agent-settings-help">还没有项目记忆。</p>
+              <ul v-else class="memory-list">
+                <li v-for="item in memoryItems" :key="item.id">
+                  <button
+                    class="memory-item"
+                    type="button"
+                    :aria-expanded="memorySelected === item.id"
+                    @click="toggleMemory(item.id)"
+                  >
+                    <span class="memory-item-title">{{ item.title }}</span>
+                    <span class="memory-item-meta">{{ item.type }} · {{ item.createdAt }}</span>
+                    <span class="memory-item-preview">{{ item.content }}</span>
+                  </button>
+                  <pre v-if="memorySelected === item.id" class="memory-item-body">{{ item.content }}</pre>
+                </li>
+              </ul>
+            </div>
+            <p v-if="memory?.error" class="inline-error" role="alert">{{ memory.error }}</p>
+            <p v-if="memoryError" class="inline-error" role="alert">{{ memoryError }}</p>
+            <p v-if="memoryMessage" class="agent-settings-help" role="status">{{ memoryMessage }}</p>
+          </div>
+        </section>
         <p v-if="state.error" class="inline-error" role="alert">{{ state.error }}</p>
         <p v-if="probeResult" class="probe-result" :data-ok="probeResult.ok ? 'true' : null" role="status">
           {{ probeResult.ok ? `连接成功：${probeResult.text}` : `连接失败：${probeResult.text}` }}
         </p>
       </div>
       <footer class="agent-settings-foot">
-        <span class="agent-small-note">只保存程序与参数；不安装或登录 Agent。</span>
+        <span class="agent-small-note">按运行时保存；不安装或登录 Agent。</span>
         <button class="secondary-button" type="button" :disabled="probing || !program.trim()" @click="probe">
           {{ probing ? "连接中…" : "测试连接" }}
         </button>
@@ -518,6 +902,152 @@ async function save() {
 </template>
 
 <style scoped>
+.agent-settings-nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  padding: 0 16px;
+  border-bottom: 1px solid var(--line);
+}
+
+.agent-settings-tab {
+  padding: 8px 10px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  font-size: 11.5px;
+  cursor: pointer;
+}
+
+.agent-settings-tab[data-active="true"] {
+  border-bottom-color: var(--accent);
+  color: var(--ink);
+}
+
+.agent-settings-tab:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.settings-section {
+  width: 100%;
+  max-width: 100%;
+}
+
+.capability-line {
+  margin: 4px 0 8px;
+  color: var(--muted);
+  font-size: 10.5px;
+}
+
+.model-search {
+  margin-top: 4px;
+}
+
+.model-list {
+  display: grid;
+  gap: 4px;
+  width: 100%;
+  max-height: 280px;
+  overflow-y: auto;
+  padding: 2px;
+}
+
+.model-state {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border: 1px solid #e2dbe6;
+  border-radius: 5px;
+  background: var(--shell);
+}
+
+.model-state p {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+  font-size: 10.5px;
+}
+
+.model-state.is-error {
+  border-color: #e5c9c4;
+  background: #fbf2f0;
+}
+
+.model-option {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-width: 0;
+  padding: 7px 8px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--canvas);
+  text-align: left;
+  cursor: pointer;
+}
+
+.model-option:hover {
+  border-color: var(--line-strong);
+}
+
+.model-option[data-selected="true"] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.model-option-main {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+  gap: 1px;
+}
+
+.model-option-name {
+  overflow: hidden;
+  color: var(--ink);
+  font-size: 11.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.model-option-id {
+  overflow: hidden;
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 9.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.model-tag {
+  flex: none;
+  padding: 1px 5px;
+  border-radius: 999px;
+  background: var(--shell);
+  color: var(--muted);
+  font-size: 9px;
+  white-space: nowrap;
+}
+
+.model-tag.is-reasoning {
+  color: var(--body);
+}
+
+.advanced-config,
+.capability-notes {
+  display: grid;
+  gap: 6px;
+  width: 100%;
+  padding-top: 10px;
+  margin-top: 4px;
+  border-top: 1px solid var(--line);
+}
+
 .memory-section {
   width: 100%;
   max-width: 100%;

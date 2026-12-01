@@ -19,6 +19,33 @@ const props = defineProps<{
 const agent = inject(AgentSessionKey)!;
 const { state, configured, runtimeLabel, context } = agent;
 
+const reasoningLabel = computed(() => {
+  const settings = state.settings;
+  if (!settings) {
+    return "";
+  }
+  const capability = state.runtimeCapabilities.find(
+    (item) => item.runtime === settings.agentRuntime,
+  );
+  if (
+    !capability ||
+    capability.reasoning.state === "unsupported" ||
+    capability.reasoning.state === "discovery_failed"
+  ) {
+    return "";
+  }
+  const acpOption = state.agentCatalog?.configOptions.find(
+    (option) => option.category === "thought_level",
+  );
+  if (acpOption) {
+    return acpOption.current ?? "";
+  }
+  const model =
+    state.agentModels.find((item) => item.id === settings.agentModel) ??
+    state.agentModels.find((item) => item.current);
+  return state.runtimeSettings?.reasoning || model?.defaultReasoning || "";
+});
+
 const conversation = ref<InstanceType<typeof AgentConversation> | null>(null);
 
 type ConnectionStatus =
@@ -280,6 +307,7 @@ watch(
       :placeholder="composerPlaceholder"
       :runtime-label="runtimeLabel"
       :model-label="state.settings?.agentModel ?? ''"
+      :reasoning-label="reasoningLabel"
       :permission="state.settings?.agentPermission ?? 'ask'"
       :permission-busy="state.permissionSaving"
       :configured="configured"

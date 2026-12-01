@@ -189,8 +189,10 @@ fn claude_args(request: &SessionRequest, claude_partial: bool) -> Vec<String> {
     }
     args.extend(request.args.iter().cloned());
     if let Some(model) = request.model.as_deref() {
-        args.push("--model".into());
-        args.push(model.to_string());
+        if !has_flag(&args, "--model") {
+            args.push("--model".into());
+            args.push(model.to_string());
+        }
     }
     match request.permission {
         crate::PermissionPolicy::Auto => {
@@ -204,6 +206,18 @@ fn claude_args(request: &SessionRequest, claude_partial: bool) -> Vec<String> {
         crate::PermissionPolicy::Ask => {}
     }
     args
+}
+
+/// True when the operator already passed `flag` as a standalone argument.
+fn has_flag(args: &[String], flag: &str) -> bool {
+    args.iter().any(|arg| arg == flag)
+}
+
+/// True when the operator already configured the same Codex config key,
+/// either as `key=value` in one argument or as `-c key ...`.
+fn has_config_key(args: &[String], key: &str) -> bool {
+    args.iter()
+        .any(|arg| arg == key || arg.starts_with(&format!("{key}=")))
 }
 
 fn claude_supports_partial(program: &Path) -> bool {
@@ -242,8 +256,19 @@ fn codex_args(request: &SessionRequest) -> Vec<String> {
     ];
     args.extend(request.args.iter().cloned());
     if let Some(model) = request.model.as_deref() {
-        args.push("--model".to_string());
-        args.push(model.to_string());
+        if !has_flag(&args, "--model") {
+            args.push("--model".to_string());
+            args.push(model.to_string());
+        }
+    }
+    if let Some(reasoning) = request.reasoning.as_deref() {
+        let safe = reasoning
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || ch == '-' || ch == '_');
+        if safe && !has_config_key(&args, "model_reasoning_effort") {
+            args.push("-c".to_string());
+            args.push(format!("model_reasoning_effort=\"{reasoning}\""));
+        }
     }
     args.push("-".to_string());
     args
@@ -553,6 +578,8 @@ mod tests {
             prompt: "hello".to_string(),
             timeout_secs: 30,
             model: None,
+            reasoning: None,
+            config: Vec::new(),
 
             permission: crate::PermissionPolicy::Ask,
         };
@@ -605,6 +632,8 @@ mod tests {
             prompt: "hello".to_string(),
             timeout_secs: 30,
             model: None,
+            reasoning: None,
+            config: Vec::new(),
 
             permission: crate::PermissionPolicy::Ask,
         };
@@ -643,6 +672,8 @@ mod tests {
             prompt: "hello".to_string(),
             timeout_secs: 30,
             model: Some("gpt-test".to_string()),
+            reasoning: None,
+            config: Vec::new(),
 
             permission: crate::PermissionPolicy::Ask,
         };
@@ -650,6 +681,43 @@ mod tests {
         assert_eq!(args[args.len() - 3], "--model");
         assert_eq!(args[args.len() - 2], "gpt-test");
         assert_eq!(args[args.len() - 1], "-");
+    }
+
+    #[test]
+    fn operator_arguments_win_for_model_and_reasoning() {
+        let request = SessionRequest {
+            runtime: crate::Runtime::Codex,
+            program: PathBuf::from("codex.exe"),
+            args: vec![
+                "--model".to_string(),
+                "manual-model".to_string(),
+                "-c".to_string(),
+                "model_reasoning_effort=\"low\"".to_string(),
+            ],
+            cwd: PathBuf::from(r"C:\project"),
+            prompt: "hello".to_string(),
+            timeout_secs: 30,
+            model: Some("selected-model".to_string()),
+            reasoning: Some("high".to_string()),
+            config: Vec::new(),
+            permission: crate::PermissionPolicy::Ask,
+        };
+        let args = codex_args(&request);
+        assert_eq!(args.iter().filter(|arg| *arg == "--model").count(), 1);
+        assert!(args.iter().any(|arg| arg == "manual-model"));
+        assert!(!args.iter().any(|arg| arg == "selected-model"));
+        assert_eq!(
+            args.iter()
+                .filter(|arg| arg.contains("model_reasoning_effort"))
+                .count(),
+            1
+        );
+        assert!(args
+            .iter()
+            .any(|arg| arg == "model_reasoning_effort=\"low\""));
+        assert!(!args
+            .iter()
+            .any(|arg| arg == "model_reasoning_effort=\"high\""));
     }
 
     #[test]
@@ -662,6 +730,8 @@ mod tests {
             prompt: "hello".to_string(),
             timeout_secs: 30,
             model: None,
+            reasoning: None,
+            config: Vec::new(),
             permission: crate::PermissionPolicy::ReadOnly,
         };
         let args = codex_args(&codex);
@@ -676,6 +746,8 @@ mod tests {
             prompt: "hello".to_string(),
             timeout_secs: 30,
             model: None,
+            reasoning: None,
+            config: Vec::new(),
             permission: crate::PermissionPolicy::ReadOnly,
         };
         let args = claude_args(&claude, false);
@@ -717,6 +789,8 @@ mod tests {
                 prompt: "hello".to_string(),
                 timeout_secs: 30,
                 model: None,
+                reasoning: None,
+                config: Vec::new(),
 
                 permission: crate::PermissionPolicy::Ask,
             },

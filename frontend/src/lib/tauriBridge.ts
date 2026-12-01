@@ -1,14 +1,25 @@
 import { Channel } from "@tauri-apps/api/core";
 import {
   commands,
+  type AgentCatalogView_Serialize,
+  type AgentCapabilityView,
+  type AgentConfigSelectionView,
   type AgentEvent as AgentEventBinding,
+  type AgentRuntimeSettingsView_Serialize,
+  type AgentRuntimeView_Serialize,
   type ProjectView_Serialize,
   type RecentProjectView,
   type SettingsView_Serialize,
 } from "./bindings";
 import type {
+  AgentCatalog,
+  AgentCapability,
+  AgentCapabilityState,
+  AgentConfigOption,
   AgentModel,
   AgentResult,
+  AgentRuntimeCapabilities,
+  AgentRuntimeSettings,
   AppSettings,
   Bridge,
   LocalAgent,
@@ -42,6 +53,84 @@ function toRecent(view: RecentProjectView): RecentProject {
     name: view.name,
     available: view.available,
   };
+}
+
+function toCapability(view: AgentCapabilityView): AgentCapability {
+  return {
+    state: view.state as AgentCapabilityState,
+    detail: view.detail,
+  };
+}
+
+function toCapabilities(view: AgentRuntimeView_Serialize): AgentRuntimeCapabilities {
+  return {
+    runtime: view.runtime,
+    name: view.name,
+    model: toCapability(view.model),
+    reasoning: {
+      state: view.reasoning.state as AgentRuntimeCapabilities["reasoning"]["state"],
+      source: view.reasoning.source as AgentRuntimeCapabilities["reasoning"]["source"],
+      modelDependent: view.reasoning.model_dependent,
+      optionId: view.reasoning.option_id,
+      values: view.reasoning.values,
+      default: view.reasoning.default,
+      detail: view.reasoning.detail,
+    },
+    tools: toCapability(view.tools),
+    plugins: toCapability(view.plugins),
+    mcp: toCapability(view.mcp),
+  };
+}
+
+function toCatalog(view: AgentCatalogView_Serialize): AgentCatalog {
+  return {
+    models: view.models.map(
+      (model): AgentModel => ({
+        id: model.id,
+        name: model.name,
+        current: model.current,
+        defaultReasoning: model.default_reasoning,
+        reasoningLevels: model.reasoning_levels,
+      }),
+    ),
+    configOptions: view.config_options.map(
+      (option): AgentConfigOption => ({
+        id: option.id,
+        name: option.name,
+        description: option.description,
+        category: option.category,
+        kind: option.kind as AgentConfigOption["kind"],
+        current: option.current,
+        values: option.values,
+      }),
+    ),
+    discoveryError: view.discovery_error,
+  };
+}
+
+function toRuntimeSettings(
+  view: AgentRuntimeSettingsView_Serialize,
+): AgentRuntimeSettings {
+  return {
+    runtime: view.runtime,
+    program: view.program,
+    args: view.args,
+    model: view.model,
+    reasoning: view.reasoning,
+    config: view.config.map((selection) => ({
+      optionId: selection.option_id,
+      value: selection.value,
+    })),
+  };
+}
+
+function fromRuntimeSettings(
+  settings: AgentRuntimeSettings,
+): AgentConfigSelectionView[] {
+  return settings.config.map((selection) => ({
+    option_id: selection.optionId,
+    value: selection.value,
+  }));
 }
 
 function toSettings(view: SettingsView_Serialize): AppSettings {
@@ -341,7 +430,37 @@ export function createTauriBridge(): Bridge {
           id: model.id,
           name: model.name,
           current: model.current,
+          defaultReasoning: model.default_reasoning,
+          reasoningLevels: model.reasoning_levels,
         }),
+      );
+    },
+    async listRuntimeCapabilities() {
+      return (await commands.listRuntimeCapabilities()).map(toCapabilities);
+    },
+    async listAgentCatalog(runtime, program, args, model) {
+      return toCatalog(
+        await commands.listAgentCatalog(
+          runtime,
+          nullIfEmpty(program),
+          args,
+          nullIfEmpty(model ?? ""),
+        ),
+      );
+    },
+    async getAgentSettings(runtime) {
+      return toRuntimeSettings(await commands.getAgentSettings(runtime));
+    },
+    async updateAgentSettings(runtime, settings) {
+      return toRuntimeSettings(
+        await commands.updateAgentSettings(
+          runtime,
+          nullIfEmpty(settings.program ?? ""),
+          settings.args,
+          nullIfEmpty(settings.model ?? ""),
+          nullIfEmpty(settings.reasoning ?? ""),
+          fromRuntimeSettings(settings),
+        ),
       );
     },
     async listLocalAgents(scan = false) {

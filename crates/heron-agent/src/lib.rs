@@ -9,10 +9,10 @@ use tokio::sync::oneshot;
 use agent_client_protocol::schema::ProtocolVersion;
 use agent_client_protocol::v1::schema::{
     CancelNotification, ContentBlock, ContentChunk, InitializeRequest, NewSessionRequest,
-    NewSessionResponse, PromptRequest, RequestPermissionOutcome, RequestPermissionRequest,
-    RequestPermissionResponse, SelectedPermissionOutcome, SessionConfigKind, SessionConfigOption,
-    SessionConfigOptionCategory, SessionConfigSelectOptions, SessionNotification, SessionUpdate,
-    SetSessionConfigOptionRequest, TextContent,
+    PromptRequest, RequestPermissionOutcome, RequestPermissionRequest, RequestPermissionResponse,
+    SelectedPermissionOutcome, SessionConfigKind, SessionConfigOption, SessionConfigOptionCategory,
+    SessionConfigOptionValue, SessionConfigSelectOptions, SessionId, SessionNotification,
+    SessionUpdate, SetSessionConfigOptionRequest, TextContent,
 };
 use agent_client_protocol::v1::schema::{PermissionOption, PermissionOptionKind};
 use agent_client_protocol::v1::ConnectionTo;
@@ -28,9 +28,13 @@ mod session;
 pub use detect::{detect_local_agents, LocalAgent};
 pub use launch::{agent_command, is_batch_program, resolve_acp_program, resolve_node_shim};
 pub use runtime_defs::{
-    launch_plan, runtime_def, LaunchPlan, ModelSource, RuntimeDef, StreamFormat, RUNTIME_DEFS,
+    launch_plan, runtime_def, CapabilityState, CapabilitySupport, LaunchPlan, ModelCapability,
+    ModelSource, ReasoningCapability, ReasoningSource, RuntimeCapabilities, RuntimeDef,
+    StreamFormat, RUNTIME_DEFS,
 };
-pub use session::{run_session, PermissionPolicy, Runtime, SessionOutcome, SessionRequest};
+pub use session::{
+    run_session, PermissionPolicy, Runtime, SessionConfigSelection, SessionOutcome, SessionRequest,
+};
 
 #[derive(Debug, Clone)]
 pub struct AcpRequest {
@@ -40,6 +44,10 @@ pub struct AcpRequest {
     pub prompt: String,
     pub timeout_secs: u64,
     pub model: Option<String>,
+    /// Native reasoning transport value (unused by ACP; ACP uses `config`).
+    pub reasoning: Option<String>,
+    /// ACP configuration selections keyed by protocol option id.
+    pub config: Vec<SessionConfigSelection>,
     pub permission: PermissionPolicy,
 }
 
@@ -48,6 +56,46 @@ pub struct AcpModel {
     pub id: String,
     pub name: String,
     pub current: bool,
+}
+
+/// A model plus the reasoning choices advertised for the session it was read
+/// from. `default_reasoning` is only populated for the current model.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct AcpModelInfo {
+    pub id: String,
+    pub name: String,
+    pub current: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub default_reasoning: Option<String>,
+    pub reasoning_values: Vec<AcpConfigValue>,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct AcpConfigValue {
+    pub value: String,
+    pub name: String,
+}
+
+/// One non-model ACP session configuration option, as advertised by
+/// `NewSessionResponse`. Unknown categories keep their protocol name.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct AcpConfigOption {
+    pub id: String,
+    pub name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub category: Option<String>,
+    pub kind: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub current: Option<String>,
+    pub values: Vec<AcpConfigValue>,
+}
+
+#[derive(Debug, Clone, Default, serde::Serialize)]
+pub struct AcpCatalog {
+    pub models: Vec<AcpModelInfo>,
+    pub config_options: Vec<AcpConfigOption>,
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
@@ -163,6 +211,8 @@ pub async fn run_prompt(
     let cwd = request.cwd.clone();
     let cancel_session = cancel.clone();
     let model = request.model.clone();
+    let config = request.config.clone();
+    let config_notices = notices.clone();
     let permission_policy = request.permission;
 
     let run = Client
@@ -300,8 +350,18 @@ pub async fn run_prompt(
                 .send_request(NewSessionRequest::new(&cwd))
                 .block_task()
                 .await?;
+            let mut options = session.config_options.clone().unwrap_or_default();
             if let Some(model) = &model {
-                apply_model(&connection, &session, model).await?;
+                options = apply_model(&connection, &session.session_id, &options, model).await?;
+            }
+            for selection in &config {
+                let (name, updated) =
+                    apply_config(&connection, &session.session_id, &options, selection).await?;
+                options = updated;
+                let notice = format!("已应用配置：{name} = {}", selection.value);
+                if let Ok(mut buffer) = config_notices.lock() {
+                    buffer.push(notice);
+                }
             }
             if cancel_session.load(Ordering::Relaxed) {
                 if let Ok(mut slot) = stop_connect.lock() {
@@ -425,11 +485,131 @@ fn permission_option(options: &[PermissionOption], allow: bool) -> Option<String
         .map(|option| option.option_id.0.to_string())
 }
 
+#[cfg(test)]
 fn model_option(options: Option<&Vec<SessionConfigOption>>) -> Option<&SessionConfigOption> {
-    options?.iter().find(|option| {
+    model_option_in(options?)
+}
+
+fn model_option_in(options: &[SessionConfigOption]) -> Option<&SessionConfigOption> {
+    options.iter().find(|option| {
         matches!(option.category, Some(SessionConfigOptionCategory::Model))
             || option.id.0.as_ref() == "model"
     })
+}
+
+fn config_option_in<'a>(
+    options: &'a [SessionConfigOption],
+    id: &str,
+) -> Option<&'a SessionConfigOption> {
+    options.iter().find(|option| option.id.0.as_ref() == id)
+}
+
+fn category_name(category: Option<&SessionConfigOptionCategory>) -> Option<String> {
+    match category {
+        Some(SessionConfigOptionCategory::Mode) => Some("mode".to_string()),
+        Some(SessionConfigOptionCategory::Model) => Some("model".to_string()),
+        Some(SessionConfigOptionCategory::ModelConfig) => Some("model_config".to_string()),
+        Some(SessionConfigOptionCategory::ThoughtLevel) => Some("thought_level".to_string()),
+        Some(SessionConfigOptionCategory::Other(value)) => Some(value.clone()),
+        None => None,
+        _ => None,
+    }
+}
+
+fn kind_name(kind: &SessionConfigKind) -> &'static str {
+    match kind {
+        SessionConfigKind::Select(_) => "select",
+        SessionConfigKind::Boolean(_) => "boolean",
+        _ => "unknown",
+    }
+}
+
+fn config_current(option: &SessionConfigOption) -> Option<String> {
+    match &option.kind {
+        SessionConfigKind::Select(select) => Some(select.current_value.0.to_string()),
+        SessionConfigKind::Boolean(boolean) => Some(boolean.current_value.to_string()),
+        _ => None,
+    }
+}
+
+fn config_option_view(option: &SessionConfigOption) -> AcpConfigOption {
+    AcpConfigOption {
+        id: option.id.0.to_string(),
+        name: option.name.clone(),
+        description: option.description.clone(),
+        category: category_name(option.category.as_ref()),
+        kind: kind_name(&option.kind).to_string(),
+        current: config_current(option),
+        values: model_values(option)
+            .into_iter()
+            .map(|(value, name)| AcpConfigValue { value, name })
+            .collect(),
+    }
+}
+
+fn catalog_from_options(options: Option<&Vec<SessionConfigOption>>) -> AcpCatalog {
+    let Some(options) = options else {
+        return AcpCatalog::default();
+    };
+    let reasoning = reasoning_option_in(options);
+    let reasoning_values: Vec<AcpConfigValue> = reasoning
+        .map(|option| {
+            model_values(option)
+                .into_iter()
+                .map(|(value, name)| AcpConfigValue { value, name })
+                .collect()
+        })
+        .unwrap_or_default();
+    let reasoning_current = reasoning.and_then(config_current);
+    let models = model_option_in(options)
+        .map(|option| {
+            let current = model_current(option);
+            model_values(option)
+                .into_iter()
+                .map(|(id, name)| {
+                    let selected = current.as_deref() == Some(id.as_str());
+                    AcpModelInfo {
+                        id,
+                        name,
+                        current: selected,
+                        default_reasoning: selected.then(|| reasoning_current.clone()).flatten(),
+                        reasoning_values: reasoning_values.clone(),
+                    }
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let config_options = options
+        .iter()
+        .filter(|option| model_option_in(std::slice::from_ref(option)).is_none())
+        .map(config_option_view)
+        .collect();
+    AcpCatalog {
+        models,
+        config_options,
+    }
+}
+
+/// The generic reasoning option an ACP agent advertises. ACP agents usually
+/// call it `thought_level`; older/custom agents use a plain id, so fall back to
+/// the well-known ids instead of inventing a capability.
+fn reasoning_option_in(options: &[SessionConfigOption]) -> Option<&SessionConfigOption> {
+    options
+        .iter()
+        .find(|option| {
+            matches!(
+                option.category,
+                Some(SessionConfigOptionCategory::ThoughtLevel)
+            )
+        })
+        .or_else(|| {
+            options.iter().find(|option| {
+                matches!(
+                    option.id.0.as_ref(),
+                    "thought_level" | "reasoning" | "reasoning_effort"
+                )
+            })
+        })
 }
 
 fn model_values(option: &SessionConfigOption) -> Vec<(String, String)> {
@@ -459,10 +639,11 @@ fn model_current(option: &SessionConfigOption) -> Option<String> {
 
 async fn apply_model(
     connection: &ConnectionTo<Agent>,
-    session: &NewSessionResponse,
+    session_id: &SessionId,
+    options: &[SessionConfigOption],
     model: &str,
-) -> Result<(), agent_client_protocol::Error> {
-    let Some(option) = model_option(session.config_options.as_ref()) else {
+) -> Result<Vec<SessionConfigOption>, agent_client_protocol::Error> {
+    let Some(option) = model_option_in(options) else {
         return Err(agent_client_protocol::Error::new(
             agent_client_protocol::ErrorCode::INVALID_PARAMS,
             "该 Agent 不支持模型选择",
@@ -474,22 +655,96 @@ async fn apply_model(
             format!("模型不在该 Agent 可选列表中：{model}"),
         ));
     }
-    connection
+    let response = connection
         .send_request(SetSessionConfigOptionRequest::new(
-            session.session_id.clone(),
+            session_id.clone(),
             option.id.clone(),
             model,
         ))
         .block_task()
         .await?;
-    Ok(())
+    Ok(response.config_options)
+}
+
+/// Apply one non-model ACP configuration selection by protocol option id.
+/// The agent returns the full updated option set, which reflects model-dependent
+/// values (for example a thought level that disappears for some models).
+async fn apply_config(
+    connection: &ConnectionTo<Agent>,
+    session_id: &SessionId,
+    options: &[SessionConfigOption],
+    selection: &SessionConfigSelection,
+) -> Result<(String, Vec<SessionConfigOption>), agent_client_protocol::Error> {
+    let Some(option) = config_option_in(options, &selection.option_id) else {
+        return Err(agent_client_protocol::Error::new(
+            agent_client_protocol::ErrorCode::INVALID_PARAMS,
+            format!("该 Agent 不支持配置项：{}", selection.option_id),
+        ));
+    };
+    let value = match &option.kind {
+        SessionConfigKind::Select(_) => {
+            if !model_values(option)
+                .iter()
+                .any(|(value, _)| value == &selection.value)
+            {
+                return Err(agent_client_protocol::Error::new(
+                    agent_client_protocol::ErrorCode::INVALID_PARAMS,
+                    format!("配置项 {} 不支持取值：{}", option.name, selection.value),
+                ));
+            }
+            SessionConfigOptionValue::value_id(selection.value.clone())
+        }
+        SessionConfigKind::Boolean(_) => {
+            let parsed = selection.value.parse::<bool>().map_err(|_| {
+                agent_client_protocol::Error::new(
+                    agent_client_protocol::ErrorCode::INVALID_PARAMS,
+                    format!("配置项 {} 需要布尔值：{}", option.name, selection.value),
+                )
+            })?;
+            SessionConfigOptionValue::boolean(parsed)
+        }
+        _ => {
+            return Err(agent_client_protocol::Error::new(
+                agent_client_protocol::ErrorCode::INVALID_PARAMS,
+                format!("配置项 {} 的类型不受支持", option.name),
+            ))
+        }
+    };
+    let response = connection
+        .send_request(SetSessionConfigOptionRequest::new(
+            session_id.clone(),
+            option.id.clone(),
+            value,
+        ))
+        .block_task()
+        .await?;
+    Ok((option.name.clone(), response.config_options))
 }
 
 pub async fn list_models(request: AcpRequest) -> Result<Vec<AcpModel>, String> {
+    list_catalog(request).await.map(|catalog| {
+        catalog
+            .models
+            .into_iter()
+            .map(|model| AcpModel {
+                id: model.id,
+                name: model.name,
+                current: model.current,
+            })
+            .collect()
+    })
+}
+
+/// Open one ACP session and read both the model list and every non-model
+/// configuration option. No prompt is sent. When a model is supplied it is
+/// applied first, so model-dependent options (for example thought levels) are
+/// read for that model.
+pub async fn list_catalog(request: AcpRequest) -> Result<AcpCatalog, String> {
     let agent = AcpAgent::new(AcpAgentConfig::new(&request.program).args(request.args.clone()));
     let cwd = request.cwd.clone();
-    let models = Arc::new(Mutex::new(Vec::<AcpModel>::new()));
-    let sink = models.clone();
+    let catalog = Arc::new(Mutex::new(AcpCatalog::default()));
+    let sink = catalog.clone();
+    let model = request.model.clone();
     let run = Client.v1().name("heron").connect_with(
         agent,
         |connection: ConnectionTo<Agent>| async move {
@@ -501,19 +756,12 @@ pub async fn list_models(request: AcpRequest) -> Result<Vec<AcpModel>, String> {
                 .send_request(NewSessionRequest::new(&cwd))
                 .block_task()
                 .await?;
-            if let Some(option) = model_option(session.config_options.as_ref()) {
-                let current = model_current(option);
-                let values = model_values(option);
-                if let Ok(mut sink) = sink.lock() {
-                    *sink = values
-                        .into_iter()
-                        .map(|(id, name)| AcpModel {
-                            current: current.as_deref() == Some(id.as_str()),
-                            id,
-                            name,
-                        })
-                        .collect();
-                }
+            let mut options = session.config_options.clone().unwrap_or_default();
+            if let Some(model) = model {
+                options = apply_model(&connection, &session.session_id, &options, &model).await?;
+            }
+            if let Ok(mut sink) = sink.lock() {
+                *sink = catalog_from_options(Some(&options));
             }
             Ok(())
         },
@@ -522,13 +770,16 @@ pub async fn list_models(request: AcpRequest) -> Result<Vec<AcpModel>, String> {
         .await
         .map_err(|_| format!("读取模型列表超过 {} 秒", request.timeout_secs))?
         .map_err(|error| format!("ACP 模型列表失败: {error}"))?;
-    Ok(models.lock().map(|value| value.clone()).unwrap_or_default())
+    Ok(catalog
+        .lock()
+        .map(|value| value.clone())
+        .unwrap_or_default())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use agent_client_protocol::v1::schema::SessionConfigSelectOption;
+    use agent_client_protocol::v1::schema::{NewSessionResponse, SessionConfigSelectOption};
     use std::path::Path;
 
     const FAKE: &str = include_str!("../tests/fixtures/fake_acp_agent.py");
@@ -557,6 +808,8 @@ mod tests {
                 prompt: "wait for cancel".to_string(),
                 timeout_secs: 15,
                 model: None,
+                reasoning: None,
+                config: Vec::new(),
                 permission: PermissionPolicy::Ask,
             },
             Arc::new(move |kind, _| {
@@ -588,6 +841,8 @@ mod tests {
                 prompt: "ignore cancel".to_string(),
                 timeout_secs: 15,
                 model: None,
+                reasoning: None,
+                config: Vec::new(),
                 permission: PermissionPolicy::Ask,
             },
             Arc::new(move |kind, _| {
@@ -617,6 +872,8 @@ mod tests {
                 prompt: "ask permission".to_string(),
                 timeout_secs: 15,
                 model: None,
+                reasoning: None,
+                config: Vec::new(),
                 permission: PermissionPolicy::Ask,
             },
             Arc::new(move |kind, value| {
@@ -656,6 +913,8 @@ mod tests {
                 prompt: "ask permission".to_string(),
                 timeout_secs: 15,
                 model: None,
+                reasoning: None,
+                config: Vec::new(),
                 permission: PermissionPolicy::Ask,
             },
             Arc::new(|_, _| {}),
@@ -686,6 +945,8 @@ mod tests {
                 prompt: "ask permission".to_string(),
                 timeout_secs: 15,
                 model: None,
+                reasoning: None,
+                config: Vec::new(),
                 permission: PermissionPolicy::Auto,
             },
             Arc::new(move |kind, value| {
@@ -725,6 +986,8 @@ mod tests {
                 prompt: "ask permission".to_string(),
                 timeout_secs: 15,
                 model: None,
+                reasoning: None,
+                config: Vec::new(),
                 permission: PermissionPolicy::ReadOnly,
             },
             Arc::new(|_, _| {}),
@@ -767,6 +1030,180 @@ mod tests {
         assert_eq!(model_current(found).as_deref(), Some("a"));
     }
 
+    #[test]
+    fn maps_non_model_config_categories() {
+        let model = SessionConfigOption::select(
+            "model",
+            "Model",
+            "fast",
+            vec![
+                SessionConfigSelectOption::new("fast", "Fast"),
+                SessionConfigSelectOption::new("slow", "Slow"),
+            ],
+        );
+        let mut thought = SessionConfigOption::select(
+            "thought_level",
+            "Thought level",
+            "medium",
+            vec![
+                SessionConfigSelectOption::new("low", "Low"),
+                SessionConfigSelectOption::new("high", "High"),
+            ],
+        );
+        thought.category = Some(SessionConfigOptionCategory::ThoughtLevel);
+        let mut custom = SessionConfigOption::select(
+            "custom_flag",
+            "Custom flag",
+            "off",
+            vec![SessionConfigSelectOption::new("off", "Off")],
+        );
+        custom.category = Some(SessionConfigOptionCategory::Other("_custom".to_string()));
+        let toggle = SessionConfigOption::boolean("fast_mode", "Fast mode", false);
+        let catalog = catalog_from_options(Some(&vec![model, thought, custom, toggle]));
+        assert_eq!(catalog.models.len(), 2);
+        assert_eq!(catalog.models[0].id, "fast");
+        assert!(catalog.models[0].current);
+        assert_eq!(catalog.config_options.len(), 3);
+        assert_eq!(
+            catalog.config_options[0].category.as_deref(),
+            Some("thought_level")
+        );
+        assert_eq!(
+            catalog.config_options[1].category.as_deref(),
+            Some("_custom")
+        );
+        assert_eq!(catalog.config_options[2].kind, "boolean");
+        assert_eq!(catalog.config_options[2].current.as_deref(), Some("false"));
+        assert!(catalog.config_options[2].values.is_empty());
+    }
+
+    #[tokio::test]
+    async fn applies_model_and_generic_config_by_protocol_id() {
+        let temp = tempfile::tempdir().unwrap();
+        let script = temp.path().join("fake_acp_agent.py");
+        std::fs::write(&script, FAKE).unwrap();
+        let outcome = run_prompt(
+            AcpRequest {
+                program: python(),
+                args: vec![script.display().to_string()],
+                cwd: temp.path().to_path_buf(),
+                prompt: "hello config".to_string(),
+                timeout_secs: 15,
+                model: Some("fast".to_string()),
+                reasoning: None,
+                config: vec![SessionConfigSelection {
+                    option_id: "thought_level".to_string(),
+                    value: "high".to_string(),
+                }],
+                permission: PermissionPolicy::Ask,
+            },
+            Arc::new(|_, _| {}),
+            Arc::new(AtomicBool::new(false)),
+            PermissionBroker::default(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(outcome.text, "stub reply: hello config");
+        assert!(outcome
+            .notices
+            .iter()
+            .any(|notice| notice == "已应用配置：Thought level = high"));
+    }
+
+    #[tokio::test]
+    async fn rejects_reasoning_value_removed_by_model_switch() {
+        let temp = tempfile::tempdir().unwrap();
+        let script = temp.path().join("fake_acp_agent.py");
+        std::fs::write(&script, FAKE).unwrap();
+        let result = run_prompt(
+            AcpRequest {
+                program: python(),
+                args: vec![script.display().to_string()],
+                cwd: temp.path().to_path_buf(),
+                prompt: "hello stale".to_string(),
+                timeout_secs: 15,
+                model: Some("slow".to_string()),
+                reasoning: None,
+                config: vec![SessionConfigSelection {
+                    option_id: "thought_level".to_string(),
+                    value: "high".to_string(),
+                }],
+                permission: PermissionPolicy::Ask,
+            },
+            Arc::new(|_, _| {}),
+            Arc::new(AtomicBool::new(false)),
+            PermissionBroker::default(),
+        )
+        .await;
+        let error = result.unwrap_err();
+        assert!(
+            error.contains("配置项 Thought level 不支持取值：high"),
+            "{error}"
+        );
+    }
+
+    #[tokio::test]
+    async fn rejects_unknown_config_option_id() {
+        let temp = tempfile::tempdir().unwrap();
+        let script = temp.path().join("fake_acp_agent.py");
+        std::fs::write(&script, FAKE).unwrap();
+        let result = run_prompt(
+            AcpRequest {
+                program: python(),
+                args: vec![script.display().to_string()],
+                cwd: temp.path().to_path_buf(),
+                prompt: "hello unknown".to_string(),
+                timeout_secs: 15,
+                model: None,
+                reasoning: None,
+                config: vec![SessionConfigSelection {
+                    option_id: "nope".to_string(),
+                    value: "x".to_string(),
+                }],
+                permission: PermissionPolicy::Ask,
+            },
+            Arc::new(|_, _| {}),
+            Arc::new(AtomicBool::new(false)),
+            PermissionBroker::default(),
+        )
+        .await;
+        let error = result.unwrap_err();
+        assert!(error.contains("该 Agent 不支持配置项：nope"), "{error}");
+    }
+
+    #[tokio::test]
+    async fn catalog_reads_models_and_non_model_options() {
+        let temp = tempfile::tempdir().unwrap();
+        let script = temp.path().join("fake_acp_agent.py");
+        std::fs::write(&script, FAKE).unwrap();
+        let catalog = list_catalog(AcpRequest {
+            program: python(),
+            args: vec![script.display().to_string()],
+            cwd: temp.path().to_path_buf(),
+            prompt: String::new(),
+            timeout_secs: 15,
+            model: None,
+            reasoning: None,
+            config: Vec::new(),
+            permission: PermissionPolicy::Ask,
+        })
+        .await
+        .unwrap();
+        assert_eq!(catalog.models.len(), 2);
+        assert!(catalog.models.iter().any(|model| model.current));
+        let thought = catalog
+            .config_options
+            .iter()
+            .find(|option| option.id == "thought_level")
+            .unwrap();
+        assert_eq!(thought.category.as_deref(), Some("thought_level"));
+        assert_eq!(thought.values.len(), 3);
+        assert!(catalog
+            .config_options
+            .iter()
+            .all(|option| option.id != "model"));
+    }
+
     #[tokio::test]
     async fn runs_one_shot_session_against_fake_agent() {
         let temp = tempfile::tempdir().unwrap();
@@ -779,6 +1216,8 @@ mod tests {
             prompt: "hello acp".to_string(),
             timeout_secs: 30,
             model: None,
+            reasoning: None,
+            config: Vec::new(),
             permission: PermissionPolicy::Ask,
         };
         let events = Arc::new(Mutex::new(Vec::new()));

@@ -576,6 +576,8 @@ mod tests {
             prompt: "hello".to_string(),
             timeout_secs: 30,
             model: Some("gpt-test".to_string()),
+            reasoning: None,
+            config: Vec::new(),
             permission: crate::PermissionPolicy::Ask,
         };
         let plan = app_server_plan(&request).unwrap();

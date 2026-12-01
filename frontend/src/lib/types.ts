@@ -66,6 +66,74 @@ export interface AgentModel {
   id: string;
   name: string;
   current: boolean;
+  defaultReasoning: string | null;
+  reasoningLevels: AgentReasoningValue[];
+}
+
+export type AgentCapabilityState =
+  | "static"
+  | "discovered"
+  | "unsupported"
+  | "discovery_failed";
+
+export interface AgentReasoningValue {
+  id: string;
+  name: string;
+}
+
+export interface AgentCapability {
+  state: AgentCapabilityState;
+  detail: string;
+}
+
+export interface AgentReasoningCapability {
+  state: AgentCapabilityState;
+  source: "model_catalog" | "acp_session" | "none";
+  modelDependent: boolean;
+  optionId: string | null;
+  values: AgentReasoningValue[];
+  default: string | null;
+  detail: string;
+}
+
+export interface AgentRuntimeCapabilities {
+  runtime: string;
+  name: string;
+  model: AgentCapability;
+  reasoning: AgentReasoningCapability;
+  tools: AgentCapability;
+  plugins: AgentCapability;
+  mcp: AgentCapability;
+}
+
+export interface AgentConfigOption {
+  id: string;
+  name: string;
+  description: string | null;
+  category: string | null;
+  kind: "select" | "boolean" | "unknown";
+  current: string | null;
+  values: AgentReasoningValue[];
+}
+
+export interface AgentCatalog {
+  models: AgentModel[];
+  configOptions: AgentConfigOption[];
+  discoveryError: string | null;
+}
+
+export interface AgentConfigSelection {
+  optionId: string;
+  value: string;
+}
+
+export interface AgentRuntimeSettings {
+  runtime: string;
+  program: string | null;
+  args: string[];
+  model: string | null;
+  reasoning: string | null;
+  config: AgentConfigSelection[];
 }
 
 export interface AgentProbe {
@@ -269,6 +337,18 @@ export interface Bridge {
     program: string,
     args: string[],
   ): Promise<AgentModel[]>;
+  listRuntimeCapabilities(): Promise<AgentRuntimeCapabilities[]>;
+  listAgentCatalog(
+    runtime: string,
+    program: string,
+    args: string[],
+    model: string | null,
+  ): Promise<AgentCatalog>;
+  getAgentSettings(runtime: string): Promise<AgentRuntimeSettings>;
+  updateAgentSettings(
+    runtime: string,
+    settings: AgentRuntimeSettings,
+  ): Promise<AgentRuntimeSettings>;
   probeAgent(
     runtime: string,
     program: string,

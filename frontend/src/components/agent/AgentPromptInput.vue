@@ -8,6 +8,7 @@ const props = defineProps<{
   placeholder: string;
   runtimeLabel: string;
   modelLabel: string;
+  reasoningLabel?: string;
   permission: string;
   permissionBusy: boolean;
   configured: boolean;
@@ -17,7 +18,9 @@ const emit = defineEmits<{
   "update:modelValue": [value: string];
   send: [];
   stop: [];
-  "open-settings": [];
+  "open-settings": [
+    section?: "connection" | "model" | "reasoning" | "advanced",
+  ];
   "update-permission": [permission: string];
 }>();
 
@@ -103,25 +106,36 @@ watch(
           <path d="m6 9 6 6 6-6" />
         </svg>
       </label>
-      <button
-        v-if="configured"
-        class="agent-model"
-        type="button"
-        :title="`${runtimeLabel} · ${modelLabel || '默认模型'} · 修改模型与运行时`"
-        @click="emit('open-settings')"
-      >
-        <span class="agent-model-dot" aria-hidden="true" />
-        <span class="agent-model-name">{{ modelLabel || "默认模型" }}</span>
-        <span class="agent-model-runtime">{{ runtimeLabel }}</span>
-        <svg viewBox="0 0 24 24" width="10" height="10" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <path d="m6 9 6 6 6-6" />
-        </svg>
-      </button>
+      <div v-if="configured" class="agent-prompt-meta">
+        <button
+          class="agent-model"
+          type="button"
+          :title="`${runtimeLabel} · ${modelLabel || '默认模型'} · 修改模型与运行时`"
+          @click="emit('open-settings', 'model')"
+        >
+          <span class="agent-model-dot" aria-hidden="true" />
+          <span class="agent-model-name">{{ modelLabel || "默认模型" }}</span>
+          <span class="agent-model-runtime">{{ runtimeLabel }}</span>
+          <svg viewBox="0 0 24 24" width="10" height="10" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="m6 9 6 6 6-6" />
+          </svg>
+        </button>
+        <button
+          v-if="reasoningLabel"
+          class="agent-reasoning"
+          type="button"
+          :title="`思考强度：${reasoningLabel} · 修改思考强度`"
+          @click="emit('open-settings', 'reasoning')"
+        >
+          <span class="agent-reasoning-label">思考</span>
+          <span class="agent-reasoning-value">{{ reasoningLabel }}</span>
+        </button>
+      </div>
       <button
         v-else
         class="agent-model is-empty"
         type="button"
-        @click="emit('open-settings')"
+        @click="emit('open-settings', 'connection')"
       >
         配置本地 Agent
       </button>
@@ -153,6 +167,7 @@ watch(
 <style scoped>
 .agent-prompt {
   flex: none;
+  container-type: inline-size;
   margin: 10px;
   padding: 9px 10px 8px;
   border: 1px solid var(--line);
@@ -197,12 +212,22 @@ watch(
   display: flex;
   align-items: center;
   gap: 6px;
+  min-width: 0;
   padding-top: 6px;
+}
+
+.agent-prompt-meta {
+  display: flex;
+  flex: 1 1 0;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  overflow: hidden;
 }
 
 .agent-model {
   min-width: 0;
-  max-width: 72%;
+  max-width: 68%;
   display: inline-flex;
   align-items: center;
   gap: 5px;
@@ -212,6 +237,38 @@ watch(
   background: var(--shell);
   color: var(--body);
   font: 9.5px var(--mono);
+}
+
+.agent-reasoning {
+  min-width: 0;
+  max-width: 32%;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 6px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--shell);
+  color: var(--body);
+  font: 9.5px var(--mono);
+}
+
+.agent-reasoning:hover {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.agent-reasoning-label {
+  flex: none;
+  color: var(--faint);
+  font-size: 8.5px;
+}
+
+.agent-reasoning-value {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
 .agent-model:hover {
@@ -252,7 +309,14 @@ watch(
 }
 
 .agent-prompt-spacer {
-  flex: 1;
+  flex: 0 0 0;
+}
+
+@container (max-width: 320px) {
+  .agent-model-runtime,
+  .agent-reasoning-label {
+    display: none;
+  }
 }
 
 .agent-permission {

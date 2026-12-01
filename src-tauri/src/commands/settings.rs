@@ -2,6 +2,7 @@ use std::process::Command;
 
 use heron_domain::manifest::Runner;
 
+use crate::commands::agent::{AgentConfigSelectionView, AgentRuntimeSettingsView};
 use crate::commands::plugins::discover;
 use crate::state::AppState;
 
@@ -64,6 +65,58 @@ pub fn update(
     state.set_python(python)?;
     state.set_agent(agent_program, agent_args, agent_model)?;
     Ok(get(state))
+}
+
+pub fn agent_settings(
+    state: &AppState,
+    runtime: String,
+) -> Result<AgentRuntimeSettingsView, String> {
+    let runtime = runtime.trim().to_ascii_lowercase();
+    if heron_agent::runtime_def(&runtime).is_none() {
+        return Err(format!("暂不支持的 Agent 运行时: {runtime}"));
+    }
+    let settings = state.agent_settings(&runtime);
+    Ok(AgentRuntimeSettingsView {
+        runtime,
+        program: settings.program,
+        args: settings.args,
+        model: settings.model,
+        reasoning: settings.reasoning,
+        config: settings
+            .config
+            .into_iter()
+            .map(|selection| AgentConfigSelectionView {
+                option_id: selection.option_id,
+                value: selection.value,
+            })
+            .collect(),
+    })
+}
+
+pub fn update_agent_settings(
+    state: &AppState,
+    runtime: String,
+    program: Option<String>,
+    args: Vec<String>,
+    model: Option<String>,
+    reasoning: Option<String>,
+    config: Vec<AgentConfigSelectionView>,
+) -> Result<AgentRuntimeSettingsView, String> {
+    state.set_agent_settings(
+        runtime.clone(),
+        program,
+        args,
+        model,
+        reasoning,
+        config
+            .into_iter()
+            .map(|selection| heron_agent::SessionConfigSelection {
+                option_id: selection.option_id,
+                value: selection.value,
+            })
+            .collect(),
+    )?;
+    agent_settings(state, runtime)
 }
 
 pub fn check_python_env(state: &AppState, plugin_id: &str) -> Result<EnvCheck, String> {
