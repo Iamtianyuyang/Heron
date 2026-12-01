@@ -66,6 +66,18 @@ export const commands = {
 	cancelAgentAcp: (options?: InvokeOptions) => __TAURI_INVOKE<null>("cancel_agent_acp", undefined, options),
 	respondAgentPermission: (permissionId: string, optionId: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("respond_agent_permission", { permissionId, optionId }, options),
 	exportArtifact: (runId: string, name: string, options?: InvokeOptions) => __TAURI_INVOKE<string | null>("export_artifact", { runId, name }, options),
+	getProjectRunConfig: (options?: InvokeOptions) => __TAURI_INVOKE<ProjectRunConfigView_Serialize | null>("get_project_run_config", undefined, options),
+	selectProjectRunInput: (parameter: string, options?: InvokeOptions) => __TAURI_INVOKE<InputSelectionView | null>("select_project_run_input", { parameter }, options),
+	startProjectRun: (parameters: { [key in string]: ParamValue }, onEvent: Channel<EventView_Deserialize>, options?: InvokeOptions) => __TAURI_INVOKE<RunView_Serialize>("start_project_run", { parameters, onEvent }, options),
+	getProjectRun: (runId: string, options?: InvokeOptions) => __TAURI_INVOKE<RunView_Serialize>("get_project_run", { runId }, options),
+	listProjectRuns: (options?: InvokeOptions) => __TAURI_INVOKE<RunView_Serialize[]>("list_project_runs", undefined, options),
+	cancelProjectRun: (runId: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("cancel_project_run", { runId }, options),
+	getProjectRunEvents: (runId: string, after: number, options?: InvokeOptions) => __TAURI_INVOKE<EventView_Serialize[]>("get_project_run_events", { runId, after }, options),
+	listProjectRunArtifacts: (runId: string, options?: InvokeOptions) => __TAURI_INVOKE<ArtifactView[]>("list_project_run_artifacts", { runId }, options),
+	getProjectRunMetrics: (runId: string, options?: InvokeOptions) => __TAURI_INVOKE<MetricView[]>("get_project_run_metrics", { runId }, options),
+	readProjectRunLog: (runId: string, stream: string, options?: InvokeOptions) => __TAURI_INVOKE<string>("read_project_run_log", { runId, stream }, options),
+	readProjectRunArtifact: (runId: string, name: string, options?: InvokeOptions) => __TAURI_INVOKE<string>("read_project_run_artifact", { runId, name }, options),
+	exportProjectRunArtifact: (runId: string, name: string, options?: InvokeOptions) => __TAURI_INVOKE<string | null>("export_project_run_artifact", { runId, name }, options),
 	confirmClose: (cancel: boolean, options?: InvokeOptions) => __TAURI_INVOKE<void>("confirm_close", { cancel }, options),
 };
 
@@ -449,6 +461,33 @@ export type ProjectEntry_Serialize = {
 export type ProjectFile = {
 	path: string,
 	content: string,
+};
+
+export type ProjectRunConfigView = ProjectRunConfigView_Serialize | ProjectRunConfigView_Deserialize;
+
+export type ProjectRunConfigView_Deserialize = {
+	experiment_id: string,
+	experiment_name: string,
+	runner_kind: string,
+	entry: string,
+	timeout_seconds: number,
+	parameters: ParameterView_Deserialize[],
+	outputs: ProjectRunOutputView[],
+};
+
+export type ProjectRunConfigView_Serialize = {
+	experiment_id: string,
+	experiment_name: string,
+	runner_kind: string,
+	entry: string,
+	timeout_seconds: number,
+	parameters: ParameterView_Serialize[],
+	outputs: ProjectRunOutputView[],
+};
+
+export type ProjectRunOutputView = {
+	name: string,
+	format: string,
 };
 
 export type ProjectTree = ProjectTree_Serialize | ProjectTree_Deserialize;

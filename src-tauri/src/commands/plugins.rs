@@ -115,7 +115,7 @@ pub fn detail(root: &Path, plugin_id: &str) -> Result<PluginDetail, String> {
     })
 }
 
-fn parameter_views(manifest: &PluginManifest) -> Vec<ParameterView> {
+pub(crate) fn parameter_views(manifest: &PluginManifest) -> Vec<ParameterView> {
     use heron_domain::parameters::ParameterSpec;
     manifest
         .parameters

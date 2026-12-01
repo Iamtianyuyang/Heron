@@ -1,4 +1,5 @@
 pub mod discovery;
+pub mod experiment;
 pub mod links;
 pub mod manifest;
 pub mod parameters;
@@ -7,6 +8,7 @@ pub mod project;
 pub mod protocol;
 
 pub use discovery::{discover_plugins, DiscoveredPlugin, DiscoveryReport, PluginLoadError};
+pub use experiment::{project_manifest_id, ProjectExperimentManifest, EXPERIMENT_PATH};
 pub use links::{
     links_yaml, parse_links, CodeAnchor, Link, LinksFile, QuoteAnchor, Region, RegionKind, Review,
     Role, Source, TheoryAnchor, TheoryRange, LINKS_PATH, LINKS_SCHEMA,

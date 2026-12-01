@@ -11,6 +11,154 @@ use serde::{Deserialize, Serialize};
 
 const RECENT_PROJECT_LIMIT: usize = 10;
 const PROJECT_LOCK_FILE: &str = ".heron.lock";
+const RUN_MARKER_DIR: &str = "run-markers";
+
+// Run markers live under the application data directory, not the project, so
+// startup and cleanup never depend on project write access. The key is the
+// canonical project root string already stored with the run row. Do not
+// canonicalize here: a deleted project must still be recoverable on restart.
+struct RunMarkerPaths {
+    dir: PathBuf,
+    pending: PathBuf,
+    cleaned: PathBuf,
+}
+
+fn run_marker_paths(data_dir: &Path, root: &Path) -> Result<RunMarkerPaths, String> {
+    let key = heron_store::sha256_hex(root.to_string_lossy().as_bytes());
+    let dir = data_dir.join(RUN_MARKER_DIR);
+    Ok(RunMarkerPaths {
+        pending: dir.join(format!("{key}.pending")),
+        cleaned: dir.join(format!("{key}.cleaned")),
+        dir,
+    })
+}
+
+pub(crate) fn mark_project_run(data_dir: &Path, root: &Path, run_id: &str) -> Result<(), String> {
+    mark_project_run_with(data_dir, root, run_id, |file| {
+        file.write_all(run_id.as_bytes())
+            .and_then(|_| file.sync_all())
+    })
+}
+
+fn mark_project_run_with(
+    data_dir: &Path,
+    root: &Path,
+    run_id: &str,
+    write_marker: impl FnOnce(&mut fs::File) -> std::io::Result<()>,
+) -> Result<(), String> {
+    let paths = run_marker_paths(data_dir, root)?;
+    fs::create_dir_all(&paths.dir)
+        .map_err(|error| format!("无法创建运行标记目录 {}: {error}", display_path(&paths.dir)))?;
+    let mut file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&paths.pending)
+        .map_err(|error| {
+            format!(
+                "无法创建运行清理标记 {}: {error}",
+                display_path(&paths.pending)
+            )
+        })?;
+    let result = write_marker(&mut file)
+        .map_err(|error| format!("无法保存运行清理标记: {error}"))
+        .and_then(|_| sync_directory(&paths.dir));
+    drop(file);
+    if let Err(error) = result {
+        return match fs::remove_file(&paths.pending) {
+            Ok(()) => match sync_directory(&paths.dir) {
+                Ok(()) => Err(error),
+                Err(cleanup) => Err(format!("{error}; 标记删除后无法同步目录: {cleanup}")),
+            },
+            Err(cleanup) => Err(format!("{error}; 无法清理半写标记: {cleanup}")),
+        };
+    }
+    let _ = run_id;
+    Ok(())
+}
+
+pub(crate) fn confirm_project_run_cleanup(
+    data_dir: &Path,
+    root: &Path,
+    run_id: &str,
+) -> Result<(), String> {
+    let paths = run_marker_paths(data_dir, root)?;
+    fs::create_dir_all(&paths.dir)
+        .map_err(|error| format!("无法创建运行标记目录 {}: {error}", display_path(&paths.dir)))?;
+    let mut file = OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .open(&paths.cleaned)
+        .map_err(|error| format!("无法创建清理回执: {error}"))?;
+    file.write_all(run_id.as_bytes())
+        .and_then(|_| file.sync_all())
+        .map_err(|error| format!("无法保存清理回执: {error}"))?;
+    drop(file);
+    sync_directory(&paths.dir)
+}
+
+pub(crate) fn finish_project_run_cleanup(
+    data_dir: &Path,
+    root: &Path,
+    run_id: &str,
+) -> Result<(), String> {
+    confirm_project_run_cleanup(data_dir, root, run_id)?;
+    clear_project_run_marker(data_dir, root, run_id)?;
+    drop_cleaned_receipt(data_dir, root);
+    Ok(())
+}
+
+pub(crate) fn clear_project_run_marker(
+    data_dir: &Path,
+    root: &Path,
+    run_id: &str,
+) -> Result<(), String> {
+    let paths = run_marker_paths(data_dir, root)?;
+    let stored = match fs::read_to_string(&paths.pending) {
+        Ok(stored) => stored,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(format!("无法读取运行清理标记: {error}")),
+    };
+    if stored != run_id {
+        return Err("运行清理标记不匹配".into());
+    }
+    fs::remove_file(&paths.pending).map_err(|error| format!("无法删除运行清理标记: {error}"))?;
+    sync_directory(&paths.dir)
+}
+
+fn cleaned_receipt(data_dir: &Path, root: &Path) -> Option<String> {
+    let paths = run_marker_paths(data_dir, root).ok()?;
+    fs::read_to_string(paths.cleaned)
+        .ok()
+        .map(|text| text.trim().to_string())
+}
+
+fn remove_pending_marker(data_dir: &Path, root: &Path) -> Result<(), String> {
+    let paths = run_marker_paths(data_dir, root)?;
+    match fs::remove_file(&paths.pending) {
+        Ok(()) => sync_directory(&paths.dir),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(format!("无法删除运行清理标记: {error}")),
+    }
+}
+
+fn drop_cleaned_receipt(data_dir: &Path, root: &Path) {
+    if let Ok(paths) = run_marker_paths(data_dir, root) {
+        let _ = fs::remove_file(paths.cleaned);
+    }
+}
+
+fn sync_directory(directory: &Path) -> Result<(), String> {
+    #[cfg(unix)]
+    {
+        fs::File::open(directory)
+            .and_then(|file| file.sync_all())
+            .map_err(|error| format!("无法同步目录: {error}"))?;
+    }
+    #[cfg(not(unix))]
+    let _ = directory;
+    Ok(())
+}
 
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
 struct StoredConfig {
@@ -188,6 +336,12 @@ struct ProjectSession {
     _lock: ProjectLock,
 }
 
+#[derive(Debug, Clone)]
+pub(crate) struct ActiveProjectRun {
+    pub run_id: String,
+    pub root: PathBuf,
+}
+
 pub struct AppState {
     pub data_dir: PathBuf,
     pub plugins_root: PathBuf,
@@ -196,6 +350,8 @@ pub struct AppState {
     project: Mutex<Option<ProjectSession>>,
     pub db: Database,
     pub(crate) gate: Arc<Mutex<()>>,
+    pub(crate) project_transition: Mutex<()>,
+    pub(crate) project_run: Arc<Mutex<Option<ActiveProjectRun>>>,
     pub(crate) cancel: Arc<Mutex<HashMap<String, Arc<AtomicBool>>>>,
     pub(crate) agent_cancel: Arc<Mutex<Option<Arc<AtomicBool>>>>,
     pub(crate) agent_permissions: Arc<Mutex<Option<heron_agent::PermissionBroker>>>,
@@ -228,6 +384,43 @@ impl AppState {
             .filter(|path| path.is_file())
             .map(|path| path.display().to_string());
         let db = Database::open(data_dir.join("heron.db"))?;
+        // Run markers live under the data directory, so recovery never depends
+        // on project write access. A queued row never launched a process, and a
+        // matching cleanup receipt proves the run's processes were stopped.
+        // If even the data-directory marker cannot be established, the row is
+        // left active instead of being interrupted without evidence; opening
+        // that project is then refused by the active-row check.
+        for (run_id, root, status) in db.active_project_runs()? {
+            let root = Path::new(&root);
+            let settled = status == "queued"
+                || cleaned_receipt(&data_dir, root).as_deref() == Some(run_id.as_str());
+            let result = if settled {
+                let removed = remove_pending_marker(&data_dir, root);
+                if removed.is_ok() {
+                    drop_cleaned_receipt(&data_dir, root);
+                }
+                removed
+            } else if run_marker_paths(&data_dir, root)
+                .map(|paths| paths.pending.is_file())
+                .unwrap_or(false)
+            {
+                Ok(())
+            } else {
+                mark_project_run(&data_dir, root, &run_id)
+            };
+            match result {
+                Ok(()) => {
+                    if let Err(error) = db.interrupt_project_run(&run_id) {
+                        eprintln!("project run {run_id}: 无法标记为 interrupted: {error}");
+                    }
+                }
+                Err(error) => {
+                    eprintln!(
+                        "project run {run_id}: 清理状态无法确认，保留为 running 并阻断该项目: {error}"
+                    );
+                }
+            }
+        }
         db.interrupt_active()?;
         Ok(Self {
             data_dir,
@@ -237,6 +430,8 @@ impl AppState {
             project: Mutex::new(None),
             db,
             gate: Arc::new(Mutex::new(())),
+            project_transition: Mutex::new(()),
+            project_run: Arc::new(Mutex::new(None)),
             cancel: Arc::new(Mutex::new(HashMap::new())),
             agent_cancel: Arc::new(Mutex::new(None)),
             agent_permissions: Arc::new(Mutex::new(None)),
@@ -251,6 +446,61 @@ impl AppState {
             .unwrap_or(false)
     }
 
+    pub(crate) fn try_begin_project_run(&self, run_id: &str, root: PathBuf) -> Result<(), String> {
+        let mut active = self
+            .project_run
+            .lock()
+            .map_err(|_| "project run lock poisoned".to_string())?;
+        if let Some(current) = active.as_ref() {
+            return Err(format!(
+                "项目实验正在运行（{}），请等待结束或取消",
+                current.run_id
+            ));
+        }
+        *active = Some(ActiveProjectRun {
+            run_id: run_id.to_string(),
+            root,
+        });
+        Ok(())
+    }
+
+    pub(crate) fn finish_project_run(&self, run_id: &str) {
+        if let Ok(mut active) = self.project_run.lock() {
+            if active
+                .as_ref()
+                .is_some_and(|current| current.run_id == run_id)
+            {
+                *active = None;
+            }
+        }
+    }
+
+    pub fn cancel_all_and_wait(&self, timeout: std::time::Duration) {
+        let Ok(_transition) = self.project_transition.lock() else {
+            return;
+        };
+        if let Ok(registry) = self.cancel.lock() {
+            for flag in registry.values() {
+                flag.store(true, std::sync::atomic::Ordering::Relaxed);
+            }
+        }
+        let deadline = std::time::Instant::now() + timeout;
+        loop {
+            let project_active = self
+                .project_run
+                .lock()
+                .map(|active| active.is_some())
+                .unwrap_or(true);
+            if !self.has_active_runs() && !project_active {
+                break;
+            }
+            if std::time::Instant::now() >= deadline {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+    }
+
     pub fn project_root(&self) -> Option<PathBuf> {
         self.project
             .lock()
@@ -258,7 +508,57 @@ impl AppState {
             .and_then(|guard| guard.as_ref().map(|session| session.root.clone()))
     }
 
+    fn resolve_project_run_marker(&self, root: &Path) -> Result<(), String> {
+        let paths = run_marker_paths(&self.data_dir, root)?;
+        for (run_id, stored, _) in self.db.active_project_runs()? {
+            if Path::new(&stored) == root {
+                return Err(format!(
+                    "项目运行 {run_id} 的进程清理尚未确认。修复数据目录写权限后重启，让 Heron 写入 {}；确认没有遗留进程后删除该标记文件",
+                    display_path(&paths.pending)
+                ));
+            }
+        }
+        let text = match fs::read_to_string(&paths.pending) {
+            Ok(text) => text,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                drop_cleaned_receipt(&self.data_dir, root);
+                return Ok(());
+            }
+            Err(error) => return Err(format!("无法读取运行清理标记: {error}")),
+        };
+        let run_id = text.trim();
+        if run_id.is_empty() {
+            return Err(format!(
+                "运行清理标记 {} 无法解析",
+                display_path(&paths.pending)
+            ));
+        }
+        let receipt = cleaned_receipt(&self.data_dir, root).as_deref() == Some(run_id);
+        if receipt {
+            remove_pending_marker(&self.data_dir, root)?;
+            drop_cleaned_receipt(&self.data_dir, root);
+            return Ok(());
+        }
+        Err(format!(
+            "项目运行 {run_id} 的进程清理尚未确认；确认没有遗留进程后手动删除 {} 并重启",
+            display_path(&paths.pending)
+        ))
+    }
+
     pub fn open_project(&self, root: PathBuf, name: &str) -> Result<(), String> {
+        let _transition = self
+            .project_transition
+            .lock()
+            .map_err(|_| "project transition lock poisoned".to_string())?;
+        if self
+            .project_run
+            .lock()
+            .ok()
+            .and_then(|active| active.as_ref().map(|run| run.root.clone()))
+            .is_some_and(|active_root| active_root != root)
+        {
+            return Err("项目实验正在运行，完成或取消后才能切换项目".to_string());
+        }
         let mut guard = self
             .project
             .lock()
@@ -268,6 +568,7 @@ impl AppState {
             let _ = self.record_recent(&root, name);
             return Ok(());
         }
+        self.resolve_project_run_marker(&root)?;
         let lock = ProjectLock::acquire(&root)?;
         let previous = guard.replace(ProjectSession {
             root: root.clone(),
@@ -280,6 +581,18 @@ impl AppState {
     }
 
     pub fn close_project(&self) -> Result<(), String> {
+        let _transition = self
+            .project_transition
+            .lock()
+            .map_err(|_| "project transition lock poisoned".to_string())?;
+        if self
+            .project_run
+            .lock()
+            .map(|active| active.is_some())
+            .unwrap_or(true)
+        {
+            return Err("项目实验正在运行，完成或取消后才能关闭项目".to_string());
+        }
         let session = self
             .project
             .lock()
@@ -461,6 +774,20 @@ mod tests {
         let project = temp.join(name);
         fs::create_dir_all(&project).unwrap();
         project
+    }
+
+    #[test]
+    fn failed_marker_write_removes_partial_file() {
+        let root = tempfile::tempdir().unwrap();
+        let data = tempfile::tempdir().unwrap();
+        let result = mark_project_run_with(data.path(), root.path(), "run", |file| {
+            file.write_all(b"partial")?;
+            Err(std::io::Error::other("injected write or sync failure"))
+        });
+        assert!(result.is_err());
+        let markers = data.path().join(RUN_MARKER_DIR);
+        assert_eq!(fs::read_dir(markers).map(|d| d.count()).unwrap_or(0), 0);
+        assert!(ProjectLock::acquire(root.path()).is_ok());
     }
 
     #[test]

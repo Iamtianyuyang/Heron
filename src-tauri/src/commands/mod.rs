@@ -2,6 +2,7 @@ pub mod agent;
 pub mod error;
 pub mod plugins;
 pub mod project;
+pub mod project_runs;
 pub mod runs;
 pub mod settings;
 
@@ -13,6 +14,7 @@ use crate::commands::plugins::{PluginDetail, PluginList, SourceFile, SymbolSumma
 use crate::commands::project::{
     ProjectBinaryFile, ProjectFile, ProjectTree, ProjectView, RecentProjectView,
 };
+use crate::commands::project_runs::ProjectRunConfigView;
 use crate::commands::runs::{
     ArtifactView, EventView, InputSelectionView, MetricView, ParamValue, RunView,
 };
@@ -289,15 +291,141 @@ pub async fn export_artifact(
 #[specta::specta]
 pub fn confirm_close(app: tauri::AppHandle, state: tauri::State<'_, AppState>, cancel: bool) {
     if cancel {
-        if let Ok(registry) = state.cancel.lock() {
-            for flag in registry.values() {
-                flag.store(true, std::sync::atomic::Ordering::Relaxed);
-            }
-        }
-        std::thread::sleep(std::time::Duration::from_millis(400));
+        state.cancel_all_and_wait(std::time::Duration::from_secs(15));
     }
-    let _ = state.close_project();
+    if state.has_active_runs() {
+        return;
+    }
+    if state.close_project().is_err() {
+        return;
+    }
     app.exit(0);
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn get_project_run_config(
+    state: tauri::State<'_, AppState>,
+) -> CommandResult<Option<ProjectRunConfigView>> {
+    cmd(project_runs::config(&state))
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn select_project_run_input(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, AppState>,
+    parameter: String,
+) -> CommandResult<Option<InputSelectionView>> {
+    cmd(project_runs::select_input(&app, &state, &parameter).await)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn start_project_run(
+    state: tauri::State<'_, AppState>,
+    parameters: BTreeMap<String, ParamValue>,
+    on_event: tauri::ipc::Channel<EventView>,
+) -> CommandResult<RunView> {
+    cmd(project_runs::start(&state, parameters, Some(on_event)))
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn get_project_run(
+    state: tauri::State<'_, AppState>,
+    run_id: String,
+) -> CommandResult<RunView> {
+    cmd(project_runs::get(&state, &run_id))
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn list_project_runs(state: tauri::State<'_, AppState>) -> CommandResult<Vec<RunView>> {
+    cmd(project_runs::list(&state))
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn cancel_project_run(state: tauri::State<'_, AppState>, run_id: String) -> CommandResult<()> {
+    cmd(project_runs::cancel(&state, &run_id))
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn get_project_run_events(
+    state: tauri::State<'_, AppState>,
+    run_id: String,
+    after: u32,
+) -> CommandResult<Vec<EventView>> {
+    cmd(project_runs::events(&state, &run_id, after as u64))
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn list_project_run_artifacts(
+    state: tauri::State<'_, AppState>,
+    run_id: String,
+) -> CommandResult<Vec<ArtifactView>> {
+    cmd(project_runs::artifacts(&state, &run_id))
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn get_project_run_metrics(
+    state: tauri::State<'_, AppState>,
+    run_id: String,
+) -> CommandResult<Vec<MetricView>> {
+    cmd(project_runs::metrics(&state, &run_id))
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn read_project_run_log(
+    state: tauri::State<'_, AppState>,
+    run_id: String,
+    stream: String,
+) -> CommandResult<String> {
+    cmd(project_runs::log(&state, &run_id, &stream))
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn read_project_run_artifact(
+    state: tauri::State<'_, AppState>,
+    run_id: String,
+    name: String,
+) -> CommandResult<String> {
+    cmd(project_runs::artifact(&state, &run_id, &name))
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn export_project_run_artifact(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, AppState>,
+    run_id: String,
+    name: String,
+) -> CommandResult<Option<String>> {
+    use tauri_plugin_dialog::DialogExt;
+    let (sender, receiver) = std::sync::mpsc::channel();
+    app.dialog()
+        .file()
+        .set_file_name(&name)
+        .save_file(move |path| {
+            let _ = sender.send(path);
+        });
+    let Some(path) = receiver
+        .recv()
+        .map_err(|error| CommandError::from(error.to_string()))?
+    else {
+        return Ok(None);
+    };
+    let destination = path
+        .into_path()
+        .map_err(|error| CommandError::from(error.to_string()))?;
+    project_runs::export_to(&state, &run_id, &name, &destination)?;
+    Ok(Some(destination.display().to_string()))
 }
 
 #[tauri::command]

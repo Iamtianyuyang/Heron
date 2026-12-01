@@ -11,6 +11,7 @@ import {
   type ExperimentArtifact,
   type ExperimentRun,
 } from "../src/lib/projectRun.ts";
+import { commands } from "../src/lib/bindings.ts";
 
 const CONFIG_VIEW = {
   experiment_id: "ddpm-demo",
@@ -103,6 +104,12 @@ test("unavailable adapter keeps the real blocker and rejects calls", async () =>
   await assert.rejects(adapter.startRun({ parameters: {}, onEvent: () => undefined }));
 });
 
+test("generated bindings activate every project run command", () => {
+  const probe = probeProjectRunInterface(commands as unknown as CommandRegistry);
+  assert.equal(probe.available, true);
+  assert.deepEqual(probe.missing, []);
+});
+
 test("full command registry maps backend DTOs to UI models", async () => {
   const adapter = createProjectRunAdapter(fullRegistry());
   assert.equal(adapter.kind, "tauri");
@@ -156,9 +163,9 @@ test("artifact preview and duration only use real data", () => {
     dirty: false,
     exitCode: 0,
     error: null,
-    createdAt: 1,
-    startedAt: 10,
-    finishedAt: 12.5,
+    createdAt: 1_000,
+    startedAt: 10_000,
+    finishedAt: 12_500,
   };
   assert.equal(formatRunDuration(run), "2.5 秒");
   assert.equal(formatRunDuration({ ...run, finishedAt: null }), null);

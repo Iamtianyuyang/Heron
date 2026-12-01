@@ -423,8 +423,9 @@ export function useWorkspace(bridge: Bridge): WorkspaceApi {
   async function closeProject() {
     try {
       await bridge.closeProject();
-    } catch {
-      // Closing the view is still safe when the backend session is gone.
+    } catch (cause) {
+      state.error = errorMessage(cause);
+      return;
     }
     state.project = null;
     state.tree = null;

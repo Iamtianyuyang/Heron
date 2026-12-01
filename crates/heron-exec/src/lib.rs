@@ -11,6 +11,11 @@ use heron_domain::manifest::{PluginManifest, Runner};
 use heron_domain::protocol::{EventLine, ResultManifest, RunConfig};
 use sha2::{Digest, Sha256};
 
+#[cfg(target_os = "linux")]
+mod linux_scope;
+#[cfg(windows)]
+mod windows_job;
+
 const POLL_INTERVAL: Duration = Duration::from_millis(50);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -37,6 +42,8 @@ pub struct RunOutcome {
     pub exit_code: Option<i32>,
     pub metrics: serde_json::Map<String, serde_json::Value>,
     pub artifacts: Vec<ArtifactInfo>,
+    /// False means the caller must retain ownership until cleanup is confirmed.
+    pub cleanup_confirmed: bool,
 }
 
 pub struct RunRequest<'a> {
@@ -46,6 +53,8 @@ pub struct RunRequest<'a> {
     pub output_dir: PathBuf,
     pub python: Option<PathBuf>,
     pub cancel: Arc<AtomicBool>,
+    /// Project runs require an isolated, verifiably stopped process scope.
+    pub require_cleanup: bool,
 }
 
 pub fn execute(request: RunRequest<'_>) -> RunOutcome {
@@ -56,6 +65,7 @@ pub fn execute(request: RunRequest<'_>) -> RunOutcome {
             exit_code: None,
             metrics: Default::default(),
             artifacts: Vec::new(),
+            cleanup_confirmed: true,
         },
     }
 }
@@ -78,11 +88,25 @@ fn run(request: RunRequest<'_>) -> Result<RunOutcome, String> {
     )?;
     let stdout = File::create(request.output_dir.join("stdout.log")).map_err(|e| e.to_string())?;
     let stderr = File::create(request.output_dir.join("stderr.log")).map_err(|e| e.to_string())?;
+    if request.require_cleanup {
+        #[cfg(target_os = "linux")]
+        {
+            return linux_scope::run(command, request, stdout, stderr);
+        }
+        #[cfg(windows)]
+        {
+            return windows_job::run(command, request, stdout, stderr);
+        }
+        #[cfg(not(any(target_os = "linux", windows)))]
+        {
+            return Err("verified project process cleanup is unavailable on this platform".into());
+        }
+    }
+
     command
         .current_dir(&request.plugin_root)
         .stdout(Stdio::from(stdout))
         .stderr(Stdio::from(stderr));
-
     let mut child = command
         .spawn()
         .map_err(|error| format!("cannot start runner: {error}"))?;
@@ -149,6 +173,7 @@ fn verify_results(
             exit_code,
             metrics: result.metrics,
             artifacts: Vec::new(),
+            cleanup_confirmed: true,
         });
     }
 
@@ -170,6 +195,7 @@ fn verify_results(
                 exit_code,
                 metrics: result.metrics,
                 artifacts: Vec::new(),
+                cleanup_confirmed: true,
             });
         }
         let metadata = fs::metadata(&canonical).map_err(|error| error.to_string())?;
@@ -185,6 +211,7 @@ fn verify_results(
         exit_code,
         metrics: result.metrics,
         artifacts,
+        cleanup_confirmed: true,
     })
 }
 
@@ -313,6 +340,7 @@ fn empty_outcome() -> RunOutcome {
         exit_code: None,
         metrics: Default::default(),
         artifacts: Vec::new(),
+        cleanup_confirmed: true,
     }
 }
 
@@ -324,6 +352,9 @@ mod tests {
     const FAKE: &str = include_str!("../tests/fixtures/fake_runner.py");
 
     fn python() -> PathBuf {
+        if let Some(path) = std::env::var_os("HERON_TEST_PYTHON") {
+            return PathBuf::from(path);
+        }
         let output = Command::new("uv")
             .args(["python", "find"])
             .output()
@@ -371,6 +402,7 @@ outputs:
             output_dir: output.to_path_buf(),
             python: Some(python()),
             cancel,
+            require_cleanup: true,
         }
     }
 
@@ -378,6 +410,251 @@ outputs:
         let directory = tempfile::tempdir().unwrap();
         fs::write(directory.path().join("fake_runner.py"), FAKE).unwrap();
         directory
+    }
+
+    fn tree_case(mode: &str, timeout: u64) {
+        let root = fixture_root();
+        let output = tempfile::tempdir().unwrap();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let ready = output.path().join("descendant-ready");
+        let flag = cancel.clone();
+        let cancel_mode = mode == "tree-cancel";
+        let watcher = std::thread::spawn(move || {
+            let deadline = Instant::now() + Duration::from_secs(8);
+            while !ready.exists() && Instant::now() < deadline {
+                sleep(Duration::from_millis(20));
+            }
+            if cancel_mode && ready.exists() {
+                flag.store(true, Ordering::Relaxed);
+            }
+            ready.exists()
+        });
+        let result = execute(request(
+            &manifest(timeout),
+            root.path(),
+            output.path(),
+            mode,
+            cancel,
+        ));
+        assert!(watcher.join().unwrap(), "descendant did not start");
+        match mode {
+            "tree-cancel" => assert_eq!(result.status, RunStatus::Canceled),
+            "tree-timeout" => assert!(
+                matches!(result.status, RunStatus::Failed(ref e) if e.contains("timed out"))
+            ),
+            _ => assert_eq!(result.status, RunStatus::Succeeded),
+        }
+        fs::write(output.path().join("release-descendant"), "go").unwrap();
+        let marker = output.path().join("descendant-wrote");
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while !marker.exists() && Instant::now() < deadline {
+            sleep(Duration::from_millis(20));
+        }
+        assert!(!marker.exists(), "descendant continued after {mode}");
+    }
+
+    #[test]
+    fn descendants_stop_after_parent_exit() {
+        tree_case("tree-exit", 30);
+    }
+    #[test]
+    fn descendants_stop_after_cancellation() {
+        tree_case("tree-cancel", 30);
+    }
+    #[test]
+    fn descendants_stop_after_timeout() {
+        tree_case("tree-timeout", 2);
+    }
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn scope_stops_descendant_that_escapes_process_group() {
+        tree_case("tree-escape", 30);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_scope_cleanup_is_decided_by_final_state() {
+        use std::os::unix::fs::PermissionsExt;
+        if let Some(mode) = std::env::var_os("HERON_SCOPE_FAILURE_CASE") {
+            let mode = mode.to_string_lossy().to_string();
+            let root = fixture_root();
+            let output = tempfile::tempdir().unwrap();
+            let cancel = Arc::new(AtomicBool::new(false));
+            let ready = std::env::var_os("HERON_SCOPE_READY").map(PathBuf::from);
+            if mode == "stop" || mode == "pre-registration-cancel" {
+                let flag = cancel.clone();
+                let ready = ready.clone().expect("ready path");
+                std::thread::spawn(move || {
+                    let deadline = Instant::now() + Duration::from_secs(5);
+                    while !ready.exists() && Instant::now() < deadline {
+                        sleep(Duration::from_millis(10));
+                    }
+                    flag.store(true, Ordering::Relaxed);
+                });
+            }
+            let result = execute(request(
+                &manifest(30),
+                root.path(),
+                output.path(),
+                "ok",
+                cancel,
+            ));
+            match mode.as_str() {
+                "unavailable" | "no-systemctl" => {
+                    assert!(matches!(result.status, RunStatus::Failed(_)), "{result:?}");
+                    assert!(result.cleanup_confirmed, "no unit existed: {result:?}");
+                    if let Some(ready) = ready {
+                        assert!(!ready.exists(), "launcher ran without a user manager");
+                    }
+                }
+                "stop" => {
+                    assert!(matches!(result.status, RunStatus::Failed(_)), "{result:?}");
+                    assert!(!result.cleanup_confirmed, "{result:?}");
+                }
+                "unobserved" => {
+                    assert_eq!(result.status, RunStatus::Succeeded, "{result:?}");
+                    assert!(result.cleanup_confirmed, "{result:?}");
+                    assert!(!fs::read_to_string(output.path().join("stderr.log"))
+                        .unwrap()
+                        .contains("cannot"));
+                }
+                "pre-registration-cancel" => {
+                    let fixture = PathBuf::from(std::env::var_os("HERON_SCOPE_FIXTURE").unwrap());
+                    // Outlast the fixture's delayed registration so a late unit
+                    // cannot appear after the assertions below.
+                    sleep(Duration::from_millis(3500));
+                    let registered = fixture.join("registered").exists();
+                    if result.cleanup_confirmed {
+                        assert!(
+                            !registered,
+                            "cleanup was confirmed while a late scope still exists"
+                        );
+                    } else {
+                        assert!(matches!(result.status, RunStatus::Failed(_)), "{result:?}");
+                        let message = format!("{:?}", result.status);
+                        assert!(
+                            message.contains("scope heron-run-"),
+                            "missing unit/recovery info: {message}"
+                        );
+                    }
+                    // A late runner must never coexist with confirmed cleanup.
+                    assert!(
+                        !(result.cleanup_confirmed && fixture.join("ran").exists() && registered),
+                        "late runner survived confirmed cleanup"
+                    );
+                }
+                "launch-failure" => {
+                    assert!(matches!(result.status, RunStatus::Failed(_)), "{result:?}");
+                    assert!(result.cleanup_confirmed, "{result:?}");
+                    let message = format!("{:?}", result.status);
+                    assert!(message.contains("systemd-run exited"), "{message}");
+                }
+                other => panic!("unknown mode {other}"),
+            }
+            return;
+        }
+        for mode in [
+            "unavailable",
+            "no-systemctl",
+            "stop",
+            "unobserved",
+            "launch-failure",
+            "pre-registration-cancel",
+        ] {
+            let fixture = tempfile::tempdir().unwrap();
+            let ready = fixture.path().join("launched");
+            let systemctl = fixture.path().join("systemctl");
+            let launcher = fixture.path().join("systemd-run");
+            let (launcher_script, systemctl_script): (&str, Option<&str>) = match mode {
+                "unavailable" => (
+                    "#!/bin/sh
+: > \"$HERON_SCOPE_READY\"
+exec /bin/sleep 30
+",
+                    Some("#!/bin/sh
+exit 1
+"),
+                ),
+                "no-systemctl" => (
+                    "#!/bin/sh
+: > \"$HERON_SCOPE_READY\"
+exec /bin/sleep 30
+",
+                    None,
+                ),
+                "stop" => (
+                    "#!/bin/sh
+: > \"$HERON_SCOPE_READY\"
+exec /bin/sleep 30
+",
+                    Some("#!/bin/sh
+case \"$2\" in show-environment) exit 0;; show) printf 'LoadState=loaded\nActiveState=active\nControlGroup=/fake\n';; stop) exit 1;; esac
+"),
+                ),
+                "unobserved" => (
+                    "#!/bin/sh
+while [ \"$#\" -gt 0 ] && [ \"$1\" != \"--\" ]; do shift; done
+shift
+exec \"$@\"
+",
+                    Some("#!/bin/sh
+case \"$2\" in show-environment) exit 0;; show) printf 'LoadState=not-found\nActiveState=inactive\nControlGroup=\n';; stop) echo \"Unit not loaded.\" >&2; exit 1;; esac
+"),
+                ),
+                "pre-registration-cancel" => (
+                    "#!/bin/sh
+: > \"$HERON_SCOPE_READY\"
+/bin/sleep 3
+: > \"$HERON_SCOPE_FIXTURE/registered\"
+while [ \"$#\" -gt 0 ] && [ \"$1\" != \"--\" ]; do shift; done
+shift
+: > \"$HERON_SCOPE_FIXTURE/ran\"
+exec \"$@\"
+",
+                    Some("#!/bin/sh
+case \"$2\" in
+  show-environment) exit 0;;
+  show) if [ -f \"$HERON_SCOPE_FIXTURE/registered\" ]; then printf 'ActiveState=active\nControlGroup=/fixture\n'; else printf 'ActiveState=inactive\nControlGroup=\n'; fi;;
+  stop) if [ -f \"$HERON_SCOPE_FIXTURE/registered\" ]; then /bin/rm -f \"$HERON_SCOPE_FIXTURE/registered\"; exit 0; else exit 1; fi;;
+esac
+"),
+                ),
+                _ => (
+                    "#!/bin/sh
+echo 'Failed to connect to bus' >&2
+exit 3
+",
+                    Some("#!/bin/sh
+case \"$2\" in show-environment) exit 0;; show) printf 'LoadState=not-found\nActiveState=inactive\nControlGroup=\n';; stop) exit 1;; esac
+"),
+                ),
+            };
+            if let Some(script) = systemctl_script {
+                fs::write(&systemctl, script).unwrap();
+                fs::set_permissions(&systemctl, fs::Permissions::from_mode(0o755)).unwrap();
+            }
+            fs::write(&launcher, launcher_script).unwrap();
+            fs::set_permissions(&launcher, fs::Permissions::from_mode(0o755)).unwrap();
+            let child = Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "tests::linux_scope_cleanup_is_decided_by_final_state",
+                    "--nocapture",
+                ])
+                .env("PATH", fixture.path())
+                .env("HERON_TEST_PYTHON", python())
+                .env("HERON_SCOPE_FAILURE_CASE", mode)
+                .env("HERON_SCOPE_READY", &ready)
+                .env("HERON_SCOPE_FIXTURE", fixture.path())
+                .output()
+                .unwrap();
+            assert!(
+                child.status.success(),
+                "{mode}: {}{}",
+                String::from_utf8_lossy(&child.stdout),
+                String::from_utf8_lossy(&child.stderr)
+            );
+        }
     }
 
     #[test]
