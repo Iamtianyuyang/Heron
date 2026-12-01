@@ -18,6 +18,10 @@ under `dist/releases/<version>/` so the previous stable build remains available.
   changes, and the real settings dialog. The Windows debug window was exercised
   with a fake ACP agent: a saved `high` value survived discovery and model
   changes, and a failed discovery kept saving disabled until retry.
+- Build and verify the Windows and Linux installers. The Windows verifier build
+  ran a DDPM experiment from the selected code menu, while the installed deb and
+  extracted AppImage each completed a 20-step experiment with four artifacts.
+  MSI elevation and AppImage FUSE mounting remain unverified.
 
 ## 0.0.62 — 2026-12-01
 

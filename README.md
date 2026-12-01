@@ -29,7 +29,7 @@ Heron 把这件事变成项目的一部分：
 - **原理区域与关联**：从选区创建区域（可命名、分层），把代码区间关联到区域；区域色在 Markdown、PDF 文本层、Monaco 代码行三处一致；失效关联有专门的复核入口。理论文档选中文字、复核抽屉里的关联行都可以右键操作（复制、建区域、关联代码、打开代码、忽略或删除），`Shift+F10` 或菜单键同样可用，删除需要二次确认。
 - **双栏联动**：代码为主时光标进入关联区间会定位到理论区域；理论为主时滚动到区域会定位代码，手动滚代码可暂停并一键恢复跟随。源码标题栏会列出当前行对应的原理区域，点一下就能跳回原文。代码选区右键、`Shift+F10` 或菜单键会打开双向菜单：复制代码、复制 `code/ddpm.py:L3-L5` 这样的项目相对位置、定位或编辑已有理论关联、按已保存区域检索/手动选择建立关联、让本地 Agent 对照原理；理论选区反向提供打开和编辑代码关联、建区域、关联代码。空选区保留 Monaco 原生菜单。已知限制：WebView2 下 Monaco 菜单里的原生 Copy 不写入系统剪贴板，`Ctrl+C`、菜单里的「复制代码」和「复制代码位置」正常。
 - **项目导航**：项目树、全局搜索（`Ctrl/Cmd+K`，可搜文件、论文 PDF、原理区域和正文内容，命中代码直接跳到对应行）、Python 算法索引（解析 docstring、理论链接与测试引用）。项目树支持右键打开、复制路径、展开或刷新目录，也可以用 `Shift+F10` 或菜单键操作。
-- **Coding Agent 面板**：接入本地 ACP 代理，把项目根、当前文件、选区与理论文档作为上下文；权限策略可选。
+- **Coding Agent 面板**：接入本地 ACP 代理，把项目根、当前文件、选区与理论文档作为上下文；权限策略可选。模型、思考强度和高级 ACP 参数按本地代理分别保存；重新打开设置时优先恢复已保存的思考强度，发现会话的默认值、发现失败或设置读取失败都不会把它覆盖。
 - **找实现与 AI 草稿**：选中区域后在底栏一键本地检索候选实现（名称/路径/docstring 术语重叠，附命中理由，可跳转或直接关联）；也能对全部未绑定区域批量找实现，逐条或一键采纳；配置本地 Agent 后，还可以让 AI 一次为所有未绑定区域各出一份草稿，或返回"论文引文 ↔ 代码区间 + 依据"的草稿，逐条采纳或忽略；选中一段点「问原理」，Agent 会解释这段文字并在有区域关联时对照代码。
 - **AI 分区**：点标题栏的「AI 分区」，本地 Agent 会把当前论文按论证结构划成若干语义区域，附类型、名称和一句话摘要；选中一整节时只分区这一节。重复章节会保留选中位置，草稿定位不到原选段时要求复核，不会凭相同文字跳到别处。逐条「采纳」或「全部采纳」后才落盘，颜色自动分配。Markdown 与文本型 PDF 都支持。
 - **项目实验**：项目里的 `experiments/experiment.yaml` 声明 Runner、参数、输出和校验；实验页读取真实配置，运行、取消、结果校验、指标与产物都走后端记录。一个项目同时只允许一个实验；切换或关闭项目会先完成进程清理，清理无法确认时项目保持锁定并给出恢复路径。长文本和 JSON 指标会独占一行并自动换行，不截断数值。
@@ -83,7 +83,7 @@ npm run tauri build -- --bundles nsis,msi        # Windows
 npm run tauri build -- --bundles deb,appimage    # Linux
 ```
 
-默认安装包输出到工作区根目录的 `target/release/bundle/`；如果设置了 `CARGO_TARGET_DIR`，则输出到 `$CARGO_TARGET_DIR/release/bundle/`。本地构建的 0.0.62 安装包与 `SHA256SUMS.txt` 已复制到 `dist/releases/0.0.62/`；0.0.51–0.0.61 的安装包仍保留。`dist/` 被 Git 忽略，因此新克隆的仓库不包含这些文件。Windows 直接运行 `Heron_<version>_x64-setup.exe` 或安装 `.msi`；Linux 用 `sudo apt install ./Heron_<version>_amd64.deb`，AppImage 先 `chmod +x` 再运行。Linux 需要 WebKitGTK 4.1 与中文字体。
+默认安装包输出到工作区根目录的 `target/release/bundle/`；如果设置了 `CARGO_TARGET_DIR`，则输出到 `$CARGO_TARGET_DIR/release/bundle/`。本地构建的 0.0.63 安装包与 `SHA256SUMS.txt` 已复制到 `dist/releases/0.0.63/`；0.0.51–0.0.62 的安装包仍保留。`dist/` 被 Git 忽略，因此新克隆的仓库不包含这些文件。Windows 直接运行 `Heron_<version>_x64-setup.exe` 或安装 `.msi`；Linux 用 `sudo apt install ./Heron_<version>_amd64.deb`，AppImage 先 `chmod +x` 再运行。Linux 需要 WebKitGTK 4.1 与中文字体。
 
 ## 开发与测试
 
@@ -96,7 +96,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 ```
 
-每个可见功能都要在真实桌面窗口里验证过才进入发布。0.0.62 的 Windows NSIS 已安装并核对 sidecar；机器上同时运行着其他 Heron 实例，直接启动安装目录程序会因单实例锁立即退出，因此界面验收使用同一提交、仅更改应用 identifier 的独立构建：真实选择代码后出现代码选区菜单，点击「复制代码与位置」后剪贴板包含 `code/ddpm.py:L8-L8` 和选中代码。Linux 上 deb 安装后在 Xvfb 中运行 DDPM 20 步实验成功（`project-1796152505841-2445`，验证通过、4 项产物），AppImage 解包启动并打开 DDPM；AppImage 内的实验运行尚未验证。Windows MSI 已构建并核对内容，但未做提权安装；AppImage 未验证 FUSE 挂载路径。0.0.61 及更早版本的发布证据仍然保留。取消运行后的进程树清理由 Windows Job Object 与 Linux systemd scope 的自动化测试覆盖。
+每个可见功能都要在真实桌面窗口里验证过才进入发布。0.0.63 的 Windows NSIS 已安装并产出真实界面证据；机器上同时运行着其他 Heron 实例，直接启动安装目录程序会因单实例锁立即退出，因此界面验收使用同一提交、仅更改应用 identifier 的独立构建：代码选区菜单可用，「复制代码与位置」写入 `code/ddpm.py:L8-L8`，DDPM 20 步实验成功（`project-1796158919785-7580`，验证通过、4 项产物）。Linux 上 deb 安装后 20 步实验成功（`project-1796159092659-2273`，验证通过、4 项产物），AppImage 解包后也完成了 20 步实验（`project-1796159170789-2718`，验证通过、4 项产物）。Windows MSI 已构建并核对内容，但未做提权安装；AppImage 未验证 FUSE 挂载路径。0.0.62 及更早版本的发布证据仍然保留。取消运行后的进程树清理由 Windows Job Object 与 Linux systemd scope 的自动化测试覆盖。
 
 Windows 上的人工验证项见 [Windows 验证清单](docs/windows-checklist.md)。项目结构与约定见 [AGENTS.md](AGENTS.md)、[架构说明](docs/architecture.md)、[子系统文档](docs/subsystems/README.md) 与 [经验教训](LESSONS.md)。
 
