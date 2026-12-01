@@ -8,6 +8,8 @@ Validate a plugin run, prepare its inputs and provenance, launch the Runner subp
 
 - Heron does not import or evaluate plugin code. It starts the declared Runner and verifies the outputs that Runner writes.
 - A Runner exit code of zero only means the process ended normally. It does not establish a successful result or scientific correctness.
+- **Known blocker:** the current executor only terminates the direct Runner process. A descendant can continue writing after cancellation, timeout, or normal parent exit, including after the project-run worker releases its active marker. Project-run lock safety is therefore not established.
+- A Linux process group alone cannot contain a descendant that calls `setsid()`. In a local WSL2 Ubuntu 24.04 experiment, an unprivileged user/PID namespace stopped an escaped descendant when its namespace init terminated. A separate `systemd-run --user --scope` experiment created a scope, observed its cgroup populated, stopped the scope, and confirmed the escaped descendant was no longer active. Neither mechanism is integrated into the executor, and their availability and permissions vary by host; the cgroup hierarchy was not directly writable in that session. Neither process groups, namespaces, nor scopes make a Runner a security sandbox. Windows Job Objects also do not contain processes created through `Win32_Process.Create`; see Microsoft's [Job Objects documentation](https://learn.microsoft.com/en-us/windows/win32/procthread/job-objects).
 - Validation checks compare declared metrics; passing them does not prove the method is correct.
 - One worker holds the global run gate, so runs execute sequentially even when several are queued.
 
