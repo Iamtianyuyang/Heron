@@ -26,16 +26,19 @@ describe("workspace layout storage", () => {
     expect(readWorkspaceLayout({ getItem: (key) => storage.get(key) ?? null }, colliding).responsive).toBeNull();
   });
 
-  it("reset removes only current keys and preserves a colliding project's legacy data", () => {
+  it("reset tombstones current keys and preserves a colliding project's legacy data", () => {
     const keys = workspaceLayoutKeys("/work/a");
     const collidingLegacyKey = "heron.workspace.layout.v5:/work/a:responsive";
-    const storage = new Map<string, string>([
-      [keys.layout, "old-a"], [keys.responsive, "old-meta-a"],
+    const data = new Map<string, string>([
       ["heron.workspace.layout.v5:/work/a:responsive", "legacy-b"],
     ]);
-    clearWorkspaceLayout({ getItem: (key) => storage.get(key) ?? null, removeItem: (key) => storage.delete(key) }, "/work/a");
-    expect(readWorkspaceLayout({ getItem: (key) => storage.get(key) ?? null }, "/work/a:responsive").layout).toBe("legacy-b");
-    expect(storage.get(collidingLegacyKey)).toBe("legacy-b");
+    const storage = { getItem: (key: string) => data.get(key) ?? null, setItem: (key: string, value: string) => data.set(key, value) };
+    clearWorkspaceLayout(storage, "/work/a");
+    expect(readWorkspaceLayout(storage, "/work/a:responsive").layout).toBe("legacy-b");
+    expect(readWorkspaceLayout(storage, "/work/a")).toEqual({ layout: null, responsive: null });
+    storage.setItem(keys.layout, "saved-new");
+    expect(readWorkspaceLayout(storage, "/work/a").layout).toBe("saved-new");
+    expect(data.get(collidingLegacyKey)).toBe("legacy-b");
   });
 
   it("reads old project layout and responsive values when new keys are absent", () => {

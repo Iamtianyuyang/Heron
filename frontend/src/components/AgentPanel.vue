@@ -129,10 +129,7 @@ watch(
           <circle cx="12" cy="12" r="2.6" />
         </svg>
       </span>
-      <div class="agent-identity" :title="programTitle">
-        <span class="agent-name">Coding Agent</span>
-        <span class="agent-sub">{{ subtitle }}</span>
-      </div>
+      <span class="agent-sub" :title="programTitle">{{ subtitle }}</span>
       <span
         class="agent-status"
         :class="`is-${connection}`"
@@ -293,7 +290,7 @@ watch(
 <style scoped>
 .agent-head {
   flex: none;
-  height: 44px;
+  height: 32px;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -314,27 +311,12 @@ watch(
   color: var(--accent);
 }
 
-.agent-identity {
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-  line-height: 1.15;
-}
-
-.agent-name {
-  display: block;
-  color: var(--ink);
-  font-size: 12px;
-  font-weight: 650;
-  white-space: nowrap;
-}
-
 .agent-sub {
+  min-width: 0;
   max-width: 150px;
   overflow: hidden;
   color: var(--muted);
-  font: 10.5px var(--sans);
+  font: 11px var(--sans);
   white-space: nowrap;
   text-overflow: ellipsis;
 }
