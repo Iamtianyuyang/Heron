@@ -12,6 +12,11 @@ complete dependency graph.
 | --- | --- | --- | --- |
 | `windows-sys` | 0.61.2 | MIT OR Apache-2.0 | <https://crates.io/crates/windows-sys> |
 
+| `libc` | 0.2.191 | MIT OR Apache-2.0 | <https://crates.io/crates/libc> |
+
+`heron-exec` uses `libc` on Linux to kill the scope launcher's process group
+before the scope is stopped, closing the pre-registration cancellation window.
+
 `heron-exec` uses `windows-sys` directly on Windows to create a Job Object,
 start the Runner inside it with `PROC_THREAD_ATTRIBUTE_JOB_LIST`, and confirm
 that no active process remains. The package ships `license-mit` and

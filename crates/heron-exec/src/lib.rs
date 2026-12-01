@@ -481,7 +481,7 @@ outputs:
             let output = tempfile::tempdir().unwrap();
             let cancel = Arc::new(AtomicBool::new(false));
             let ready = std::env::var_os("HERON_SCOPE_READY").map(PathBuf::from);
-            if mode == "stop" {
+            if mode == "stop" || mode == "pre-registration-cancel" {
                 let flag = cancel.clone();
                 let ready = ready.clone().expect("ready path");
                 std::thread::spawn(move || {
@@ -518,6 +518,31 @@ outputs:
                         .unwrap()
                         .contains("cannot"));
                 }
+                "pre-registration-cancel" => {
+                    let fixture = PathBuf::from(std::env::var_os("HERON_SCOPE_FIXTURE").unwrap());
+                    // Outlast the fixture's delayed registration so a late unit
+                    // cannot appear after the assertions below.
+                    sleep(Duration::from_millis(3500));
+                    let registered = fixture.join("registered").exists();
+                    if result.cleanup_confirmed {
+                        assert!(
+                            !registered,
+                            "cleanup was confirmed while a late scope still exists"
+                        );
+                    } else {
+                        assert!(matches!(result.status, RunStatus::Failed(_)), "{result:?}");
+                        let message = format!("{:?}", result.status);
+                        assert!(
+                            message.contains("scope heron-run-"),
+                            "missing unit/recovery info: {message}"
+                        );
+                    }
+                    // A late runner must never coexist with confirmed cleanup.
+                    assert!(
+                        !(result.cleanup_confirmed && fixture.join("ran").exists() && registered),
+                        "late runner survived confirmed cleanup"
+                    );
+                }
                 "launch-failure" => {
                     assert!(matches!(result.status, RunStatus::Failed(_)), "{result:?}");
                     assert!(result.cleanup_confirmed, "{result:?}");
@@ -534,6 +559,7 @@ outputs:
             "stop",
             "unobserved",
             "launch-failure",
+            "pre-registration-cancel",
         ] {
             let fixture = tempfile::tempdir().unwrap();
             let ready = fixture.path().join("launched");
@@ -575,6 +601,24 @@ exec \"$@\"
 case \"$2\" in show-environment) exit 0;; show) printf 'LoadState=not-found\nActiveState=inactive\nControlGroup=\n';; stop) echo \"Unit not loaded.\" >&2; exit 1;; esac
 "),
                 ),
+                "pre-registration-cancel" => (
+                    "#!/bin/sh
+: > \"$HERON_SCOPE_READY\"
+/bin/sleep 3
+: > \"$HERON_SCOPE_FIXTURE/registered\"
+while [ \"$#\" -gt 0 ] && [ \"$1\" != \"--\" ]; do shift; done
+shift
+: > \"$HERON_SCOPE_FIXTURE/ran\"
+exec \"$@\"
+",
+                    Some("#!/bin/sh
+case \"$2\" in
+  show-environment) exit 0;;
+  show) if [ -f \"$HERON_SCOPE_FIXTURE/registered\" ]; then printf 'ActiveState=active\nControlGroup=/fixture\n'; else printf 'ActiveState=inactive\nControlGroup=\n'; fi;;
+  stop) if [ -f \"$HERON_SCOPE_FIXTURE/registered\" ]; then /bin/rm -f \"$HERON_SCOPE_FIXTURE/registered\"; exit 0; else exit 1; fi;;
+esac
+"),
+                ),
                 _ => (
                     "#!/bin/sh
 echo 'Failed to connect to bus' >&2
@@ -601,6 +645,7 @@ case \"$2\" in show-environment) exit 0;; show) printf 'LoadState=not-found\nAct
                 .env("HERON_TEST_PYTHON", python())
                 .env("HERON_SCOPE_FAILURE_CASE", mode)
                 .env("HERON_SCOPE_READY", &ready)
+                .env("HERON_SCOPE_FIXTURE", fixture.path())
                 .output()
                 .unwrap();
             assert!(

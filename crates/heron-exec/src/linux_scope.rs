@@ -1,12 +1,18 @@
 use std::fs::File;
 use std::os::unix::process::CommandExt;
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use super::{outcome, verify_results, RunOutcome, RunRequest, RunStatus, POLL_INTERVAL};
 
 static NEXT_SCOPE: AtomicU64 = AtomicU64::new(0);
+// Must outlast TimeoutStopSec=5s, otherwise a slow stop is reported as a lock
+// even though systemd is still terminating the scope.
+const CLEANUP_CONFIRM_TIMEOUT: Duration = Duration::from_secs(12);
+// After a canceled launch the registration request can still be queued inside
+// systemd. Keep watching briefly instead of trusting an unobserved empty state.
+const REGISTRATION_WINDOW: Duration = Duration::from_millis(1500);
 
 fn systemctl(args: &[&str]) -> Result<String, String> {
     let output = Command::new("systemctl")
@@ -24,9 +30,9 @@ fn systemctl(args: &[&str]) -> Result<String, String> {
     String::from_utf8(output.stdout).map_err(|e| e.to_string())
 }
 
-/// The final scope state is authoritative for cleanup. A unit that was never
-/// observed, or that disappears between `stop` and the state query, still
-/// proves no processes remain when it is inactive with no cgroup.
+/// The final scope state is authoritative for cleanup, but an inactive unit
+/// with no cgroup is only proof of termination once the launcher can no longer
+/// register it (or the unit was actually observed).
 struct ScopeState {
     inactive_or_absent: bool,
     populated: bool,
@@ -62,20 +68,65 @@ fn scope_state(unit: &str) -> Result<ScopeState, String> {
     })
 }
 
-fn confirm_stopped(unit: &str) -> Result<(), String> {
-    let deadline = Instant::now() + Duration::from_secs(5);
+/// systemd-run registers the unit asynchronously. Killing it before the stop
+/// request closes the pre-registration window in which a canceled run could
+/// still start its runner after an apparently clean "not found" state.
+fn kill_launcher(child: &mut Child) {
+    // SAFETY: the launcher was started in its own process group; SIGKILL cannot
+    // be handled, so it cannot register the scope after this call.
+    unsafe {
+        libc::kill(-(child.id() as i32), libc::SIGKILL);
+    }
+    let _ = child.kill();
+}
+
+fn confirm_stopped(
+    unit: &str,
+    observed: bool,
+    launcher_reaped: bool,
+    aborted: bool,
+) -> Result<(), String> {
+    let deadline = Instant::now() + CLEANUP_CONFIRM_TIMEOUT;
+    let mut last_stop = Instant::now();
+    let mut clean_since = None;
     loop {
         match scope_state(unit) {
-            Ok(state) if state.inactive_or_absent && !state.populated => return Ok(()),
+            Ok(state) if state.inactive_or_absent && !state.populated => {
+                if observed || (!aborted && launcher_reaped) {
+                    return Ok(());
+                }
+                if !aborted {
+                    return Err(format!(
+                        "scope {unit} was never observed and the launcher has not exited; cannot confirm cleanup"
+                    ));
+                }
+                // An aborted run may still have a queued registration. Never
+                // confirm it merely because the launcher is gone.
+                let since = clean_since.get_or_insert_with(Instant::now);
+                if since.elapsed() >= REGISTRATION_WINDOW {
+                    return Err(format!(
+                        "scope {unit} was never observed; cleanup is unconfirmed and the project stays blocked"
+                    ));
+                }
+            }
             Ok(state) => {
+                clean_since = None;
+                // Registration may still land after the launcher was killed
+                // while its request was in flight. Stop any unit that appears
+                // instead of waiting for the deadline with a live scope.
+                if last_stop.elapsed() >= Duration::from_millis(500) {
+                    let _ = systemctl(&["stop", unit]);
+                    last_stop = Instant::now();
+                }
                 if Instant::now() >= deadline {
                     return Err(format!(
-                        "scope still active after stop (active={}, populated={})",
+                        "scope {unit} still active after stop (active={}, populated={})",
                         !state.inactive_or_absent, state.populated
                     ));
                 }
             }
             Err(error) => {
+                clean_since = None;
                 if Instant::now() >= deadline {
                     return Err(format!("cannot verify scope cleanup: {error}"));
                 }
@@ -132,9 +183,13 @@ pub(super) fn run(
     let deadline = Instant::now() + timeout;
     let mut cancelled = false;
     let mut timed_out = false;
+    let mut observed = false;
     let mut launcher_status = None;
     let mut launch_error = None;
     loop {
+        if let Ok(state) = scope_state(&unit) {
+            observed |= state.populated || !state.inactive_or_absent;
+        }
         if request.cancel.load(Ordering::Relaxed) {
             cancelled = true;
             break;
@@ -157,14 +212,17 @@ pub(super) fn run(
         std::thread::sleep(POLL_INTERVAL);
     }
 
+    // Stop the launcher first whenever the run did not end by itself. Only then
+    // may an unobserved inactive/empty state count as evidence of no runner.
+    if cancelled || timed_out || launch_error.is_some() {
+        kill_launcher(&mut child);
+    }
     // A stop failure is not evidence by itself: the unit may have exited while
     // the stop request was in flight. The settled final state decides.
     let stop = systemctl(&["stop", &unit]);
-    let cleanup = confirm_stopped(&unit);
-    if child.try_wait().ok().flatten().is_none() {
-        let _ = child.kill();
-    }
-    let _ = child.wait();
+    let aborted = cancelled || timed_out || launch_error.is_some();
+    let launcher_reaped = child.wait().is_ok();
+    let cleanup = confirm_stopped(&unit, observed, launcher_reaped, aborted);
 
     if let Err(error) = cleanup {
         let mut result = outcome(

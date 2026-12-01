@@ -1725,6 +1725,7 @@ name = "heron-exec"
 version = "0.0.53"
 dependencies = [
  "heron-domain",
+ "libc",
  "serde_json",
  "serde_norway",
  "sha2",
