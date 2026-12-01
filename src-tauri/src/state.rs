@@ -448,7 +448,18 @@ impl AppState {
         if heron_agent::runtime_def(&runtime).is_none() {
             return Err(format!("暂不支持的 Agent 运行时: {runtime}"));
         }
-        self.update_config(|config| config.agent_runtime = Some(runtime))
+        self.update_config(|config| {
+            let entry = config.agent_runtimes.get(&runtime).cloned();
+            config.agent_runtime = Some(runtime.clone());
+            // Keep the legacy mirrors pointing at the runtime that is now
+            // current. Old callers still read them through `update_settings`.
+            config.agent_program = entry.as_ref().and_then(|entry| entry.program.clone());
+            config.agent_args = entry
+                .as_ref()
+                .map(|entry| entry.args.clone())
+                .unwrap_or_default();
+            config.agent_model = entry.as_ref().and_then(|entry| entry.model.clone());
+        })
     }
 
     /// Persist settings for one runtime. Invalid or incompatible reasoning
@@ -495,6 +506,11 @@ impl AppState {
                     .all(|ch| ch.is_ascii_alphanumeric() || ch == '-' || ch == '_');
                 if !safe {
                     return Err("思考强度取值无效".to_string());
+                }
+                if capability.source == heron_agent::ReasoningSource::Static
+                    && !capability.values.contains(&value)
+                {
+                    return Err(format!("{} 不支持思考强度取值: {value}", definition.name));
                 }
             }
         }
@@ -833,6 +849,56 @@ mod tests {
         assert_eq!(acp.config.len(), 1);
         assert_eq!(acp.config[0].option_id, "thought_level");
         assert!(state.agent_settings("codex").config.is_empty());
+    }
+
+    #[test]
+    fn switching_runtime_mirrors_its_settings_into_the_legacy_fields() {
+        let temp = tempfile::tempdir().unwrap();
+        let data = temp.path().join("data");
+        let codex = temp.path().join("codex.exe");
+        let pi = temp.path().join("pi.exe");
+        fs::write(&codex, b"stub").unwrap();
+        fs::write(&pi, b"stub").unwrap();
+        let state = open_state(&data);
+        state
+            .set_agent_settings(
+                "codex".to_string(),
+                Some(codex.display().to_string()),
+                vec!["--full-auto".to_string()],
+                Some("gpt-test".to_string()),
+                None,
+                Vec::new(),
+            )
+            .unwrap();
+        state
+            .set_agent_settings(
+                "pi".to_string(),
+                Some(pi.display().to_string()),
+                Vec::new(),
+                Some("pi-test".to_string()),
+                Some("high".to_string()),
+                Vec::new(),
+            )
+            .unwrap();
+
+        state.set_agent_runtime("codex".to_string()).unwrap();
+        let config = state.config.lock().unwrap();
+        assert_eq!(
+            config.agent_program.as_deref(),
+            Some(codex.display().to_string().as_str())
+        );
+        assert_eq!(config.agent_args, vec!["--full-auto".to_string()]);
+        assert_eq!(config.agent_model.as_deref(), Some("gpt-test"));
+        drop(config);
+
+        state.set_agent_runtime("pi".to_string()).unwrap();
+        let config = state.config.lock().unwrap();
+        assert_eq!(
+            config.agent_program.as_deref(),
+            Some(pi.display().to_string().as_str())
+        );
+        assert!(config.agent_args.is_empty());
+        assert_eq!(config.agent_model.as_deref(), Some("pi-test"));
     }
 
     #[test]

@@ -263,6 +263,11 @@ export type AgentRuntimeView = AgentRuntimeView_Serialize | AgentRuntimeView_Des
 export type AgentRuntimeView_Deserialize = {
 	runtime: string,
 	name: string,
+	/**
+	 *  Launch flags the backend appends itself; the settings UI shows them so
+	 *  the definition has a single source of truth.
+	 */
+	flags: string[],
 	model: AgentCapabilityView,
 	reasoning: AgentReasoningView_Deserialize,
 	tools: AgentCapabilityView,
@@ -273,6 +278,11 @@ export type AgentRuntimeView_Deserialize = {
 export type AgentRuntimeView_Serialize = {
 	runtime: string,
 	name: string,
+	/**
+	 *  Launch flags the backend appends itself; the settings UI shows them so
+	 *  the definition has a single source of truth.
+	 */
+	flags: string[],
 	model: AgentCapabilityView,
 	reasoning: AgentReasoningView_Serialize,
 	tools: AgentCapabilityView,

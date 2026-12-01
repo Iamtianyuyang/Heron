@@ -66,6 +66,7 @@ function toCapabilities(view: AgentRuntimeView_Serialize): AgentRuntimeCapabilit
   return {
     runtime: view.runtime,
     name: view.name,
+    flags: view.flags,
     model: toCapability(view.model),
     reasoning: {
       state: view.reasoning.state as AgentRuntimeCapabilities["reasoning"]["state"],

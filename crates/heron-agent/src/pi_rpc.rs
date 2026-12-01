@@ -32,8 +32,19 @@ pub(crate) fn plan(request: &SessionRequest) -> Result<LaunchPlan, String> {
     ];
     args.extend(request.args.iter().cloned());
     if let Some(model) = request.model.as_deref() {
-        args.push("--model".into());
-        args.push(model.to_string());
+        if !crate::native::has_flag(&args, "--model") {
+            args.push("--model".into());
+            args.push(model.to_string());
+        }
+    }
+    if let Some(reasoning) = request.reasoning.as_deref() {
+        let safe = reasoning
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || ch == '-' || ch == '_');
+        if safe && !crate::native::has_flag(&args, "--thinking") {
+            args.push("--thinking".into());
+            args.push(reasoning.to_string());
+        }
     }
     if request.permission == PermissionPolicy::ReadOnly {
         args.push("--no-tools".into());
@@ -595,6 +606,23 @@ mod tests {
             .args
             .windows(2)
             .any(|pair| pair[0] == "--model" && pair[1] == "group/group"));
+    }
+
+    #[test]
+    fn reasoning_uses_the_thinking_flag_unless_the_operator_set_it() {
+        let mut request = request(crate::Runtime::Pi, PermissionPolicy::Ask);
+        request.reasoning = Some("high".to_string());
+        let built = plan(&request).unwrap();
+        assert!(built
+            .args
+            .windows(2)
+            .any(|pair| pair[0] == "--thinking" && pair[1] == "high"));
+
+        request.args = vec!["--thinking=low".to_string()];
+        let rebuilt = plan(&request).unwrap();
+        assert!(!rebuilt.args.iter().any(|arg| arg == "--thinking"));
+        assert!(rebuilt.args.iter().any(|arg| arg == "--thinking=low"));
+        assert!(!rebuilt.args.iter().any(|arg| arg == "high"));
     }
 
     #[test]

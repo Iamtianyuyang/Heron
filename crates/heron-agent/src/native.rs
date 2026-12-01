@@ -208,9 +208,12 @@ fn claude_args(request: &SessionRequest, claude_partial: bool) -> Vec<String> {
     args
 }
 
-/// True when the operator already passed `flag` as a standalone argument.
-fn has_flag(args: &[String], flag: &str) -> bool {
-    args.iter().any(|arg| arg == flag)
+/// True when the operator already passed `flag`, either alone or as
+/// `--flag=value`.
+pub(crate) fn has_flag(args: &[String], flag: &str) -> bool {
+    let with_value = format!("{flag}=");
+    args.iter()
+        .any(|arg| arg == flag || arg.starts_with(&with_value))
 }
 
 /// True when the operator already configured the same Codex config key,
@@ -718,6 +721,26 @@ mod tests {
         assert!(!args
             .iter()
             .any(|arg| arg == "model_reasoning_effort=\"high\""));
+    }
+
+    #[test]
+    fn equals_form_flags_count_as_operator_settings() {
+        let request = SessionRequest {
+            runtime: crate::Runtime::Codex,
+            program: PathBuf::from("codex.exe"),
+            args: vec!["--model=manual-model".to_string()],
+            cwd: PathBuf::from(r"C:\project"),
+            prompt: "hello".to_string(),
+            timeout_secs: 30,
+            model: Some("selected-model".to_string()),
+            reasoning: None,
+            config: Vec::new(),
+            permission: crate::PermissionPolicy::Ask,
+        };
+        let args = codex_args(&request);
+        assert!(!args.iter().any(|arg| arg == "--model"));
+        assert!(!args.iter().any(|arg| arg == "selected-model"));
+        assert!(args.iter().any(|arg| arg == "--model=manual-model"));
     }
 
     #[test]

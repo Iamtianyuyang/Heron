@@ -514,14 +514,18 @@ export function useAgentSession(
         (entry) => entry.runtime === runtime,
       );
       // Never send a value the selected runtime cannot understand. ACP reads
-      // reasoning from the session config options, not the native field.
+      // reasoning from the session config options, not the native field. Until
+      // capabilities have loaded, send both and let the backend validate.
+      const source = capability?.reasoning.source;
       const reasoningValue =
-        capability?.reasoning.state === "unsupported" ||
-        capability?.reasoning.source !== "model_catalog"
-          ? null
-          : reasoning?.trim() || null;
+        !capability ||
+        (capability.reasoning.state !== "unsupported" &&
+          source !== "acp_session" &&
+          source !== "none")
+          ? reasoning?.trim() || null
+          : null;
       const configValue =
-        capability && capability.reasoning.source !== "acp_session" ? [] : config;
+        !capability || source === "acp_session" ? config : [];
       const saved = await bridge.updateAgentSettings(runtime, {
         runtime,
         program: program.trim() ? program.trim() : null,

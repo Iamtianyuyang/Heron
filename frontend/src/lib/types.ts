@@ -88,7 +88,7 @@ export interface AgentCapability {
 
 export interface AgentReasoningCapability {
   state: AgentCapabilityState;
-  source: "model_catalog" | "acp_session" | "none";
+  source: "model_catalog" | "acp_session" | "static" | "none";
   modelDependent: boolean;
   optionId: string | null;
   values: AgentReasoningValue[];
@@ -99,6 +99,7 @@ export interface AgentReasoningCapability {
 export interface AgentRuntimeCapabilities {
   runtime: string;
   name: string;
+  flags: string[];
   model: AgentCapability;
   reasoning: AgentReasoningCapability;
   tools: AgentCapability;

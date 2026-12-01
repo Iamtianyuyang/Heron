@@ -35,10 +35,18 @@ const reasoningLabel = computed(() => {
     return "";
   }
   const acpOption = state.agentCatalog?.configOptions.find(
-    (option) => option.category === "thought_level",
+    (option) =>
+      option.category === "thought_level" ||
+      ["thought_level", "reasoning", "reasoning_effort"].includes(option.id),
   );
   if (acpOption) {
-    return acpOption.current ?? "";
+    const saved =
+      state.runtimeSettings?.runtime === settings.agentRuntime
+        ? state.runtimeSettings.config.find(
+            (selection) => selection.optionId === acpOption.id,
+          )?.value
+        : undefined;
+    return saved ?? acpOption.current ?? "";
   }
   const model =
     state.agentModels.find((item) => item.id === settings.agentModel) ??

@@ -58,19 +58,6 @@ const RUNTIME_BY_AGENT: Record<string, string> = {
   cursor: "cursor",
 };
 
-// Mirrors RuntimeDef::flags: the backend adds these itself, so the field stays empty.
-const RUNTIME_FLAGS: Record<string, string> = {
-  opencode: "acp",
-  kimi: "acp",
-  gemini: "--acp",
-  qwen: "--acp",
-  copilot: "--acp",
-  goose: "acp",
-  droid: "exec --output-format acp",
-  cline: "--acp",
-  cursor: "acp",
-};
-
 const SECTIONS: { id: Section; label: string }[] = [
   { id: "connection", label: "连接" },
   { id: "model", label: "模型" },
@@ -90,18 +77,31 @@ const capabilities = computed(
     null,
 );
 const reasoningCapability = computed(() => capabilities.value?.reasoning ?? null);
-const runtimeFlags = computed(() => RUNTIME_FLAGS[runtime.value] ?? "");
+const runtimeFlags = computed(() => capabilities.value?.flags.join(" ") ?? "");
+const REASONING_OPTION_IDS = [
+  "thought_level",
+  "reasoning",
+  "reasoning_effort",
+] as const;
+
+// Mirrors heron-agent::reasoning_option_in: preferred category first, then the
+// well-known ids that older or custom ACP agents use.
+function isReasoningOption(option: AgentConfigOption): boolean {
+  return (
+    option.category === "thought_level" ||
+    (REASONING_OPTION_IDS as readonly string[]).includes(option.id)
+  );
+}
+
 const catalogOptions = computed<AgentConfigOption[]>(
   () => state.agentCatalog?.configOptions ?? [],
 );
 const acpReasoningOption = computed(
-  () =>
-    catalogOptions.value.find((option) => option.category === "thought_level") ??
-    null,
+  () => catalogOptions.value.find(isReasoningOption) ?? null,
 );
 const advancedOptions = computed(() =>
   catalogOptions.value.filter(
-    (option) => option.category !== "model" && option.category !== "thought_level",
+    (option) => option.category !== "model" && !isReasoningOption(option),
   ),
 );
 const selectedModel = computed(
@@ -136,6 +136,9 @@ const reasoningState = computed<
   if (acpReasoningOption.value) {
     return "ready";
   }
+  if (capability.source === "static") {
+    return capability.values.length ? "ready" : "unsupported";
+  }
   if (effectiveModel.value) {
     return effectiveModel.value.reasoningLevels.length ? "ready" : "unsupported";
   }
@@ -148,6 +151,9 @@ const reasoningState = computed<
 const reasoningValues = computed(() => {
   if (acpReasoningOption.value) {
     return acpReasoningOption.value.values;
+  }
+  if (reasoningCapability.value?.source === "static") {
+    return reasoningCapability.value.values;
   }
   if (effectiveModel.value?.reasoningLevels.length) {
     return effectiveModel.value.reasoningLevels;
@@ -426,7 +432,8 @@ async function save() {
     }
   }
   const nativeReasoning =
-    reasoningCapability.value?.source === "model_catalog"
+    reasoningCapability.value?.source === "model_catalog" ||
+    reasoningCapability.value?.source === "static"
       ? reasoning.value || null
       : null;
   await agent.saveSettings(

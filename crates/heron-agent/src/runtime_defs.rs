@@ -46,6 +46,7 @@ pub enum CapabilityState {
 pub enum ReasoningSource {
     ModelCatalog,
     AcpSession,
+    Static,
     None,
 }
 
@@ -65,6 +66,7 @@ impl ReasoningSource {
         match self {
             Self::ModelCatalog => "model_catalog",
             Self::AcpSession => "acp_session",
+            Self::Static => "static",
             Self::None => "none",
         }
     }
@@ -224,13 +226,13 @@ const CLAUDE_REASONING: ReasoningCapability = reasoning_capability(
     "Claude CLI 未提供可切换的思考强度参数。",
 );
 const PI_REASONING: ReasoningCapability = reasoning_capability(
-    ReasoningSource::None,
-    CapabilityState::Unsupported,
+    ReasoningSource::Static,
+    CapabilityState::Static,
     false,
+    Some("--thinking"),
+    &["off", "minimal", "low", "medium", "high", "xhigh", "max"],
     None,
-    &[],
-    None,
-    "Pi CLI 未提供可切换的思考强度参数。",
+    "Pi CLI 的 --thinking 提供固定取值；切换模型不会改变可选值。",
 );
 
 const ACP_CAPABILITIES: RuntimeCapabilities = RuntimeCapabilities {
@@ -589,10 +591,12 @@ mod tests {
         );
         assert!(!claude.capabilities.reasoning.model_dependent);
 
-        assert_eq!(
-            runtime_def("pi").unwrap().capabilities.reasoning.state,
-            CapabilityState::Unsupported
-        );
+        let pi = runtime_def("pi").unwrap();
+        assert_eq!(pi.capabilities.reasoning.source, ReasoningSource::Static);
+        assert_eq!(pi.capabilities.reasoning.state, CapabilityState::Static);
+        assert_eq!(pi.capabilities.reasoning.option_id, Some("--thinking"));
+        assert!(pi.capabilities.reasoning.values.contains(&"high"));
+        assert!(!pi.capabilities.reasoning.model_dependent);
         assert_eq!(
             runtime_def("codex").unwrap().capabilities.plugins.state,
             CapabilityState::Unsupported

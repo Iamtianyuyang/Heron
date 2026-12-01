@@ -800,6 +800,7 @@ function capability(runtime, reasoning) {
   return {
     runtime,
     name: runtime,
+    flags: [],
     model: { state: "discovered", detail: "" },
     reasoning,
     tools: support,
@@ -817,7 +818,7 @@ test("settings dialog renders options for the selected model and hides unsupport
   );
   const bridgeModule = await server.ssrLoadModule("/src/lib/bridge.ts");
 
-  async function renderDialog(runtime, runtimeCapabilities, models) {
+  async function renderDialog(runtime, runtimeCapabilities, models, configOptions = []) {
     const state = {
       settingsOpen: true,
       settingsSection: "reasoning",
@@ -839,7 +840,7 @@ test("settings dialog renders options for the selected model and hides unsupport
       agentModelsFetched: true,
       runtimeCapabilities,
       runtimeSettings: null,
-      agentCatalog: { models, configOptions: [], discoveryError: null },
+      agentCatalog: { models, configOptions, discoveryError: null },
       agentCatalogLoading: false,
       agentCatalogError: null,
       error: null,
@@ -901,6 +902,44 @@ test("settings dialog renders options for the selected model and hides unsupport
   assert.match(hidden, /data-reasoning-state="unsupported"/);
   assert.match(hidden, /已隐藏不可用的开关/);
   assert.doesNotMatch(hidden, /data-reasoning-state="ready"/);
+
+  const pi = capability("pi", {
+    state: "static",
+    source: "static",
+    modelDependent: false,
+    optionId: "--thinking",
+    values: ["low", "high", "max"].map((id) => ({ id, name: id })),
+    default: null,
+    detail: "",
+  });
+  const staticHtml = await renderDialog("pi", [pi], []);
+  assert.match(staticHtml, /data-reasoning-state="ready"/);
+  assert.match(staticHtml, /value="high"/);
+
+  // Older ACP agents expose the option under a plain id with no category; the
+  // dialog must still render it as the reasoning control, not as a raw option.
+  const acp = capability("acp", {
+    state: "discovered",
+    source: "acp_session",
+    modelDependent: true,
+    optionId: null,
+    values: [],
+    default: null,
+    detail: "",
+  });
+  const acpOption = {
+    id: "reasoning",
+    name: "Reasoning",
+    description: null,
+    category: null,
+    kind: "select",
+    current: "medium",
+    values: [{ id: "medium", name: "Medium" }],
+  };
+  const acpHtml = await renderDialog("acp", [acp], [], [acpOption]);
+  assert.match(acpHtml, /data-reasoning-state="ready"/);
+  assert.match(acpHtml, /value="medium"/);
+  assert.match(acpHtml, /ACP 配置项 reasoning/);
 });
 
 test("per-runtime saves never send unsupported reasoning and keep ACP config separate", async () => {
@@ -995,6 +1034,31 @@ test("per-runtime saves never send unsupported reasoning and keep ACP config sep
       { optionId: "thought_level", value: "high" },
     ]);
     assert.equal(calls.at(-1).settings.reasoning, null);
+    assert.deepEqual(calls.at(-1).settings.config, [
+      { optionId: "thought_level", value: "high" },
+    ]);
+
+    session.state.runtimeCapabilities.push(
+      capability("pi", {
+        state: "static",
+        source: "static",
+        modelDependent: false,
+        optionId: "--thinking",
+        values: [{ id: "high", name: "high" }],
+        default: null,
+        detail: "",
+      }),
+    );
+    await session.saveSettings("pi.exe", [], "pi", "", "high", []);
+    assert.equal(calls.at(-1).settings.reasoning, "high");
+    assert.deepEqual(calls.at(-1).settings.config, []);
+
+    // Before capabilities load, keep the values and let the backend validate
+    // instead of silently dropping a saved reasoning or ACP config.
+    await session.saveSettings("agent.exe", [], "custom-acp", "", "high", [
+      { optionId: "thought_level", value: "high" },
+    ]);
+    assert.equal(calls.at(-1).settings.reasoning, "high");
     assert.deepEqual(calls.at(-1).settings.config, [
       { optionId: "thought_level", value: "high" },
     ]);

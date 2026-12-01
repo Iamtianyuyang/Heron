@@ -98,6 +98,9 @@ pub struct AgentConfigOptionView {
 pub struct AgentRuntimeView {
     pub runtime: String,
     pub name: String,
+    /// Launch flags the backend appends itself; the settings UI shows them so
+    /// the definition has a single source of truth.
+    pub flags: Vec<String>,
     pub model: AgentCapabilityView,
     pub reasoning: AgentReasoningView,
     pub tools: AgentCapabilityView,
@@ -149,6 +152,11 @@ pub fn list_runtime_capabilities() -> Vec<AgentRuntimeView> {
             AgentRuntimeView {
                 runtime: definition.id.to_string(),
                 name: definition.name.to_string(),
+                flags: definition
+                    .flags
+                    .iter()
+                    .map(|flag| flag.to_string())
+                    .collect(),
                 model: AgentCapabilityView {
                     state: capabilities.model.state.as_str().to_string(),
                     detail: capabilities.model.detail.to_string(),
