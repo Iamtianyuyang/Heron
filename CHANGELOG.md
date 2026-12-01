@@ -3,6 +3,22 @@
 Heron uses `0.0.<build>` versions. Installer artifacts for each version are kept
 under `dist/releases/<version>/` so the previous stable build remains available.
 
+## 0.0.63 — 2026-12-01
+
+- Preserve a saved ACP reasoning value when Agent settings are reopened. The
+  value for the advertised option now takes precedence over the temporary
+  discovery session's current value; the discovery default is used only when no
+  saved value exists, and the saved value is validated against the new options.
+- Keep saved ACP options through a failed or empty catalog and block saving
+  until discovery succeeds, instead of overwriting them with an empty config.
+  Failed runtime settings reads keep the previous values and expose a retry.
+- Ignore stale runtime settings responses so a late result from another runtime
+  cannot replace the current dialog state.
+- Add regression coverage for rediscovery, failed reads, compatible model
+  changes, and the real settings dialog. The Windows debug window was exercised
+  with a fake ACP agent: a saved `high` value survived discovery and model
+  changes, and a failed discovery kept saving disabled until retry.
+
 ## 0.0.62 — 2026-12-01
 
 - Add bidirectional selection menus. A code selection exposes copy, copy with
