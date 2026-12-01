@@ -17,7 +17,15 @@ under `dist/releases/<version>/` so the previous stable build remains available.
   复制代码位置 remain available.
 - Verify the action in a real Windows WebView2 window with the matching debug
   backend: the menu copies `code/ddpm.py:L1-L1` to the system clipboard, and
-  Shift+F10 opens the same action. Linux desktop verification is not claimed.
+  Shift+F10 opens the same action.
+- Verify the packaged 0.0.59 build: the NSIS installer was silently installed
+  and its sidecar inspected; because other running instances owned the
+  single-instance lock, the UI run used an otherwise identical verifier build
+  with a different identifier and completed a validated 20-step DDPM experiment.
+  Linux deb and AppImage launched under Xvfb with CJK fonts and copied
+  `code/ddpm.py:L6-L6`; the AppImage also completed a validated 20-step run.
+  The MSI was built and payload-checked, but elevated installation was not
+  exercised.
 
 ## 0.0.58 — 2026-12-01
 
