@@ -1,4 +1,5 @@
 import { mount } from "@vue/test-utils";
+import { nextTick, ref } from "vue";
 import { beforeEach, expect, it, vi } from "vitest";
 import SourceEditor from "../SourceEditor.vue";
 import { BridgeKey } from "../../lib/bridge";
@@ -174,6 +175,23 @@ it("ignores completion after the workspace selects A → B → A before the file
   finish();
   await pending;
   await wrapper.vm.$nextTick();
+  expect(wrapper.find('[role="status"]').exists()).toBe(false);
+  wrapper.unmount();
+});
+
+it("keeps successful copy feedback through unrelated context changes and clears it on path change", async () => {
+  const generation = ref(1);
+  const wrapper = mount(SourceEditor, {
+    props: { path: "code/a.py", content: "a", openPaths: ["code/a.py", "code/b.py"], projectRoot: "first", copyContextGeneration: () => generation.value },
+    global: { provide: { [BridgeKey as symbol]: { copyText: vi.fn().mockResolvedValue(undefined) } } },
+  });
+  await fake.getAction()!.run();
+  await nextTick();
+  expect(wrapper.get('[role="status"]').text()).toBe("已复制代码位置。");
+  generation.value++;
+  await nextTick();
+  expect(wrapper.get('[role="status"]').text()).toBe("已复制代码位置。");
+  await wrapper.setProps({ path: "code/b.py", content: "b" });
   expect(wrapper.find('[role="status"]').exists()).toBe(false);
   wrapper.unmount();
 });

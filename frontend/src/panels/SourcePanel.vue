@@ -212,6 +212,10 @@ function getCopyContextGeneration(): number {
   return copyContextGeneration.value;
 }
 
+function getCopyContextIdentity(): readonly [string | undefined, string | null] {
+  return [workspace.state.project?.root, workspace.state.selectedPath];
+}
+
 function canCopyLocation(path: string, root: string): boolean {
   const state = workspace.state;
   return state.project?.root === root && state.selectedPath === path &&
@@ -468,6 +472,7 @@ onBeforeUnmount(() => {
                 :project-root="workspace.state.project?.root ?? ''"
                 :can-copy-location="canCopyLocation"
                 :copy-context-generation="getCopyContextGeneration"
+                :copy-context-identity="getCopyContextIdentity"
                 :marks="codeMarks"
                 :reveal-target="props.revealTarget"
                 @line="workspace.setActiveLine"

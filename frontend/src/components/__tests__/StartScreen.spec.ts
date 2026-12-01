@@ -27,6 +27,13 @@ describe("StartScreen project creation", () => {
     ).toBeDefined();
   });
 
+  it("describes read-only source and where run records and links are stored", () => {
+    const wrapper = mount(StartScreen, { props });
+    expect(wrapper.get(".start-note").text()).toBe(
+      "源码目前以只读方式打开；实验运行记录保存在应用数据目录；理论关联保存在项目的 theory/links.yaml。",
+    );
+  });
+
   it("emits import for an existing folder", async () => {
     const wrapper = mount(StartScreen, { props });
     await wrapper.get(".start-import").trigger("click");
