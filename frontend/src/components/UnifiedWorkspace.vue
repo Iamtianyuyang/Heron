@@ -32,7 +32,7 @@ import SourcePanel from "../panels/SourcePanel.vue";
 import TheoryPanel from "../panels/TheoryPanel.vue";
 
 const RAIL_WIDTH = 24;
-const HINT_STORAGE_KEY = "heron.unified-hint.v1";
+const HINT_STORAGE_KEY = "heron.unified-workspace-hint";
 
 const workspace = inject(WorkspaceKey)!;
 const bridge = inject(BridgeKey)!;
@@ -757,7 +757,6 @@ onMounted(() => {
   }
   try {
     if (window.localStorage.getItem(HINT_STORAGE_KEY) !== "1") {
-      window.localStorage.setItem(HINT_STORAGE_KEY, "1");
       openFirstUseHint();
     }
   } catch {

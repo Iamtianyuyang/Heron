@@ -145,7 +145,7 @@ the strip button and the toolbar (`收起/展开理论`, `收起/展开代码`) 
 Arrow keys resize by three points, Home/End/Enter collapse, and double-click
 resets. Ratio and collapse state stay per project and work mode. An inline
 first-use hint explains drag, edge-collapse, and toolbar restore; it is
-dismissible, stored under `heron.unified-hint.v1`, and can be reopened with the
+dismissible, stored under `heron.unified-workspace-hint`, and can be reopened with the
 toolbar help button.
 
 The rail is the only channel for lines. `connectorGeometry.ts` picks the region

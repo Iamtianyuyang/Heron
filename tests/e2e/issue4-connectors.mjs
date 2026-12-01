@@ -80,7 +80,7 @@ export default async function run({ page, setViewport, shot, sleep }) {
   assert.ok(shots, "Set HERON_E2E_SHOTS");
   mkdirSync(shots, { recursive: true });
 
-  await page.evaluate(() => localStorage.removeItem("heron.unified-hint.v1"));
+  await page.evaluate(() => localStorage.removeItem("heron.unified-workspace-hint"));
   await page.reload();
   await sleep(500);
 
