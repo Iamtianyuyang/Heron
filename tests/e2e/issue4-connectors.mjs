@@ -1,0 +1,219 @@
+import assert from "node:assert/strict";
+import { mkdirSync } from "node:fs";
+
+async function measure(page) {
+  return page.evaluate(() => {
+    const box = (element) => {
+      const rect = element.getBoundingClientRect();
+      return {
+        left: rect.left,
+        top: rect.top,
+        right: rect.right,
+        bottom: rect.bottom,
+        width: rect.width,
+        height: rect.height,
+      };
+    };
+    const panes = document.querySelector(".unified-panes");
+    const theory = document.querySelector("#unified-theory-pane");
+    const code = document.querySelector("#unified-code-pane");
+    const paths = [...document.querySelectorAll(".unified-connectors path")].map((path) => {
+      const numbers = (path.getAttribute("d") ?? "").match(/-?\d+(?:\.\d+)?/g)?.map(Number) ?? [];
+      return {
+        d: path.getAttribute("d"),
+        first: [numbers[0], numbers[1]],
+        last: [numbers[numbers.length - 2], numbers[numbers.length - 1]],
+      };
+    });
+    return {
+      panes: panes ? box(panes) : null,
+      theory: theory ? box(theory) : null,
+      code: code ? box(code) : null,
+      paths,
+      hints: [...document.querySelectorAll(".unified-edge-hint")].map((hint) => hint.getAttribute("aria-label")),
+      divider: document.querySelector('.unified-panes [role="separator"]')?.getAttribute("aria-valuenow") ?? null,
+    };
+  });
+}
+
+function assertPathsInsideRail(state, label) {
+  assert.ok(state.panes && state.theory && state.code, `${label}: panes must be measurable`);
+  assert.ok(state.paths.length > 0, `${label}: expected at least one connector line`);
+  const theoryEdge = state.theory.right - state.panes.left;
+  const codeEdge = state.code.left - state.panes.left;
+  for (const path of state.paths) {
+    assert.ok(path.first[0] <= theoryEdge, `${label}: ${path.d} starts right of the theory edge`);
+    assert.ok(path.first[0] >= theoryEdge - 24, `${label}: ${path.d} starts outside the theory gutter`);
+    const middle = path.d.match(/C ([\d.]+) [\d.]+ ([\d.]+)/);
+    assert.ok(middle, `${label}: ${path.d} has no bezier control points`);
+    for (const control of [Number(middle[1]), Number(middle[2])]) {
+      assert.ok(control >= theoryEdge && control <= codeEdge, `${label}: ${path.d} control leaves the rail`);
+    }
+    assert.ok(path.last[0] >= codeEdge, `${label}: ${path.d} ends before the code edge`);
+    assert.ok(path.last[0] <= state.code.right - state.panes.left, `${label}: ${path.d} ends outside code`);
+    assert.ok(path.first[1] >= 0 && path.first[1] <= state.panes.height, `${label}: theory anchor outside height`);
+    assert.ok(path.last[1] >= 0 && path.last[1] <= state.panes.height, `${label}: code anchor outside height`);
+  }
+}
+
+async function dragCodeScrollbar(page, sleep, target) {
+  const track = await page.locator("#unified-code-pane .scrollbar.vertical").boundingBox();
+  const slider = await page.locator("#unified-code-pane .scrollbar.vertical .slider").boundingBox();
+  assert.ok(track && slider, "code scrollbar must be draggable");
+  const x = slider.x + slider.width / 2;
+  const from = slider.y + slider.height / 2;
+  const to = target === "bottom"
+    ? track.y + track.height - slider.height / 2
+    : target === "top"
+      ? track.y + slider.height / 2
+      : track.y + 100 + slider.height / 2;
+  await page.mouse.move(x, from);
+  await page.mouse.down();
+  await page.mouse.move(x, to, { steps: 14 });
+  await page.mouse.up();
+  await sleep(600);
+}
+
+export default async function run({ page, setViewport, shot, sleep }) {
+  assert.equal(process.env.HERON_E2E_ISOLATED, "1", "Use an isolated project and application data directory");
+  const shots = process.env.HERON_E2E_SHOTS;
+  assert.ok(shots, "Set HERON_E2E_SHOTS");
+  mkdirSync(shots, { recursive: true });
+
+  await page.evaluate(() => localStorage.removeItem("heron.unified-workspace-hint"));
+  await page.reload();
+  await sleep(500);
+
+  const recent = page.locator(".start-screen .recent-row").first();
+  const workspace = page.locator(".unified-workspace");
+  await recent.or(workspace).waitFor({ timeout: 30000 });
+  if (await recent.isVisible()) await recent.click();
+  await workspace.waitFor();
+  await setViewport(1280, 800);
+  await sleep(500);
+
+  const theoryMode = page.getByRole("button", { name: "理论", exact: true });
+  if ((await theoryMode.getAttribute("aria-pressed")) !== "true") await theoryMode.click();
+
+  const expandCode = page.getByRole("button", { name: "在分栏工具栏展开代码窗格" });
+  const expandTheory = page.getByRole("button", { name: "在分栏工具栏展开理论窗格" });
+  if (await expandCode.count()) await expandCode.click();
+  if (await expandTheory.count()) await expandTheory.click();
+
+  const codeRow = page.locator('.explorer-row[data-path="code/ddpm.py"]');
+  if (!(await codeRow.count())) {
+    await page.locator('.explorer-row[data-path="code"]').click();
+    await sleep(250);
+  }
+  await codeRow.click();
+  const theoryRow = page.locator('.explorer-row[data-path="theory/ddpm.md"]');
+  if (await theoryRow.count()) await theoryRow.click();
+  await sleep(500);
+
+  const sourcePath = await page.locator("#unified-code-pane .source-path-text").innerText();
+  assert.match(sourcePath, /ddpm\.py/, `selected code file is ${sourcePath}`);
+
+  await dragCodeScrollbar(page, sleep, "top");
+  await dragCodeScrollbar(page, sleep, "link");
+  await sleep(400);
+
+  await page.waitForFunction(
+    () => document.querySelectorAll(".unified-connectors path").length >= 2,
+    undefined,
+    { timeout: 15000 },
+  );
+  const initial = await measure(page);
+  assertPathsInsideRail(initial, "1280x800");
+  assert.ok(await page.locator(".unified-hint").isVisible(), "first-use hint must be visible on first visit");
+  await shot(`${shots}/issue4-first-use-1280.png`);
+  await page.getByRole("button", { name: "关闭分栏使用提示" }).click();
+  await sleep(250);
+  assert.equal(await page.locator(".unified-hint").count(), 0, "hint dismisses");
+  await shot(`${shots}/issue4-connectors-1280.png`);
+
+  for (const [width, height] of [[1440, 900], [1920, 1080]]) {
+    await setViewport(width, height);
+    await sleep(500);
+    const state = await measure(page);
+    assertPathsInsideRail(state, `${width}x${height}`);
+    await shot(`${shots}/issue4-connectors-${width}.png`);
+  }
+
+  await setViewport(1440, 900);
+  await sleep(400);
+  const divider = page.locator('.unified-panes [role="separator"]');
+  await divider.dblclick();
+  await sleep(300);
+  const before = await measure(page);
+  const box = await divider.boundingBox();
+  assert.ok(box, "divider must be draggable");
+  const y = box.y + box.height * 0.5;
+  await page.mouse.move(box.x + box.width / 2, y);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width / 2 - 110, y, { steps: 14 });
+  await page.mouse.up();
+  await sleep(450);
+  const after = await measure(page);
+  assert.ok(Number(after.divider) < Number(before.divider) - 5, "splitter drag moves the ratio");
+  assert.ok(after.theory.width < before.theory.width - 60, "theory pane narrows by drag");
+  assertPathsInsideRail(after, "after splitter drag");
+  await shot(`${shots}/issue4-split-drag-1440.png`);
+
+  const dragged = await divider.boundingBox();
+  const panes = await page.locator(".unified-panes").boundingBox();
+  assert.ok(dragged && panes);
+  await page.mouse.move(dragged.x + dragged.width / 2, y);
+  await page.mouse.down();
+  await page.mouse.move(panes.x + 1, y, { steps: 12 });
+  await page.mouse.up();
+  await sleep(500);
+  assert.equal(await page.locator("#unified-theory-pane").isVisible(), false, "drag to the edge collapses theory");
+  assert.equal(await page.locator(".unified-connectors").count(), 0, "collapsed pane hides connectors");
+  await shot(`${shots}/issue4-collapsed-theory-1440.png`);
+  await page.getByRole("button", { name: "在分栏工具栏展开理论窗格" }).click();
+  await sleep(500);
+  assertPathsInsideRail(await measure(page), "after toolbar restore");
+
+  await page.getByRole("button", { name: "收起代码窗格" }).click();
+  await sleep(400);
+  assert.equal(await page.locator("#unified-code-pane").isVisible(), false, "toolbar collapses code");
+  assert.equal(await page.locator(".unified-connectors").count(), 0, "collapsed code hides connectors");
+  await shot(`${shots}/issue4-collapsed-code-1440.png`);
+  await page.getByRole("button", { name: "展开代码窗格", exact: true }).click();
+  await sleep(500);
+  assertPathsInsideRail(await measure(page), "after strip restore");
+
+  await dragCodeScrollbar(page, sleep, "bottom");
+  const offscreen = await measure(page);
+  assert.equal(offscreen.paths.length, 0, "offscreen code endpoint hides its line");
+  assert.ok(offscreen.hints.length > 0, "offscreen endpoint shows an edge hint");
+  await shot(`${shots}/issue4-code-offscreen-1440.png`);
+  await page.locator(".unified-edge-hint").first().click();
+  await sleep(700);
+  assertPathsInsideRail(await measure(page), "after code edge hint");
+  await shot(`${shots}/issue4-code-hint-restored-1440.png`);
+
+  await setViewport(1280, 800);
+  await sleep(500);
+  const reader = page.locator("#unified-theory-pane .theory-scroll");
+  const beforeScroll = await measure(page);
+  await reader.evaluate((element) => {
+    element.scrollTop = 0;
+  });
+  let scrolled = 0;
+  for (let attempt = 0; attempt < 3 && scrolled === 0; attempt += 1) {
+    await reader.hover();
+    await page.mouse.wheel(0, 220);
+    await sleep(400);
+    scrolled = await reader.evaluate((element) => element.scrollTop);
+  }
+  const afterScroll = await measure(page);
+  assert.ok(scrolled > 0, "theory pane scrolls under real wheel input");
+  if (beforeScroll.paths.length && afterScroll.paths.length) {
+    assert.notEqual(
+      Math.round(afterScroll.paths[0].first[1]),
+      Math.round(beforeScroll.paths[0].first[1]),
+      "theory scroll moves connector anchors",
+    );
+  }
+}

@@ -8,6 +8,7 @@ const fake = vi.hoisted(() => {
     return {
       content,
       getValue() { return this.content; },
+      getLineCount() { return this.content.split("\n").length; },
       setValue(value: string) {
         this.content = value;
         state.marks = [];
@@ -33,6 +34,11 @@ const fake = vi.hoisted(() => {
     restoreViewState: () => {},
     getSelection: () => null,
     onDidChangeCursorSelection: () => {},
+    onDidScrollChange: () => ({ dispose() {} }),
+    onDidLayoutChange: () => ({ dispose() {} }),
+    getScrolledVisiblePosition: () => ({ top: 30, left: 5, height: 22 }),
+    getLayoutInfo: () => ({ height: 500 }),
+    getDomNode: () => document.createElement("div"),
     setPosition: () => {},
     setScrollPosition: () => {},
     dispose: () => {},
@@ -96,5 +102,32 @@ it("reuses one decorations collection across repeated flushes", async () => {
   await wrapper.setProps({ marks: [{ ...marks[0], start: 2, end: 2 }] });
   expect(fake.state.collectionCreations).toBe(1);
   expect(fake.state.marks).toEqual([2]);
+  wrapper.unmount();
+});
+
+it("exposes a viewport line anchor for connector tracking", () => {
+  const wrapper = mount(SourceEditor, { props: {
+    path: "code/a.py", content: "target", openPaths: ["code/a.py"], projectRoot: "fixture",
+    marks: [],
+  } });
+  const api = wrapper.vm as unknown as {
+    getLineAnchor: (line: number) => {
+      top: number;
+      height: number;
+      visible: boolean;
+      side: string | null;
+      viewportTop: number;
+      viewportBottom: number;
+    };
+  };
+  expect(api.getLineAnchor(3)).toEqual({
+    top: 30,
+    left: 5,
+    height: 22,
+    visible: true,
+    side: null,
+    viewportTop: 0,
+    viewportBottom: 0,
+  });
   wrapper.unmount();
 });

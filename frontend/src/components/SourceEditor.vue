@@ -5,6 +5,7 @@ import {
   writeEditorViewMemory,
 } from "../lib/editorSession";
 import type { CodeAnchor, CodeSelection } from "../lib/types";
+import type { LineAnchor } from "../lib/connectorGeometry";
 import { monaco } from "../lib/monaco";
 
 export interface CodeMark {
@@ -27,6 +28,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   line: [line: number];
   selection: [selection: CodeSelection];
+  scroll: [];
 }>();
 
 const host = ref<HTMLDivElement | null>(null);
@@ -240,6 +242,8 @@ function createEditor() {
     },
   });
   editor.onDidChangeCursorSelection(emitSelection);
+  editor.onDidScrollChange(() => emit("scroll"));
+  editor.onDidLayoutChange(() => emit("scroll"));
   applyMarks();
   restoreRememberedView(props.path);
   emitSelection();
@@ -263,6 +267,51 @@ function destroyEditor() {
 
 function relayout() {
   editor?.layout();
+}
+
+/**
+ * Reports where a code line currently sits in the browser viewport. Monaco
+ * keeps returning a position for offscreen lines, so visibility is derived
+ * from the editor layout height here.
+ */
+function getLineAnchor(line: number): LineAnchor | null {
+  if (!editor || !editor.getModel()) {
+    return null;
+  }
+  const node = editor.getDomNode();
+  if (!node) {
+    return null;
+  }
+  const model = editor.getModel()!;
+  const lineNumber = Math.min(
+    Math.max(1, Math.round(line)),
+    model.getLineCount(),
+  );
+  const position = editor.getScrolledVisiblePosition({
+    lineNumber,
+    column: 1,
+  });
+  if (!position) {
+    return null;
+  }
+  const rect = node.getBoundingClientRect();
+  const editorHeight = editor.getLayoutInfo().height;
+  const top = position.top;
+  const visible = top + position.height > 0 && top < editorHeight;
+  const side = visible
+    ? null
+    : top + position.height <= 0
+      ? "above"
+      : "below";
+  return {
+    top: rect.top + top,
+    left: position.left,
+    height: position.height,
+    visible,
+    side,
+    viewportTop: rect.top,
+    viewportBottom: rect.bottom,
+  };
 }
 
 function saveCurrentView() {
@@ -320,7 +369,7 @@ onBeforeUnmount(() => {
   destroyEditor();
 });
 
-defineExpose({ relayout });
+defineExpose({ relayout, getLineAnchor });
 </script>
 
 <template>

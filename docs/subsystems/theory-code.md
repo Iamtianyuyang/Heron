@@ -2,8 +2,9 @@
 
 > Status: schema, project storage, quote resolution, manual region/link creation,
 > region strip, code-chip navigation, manual review of stale associations,
-> whole-formula highlighting, and text-PDF reading with selection anchors are
-> implemented (2026-12-01). Code symbol resolution and AI assistance are planned.
+> whole-formula highlighting, text-PDF reading with selection anchors, and the
+> split layout with theory-to-code connector lines are implemented (2026-12-01).
+> Code symbol resolution and AI assistance are planned.
 
 ## Responsibilities
 
@@ -74,6 +75,9 @@ validation instead of being repaired.
 - Existing Markdown link reader: [`markdown.ts`](../../frontend/src/lib/markdown.ts), [`TheoryPanel.vue`](../../frontend/src/panels/TheoryPanel.vue).
 - PDF reader: [`PdfReader.vue`](../../frontend/src/components/PdfReader.vue), binary project file read in [`project.rs`](../../src-tauri/src/commands/project.rs) (`read_project_binary_file`: PDFs up to 64 MiB and png/jpg/webp images up to 20 MiB, base64 over IPC).
 - Region marking shared by both readers: [`theoryMarks.ts`](../../frontend/src/lib/theoryMarks.ts) (resolves quote anchors; wraps `.theory-region-mark` spans for prose and decorates the existing `.katex` root with `.theory-formula-mark` for formulas; tone comes from `regionTone` in [`regionColors.ts`](../../frontend/src/lib/regionColors.ts)).
+- Split layout, toolbar, first-use hint, and connector overlay: [`UnifiedWorkspace.vue`](../../frontend/src/components/UnifiedWorkspace.vue); pure anchor and curve planning in [`connectorGeometry.ts`](../../frontend/src/lib/connectorGeometry.ts).
+- Code line geometry for connectors: `getLineAnchor` in [`SourceEditor.vue`](../../frontend/src/components/SourceEditor.vue), forwarded by [`SourcePanel.vue`](../../frontend/src/panels/SourcePanel.vue).
+- Regression tests: [`connectorGeometry.spec.ts`](../../frontend/src/lib/__tests__/connectorGeometry.spec.ts), [`UnifiedWorkspace.connectors.spec.ts`](../../frontend/src/components/__tests__/UnifiedWorkspace.connectors.spec.ts), and the real-window [`issue4-connectors.mjs`](../../tests/e2e/issue4-connectors.mjs).
 
 ## Baselines
 
@@ -130,6 +134,47 @@ Both panes follow each other, with the active mode choosing the master:
 
 Follow state is per-session, not stored. Region marks are read from the
 rendered DOM, so the same logic covers Markdown and PDF pages.
+
+## Split layout and connector lines
+
+The unified workspace (`UnifiedWorkspace.vue`) is one grid:
+`theory | 24px connector rail | code`. Each pane keeps its own scroll view, the
+7px splitter sits centered in the rail, and dragging it uses pointer capture.
+Releasing below 10% or above 90% collapses that side into a 32px labelled strip;
+the strip button and the toolbar (`收起/展开理论`, `收起/展开代码`) restore it.
+Arrow keys resize by three points, Home/End/Enter collapse, and double-click
+resets. Ratio and collapse state stay per project and work mode. An inline
+first-use hint explains drag, edge-collapse, and toolbar restore; it is
+dismissible, stored under `heron.unified-workspace-hint`, and can be reopened with the
+toolbar help button.
+
+The rail is the only channel for lines. `connectorGeometry.ts` picks the region
+fragment nearest the theory viewport center and anchors it in the theory pane's
+20px right gutter (a fragment that already reaches the gutter keeps its own
+right edge), so a curve never crosses prose or a formula. The code anchor is the
+first glyph column of the link's start line, measured through Monaco
+(`SourceEditor.getLineAnchor`). Curves are cubic Bezier segments whose control
+points stay inside the rail. One path is drawn per link, so a region linked to
+several code ranges gets several paths, and a link to another file becomes one
+aggregated file hint instead of a fake line.
+
+A line renders only when both endpoints are inside their scroll viewports.
+Otherwise a round edge hint sits at the top or bottom of the rail, with an
+up/down chevron and the region tone; its title and accessible name name the
+region, direction, and code target. Clicking a theory hint dispatches
+`heron-focus-region`; clicking a code hint selects the file and reveals the
+line. The overlay SVG is `aria-hidden` and `pointer-events: none`, and no
+decorations are added to Monaco or the theory document. Lines refresh on either
+pane's scroll, window resize, splitter drag, collapse or restore, document or
+tab switches, link changes, and theory mark mutations, coalesced in one
+`requestAnimationFrame`. Hovering a region mark or placing the cursor inside a
+linked range strengthens that region's lines.
+
+Only the current theory document and current code file participate; muted links
+and links whose snippet no longer resolves are excluded. With both side panels
+open at 1280px the center panes are narrower than `MIN_THEORY_WIDTH` and
+`MIN_CODE_WIDTH`, so wide formulas and long code lines rely on each pane's
+horizontal scrolling rather than being wrapped.
 
 ## Creating from a selection
 
