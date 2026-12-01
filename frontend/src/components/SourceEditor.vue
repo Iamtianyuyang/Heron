@@ -34,6 +34,7 @@ const emit = defineEmits<{
   line: [line: number];
   selection: [selection: CodeSelection];
   scroll: [];
+  contextmenu: [position: { x: number; y: number }];
 }>();
 
 const bridge = inject(BridgeKey, null);
@@ -240,7 +241,7 @@ function createEditor() {
     hideCursorInOverviewRuler: true,
     stickyScroll: { enabled: false },
     smoothScrolling: false,
-    contextmenu: true,
+    contextmenu: false,
     fontFamily:
       '"JetBrains Mono", Consolas, "SFMono-Regular", "Cascadia Mono", "Courier New", monospace',
     fontSize: 13,
@@ -250,6 +251,25 @@ function createEditor() {
       verticalScrollbarSize: 10,
       horizontalScrollbarSize: 10,
     },
+  });
+  editor.onContextMenu((event) => {
+    event.event.preventDefault();
+    const selection = editor?.getSelection();
+    if (selection && !selection.isEmpty()) {
+      emit("selection", { path: currentPath!, startLine: selection.startLineNumber, endLine: selection.endLineNumber, text: editor!.getModel()!.getValueInRange(selection) });
+      emit("contextmenu", { x: event.event.posx, y: event.event.posy });
+    }
+  });
+  editor.onKeyDown((event) => {
+    if (event.browserEvent.key !== "F10" || !event.browserEvent.shiftKey) return;
+    const selection = editor?.getSelection();
+    if (!selection || selection.isEmpty()) return;
+    const position = editor?.getScrolledVisiblePosition(selection.getPosition());
+    if (!position) return;
+    event.preventDefault();
+    emit("selection", { path: currentPath!, startLine: selection.startLineNumber, endLine: selection.endLineNumber, text: editor!.getModel()!.getValueInRange(selection) });
+    const bounds = host.value?.getBoundingClientRect();
+    emit("contextmenu", { x: (bounds?.left ?? 0) + position.left + 8, y: (bounds?.top ?? 0) + position.top + position.height });
   });
   copyLocationAction = editor.addAction({
     id: "heron.copyCodeLocation",

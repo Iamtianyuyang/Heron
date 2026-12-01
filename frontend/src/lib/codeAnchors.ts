@@ -1,4 +1,26 @@
-import type { CodeAnchor } from "./types";
+import type { CodeAnchor, CodeSelection } from "./types";
+import { quoteHash } from "./theoryAnchors";
+
+function utf8Slice(text: string, maxBytes: number): string {
+  const bytes = new TextEncoder().encode(text);
+  if (bytes.length <= maxBytes) return text;
+  let end = maxBytes;
+  while (end > 0 && (bytes[end] & 0xc0) === 0x80) end--;
+  return new TextDecoder().decode(bytes.slice(0, end));
+}
+
+export async function codeAnchorFromSelection(selection: CodeSelection): Promise<CodeAnchor> {
+  const text = selection.text.trim();
+  return {
+    path: selection.path,
+    symbol: null,
+    language: null,
+    start: selection.startLine,
+    end: selection.endLine,
+    snippet: utf8Slice(text, 4000),
+    hash: await quoteHash(text),
+  };
+}
 
 export interface ResolvedCodeRange {
   start: number;

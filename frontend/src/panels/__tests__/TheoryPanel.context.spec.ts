@@ -40,7 +40,7 @@ function makeView(options: { region?: boolean; muted?: boolean } = {}) {
   return {
     file: {
       regions: options.region ? [region()] : [],
-      links: options.muted ? [link(true)] : [],
+        links: options.muted !== undefined ? [link(options.muted)] : [],
       evidence: [],
     },
     hash: "hash-a",
@@ -53,6 +53,7 @@ interface MountOptions {
   view?: ReturnType<typeof makeView>;
   codeSelection?: { path: string; startLine: number; endLine: number; text: string } | null;
   agent?: boolean;
+  markdown?: string;
 }
 
 function mountPanel(options: MountOptions = {}) {
@@ -62,7 +63,7 @@ function mountPanel(options: MountOptions = {}) {
     theoryPath: options.pdf ? "theory/a.pdf" : "theory/a.md",
     theoryFile: options.pdf
       ? null
-      : { path: "theory/a.md", content: "# Theory\n\nThe target passage is selected." },
+      : { path: "theory/a.md", content: options.markdown ?? "# Theory\n\nThe target passage is selected." },
     theoryBinary: options.pdf ? { path: "theory/a.pdf", base64: "" } : null,
     theoryLoading: false,
     theoryError: null,
@@ -77,7 +78,9 @@ function mountPanel(options: MountOptions = {}) {
   });
   const navigation = { openCode: vi.fn(), codeJump: { value: null } };
   const agent = {
-    state: reactive({ running: false, prompt: "", messages: [] as { role: string; text: string }[] }),
+    state: reactive({ running: false, prompt: "", settings: { agentProgram: "codex" }, messages: [] as { role: string; text: string }[] }),
+    configured: { value: true },
+    openSettings: vi.fn(),
     send: vi.fn().mockResolvedValue(undefined),
   };
   const bridge = {
@@ -277,6 +280,47 @@ it("opens the selection menu with Shift+F10 and restores focus on Escape", async
   await settle();
   expect(document.querySelector('[role="menu"]')).toBeNull();
   expect(document.activeElement).toBe(scroll);
+});
+
+it("copies LaTeX only for a complete formula selection", async () => {
+  const { wrapper, bridge } = mountPanel({ markdown: "Before $x^2 + y^2$ after" });
+  await settle();
+  const math = wrapper.get(".math-inline").element;
+  const range = document.createRange();
+  range.selectNodeContents(math);
+  const selection = window.getSelection();
+  selection?.removeAllRanges();
+  selection?.addRange(range);
+  Object.defineProperty(range, "getBoundingClientRect", { value: () => new DOMRect(40, 50, 120, 20) });
+  await openContextMenu(math as HTMLElement);
+  itemByLabel("复制公式 LaTeX").click();
+  await settle();
+  expect(bridge.copyText).toHaveBeenCalledWith("x^2 + y^2");
+});
+
+it("shows existing association actions and sends exact selection context to a configured Agent", async () => {
+  const { wrapper, agent } = mountPanel({ view: makeView({ region: true, muted: false }), agent: true });
+  await settle();
+  const target = selectText(wrapper, ".doc-markdown", "Theory");
+  await openContextMenu(target);
+  expect(labels()).toEqual(["复制", "查找关联代码", "打开关联代码", "编辑关联", "建区域", "关联代码", "AI 解读与代码对照", "发送至 Agent"]);
+  itemByLabel("AI 解读与代码对照").click();
+  await settle();
+  expect(agent.send).toHaveBeenCalledOnce();
+  expect(agent.state.prompt).toContain("Theory");
+  expect(agent.state.prompt).toContain("code/a.py");
+});
+
+it("opens Agent settings instead of sending when the Agent is unconfigured", async () => {
+  const { wrapper, agent } = mountPanel({ agent: true });
+  agent.configured.value = false;
+  await settle();
+  const target = selectText(wrapper, ".doc-markdown", "target passage");
+  await openContextMenu(target);
+  itemByLabel("AI 解读与代码对照").click();
+  await settle();
+  expect(agent.openSettings).toHaveBeenCalledOnce();
+  expect(agent.send).not.toHaveBeenCalled();
 });
 
 it("opens a review-row menu and requires confirmation before deleting", async () => {
