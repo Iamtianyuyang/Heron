@@ -4,7 +4,7 @@
 
 ## Platform
 
-Windows and Linux desktop applications built with Tauri. Windows renders the frontend through WebView2; Linux uses WebKitGTK. Windows is the current validation machine; Linux still requires a real packaged-build and desktop validation.
+Windows and Linux desktop applications built with Tauri. Windows renders the frontend through WebView2; Linux uses WebKitGTK. Both platforms have been run as packaged desktop builds; the Windows MSI has not been installed per-machine in the current validation environment.
 
 ## Stack
 
@@ -16,7 +16,7 @@ Individual researchers and engineers who read scientific code, reproduce papers,
 
 ## Product Purpose
 
-Heron is a local-first desktop research workspace for reading scientific code beside the theory that explains it. It opens a project folder, renders Markdown theory and text PDFs next to read-only source, and lets the user create explicit, project-owned associations between rendered theory passages and code ranges. Local coding agents can answer questions and draft associations; only user confirmation writes project data. The backend records plugin-run provenance, but project experiment execution is not yet connected to the desktop UI.
+Heron is a local-first desktop research workspace for reading scientific code beside the theory that explains it. It opens a project folder, renders Markdown theory and text PDFs next to read-only source, and lets the user create explicit, project-owned associations between rendered theory passages and code ranges. Local coding agents can answer questions and draft associations; only user confirmation writes project data. The backend also records and executes project-scoped experiments from `experiments/experiment.yaml`, with parameters, bounded logs, validation, artifacts, and process cleanup.
 
 ## Positioning
 
@@ -27,7 +27,7 @@ The durable difference is that associations are project data, not UI state: quot
 - A project is a real folder with a fixed top-level layout: `project.yaml`, `code/`, `papers/`, `theory/`, `experiments/`, `research/`, plus `data/`. Imported content keeps its own internal structure.
 - An existing folder can be opened, a plain folder can be imported in place by adding `project.yaml`, and a new project can be scaffolded. Remote-repository cloning is not implemented. Heron never reads or stores repository passwords.
 - Papers are text PDFs with selection support; scanned PDFs can be viewed, and linking inside them requires OCR, which is not implemented.
-- Experiment files under `experiments/` can be browsed in the Experiments surface. Project-scoped experiment execution, parameter schemas, run history, and artifact previews are not connected; the backend plugin Runner protocol is implemented separately.
+- Experiment files under `experiments/` can be browsed in the Experiments surface. A project experiment declares its Runner, parameter schema, outputs, and validation in `experiments/experiment.yaml`; one project run can be active at a time. Run records, logs, metrics, and registered artifacts are project-scoped. Multi-experiment scheduling, comparisons, automatic run-to-evidence linking, and artifact previews are not implemented.
 - Coding agents run locally: Codex, Codex app-server, Claude Code, Pi, and ACP runtimes for OpenCode, Kimi, Gemini CLI, Qwen Code, GitHub Copilot CLI, Goose, Factory Droid, Cline, and Cursor CLI, plus a custom ACP entry for any other adapter. Detection is best effort; Heron does not install, log in to, or configure the agent. The user chooses the agent per project, and Heron keeps its conversation history locally.
 - Optional Engram long-term memory is managed from the Coding Agent settings; Engram owns capture, storage, retrieval, and injection.
 - Heron reports Git branch, revision, and dirty state only when the project root is its own repository. It does not initialize, commit, or rewrite repositories.
@@ -39,6 +39,7 @@ The durable difference is that associations are project data, not UI state: quot
 Implemented backend capabilities (Rust crates and Tauri commands):
 
 - Plugin discovery and `plugin.yaml` validation, plugin metadata/source reads, and a run lifecycle with queued/running/succeeded/failed/canceled/interrupted states, cancellation, startup recovery, validation, artifact hashing, and a SQLite provenance store.
+- Project experiment runs declared by `experiments/experiment.yaml`: validated parameters, content-addressed inputs, per-project ownership, one active run, bounded logs and artifacts, metrics/result validation, cancellation, startup recovery, and Windows Job Object/Linux systemd-scope process cleanup.
 - Workspace project backend: open an existing folder, import in place, create a scaffold, read the file tree and UTF-8 text files, read PDF and image binaries, search project text, list recent projects, report Git state, index configured `code_roots`, and hold a per-project write lock.
 - Theory registry backend: validate, load, atomically save, and conflict-check `theory/links.yaml`, including regions, links, evidence, colors, and schema upgrades.
 - Local coding-agent discovery and unified sessions across the runtimes listed above, with fixed-message probes, model discovery, a permission broker, cancellation, Pi session continuity, and Pi file-change snapshots for diff display.
@@ -56,13 +57,13 @@ Implemented desktop frontend:
 - Global project search across file paths, theory regions, and file contents, with code hits opening at their line.
 - An algorithm surface derived from Python files under `code_roots`, top-level functions and class methods, and `Theory:`/`Validation:` docstring references, with local filtering and static reference status.
 - A Coding Agent panel with runtime/model selection, connection states, permission choices, streamed replies, tool cards, read-only Monaco diffs, per-project history, detected-agent suggestions, settings, and Engram memory controls.
-- An Experiments surface with experiment tabs and placeholders for parameters, execution control, run history, logs, and artifacts. Its project-run adapter currently reports that the required backend commands are missing, so the page shows a blocker instead of inventing runs.
+- An Experiments surface with experiment tabs, the manifest's parameter schema, execution control, project-scoped run history, bounded logs, validation, metrics, and artifact paths. The adapter uses the real backend commands; missing manifests or invalid configurations show a blocker instead of invented runs.
 
 Backend-only or not connected in the desktop UI:
 
 - Plugin browsing, plugin parameter forms, plugin-run history, and plugin artifact export have backend commands but no desktop UI.
 - Skills/MCP market search and skill installation have a backend sidecar but no dedicated frontend surface.
-- Project-scoped experiment run commands are absent. The output drawer therefore has no real project run feed, and the Experiments page cannot start a run.
+- Project experiment execution is implemented; multi-experiment scheduling, automatic run-to-evidence linking, and artifact previews remain absent.
 - ACP tool cards receive notices and diffs but not adapter tool parameters, outputs, or structured success/failure details.
 - Experiment artifacts can be attached to a link as a manual evidence path; automatic run-to-evidence linking does not exist.
 
@@ -82,8 +83,8 @@ The frontend is a light, paper-like desktop research IDE: white panels, a pale c
 
 ## Evidence on Hand
 
-- `examples/ddpm-2d`: a working NumPy DDPM 2D research project following the fixed layout; the example experiment takes about 10 seconds on CPU and is explicitly not a reproduction of published results.
-- Real desktop checks for the workspace, theory/PDF reading, associations, review/export, and live Agent runtimes are recorded in [the subsystem references](subsystems/README.md). Windows is the current validation machine; Linux still needs a real packaged-build check.
+- `examples/ddpm-2d`: a working NumPy DDPM 2D research project following the fixed layout; its `experiments/experiment.yaml` and Runner are exercised by the project-run tests and real desktop runs.
+- Real desktop checks for the workspace, theory/PDF reading, associations, review/export, project experiment runs, and live Agent runtimes are recorded in [the subsystem references](subsystems/README.md). Windows and Linux packaged builds have both been launched; the Windows MSI remains payload-checked only.
 - `docs/plugin-spec.md` defines the plugin protocol. There are tests for link storage and anchoring, PDF bookmarks and zoom, agent transcripts and runtimes, and the algorithm index.
 - Agent sessions have been exercised with real local runtimes; runtime availability still depends on what is installed and configured on the user's machine.
 - There are no customers, marketing benchmarks, or release claims. Missing capabilities are labeled in the interface and in this document.

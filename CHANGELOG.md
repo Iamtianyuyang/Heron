@@ -3,6 +3,24 @@
 Heron uses `0.0.<build>` versions. Installer artifacts for each version are kept
 under `dist/releases/<version>/` so the previous stable build remains available.
 
+## 0.0.54 — 2026-12-01
+
+- Run project experiments declared by `experiments/experiment.yaml` from the
+  Experiments surface: validated parameters, content-addressed inputs,
+  project-scoped history, bounded logs, validation, metrics, and hashed
+  artifacts.
+- Enforce one active project run and refuse project switch or close until
+  process cleanup is confirmed. Keep recovery markers outside the project so a
+  deleted or read-only project root can still be recovered.
+- Contain runner descendants with Windows Job Objects and Linux user systemd
+  scopes; cancellation, timeout, and parent exit wait for the tree to disappear.
+  An unconfirmed cleanup fails closed and keeps the project blocked.
+- Fix project-run duration display to convert milliseconds to seconds.
+- Add the DDPM example manifest and Runner, and document project-run behavior,
+  ownership, recovery, and platform boundaries.
+- Verify real DDPM runs in packaged/development Windows and Linux desktops,
+  including cancellation with no surviving runner processes.
+
 ## 0.0.53 — 2026-12-01
 
 - Refine workspace proportions and panel chrome: a 32px primary toolbar/header

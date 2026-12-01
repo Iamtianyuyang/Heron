@@ -156,9 +156,10 @@ separate from the document.
   storage and restored after closing and reopening the project.
 - **Experiments:** a **运行** tab splits into parameters, execution control, and
   results, with the real README and scripts kept as separate read-only tabs.
-  Parameters come only from a registered project run config; until the
-  project-run backend exists, the run control is disabled, missing commands are
-  named, and no status, duration, or chart is invented.
+  Parameters come only from the project's `experiments/experiment.yaml`; the
+  control starts and cancels real project runs, and status, duration, metrics,
+  logs, and artifacts come from backend records. Missing or invalid
+  configurations show a blocker instead of an invented run.
 - **Output drawer:** a collapsible, height-adjustable panel inside the centre
   with **输出 / 问题 / 产物** tabs. It reads the experiment feed; while the run
   entry is missing it names the blocker instead of inventing logs. Collapse,

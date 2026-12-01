@@ -1,5 +1,7 @@
 # UI experiments handoff
 
+Status: implemented in 0.0.54. The frontend contract below is connected to the project-run backend; this page remains as the original UI design record. Current behavior is documented in [Project experiment runs](subsystems/project-runs.md).
+
 Branch `feature/ui-experiments`, baseline `0dcee97`.
 
 ## Scope

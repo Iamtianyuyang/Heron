@@ -1,0 +1,66 @@
+# Project experiment runs
+
+## Responsibilities
+
+Turn an experiment declared inside a project into a reproducible run: read `experiments/experiment.yaml`, validate parameters, stage inputs, launch the project's Runner, enforce timeout and cancellation, verify `result.json` and registered artifacts, and expose the run through the same Experiments surface used by the frontend. Project runs are separate from plugin runs: their ownership and recovery rules are tied to the open project.
+
+## Boundaries
+
+- Heron does not import or execute experiment code in the Tauri process. It starts the declared Python or executable Runner as a subprocess.
+- A runner exit code of zero only means the process ended normally. Validation checks compare declared metrics; they do not prove scientific correctness.
+- Project experiment runs require a project root and an `experiments/experiment.yaml` manifest. A project has one active experiment in this version.
+- The Runner follows the plugin contract: `--config <run.json> --output <run_dir>` for Python, `result.json`, optional `events.jsonl`, and declared artifacts relative to the run directory.
+- Run records and artifact bytes stay under the application data directory, not inside the project. The project keeps its manifest and scripts; no run output is written into the project folder.
+- Windows and Linux process containment is described in [Execution](execution.md). It is cleanup, not a security sandbox. Other platforms refuse project runs.
+
+## Source of truth
+
+- Manifest parsing, validation, synthetic plugin identity: [`crates/heron-domain/src/experiment.rs`](../../crates/heron-domain/src/experiment.rs).
+- Project run commands, staging, ownership, artifact access: [`src-tauri/src/commands/project_runs.rs`](../../src-tauri/src/commands/project_runs.rs).
+- Project transition, active-run state, run markers: [`src-tauri/src/state.rs`](../../src-tauri/src/state.rs).
+- SQLite columns, indexes, and project-run queries: [`crates/heron-store/src/db.rs`](../../crates/heron-store/src/db.rs).
+- Process execution and verification: [`crates/heron-exec/src/lib.rs`](../../crates/heron-exec/src/lib.rs).
+- Frontend adapter and command names: [`frontend/src/lib/projectRun.ts`](../../frontend/src/lib/projectRun.ts), [`frontend/src/composables/useExperiments.ts`](../../frontend/src/composables/useExperiments.ts).
+- Example manifest and Runner: [`examples/ddpm-2d/experiments/experiment.yaml`](../../examples/ddpm-2d/experiments/experiment.yaml), [`examples/ddpm-2d/experiments/runner.py`](../../examples/ddpm-2d/experiments/runner.py).
+
+## Runtime path
+
+1. `get_project_run_config` reads the active project manifest, validates it, and returns the experiment name, runner, timeout, parameter specifications with defaults, and declared outputs.
+2. `start_project_run` validates the supplied parameters, creates a `queued` run, writes the project-run pending marker under `<data_dir>/run-markers/`, and returns the run view. The backend, not the frontend, owns parameter defaults and validation.
+3. The worker acquires the global execution gate, atomically changes the row to `running`, writes `run.json`, and launches the Runner with the plugin protocol. File parameters are staged from the content-addressed input store and copied into the run's `inputs/` directory.
+4. `provenance.json` records the project root, experiment ID, manifest hash, runner and revision information, parameters, and environment summary.
+5. Cancellation and timeout use the platform containment described in [Execution](execution.md). A project run holds the project's active-run slot until cleanup is confirmed.
+6. A successful run verifies `result.json`, registered artifact paths, hashes, and declared output names, then records metrics, artifacts, validation status, and finish time. Failed or canceled runs preserve logs and do not claim validation.
+7. `list_project_runs`, `get_project_run`, `get_project_run_events`, `list_project_run_artifacts`, `get_project_run_metrics`, `read_project_run_log`, `read_project_run_artifact`, and `export_project_run_artifact` all resolve the run through the current project and reject another project's ID.
+
+## State and contracts
+
+- `experiments/experiment.yaml` uses `schema_version`, `id`, `name`, `version`, `runner`, `parameters`, `outputs`, and optional `validation`/timeout fields. The manifest is limited to 256 KiB; IDs are lowercase and safe; runner entries and artifact paths must stay inside their allowed roots.
+- A project may have at most one active project run. Starting a second one, switching projects, or closing the project while it is active is refused. Opening the same project again is allowed.
+- `runs` rows carry nullable `project_root` and `experiment_id`; plugin runs leave both null. Project lists are filtered by the canonical project root. Cross-project reads and writes are treated as not found.
+- Startup never resumes a project run. A run that still has a pending marker is kept `running` (or blocked) until cleanup evidence exists; a queued row, missing row, or matching `.cleaned` receipt is resolved. An unresolved project root stays blocked rather than being opened with a possibly live process.
+- Run markers are keyed by a SHA-256 of the stored canonical root string, so recovery from a deleted project root does not require filesystem access. See [Workspace project](project.md) for the marker and recovery procedure.
+- `result.json` is limited to 1 MiB; inline logs and artifacts are bounded; artifact reads verify size and SHA-256. Exports use a save dialog and never write outside the chosen destination.
+- The frontend does not invent runs or parameters. When the manifest is absent, invalid, or the backend returns a blocker, the Experiments surface displays the real error.
+
+## Failure behavior
+
+- Missing or invalid `experiment.yaml`, unknown parameters, a parameter without a default, or an escaping runner/artifact path fails before execution.
+- Missing executable, spawn failure, non-zero exit, timeout, cancellation, invalid `result.json`, missing artifact, or hash mismatch produces a failed or canceled run with logs preserved.
+- If process cleanup cannot be confirmed, the run is failed and the project stays blocked; the error names the run and recovery path. Do not delete a marker while its process may still be running.
+- Linux requires an accessible `systemctl --user` manager; absence is reported as a launch failure, not as a successful run. Windows uses a Job Object. Neither is a sandbox for processes started outside Heron's containment.
+
+## Verification
+
+- `cargo test -p heron-domain -p heron-store` covers manifest parsing, path rejection, identity, migration, and project-run queries.
+- `cargo test -p heron-exec` covers fake runners, result/artifact validation, cancellation, timeout, descendant cleanup, and the Linux scope lifecycle.
+- `cargo test -p heron-desktop` covers project ownership, start/validation/artifact behavior, one-active-run, startup recovery, and marker handling.
+- `cargo test --workspace` is the full backend check; use `cargo +1.100.1` because tauri-specta needs Rust 1.100.1.
+- Real Windows and Linux desktop checks use the DDPM example with an external Python environment. The Experiments panel must show a real run ID, terminal status, validation, and artifact path before the feature is accepted.
+
+## Related
+
+- [Execution](execution.md)
+- [Workspace project](project.md)
+- [Storage](storage.md)
+- [Plugin protocol](../plugin-spec.md)

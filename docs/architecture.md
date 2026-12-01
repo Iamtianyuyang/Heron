@@ -34,7 +34,7 @@ The desktop frontend is a Vue 3 + TypeScript + Vite workspace in `frontend/`, us
 - AI partition requests are tagged in the Agent transcript. Their streamed response stays in collapsed raw details; completion shows a draft count or a parsing failure, while ordinary chat retains its Markdown rendering. The task metadata and original text survive transcript restoration. Draft creation and acceptance remain in the document reader.
 - Project commands validate `project.yaml`, confine all reads to the project root, reject unsafe relative paths, skip hidden and common runtime directories, and stop text reads at 2 MiB. Git branch and revision are reported only when the project folder is its own repository.
 - The project session, recent-project list, and project lock live in `AppState`. Opening a project through a recent entry uses `open_project_at`; closing it releases the lock.
-- Project creation, in-place import, and recent-project reopening are implemented. File editing, automatic theory-to-code inference (explicit Markdown links are shown in the docs reader), project run entries, Agent apply/report/commit, and tool-log streaming are not implemented in this frontend slice.
+- Project creation, in-place import, and recent-project reopening are implemented. File editing, automatic theory-to-code inference (explicit Markdown links are shown in the docs reader), Agent apply/report/commit, and tool-log streaming are not implemented in this frontend slice. Project experiment runs are connected through the Experiments surface; multi-experiment scheduling and automatic run-to-evidence linking are not implemented.
 
 
 ## Run lifecycle
@@ -45,12 +45,18 @@ The desktop frontend is a Vue 3 + TypeScript + Vite workspace in `frontend/`, us
 4. The platform evaluates `validation_status` separately against `validation.checks`, and displays it separately from the execution status.
 5. On startup, `running` runs become `interrupted` and `queued` runs resume automatically. Closing the window during a run requires confirmation.
 
+## Project experiment runs
+
+A project can declare one experiment in `experiments/experiment.yaml`. `get_project_run_config` returns the Runner, timeout, parameter specifications, and outputs; `start_project_run` validates parameters, creates a queued row, writes a pending marker under the application data directory, and launches the Runner through the plugin protocol. Only one project run can be active. Starting another, switching projects, or closing the project while it is active is refused. A project run holds the project's active-run slot until process cleanup is confirmed.
+
+Run rows carry `project_root` and `experiment_id`; every read, cancel, export, log, metric, and artifact command resolves the run through the current project and treats another project's ID as not found. Run directories and content-addressed inputs stay under the data directory, while provenance and the manifest snapshot are recorded with the run. After a crash, startup never resumes a project run: a pending marker or unresolved running row keeps the project blocked until cleanup evidence exists. Windows Job Objects and Linux user systemd scopes contain descendants; they are cleanup mechanisms, not security sandboxes. See [Project experiment runs](subsystems/project-runs.md) and [Execution](subsystems/execution.md).
+
 ## Project workspace
 
 An existing project folder opens one at a time through its `project.yaml` (schema `0.1`). Heron validates the manifest, reads the file tree and UTF-8 text files, records the folder in the recent list, and holds a write lock for the session. The start screen can also create a new project: it asks for a name and a parent folder, scaffolds `project.yaml` plus the fixed directories, and opens the result. The reader uses that lock to save region and association changes atomically to `theory/links.yaml`. See [Workspace project](subsystems/project.md) and [Theory and code binding](subsystems/theory-code.md).
 
 ## Data
 
-- The application data directory contains `config.json` (Python and agent settings plus recent projects), `heron.db`, and `runs/`; use `HERON_DATA_DIR` to isolate development data.
+- The application data directory contains `config.json` (Python and agent settings plus recent projects), `heron.db`, `runs/`, `inputs/`, and `run-markers/`; use `HERON_DATA_DIR` to isolate development data. `inputs/` stores content-addressed project-run inputs, and `run-markers/` stores cleanup evidence keyed by the canonical project root.
 - The open project retains `.heron.lock` in its root while Heron owns it; the file is removed on close and is not project content.
 - The Go sidecar stores installed GitHub skills and its JSON library record under `library/`. Skill installations require an explicit commit and remain separate for each repository, path, and commit. Project-level enablement and MCP installation are not yet implemented.

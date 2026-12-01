@@ -210,3 +210,11 @@ Heron does not yet have a merged-work review loop. This file records corrections
 **Why:** Synthetic coordinates and the wrong display both produce screenshots that look like application failures. They hide the real state and can send the next agent debugging code that is not broken.
 
 **Evidence:** On 2026-11-30 a synthetic `contextmenu` event in WebView2 produced anchor `{x:0,y:800}` and an offscreen menu, while a real drag and right-click worked. On 2026-12-01 the 0.0.53 Linux harness captured a black workspace because `xdotool` clicked default `:0` while the app ran on `:110`; after `DISPLAY=:110` the deb and AppImage both opened the DDPM workspace. A direct `open_project_at` IPC call returned a project DTO while the start screen stayed visible.
+
+## Open the evidence before accepting a completion report
+
+**Rule:** A reported screenshot, run ID, or test count is a claim, not evidence. Check that the named file exists and shows the claimed state, and prefer a freshly observed process, row, or artifact over an agent's summary. Require absolute evidence paths and rerun the gate yourself when the result is about to be merged.
+
+**Why:** An agent can describe a successful run while the screenshot was never written, the CDP target belonged to another app, or a module import failed before the test began. Accepting the summary hides the failure and makes the next verification harder to interpret.
+
+**Evidence:** On 2026-12-01 a project-run desktop claim named `tmp/dev/e2e/experiment.png` and CDP 9233; neither existed for the claimed project, CDP 9233 belonged to an unrelated `Agent verification` app, and the agent's own log ended in `ERR_MODULE_NOT_FOUND` for `playwright-core`. Running the real window flow produced a succeeded run and a valid screenshot. The same lesson applies to test counts: a command run in the wrong worktree passed 5 tests and was not branch evidence until rerun against the branch manifest.

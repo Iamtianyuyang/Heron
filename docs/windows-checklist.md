@@ -213,7 +213,24 @@ dialog) in the result table at the end.
       deletion).
 - [ ] Recent projects open; the project switcher lists them with paths.
 
-## 7. Installer
+## 7. Project experiments
+
+- [ ] Open the DDPM example and 实验: parameters, runner, timeout, and outputs
+      come from `examples/ddpm-2d/experiments/experiment.yaml`; the control
+      says 执行器已接入.
+- [ ] Run with small parameters: the run reaches 成功, 验证通过, a non-zero
+      duration, metrics, logs, and registered artifacts; `result.json` and
+      artifacts exist under the run directory and hashes match.
+- [ ] Cancel a long run: it reaches 已取消 within seconds, no runner or child
+      process remains, and the project can be closed and reopened.
+- [ ] Kill the app during a run, restart, and reopen the project: the app
+      reports the interrupted/blocked state and never silently resumes the
+      project run. If cleanup is unconfirmed, the recovery path names the run
+      and marker.
+- [ ] Start a second run while one is active: it is refused with a clear
+      message; switching projects during a run is refused until cleanup.
+
+## 8. Installer
 
 - [ ] `npm run tauri build` produces an installer; installing and launching
       keeps the plugin/sidecar paths working; uninstalling leaves project
@@ -230,4 +247,5 @@ dialog) in the result table at the end.
 | 4 Links/AI | | | |
 | 5 Following | | | |
 | 6 Session | | | |
-| 7 Installer | | | |
+| 7 Experiments | | | |
+| 8 Installer | | | |
