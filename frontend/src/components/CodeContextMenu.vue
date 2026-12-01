@@ -258,8 +258,8 @@ function handoff() {
   padding: 12px;
   border: 1px solid var(--line-strong);
   border-radius: 8px;
-  background: var(--panel);
-  box-shadow: var(--shadow);
+  background: var(--canvas);
+  box-shadow: 0 8px 24px rgb(20 32 38 / 16%);
 }
 header, footer { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 header button { border: 0; background: transparent; color: var(--muted); font-size: 20px; }
@@ -275,5 +275,5 @@ header button { border: 0; background: transparent; color: var(--muted); font-si
 .source-link-editor { display: grid; gap: 12px; }
 .source-link-editor label { display: grid; gap: 6px; color: var(--muted); font-size: 12px; }
 .source-link-editor select, .source-link-editor textarea { padding: 6px 8px; border: 1px solid var(--line-strong); border-radius: 5px; background: var(--canvas); color: var(--body); }
-.source-context-notice { position: absolute; right: 16px; bottom: 12px; z-index: 60; margin: 0; padding: 8px 10px; border: 1px solid var(--line); border-radius: 5px; background: var(--panel); color: var(--body); font-size: 12px; }
+.source-context-notice { position: absolute; right: 16px; bottom: 12px; z-index: 60; margin: 0; padding: 8px 10px; border: 1px solid var(--line); border-radius: 5px; background: var(--canvas); color: var(--body); font-size: 12px; }
 </style>
