@@ -1686,7 +1686,7 @@ dependencies = [
 
 [[package]]
 name = "heron-desktop"
-version = "0.0.56"
+version = "0.0.57"
 dependencies = [
  "base64 0.22.1",
  "heron-agent",
