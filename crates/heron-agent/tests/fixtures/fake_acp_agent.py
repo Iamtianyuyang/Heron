@@ -165,7 +165,7 @@ def main():
                 for block in message.get("params", {}).get("prompt", [])
                 if block.get("type") == "text"
             )
-            if prompt == "create file":
+            if "create file" in prompt:
                 send({
                     "jsonrpc": "2.0",
                     "method": "session/update",
@@ -188,7 +188,7 @@ def main():
                 })
                 send({"jsonrpc": "2.0", "id": request_id, "result": {"stopReason": "end_turn"}})
                 continue
-            if prompt == "ask permission":
+            if "ask permission" in prompt:
                 pending_id = request_id
                 permission_id = 100
                 send({

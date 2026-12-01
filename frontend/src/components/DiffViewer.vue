@@ -33,6 +33,21 @@ function destroyDiff() {
   modifiedModel = null;
 }
 
+function applyContent() {
+  const language = languageFor(props.path);
+  if (!diffEditor || !originalModel || !modifiedModel) {
+    return;
+  }
+  monaco.editor.setModelLanguage(originalModel, language);
+  monaco.editor.setModelLanguage(modifiedModel, language);
+  if (originalModel.getValue() !== props.original) {
+    originalModel.setValue(props.original);
+  }
+  if (modifiedModel.getValue() !== props.modified) {
+    modifiedModel.setValue(props.modified);
+  }
+}
+
 function createDiff() {
   destroyDiff();
   if (!host.value) {
@@ -73,7 +88,7 @@ function createDiff() {
 }
 
 onMounted(createDiff);
-watch(() => [props.path, props.original, props.modified], createDiff);
+watch(() => [props.path, props.original, props.modified], applyContent);
 onBeforeUnmount(destroyDiff);
 </script>
 
