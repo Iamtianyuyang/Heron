@@ -162,6 +162,7 @@ export function useAgentSession(
     agentCatalogError: null,
   });
   let modelRequest = 0;
+  let runtimeSettingsRequest = 0;
 
   let nextId = 1;
   // Capture the project at session creation: a project switch swaps workspace
@@ -309,12 +310,15 @@ export function useAgentSession(
   async function loadRuntimeSettings(
     runtime: string,
   ): Promise<AgentRuntimeSettings | null> {
+    const request = ++runtimeSettingsRequest;
     state.error = null;
     try {
       const settings = await bridge.getAgentSettings(runtime);
+      if (request !== runtimeSettingsRequest) return null;
       state.runtimeSettings = settings;
       return settings;
     } catch (cause) {
+      if (request !== runtimeSettingsRequest) return null;
       state.error = errorMessage(cause);
       return null;
     }

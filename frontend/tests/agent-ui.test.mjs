@@ -809,6 +809,42 @@ function capability(runtime, reasoning) {
   };
 }
 
+test("a stale runtime settings response cannot replace the latest runtime", async () => {
+  const previousWindow = globalThis.window;
+  globalThis.window = { localStorage: { getItem: () => null, setItem: () => {} } };
+  try {
+    const pending = new Map();
+    const bridge = {
+      getAgentSettings: (runtime) => new Promise((resolve) => pending.set(runtime, resolve)),
+      listLocalAgents: async () => [],
+    };
+    const workspace = {
+      state: {
+        project: { name: "Demo", root: "C:\projects\demo" },
+        file: null,
+        selectedPath: "",
+        codeSelection: null,
+        theoryPath: null,
+      },
+    };
+    const session = useAgentSession(bridge, workspace);
+    const first = session.loadRuntimeSettings("acp");
+    const second = session.loadRuntimeSettings("opencode");
+    pending.get("opencode")({
+      runtime: "opencode", program: null, args: [], model: null, reasoning: null, config: [{ optionId: "reasoning_effort", value: "low" }],
+    });
+    await second;
+    pending.get("acp")({
+      runtime: "acp", program: null, args: [], model: null, reasoning: null, config: [{ optionId: "thought_level", value: "high" }],
+    });
+    await first;
+    assert.equal(session.state.runtimeSettings.runtime, "opencode");
+    assert.deepEqual(session.state.runtimeSettings.config, [{ optionId: "reasoning_effort", value: "low" }]);
+  } finally {
+    globalThis.window = previousWindow;
+  }
+});
+
 test("settings dialog renders options for the selected model and hides unsupported reasoning", async () => {
   const dialog = (
     await server.ssrLoadModule("/src/components/AgentSettingsDialog.vue")
