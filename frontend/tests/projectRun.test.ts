@@ -11,6 +11,7 @@ import {
   type ExperimentArtifact,
   type ExperimentRun,
 } from "../src/lib/projectRun.ts";
+import { commands } from "../src/lib/bindings.ts";
 
 const CONFIG_VIEW = {
   experiment_id: "ddpm-demo",
@@ -101,6 +102,12 @@ test("unavailable adapter keeps the real blocker and rejects calls", async () =>
   assert.match(adapter.reason ?? "", /插件运行协议/);
   await assert.rejects(adapter.getConfig(), /插件运行协议/);
   await assert.rejects(adapter.startRun({ parameters: {}, onEvent: () => undefined }));
+});
+
+test("generated bindings activate every project run command", () => {
+  const probe = probeProjectRunInterface(commands as unknown as CommandRegistry);
+  assert.equal(probe.available, true);
+  assert.deepEqual(probe.missing, []);
 });
 
 test("full command registry maps backend DTOs to UI models", async () => {

@@ -36,7 +36,7 @@ pub struct ProjectRunConfigView {
     pub experiment_name: String,
     pub runner_kind: String,
     pub entry: String,
-    pub timeout_seconds: u64,
+    pub timeout_seconds: u32,
     pub parameters: Vec<ParameterView>,
     pub outputs: Vec<ProjectRunOutputView>,
 }
@@ -121,7 +121,7 @@ fn config_view(loaded: &LoadedExperiment) -> ProjectRunConfigView {
         experiment_name: loaded.experiment.name.clone(),
         runner_kind: loaded.experiment.runner_kind().to_string(),
         entry: loaded.experiment.entry().to_string(),
-        timeout_seconds: loaded.experiment.runner.timeout_seconds(),
+        timeout_seconds: loaded.experiment.runner.timeout_seconds() as u32,
         parameters: parameter_views(&loaded.plugin),
         outputs: loaded
             .experiment

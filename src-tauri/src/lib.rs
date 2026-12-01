@@ -108,6 +108,18 @@ pub fn export_bindings() {
             commands::cancel_agent_acp,
             commands::respond_agent_permission,
             commands::export_artifact,
+            commands::get_project_run_config,
+            commands::select_project_run_input,
+            commands::start_project_run,
+            commands::get_project_run,
+            commands::list_project_runs,
+            commands::cancel_project_run,
+            commands::get_project_run_events,
+            commands::list_project_run_artifacts,
+            commands::get_project_run_metrics,
+            commands::read_project_run_log,
+            commands::read_project_run_artifact,
+            commands::export_project_run_artifact,
             commands::confirm_close
         ])
         .export(
@@ -214,6 +226,18 @@ pub fn run() {
             commands::cancel_agent_acp,
             commands::respond_agent_permission,
             commands::export_artifact,
+            commands::get_project_run_config,
+            commands::select_project_run_input,
+            commands::start_project_run,
+            commands::get_project_run,
+            commands::list_project_runs,
+            commands::cancel_project_run,
+            commands::get_project_run_events,
+            commands::list_project_run_artifacts,
+            commands::get_project_run_metrics,
+            commands::read_project_run_log,
+            commands::read_project_run_artifact,
+            commands::export_project_run_artifact,
             commands::confirm_close
         ])
         .build(tauri::generate_context!())
