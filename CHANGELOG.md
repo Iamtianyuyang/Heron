@@ -13,6 +13,9 @@ under `dist/releases/<version>/` so the previous stable build remains available.
 - Keep project layouts under collision-free encoded keys, preserve legacy data
   during migration, and make layout reset a tombstone that neither resurrects
   old layout nor deletes a colliding project's data.
+- Keep the theory path row's primary actions visible at 1440 and 960; move
+  directory, find, AI partition, create-region, undo, and redo into a
+  keyboard-accessible 更多 menu without losing disabled reasons or shortcuts.
 - Document the known limitation that manual sidebar drags below the responsive
   breakpoint are not persisted across close and reopen.
 
