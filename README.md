@@ -46,6 +46,10 @@ Heron 把这件事变成项目的一部分：
 
 ![代码编辑器右键菜单：复制代码位置会写入项目相对行号，例如 code/ddpm.py:L6-L6](docs/images/code-location-menu.png)
 
+![代码选区菜单：复制、复制代码与位置、定位或建立理论关联，也可以交给本地 Agent 对照](docs/images/selection-context-menu.png)
+
+![理论选区菜单：复制、打开和编辑关联、建区域，或把引用与代码上下文交给本地 Agent](docs/images/theory-selection-menu.png)
+
 ![AI 分区：论文被划成带类型与摘要的区域草稿，可逐条或一键采纳](docs/images/ai-partition.png)
 
 ![重复章节分区验收：只把第二个相同段落纳入区域，第一处保持不变](docs/images/partition-duplicate-scope.png)

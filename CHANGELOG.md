@@ -3,6 +3,25 @@
 Heron uses `0.0.<build>` versions. Installer artifacts for each version are kept
 under `dist/releases/<version>/` so the previous stable build remains available.
 
+## 0.0.62 — 2026-12-01
+
+- Add bidirectional selection menus. A code selection exposes copy, copy with
+  project-relative location, navigation/editing for an existing link, a manual
+  or automatically matched theory region, AI comparison, and Agent handoff.
+  A theory selection exposes copy, open/edit its code link, create a region,
+  link code, AI comparison, and Agent handoff. Empty code selections keep
+  Monaco's native menu; `Shift+F10` and the menu key use the custom menu.
+- Freeze the code-selection snapshot while a theory region picker is open, and
+  revalidate root, file, selection, and links before saving; a changed selection
+  is rejected instead of linking the wrong code.
+- Keep the theory registry save root-scoped so a stale panel cannot claim a
+  save intended for another project.
+- Fix the selection candidate panel and notice background to use the defined
+  canvas token instead of an undefined panel token, so content behind them no
+  longer shows through.
+- Add real Windows acceptance and `docs/images/selection-context-menu.png` /
+  `docs/images/theory-selection-menu.png` to the README.
+
 ## 0.0.61 — 2026-12-01
 
 - Constrain AI partition drafts to the scope captured when the request was sent.
