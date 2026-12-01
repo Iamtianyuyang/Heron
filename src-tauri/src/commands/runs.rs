@@ -389,12 +389,16 @@ pub(crate) fn persist(
     let _ = db.finish(run_id, status, outcome.exit_code, error.as_deref());
 }
 
-pub fn get(state: &AppState, run_id: &str) -> Result<RunView, String> {
+fn plugin_run(state: &AppState, run_id: &str) -> Result<heron_store::RunRecord, String> {
     state
         .db
         .get_run(run_id)?
-        .map(view)
+        .filter(|run| run.project_root.is_none())
         .ok_or_else(|| format!("run `{run_id}` not found"))
+}
+
+pub fn get(state: &AppState, run_id: &str) -> Result<RunView, String> {
+    plugin_run(state, run_id).map(view)
 }
 
 pub fn list(state: &AppState, plugin_id: Option<&str>) -> Result<Vec<RunView>, String> {
@@ -405,6 +409,7 @@ pub fn list(state: &AppState, plugin_id: Option<&str>) -> Result<Vec<RunView>, S
 }
 
 pub fn artifacts(state: &AppState, run_id: &str) -> Result<Vec<ArtifactView>, String> {
+    plugin_run(state, run_id)?;
     state.db.artifacts(run_id).map(|artifacts| {
         artifacts
             .into_iter()
@@ -428,10 +433,7 @@ pub struct EventView {
 }
 
 pub fn events(state: &AppState, run_id: &str, after: u64) -> Result<Vec<EventView>, String> {
-    let run = state
-        .db
-        .get_run(run_id)?
-        .ok_or_else(|| format!("run `{run_id}` not found"))?;
+    let run = plugin_run(state, run_id)?;
     heron_exec::read_events(&std::path::PathBuf::from(run.run_dir), after)
         .map(|events| events.into_iter().map(event_view).collect())
 }
@@ -443,10 +445,7 @@ pub struct MetricView {
 }
 
 pub fn metrics(state: &AppState, run_id: &str) -> Result<Vec<MetricView>, String> {
-    let run = state
-        .db
-        .get_run(run_id)?
-        .ok_or_else(|| format!("run `{run_id}` not found"))?;
+    let run = plugin_run(state, run_id)?;
     let path = std::path::Path::new(&run.run_dir).join("result.json");
     let Ok(text) = fs::read_to_string(path) else {
         return Ok(Vec::new());
@@ -469,10 +468,7 @@ pub fn metrics(state: &AppState, run_id: &str) -> Result<Vec<MetricView>, String
 }
 
 pub fn log(state: &AppState, run_id: &str, stream: &str) -> Result<String, String> {
-    let run = state
-        .db
-        .get_run(run_id)?
-        .ok_or_else(|| format!("run `{run_id}` not found"))?;
+    let run = plugin_run(state, run_id)?;
     let name = match stream {
         "stdout" => "stdout.log",
         "stderr" => "stderr.log",
@@ -493,10 +489,7 @@ pub(crate) fn verified_artifact(
     run_id: &str,
     name: &str,
 ) -> Result<(std::path::PathBuf, Vec<u8>), String> {
-    let run = state
-        .db
-        .get_run(run_id)?
-        .ok_or_else(|| format!("run `{run_id}` not found"))?;
+    let run = plugin_run(state, run_id)?;
     let artifact = state
         .db
         .artifacts(run_id)?
@@ -543,6 +536,7 @@ pub fn export_to(
 }
 
 pub fn cancel(state: &AppState, run_id: &str) -> Result<(), String> {
+    plugin_run(state, run_id)?;
     let registry = state
         .cancel
         .lock()
@@ -931,6 +925,43 @@ validation:
         let finished = wait_for(&state, "resume-1");
         assert_eq!(finished.status, "succeeded", "{:?}", finished.error);
         assert_eq!(finished.validation_status, "passed");
+    }
+
+    #[test]
+    fn plugin_run_apis_do_not_expose_project_runs() {
+        let (plugins, data) = fixture();
+        let state = AppState::new(
+            data.path().to_path_buf(),
+            plugins.path().to_path_buf(),
+            None,
+        )
+        .unwrap();
+        state
+            .db
+            .insert_run(&heron_store::NewRun {
+                id: "project-run".into(),
+                plugin_id: "project-demo".into(),
+                plugin_version: "0.1".into(),
+                revision: "test".into(),
+                revision_kind: "content_hash".into(),
+                dirty: false,
+                parameters: "{}".into(),
+                input_hash: "hash".into(),
+                environment: "{}".into(),
+                run_dir: data.path().join("run").display().to_string(),
+                project_root: Some("/private/project".into()),
+                experiment_id: Some("demo".into()),
+            })
+            .unwrap();
+        assert!(list(&state, None).unwrap().is_empty());
+        assert!(get(&state, "project-run").is_err());
+        assert!(events(&state, "project-run", 0).is_err());
+        assert!(metrics(&state, "project-run").is_err());
+        assert!(log(&state, "project-run", "stdout").is_err());
+        assert!(artifacts(&state, "project-run").is_err());
+        assert!(artifact(&state, "project-run", "x").is_err());
+        assert!(export_to(&state, "project-run", "x", &data.path().join("out")).is_err());
+        assert!(cancel(&state, "project-run").is_err());
     }
 
     #[test]

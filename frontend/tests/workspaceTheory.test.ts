@@ -53,3 +53,14 @@ test("loads a PDF theory file through the binary bridge", async () => {
   assert.equal(workspace.state.theoryFile, null);
   assert.equal(workspace.state.theoryError, null);
 });
+
+test("a rejected project close preserves the workspace and exposes the reason", async () => {
+  const bridge = fakeBridge();
+  bridge.closeProject = async () => { throw new Error("项目实验正在运行"); };
+  const workspace = useWorkspace(bridge);
+  await workspace.boot();
+  await workspace.closeProject();
+  assert.equal(workspace.state.project?.root, "/tmp/demo");
+  assert.equal(workspace.state.theoryPath, "theory/ddpm.md");
+  assert.match(workspace.state.error ?? "", /项目实验正在运行/);
+});

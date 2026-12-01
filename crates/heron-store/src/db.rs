@@ -236,7 +236,7 @@ impl Database {
     pub fn list_runs(&self, plugin_id: Option<&str>) -> Result<Vec<RunRecord>, String> {
         let connection = self.connect()?;
         let mut statement = connection
-            .prepare("SELECT * FROM runs WHERE (?1 IS NULL OR plugin_id = ?1) ORDER BY created_at DESC LIMIT 100")
+            .prepare("SELECT * FROM runs WHERE project_root IS NULL AND (?1 IS NULL OR plugin_id = ?1) ORDER BY created_at DESC LIMIT 100")
             .map_err(|error| error.to_string())?;
         let rows = statement
             .query_map(params![plugin_id], map_run)

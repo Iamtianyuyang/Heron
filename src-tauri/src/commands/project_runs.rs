@@ -206,6 +206,10 @@ pub fn start(
     parameters: BTreeMap<String, ParamValue>,
     events: Option<tauri::ipc::Channel<EventView>>,
 ) -> Result<RunView, String> {
+    let _transition = state
+        .project_transition
+        .lock()
+        .map_err(|_| "project transition lock poisoned".to_string())?;
     let loaded = load_experiment(state)?
         .ok_or_else(|| "项目没有 experiments/experiment.yaml 运行配置".to_string())?;
     let parameters = parameters
@@ -395,6 +399,10 @@ fn spawn_worker(
             run_id: worker_run.clone(),
         };
         let _guard = gate.lock().expect("run gate poisoned");
+        if cancel.load(Ordering::Relaxed) {
+            let _ = db.finish(&worker_run, "canceled", None, None);
+            return;
+        }
         let _ = db.mark_running(&worker_run);
         let outcome = heron_exec::execute(RunRequest {
             manifest: &manifest,
@@ -719,6 +727,68 @@ validation:
         assert!(get(&state, &run.id).is_err());
         assert!(list(&state).unwrap().is_empty());
         assert!(cancel(&state, &run.id).is_err());
+    }
+
+    #[test]
+    fn concurrent_start_and_project_switch_keep_run_with_its_project() {
+        let (projects, data) = fixture();
+        let state = Arc::new(make_state(&projects, &data));
+        let first = projects.path().join("project").canonicalize().unwrap();
+        let second = projects.path().join("other");
+        fs::create_dir_all(second.join("experiments")).unwrap();
+        fs::write(second.join(EXPERIMENT_PATH), MANIFEST).unwrap();
+        fs::write(second.join("experiments/runner.py"), FAKE).unwrap();
+        let second = second.canonicalize().unwrap();
+        state.open_project(first.clone(), "A").unwrap();
+        let barrier = Arc::new(std::sync::Barrier::new(3));
+        let run_state = state.clone();
+        let run_barrier = barrier.clone();
+        let run_thread = std::thread::spawn(move || {
+            run_barrier.wait();
+            start(
+                &run_state,
+                BTreeMap::from([("mode".into(), ParamValue::Text("sleep".into()))]),
+                None,
+            )
+        });
+        let switch_state = state.clone();
+        let switch_barrier = barrier.clone();
+        let switch_root = second.clone();
+        let switch_thread = std::thread::spawn(move || {
+            switch_barrier.wait();
+            switch_state.open_project(switch_root, "B")
+        });
+        barrier.wait();
+        let run = run_thread.join().unwrap().unwrap();
+        let switched = switch_thread.join().unwrap();
+        let active_root = state.project_root().unwrap();
+        assert_eq!(active_root, if switched.is_ok() { second } else { first });
+        let stored = state.db.get_run(&run.id).unwrap().unwrap();
+        assert_eq!(PathBuf::from(stored.project_root.unwrap()), active_root);
+        cancel(&state, &run.id).unwrap();
+        let _ = wait(&state, &run.id);
+    }
+
+    #[test]
+    fn cancel_while_waiting_for_gate_never_starts_runner() {
+        let (projects, data) = fixture();
+        let state = make_state(&projects, &data);
+        state
+            .open_project(
+                projects.path().join("project").canonicalize().unwrap(),
+                "Project",
+            )
+            .unwrap();
+        let gate = state.gate.lock().unwrap();
+        let run = start(&state, BTreeMap::new(), None).unwrap();
+        cancel(&state, &run.id).unwrap();
+        drop(gate);
+        let finished = wait(&state, &run.id);
+        assert_eq!(finished.status, "canceled");
+        assert!(
+            !Path::new(&finished.run_dir).join("run.json").exists(),
+            "canceled queued runner was started"
+        );
     }
 
     #[test]

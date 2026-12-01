@@ -202,6 +202,7 @@ pub struct AppState {
     project: Mutex<Option<ProjectSession>>,
     pub db: Database,
     pub(crate) gate: Arc<Mutex<()>>,
+    pub(crate) project_transition: Mutex<()>,
     pub(crate) project_run: Arc<Mutex<Option<ActiveProjectRun>>>,
     pub(crate) cancel: Arc<Mutex<HashMap<String, Arc<AtomicBool>>>>,
     pub(crate) agent_cancel: Arc<Mutex<Option<Arc<AtomicBool>>>>,
@@ -245,6 +246,7 @@ impl AppState {
             project: Mutex::new(None),
             db,
             gate: Arc::new(Mutex::new(())),
+            project_transition: Mutex::new(()),
             project_run: Arc::new(Mutex::new(None)),
             cancel: Arc::new(Mutex::new(HashMap::new())),
             agent_cancel: Arc::new(Mutex::new(None)),
@@ -290,13 +292,27 @@ impl AppState {
     }
 
     pub fn cancel_all_and_wait(&self, timeout: std::time::Duration) {
+        let Ok(_transition) = self.project_transition.lock() else {
+            return;
+        };
         if let Ok(registry) = self.cancel.lock() {
             for flag in registry.values() {
                 flag.store(true, std::sync::atomic::Ordering::Relaxed);
             }
         }
         let deadline = std::time::Instant::now() + timeout;
-        while self.has_active_runs() && std::time::Instant::now() < deadline {
+        loop {
+            let project_active = self
+                .project_run
+                .lock()
+                .map(|active| active.is_some())
+                .unwrap_or(true);
+            if !self.has_active_runs() && !project_active {
+                break;
+            }
+            if std::time::Instant::now() >= deadline {
+                break;
+            }
             std::thread::sleep(std::time::Duration::from_millis(50));
         }
     }
@@ -309,6 +325,10 @@ impl AppState {
     }
 
     pub fn open_project(&self, root: PathBuf, name: &str) -> Result<(), String> {
+        let _transition = self
+            .project_transition
+            .lock()
+            .map_err(|_| "project transition lock poisoned".to_string())?;
         if self
             .project_run
             .lock()
@@ -339,6 +359,10 @@ impl AppState {
     }
 
     pub fn close_project(&self) -> Result<(), String> {
+        let _transition = self
+            .project_transition
+            .lock()
+            .map_err(|_| "project transition lock poisoned".to_string())?;
         if self
             .project_run
             .lock()
