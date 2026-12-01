@@ -739,8 +739,15 @@ document is an explicit option.
 - **Partition** (`AI 分区` in the document header) sends the document's rendered
   text, not the Markdown source, because anchors resolve against rendered text.
   A selection of at least 200 characters scopes the request to that passage
-  (`partitionSource`); shorter selections fall back to the whole document, and
-  the notice names the scope. Drafts whose quotes do not appear in the supplied
+  (`partitionSource`); a shorter selection does not silently widen to the whole
+  document. It shows a notice asking the user to enlarge the selection, or to
+  clear it and ask again for explicit whole-document partitioning. With no
+  selection the scope is the whole document. The request supplies at most
+  `MAX_PARTITION_DOCUMENT` (60000) characters, the prompt states when the text
+  was truncated, and the draft footer names the accepted scope (`整篇文档`,
+  `仅当前选段`, or `仅文档前 N 字符`). Parsing uses the same effective text, so
+  quotes from the omitted tail are rejected instead of producing drafts the
+  document cannot resolve. Drafts whose quotes do not appear in the supplied
   text are dropped, so an agent that reads the project on its own cannot return
   regions from outside a scoped selection.
   The operation captures its project and document before waiting for PDF text;

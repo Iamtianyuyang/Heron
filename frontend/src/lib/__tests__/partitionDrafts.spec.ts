@@ -99,23 +99,73 @@ describe("buildPartitionRequest", () => {
 });
 
 describe("partitionSource", () => {
-  it("uses a substantial selection", () => {
+  it("uses a substantial selection and shares the effective text", () => {
     const selection = "x".repeat(PARTITION_SELECTION_MIN);
     expect(partitionSource({ selection, document: "whole doc" })).toEqual({
       text: selection,
       scoped: true,
+      truncated: false,
+      shortSelection: false,
+      originalLength: PARTITION_SELECTION_MIN,
     });
   });
 
-  it("falls back to the whole document for short or missing selections", () => {
-    expect(partitionSource({ selection: "short", document: " whole doc " })).toEqual({
-      text: "whole doc",
-      scoped: false,
+  it("does not silently expand a short non-empty selection", () => {
+    const source = partitionSource({ selection: "x".repeat(199), document: " whole doc " });
+    expect(source).toEqual({
+      text: "x".repeat(199),
+      scoped: true,
+      truncated: false,
+      shortSelection: true,
+      originalLength: 199,
     });
+  });
+
+  it("uses the whole document only when there is no selection", () => {
     expect(partitionSource({ document: " whole doc " })).toEqual({
       text: "whole doc",
       scoped: false,
+      truncated: false,
+      shortSelection: false,
+      originalLength: 9,
     });
+  });
+
+  it("bounds the effective text at 60000 characters and marks truncation", () => {
+    const document = `start ${"x".repeat(60000)} end`;
+    const source = partitionSource({ document });
+    expect(source.originalLength).toBe(document.length);
+    expect(source.text).toHaveLength(60000);
+    expect(source.text).toBe(document.slice(0, 60000));
+    expect(source.truncated).toBe(true);
+    expect(source.scoped).toBe(false);
+
+    const exact = "x".repeat(60000);
+    expect(partitionSource({ document: exact }).truncated).toBe(false);
+    expect(partitionSource({ document: `${exact}x` }).text).toHaveLength(60000);
+  });
+
+  it("uses the truncated text for prompt and quote validation", () => {
+    const source = partitionSource({ document: `inside ${"x".repeat(60000)} outside` });
+    const prompt = buildPartitionRequest({
+      theoryPath: "theory/long.md",
+      text: source.text,
+      scoped: source.scoped,
+      truncated: source.truncated,
+    });
+    expect(prompt).toContain("本次输入已截断");
+    expect(prompt).toContain("不要声称覆盖整篇文档");
+    expect(prompt).not.toContain("outside");
+
+    const drafts = parsePartitionDrafts(
+      reply([
+        { ...valid, quote: "inside", end_quote: "inside" },
+        { ...valid, quote: "outside", end_quote: "outside" },
+      ]),
+      source.text,
+    );
+    expect(drafts).toHaveLength(1);
+    expect(drafts[0].quote).toBe("inside");
   });
 });
 
