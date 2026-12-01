@@ -79,15 +79,16 @@ separate from the document.
   other recent project exists. The menu closes on outside pointerdown, Tab, or
   Escape; arrow keys, Home, and End move between actions, and Escape returns
   focus to the switcher.
-- Below it, the default dock is three regions:
-  - left 232px group with **项目资源** and **算法模块** as tabs;
-  - centre single Dockview panel whose own header is hidden;
+- Below it, the default dock has three regions:
+  - left 220px group with **项目资源** and **算法模块** as tabs;
+  - centre **工作区** with the theory document and read-only source side by side
+    as two resizable panels, each with its own tab row;
   - right 320px initially, full-height **Coding Agent**.
-- The centre owns the working surfaces: **工作区** (source with an optional
-  source/theory split), **算法** (a real `code/` module index), and **实验**
-  (experiment files). Only one is visible at a time; the others stay cached so
-  source scroll, selection, split state, theory document state, and experiment
-  selection survive navigation.
+- The centre owns the working surfaces: **工作区** (theory/source split),
+  **算法** (a real `code/` module index), and **实验** (experiment files). Only
+  one is visible at a time; the others stay cached so source scroll, selection,
+  split state, theory document state, and experiment selection survive
+  navigation.
 - The theory path row keeps **总览**, **区域**, **关联代码**, **复核**, and
   **更多** visible at 1440 and 960. The path ellipsizes before any primary action
   clips; directory, find, AI partition, create-region, undo, and redo live in the
