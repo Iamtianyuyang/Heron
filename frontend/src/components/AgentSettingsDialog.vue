@@ -31,6 +31,8 @@ const reasoning = ref("");
 const reasoningMessage = ref("");
 const configValues = ref<Record<string, string>>({});
 const configTouched = ref<Record<string, boolean>>({});
+const runtimeSettingsLoading = ref(false);
+let runtimeSettingsRequest = 0;
 const scanning = ref(false);
 const probing = ref(false);
 const probeResult = ref<{ ok: boolean; text: string } | null>(null);
@@ -200,7 +202,7 @@ function capabilityLabel(capability: AgentCapability | undefined): string {
 }
 
 function reconcileReasoning(reset: boolean) {
-  if (reasoningState.value === "needs-model") {
+  if (state.agentCatalogLoading || reasoningState.value === "needs-model") {
     return;
   }
   if (reasoningState.value !== "ready") {
@@ -239,18 +241,34 @@ async function loadModels(resetReasoning = false) {
 }
 
 async function loadRuntimeSettings(target: string) {
-  const saved = await agent.loadRuntimeSettings(target);
-  program.value = saved?.program ?? "";
-  args.value = saved?.args.join("\n") ?? "";
-  model.value = saved?.model ?? "";
-  reasoning.value = saved?.reasoning ?? "";
-  configValues.value = {};
-  configTouched.value = {};
-  for (const selection of saved?.config ?? []) {
-    configValues.value[selection.optionId] = selection.value;
-    configTouched.value[selection.optionId] = true;
+  const request = ++runtimeSettingsRequest;
+  runtimeSettingsLoading.value = true;
+  try {
+    const saved = await agent.loadRuntimeSettings(target);
+    if (request !== runtimeSettingsRequest || runtime.value !== target) return;
+    program.value = saved?.program ?? "";
+    args.value = saved?.args.join("\n") ?? "";
+    model.value = saved?.model ?? "";
+    reasoning.value = saved?.reasoning ?? "";
+    configValues.value = {};
+    configTouched.value = {};
+    for (const selection of saved?.config ?? []) {
+      configValues.value[selection.optionId] = selection.value;
+      configTouched.value[selection.optionId] = true;
+    }
+    const loadedModel = model.value;
+    await loadModels();
+    if (request !== runtimeSettingsRequest || runtime.value !== target || model.value !== loadedModel) return;
+    // ACP reasoning is stored by protocol option id, not in the native field.
+    const option = acpReasoningOption.value;
+    const savedReasoning = option && saved?.config.find((item) => item.optionId === option.id);
+    if (savedReasoning) {
+      reasoning.value = savedReasoning.value;
+      reconcileReasoning(false);
+    }
+  } finally {
+    if (request === runtimeSettingsRequest) runtimeSettingsLoading.value = false;
   }
-  await loadModels();
 }
 
 function onRuntimeChange(event: Event) {
@@ -416,6 +434,7 @@ async function installMemory() {
 }
 
 async function save() {
+  if (state.agentCatalogLoading || runtimeSettingsLoading.value) return;
   const selections: AgentConfigSelection[] = [];
   if (acpReasoningOption.value && reasoning.value) {
     selections.push({
@@ -462,7 +481,7 @@ watch(
 );
 
 watch(
-  () => [state.agentCatalog, effectiveModel.value?.id ?? ""],
+  () => [state.agentCatalog, state.agentCatalogLoading, effectiveModel.value?.id ?? ""],
   () => {
     for (const option of advancedOptions.value) {
       if (configValues.value[option.id] === undefined) {
@@ -697,7 +716,7 @@ watch(
             </p>
             <label v-else class="settings-field" data-reasoning-state="ready">
               <span>思考强度</span>
-              <select v-model="reasoning" @change="reasoningMessage = ''">
+              <select v-model="reasoning" :disabled="runtimeSettingsLoading || state.agentCatalogLoading" @change="reasoningMessage = ''">
                 <option value="">运行时默认</option>
                 <option
                   v-for="item in reasoningValues"
@@ -900,7 +919,7 @@ watch(
         <button class="secondary-button" type="button" :disabled="state.settingsSaving" @click="agent.closeSettings">
           取消
         </button>
-        <button class="primary-button" type="button" :disabled="state.settingsSaving" @click="save">
+        <button class="primary-button" type="button" :disabled="state.settingsSaving || state.agentCatalogLoading || runtimeSettingsLoading" @click="save">
           {{ state.settingsSaving ? "保存中…" : "保存" }}
         </button>
       </footer>
