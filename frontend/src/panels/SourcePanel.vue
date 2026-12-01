@@ -23,6 +23,7 @@ import {
 import { readEditorView, writeEditorView } from "../lib/editorSession";
 import { regionTone } from "../lib/regionColors";
 import { resolveCodeRange } from "../lib/codeAnchors";
+import type { LineAnchor } from "../lib/connectorGeometry";
 import { regionsOnLine, type LineRegion } from "../lib/codeLineRegions";
 import type { CodeAnchor, TheoryLinksView } from "../lib/types";
 import { basename, languageLabel } from "../lib/files";
@@ -40,6 +41,7 @@ const props = withDefaults(defineProps<{
 });
 const workspace = inject(WorkspaceKey)!;
 const bridge = inject(BridgeKey)!;
+const emit = defineEmits<{ scroll: [] }>();
 const projectRoot = workspace.state.project?.root ?? "";
 const storedView = readEditorView(projectRoot);
 
@@ -49,7 +51,10 @@ const narrowView = ref<"code" | "theory">("code");
 const dragging = ref(false);
 const bodyEl = ref<HTMLDivElement | null>(null);
 const bodyWidth = ref(0);
-const editorRef = ref<{ relayout: () => void } | null>(null);
+const editorRef = ref<{
+  relayout: () => void;
+  getLineAnchor: (line: number) => LineAnchor | null;
+} | null>(null);
 const linksView = ref<TheoryLinksView | null>(null);
 let resizeObserver: ResizeObserver | null = null;
 
@@ -255,6 +260,12 @@ function resetRatio() {
   persistView();
 }
 
+function getLineAnchor(line: number): LineAnchor | null {
+  return editorRef.value?.getLineAnchor(line) ?? null;
+}
+
+defineExpose({ getLineAnchor });
+
 watch(mode, () => {
   void nextTick(() => editorRef.value?.relayout());
 });
@@ -435,6 +446,7 @@ onBeforeUnmount(() => {
                 :reveal-target="props.revealTarget"
                 @line="workspace.setActiveLine"
                 @selection="workspace.setCodeSelection"
+                @scroll="emit('scroll')"
               />
               <template #fallback>
                 <p class="panel-loading">正在加载代码视图…</p>

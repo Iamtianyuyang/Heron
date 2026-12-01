@@ -12,10 +12,27 @@ import {
 import { WorkModeKey, type WorkMode } from "../composables/useWorkMode";
 import { WorkspaceKey } from "../composables/useWorkspace";
 import { BridgeKey } from "../lib/bridge";
-import { resolveCodeFile } from "../lib/codeAnchors";
+import { resolveCodeFile, resolveCodeRange } from "../lib/codeAnchors";
+import {
+  codeAnchor,
+  pickRegionAnchor,
+  planConnectors,
+  type AnchorPoint,
+  type ConnectorLink,
+  type EdgeHint,
+  type EdgeSide,
+  type LineAnchor,
+  type PlannedPath,
+  type RectLike,
+} from "../lib/connectorGeometry";
+import { basename } from "../lib/files";
+import { regionTone } from "../lib/regionColors";
 import type { TheoryLink, TheoryLinksView } from "../lib/types";
 import SourcePanel from "../panels/SourcePanel.vue";
 import TheoryPanel from "../panels/TheoryPanel.vue";
+
+const RAIL_WIDTH = 24;
+const HINT_STORAGE_KEY = "heron.unified-hint.v1";
 
 const workspace = inject(WorkspaceKey)!;
 const bridge = inject(BridgeKey)!;
@@ -67,9 +84,16 @@ const style = computed(() => {
   }
   const preview = clamp(dragRatio.value ?? ratio.value);
   return {
-    gridTemplateColumns: `minmax(0, ${preview}fr) 7px minmax(0, ${1 - preview}fr)`,
+    gridTemplateColumns: `minmax(0, ${preview}fr) ${RAIL_WIDTH}px minmax(0, ${1 - preview}fr)`,
   };
 });
+
+const splitPercent = computed(() =>
+  Math.round(clamp(dragRatio.value ?? ratio.value) * 100),
+);
+const splitValueText = computed(
+  () => `理论 ${splitPercent.value}%，代码 ${100 - splitPercent.value}%`,
+);
 
 function persistLayout() {
   const mode = workMode.mode.value;
@@ -84,24 +108,43 @@ function persistLayout() {
 
 function restorePane() {
   collapsed.value[workMode.mode.value] = null;
+  hoveredRegionId.value = null;
   persistLayout();
-  void nextTick(() => divider.value?.focus());
+  void nextTick(() => {
+    divider.value?.focus();
+    scheduleConnectors();
+  });
 }
 
 function resetRatio() {
   ratios[workMode.mode.value] = workMode.mode.value === "theory" ? 0.55 : 0.45;
   persistLayout();
+  scheduleConnectors();
 }
 
 function collapsePane(side: "left" | "right") {
   collapsed.value[workMode.mode.value] = side;
+  hoveredRegionId.value = null;
   persistLayout();
-  void nextTick(() => restoreButton.value?.focus());
+  void nextTick(() => {
+    restoreButton.value?.focus();
+    scheduleConnectors();
+  });
+}
+
+function togglePane(side: "left" | "right") {
+  dismissFirstUseHint();
+  if (collapsedSide.value === side) {
+    restorePane();
+  } else {
+    collapsePane(side);
+  }
 }
 
 function nudge(delta: number) {
   ratios[workMode.mode.value] = clamp(ratio.value + delta * 0.03);
   persistLayout();
+  scheduleConnectors();
 }
 
 watch(
@@ -109,6 +152,7 @@ watch(
   (mode) => {
     cancelDrag();
     window.localStorage.setItem(storage.mode, mode);
+    void nextTick(scheduleConnectors);
   },
 );
 
@@ -119,6 +163,7 @@ function onDrag(event: PointerEvent) {
   const rect = panes.value.getBoundingClientRect();
   if (rect.width > 0) {
     dragRatio.value = (event.clientX - rect.left) / rect.width;
+    scheduleConnectors();
   }
 }
 
@@ -127,6 +172,7 @@ function startDrag(event: PointerEvent) {
     return;
   }
   pointerId = event.pointerId;
+  event.preventDefault();
   (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
 }
 
@@ -150,10 +196,20 @@ function endDrag(event: PointerEvent) {
   } else {
     ratios[workMode.mode.value] = next;
     persistLayout();
+    scheduleConnectors();
   }
 }
 
+function onDividerPointerDown(event: PointerEvent) {
+  dismissFirstUseHint();
+  startDrag(event);
+}
+
 const theoryPane = ref<HTMLElement | null>(null);
+const codePane = ref<HTMLElement | null>(null);
+const sourcePane = ref<{
+  getLineAnchor: (line: number) => LineAnchor | null;
+} | null>(null);
 const linksView = ref<TheoryLinksView | null>(null);
 const followLinks = computed(() => {
   const firstLinkByRegion = new Map<string, TheoryLink>();
@@ -211,9 +267,15 @@ async function loadLinks() {
   const root = workspace.state.project?.root;
   try {
     const view = await load();
-    if (request === linksGeneration && root === workspace.state.project?.root) linksView.value = view;
+    if (request === linksGeneration && root === workspace.state.project?.root) {
+      linksView.value = view;
+      void nextTick(scheduleConnectors);
+    }
   } catch {
-    if (request === linksGeneration && root === workspace.state.project?.root) linksView.value = null;
+    if (request === linksGeneration && root === workspace.state.project?.root) {
+      linksView.value = null;
+      void nextTick(scheduleConnectors);
+    }
   }
 }
 
@@ -262,6 +324,11 @@ function onTheoryScroll() {
   });
 }
 
+function onTheoryViewportScroll() {
+  onTheoryScroll();
+  scheduleConnectors();
+}
+
 function pauseFollowing() {
   followGeneration++;
   followPaused.value = true;
@@ -272,6 +339,390 @@ function resumeFollowing() {
   followPaused.value = false;
 }
 
+const regionsById = computed(
+  () => new Map((linksView.value?.file.regions ?? []).map((region) => [region.id, region])),
+);
+const linksById = computed(
+  () => new Map((linksView.value?.file.links ?? []).map((link) => [link.id, link])),
+);
+const currentRegions = computed(() =>
+  (linksView.value?.file.regions ?? []).filter(
+    (region) => region.theory.path === workspace.state.theoryPath,
+  ),
+);
+const connectorLinks = computed<ConnectorLink[]>(() => {
+  const file = linksView.value?.file;
+  const current = workspace.state.file;
+  const content = current?.content;
+  if (!file || !current || content === undefined) {
+    return [];
+  }
+  const regions = new Map(file.regions.map((region) => [region.id, region]));
+  return file.links.flatMap((link) => {
+    if (link.muted || !link.regionId || link.code.path !== current.path) {
+      return [];
+    }
+    const region = regions.get(link.regionId);
+    if (!region || region.theory.path !== workspace.state.theoryPath) {
+      return [];
+    }
+    const located = resolveCodeRange(content, link.code);
+    if (!located || located.status === "stale") {
+      return [];
+    }
+    return [{
+      id: link.id,
+      regionId: region.id,
+      tone: regionTone(region.id, region.color),
+      codePath: link.code.path,
+      start: located.start,
+      end: located.end,
+      active: false,
+    }];
+  });
+});
+const otherFileLinks = computed(() => {
+  const file = linksView.value?.file;
+  if (!file) {
+    return [];
+  }
+  const shownPath = workspace.state.file?.path;
+  const regions = new Map(file.regions.map((region) => [region.id, region]));
+  return file.links.flatMap((link) => {
+    if (link.muted || !link.regionId || link.code.path === shownPath) {
+      return [];
+    }
+    const region = regions.get(link.regionId);
+    if (!region || region.theory.path !== workspace.state.theoryPath) {
+      return [];
+    }
+    return [{
+      id: link.id,
+      regionId: region.id,
+      path: link.code.path,
+      start: link.code.start,
+      tone: regionTone(region.id, region.color),
+    }];
+  });
+});
+const linkSummary = computed(() => {
+  if (!linksView.value) {
+    return "";
+  }
+  const current = connectorLinks.value.length;
+  const other = otherFileLinks.value.length;
+  if (current && other) {
+    return `${current} 条关联 · ${other} 条在其他文件`;
+  }
+  if (current) {
+    return `${current} 条关联`;
+  }
+  if (other) {
+    return `${other} 条关联在其他文件`;
+  }
+  return "此文档暂无关联代码";
+});
+
+const connectorPaths = ref<PlannedPath[]>([]);
+const connectorTheoryHints = ref<EdgeHint[]>([]);
+const connectorCodeHints = ref<EdgeHint[]>([]);
+const hoveredRegionId = ref<string | null>(null);
+
+interface EdgeHintView {
+  id: string;
+  side: EdgeSide;
+  kind: "theory" | "code";
+  tone: number;
+  regionIds: string[];
+  linkIds: string[];
+  title: string;
+}
+
+function regionLabel(id: string): string {
+  return regionsById.value.get(id)?.label?.trim() || "未命名区域";
+}
+
+function linkLabel(id: string): string {
+  const link = linksById.value.get(id);
+  return link ? `${basename(link.code.path)}:${link.code.start}` : "关联代码";
+}
+
+const edgeHints = computed<EdgeHintView[]>(() => {
+  const views: EdgeHintView[] = [];
+  for (const hint of connectorTheoryHints.value) {
+    const where = hint.side === "above" ? "视口上方" : "视口下方";
+    const labels = hint.regionIds.slice(0, 3).map(regionLabel);
+    views.push({
+      id: `theory-${hint.side}`,
+      side: hint.side,
+      kind: "theory",
+      tone: hint.tone,
+      regionIds: hint.regionIds,
+      linkIds: [],
+      title: `${where}还有 ${hint.regionIds.length} 个原理区域：${labels.join("、")}${hint.regionIds.length > 3 ? " 等" : ""}。点击定位。`,
+    });
+  }
+  for (const hint of connectorCodeHints.value) {
+    const where = hint.side === "above" ? "视口上方" : "视口下方";
+    const labels = hint.linkIds.slice(0, 3).map(linkLabel);
+    views.push({
+      id: `code-${hint.side}`,
+      side: hint.side,
+      kind: "code",
+      tone: hint.tone,
+      regionIds: [],
+      linkIds: hint.linkIds,
+      title: `${where}还有 ${hint.linkIds.length} 条代码关联：${labels.join("、")}${hint.linkIds.length > 3 ? " 等" : ""}。点击定位。`,
+    });
+  }
+  return views;
+});
+const aboveHints = computed(() => edgeHints.value.filter((hint) => hint.side === "above"));
+const belowHints = computed(() => edgeHints.value.filter((hint) => hint.side === "below"));
+const otherFileHint = computed(() => {
+  const links = otherFileLinks.value;
+  const first = links[0];
+  if (!first) {
+    return null;
+  }
+  const paths = [...new Set(links.map((link) => basename(link.path)))];
+  return {
+    count: links.length,
+    tone: first.tone,
+    link: first,
+    title: `${links.length} 条关联在其他文件：${paths.slice(0, 3).join("、")}${paths.length > 3 ? " 等" : ""}。点击打开第一条关联。`,
+  };
+});
+
+function revealCodeTarget(path: string, start: number, regionId: string) {
+  workspace.selectCode(path);
+  followTarget.value = { regionId, path, start };
+  void nextTick(scheduleConnectors);
+}
+
+function focusTheoryHint(hint: EdgeHintView) {
+  const regionId = hint.regionIds[0];
+  if (!regionId) {
+    return;
+  }
+  window.dispatchEvent(
+    new CustomEvent("heron-focus-region", {
+      detail: { path: workspace.state.theoryPath, regionId },
+    }),
+  );
+  scheduleConnectors();
+}
+
+function focusCodeHint(hint: EdgeHintView) {
+  const id = hint.linkIds[0];
+  const link = connectorLinks.value.find((candidate) => candidate.id === id);
+  if (link) {
+    revealCodeTarget(link.codePath, link.start, link.regionId);
+  }
+}
+
+function focusEdgeHint(hint: EdgeHintView) {
+  if (hint.kind === "theory") {
+    focusTheoryHint(hint);
+  } else {
+    focusCodeHint(hint);
+  }
+}
+
+function focusOtherFile() {
+  const hint = otherFileHint.value;
+  if (hint) {
+    revealCodeTarget(hint.link.path, hint.link.start, hint.link.regionId);
+  }
+}
+
+function onTheoryPointerOver(event: PointerEvent) {
+  const target = event.target;
+  if (!(target instanceof Element)) {
+    return;
+  }
+  const mark = target.closest<HTMLElement>(".theory-region-mark[data-region-id]");
+  hoveredRegionId.value = mark?.dataset.regionId ?? null;
+}
+
+function onTheoryPointerLeave() {
+  hoveredRegionId.value = null;
+}
+
+function isLineActive(line: PlannedPath): boolean {
+  const active = workspace.state.activeLine;
+  return line.active || (active >= line.start && active <= line.end);
+}
+
+function rectOf(element: Element): RectLike {
+  const rect = element.getBoundingClientRect();
+  return {
+    left: rect.left,
+    top: rect.top,
+    right: rect.right,
+    bottom: rect.bottom,
+    width: rect.width,
+    height: rect.height,
+  };
+}
+
+function localRect(rect: RectLike, originX: number, originY: number): RectLike {
+  return {
+    left: rect.left - originX,
+    top: rect.top - originY,
+    right: rect.right - originX,
+    bottom: rect.bottom - originY,
+    width: rect.width,
+    height: rect.height,
+  };
+}
+
+function clearConnectors() {
+  connectorPaths.value = [];
+  connectorTheoryHints.value = [];
+  connectorCodeHints.value = [];
+}
+
+function updateConnectors() {
+  const pane = panes.value;
+  const theory = theoryPane.value;
+  const code = codePane.value;
+  const source = sourcePane.value;
+  if (
+    !pane || !theory || !code || !source ||
+    collapsedSide.value ||
+    connectorLinks.value.length === 0
+  ) {
+    clearConnectors();
+    return;
+  }
+  const panesRect = rectOf(pane);
+  if (panesRect.width <= 0 || panesRect.height <= 0) {
+    clearConnectors();
+    return;
+  }
+  const theoryRect = localRect(rectOf(theory), panesRect.left, panesRect.top);
+  const codeRect = localRect(rectOf(code), panesRect.left, panesRect.top);
+  const scrollElement = theory.querySelector<HTMLElement>(".theory-scroll");
+  const viewport = localRect(
+    rectOf(scrollElement ?? theory),
+    panesRect.left,
+    panesRect.top,
+  );
+  const railLeft = theoryRect.right;
+  const railRight = codeRect.left;
+  if (railRight <= railLeft || viewport.height <= 0) {
+    clearConnectors();
+    return;
+  }
+
+  const fragmentMap = new Map<string, RectLike[]>();
+  for (const mark of theory.querySelectorAll<HTMLElement>(
+    ".theory-region-mark[data-region-id]",
+  )) {
+    const id = mark.dataset.regionId;
+    if (!id || !regionsById.value.has(id)) {
+      continue;
+    }
+    const rect = localRect(rectOf(mark), panesRect.left, panesRect.top);
+    if (rect.width <= 0 || rect.height <= 0) {
+      continue;
+    }
+    const fragments = fragmentMap.get(id);
+    if (fragments) {
+      fragments.push(rect);
+    } else {
+      fragmentMap.set(id, [rect]);
+    }
+  }
+
+  const regionAnchors = new Map<string, AnchorPoint | null>();
+  for (const region of currentRegions.value) {
+    regionAnchors.set(
+      region.id,
+      pickRegionAnchor(fragmentMap.get(region.id) ?? [], viewport, railLeft - 2),
+    );
+  }
+
+  const codeAnchors = new Map<string, AnchorPoint | null>();
+  for (const link of connectorLinks.value) {
+    const line = typeof source.getLineAnchor === "function"
+      ? source.getLineAnchor(link.start)
+      : null;
+    if (!line) {
+      codeAnchors.set(link.id, null);
+      continue;
+    }
+    const codeX = Math.max(
+      codeRect.left + 6,
+      Math.min(codeRect.left + line.left, codeRect.right - 2),
+    );
+    const anchor = codeAnchor(line, codeX);
+    codeAnchors.set(link.id, { ...anchor, y: anchor.y - panesRect.top });
+  }
+
+  const plan = planConnectors(
+    connectorLinks.value,
+    regionAnchors,
+    codeAnchors,
+    railLeft,
+    railRight,
+  );
+  connectorPaths.value = plan.paths;
+  connectorTheoryHints.value = plan.theoryHints;
+  connectorCodeHints.value = plan.codeHints;
+}
+
+let connectorFrame = 0;
+function scheduleConnectors() {
+  if (connectorFrame) {
+    return;
+  }
+  connectorFrame = window.requestAnimationFrame(() => {
+    connectorFrame = 0;
+    updateConnectors();
+  });
+}
+
+const showFirstUseHint = ref(false);
+function openFirstUseHint() {
+  showFirstUseHint.value = true;
+}
+function dismissFirstUseHint() {
+  showFirstUseHint.value = false;
+  try {
+    window.localStorage.setItem(HINT_STORAGE_KEY, "1");
+  } catch {
+    // localStorage can be unavailable in a locked-down webview.
+  }
+}
+function toggleFirstUseHint() {
+  if (showFirstUseHint.value) {
+    showFirstUseHint.value = false;
+  } else {
+    openFirstUseHint();
+  }
+}
+
+watch(connectorLinks, scheduleConnectors, { flush: "post" });
+watch(
+  [
+    currentRegions,
+    () => workspace.state.theoryPath,
+    () => workspace.state.selectedPath,
+    () => workspace.state.file?.path,
+    workMode.mode,
+    collapsedSide,
+    ratio,
+  ],
+  scheduleConnectors,
+  { flush: "post" },
+);
+watch(dragRatio, scheduleConnectors);
+
+let resizeObserver: ResizeObserver | null = null;
+let theoryObserver: MutationObserver | null = null;
+
 onMounted(() => {
   const saved = window.localStorage.getItem(storage.mode);
   if (saved === "theory" || saved === "code") {
@@ -279,24 +730,108 @@ onMounted(() => {
   }
   void loadLinks();
   window.addEventListener("heron-links-changed", loadLinks);
-  theoryPane.value?.addEventListener("scroll", onTheoryScroll, {
+  theoryPane.value?.addEventListener("scroll", onTheoryViewportScroll, {
     capture: true,
     passive: true,
   });
+  window.addEventListener("resize", scheduleConnectors);
+  if (typeof ResizeObserver !== "undefined") {
+    resizeObserver = new ResizeObserver(() => scheduleConnectors());
+    if (panes.value) {
+      resizeObserver.observe(panes.value);
+    }
+    if (theoryPane.value) {
+      resizeObserver.observe(theoryPane.value);
+    }
+    if (codePane.value) {
+      resizeObserver.observe(codePane.value);
+    }
+  }
+  if (theoryPane.value && typeof MutationObserver !== "undefined") {
+    theoryObserver = new MutationObserver(() => scheduleConnectors());
+    theoryObserver.observe(theoryPane.value, {
+      childList: true,
+      subtree: true,
+      attributeFilter: ["data-region-id"],
+    });
+  }
+  try {
+    if (window.localStorage.getItem(HINT_STORAGE_KEY) !== "1") {
+      window.localStorage.setItem(HINT_STORAGE_KEY, "1");
+      openFirstUseHint();
+    }
+  } catch {
+    // Keep the hint out of the way when storage is unavailable.
+  }
+  void nextTick(scheduleConnectors);
 });
 
 onBeforeUnmount(() => {
   followGeneration++;
   linksGeneration++;
   window.removeEventListener("heron-links-changed", loadLinks);
-  theoryPane.value?.removeEventListener("scroll", onTheoryScroll, true);
+  theoryPane.value?.removeEventListener("scroll", onTheoryViewportScroll, true);
+  window.removeEventListener("resize", scheduleConnectors);
+  resizeObserver?.disconnect();
+  resizeObserver = null;
+  theoryObserver?.disconnect();
+  theoryObserver = null;
   window.cancelAnimationFrame(followFrame);
+  if (connectorFrame) {
+    window.cancelAnimationFrame(connectorFrame);
+    connectorFrame = 0;
+  }
 });
-
 </script>
 
 <template>
   <div class="unified-workspace">
+    <header class="unified-toolbar" role="toolbar" aria-label="理论/代码分栏">
+      <span class="unified-toolbar-label">理论 / 代码</span>
+      <span
+        v-if="linkSummary"
+        class="unified-toolbar-meta"
+        :title="linkSummary"
+      >{{ linkSummary }}</span>
+      <span class="unified-toolbar-spacer" />
+      <button
+        type="button"
+        class="unified-tool-button"
+        :aria-expanded="collapsedSide !== 'left'"
+        aria-controls="unified-theory-pane"
+        :aria-label="collapsedSide === 'left' ? '在分栏工具栏展开理论窗格' : '收起理论窗格'"
+        :title="collapsedSide === 'left' ? '在分栏工具栏展开理论窗格' : '收起理论窗格'"
+        @click="togglePane('left')"
+      >{{ collapsedSide === "left" ? "展开理论" : "收起理论" }}</button>
+      <button
+        type="button"
+        class="unified-tool-button"
+        :aria-expanded="collapsedSide !== 'right'"
+        aria-controls="unified-code-pane"
+        :aria-label="collapsedSide === 'right' ? '在分栏工具栏展开代码窗格' : '收起代码窗格'"
+        :title="collapsedSide === 'right' ? '在分栏工具栏展开代码窗格' : '收起代码窗格'"
+        @click="togglePane('right')"
+      >{{ collapsedSide === "right" ? "展开代码" : "收起代码" }}</button>
+      <button
+        type="button"
+        class="unified-tool-button unified-tool-help"
+        :aria-pressed="showFirstUseHint"
+        aria-label="分栏使用提示"
+        title="分栏使用提示"
+        @click="toggleFirstUseHint"
+      >?</button>
+    </header>
+    <div v-if="showFirstUseHint" class="unified-hint" role="status">
+      <span>
+        拖动中间分隔条调整宽度；拖到边缘可收起一侧，也可用上方按钮收起或展开。
+      </span>
+      <button
+        type="button"
+        aria-label="关闭分栏使用提示"
+        title="关闭分栏使用提示"
+        @click="dismissFirstUseHint"
+      >×</button>
+    </div>
     <div
       ref="panes"
       class="unified-panes"
@@ -309,6 +844,8 @@ onBeforeUnmount(() => {
         ref="theoryPane"
         class="unified-pane"
         aria-label="理论文档"
+        @pointerover="onTheoryPointerOver"
+        @pointerleave="onTheoryPointerLeave"
       >
         <div v-if="followPaused && workMode.mode.value === 'theory'" class="follow-chip">
           <button
@@ -327,6 +864,7 @@ onBeforeUnmount(() => {
           type="button"
           :aria-label="`展开${collapsedSide === 'left' ? '理论' : '代码'}窗格`"
           :title="`展开${collapsedSide === 'left' ? '理论' : '代码'}窗格`"
+          :aria-controls="collapsedSide === 'left' ? 'unified-theory-pane' : 'unified-code-pane'"
           @click="restorePane"
         >
           <svg aria-hidden="true" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5">
@@ -337,36 +875,118 @@ onBeforeUnmount(() => {
           }}</span>
         </button>
       </div>
-      <div
-        v-else
-        ref="divider"
-        class="unified-divider"
-        role="separator"
-        aria-orientation="vertical"
-        aria-label="理论文档窗格宽度"
-        aria-controls="unified-theory-pane"
-        :aria-valuenow="Math.round(clamp(dragRatio ?? ratio) * 100)"
-        tabindex="0"
-        @pointerdown="startDrag"
-        @pointermove="onDrag"
-        @pointerup="endDrag"
-        @lostpointercapture="cancelDrag"
-        @keydown.left.prevent="nudge(-1)"
-        @keydown.right.prevent="nudge(1)"
-        @keydown.home.prevent="collapsePane('left')"
-        @keydown.end.prevent="collapsePane('right')"
-        @keydown.enter.prevent="collapsePane('left')"
-        @dblclick.prevent="resetRatio"
-      />
+      <div v-else class="unified-rail">
+        <div
+          ref="divider"
+          class="unified-divider"
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="理论文档窗格宽度"
+          aria-controls="unified-theory-pane unified-code-pane"
+          aria-valuemin="10"
+          aria-valuemax="90"
+          :aria-valuenow="splitPercent"
+          :aria-valuetext="splitValueText"
+          tabindex="0"
+          @pointerdown="onDividerPointerDown"
+          @pointermove="onDrag"
+          @pointerup="endDrag"
+          @lostpointercapture="cancelDrag"
+          @keydown.left.prevent="nudge(-1)"
+          @keydown.right.prevent="nudge(1)"
+          @keydown.home.prevent="collapsePane('left')"
+          @keydown.end.prevent="collapsePane('right')"
+          @keydown.enter.prevent="collapsePane('left')"
+          @dblclick.prevent="resetRatio"
+        />
+        <div v-if="aboveHints.length || otherFileHint" class="unified-edge-stack is-top">
+          <button
+            v-for="hint in aboveHints"
+            :key="hint.id"
+            type="button"
+            class="unified-edge-hint"
+            :aria-label="hint.title"
+            :title="hint.title"
+            @click="focusEdgeHint(hint)"
+          >
+            <svg aria-hidden="true" width="10" height="10" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5">
+              <path d="M2 8L6 4L10 8" />
+            </svg>
+            <span
+              class="unified-edge-dot"
+              :style="{ background: `var(--region-${hint.tone})` }"
+            />
+          </button>
+          <button
+            v-if="otherFileHint"
+            type="button"
+            class="unified-edge-hint is-file"
+            :aria-label="otherFileHint.title"
+            :title="otherFileHint.title"
+            @click="focusOtherFile"
+          >
+            <svg aria-hidden="true" width="10" height="10" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.4">
+              <path d="M3 1.5h4l2 2v7H3z" />
+              <path d="M7 1.5v2h2" />
+            </svg>
+            <span
+              class="unified-edge-dot"
+              :style="{ background: `var(--region-${otherFileHint.tone})` }"
+            />
+          </button>
+        </div>
+        <div v-if="belowHints.length" class="unified-edge-stack is-bottom">
+          <button
+            v-for="hint in belowHints"
+            :key="hint.id"
+            type="button"
+            class="unified-edge-hint"
+            :aria-label="hint.title"
+            :title="hint.title"
+            @click="focusEdgeHint(hint)"
+          >
+            <svg aria-hidden="true" width="10" height="10" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5">
+              <path d="M2 4L6 8L10 4" />
+            </svg>
+            <span
+              class="unified-edge-dot"
+              :style="{ background: `var(--region-${hint.tone})` }"
+            />
+          </button>
+        </div>
+      </div>
       <section
+        id="unified-code-pane"
         v-show="collapsedSide !== 'right'"
+        ref="codePane"
         class="unified-pane"
         aria-label="源代码"
         @wheel.passive="pauseFollowing"
         @pointerdown="pauseFollowing"
       >
-        <SourcePanel embedded :reveal-target="followTarget" />
+        <SourcePanel
+          ref="sourcePane"
+          embedded
+          :reveal-target="followTarget"
+          @scroll="scheduleConnectors"
+        />
       </section>
+      <svg
+        v-if="!collapsedSide"
+        class="unified-connectors"
+        aria-hidden="true"
+        focusable="false"
+        width="100%"
+        height="100%"
+      >
+        <path
+          v-for="line in connectorPaths"
+          :key="line.id"
+          :d="line.d"
+          :stroke="`var(--region-${line.tone})`"
+          :class="{ 'is-active': isLineActive(line) || line.regionId === hoveredRegionId }"
+        />
+      </svg>
     </div>
   </div>
 </template>
@@ -379,7 +999,102 @@ onBeforeUnmount(() => {
   flex-direction: column;
 }
 
+.unified-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  min-height: 32px;
+  border-bottom: 1px solid var(--line);
+  background: var(--canvas);
+  flex: 0 0 auto;
+}
+
+.unified-toolbar-label {
+  color: var(--ink);
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.4px;
+}
+
+.unified-toolbar-meta {
+  min-width: 0;
+  max-width: 260px;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.unified-toolbar-spacer {
+  flex: 1;
+}
+
+.unified-tool-button {
+  height: 22px;
+  padding: 0 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: 5px;
+  background: var(--canvas);
+  color: var(--muted);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.unified-tool-button:hover,
+.unified-tool-button:focus-visible {
+  border-color: var(--accent-line);
+  color: var(--accent);
+}
+
+.unified-tool-help {
+  width: 22px;
+  padding: 0;
+  font-weight: 600;
+}
+
+.unified-hint {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 8px 5px 10px;
+  border-bottom: 1px solid var(--line);
+  background: var(--accent-soft);
+  color: var(--body);
+  font-size: 11.5px;
+  line-height: 1.45;
+  flex: 0 0 auto;
+}
+
+.unified-hint span {
+  flex: 1;
+  min-width: 0;
+}
+
+.unified-hint button {
+  flex: 0 0 auto;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 15px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.unified-hint button:hover,
+.unified-hint button:focus-visible {
+  background: var(--canvas);
+  color: var(--accent);
+}
+
 .unified-panes {
+  position: relative;
   flex: 1;
   min-height: 0;
   display: grid;
@@ -393,6 +1108,7 @@ onBeforeUnmount(() => {
   display: flex;
   flex-direction: column;
   overflow: hidden;
+  z-index: 1;
 }
 
 .follow-chip {
@@ -427,14 +1143,26 @@ onBeforeUnmount(() => {
   border-radius: 0;
 }
 
-.unified-divider {
-  min-width: 7px;
-  cursor: col-resize;
-  touch-action: none;
-  background: var(--canvas);
+.unified-rail {
+  position: relative;
+  min-width: 24px;
+  background: transparent;
   border-left: 1px solid var(--line);
   border-right: 1px solid var(--line);
-  position: relative;
+  z-index: 3;
+}
+
+.unified-divider {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 7px;
+  margin-left: -3.5px;
+  cursor: col-resize;
+  touch-action: none;
+  background: transparent;
+  z-index: 4;
 }
 
 .unified-divider::after {
@@ -448,7 +1176,8 @@ onBeforeUnmount(() => {
 }
 
 .unified-divider:focus-visible,
-.unified-collapsed button:focus-visible {
+.unified-collapsed button:focus-visible,
+.unified-edge-hint:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: -2px;
 }
@@ -490,5 +1219,80 @@ onBeforeUnmount(() => {
   font-size: 11px;
   letter-spacing: 3px;
   writing-mode: vertical-rl;
+}
+
+.unified-connectors {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+  overflow: visible;
+}
+
+.unified-connectors path {
+  fill: none;
+  stroke-width: 1.25;
+  opacity: 0.42;
+  vector-effect: non-scaling-stroke;
+}
+
+.unified-connectors path.is-active {
+  stroke-width: 2;
+  opacity: 1;
+}
+
+.unified-edge-stack {
+  position: absolute;
+  left: 50%;
+  z-index: 6;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  transform: translateX(-50%);
+}
+
+.unified-edge-stack.is-top {
+  top: 4px;
+}
+
+.unified-edge-stack.is-bottom {
+  bottom: 4px;
+}
+
+.unified-edge-hint {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  background: var(--canvas);
+  color: var(--muted);
+  cursor: pointer;
+  pointer-events: auto;
+  box-shadow: 0 1px 3px rgb(20 32 38 / 10%);
+}
+
+.unified-edge-hint:hover {
+  border-color: var(--accent-line);
+  color: var(--accent);
+}
+
+.unified-edge-dot {
+  position: absolute;
+  right: 2px;
+  bottom: 2px;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .unified-connectors path {
+    transition: opacity 120ms ease, stroke-width 120ms ease;
+  }
 }
 </style>
