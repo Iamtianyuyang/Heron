@@ -172,7 +172,7 @@ export function formatRunDuration(run: ExperimentRun): string | null {
   if (run.startedAt === null || run.finishedAt === null) {
     return null;
   }
-  const seconds = Math.max(0, run.finishedAt - run.startedAt);
+  const seconds = Math.max(0, (run.finishedAt - run.startedAt) / 1000);
   if (seconds < 1) {
     return "<1 秒";
   }

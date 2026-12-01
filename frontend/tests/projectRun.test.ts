@@ -163,9 +163,9 @@ test("artifact preview and duration only use real data", () => {
     dirty: false,
     exitCode: 0,
     error: null,
-    createdAt: 1,
-    startedAt: 10,
-    finishedAt: 12.5,
+    createdAt: 1_000,
+    startedAt: 10_000,
+    finishedAt: 12_500,
   };
   assert.equal(formatRunDuration(run), "2.5 秒");
   assert.equal(formatRunDuration({ ...run, finishedAt: null }), null);
