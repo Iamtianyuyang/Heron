@@ -85,7 +85,7 @@ npm run tauri build -- --bundles nsis,msi        # Windows
 npm run tauri build -- --bundles deb,appimage    # Linux
 ```
 
-默认安装包输出到工作区根目录的 `target/release/bundle/`；如果设置了 `CARGO_TARGET_DIR`，则输出到 `$CARGO_TARGET_DIR/release/bundle/`。本地构建的 0.0.63 安装包与 `SHA256SUMS.txt` 已复制到 `dist/releases/0.0.63/`；0.0.51–0.0.62 的安装包仍保留。`dist/` 被 Git 忽略，因此新克隆的仓库不包含这些文件。Windows 直接运行 `Heron_<version>_x64-setup.exe` 或安装 `.msi`；Linux 用 `sudo apt install ./Heron_<version>_amd64.deb`，AppImage 先 `chmod +x` 再运行。Linux 需要 WebKitGTK 4.1 与中文字体。
+默认安装包输出到工作区根目录的 `target/release/bundle/`；如果设置了 `CARGO_TARGET_DIR`，则输出到 `$CARGO_TARGET_DIR/release/bundle/`。本地构建的 0.0.64 安装包与 `SHA256SUMS.txt` 已复制到 `dist/releases/0.0.64/`；0.0.51–0.0.63 的安装包仍保留。`dist/` 被 Git 忽略，因此新克隆的仓库不包含这些文件。Windows 直接运行 `Heron_<version>_x64-setup.exe` 或安装 `.msi`；Linux 用 `sudo apt install ./Heron_<version>_amd64.deb`，AppImage 先 `chmod +x` 再运行。Linux 需要 WebKitGTK 4.1 与中文字体。
 
 ## 开发与测试
 
@@ -98,7 +98,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 ```
 
-每个可见功能都要在真实桌面窗口里验证过才进入发布。0.0.63 的 Windows NSIS 已安装并核对 sidecar；机器上同时运行着其他 Heron 实例，直接启动安装目录程序会因单实例锁立即退出，因此界面验收使用同一提交、仅更改应用 identifier 的独立构建：代码选区菜单可用，「复制代码与位置」写入 `code/ddpm.py:L8-L8`，DDPM 20 步实验成功（`project-1796158919785-7580`，验证通过、4 项产物）。Linux 上 deb 安装后 20 步实验成功（`project-1796159092659-2273`，验证通过、4 项产物），AppImage 解包后也完成了 20 步实验（`project-1796159170789-2718`，验证通过、4 项产物）。Windows MSI 已构建并核对内容，但未做提权安装；AppImage 未验证 FUSE 挂载路径。0.0.62 及更早版本的发布证据仍然保留。取消运行后的进程树清理由 Windows Job Object 与 Linux systemd scope 的自动化测试覆盖。
+每个可见功能都要在真实桌面窗口里验证过才进入发布。0.0.64 的 Windows NSIS 已隔离安装并核对 `0.0.64` 版本与 `heron-network.exe`；机器上同时运行着其他 Heron 实例，安装目录程序会因单实例锁立即退出，因此界面验收使用同一提交、仅更改应用 identifier 的 release 构建：真实 ACP fixture 返回未应用的 Diff，点击「应用修改」后已有文件精确写入 `a = 2`，新文件出现在项目树和编辑器且没有继承上一张卡片的红线，外部改写 `a = 9` 后冲突保留磁盘内容，页面无异常。Linux 的 deb 与 AppImage 均已启动并显示中文界面；本次没有在 Linux 上完成 ACP 应用验收。0.0.63 的 Windows NSIS 已安装并核对 sidecar；独立构建中代码选区菜单可用，「复制代码与位置」写入 `code/ddpm.py:L8-L8`，DDPM 20 步实验成功（`project-1796158919785-7580`，验证通过、4 项产物）。Linux 上 deb 安装后 20 步实验成功（`project-1796159092659-2273`，验证通过、4 项产物），AppImage 解包后也完成了 20 步实验（`project-1796159170789-2718`，验证通过、4 项产物）。Windows MSI 已构建并核对内容，但未做提权安装；AppImage 未验证 FUSE 挂载路径。0.0.62 及更早版本的发布证据仍然保留。取消运行后的进程树清理由 Windows Job Object 与 Linux systemd scope 的自动化测试覆盖。
 
 Windows 上的人工验证项见 [Windows 验证清单](docs/windows-checklist.md)。项目结构与约定见 [AGENTS.md](AGENTS.md)、[架构说明](docs/architecture.md)、[子系统文档](docs/subsystems/README.md) 与 [经验教训](LESSONS.md)。
 

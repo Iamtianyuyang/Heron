@@ -18,9 +18,13 @@ under `dist/releases/<version>/` so the previous stable build remains available.
   warning rather than a failed write. Reuse the Monaco diff models across
   proposal cards so a new-file card cannot inherit a previous card's red line.
 - Add backend, frontend, and Node regression tests, and exercise a real ACP
-  fixture end to end in an isolated Windows window: an existing file applied
-  exact bytes, a new file appeared in the tree and editor without the inherited
-  line, and an external edit produced a conflict that left the disk unchanged.
+  fixture end to end with the Windows release build in an isolated window: an
+  existing file applied exact bytes, a new file appeared in the tree and editor
+  without the inherited line, and an external edit produced a conflict that left
+  the disk unchanged. The Windows NSIS installer was installed in isolation and
+  reports version 0.0.64 with its `heron-network.exe` sidecar; the Linux deb and
+  AppImage were extracted and launched with the Chinese interface. Linux ACP
+  application remains unverified in this release.
 - Version bump only; 0.0.63 installers remain available under
   `dist/releases/0.0.63/`.
 
