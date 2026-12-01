@@ -13,7 +13,7 @@ use crate::commands::agent::{
 use crate::commands::error::{CommandError, CommandResult};
 use crate::commands::plugins::{PluginDetail, PluginList, SourceFile, SymbolSummary};
 use crate::commands::project::{
-    ProjectBinaryFile, ProjectFile, ProjectTree, ProjectView, RecentProjectView,
+    AppliedAgentChange, ProjectBinaryFile, ProjectFile, ProjectTree, ProjectView, RecentProjectView,
 };
 use crate::commands::project_runs::ProjectRunConfigView;
 use crate::commands::runs::{
@@ -645,6 +645,24 @@ pub fn open_example_project(state: tauri::State<'_, AppState>) -> CommandResult<
 #[specta::specta]
 pub fn get_open_project(state: tauri::State<'_, AppState>) -> CommandResult<Option<ProjectView>> {
     cmd(project::current(&state))
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn apply_agent_change(
+    state: tauri::State<'_, AppState>,
+    project_root: String,
+    relative_path: String,
+    old_text: Option<String>,
+    new_text: String,
+) -> CommandResult<AppliedAgentChange> {
+    cmd(project::apply_agent_change(
+        &state,
+        &project_root,
+        &relative_path,
+        old_text,
+        new_text,
+    ))
 }
 
 #[tauri::command]

@@ -3,6 +3,7 @@ import { computed } from "vue";
 import { renderAgentMarkdown } from "../../lib/markdown";
 import type { AgentBlock, PartitionTask } from "../../composables/agentTranscript";
 import AgentTool from "./AgentTool.vue";
+import type { AgentChange, AppliedAgentChange } from "../../lib/types";
 
 const props = defineProps<{
   role: "user" | "agent";
@@ -10,6 +11,8 @@ const props = defineProps<{
   blocks: AgentBlock[];
   streaming?: boolean;
   task?: PartitionTask;
+  applyChange?: (change: AgentChange) => Promise<AppliedAgentChange>;
+  openFile?: (path: string) => void;
 }>();
 
 const renderedBlocks = computed(() =>
@@ -59,7 +62,12 @@ const streamingLabel = computed(() =>
           </svg>
           <span>{{ item.block.text }}</span>
         </div>
-        <AgentTool v-else :block="item.block" />
+        <AgentTool
+          v-else
+          :block="item.block"
+          :apply-change="applyChange"
+          :open-file="openFile"
+        />
       </template>
       <p v-if="!blocks.length && !streaming && text" class="message-text">{{ text }}</p>
       <p v-if="streaming" class="agent-streaming" role="status">

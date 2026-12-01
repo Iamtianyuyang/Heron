@@ -165,6 +165,29 @@ def main():
                 for block in message.get("params", {}).get("prompt", [])
                 if block.get("type") == "text"
             )
+            if prompt == "create file":
+                send({
+                    "jsonrpc": "2.0",
+                    "method": "session/update",
+                    "params": {
+                        "sessionId": session_id,
+                        "update": {
+                            "sessionUpdate": "tool_call",
+                            "toolCallId": "tool-create",
+                            "title": "Create agent_created.py",
+                            "kind": "edit",
+                            "status": "in_progress",
+                            "content": [{
+                                "type": "diff",
+                                "path": "src/agent_created.py",
+                                "oldText": None,
+                                "newText": "# created by agent proposal\nVALUE = 7\n",
+                            }],
+                        },
+                    },
+                })
+                send({"jsonrpc": "2.0", "id": request_id, "result": {"stopReason": "end_turn"}})
+                continue
             if prompt == "ask permission":
                 pending_id = request_id
                 permission_id = 100

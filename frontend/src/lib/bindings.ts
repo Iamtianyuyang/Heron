@@ -41,6 +41,7 @@ export const commands = {
 	openExternalUrl: (url: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("open_external_url", { url }, options),
 	searchProject: (query: string, limit: number | null, options?: InvokeOptions) => __TAURI_INVOKE<SearchHit[]>("search_project", { query, limit }, options),
 	openExampleProject: (options?: InvokeOptions) => __TAURI_INVOKE<ProjectView_Serialize>("open_example_project", undefined, options),
+	applyAgentChange: (projectRoot: string, relativePath: string, oldText: string | null, newText: string, options?: InvokeOptions) => __TAURI_INVOKE<AppliedAgentChange>("apply_agent_change", { projectRoot, relativePath, oldText, newText }, options),
 	getOpenProject: (options?: InvokeOptions) => __TAURI_INVOKE<ProjectView_Serialize | null>("get_open_project", undefined, options),
 	closeProject: (options?: InvokeOptions) => __TAURI_INVOKE<null>("close_project", undefined, options),
 	getProjectTree: (options?: InvokeOptions) => __TAURI_INVOKE<ProjectTree_Serialize>("get_project_tree", undefined, options),
@@ -305,6 +306,11 @@ export type AgentRuntimeView_Serialize = {
 export type AppInfo = {
 	name: string,
 	version: string,
+};
+
+export type AppliedAgentChange = {
+	path: string,
+	created: boolean,
 };
 
 export type ArtifactView = {

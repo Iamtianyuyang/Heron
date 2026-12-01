@@ -366,6 +366,9 @@ export function createTauriBridge(): Bridge {
     async copyText(text) {
       await commands.copyText(text);
     },
+    async applyAgentChange(projectRoot, path, oldText, newText) {
+      return commands.applyAgentChange(projectRoot, path, oldText, newText);
+    },
     async exportAlignment(defaultName, contents) {
       return commands.exportAlignment(defaultName, contents);
     },

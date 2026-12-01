@@ -3,10 +3,12 @@ import { errorMessage } from "../lib/errors";
 import { basename } from "../lib/files";
 import type {
   AgentCatalog,
+  AgentChange,
   AgentConfigSelection,
   AgentModel,
   AgentRuntimeCapabilities,
   AgentRuntimeSettings,
+  AppliedAgentChange,
   AppSettings,
   Bridge,
   LocalAgent,
@@ -93,6 +95,8 @@ export interface AgentSessionApi {
     config?: AgentConfigSelection[],
   ): Promise<void>;
   setPermission(permission: string): Promise<void>;
+  applyAgentFileChange(change: AgentChange): Promise<AppliedAgentChange>;
+  sessionRoot: string;
   refreshAgents(scan?: boolean): Promise<void>;
   refreshModels(runtime: string, program: string, args: string[]): Promise<void>;
   refreshCatalog(
@@ -167,7 +171,8 @@ export function useAgentSession(
   let nextId = 1;
   // Capture the project at session creation: a project switch swaps workspace
   // state before the old view unmounts, and history must stay with its project.
-  const storageKey = `heron.agent.history.v1:${workspace.state.project?.root ?? "project"}`;
+  const sessionRoot = workspace.state.project?.root ?? "";
+  const storageKey = `heron.agent.history.v1:${sessionRoot || "project"}`;
 
   const configured = computed(() => Boolean(state.settings?.agentProgram));
   const label = computed(() =>
@@ -464,6 +469,26 @@ export function useAgentSession(
     }
   }
 
+  async function applyAgentFileChange(change: AgentChange): Promise<AppliedAgentChange> {
+    const root = sessionRoot;
+    if (!root || workspace.state.project?.root !== root) throw new Error("项目已切换，不能应用旧会话的修改");
+    if (!bridge.applyAgentChange) throw new Error("当前环境不支持应用 Agent 修改");
+    const result = await bridge.applyAgentChange(root, change.path, change.oldText, change.newText);
+    if (workspace.state.project?.root !== root) {
+      throw new Error("项目已切换，修改可能已写入原项目；请重新打开核对");
+    }
+    change.applied = true;
+    const selected = workspace.state.selectedPath === result.path;
+    await workspace.refresh();
+    if (result.created) {
+      workspace.selectCode(result.path);
+      await workspace.reloadCode(result.path);
+    } else if (selected) {
+      await workspace.reloadCode(result.path);
+    }
+    return result;
+  }
+
   async function setPermission(permission: string) {
     if (permission === state.settings?.agentPermission) {
       return;
@@ -574,6 +599,8 @@ export function useAgentSession(
     closeSettings,
     saveSettings,
     setPermission,
+    applyAgentFileChange,
+    sessionRoot,
     refreshAgents,
     refreshModels,
     refreshCatalog,

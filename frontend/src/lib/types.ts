@@ -156,6 +156,11 @@ export interface AgentChange {
   toolCallId?: string;
 }
 
+export interface AppliedAgentChange {
+  path: string;
+  created: boolean;
+}
+
 export interface AgentResult {
   text: string;
   stopReason: string | null;
@@ -314,6 +319,12 @@ export interface Bridge {
   importProject(): Promise<ProjectInfo | null>;
   importProjectAt(root: string): Promise<ProjectInfo>;
   copyText?(text: string): Promise<void>;
+  applyAgentChange?(
+    projectRoot: string,
+    path: string,
+    oldText: string | null,
+    newText: string,
+  ): Promise<AppliedAgentChange>;
   exportAlignment?(defaultName: string, contents: string): Promise<string | null>;
   openExternalUrl?(url: string): Promise<void>;
   searchProject?(query: string, limit?: number): Promise<ProjectSearchHit[]>;

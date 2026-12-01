@@ -1,11 +1,15 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, ref, watch } from "vue";
 import type { AgentToolBlock } from "../../composables/agentTranscript";
+import type { AgentChange, AppliedAgentChange } from "../../lib/types";
+import { errorMessage } from "../../lib/errors";
 
 const DiffViewer = defineAsyncComponent(() => import("../DiffViewer.vue"));
 
 const props = defineProps<{
   block: AgentToolBlock;
+  applyChange?: (change: AgentChange) => Promise<AppliedAgentChange>;
+  openFile?: (path: string) => void;
 }>();
 
 const open = ref(
@@ -15,6 +19,37 @@ const open = ref(
     props.block.changes.length > 0,
 );
 const selectedChange = ref(0);
+const applyingPaths = ref<string[]>([]);
+const applyMessages = ref<Record<string, string>>({});
+const applyFailures = ref<Record<string, boolean>>({});
+const appliedPaths = ref<string[]>([]);
+
+function applying(path: string) { return applyingPaths.value.includes(path); }
+function messageFor(path: string) { return applyMessages.value[path] ?? ""; }
+function failedFor(path: string) { return applyFailures.value[path] === true; }
+
+async function applySelected() {
+  const target = change.value;
+  if (!target || !props.applyChange || target.applied || applying(target.path)) return;
+  applyingPaths.value = [...applyingPaths.value, target.path];
+  applyMessages.value = { ...applyMessages.value, [target.path]: "" };
+  applyFailures.value = { ...applyFailures.value, [target.path]: false };
+  try {
+    const result = await props.applyChange(target);
+    if (!appliedPaths.value.includes(target.path)) appliedPaths.value = [...appliedPaths.value, target.path];
+    applyMessages.value = { ...applyMessages.value, [target.path]: result.created ? `已创建 ${target.path}` : `已应用 ${target.path}` };
+  } catch (cause) {
+    if (target.applied) {
+      applyFailures.value = { ...applyFailures.value, [target.path]: false };
+      applyMessages.value = { ...applyMessages.value, [target.path]: `已写入，但刷新失败：${errorMessage(cause)}` };
+    } else {
+      applyFailures.value = { ...applyFailures.value, [target.path]: true };
+      applyMessages.value = { ...applyMessages.value, [target.path]: `应用失败：${errorMessage(cause)}` };
+    }
+  } finally {
+    applyingPaths.value = applyingPaths.value.filter((path) => path !== target.path);
+  }
+}
 
 const status = computed(() => {
   switch (props.block.status) {
@@ -173,17 +208,23 @@ watch(
             </template>
           </Suspense>
         </div>
-        <div v-if="change && !change.applied" class="agent-tool-change-foot">
+        <div v-if="change && !change.applied && !appliedPaths.includes(change.path)" class="agent-tool-change-foot">
           <span>提议修改 · 未应用</span>
           <button
             class="secondary-button is-small"
             type="button"
-            disabled
-            title="应用修改、生成报告和提交的流程尚未接入"
+            :disabled="applying(change.path) || !applyChange"
+            :title="applyChange ? '把当前提议写入项目文件' : '当前环境不支持应用修改'"
+            @click="applySelected"
           >
-            应用修改
+            {{ applying(change.path) ? "应用中…" : "应用修改" }}
           </button>
         </div>
+        <div v-if="change && (change.applied || appliedPaths.includes(change.path))" class="agent-tool-change-foot">
+          <span>已写入 · 只读</span>
+          <button v-if="openFile" class="secondary-button is-small" type="button" @click="openFile(change.path)">打开文件</button>
+        </div>
+        <p v-if="change && messageFor(change.path)" :class="{ 'is-error': failedFor(change.path) }" class="agent-tool-apply-result" role="status">{{ messageFor(change.path) }}</p>
       </template>
     </div>
   </section>

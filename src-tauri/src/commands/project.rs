@@ -997,3 +997,538 @@ mod tests {
         assert!(create_at(&state, &temp.path().join("missing"), "x").is_err());
     }
 }
+
+#[derive(Debug, Clone, serde::Serialize, specta::Type)]
+pub struct AppliedAgentChange {
+    pub path: String,
+    pub created: bool,
+}
+
+fn publish_new_file(temp: &Path, target: &Path) -> Result<(), String> {
+    match fs::hard_link(temp, target) {
+        Ok(()) => {
+            let _ = fs::remove_file(temp);
+            Ok(())
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+            Err("目标文件已出现，未应用".to_string())
+        }
+        Err(link_error) => {
+            // A filesystem may not support hard links. create_new still refuses
+            // to replace an existing target; remove a partially written one.
+            let mut target_file = fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(target)
+                .map_err(|error| {
+                    if error.kind() == std::io::ErrorKind::AlreadyExists {
+                        "目标文件已出现，未应用".to_string()
+                    } else {
+                        format!("无法发布新文件（硬链接失败: {link_error}）: {error}")
+                    }
+                })?;
+            let mut source = fs::File::open(temp).map_err(|error| error.to_string())?;
+            let result =
+                std::io::copy(&mut source, &mut target_file).and_then(|_| target_file.sync_all());
+            drop(target_file);
+            if let Err(error) = result {
+                let _ = fs::remove_file(target);
+                return Err(format!("无法写入新文件: {error}"));
+            }
+            let _ = fs::remove_file(temp);
+            Ok(())
+        }
+    }
+}
+
+fn canonical_target_protected(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    if lower == "project.yaml" || name.starts_with('.') {
+        return true;
+    }
+    #[cfg(windows)]
+    {
+        windows_name_conflicts(name)
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
+}
+
+#[cfg(windows)]
+fn windows_name_conflicts(name: &str) -> bool {
+    if name.contains(':') || name.ends_with('.') || name.ends_with(' ') {
+        return true;
+    }
+    let base = name
+        .split('.')
+        .next()
+        .unwrap_or(name)
+        .trim_end_matches(['.', ' '])
+        .to_ascii_uppercase();
+    matches!(base.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || (base.len() == 4
+            && (base.starts_with("COM") || base.starts_with("LPT"))
+            && matches!(base.as_bytes()[3], b'1'..=b'9'))
+}
+
+fn rename_with_retry(from: &Path, to: &Path) -> std::io::Result<()> {
+    let mut last = None;
+    for attempt in 0..3 {
+        match fs::rename(from, to) {
+            Ok(()) => return Ok(()),
+            Err(error) => {
+                last = Some(error);
+                if attempt < 2 {
+                    std::thread::sleep(std::time::Duration::from_millis(40));
+                }
+            }
+        }
+    }
+    Err(last.unwrap())
+}
+
+pub fn apply_agent_change(
+    state: &AppState,
+    project_root: &str,
+    relative_path: &str,
+    old_text: Option<String>,
+    new_text: String,
+) -> Result<AppliedAgentChange, String> {
+    let _transition = state
+        .project_transition
+        .lock()
+        .map_err(|_| "project transition lock poisoned".to_string())?;
+    let root = require_root(state)?;
+    if display_path(&root) != project_root {
+        return Err("项目已切换，Agent 修改未应用".to_string());
+    }
+    let relative = Path::new(relative_path);
+    let parts: Vec<_> = relative.components().collect();
+    let unsafe_name = parts.iter().any(|part| match part {
+        Component::Normal(name) => {
+            let name = name.to_string_lossy();
+            let lower = name.to_ascii_lowercase();
+            #[cfg(windows)]
+            {
+                name.starts_with('.') || lower == "project.yaml" || windows_name_conflicts(&name)
+            }
+            #[cfg(not(windows))]
+            {
+                name.starts_with('.') || lower == "project.yaml"
+            }
+        }
+        _ => true,
+    });
+    if !heron_domain::is_safe_relative(relative_path)
+        || !parts
+            .iter()
+            .any(|part| matches!(part, Component::Normal(_)))
+        || unsafe_name
+    {
+        return Err("Agent 修改路径不可写入项目内该位置".to_string());
+    }
+    if new_text.len() as u64 > MAX_FILE_BYTES
+        || old_text
+            .as_ref()
+            .is_some_and(|text| text.len() as u64 > MAX_FILE_BYTES)
+    {
+        return Err("Agent 修改超过 2 MiB，未应用".to_string());
+    }
+    let file_name = relative
+        .file_name()
+        .ok_or_else(|| "Agent 修改缺少文件名".to_string())?;
+    let parent = root
+        .join(relative)
+        .parent()
+        .ok_or_else(|| "Agent 修改路径缺少父目录".to_string())?
+        .canonicalize()
+        .map_err(|_| "目标文件的父目录不存在".to_string())?;
+    if !parent.starts_with(&root) || !parent.is_dir() {
+        return Err("Agent 修改路径越出了项目目录".to_string());
+    }
+    let target = parent.join(file_name);
+    let existing = match fs::symlink_metadata(&target) {
+        Ok(metadata) => {
+            if metadata.file_type().is_symlink() {
+                return Err("拒绝写入符号链接目标".to_string());
+            }
+            if !metadata.is_file() {
+                return Err("Agent 修改目标不是普通文件".to_string());
+            }
+            let canonical = target
+                .canonicalize()
+                .map_err(|error| format!("无法解析目标文件: {error}"))?;
+            if !canonical.starts_with(&root) {
+                return Err("Agent 修改目标越出了项目目录".to_string());
+            }
+            let canonical_name = canonical
+                .file_name()
+                .and_then(|name| name.to_str())
+                .unwrap_or_default();
+            if canonical_target_protected(canonical_name) {
+                return Err("Agent 修改目标解析为受保护的项目文件".to_string());
+            }
+            let bytes =
+                fs::read(&canonical).map_err(|error| format!("无法读取目标文件: {error}"))?;
+            if bytes.len() as u64 > MAX_FILE_BYTES {
+                return Err("目标文件超过 2 MiB，未应用".to_string());
+            }
+            Some(String::from_utf8(bytes).map_err(|_| "目标文件不是 UTF-8 文本".to_string())?)
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => return Err(format!("无法检查目标文件: {error}")),
+    };
+    if existing.as_deref() == Some(new_text.as_str()) {
+        return Ok(AppliedAgentChange {
+            path: relative_path.to_string(),
+            created: false,
+        });
+    }
+    match (&existing, &old_text) {
+        (Some(current), Some(expected)) if current == expected => {}
+        (Some(_), _) => return Err("文件内容已变化，未应用；请重新读取并核对".to_string()),
+        (None, Some(_)) => return Err("目标文件不存在，无法按旧文本应用".to_string()),
+        (None, None) => {}
+    }
+    let temp = parent.join(format!(
+        ".heron-apply-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|value| value.as_nanos())
+            .unwrap_or(0)
+    ));
+    let result = (|| {
+        let mut file = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temp)
+            .map_err(|error| format!("无法创建临时文件: {error}"))?;
+        file.write_all(new_text.as_bytes())
+            .and_then(|_| file.sync_all())
+            .map_err(|error| format!("无法写入临时文件: {error}"))?;
+        drop(file);
+        #[cfg(unix)]
+        if existing.is_some() {
+            use std::os::unix::fs::PermissionsExt;
+            let metadata =
+                fs::metadata(&target).map_err(|error| format!("无法读取目标文件权限: {error}"))?;
+            fs::set_permissions(
+                &temp,
+                fs::Permissions::from_mode(metadata.permissions().mode()),
+            )
+            .map_err(|error| format!("无法保留目标文件权限: {error}"))?;
+        }
+        let current_parent = parent
+            .canonicalize()
+            .map_err(|error| format!("目标父目录不可用: {error}"))?;
+        if !current_parent.starts_with(&root) || current_parent != parent {
+            return Err("目标父目录在应用前发生变化，未应用".to_string());
+        }
+        if existing.is_some() {
+            #[cfg(windows)]
+            {
+                let backup = parent.join(format!(".heron-apply-backup-{}", std::process::id()));
+                fs::rename(&target, &backup)
+                    .map_err(|error| format!("无法准备替换目标文件: {error}"))?;
+                if let Err(error) = rename_with_retry(&temp, &target) {
+                    let _ = fs::rename(&backup, &target);
+                    return Err(format!("无法替换目标文件，原文件已保留: {error}"));
+                }
+                let _ = fs::remove_file(backup);
+            }
+            #[cfg(not(windows))]
+            rename_with_retry(&temp, &target)
+                .map_err(|error| format!("无法替换目标文件: {error}"))?;
+        } else {
+            publish_new_file(&temp, &target)?;
+        }
+        Ok(())
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(&temp);
+    }
+    result?;
+    Ok(AppliedAgentChange {
+        path: relative_path.to_string(),
+        created: existing.is_none(),
+    })
+}
+
+#[cfg(test)]
+mod apply_agent_change_tests {
+    use super::*;
+
+    fn fixture() -> (tempfile::TempDir, tempfile::TempDir, AppState) {
+        let root = tempfile::tempdir().unwrap();
+        let data = tempfile::tempdir().unwrap();
+        fs::create_dir_all(root.path().join("code")).unwrap();
+        fs::write(
+            root.path().join("project.yaml"),
+            "schema_version: \"0.1\"\nname: Demo\n",
+        )
+        .unwrap();
+        fs::write(root.path().join("code/demo.py"), "old\n").unwrap();
+        let state =
+            AppState::new(data.path().to_path_buf(), data.path().join("plugins"), None).unwrap();
+        state
+            .open_project(root.path().canonicalize().unwrap(), "Demo")
+            .unwrap();
+        (root, data, state)
+    }
+
+    fn display(state: &AppState) -> String {
+        display_path(&state.project_root().unwrap())
+    }
+
+    #[test]
+    fn replaces_exact_existing_bytes_and_reports_not_created() {
+        let (root, _data, state) = fixture();
+        let result = apply_agent_change(
+            &state,
+            &display(&state),
+            "code/demo.py",
+            Some("old\n".into()),
+            "new\n".into(),
+        )
+        .unwrap();
+        assert!(!result.created);
+        assert_eq!(
+            fs::read(root.path().join("code/demo.py")).unwrap(),
+            b"new\n"
+        );
+    }
+
+    #[test]
+    fn creates_a_new_file_without_old_text() {
+        let (root, _data, state) = fixture();
+        let result = apply_agent_change(
+            &state,
+            &display(&state),
+            "code/new.py",
+            None,
+            "print('x')\n".into(),
+        )
+        .unwrap();
+        assert!(result.created);
+        assert_eq!(
+            fs::read_to_string(root.path().join("code/new.py")).unwrap(),
+            "print('x')\n"
+        );
+    }
+
+    #[test]
+    fn rejects_conflicts_missing_parents_and_unsafe_paths() {
+        let (_root, _data, state) = fixture();
+        let root = display(&state);
+        assert!(apply_agent_change(
+            &state,
+            &root,
+            "code/demo.py",
+            Some("wrong\n".into()),
+            "x".into()
+        )
+        .is_err());
+        assert!(apply_agent_change(&state, &root, "code/demo.py", None, "x".into()).is_err());
+        assert!(apply_agent_change(
+            &state,
+            &root,
+            "code/missing.py",
+            Some("old".into()),
+            "x".into()
+        )
+        .is_err());
+        assert!(apply_agent_change(&state, &root, "missing/new.py", None, "x".into()).is_err());
+        assert!(apply_agent_change(&state, &root, "../escape.py", None, "x".into()).is_err());
+        assert!(apply_agent_change(&state, &root, "/etc/passwd", None, "x".into()).is_err());
+        assert_eq!(
+            fs::read_to_string(_root.path().join("code/demo.py")).unwrap(),
+            "old\n"
+        );
+    }
+
+    #[test]
+    fn rejects_another_project_root_and_oversized_content() {
+        let (_root, _data, state) = fixture();
+        assert!(apply_agent_change(
+            &state,
+            r"C:\other",
+            "code/demo.py",
+            Some("old\n".into()),
+            "x".into()
+        )
+        .is_err());
+        let huge = "x".repeat(2 * 1024 * 1024 + 1);
+        assert!(apply_agent_change(
+            &state,
+            &display(&state),
+            "code/demo.py",
+            Some("old\n".into()),
+            huge
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn rejects_dot_prefixed_sensitive_and_project_paths() {
+        let (_root, _data, state) = fixture();
+        let root = display(&state);
+        for path in [
+            "code/.hidden.py",
+            "code/.heron",
+            ".heron.lock",
+            "project.yaml",
+            "code/project.yaml",
+        ] {
+            assert!(
+                apply_agent_change(&state, &root, path, None, "x".into()).is_err(),
+                "{path}"
+            );
+        }
+        assert!(!_root.path().join("code/.hidden.py").exists());
+    }
+
+    #[test]
+    fn treats_current_content_equal_to_new_text_as_idempotent() {
+        let (_root, _data, state) = fixture();
+        let result = apply_agent_change(
+            &state,
+            &display(&state),
+            "code/demo.py",
+            Some("stale\n".into()),
+            "old\n".into(),
+        )
+        .unwrap();
+        assert!(!result.created);
+        assert_eq!(
+            fs::read_to_string(_root.path().join("code/demo.py")).unwrap(),
+            "old\n"
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn rejects_canonical_aliases_of_protected_files() {
+        for name in [
+            "project.yaml",
+            "Project.yaml",
+            "PROJECT.YAML",
+            "project.yaml.",
+            "project.yaml ",
+            "CON",
+            "COM1.txt",
+            ".hidden",
+        ] {
+            assert!(canonical_target_protected(name), "{name}");
+        }
+        assert!(!canonical_target_protected("numerics.py"));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn rejects_windows_alias_and_reserved_paths() {
+        let (_root, _data, state) = fixture();
+        let root = display(&state);
+        for path in [
+            "Project.yaml",
+            "PROJECT.YAML",
+            "project.yaml.",
+            "project.yaml ",
+            "code/CON",
+            "code/NUL.txt",
+            "code/alias.py.",
+            "code/alias.py ",
+            "code/stream.py:evil",
+            "code/COM1.py",
+            "code/LPT9",
+        ] {
+            assert!(
+                apply_agent_change(&state, &root, path, None, "x".into()).is_err(),
+                "{path}"
+            );
+        }
+    }
+
+    #[test]
+    fn new_file_publish_never_replaces_a_file_that_appeared() {
+        let dir = tempfile::tempdir().unwrap();
+        let temp = dir.path().join("temp.py");
+        let target = dir.path().join("target.py");
+        fs::write(&temp, "new\n").unwrap();
+        fs::write(&target, "outside\n").unwrap();
+        assert!(publish_new_file(&temp, &target).is_err());
+        assert_eq!(fs::read_to_string(&target).unwrap(), "outside\n");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn preserves_unix_permissions_when_replacing() {
+        use std::os::unix::fs::PermissionsExt;
+        let (root, _data, state) = fixture();
+        let path = root.path().join("code/demo.py");
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o640)).unwrap();
+        apply_agent_change(
+            &state,
+            &display(&state),
+            "code/demo.py",
+            Some("old\n".into()),
+            "new\n".into(),
+        )
+        .unwrap();
+        assert_eq!(
+            fs::metadata(path).unwrap().permissions().mode() & 0o777,
+            0o640
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rejects_symlinked_parent_escape() {
+        use std::os::unix::fs::symlink;
+        let (root, _data, state) = fixture();
+        let outside = tempfile::tempdir().unwrap();
+        fs::create_dir_all(outside.path().join("nested")).unwrap();
+        symlink(
+            outside.path().join("nested"),
+            root.path().join("code/linked"),
+        )
+        .unwrap();
+        assert!(apply_agent_change(
+            &state,
+            &display(&state),
+            "code/linked/escape.py",
+            None,
+            "x".into()
+        )
+        .is_err());
+        assert!(!outside.path().join("nested/escape.py").exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rejects_symlink_targets() {
+        use std::os::unix::fs::symlink;
+        let (root, _data, state) = fixture();
+        let outside = tempfile::tempdir().unwrap();
+        fs::write(outside.path().join("outside.py"), "outside\n").unwrap();
+        symlink(
+            outside.path().join("outside.py"),
+            root.path().join("code/link.py"),
+        )
+        .unwrap();
+        assert!(apply_agent_change(
+            &state,
+            &display(&state),
+            "code/link.py",
+            Some("outside\n".into()),
+            "x".into()
+        )
+        .is_err());
+        assert_eq!(
+            fs::read_to_string(outside.path().join("outside.py")).unwrap(),
+            "outside\n"
+        );
+    }
+}

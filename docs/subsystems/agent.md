@@ -10,7 +10,8 @@ Run the user's locally configured coding agent from the desktop shell through on
 - Heron does not install, log in to, or configure the agent beyond the saved program and argument template.
 - Detection is best effort. It reports a known command found on disk; it does not verify the vendor's package, run the program, or treat a config folder alone as an installation.
 - On Windows, detection can report an npm `.cmd` launcher. The single CLI and Codex-native modes launch `.cmd`/`.bat` through `cmd.exe`; ACP sessions reject batch launchers.
-- File diffs reported through ACP are collected and displayed. They are never applied automatically.
+- File diffs reported through ACP are collected and displayed. Heron applies them only when the user confirms one file; it never applies a whole proposal set automatically, generates a report, or commits.
+- Applied writes are project-bounded, conflict-checked against the proposed old text, capped at 2 MiB, and published without clobbering a file that appeared concurrently. Paths with dot-prefixed components, `.heron*`, `.heron.lock`, and `project.yaml` are refused. An external editor can still change a file after Heron's final check; that TOCTOU window is documented residual risk, not a security sandbox.
 - Codex-native sessions run with `--sandbox workspace-write`; on Windows Codex can reject shell commands under that sandbox, and file changes are not converted into diff entries yet.
 - Process isolation is not presented as a security sandbox. An ACP adapter's own tools and permissions determine what it can do.
 - Model choice is best effort and runtime-owned. Heron lists models only when the installed runtime exposes a catalog; otherwise the operator types a model ID, and an empty value uses the runtime default. ACP adapters must advertise a model config option before Heron can select it.

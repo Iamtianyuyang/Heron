@@ -20,6 +20,7 @@ function createUnavailableBridge(): Bridge {
     importProject: () => unavailable(),
     importProjectAt: () => unavailable(),
     copyText: () => unavailable(),
+    applyAgentChange: () => unavailable(),
     exportAlignment: () => unavailable(),
     openExternalUrl: () => unavailable(),
     searchProject: () => unavailable(),

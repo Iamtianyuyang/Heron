@@ -845,6 +845,75 @@ test("a stale runtime settings response cannot replace the latest runtime", asyn
   }
 });
 
+test("applying an agent change uses the session project and waits for the file reread", async () => {
+  const previousWindow = globalThis.window;
+  globalThis.window = { localStorage: { getItem: () => null, setItem: () => {} } };
+  const root = String.raw`C:\projects\demo`;
+  try {
+    const calls = [];
+    const bridge = {
+      getSettings: async () => ({ python: "", agentProgram: "agent.exe", agentRuntime: "acp", agentArgs: [], agentModel: null, dataDir: "", pluginsRoot: "", version: "0.0.63" }),
+      listRuntimeCapabilities: async () => [],
+      listLocalAgents: async () => [],
+      applyAgentChange: async (projectRoot, path) => { calls.push(["apply", projectRoot, path]); return { path, created: false }; },
+    };
+    const workspace = {
+      state: {
+        project: { name: "Demo", root },
+        selectedPath: "code/demo.py",
+        file: { path: "code/demo.py", content: "old" },
+        codeSelection: null,
+        theoryPath: null,
+      },
+      refresh: async () => { calls.push(["refresh"]); },
+      reloadCode: async (path) => { calls.push(["reload", path]); },
+      selectCode: () => {},
+    };
+    const session = useAgentSession(bridge, workspace);
+    const change = { path: "code/demo.py", oldText: "old", newText: "new" };
+    await session.applyAgentFileChange(change);
+    assert.deepEqual(calls, [["apply", root, "code/demo.py"], ["refresh"], ["reload", "code/demo.py"]]);
+    assert.equal(change.applied, true);
+    workspace.state.project = { name: "Other", root: String.raw`C:\projects\other` };
+    const stale = { path: "code/demo.py", oldText: "new", newText: "stale" };
+    await assert.rejects(() => session.applyAgentFileChange(stale), /项目已切换/);
+    assert.equal(calls.length, 3);
+  } finally {
+    globalThis.window = previousWindow;
+  }
+});
+
+test("a created agent file is selected and reread without reloading another open tab", async () => {
+  const previousWindow = globalThis.window;
+  globalThis.window = { localStorage: { getItem: () => null, setItem: () => {} } };
+  try {
+    const calls = [];
+    const bridge = {
+      getSettings: async () => ({ python: "", agentProgram: "agent.exe", agentRuntime: "acp", agentArgs: [], agentModel: null, dataDir: "", pluginsRoot: "", version: "0.0.63" }),
+      listRuntimeCapabilities: async () => [],
+      listLocalAgents: async () => [],
+      applyAgentChange: async (_root, path) => ({ path, created: true }),
+    };
+    const workspace = {
+      state: {
+        project: { name: "Demo", root: String.raw`C:\projects\demo` },
+        selectedPath: "code/other.py",
+        file: { path: "code/other.py", content: "other" },
+        codeSelection: null,
+        theoryPath: null,
+      },
+      refresh: async () => { calls.push(["refresh"]); },
+      reloadCode: async (path) => { calls.push(["reload", path]); },
+      selectCode: (path) => { calls.push(["select", path]); },
+    };
+    const session = useAgentSession(bridge, workspace);
+    await session.applyAgentFileChange({ path: "code/new.py", oldText: null, newText: "new" });
+    assert.deepEqual(calls, [["refresh"], ["select", "code/new.py"], ["reload", "code/new.py"]]);
+  } finally {
+    globalThis.window = previousWindow;
+  }
+});
+
 test("settings dialog renders options for the selected model and hides unsupported reasoning", async () => {
   const dialog = (
     await server.ssrLoadModule("/src/components/AgentSettingsDialog.vue")

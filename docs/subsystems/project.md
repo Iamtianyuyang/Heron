@@ -7,7 +7,7 @@ Open and close an existing research project, validate its `project.yaml`, expose
 ## Boundaries
 
 - Folders with a valid `project.yaml` open as projects, and a plain folder can be imported in place: `import_project_at` creates a minimal `project.yaml` (name from the folder) only when none exists and then opens it. Creation is exclusive and rejects a dangling manifest symlink or a path created concurrently. Import never moves, copies, or scaffolds anything, so an existing repository keeps its layout. Creating a new scaffolded project is supported; copying papers into a project, editing files, and theory associations are not implemented here.
-- Project files are read-only through these commands, except `theory/links.yaml`: `save_links` writes that registry atomically under the project lock when the user saves associations. Other project files stay read-only; an ACP adapter may write through its own tools, and Heron never applies reported diffs automatically.
+- Project browsing commands are read-only. Heron writes only `theory/links.yaml` when the user saves associations and one user-confirmed Agent file proposal through `apply_agent_change`; it never applies a whole proposal set, generates a report, or commits. An agent adapter may also write through its own tools.
 - The application data directory is not part of the project. Recent projects live in `config.json`; the project tree hides dotfiles, VCS metadata, virtual environments, and build output.
 - The lock prevents a second Heron writer; it is not a security sandbox and does not control what a coding agent can write.
 
@@ -29,7 +29,8 @@ Open and close an existing research project, validate its `project.yaml`, expose
 4. `get_project_tree` walks the folder depth-first, listing directories before files, and stops at 4000 entries or depth 8; it reports truncation instead of failing. Hidden entries, symlinks, and runtime directories are skipped.
 5. `read_project_file` accepts a safe relative path, canonicalizes it inside the project, and rejects escapes, non-files, unsupported extensions, non-UTF-8 content, and files over 2 MiB.
 6. `get_open_project` re-reads the manifest and Git state. If the folder or manifest is no longer valid, the session is closed and the error is returned.
-7. `close_project` releases the lock and forgets the session. Application shutdown and `confirm_close` also release it; `AppState` drop releases it as a final guard.
+7. `apply_agent_change` holds the project transition lock across validation and writing, requires the displayed project root to match, checks the proposed old text, and publishes one file only after canonical parent/target checks. Paths with dot-prefixed components, `.heron*`, `.heron.lock`, and `project.yaml` (including case and Windows alias forms) are refused. Existing content equal to the proposed new text is an idempotent success.
+8. `close_project` releases the lock and forgets the session. Application shutdown and `confirm_close` also release it; `AppState` drop releases it as a final guard.
 
 ## Verification
 
@@ -72,6 +73,7 @@ line through the theory panel's jump path.
 - A missing or invalid manifest, a folder that is not a directory, a lock conflict, or an unreadable lock fails the open command and leaves the previous session untouched.
 - Tree and file commands fail with `请先打开一个项目` when no project is open.
 - A file that escapes the project, is not a regular file, is too large, or is not supported text returns an error rather than a partial preview.
+- An Agent proposal fails without writing when the project switched, the old text does not match, a missing file was proposed as an edit, the parent is missing or escapes, or the target is protected. New files are published without replacing a concurrently created target. An external editor can still change a file after the final check; that residual TOCTOU window is not a security sandbox.
 - A lock conflict message names the holding machine, process, and start time. Removing a foreign or malformed lock is a manual user action.
 
 ## Verification

@@ -56,6 +56,7 @@ export interface WorkspaceApi {
   closeProject(): Promise<void>;
   refresh(): Promise<void>;
   selectCode(path: string): void;
+  reloadCode(path: string): Promise<void>;
   closeCode(path: string): void;
   selectTheory(path: string): void;
   selectExperiment(path: string): void;
@@ -500,6 +501,10 @@ export function useWorkspace(bridge: Bridge): WorkspaceApi {
     }
   }
 
+  async function reloadCode(path: string) {
+    await loadCode(path);
+  }
+
   function selectCode(path: string) {
     if (!state.openPaths.includes(path)) {
       state.openPaths = [...state.openPaths, path];
@@ -559,6 +564,7 @@ export function useWorkspace(bridge: Bridge): WorkspaceApi {
     closeProject,
     refresh,
     selectCode,
+    reloadCode,
     closeCode,
     selectTheory,
     selectExperiment,

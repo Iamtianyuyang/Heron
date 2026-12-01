@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, inject, nextTick, ref, watch } from "vue";
 import { AgentSessionKey } from "../composables/useAgentSession";
+import { WorkspaceKey } from "../composables/useWorkspace";
 import AgentConfirmation from "./agent/AgentConfirmation.vue";
 import AgentContextBar from "./agent/AgentContextBar.vue";
 import AgentConversation from "./agent/AgentConversation.vue";
@@ -14,6 +15,16 @@ const AgentSettingsDialog = defineAsyncComponent(
 const emit = defineEmits<{ hide: [] }>();
 
 const agent = inject(AgentSessionKey)!;
+const workspace = inject(WorkspaceKey)!;
+const sessionRootMatches = computed(
+  () => Boolean(agent.sessionRoot) && workspace.state.project?.root === agent.sessionRoot,
+);
+const applyChange = computed(() =>
+  sessionRootMatches.value ? agent.applyAgentFileChange : undefined,
+);
+const openAgentFile = computed(() =>
+  sessionRootMatches.value ? workspace.selectCode : undefined,
+);
 const { state, configured, runtimeLabel, context } = agent;
 
 const reasoningLabel = computed(() => {
@@ -267,6 +278,8 @@ watch(
           :text="message.text"
           :blocks="message.blocks"
           :task="message.task"
+          :apply-change="applyChange"
+          :open-file="openAgentFile"
         />
 
         <AgentMessage
@@ -276,6 +289,8 @@ watch(
           :blocks="state.live.blocks"
           :task="state.live.task"
           streaming
+          :apply-change="applyChange"
+          :open-file="openAgentFile"
         />
 
         <AgentConfirmation

@@ -94,6 +94,7 @@ function createWorkspace(state: WorkspaceState): WorkspaceApi {
     closeProject: vi.fn().mockResolvedValue(undefined),
     refresh: vi.fn().mockResolvedValue(undefined),
     selectCode: vi.fn(),
+    reloadCode: vi.fn().mockResolvedValue(undefined),
     closeCode: vi.fn(),
     selectTheory: vi.fn(),
     selectExperiment: vi.fn(),
