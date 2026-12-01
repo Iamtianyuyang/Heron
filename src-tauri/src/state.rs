@@ -15,7 +15,8 @@ const RUN_MARKER_DIR: &str = "run-markers";
 
 // Run markers live under the application data directory, not the project, so
 // startup and cleanup never depend on project write access. The key is the
-// canonical project root, which is also the identity stored with the run row.
+// canonical project root string already stored with the run row. Do not
+// canonicalize here: a deleted project must still be recoverable on restart.
 struct RunMarkerPaths {
     dir: PathBuf,
     pending: PathBuf,
@@ -23,10 +24,7 @@ struct RunMarkerPaths {
 }
 
 fn run_marker_paths(data_dir: &Path, root: &Path) -> Result<RunMarkerPaths, String> {
-    let canonical = root
-        .canonicalize()
-        .map_err(|error| format!("无法解析项目根目录以定位运行标记: {error}"))?;
-    let key = heron_store::sha256_hex(canonical.to_string_lossy().as_bytes());
+    let key = heron_store::sha256_hex(root.to_string_lossy().as_bytes());
     let dir = data_dir.join(RUN_MARKER_DIR);
     Ok(RunMarkerPaths {
         pending: dir.join(format!("{key}.pending")),
@@ -511,14 +509,15 @@ impl AppState {
     }
 
     fn resolve_project_run_marker(&self, root: &Path) -> Result<(), String> {
+        let paths = run_marker_paths(&self.data_dir, root)?;
         for (run_id, stored, _) in self.db.active_project_runs()? {
             if Path::new(&stored) == root {
                 return Err(format!(
-                    "项目运行 {run_id} 的进程清理尚未确认；确认没有遗留进程后处理数据目录中的运行标记并重启"
+                    "项目运行 {run_id} 的进程清理尚未确认。修复数据目录写权限后重启，让 Heron 写入 {}；确认没有遗留进程后删除该标记文件",
+                    display_path(&paths.pending)
                 ));
             }
         }
-        let paths = run_marker_paths(&self.data_dir, root)?;
         let text = match fs::read_to_string(&paths.pending) {
             Ok(text) => text,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {

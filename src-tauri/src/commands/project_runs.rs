@@ -1002,6 +1002,32 @@ validation:
         reopened.open_project(root, "Project").unwrap();
     }
 
+    #[test]
+    fn missing_project_root_is_recoverable_after_recreation() {
+        let (projects, data) = fixture();
+        let state = make_state(&projects, &data);
+        let root = projects.path().join("gone");
+        assert!(!root.exists());
+        insert_run(&state, &root, "missing-root", true);
+        drop(state);
+        let restarted = make_state(&projects, &data);
+        assert_eq!(
+            restarted
+                .db
+                .get_run("missing-root")
+                .unwrap()
+                .unwrap()
+                .status,
+            "interrupted"
+        );
+        fs::create_dir_all(&root).unwrap();
+        let error = restarted.open_project(root.clone(), "Project").unwrap_err();
+        assert!(error.contains("清理尚未确认"), "{error}");
+        assert!(pending_marker(data.path(), &root).exists());
+        crate::state::clear_project_run_marker(data.path(), &root, "missing-root").unwrap();
+        restarted.open_project(root, "Project").unwrap();
+    }
+
     #[cfg(unix)]
     #[test]
     fn read_only_project_root_does_not_change_run_recovery() {
