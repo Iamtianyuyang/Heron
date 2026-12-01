@@ -70,7 +70,7 @@ npm run tauri build -- --bundles nsis,msi        # Windows
 npm run tauri build -- --bundles deb,appimage    # Linux
 ```
 
-默认安装包输出到工作区根目录的 `target/release/bundle/`；如果设置了 `CARGO_TARGET_DIR`，则输出到 `$CARGO_TARGET_DIR/release/bundle/`。本地构建的 0.0.52 安装包与 `SHA256SUMS.txt` 已复制到 `dist/releases/0.0.52/`；`dist/` 被 Git 忽略，因此新克隆的仓库不包含这些文件。Windows 直接运行 `Heron_<version>_x64-setup.exe` 或安装 `.msi`；Linux 用 `sudo apt install ./Heron_<version>_amd64.deb`，AppImage 先 `chmod +x` 再运行。Linux 需要 WebKitGTK 4.1 与中文字体。
+默认安装包输出到工作区根目录的 `target/release/bundle/`；如果设置了 `CARGO_TARGET_DIR`，则输出到 `$CARGO_TARGET_DIR/release/bundle/`。本地构建的 0.0.53 安装包与 `SHA256SUMS.txt` 已复制到 `dist/releases/0.0.53/`；`dist/` 被 Git 忽略，因此新克隆的仓库不包含这些文件。Windows 直接运行 `Heron_<version>_x64-setup.exe` 或安装 `.msi`；Linux 用 `sudo apt install ./Heron_<version>_amd64.deb`，AppImage 先 `chmod +x` 再运行。Linux 需要 WebKitGTK 4.1 与中文字体。
 
 ## 开发与测试
 
@@ -83,7 +83,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 ```
 
-每个可见功能都要在真实桌面窗口里验证过才进入发布。0.0.52 已在 Windows（NSIS 安装、WebView2）和 Linux（deb 安装与 AppImage 运行、WebKitGTK，含中文字体）上实际启动并打开项目；Windows MSI 已构建并核对包内 sidecar，但本机未做提权安装。
+每个可见功能都要在真实桌面窗口里验证过才进入发布。0.0.53 已在 Windows（NSIS 安装、WebView2、打开 DDPM 项目）和 Linux（deb 安装与 AppImage、WebKitGTK、含中文字体、打开 DDPM 项目）上实际启动并进入工作区；Windows MSI 已构建并核对包内 sidecar，但本机未做提权安装。
 
 Windows 上的人工验证项见 [Windows 验证清单](docs/windows-checklist.md)。项目结构与约定见 [AGENTS.md](AGENTS.md)、[架构说明](docs/architecture.md)、[子系统文档](docs/subsystems/README.md) 与 [经验教训](LESSONS.md)。
 
