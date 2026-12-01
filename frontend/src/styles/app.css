@@ -57,6 +57,10 @@
   background: color-mix(in srgb, var(--region, var(--muted)) 15%, transparent);
 }
 /* All find matches share a soft amber; the active match stays a text selection. */
+::highlight(partition-preview) {
+  background-color: color-mix(in srgb, var(--accent) 25%, transparent);
+}
+
 ::highlight(doc-find) {
   background-color: rgb(255 199 64 / 38%);
   color: inherit;

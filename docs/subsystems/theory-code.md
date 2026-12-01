@@ -790,28 +790,21 @@ document is an explicit option.
   selection the scope is the whole document. The request supplies at most
   `MAX_PARTITION_DOCUMENT` (60000) characters, the prompt states when the text
   was truncated, and the draft footer names the accepted scope (`整篇文档`,
-  `仅当前选段`, or `仅文档前 N 字符`). Parsing uses the same effective text, so
-  quotes from the omitted tail are rejected instead of producing drafts the
-  document cannot resolve. Drafts whose quotes do not appear in the supplied
-  text are dropped, so an agent that reads the project on its own cannot return
-  regions from outside a scoped selection.
-  The operation captures its project and document before waiting for PDF text;
-  changing either discards the request after the read and after the agent turn,
-  before prompt, draft, or notice state can reach the new project.
-  The reply contract is `{"regions":[{"quote","end_quote","kind","label","summary","confidence"}]}`;
-  every quote must appear verbatim in the supplied text. `parsePartitionDrafts`
-  ([partitionDrafts.ts](../../frontend/src/lib/partitionDrafts.ts)) drops entries
-  with an unknown kind, a missing boundary, an empty label, or an oversized
-  quote, deduplicates, and caps the list at 12. The drafts render in a footer
-  panel; 采纳 resolves both boundaries against the current document (whitespace
-  differences tolerated by `resolveQuoteLoose`), creates a confirmed
-  `source: agent` region with the next palette tone, and 忽略 drops one row.
-  全部采纳 resolves every draft and writes all usable regions in one save,
-  reporting how many could not be located. A
-  quote that cannot be located tells the user to ignore that draft instead of
-  inventing a range. Markdown and text-PDF documents both work; the prompt uses
-  the reader's rendered text (`innerText` of `.doc-markdown` or `.pdf-pages`),
-  so PDF drafts anchor to the same text layer a user selection uses.
+  `仅当前选段`, or `仅文档前 N 字符`). Structurally valid drafts remain
+  visible even when their quotes fall outside the supplied text. Heron retains
+  the document path and effective request boundaries with the drafts, resolves
+  those boundaries again against the rendered document, and locates both quotes
+  within that range. Each boundary must be unique within the range and the start
+  must precede the end. Draft cards offer a location preview or explain why a
+  draft needs review and cannot be adopted. Single and batch adoption use the
+  same validation; batch adoption writes valid regions in one save and retains
+  drafts needing review. The checks run after document changes and again before
+  writing. Markdown and text-PDF documents use rendered-text anchors, and the
+  preview uses the CSS Highlight API without changing formula layout. The reply
+  contract is `{"regions":[{"quote","end_quote","kind","label","summary","confidence"}]}`;
+  `parsePartitionDrafts` ([partitionDrafts.ts](../../frontend/src/lib/partitionDrafts.ts))
+  drops entries with an unknown kind, a missing boundary, an empty label, or an
+  oversized quote, deduplicates, and caps the list at 12.
 - **Explain** (问原理 on the selection bar) sends the selected passage, fenced
   as data, and the selected region's code links (path, range, role label) to the
   agent. The prompt asks for a concise Chinese explanation, how the linked code

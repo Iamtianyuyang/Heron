@@ -44,6 +44,13 @@ import {
   PARTITION_SELECTION_MIN,
   type PartitionDraft,
 } from "../lib/partitionDrafts";
+import {
+  capturePartitionScope,
+  locatePartitionDraft,
+  resolvePartitionScope,
+  type PartitionLocation,
+  type PartitionScope,
+} from "../lib/partitionScope";
 import { NavigationKey } from "../composables/useNavigation";
 import { WorkspaceKey } from "../composables/useWorkspace";
 import { BridgeKey } from "../lib/bridge";
@@ -72,8 +79,8 @@ import {
   captureRegionAnchors,
   findTextRanges,
   quoteHash,
+  rangeFromOffsets,
   resolveQuote,
-  resolveQuoteLoose,
   type TheorySelection,
 } from "../lib/theoryAnchors";
 import { resolveCodeRange, resolveCodeFile, type CodeResolution } from "../lib/codeAnchors";
@@ -1129,13 +1136,22 @@ function dismissDraft(suggestion: AgentSuggestion) {
   agentDrafts.value = next.length ? next : null;
 }
 
-const partitionDrafts = ref<PartitionDraft[] | null>(null);
+interface PartitionDraftEntry {
+  draft: PartitionDraft;
+  location: PartitionLocation | null;
+  issue: string | null;
+}
+
+const partitionDrafts = ref<PartitionDraftEntry[] | null>(null);
 const partitionScope = ref<string | null>(null);
+const partitionRequestScope = ref<PartitionScope | null>(null);
 const partitionBusy = ref(false);
 
 watch(partitionDrafts, (drafts) => {
   if (!drafts?.length) {
     partitionScope.value = null;
+    partitionRequestScope.value = null;
+    clearPartitionPreview();
   }
 });
 
@@ -1171,6 +1187,32 @@ function applyFindHighlights() {
 
 function clearFindHighlights() {
   highlightSupport()?.registry.delete(FIND_HIGHLIGHT);
+}
+
+const PARTITION_HIGHLIGHT = "partition-preview";
+let partitionPreviewTimer: number | undefined;
+
+function clearPartitionPreview() {
+  highlightSupport()?.registry.delete(PARTITION_HIGHLIGHT);
+  if (partitionPreviewTimer !== undefined) {
+    window.clearTimeout(partitionPreviewTimer);
+    partitionPreviewTimer = undefined;
+  }
+}
+
+/** Flash the resolved draft range in the document without selecting it. */
+function previewPartitionDraft(entry: PartitionDraftEntry) {
+  const container = documentContainer();
+  const support = highlightSupport();
+  if (!container || !support || !entry.location) return;
+  const range = rangeFromOffsets(container, entry.location.start, entry.location.end);
+  if (!range) return;
+  support.registry.set(PARTITION_HIGHLIGHT, new support.Highlight(range));
+  range.startContainer.parentElement?.scrollIntoView({ block: "center" });
+  if (partitionPreviewTimer !== undefined) {
+    window.clearTimeout(partitionPreviewTimer);
+  }
+  partitionPreviewTimer = window.setTimeout(clearPartitionPreview, 2500);
 }
 
 function revealFindMatch(index: number) {
@@ -1230,6 +1272,7 @@ function onFindKeydown(event: KeyboardEvent) {
 // Later pages append matches, so keep the current index while text arrives.
 function onPdfTextReady() {
   refreshLinkStatus();
+  revalidatePartitionDrafts();
   if (findOpen.value && findQuery.value.trim()) runFind(false);
 }
 
@@ -1306,6 +1349,7 @@ async function askAgentForPartition() {
   // rendered document rather than the Markdown source. PDF text layers build
   // lazily, so wait for all pages before composing the prompt.
   const generation = projectGeneration;
+  const selection = theorySelection.value;
   const request = ++partitionRequest;
   const isCurrent = () =>
     request === partitionRequest &&
@@ -1315,10 +1359,11 @@ async function askAgentForPartition() {
   let drafts: PartitionDraft[] = [];
   try {
     const pdfReader = reader.value as { documentText?: () => Promise<string> } | null;
+    const container = documentContainer();
     const text = (
       pdfReader?.documentText
         ? await pdfReader.documentText()
-        : documentContainer()?.innerText ?? workspace.state.theoryFile?.content ?? ""
+        : container?.innerText ?? workspace.state.theoryFile?.content ?? ""
     ).trim();
     if (!isCurrent()) {
       return;
@@ -1328,7 +1373,7 @@ async function askAgentForPartition() {
       return;
     }
     const source = partitionSource({
-      selection: theorySelection.value?.quote.text,
+      selection: selection?.quote.text,
       document: text,
     });
     if (!isCurrent()) {
@@ -1338,6 +1383,13 @@ async function askAgentForPartition() {
       linkNotice.value = `当前选区只有 ${source.originalLength} 字，不足以自动分区；请扩大选区，或清除选区后明确对整篇文档分区。`;
       return;
     }
+    // Keep the selected document range with the request. Adoption resolves
+    // draft quotes inside this scope instead of the whole document.
+    const scope = capturePartitionScope(path, container, selection, source);
+    if (!isCurrent()) {
+      return;
+    }
+    partitionRequestScope.value = scope;
     agent.state.prompt = buildPartitionRequest({
       theoryPath: path,
       text: source.text,
@@ -1346,7 +1398,7 @@ async function askAgentForPartition() {
     });
     await agent.send({
       partition: (reply) => {
-        drafts = parsePartitionDrafts(reply, source.text);
+        drafts = parsePartitionDrafts(reply);
         return drafts.length;
       },
     });
@@ -1355,16 +1407,20 @@ async function askAgentForPartition() {
     }
     if (drafts.length === 0) {
       partitionDrafts.value = null;
+      partitionRequestScope.value = null;
       linkNotice.value = "AI 没有返回可用的分区草稿；可继续手动建立区域。";
       return;
     }
-    partitionDrafts.value = drafts;
+    partitionDrafts.value = reviewPartitionDrafts(drafts);
     partitionScope.value = source.scoped
       ? "仅当前选段"
       : source.truncated
         ? `仅文档前 ${source.text.length} 字符（原文 ${source.originalLength} 字符）`
         : "整篇文档";
-    linkNotice.value = `AI 返回 ${drafts.length} 个分区草稿（${partitionScope.value}），请逐条确认。`;
+    const needsReview = (partitionDrafts.value ?? []).filter((entry) => entry.issue).length;
+    linkNotice.value = needsReview
+      ? `AI 返回 ${drafts.length} 个分区草稿（${partitionScope.value}），${needsReview} 个需要复核。`
+      : `AI 返回 ${drafts.length} 个分区草稿（${partitionScope.value}），请逐条确认。`;
   } finally {
     if (request === partitionRequest) {
       partitionBusy.value = false;
@@ -1372,31 +1428,89 @@ async function askAgentForPartition() {
   }
 }
 
-function dismissPartitionDraft(draft: PartitionDraft) {
-  const next = (partitionDrafts.value ?? []).filter((item) => item !== draft);
+function dismissPartitionDraft(entry: PartitionDraftEntry) {
+  const next = (partitionDrafts.value ?? []).filter((item) => item !== entry);
   partitionDrafts.value = next.length ? next : null;
 }
 
-async function regionFromDraft(
+function closePartitionDrafts() {
+  partitionDrafts.value = null;
+}
+
+/**
+ * Single adoption and batch adoption share this check: resolve the request
+ * scope once, then jointly locate every draft inside it. A draft that fails
+ * keeps its review reason and never falls back to another occurrence.
+ */
+function checkPartitionDrafts(
+  container: HTMLElement,
+  drafts: PartitionDraft[],
+): { location: PartitionLocation | null; reason: string | null }[] {
+  const scope = partitionRequestScope.value;
+  const resolution = scope
+    ? resolvePartitionScope(container, scope, workspace.state.theoryPath)
+    : { resolved: null, reason: "分区范围未保存，请重新请求 AI 分区。" };
+  if (!resolution.resolved) {
+    return drafts.map(() => ({ location: null, reason: resolution.reason }));
+  }
+  const { text, from, to, scoped } = resolution.resolved;
+  const scopeName = scoped ? "选段" : "文档";
+  return drafts.map((draft) =>
+    locatePartitionDraft(text, from, to, draft.quote, draft.endQuote, scopeName),
+  );
+}
+
+function reviewPartitionDrafts(drafts: PartitionDraft[]): PartitionDraftEntry[] {
+  const container = documentContainer();
+  if (!container) {
+    return drafts.map((draft) => ({
+      draft,
+      location: null,
+      issue: "正文尚未渲染完成，无法定位草稿。",
+    }));
+  }
+  const checks = checkPartitionDrafts(container, drafts);
+  return drafts.map((draft, index) => ({
+    draft,
+    location: checks[index].location,
+    issue: checks[index].reason,
+  }));
+}
+
+/** Re-check every draft after the document text or PDF layers change. */
+function revalidatePartitionDrafts() {
+  const entries = partitionDrafts.value;
+  if (!entries?.length) return;
+  const container = documentContainer();
+  if (!container) return;
+  const checks = checkPartitionDrafts(
+    container,
+    entries.map((entry) => entry.draft),
+  );
+  partitionDrafts.value = entries.map((entry, index) => ({
+    ...entry,
+    location: checks[index].location,
+    issue: checks[index].reason,
+  }));
+}
+
+function setPartitionIssue(entry: PartitionDraftEntry, issue: string) {
+  const entries = partitionDrafts.value;
+  if (!entries) return;
+  partitionDrafts.value = entries.map((item) =>
+    item.draft === entry.draft ? { ...item, location: null, issue } : item,
+  );
+}
+
+async function regionFromLocation(
   draft: PartitionDraft,
+  location: PartitionLocation,
   container: HTMLElement,
   path: string,
   tone: number,
 ): Promise<TheoryRegion | null> {
-  const at = { prefix: "", suffix: "", ordinal: 1 };
-  const start =
-    resolveQuote(container, { ...at, text: draft.quote }) ??
-    resolveQuoteLoose(container, draft.quote);
-  const end =
-    resolveQuote(container, { ...at, text: draft.endQuote }) ??
-    resolveQuoteLoose(container, draft.endQuote);
-  if (!start || !end) {
-    return null;
-  }
-  const range = container.ownerDocument.createRange();
-  range.setStart(start.range.startContainer, start.range.startOffset);
-  range.setEnd(end.range.endContainer, end.range.endOffset);
-  const anchors = range.collapsed ? null : captureRegionAnchors(container, range);
+  const range = rangeFromOffsets(container, location.start, location.end);
+  const anchors = range ? captureRegionAnchors(container, range) : null;
   if (!anchors) {
     return null;
   }
@@ -1422,76 +1536,67 @@ async function regionFromDraft(
   };
 }
 
-async function adoptPartitionDraft(draft: PartitionDraft) {
+async function adoptPartitionEntries(entries: PartitionDraftEntry[]) {
   const view = linksView.value;
   const path = workspace.state.theoryPath;
   const container = documentContainer();
-  if (!view || !path || !container) {
-    return;
-  }
-  const region = await regionFromDraft(draft, container, path, unusedTone(view));
-  if (!region) {
-    linkNotice.value = "草稿引文无法在正文中定位，可能已被编辑；请忽略这条草稿。";
-    return;
-  }
-  const ok = await persistFile(view, {
-    ...view.file,
-    regions: [...view.file.regions, region],
-  });
-  if (ok) {
-    dismissPartitionDraft(draft);
-    selectedRegionId.value = region.id;
-    linkNotice.value = `已采纳分区「${draft.label}」`;
-  }
-}
-
-async function adoptAllPartitionDrafts() {
-  const view = linksView.value;
-  const path = workspace.state.theoryPath;
-  const container = documentContainer();
-  const drafts = partitionDrafts.value;
-  if (!view || !path || !container || !drafts?.length || partitionBusy.value) {
-    return;
-  }
-  const used = new Set(
-    view.file.regions.flatMap((item) => (item.color === null ? [] : [item.color])),
-  );
-  const regions: TheoryRegion[] = [];
-  const adopted: PartitionDraft[] = [];
-  let missed = 0;
+  if (!view || !path || !container || !entries.length || partitionBusy.value) return;
   partitionBusy.value = true;
   try {
-    for (const draft of drafts) {
-      let tone = 0;
-      while (tone < 7 && used.has(tone)) {
-        tone += 1;
+    const checks = checkPartitionDrafts(container, entries.map((entry) => entry.draft));
+    const used = new Set(view.file.regions.flatMap((item) => item.color === null ? [] : [item.color]));
+    const regions: TheoryRegion[] = [];
+    const adopted: PartitionDraft[] = [];
+    for (let index = 0; index < entries.length; index += 1) {
+      const entry = entries[index];
+      const check = checks[index];
+      if (!check.location) {
+        setPartitionIssue(entry, check.reason ?? "无法定位草稿。 ");
+        continue;
       }
-      const region = await regionFromDraft(draft, container, path, tone);
+      let tone = 0;
+      while (tone < 7 && used.has(tone)) tone += 1;
+      const region = await regionFromLocation(entry.draft, check.location, container, path, tone);
       if (!region) {
-        missed += 1;
+        setPartitionIssue(entry, "正文已变化，无法定位草稿。");
         continue;
       }
       used.add(tone);
       regions.push(region);
-      adopted.push(draft);
+      adopted.push(entry.draft);
     }
-    if (regions.length === 0) {
-      linkNotice.value = "这些草稿都无法在正文中定位；请忽略或重新分区。";
+    if (!regions.length) {
+      linkNotice.value = "草稿需要复核，未写入区域。";
       return;
     }
-    const ok = await persistFile(view, {
-      ...view.file,
-      regions: [...view.file.regions, ...regions],
-    });
+    // Hashing yields to the event loop; verify all candidates again before writing.
+    const finalChecks = checkPartitionDrafts(container, adopted);
+    if (finalChecks.some((check, index) => {
+      const initial = checks[entries.findIndex((entry) => entry.draft === adopted[index])].location;
+      return !check.location || !initial || check.location.start !== initial.start || check.location.end !== initial.end;
+    })) {
+      revalidatePartitionDrafts();
+      linkNotice.value = "正文已变化，请复核草稿后重试。";
+      return;
+    }
+    const ok = await persistFile(view, { ...view.file, regions: [...view.file.regions, ...regions] });
     if (ok) {
-      const rest = drafts.filter((draft) => !adopted.includes(draft));
+      const rest = (partitionDrafts.value ?? []).filter((entry) => !adopted.includes(entry.draft));
       partitionDrafts.value = rest.length ? rest : null;
       selectedRegionId.value = regions[regions.length - 1].id;
-      linkNotice.value = `已采纳 ${regions.length} 个分区${missed ? `，${missed} 个无法定位` : ""}`;
+      linkNotice.value = `已采纳 ${regions.length} 个分区${entries.length > regions.length ? `，${entries.length - regions.length} 个需要复核` : ""}`;
     }
   } finally {
     partitionBusy.value = false;
   }
+}
+
+function adoptPartitionDraft(entry: PartitionDraftEntry) {
+  return adoptPartitionEntries([entry]);
+}
+
+function adoptAllPartitionDrafts() {
+  return adoptPartitionEntries(partitionDrafts.value ?? []);
 }
 
 async function adoptSuggestionForRegion(
@@ -3203,6 +3308,8 @@ watch(
       workspace.state.theoryFile?.content ?? "",
     ] as const,
   async ([filePath]) => {
+    await nextTick();
+    revalidatePartitionDrafts();
     if (workspace.state.theoryPath && filePath === workspace.state.theoryPath) {
       await applyPendingScroll();
     } else if (!workspace.state.theoryLoading) {
@@ -4037,33 +4144,34 @@ onBeforeUnmount(() => {
       </button>
       <div class="doc-candidate-list">
         <div
-          v-for="(draft, index) in partitionDrafts"
-          :key="`${draft.label}:${index}`"
+          v-for="(entry, index) in partitionDrafts"
+          :key="`${entry.draft.label}:${index}`"
           class="doc-candidate doc-draft"
         >
           <div class="doc-draft-body">
             <span class="doc-draft-head">
               <span class="doc-candidate-symbol"
-                >{{ regionKindLabel(draft.kind) }} · {{ draft.label }}</span
+                >{{ regionKindLabel(entry.draft.kind) }} · {{ entry.draft.label }}</span
               >
               <span
-                v-if="draft.confidence !== null"
+                v-if="entry.draft.confidence !== null"
                 class="doc-draft-confidence"
-                >{{ Math.round(draft.confidence * 100) }}%</span
+                >{{ Math.round(entry.draft.confidence * 100) }}%</span
               >
             </span>
             <span class="doc-draft-quote"
-              >{{ draft.quote }} … {{ draft.endQuote }}</span
+              >{{ entry.draft.quote }} … {{ entry.draft.endQuote }}</span
             >
-            <span v-if="draft.summary" class="doc-draft-evidence">{{
-              draft.summary
-            }}</span>
+            <span v-if="entry.draft.summary" class="doc-draft-evidence">{{ entry.draft.summary }}</span>
+            <span v-if="entry.issue" class="doc-partition-issue">需要复核：{{ entry.issue }}</span>
+            <button v-else class="doc-partition-preview" type="button" @click="previewPartitionDraft(entry)">预览正文位置</button>
           </div>
           <button
             class="doc-candidate-link"
             type="button"
-            :title="`建立区域「${draft.label}」`"
-            @click="adoptPartitionDraft(draft)"
+            :disabled="!!entry.issue || partitionBusy"
+            :title="entry.issue ?? `建立区域「${entry.draft.label}」`"
+            @click="adoptPartitionDraft(entry)"
           >
             采纳
           </button>
@@ -4071,7 +4179,7 @@ onBeforeUnmount(() => {
             class="doc-candidate-close"
             type="button"
             aria-label="忽略这个分区草稿"
-            @click="dismissPartitionDraft(draft)"
+            @click="dismissPartitionDraft(entry)"
           >
             ×
           </button>
@@ -4081,7 +4189,7 @@ onBeforeUnmount(() => {
         class="doc-candidate-close"
         type="button"
         aria-label="关闭 AI 分区草稿"
-        @click="partitionDrafts = null"
+        @click="closePartitionDrafts"
       >
         ×
       </button>
@@ -5408,6 +5516,26 @@ onBeforeUnmount(() => {
   font-size: 11px;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.doc-partition-issue {
+  color: var(--danger);
+  font-size: 11px;
+}
+
+.doc-partition-preview {
+  align-self: flex-start;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: var(--accent);
+  cursor: pointer;
+  font-size: 11px;
+}
+
+.doc-candidate-link:disabled {
+  cursor: default;
+  opacity: 0.5;
 }
 
 .doc-draft-evidence {

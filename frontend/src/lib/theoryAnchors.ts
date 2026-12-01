@@ -215,6 +215,91 @@ export function selectionQuote(container: HTMLElement): QuoteSnapshot | null {
   return captureQuote(container, selection.getRangeAt(0));
 }
 
+/** Visible text backed by the container's text nodes, in reading order. */
+export function visibleText(container: HTMLElement): string {
+  return textSegments(container).text;
+}
+
+/**
+ * Resolve a quote only when its context points at exactly one occurrence.
+ * Scope boundaries use this after an edit: an ambiguous boundary must ask for
+ * review instead of silently picking the first occurrence in the document.
+ */
+export function resolveQuoteUnique(
+  container: HTMLElement,
+  quote: Pick<QuoteSnapshot, "text" | "prefix" | "suffix">,
+): ResolvedQuote | null {
+  if (!quote.text) {
+    return null;
+  }
+  const { text, segments } = textSegments(container);
+  const candidates: { start: number; score: number }[] = [];
+  let index = text.indexOf(quote.text);
+  while (index !== -1) {
+    candidates.push({
+      start: index,
+      score: contextScore(
+        text,
+        index,
+        index + quote.text.length,
+        quote.prefix,
+        quote.suffix,
+      ),
+    });
+    index = text.indexOf(quote.text, index + Math.max(quote.text.length, 1));
+  }
+  if (candidates.length === 0) {
+    return null;
+  }
+  const best = Math.max(...candidates.map((candidate) => candidate.score));
+  const matching = candidates.filter((candidate) => candidate.score === best);
+  if (matching.length !== 1) {
+    return null;
+  }
+  const range = rangeAt(
+    segments,
+    matching[0].start,
+    matching[0].start + quote.text.length,
+  );
+  return range
+    ? { range, ordinal: occurrence(text, quote.text, matching[0].start) }
+    : null;
+}
+
+/** Offsets of a DOM range in the container's visible text. */
+export function rangeOffsets(
+  container: HTMLElement,
+  range: Range,
+): { from: number; to: number } | null {
+  const { segments } = textSegments(container);
+  const from = positionAt(segments, range.startContainer, range.startOffset);
+  const to = positionAt(segments, range.endContainer, range.endOffset);
+  return from !== null && to !== null && to > from ? { from, to } : null;
+}
+
+/** Build a DOM range from visible-text offsets. */
+export function rangeFromOffsets(
+  container: HTMLElement,
+  from: number,
+  to: number,
+): Range | null {
+  if (to <= from) {
+    return null;
+  }
+  const { segments } = textSegments(container);
+  return rangeAt(segments, from, to);
+}
+
+/** Capture region start/end anchors for an explicit visible-text offset range. */
+export function captureRegionAnchorsAt(
+  container: HTMLElement,
+  from: number,
+  to: number,
+): { start: QuoteSnapshot; end: QuoteSnapshot } | null {
+  const range = rangeFromOffsets(container, from, to);
+  return range ? captureRegionAnchors(container, range) : null;
+}
+
 export function resolveQuote(
   container: HTMLElement,
   quote: Pick<QuoteSnapshot, "text" | "prefix" | "suffix" | "ordinal">,
