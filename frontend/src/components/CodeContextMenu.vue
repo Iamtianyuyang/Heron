@@ -125,7 +125,12 @@ async function saveFile(file: TheoryLinksView["file"]) {
   if (pending.value) return false;
   pending.value = true;
   try {
-    const ok = await saveTheoryRegistry(file);
+    const projectRoot = workspace.state.project?.root;
+    if (!projectRoot) {
+      notice.value = "项目尚未打开，关联未保存。";
+      return false;
+    }
+    const ok = await saveTheoryRegistry(file, projectRoot);
     notice.value = ok ? "关联已保存，可撤销。" : "关联未保存；请打开理论面板，确认没有并发写入后重试。";
     return ok;
   } finally { pending.value = false; }

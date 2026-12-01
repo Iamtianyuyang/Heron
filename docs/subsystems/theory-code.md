@@ -234,25 +234,34 @@ The theory selection menu also exposes 复制公式 LaTeX only when the whole
 selection belongs to one rendered inline or display formula and KaTeX retains
 its original TeX annotation. Partial formulas and ordinary prose never produce
 guessed source. A selection inside a saved region adds 查找关联代码, 打开关联代码,
-and 编辑关联; editing reuses the review drawer. When an Agent session exists,
-AI 解读与代码对照 sends the selected quote and existing code context, while
+and 编辑关联; 查找关联代码 opens the linked code at its resolved line, while
+编辑关联 reuses the review drawer. The theory action is labeled
+AI 解读与代码对照: it sends the selected quote and existing code context, while
 发送至 Agent only fills the prompt and explicitly leaves it unsent. An
 unconfigured session opens settings instead of sending, a running session is
-not interrupted, and failures remain visible.
+not interrupted, and failures remain visible. Creating a link from the theory
+menu freezes the code selection, project root, and registry generation before
+opening the region picker; changing any of them before confirmation leaves the
+registry untouched and reports that nothing was saved.
 
-The read-only code editor disables Monaco's native context menu and forwards
-right-click and Shift+F10 to the shared keyboard [ContextMenu](../../frontend/src/components/ContextMenu.vue).
+The read-only code editor keeps Monaco's native menu for an empty selection and
+intercepts only a non-empty right-click, Shift+F10, or the ContextMenu key for
+the shared keyboard [ContextMenu](../../frontend/src/components/ContextMenu.vue).
 The code selection menu copies code alone or code with its project-relative
 path and line range, locates an intersecting resolved theory link, and edits
 or deletes it after confirmation. Cancelling edit/delete writes nothing.
 关联理论 / 检索候选 can link a manually chosen saved region, preserve the code
 selection while the user creates a new theory region, or offer local candidates.
+The code-side AI action is labeled AI 解读与理论对照.
 [CodeContextMenu.vue](../../frontend/src/components/CodeContextMenu.vue) sends
 registry changes to [TheoryPanel.vue](../../frontend/src/panels/TheoryPanel.vue)
 through the typed `heron:theory-registry-save` request, so code-side changes
 reuse the existing hash/root generation checks, atomic backend save, undo stack,
-and `heron-links-changed` refresh. A missing theory-panel handler fails without
-writing. New links use the same [codeAnchorFromSelection](../../frontend/src/lib/codeAnchors.ts)
+and `heron-links-changed` refresh. A request carries the project root and is
+claimed synchronously by only the first ready theory panel for that project;
+other panels and panels for another project reject it without writing. A missing
+theory-panel handler also fails without writing. New links use the same
+[codeAnchorFromSelection](../../frontend/src/lib/codeAnchors.ts)
 helper as theory-side creation, including UTF-8-bounded snippets and SHA-256 hashes.
 Monaco retains its generation-guarded 复制代码位置 keyboard action and Ctrl+C.
 The original editor integration is in [SourceEditor.vue](../../frontend/src/components/SourceEditor.vue)

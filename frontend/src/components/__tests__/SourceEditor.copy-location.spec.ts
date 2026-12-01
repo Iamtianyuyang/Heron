@@ -10,6 +10,7 @@ const fake = vi.hoisted(() => {
   let model: { getValue: () => string; dispose: () => void } | null = null;
   let contextMenu: ((event: unknown) => void) | null = null;
   let keyDown: ((event: unknown) => void) | null = null;
+  let creationOptions: { contextmenu?: boolean } | null = null;
   const disposeAction = vi.fn();
   const editor = {
     addAction: (value: { run: () => unknown }) => { action = value; return { dispose: disposeAction }; },
@@ -24,13 +25,13 @@ const fake = vi.hoisted(() => {
     getScrolledVisiblePosition: () => ({ top: 40, left: 60, height: 18 }),
     onDidChangeCursorSelection() {}, onDidScrollChange() {}, onDidLayoutChange() {}, dispose() {},
   };
-  return { editor, disposeAction, setModel: (value: typeof model) => { model = value; }, getAction: () => action, setSelection: (value: typeof selection) => { selection = value; }, contextMenu: (event: unknown) => contextMenu?.(event), keyDown: (event: unknown) => keyDown?.(event) };
+  return { editor, disposeAction, setModel: (value: typeof model) => { model = value; }, getAction: () => action, setSelection: (value: typeof selection) => { selection = value; }, contextMenu: (event: unknown) => contextMenu?.(event), keyDown: (event: unknown) => keyDown?.(event), options: () => creationOptions, setOptions: (value: { contextmenu?: boolean }) => { creationOptions = value; } };
 });
 vi.mock("../../lib/monaco", () => ({ monaco: {
   Range: class {},
   editor: {
     createModel: (content: string) => ({ getValue: () => content, getValueInRange: () => "selected", dispose() {} }),
-    create: (_host: HTMLElement, options: { model: Parameters<typeof fake.setModel>[0] }) => { fake.setModel(options.model); return fake.editor; },
+    create: (_host: HTMLElement, options: { model: Parameters<typeof fake.setModel>[0]; contextmenu?: boolean }) => { fake.setOptions(options); fake.setModel(options.model); return fake.editor; },
   },
 } }));
 
@@ -48,6 +49,38 @@ it("emits a shared context menu request for a real mouse selection", () => {
   fake.contextMenu({ event: { posx: 180, posy: 90, preventDefault } });
   expect(preventDefault).toHaveBeenCalledOnce();
   expect(wrapper.emitted("contextmenu")).toEqual([[{ x: 180, y: 90 }]]);
+  wrapper.unmount();
+});
+
+it("leaves an empty-selection right click to Monaco's native context menu", () => {
+  const preventDefault = vi.fn();
+  const wrapper = mount(SourceEditor, {
+    props: { path: "code/a.py", content: "a", openPaths: ["code/a.py"], projectRoot: "project" },
+    global: { provide: { [BridgeKey as symbol]: { copyText: vi.fn() } } },
+  });
+  expect(fake.options()?.contextmenu).toBe(true);
+  fake.setSelection({ startLineNumber: 3, endLineNumber: 3, endColumn: 2, positionLineNumber: 3, isEmpty: () => true });
+  fake.contextMenu({ event: { posx: 180, posy: 90, preventDefault } });
+  expect(preventDefault).not.toHaveBeenCalled();
+  expect(wrapper.emitted("contextmenu")).toBeUndefined();
+  wrapper.unmount();
+});
+
+it("opens the custom menu with the ContextMenu key and leaves a collapsed cursor native", () => {
+  const wrapper = mount(SourceEditor, {
+    props: { path: "code/a.py", content: "a", openPaths: ["code/a.py"], projectRoot: "project" },
+    global: { provide: { [BridgeKey as symbol]: { copyText: vi.fn() } } },
+  });
+  fake.setSelection({ startLineNumber: 3, endLineNumber: 5, endColumn: 2, positionLineNumber: 5, isEmpty: () => false, getPosition: () => ({ lineNumber: 5, column: 2 }) });
+  const preventDefault = vi.fn();
+  fake.keyDown({ browserEvent: { key: "ContextMenu", shiftKey: false }, preventDefault });
+  expect(preventDefault).toHaveBeenCalledOnce();
+  expect(wrapper.emitted("contextmenu")).toHaveLength(1);
+  fake.setSelection({ startLineNumber: 3, endLineNumber: 3, endColumn: 2, positionLineNumber: 3, isEmpty: () => true });
+  const emptyPreventDefault = vi.fn();
+  fake.keyDown({ browserEvent: { key: "ContextMenu", shiftKey: false }, preventDefault: emptyPreventDefault });
+  expect(emptyPreventDefault).not.toHaveBeenCalled();
+  expect(wrapper.emitted("contextmenu")).toHaveLength(1);
   wrapper.unmount();
 });
 

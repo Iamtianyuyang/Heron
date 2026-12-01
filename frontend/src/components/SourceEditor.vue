@@ -241,7 +241,7 @@ function createEditor() {
     hideCursorInOverviewRuler: true,
     stickyScroll: { enabled: false },
     smoothScrolling: false,
-    contextmenu: false,
+    contextmenu: true,
     fontFamily:
       '"JetBrains Mono", Consolas, "SFMono-Regular", "Cascadia Mono", "Courier New", monospace',
     fontSize: 13,
@@ -253,15 +253,18 @@ function createEditor() {
     },
   });
   editor.onContextMenu((event) => {
-    event.event.preventDefault();
     const selection = editor?.getSelection();
-    if (selection && !selection.isEmpty()) {
-      emit("selection", { path: currentPath!, startLine: selection.startLineNumber, endLine: selection.endLineNumber, text: editor!.getModel()!.getValueInRange(selection) });
-      emit("contextmenu", { x: event.event.posx, y: event.event.posy });
+    if (!selection || selection.isEmpty()) {
+      // Keep Monaco's own native menu for a cursor or empty selection.
+      return;
     }
+    event.event.preventDefault();
+    emit("selection", { path: currentPath!, startLine: selection.startLineNumber, endLine: selection.endLineNumber, text: editor!.getModel()!.getValueInRange(selection) });
+    emit("contextmenu", { x: event.event.posx, y: event.event.posy });
   });
   editor.onKeyDown((event) => {
-    if (event.browserEvent.key !== "F10" || !event.browserEvent.shiftKey) return;
+    const isShortcut = event.browserEvent.key === "ContextMenu" || (event.browserEvent.key === "F10" && event.browserEvent.shiftKey);
+    if (!isShortcut) return;
     const selection = editor?.getSelection();
     if (!selection || selection.isEmpty()) return;
     const position = editor?.getScrolledVisiblePosition(selection.getPosition());

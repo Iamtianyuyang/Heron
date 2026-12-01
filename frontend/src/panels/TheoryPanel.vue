@@ -356,12 +356,65 @@ const linksView = ref<TheoryLinksView | null>(null);
 let linksRoot: string | null = null;
 let projectGeneration = 0;
 let linksGeneration = 0;
+let codeSelectionGeneration = 0;
 let partitionRequest = 0;
 let currentLinksGeneration = 0;
 let skipContextFocus = false;
 watch(() => workspace.state.project?.root, () => { projectGeneration++; }, { flush: "sync" });
+watch(() => workspace.state.codeSelection, () => { codeSelectionGeneration++; }, { flush: "sync" });
 function currentLinks(view: TheoryLinksView | null, generation: number): boolean {
   return !!view && view === linksView.value && linksRoot === workspace.state.project?.root && generation === projectGeneration && currentLinksGeneration === linksGeneration;
+}
+
+interface CodeLinkSnapshot {
+  selection: CodeSelection;
+  root: string;
+  projectGeneration: number;
+  selectionGeneration: number;
+  view: TheoryLinksView;
+  linksGeneration: number;
+}
+
+function captureCodeLinkSnapshot(): CodeLinkSnapshot | null {
+  const selection = workspace.state.codeSelection;
+  const root = workspace.state.project?.root;
+  const view = linksView.value;
+  if (!selection?.text.trim() || !root || !view) {
+    return null;
+  }
+  return {
+    selection: { ...selection },
+    root,
+    projectGeneration,
+    selectionGeneration: codeSelectionGeneration,
+    view,
+    linksGeneration,
+  };
+}
+
+/** Revalidate every frozen input after each await and before the registry write. */
+function codeLinkSnapshotProblem(snapshot: CodeLinkSnapshot): string | null {
+  if (snapshot.root !== workspace.state.project?.root || snapshot.projectGeneration !== projectGeneration) {
+    return "项目已切换，未保存关联；请重新选择代码。";
+  }
+  const current = workspace.state.codeSelection;
+  if (
+    snapshot.selectionGeneration !== codeSelectionGeneration ||
+    !current ||
+    current.path !== snapshot.selection.path ||
+    current.startLine !== snapshot.selection.startLine ||
+    current.endLine !== snapshot.selection.endLine ||
+    current.text !== snapshot.selection.text
+  ) {
+    return "代码选区已改变，未保存关联；请重新选择代码。";
+  }
+  if (
+    !currentLinks(snapshot.view, snapshot.projectGeneration) ||
+    snapshot.linksGeneration !== linksGeneration
+  ) {
+    return "关联数据已更新，未保存关联；请重试。";
+  }
+  return null;
 }
 const linksError = ref<string | null>(null);
 const theorySelection = ref<TheorySelection | null>(null);
@@ -596,13 +649,20 @@ async function persistFile(
 
 function onRegistrySaveRequest(event: Event) {
   const request = (event as CustomEvent<RegistrySaveRequest>).detail;
+  if (request.handled) {
+    return;
+  }
+  const root = workspace.state.project?.root;
+  if (!root || request.projectRoot !== root || linksRoot !== root) {
+    return;
+  }
+  request.handled = true;
   const view = linksView.value;
-  if (!view || linksRoot !== workspace.state.project?.root) {
+  if (!view) {
     linksError.value = "理论关联面板尚未就绪，请打开双栏视图后重试。";
     request.resolve(false);
     return;
   }
-  request.handled = true;
   void persistFile(view, request.file).then(request.resolve);
 }
 
@@ -1770,24 +1830,42 @@ function dismissBatchDraft(draft: BatchDraft) {
   batchDrafts.value = batchDrafts.value.filter((item) => item !== draft);
 }
 
-function pickRegionForLink() {
+function pickRegionForLink(snapshot: CodeLinkSnapshot) {
+  pendingLinkSnapshot.value = snapshot;
   regionPickOpen.value = true;
 }
 
 function onRegionPicked(id: string) {
   regionPickOpen.value = false;
-  const region = linksView.value?.file.regions.find(
+  const snapshot = pendingLinkSnapshot.value;
+  pendingLinkSnapshot.value = null;
+  if (!snapshot) {
+    linkNotice.value = "代码选区已失效，未保存关联；请重新选择代码。";
+    return;
+  }
+  const region = snapshot.view.file.regions.find(
     (item) => item.id === id && !item.muted,
   );
   if (region) {
-    void createLinkForRegion(region);
+    void createLinkForRegion(region, snapshot);
   }
 }
+
+const pendingLinkSnapshot = ref<CodeLinkSnapshot | null>(null);
 
 async function createLink() {
   const selection = workspace.state.codeSelection;
   if (!selection || !selection.text.trim()) {
     linkNotice.value = "先在源码中选择一段代码。";
+    return;
+  }
+  if (!linksView.value) {
+    linkNotice.value = linksError.value ?? "关联文件尚未加载。";
+    return;
+  }
+  const snapshot = captureCodeLinkSnapshot();
+  if (!snapshot) {
+    linkNotice.value = "关联文件尚未加载。";
     return;
   }
   if (!selectedRegion.value) {
@@ -1796,23 +1874,20 @@ async function createLink() {
       return;
     }
     // Code-first flow: pick the target region from every document.
-    pickRegionForLink();
+    pickRegionForLink(snapshot);
     return;
   }
-  await createLinkForRegion(selectedRegion.value);
+  await createLinkForRegion(selectedRegion.value, snapshot);
 }
 
-async function createLinkForRegion(region: TheoryRegion) {
-  const selection = workspace.state.codeSelection;
-  const view = linksView.value;
-  if (!selection || !selection.text.trim()) {
-    linkNotice.value = "先在源码中选择一段代码。";
+async function createLinkForRegion(region: TheoryRegion, snapshot: CodeLinkSnapshot) {
+  const problem = codeLinkSnapshotProblem(snapshot);
+  if (problem) {
+    linkNotice.value = problem;
     return;
   }
-  if (!view) {
-    linkNotice.value = linksError.value ?? "关联文件尚未加载。";
-    return;
-  }
+  const selection = snapshot.selection;
+  const view = snapshot.view;
   if (selection.startLine < 1 || selection.endLine < selection.startLine) {
     linkNotice.value = "代码选区无效，请重新选择。";
     return;
@@ -1826,6 +1901,11 @@ async function createLinkForRegion(region: TheoryRegion) {
     code = await codeAnchorFromSelection(selection);
   } catch (cause) {
     linkNotice.value = errorMessage(cause);
+    return;
+  }
+  const afterAnchor = codeLinkSnapshotProblem(snapshot);
+  if (afterAnchor) {
+    linkNotice.value = afterAnchor;
     return;
   }
   const now = new Date().toISOString();
@@ -2077,7 +2157,7 @@ function selectionMenuItems(range: Range): ContextMenuEntry[] {
     { id: "selection:copy", label: "复制", disabledReason: bridge.copyText ? undefined : "当前环境不支持复制", select: copyTheorySelection },
   ];
   if (latex) items.push({ id: "selection:latex", label: "复制公式 LaTeX", disabledReason: bridge.copyText ? undefined : "当前环境不支持复制", select: () => copyTheoryLatex(range) });
-  if (selectedLink) items.push({ id: "selection:find", label: "查找关联代码", select: () => focusSelectedLink(selectedLink) });
+  if (selectedLink) items.push({ id: "selection:find", label: "查找关联代码", select: () => openRegistryLink(selectedLink) });
   if (selectedLink) items.push(
     { id: "selection:code", label: "打开关联代码", select: () => openRegistryLink(selectedLink) },
     { id: "selection:edit", label: "编辑关联", select: () => focusSelectedLink(selectedLink) },

@@ -6,15 +6,21 @@ import { AgentSessionKey } from "../../composables/useAgentSession";
 import { WorkspaceKey } from "../../composables/useWorkspace";
 import { NavigationKey } from "../../composables/useNavigation";
 import { BridgeKey } from "../../lib/bridge";
+import { saveTheoryRegistry } from "../../lib/theoryRegistrySave";
 import type { TheoryLink, TheoryRegion } from "../../lib/types";
 
 vi.mock("../../lib/monaco", () => ({ monaco: { editor: { getEditors: () => [] } } }));
 vi.stubGlobal("CSS", {});
 
 afterEach(() => {
+  for (const panel of mountedPanels.splice(0)) {
+    panel.unmount();
+  }
   localStorage.clear();
   document.body.innerHTML = "";
 });
+
+const mountedPanels: VueWrapper[] = [];
 
 const quote = { text: "Theory", prefix: "", suffix: "", ordinal: 1, hash: "sha256:0" };
 
@@ -39,8 +45,9 @@ function link(muted = false): TheoryLink {
 function makeView(options: { region?: boolean; muted?: boolean } = {}) {
   return {
     file: {
+      schema: 1,
       regions: options.region ? [region()] : [],
-        links: options.muted !== undefined ? [link(options.muted)] : [],
+      links: options.muted !== undefined ? [link(options.muted)] : [],
       evidence: [],
     },
     hash: "hash-a",
@@ -121,6 +128,7 @@ function mountPanel(options: MountOptions = {}) {
       },
     },
   });
+  mountedPanels.push(wrapper);
   return { wrapper, state, bridge, navigation, agent, view };
 }
 
@@ -134,6 +142,8 @@ function setupOf(wrapper: VueWrapper) {
     undoStack: unknown[];
     redoStack: unknown[];
     openLinkReview: () => void;
+    onRegionPicked: (id: string) => void;
+    linkNotice: string | null;
     askAgentForPartition: () => Promise<void>;
     partitionScope: string | null;
   } }).setupState;
@@ -296,6 +306,52 @@ it("copies LaTeX only for a complete formula selection", async () => {
   itemByLabel("复制公式 LaTeX").click();
   await settle();
   expect(bridge.copyText).toHaveBeenCalledWith("x^2 + y^2");
+});
+
+it("does not save when the code selection changes while choosing a theory region", async () => {
+  const { wrapper, state, bridge } = mountPanel({
+    view: makeView({ region: true }),
+    codeSelection: { path: "code/a.py", startLine: 1, endLine: 1, text: "target" },
+  });
+  await settle();
+  const target = selectText(wrapper, ".doc-markdown", "target passage");
+  await openContextMenu(target);
+  itemByLabel("关联代码").click();
+  await settle();
+  expect(setupOf(wrapper).regionPickOpen).toBe(true);
+
+  state.codeSelection = { path: "code/b.py", startLine: 2, endLine: 2, text: "other" };
+  setupOf(wrapper).onRegionPicked("reg_a");
+  await settle();
+
+  expect(bridge.saveTheoryLinks).not.toHaveBeenCalled();
+  expect(setupOf(wrapper).linkNotice).toContain("代码选区已改变");
+  expect(setupOf(wrapper).linkNotice).toContain("未保存关联");
+});
+
+it("lets only one matching ready panel save a registry request", async () => {
+  const first = mountPanel();
+  const second = mountPanel();
+  await settle();
+  const result = await saveTheoryRegistry(makeView().file, "project-a");
+  expect(result).toBe(true);
+  expect(first.bridge.saveTheoryLinks).toHaveBeenCalledOnce();
+  expect(second.bridge.saveTheoryLinks).not.toHaveBeenCalled();
+
+  const mismatch = await saveTheoryRegistry(makeView().file, "project-b");
+  expect(mismatch).toBe(false);
+  expect(first.bridge.saveTheoryLinks).toHaveBeenCalledOnce();
+  expect(second.bridge.saveTheoryLinks).not.toHaveBeenCalled();
+});
+
+it("opens the linked code from 查找关联代码", async () => {
+  const { wrapper, navigation } = mountPanel({ view: makeView({ region: true, muted: false }) });
+  await settle();
+  const target = selectText(wrapper, ".doc-markdown", "Theory");
+  await openContextMenu(target);
+  itemByLabel("查找关联代码").click();
+  await settle();
+  expect(navigation.openCode).toHaveBeenCalledWith("code/a.py");
 });
 
 it("shows existing association actions and sends exact selection context to a configured Agent", async () => {
