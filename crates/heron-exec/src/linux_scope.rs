@@ -10,9 +10,6 @@ static NEXT_SCOPE: AtomicU64 = AtomicU64::new(0);
 // Must outlast TimeoutStopSec=5s, otherwise a slow stop is reported as a lock
 // even though systemd is still terminating the scope.
 const CLEANUP_CONFIRM_TIMEOUT: Duration = Duration::from_secs(12);
-// After a canceled launch the registration request can still be queued inside
-// systemd. Keep watching briefly instead of trusting an unobserved empty state.
-const REGISTRATION_WINDOW: Duration = Duration::from_millis(1500);
 
 fn systemctl(args: &[&str]) -> Result<String, String> {
     let output = Command::new("systemctl")
@@ -88,7 +85,6 @@ fn confirm_stopped(
 ) -> Result<(), String> {
     let deadline = Instant::now() + CLEANUP_CONFIRM_TIMEOUT;
     let mut last_stop = Instant::now();
-    let mut clean_since = None;
     loop {
         match scope_state(unit) {
             Ok(state) if state.inactive_or_absent && !state.populated => {
@@ -101,16 +97,15 @@ fn confirm_stopped(
                     ));
                 }
                 // An aborted run may still have a queued registration. Never
-                // confirm it merely because the launcher is gone.
-                let since = clean_since.get_or_insert_with(Instant::now);
-                if since.elapsed() >= REGISTRATION_WINDOW {
+                // confirm it merely because the launcher is gone; keep watching
+                // and stopping any late unit until the full deadline expires.
+                if Instant::now() >= deadline {
                     return Err(format!(
                         "scope {unit} was never observed; cleanup is unconfirmed and the project stays blocked"
                     ));
                 }
             }
             Ok(state) => {
-                clean_since = None;
                 // Registration may still land after the launcher was killed
                 // while its request was in flight. Stop any unit that appears
                 // instead of waiting for the deadline with a live scope.
@@ -126,7 +121,6 @@ fn confirm_stopped(
                 }
             }
             Err(error) => {
-                clean_since = None;
                 if Instant::now() >= deadline {
                     return Err(format!("cannot verify scope cleanup: {error}"));
                 }
@@ -187,8 +181,10 @@ pub(super) fn run(
     let mut launcher_status = None;
     let mut launch_error = None;
     loop {
-        if let Ok(state) = scope_state(&unit) {
-            observed |= state.populated || !state.inactive_or_absent;
+        if !observed {
+            if let Ok(state) = scope_state(&unit) {
+                observed |= state.populated || !state.inactive_or_absent;
+            }
         }
         if request.cancel.load(Ordering::Relaxed) {
             cancelled = true;
