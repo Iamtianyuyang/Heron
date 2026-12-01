@@ -205,6 +205,8 @@ pub fn start(
         input_hash,
         environment,
         run_dir: run_dir.display().to_string(),
+        project_root: None,
+        experiment_id: None,
     };
     state.db.insert_run(&new_run)?;
     let stored = state
@@ -921,6 +923,8 @@ validation:
                 input_hash: heron_store::sha256_hex(parameters.as_bytes()),
                 environment: "{}".to_string(),
                 run_dir: run_dir.display().to_string(),
+                project_root: None,
+                experiment_id: None,
             })
             .unwrap();
         resume_queued(&state).unwrap();

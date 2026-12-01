@@ -19,11 +19,14 @@ CREATE TABLE IF NOT EXISTS runs (
     exit_code INTEGER,
     error TEXT,
     run_dir TEXT NOT NULL,
+    project_root TEXT,
+    experiment_id TEXT,
     created_at INTEGER NOT NULL,
     started_at INTEGER,
     finished_at INTEGER
 );
 CREATE INDEX IF NOT EXISTS runs_by_plugin ON runs (plugin_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS runs_by_project ON runs (project_root, created_at DESC);
 CREATE TABLE IF NOT EXISTS artifacts (
     run_id TEXT NOT NULL,
     name TEXT NOT NULL,
@@ -47,6 +50,8 @@ pub struct NewRun {
     pub input_hash: String,
     pub environment: String,
     pub run_dir: String,
+    pub project_root: Option<String>,
+    pub experiment_id: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -65,6 +70,8 @@ pub struct RunRecord {
     pub exit_code: Option<i32>,
     pub error: Option<String>,
     pub run_dir: String,
+    pub project_root: Option<String>,
+    pub experiment_id: Option<String>,
     pub created_at: i64,
     pub started_at: Option<i64>,
     pub finished_at: Option<i64>,
@@ -95,6 +102,27 @@ fn migrate(connection: &Connection) -> Result<(), String> {
                  ALTER TABLE runs RENAME COLUMN module_version TO plugin_version;
                  DROP INDEX IF EXISTS runs_by_module;",
             )
+            .map_err(|error| error.to_string())?;
+    }
+    let mut statement = connection
+        .prepare("PRAGMA table_info(runs)")
+        .map_err(|error| error.to_string())?;
+    let columns: Vec<String> = statement
+        .query_map([], |row| row.get::<_, String>(1))
+        .map_err(|error| error.to_string())?
+        .collect::<Result<_, _>>()
+        .map_err(|error| error.to_string())?;
+    if columns.is_empty() {
+        return Ok(());
+    }
+    if !columns.iter().any(|name| name == "project_root") {
+        connection
+            .execute_batch("ALTER TABLE runs ADD COLUMN project_root TEXT;")
+            .map_err(|error| error.to_string())?;
+    }
+    if !columns.iter().any(|name| name == "experiment_id") {
+        connection
+            .execute_batch("ALTER TABLE runs ADD COLUMN experiment_id TEXT;")
             .map_err(|error| error.to_string())?;
     }
     Ok(())
@@ -131,8 +159,8 @@ impl Database {
     pub fn insert_run(&self, run: &NewRun) -> Result<(), String> {
         self.connect()?
             .execute(
-                "INSERT INTO runs (id, plugin_id, plugin_version, revision, revision_kind, dirty, parameters, input_hash, environment, status, validation_status, run_dir, created_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 'queued', 'not_run', ?10, ?11)",
+                "INSERT INTO runs (id, plugin_id, plugin_version, revision, revision_kind, dirty, parameters, input_hash, environment, status, validation_status, run_dir, project_root, experiment_id, created_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 'queued', 'not_run', ?10, ?11, ?12, ?13)",
                 params![
                     run.id,
                     run.plugin_id,
@@ -144,6 +172,8 @@ impl Database {
                     run.input_hash,
                     run.environment,
                     run.run_dir,
+                    run.project_root,
+                    run.experiment_id,
                     now_ms()
                 ],
             )
@@ -215,6 +245,31 @@ impl Database {
             .map_err(|error| error.to_string())
     }
 
+    pub fn list_project_runs(&self, project_root: &str) -> Result<Vec<RunRecord>, String> {
+        let connection = self.connect()?;
+        let mut statement = connection
+            .prepare(
+                "SELECT * FROM runs WHERE project_root = ?1 ORDER BY created_at DESC LIMIT 100",
+            )
+            .map_err(|error| error.to_string())?;
+        let rows = statement
+            .query_map(params![project_root], map_run)
+            .map_err(|error| error.to_string())?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|error| error.to_string());
+        rows
+    }
+
+    pub fn interrupt_active_project_runs(&self) -> Result<usize, String> {
+        self.connect()?
+            .execute(
+                "UPDATE runs SET status = 'interrupted', error = 'application restarted', finished_at = ?1
+                 WHERE project_root IS NOT NULL AND status IN ('queued', 'running')",
+                params![now_ms()],
+            )
+            .map_err(|error| error.to_string())
+    }
+
     pub fn add_artifact(&self, artifact: &ArtifactRecord) -> Result<(), String> {
         self.connect()?
             .execute(
@@ -262,6 +317,8 @@ fn map_run(row: &rusqlite::Row<'_>) -> rusqlite::Result<RunRecord> {
         exit_code: row.get("exit_code")?,
         error: row.get("error")?,
         run_dir: row.get("run_dir")?,
+        project_root: row.get("project_root")?,
+        experiment_id: row.get("experiment_id")?,
         created_at: row.get("created_at")?,
         started_at: row.get("started_at")?,
         finished_at: row.get("finished_at")?,
@@ -291,6 +348,8 @@ mod tests {
             input_hash: "hash".to_string(),
             environment: "{}".to_string(),
             run_dir: format!("runs/{id}"),
+            project_root: None,
+            experiment_id: None,
         }
     }
 
@@ -329,6 +388,39 @@ mod tests {
         let listed = database.list_runs(Some("test.plugin")).unwrap();
         assert_eq!(listed.len(), 1);
         assert_eq!(listed[0].plugin_id, "test.plugin");
+    }
+
+    #[test]
+    fn migrates_project_run_columns_and_scopes_history() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("heron.db");
+        let legacy = Connection::open(&path).unwrap();
+        legacy
+            .execute_batch(
+                "CREATE TABLE runs (
+                    id TEXT PRIMARY KEY, plugin_id TEXT NOT NULL, plugin_version TEXT NOT NULL,
+                    revision TEXT NOT NULL, revision_kind TEXT NOT NULL, dirty INTEGER NOT NULL,
+                    parameters TEXT NOT NULL, input_hash TEXT NOT NULL, environment TEXT NOT NULL,
+                    status TEXT NOT NULL, validation_status TEXT NOT NULL, exit_code INTEGER,
+                    error TEXT, run_dir TEXT NOT NULL, created_at INTEGER NOT NULL,
+                    started_at INTEGER, finished_at INTEGER
+                );",
+            )
+            .unwrap();
+        drop(legacy);
+        let database = Database::open(&path).unwrap();
+        let mut project_run = run("project-1");
+        project_run.project_root = Some("/work/a".to_string());
+        project_run.experiment_id = Some("demo".to_string());
+        let mut other_run = run("project-2");
+        other_run.project_root = Some("/work/b".to_string());
+        database.insert_run(&project_run).unwrap();
+        database.insert_run(&other_run).unwrap();
+        assert_eq!(database.list_project_runs("/work/a").unwrap().len(), 1);
+        assert_eq!(database.interrupt_active_project_runs().unwrap(), 2);
+        let stored = database.get_run("project-1").unwrap().unwrap();
+        assert_eq!(stored.status, "interrupted");
+        assert_eq!(stored.experiment_id.as_deref(), Some("demo"));
     }
 
     #[test]
