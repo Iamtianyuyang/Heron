@@ -1,7 +1,7 @@
 import {
   captureRegionAnchorsAt,
   rangeOffsets,
-  resolveQuoteUnique,
+  resolveQuote,
   visibleText,
   type QuoteSnapshot,
 } from "./theoryAnchors";
@@ -97,8 +97,8 @@ export function capturePartitionScope(
   }
   const visible = visibleText(container);
   if (selection) {
-    const start = resolveQuoteUnique(container, selection.start);
-    const end = resolveQuoteUnique(container, selection.end);
+    const start = resolveQuote(container, selection.start);
+    const end = resolveQuote(container, selection.end);
     if (start && end) {
       const range = container.ownerDocument.createRange();
       range.setStart(start.range.startContainer, start.range.startOffset);
@@ -163,8 +163,8 @@ export function resolvePartitionScope(
   let from = scope.from;
   let to = scope.to;
   if (scope.start && scope.end) {
-    const start = resolveQuoteUnique(container, scope.start);
-    const end = resolveQuoteUnique(container, scope.end);
+    const start = resolveQuote(container, scope.start);
+    const end = resolveQuote(container, scope.end);
     if (!start || !end) {
       return { resolved: null, reason: changed };
     }

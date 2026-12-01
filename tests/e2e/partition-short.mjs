@@ -18,6 +18,7 @@ export default async function ({ page, shot }) {
   assert.ok(selected.length > 0, "triple click did not select the paragraph");
 
   await page.locator(".doc-tool", { hasText: "更多" }).click();
+  const before = await page.locator(".agent-message").count();
   await page.getByRole("menuitem", { name: "AI 分区" }).click();
   await page.waitForFunction(
     () => document.body.innerText.includes("当前选区只有"),
@@ -28,6 +29,6 @@ export default async function ({ page, shot }) {
   assert.match(notice, /当前选区只有 \d+ 字/);
   assert.match(notice, /清除选区后明确对整篇文档分区/);
   const agentMessages = await page.locator(".agent-message").count();
-  assert.equal(agentMessages, 0, "short selection must not send a partition request");
+  assert.equal(agentMessages, before, "short selection must not send a partition request");
   await shot("partition-short-960.png", 960, 900);
 }

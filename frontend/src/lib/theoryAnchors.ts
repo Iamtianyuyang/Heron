@@ -140,7 +140,7 @@ function selectionBounds(
   container: HTMLElement,
   range: Range,
 ): { text: string; from: number; to: number } | null {
-  if (range.collapsed || !container.contains(range.commonAncestorContainer)) {
+  if (range.collapsed || !range.intersectsNode(container)) {
     return null;
   }
   const { text, segments } = textSegments(container);
@@ -328,7 +328,10 @@ export function resolveQuote(
   }
   const best = Math.max(...candidates.map((candidate) => candidate.score));
   const matching = candidates.filter((candidate) => candidate.score === best);
-  const chosen = matching[Math.min(quote.ordinal - 1, matching.length - 1)];
+  // A unique best candidate is already identified by its context. Use the
+  // ordinal only to choose between equally good candidates; otherwise a larger
+  // ordinal would discard a context-disambiguated quote.
+  const chosen = matching.length === 1 ? matching[0] : matching[quote.ordinal - 1];
   if (!chosen) {
     return null;
   }

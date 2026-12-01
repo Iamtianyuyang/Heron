@@ -795,7 +795,11 @@ document is an explicit option.
   the document path and effective request boundaries with the drafts, resolves
   those boundaries again against the rendered document, and locates both quotes
   within that range. Each boundary must be unique within the range and the start
-  must precede the end. Draft cards offer a location preview or explain why a
+  must precede the end; a boundary repeated across the scope is resolved by the
+  captured occurrence, and a missing occurrence requires review instead of
+  falling back to another copy. A selection whose range ends on the next
+  element's boundary is clipped to the rendered document rather than discarded.
+  Draft cards offer a location preview or explain why a
   draft needs review and cannot be adopted. Single and batch adoption use the
   same validation; batch adoption writes valid regions in one save and retains
   drafts needing review. The checks run after document changes and again before
@@ -960,6 +964,13 @@ Real Linux desktop checks (2026-11-30, isolated DDPM project):
   paper. The live run also exposed that selections starting on an element
   boundary inside hidden math produced no anchor; `selectionBounds` now snaps
   missing endpoints to the nearest included text node.
+- A fixture with two chapters containing the same 577-character paragraph, with
+  the second chapter selected, produced one draft against `仅当前选段`; adopting
+  it marked only the second chapter. The same run showed Chromium ending a
+  triple-click range on the next element boundary, which the old
+  `commonAncestorContainer` check rejected; `selectionBounds` now clips by
+  container intersection. The short-selection notice still appeared for an
+  81-character selection without sending a request.
 - 复制对齐摘要 on the DDPM project reported success, and `wl-paste` read back a
   Markdown summary beginning `# 对齐摘要：theory/ddpm.md` with the region, quote,
   `code/ddpm.py L44–L51 · 实现` line, and its note.

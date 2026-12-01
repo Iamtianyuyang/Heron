@@ -35,6 +35,20 @@ test("captures and resolves a text quote with context", () => {
   assert.equal(resolved.range.toString(), "world");
 });
 
+test("captures a paragraph selection that ends on the next element boundary", () => {
+  const dom = new JSDOM(
+    `<article id="root"><p>Hello world, again.</p></article><footer><span id="tail">tail</span></footer>`,
+  );
+  const container = dom.window.document.getElementById("root");
+  const range = dom.window.document.createRange();
+  range.setStart(container.querySelector("p").firstChild, 0);
+  range.setEnd(dom.window.document.getElementById("tail").firstChild, 0);
+  assert.equal(container.contains(range.commonAncestorContainer), false);
+  const quote = captureQuote(container, range);
+  assert.equal(quote.text, "Hello world, again.");
+  assert.equal(resolveQuote(container, quote).range.toString(), "Hello world, again.");
+});
+
 test("uses occurrence and prefix to disambiguate repeated text", () => {
   const container = root("<p>alpha</p><p>beta</p><p>alpha</p>");
   const third = container.querySelectorAll("p")[2].firstChild;

@@ -175,6 +175,30 @@ describe("locatePartitionDraft", () => {
 });
 
 describe("resolvePartitionScope", () => {
+  it("captures and resolves a selection whose boundaries repeat in another chapter", () => {
+    const root = document.createElement("div");
+    root.className = "doc-markdown";
+    const chapter =
+      "<h2>同样的章节</h2><p>" +
+      "重复的起始句。" +
+      "正文内容".repeat(30) +
+      "重复的结束句。</p>";
+    root.innerHTML = chapter + chapter;
+    const text = visibleText(root);
+    const from = text.lastIndexOf("重复的起始句。");
+    const anchors = captureRegionAnchorsAt(root, from, text.length)!;
+    const scope = capturePartitionScope("theory/dup.md", root, anchors, {
+      text: text.slice(from),
+      scoped: true,
+      truncated: false,
+    });
+    expect(scope.from).toBe(from);
+    expect(scope.start?.ordinal).toBe(2);
+    const resolved = resolvePartitionScope(root, scope, "theory/dup.md").resolved!;
+    expect(resolved.from).toBe(from);
+    expect(resolved.to).toBe(text.length);
+  });
+
   it("re-resolves the captured selection to the second chapter", () => {
     const root = twoChapterDocument();
     const scope = secondChapterScope(root);
