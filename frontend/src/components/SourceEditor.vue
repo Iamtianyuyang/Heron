@@ -1,5 +1,7 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { inject, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { BridgeKey } from "../lib/bridge";
+import { errorMessage } from "../lib/errors";
 import {
   readEditorViewMemory,
   writeEditorViewMemory,
@@ -21,6 +23,8 @@ const props = defineProps<{
   content: string;
   openPaths: string[];
   projectRoot: string;
+  canCopyLocation?: (path: string, root: string) => boolean;
+  copyContextGeneration?: () => number;
   marks?: CodeMark[];
   revealTarget?: Pick<CodeAnchor, "path" | "start"> | null;
 }>();
@@ -31,11 +35,16 @@ const emit = defineEmits<{
   scroll: [];
 }>();
 
+const bridge = inject(BridgeKey, null);
+const copyNotice = ref("");
+const editorProjectRoot = props.projectRoot;
+let copyGeneration = 0;
 const host = ref<HTMLDivElement | null>(null);
 let editor: monaco.editor.IStandaloneCodeEditor | null = null;
 let currentPath: string | null = null;
 let revealedTarget: typeof props.revealTarget;
 let markCollection: monaco.editor.IEditorDecorationsCollection | null = null;
+let copyLocationAction: monaco.IDisposable | null = null;
 
 const models = new Map<string, monaco.editor.ITextModel>();
 const modelContent = new Map<string, string>();
@@ -241,6 +250,40 @@ function createEditor() {
       horizontalScrollbarSize: 10,
     },
   });
+  copyLocationAction = editor.addAction({
+    id: "heron.copyCodeLocation",
+    label: "复制代码位置",
+    contextMenuGroupId: "navigation",
+    contextMenuOrder: 1.5,
+    run: async () => {
+      const selection = editor?.getSelection();
+      const path = currentPath;
+      if (
+        !selection || !editor?.getModel() || !path || path !== props.path ||
+        props.projectRoot !== editorProjectRoot ||
+        (props.canCopyLocation && !props.canCopyLocation(path, editorProjectRoot))
+      ) return;
+      const start = selection.startLineNumber;
+      const end = !selection.isEmpty() && selection.endLineNumber > start && selection.endColumn === 1
+        ? selection.endLineNumber - 1
+        : selection.endLineNumber;
+      if (!bridge?.copyText) {
+        copyNotice.value = "当前环境不支持复制。";
+        return;
+      }
+      const generation = ++copyGeneration;
+      const contextGeneration = props.copyContextGeneration?.();
+      const stillCurrent = () =>
+        editor && generation === copyGeneration &&
+        contextGeneration === props.copyContextGeneration?.();
+      try {
+        await bridge.copyText(`${path}:L${start}-L${end}`);
+        if (stillCurrent()) copyNotice.value = "已复制代码位置。";
+      } catch (cause) {
+        if (stillCurrent()) copyNotice.value = `复制失败：${errorMessage(cause)}`;
+      }
+    },
+  });
   editor.onDidChangeCursorSelection(emitSelection);
   editor.onDidScrollChange(() => emit("scroll"));
   editor.onDidLayoutChange(() => emit("scroll"));
@@ -250,6 +293,8 @@ function createEditor() {
 }
 
 function destroyEditor() {
+  copyLocationAction?.dispose();
+  copyLocationAction = null;
   saveViewState(currentPath);
   if (editor) {
     editor.setModel(null);
@@ -340,8 +385,24 @@ onMounted(() => {
 });
 
 watch(
+  () => props.copyContextGeneration?.(),
+  () => { copyNotice.value = ""; },
+  { flush: "sync" },
+);
+
+watch(
+  () => [props.path, props.projectRoot] as const,
+  () => {
+    copyGeneration++;
+    copyNotice.value = "";
+  },
+  { flush: "sync" },
+);
+
+watch(
   () => [props.path, props.content] as const,
   ([path, content]) => {
+    copyNotice.value = "";
     activate(path, content);
     revealRequestedLine();
   },
@@ -365,6 +426,7 @@ watch(
 );
 
 onBeforeUnmount(() => {
+  copyGeneration++;
   window.removeEventListener("beforeunload", saveCurrentView);
   destroyEditor();
 });
@@ -374,4 +436,21 @@ defineExpose({ relayout, getLineAnchor });
 
 <template>
   <div ref="host" class="code-editor" />
+  <p v-if="copyNotice" class="copy-notice" role="status">{{ copyNotice }}</p>
 </template>
+
+<style scoped>
+.copy-notice {
+  position: absolute;
+  right: 12px;
+  bottom: 12px;
+  z-index: 2;
+  margin: 0;
+  padding: 6px 10px;
+  border: 1px solid #e3ebec;
+  border-radius: 4px;
+  background: #fff;
+  color: #223840;
+  font-size: 12px;
+}
+</style>

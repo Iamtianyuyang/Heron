@@ -24,6 +24,7 @@ const fake = vi.hoisted(() => {
     clear() { state.marks = []; },
   };
   const editor = {
+    addAction: () => ({ dispose() {} }),
     getModel: () => activeModel,
     setModel: (next: ReturnType<typeof model>) => { activeModel = next; },
     createDecorationsCollection: () => {

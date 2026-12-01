@@ -194,6 +194,7 @@ export function useWorkspace(bridge: Bridge): WorkspaceApi {
 
   async function loadCode(path: string) {
     const request = ++codeRequest;
+    const root = state.project?.root;
     const sameFile = state.selectedPath === path;
     state.selectedPath = path;
     state.fileLoading = true;
@@ -204,18 +205,18 @@ export function useWorkspace(bridge: Bridge): WorkspaceApi {
     }
     try {
       const file = await bridge.readProjectFile(path);
-      if (request !== codeRequest) {
+      if (request !== codeRequest || root !== state.project?.root) {
         return;
       }
       state.file = file;
     } catch (cause) {
-      if (request !== codeRequest) {
+      if (request !== codeRequest || root !== state.project?.root) {
         return;
       }
       state.file = null;
       state.fileError = errorMessage(cause);
     } finally {
-      if (request === codeRequest) {
+      if (request === codeRequest && root === state.project?.root) {
         state.fileLoading = false;
       }
     }
@@ -260,6 +261,13 @@ export function useWorkspace(bridge: Bridge): WorkspaceApi {
   }
 
   async function enterProject(project: ProjectInfo) {
+    if (state.project?.root !== project.root) {
+      codeRequest++;
+      state.file = null;
+      state.fileLoading = false;
+      state.fileError = null;
+      state.codeSelection = null;
+    }
     state.project = project;
     state.error = null;
     state.treeLoading = true;
@@ -427,11 +435,13 @@ export function useWorkspace(bridge: Bridge): WorkspaceApi {
       state.error = errorMessage(cause);
       return;
     }
+    codeRequest++;
     state.project = null;
     state.tree = null;
     state.selectedPath = null;
     state.openPaths = [];
     state.file = null;
+    state.fileLoading = false;
     state.fileError = null;
     state.activeLine = 1;
     state.codeSelection = null;
@@ -469,8 +479,11 @@ export function useWorkspace(bridge: Bridge): WorkspaceApi {
       if (state.selectedPath && available.has(state.selectedPath)) {
         void loadCode(state.selectedPath);
       } else {
+        codeRequest++;
         state.selectedPath = null;
         state.file = null;
+        state.fileLoading = false;
+        state.codeSelection = null;
       }
       if (state.theoryPath && available.has(state.theoryPath)) {
         void loadTheory(state.theoryPath);
@@ -507,8 +520,10 @@ export function useWorkspace(bridge: Bridge): WorkspaceApi {
     if (active) {
       void loadCode(active);
     } else {
+      codeRequest++;
       state.selectedPath = null;
       state.file = null;
+      state.fileLoading = false;
       state.fileError = null;
       state.codeSelection = null;
     }
