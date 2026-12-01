@@ -109,7 +109,7 @@ function submitCreate() {
           </span>
         </button>
       </section>
-      <p class="start-note">源码编辑与运行记录尚未接入；理论关联已保存在项目的 theory/links.yaml。</p>
+      <p class="start-note">源码目前以只读方式打开；实验运行记录保存在应用数据目录；理论关联保存在项目的 theory/links.yaml。</p>
     </section>
     <aside class="start-map" aria-label="工作区区域">
       <p class="map-title">工作区</p>

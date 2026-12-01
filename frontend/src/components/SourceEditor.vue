@@ -385,12 +385,6 @@ onMounted(() => {
 });
 
 watch(
-  () => props.copyContextGeneration?.(),
-  () => { copyNotice.value = ""; },
-  { flush: "sync" },
-);
-
-watch(
   () => [props.path, props.projectRoot] as const,
   () => {
     copyGeneration++;
@@ -402,7 +396,6 @@ watch(
 watch(
   () => [props.path, props.content] as const,
   ([path, content]) => {
-    copyNotice.value = "";
     activate(path, content);
     revealRequestedLine();
   },
