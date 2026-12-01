@@ -199,6 +199,20 @@ describe("resolvePartitionScope", () => {
     expect(resolved.to).toBe(text.length);
   });
 
+  it("requires review if an indistinguishable duplicate is removed", () => {
+    const root = document.createElement("div");
+    const selected = "unique-start-" + "x".repeat(200) + "-unique-end";
+    const chapter = "same context ".repeat(20) + selected + "same context ".repeat(20);
+    root.textContent = chapter + chapter;
+    const from = chapter.indexOf(selected);
+    const anchors = captureRegionAnchorsAt(root, from, from + selected.length)!;
+    const scope = capturePartitionScope("theory/dup.md", root, anchors, {
+      text: selected, scoped: true, truncated: false,
+    });
+    root.textContent = chapter;
+    expect(resolvePartitionScope(root, scope, "theory/dup.md").resolved).toBeNull();
+  });
+
   it("re-resolves the captured selection to the second chapter", () => {
     const root = twoChapterDocument();
     const scope = secondChapterScope(root);

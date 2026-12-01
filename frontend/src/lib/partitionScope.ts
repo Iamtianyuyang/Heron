@@ -23,6 +23,8 @@ export interface PartitionScope {
   truncated: boolean;
   /** Exact rendered text sent for this range, used to detect edits. */
   snapshot: string;
+  /** Preserve document identity when the selected text has identical copies. */
+  duplicateDocumentSnapshot?: string;
 }
 
 export interface ResolvedPartitionScope {
@@ -109,11 +111,14 @@ export function capturePartitionScope(
           ? offsets.from + nonWhitespaceOffset(visible.slice(offsets.from, offsets.to), countNonWhitespace(source.text))
           : offsets.to;
         const anchors = captureRegionAnchorsAt(container, offsets.from, to);
+        const snapshot = visible.slice(offsets.from, to);
+        const duplicate = snapshot && visible.indexOf(snapshot) !== visible.lastIndexOf(snapshot);
         return {
           ...base,
           from: offsets.from,
           to,
-          snapshot: visible.slice(offsets.from, to),
+          snapshot,
+          duplicateDocumentSnapshot: duplicate ? visible : undefined,
           start: anchors?.start ?? null,
           end: anchors?.end ?? null,
         };
@@ -160,6 +165,9 @@ export function resolvePartitionScope(
   const changed = scope.scoped
     ? "选段文字已变化或不再唯一，无法重新确定分区范围。"
     : "文档边界已变化或不再唯一，无法重新确定分区范围。";
+  if (scope.duplicateDocumentSnapshot !== undefined && text !== scope.duplicateDocumentSnapshot) {
+    return { resolved: null, reason: changed };
+  }
   let from = scope.from;
   let to = scope.to;
   if (scope.start && scope.end) {

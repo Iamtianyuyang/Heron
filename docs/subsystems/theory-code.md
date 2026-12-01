@@ -797,7 +797,9 @@ document is an explicit option.
   within that range. Each boundary must be unique within the range and the start
   must precede the end; a boundary repeated across the scope is resolved by the
   captured occurrence, and a missing occurrence requires review instead of
-  falling back to another copy. A selection whose range ends on the next
+  falling back to another copy. When the selected text has identical copies,
+  any subsequent rendered-document change requires review because the original
+  copy can no longer be identified reliably. A selection whose range ends on the next
   element's boundary is clipped to the rendered document rather than discarded.
   Draft cards offer a location preview or explain why a
   draft needs review and cannot be adopted. Single and batch adoption use the
