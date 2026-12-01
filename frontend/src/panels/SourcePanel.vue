@@ -512,7 +512,7 @@ onBeforeUnmount(() => {
 
 .source-chip {
   flex: none;
-  height: 18px;
+  height: 20px;
   display: inline-flex;
   align-items: center;
   gap: 3px;
@@ -521,7 +521,7 @@ onBeforeUnmount(() => {
   border-radius: 4px;
   background: var(--canvas);
   color: var(--muted);
-  font-size: 10.5px;
+  font-size: 11px;
   white-space: nowrap;
 }
 

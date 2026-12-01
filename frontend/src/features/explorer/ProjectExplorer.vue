@@ -823,7 +823,7 @@ watch(
 
 .explorer-toolbar {
   flex: none;
-  height: 36px;
+  height: 32px;
   display: flex;
   align-items: center;
   gap: 6px;
@@ -889,8 +889,8 @@ watch(
 .explorer-count {
   flex: none;
   min-width: 14px;
-  color: var(--faint);
-  font: 10px var(--mono);
+  color: var(--muted);
+  font: 11px var(--mono);
   text-align: right;
 }
 

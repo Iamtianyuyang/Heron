@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, inject, nextTick, ref, watch } from "vue";
-import type { DockviewPanelApi } from "dockview-vue";
 import { AgentSessionKey } from "../composables/useAgentSession";
 import AgentConfirmation from "./agent/AgentConfirmation.vue";
 import AgentContextBar from "./agent/AgentContextBar.vue";
@@ -12,9 +11,7 @@ const AgentSettingsDialog = defineAsyncComponent(
   () => import("./AgentSettingsDialog.vue"),
 );
 
-const props = defineProps<{
-  panelApi: DockviewPanelApi;
-}>();
+const emit = defineEmits<{ hide: [] }>();
 
 const agent = inject(AgentSessionKey)!;
 const { state, configured, runtimeLabel, context } = agent;
@@ -110,7 +107,7 @@ const programTitle = computed(
 );
 
 function hidePanel() {
-  props.panelApi.close();
+  emit("hide");
 }
 
 watch(
@@ -132,10 +129,7 @@ watch(
           <circle cx="12" cy="12" r="2.6" />
         </svg>
       </span>
-      <div class="agent-identity" :title="programTitle">
-        <span class="agent-name">Coding Agent</span>
-        <span class="agent-sub">{{ subtitle }}</span>
-      </div>
+      <span class="agent-sub" :title="programTitle">{{ subtitle }}</span>
       <span
         class="agent-status"
         :class="`is-${connection}`"
@@ -296,7 +290,7 @@ watch(
 <style scoped>
 .agent-head {
   flex: none;
-  height: 50px;
+  height: 32px;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -317,27 +311,12 @@ watch(
   color: var(--accent);
 }
 
-.agent-identity {
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-  line-height: 1.15;
-}
-
-.agent-name {
-  display: block;
-  color: var(--ink);
-  font-size: 12px;
-  font-weight: 650;
-  white-space: nowrap;
-}
-
 .agent-sub {
+  min-width: 0;
   max-width: 150px;
   overflow: hidden;
   color: var(--muted);
-  font: 9.5px var(--mono);
+  font: 11px var(--sans);
   white-space: nowrap;
   text-overflow: ellipsis;
 }
@@ -349,7 +328,7 @@ watch(
   gap: 4px;
   margin-left: auto;
   color: var(--muted);
-  font-size: 9.5px;
+  font-size: 10.5px;
   white-space: nowrap;
 }
 
