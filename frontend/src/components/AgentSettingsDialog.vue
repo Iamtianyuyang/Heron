@@ -42,6 +42,9 @@ const memoryItems = ref<MemoryObservation[]>([]);
 const memoryQuery = ref("");
 const memoryLoading = ref(false);
 const memorySelected = ref<number | null>(null);
+const memoryResultQuery = ref("");
+const memoryListError = ref("");
+let memoryRequest = 0;
 
 const RUNTIME_BY_AGENT: Record<string, string> = {
   codex: "codex",
@@ -316,6 +319,11 @@ async function refreshMemory() {
       if (status.daemon) {
         await loadRecent();
       } else {
+        memoryRequest++;
+        memoryLoading.value = false;
+        memoryListError.value = "";
+        memoryResultQuery.value = "";
+        memorySelected.value = null;
         memoryItems.value = [];
       }
     }
@@ -324,44 +332,34 @@ async function refreshMemory() {
   }
 }
 
-async function loadRecent() {
-  const load = bridge.memoryRecent;
-  if (!load) {
-    return;
-  }
+async function loadMemory(query: string) {
+  const load = query ? bridge.memorySearch : bridge.memoryRecent;
+  if (!load) return;
+  const request = ++memoryRequest;
   memoryLoading.value = true;
+  memoryListError.value = "";
+  memoryItems.value = [];
+  memorySelected.value = null;
+  memoryResultQuery.value = query;
   try {
-    memoryItems.value = await load(20);
-    memoryQuery.value = "";
+    const items = query
+      ? await bridge.memorySearch!(query, 20)
+      : await bridge.memoryRecent!(20);
+    if (request === memoryRequest) memoryItems.value = items;
   } catch (cause) {
-    memoryError.value = errorMessage(cause);
-    memoryItems.value = [];
+    if (request === memoryRequest) memoryListError.value = errorMessage(cause);
   } finally {
-    memoryLoading.value = false;
+    if (request === memoryRequest) memoryLoading.value = false;
   }
 }
 
+async function loadRecent() {
+  memoryQuery.value = "";
+  await loadMemory("");
+}
+
 async function searchMemory() {
-  const search = bridge.memorySearch;
-  if (!search) {
-    return;
-  }
-  const query = memoryQuery.value.trim();
-  if (!query) {
-    await loadRecent();
-    return;
-  }
-  memoryLoading.value = true;
-  memoryError.value = "";
-  try {
-    memoryItems.value = await search(query, 20);
-    memorySelected.value = null;
-  } catch (cause) {
-    memoryError.value = errorMessage(cause);
-    memoryItems.value = [];
-  } finally {
-    memoryLoading.value = false;
-  }
+  await loadMemory(memoryQuery.value.trim());
 }
 
 function toggleMemory(id: number) {
@@ -851,10 +849,10 @@ watch(
                   spellcheck="false"
                   @keyup.enter="searchMemory"
                 />
-                <button class="secondary-button is-small" type="button" @click="searchMemory">
+                <button class="secondary-button is-small" type="button" :disabled="memoryLoading" @click="searchMemory">
                   搜索
                 </button>
-                <button class="secondary-button is-small" type="button" @click="loadRecent">
+                <button class="secondary-button is-small" type="button" :disabled="memoryLoading" @click="loadRecent">
                   最近
                 </button>
               </div>
@@ -864,7 +862,9 @@ watch(
               <p v-else class="agent-settings-help">
                 Engram 还没有识别当前项目；先让 Pi 在这个项目里跑一轮。
               </p>
-              <p v-if="memoryLoading" class="agent-settings-help">读取记忆…</p>
+              <p v-if="memoryLoading" class="agent-settings-help" role="status">读取记忆…</p>
+              <p v-else-if="memoryListError" class="inline-error" role="alert">读取记忆失败：{{ memoryListError }}</p>
+              <p v-else-if="!memoryItems.length && memoryResultQuery" class="agent-settings-help">没有匹配“{{ memoryResultQuery }}”的项目记忆。</p>
               <p v-else-if="!memoryItems.length" class="agent-settings-help">还没有项目记忆。</p>
               <ul v-else class="memory-list">
                 <li v-for="item in memoryItems" :key="item.id">
@@ -1077,15 +1077,12 @@ watch(
   gap: 12px;
 }
 
-.memory-status dt {
+.memory-label {
   flex: 0 0 88px;
-}
-
-.memory-status dt {
   color: var(--muted);
 }
 
-.memory-status dd {
+.memory-value {
   flex: 1 1 auto;
   margin: 0;
   min-width: 0;
