@@ -50,9 +50,9 @@ Implemented backend capabilities (Rust crates and Tauri commands):
 Implemented desktop frontend:
 
 - Opening, creating, and importing projects from the start screen, with real recent projects, project-lock errors, Git state, and a recent-project switcher.
-- A Dockview workbench with project resources and algorithm modules as left tabs, a center surface, a persistent Coding Agent dock on the right, and a collapsible output drawer. Side widths are normalized to 232px and 360px; layout is stored per project and adapts by hiding the left and Agent docks on narrower windows.
-- A unified theory/code workspace with draggable 64/36 and 36/64 reading modes, collapsible panes, per-file source tabs, read-only Monaco, per-file cursor/selection/scroll restoration, and per-project layout restoration. The code editor context menu can copy a project-relative location such as `code/ddpm.py:L3-L5`; native Monaco Copy remains a documented WebView2 limitation while Ctrl+C works.
-- Markdown and text-PDF reading with KaTeX, outline navigation, find, PDF bookmarks, page counter, zoom, internal citation links, external URL opening, and reading-position restoration.
+- A Dockview workbench with project resources and algorithm modules as left tabs, a center surface, a persistent Coding Agent dock on the right, and a collapsible output drawer. Side widths default to 232px and 320px; layout is stored per project and adapts by hiding the left and Agent docks on narrower windows.
+- A unified theory/code workspace with draggable 55/45 and 45/55 reading modes, collapsible panes, per-file source tabs, read-only Monaco, per-file cursor/selection/scroll restoration, and per-project layout restoration. The code editor context menu can copy a project-relative location such as `code/ddpm.py:L3-L5`; native Monaco Copy remains a documented WebView2 limitation while Ctrl+C works.
+- Markdown and text-PDF reading with KaTeX, outline navigation, find, PDF bookmarks, page counter, zoom, internal citation links, external URL opening, and reading-position restoration. AI partition drafts retain the captured selection scope and document identity; duplicate or changed text requires review instead of silently moving a draft.
 - Theory regions and code links backed by `theory/links.yaml`: create from selections, choose a color, edit, nest, merge, split, delete, link from code or theory, follow the active pane, review stale or muted links, attach evidence, preview image evidence, undo/redo, copy an alignment summary, and export it to a file.
 - Global project search across file paths, theory regions, and file contents, with code hits opening at their line.
 - An algorithm surface derived from Python files under `code_roots`, top-level functions and class methods, and `Theory:`/`Validation:` docstring references, with local filtering and static reference status.
@@ -84,7 +84,7 @@ The frontend is a light, paper-like desktop research IDE: white panels, a pale c
 ## Evidence on Hand
 
 - `examples/ddpm-2d`: a working NumPy DDPM 2D research project following the fixed layout; its `experiments/experiment.yaml` and Runner are exercised by the project-run tests and real desktop runs.
-- Real desktop checks for the workspace, theory/PDF reading, associations, review/export, project experiment runs, and live Agent runtimes are recorded in [the subsystem references](subsystems/README.md). Windows and Linux packaged builds have both been launched; the Windows MSI remains payload-checked only.
+- Real desktop checks for the workspace, theory/PDF reading, associations, review/export, project experiment runs, and live Agent runtimes are recorded in [the subsystem references](subsystems/README.md). The duplicate-chapter AI partition scenario was exercised in a real desktop window. Windows and Linux packaged builds have both been launched; the Windows MSI remains payload-checked only.
 - `docs/plugin-spec.md` defines the plugin protocol. There are tests for link storage and anchoring, PDF bookmarks and zoom, agent transcripts and runtimes, and the algorithm index.
 - Agent sessions have been exercised with real local runtimes; runtime availability still depends on what is installed and configured on the user's machine.
 - There are no customers, marketing benchmarks, or release claims. Missing capabilities are labeled in the interface and in this document.

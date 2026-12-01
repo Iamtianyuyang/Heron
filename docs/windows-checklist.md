@@ -166,6 +166,10 @@ dialog) in the result table at the end.
       locatable drafts in one save, and 忽略 drops one row.
       Repeat on a text PDF: drafts quote the text layer and adoption tints the
       PDF pages.
+- [ ] With two identical chapters, select the second and run AI 分区; the
+      adopted draft belongs to the second chapter, not the first identical
+      passage. Edit or duplicate the selected text and confirm the draft asks
+      for review instead of silently relocating.
 - [ ] With no agent configured, 问 AI explains instead of running.
 - [ ] Review drawer: stale or muted links listed; 重绑/忽略/删除 work; Esc
       closes and focus returns to 复核; switching documents closes it.

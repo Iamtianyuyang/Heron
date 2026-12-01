@@ -7,7 +7,7 @@ These pages describe current backend responsibilities, runtime paths, state, and
 | Workspace project opening, file tree, text reading, recent projects, write lock | [Workspace project](project.md) |
 | Plugin discovery, manifests, validation, and read commands | [Plugins](plugins.md) |
 | Python and C-family symbol indexing, evidence links, stable IDs | [Indexing](indexing.md) |
-| Theory regions, code anchors, bidirectional associations, AI draft partition (storage and manual creation implemented; editing/AI pending) | [Theory and code binding](theory-code.md) |
+| Theory regions, code anchors, bidirectional associations, AI draft partition (selection-scoped and duplicate-text review) | [Theory and code binding](theory-code.md) |
 | Run lifecycle, Runner contract, cancellation, validation | [Execution](execution.md) |
 | Project experiment manifests, project-scoped runs, run markers, recovery | [Project experiment runs](project-runs.md) |
 | SQLite records, migrations, revisions, hashes, artifacts | [Storage](storage.md) |

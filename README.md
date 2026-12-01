@@ -31,7 +31,7 @@ Heron 把这件事变成项目的一部分：
 - **项目导航**：项目树、全局搜索（`Ctrl/Cmd+K`，可搜文件、论文 PDF、原理区域和正文内容，命中代码直接跳到对应行）、Python 算法索引（解析 docstring、理论链接与测试引用）。项目树支持右键打开、复制路径、展开或刷新目录，也可以用 `Shift+F10` 或菜单键操作。
 - **Coding Agent 面板**：接入本地 ACP 代理，把项目根、当前文件、选区与理论文档作为上下文；权限策略可选。
 - **找实现与 AI 草稿**：选中区域后在底栏一键本地检索候选实现（名称/路径/docstring 术语重叠，附命中理由，可跳转或直接关联）；也能对全部未绑定区域批量找实现，逐条或一键采纳；配置本地 Agent 后，还可以让 AI 一次为所有未绑定区域各出一份草稿，或返回"论文引文 ↔ 代码区间 + 依据"的草稿，逐条采纳或忽略；选中一段点「问原理」，Agent 会解释这段文字并在有区域关联时对照代码。
-- **AI 分区**：点标题栏的「AI 分区」，本地 Agent 会把当前论文按论证结构划成若干语义区域，附类型、名称和一句话摘要；选中一整节时只分区这一节。逐条「采纳」或「全部采纳」后才落盘，颜色自动分配。Markdown 与文本型 PDF 都支持。
+- **AI 分区**：点标题栏的「AI 分区」，本地 Agent 会把当前论文按论证结构划成若干语义区域，附类型、名称和一句话摘要；选中一整节时只分区这一节。重复章节会保留选中位置，草稿定位不到原选段时要求复核，不会凭相同文字跳到别处。逐条「采纳」或「全部采纳」后才落盘，颜色自动分配。Markdown 与文本型 PDF 都支持。
 - **项目实验**：项目里的 `experiments/experiment.yaml` 声明 Runner、参数、输出和校验；实验页读取真实配置，运行、取消、结果校验、指标与产物都走后端记录。一个项目同时只允许一个实验；切换或关闭项目会先完成进程清理，清理无法确认时项目保持锁定并给出恢复路径。长文本和 JSON 指标会独占一行并自动换行，不截断数值。
 
 ![真实 Linux 桌面中的 DDPM 实验：运行完成、校验通过，指标与产物均来自后端记录](docs/images/experiments-linux.png)
@@ -47,6 +47,8 @@ Heron 把这件事变成项目的一部分：
 ![代码编辑器右键菜单：复制代码位置会写入项目相对行号，例如 code/ddpm.py:L6-L6](docs/images/code-location-menu.png)
 
 ![AI 分区：论文被划成带类型与摘要的区域草稿，可逐条或一键采纳](docs/images/ai-partition.png)
+
+![重复章节分区验收：只把第二个相同段落纳入区域，第一处保持不变](docs/images/partition-duplicate-scope.png)
 
 ![选中区域后，本地 Agent 返回带依据的对应草稿，逐条采纳](docs/images/ai-drafts.png)
 
@@ -77,7 +79,7 @@ npm run tauri build -- --bundles nsis,msi        # Windows
 npm run tauri build -- --bundles deb,appimage    # Linux
 ```
 
-默认安装包输出到工作区根目录的 `target/release/bundle/`；如果设置了 `CARGO_TARGET_DIR`，则输出到 `$CARGO_TARGET_DIR/release/bundle/`。本地构建的 0.0.60 安装包与 `SHA256SUMS.txt` 已复制到 `dist/releases/0.0.60/`；0.0.51–0.0.59 的安装包仍保留。`dist/` 被 Git 忽略，因此新克隆的仓库不包含这些文件。Windows 直接运行 `Heron_<version>_x64-setup.exe` 或安装 `.msi`；Linux 用 `sudo apt install ./Heron_<version>_amd64.deb`，AppImage 先 `chmod +x` 再运行。Linux 需要 WebKitGTK 4.1 与中文字体。
+默认安装包输出到工作区根目录的 `target/release/bundle/`；如果设置了 `CARGO_TARGET_DIR`，则输出到 `$CARGO_TARGET_DIR/release/bundle/`。本地构建的 0.0.61 安装包与 `SHA256SUMS.txt` 已复制到 `dist/releases/0.0.61/`；0.0.51–0.0.60 的安装包仍保留。`dist/` 被 Git 忽略，因此新克隆的仓库不包含这些文件。Windows 直接运行 `Heron_<version>_x64-setup.exe` 或安装 `.msi`；Linux 用 `sudo apt install ./Heron_<version>_amd64.deb`，AppImage 先 `chmod +x` 再运行。Linux 需要 WebKitGTK 4.1 与中文字体。
 
 ## 开发与测试
 
@@ -90,7 +92,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 ```
 
-每个可见功能都要在真实桌面窗口里验证过才进入发布。0.0.60 的 Windows 验收使用同提交、仅 identifier 不同的构建（环境中其他 Heron 实例持有单实例锁，NSIS 安装目录程序未直接进入界面）：安装包已静默安装并核对包内 sidecar；WebView2 中打开 DDPM 项目、复制代码位置写入剪贴板并显示提示、运行实验成功并通过验证。Linux 上 deb 安装后运行 DDPM 实验成功；AppImage 解包启动后同样运行成功。Windows MSI 已构建，但本机未做提权安装；AppImage 使用标准解包方式，未验证 FUSE 挂载路径。0.0.59 及更早版本的发布证据仍然保留。取消运行后的进程树清理由 Windows Job Object 与 Linux systemd scope 的自动化测试覆盖。
+每个可见功能都要在真实桌面窗口里验证过才进入发布。0.0.61 的 Windows 安装包已构建并核对；Linux 上 deb 安装后运行 DDPM 20 步实验成功（`project-1796144922774-6665`，验证通过、4 项产物），AppImage 解包启动后同样成功（`project-1796145035421-7147`，验证通过、4 项产物）。重复章节的 AI 分区也在真实桌面窗口中验证，选中的第二个相同段落被正确定位，第一处不变。Windows MSI 已构建，但本机未做提权安装；AppImage 使用标准解包方式，未验证 FUSE 挂载路径。0.0.60 及更早版本的发布证据仍然保留。取消运行后的进程树清理由 Windows Job Object 与 Linux systemd scope 的自动化测试覆盖。
 
 Windows 上的人工验证项见 [Windows 验证清单](docs/windows-checklist.md)。项目结构与约定见 [AGENTS.md](AGENTS.md)、[架构说明](docs/architecture.md)、[子系统文档](docs/subsystems/README.md) 与 [经验教训](LESSONS.md)。
 

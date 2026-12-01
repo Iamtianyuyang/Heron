@@ -3,6 +3,22 @@
 Heron uses `0.0.<build>` versions. Installer artifacts for each version are kept
 under `dist/releases/<version>/` so the previous stable build remains available.
 
+## 0.0.61 — 2026-12-01
+
+- Constrain AI partition drafts to the scope captured when the request was sent.
+  A selected chapter keeps its own boundary anchors and snapshot, so a draft
+  cannot silently move into an identical chapter elsewhere in the document.
+- Preserve duplicate-chapter identity across re-renders and mark changed or
+  ambiguous text for review instead of guessing a new location.
+- Add regression coverage for repeated passages, boundary-ended selections, and
+  edited duplicate text; the duplicate-chapter scenario was exercised in a real
+  desktop window.
+- Verify the 0.0.61 packages: the installed deb completed
+  `project-1796144922774-6665` and the extracted AppImage completed
+  `project-1796145035421-7147`; both passed validation and recorded four
+  artifacts. Windows NSIS/MSI were built and payload-checked; MSI elevation
+  and AppImage FUSE mounting remain unverified.
+
 ## 0.0.60 — 2026-12-01
 
 - Make long and structured experiment metrics readable: a metric whose value is
