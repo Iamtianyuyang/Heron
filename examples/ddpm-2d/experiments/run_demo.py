@@ -17,49 +17,42 @@ sys.path.insert(0, str(ROOT / "code"))
 from ddpm import eight_gaussians, sample_ddpm, train_ddpm
 
 
-def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--output", type=Path, default=ROOT / "experiments" / "runs" / "demo")
-    parser.add_argument("--samples", type=int, default=800)
-    parser.add_argument("--steps", type=int, default=5000)
-    parser.add_argument("--timesteps", type=int, default=100)
-    parser.add_argument("--seed", type=int, default=0)
-    args = parser.parse_args()
-    if args.samples < 1 or args.steps < 1 or args.timesteps < 1 or args.seed < 0:
+def run_experiment(output: Path, samples: int, steps: int, timesteps: int, seed: int) -> dict:
+    if samples < 1 or steps < 1 or timesteps < 1 or seed < 0:
         raise ValueError("samples, steps, and timesteps must be positive; seed must be non-negative")
 
-    output = args.output.resolve()
+    output = output.resolve()
     artifacts = output / "artifacts"
     artifacts.mkdir(parents=True, exist_ok=True)
     start = time.perf_counter()
 
-    data_rng = np.random.default_rng(args.seed + 11)
+    data_rng = np.random.default_rng(seed + 11)
     training_data = eight_gaussians(data_rng, 4096)
     trained = train_ddpm(
         training_data,
-        steps=args.steps,
-        timesteps=args.timesteps,
-        seed=args.seed + 1,
+        steps=steps,
+        timesteps=timesteps,
+        seed=seed + 1,
         progress=lambda step, total: print(f"train {step}/{total}", end="\r"),
     )
-    samples = sample_ddpm(
+    samples_data = sample_ddpm(
         trained,
-        args.samples,
-        seed=args.seed + 2,
+        samples,
+        seed=seed + 2,
         progress=lambda step, total: print(f"sample {step}/{total}", end="\r"),
     )
     print()
 
     np.savez_compressed(
         artifacts / "samples.npz",
-        samples=samples,
+        samples=samples_data,
         training=training_data,
     )
 
     figure, axes = plt.subplots(1, 2, figsize=(8.8, 4.2), sharex=True, sharey=True)
     panels = (
         (axes[0], training_data[:2000], "Training data (8 Gaussians)", "#395C8C"),
-        (axes[1], samples, "DDPM samples", "#B8342A"),
+        (axes[1], samples_data, "DDPM samples", "#B8342A"),
     )
     for axis, points, title, color in panels:
         axis.scatter(points[:, 0], points[:, 1], s=5, alpha=0.5, linewidths=0, color=color)
@@ -82,21 +75,21 @@ def main() -> None:
     figure.savefig(artifacts / "loss.png", dpi=150)
     plt.close(figure)
 
-    window = max(10, args.steps // 10)
+    window = max(1, min(steps, max(10, steps // 10)))
     initial_loss = float(np.mean(trained.losses[:window]))
     final_loss = float(np.mean(trained.losses[-window:]))
     metrics = {
         "parameters": {
-            "samples": args.samples,
-            "steps": args.steps,
-            "timesteps": args.timesteps,
-            "seed": args.seed,
+            "samples": samples,
+            "steps": steps,
+            "timesteps": timesteps,
+            "seed": seed,
         },
         "initial_loss": initial_loss,
         "final_loss": final_loss,
         "loss_ratio": final_loss / initial_loss,
-        "sample_rms": float(np.sqrt(np.mean(samples**2))),
-        "all_finite": bool(np.isfinite(samples).all() and np.isfinite(trained.losses).all()),
+        "sample_rms": float(np.sqrt(np.mean(samples_data**2))),
+        "all_finite": bool(np.isfinite(samples_data).all() and np.isfinite(trained.losses).all()),
         "wall_time_seconds": time.perf_counter() - start,
         "artifacts": [
             "artifacts/samples.png",
@@ -107,6 +100,18 @@ def main() -> None:
     (output / "metrics.json").write_text(
         json.dumps(metrics, indent=2, allow_nan=False), encoding="utf-8"
     )
+    return metrics
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--output", type=Path, default=ROOT / "experiments" / "runs" / "demo")
+    parser.add_argument("--samples", type=int, default=800)
+    parser.add_argument("--steps", type=int, default=5000)
+    parser.add_argument("--timesteps", type=int, default=100)
+    parser.add_argument("--seed", type=int, default=0)
+    args = parser.parse_args()
+    run_experiment(args.output, args.samples, args.steps, args.timesteps, args.seed)
 
 
 if __name__ == "__main__":

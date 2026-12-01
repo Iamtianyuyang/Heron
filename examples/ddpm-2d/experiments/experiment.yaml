@@ -1,0 +1,41 @@
+schema_version: "0.1"
+id: ddpm-2d
+name: DDPM 2D sampling
+version: "0.1.0"
+runner:
+  kind: python
+  entry: experiments/runner.py
+  timeout_seconds: 120
+  dependencies: []
+parameters:
+  samples:
+    type: integer
+    default: 800
+    minimum: 1
+    maximum: 5000
+  steps:
+    type: integer
+    default: 5000
+    minimum: 1
+    maximum: 20000
+  timesteps:
+    type: integer
+    default: 100
+    minimum: 1
+    maximum: 1000
+  seed:
+    type: integer
+    default: 0
+    minimum: 0
+    maximum: 2147483647
+outputs:
+  - { name: samples, format: png }
+  - { name: loss, format: png }
+  - { name: samples_data, format: npz }
+  - { name: metrics, format: json }
+validation:
+  tests:
+    - code/tests/test_ddpm.py
+  checks:
+    - { metric: all_finite, op: eq, value: true }
+    - { metric: final_loss, op: gte, value: 0 }
