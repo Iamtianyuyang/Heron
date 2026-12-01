@@ -3,6 +3,27 @@
 Heron uses `0.0.<build>` versions. Installer artifacts for each version are kept
 under `dist/releases/<version>/` so the previous stable build remains available.
 
+## 0.0.64 — 2026-12-02
+
+- Apply one Agent file proposal only after the user clicks 「应用修改」 on its
+  Diff. The backend holds the project transition lock, matches the displayed
+  root, rejects escapes, dot-prefixed components, `.heron*`, `.heron.lock` and
+  `project.yaml` aliases, caps files at 2 MiB, and refuses to overwrite a file
+  that changed since the proposal was read. New files are published without
+  replacing a concurrently created target; replacement re-reads the target
+  immediately before publishing and aborts on a mismatch.
+- Keep apply state per file: one request per click, failures keep the Diff and
+  a retry, applied proposals become read-only with an open-file action, and a
+  write that succeeds just before a project switch is reported as a refresh
+  warning rather than a failed write. Reuse the Monaco diff models across
+  proposal cards so a new-file card cannot inherit a previous card's red line.
+- Add backend, frontend, and Node regression tests, and exercise a real ACP
+  fixture end to end in an isolated Windows window: an existing file applied
+  exact bytes, a new file appeared in the tree and editor without the inherited
+  line, and an external edit produced a conflict that left the disk unchanged.
+- Version bump only; 0.0.63 installers remain available under
+  `dist/releases/0.0.63/`.
+
 ## 0.0.63 — 2026-12-01
 
 - Preserve a saved ACP reasoning value when Agent settings are reopened. The
