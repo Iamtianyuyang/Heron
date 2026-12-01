@@ -3,6 +3,15 @@
 Heron uses `0.0.<build>` versions. Installer artifacts for each version are kept
 under `dist/releases/<version>/` so the previous stable build remains available.
 
+## 0.0.55 — 2026-12-01
+
+- Strip the `PYTHONHOME`/`PYTHONPATH` values injected by the AppImage runtime
+  before starting a project runner, so the configured system Python can import
+  NumPy and Matplotlib inside the AppImage.
+- Verify real DDPM experiment runs in the packaged Windows NSIS, Linux deb, and
+  Linux AppImage builds, including success, validation, artifacts, and
+  cancellation where applicable.
+
 ## 0.0.54 — 2026-12-01
 
 - Run project experiments declared by `experiments/experiment.yaml` from the

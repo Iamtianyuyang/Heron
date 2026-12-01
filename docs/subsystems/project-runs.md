@@ -12,6 +12,7 @@ Turn an experiment declared inside a project into a reproducible run: read `expe
 - The Runner follows the plugin contract: `--config <run.json> --output <run_dir>` for Python, `result.json`, optional `events.jsonl`, and declared artifacts relative to the run directory.
 - Run records and artifact bytes stay under the application data directory, not inside the project. The project keeps its manifest and scripts; no run output is written into the project folder.
 - Windows and Linux process containment is described in [Execution](execution.md). It is cleanup, not a security sandbox. Other platforms refuse project runs.
+- The Linux AppImage runtime injects `PYTHONHOME` and `PYTHONPATH` pointing at bundled Python files that the configured system interpreter cannot use. `heron-exec` removes entries under `APPDIR` before launching a Runner; user-provided paths outside the AppImage are preserved.
 
 ## Source of truth
 

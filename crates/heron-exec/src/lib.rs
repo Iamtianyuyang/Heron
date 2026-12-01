@@ -1,3 +1,4 @@
+use std::ffi::{OsStr, OsString};
 use std::fs::{self, File};
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -262,6 +263,37 @@ pub fn read_events(output_dir: &Path, after: u64) -> Result<Vec<EventLine>, Stri
         .collect())
 }
 
+fn strip_appimage_python_env(command: &mut Command) {
+    let Some(appdir) = std::env::var_os("APPDIR").map(PathBuf::from) else {
+        return;
+    };
+    if std::env::var_os("PYTHONHOME").is_some_and(|home| Path::new(&home).starts_with(&appdir)) {
+        command.env_remove("PYTHONHOME");
+    }
+    if let Some(path) = std::env::var_os("PYTHONPATH") {
+        match python_path_without_appdir(&path, &appdir) {
+            None => command.env_remove("PYTHONPATH"),
+            Some(cleaned) => command.env("PYTHONPATH", cleaned),
+        };
+    }
+}
+
+fn python_path_without_appdir(value: &OsStr, appdir: &Path) -> Option<OsString> {
+    let entries: Vec<_> = std::env::split_paths(value).collect();
+    let kept: Vec<_> = entries
+        .iter()
+        .filter(|entry| !entry.starts_with(appdir))
+        .cloned()
+        .collect();
+    if kept.len() == entries.len() {
+        return Some(value.to_os_string());
+    }
+    if kept.is_empty() {
+        return None;
+    }
+    std::env::join_paths(kept).ok()
+}
+
 fn runner_command(
     runner: &Runner,
     plugin_root: &Path,
@@ -273,6 +305,7 @@ fn runner_command(
         Runner::Python { entry, .. } => {
             let program = python.unwrap_or(Path::new("python"));
             let mut command = Command::new(program);
+            strip_appimage_python_env(&mut command);
             command
                 .arg(plugin_root.join(entry))
                 .arg("--config")
@@ -287,6 +320,7 @@ fn runner_command(
                 return Err(format!("runner executable `{path}` is missing"));
             }
             let mut command = Command::new(program);
+            strip_appimage_python_env(&mut command);
             for argument in args {
                 command.arg(
                     argument
@@ -361,6 +395,21 @@ mod tests {
             .expect("uv is required to run execution tests");
         assert!(output.status.success(), "uv python find failed");
         PathBuf::from(String::from_utf8(output.stdout).unwrap().trim())
+    }
+
+    #[test]
+    fn appimage_python_path_drops_bundled_entries() {
+        let appdir = Path::new("appdir");
+        let joined = std::env::join_paths([
+            appdir.join("usr/share/pyshared"),
+            PathBuf::from("system-python"),
+        ])
+        .unwrap();
+        let cleaned = python_path_without_appdir(&joined, appdir).unwrap();
+        let entries: Vec<_> = std::env::split_paths(&cleaned).collect();
+        assert_eq!(entries, vec![PathBuf::from("system-python")]);
+        let only_bundled = std::env::join_paths([appdir.join("usr/share/pyshared")]).unwrap();
+        assert!(python_path_without_appdir(&only_bundled, appdir).is_none());
     }
 
     fn manifest(timeout_seconds: u64) -> PluginManifest {
