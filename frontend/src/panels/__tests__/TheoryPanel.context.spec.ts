@@ -344,12 +344,12 @@ it("lets only one matching ready panel save a registry request", async () => {
   expect(second.bridge.saveTheoryLinks).not.toHaveBeenCalled();
 });
 
-it("opens the linked code from 查找关联代码", async () => {
+it("opens the linked code from 打开关联代码", async () => {
   const { wrapper, navigation } = mountPanel({ view: makeView({ region: true, muted: false }) });
   await settle();
   const target = selectText(wrapper, ".doc-markdown", "Theory");
   await openContextMenu(target);
-  itemByLabel("查找关联代码").click();
+  itemByLabel("打开关联代码").click();
   await settle();
   expect(navigation.openCode).toHaveBeenCalledWith("code/a.py");
 });
@@ -359,7 +359,7 @@ it("shows existing association actions and sends exact selection context to a co
   await settle();
   const target = selectText(wrapper, ".doc-markdown", "Theory");
   await openContextMenu(target);
-  expect(labels()).toEqual(["复制", "查找关联代码", "打开关联代码", "编辑关联", "建区域", "关联代码", "AI 解读与代码对照", "发送至 Agent"]);
+  expect(labels()).toEqual(["复制", "打开关联代码", "编辑关联", "建区域", "关联代码", "AI 解读与代码对照", "发送至 Agent"]);
   itemByLabel("AI 解读与代码对照").click();
   await settle();
   expect(agent.send).toHaveBeenCalledOnce();

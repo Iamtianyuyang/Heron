@@ -233,8 +233,8 @@ Escape, arrows, viewport clamping, and focus restoration come from the shared
 The theory selection menu also exposes 复制公式 LaTeX only when the whole
 selection belongs to one rendered inline or display formula and KaTeX retains
 its original TeX annotation. Partial formulas and ordinary prose never produce
-guessed source. A selection inside a saved region adds 查找关联代码, 打开关联代码,
-and 编辑关联; 查找关联代码 opens the linked code at its resolved line, while
+guessed source. A selection inside a saved region adds 打开关联代码 and
+编辑关联; 打开关联代码 opens the linked code at its resolved line, while
 编辑关联 reuses the review drawer. The theory action is labeled
 AI 解读与代码对照: it sends the selected quote and existing code context, while
 发送至 Agent only fills the prompt and explicitly leaves it unsent. An

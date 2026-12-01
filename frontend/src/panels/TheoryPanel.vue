@@ -2157,7 +2157,6 @@ function selectionMenuItems(range: Range): ContextMenuEntry[] {
     { id: "selection:copy", label: "复制", disabledReason: bridge.copyText ? undefined : "当前环境不支持复制", select: copyTheorySelection },
   ];
   if (latex) items.push({ id: "selection:latex", label: "复制公式 LaTeX", disabledReason: bridge.copyText ? undefined : "当前环境不支持复制", select: () => copyTheoryLatex(range) });
-  if (selectedLink) items.push({ id: "selection:find", label: "查找关联代码", select: () => openRegistryLink(selectedLink) });
   if (selectedLink) items.push(
     { id: "selection:code", label: "打开关联代码", select: () => openRegistryLink(selectedLink) },
     { id: "selection:edit", label: "编辑关联", select: () => focusSelectedLink(selectedLink) },
