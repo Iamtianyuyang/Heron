@@ -2,6 +2,7 @@ import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
 import { nextTick, reactive } from "vue";
 import { afterEach, expect, it, vi } from "vitest";
 import TheoryPanel from "../TheoryPanel.vue";
+import { AgentSessionKey } from "../../composables/useAgentSession";
 import { WorkspaceKey } from "../../composables/useWorkspace";
 import { NavigationKey } from "../../composables/useNavigation";
 import { BridgeKey } from "../../lib/bridge";
@@ -51,6 +52,7 @@ interface MountOptions {
   pdf?: boolean;
   view?: ReturnType<typeof makeView>;
   codeSelection?: { path: string; startLine: number; endLine: number; text: string } | null;
+  agent?: boolean;
 }
 
 function mountPanel(options: MountOptions = {}) {
@@ -74,6 +76,10 @@ function mountPanel(options: MountOptions = {}) {
     codeSelection: options.codeSelection ?? null,
   });
   const navigation = { openCode: vi.fn(), codeJump: { value: null } };
+  const agent = {
+    state: reactive({ running: false, prompt: "", messages: [] as { role: string; text: string }[] }),
+    send: vi.fn().mockResolvedValue(undefined),
+  };
   const bridge = {
     loadTheoryLinks: vi.fn().mockResolvedValue(view),
     readProjectFile: vi.fn().mockResolvedValue({ content: "target" }),
@@ -87,6 +93,7 @@ function mountPanel(options: MountOptions = {}) {
         [WorkspaceKey]: { state, setActiveLine: vi.fn() },
         [NavigationKey]: navigation,
         [BridgeKey]: bridge,
+        ...(options.agent ? { [AgentSessionKey]: agent } : {}),
       },
       stubs: {
         teleport: true,
@@ -111,7 +118,7 @@ function mountPanel(options: MountOptions = {}) {
       },
     },
   });
-  return { wrapper, state, bridge, navigation, view };
+  return { wrapper, state, bridge, navigation, agent, view };
 }
 
 function setupOf(wrapper: VueWrapper) {
@@ -121,6 +128,8 @@ function setupOf(wrapper: VueWrapper) {
     regionDraft: { quote: { text: string } } | null;
     regionPickOpen: boolean;
     pendingDelete: string | null;
+    undoStack: unknown[];
+    redoStack: unknown[];
     openLinkReview: () => void;
   } }).setupState;
 }
@@ -313,4 +322,70 @@ it("routes review-row menu actions through the existing code, review, and mute f
   await settle();
   expect(bridge.saveTheoryLinks).toHaveBeenCalledTimes(1);
   expect((bridge.saveTheoryLinks.mock.calls[0][0] as { links: TheoryLink[] }).links[0].muted).toBe(false);
+});
+
+it("keeps primary toolbar actions visible and moves secondary actions into More", async () => {
+  const f = mountPanel({ view: makeView({ region: true }), agent: true });
+  await settle();
+  const setup = setupOf(f.wrapper);
+  setup.undoStack = [{}];
+  setup.redoStack = [{}];
+  await settle();
+
+  const toolbarLabels = f.wrapper
+    .findAll(".doc-path-row button")
+    .map((button) => button.text().trim());
+  expect(toolbarLabels).toEqual(["总览", "区域 1", "关联代码", "复核", "更多"]);
+
+  const more = f.wrapper.findAll(".doc-path-row button")
+    .find((button) => button.text().trim() === "更多")!;
+  await more.trigger("click");
+  await settle();
+  expect(labels()).toEqual(["目录", "查找", "AI 分区", "建区域", "撤销", "重做"]);
+
+  const directory = itemByLabel("目录");
+  expect(directory.getAttribute("aria-disabled")).toBe("true");
+  expect(
+    document.getElementById(directory.getAttribute("aria-describedby") ?? "")?.textContent,
+  ).toContain("文档没有目录");
+  const createRegion = itemByLabel("建区域");
+  expect(createRegion.getAttribute("aria-disabled")).toBe("true");
+  expect(createRegion.getAttribute("title")).toBe("先在正文中选择一段文字");
+  expect(itemByLabel("查找").getAttribute("title")).toBe(
+    "在文档中查找（Ctrl/Cmd+F）",
+  );
+  expect(itemByLabel("撤销").getAttribute("title")).toBe(
+    "撤销上一步关联或区域改动（Ctrl/Cmd+Z）",
+  );
+  expect(itemByLabel("重做").getAttribute("title")).toBe(
+    "重做上一步撤销（Ctrl/Cmd+Shift+Z）",
+  );
+});
+
+it("opens More from the keyboard and restores focus on Escape or selection", async () => {
+  const f = mountPanel();
+  await settle();
+  const more = f.wrapper.findAll(".doc-path-row button")
+    .find((button) => button.text().trim() === "更多")!;
+  (more.element as HTMLElement).focus();
+  await more.trigger("keydown", { key: "ArrowDown" });
+  await settle();
+  expect(document.querySelector('[role="menu"]')).not.toBeNull();
+  const menu = document.querySelector<HTMLElement>('[role="menu"]')!;
+  menu.dispatchEvent(new KeyboardEvent("keydown", {
+    key: "Escape",
+    bubbles: true,
+    cancelable: true,
+  }));
+  await settle();
+  expect(document.querySelector('[role="menu"]')).toBeNull();
+  expect(document.activeElement).toBe(more.element);
+
+  await more.trigger("click");
+  await settle();
+  itemByLabel("查找").click();
+  await settle();
+  expect(document.querySelector('[role="menu"]')).toBeNull();
+  expect(f.wrapper.find("#doc-find").exists()).toBe(true);
+  expect(document.activeElement).toBe(f.wrapper.get(".doc-find-input").element);
 });

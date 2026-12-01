@@ -100,7 +100,6 @@ const reader = ref<
   InstanceType<typeof DocReader> | InstanceType<typeof PdfReader> | null
 >(null);
 const tocOpen = ref(false);
-const tocTrigger = ref<HTMLButtonElement | null>(null);
 const pdfBookmarks = ref<PdfBookmark[]>([]);
 const pdfPage = ref<{ page: number; count: number } | null>(null);
 const tocCurrentId = ref<string | null>(null);
@@ -372,6 +371,8 @@ const regionForm = ref({
 const regionError = ref<string | null>(null);
 const reviewDrawer = ref<HTMLElement | null>(null);
 const reviewTrigger = ref<HTMLButtonElement | null>(null);
+const moreButton = ref<HTMLButtonElement | null>(null);
+const moreMenuOpen = ref(false);
 const reviewOpen = ref(false);
 const reviewSelection = ref<TheorySelection | null>(null);
 const reviewCode = ref<CodeSelection | null>(null);
@@ -1775,6 +1776,94 @@ async function copyTheorySelection() {
   }
 }
 
+function moreMenuItems(): ContextMenuEntry[] {
+  const hasToc = Boolean(tocHeadings.value.length || pdfBookmarks.value.length);
+  const directoryTitle = pdfBinary.value ? "PDF 书签" : "文档目录";
+  const regionTitle = theorySelection.value
+    ? "用当前选区建立原理区域"
+    : "先在正文中选择一段文字";
+  const regionReason = canCreateRegion.value
+    ? undefined
+    : theorySelection.value
+      ? saving.value
+        ? "正在保存关联"
+        : (linksError.value ?? "关联文件尚未加载。")
+      : regionTitle;
+  const items: ContextMenuEntry[] = [
+    {
+      id: "toolbar:toc",
+      label: "目录",
+      title: hasToc ? directoryTitle : "文档没有目录",
+      disabledReason: hasToc ? undefined : "文档没有目录",
+      select: toggleToc,
+    },
+    {
+      id: "toolbar:find",
+      label: "查找",
+      title: "在文档中查找（Ctrl/Cmd+F）",
+      shortcut: "Ctrl/Cmd+F",
+      select: () => {
+        skipContextFocus = true;
+        openFind();
+      },
+    },
+  ];
+  if (agent) {
+    const partitionReason = canPartition() ? undefined : partitionTitle();
+    items.push({
+      id: "toolbar:partition",
+      label: partitionBusy.value ? "分区中…" : "AI 分区",
+      title: partitionTitle(),
+      disabledReason: partitionReason,
+      select: askAgentForPartition,
+    });
+  }
+  items.push({
+    id: "toolbar:region",
+    label: "建区域",
+    title: regionTitle,
+    disabledReason: regionReason,
+    select: openRegionForm,
+  });
+  if (undoStack.value.length) {
+    items.push({
+      id: "toolbar:undo",
+      label: "撤销",
+      title: "撤销上一步关联或区域改动（Ctrl/Cmd+Z）",
+      shortcut: "Ctrl/Cmd+Z",
+      disabledReason: saving.value ? "正在保存关联" : undefined,
+      select: undoLastChange,
+    });
+  }
+  if (redoStack.value.length) {
+    items.push({
+      id: "toolbar:redo",
+      label: "重做",
+      title: "重做上一步撤销（Ctrl/Cmd+Shift+Z）",
+      shortcut: "Ctrl/Cmd+Shift+Z",
+      disabledReason: saving.value ? "正在保存关联" : undefined,
+      select: redoLastChange,
+    });
+  }
+  return items;
+}
+
+function openMoreMenu(): void {
+  const button = moreButton.value;
+  if (!button) {
+    return;
+  }
+  contextMenuLinkId.value = null;
+  skipContextFocus = false;
+  moreMenuOpen.value = true;
+  contextMenu.value = {
+    anchor: elementAnchor(button),
+    items: moreMenuItems(),
+    returnFocus: button,
+    ariaLabel: "更多文档操作",
+  };
+}
+
 function selectionMenuItems(): ContextMenuEntry[] {
   const codeSelected = Boolean(workspace.state.codeSelection?.text.trim());
   const regionReason = !linksView.value
@@ -1819,6 +1908,7 @@ function openSelectionContextMenu(
   placeSelectionBar();
   const preserved = current.range.cloneRange();
   contextMenuLinkId.value = null;
+  moreMenuOpen.value = false;
   skipContextFocus = false;
   contextMenu.value = {
     anchor,
@@ -1879,6 +1969,7 @@ function openReviewLinkContextMenu(
   returnFocus: HTMLElement | null,
 ): void {
   contextMenuLinkId.value = link.id;
+  moreMenuOpen.value = false;
   skipContextFocus = false;
   contextMenu.value = {
     anchor,
@@ -1910,6 +2001,7 @@ function closeTheoryContextMenu(): void {
   const linkId = contextMenuLinkId.value;
   const skipFocus = skipContextFocus;
   skipContextFocus = false;
+  moreMenuOpen.value = false;
   contextMenu.value = null;
   contextMenuLinkId.value = null;
   void nextTick(() => {
@@ -2273,7 +2365,7 @@ const staleLinkIds = ref(new Set<string>());
 function refreshLinkStatus() {
   const stale = new Set<string>();
   const doc = reader.value;
-  if (doc) {
+  if (doc && typeof doc.quoteResolves === "function") {
     for (const link of documentLinks.value) {
       const region = linkedRegion(link);
       if (
@@ -2822,7 +2914,7 @@ function scrollToAnchor(anchor: string): boolean {
 
 function closeToc() {
   tocOpen.value = false;
-  tocTrigger.value?.focus();
+  moreButton.value?.focus();
 }
 
 // Highlight the bookmark whose page starts the current section. Picking the
@@ -3240,77 +3332,6 @@ onBeforeUnmount(() => {
           <span class="doc-tool-count">{{ currentRegions.length }}</span>
         </button>
         <button
-          v-if="tocHeadings.length || pdfBookmarks.length"
-          ref="tocTrigger"
-          class="doc-tool"
-          :class="{ 'is-active': tocOpen }"
-          type="button"
-          :aria-expanded="tocOpen"
-          aria-controls="doc-toc"
-          :title="pdfBinary ? 'PDF 书签' : '文档目录'"
-          @click="toggleToc"
-          @keydown.esc="closeToc"
-        >
-          目录
-          <span class="doc-tool-count">{{ pdfBinary ? pdfBookmarks.length : tocHeadings.length }}</span>
-        </button>
-        <button
-          class="doc-tool"
-          :class="{ 'is-active': findOpen }"
-          type="button"
-          title="在文档中查找（Ctrl/Cmd+F）"
-          aria-controls="doc-find"
-          :aria-expanded="findOpen"
-          @click="findOpen ? closeFind() : openFind()"
-        >
-          查找
-        </button>
-        <button
-          v-if="undoStack.length"
-          class="doc-tool"
-          type="button"
-          :disabled="saving"
-          title="撤销上一步关联或区域改动（Ctrl/Cmd+Z）"
-          @click="undoLastChange"
-        >
-          撤销
-        </button>
-        <button
-          v-if="redoStack.length"
-          class="doc-tool"
-          type="button"
-          :disabled="saving"
-          title="重做上一步撤销（Ctrl/Cmd+Shift+Z）"
-          @click="redoLastChange"
-        >
-          重做
-        </button>
-        <button
-          v-if="agent"
-          class="doc-tool"
-          type="button"
-          :disabled="!canPartition()"
-          :title="partitionTitle()"
-          @mousedown.prevent
-          @click="askAgentForPartition"
-        >
-          {{ partitionBusy ? "分区中…" : "AI 分区" }}
-        </button>
-        <button
-          class="doc-tool"
-          type="button"
-          :disabled="!canCreateRegion"
-          :title="
-            theorySelection
-              ? '用当前选区建立原理区域'
-              : '先在正文中选择一段文字'
-          "
-          @mousedown.prevent
-          @click="openRegionForm"
-        >
-          建区域
-        </button>
-        <button
           class="doc-tool"
           type="button"
           :disabled="!canLinkCode"
@@ -3338,6 +3359,19 @@ onBeforeUnmount(() => {
           @click="openLinkReview"
         >
           复核 <span v-if="attentionLinks.length">{{ attentionLinks.length }}</span>
+        </button>
+        <button
+          ref="moreButton"
+          class="doc-tool"
+          type="button"
+          title="更多文档操作"
+          aria-haspopup="menu"
+          :aria-expanded="moreMenuOpen"
+          @click="openMoreMenu"
+          @keydown.down.prevent="openMoreMenu"
+          @keydown.up.prevent="openMoreMenu"
+        >
+          更多
         </button>
       </div>
       <div v-if="tocOpen" class="doc-toc-backdrop" @click="closeToc" />
@@ -4453,6 +4487,7 @@ onBeforeUnmount(() => {
 }
 
 .doc-path-row {
+  overflow: hidden;
   background: var(--canvas);
 }
 
