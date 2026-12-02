@@ -37,6 +37,9 @@ pub enum ModelSource {
 pub enum CapabilityState {
     Static,
     Discovered,
+    SessionEvents,
+    RuntimeManaged,
+    NotIntegrated,
     Unsupported,
     DiscoveryFailed,
 }
@@ -55,6 +58,9 @@ impl CapabilityState {
         match self {
             Self::Static => "static",
             Self::Discovered => "discovered",
+            Self::SessionEvents => "session_events",
+            Self::RuntimeManaged => "runtime_managed",
+            Self::NotIntegrated => "not_integrated",
             Self::Unsupported => "unsupported",
             Self::DiscoveryFailed => "discovery_failed",
         }
@@ -150,28 +156,30 @@ const fn reasoning_capability(
     }
 }
 
-const DISCOVERED_TOOLS: CapabilitySupport = support(
-    CapabilityState::Discovered,
-    "运行时会在会话事件中报告工具调用；统一工具清单由 Phase 2 接入。",
+const SESSION_TOOLS: CapabilitySupport = support(
+    CapabilityState::SessionEvents,
+    "仅可从会话事件观察工具相关事件；类型识别有限，绝不是完整工具清单。",
 );
 const ACP_PLUGINS: CapabilitySupport = support(
-    CapabilityState::Discovered,
-    "ACP 会话可能报告插件或扩展能力；统一清单由 Phase 2 接入。",
+    CapabilityState::NotIntegrated,
+    "Heron 未接入 ACP 插件或扩展的完整清单；是否支持由运行时决定。",
 );
 const ACP_MCP: CapabilitySupport = support(
-    CapabilityState::Discovered,
-    "ACP 会话可能报告 MCP 服务；统一清单由 Phase 2 接入。",
+    CapabilityState::NotIntegrated,
+    "Heron 未接入 ACP Agent 的 MCP 服务清单；是否支持由运行时决定。",
 );
-const NATIVE_PLUGINS_UNSUPPORTED: CapabilitySupport = support(
-    CapabilityState::Unsupported,
-    "该运行时的插件由 CLI 自身配置管理，Heron 尚未接入清单或控制接口。",
+const NATIVE_PLUGINS: CapabilitySupport = support(
+    CapabilityState::RuntimeManaged,
+    "如运行时支持插件，由其自行管理；Heron 未接入清单或控制接口。",
 );
 const NATIVE_MCP: CapabilitySupport = support(
-    CapabilityState::Discovered,
-    "MCP 服务由 CLI 配置文件管理；Heron 尚未读取其清单。",
+    CapabilityState::RuntimeManaged,
+    "如运行时支持 MCP 服务，由其自行管理；Heron 未读取服务清单。",
 );
-const PI_MCP_UNSUPPORTED: CapabilitySupport =
-    support(CapabilityState::Unsupported, "Pi 不提供 MCP 服务清单接口。");
+const PI_MCP: CapabilitySupport = support(
+    CapabilityState::NotIntegrated,
+    "Heron 未接入 Pi 的 MCP 服务清单；不能据此判断运行时是否支持。",
+);
 
 const ACP_MODEL: ModelCapability = model_capability(
     ModelSource::Acp,
@@ -238,30 +246,30 @@ const PI_REASONING: ReasoningCapability = reasoning_capability(
 const ACP_CAPABILITIES: RuntimeCapabilities = RuntimeCapabilities {
     model: ACP_MODEL,
     reasoning: ACP_REASONING,
-    tools: DISCOVERED_TOOLS,
+    tools: SESSION_TOOLS,
     plugins: ACP_PLUGINS,
     mcp: ACP_MCP,
 };
 const CODEX_CAPABILITIES: RuntimeCapabilities = RuntimeCapabilities {
     model: CODEX_MODEL,
     reasoning: CODEX_REASONING,
-    tools: DISCOVERED_TOOLS,
-    plugins: NATIVE_PLUGINS_UNSUPPORTED,
+    tools: SESSION_TOOLS,
+    plugins: NATIVE_PLUGINS,
     mcp: NATIVE_MCP,
 };
 const CLAUDE_CAPABILITIES: RuntimeCapabilities = RuntimeCapabilities {
     model: NO_MODEL,
     reasoning: CLAUDE_REASONING,
-    tools: DISCOVERED_TOOLS,
-    plugins: NATIVE_PLUGINS_UNSUPPORTED,
+    tools: SESSION_TOOLS,
+    plugins: NATIVE_PLUGINS,
     mcp: NATIVE_MCP,
 };
 const PI_CAPABILITIES: RuntimeCapabilities = RuntimeCapabilities {
     model: PI_MODEL,
     reasoning: PI_REASONING,
-    tools: DISCOVERED_TOOLS,
-    plugins: NATIVE_PLUGINS_UNSUPPORTED,
-    mcp: PI_MCP_UNSUPPORTED,
+    tools: SESSION_TOOLS,
+    plugins: NATIVE_PLUGINS,
+    mcp: PI_MCP,
 };
 
 #[derive(Debug, Clone)]
@@ -557,6 +565,91 @@ mod tests {
     }
 
     #[test]
+    fn tool_plugin_and_mcp_states_cover_every_runtime() {
+        let expected = [
+            ("acp", "session_events", "not_integrated", "not_integrated"),
+            (
+                "codex",
+                "session_events",
+                "runtime_managed",
+                "runtime_managed",
+            ),
+            (
+                "codex-app-server",
+                "session_events",
+                "runtime_managed",
+                "runtime_managed",
+            ),
+            (
+                "claude",
+                "session_events",
+                "runtime_managed",
+                "runtime_managed",
+            ),
+            (
+                "opencode",
+                "session_events",
+                "not_integrated",
+                "not_integrated",
+            ),
+            ("kimi", "session_events", "not_integrated", "not_integrated"),
+            (
+                "gemini",
+                "session_events",
+                "not_integrated",
+                "not_integrated",
+            ),
+            ("qwen", "session_events", "not_integrated", "not_integrated"),
+            (
+                "copilot",
+                "session_events",
+                "not_integrated",
+                "not_integrated",
+            ),
+            (
+                "goose",
+                "session_events",
+                "not_integrated",
+                "not_integrated",
+            ),
+            (
+                "droid",
+                "session_events",
+                "not_integrated",
+                "not_integrated",
+            ),
+            (
+                "cline",
+                "session_events",
+                "not_integrated",
+                "not_integrated",
+            ),
+            (
+                "cursor",
+                "session_events",
+                "not_integrated",
+                "not_integrated",
+            ),
+            ("pi", "session_events", "runtime_managed", "not_integrated"),
+        ];
+        let expected_ids: std::collections::HashSet<_> = expected.iter().map(|row| row.0).collect();
+        let registered_ids: std::collections::HashSet<_> =
+            RUNTIME_DEFS.iter().map(|def| def.id).collect();
+        assert_eq!(expected_ids.len(), expected.len(), "duplicate test runtime");
+        assert_eq!(expected_ids, registered_ids);
+        for (id, tools, plugins, mcp) in expected {
+            let capabilities = &runtime_def(id).unwrap().capabilities;
+            assert_eq!(capabilities.tools.state.as_str(), tools, "{id} tools");
+            assert_eq!(capabilities.plugins.state.as_str(), plugins, "{id} plugins");
+            assert_eq!(capabilities.mcp.state.as_str(), mcp, "{id} MCP");
+            assert!(
+                capabilities.tools.detail.contains("类型识别有限"),
+                "{id} tool wording"
+            );
+        }
+    }
+
+    #[test]
     fn capabilities_describe_model_and_reasoning_support() {
         let acp = runtime_def("opencode").unwrap();
         assert_eq!(acp.capabilities.model.state, CapabilityState::Discovered);
@@ -599,11 +692,11 @@ mod tests {
         assert!(!pi.capabilities.reasoning.model_dependent);
         assert_eq!(
             runtime_def("codex").unwrap().capabilities.plugins.state,
-            CapabilityState::Unsupported
+            CapabilityState::RuntimeManaged
         );
         assert_eq!(
             runtime_def("acp").unwrap().capabilities.tools.state,
-            CapabilityState::Discovered
+            CapabilityState::SessionEvents
         );
     }
 

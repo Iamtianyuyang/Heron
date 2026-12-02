@@ -8,6 +8,8 @@
   --body: #3b5259;
   --muted: #6b8085;
   --faint: #92a4a8;
+  /* Above Dockview's sash layer (99); modals render from body. */
+  --layer-modal: 100;
   --line: #e3ebec;
   --line-strong: #cdd9db;
   --accent: #08466d;
@@ -1755,7 +1757,7 @@ button:disabled {
 .agent-settings-backdrop {
   position: fixed;
   inset: 0;
-  z-index: 60;
+  z-index: var(--layer-modal);
   display: grid;
   place-items: center;
   padding: 20px;

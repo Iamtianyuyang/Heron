@@ -680,7 +680,9 @@ test("settings dialog offers every runtime, a scan action, and a connection test
   app.provide(bridgeModule.BridgeKey, {
     probeAgent: async () => ({ ok: true, text: "OK", error: null }),
   });
-  const html = await renderToString(app);
+  const context = {};
+  await renderToString(app, context);
+  const html = context.teleports.body;
 
   for (const label of [
     "自定义 ACP",
@@ -991,7 +993,9 @@ test("settings dialog renders options for the selected model and hides unsupport
     app.provide(bridgeModule.BridgeKey, {
       probeAgent: async () => ({ ok: true, text: "OK", error: null }),
     });
-    return renderToString(app);
+    const context = {};
+    await renderToString(app, context);
+    return context.teleports.body;
   }
 
   const model = {

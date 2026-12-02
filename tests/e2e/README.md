@@ -69,4 +69,21 @@ project-specific visibility, configure two distinct recent projects in the
 isolated data directory and set `HERON_E2E_PROJECT_A` and `HERON_E2E_PROJECT_B`
 to their full roots before running `tests/e2e/workspace-project-layout.mjs`.
 
+To check the read-only Agent capability notes against the actual Tauri command,
+open a disposable recent project in an isolated instance and run:
+
+```powershell
+$env:HERON_E2E_ISOLATED = '1'
+$env:CDP_URL = 'http://127.0.0.1:9224'
+$env:HERON_E2E_SHOTS = 'tmp/dev'
+node tests/e2e/run.mjs tests/e2e/agent-capabilities.mjs
+```
+
+The check compares ACP, Codex and Codex app-server command results with the
+settings dialog at 1440 and 960 pixels, including the absence of capability
+controls. It also requires the dialog to render from the document root, cover
+the viewport without another surface intercepting it, lock scrolling, contain
+focus, and restore the opening control after Escape or a backdrop click. It
+does not launch or query an external agent.
+
 A plain browser page without Tauri IPC is not valid evidence. Unit, SSR, and jsdom tests supplement this check; they do not replace it.

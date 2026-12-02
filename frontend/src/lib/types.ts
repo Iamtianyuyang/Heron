@@ -73,6 +73,9 @@ export interface AgentModel {
 export type AgentCapabilityState =
   | "static"
   | "discovered"
+  | "session_events"
+  | "runtime_managed"
+  | "not_integrated"
   | "unsupported"
   | "discovery_failed";
 

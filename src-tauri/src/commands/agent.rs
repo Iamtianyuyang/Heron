@@ -962,6 +962,22 @@ print(f"echo:{prompt}")
     }
 
     #[test]
+    fn runtime_capability_command_exposes_actual_states() {
+        let runtimes = list_runtime_capabilities();
+        for (id, plugins, mcp) in [
+            ("acp", "not_integrated", "not_integrated"),
+            ("codex", "runtime_managed", "runtime_managed"),
+            ("codex-app-server", "runtime_managed", "runtime_managed"),
+        ] {
+            let runtime = runtimes.iter().find(|item| item.runtime == id).unwrap();
+            assert_eq!(runtime.tools.state, "session_events");
+            assert_eq!(runtime.plugins.state, plugins);
+            assert_eq!(runtime.mcp.state, mcp);
+            assert!(runtime.tools.detail.contains("类型识别有限"));
+        }
+    }
+
+    #[test]
     fn clears_the_project_pi_session() {
         let temp = tempfile::tempdir().unwrap();
         let session = temp.path().join(".heron/agent/pi");

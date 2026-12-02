@@ -1,10 +1,12 @@
-import { flushPromises, mount } from "@vue/test-utils";
+import { enableAutoUnmount, flushPromises, mount } from "@vue/test-utils";
 import { reactive } from "vue";
-import { expect, it, vi } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import AgentSettingsDialog from "../AgentSettingsDialog.vue";
 import { AgentSessionKey } from "../../composables/useAgentSession";
 import { BridgeKey } from "../../lib/bridge";
 import type { AgentRuntimeSettings } from "../../lib/types";
+
+enableAutoUnmount(afterEach);
 
 function fixture() {
   const stored: Record<string, AgentRuntimeSettings> = {
@@ -68,7 +70,7 @@ function fixture() {
     clearModels: () => { state.agentCatalog = null; state.agentModels = []; },
     closeSettings: vi.fn(), saveSettings,
   };
-  const open = () => mount(AgentSettingsDialog, { global: { provide: { [AgentSessionKey as symbol]: agent, [BridgeKey as symbol]: {} } } });
+  const open = () => mount(AgentSettingsDialog, { global: { stubs: { teleport: true }, provide: { [AgentSessionKey as symbol]: agent, [BridgeKey as symbol]: {} } } });
   return { open, stored, saveSettings, state, delayNextDiscovery(pending: Promise<void>) { pendingDiscovery = pending; }, nextResult(result: "failed" | "empty" | "restricted") { discoveryResult = result; }, failNextLoad() { failNextLoad = true; } };
 }
 
@@ -101,18 +103,18 @@ it("keeps saved options after a settings read failure and restores them only aft
   f.failNextLoad();
   await (wrapper.vm as unknown as { loadRuntimeSettings: (runtime: string) => Promise<void> }).loadRuntimeSettings('acp');
   await flushPromises();
-  const save = wrapper.get('.agent-settings footer .primary-button');
-  expect(save.attributes('disabled')).toBeDefined();
+  const save = () => wrapper.get('.agent-settings footer .primary-button');
+  expect(save().attributes('disabled')).toBeDefined();
   expect(wrapper.text()).toContain('无法读取该运行时的已保存设置');
-  await save.trigger('click');
+  await save().trigger('click');
   expect(f.saveSettings).not.toHaveBeenCalled();
   expect(wrapper.text()).not.toContain('无法从空');
   await wrapper.findAll('button').find((button) => button.text() === '重试读取')!.trigger('click');
   await flushPromises();
-  expect(save.attributes('disabled')).toBeUndefined();
+  expect(save().attributes('disabled')).toBeUndefined();
   await wrapper.findAll('[role="tab"]').find((tab) => tab.text() === '思考强度')!.trigger('click');
   expect((wrapper.get('[data-reasoning-state="ready"] select').element as HTMLSelectElement).value).toBe('high');
-  await save.trigger('click');
+  await save().trigger('click');
   expect(f.stored.acp.config).toEqual([{ optionId: 'thought_level', value: 'high' }, { optionId: 'mode', value: 'ask' }]);
   wrapper.unmount();
 });
@@ -126,13 +128,13 @@ it("does not lose saved reasoning while changed connection settings are being re
   f.delayNextDiscovery(new Promise<void>((resolve) => { release = resolve; }));
   await wrapper.findAll('[role="tab"]').find((tab) => tab.text() === "连接")!.trigger("click");
   await wrapper.get('input[placeholder="可执行文件或解释器路径"]').setValue("python-updated");
-  const save = wrapper.get('.agent-settings footer .primary-button');
-  expect(save.attributes("disabled")).toBeDefined();
+  const save = () => wrapper.get('.agent-settings footer .primary-button');
+  expect(save().attributes("disabled")).toBeDefined();
   expect(f.saveSettings).not.toHaveBeenCalled();
   release();
   await flushPromises();
-  expect(save.attributes("disabled")).toBeUndefined();
-  await save.trigger("click");
+  expect(save().attributes("disabled")).toBeUndefined();
+  await save().trigger("click");
   expect(f.stored.acp.config).toEqual([{ optionId: "thought_level", value: "high" }]);
   wrapper.unmount();
 });
@@ -143,18 +145,18 @@ it.each(["failed", "empty"] as const)("does not overwrite saved ACP options when
   f.nextResult(result);
   const wrapper = f.open();
   await flushPromises();
-  const save = wrapper.get('.agent-settings footer .primary-button');
-  expect(save.attributes('disabled')).toBeDefined();
+  const save = () => wrapper.get('.agent-settings footer .primary-button');
+  expect(save().attributes('disabled')).toBeDefined();
   expect(wrapper.text()).toContain("无法验证已保存的 ACP 配置");
   if (result === 'failed') expect(wrapper.text()).toContain('offline');
   expect(f.saveSettings).not.toHaveBeenCalled();
   await wrapper.findAll('[role="tab"]').find((tab) => tab.text() === "模型")!.trigger("click");
   await wrapper.get('[data-refresh-models]').trigger('click');
   await flushPromises();
-  expect(save.attributes('disabled')).toBeUndefined();
+  expect(save().attributes('disabled')).toBeUndefined();
   await wrapper.findAll('[role="tab"]').find((tab) => tab.text() === "思考强度")!.trigger('click');
   expect((wrapper.get('[data-reasoning-state="ready"] select').element as HTMLSelectElement).value).toBe('high');
-  await save.trigger('click');
+  await save().trigger('click');
   expect(f.stored.acp.config).toEqual([{ optionId: 'thought_level', value: 'high' }, { optionId: 'mode', value: 'ask' }]);
   wrapper.unmount();
 });
