@@ -202,6 +202,7 @@ watch(
               :path="change.path"
               :original="change.oldText ?? ''"
               :modified="change.newText"
+              :new-file="change.oldText === null"
             />
             <template #fallback>
               <p class="agent-tool-loading">正在加载 Diff…</p>
