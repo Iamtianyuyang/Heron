@@ -1,7 +1,7 @@
 <!-- reviewed-through: 8070b62 (2026-11-16) -->
 # Lessons from project work
 
-Heron does not yet have a merged-work review loop. This file records corrections that changed how work is done here. Read it before changing code. Each lesson states the rule, why it exists, and the evidence. When a lesson repeats across three separate tasks, move it into [docs/code-standards.md](docs/code-standards.md).
+This file records corrections that changed how work is done here. Read it before changing code. Each lesson states the rule, why it exists, and the evidence. When a lesson repeats across three separate tasks, move it into [docs/code-standards.md](docs/code-standards.md). Periodic audits supplement the merge gate; they do not replace pre-merge review.
 
 ## A research example is not a plugin
 
@@ -125,11 +125,11 @@ Heron does not yet have a merged-work review loop. This file records corrections
 
 ## Verify the actual merge gate and desktop coverage
 
-**Rule:** Before accepting automated or community changes, check the default branch's effective protection and required checks. For desktop behavior changes, require the real-window checks described in the code standards; a green CI run alone is not evidence that those checks ran.
+**Rule:** Before accepting automated or community changes, check the default branch's effective protection and required checks. For desktop behavior changes, require results for the affected real-window scenario at the candidate revision; `npm run test:e2e` runs only the Agent smoke. A green CI badge, a skipped check, or a result from another revision is not acceptance evidence. Review direct pushes and local merges as well as GitHub PRs.
 
 **Why:** A workflow can exist without being required on the default branch, and unit tests cannot establish what the desktop application renders or how its real IPC behaves.
 
-**Evidence:** On 2026-11-30 GitHub reported `main` as unprotected and returned no applicable branch rules. `.github/workflows/ci.yml` ran backend and frontend checks but did not run the real Tauri-window Playwright suite. No merged GitHub pull requests were returned, so this observation does not establish that a particular PR bypassed review.
+**Evidence:** On 2026-11-30 and 2026-12-03 GitHub reported `main` as unprotected and returned no applicable branch rules. The successful push check for `614400d` ran backend, frontend, and example checks but no real Tauri-window Playwright scenario. GitHub returned no merged pull requests, while the branch history included the local merge `06bbb1e`; this does not establish that any particular change bypassed review.
 
 ## Trace new project layouts through every consumer
 
@@ -218,3 +218,19 @@ Heron does not yet have a merged-work review loop. This file records corrections
 **Why:** An agent can describe a successful run while the screenshot was never written, the CDP target belonged to another app, or a module import failed before the test began. Accepting the summary hides the failure and makes the next verification harder to interpret.
 
 **Evidence:** On 2026-12-01 a project-run desktop claim named `tmp/dev/e2e/experiment.png` and CDP 9233; neither existed for the claimed project, CDP 9233 belonged to an unrelated `Agent verification` app, and the agent's own log ended in `ERR_MODULE_NOT_FOUND` for `playwright-core`. Running the real window flow produced a succeeded run and a valid screenshot. The same lesson applies to test counts: a command run in the wrong worktree passed 5 tests and was not branch evidence until rerun against the branch manifest.
+
+## Keep checkout noise out of behavior changes
+
+**Rule:** Before merging, inspect `git diff --summary` for mode changes and compare the regular diff with `git diff --ignore-cr-at-eol`. Reject unrelated executable bits and line-ending churn. A normalization change belongs in a separate review and must preserve substantive edits and binary bytes.
+
+**Why:** A rewritten file can look like a large feature or conceal a small unrelated edit. Executable bits are part of a change, even where the developer's filesystem does not use them.
+
+**Evidence:** On 2026-12-03 the working tree had 165 unexpected executable-bit changes and over 54,000 apparent added lines. After isolating the mode and CRLF noise, the only prior content edits were release metadata and the changelog in seven files. The audit did not change any version values.
+
+## Assert the behavior at every viewport claimed
+
+**Rule:** When a verification report claims a behavior works at two widths, assert that behavior at each width. A screenshot can be evidence of a visual check only if the reviewer actually inspects it; resizing and saving the screenshot is not an automated assertion.
+
+**Why:** A layout can pass at the initial width and fail after resizing without changing a test's exit code.
+
+**Evidence:** The 2026-12-03 audit found that `tests/e2e/issue9-registry-race.mjs` asserted the conflict message's dimensions at 1440 CSS pixels. At 960 it only took a screenshot. A passing script does not establish that the narrow message met the same requirements.

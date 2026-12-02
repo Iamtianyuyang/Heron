@@ -3,6 +3,29 @@
 Heron uses `0.0.<build>` versions. Installer artifacts for each version are kept
 under `dist/releases/<version>/` so the previous stable build remains available.
 
+## 0.0.65 — 2026-12-02
+
+- Save a code-menu theory link against the registry hash it was opened with,
+  instead of the panel's latest hash. A menu left open while `theory/links.yaml`
+  changed outside Heron is now rejected by the backend comparison instead of
+  overwriting the newer regions and links; the panel refreshes and announces
+  that the data changed so the user can reopen the menu.
+- Recheck the project root and the active code file after the asynchronous
+  code-anchor lookup, so a project or file switch cannot attach a link from the
+  previous selection. Saving after a project switch stops with an explicit
+  notice rather than writing into the new project.
+- Keep the registry conflict visible in the theory footer: the message wraps
+  onto its own row in narrow panes and is announced as an alert, instead of
+  being squeezed into a vertical one-character column.
+- Add frontend regression tests for the stale hash, the project switch and the
+  conflict refresh, and a real-window scenario (`tests/e2e/issue9-registry-race.mjs`)
+  that appends a region outside Heron while the menu is open, links the selected
+  region, and verifies the outside region survives with no link written. The
+  scenario passed at 1440 and 960 CSS pixels in an isolated window on the Vite
+  development build. Windows installers were rebuilt for this version; the
+  Linux packages were not rebuilt in this release.
+- 0.0.64 installers remain available under `dist/releases/0.0.64/`.
+
 ## 0.0.64 — 2026-12-02
 
 - Apply one Agent file proposal only after the user clicks 「应用修改」 on its

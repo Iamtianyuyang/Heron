@@ -1,5 +1,6 @@
 import { mount } from "@vue/test-utils";
 import { beforeEach, expect, it, vi } from "vitest";
+import DiffViewer from "../DiffViewer.vue";
 
 const fake = vi.hoisted(() => {
   const original = {
@@ -48,8 +49,7 @@ beforeEach(() => {
   fake.setModel.mockClear();
 });
 
-it("renders a new file as added content without a deleted original pane", async () => {
-  const DiffViewer = (await import("../DiffViewer.vue")).default;
+it("renders a new file as added content without a deleted original pane", () => {
   const wrapper = mount(DiffViewer, { props: { path: "src/new.py", original: "", modified: "# new\n", newFile: true } });
   expect(fake.create).toHaveBeenCalledTimes(1);
   expect(fake.createDiffEditor).not.toHaveBeenCalled();
@@ -59,8 +59,7 @@ it("renders a new file as added content without a deleted original pane", async 
   wrapper.unmount();
 });
 
-it("renders an existing empty file as added-only without calling it a new file", async () => {
-  const DiffViewer = (await import("../DiffViewer.vue")).default;
+it("renders an existing empty file as added-only without calling it a new file", () => {
   const wrapper = mount(DiffViewer, { props: { path: "src/empty.py", original: "", modified: "# new", newFile: false } });
   expect(fake.create).toHaveBeenCalledTimes(1);
   expect(fake.createDiffEditor).not.toHaveBeenCalled();
@@ -70,7 +69,6 @@ it("renders an existing empty file as added-only without calling it a new file",
 });
 
 it("switches between new-file and diff rendering without keeping stale content", async () => {
-  const DiffViewer = (await import("../DiffViewer.vue")).default;
   const wrapper = mount(DiffViewer, { props: { path: "src/a.py", original: "a = 1\n", modified: "a = 2\n", newFile: false } });
   await wrapper.setProps({ path: "src/new.py", original: "", modified: "# new\n", newFile: true });
   expect(fake.create).toHaveBeenCalledTimes(1);
@@ -86,7 +84,6 @@ it("switches between new-file and diff rendering without keeping stale content",
 });
 
 it("reuses the added-only editor when switching between new files", async () => {
-  const DiffViewer = (await import("../DiffViewer.vue")).default;
   const wrapper = mount(DiffViewer, { props: { path: "src/a.py", original: "", modified: "first", newFile: true } });
   await wrapper.setProps({ path: "src/b.py", modified: "second", newFile: true });
   expect(fake.create).toHaveBeenCalledTimes(1);
@@ -100,7 +97,6 @@ it("reuses the added-only editor when switching between new files", async () => 
 });
 
 it("switches when only newFile changes and disposes the active editor and both models", async () => {
-  const DiffViewer = (await import("../DiffViewer.vue")).default;
   const wrapper = mount(DiffViewer, { props: { path: "src/a.py", original: "old", modified: "new", newFile: false } });
   expect(fake.createDiffEditor).toHaveBeenCalledTimes(1);
   await wrapper.setProps({ newFile: true });
@@ -116,7 +112,6 @@ it("switches when only newFile changes and disposes the active editor and both m
 });
 
 it("reuses diff models and clears the old original when switching cards", async () => {
-  const DiffViewer = (await import("../DiffViewer.vue")).default;
   const wrapper = mount(DiffViewer, { props: { path: "src/a.py", original: "a = 1\n", modified: "a = 2\n" } });
   expect(fake.createDiffEditor).toHaveBeenCalledTimes(1);
   await wrapper.setProps({ path: "src/new.py", original: "", modified: "# new\n" });
