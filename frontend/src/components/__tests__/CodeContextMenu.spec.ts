@@ -2,11 +2,23 @@ import { mount } from "@vue/test-utils";
 import { nextTick } from "vue";
 import { expect, it, vi } from "vitest";
 import CodeContextMenu from "../CodeContextMenu.vue";
+import { codeAnchorFromSelection } from "../../lib/codeAnchors";
 import { BridgeKey } from "../../lib/bridge";
 import { AgentSessionKey } from "../../composables/useAgentSession";
 import { WorkspaceKey } from "../../composables/useWorkspace";
 import { THEORY_REGISTRY_SAVE } from "../../lib/theoryRegistrySave";
-import type { TheoryRegion } from "../../lib/types";
+import type { CodeAnchor, TheoryRegion } from "../../lib/types";
+
+vi.mock("../../lib/codeAnchors", async importOriginal => {
+  const actual = await importOriginal<typeof import("../../lib/codeAnchors")>();
+  return { ...actual, codeAnchorFromSelection: vi.fn(actual.codeAnchorFromSelection) };
+});
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>(done => { resolve = done; });
+  return { promise, resolve };
+}
 
 const text = "def cosine_schedule(step):\n    return alpha_bar";
 const anchor = { text: "cosine alpha_bar noise schedule", prefix: "", suffix: "", ordinal: 1, hash: "" };
@@ -64,6 +76,92 @@ it("keeps the code selection when starting a new theory selection", async () => 
   expect(workspace.selectTheory).toHaveBeenCalledWith("theory/noise.md");
   expect(workspace.state.codeSelection.text).toBe(text);
   expect(wrapper.text()).toContain("已保留代码选区");
+  wrapper.unmount();
+});
+
+it("freezes the project root and registry hash when the menu opens", async () => {
+  const { wrapper } = setup();
+  const captured: Array<{ baseHash: string | null; projectRoot: string }> = [];
+  const save = vi.fn((event: Event) => {
+    const detail = (event as CustomEvent<{ baseHash: string | null; projectRoot: string; handled: boolean; resolve: (ok: boolean) => void }>).detail;
+    captured.push(detail);
+    detail.handled = true;
+    detail.resolve(true);
+  });
+  window.addEventListener(THEORY_REGISTRY_SAVE, save);
+  (wrapper.vm as unknown as { open: (position: { x: number; y: number }) => void }).open({ x: 50, y: 50 });
+  await nextTick();
+  [...document.querySelectorAll<HTMLButtonElement>(".context-menu button")].find(button => button.textContent === "编辑关联")!.click();
+  await nextTick();
+  await wrapper.get(".primary-button").trigger("click");
+  await vi.waitFor(() => expect(save).toHaveBeenCalledOnce());
+  expect(captured[0].projectRoot).toBe("C:/project");
+  expect(captured[0].baseHash).toBe("hash");
+  window.removeEventListener(THEORY_REGISTRY_SAVE, save);
+  wrapper.unmount();
+});
+
+it("edits the snapshot link after switching files using its project and hash", async () => {
+  const { wrapper, workspace } = setup();
+  const save = vi.fn((event: Event) => {
+    const detail = (event as CustomEvent<{ handled: boolean; resolve: (ok: boolean) => void }>).detail;
+    detail.handled = true;
+    detail.resolve(true);
+  });
+  window.addEventListener(THEORY_REGISTRY_SAVE, save);
+  (wrapper.vm as unknown as { open: (position: { x: number; y: number }) => void }).open({ x: 50, y: 50 });
+  await nextTick();
+  workspace.state.file = { path: "code/other.py", content: text };
+  [...document.querySelectorAll<HTMLButtonElement>(".context-menu button")].find(button => button.textContent === "编辑关联")!.click();
+  await nextTick();
+  await wrapper.get("textarea").setValue("updated");
+  await wrapper.get(".primary-button").trigger("click");
+  expect(save).toHaveBeenCalledOnce();
+  const detail = (save.mock.calls[0][0] as CustomEvent).detail;
+  expect(detail.projectRoot).toBe("C:/project");
+  expect(detail.baseHash).toBe("hash");
+  expect(detail.file.links[0]).toMatchObject({ id: "link-1", note: "updated", code: { path: "code/train.py" } });
+  window.removeEventListener(THEORY_REGISTRY_SAVE, save);
+  wrapper.unmount();
+});
+
+it("refuses to save an open menu after the project switched", async () => {
+  const { wrapper, workspace } = setup();
+  const save = vi.fn();
+  window.addEventListener(THEORY_REGISTRY_SAVE, save);
+  (wrapper.vm as unknown as { open: (position: { x: number; y: number }) => void }).open({ x: 50, y: 50 });
+  await nextTick();
+  [...document.querySelectorAll<HTMLButtonElement>(".context-menu button")].find(button => button.textContent === "编辑关联")!.click();
+  await nextTick();
+  workspace.state.project = { root: "C:/other" };
+  await wrapper.get(".primary-button").trigger("click");
+  await nextTick();
+  expect(save).not.toHaveBeenCalled();
+  expect(wrapper.text()).toContain("项目已切换，关联未保存");
+  window.removeEventListener(THEORY_REGISTRY_SAVE, save);
+  wrapper.unmount();
+});
+
+it.each(["project", "file"] as const)("drops a new link when the %s changes while its anchor is computed", async kind => {
+  const { wrapper, workspace } = setup();
+  const pendingAnchor = deferred<CodeAnchor>();
+  vi.mocked(codeAnchorFromSelection).mockReturnValueOnce(pendingAnchor.promise);
+  const save = vi.fn();
+  window.addEventListener(THEORY_REGISTRY_SAVE, save);
+  (wrapper.vm as unknown as { open: (position: { x: number; y: number }) => void }).open({ x: 50, y: 50 });
+  await nextTick();
+  [...document.querySelectorAll<HTMLButtonElement>(".context-menu button")].find(button => button.textContent === "关联理论 / 检索候选")!.click();
+  await nextTick();
+  await wrapper.get(".theory-candidate-link").trigger("click");
+  if (kind === "project") {
+    workspace.state.project = { root: "C:/other" };
+  } else {
+    workspace.state.file = { path: "code/other.py", content: text };
+  }
+  pendingAnchor.resolve({ path: "code/train.py", language: "python", symbol: null, start: 1, end: 2, snippet: text, hash: "sha256:0" });
+  await vi.waitFor(() => expect(wrapper.text()).toContain("已切换，关联未保存"));
+  expect(save).not.toHaveBeenCalled();
+  window.removeEventListener(THEORY_REGISTRY_SAVE, save);
   wrapper.unmount();
 });
 

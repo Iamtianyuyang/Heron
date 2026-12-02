@@ -144,6 +144,7 @@ function setupOf(wrapper: VueWrapper) {
     openLinkReview: () => void;
     onRegionPicked: (id: string) => void;
     linkNotice: string | null;
+    linksError: string | null;
     askAgentForPartition: () => Promise<void>;
     partitionScope: string | null;
   } }).setupState;
@@ -333,15 +334,53 @@ it("lets only one matching ready panel save a registry request", async () => {
   const first = mountPanel();
   const second = mountPanel();
   await settle();
-  const result = await saveTheoryRegistry(makeView().file, "project-a");
+  const result = await saveTheoryRegistry(makeView().file, "project-a", "hash-a");
   expect(result).toBe(true);
   expect(first.bridge.saveTheoryLinks).toHaveBeenCalledOnce();
   expect(second.bridge.saveTheoryLinks).not.toHaveBeenCalled();
 
-  const mismatch = await saveTheoryRegistry(makeView().file, "project-b");
+  const mismatch = await saveTheoryRegistry(makeView().file, "project-b", "hash-a");
   expect(mismatch).toBe(false);
   expect(first.bridge.saveTheoryLinks).toHaveBeenCalledOnce();
   expect(second.bridge.saveTheoryLinks).not.toHaveBeenCalled();
+});
+
+it("saves a registry request with its base hash, not the panel's current view hash", async () => {
+  const { bridge } = mountPanel();
+  await settle();
+  const stale = { ...makeView(), hash: "hash-old" };
+  const result = await saveTheoryRegistry(stale.file, "project-a", "hash-old");
+  expect(result).toBe(true);
+  expect(bridge.saveTheoryLinks).toHaveBeenCalledWith(stale.file, "hash-old", "project-a");
+});
+
+it("reports a base-hash conflict and refreshes the registry", async () => {
+  const { wrapper, bridge } = mountPanel();
+  await settle();
+  bridge.saveTheoryLinks.mockRejectedValueOnce(new Error("theory/links.yaml changed outside Heron; reload before saving"));
+  const changed = vi.fn();
+  window.addEventListener("heron-links-changed", changed);
+  const result = await saveTheoryRegistry(makeView().file, "project-a", "hash-stale");
+  await settle();
+  window.removeEventListener("heron-links-changed", changed);
+  expect(result).toBe(false);
+  expect(bridge.loadTheoryLinks).toHaveBeenCalledTimes(2);
+  expect(setupOf(wrapper).linksError).toBe("关联数据已更新，请重试。");
+  expect(changed).toHaveBeenCalledOnce();
+});
+
+it("preserves the read error when a conflict refresh fails", async () => {
+  const { wrapper, bridge } = mountPanel();
+  await settle();
+  bridge.saveTheoryLinks.mockRejectedValueOnce(new Error("theory/links.yaml changed outside Heron; reload before saving"));
+  bridge.loadTheoryLinks.mockRejectedValueOnce(new Error("registry read failed"));
+  const changed = vi.fn();
+  window.addEventListener("heron-links-changed", changed);
+  expect(await saveTheoryRegistry(makeView().file, "project-a", "hash-stale")).toBe(false);
+  window.removeEventListener("heron-links-changed", changed);
+  expect(bridge.loadTheoryLinks).toHaveBeenCalledTimes(2);
+  expect(setupOf(wrapper).linksError).toBe("registry read failed");
+  expect(changed).not.toHaveBeenCalled();
 });
 
 it("opens the linked code from 打开关联代码", async () => {

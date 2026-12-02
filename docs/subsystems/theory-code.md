@@ -257,12 +257,19 @@ The code-side AI action is labeled AI 解读与理论对照.
 registry changes to [TheoryPanel.vue](../../frontend/src/panels/TheoryPanel.vue)
 through the typed `heron:theory-registry-save` request, so code-side changes
 reuse the existing hash/root generation checks, atomic backend save, undo stack,
-and `heron-links-changed` refresh. A request carries the project root and is
-claimed synchronously by only the first ready theory panel for that project;
-other panels and panels for another project reject it without writing. A missing
-theory-panel handler also fails without writing. New links use the same
+and `heron-links-changed` refresh. The menu freezes the project root and registry
+hash when it opens. A project switch before submission refuses the write, and the
+request carries that base hash instead of the panel's current view hash. A hash
+conflict reloads the registry instead of retrying the stale snapshot. A successful
+reload reports `关联数据已更新，请重试。` and notifies other views; a failed reload
+preserves its read error and sends no change notification. A request is claimed synchronously by only the first
+ready theory panel for that project; other panels and panels for another project
+reject it without writing. A missing theory-panel handler also fails without
+writing. New links use the same
 [codeAnchorFromSelection](../../frontend/src/lib/codeAnchors.ts)
 helper as theory-side creation, including UTF-8-bounded snippets and SHA-256 hashes.
+They revalidate the project and active file after the anchor resolves and discard
+the link if either changed.
 Monaco retains its generation-guarded 复制代码位置 keyboard action and Ctrl+C.
 The original editor integration is in [SourceEditor.vue](../../frontend/src/components/SourceEditor.vue)
 and [SourcePanel.vue](../../frontend/src/panels/SourcePanel.vue).
@@ -797,8 +804,10 @@ strip and review count. The review dialog lists ignored links and can restore
 their reminders. Deletion requires confirmation and removes only the link.
 Each operation uses the loaded registry hash. Saves also carry the project root
 captured when the registry was loaded; a project switch rejects the write instead
-of redirecting it to the new project. If an external edit prevents a save, the
-review dialog or footer reports it and offers to reload the registry.
+of redirecting it to the new project. A code-menu write uses the registry hash
+captured when that menu opened, so a newer save rejects the stale snapshot. If an
+external edit prevents a save, the review dialog or footer reports it and offers
+to reload the registry.
 
 ## Runtime path
 

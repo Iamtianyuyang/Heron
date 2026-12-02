@@ -17,7 +17,7 @@ const agent = inject(AgentSessionKey, null);
 const bridge = inject(BridgeKey, null);
 const props = defineProps<{ links: TheoryLinksView | null }>();
 const menu = ref<ContextMenuState | null>(null);
-const snapshot = ref<{ selection: CodeSelection; content: string; view: TheoryLinksView } | null>(null);
+const snapshot = ref<{ selection: CodeSelection; content: string; view: TheoryLinksView; projectRoot: string; baseHash: string | null } | null>(null);
 const candidatesOpen = ref(false);
 const editingId = ref<string | null>(null);
 const role = ref<LinkRole>("implements");
@@ -53,7 +53,7 @@ function open(position: { x: number; y: number }) {
     endLine--;
     text = text.slice(0, -1);
   }
-  snapshot.value = { selection: { ...selection, endLine, text }, content: file.content, view };
+  snapshot.value = { selection: { ...selection, endLine, text }, content: file.content, view, projectRoot: workspace.state.project?.root ?? "", baseHash: view.exists ? view.hash : null };
   candidatesOpen.value = false;
   editingId.value = null;
   manualRegionId.value = "";
@@ -121,16 +121,24 @@ function editSelectedLink() {
   deleteArmed.value = false;
 }
 
+// Edits and removals target stable link IDs, not the active file; the snapshot baseHash guards a file
+// switch through CAS. Only new links recheck the project and active file after their asynchronous anchor resolves.
 async function saveFile(file: TheoryLinksView["file"]) {
   if (pending.value) return false;
+  const current = snapshot.value;
+  if (!current) return false;
+  const projectRoot = workspace.state.project?.root;
+  if (!projectRoot) {
+    notice.value = "项目尚未打开，关联未保存。";
+    return false;
+  }
+  if (!current.projectRoot || current.projectRoot !== projectRoot) {
+    notice.value = "项目已切换，关联未保存。";
+    return false;
+  }
   pending.value = true;
   try {
-    const projectRoot = workspace.state.project?.root;
-    if (!projectRoot) {
-      notice.value = "项目尚未打开，关联未保存。";
-      return false;
-    }
-    const ok = await saveTheoryRegistry(file, projectRoot);
+    const ok = await saveTheoryRegistry(file, current.projectRoot, current.baseHash);
     notice.value = ok ? "关联已保存，可撤销。" : "关联未保存；请打开理论面板，确认没有并发写入后重试。";
     return ok;
   } finally { pending.value = false; }
@@ -168,8 +176,18 @@ async function createLink(region: TheoryRegion) {
     return;
   }
   let code;
+  const projectRoot = workspace.state.project?.root;
+  const filePath = workspace.state.file?.path;
   try { code = await codeAnchorFromSelection(selection); }
   catch (cause) { notice.value = `无法保存代码锚点：${errorMessage(cause)}`; return; }
+  if (workspace.state.project?.root !== projectRoot || projectRoot !== current.projectRoot) {
+    notice.value = "项目已切换，关联未保存。";
+    return;
+  }
+  if (workspace.state.file?.path !== filePath || filePath !== selection.path) {
+    notice.value = "文件已切换，关联未保存。";
+    return;
+  }
   const now = new Date().toISOString();
   const link: TheoryLink = {
     id: crypto.randomUUID(), regionId: region.id, role: "implements", note: "", source: "user", review: "confirmed", muted: false, createdAt: now, updatedAt: now,

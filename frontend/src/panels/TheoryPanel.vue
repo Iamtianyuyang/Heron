@@ -527,7 +527,7 @@ const pickableRegions = computed(() =>
     })),
 );
 
-async function refreshLinks() {
+async function refreshLinks(): Promise<boolean> {
   const request = ++linksGeneration;
   const generation = projectGeneration;
   linksRoot = null;
@@ -535,12 +535,12 @@ async function refreshLinks() {
   const load = bridge.loadTheoryLinks;
   if (!load) {
     linksView.value = null;
-    return;
+    return false;
   }
   const root = workspace.state.project?.root;
   if (!root) {
     linksView.value = null;
-    return;
+    return false;
   }
   try {
     const view = await load();
@@ -549,12 +549,14 @@ async function refreshLinks() {
       currentLinksGeneration = request;
       linksView.value = view;
       linksError.value = null;
+      return true;
     }
   } catch (cause) {
     if (request === linksGeneration && generation === projectGeneration && root === workspace.state.project?.root) {
       linksError.value = errorMessage(cause);
     }
   }
+  return false;
 }
 
 const selectionBar = ref<{ left: number; top: number } | null>(null);
@@ -605,10 +607,15 @@ function newId(): string {
   return random.replace(/[^a-zA-Z0-9]/g, "").slice(0, 40);
 }
 
+function isRegistryConflict(message: string): boolean {
+  return message.includes("changed outside Heron") || message.includes("already exists; load it before saving") || message.includes("was removed outside Heron");
+}
+
 async function persistFile(
   view: TheoryLinksView,
   file: TheoryLinksView["file"],
   recordUndo = true,
+  baseHash?: string | null,
 ): Promise<boolean> {
   if (saving.value || !currentLinks(view, projectGeneration)) {
     linksError.value = "关联数据已更新，请重试。";
@@ -623,7 +630,8 @@ async function persistFile(
   saving.value = true;
   linksError.value = null;
   try {
-    const saved = await save(file, view.exists ? view.hash : null, root);
+    const expectedHash = baseHash === undefined ? (view.exists ? view.hash : null) : baseHash;
+    const saved = await save(file, expectedHash, root);
     if (root !== workspace.state.project?.root) {
       return false;
     }
@@ -639,7 +647,17 @@ async function persistFile(
     return true;
   } catch (cause) {
     if (root === workspace.state.project?.root) {
-      linksError.value = errorMessage(cause);
+      const message = errorMessage(cause);
+      if (isRegistryConflict(message)) {
+        linksError.value = "关联数据已更新，请重试。";
+        const refreshed = await refreshLinks();
+        if (refreshed && root === workspace.state.project?.root) {
+          linksError.value = "关联数据已更新，请重试。";
+          window.dispatchEvent(new Event("heron-links-changed"));
+        }
+      } else {
+        linksError.value = message;
+      }
     }
     return false;
   } finally {
@@ -663,7 +681,7 @@ function onRegistrySaveRequest(event: Event) {
     request.resolve(false);
     return;
   }
-  void persistFile(view, request.file).then(request.resolve);
+  void persistFile(view, request.file, true, request.baseHash).then(request.resolve);
 }
 
 const regionCard = ref<{ left: number; top: number } | null>(null);
