@@ -39,7 +39,7 @@ interface PanelSetup {
   staleLinkIds: Set<string>;
   partitionDrafts: unknown[] | null;
   partitionBusy: boolean;
-  refreshLinks: () => Promise<void>;
+  refreshLinks: () => Promise<boolean>;
   persistFile: (view: PanelView, file: PanelView["file"], recordUndo?: boolean) => Promise<boolean>;
   askAgentForPartition: () => Promise<void>;
   openLinkReview: () => void;
