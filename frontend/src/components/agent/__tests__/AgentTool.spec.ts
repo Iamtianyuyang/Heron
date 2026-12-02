@@ -11,6 +11,25 @@ const change = (path: string, applied = false): AgentChange => ({ path, oldText:
 const mountTool = (changes: AgentChange[], applyChange?: (item: AgentChange) => Promise<{ path: string; created: boolean }>) =>
   mount(AgentTool, { props: { block: block(changes), applyChange }, global: { stubs: { DiffViewer: true } } });
 
+it("keeps an existing empty file distinct from a new file", () => {
+  const DiffStub = { props: ["path", "original", "modified", "newFile"], template: '<div class="diff-stub" :data-new="String(newFile)" :data-original="original" />' };
+  const wrapper = mount(AgentTool, { props: { block: block([{ path: "src/empty.py", oldText: "", newText: "new", applied: false }]) }, global: { stubs: { DiffViewer: DiffStub } } });
+  const diff = wrapper.get(".diff-stub");
+  expect(diff.attributes("data-new")).toBe("false");
+  expect(diff.attributes("data-original")).toBe("");
+  wrapper.unmount();
+});
+
+it("marks only a null oldText change as a new file", async () => {
+  const DiffStub = { props: ["path", "original", "modified", "newFile"], template: '<div class="diff-stub" :data-new="String(newFile)" :data-original="original" />' };
+  const wrapper = mount(AgentTool, { props: { block: block([change("src/existing.py"), { path: "src/created.py", oldText: null, newText: "new", applied: false }]) }, global: { stubs: { DiffViewer: DiffStub } } });
+  expect(wrapper.get(".diff-stub").attributes("data-new")).toBe("false");
+  await wrapper.get('[role="tab"][title="src/created.py"]').trigger("click");
+  const created = wrapper.get(".diff-stub");
+  expect(created.attributes("data-new")).toBe("true");
+  expect(created.attributes("data-original")).toBe("");
+});
+
 it("applies only the selected proposal once and exposes an open-file action", async () => {
   const changes = [change("code/a.py"), change("code/b.py")];
   let finish!: (value: { path: string; created: boolean }) => void;

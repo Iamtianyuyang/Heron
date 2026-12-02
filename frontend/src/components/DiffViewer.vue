@@ -6,12 +6,35 @@ const props = defineProps<{
   path: string;
   original: string;
   modified: string;
+  newFile?: boolean;
 }>();
 
 const host = ref<HTMLDivElement | null>(null);
 let diffEditor: monaco.editor.IStandaloneDiffEditor | null = null;
+let plainEditor: monaco.editor.IStandaloneCodeEditor | null = null;
 let originalModel: monaco.editor.ITextModel | null = null;
 let modifiedModel: monaco.editor.ITextModel | null = null;
+let renderedAddedOnly: boolean | null = null;
+
+const editorOptions = {
+  theme: "heron-light",
+  readOnly: true,
+  automaticLayout: true,
+  minimap: { enabled: false },
+  lineNumbers: "on" as const,
+  folding: false,
+  renderLineHighlight: "none" as const,
+  scrollBeyondLastLine: false,
+  overviewRulerLanes: 0,
+  hideCursorInOverviewRuler: true,
+  renderOverviewRuler: false,
+  fontFamily:
+    '"JetBrains Mono", Consolas, "SFMono-Regular", "Cascadia Mono", "Courier New", monospace',
+  fontSize: 12.5,
+  lineHeight: 20,
+  padding: { top: 8, bottom: 12 },
+  scrollbar: { verticalScrollbarSize: 8, horizontalScrollbarSize: 8 },
+};
 
 function languageFor(path: string): string {
   const lower = path.toLowerCase();
@@ -24,20 +47,59 @@ function languageFor(path: string): string {
   return "plaintext";
 }
 
-function destroyDiff() {
+function disposeEditors() {
   diffEditor?.dispose();
+  plainEditor?.dispose();
+  diffEditor = null;
+  plainEditor = null;
+  renderedAddedOnly = null;
+}
+
+function destroyDiff() {
+  disposeEditors();
   originalModel?.dispose();
   modifiedModel?.dispose();
-  diffEditor = null;
   originalModel = null;
   modifiedModel = null;
 }
 
-function applyContent() {
-  const language = languageFor(props.path);
-  if (!diffEditor || !originalModel || !modifiedModel) {
+function ensureEditor() {
+  const addedOnly = props.newFile === true || props.original === "";
+  if (renderedAddedOnly === addedOnly && (diffEditor || plainEditor)) {
     return;
   }
+  disposeEditors();
+  if (!host.value || !originalModel || !modifiedModel) {
+    return;
+  }
+  renderedAddedOnly = addedOnly;
+  if (addedOnly) {
+    plainEditor = monaco.editor.create(host.value, {
+      ...editorOptions,
+      model: modifiedModel,
+      domReadOnly: true,
+      ariaLabel: "新增内容预览",
+    });
+    return;
+  }
+  diffEditor = monaco.editor.createDiffEditor(host.value, {
+    ...editorOptions,
+    originalEditable: false,
+    renderSideBySide: false,
+    useInlineViewWhenSpaceIsLimited: true,
+  });
+  diffEditor.setModel({ original: originalModel, modified: modifiedModel });
+}
+
+function applyContent() {
+  if (!originalModel || !modifiedModel) {
+    return;
+  }
+  const addedOnly = props.newFile === true || props.original === "";
+  if (renderedAddedOnly !== addedOnly) {
+    disposeEditors();
+  }
+  const language = languageFor(props.path);
   monaco.editor.setModelLanguage(originalModel, language);
   monaco.editor.setModelLanguage(modifiedModel, language);
   if (originalModel.getValue() !== props.original) {
@@ -46,6 +108,7 @@ function applyContent() {
   if (modifiedModel.getValue() !== props.modified) {
     modifiedModel.setValue(props.modified);
   }
+  ensureEditor();
 }
 
 function createDiff() {
@@ -56,39 +119,11 @@ function createDiff() {
   const language = languageFor(props.path);
   originalModel = monaco.editor.createModel(props.original, language);
   modifiedModel = monaco.editor.createModel(props.modified, language);
-  diffEditor = monaco.editor.createDiffEditor(host.value, {
-    theme: "heron-light",
-    readOnly: true,
-    originalEditable: false,
-    renderSideBySide: false,
-    automaticLayout: true,
-    minimap: { enabled: false },
-    lineNumbers: "on",
-    folding: false,
-    renderLineHighlight: "none",
-    scrollBeyondLastLine: false,
-    overviewRulerLanes: 0,
-    hideCursorInOverviewRuler: true,
-    renderOverviewRuler: false,
-    useInlineViewWhenSpaceIsLimited: true,
-    fontFamily:
-      '"JetBrains Mono", Consolas, "SFMono-Regular", "Cascadia Mono", "Courier New", monospace',
-    fontSize: 12.5,
-    lineHeight: 20,
-    padding: { top: 8, bottom: 12 },
-    scrollbar: {
-      verticalScrollbarSize: 8,
-      horizontalScrollbarSize: 8,
-    },
-  });
-  diffEditor.setModel({
-    original: originalModel,
-    modified: modifiedModel,
-  });
+  ensureEditor();
 }
 
 onMounted(createDiff);
-watch(() => [props.path, props.original, props.modified], applyContent);
+watch(() => [props.path, props.original, props.modified, props.newFile], applyContent);
 onBeforeUnmount(destroyDiff);
 </script>
 
