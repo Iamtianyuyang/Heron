@@ -87,3 +87,21 @@ focus, and restore the opening control after Escape or a backdrop click. It
 does not launch or query an external agent.
 
 A plain browser page without Tauri IPC is not valid evidence. Unit, SSR, and jsdom tests supplement this check; they do not replace it.
+
+To verify that a stale code-menu snapshot cannot overwrite a newer registry,
+open a disposable project with at least two saved theory regions, no links, and
+the theory document plus a code file open in the unified workspace, then run:
+
+```powershell
+$env:HERON_E2E_ISOLATED = '1'
+$env:HERON_ISSUE9_PROJECT = 'D:/code/Heron/tmp/dev/issue9-project'
+$env:CDP_URL = 'http://127.0.0.1:9224'
+node tests/e2e/run.mjs tests/e2e/issue9-registry-race.mjs
+```
+
+The scenario selects code, opens 关联理论 / 检索候选, appends a region to
+`theory/links.yaml` outside Heron while the menu still holds its snapshot, and
+then links the selected region. It requires the save to be rejected, the panel
+to refresh with a readable error, and the file to keep the outside region with
+no new link. The disposable project accumulates the appended region, so recreate
+it from `tmp/dev/ddpm-2d` when the run should start clean.
