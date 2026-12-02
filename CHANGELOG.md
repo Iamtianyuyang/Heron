@@ -17,6 +17,12 @@ under `dist/releases/<version>/` so the previous stable build remains available.
 - Keep the registry conflict visible in the theory footer: the message wraps
   onto its own row in narrow panes and is announced as an alert, instead of
   being squeezed into a vertical one-character column.
+- Keep the current theory or experiment document when an older read finishes
+  late. Each document channel now owns a request token and commits file, binary,
+  error, and loading state only for the newest request in the same project and
+  path; switching or closing a project discards pending document reads without
+  disturbing source reads. Regression tests cover out-of-order Markdown, PDF,
+  and experiment reads, project switches, and close.
 - Add frontend regression tests for the stale hash, the project switch and the
   conflict refresh, and a real-window scenario (`tests/e2e/issue9-registry-race.mjs`)
   that appends a region outside Heron while the menu is open, links the selected
