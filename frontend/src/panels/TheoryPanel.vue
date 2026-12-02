@@ -4157,7 +4157,7 @@ onBeforeUnmount(() => {
         </div>
       </div>
       <template v-if="linksError">
-        <span class="inline-error">{{ linksError }}</span>
+        <span class="inline-error" role="alert">{{ linksError }}</span>
         <button class="doc-region-link" type="button" @click="refreshLinks">
           重新读取
         </button>
@@ -4969,12 +4969,20 @@ onBeforeUnmount(() => {
   flex: none;
   min-height: 32px;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   padding: 5px 10px;
   overflow: hidden;
   border-top: 1px solid var(--line);
   background: var(--shell);
+}
+
+.doc-regions .inline-error {
+  flex: 1 1 100%;
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
 }
 
 .doc-partitions {
