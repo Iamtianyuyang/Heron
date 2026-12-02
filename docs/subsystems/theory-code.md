@@ -71,7 +71,7 @@ validation instead of being repaired.
 - Registry schema, validation, canonical YAML: [`links.rs`](../../crates/heron-domain/src/links.rs).
 - Project file load, atomic save, conflict detection: [`links.rs`](../../src-tauri/src/links.rs).
 - Commands and registration: [`commands/mod.rs`](../../src-tauri/src/commands/mod.rs), [`lib.rs`](../../src-tauri/src/lib.rs).
-- Theory document lists and loading: [`useWorkspace.ts`](../../frontend/src/composables/useWorkspace.ts) (`theory/*.md`, `theory/*.pdf`, `papers/*.pdf`).
+- Theory document lists and loading: [`useWorkspace.ts`](../../frontend/src/composables/useWorkspace.ts) (`theory/*.md`, `theory/*.pdf`, `papers/*.pdf`). Theory and experiment reads track their latest requests independently. Content, errors, and loading completion require the same project root and selected path. Switching roots or closing the project clears both channels and discards their pending responses.
 - Existing Markdown link reader: [`markdown.ts`](../../frontend/src/lib/markdown.ts), [`TheoryPanel.vue`](../../frontend/src/panels/TheoryPanel.vue).
 - PDF reader: [`PdfReader.vue`](../../frontend/src/components/PdfReader.vue), binary project file read in [`project.rs`](../../src-tauri/src/commands/project.rs) (`read_project_binary_file`: PDFs up to 64 MiB and png/jpg/webp images up to 20 MiB, base64 over IPC).
 - Region marking shared by both readers: [`theoryMarks.ts`](../../frontend/src/lib/theoryMarks.ts) (resolves quote anchors; wraps `.theory-region-mark` spans for prose and decorates the existing `.katex` root with `.theory-formula-mark` for formulas; tone comes from `regionTone` in [`regionColors.ts`](../../frontend/src/lib/regionColors.ts)).

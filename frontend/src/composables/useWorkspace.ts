@@ -192,6 +192,20 @@ export function useWorkspace(bridge: Bridge): WorkspaceApi {
   }
 
   let codeRequest = 0;
+  let theoryRequest = 0;
+  let experimentRequest = 0;
+
+  function resetDocumentReads() {
+    theoryRequest++;
+    experimentRequest++;
+    state.theoryFile = null;
+    state.theoryBinary = null;
+    state.theoryLoading = false;
+    state.theoryError = null;
+    state.experimentFile = null;
+    state.experimentLoading = false;
+    state.experimentError = null;
+  }
 
   async function loadCode(path: string) {
     const request = ++codeRequest;
@@ -224,46 +238,61 @@ export function useWorkspace(bridge: Bridge): WorkspaceApi {
   }
 
   async function loadTheory(path: string) {
+    const request = ++theoryRequest;
+    const root = state.project?.root;
+    const isCurrent = () =>
+      request === theoryRequest && root === state.project?.root && state.theoryPath === path;
     state.theoryPath = path;
-    rememberTheoryPath(state.project?.root ?? null, path);
+    rememberTheoryPath(root ?? null, path);
     state.theoryLoading = true;
     state.theoryError = null;
+    if (state.theoryFile?.path !== path) state.theoryFile = null;
+    if (state.theoryBinary?.path !== path) state.theoryBinary = null;
     try {
       if (path.toLowerCase().endsWith(".pdf")) {
-        state.theoryFile = null;
-        state.theoryBinary = bridge.readProjectBinaryFile
+        const binary = bridge.readProjectBinaryFile
           ? await bridge.readProjectBinaryFile(path)
           : null;
+        if (isCurrent()) state.theoryBinary = binary;
       } else {
-        state.theoryBinary = null;
-        state.theoryFile = await bridge.readProjectFile(path);
+        const file = await bridge.readProjectFile(path);
+        if (isCurrent()) state.theoryFile = file;
       }
     } catch (cause) {
+      if (!isCurrent()) return;
       state.theoryFile = null;
       state.theoryBinary = null;
       state.theoryError = errorMessage(cause);
     } finally {
-      state.theoryLoading = false;
+      if (isCurrent()) state.theoryLoading = false;
     }
   }
 
   async function loadExperiment(path: string) {
+    const request = ++experimentRequest;
+    const root = state.project?.root;
+    const isCurrent = () =>
+      request === experimentRequest && root === state.project?.root && state.experimentPath === path;
     state.experimentPath = path;
     state.experimentLoading = true;
     state.experimentError = null;
+    if (state.experimentFile?.path !== path) state.experimentFile = null;
     try {
-      state.experimentFile = await bridge.readProjectFile(path);
+      const file = await bridge.readProjectFile(path);
+      if (isCurrent()) state.experimentFile = file;
     } catch (cause) {
+      if (!isCurrent()) return;
       state.experimentFile = null;
       state.experimentError = errorMessage(cause);
     } finally {
-      state.experimentLoading = false;
+      if (isCurrent()) state.experimentLoading = false;
     }
   }
 
   async function enterProject(project: ProjectInfo) {
     if (state.project?.root !== project.root) {
       codeRequest++;
+      resetDocumentReads();
       state.file = null;
       state.fileLoading = false;
       state.fileError = null;
@@ -295,11 +324,7 @@ export function useWorkspace(bridge: Bridge): WorkspaceApi {
       state.selectedPath = restored.selectedPath;
       state.file = null;
       state.fileError = null;
-      state.theoryFile = null;
-      state.theoryBinary = null;
-      state.theoryError = null;
-      state.experimentFile = null;
-      state.experimentError = null;
+      resetDocumentReads();
       state.activeLine = 1;
       state.codeSelection = null;
 
@@ -448,13 +473,9 @@ export function useWorkspace(bridge: Bridge): WorkspaceApi {
     state.codeSelection = null;
     state.theoryPaths = [];
     state.theoryPath = null;
-    state.theoryFile = null;
-    state.theoryBinary = null;
-    state.theoryError = null;
     state.experimentPaths = [];
     state.experimentPath = null;
-    state.experimentFile = null;
-    state.experimentError = null;
+    resetDocumentReads();
     state.error = null;
     await loadRecent();
   }
@@ -466,6 +487,11 @@ export function useWorkspace(bridge: Bridge): WorkspaceApi {
     state.busy = true;
     try {
       const updated = await bridge.getOpenProject();
+      if (updated && updated.root !== state.project?.root) {
+        await enterProject(updated);
+        await loadRecent();
+        return;
+      }
       if (updated) {
         state.project = updated;
       }
