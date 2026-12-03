@@ -3,7 +3,7 @@
 Heron uses `0.0.<build>` versions. Installer artifacts for each version are kept
 under `dist/releases/<version>/` so the previous stable build remains available.
 
-## 0.0.65 — 2026-12-02
+## 0.0.65 — 2026-12-03
 
 - Save a code-menu theory link against the registry hash it was opened with,
   instead of the panel's latest hash. A menu left open while `theory/links.yaml`
@@ -28,8 +28,12 @@ under `dist/releases/<version>/` so the previous stable build remains available.
   that appends a region outside Heron while the menu is open, links the selected
   region, and verifies the outside region survives with no link written. The
   scenario passed at 1440 and 960 CSS pixels in an isolated window on the Vite
-  development build. Windows installers were rebuilt for this version; the
-  Linux packages were not rebuilt in this release.
+  development build. Windows NSIS/MSI and Linux deb/AppImage packages were
+  built from this commit; the Windows installers report version 0.0.65, and the
+  AppImage and the deb payload started on Ubuntu 24.04 with the Chinese
+  interface rendered correctly. The AppImage was also exercised by hand for the
+  stale-registry rejection, and the deb payload for the late-document-read case
+  with a 3-second file-open delay, keeping the newly selected document.
 - 0.0.64 installers remain available under `dist/releases/0.0.64/`.
 
 ## 0.0.64 — 2026-12-02
