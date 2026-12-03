@@ -1057,17 +1057,17 @@ fn publish_new_file(temp: &Path, target: &Path) -> Result<(), String> {
 
 fn canonical_target_protected(name: &str) -> bool {
     let lower = name.to_ascii_lowercase();
-    if lower == "project.yaml" || name.starts_with('.') {
-        return true;
-    }
-    #[cfg(windows)]
-    {
-        windows_name_conflicts(name)
-    }
-    #[cfg(not(windows))]
-    {
-        false
-    }
+    lower == "project.yaml" || name.starts_with('.') || platform_name_conflicts(name)
+}
+
+#[cfg(windows)]
+fn platform_name_conflicts(name: &str) -> bool {
+    windows_name_conflicts(name)
+}
+
+#[cfg(not(windows))]
+fn platform_name_conflicts(_name: &str) -> bool {
+    false
 }
 
 #[cfg(windows)]
@@ -1124,14 +1124,7 @@ pub fn apply_agent_change(
         Component::Normal(name) => {
             let name = name.to_string_lossy();
             let lower = name.to_ascii_lowercase();
-            #[cfg(windows)]
-            {
-                name.starts_with('.') || lower == "project.yaml" || windows_name_conflicts(&name)
-            }
-            #[cfg(not(windows))]
-            {
-                name.starts_with('.') || lower == "project.yaml"
-            }
+            name.starts_with('.') || lower == "project.yaml" || platform_name_conflicts(&name)
         }
         _ => true,
     });
@@ -1412,22 +1405,41 @@ mod apply_agent_change_tests {
         );
     }
 
-    #[cfg(windows)]
     #[test]
-    fn rejects_canonical_aliases_of_protected_files() {
+    fn rejects_protected_canonical_names_on_every_platform() {
         for name in [
             "project.yaml",
             "Project.yaml",
             "PROJECT.YAML",
-            "project.yaml.",
-            "project.yaml ",
-            "CON",
-            "COM1.txt",
             ".hidden",
+            ".heron",
         ] {
             assert!(canonical_target_protected(name), "{name}");
         }
         assert!(!canonical_target_protected("numerics.py"));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn rejects_windows_reserved_name_aliases() {
+        for name in [
+            "project.yaml.",
+            "project.yaml ",
+            "CON",
+            "con",
+            "NUL.txt",
+            "COM1.py",
+            "LPT9",
+            "aux.tar",
+            "stream.py:evil",
+            "alias.py.",
+            "alias.py ",
+        ] {
+            assert!(canonical_target_protected(name), "{name}");
+        }
+        assert!(!canonical_target_protected("console.py"));
+        assert!(!canonical_target_protected("COM10.py"));
+        assert!(!canonical_target_protected("lpt.py"));
     }
 
     #[cfg(windows)]
