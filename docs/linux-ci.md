@@ -1,7 +1,28 @@
 # Linux CI
 
-The `linux` job in [CI](../.github/workflows/ci.yml) runs on GitHub's Ubuntu 24.04 runner independently of the existing Windows job. It installs the GTK 3 and WebKitGTK 4.1 development libraries, Ayatana AppIndicator, librsvg, patchelf, and Noto CJK fonts. Go is also required by the desktop build script to build the network sidecar.
+The [CI workflow](../.github/workflows/ci.yml) runs two Linux jobs on GitHub's Ubuntu 24.04 runner, in addition to the existing Windows `check` job. Node, Go, Rust and Python are pinned to the versions used for verification: Node `24.22.3`, Go `1.26.11`, Rust `1.100.1` and Python `3.13.18`. The Rust toolchain action is pinned to a full commit SHA and receives the Rust version explicitly. No job uses `continue-on-error`.
+
+## Check job
+
+The `linux` job runs on every push and pull request, independently of the Windows job. It installs the GTK 3 and WebKitGTK 4.1 development libraries, Ayatana AppIndicator, librsvg, patchelf, and Noto CJK fonts. Go is also required by the desktop build script to build the network sidecar.
 
 The job runs Go formatting, vet and tests; Rust formatting, Clippy and workspace tests; frontend typecheck, build and tests; and the DDPM Python example tests. It starts a systemd user manager and checks that a user scope can be created before running the tests that exercise Linux process cleanup. A failed prerequisite or test fails the job.
 
-These checks do not exercise a desktop window or build deb or AppImage packages. No installer artifacts are uploaded and the workflow does not create tags or releases. Linux packaging and real-window acceptance still require separate verification; see the build and testing sections of the [README](../README.md).
+## Package job
+
+The `linux-packages` job is gated on `workflow_dispatch` or a pushed tag starting with `v`. It waits for both the Windows `check` job and the Linux check job to succeed, then installs the same Linux dependencies and pinned Rust, Node and Go versions. It runs:
+
+```bash
+npm run tauri build -- --bundles deb,appimage
+```
+
+`APPIMAGE_EXTRACT_AND_RUN=1` keeps the AppImage tooling from requiring FUSE on the runner. The version is read from `src-tauri/tauri.conf.json`; the two Actions artifacts use the same names as the README build output:
+
+- `Heron_<version>_amd64.deb`
+- `Heron_<version>_amd64.AppImage`
+
+Download them from the **Artifacts** section of the workflow run. The workflow does not create tags or releases and does not publish installers outside Actions artifacts. There is no package signing step, and the `.deb` and AppImage are not installed or launched by this job.
+
+## Coverage boundaries
+
+This workflow verifies Linux compilation, tests and package creation. It does not exercise a desktop window, install the generated packages, or replace the real-window acceptance described in the [README](../README.md). Branch pushes and pull requests run the check jobs but do not build packages. Linux packaging and real-window acceptance still require separate verification.

@@ -87,6 +87,8 @@ npm run tauri build -- --bundles deb,appimage    # Linux
 
 默认安装包输出到工作区根目录的 `target/release/bundle/`；如果设置了 `CARGO_TARGET_DIR`，则输出到 `$CARGO_TARGET_DIR/release/bundle/`。本地构建的 0.0.64 安装包与 `SHA256SUMS.txt` 已复制到 `dist/releases/0.0.64/`；0.0.51–0.0.63 的安装包仍保留。`dist/` 被 Git 忽略，因此新克隆的仓库不包含这些文件。Windows 直接运行 `Heron_<version>_x64-setup.exe` 或安装 `.msi`；Linux 用 `sudo apt install ./Heron_<version>_amd64.deb`，AppImage 先 `chmod +x` 再运行。Linux 需要 WebKitGTK 4.1 与中文字体。
 
+GitHub Actions 在手动触发或推送 `v*` 标签时，会在 Windows 检查和 Linux 检查都通过后构建 deb 与 AppImage，并以 `Heron_<version>_amd64.deb`、`Heron_<version>_amd64.AppImage` 上传到该次 run 的 Artifacts。CI 固定 Node `24.22.3`、Go `1.26.11`、Rust `1.100.1`、Python `3.13.18`。工作流只上传 Actions artifact，不创建 tag/release，也不发布安装包；下载后仍需在目标 Linux 环境安装或启动验收。
+
 ## 开发与测试
 
 ```bash
