@@ -1,5 +1,5 @@
 import { mount } from "@vue/test-utils";
-import { DockviewVue, type DockviewReadyEvent } from "dockview-vue";
+import { DockviewVue, type DockviewApi, type DockviewReadyEvent } from "dockview-vue";
 import { nextTick } from "vue";
 import { afterEach, expect, it, vi } from "vitest";
 import WorkspaceView from "../WorkspaceView.vue";
@@ -21,10 +21,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it.each([
-  { width: 960, automatic: true },
-  { width: 1440, automatic: false },
-])("opens and closes settings with the Agent hidden at $width px", async ({ width, automatic }) => {
+async function mountWorkspace(width: number) {
   vi.useFakeTimers();
   vi.stubGlobal("innerWidth", width);
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
@@ -54,35 +51,118 @@ it.each([
   unmount = () => wrapper.unmount();
   await nextTick();
   const [{ api }] = wrapper.getComponent(DockviewVue).emitted<[DockviewReadyEvent]>("ready")![0];
-  await vi.advanceTimersByTimeAsync(300);
-  if (!automatic) {
-    wrapper.vm.toggleAgent();
-    await vi.advanceTimersByTimeAsync(300);
-  }
-  expect(api.getPanel("agent")).toBeUndefined();
-  const before = api.toJSON();
-  const responsiveKey = workspaceLayoutKeys(projectRoot).responsive;
-  const responsive = JSON.parse(localStorage.getItem(responsiveKey)!);
-  expect(responsive.autoClosed.agent).toBe(automatic);
-  const addPanel = vi.spyOn(api, "addPanel");
-  const removePanel = vi.spyOn(api, "removePanel");
-  const activePanel = api.activePanel;
+  await vi.advanceTimersByTimeAsync(700);
+  return { wrapper, api, responsiveKey: workspaceLayoutKeys(projectRoot).responsive };
+}
 
+function savedResponsive(key: string) {
+  return JSON.parse(localStorage.getItem(key)!);
+}
+
+async function openSettings(wrapper: Awaited<ReturnType<typeof mountWorkspace>>["wrapper"]) {
   wrapper.vm.openSettings();
-  expect(Boolean(api.getPanel("agent")), "opening settings must not create an Agent dock").toBe(false);
   await vi.waitFor(() => expect(document.body.querySelectorAll(closeSelector)).toHaveLength(1));
-  expect(api.toJSON()).toEqual(before);
-  expect(api.activePanel).toBe(activePanel);
+}
 
+async function closeSettings() {
   document.body.querySelector<HTMLButtonElement>(closeSelector)!.click();
   await nextTick();
   expect(document.body.querySelector(closeSelector)).toBeNull();
+}
+
+function expectUnchanged(api: DockviewApi, before: unknown, activePanel: unknown, responsive: unknown, key: string) {
   expect(api.toJSON()).toEqual(before);
   expect(api.activePanel).toBe(activePanel);
+  expect(savedResponsive(key)).toEqual(responsive);
+}
+
+it.each([
+  { width: 960, automatic: true },
+  { width: 1440, automatic: false },
+])("opens and closes settings with the Agent hidden at $width px", async ({ width, automatic }) => {
+  const { wrapper, api, responsiveKey } = await mountWorkspace(width);
+  if (!automatic) {
+    wrapper.vm.toggleAgent();
+    await vi.advanceTimersByTimeAsync(700);
+  }
+  expect(api.getPanel("agent")).toBeUndefined();
+  const before = api.toJSON();
+  const activePanel = api.activePanel;
+  const responsive = savedResponsive(responsiveKey);
+  expect(responsive.autoClosed.agent).toBe(automatic);
+  const addPanel = vi.spyOn(api, "addPanel");
+  const removePanel = vi.spyOn(api, "removePanel");
+
+  await openSettings(wrapper);
+  expect(Boolean(api.getPanel("agent")), "opening settings must not create an Agent dock").toBe(false);
+  expectUnchanged(api, before, activePanel, responsive, responsiveKey);
+  await closeSettings();
+  expectUnchanged(api, before, activePanel, responsive, responsiveKey);
   expect(addPanel).not.toHaveBeenCalled();
   expect(removePanel).not.toHaveBeenCalled();
-
-  unmount();
+  wrapper.unmount();
   unmount = undefined;
-  expect(JSON.parse(localStorage.getItem(responsiveKey)!)).toEqual(responsive);
+});
+
+it("keeps an open Agent dock, layout, and responsive metadata at 1440 px", async () => {
+  const { wrapper, api, responsiveKey } = await mountWorkspace(1440);
+  expect(api.getPanel("agent")).toBeDefined();
+  const before = api.toJSON();
+  const activePanel = api.activePanel;
+  const responsive = savedResponsive(responsiveKey);
+  expect(responsive.autoClosed.agent).toBe(false);
+  const addPanel = vi.spyOn(api, "addPanel");
+  const removePanel = vi.spyOn(api, "removePanel");
+
+  await openSettings(wrapper);
+  expect(api.getPanel("agent")).toBeDefined();
+  expectUnchanged(api, before, activePanel, responsive, responsiveKey);
+  await closeSettings();
+  expect(api.getPanel("agent")).toBeDefined();
+  expectUnchanged(api, before, activePanel, responsive, responsiveKey);
+  expect(addPanel).not.toHaveBeenCalled();
+  expect(removePanel).not.toHaveBeenCalled();
+  wrapper.unmount();
+  unmount = undefined;
+});
+
+it("keeps a manually reopened Agent dock and layout at 960 px", async () => {
+  const { wrapper, api, responsiveKey } = await mountWorkspace(960);
+  expect(api.getPanel("agent")).toBeUndefined();
+  wrapper.vm.toggleAgent();
+  await vi.advanceTimersByTimeAsync(700);
+  expect(api.getPanel("agent")).toBeDefined();
+  const before = api.toJSON();
+  const activePanel = api.activePanel;
+  const responsive = savedResponsive(responsiveKey);
+  expect(responsive.autoClosed.agent).toBe(false);
+  const addPanel = vi.spyOn(api, "addPanel");
+  const removePanel = vi.spyOn(api, "removePanel");
+
+  await openSettings(wrapper);
+  expect(api.getPanel("agent")).toBeDefined();
+  expectUnchanged(api, before, activePanel, responsive, responsiveKey);
+  await closeSettings();
+  expect(api.getPanel("agent")).toBeDefined();
+  expectUnchanged(api, before, activePanel, responsive, responsiveKey);
+  expect(addPanel).not.toHaveBeenCalled();
+  expect(removePanel).not.toHaveBeenCalled();
+  wrapper.unmount();
+  unmount = undefined;
+});
+
+it("unmounts with settings open without an error or panel mutation", async () => {
+  const { wrapper, api } = await mountWorkspace(1440);
+  const addPanel = vi.spyOn(api, "addPanel");
+  const removePanel = vi.spyOn(api, "removePanel");
+  await openSettings(wrapper);
+  expect(document.body.querySelector(closeSelector)).not.toBeNull();
+  expect(document.body.style.overflow).toBe("hidden");
+
+  expect(() => wrapper.unmount()).not.toThrow();
+  unmount = undefined;
+  expect(addPanel).not.toHaveBeenCalled();
+  expect(removePanel).not.toHaveBeenCalled();
+  expect(document.body.querySelector(closeSelector)).toBeNull();
+  expect(document.body.style.overflow).toBe("");
 });

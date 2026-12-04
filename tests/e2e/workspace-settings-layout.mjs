@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
+const focusable = 'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])';
+
 export default async function run({ page, setViewport }) {
   assert.equal(process.env.HERON_E2E_ISOLATED, "1", "Use an isolated project and data directory");
   const shots = process.env.HERON_E2E_SHOTS;
@@ -16,6 +18,7 @@ export default async function run({ page, setViewport }) {
   const closeButton = dialog.getByRole("button", { name: "关闭 Agent 设置" });
   const measurements = {};
 
+  await page.reload({ waitUntil: "domcontentloaded" });
   await setViewport(1440, 760);
   await recent.or(workspace).waitFor({ timeout: 30000 });
   if (await recent.isVisible()) await recent.click();
@@ -28,6 +31,38 @@ export default async function run({ page, setViewport }) {
   const storageKey = await page.locator(".project-switcher-path").evaluate(
     (element) => `heron.workspace.layout.v5:project:${encodeURIComponent(element.textContent)}:responsive`,
   );
+
+  // The layout save is debounced by 250 ms and reads the visible side widths when it
+  // runs. Wait for that save to record the current viewport, auto-hide state, and
+  // actual side widths instead of racing it with a fixed sleep.
+  async function waitForSettled(autoClosed, label = "layout") {
+    try {
+      await page.waitForFunction(({ key, expected }) => {
+        const saved = JSON.parse(localStorage.getItem(key) || "null");
+        if (!saved || saved.viewportWidth !== innerWidth) return false;
+        if (saved.autoClosed.left !== expected.left || saved.autoClosed.agent !== expected.agent) return false;
+        const groupWidth = (selector) => {
+          const panel = document.querySelector(selector);
+          const group = panel?.closest(".dv-groupview");
+          const rect = (group ?? panel)?.getBoundingClientRect();
+          return rect?.width ?? null;
+        };
+        const left = groupWidth(".explorer-panel");
+        const agentWidth = groupWidth(".agent-panel");
+        if (innerWidth >= 1200 && (left === null || Math.abs(saved.sideWidths.left - left) > 0.5)) return false;
+        if (innerWidth >= 1000 && agentWidth !== null && Math.abs(saved.sideWidths.agent - agentWidth) > 0.5) return false;
+        return true;
+      }, { key: storageKey, expected: autoClosed });
+    } catch {
+      const actual = await page.evaluate((key) => {
+        const saved = JSON.parse(localStorage.getItem(key) || "null");
+        const width = (selector) => document.querySelector(selector)?.closest(".dv-groupview")?.getBoundingClientRect().width ?? null;
+        return { saved, viewport: innerWidth, left: width(".explorer-panel"), agent: width(".agent-panel") };
+      }, storageKey);
+      assert.fail(`${label}: saved layout did not settle to ${JSON.stringify(autoClosed)}: ${JSON.stringify(actual)}`);
+    }
+  }
+
   async function snapshot(name) {
     const result = await page.evaluate((key) => {
       const bounds = (selector) => {
@@ -47,14 +82,48 @@ export default async function run({ page, setViewport }) {
     return result;
   }
 
-  async function waitForSavedLayout(width, autoClosedAgent) {
-    await page.waitForFunction(({ key, width, autoClosedAgent }) => {
-      const saved = JSON.parse(localStorage.getItem(key) || "null");
-      return saved?.viewportWidth === width && saved.autoClosed.agent === autoClosedAgent;
-    }, { key: storageKey, width, autoClosedAgent });
+  async function dialogFocusableCount() {
+    return dialog.evaluate((element, selector) => {
+      return [...element.querySelectorAll(selector)].filter(
+        (item) => !item.hidden && getComputedStyle(item).display !== "none",
+      ).length;
+    }, focusable);
   }
 
-  async function checkSettings(name, close, { checkNarrow = false } = {}) {
+  async function checkFocusTrap() {
+    const count = await dialogFocusableCount();
+    assert.ok(count > 1, "settings dialog must expose focusable controls");
+    let steps = 0;
+    do {
+      await page.keyboard.press("Tab");
+      steps += 1;
+      assert.equal(
+        await dialog.evaluate((element) => element.contains(document.activeElement)),
+        true,
+        `Tab ${steps} left the settings dialog`,
+      );
+    } while (!(await closeButton.evaluate((element) => element === document.activeElement)) && steps < 60);
+    assert.equal(
+      await closeButton.evaluate((element) => element === document.activeElement),
+      true,
+      `Tab cycle did not return to the first control after ${steps} steps for ${count} initially listed focusables`,
+    );
+    assert.ok(steps >= count, `Tab cycle covered ${steps} stops for ${count} initially listed focusables`);
+    await page.keyboard.press("Shift+Tab");
+    assert.equal(
+      await dialog.evaluate((element, selector) => {
+        const items = [...element.querySelectorAll(selector)].filter(
+          (item) => !item.hidden && getComputedStyle(item).display !== "none",
+        );
+        return items[items.length - 1] === document.activeElement;
+      }, focusable),
+      true,
+      "Shift+Tab from the first control did not wrap to the last",
+    );
+  }
+
+  async function checkSettings(name, close, autoClosed, { checkNarrow = false } = {}) {
+    await waitForSettled(autoClosed, `${name} before settings`);
     const before = await snapshot(`${name}.before`);
     const overflow = () => page.evaluate(() => [document.body.style.overflow, document.documentElement.style.overflow]);
     const originalOverflow = await overflow();
@@ -64,10 +133,7 @@ export default async function run({ page, setViewport }) {
     assert.equal(await dialog.count(), 1);
     await page.waitForFunction(() => document.activeElement?.getAttribute("aria-label") === "关闭 Agent 设置");
     assert.deepEqual(await overflow(), ["hidden", "hidden"]);
-    await page.keyboard.press("Shift+Tab");
-    assert.equal(await dialog.evaluate((element) => element.contains(document.activeElement)), true);
-    await page.keyboard.press("Tab");
-    assert.equal(await closeButton.evaluate((element) => element === document.activeElement), true);
+    await checkFocusTrap();
     const open = await snapshot(`${name}.open`);
     if (checkNarrow) {
       const box = await dialog.boundingBox();
@@ -82,6 +148,7 @@ export default async function run({ page, setViewport }) {
     await dialog.waitFor({ state: "detached" });
     assert.deepEqual(await overflow(), originalOverflow);
     assert.equal(await settings.evaluate((element) => element === document.activeElement), true);
+    await waitForSettled(autoClosed, `${name} after settings`);
     const closed = await snapshot(`${name}.closed`);
     if (shots) await page.screenshot({ path: path.join(shots, `${name}-closed.png`) });
     return { name, before, open, closed };
@@ -89,45 +156,58 @@ export default async function run({ page, setViewport }) {
 
   const escape = () => page.keyboard.press("Escape");
   const closeByButton = () => closeButton.click();
+  const closeByBackdrop = () => page.locator(".agent-settings-backdrop").click({ position: { x: 5, y: 5 } });
   const results = [];
-  let initial;
-  let restored;
+  let custom;
   try {
-    await waitForSavedLayout(1440, false);
-    results.push(await checkSettings("wide", escape));
-    initial = results[0].before;
+    results.push(await checkSettings("wide", escape, { left: false, agent: false }));
+
+    const box = await agent.boundingBox();
+    await page.mouse.move(box.x, 300);
+    await page.mouse.down();
+    await page.mouse.move(1440 - 380, 300, { steps: 10 });
+    await page.mouse.up();
+    await page.waitForFunction(() => {
+      const width = document.querySelector(".agent-panel")?.getBoundingClientRect().width;
+      return width !== undefined && Math.abs(width - 380) <= 2;
+    });
+    await waitForSettled({ left: false, agent: false });
+    custom = await snapshot("custom.before");
+    assert.ok(Math.abs(custom.agent.width - 380) <= 2, `custom Agent width ${custom.agent.width}`);
+
     await setViewport(960, 760);
     await agent.waitFor({ state: "detached" });
     await nav.waitFor({ state: "detached" });
-    await waitForSavedLayout(960, true);
-    results.push(await checkSettings("narrow", closeByButton));
+    results.push(await checkSettings("narrow", closeByButton, { left: true, agent: true }));
+
     await setViewport(1440, 760);
     await nav.waitFor();
-    await waitForSavedLayout(1440, false);
-    results.push(await checkSettings("restored", escape));
-    restored = results.at(-1).before;
+    results.push(await checkSettings("restored", escape, { left: false, agent: false }));
 
     await page.getByRole("button", { name: "显示或隐藏 Coding Agent" }).click();
     await agent.waitFor({ state: "detached" });
-    results.push(await checkSettings("wide-collapsed", () => page.mouse.click(5, 5)));
+    results.push(await checkSettings("wide-collapsed", closeByBackdrop, { left: false, agent: false }));
+
     await setViewport(960, 639);
     await page.locator("#project-switcher-button").click();
     await page.getByRole("menuitem", { name: "重置布局" }).click();
     await agent.waitFor({ state: "detached" });
-    await waitForSavedLayout(960, true);
-    results.push(await checkSettings("short", closeByButton, { checkNarrow: true }));
+    results.push(await checkSettings("short", closeByButton, { left: true, agent: true }, { checkNarrow: true }));
   } finally {
     if (shots) writeFileSync(path.join(shots, "measurements.json"), JSON.stringify(measurements, null, 2) + "\n");
   }
 
   for (const { name, before, open, closed } of results) {
-    assert.equal(Boolean(before.agent), name === "wide" || name === "restored", `${name}: initial Agent presence`);
+    const expectedAgent = name === "wide" || name === "restored";
+    assert.equal(Boolean(before.agent), expectedAgent, `${name}: initial Agent presence`);
     assert.ok(before.theory?.width > 0 && before.code?.width > 0, `${name}: theory and code must render`);
     assert.deepEqual(open, before, `${name}: opening settings changed the workspace layout`);
     assert.deepEqual(closed, before, `${name}: closing settings changed the workspace layout`);
   }
+  const restored = results.find(({ name }) => name === "restored").before;
+  assert.ok(Math.abs(restored.agent.width - 380) <= 2, `restored Agent width ${restored.agent.width}`);
   for (const pane of ["theory", "code", "agent"]) {
-    assert.deepEqual(restored[pane], initial[pane], `${pane} rectangle must survive the 960→1440 resize`);
+    assert.deepEqual(restored[pane], custom[pane], `${pane} rectangle must return to the pre-960 380px layout`);
   }
-  console.log("Settings preserves workspace layout, focus, and scroll across all five cases.");
+  console.log("Settings preserves layout, focus trap, and scroll across all five cases; a 380px Agent returns after 960→1440.");
 }
