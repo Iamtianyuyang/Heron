@@ -298,7 +298,7 @@ function getLineAnchor(line: number): LineAnchor | null {
   return editorRef.value?.getLineAnchor(line) ?? null;
 }
 
-defineExpose({ getLineAnchor });
+defineExpose({ getLineAnchor, relayout: () => editorRef.value?.relayout() });
 
 watch(mode, () => {
   void nextTick(() => editorRef.value?.relayout());

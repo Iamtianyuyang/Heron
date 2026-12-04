@@ -68,6 +68,8 @@ export default async function run({ page, setViewport }) {
   }
   if (test === "crossings" || test === "all") {
     await reset(1440);
+    await toggleAgent.click();
+    await agent.waitFor();
     await setViewport(1100, 900);
     await nav.waitFor({ state: "detached" });
     assert.equal(await agent.count(), 1);
@@ -83,6 +85,8 @@ export default async function run({ page, setViewport }) {
 
     await reset(1440);
     await toggleAgent.click();
+    await agent.waitFor();
+    await toggleAgent.click();
     await agent.waitFor({ state: "detached" });
     await setViewport(1100, 900);
     await nav.waitFor({ state: "detached" });
@@ -96,6 +100,8 @@ export default async function run({ page, setViewport }) {
   if (test === "metadata" || test === "all") {
     for (const broken of ["null", "{invalid"]) {
       await reset(1440);
+      await toggleAgent.click();
+      await agent.waitFor();
       await toggleAgent.click();
       await agent.waitFor({ state: "detached" });
       await page.waitForTimeout(500);
@@ -116,9 +122,23 @@ export default async function run({ page, setViewport }) {
     await reset(960);
     await agent.waitFor({ state: "detached" });
     await nav.waitFor({ state: "detached" });
+    await toggleAgent.click();
+    await agent.waitFor();
     await setViewport(1440, 900);
     await agent.waitFor();
+    const center = await page.locator(".unified-panes").boundingBox();
+    await page.waitForTimeout(500);
+    if (center.width >= 896) {
+      assert.equal(await nav.isVisible(), true, "navigation stays visible when the split fits");
+      assert.equal((await page.locator(".unified-rail").boundingBox())?.width, 24);
+      assert.equal(await page.locator(".unified-view-switch").count(), 0);
+    } else {
+      assert.equal(await nav.isVisible(), false, "navigation yields when its width exceeds the split budget");
+      assert.ok(await page.locator(".unified-view-switch").isVisible());
+    }
+    await setViewport(1600, 900);
     await nav.waitFor();
-    console.log("reset while narrow restores both panels on widening");
+    assert.equal(await agent.isVisible(), true, "explicit Agent stays open when navigation restores");
+    console.log("explicit Agent stays open and navigation restores when the split fits");
   }
 }

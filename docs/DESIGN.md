@@ -79,16 +79,31 @@ separate from the document.
   other recent project exists. The menu closes on outside pointerdown, Tab, or
   Escape; arrow keys, Home, and End move between actions, and Escape returns
   focus to the switcher.
-- Below it, the default dock has three regions:
+- Below it, the default dock opens with project navigation and the centre; the
+  **Coding Agent** starts closed and opens from the top-bar toggle:
   - left 220px group with **项目资源** and **算法模块** as tabs;
   - centre **工作区** with the theory document and read-only source side by side
-    as two resizable panels, each with its own tab row;
-  - right 320px initially, full-height **Coding Agent**.
+    as two resizable panels, each with its own tab row.
+  A fresh or reset layout records Agent-closed explicitly; a saved layout with an
+  open Agent is restored as saved.
 - The centre owns the working surfaces: **工作区** (theory/source split),
   **算法** (a real `code/` module index), and **实验** (experiment files). Only
   one is visible at a time; the others stay cached so source scroll, selection,
   split state, theory document state, and experiment selection survive
   navigation.
+- The centre aims for 400px theory + 24px rail + 480px code. Theory can yield
+  up to 8px to keep code and the rail visible. The fresh split starts at 50/50
+  and clamps to those widths while keeping the saved ratio intact. With the
+  Agent open, the project navigation column hides when that makes both panes
+  fit. It returns with its previous tabs and width when there is room. A fresh
+  or reset layout uses the 220px navigation width; an older saved 232px width
+  can still yield at 1440 with the Agent open because it leaves less than the
+  reading budget. An explicit navigation open always wins: the column stays
+  visible and the reading area falls back to one pane until the split fits,
+  Agent closes, or navigation is closed again.
+- If the remaining centre is below 896px, it shows one pane with an accessible
+  **理论 / 代码** switch. The per-mode ratio, manual collapse, file selection,
+  and scroll are retained for when the split returns.
 - The theory path row keeps **总览**, **区域**, **关联代码**, **复核**, and
   **更多** visible at 1440 and 960. The path ellipsizes before any primary action
   clips; directory, find, AI partition, create-region, undo, and redo live in the
@@ -97,12 +112,16 @@ separate from the document.
   150px. It names the missing project-run entry instead of occupying source space
   permanently.
 - Dockview handles only the left/right dock and remembers per project width and
-  visibility. Automatically hidden panels return with their saved widths when
-  space permits, including after reloading a narrow window; panels explicitly
-  hidden by the user remain hidden. A panel manually reopened below its
-  breakpoint stays open through small resizes and reloads until the threshold
-  is crossed again. At widths below 1200px the left group closes; below 1000px the
-  Agent closes. The global navigation remains visible and uncramped.
+  visibility. The Agent starts closed on a fresh or reset layout; navigation
+  starts at 220px and remains open by default at wide widths. Reset also clears
+  the per-mode split ratio, pane collapse, and work-mode choice, so the reading
+  area returns to the expanded 50/50 split. Automatically hidden panels return
+  with their saved widths when space permits, including after reloading a narrow
+  window; panels explicitly hidden by the user remain hidden. A panel manually
+  reopened below its breakpoint stays open through small resizes and reloads
+  until the threshold is crossed again. At widths below 1200px the left group
+  closes; below 1000px an open Agent closes. The global navigation remains
+  visible and uncramped.
 - The project name is a dropdown switcher with recent projects and real actions;
   it is not plain text or a `Heron / Project` breadcrumb. Global search is a
   keyboard-first `Ctrl/Cmd+K` palette over the current project's text files.
@@ -139,11 +158,15 @@ separate from the document.
 - **Mathematical principles:** theory-document tabs, a path line, a collapsible
   heading outline, and Markdown/KaTeX rendering from `theory/`, either as the
   **文档** surface or beside source. Each document restores its own scroll
-  position. Relative Markdown links into `code/` become an explicit association
-  footer with the file and optional `#Lx-Ly` range; the footer says
-  **尚未建立关联** when no link exists and marks targets that are missing. No
-  association is inferred.
-- **Coding Agent:** persistent right panel, 320–420px wide. The Dockview tab
+  position. A single 32px footer summarizes region and link counts and the
+  current context; long labels, secondary actions, and the full region or link
+  lists open in a viewport-constrained disclosure with an accessible name and
+  count, Escape/outside dismissal, and focus return. Relative Markdown links
+  into `code/` remain explicit associations; the footer says **尚未建立关联**
+  when no link exists and marks targets that are missing. No association is
+  inferred.
+- **Coding Agent:** right panel, 320–420px wide when open; a fresh or reset
+  layout starts with it closed. The Dockview tab
   carries the panel title; the internal control header shows only the configured
   runtime, settings, clear, and hide, without a duplicate title. Settings select the runtime
   (ACP, Codex, Codex app-server, Claude, OpenCode, Kimi, or Pi) plus the program

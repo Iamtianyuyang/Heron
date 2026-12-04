@@ -123,6 +123,10 @@ function assertAnchor(link, expected, label, saved) {
 }
 
 async function checkAssociations(page, width, shot, filename) {
+  if (!(await page.locator("#doc-links-panel").count())) {
+    await page.locator('[aria-controls="doc-links-panel"]').click();
+  }
+  await page.locator("#doc-links-panel").waitFor();
   const chips = page.locator(".doc-association").filter({ has: page.locator(".doc-association-path", { hasText: "code/ddpm.py" }) });
   const expected = ["L21–L23", "L211–L214"];
   for (const range of expected) {
@@ -269,6 +273,11 @@ export default async function run({ page, setViewport, shot }) {
 
   await setViewport(1440, 900);
   await openProject(page, ms => page.waitForTimeout(ms), { stage: "first open" });
+  if (await page.locator(".agent-panel").count()) {
+    await page.getByRole("button", { name: "显示或隐藏 Coding Agent" }).click();
+    await page.locator(".agent-panel").waitFor({ state: "detached" });
+    await page.waitForTimeout(500);
+  }
   assert.match(await page.locator("#unified-code-pane").innerText(), /code\/ddpm\.py/, "the code pane is not showing code/ddpm.py");
 
   // The first DDPM source line is followed by a blank line. Read Monaco's

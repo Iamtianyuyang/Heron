@@ -52,7 +52,7 @@ The scenario creates a disposable project under `tmp/dev/` and rejects a save
 with a different project root before checking save and reload of `src/model.py`.
 
 To verify workspace proportions, keyboard resizing, navigation across the three
-main surfaces, and split restoration at 1440 and 960 CSS pixels, open a recent
+main surfaces, and split restoration at 1600 and 960 CSS pixels, open a recent
 project with source and theory files in an isolated instance, then run:
 
 ```powershell
@@ -63,11 +63,23 @@ node tests/e2e/run.mjs tests/e2e/workspace-layout.mjs
 node tests/e2e/run.mjs tests/e2e/workspace-responsive.mjs
 ```
 
-The responsive check resets the isolated layout and exercises explicit visibility,
-independent breakpoint crossings, narrow reload, and malformed metadata. To check
-project-specific visibility, configure two distinct recent projects in the
-isolated data directory and set `HERON_E2E_PROJECT_A` and `HERON_E2E_PROJECT_B`
-to their full roots before running `tests/e2e/workspace-project-layout.mjs`.
+The layout check explicitly opens the Agent after resetting. It checks sash
+and split restoration at 1600px, then verifies that both reading panes still
+fit with the Agent open at 1440px and 1280px. At 1280 it also clicks 导航 after
+the navigation yields, requires the navigation to stay visible with the
+single-pane fallback (including after reload and pane switching), then closes
+the Agent and requires the split and navigation to return. It resets a 47%
+collapsed layout at 1440 and requires a 50/50 expanded split, 220px navigation,
+and the Agent closed before and after reload. The connector scenario opens the
+footer association disclosure and verifies a visible link on a two-link fixture
+one association at a time (its theory and code endpoints are far apart), while
+the 14-link DDPM-B fixture requires at least two simultaneous paths. The
+responsive check resets the isolated layout
+and exercises explicit visibility, independent breakpoint crossings, narrow
+reload, and malformed metadata. To check project-specific visibility, configure
+two distinct recent projects in the isolated data directory and set
+`HERON_E2E_PROJECT_A` and `HERON_E2E_PROJECT_B` to their full roots before
+running `tests/e2e/workspace-project-layout.mjs`.
 
 To verify that global settings never changes the workspace layout, open the same
 kind of isolated project and run:
@@ -79,12 +91,13 @@ $env:HERON_E2E_SHOTS = 'tmp/dev/settings-shots'
 node tests/e2e/run.mjs tests/e2e/workspace-settings-layout.mjs
 ```
 
-The settings check opens and closes 设置 with Escape, the close button, and the
-backdrop at 1440 and 960 pixels, with the Agent dock auto-hidden and manually
-collapsed, and at 960x639. It asserts that the theory, code, and Agent
-rectangles and the active Dockview group are unchanged before and after, that
-focus and scroll lock are restored, and that a 960→1440 resize returns the
-theory, code, and Agent rectangles to their pre-960 values.
+The settings check dismisses 设置 with Escape, the close button, and the
+backdrop across 1440px, 1280px, 960px, and 960×639. It covers the Agent open,
+automatically hidden, and manually closed. It checks both reading panes,
+the 24px connector rail, and the 32px footer at every size. It also compares
+before, open, and after rectangles and active Dockview groups, checks focus and
+scroll lock, and verifies that 960→1440 restores the custom 380px Agent and
+the pre-960 reading-pane rectangles.
 
 To check the read-only Agent capability notes against the actual Tauri command,
 open a disposable recent project in an isolated instance and run:
@@ -140,8 +153,8 @@ project under `tmp/dev` with no registry yet. The scenario uses real mouse and
 keyboard input to select 21:1–24:1 and 211:1–214:20 in `code/ddpm.py`, then links
 each selection through Shift+F10. It checks that `theory/links.yaml` is saved
 as schema 3 with matching line counts and columns. It checks the code ranges
-and theory quote status independently before and after reload at both 1440 and
-960 CSS pixels. It also records the text Monaco returns for 1:1–3:1, where
+and theory quote status in the footer's association disclosure before and after
+reload at both 1440 and 960 CSS pixels. It also records the text Monaco returns for 1:1–3:1, where
 line 2 is blank. It writes `anchor-columns.json` and four screenshots to
 `HERON_E2E_SHOTS` without invoking backend commands directly.
 

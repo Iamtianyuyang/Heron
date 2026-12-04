@@ -6,6 +6,7 @@ export type PrimaryView = "workspace" | "algorithms" | "experiments" | "docs";
 export interface NavigationApi {
   view: Readonly<Ref<PrimaryView>>;
   algorithmId: Readonly<Ref<string | null>>;
+  readingTarget: Readonly<Ref<{ pane: "theory" | "code" } | null>>;
   navigate(view: PrimaryView): void;
   openAlgorithm(id: string): void;
   selectAlgorithm(id: string | null): void;
@@ -21,10 +22,12 @@ export const NavigationKey: InjectionKey<NavigationApi> = Symbol("navigation");
 export function createNavigation(workspace: WorkspaceApi): NavigationApi {
   const view = ref<PrimaryView>("workspace");
   const algorithmId = ref<string | null>(null);
+  const readingTarget = ref<{ pane: "theory" | "code" } | null>(null);
   const codeJump = ref<{ path: string; line: number } | null>(null);
   return {
     view: readonly(view),
     algorithmId: readonly(algorithmId),
+    readingTarget: readonly(readingTarget),
     navigate(next) {
       view.value = next;
     },
@@ -36,6 +39,7 @@ export function createNavigation(workspace: WorkspaceApi): NavigationApi {
       algorithmId.value = id;
     },
     openCode(path, line) {
+      readingTarget.value = { pane: "code" };
       workspace.selectCode(path);
       view.value = "workspace";
       if (line !== undefined && line > 0) {
@@ -47,6 +51,7 @@ export function createNavigation(workspace: WorkspaceApi): NavigationApi {
       codeJump.value = null;
     },
     openTheory(path) {
+      readingTarget.value = { pane: "theory" };
       workspace.selectTheory(path);
       view.value = "workspace";
     },

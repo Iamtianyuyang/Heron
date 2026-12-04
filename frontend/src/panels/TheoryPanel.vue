@@ -327,7 +327,8 @@ function openRegionMenuAndFocus() {
 }
 
 function onRegionMenuKeydown(event: KeyboardEvent) {
-  const buttons = regionMenuButtons();
+  const menu = event.currentTarget as HTMLElement;
+  const buttons = Array.from(menu.querySelectorAll<HTMLButtonElement>(".doc-region-menu-item, .doc-region"));
   if (buttons.length === 0) {
     return;
   }
@@ -341,7 +342,7 @@ function onRegionMenuKeydown(event: KeyboardEvent) {
     next = 0;
   } else if (event.key === "End") {
     next = buttons.length - 1;
-  } else if (event.key === "Escape") {
+  } else if (event.key === "Escape" && menu.id === "doc-region-menu") {
     regionMenuOpen.value = false;
     regionMenuTrigger.value?.focus();
     return;
@@ -1376,6 +1377,11 @@ function inEditableTarget(event: KeyboardEvent): boolean {
 }
 
 function onGlobalKeydown(event: KeyboardEvent) {
+  if (event.key === "Escape" && footerDisclosure.value) {
+    event.preventDefault();
+    closeFooterDisclosure();
+    return;
+  }
   if (!(event.ctrlKey || event.metaKey) || event.altKey) return;
   if (inEditableTarget(event)) return;
   if (event.key.toLowerCase() === "z" && event.shiftKey) {
@@ -2450,9 +2456,92 @@ async function openRegistryLink(link: TheoryLink) {
     return;
   }
   openCode(link.code.path, line);
+  closeFooterDisclosure();
 }
 
 const colorPicker = ref<string | null>(null);
+const footerDisclosure = ref<"regions" | "links" | null>(null);
+const footerPanel = ref<HTMLElement | null>(null);
+const footerTrigger = ref<HTMLElement | null>(null);
+const footerPanelStyle = ref<Record<string, string>>({});
+const linkCount = computed(() => registryLinks.value.length + associations.value.length);
+const footerContext = computed(() => {
+  if (selectedRegion.value) {
+    return selectedRegion.value.label;
+  }
+  const link = registryLinks.value[0];
+  if (link) {
+    return `${link.code.path} · ${codeLocation(link)}`;
+  }
+  const association = associations.value[0];
+  if (association) {
+    return `${association.path}${lineRangeLabel(association) ? ` · ${lineRangeLabel(association)}` : ""}`;
+  }
+  return "尚未建立关联";
+});
+
+function placeFooterDisclosure() {
+  const trigger = footerTrigger.value;
+  if (!trigger) {
+    return;
+  }
+  const rect = trigger.getBoundingClientRect();
+  const width = Math.min(560, window.innerWidth - 24);
+  const left = Math.max(12, Math.min(rect.right - width, window.innerWidth - width - 12));
+  footerPanelStyle.value = {
+    left: `${left}px`,
+    bottom: `${window.innerHeight - rect.top + 6}px`,
+    width: `${width}px`,
+    maxHeight: `min(60vh, 420px, ${Math.max(0, rect.top - 18)}px)`,
+  };
+}
+
+function closeFooterDisclosure(returnFocus = true) {
+  if (!footerDisclosure.value) {
+    return;
+  }
+  footerDisclosure.value = null;
+  colorPicker.value = null;
+  if (returnFocus) {
+    void nextTick(() => footerTrigger.value?.focus());
+  }
+}
+
+function openFooterDisclosure(kind: "regions" | "links", trigger: HTMLElement) {
+  footerTrigger.value = trigger;
+  footerDisclosure.value = kind;
+  placeFooterDisclosure();
+  void nextTick(() => footerPanel.value?.focus());
+}
+
+function toggleFooterDisclosure(kind: "regions" | "links", event: MouseEvent) {
+  if (footerDisclosure.value === kind) {
+    closeFooterDisclosure();
+    return;
+  }
+  openFooterDisclosure(kind, event.currentTarget as HTMLElement);
+}
+
+function onFooterOutside(event: PointerEvent) {
+  if (!footerDisclosure.value) {
+    return;
+  }
+  const target = event.target;
+  if (!(target instanceof Node)) {
+    return;
+  }
+  if (footerPanel.value?.contains(target) || footerTrigger.value?.contains(target)) {
+    return;
+  }
+  const focusTarget = target instanceof Element && target.closest('button, a[href], input, select, textarea, [tabindex]');
+  closeFooterDisclosure(!focusTarget && Boolean(footerPanel.value?.contains(document.activeElement)));
+}
+
+function onFooterViewportChange() {
+  if (footerDisclosure.value) {
+    placeFooterDisclosure();
+  }
+}
 const pickerRegion = computed(
   () =>
     currentRegions.value.find((region) => region.id === colorPicker.value) ??
@@ -3394,6 +3483,7 @@ function openAssociation(association: CodeAssociation) {
     return;
   }
   openCode(association.path, association.startLine);
+  closeFooterDisclosure();
 }
 
 function associationTitle(association: CodeAssociation): string {
@@ -3494,6 +3584,7 @@ onActivated(() => {
 watch(
   [() => workspace.state.project?.root, () => workspace.state.theoryPath],
   () => {
+    closeFooterDisclosure(false);
     if (reviewOpen.value) {
       resetReview();
     }
@@ -3505,6 +3596,7 @@ onActivated(() => {
   }
 });
 onDeactivated(() => {
+  closeFooterDisclosure(false);
   if (reviewOpen.value) {
     resetReview();
   }
@@ -3515,6 +3607,8 @@ onMounted(() => {
   window.addEventListener("heron-focus-region", onFocusRegion);
   window.addEventListener(THEORY_REGISTRY_SAVE, onRegistrySaveRequest);
   window.addEventListener("keydown", onGlobalKeydown);
+  window.addEventListener("pointerdown", onFooterOutside, true);
+  window.addEventListener("resize", onFooterViewportChange);
 });
 onBeforeUnmount(() => {
   projectGeneration++;
@@ -3523,6 +3617,8 @@ onBeforeUnmount(() => {
   window.removeEventListener("heron-focus-region", onFocusRegion);
   window.removeEventListener(THEORY_REGISTRY_SAVE, onRegistrySaveRequest);
   window.removeEventListener("keydown", onGlobalKeydown);
+  window.removeEventListener("pointerdown", onFooterOutside, true);
+  window.removeEventListener("resize", onFooterViewportChange);
   window.clearTimeout(findTimer);
   window.clearTimeout(scrollStoreTimer);
   clearFindHighlights();
@@ -3826,50 +3922,108 @@ onBeforeUnmount(() => {
     </div>
 
     <footer
-      v-if="(rendered || pdfBinary) && (currentRegions.length || linksError)"
-      class="doc-regions"
-      aria-label="原理区域"
+      v-if="rendered || pdfBinary"
+      class="doc-footer"
+      aria-label="原理区域与关联代码"
     >
-      <span class="doc-associations-label">原理区域</span>
-      <div v-if="currentRegions.length" class="doc-region-list">
+      <button
+        class="doc-footer-count"
+        type="button"
+        aria-haspopup="dialog"
+        aria-controls="doc-regions-panel"
+        :aria-expanded="footerDisclosure === 'regions'"
+        :aria-label="`原理区域 ${currentRegions.length} 个，打开列表与操作`"
+        @click="toggleFooterDisclosure('regions', $event)"
+      >原理区域 <span>{{ currentRegions.length }}</span></button>
+      <button
+        class="doc-footer-count"
+        type="button"
+        aria-haspopup="dialog"
+        aria-controls="doc-links-panel"
+        :aria-expanded="footerDisclosure === 'links'"
+        :aria-label="`关联代码 ${linkCount} 条，打开列表`"
+        @click="toggleFooterDisclosure('links', $event)"
+      >关联代码 <span>{{ linkCount }}</span></button>
+      <span class="doc-footer-context" :title="footerContext">{{ footerContext }}</span>
+      <button
+        v-if="currentRegions.length"
+        class="doc-region-link"
+        type="button"
+        :disabled="!canLinkCode"
+        :title="
+          selectedRegion
+            ? workspace.state.codeSelection
+              ? '把当前代码选区关联到选中区域'
+              : '先在源码中选择一段代码'
+            : workspace.state.codeSelection
+              ? '把当前代码选区关联到任一原理区域'
+              : '先在源码中选择一段代码'
+        "
+        @click="createLink"
+      >关联代码</button>
+      <button
+        v-if="linksError"
+        class="doc-footer-alert"
+        type="button"
+        :title="linksError"
+        @click="toggleFooterDisclosure('regions', $event)"
+      >关联读取失败</button>
+    </footer>
+
+    <footer
+      v-if="footerDisclosure === 'regions'"
+      id="doc-regions-panel"
+      ref="footerPanel"
+      class="doc-regions doc-footer-panel"
+      :style="footerPanelStyle"
+      role="dialog"
+      aria-modal="false"
+      aria-label="原理区域与操作"
+      tabindex="-1"
+      @keydown.esc.stop.prevent="closeFooterDisclosure()"
+    >
+      <header class="doc-footer-panel-head">
+        <h2>原理区域</h2>
+        <span class="doc-footer-panel-count">{{ currentRegions.length }} 个</span>
         <button
-          v-for="region in currentRegions"
-          :key="region.id"
-          class="doc-region"
-          :class="{
-            'is-draft': region.review === 'draft',
-            'is-active': region.id === selectedRegionId,
-          }"
+          class="doc-footer-panel-close"
           type="button"
-          :title="regionTitle(region)"
-          @click="openRegion(region)"
-        >
-          <span
+          aria-label="关闭原理区域列表"
+          @click="closeFooterDisclosure()"
+        >×</button>
+      </header>
+      <span v-if="!currentRegions.length" class="doc-association-empty">
+        还没有原理区域；在正文中选中文字后可建立区域。
+      </span>
+      <div v-if="currentRegions.length" class="doc-region-list" @keydown="onRegionMenuKeydown">
+        <div v-for="region in currentRegions" :key="region.id" class="doc-region-row">
+          <button
             class="doc-region-tone"
             :class="`tone-${regionTone(region.id, region.color)}`"
-            role="button"
-            tabindex="0"
+            type="button"
             :aria-label="`更改区域颜色：${region.label}`"
-            :title="'更改区域颜色'"
-            @click.stop.prevent="
-              colorPicker = colorPicker === region.id ? null : region.id
-            "
-            @keydown.enter.stop.prevent="
-              colorPicker = colorPicker === region.id ? null : region.id
-            "
-            @keydown.space.stop.prevent="
-              colorPicker = colorPicker === region.id ? null : region.id
-            "
+            title="更改区域颜色"
+            @click="colorPicker = colorPicker === region.id ? null : region.id"
           />
-          <span class="doc-region-kind">{{
-            regionKindLabel(region.kind)
-          }}</span>
-          <span class="doc-region-label">{{ region.label }}</span>
-          <span v-if="regionLinks(region).length" class="doc-region-count">
-            {{ regionLinks(region).length }} 处代码
-          </span>
-          <span v-else class="doc-region-unbound">未绑定</span>
-        </button>
+          <button
+            class="doc-region"
+            :class="{
+              'is-draft': region.review === 'draft',
+              'is-active': region.id === selectedRegionId,
+            }"
+            type="button"
+            :title="regionTitle(region)"
+            :aria-pressed="region.id === selectedRegionId"
+            @click="openRegion(region)"
+          >
+            <span class="doc-region-kind">{{ regionKindLabel(region.kind) }}</span>
+            <span class="doc-region-label">{{ region.label }}</span>
+            <span v-if="regionLinks(region).length" class="doc-region-count">
+              {{ regionLinks(region).length }} 处代码
+            </span>
+            <span v-else class="doc-region-unbound">未绑定</span>
+          </button>
+        </div>
       </div>
       <div
         v-if="pickerRegion"
@@ -4213,11 +4367,27 @@ onBeforeUnmount(() => {
     </footer>
 
     <footer
-      v-if="rendered || pdfBinary"
-      class="doc-associations"
-      aria-label="理论到代码的关联"
+      v-if="footerDisclosure === 'links'"
+      id="doc-links-panel"
+      ref="footerPanel"
+      class="doc-associations doc-footer-panel"
+      :style="footerPanelStyle"
+      role="dialog"
+      aria-modal="false"
+      aria-label="关联代码列表"
+      tabindex="-1"
+      @keydown.esc.stop.prevent="closeFooterDisclosure()"
     >
-      <span class="doc-associations-label">关联代码</span>
+      <header class="doc-footer-panel-head">
+        <h2>关联代码</h2>
+        <span class="doc-footer-panel-count">{{ linkCount }} 条</span>
+        <button
+          class="doc-footer-panel-close"
+          type="button"
+          aria-label="关闭关联代码列表"
+          @click="closeFooterDisclosure()"
+        >×</button>
+      </header>
       <div
         v-if="associations.length || registryLinks.length"
         class="doc-association-list"
@@ -5192,6 +5362,162 @@ onBeforeUnmount(() => {
 .doc-region-link:disabled {
   opacity: 0.45;
   cursor: default;
+}
+
+.doc-footer {
+  flex: none;
+  height: 32px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 10px;
+  overflow: hidden;
+  border-top: 1px solid var(--line);
+  background: var(--canvas);
+}
+
+.doc-footer-count {
+  flex: none;
+  height: 22px;
+  padding: 0 6px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--shell);
+  color: var(--body);
+  font: 11px var(--sans);
+  cursor: pointer;
+}
+
+.doc-footer-count span {
+  margin-left: 3px;
+  font-family: var(--mono);
+}
+
+.doc-footer-count:hover,
+.doc-footer-count:focus-visible {
+  border-color: var(--accent-line);
+  color: var(--accent);
+}
+
+.doc-footer-context {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.3;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.doc-footer-alert {
+  flex: none;
+  height: 23px;
+  padding: 0 8px;
+  border: 1px solid var(--danger);
+  border-radius: 4px;
+  background: var(--danger-soft);
+  color: var(--danger);
+  font: 10.5px var(--sans);
+  cursor: pointer;
+}
+
+.doc-footer-panel {
+  position: fixed;
+  z-index: 60;
+  display: block;
+  box-sizing: border-box;
+  overflow: auto;
+  padding: 6px 10px 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  background: var(--canvas);
+  box-shadow: 0 16px 44px rgb(20 32 38 / 22%);
+}
+
+.doc-footer-panel-head {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: -6px -10px 8px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--line);
+  background: var(--canvas);
+}
+
+.doc-footer-panel-head h2 {
+  margin: 0;
+  color: var(--ink);
+  font-size: 12.5px;
+  font-weight: 650;
+}
+
+.doc-footer-panel-count {
+  color: var(--muted);
+  font: 10px var(--mono);
+}
+
+.doc-footer-panel-close {
+  width: 22px;
+  height: 22px;
+  margin-left: auto;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--muted);
+  font: 17px/1 var(--sans);
+  cursor: pointer;
+}
+
+.doc-footer-panel-close:hover,
+.doc-footer-panel-close:focus-visible {
+  background: var(--shell);
+  color: var(--accent);
+}
+
+.doc-footer-panel .doc-region-list,
+.doc-footer-panel .doc-association-list {
+  flex-wrap: wrap;
+  overflow: visible;
+}
+
+.doc-region-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+}
+
+.doc-region-row .doc-region-tone {
+  border: 0;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+}
+
+.doc-footer-panel .doc-region {
+  flex: 1;
+  min-width: 0;
+  height: auto;
+  min-height: 23px;
+  white-space: normal;
+  text-align: left;
+}
+
+.doc-footer-panel .doc-region-label {
+  overflow-wrap: anywhere;
+}
+
+.doc-footer-panel .doc-region-link {
+  margin: 6px 6px 0 0;
+}
+
+.doc-footer-panel .doc-color-picker {
+  margin-top: 6px;
 }
 
 .region-card {
