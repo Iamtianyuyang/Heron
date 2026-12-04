@@ -39,9 +39,9 @@ monaco.editor.defineTheme("heron-light", {
     "editorWidget.border": "#e3ebec",
     "editorIndentGuide.background1": "#eef2f3",
     "editorIndentGuide.activeBackground1": "#d5e1e4",
-    "scrollbarSlider.background": "#c3d1d455",
-    "scrollbarSlider.hoverBackground": "#aebfc480",
-    "scrollbarSlider.activeBackground": "#8fa4aa80",
+    "scrollbarSlider.background": "#73868d",
+    "scrollbarSlider.hoverBackground": "#64787f",
+    "scrollbarSlider.activeBackground": "#53676e",
   },
 });
 

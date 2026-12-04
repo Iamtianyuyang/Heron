@@ -197,7 +197,6 @@ function createDefaultLayout() {
     minimumWidth: 420,
   });
   openLeft();
-  openAgent();
   dockApi.getPanel("center")?.api.setActive();
 }
 

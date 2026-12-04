@@ -68,6 +68,8 @@ export default async function run({ page, setViewport }) {
   }
   if (test === "crossings" || test === "all") {
     await reset(1440);
+    await toggleAgent.click();
+    await agent.waitFor();
     await setViewport(1100, 900);
     await nav.waitFor({ state: "detached" });
     assert.equal(await agent.count(), 1);
@@ -83,6 +85,8 @@ export default async function run({ page, setViewport }) {
 
     await reset(1440);
     await toggleAgent.click();
+    await agent.waitFor();
+    await toggleAgent.click();
     await agent.waitFor({ state: "detached" });
     await setViewport(1100, 900);
     await nav.waitFor({ state: "detached" });
@@ -96,6 +100,8 @@ export default async function run({ page, setViewport }) {
   if (test === "metadata" || test === "all") {
     for (const broken of ["null", "{invalid"]) {
       await reset(1440);
+      await toggleAgent.click();
+      await agent.waitFor();
       await toggleAgent.click();
       await agent.waitFor({ state: "detached" });
       await page.waitForTimeout(500);
@@ -116,9 +122,11 @@ export default async function run({ page, setViewport }) {
     await reset(960);
     await agent.waitFor({ state: "detached" });
     await nav.waitFor({ state: "detached" });
+    await toggleAgent.click();
+    await agent.waitFor();
     await setViewport(1440, 900);
     await agent.waitFor();
     await nav.waitFor();
-    console.log("reset while narrow restores both panels on widening");
+    console.log("explicit Agent stays open and navigation restores on widening");
   }
 }

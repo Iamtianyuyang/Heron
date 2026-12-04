@@ -25,8 +25,8 @@ export default async function run({ page, setViewport }) {
   await workspace.waitFor();
   await page.locator("#project-switcher-button").click();
   await page.getByRole("menuitem", { name: "重置布局" }).click();
+  await page.waitForTimeout(500);
   await page.locator('.unified-panes [role="separator"]').dblclick();
-  await page.waitForFunction(() => document.querySelector(".agent-panel")?.getBoundingClientRect().width === 320);
 
   const storageKey = await page.locator(".project-switcher-path").evaluate(
     (element) => `heron.workspace.layout.v5:project:${encodeURIComponent(element.textContent)}:responsive`,
@@ -71,6 +71,8 @@ export default async function run({ page, setViewport }) {
       };
       return {
         viewport: { width: innerWidth, height: innerHeight },
+        center: bounds(".unified-panes"),
+        switch: bounds(".unified-view-switch"),
         theory: bounds("#unified-theory-pane"),
         code: bounds("#unified-code-pane"),
         agent: bounds(".agent-panel"),
@@ -160,6 +162,8 @@ export default async function run({ page, setViewport }) {
   const results = [];
   let custom;
   try {
+    await page.getByRole("button", { name: "显示或隐藏 Coding Agent" }).click();
+    await page.waitForFunction(() => document.querySelector(".agent-panel")?.getBoundingClientRect().width === 320);
     results.push(await checkSettings("wide", escape, { left: false, agent: false }));
 
     const box = await agent.boundingBox();
@@ -192,7 +196,7 @@ export default async function run({ page, setViewport }) {
     await page.locator("#project-switcher-button").click();
     await page.getByRole("menuitem", { name: "重置布局" }).click();
     await agent.waitFor({ state: "detached" });
-    results.push(await checkSettings("short", closeByButton, { left: true, agent: true }, { checkNarrow: true }));
+    results.push(await checkSettings("short", closeByButton, { left: true, agent: false }, { checkNarrow: true }));
   } finally {
     if (shots) writeFileSync(path.join(shots, "measurements.json"), JSON.stringify(measurements, null, 2) + "\n");
   }
@@ -200,7 +204,14 @@ export default async function run({ page, setViewport }) {
   for (const { name, before, open, closed } of results) {
     const expectedAgent = name === "wide" || name === "restored";
     assert.equal(Boolean(before.agent), expectedAgent, `${name}: initial Agent presence`);
-    assert.ok(before.theory?.width > 0 && before.code?.width > 0, `${name}: theory and code must render`);
+    if (before.center.width >= 904) {
+      assert.ok(before.theory.width >= 400 && before.code.width >= 480, `${name}: both reading panes must fit`);
+      assert.equal(before.switch, null, `${name}: no single-pane switch in split mode`);
+    } else {
+      assert.ok(before.switch?.width > 0, `${name}: single-pane switch must render`);
+      assert.equal(before.theory.width + before.code.width, before.center.width, `${name}: the selected pane fills the center`);
+      assert.equal(Math.min(before.theory.width, before.code.width), 0, `${name}: only one pane is visible`);
+    }
     assert.deepEqual(open, before, `${name}: opening settings changed the workspace layout`);
     assert.deepEqual(closed, before, `${name}: closing settings changed the workspace layout`);
   }

@@ -148,6 +148,26 @@ first-use hint explains drag, edge-collapse, and toolbar restore; it is
 dismissible, stored under `heron.unified-workspace-hint`, and can be reopened with the
 toolbar help button.
 
+The split is decided from the measured centre width, not the window width. Both
+panes stay visible only while the centre fits the 400px theory and 480px code
+targets plus the 24px rail; the displayed ratio is clamped to those minima
+without overwriting the saved per-mode ratio. Below that budget the workspace
+shows one pane with an accessible **理论 / 代码** switch, and it moves focus to
+that switch if the splitter was focused. Opening a code link or a region from the
+visible pane selects the other pane in fallback without changing the saved work
+mode; the switch remains the explicit control. The hidden pane stays mounted, so
+its file selection and scroll survive switching, resize, and reload. Manual
+collapse is not overwritten by the fallback and resumes when the split returns.
+
+The theory footer is one 32px in-flow row with region and link counts plus the
+current context. Region selection, long labels, secondary actions, and the full
+region or link lists open in a viewport-constrained disclosure with an accessible
+name and count; Escape or an outside pointerdown closes it and returns focus to
+the count button. The disclosure is positioned above the footer, never over the
+reading column while it is closed. The read-only Monaco editor keeps native
+horizontal scrolling when source lines overflow; the visible slider uses the
+`heron-light` theme's darker scrollbar colours.
+
 The rail is the only channel for lines. `connectorGeometry.ts` picks the region
 fragment nearest the theory viewport center and anchors it in the theory pane's
 20px right gutter (a fragment that already reaches the gutter keeps its own

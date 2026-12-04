@@ -77,19 +77,15 @@ function expectUnchanged(api: DockviewApi, before: unknown, activePanel: unknown
 }
 
 it.each([
-  { width: 960, automatic: true },
-  { width: 1440, automatic: false },
-])("opens and closes settings with the Agent hidden at $width px", async ({ width, automatic }) => {
+  { width: 960 },
+  { width: 1440 },
+])("opens and closes settings with the Agent hidden at $width px", async ({ width }) => {
   const { wrapper, api, responsiveKey } = await mountWorkspace(width);
-  if (!automatic) {
-    wrapper.vm.toggleAgent();
-    await vi.advanceTimersByTimeAsync(700);
-  }
   expect(api.getPanel("agent")).toBeUndefined();
   const before = api.toJSON();
   const activePanel = api.activePanel;
   const responsive = savedResponsive(responsiveKey);
-  expect(responsive.autoClosed.agent).toBe(automatic);
+  expect(responsive.autoClosed.agent).toBe(false);
   const addPanel = vi.spyOn(api, "addPanel");
   const removePanel = vi.spyOn(api, "removePanel");
 
@@ -104,8 +100,24 @@ it.each([
   unmount = undefined;
 });
 
+it("starts and resets a fresh layout with the Agent closed and project navigation open", async () => {
+  const { wrapper, api } = await mountWorkspace(1440);
+  expect(api.getPanel("agent")).toBeUndefined();
+  expect(api.getPanel("resources")).toBeDefined();
+  wrapper.vm.toggleAgent();
+  await vi.advanceTimersByTimeAsync(700);
+  expect(api.getPanel("agent")).toBeDefined();
+  wrapper.vm.resetLayout();
+  await vi.advanceTimersByTimeAsync(700);
+  expect(api.getPanel("agent")).toBeUndefined();
+  expect(api.getPanel("resources")).toBeDefined();
+});
+
 it("keeps an open Agent dock, layout, and responsive metadata at 1440 px", async () => {
   const { wrapper, api, responsiveKey } = await mountWorkspace(1440);
+  expect(api.getPanel("agent")).toBeUndefined();
+  wrapper.vm.toggleAgent();
+  await vi.advanceTimersByTimeAsync(700);
   expect(api.getPanel("agent")).toBeDefined();
   const before = api.toJSON();
   const activePanel = api.activePanel;

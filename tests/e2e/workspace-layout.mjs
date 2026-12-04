@@ -10,7 +10,7 @@ export default async function run({ page, setViewport, shot }) {
   await workspace.waitFor();
   const shots = process.env.HERON_E2E_SHOTS;
   if (shots) mkdirSync(shots, { recursive: true });
-  await setViewport(1440, 900);
+  await setViewport(1600, 900);
   await page.waitForTimeout(500);
   const navToggle = page.getByRole("button", { name: "显示或隐藏项目导航" });
   const agentToggle = page.getByRole("button", { name: "显示或隐藏 Coding Agent" });
@@ -20,16 +20,19 @@ export default async function run({ page, setViewport, shot }) {
   await page.locator("#project-switcher-button").click();
   await page.getByRole("menuitem", { name: "重置布局" }).click();
   await page.waitForTimeout(500);
+  if (!(await page.locator(".agent-panel").count())) await agentToggle.click();
+  if (!(await page.locator(".explorer-panel").count())) await navToggle.click();
+  await page.waitForTimeout(500);
   const initialDivider = page.locator('.unified-panes [role="separator"]');
   await initialDivider.dblclick();
-  assert.equal(await initialDivider.getAttribute("aria-valuenow"), "55");
+  assert.equal(await initialDivider.getAttribute("aria-valuenow"), "50");
   const agent = page.locator(".agent-panel");
   const explorer = page.locator(".explorer-panel");
   const initial = await agent.boundingBox();
   const initialLeft = await explorer.boundingBox();
   assert.ok(initial && Math.abs(initial.width - 320) <= 2, `default agent width ${initial?.width}`);
   assert.ok(initialLeft && Math.abs(initialLeft.width - 232) <= 2, `default navigation width ${initialLeft?.width}`);
-  if (shots) await shot(`${shots}/default-1440.png`);
+  if (shots) await shot(`${shots}/default-1600.png`);
   const x = initial.x;
   await page.mouse.move(x, 300);
   await page.mouse.down();
@@ -46,13 +49,13 @@ export default async function run({ page, setViewport, shot }) {
   const customLeft = await explorer.boundingBox();
   assert.ok(custom && custom.width > initial.width + 20, "agent dock must resize by dragging its divider");
   assert.ok(customLeft && customLeft.width < initialLeft.width - 5, "navigation dock must resize by dragging its divider");
-  if (shots) await shot(`${shots}/custom-before-1440.png`);
+  if (shots) await shot(`${shots}/custom-before-1600.png`);
 
   await setViewport(960, 900);
   await page.locator(".agent-panel").waitFor({ state: "detached" });
   await page.locator(".explorer-panel").waitFor({ state: "detached" });
   if (shots) await shot(`${shots}/auto-hidden-960.png`);
-  await setViewport(1440, 900);
+  await setViewport(1600, 900);
   await agent.waitFor();
   await page.locator(".explorer-panel").waitFor();
   await page.waitForTimeout(400);
@@ -60,14 +63,14 @@ export default async function run({ page, setViewport, shot }) {
   const restoredLeft = await explorer.boundingBox();
   assert.ok(restored && Math.abs(restored.width - custom.width) <= 2, `agent width: ${custom.width} -> ${restored?.width}`);
   assert.ok(restoredLeft && Math.abs(restoredLeft.width - customLeft.width) <= 2, `navigation width: ${customLeft.width} -> ${restoredLeft?.width}`);
-  if (shots) await shot(`${shots}/custom-after-1440.png`);
+  if (shots) await shot(`${shots}/custom-after-1600.png`);
 
   await setViewport(960, 900);
   await page.locator(".agent-panel").waitFor({ state: "detached" });
   await page.waitForTimeout(400);
   await page.reload();
   await workspace.waitFor();
-  await setViewport(1440, 900);
+  await setViewport(1600, 900);
   await agent.waitFor({ timeout: 10000 });
   await page.locator(".explorer-panel").waitFor({ timeout: 10000 });
   await page.waitForTimeout(400);
@@ -75,7 +78,7 @@ export default async function run({ page, setViewport, shot }) {
   const reloadedLeft = await explorer.boundingBox();
   assert.ok(reloaded && Math.abs(reloaded.width - custom.width) <= 2, `reloaded agent width: ${custom.width} -> ${reloaded?.width}`);
   assert.ok(reloadedLeft && Math.abs(reloadedLeft.width - customLeft.width) <= 2, `reloaded navigation width: ${customLeft.width} -> ${reloadedLeft?.width}`);
-  if (shots) await shot(`${shots}/reloaded-1440.png`);
+  if (shots) await shot(`${shots}/reloaded-1600.png`);
 
   await agentToggle.click();
   await navToggle.click();
@@ -85,7 +88,7 @@ export default async function run({ page, setViewport, shot }) {
   await page.waitForTimeout(400);
   await page.reload();
   await workspace.waitFor();
-  await setViewport(1440, 900);
+  await setViewport(1600, 900);
   await page.waitForTimeout(400);
   assert.equal(await agent.count(), 0, "a manually hidden agent must stay hidden");
   assert.equal(await explorer.count(), 0, "a manually hidden navigation panel must stay hidden");
@@ -95,9 +98,8 @@ export default async function run({ page, setViewport, shot }) {
   await explorer.waitFor();
 
   const divider = page.locator('.unified-panes [role="separator"]');
-  await divider.focus();
   const before = Number(await divider.getAttribute("aria-valuenow"));
-  await page.keyboard.press("ArrowLeft");
+  await divider.press("ArrowLeft");
   const changed = Number(await divider.getAttribute("aria-valuenow"));
   assert.equal(changed, before - 3);
   await page.reload();

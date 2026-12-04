@@ -571,3 +571,44 @@ it("shows the scope of accepted partition drafts in the existing draft strip", a
   expect(wrapper.get(".doc-partitions").text()).toContain("整篇文档");
   expect(wrapper.get(".doc-partitions").text()).toContain("目标段");
 });
+
+it("keeps many regions and links in one compact footer disclosure", async () => {
+  const regions = Array.from({ length: 8 }, (_, index) => ({
+    ...region(),
+    id: `reg_${index}`,
+    label: `Long region label ${index} that must stay readable in the disclosure`,
+  }));
+  const links = Array.from({ length: 14 }, (_, index) => ({
+    ...link(),
+    id: `lnk_${index}`,
+    regionId: regions[index % regions.length].id,
+    code: { ...link().code, start: index + 1, end: index + 2, hash: `sha256:${index}` },
+  }));
+  const view = { ...makeView(), file: { ...makeView().file, regions, links } };
+  const { wrapper } = mountPanel({ view });
+  await flushPromises();
+
+  const footer = wrapper.get(".doc-footer");
+  expect(footer.text()).toContain("原理区域");
+  expect(footer.text()).toContain("8");
+  expect(footer.text()).toContain("关联代码");
+  expect(footer.text()).toContain("14");
+  expect(wrapper.find(".doc-region").exists()).toBe(false);
+  expect(wrapper.find(".doc-association").exists()).toBe(false);
+
+  await wrapper.get('[aria-label="原理区域 8 个，打开列表与操作"]').trigger("click");
+  await nextTick();
+  const panel = wrapper.get("#doc-regions-panel");
+  expect(panel.attributes("role")).toBe("dialog");
+  expect(panel.attributes("aria-modal")).toBe("false");
+  expect(panel.findAll(".doc-region")).toHaveLength(8);
+  expect(panel.text()).toContain("Long region label 7 that must stay readable in the disclosure");
+  expect(document.activeElement).toBe(panel.element);
+
+  window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+  await nextTick();
+  expect(wrapper.find("#doc-regions-panel").exists()).toBe(false);
+  expect(document.activeElement).toBe(
+    wrapper.get('[aria-label="原理区域 8 个，打开列表与操作"]').element,
+  );
+});

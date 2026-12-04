@@ -12,7 +12,10 @@ vi.mock("../../panels/SourcePanel.vue", () => ({
 }));
 vi.mock("../../panels/TheoryPanel.vue", () => ({ default: { render: () => null } }));
 enableAutoUnmount(afterEach);
-afterEach(() => localStorage.clear());
+afterEach(() => {
+  localStorage.clear();
+  vi.unstubAllGlobals();
+});
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -44,44 +47,130 @@ it("restores the resized split and keyboard focus after collapsing", async () =>
   const wrapper = mountWorkspace();
   const selector = '[role="separator"]';
   await wrapper.get(selector).trigger("keydown", { key: "ArrowLeft" });
-  expect(wrapper.get(selector).attributes("aria-valuenow")).toBe("52");
+  expect(wrapper.get(selector).attributes("aria-valuenow")).toBe("47");
   await wrapper.get(selector).trigger("keydown", { key: "End" });
   const restore = wrapper.get('button[aria-label="展开代码窗格"]');
   expect(document.activeElement).toBe(restore.element);
   expect(localStorage.getItem("heron.collapse:fixture:theory")).toBe("right");
   await restore.trigger("click");
   expect(document.activeElement).toBe(wrapper.get(selector).element);
-  expect(wrapper.get(selector).attributes("aria-valuenow")).toBe("52");
+  expect(wrapper.get(selector).attributes("aria-valuenow")).toBe("47");
+});
+
+it("uses a single readable pane and its switch when the measured center is too narrow", async () => {
+  let notify!: (entries: { target: Element; contentRect: { width: number } }[]) => void;
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      constructor(callback: typeof notify) {
+        notify = callback;
+      }
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  );
+  const wrapper = mountWorkspace();
+  const panes = wrapper.get(".unified-panes").element;
+  Object.defineProperty(panes, "clientWidth", { value: 888, configurable: true });
+  notify([{ target: panes, contentRect: { width: 888 } }]);
+  await nextTick();
+  expect(wrapper.find(".unified-view-switch").exists()).toBe(true);
+  expect(wrapper.get("#unified-theory-pane").isVisible()).toBe(true);
+  expect(wrapper.get("#unified-code-pane").isVisible()).toBe(false);
+
+  await wrapper.get('.unified-view-switch button:nth-child(2)').trigger("click");
+  expect(wrapper.get("#unified-code-pane").isVisible()).toBe(true);
+  expect(wrapper.get("#unified-theory-pane").isVisible()).toBe(false);
+  expect(
+    wrapper.get('.unified-view-switch button:nth-child(2)').attributes("aria-pressed"),
+  ).toBe("true");
+  await wrapper.get('.unified-view-switch button:nth-child(1)').trigger("click");
+  expect(wrapper.get("#unified-theory-pane").isVisible()).toBe(true);
+
+  notify([{ target: panes, contentRect: { width: 960 } }]);
+  await nextTick();
+  expect(wrapper.find(".unified-view-switch").exists()).toBe(false);
+  expect(wrapper.get("#unified-theory-pane").isVisible()).toBe(true);
+  expect(wrapper.get("#unified-code-pane").isVisible()).toBe(true);
+  expect(wrapper.get('[role="separator"]').attributes("aria-valuenow")).toBe("49");
+});
+
+it("keeps keyboard focus on a visible pane control when the center becomes constrained", async () => {
+  let notify!: (entries: { target: Element; contentRect: { width: number } }[]) => void;
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      constructor(callback: typeof notify) {
+        notify = callback;
+      }
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  );
+  const wrapper = mountWorkspace();
+  const panes = wrapper.get(".unified-panes").element;
+  Object.defineProperty(panes, "clientWidth", { value: 960, configurable: true });
+  notify([{ target: panes, contentRect: { width: 960 } }]);
+  await nextTick();
+  (wrapper.get('[role="separator"]').element as HTMLElement).focus();
+  notify([{ target: panes, contentRect: { width: 888 } }]);
+  await nextTick();
+  await nextTick();
+  expect(document.activeElement).toBe(
+    wrapper.get('.unified-view-switch button:nth-child(1)').element,
+  );
+  notify([{ target: panes, contentRect: { width: 960 } }]);
+  await nextTick();
+  await nextTick();
+  expect(document.activeElement).toBe(wrapper.get('[role="separator"]').element);
+
+  const focusedCode = document.createElement("button");
+  wrapper.get("#unified-code-pane").element.appendChild(focusedCode);
+  focusedCode.focus();
+  notify([{ target: panes, contentRect: { width: 888 } }]);
+  await nextTick();
+  expect(wrapper.get("#unified-code-pane").isVisible()).toBe(true);
+  expect(document.activeElement).toBe(focusedCode);
+  expect(localStorage.getItem("heron.workmode:fixture")).toBeNull();
+
+  window.dispatchEvent(new Event("heron-focus-region"));
+  await nextTick();
+  await nextTick();
+  expect(wrapper.get("#unified-theory-pane").isVisible()).toBe(true);
+  expect(document.activeElement).toBe(wrapper.get('[aria-label="显示理论文档"]').element);
+  expect(localStorage.getItem("heron.workmode:fixture")).toBeNull();
 });
 
 it("collapses the theory pane on Enter and resets the split on double click", async () => {
   const wrapper = mountWorkspace();
   const selector = '[role="separator"]';
   await wrapper.get(selector).trigger("keydown", { key: "ArrowLeft" });
-  expect(wrapper.get(selector).attributes("aria-valuenow")).toBe("52");
+  expect(wrapper.get(selector).attributes("aria-valuenow")).toBe("47");
   await wrapper.get(selector).trigger("dblclick");
-  expect(wrapper.get(selector).attributes("aria-valuenow")).toBe("55");
+  expect(wrapper.get(selector).attributes("aria-valuenow")).toBe("50");
   await wrapper.get(selector).trigger("keydown", { key: "Enter" });
   const restore = wrapper.get('button[aria-label="展开理论窗格"]');
   await restore.trigger("click");
-  expect(wrapper.get(selector).attributes("aria-valuenow")).toBe("55");
+  expect(wrapper.get(selector).attributes("aria-valuenow")).toBe("50");
 });
 
 it("can reverse an edge drag before release and restores the last expanded width", async () => {
   const wrapper = mountWorkspace();
   const panes = wrapper.get(".unified-panes").element;
-  vi.spyOn(panes, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 100, 100));
+  vi.spyOn(panes, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 2000, 100));
   const divider = wrapper.get('[role="separator"]');
   Object.defineProperty(divider.element, "setPointerCapture", { value: vi.fn() });
   const pointerId = 1;
   await divider.trigger("pointerdown", { pointerId, button: 0 });
-  await divider.trigger("pointermove", { pointerId, clientX: 98 });
+  await divider.trigger("pointermove", { pointerId, clientX: 1960 });
   expect(divider.attributes("aria-valuenow")).toBe("90");
-  await divider.trigger("pointermove", { pointerId, clientX: 75 });
+  await divider.trigger("pointermove", { pointerId, clientX: 1494 });
   await divider.trigger("pointerup", { pointerId });
   expect(divider.attributes("aria-valuenow")).toBe("75");
   await divider.trigger("pointerdown", { pointerId, button: 0 });
-  await divider.trigger("pointermove", { pointerId, clientX: 98 });
+  await divider.trigger("pointermove", { pointerId, clientX: 1960 });
   await divider.trigger("pointerup", { pointerId });
   await wrapper.get('button[aria-label="展开代码窗格"]').trigger("click");
   expect(wrapper.get('[role="separator"]').attributes("aria-valuenow")).toBe("75");

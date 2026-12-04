@@ -66,7 +66,7 @@ async function dragCodeScrollbar(page, sleep, target) {
     ? track.y + track.height - slider.height / 2
     : target === "top"
       ? track.y + slider.height / 2
-      : track.y + 100 + slider.height / 2;
+      : track.y + track.height * 0.08 + slider.height / 2;
   await page.mouse.move(x, from);
   await page.mouse.down();
   await page.mouse.move(x, to, { steps: 14 });
