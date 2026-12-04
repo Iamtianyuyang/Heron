@@ -29,6 +29,9 @@ jobs:
 
       - run: npm ci
 
+      - name: Production dependency audit
+        run: npm audit --omit=dev --audit-level=high
+
       - uses: actions/setup-go@v5
         with:
           go-version: ${{ env.GO_VERSION }}
