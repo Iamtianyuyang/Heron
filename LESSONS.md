@@ -234,3 +234,11 @@ This file records corrections that changed how work is done here. Read it before
 **Why:** A layout can pass at the initial width and fail after resizing without changing a test's exit code.
 
 **Evidence:** The 2026-12-03 audit found that `tests/e2e/issue9-registry-race.mjs` asserted the conflict message's dimensions at 1440 CSS pixels. At 960 it only took a screenshot. A passing script does not establish that the narrow message met the same requirements.
+
+## A global dialog must not depend on an optional panel
+
+**Rule:** Mount global dialogs and their state ownership at the workspace root, not inside a dock panel that can be hidden. Opening or closing a global dialog must never change dock visibility or side widths.
+
+**Why:** A dialog mounted inside an optional panel disappears when that panel is hidden, so callers reopen the panel to show it. That turns a global action into a layout mutation: panels resize, auto-hide state is cleared, and viewport round trips change persisted widths.
+
+**Evidence:** Issue #29: on 2026-12-04 clicking 设置 at 960x760 opened the Agent dock, shrank theory/code from 514.8/421.2 to 338.8/277.2 px, and a 960->1440 round trip changed the Agent width from 320 to 420 px. The dialog now mounts in WorkspaceView outside Dockview, and workspace-settings-layout.mjs asserts no rectangle or active panel changes.

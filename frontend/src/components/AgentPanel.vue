@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, inject, nextTick, ref, watch } from "vue";
+import { computed, inject, nextTick, ref, watch } from "vue";
 import { AgentSessionKey } from "../composables/useAgentSession";
 import { WorkspaceKey } from "../composables/useWorkspace";
 import AgentConfirmation from "./agent/AgentConfirmation.vue";
@@ -7,10 +7,6 @@ import AgentContextBar from "./agent/AgentContextBar.vue";
 import AgentConversation from "./agent/AgentConversation.vue";
 import AgentMessage from "./agent/AgentMessage.vue";
 import AgentPromptInput from "./agent/AgentPromptInput.vue";
-
-const AgentSettingsDialog = defineAsyncComponent(
-  () => import("./AgentSettingsDialog.vue"),
-);
 
 const emit = defineEmits<{ hide: [] }>();
 
@@ -333,8 +329,6 @@ watch(
       @open-settings="agent.openSettings"
       @update-permission="agent.setPermission"
     />
-
-    <AgentSettingsDialog v-if="state.settingsOpen" />
   </div>
 </template>
 
