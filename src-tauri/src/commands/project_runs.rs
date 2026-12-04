@@ -727,6 +727,21 @@ validation:
         }
     }
 
+    // The terminal run status is persisted before the worker's cleanup drop
+    // releases the project marker, so a test that observes the status must wait
+    // for the marker instead of asserting on it immediately.
+    #[cfg(unix)]
+    fn wait_for_marker_removal(data: &Path, root: &Path) {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while pending_marker(data, root).exists() {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "pending run marker was not removed"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(25));
+        }
+    }
+
     #[test]
     fn starts_and_exposes_a_project_run() {
         let (projects, data) = fixture();
@@ -1041,7 +1056,7 @@ validation:
         let finished = wait(&state, &run.id);
         fs::set_permissions(&root, fs::Permissions::from_mode(0o755)).unwrap();
         assert_eq!(finished.status, "succeeded", "{:?}", finished.error);
-        assert!(!pending_marker(data.path(), &root).exists());
+        wait_for_marker_removal(data.path(), &root);
         state.close_project().unwrap();
     }
 

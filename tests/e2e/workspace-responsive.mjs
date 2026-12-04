@@ -23,8 +23,12 @@ export default async function run({ page, setViewport }) {
     await setViewport(960, 900);
     await agent.waitFor({ state: "detached" });
     await page.getByRole("button", { name: "设置", exact: true }).click();
-    await agent.waitFor();
-    await page.getByRole("button", { name: "关闭 Agent 设置" }).click();
+    const closeSettings = page.getByRole("button", { name: "关闭 Agent 设置" });
+    await closeSettings.waitFor();
+    assert.equal(await agent.count(), 0, "settings preserves the auto-hidden Agent");
+    await closeSettings.click();
+    await closeSettings.waitFor({ state: "detached" });
+    await toggleAgent.click();
     await page.getByRole("button", { name: "隐藏 Agent 面板" }).click();
     await agent.waitFor({ state: "detached" });
     await setViewport(1440, 900);
