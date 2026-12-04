@@ -6,6 +6,7 @@ import { AgentSessionKey } from "../../composables/useAgentSession";
 import { WorkspaceKey } from "../../composables/useWorkspace";
 import { NavigationKey } from "../../composables/useNavigation";
 import { BridgeKey } from "../../lib/bridge";
+import { classifyLink, type DocLink } from "../../lib/markdown";
 import { saveTheoryRegistry } from "../../lib/theoryRegistrySave";
 import type { TheoryLink, TheoryRegion } from "../../lib/types";
 
@@ -95,6 +96,7 @@ function mountPanel(options: MountOptions = {}) {
     readProjectFile: vi.fn().mockResolvedValue({ content: "target" }),
     saveTheoryLinks: vi.fn().mockResolvedValue(view),
     copyText: vi.fn().mockResolvedValue(undefined),
+    openExternalUrl: vi.fn().mockResolvedValue(undefined),
   };
   const wrapper = mount(TheoryPanel, {
     attachTo: document.body,
@@ -141,6 +143,7 @@ function setupOf(wrapper: VueWrapper) {
     pendingDelete: string | null;
     undoStack: unknown[];
     redoStack: unknown[];
+    handleNavigate: (link: DocLink) => void;
     openLinkReview: () => void;
     onRegionPicked: (id: string) => void;
     linkNotice: string | null;
@@ -211,6 +214,28 @@ async function openContextMenu(element: HTMLElement) {
   }));
   await settle();
 }
+
+it("opens an external document link through the desktop bridge", async () => {
+  const { wrapper, bridge } = mountPanel();
+  await settle();
+  const href = "https://example.com/paper#results";
+
+  setupOf(wrapper).handleNavigate(classifyLink(href, "theory/a.md", new Set()));
+
+  expect(bridge.openExternalUrl).toHaveBeenCalledExactlyOnceWith(href);
+});
+
+it.each(["missing.md", "javascript:void(0)"])(
+  "does not send %s to the desktop opener",
+  async (href) => {
+    const { wrapper, bridge } = mountPanel();
+    await settle();
+
+    setupOf(wrapper).handleNavigate(classifyLink(href, "theory/a.md", new Set()));
+
+    expect(bridge.openExternalUrl).not.toHaveBeenCalled();
+  },
+);
 
 it("opens the selection menu without clearing the selection and disables linking without code", async () => {
   const { wrapper, bridge } = mountPanel();

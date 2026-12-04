@@ -1,4 +1,5 @@
 use std::fs;
+use std::io::{Read, Seek, SeekFrom};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -8,6 +9,8 @@ use heron_exec::{RunOutcome, RunRequest, RunStatus};
 
 use crate::commands::plugins::discover;
 use crate::state::AppState;
+
+const LOG_TAIL_LIMIT: usize = 64 * 1024;
 
 #[derive(Debug, Clone, serde::Serialize, specta::Type)]
 pub struct RunView {
@@ -475,14 +478,30 @@ pub fn log(state: &AppState, run_id: &str, stream: &str) -> Result<String, Strin
         "stderr" => "stderr.log",
         _ => return Err("stream must be stdout or stderr".to_string()),
     };
-    let text = fs::read_to_string(std::path::Path::new(&run.run_dir).join(name))
+    log_tail(&std::path::Path::new(&run.run_dir).join(name))
+}
+
+fn log_tail(path: &std::path::Path) -> Result<String, String> {
+    let mut file = fs::File::open(path).map_err(|error| error.to_string())?;
+    let length = file.metadata().map_err(|error| error.to_string())?.len();
+    read_tail(&mut file, length, LOG_TAIL_LIMIT)
+}
+
+fn read_tail<R: Read + Seek>(reader: &mut R, length: u64, limit: usize) -> Result<String, String> {
+    let start = length.saturating_sub(limit as u64);
+    reader
+        .seek(SeekFrom::Start(start))
         .map_err(|error| error.to_string())?;
-    const LIMIT: usize = 64 * 1024;
-    Ok(if text.len() > LIMIT {
-        text[text.len() - LIMIT..].to_string()
-    } else {
-        text
-    })
+    let mut bytes = Vec::with_capacity((length - start) as usize);
+    reader
+        .take(limit as u64)
+        .read_to_end(&mut bytes)
+        .map_err(|error| error.to_string())?;
+    let first = bytes
+        .iter()
+        .position(|byte| (byte & 0xc0) != 0x80)
+        .unwrap_or(bytes.len());
+    Ok(String::from_utf8_lossy(&bytes[first..]).into_owned())
 }
 
 pub(crate) fn verified_artifact(
@@ -926,6 +945,85 @@ validation:
         let finished = wait_for(&state, "resume-1");
         assert_eq!(finished.status, "succeeded", "{:?}", finished.error);
         assert_eq!(finished.validation_status, "passed");
+    }
+
+    #[test]
+    fn log_returns_a_bounded_utf8_tail() {
+        let (plugins, data) = fixture();
+        let state = AppState::new(
+            data.path().to_path_buf(),
+            plugins.path().to_path_buf(),
+            None,
+        )
+        .unwrap();
+        let run_dir = data.path().join("runs/log-tail");
+        std::fs::create_dir_all(&run_dir).unwrap();
+        state
+            .db
+            .insert_run(&heron_store::NewRun {
+                id: "log-tail".to_string(),
+                plugin_id: "test.exec".to_string(),
+                plugin_version: "0.0.1".to_string(),
+                revision: "test".to_string(),
+                revision_kind: "content_hash".to_string(),
+                dirty: false,
+                parameters: "{}".to_string(),
+                input_hash: "hash".to_string(),
+                environment: "{}".to_string(),
+                run_dir: run_dir.display().to_string(),
+                project_root: None,
+                experiment_id: None,
+            })
+            .unwrap();
+        std::fs::write(run_dir.join("stdout.log"), "中".repeat(LOG_TAIL_LIMIT)).unwrap();
+        let text = log(&state, "log-tail", "stdout").unwrap();
+        assert!(text.len() <= LOG_TAIL_LIMIT);
+        assert!(text.chars().all(|character| character == '中'));
+        assert_eq!(
+            log(&state, "log-tail", "events").unwrap_err(),
+            "stream must be stdout or stderr"
+        );
+        let expected = std::fs::read_to_string(run_dir.join("stderr.log"))
+            .unwrap_err()
+            .to_string();
+        assert_eq!(log(&state, "log-tail", "stderr").unwrap_err(), expected);
+    }
+
+    struct CountingReader {
+        inner: std::io::Cursor<Vec<u8>>,
+        consumed: usize,
+    }
+
+    impl Read for CountingReader {
+        fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+            let read = self.inner.read(buffer)?;
+            self.consumed += read;
+            Ok(read)
+        }
+    }
+
+    impl Seek for CountingReader {
+        fn seek(&mut self, position: SeekFrom) -> std::io::Result<u64> {
+            self.inner.seek(position)
+        }
+    }
+
+    #[test]
+    fn log_tail_reads_only_the_end_of_the_file() {
+        let bytes = "中".repeat(LOG_TAIL_LIMIT * 4).into_bytes();
+        let length = bytes.len() as u64;
+        let mut reader = CountingReader {
+            inner: std::io::Cursor::new(bytes),
+            consumed: 0,
+        };
+        let text = read_tail(&mut reader, length, LOG_TAIL_LIMIT).unwrap();
+        assert!(text.len() <= LOG_TAIL_LIMIT);
+        assert!(text.chars().all(|character| character == '中'));
+        assert!(
+            reader.consumed < length as usize,
+            "read {} of {length} bytes",
+            reader.consumed
+        );
     }
 
     #[test]

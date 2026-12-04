@@ -3408,7 +3408,8 @@ function handleNavigate(link: DocLink) {
     }
     return;
   }
-  if (link.kind === "external") {
+  if (link.kind === "external" && !link.missing) {
+    void openExternalLink(link.href);
     return;
   }
   if (!link.path) {

@@ -19,8 +19,6 @@
     "playwright-core": "^1.65.1"
   },
   "overrides": {
-    "monaco-editor": {
-      "dompurify": "3.4.18"
-    }
+    "dompurify": "3.5.1"
   }
 }

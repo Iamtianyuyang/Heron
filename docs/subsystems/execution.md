@@ -43,6 +43,7 @@ Validate a plugin run, prepare its inputs and provenance, launch the Runner subp
 - The Runner receives `--config <run.json> --output <run_dir>` for Python. Executable runners receive only the declared placeholders. The working directory is the plugin root.
 - `result.json` paths must be relative to the run directory. Artifacts are registered with size and SHA-256; later reads verify both.
 - Inline artifact reads are limited to 20 MiB; exports are verified before being written.
+- Inline run-log reads return at most the last 64 KiB of a stream. The tail starts at a UTF-8 character boundary and is decoded lossily, so a multibyte or binary log cannot panic the reader.
 
 ## Failure behavior
 

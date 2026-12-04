@@ -14,6 +14,61 @@ pub fn discover_repo(path: &Path) -> Option<git2::Repository> {
     git2::Repository::discover(path).ok()
 }
 
+/// Git state of a project folder that is the root of its own worktree.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProjectGitState {
+    pub branch: Option<String>,
+    pub revision: Option<String>,
+    pub dirty: bool,
+}
+
+/// Read the branch, short revision, and tracked-change state of `root`.
+///
+/// Uses git2 only, so opening an untrusted project never runs a program
+/// configured in the repository, such as the `core.fsmonitor` hook that
+/// `git status` would execute. Returns `None` when `root` is not the
+/// worktree root of its own repository, or the repository cannot be read.
+pub fn project_git_state(root: &Path) -> Option<ProjectGitState> {
+    let root = root.canonicalize().ok()?;
+    let repo = git2::Repository::discover(&root).ok()?;
+    let workdir = repo.workdir()?.canonicalize().ok()?;
+    if workdir != root {
+        // A nested project inside another repository is not committed separately.
+        return None;
+    }
+    let head = repo.head();
+    let branch = match &head {
+        Ok(head) if head.is_branch() => head.shorthand().map(str::to_string),
+        Ok(_) => None,
+        Err(error) if error.code() == git2::ErrorCode::UnbornBranch => {
+            // An unborn branch has no commit, but its symbolic HEAD still
+            // names the branch the user initialized.
+            repo.find_reference("HEAD")
+                .ok()
+                .and_then(|head| head.symbolic_target().map(str::to_string))
+                .and_then(|target| target.strip_prefix("refs/heads/").map(str::to_string))
+        }
+        Err(_) => None,
+    };
+    let revision = head
+        .as_ref()
+        .ok()
+        .and_then(|head| head.peel_to_commit().ok())
+        .and_then(|commit| commit.as_object().short_id().ok())
+        .and_then(|id| id.as_str().map(str::to_string));
+    let mut options = git2::StatusOptions::new();
+    // Match `git status --porcelain --untracked-files=no`.
+    options.include_untracked(false).include_ignored(false);
+    let dirty = repo
+        .statuses(Some(&mut options))
+        .is_ok_and(|statuses| !statuses.is_empty());
+    Some(ProjectGitState {
+        branch,
+        revision,
+        dirty,
+    })
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RevisionKind {
     Git,
@@ -152,5 +207,142 @@ mod tests {
         let revision = revision(temp.path()).unwrap();
         assert_eq!(revision.kind, RevisionKind::ContentHash);
         assert_eq!(revision.id.len(), 64);
+    }
+
+    fn git(root: &Path, args: &[&str]) -> String {
+        let output = std::process::Command::new("git")
+            .arg("-C")
+            .arg(root)
+            .args(args)
+            .output()
+            .expect("git must be installed for fixture setup");
+        assert!(
+            output.status.success(),
+            "git {args:?} failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8_lossy(&output.stdout).trim().to_string()
+    }
+
+    fn init_repo(root: &Path) {
+        fs::create_dir_all(root).unwrap();
+        git(root, &["init", "-q", "-b", "main"]);
+        fs::write(root.join("tracked.txt"), "one\n").unwrap();
+        git(root, &["add", "tracked.txt"]);
+        git(
+            root,
+            &[
+                "-c",
+                "user.email=test@example.com",
+                "-c",
+                "user.name=Test",
+                "-c",
+                "commit.gpgsign=false",
+                "commit",
+                "-qm",
+                "init",
+            ],
+        );
+    }
+
+    #[cfg(windows)]
+    fn fsmonitor_script(directory: &Path, marker: &Path) -> PathBuf {
+        let script = directory.join("fsmonitor.cmd");
+        let marker = marker.to_string_lossy().replace('\\', "/");
+        fs::write(&script, format!("@echo off\r\necho ran > \"{marker}\"\r\n")).unwrap();
+        script
+    }
+
+    #[cfg(not(windows))]
+    fn fsmonitor_script(directory: &Path, marker: &Path) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        let script = directory.join("fsmonitor.sh");
+        fs::write(
+            &script,
+            format!("#!/bin/sh\necho ran > \"{}\"\n", marker.display()),
+        )
+        .unwrap();
+        fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+        script
+    }
+
+    #[test]
+    fn reads_project_git_state_without_running_fsmonitor() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        init_repo(root);
+        let head = git(root, &["rev-parse", "HEAD"]);
+        let marker = temp.path().join("fsmonitor-ran");
+        let script = fsmonitor_script(temp.path(), &marker);
+        let hook = script.to_string_lossy().replace('\\', "/");
+        git(root, &["config", "core.fsmonitor", &hook]);
+
+        // The fixture must be able to run the monitor; otherwise a missing
+        // marker would not prove anything.
+        git(root, &["status", "--porcelain", "--untracked-files=no"]);
+        assert!(marker.exists(), "fsmonitor fixture did not run under git");
+        fs::remove_file(&marker).unwrap();
+
+        let state = project_git_state(root).unwrap();
+        assert_eq!(state.branch.as_deref(), Some("main"));
+        let revision = state.revision.as_deref().unwrap();
+        assert!(head.starts_with(revision));
+        assert!(revision.len() >= 7);
+        assert!(!state.dirty);
+        assert!(!marker.exists(), "project_git_state ran core.fsmonitor");
+    }
+
+    #[test]
+    fn reports_tracked_changes_but_not_untracked_files_as_dirty() {
+        let temp = tempfile::tempdir().unwrap();
+        init_repo(temp.path());
+        assert!(!project_git_state(temp.path()).unwrap().dirty);
+
+        fs::write(temp.path().join("untracked.txt"), "new\n").unwrap();
+        assert!(!project_git_state(temp.path()).unwrap().dirty);
+
+        fs::write(temp.path().join("tracked.txt"), "two\n").unwrap();
+        assert!(project_git_state(temp.path()).unwrap().dirty);
+
+        // Staged changes count too, like `git status --porcelain -uno`.
+        git(temp.path(), &["checkout", "--", "tracked.txt"]);
+        fs::write(temp.path().join("staged.txt"), "new\n").unwrap();
+        git(temp.path(), &["add", "staged.txt"]);
+        assert!(project_git_state(temp.path()).unwrap().dirty);
+    }
+
+    #[test]
+    fn reports_no_git_state_for_a_project_nested_in_another_repository() {
+        let temp = tempfile::tempdir().unwrap();
+        let outer = temp.path().join("outer");
+        init_repo(&outer);
+        let inner = outer.join("inner");
+        fs::create_dir(&inner).unwrap();
+        assert!(project_git_state(&inner).is_none());
+        assert!(project_git_state(&outer).is_some());
+    }
+
+    #[test]
+    fn handles_detached_unborn_bare_and_missing_repositories() {
+        let temp = tempfile::tempdir().unwrap();
+
+        let detached = temp.path().join("detached");
+        init_repo(&detached);
+        git(&detached, &["checkout", "-q", "--detach", "HEAD"]);
+        let state = project_git_state(&detached).unwrap();
+        assert!(state.branch.is_none());
+        assert!(state.revision.is_some());
+
+        let unborn = temp.path().join("unborn");
+        fs::create_dir(&unborn).unwrap();
+        git(&unborn, &["init", "-q", "-b", "main"]);
+        let state = project_git_state(&unborn).unwrap();
+        assert_eq!(state.branch.as_deref(), Some("main"));
+        assert!(state.revision.is_none());
+        assert!(!state.dirty);
+
+        git(temp.path(), &["init", "-q", "--bare", "bare.git"]);
+        assert!(project_git_state(&temp.path().join("bare.git")).is_none());
+        assert!(project_git_state(&temp.path().join("missing")).is_none());
     }
 }

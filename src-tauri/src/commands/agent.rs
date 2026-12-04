@@ -927,7 +927,11 @@ pub fn run(
     let trim = |value: String| {
         const LIMIT: usize = 200_000;
         if value.len() > LIMIT {
-            value[value.len() - LIMIT..].to_string()
+            let mut start = value.len() - LIMIT;
+            while !value.is_char_boundary(start) {
+                start += 1;
+            }
+            value[start..].to_string()
         } else {
             value
         }
@@ -1006,6 +1010,32 @@ print(f"echo:{prompt}")
         assert_eq!(result.exit_code, Some(0));
         assert!(result.stdout.contains("explain this code"));
         assert!(run(&state, None, "   ").is_err());
+    }
+
+    #[test]
+    fn trims_agent_output_at_a_utf8_boundary() {
+        const FAKE: &str = r#"
+import sys
+sys.stdout.buffer.write(b"A" + "中".encode("utf-8") * 70000)
+"#;
+        let temp = tempfile::tempdir().unwrap();
+        let script = temp.path().join("fake_large_agent.py");
+        std::fs::write(&script, FAKE).unwrap();
+        let state =
+            AppState::new(temp.path().to_path_buf(), temp.path().to_path_buf(), None).unwrap();
+        state
+            .set_agent(
+                Some(python().display().to_string()),
+                vec![script.display().to_string()],
+                None,
+            )
+            .unwrap();
+        let result = run(&state, None, "large").unwrap();
+        assert!(result.stdout.len() <= 200_000);
+        // Lossy decoding would introduce U+FFFD if the pipe bytes were not UTF-8.
+        assert!(!result.stdout.contains('\u{FFFD}'));
+        assert!(result.stdout.starts_with('中'));
+        assert!(result.stdout.chars().all(|character| character == '中'));
     }
 
     #[test]

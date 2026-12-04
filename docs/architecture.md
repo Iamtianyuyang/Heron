@@ -14,7 +14,7 @@ Frontend (Vue 3 + Dockview) → Tauri commands → src-tauri → heron-agent / h
 - `heron-agent` defines data-driven runtime definitions, the generic session engine, ACP/native/Pi RPC transports, detection, and model discovery.
 - `heron-index` parses Python and C/C++/CUDA with tree-sitter; link validation performs static checks only.
 - `heron-exec` launches a single Runner subprocess and manages timeouts, cancellation, and result validation; `heron-store` handles state persistence.
-- `heron-store` maintains SQLite data, plugin revisions (Git or content hashes), artifact hashes, and export verification.
+- `heron-store` maintains SQLite data, plugin revisions (Git or content hashes), artifact hashes, export verification, and project Git state read through git2 without spawning `git`.
 - `src-tauri` handles command adaptation, state assembly, single-instance behavior, dialogs, and close interception.
 - `src-tauri` also owns the open-project session: it validates `project.yaml`, reads the project tree and text files, records recent projects, and holds `.heron.lock` in the project root.
 - `src-tauri/src/memory.rs` detects the local Engram binary and daemon, reports the Pi package, and exposes explicit start, stop, and install commands; Engram owns memory content and injection.

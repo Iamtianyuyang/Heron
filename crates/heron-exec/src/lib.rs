@@ -1,6 +1,6 @@
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, File};
-use std::io::Read;
+use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -335,15 +335,42 @@ fn runner_command(
 }
 
 fn read_tail(path: &Path, limit: usize) -> String {
-    let Ok(text) = fs::read_to_string(path) else {
+    let Ok(mut file) = File::open(path) else {
         return String::new();
     };
-    let trimmed = text.trim();
-    if trimmed.len() <= limit {
-        trimmed.to_string()
-    } else {
-        trimmed[trimmed.len() - limit..].to_string()
+    let Ok(length) = file.metadata().map(|metadata| metadata.len()) else {
+        return String::new();
+    };
+    tail_from(&mut file, length, limit)
+}
+
+fn tail_from<R: Read + Seek>(reader: &mut R, length: u64, limit: usize) -> String {
+    // Read a margin past the limit so trimming trailing whitespace does not
+    // consume the whole tail.
+    const MARGIN: u64 = 64 * 1024;
+    let window = (limit as u64).saturating_add(MARGIN).min(length);
+    let start = length - window;
+    if reader.seek(SeekFrom::Start(start)).is_err() {
+        return String::new();
     }
+    let mut bytes = Vec::with_capacity(window as usize);
+    if reader.take(window).read_to_end(&mut bytes).is_err() {
+        return String::new();
+    }
+    let first = bytes
+        .iter()
+        .position(|byte| (byte & 0xc0) != 0x80)
+        .unwrap_or(bytes.len());
+    let text = String::from_utf8_lossy(&bytes[first..]);
+    let text = text.trim();
+    if text.len() <= limit {
+        return text.to_string();
+    }
+    let mut start = text.len() - limit;
+    while !text.is_char_boundary(start) {
+        start += 1;
+    }
+    text[start..].to_string()
 }
 
 fn hash_file(path: &Path) -> Result<String, String> {
@@ -381,9 +408,67 @@ fn empty_outcome() -> RunOutcome {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::{Cursor, Read, Seek, SeekFrom};
     use std::sync::atomic::AtomicBool;
 
     const FAKE: &str = include_str!("../tests/fixtures/fake_runner.py");
+
+    struct CountingReader {
+        inner: Cursor<Vec<u8>>,
+        consumed: usize,
+    }
+
+    impl Read for CountingReader {
+        fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+            let read = self.inner.read(buffer)?;
+            self.consumed += read;
+            Ok(read)
+        }
+    }
+
+    impl Seek for CountingReader {
+        fn seek(&mut self, position: SeekFrom) -> std::io::Result<u64> {
+            self.inner.seek(position)
+        }
+    }
+
+    #[test]
+    fn read_tail_keeps_utf8_boundaries() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("stderr.log");
+        std::fs::write(&path, "中".repeat(800)).unwrap();
+        let text = read_tail(&path, 2000);
+        assert!(text.len() <= 2000);
+        assert!(text.chars().all(|character| character == '中'));
+        assert_eq!(read_tail(&directory.path().join("missing.log"), 2000), "");
+    }
+
+    #[test]
+    fn read_tail_trims_text_and_keeps_the_limit() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("stderr.log");
+        std::fs::write(&path, "  hello  \n").unwrap();
+        assert_eq!(read_tail(&path, 5), "hello");
+        assert_eq!(read_tail(&path, 4), "ello");
+    }
+
+    #[test]
+    fn read_tail_reads_a_bounded_window() {
+        let bytes = "中".repeat(400_000).into_bytes();
+        let length = bytes.len() as u64;
+        let mut reader = CountingReader {
+            inner: Cursor::new(bytes),
+            consumed: 0,
+        };
+        let text = tail_from(&mut reader, length, 2000);
+        assert!(text.len() <= 2000);
+        assert!(text.chars().all(|character| character == '中'));
+        assert!(
+            reader.consumed < length as usize,
+            "read {} of {length} bytes",
+            reader.consumed
+        );
+    }
 
     fn python() -> PathBuf {
         if let Some(path) = std::env::var_os("HERON_TEST_PYTHON") {

@@ -234,3 +234,35 @@ This file records corrections that changed how work is done here. Read it before
 **Why:** A layout can pass at the initial width and fail after resizing without changing a test's exit code.
 
 **Evidence:** The 2026-12-03 audit found that `tests/e2e/issue9-registry-race.mjs` asserted the conflict message's dimensions at 1440 CSS pixels. At 960 it only took a screenshot. A passing script does not establish that the narrow message met the same requirements.
+
+## Cut byte tails on UTF-8 character boundaries
+
+**Rule:** A helper that keeps the last N bytes of a string or file must move the start forward to a character boundary (or skip leading continuation bytes) before slicing, and read a file from a seeked offset instead of `read_to_string` when only the tail is needed.
+
+**Why:** A byte offset computed from a length can land inside a multibyte character. Slicing then panics, so the command that was only formatting a failure message can crash on a Chinese log or agent error.
+
+**Evidence:** On 2026-12-04 six tail helpers in `heron-agent`, `heron-exec`, and `src-tauri` panicked with `start byte index ... is not a char boundary` on `"中"` fixtures; each now returns a bounded, valid UTF-8 tail, and tests cover the boundary plus a counting reader that proves the file tail is read without consuming the whole file.
+
+## Test the interaction, not only the rendered markup
+
+**Rule:** A frontend interaction test must trigger the event through the control and assert the resulting emitted action, state change, or call. Asserting only generated HTML attributes is a rendering test, not proof that the control works.
+
+**Why:** The renderer can produce the expected `target`, `rel`, and `data-*` attributes while the click handler returns early or the parent drops the event. The markup test stays green and the user-facing action remains broken.
+
+**Evidence:** On 2026-12-04 the Markdown reader rendered external links with `data-doc-kind="external"`, `target="_blank"`, and `rel="noreferrer"`, and the renderer tests passed. `DocReader.vue` returned before `preventDefault()` for that kind, so the click never reached `open_external_url`; the behavior had been shipped since `09f98ed` on 2026-11-17. The fix adds a real click test plus a TheoryPanel routing test.
+
+## Read project Git state through libgit2, never the git CLI
+
+**Rule:** Read a project's Git branch, revision, and dirty state with the `git2` crate (`heron_store::project_git_state`), never by spawning `git` inside the project folder. Keep a marker-writing `core.fsmonitor` fixture in the regression test.
+
+**Why:** `git status` executes the repository's configured `core.fsmonitor` program, so opening an untrusted project archive could run arbitrary code. libgit2 computes status without executing repository-configured programs.
+
+**Evidence:** On 2026-12-04 `src-tauri/src/commands/project.rs` read Git state through `std::process::Command::new("git")`; a `core.fsmonitor` script created a marker during `git status --porcelain --untracked-files=no`. `project_git_state` now uses git2, and the regression test proves the monitor runs under the `git` CLI but not when project state is read.
+
+## Never interpolate an external name into executable code
+
+**Rule:** When a dependency, plugin field, or other external name must be checked by an interpreter or shell, pass it as an argument and use a lookup API; never concatenate it into source text or a command line. Validate the name at the manifest boundary as well.
+
+**Why:** A manifest is data until a command turns it into code. A single `import {dependency}` interpolation executes arbitrary statements from `plugin.yaml`, even when the current UI does not expose the command.
+
+**Evidence:** On 2026-12-04 `check_python_env` built `format!("import {dependency}")` from an unvalidated `runner.dependencies` entry. The fix validates top-level import names in `PluginManifest` and uses `importlib.util.find_spec(sys.argv[1])` with the name passed as an argument; a marker-path payload test proves it is not executed.

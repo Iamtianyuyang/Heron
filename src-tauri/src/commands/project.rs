@@ -4,6 +4,7 @@ use std::path::{Component, Path, PathBuf};
 
 use base64::Engine;
 use heron_domain::project::{parse_project_manifest, PROJECT_DIRS};
+use heron_store::project_git_state;
 
 use crate::state::{display_path, AppState};
 
@@ -451,7 +452,10 @@ fn view_for(root: &Path) -> Result<ProjectView, String> {
         .filter(|name| !root.join(name).is_dir())
         .map(|name| name.to_string())
         .collect();
-    let (branch, revision, dirty) = git_state(root);
+    let (branch, revision, dirty) = match project_git_state(root) {
+        Some(git) => (git.branch, git.revision, git.dirty),
+        None => (None, None, false),
+    };
     Ok(ProjectView {
         name: manifest.name.trim().to_string(),
         description: manifest
@@ -564,37 +568,6 @@ fn contains_source_file(dir: &Path, depth: usize) -> bool {
         }
     }
     false
-}
-
-fn git_state(root: &Path) -> (Option<String>, Option<String>, bool) {
-    let Some(top) = git(root, &["rev-parse", "--show-toplevel"]) else {
-        return (None, None, false);
-    };
-    let Ok(top) = PathBuf::from(top).canonicalize() else {
-        return (None, None, false);
-    };
-    if top != root {
-        // A nested project inside another repository is not committed separately.
-        return (None, None, false);
-    }
-    let branch = git(root, &["rev-parse", "--abbrev-ref", "HEAD"]).filter(|name| name != "HEAD");
-    let revision = git(root, &["rev-parse", "--short", "HEAD"]);
-    let dirty = git(root, &["status", "--porcelain", "--untracked-files=no"])
-        .is_some_and(|status| !status.is_empty());
-    (branch, revision, dirty)
-}
-
-fn git(root: &Path, args: &[&str]) -> Option<String> {
-    let output = std::process::Command::new("git")
-        .arg("-C")
-        .arg(root)
-        .args(args)
-        .output()
-        .ok()?;
-    if !output.status.success() {
-        return None;
-    }
-    Some(String::from_utf8_lossy(&output.stdout).trim().to_string())
 }
 
 fn walk(
@@ -720,6 +693,27 @@ mod tests {
 
     fn canonical_text(root: &Path) -> String {
         display_path(&root.canonicalize().unwrap())
+    }
+
+    #[cfg(windows)]
+    fn fsmonitor_script(directory: &Path, marker: &Path) -> PathBuf {
+        let script = directory.join("fsmonitor.cmd");
+        let marker = marker.to_string_lossy().replace('\\', "/");
+        fs::write(&script, format!("@echo off\r\necho ran > \"{marker}\"\r\n")).unwrap();
+        script
+    }
+
+    #[cfg(not(windows))]
+    fn fsmonitor_script(directory: &Path, marker: &Path) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        let script = directory.join("fsmonitor.sh");
+        fs::write(
+            &script,
+            format!("#!/bin/sh\necho ran > \"{}\"\n", marker.display()),
+        )
+        .unwrap();
+        fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+        script
     }
 
     #[test]
@@ -875,11 +869,21 @@ mod tests {
         run(&["config", "user.name", "Test"]);
         run(&["add", "project.yaml", "code", "theory", "papers"]);
         run(&["commit", "-m", "init"]);
+        let marker = temp.path().join("fsmonitor-ran");
+        let script = fsmonitor_script(temp.path(), &marker);
+        let hook = script.to_string_lossy().replace('\\', "/");
+        run(&["config", "core.fsmonitor", &hook]);
+        // The fixture must run the monitor under git, or a missing marker
+        // would not prove anything.
+        run(&["status", "--porcelain", "--untracked-files=no"]);
+        assert!(marker.exists(), "fsmonitor fixture did not run under git");
+        fs::remove_file(&marker).unwrap();
         let state = open_state(temp.path());
         let view = open_at(&state, temp.path()).unwrap();
         assert!(view.branch.is_some());
         assert!(view.revision.is_some());
         assert!(!view.dirty);
+        assert!(!marker.exists(), "opening a project ran core.fsmonitor");
     }
 
     #[test]

@@ -133,12 +133,19 @@ pub fn check_python_env(state: &AppState, plugin_id: &str) -> Result<EnvCheck, S
         Runner::Python { dependencies, .. } => dependencies.clone(),
         Runner::Executable { .. } => Vec::new(),
     };
-    let python_version = run_python(&python, "import sys; print(sys.version.split()[0])")
+    let python_version = run_python(&python, "import sys; print(sys.version.split()[0])", &[])
         .ok()
         .map(|value| value.trim().to_string());
     let missing = dependencies
         .iter()
-        .filter(|dependency| run_python(&python, &format!("import {dependency}")).is_err())
+        .filter(|dependency| {
+            run_python(
+                &python,
+                "import importlib.util, sys; raise SystemExit(0 if importlib.util.find_spec(sys.argv[1]) else 1)",
+                &[dependency],
+            )
+            .is_err()
+        })
         .cloned()
         .collect();
     Ok(EnvCheck {
@@ -149,9 +156,10 @@ pub fn check_python_env(state: &AppState, plugin_id: &str) -> Result<EnvCheck, S
     })
 }
 
-fn run_python(python: &std::path::Path, code: &str) -> Result<String, String> {
+fn run_python(python: &std::path::Path, code: &str, args: &[&str]) -> Result<String, String> {
     let output = Command::new(python)
         .args(["-c", code])
+        .args(args)
         .output()
         .map_err(|error| error.to_string())?;
     if output.status.success() {
@@ -175,12 +183,14 @@ mod tests {
         PathBuf::from(String::from_utf8(output.stdout).unwrap().trim())
     }
 
-    fn write_plugin(root: &Path) {
+    fn write_plugin(root: &Path, dependencies: &[&str]) {
         let dir = root.join("demo");
         std::fs::create_dir_all(&dir).unwrap();
+        let dependencies = serde_json::to_string(dependencies).unwrap();
         std::fs::write(
             dir.join("plugin.yaml"),
-            r#"
+            format!(
+                r#"
 schema_version: "0.1"
 id: test.demo
 name: Demo Plugin
@@ -190,8 +200,9 @@ science:
 runner:
   kind: python
   entry: runner.py
-  dependencies: [numpy]
-"#,
+  dependencies: {dependencies}
+"#
+            ),
         )
         .unwrap();
         std::fs::write(dir.join("theory.md"), "# Demo\n").unwrap();
@@ -229,13 +240,78 @@ runner:
     }
 
     #[test]
-    fn reports_plugin_dependencies() {
+    fn dependency_lookup_does_not_execute_the_name() {
+        let temp = tempfile::tempdir().unwrap();
+        let marker = temp.path().join("payload-executed");
+        let marker = marker.display().to_string().replace('\\', "/");
+        let payload =
+            format!("os\nimport pathlib\npathlib.Path(\"{marker}\").write_text(\"executed\")");
+
+        let result = run_python(
+            &python(),
+            "import importlib.util, sys; raise SystemExit(0 if importlib.util.find_spec(sys.argv[1]) else 1)",
+            &[&payload],
+        );
+
+        assert!(result.is_err());
+        assert!(!temp.path().join("payload-executed").exists());
+    }
+
+    #[test]
+    fn rejects_plugin_with_invalid_python_dependency() {
         let temp = tempfile::tempdir().unwrap();
         let plugins = temp.path().join("plugins");
-        write_plugin(&plugins);
+        let marker = temp.path().join("payload-executed");
+        let marker = marker.display().to_string().replace('\\', "/");
+        // If the name reached `python -c "import {dependency}"`, these lines would
+        // create the marker file.
+        let payload =
+            format!("os\nimport pathlib\npathlib.Path(\"{marker}\").write_text(\"executed\")");
+        write_plugin(&plugins, &[payload.as_str()]);
         let state = AppState::new(temp.path().join("data"), plugins, Some(python())).unwrap();
+
+        let error = check_python_env(&state, "test.demo").unwrap_err();
+        assert!(!temp.path().join("payload-executed").exists());
+        assert_eq!(error, "plugin `test.demo` is not registered");
+        let report = discover(&state.plugins_root).unwrap();
+        assert!(report.errors[0]
+            .message
+            .starts_with("runner.dependencies[0]:"));
+    }
+
+    #[test]
+    fn reports_plugin_dependencies() {
+        const MISSING: &str = "heron_test_dependency_does_not_exist";
+        let temp = tempfile::tempdir().unwrap();
+        let plugins = temp.path().join("plugins");
+        let dependencies = ["numpy", "sys", MISSING];
+        write_plugin(&plugins, &dependencies);
+        let python = python();
+        // The settings tests also run with a stock Python that has no NumPy.
+        let numpy_available = Command::new(&python)
+            .args([
+                "-c",
+                "from importlib.machinery import PathFinder; raise SystemExit(PathFinder.find_spec('numpy') is None)",
+            ])
+            .output()
+            .unwrap()
+            .status
+            .success();
+        let state = AppState::new(temp.path().join("data"), plugins, Some(python.clone())).unwrap();
         let check = check_python_env(&state, "test.demo").unwrap();
-        assert_eq!(check.dependencies, vec!["numpy".to_string()]);
-        assert!(check.python_version.is_some());
+
+        assert_eq!(check.python, python.display().to_string());
+        assert!(check
+            .python_version
+            .is_some_and(|version| !version.is_empty()));
+        assert_eq!(check.dependencies, dependencies);
+        assert_eq!(
+            check.missing,
+            if numpy_available {
+                vec![MISSING]
+            } else {
+                vec!["numpy", MISSING]
+            },
+        );
     }
 }

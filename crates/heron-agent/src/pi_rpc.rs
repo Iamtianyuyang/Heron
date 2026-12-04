@@ -546,7 +546,11 @@ fn text_suffix(state: &Arc<Mutex<RpcState>>, full: &str) -> Option<String> {
 
 fn tail(value: &str, limit: usize) -> String {
     if value.len() > limit {
-        value[value.len() - limit..].to_string()
+        let mut start = value.len() - limit;
+        while !value.is_char_boundary(start) {
+            start += 1;
+        }
+        value[start..].to_string()
     } else {
         value.to_string()
     }
@@ -558,6 +562,12 @@ mod tests {
     use std::path::PathBuf;
 
     type RecordedEvents = Arc<Mutex<Vec<(String, String)>>>;
+
+    #[test]
+    fn tail_keeps_utf8_boundaries() {
+        assert_eq!(tail("日志中文", 7), "中文");
+        assert_eq!(tail("ok", 4), "ok");
+    }
 
     fn callback() -> (EventCallback, RecordedEvents) {
         let events = Arc::new(Mutex::new(Vec::new()));

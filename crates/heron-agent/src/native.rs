@@ -513,7 +513,11 @@ fn outcome(state: CodexState) -> SessionOutcome {
 
 fn tail(value: &str, limit: usize) -> String {
     if value.len() > limit {
-        value[value.len() - limit..].to_string()
+        let mut start = value.len() - limit;
+        while !value.is_char_boundary(start) {
+            start += 1;
+        }
+        value[start..].to_string()
     } else {
         value.to_string()
     }
@@ -526,6 +530,12 @@ mod tests {
 
     fn state() -> Arc<Mutex<CodexState>> {
         Arc::new(Mutex::new(CodexState::default()))
+    }
+
+    #[test]
+    fn tail_keeps_utf8_boundaries() {
+        assert_eq!(tail("日志中文", 7), "中文");
+        assert_eq!(tail("ok", 4), "ok");
     }
 
     #[test]
