@@ -7,7 +7,7 @@ import { BridgeKey } from "../lib/bridge";
 import { buildCodeExplainRequest } from "../lib/agentDrafts";
 import { errorMessage } from "../lib/errors";
 import { LINK_ROLES } from "../lib/linkRoles";
-import { codeAnchorFromSelection, resolveCodeRange } from "../lib/codeAnchors";
+import { codeAnchorFromSelection, normalizeCodeSelection, resolveCodeRange } from "../lib/codeAnchors";
 import { saveTheoryRegistry } from "../lib/theoryRegistrySave";
 import { suggestTheoryCandidates } from "../lib/theoryCandidates";
 import type { CodeSelection, LinkRole, TheoryLink, TheoryLinksView, TheoryRegion } from "../lib/types";
@@ -15,9 +15,13 @@ import type { CodeSelection, LinkRole, TheoryLink, TheoryLinksView, TheoryRegion
 const workspace = inject(WorkspaceKey)!;
 const agent = inject(AgentSessionKey, null);
 const bridge = inject(BridgeKey, null);
-const props = defineProps<{ links: TheoryLinksView | null }>();
+const props = defineProps<{
+  links: TheoryLinksView | null;
+  /** Reads the live primary selection so an extra cursor range is not mistaken for the menu range. */
+  primarySelection?: () => CodeSelection | null;
+}>();
 const menu = ref<ContextMenuState | null>(null);
-const snapshot = ref<{ selection: CodeSelection; content: string; view: TheoryLinksView; projectRoot: string; baseHash: string | null } | null>(null);
+const snapshot = ref<{ selection: CodeSelection; rawSelection: CodeSelection; content: string; view: TheoryLinksView; projectRoot: string; baseHash: string | null } | null>(null);
 const candidatesOpen = ref(false);
 const editingId = ref<string | null>(null);
 const role = ref<LinkRole>("implements");
@@ -42,18 +46,19 @@ const candidates = computed(() => snapshot.value ? suggestTheoryCandidates(snaps
 const editingLink = computed(() => selectedLinks.value.find(link => link.id === editingId.value) ?? null);
 const editingRegion = computed(() => regions.value.find(region => region.id === editingLink.value?.regionId) ?? null);
 
+function sameSelection(left: CodeSelection, right: CodeSelection): boolean {
+  return left.path === right.path && left.startLine === right.startLine && left.startColumn === right.startColumn
+    && left.endLine === right.endLine && left.endColumn === right.endColumn;
+}
+
 function open(position: { x: number; y: number }) {
-  const selection = workspace.state.codeSelection;
+  const stored = workspace.state.codeSelection;
+  const live = props.primarySelection?.() ?? null;
+  const selection = stored && live && sameSelection(live, stored) ? live : stored;
   const file = workspace.state.file;
   const view = props.links;
   if (!selection?.text.trim() || !file || selection.path !== file.path || !view || workspace.state.fileLoading) return;
-  let endLine = selection.endLine;
-  let text = selection.text;
-  if (text.endsWith("\n") && endLine > selection.startLine) {
-    endLine--;
-    text = text.slice(0, -1);
-  }
-  snapshot.value = { selection: { ...selection, endLine, text }, content: file.content, view, projectRoot: workspace.state.project?.root ?? "", baseHash: view.exists ? view.hash : null };
+  snapshot.value = { selection: normalizeCodeSelection(selection), rawSelection: selection, content: file.content, view, projectRoot: workspace.state.project?.root ?? "", baseHash: view.exists ? view.hash : null };
   candidatesOpen.value = false;
   editingId.value = null;
   manualRegionId.value = "";
@@ -178,7 +183,7 @@ async function createLink(region: TheoryRegion) {
   let code;
   const projectRoot = workspace.state.project?.root;
   const filePath = workspace.state.file?.path;
-  try { code = await codeAnchorFromSelection(selection); }
+  try { code = await codeAnchorFromSelection(current.rawSelection); }
   catch (cause) { notice.value = `无法保存代码锚点：${errorMessage(cause)}`; return; }
   if (workspace.state.project?.root !== projectRoot || projectRoot !== current.projectRoot) {
     notice.value = "项目已切换，关联未保存。";

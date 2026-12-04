@@ -122,3 +122,31 @@ then links the selected region. It requires the save to be rejected, the panel
 to refresh with a readable error, and the file to keep the outside region with
 no new link. The disposable project accumulates the appended region, so recreate
 it from `tmp/dev/ddpm-2d` when the run should start clean.
+
+To verify selection columns in code anchors (issues #17/#23), start an isolated
+instance on a disposable copy of the DDPM example and run:
+
+```powershell
+$env:HERON_E2E_ISOLATED = '1'
+$env:HERON_SEED_LINKS = '1'
+$env:HERON_ANCHOR_PROJECT = 'D:/code/Heron/tmp/dev/e2e-xxxx/project'
+$env:HERON_E2E_SHOTS = 'tmp/dev/evidence-anchors'
+$env:CDP_URL = 'http://127.0.0.1:9224'
+node tests/e2e/run.mjs tests/e2e/anchor-columns.mjs
+```
+
+`HERON_SEED_LINKS=1` seeds two regions from the DDPM theory document in a fresh
+project under `tmp/dev` with no registry yet. The scenario uses real mouse and
+keyboard input to select 21:1–24:1 and 211:1–214:20 in `code/ddpm.py`, then links
+each selection through Shift+F10. It checks that `theory/links.yaml` is saved
+as schema 3 with matching line counts and columns. It checks the code ranges
+and theory quote status independently before and after reload at both 1440 and
+960 CSS pixels. It also records the text Monaco returns for 1:1–3:1, where
+line 2 is blank. It writes `anchor-columns.json` and four screenshots to
+`HERON_E2E_SHOTS` without invoking backend commands directly.
+
+On a cold Vite cache the first project open waits for the app shell instead of
+reloading the document, because Vite re-optimizes dependencies and reloads it on
+its own; the post-save reopens wait for a settled document before reloading. A
+wait that never sees the start screen or the workspace fails with the page URL,
+`readyState`, Vite overlay presence, and visible text instead of retrying.

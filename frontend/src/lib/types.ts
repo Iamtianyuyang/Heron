@@ -34,6 +34,10 @@ export interface CodeSelection {
   path: string;
   startLine: number;
   endLine: number;
+  /** 1-based inclusive column of the first selected character. */
+  startColumn?: number;
+  /** 1-based exclusive end column; 1 means the range ends at the line start. */
+  endColumn?: number;
   text: string;
 }
 
@@ -204,6 +208,9 @@ export interface CodeAnchor {
   language: string | null;
   start: number;
   end: number;
+  /** Selection columns; absent on anchors written before columns were stored. */
+  startColumn?: number | null;
+  endColumn?: number | null;
   snippet: string;
   hash: string;
 }
