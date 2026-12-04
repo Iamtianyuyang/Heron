@@ -177,6 +177,8 @@ mod tests {
                     language: Some("python".to_string()),
                     start: 10,
                     end: 12,
+                    start_column: None,
+                    end_column: None,
                     snippet: String::new(),
                     hash: "sha256:dddd".to_string(),
                 },
@@ -196,6 +198,25 @@ mod tests {
         let view = load(root.path()).unwrap();
         assert!(!view.exists);
         assert!(view.file.links.is_empty());
+    }
+
+    #[test]
+    fn loads_legacy_schemas_without_rewriting_and_saves_schema_three() {
+        for schema in [1, 2] {
+            let root = tempdir().unwrap();
+            let path = links_path(root.path());
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            let legacy = format!("schema: {schema}\nlinks: []\n");
+            fs::write(&path, &legacy).unwrap();
+            let loaded = load(root.path()).unwrap();
+            assert_eq!(loaded.file.schema, 3);
+            assert_eq!(fs::read_to_string(&path).unwrap(), legacy);
+            let saved = save(root.path(), loaded.file, Some(loaded.hash)).unwrap();
+            assert_eq!(saved.file.schema, 3);
+            assert!(fs::read_to_string(&path)
+                .unwrap()
+                .starts_with("schema: 3\n"));
+        }
     }
 
     #[test]

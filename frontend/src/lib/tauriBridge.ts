@@ -214,7 +214,7 @@ function theoryQuote(view: {
   };
 }
 
-function theoryLinksView(
+export function theoryLinksView(
   view: Awaited<ReturnType<typeof commands.loadLinks>>,
 ): TheoryLinksView {
   return {
@@ -257,6 +257,8 @@ function theoryLinksView(
           language: link.code.language,
           start: link.code.start,
           end: link.code.end,
+          startColumn: link.code.start_column ?? null,
+          endColumn: link.code.end_column ?? null,
           snippet: link.code.snippet,
           hash: link.code.hash,
         },
@@ -279,7 +281,7 @@ function theoryLinksView(
   };
 }
 
-function theoryLinksBinding(
+export function theoryLinksBinding(
   file: TheoryLinksFile,
 ): Parameters<typeof commands.saveLinks>[1] {
   return {
@@ -318,6 +320,8 @@ function theoryLinksBinding(
         language: link.code.language,
         start: link.code.start,
         end: link.code.end,
+        start_column: link.code.startColumn ?? undefined,
+        end_column: link.code.endColumn ?? undefined,
         snippet: link.code.snippet,
         hash: link.code.hash,
       },

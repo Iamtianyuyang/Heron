@@ -651,12 +651,16 @@ directory was rejected. Escape cancelled the dialog with `已取消导出。`.
 ## File format
 
 `theory/links.yaml` is the single registry. It is readable, diffable, and travels
-with the project. Schema version 2 adds optional `evidence` entries; schema 1
-files still load and are upgraded in memory, so the next save writes schema 2.
-Schema 1 files must not carry evidence. Schema version 2:
+with the project. Schema 2 introduced optional `evidence` entries. Schema 3
+adds optional code selection columns. Schemas 1 and 2 load as schema 3 in
+memory. Opening a registry leaves the file intact. The next successful save
+writes schema 3, with both columns omitted from older anchors that lack them.
+Schema 1 files must not carry evidence. Builds that only support schema 1 or 2
+cannot open files saved as schema 3. Strict deserialization in those builds may
+reject the column fields before reporting an unsupported schema version.
 
 ```yaml
-schema: 1
+schema: 3
 
 regions:
   - id: reg_01J9...
@@ -704,8 +708,10 @@ links:
       symbol: "DDPM.p_losses"
       language: python
       start: 104
-      end: 109
-      snippet: "def p_losses(self, x0, t): ..."
+      end: 104
+      start_column: 5
+      end_column: 31
+      snippet: "def p_losses(self, x0, t):"
       hash: "sha256:..."
     note: ""
     source: user
@@ -746,6 +752,11 @@ Fields:
 - `quote.ordinal`: which occurrence of the same text to use when context is not
   unique.
 - `code.snippet`: bounded selected code text used to re-locate a moved range.
+- `code.start_column` / `code.end_column`: a pair of optional 1-based UTF-16
+  selection columns. The start column is inclusive. The end column is exclusive,
+  with `end_column: 1` representing selection through the end of the stored
+  last line after the editor selection stopped at column 1 of the following line.
+  Both fields are absent on anchors without column data.
 - All paths are project-relative and confined to the project root.
 
 Ordering is deterministic: regions by theory path and start position; links by
@@ -767,9 +778,20 @@ document is gone. Nesting is validated when writing and when boundaries move.
 
 **Code.** The frontend resolves a code anchor against the file text
 (`resolveCodeRange` in [codeAnchors.ts](../../frontend/src/lib/codeAnchors.ts)).
-If the stored range's text still equals the snippet, the range is `exact`.
+`normalizeCodeSelection` stores selections ending at column 1 of the next
+line as ending on the preceding line. The selected text retains any blank last
+line before the boundary. The stored `end` equals `start + selected line count - 1`
+before the snippet is bounded. Selections built without columns discard one
+terminal line break before counting lines. The range is `exact` when its text
+matches the snippet at the stored position. The comparison starts at
+`start_column` and ends at `end_column`, with column 1 including the whole
+final line.
 Otherwise a unique snippet match elsewhere in the file yields `moved` and the
 new start/end lines; an ambiguous or missing snippet is `stale`, never guessed.
+Links without columns keep the whole-line comparison; when their unique snippet
+match still lands on the stored lines, or on the line above a stored end that
+counted the next line's column 1, they resolve as `exact` with the matched range
+and are not rewritten.
 Code marks, cursor following, theory scrolling, link jumps, and alignment exports
 use the resolved range. Monaco applies marks after a same-file model refresh so
 model edits cannot discard a moved decoration. A moved jump reports the old and new lines; exports label
@@ -823,7 +845,8 @@ to reload the registry.
 5. Creating a region uses the current theory selection: the reader stores its
    first and last 60 characters as start/end anchors. Creating a link uses the
    current code selection and a selected region; the theory anchor is the region
-   start. Manual creation is confirmed; AI suggestions will be drafts.
+   start, and the code anchor stores the selection's lines, columns, snippet, and
+   hash. Manual creation is confirmed; AI suggestions will be drafts.
 
 The manual slice writes both records through `save_links` with the hash loaded at
 open time. A conflict, read-only failure, or invalid record leaves the modal

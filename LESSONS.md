@@ -274,3 +274,11 @@ This file records corrections that changed how work is done here. Read it before
 **Why:** A dialog mounted inside an optional panel disappears when that panel is hidden, so callers reopen the panel to show it. That turns a global action into a layout mutation: panels resize, auto-hide state is cleared, and viewport round trips change persisted widths.
 
 **Evidence:** Issue #29: on 2026-12-04 clicking 设置 at 960x760 opened the Agent dock, shrank theory/code from 514.8/421.2 to 338.8/277.2 px, and a 960->1440 round trip changed the Agent width from 320 to 420 px. The dialog now mounts in WorkspaceView outside Dockview, and workspace-settings-layout.mjs asserts no rectangle or active panel changes.
+
+## Store a code selection's columns, not its line count
+
+**Rule:** A code anchor stores the selection's 1-based start and end columns and derives its end line from those coordinates, never from a trailing newline in the selected text. Resolution compares full lines except the last, which only has to match the stored prefix.
+
+**Why:** Monaco can include or omit the line break at the end of a selection, so "the text ends with `\n`" does not identify a selection that stopped at the next line's column 1; a deliberately selected blank last line fails the same test. Without columns, a selection that ends part way through a line can never equal the whole line, and the unique-substring fallback then reports a false 已移动.
+
+**Evidence:** Issues #17/#23. A 21:1–24:1 selection was stored as `start: 21`/`end: 24` with a 3-line snippet, and a 211:1–214:20 selection stored a prefix snippet that whole-line comparison could not match; both showed 已移动 right after saving. The 2026-12-04 Windows desktop run stored 21–23 and 211–214 with `start_column`/`end_column`, stayed exact after a project reload at 1440 and 960, and `tests/e2e/anchor-columns.mjs` keeps the check.
