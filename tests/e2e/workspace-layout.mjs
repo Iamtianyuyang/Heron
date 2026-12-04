@@ -14,14 +14,11 @@ export default async function run({ page, setViewport, shot }) {
   await page.waitForTimeout(500);
   const navToggle = page.getByRole("button", { name: "显示或隐藏项目导航" });
   const agentToggle = page.getByRole("button", { name: "显示或隐藏 Coding Agent" });
-  if (!(await page.locator(".explorer-panel").count())) await navToggle.click();
-  if (!(await page.locator(".agent-panel").count())) await agentToggle.click();
-  await page.waitForTimeout(500);
   await page.locator("#project-switcher-button").click();
   await page.getByRole("menuitem", { name: "重置布局" }).click();
   await page.waitForTimeout(500);
-  if (!(await page.locator(".agent-panel").count())) await agentToggle.click();
-  if (!(await page.locator(".explorer-panel").count())) await navToggle.click();
+  assert.equal(await page.locator(".agent-panel").count(), 0, "reset starts with the Agent closed");
+  await agentToggle.click();
   await page.waitForTimeout(500);
   const initialDivider = page.locator('.unified-panes [role="separator"]');
   await initialDivider.dblclick();
@@ -96,6 +93,11 @@ export default async function run({ page, setViewport, shot }) {
   await navToggle.click();
   await agent.waitFor();
   await explorer.waitFor();
+  await page.waitForFunction(() => {
+    const project = document.querySelector(".project-switcher-path").textContent;
+    const layout = JSON.parse(localStorage.getItem(`heron.workspace.layout.v5:project:${encodeURIComponent(project)}:layout`) || "null");
+    return Boolean(layout?.panels?.agent && layout?.panels?.resources);
+  });
 
   const divider = page.locator('.unified-panes [role="separator"]');
   const before = Number(await divider.getAttribute("aria-valuenow"));
@@ -104,6 +106,19 @@ export default async function run({ page, setViewport, shot }) {
   assert.equal(changed, before - 3);
   await page.reload();
   await workspace.waitFor();
+  await setViewport(1600, 900);
+  await agent.waitFor();
   await page.waitForFunction((value) => document.querySelector('.unified-panes [role="separator"]')?.getAttribute('aria-valuenow') === String(value), changed);
+  for (const [width, height] of [[1440, 900], [1280, 800]]) {
+    await setViewport(width, height);
+    await page.waitForTimeout(500);
+    const theory = await page.locator("#unified-theory-pane").boundingBox();
+    const code = await page.locator("#unified-code-pane").boundingBox();
+    assert.ok(await agent.isVisible(), `${width}: the explicitly opened Agent remains visible`);
+    assert.ok(theory?.width >= 392 && code?.width >= 480, `${width}: reading panes still fit with Agent open`);
+    assert.equal((await page.locator(".unified-rail").boundingBox())?.width, 24);
+    assert.equal((await page.locator(".doc-footer").boundingBox())?.height, 32);
+    assert.equal(await page.locator(".unified-view-switch").count(), 0);
+  }
   console.log(`Agent width ${custom.width}px and split ${changed}% restored after responsive resize and reload.`);
 }

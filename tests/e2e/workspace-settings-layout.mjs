@@ -45,11 +45,12 @@ export default async function run({ page, setViewport }) {
           const panel = document.querySelector(selector);
           const group = panel?.closest(".dv-groupview");
           const rect = (group ?? panel)?.getBoundingClientRect();
-          return rect?.width ?? null;
+          return rect?.width || null;
         };
         const left = groupWidth(".explorer-panel");
         const agentWidth = groupWidth(".agent-panel");
-        if (innerWidth >= 1200 && (left === null || Math.abs(saved.sideWidths.left - left) > 0.5)) return false;
+        if (innerWidth >= 1200 && expected.left !== (left === null)) return false;
+        if (innerWidth >= 1200 && left !== null && Math.abs(saved.sideWidths.left - left) > 0.5) return false;
         if (innerWidth >= 1000 && agentWidth !== null && Math.abs(saved.sideWidths.agent - agentWidth) > 0.5) return false;
         return true;
       }, { key: storageKey, expected: autoClosed });
@@ -73,6 +74,8 @@ export default async function run({ page, setViewport }) {
         viewport: { width: innerWidth, height: innerHeight },
         center: bounds(".unified-panes"),
         switch: bounds(".unified-view-switch"),
+        rail: bounds(".unified-rail"),
+        footer: bounds(".doc-footer"),
         theory: bounds("#unified-theory-pane"),
         code: bounds("#unified-code-pane"),
         agent: bounds(".agent-panel"),
@@ -162,6 +165,12 @@ export default async function run({ page, setViewport }) {
   const results = [];
   let custom;
   try {
+    const navBox = await nav.boundingBox();
+    await page.mouse.move(navBox.x + navBox.width, 300);
+    await page.mouse.down();
+    await page.mouse.move(navBox.x + navBox.width - 24, 300, { steps: 10 });
+    await page.mouse.up();
+    await waitForSettled({ left: false, agent: false });
     await page.getByRole("button", { name: "显示或隐藏 Coding Agent" }).click();
     await page.waitForFunction(() => document.querySelector(".agent-panel")?.getBoundingClientRect().width === 320);
     results.push(await checkSettings("wide", escape, { left: false, agent: false }));
@@ -175,18 +184,21 @@ export default async function run({ page, setViewport }) {
       const width = document.querySelector(".agent-panel")?.getBoundingClientRect().width;
       return width !== undefined && Math.abs(width - 380) <= 2;
     });
-    await waitForSettled({ left: false, agent: false });
+    await waitForSettled({ left: true, agent: false });
     custom = await snapshot("custom.before");
     assert.ok(Math.abs(custom.agent.width - 380) <= 2, `custom Agent width ${custom.agent.width}`);
 
+    await setViewport(1280, 800);
+    results.push(await checkSettings("medium", escape, { left: true, agent: false }));
+    assert.equal(results.at(-1).before.agent.width, custom.agent.width, "1280: preserve the custom Agent width");
+
     await setViewport(960, 760);
     await agent.waitFor({ state: "detached" });
-    await nav.waitFor({ state: "detached" });
+    await nav.waitFor({ state: "hidden" });
     results.push(await checkSettings("narrow", closeByButton, { left: true, agent: true }));
 
     await setViewport(1440, 760);
-    await nav.waitFor();
-    results.push(await checkSettings("restored", escape, { left: false, agent: false }));
+    results.push(await checkSettings("restored", escape, { left: true, agent: false }));
 
     await page.getByRole("button", { name: "显示或隐藏 Coding Agent" }).click();
     await agent.waitFor({ state: "detached" });
@@ -202,16 +214,13 @@ export default async function run({ page, setViewport }) {
   }
 
   for (const { name, before, open, closed } of results) {
-    const expectedAgent = name === "wide" || name === "restored";
+    const expectedAgent = ["wide", "medium", "restored"].includes(name);
     assert.equal(Boolean(before.agent), expectedAgent, `${name}: initial Agent presence`);
-    if (before.center.width >= 904) {
-      assert.ok(before.theory.width >= 400 && before.code.width >= 480, `${name}: both reading panes must fit`);
-      assert.equal(before.switch, null, `${name}: no single-pane switch in split mode`);
-    } else {
-      assert.ok(before.switch?.width > 0, `${name}: single-pane switch must render`);
-      assert.equal(before.theory.width + before.code.width, before.center.width, `${name}: the selected pane fills the center`);
-      assert.equal(Math.min(before.theory.width, before.code.width), 0, `${name}: only one pane is visible`);
-    }
+    assert.ok(before.center.width >= 896, `${name}: center meets reading budget`);
+    assert.ok(before.theory.width >= 392 && before.code.width >= 480, `${name}: both reading panes must fit`);
+    assert.equal(before.rail?.width, 24, `${name}: connector rail`);
+    assert.equal(before.footer?.height, 32, `${name}: stable footer`);
+    assert.equal(before.switch, null, `${name}: split needs no single-pane switch`);
     assert.deepEqual(open, before, `${name}: opening settings changed the workspace layout`);
     assert.deepEqual(closed, before, `${name}: closing settings changed the workspace layout`);
   }
@@ -220,5 +229,5 @@ export default async function run({ page, setViewport }) {
   for (const pane of ["theory", "code", "agent"]) {
     assert.deepEqual(restored[pane], custom[pane], `${pane} rectangle must return to the pre-960 380px layout`);
   }
-  console.log("Settings preserves layout, focus trap, and scroll across all five cases; a 380px Agent returns after 960→1440.");
+  console.log("Settings preserves layout, focus trap, and scroll across all six cases; a 380px Agent returns after 960→1440.");
 }

@@ -91,12 +91,14 @@ separate from the document.
   one is visible at a time; the others stay cached so source scroll, selection,
   split state, theory document state, and experiment selection survive
   navigation.
-- The centre keeps both reading panes while the measured centre is at least
-  400px theory + 24px rail + 480px code. A balanced split is clamped to those
-  minima without rewriting the saved ratio. Below that budget the centre shows
-  one pane with an accessible **理论 / 代码** switch; manual collapse, the
-  per-mode ratio, file selection, and scroll are retained for the split that
-  returns when space permits. The Agent may stay open and force this fallback.
+- The centre aims for 400px theory + 24px rail + 480px code. Theory can yield
+  up to 8px to keep code and the rail visible. The fresh split starts at 50/50
+  and clamps to those widths while keeping the saved ratio intact. With the
+  Agent open, the project navigation column hides when that makes both panes
+  fit. It returns with its previous tabs and width when there is room.
+- If the remaining centre is below 896px, it shows one pane with an accessible
+  **理论 / 代码** switch. The per-mode ratio, manual collapse, file selection,
+  and scroll are retained for when the split returns.
 - The theory path row keeps **总览**, **区域**, **关联代码**, **复核**, and
   **更多** visible at 1440 and 960. The path ellipsizes before any primary action
   clips; directory, find, AI partition, create-region, undo, and redo live in the

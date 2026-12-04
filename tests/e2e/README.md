@@ -63,9 +63,9 @@ node tests/e2e/run.mjs tests/e2e/workspace-layout.mjs
 node tests/e2e/run.mjs tests/e2e/workspace-responsive.mjs
 ```
 
-The layout check explicitly opens the Agent after resetting, because a fresh
-layout now starts with it closed; 1600px is used so the Agent, navigation, and
-both reading panes fit together. The responsive check resets the isolated layout
+The layout check explicitly opens the Agent after resetting. It checks sash
+and split restoration at 1600px, then verifies that both reading panes still
+fit with the Agent open at 1440px and 1280px. The responsive check resets the isolated layout
 and exercises explicit visibility, independent breakpoint crossings, narrow
 reload, and malformed metadata. To check project-specific visibility, configure
 two distinct recent projects in the isolated data directory and set
@@ -82,14 +82,13 @@ $env:HERON_E2E_SHOTS = 'tmp/dev/settings-shots'
 node tests/e2e/run.mjs tests/e2e/workspace-settings-layout.mjs
 ```
 
-The settings check opens and closes 设置 with Escape, the close button, and the
-backdrop at 1440 and 960 pixels, with the Agent hidden by default, explicitly
-opened for the custom-width case, auto-hidden, and manually collapsed, and at
-960x639. It asserts that the theory, code, and Agent rectangles and the active
-Dockview group are unchanged before and after, that focus and scroll lock are
-restored, and that a 960→1440 resize returns the theory, code, and Agent
-rectangles to their pre-960 values. With the Agent open, the scenario expects
-the single-pane switch whenever the measured center is below the split budget.
+The settings check dismisses 设置 with Escape, the close button, and the
+backdrop across 1440px, 1280px, 960px, and 960×639. It covers the Agent open,
+automatically hidden, and manually closed. It checks both reading panes,
+the 24px connector rail, and the 32px footer at every size. It also compares
+before, open, and after rectangles and active Dockview groups, checks focus and
+scroll lock, and verifies that 960→1440 restores the custom 380px Agent and
+the pre-960 reading-pane rectangles.
 
 To check the read-only Agent capability notes against the actual Tauri command,
 open a disposable recent project in an isolated instance and run:

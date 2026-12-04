@@ -32,6 +32,9 @@ async function measure(page) {
       paths,
       hints: [...document.querySelectorAll(".unified-edge-hint")].map((hint) => hint.getAttribute("aria-label")),
       divider: document.querySelector('.unified-panes [role="separator"]')?.getAttribute("aria-valuenow") ?? null,
+      rail: document.querySelector(".unified-rail")?.getBoundingClientRect().width ?? 0,
+      switchVisible: Boolean(document.querySelector(".unified-view-switch")),
+      footerHeight: document.querySelector(".doc-footer")?.getBoundingClientRect().height ?? 0,
     };
   });
 }
@@ -91,6 +94,13 @@ export default async function run({ page, setViewport, shot, sleep }) {
   await workspace.waitFor();
   await setViewport(1280, 800);
   await sleep(500);
+
+  const agent = page.locator(".agent-panel");
+  const toggleAgent = page.getByRole("button", { name: "显示或隐藏 Coding Agent" });
+  if (await agent.isVisible()) {
+    await toggleAgent.click();
+    await agent.waitFor({ state: "detached" });
+  }
 
   const theoryMode = page.getByRole("button", { name: "理论", exact: true });
   if ((await theoryMode.getAttribute("aria-pressed")) !== "true") await theoryMode.click();
@@ -215,5 +225,38 @@ export default async function run({ page, setViewport, shot, sleep }) {
       Math.round(beforeScroll.paths[0].first[1]),
       "theory scroll moves connector anchors",
     );
+  }
+
+  await setViewport(1440, 900);
+  await reader.evaluate(element => { element.scrollTop = 0; });
+  await sleep(400);
+  const nav = page.locator(".explorer-panel");
+  const navBox = await nav.boundingBox();
+  await page.mouse.move(navBox.x + navBox.width, 300);
+  await page.mouse.down();
+  await page.mouse.move(navBox.x + navBox.width - 24, 300, { steps: 10 });
+  await page.mouse.up();
+  await sleep(400);
+  await toggleAgent.click();
+  try {
+    await agent.waitFor();
+    for (const [width, height] of [[1440, 900], [1280, 800]]) {
+      await setViewport(width, height);
+      await sleep(500);
+      await dragCodeScrollbar(page, sleep, "top");
+      await dragCodeScrollbar(page, sleep, "link");
+      const state = await measure(page);
+      assert.ok(state.theory.width >= 392 && state.code.width >= 480, `${width}: both reading panes meet their minimums`);
+      assert.equal(state.rail, 24);
+      assert.equal(state.footerHeight, 32);
+      assert.equal(state.switchVisible, false);
+      assertPathsInsideRail(state, `${width} with Agent open`);
+      if (width === 1280) assert.equal(await nav.isVisible(), false, "navigation yields at 1280");
+      await shot(`${shots}/issue4-agent-open-${width}.png`);
+    }
+  } finally {
+    await toggleAgent.click();
+    await agent.waitFor({ state: "detached" });
+    await nav.waitFor();
   }
 }

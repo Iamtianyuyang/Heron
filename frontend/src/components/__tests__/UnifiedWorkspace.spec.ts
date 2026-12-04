@@ -88,6 +88,17 @@ it("uses a single readable pane and its switch when the measured center is too n
   await wrapper.get('.unified-view-switch button:nth-child(1)').trigger("click");
   expect(wrapper.get("#unified-theory-pane").isVisible()).toBe(true);
 
+  notify([{ target: panes, contentRect: { width: 895 } }]);
+  await nextTick();
+  expect(wrapper.find(".unified-rail").exists()).toBe(false);
+  notify([{ target: panes, contentRect: { width: 896 } }]);
+  await nextTick();
+  expect(wrapper.find(".unified-rail").exists()).toBe(true);
+  const railSplit = (panes as HTMLElement).style.gridTemplateColumns;
+  expect(Number(railSplit.match(/([\d.]+)fr/)?.[1])).toBeCloseTo(392 / 872);
+  expect(wrapper.get("#unified-code-pane").isVisible()).toBe(true);
+  expect(localStorage.getItem("heron.split:fixture:theory")).toBeNull();
+
   notify([{ target: panes, contentRect: { width: 960 } }]);
   await nextTick();
   expect(wrapper.find(".unified-view-switch").exists()).toBe(false);

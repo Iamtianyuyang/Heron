@@ -148,11 +148,13 @@ first-use hint explains drag, edge-collapse, and toolbar restore; it is
 dismissible, stored under `heron.unified-workspace-hint`, and can be reopened with the
 toolbar help button.
 
-The split is decided from the measured centre width, not the window width. Both
-panes stay visible only while the centre fits the 400px theory and 480px code
-targets plus the 24px rail; the displayed ratio is clamped to those minima
-without overwriting the saved per-mode ratio. Below that budget the workspace
-shows one pane with an accessible **理论 / 代码** switch, and it moves focus to
+The split follows the measured centre width. It aims for 400px for theory and
+requires 480px for code plus the 24px rail. Theory can yield up to 8px as needed.
+The displayed ratio is clamped while the saved per-mode ratio stays intact.
+With the Agent open, a standalone project navigation column yields if its space
+would make the split fit, then returns at its previous width when there is room.
+Below 896px of available centre width, the workspace shows one pane with an
+accessible **理论 / 代码** switch, and it moves focus to
 that switch if the splitter was focused. Opening a code link or a region from the
 visible pane selects the other pane in fallback without changing the saved work
 mode; the switch remains the explicit control. The hidden pane stays mounted, so

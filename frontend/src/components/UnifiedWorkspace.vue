@@ -32,9 +32,13 @@ import type { TheoryLink, TheoryLinksView } from "../lib/types";
 import SourcePanel from "../panels/SourcePanel.vue";
 import TheoryPanel from "../panels/TheoryPanel.vue";
 
-const RAIL_WIDTH = 24;
-const THEORY_MIN_WIDTH = 400;
-const CODE_MIN_WIDTH = 480;
+import {
+  CODE_MIN_WIDTH,
+  CONNECTOR_RAIL_WIDTH as RAIL_WIDTH,
+  READING_SPLIT_MIN_WIDTH,
+  THEORY_TARGET_WIDTH,
+} from "../lib/readingLayout";
+
 const DEFAULT_RATIO = 0.5;
 const HINT_STORAGE_KEY = "heron.unified-workspace-hint";
 
@@ -84,7 +88,7 @@ const collapsedSide = computed(() => collapsed.value[workMode.mode.value]);
 const constrained = computed(
   () =>
     availableWidth.value > 0 &&
-    availableWidth.value < THEORY_MIN_WIDTH + CODE_MIN_WIDTH + RAIL_WIDTH,
+    availableWidth.value < READING_SPLIT_MIN_WIDTH,
 );
 // Focus and explicit navigation can temporarily choose the visible pane during fallback.
 const paneOverride = ref<WorkMode | null>(null);
@@ -101,9 +105,12 @@ const effectiveRatio = computed(() => {
   if (!content) {
     return preferred;
   }
-  const lower = THEORY_MIN_WIDTH / content;
+  if (constrained.value) {
+    return preferred;
+  }
   const upper = 1 - CODE_MIN_WIDTH / content;
-  return lower <= upper ? Math.min(upper, Math.max(lower, preferred)) : preferred;
+  const lower = Math.min(THEORY_TARGET_WIDTH / content, upper);
+  return Math.min(upper, Math.max(lower, preferred));
 });
 const style = computed(() => {
   if (constrained.value) {
