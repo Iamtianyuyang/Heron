@@ -54,7 +54,7 @@ export default async function run({ page, setViewport }) {
   if (test === "nav" || test === "all") {
     await reset(1440);
     await setViewport(1100, 900);
-    await nav.waitFor({ state: "detached" });
+    await nav.waitFor({ state: "hidden" });
     await toggleNav.click();
     await nav.waitFor();
     await setViewport(1101, 900);
@@ -65,13 +65,53 @@ export default async function run({ page, setViewport }) {
     await workspace.waitFor();
     assert.equal(await nav.count(), 1, "manually opened navigation survives narrow reload");
     console.log("manual navigation reopen persists within breakpoint and after reload");
+
+    await reset(1280);
+    await toggleAgent.click();
+    await agent.waitFor();
+    await nav.waitFor({ state: "hidden" });
+    await toggleNav.click();
+    await nav.waitFor();
+    const navBox = await nav.boundingBox();
+    await page.mouse.move(navBox.x + navBox.width, 300);
+    await page.mouse.down();
+    await page.mouse.move(navBox.x + navBox.width + 12, 300, { steps: 6 });
+    await page.mouse.up();
+    await page.waitForTimeout(300);
+    assert.equal(await toggleNav.getAttribute("aria-pressed"), "true", "sash drag keeps the pinned navigation visible");
+    await toggleNav.click();
+    await nav.waitFor({ state: "hidden" });
+    await setViewport(960, 900);
+    await setViewport(1440, 900);
+    await nav.waitFor({ state: "hidden" });
+    assert.equal(await toggleNav.getAttribute("aria-pressed"), "false", "closing after a sash drag leaves no stale pin");
+    console.log("sash interruption then explicit close leaves no stale pin");
+
+    await reset(1280);
+    await toggleAgent.click();
+    await agent.waitFor();
+    await nav.waitFor({ state: "hidden" });
+    await toggleNav.click();
+    await nav.waitFor();
+    for (const label of ["Close 项目资源", "Close 算法模块"]) {
+      await page.evaluate((aria) => document.querySelector(`[aria-label="${aria}"]`)?.click(), label);
+      await page.waitForTimeout(200);
+    }
+    await nav.waitFor({ state: "hidden" });
+    assert.equal(await toggleNav.getAttribute("aria-pressed"), "false", "closing navigation tabs clears the pin");
+    await toggleNav.click();
+    await nav.waitFor();
+    assert.equal(await toggleNav.getAttribute("aria-pressed"), "true", "the toggle reopens closed navigation");
+    await toggleNav.click();
+    await nav.waitFor({ state: "hidden" });
+    console.log("dockview tab close and toggle reopen share the navigation state");
   }
   if (test === "crossings" || test === "all") {
     await reset(1440);
     await toggleAgent.click();
     await agent.waitFor();
     await setViewport(1100, 900);
-    await nav.waitFor({ state: "detached" });
+    await nav.waitFor({ state: "hidden" });
     assert.equal(await agent.count(), 1);
     await setViewport(999, 900);
     await agent.waitFor({ state: "detached" });
@@ -89,7 +129,7 @@ export default async function run({ page, setViewport }) {
     await toggleAgent.click();
     await agent.waitFor({ state: "detached" });
     await setViewport(1100, 900);
-    await nav.waitFor({ state: "detached" });
+    await nav.waitFor({ state: "hidden" });
     await setViewport(999, 900);
     await setViewport(1001, 900);
     await setViewport(1201, 900);
@@ -121,7 +161,7 @@ export default async function run({ page, setViewport }) {
   if (test === "all") {
     await reset(960);
     await agent.waitFor({ state: "detached" });
-    await nav.waitFor({ state: "detached" });
+    await nav.waitFor({ state: "hidden" });
     await setViewport(1440, 900);
     await nav.waitFor();
     assert.equal(await agent.count(), 0, "reset while narrow preserves the Agent-closed default after widening");
@@ -129,7 +169,7 @@ export default async function run({ page, setViewport }) {
 
     await reset(960);
     await agent.waitFor({ state: "detached" });
-    await nav.waitFor({ state: "detached" });
+    await nav.waitFor({ state: "hidden" });
     await toggleAgent.click();
     await agent.waitFor();
     await setViewport(1440, 900);

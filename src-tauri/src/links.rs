@@ -104,8 +104,12 @@ pub fn save(
     if let Some(bytes) = current {
         let text = std::str::from_utf8(&bytes)
             .map_err(|_| "请修复 theory/links.yaml 的 UTF-8 编码后再保存。".to_string())?;
-        if parse_links(text).is_err() {
-            return Err("请修复 theory/links.yaml 中的无效记录并重新读取后再保存。".to_string());
+        if let Err(error) = parse_links(text) {
+            let detail = match parse_links_lenient(text) {
+                Ok((_, warnings)) => warnings.into_iter().next().unwrap_or(error),
+                Err(detail) => detail,
+            };
+            return Err(format!("无法保存。请修复无效记录并重新读取。{detail}"));
         }
     }
     let text = links_yaml(&file)?;
@@ -296,6 +300,51 @@ mod tests {
         let original = fs::read(links_path(root.path())).unwrap();
         let error = save(root.path(), view.file, Some(view.hash)).unwrap_err();
         assert!(error.contains("无效记录"));
+        assert_eq!(fs::read(links_path(root.path())).unwrap(), original);
+    }
+
+    #[test]
+    fn rejects_a_stale_hash_before_reporting_a_repair() {
+        let root = tempdir().unwrap();
+        fs::create_dir_all(root.path().join("theory")).unwrap();
+        let yaml = "schema: 3\nregions:\n  - id: reg_bad\n    theory:\n      path: theory/ddpm.md\n      start: { text: a, hash: sha256:aaaa }\n      end: { text: b, hash: sha256:bbbb }\n    kind: definition\n    label: bad\n    summary: ''\n    source: user\n    review: confirmed\nlinks: []\n";
+        fs::write(links_path(root.path()), yaml).unwrap();
+        let view = load(root.path()).unwrap();
+        let original = fs::read(links_path(root.path())).unwrap();
+        let error = save(root.path(), view.file, Some("sha256:stale".to_string())).unwrap_err();
+        assert!(error.contains("changed outside Heron"), "{error}");
+        assert_eq!(fs::read(links_path(root.path())).unwrap(), original);
+    }
+
+    #[test]
+    fn save_error_names_a_malformed_record_and_keeps_the_file() {
+        let root = tempdir().unwrap();
+        fs::create_dir_all(root.path().join("theory")).unwrap();
+        let yaml = "schema: 3\nregions:\n  - id: reg_ok\n    theory:\n      path: theory/ddpm.md\n      start: { text: a, hash: sha256:aaaa }\n      end: { text: b, hash: sha256:bbbb }\n    kind: definition\n    label: ok\n    summary: ''\n    source: user\n    review: confirmed\nlinks:\n  - id: broken\n    code: 123\n";
+        fs::write(links_path(root.path()), yaml).unwrap();
+        let view = load(root.path()).unwrap();
+        assert_eq!(view.file.regions.len(), 1);
+        assert!(view.warnings[0].contains("links[0]"));
+        let original = fs::read(links_path(root.path())).unwrap();
+        let error = save(root.path(), view.file, Some(view.hash)).unwrap_err();
+        assert!(error.contains("links[0]"), "{error}");
+        assert_eq!(fs::read(links_path(root.path())).unwrap(), original);
+    }
+
+    #[test]
+    fn save_error_names_a_parent_cycle_and_keeps_the_file() {
+        let root = tempdir().unwrap();
+        fs::create_dir_all(root.path().join("theory")).unwrap();
+        let yaml = "schema: 3\nregions:\n  - id: reg_a\n    parent_id: reg_b\n    theory:\n      path: theory/ddpm.md\n      start: { text: a, hash: sha256:aaaa }\n      end: { text: b, hash: sha256:bbbb }\n    kind: definition\n    label: a\n    summary: ''\n    source: user\n    review: confirmed\n  - id: reg_b\n    parent_id: reg_a\n    theory:\n      path: theory/ddpm.md\n      start: { text: a, hash: sha256:aaaa }\n      end: { text: b, hash: sha256:bbbb }\n    kind: definition\n    label: b\n    summary: ''\n    source: user\n    review: confirmed\nlinks: []\n";
+        fs::write(links_path(root.path()), yaml).unwrap();
+        let view = load(root.path()).unwrap();
+        assert!(view.file.regions.is_empty());
+        let original = fs::read(links_path(root.path())).unwrap();
+        let error = save(root.path(), view.file, Some(view.hash)).unwrap_err();
+        assert!(
+            error.contains("parent_id") && error.contains("循环"),
+            "{error}"
+        );
         assert_eq!(fs::read(links_path(root.path())).unwrap(), original);
     }
 

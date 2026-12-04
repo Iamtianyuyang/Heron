@@ -8,6 +8,7 @@ import {
   SPLIT_HANDLE_WIDTH,
   clampSplitRatio,
   hasHorizontalOverflow,
+  horizontalScrollbarGeometry,
   resolveEditorLayout,
 } from "../src/lib/editorLayout.ts";
 import {
@@ -98,4 +99,20 @@ test("horizontal overflow is only reported when content exceeds the viewport", (
   assert.equal(hasHorizontalOverflow(589, 588), false);
   assert.equal(hasHorizontalOverflow(590, 588), true);
   assert.equal(hasHorizontalOverflow(Number.NaN, 588), false);
+});
+
+test("horizontal scrollbar geometry keeps a minimum thumb and maps the ends", () => {
+  const wide = horizontalScrollbarGeometry(753, 588, 0, 300);
+  assert.equal(wide.maxScroll, 165);
+  assert.equal(wide.thumbLeft, 0);
+  assert.ok(Math.abs(wide.thumbWidth - 234.26) < 0.1);
+  const middle = horizontalScrollbarGeometry(753, 588, 82.5, 300);
+  assert.ok(Math.abs(middle.thumbLeft - (300 - middle.thumbWidth) / 2) < 0.1);
+  const end = horizontalScrollbarGeometry(753, 588, 165, 300);
+  assert.ok(Math.abs(end.thumbLeft - (300 - end.thumbWidth)) < 0.1);
+  assert.equal(horizontalScrollbarGeometry(400, 588, 0, 300).thumbWidth, 300);
+  assert.ok(horizontalScrollbarGeometry(5000, 100, 0, 300).thumbWidth >= 24);
+  assert.deepEqual(horizontalScrollbarGeometry(Number.NaN, 588, 0, 300), {
+    maxScroll: 0, thumbWidth: 0, thumbLeft: 0,
+  });
 });

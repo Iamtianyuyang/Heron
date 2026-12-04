@@ -41,3 +41,32 @@ export function hasHorizontalOverflow(
     contentWidth > viewportWidth + 1
   );
 }
+
+export interface HorizontalScrollbarGeometry {
+  maxScroll: number;
+  thumbWidth: number;
+  thumbLeft: number;
+}
+
+/** Maps Monaco's horizontal scroll state onto a track outside the text view. */
+export function horizontalScrollbarGeometry(
+  contentWidth: number,
+  viewportWidth: number,
+  scrollLeft: number,
+  trackWidth: number,
+): HorizontalScrollbarGeometry {
+  if (!Number.isFinite(contentWidth) || !Number.isFinite(viewportWidth) ||
+      !Number.isFinite(trackWidth) || trackWidth <= 0) {
+    return { maxScroll: 0, thumbWidth: 0, thumbLeft: 0 };
+  }
+  const maxScroll = Math.max(0, contentWidth - viewportWidth);
+  const ratio = Math.min(1, viewportWidth / Math.max(1, contentWidth));
+  const thumbWidth = Math.max(24, Math.min(trackWidth, ratio * trackWidth));
+  const maxThumbLeft = Math.max(0, trackWidth - thumbWidth);
+  const offset = maxScroll > 0 ? Math.min(maxScroll, Math.max(0, scrollLeft)) : 0;
+  return {
+    maxScroll,
+    thumbWidth,
+    thumbLeft: maxScroll > 0 ? (offset / maxScroll) * maxThumbLeft : 0,
+  };
+}

@@ -52,3 +52,23 @@ describe("theory link bridge mapping", () => {
     expect(view.file).toEqual(expected);
   });
 });
+
+  it("defaults omitted registry warnings to an empty list", () => {
+    const command = theoryLinksBinding(file({ ...range, start: 1, end: 2, snippet: "a" }));
+    const persisted = JSON.parse(JSON.stringify(command)) as Parameters<typeof theoryLinksView>[0]["file"];
+    const view = theoryLinksView({
+      path: "theory/links.yaml",
+      exists: true,
+      hash: "hash",
+      file: persisted,
+    } as unknown as Parameters<typeof theoryLinksView>[0]);
+    expect(view.warnings).toEqual([]);
+  });
+
+  it("keeps tolerant-loader warnings for the panel", () => {
+    const command = theoryLinksBinding(file({ ...range, start: 1, end: 2, snippet: "a" }));
+    const persisted = JSON.parse(JSON.stringify(command)) as Parameters<typeof theoryLinksView>[0]["file"];
+    const warnings = ["theory/links.yaml：区域 `reg_bad` 的字段 label 超过 200 字节，已跳过。"];
+    const view = theoryLinksView({ path: "theory/links.yaml", exists: true, hash: "hash", file: persisted, warnings });
+    expect(view.warnings).toEqual(warnings);
+  });

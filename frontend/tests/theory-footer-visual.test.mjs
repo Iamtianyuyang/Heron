@@ -7,6 +7,9 @@ const sourceRoot = path.join(import.meta.dirname, "..", "src");
 const theoryPanel = readFileSync(path.join(sourceRoot, "panels/TheoryPanel.vue"), "utf8");
 const docReader = readFileSync(path.join(sourceRoot, "components/DocReader.vue"), "utf8");
 const markdown = readFileSync(path.join(sourceRoot, "lib/markdown.ts"), "utf8");
+const sourceEditor = readFileSync(path.join(sourceRoot, "components/SourceEditor.vue"), "utf8");
+const appCss = readFileSync(path.join(sourceRoot, "styles/app.css"), "utf8");
+const outputPanel = readFileSync(path.join(sourceRoot, "components/OutputPanel.vue"), "utf8");
 
 function rule(source, selector) {
   const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -51,6 +54,27 @@ test("heading anchors stay hidden at rest and never render a bare hash", () => {
   assert.doesNotMatch(markdown, />#<\/a>/);
   assert.match(markdown, /aria-label="\$\{escapeAttribute\(label\)\}"/);
   assert.match(markdown, /class="doc-heading-anchor"/);
+});
+
+test("the horizontal scroll track stays outside the text view", () => {
+  assert.match(sourceEditor, /horizontal: "hidden"/);
+  assert.match(sourceEditor, /class="code-hscroll"/);
+  assert.match(sourceEditor, /class="code-hscroll-track"/);
+  assert.doesNotMatch(sourceEditor, /has-horizontal-overflow/);
+});
+
+test("quotes use a one-pixel side border", () => {
+  assert.match(rule(docReader, ".doc-markdown :deep(blockquote)"), /border-left:\s*1px/);
+  assert.doesNotMatch(docReader, /border-left:\s*3px/);
+});
+
+test("functional chrome text meets the 11px and contrast floor", () => {
+  assert.match(appCss, /\.project-switcher-path \{\n  color: #5f666f;\n  font: 11px\/1\.3 var\(--mono\);\n\}/);
+  assert.match(rule(theoryPanel, ".doc-tool-count"), /font:\s*11px/);
+  assert.match(rule(theoryPanel, ".doc-footer-context"), /font-size:\s*12px/);
+  assert.match(rule(outputPanel, ".out-status"), /font:\s*11px/);
+  assert.match(rule(outputPanel, ".out-hint"), /font-size:\s*11px/);
+  assert.match(appCss, /--muted:\s*#5f666f/);
 });
 
 test("notice tones separate success from danger and keep aria-live", () => {

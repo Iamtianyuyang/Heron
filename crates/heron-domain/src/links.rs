@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 
@@ -439,27 +439,19 @@ pub fn parse_links_lenient(text: &str) -> Result<(LinksFile, Vec<String>), Strin
         }
         regions.push(region);
     }
-    loop {
-        let before = regions.len();
-        let known: HashSet<String> = regions.iter().map(|region| region.id.clone()).collect();
-        let mut kept = Vec::new();
-        for region in regions {
-            if let Some(parent) = region.parent_id.as_deref() {
-                if !known.contains(parent) {
-                    warnings.push(format!(
-                        "theory/links.yaml：区域 `{}` 的 parent_id `{parent}` 不存在，已跳过。",
-                        region.id
-                    ));
-                    continue;
-                }
-            }
-            kept.push(region);
+    let invalid_parents = invalid_region_parents(&regions);
+    regions.retain(|region| {
+        if let Some(reason) = invalid_parents.get(&region.id) {
+            let parent = region.parent_id.as_deref().unwrap_or_default();
+            warnings.push(format!(
+                "theory/links.yaml：区域 `{}` 的 parent_id `{parent}` {reason}，已跳过。",
+                region.id
+            ));
+            false
+        } else {
+            true
         }
-        regions = kept;
-        if regions.len() == before {
-            break;
-        }
-    }
+    });
     let region_ids: HashSet<String> = regions.iter().map(|region| region.id.clone()).collect();
 
     if file.schema == LINKS_SCHEMA_V1 && !file.evidence.is_empty() {
@@ -554,6 +546,35 @@ pub fn parse_links_lenient(text: &str) -> Result<(LinksFile, Vec<String>), Strin
     file.validate()
         .map_err(|error| format!("theory/links.yaml 结构无效：{error}"))?;
     Ok((file, warnings))
+}
+
+fn invalid_region_parents(regions: &[Region]) -> HashMap<String, &'static str> {
+    let parents: HashMap<_, _> = regions
+        .iter()
+        .map(|region| (region.id.as_str(), region.parent_id.as_deref()))
+        .collect();
+    let mut checked = HashMap::new();
+
+    for mut id in parents.keys().copied() {
+        let mut trail = HashSet::new();
+        let issue = loop {
+            if let Some(&issue) = checked.get(id) {
+                break issue;
+            }
+            match parents.get(id) {
+                None => break Some("引用不存在的父区域或其子区域"),
+                Some(None) => break None,
+                Some(Some(parent)) if trail.insert(id) => id = parent,
+                Some(Some(_)) => break Some("指向循环的父区域链"),
+            }
+        };
+        checked.extend(trail.into_iter().map(|id| (id, issue)));
+    }
+
+    checked
+        .into_iter()
+        .filter_map(|(id, issue)| issue.map(|issue| (id.to_owned(), issue)))
+        .collect()
 }
 
 fn association_identity(link: &Link) -> String {
@@ -1009,6 +1030,58 @@ links:
         assert_eq!(loaded.links[0].id, "lnk_one");
         assert_eq!(warnings.len(), 1);
         assert!(warnings[0].contains("theory/links.yaml") && warnings[0].contains("links[0]"));
+    }
+
+    #[test]
+    fn lenient_load_skips_a_parent_cycle_and_its_dependants() {
+        let mut file = parse_links(YAML).unwrap();
+        let base = file.regions[0].clone();
+        let mut first = base.clone();
+        first.id = "reg_a".to_string();
+        first.parent_id = Some("reg_b".to_string());
+        let mut second = base.clone();
+        second.id = "reg_b".to_string();
+        second.parent_id = Some("reg_a".to_string());
+        let mut child = base;
+        child.id = "reg_child".to_string();
+        child.parent_id = Some("reg_a".to_string());
+        file.regions.extend([first, second, child]);
+        let mut dependent = file.links[0].clone();
+        dependent.id = "lnk_cycle".to_string();
+        dependent.region_id = Some("reg_a".to_string());
+        file.links.push(dependent);
+        let text = serde_norway::to_string(&file).unwrap();
+
+        let (loaded, warnings) = parse_links_lenient(&text).unwrap();
+        assert_eq!(loaded.regions.len(), 1);
+        assert_eq!(loaded.regions[0].id, "reg_one");
+        assert_eq!(loaded.links.len(), 1);
+        assert_eq!(loaded.links[0].id, "lnk_one");
+        assert_eq!(loaded.regions[0].parent_id, None);
+        for id in ["reg_a", "reg_b", "reg_child"] {
+            assert!(
+                warnings.iter().any(|warning| warning.contains(id)
+                    && warning.contains("parent_id")
+                    && warning.contains("循环")),
+                "missing cycle warning for {id}: {warnings:?}"
+            );
+        }
+        assert!(warnings
+            .iter()
+            .any(|warning| warning.contains("lnk_cycle") && warning.contains("region_id")));
+    }
+
+    #[test]
+    fn lenient_load_drops_a_self_parent_region() {
+        let mut file = parse_links(YAML).unwrap();
+        file.regions[0].parent_id = Some("reg_one".to_string());
+        let text = serde_norway::to_string(&file).unwrap();
+        let (loaded, warnings) = parse_links_lenient(&text).unwrap();
+        assert!(loaded.regions.is_empty());
+        assert!(loaded.links.is_empty());
+        assert!(warnings
+            .iter()
+            .any(|warning| warning.contains("parent_id") && warning.contains("reg_one")));
     }
 
     #[test]

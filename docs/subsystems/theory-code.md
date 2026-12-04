@@ -165,8 +165,10 @@ Fresh and reset layouts use 220px for that column; a saved width of 232px can
 still yield at 1440 because it does not leave the 896px reading budget.
 If the user explicitly opens navigation while it was yielded, navigation stays
 visible and the reading area falls back to one pane until the split fits again,
-the Agent closes, or navigation is explicitly closed; the toggle is never a
-flash. Below 896px of available centre width, the workspace shows one pane with an
+the Agent closes, or navigation is explicitly closed. A sash drag preserves
+the pin; closing through the toggle or a dockview tab clears it, and each
+project stores its own pin so switching projects cannot inherit a stale one.
+The toggle reports the true state through `aria-pressed` and `aria-expanded`. Below 896px of available centre width, the workspace shows one pane with an
 accessible **理论 / 代码** switch, and it moves focus to
 that switch if the splitter was focused. Opening a code link or a region from the
 visible pane selects the other pane in fallback without changing the saved work
@@ -176,12 +178,11 @@ collapse is not overwritten by the fallback and resumes when the split returns.
 
 The theory footer is one 32px in-flow row with region and link counts plus the
 current context. Region selection, long labels, secondary actions, and the full
-region or link lists open in a viewport-constrained disclosure with an accessible
-name and count; Escape or an outside pointerdown closes it and returns focus to
-the count button. The disclosure is positioned above the footer, never over the
-reading column while it is closed. The read-only Monaco editor keeps native
-horizontal scrolling when source lines overflow; the visible slider uses the
-`heron-light` theme's darker scrollbar colours.
+region or link lists open in a scrollable section inside the theory pane. The
+reader shrinks while the list is open. Escape and region selection close it and
+return focus to the trigger; a pointerdown outside closes it without stealing
+focus. The read-only Monaco editor keeps its 12px horizontal scroll track below
+the text view, so the bar stays discoverable without covering the last code line.
 
 The rail is the only channel for lines. `connectorGeometry.ts` picks the region
 fragment nearest the theory viewport center and anchors it in the theory pane's

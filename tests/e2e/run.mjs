@@ -38,6 +38,11 @@ async function setViewport(width, height) {
   await page.waitForFunction(([w, h]) => innerWidth === w && innerHeight === h && devicePixelRatio === 1, [width, height]);
 }
 
+if (process.env.HERON_RESIZE_SCRIPT && process.env.HERON_WINDOW_PID) {
+  const session = await context.newCDPSession(page);
+  await session.send("Emulation.clearDeviceMetricsOverride");
+}
+
 const helpers = {
   page,
   evaluate: (expression) => page.evaluate(expression),
@@ -82,4 +87,10 @@ const scenario = await import(
   pathToFileURL(scenarioPath).href + `?t=${Date.now()}`
 );
 await scenario.default(helpers);
+const allowed = (process.env.HERON_E2E_ALLOW_CONSOLE_ERRORS ?? "").split("|").filter(Boolean);
+const unexpected = consoleErrors.filter((text) => !allowed.some((pattern) => text.includes(pattern)));
+if (unexpected.length > 0) {
+  throw new Error(`unexpected browser console errors:\n${unexpected.join("\n")}`);
+}
+console.log(`console errors: ${consoleErrors.length} allowed, ${unexpected.length} unexpected`);
 process.exit(0);

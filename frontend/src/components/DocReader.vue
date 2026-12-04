@@ -348,11 +348,17 @@ defineExpose({ scrollToAnchor, scrollToQuote, quoteResolves, setSelectedRegion }
   white-space: pre;
 }
 
+.doc-markdown :deep(p),
+.doc-markdown :deep(li) {
+  text-wrap: pretty;
+}
+
 .doc-markdown :deep(blockquote) {
   margin: 0 0 16px;
   padding: 2px 0 2px 16px;
-  border-left: 3px solid var(--accent-line);
-  color: var(--muted);
+  border-left: 1px solid var(--line-strong);
+  background: var(--shell);
+  color: var(--body);
 }
 
 .doc-markdown :deep(blockquote > p:last-child) {

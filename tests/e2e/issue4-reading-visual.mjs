@@ -24,7 +24,27 @@ export default async function run({ page, setViewport }) {
       const r = document.querySelector(selector)?.getBoundingClientRect();
       return r ? { left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width, height: r.height } : null;
     };
-    const bar = document.querySelector(".code-editor .scrollbar.horizontal");
+    const bar = document.querySelector(".code-hscroll");
+    const thumb = document.querySelector(".code-hscroll-thumb");
+    const editor = document.querySelector("#unified-code-pane .monaco-editor");
+    const track = document.querySelector(".code-hscroll-track");
+    const codeLines = [...document.querySelectorAll("#unified-code-pane .view-line")].map(line => line.getBoundingClientRect());
+    const background = (element) => {
+      let node = element;
+      while (node) {
+        const color = getComputedStyle(node).backgroundColor;
+        if (color && color !== "transparent" && color !== "rgba(0, 0, 0, 0)") return color;
+        node = node.parentElement;
+      }
+      return "rgb(255, 255, 255)";
+    };
+    const style = (selector) => {
+      const element = document.querySelector(selector);
+      if (!element) return null;
+      const computed = getComputedStyle(element);
+      return { font: parseFloat(computed.fontSize), color: computed.color, background: background(element),
+        display: computed.display, text: element.textContent?.trim().slice(0, 40) };
+    };
     const nav = document.querySelector('[aria-label="显示或隐藏项目导航"]');
     const mark = '.theory-region-mark.is-selected[data-region-id="reg_check_schedule"]';
     return {
@@ -33,7 +53,18 @@ export default async function run({ page, setViewport }) {
       navigation: rect(".explorer-panel"), agent: rect(".agent-panel"),
       footer: rect(".doc-footer"), panel: rect("#doc-regions-panel"), reader: rect(".theory-scroll"),
       selected: rect(mark), heading: rect("#validation"), rail: rect(".unified-rail"),
-      scrollBar: bar && { opacity: getComputedStyle(bar).opacity, height: bar.getBoundingClientRect().height },
+      scrollBar: bar && { height: bar.getBoundingClientRect().height, role: bar.getAttribute("role"),
+        valueMax: bar.getAttribute("aria-valuemax"), thumb: thumb?.getBoundingClientRect().toJSON() ?? null },
+      nativeBar: (() => {
+        const bar = document.querySelector(".code-editor .scrollbar.horizontal");
+        return bar ? { className: bar.className, opacity: getComputedStyle(bar).opacity } : null;
+      })(),
+      editorBottom: editor?.getBoundingClientRect().bottom ?? null,
+      trackTop: track?.getBoundingClientRect().top ?? null,
+      lowestCodeLine: codeLines.length ? Math.max(...codeLines.map(line => line.bottom)) : null,
+      projectPath: style(".project-switcher-path"), iconLabel: style(".icon-button-label"),
+      docToolCount: style(".doc-tool-count"), outStatus: style(".out-status"),
+      lineNumbers: style("#unified-code-pane .line-numbers"),
       anchors: [...document.querySelectorAll(".doc-heading-anchor")].map(a => ({
         text: a.textContent.trim(), opacity: getComputedStyle(a).opacity, label: a.getAttribute("aria-label"),
       })),
@@ -69,8 +100,34 @@ export default async function run({ page, setViewport }) {
     assert.equal(resting.footer.height, 32);
     assert.equal(Boolean(resting.navigation?.width), width === 1440);
     assert.deepEqual(resting.navAria, Array(2).fill(String(width === 1440)));
-    assert.equal(resting.scrollBar.opacity, "1", `${name}: an overflowing source line should have a visible scrollbar`);
+    assert.equal(resting.scrollBar.role, "scrollbar", `${name}: horizontal overflow needs a discoverable track`);
     assert.ok(resting.scrollBar.height >= 8 && resting.scrollBar.height <= 12);
+    assert.ok(Number(resting.scrollBar.valueMax) > 0);
+    assert.ok(resting.scrollBar.thumb.width > 0);
+    if (resting.nativeBar) {
+      assert.ok(resting.nativeBar.className.includes("invisible") || resting.nativeBar.opacity === "0",
+        `${name}: the native overlay bar must stay hidden`);
+    }
+    assert.ok(resting.trackTop >= resting.editorBottom - 0.5, `${name}: track must sit below the text view`);
+    assert.ok(Math.min(resting.lowestCodeLine, resting.editorBottom) <= resting.trackTop + 0.5,
+      `${name}: visible code text must stay above the track`);
+    const contrast = (style) => {
+      const parse = value => value.match(/[\d.]+/g).slice(0, 3).map(Number);
+      const luminance = value => parse(value).map(channel => channel / 255)
+        .map(channel => channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4)
+        .reduce((sum, channel, index) => sum + channel * [0.2126, 0.7152, 0.0722][index], 0);
+      const foreground = luminance(style.color);
+      const background = luminance(style.background);
+      return (Math.max(foreground, background) + 0.05) / (Math.min(foreground, background) + 0.05);
+    };
+    for (const [key, minimum] of [["projectPath", 4.5], ["docToolCount", 4.5], ["outStatus", 4.5], ["lineNumbers", 4.5]]) {
+      assert.ok(resting[key].font >= 11, `${name}: ${key} font ${resting[key].font}`);
+      assert.ok(contrast(resting[key]) >= minimum, `${name}: ${key} contrast ${contrast(resting[key])} ${JSON.stringify(resting[key])}`);
+    }
+    if (width <= 1100) {
+      assert.ok(resting.iconLabel.font >= 12, `${name}: icon label font ${resting.iconLabel.font}`);
+      assert.ok(contrast(resting.iconLabel) >= 4.5, `${name}: icon label contrast ${contrast(resting.iconLabel)}`);
+    }
     assert.ok(resting.anchors.length > 0);
     assert.ok(resting.anchors.every(a => !a.text && a.opacity === "0" && a.label));
     await shot(`${name}-rest`);

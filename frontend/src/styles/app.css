@@ -740,8 +740,8 @@ button:disabled {
   --dv-inactivegroup-hiddenpanel-tab-background-color: transparent;
   --dv-tab-divider-color: var(--line);
   --dv-activegroup-visiblepanel-tab-color: var(--ink-strong);
-  --dv-activegroup-hiddenpanel-tab-color: var(--muted);
-  --dv-inactivegroup-visiblepanel-tab-color: var(--muted);
+  --dv-activegroup-hiddenpanel-tab-color: #5f666f;
+  --dv-inactivegroup-visiblepanel-tab-color: #5f666f;
   --dv-inactivegroup-hiddenpanel-tab-color: var(--faint);
   --dv-separator-border: var(--line);
   --dv-paneview-header-border-color: var(--line);
@@ -1964,7 +1964,7 @@ button:disabled {
   --ink: #24272d;
   --ink-strong: #1a1d22;
   --body: #24272d;
-  --muted: #737985;
+  --muted: #5f666f;
   --faint: #9a9ea6;
   --line: #e5e7eb;
   --line-strong: #d8dadf;
@@ -2089,8 +2089,8 @@ body {
 }
 
 .project-switcher-path {
-  color: var(--muted);
-  font: 10px/1.3 var(--mono);
+  color: #5f666f;
+  font: 11px/1.3 var(--mono);
 }
 
 .switcher-chevron {
@@ -2115,7 +2115,7 @@ body {
   padding: 0 12px;
   border: 0;
   background: transparent;
-  color: var(--muted);
+  color: #5f666f;
   font-size: 13px;
   white-space: nowrap;
 }
@@ -2161,7 +2161,12 @@ body {
     align-items: center;
     gap: 5px;
     padding: 0 8px;
-    font-size: 11.5px;
+    color: var(--body);
+    font-size: 12px;
+  }
+
+  .app-bar .icon-button.has-label:hover:not(:disabled) {
+    color: var(--accent);
   }
 
   .icon-button-label {
@@ -2421,9 +2426,9 @@ body {
   --dv-inactivegroup-hiddenpanel-tab-background-color: transparent;
   --dv-tab-divider-color: var(--line);
   --dv-activegroup-visiblepanel-tab-color: var(--ink);
-  --dv-activegroup-hiddenpanel-tab-color: var(--muted);
-  --dv-inactivegroup-visiblepanel-tab-color: var(--muted);
-  --dv-inactivegroup-hiddenpanel-tab-color: var(--muted);
+  --dv-activegroup-hiddenpanel-tab-color: #5f666f;
+  --dv-inactivegroup-visiblepanel-tab-color: #5f666f;
+  --dv-inactivegroup-hiddenpanel-tab-color: #5f666f;
   --dv-separator-border: var(--line);
   --dv-tabs-and-actions-container-height: 32px;
   --dv-tabs-and-actions-container-font-size: 12px;
@@ -2552,7 +2557,7 @@ body {
   flex: 1;
   min-width: 0;
   overflow: hidden;
-  color: var(--muted);
+  color: #5f666f;
   font: 11px var(--mono);
   white-space: nowrap;
   text-overflow: ellipsis;
@@ -2894,7 +2899,7 @@ body {
 }
 
 .search-input-row input::placeholder {
-  color: var(--muted);
+  color: #5f666f;
 }
 
 .search-hint {

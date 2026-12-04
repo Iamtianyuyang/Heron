@@ -5021,8 +5021,8 @@ onBeforeUnmount(() => {
 }
 
 .doc-tool-count {
-  color: var(--faint);
-  font: 9.5px var(--mono);
+  color: #5f666f;
+  font: 11px var(--mono);
 }
 
 .doc-toc-backdrop {
@@ -5492,7 +5492,7 @@ onBeforeUnmount(() => {
   flex: 1;
   min-width: 0;
   overflow: hidden;
-  color: var(--muted);
+  color: #5f666f;
   font-size: 12px;
   line-height: 1.3;
   text-overflow: ellipsis;
