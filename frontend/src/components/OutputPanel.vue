@@ -633,8 +633,8 @@ onBeforeUnmount(() => {
   border: 1px solid var(--line);
   border-radius: 3px;
   background: var(--shell);
-  color: var(--muted);
-  font: 9px/16px var(--mono);
+  color: var(--body);
+  font: 11px/16px var(--mono);
   white-space: nowrap;
 }
 
@@ -671,8 +671,8 @@ onBeforeUnmount(() => {
 
 .out-hint {
   flex: none;
-  color: var(--faint);
-  font-size: 10px;
+  color: #5f666f;
+  font-size: 11px;
   white-space: nowrap;
 }
 

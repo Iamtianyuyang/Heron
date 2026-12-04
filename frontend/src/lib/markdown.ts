@@ -525,6 +525,7 @@ function createMarkdown(docs: boolean, breaks = false): MarkdownItInstance {
 
   md.renderer.rules.heading_close = (tokens, index, options, _env, self) => {
     const open = tokens[index - 2];
+    const inline = tokens[index - 1];
     const rawId =
       open?.type === "heading_open" ? open.attrGet("id") : null;
     const id =
@@ -533,8 +534,16 @@ function createMarkdown(docs: boolean, breaks = false): MarkdownItInstance {
         : rawId === null
           ? null
           : String(rawId);
+    const headingText = inline?.type === "inline"
+      ? (inline.children ?? [])
+          .filter((child) => child.type === "text" || child.type === "code_inline")
+          .map((child) => child.content)
+          .join("")
+          .trim()
+      : "";
+    const label = headingText ? `本节链接：${headingText}` : "本节链接";
     const anchor = id
-      ? `<a class="doc-heading-anchor" href="#${escapeAttribute(id)}" data-doc-kind="anchor" data-doc-anchor="${escapeAttribute(id)}" aria-hidden="true" tabindex="-1">#</a>`
+      ? `<a class="doc-heading-anchor" href="#${escapeAttribute(id)}" data-doc-kind="anchor" data-doc-anchor="${escapeAttribute(id)}" aria-label="${escapeAttribute(label)}" title="本节链接"><svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="M6.5 9.5 9.5 6.5"/><path d="M7.2 4.6 8.5 3.3a2.4 2.4 0 0 1 3.4 3.4l-1.3 1.3"/><path d="M8.8 11.4 7.5 12.7a2.4 2.4 0 0 1-3.4-3.4l1.3-1.3"/></svg></a>`
       : "";
     return `${anchor}${self.renderToken(tokens, index, options)}`;
   };

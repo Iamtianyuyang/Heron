@@ -10,8 +10,8 @@ pub mod protocol;
 pub use discovery::{discover_plugins, DiscoveredPlugin, DiscoveryReport, PluginLoadError};
 pub use experiment::{project_manifest_id, ProjectExperimentManifest, EXPERIMENT_PATH};
 pub use links::{
-    links_yaml, parse_links, CodeAnchor, Link, LinksFile, QuoteAnchor, Region, RegionKind, Review,
-    Role, Source, TheoryAnchor, TheoryRange, LINKS_PATH, LINKS_SCHEMA,
+    links_yaml, parse_links, parse_links_lenient, CodeAnchor, Link, LinksFile, QuoteAnchor, Region,
+    RegionKind, Review, Role, Source, TheoryAnchor, TheoryRange, LINKS_PATH, LINKS_SCHEMA,
 };
 pub use manifest::{
     CheckOp, CheckSpec, OutputSpec, PluginManifest, Runner, Science, ValidationIssue,

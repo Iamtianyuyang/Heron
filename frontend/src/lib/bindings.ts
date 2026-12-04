@@ -471,6 +471,8 @@ export type LinksView_Deserialize = {
 	exists: boolean,
 	hash: string,
 	file: LinksFile_Deserialize,
+	/**  Chinese warnings for records skipped by the tolerant registry loader. */
+	warnings: string[],
 };
 
 export type LinksView_Serialize = {
@@ -478,6 +480,8 @@ export type LinksView_Serialize = {
 	exists: boolean,
 	hash: string,
 	file: LinksFile_Serialize,
+	/**  Chinese warnings for records skipped by the tolerant registry loader. */
+	warnings: string[],
 };
 
 export type LocalAgentView = {

@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 
@@ -258,26 +258,11 @@ impl LinksFile {
         }
         let mut region_ids = HashSet::new();
         for region in &self.regions {
-            if !valid_id(&region.id) {
-                return Err(format!("invalid region id `{}`", region.id));
+            if let Some(issue) = region_issue(region) {
+                return Err(format!("theory/links.yaml：区域 `{}` 的{issue}", region.id));
             }
             if !region_ids.insert(region.id.as_str()) {
                 return Err(format!("duplicate region id `{}`", region.id));
-            }
-            if !theory_path(&region.theory.path) {
-                return Err(format!("region `{}` has an invalid theory path", region.id));
-            }
-            validate_quote(&region.theory.start, &region.id)?;
-            validate_quote(&region.theory.end, &region.id)?;
-            validate_text("region label", &region.label, MAX_LABEL)?;
-            validate_text("region summary", &region.summary, MAX_SUMMARY)?;
-            if let Some(color) = region.color {
-                if color > MAX_REGION_TONE {
-                    return Err(format!(
-                        "region `{}` has an invalid color tone {color}",
-                        region.id
-                    ));
-                }
             }
         }
         for region in &self.regions {
@@ -309,8 +294,8 @@ impl LinksFile {
         let mut link_ids = HashSet::new();
         let mut edges = HashSet::new();
         for link in &self.links {
-            if !valid_id(&link.id) {
-                return Err(format!("invalid link id `{}`", link.id));
+            if let Some(issue) = link_issue(link) {
+                return Err(format!("theory/links.yaml：关联 `{}` 的{issue}", link.id));
             }
             if !link_ids.insert(link.id.as_str()) {
                 return Err(format!("duplicate link id `{}`", link.id));
@@ -323,41 +308,21 @@ impl LinksFile {
                     ));
                 }
             }
-            if !theory_path(&link.theory.path) {
-                return Err(format!("link `{}` has an invalid theory path", link.id));
-            }
-            if !code_path(&link.code.path) {
-                return Err(format!("link `{}` has an invalid code path", link.id));
-            }
-            validate_quote(&link.theory.quote, &link.id)?;
-            validate_code(&link.code, &link.id)?;
-            validate_text("link note", &link.note, MAX_NOTE)?;
-            let edge = format!(
-                "{}|{}|{}|{}|{}",
-                link.theory.path,
-                link.theory.quote.hash,
-                link.code.path,
-                link.code.hash,
-                link.role.as_str()
-            );
-            if !edges.insert(edge) {
+            if !edges.insert(association_identity(link)) {
                 return Err(format!("duplicate association `{}`", link.id));
             }
         }
 
         let mut evidence_ids = HashSet::new();
         for evidence in &self.evidence {
-            if !valid_id(&evidence.id) {
-                return Err(format!("invalid evidence id `{}`", evidence.id));
+            if let Some(issue) = evidence_issue(evidence) {
+                return Err(format!(
+                    "theory/links.yaml：证据 `{}` 的{issue}",
+                    evidence.id
+                ));
             }
             if !evidence_ids.insert(evidence.id.as_str()) {
                 return Err(format!("duplicate evidence id `{}`", evidence.id));
-            }
-            if evidence.link_id.is_none() && evidence.region_id.is_none() {
-                return Err(format!(
-                    "evidence `{}` must reference a link or a region",
-                    evidence.id
-                ));
             }
             if let Some(link_id) = &evidence.link_id {
                 if !link_ids.contains(link_id.as_str()) {
@@ -375,10 +340,6 @@ impl LinksFile {
                     ));
                 }
             }
-            if !is_safe_relative(&evidence.path) {
-                return Err(format!("evidence `{}` has an invalid path", evidence.id));
-            }
-            validate_text("evidence note", &evidence.note, MAX_NOTE)?;
         }
         Ok(())
     }
@@ -390,6 +351,309 @@ pub fn parse_links(text: &str) -> Result<LinksFile, String> {
     file.validate()?;
     file.schema = LINKS_SCHEMA;
     Ok(file)
+}
+
+/// Loads as much of a registry as possible. One invalid record must not hide
+/// every readable region and link, so bad items are skipped with a warning that
+/// names the file and field. Structural problems that cannot be repaired still
+/// fail the whole load.
+pub fn parse_links_lenient(text: &str) -> Result<(LinksFile, Vec<String>), String> {
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct RegistryRecords {
+        schema: u32,
+        #[serde(default)]
+        regions: Vec<serde_norway::Value>,
+        #[serde(default)]
+        links: Vec<serde_norway::Value>,
+        #[serde(default)]
+        evidence: Vec<serde_norway::Value>,
+    }
+
+    fn read_records<T: serde::de::DeserializeOwned>(
+        records: Vec<serde_norway::Value>,
+        field: &str,
+        warnings: &mut Vec<String>,
+    ) -> Vec<T> {
+        records
+            .into_iter()
+            .enumerate()
+            .filter_map(|(index, record)| match serde_norway::from_value(record) {
+                Ok(item) => Some(item),
+                Err(error) => {
+                    warnings.push(format!(
+                        "theory/links.yaml：字段 {field}[{index}] 的记录无法读取，已跳过（{error}）。"
+                    ));
+                    None
+                }
+            })
+            .collect()
+    }
+
+    let records: RegistryRecords = serde_norway::from_str(text)
+        .map_err(|error| format!("theory/links.yaml 无法解析：{error}"))?;
+    let mut warnings = Vec::new();
+    let mut file = LinksFile {
+        schema: records.schema,
+        regions: read_records(records.regions, "regions", &mut warnings),
+        links: read_records(records.links, "links", &mut warnings),
+        evidence: read_records(records.evidence, "evidence", &mut warnings),
+    };
+    if !matches!(
+        file.schema,
+        LINKS_SCHEMA_V1 | LINKS_SCHEMA_V2 | LINKS_SCHEMA
+    ) {
+        return Err(format!(
+            "theory/links.yaml 的 schema {} 不受支持，应为 {LINKS_SCHEMA}",
+            file.schema
+        ));
+    }
+
+    if file.regions.len() > 10_000 {
+        warnings.push("theory/links.yaml：区域数量超过 10000，多余的记录已跳过。".to_string());
+        file.regions.truncate(10_000);
+    }
+    let mut regions = Vec::new();
+    let mut region_ids = HashSet::new();
+    for region in file.regions.drain(..) {
+        if let Some(issue) = region_issue(&region) {
+            warnings.push(format!(
+                "theory/links.yaml：区域 `{}` 的{issue}，已跳过。",
+                region.id
+            ));
+            continue;
+        }
+        if !region_ids.insert(region.id.clone()) {
+            warnings.push(format!(
+                "theory/links.yaml：区域 id `{}` 重复，后一条已跳过。",
+                region.id
+            ));
+            continue;
+        }
+        if region.parent_id.as_deref() == Some(region.id.as_str()) {
+            warnings.push(format!(
+                "theory/links.yaml：区域 `{}` 的 parent_id 指向自身，已跳过。",
+                region.id
+            ));
+            continue;
+        }
+        regions.push(region);
+    }
+    let invalid_parents = invalid_region_parents(&regions);
+    regions.retain(|region| {
+        if let Some(reason) = invalid_parents.get(&region.id) {
+            let parent = region.parent_id.as_deref().unwrap_or_default();
+            warnings.push(format!(
+                "theory/links.yaml：区域 `{}` 的 parent_id `{parent}` {reason}，已跳过。",
+                region.id
+            ));
+            false
+        } else {
+            true
+        }
+    });
+    let region_ids: HashSet<String> = regions.iter().map(|region| region.id.clone()).collect();
+
+    if file.schema == LINKS_SCHEMA_V1 && !file.evidence.is_empty() {
+        warnings.push("theory/links.yaml：schema 1 不支持证据记录，证据条目已跳过。".to_string());
+        file.evidence.clear();
+    }
+    if file.links.len() > 100_000 {
+        warnings.push("theory/links.yaml：关联数量超过 100000，多余的记录已跳过。".to_string());
+        file.links.truncate(100_000);
+    }
+    let mut links = Vec::new();
+    let mut link_ids = HashSet::new();
+    let mut edges = HashSet::new();
+    for link in file.links.drain(..) {
+        if let Some(issue) = link_issue(&link) {
+            warnings.push(format!(
+                "theory/links.yaml：关联 `{}` 的{issue}，已跳过。",
+                link.id
+            ));
+            continue;
+        }
+        if !link_ids.insert(link.id.clone()) {
+            warnings.push(format!(
+                "theory/links.yaml：关联 id `{}` 重复，后一条已跳过。",
+                link.id
+            ));
+            continue;
+        }
+        if let Some(region_id) = link.region_id.as_deref() {
+            if !region_ids.contains(region_id) {
+                warnings.push(format!(
+                    "theory/links.yaml：关联 `{}` 的 region_id `{region_id}` 不存在，已跳过。",
+                    link.id
+                ));
+                continue;
+            }
+        }
+        if !edges.insert(association_identity(&link)) {
+            warnings.push(format!(
+                "theory/links.yaml：关联 `{}` 与已有记录重复，已跳过。",
+                link.id
+            ));
+            continue;
+        }
+        links.push(link);
+    }
+    let link_ids: HashSet<String> = links.iter().map(|link| link.id.clone()).collect();
+
+    if file.evidence.len() > 10_000 {
+        warnings.push("theory/links.yaml：证据数量超过 10000，多余的记录已跳过。".to_string());
+        file.evidence.truncate(10_000);
+    }
+    let mut evidence = Vec::new();
+    let mut evidence_ids = HashSet::new();
+    for item in file.evidence.drain(..) {
+        if let Some(issue) = evidence_issue(&item) {
+            warnings.push(format!(
+                "theory/links.yaml：证据 `{}` 的{issue}，已跳过。",
+                item.id
+            ));
+            continue;
+        }
+        if !evidence_ids.insert(item.id.clone()) {
+            warnings.push(format!(
+                "theory/links.yaml：证据 id `{}` 重复，后一条已跳过。",
+                item.id
+            ));
+            continue;
+        }
+        let missing_link = item
+            .link_id
+            .as_deref()
+            .is_some_and(|id| !link_ids.contains(id));
+        let missing_region = item
+            .region_id
+            .as_deref()
+            .is_some_and(|id| !region_ids.contains(id));
+        if missing_link || missing_region {
+            warnings.push(format!(
+                "theory/links.yaml：证据 `{}` 引用的关联或区域不存在，已跳过。",
+                item.id
+            ));
+            continue;
+        }
+        evidence.push(item);
+    }
+
+    file.regions = regions;
+    file.links = links;
+    file.evidence = evidence;
+    file.schema = LINKS_SCHEMA;
+    file.validate()
+        .map_err(|error| format!("theory/links.yaml 结构无效：{error}"))?;
+    Ok((file, warnings))
+}
+
+fn invalid_region_parents(regions: &[Region]) -> HashMap<String, &'static str> {
+    let parents: HashMap<_, _> = regions
+        .iter()
+        .map(|region| (region.id.as_str(), region.parent_id.as_deref()))
+        .collect();
+    let mut checked = HashMap::new();
+
+    for mut id in parents.keys().copied() {
+        let mut trail = HashSet::new();
+        let issue = loop {
+            if let Some(&issue) = checked.get(id) {
+                break issue;
+            }
+            match parents.get(id) {
+                None => break Some("引用不存在的父区域或其子区域"),
+                Some(None) => break None,
+                Some(Some(parent)) if trail.insert(id) => id = parent,
+                Some(Some(_)) => break Some("指向循环的父区域链"),
+            }
+        };
+        checked.extend(trail.into_iter().map(|id| (id, issue)));
+    }
+
+    checked
+        .into_iter()
+        .filter_map(|(id, issue)| issue.map(|issue| (id.to_owned(), issue)))
+        .collect()
+}
+
+fn association_identity(link: &Link) -> String {
+    format!(
+        "{}|{}|{}|{}|{}",
+        link.theory.path,
+        link.theory.quote.hash,
+        link.code.path,
+        link.code.hash,
+        link.role.as_str()
+    )
+}
+
+fn region_issue(region: &Region) -> Option<String> {
+    if !valid_id(&region.id) {
+        return Some("id 无效".to_string());
+    }
+    if !theory_path(&region.theory.path) {
+        return Some("theory.path 不是可读取的理论文档".to_string());
+    }
+    if let Err(error) = validate_quote(&region.theory.start, &region.id) {
+        return Some(format!("字段 theory.start 无效（{error}）"));
+    }
+    if let Err(error) = validate_quote(&region.theory.end, &region.id) {
+        return Some(format!("字段 theory.end 无效（{error}）"));
+    }
+    if region.label.len() > MAX_LABEL {
+        return Some(format!(
+            "字段 label 超过 {MAX_LABEL} 字节（当前 {} 字节）",
+            region.label.len()
+        ));
+    }
+    if region.summary.len() > MAX_SUMMARY {
+        return Some(format!("字段 summary 超过 {MAX_SUMMARY} 字节"));
+    }
+    if let Some(color) = region.color {
+        if color > MAX_REGION_TONE {
+            return Some(format!("字段 color 超出 0–{MAX_REGION_TONE}"));
+        }
+    }
+    None
+}
+
+fn link_issue(link: &Link) -> Option<String> {
+    if !valid_id(&link.id) {
+        return Some("id 无效".to_string());
+    }
+    if !theory_path(&link.theory.path) {
+        return Some("theory.path 不是可读取的理论文档".to_string());
+    }
+    if !code_path(&link.code.path) {
+        return Some("code.path 不是安全的项目路径".to_string());
+    }
+    if let Err(error) = validate_quote(&link.theory.quote, &link.id) {
+        return Some(format!("字段 theory.quote 无效（{error}）"));
+    }
+    if let Err(error) = validate_code(&link.code, &link.id) {
+        return Some(format!("字段 code 无效（{error}）"));
+    }
+    if link.note.len() > MAX_NOTE {
+        return Some(format!("字段 note 超过 {MAX_NOTE} 字节"));
+    }
+    None
+}
+
+fn evidence_issue(item: &Evidence) -> Option<String> {
+    if !valid_id(&item.id) {
+        return Some("id 无效".to_string());
+    }
+    if item.link_id.is_none() && item.region_id.is_none() {
+        return Some("link_id 与 region_id 不能同时为空".to_string());
+    }
+    if !is_safe_relative(&item.path) {
+        return Some("path 不是安全的项目路径".to_string());
+    }
+    if item.note.len() > MAX_NOTE {
+        return Some(format!("字段 note 超过 {MAX_NOTE} 字节"));
+    }
+    None
 }
 
 pub fn links_yaml(file: &LinksFile) -> Result<String, String> {
@@ -718,5 +982,111 @@ links:
         let mut file = parse_links(YAML).unwrap();
         file.links[0].id = "bad id".to_string();
         assert!(file.validate().is_err());
+    }
+
+    #[test]
+    fn lenient_load_skips_one_invalid_region_and_keeps_readable_records() {
+        let mut file = parse_links(YAML).unwrap();
+        let mut invalid = file.regions[0].clone();
+        invalid.id = "reg_bad".to_string();
+        invalid.label = "长".repeat(70);
+        file.regions.push(invalid);
+        let text = serde_norway::to_string(&file).unwrap();
+
+        let (loaded, warnings) = parse_links_lenient(&text).unwrap();
+        assert_eq!(loaded.regions.len(), 1);
+        assert_eq!(loaded.regions[0].id, "reg_one");
+        assert_eq!(loaded.links.len(), 1);
+        assert_eq!(loaded.evidence.len(), 0);
+        assert!(
+            warnings
+                .iter()
+                .any(|warning| warning.contains("theory/links.yaml")
+                    && warning.contains("label")
+                    && warning.contains("reg_bad")),
+            "warnings should name the file, field and record: {warnings:?}"
+        );
+    }
+
+    #[test]
+    fn lenient_load_drops_links_that_point_at_a_skipped_region() {
+        let mut file = parse_links(YAML).unwrap();
+        file.regions[0].label = "x".repeat(201);
+        let text = serde_norway::to_string(&file).unwrap();
+
+        let (loaded, warnings) = parse_links_lenient(&text).unwrap();
+        assert!(loaded.regions.is_empty());
+        assert!(loaded.links.is_empty());
+        assert!(warnings
+            .iter()
+            .any(|warning| warning.contains("label") && warning.contains("200")));
+    }
+
+    #[test]
+    fn lenient_load_skips_a_malformed_record_without_hiding_other_entries() {
+        let text = YAML.replace("links:\n", "links:\n  - id: broken\n    code: 123\n");
+        let (loaded, warnings) = parse_links_lenient(&text).unwrap();
+        assert_eq!(loaded.regions.len(), 1);
+        assert_eq!(loaded.links[0].id, "lnk_one");
+        assert_eq!(warnings.len(), 1);
+        assert!(warnings[0].contains("theory/links.yaml") && warnings[0].contains("links[0]"));
+    }
+
+    #[test]
+    fn lenient_load_skips_a_parent_cycle_and_its_dependants() {
+        let mut file = parse_links(YAML).unwrap();
+        let base = file.regions[0].clone();
+        let mut first = base.clone();
+        first.id = "reg_a".to_string();
+        first.parent_id = Some("reg_b".to_string());
+        let mut second = base.clone();
+        second.id = "reg_b".to_string();
+        second.parent_id = Some("reg_a".to_string());
+        let mut child = base;
+        child.id = "reg_child".to_string();
+        child.parent_id = Some("reg_a".to_string());
+        file.regions.extend([first, second, child]);
+        let mut dependent = file.links[0].clone();
+        dependent.id = "lnk_cycle".to_string();
+        dependent.region_id = Some("reg_a".to_string());
+        file.links.push(dependent);
+        let text = serde_norway::to_string(&file).unwrap();
+
+        let (loaded, warnings) = parse_links_lenient(&text).unwrap();
+        assert_eq!(loaded.regions.len(), 1);
+        assert_eq!(loaded.regions[0].id, "reg_one");
+        assert_eq!(loaded.links.len(), 1);
+        assert_eq!(loaded.links[0].id, "lnk_one");
+        assert_eq!(loaded.regions[0].parent_id, None);
+        for id in ["reg_a", "reg_b", "reg_child"] {
+            assert!(
+                warnings.iter().any(|warning| warning.contains(id)
+                    && warning.contains("parent_id")
+                    && warning.contains("循环")),
+                "missing cycle warning for {id}: {warnings:?}"
+            );
+        }
+        assert!(warnings
+            .iter()
+            .any(|warning| warning.contains("lnk_cycle") && warning.contains("region_id")));
+    }
+
+    #[test]
+    fn lenient_load_drops_a_self_parent_region() {
+        let mut file = parse_links(YAML).unwrap();
+        file.regions[0].parent_id = Some("reg_one".to_string());
+        let text = serde_norway::to_string(&file).unwrap();
+        let (loaded, warnings) = parse_links_lenient(&text).unwrap();
+        assert!(loaded.regions.is_empty());
+        assert!(loaded.links.is_empty());
+        assert!(warnings
+            .iter()
+            .any(|warning| warning.contains("parent_id") && warning.contains("reg_one")));
+    }
+
+    #[test]
+    fn lenient_load_still_rejects_unparseable_yaml_and_unknown_schema() {
+        assert!(parse_links_lenient("regions: [").is_err());
+        assert!(parse_links_lenient(&YAML.replace("schema: 1", "schema: 4")).is_err());
     }
 }

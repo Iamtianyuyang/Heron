@@ -32,7 +32,7 @@ monaco.editor.defineTheme("heron-light", {
     "editor.selectionBackground": "#cfe3ef",
     "editor.inactiveSelectionBackground": "#e6f1f6",
     "editorCursor.foreground": "#08466d",
-    "editorLineNumber.foreground": "#9aabb0",
+    "editorLineNumber.foreground": "#667579",
     "editorLineNumber.activeForeground": "#08466d",
     "editorGutter.background": "#ffffff",
     "editorWidget.background": "#ffffff",

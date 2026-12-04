@@ -7,6 +7,9 @@ export interface NavigationApi {
   view: Readonly<Ref<PrimaryView>>;
   algorithmId: Readonly<Ref<string | null>>;
   readingTarget: Readonly<Ref<{ pane: "theory" | "code" } | null>>;
+  /** Whether the project navigation column is currently visible. */
+  navigationVisible: Readonly<Ref<boolean>>;
+  setNavigationVisible(visible: boolean): void;
   navigate(view: PrimaryView): void;
   openAlgorithm(id: string): void;
   selectAlgorithm(id: string | null): void;
@@ -23,11 +26,16 @@ export function createNavigation(workspace: WorkspaceApi): NavigationApi {
   const view = ref<PrimaryView>("workspace");
   const algorithmId = ref<string | null>(null);
   const readingTarget = ref<{ pane: "theory" | "code" } | null>(null);
+  const navigationVisible = ref(false);
   const codeJump = ref<{ path: string; line: number } | null>(null);
   return {
     view: readonly(view),
     algorithmId: readonly(algorithmId),
     readingTarget: readonly(readingTarget),
+    navigationVisible: readonly(navigationVisible),
+    setNavigationVisible(visible) {
+      navigationVisible.value = visible;
+    },
     navigate(next) {
       view.value = next;
     },

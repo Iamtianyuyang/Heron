@@ -8,7 +8,6 @@ import {
   type WorkspaceState,
 } from "../../composables/useWorkspace";
 import { NavigationKey, createNavigation } from "../../composables/useNavigation";
-import { WorkModeKey, useWorkMode } from "../../composables/useWorkMode";
 import type { ProjectInfo, RecentProject } from "../../lib/types";
 
 enableAutoUnmount(afterEach);
@@ -97,17 +96,17 @@ function createWorkspace(state: WorkspaceState): WorkspaceApi {
 
 function mountAppBar(state: WorkspaceState = baseState()) {
   const workspace = createWorkspace(state);
+  const navigation = createNavigation(workspace);
   const wrapper = mount(AppBar, {
     attachTo: document.body,
     global: {
       provide: {
         [WorkspaceKey]: workspace,
-        [NavigationKey]: createNavigation(workspace),
-        [WorkModeKey]: useWorkMode(),
+        [NavigationKey]: navigation,
       },
     },
   });
-  return { wrapper, workspace };
+  return { wrapper, workspace, navigation };
 }
 
 async function openMenu(wrapper: ReturnType<typeof mountAppBar>["wrapper"]) {
@@ -224,6 +223,24 @@ describe("AppBar project switcher", () => {
     const rows = wrapper.findAll(".project-menu-row");
     expect(rows).toHaveLength(1);
     expect(rows[0].text()).toContain(otherRecent.name);
+  });
+
+  it("removes the duplicate topbar reading-mode switch", () => {
+    const { wrapper } = mountAppBar();
+    expect(wrapper.find(".work-mode-switch").exists()).toBe(false);
+  });
+
+  it("exposes the real navigation visibility on the 导航 toggle", async () => {
+    const { wrapper, navigation } = mountAppBar();
+    const hidden = wrapper.get('button[aria-label="显示或隐藏项目导航"]');
+    expect(hidden.attributes("aria-pressed")).toBe("false");
+    expect(hidden.attributes("aria-expanded")).toBe("false");
+
+    navigation.setNavigationVisible(true);
+    await nextTick();
+    const shown = wrapper.get('button[aria-label="显示或隐藏项目导航"]');
+    expect(shown.attributes("aria-pressed")).toBe("true");
+    expect(shown.attributes("aria-expanded")).toBe("true");
   });
 
   it("shows the empty shell without a project and opens the project dialog", async () => {

@@ -193,6 +193,9 @@ test("document rendering adds heading ids and heading anchors", () => {
   assert.match(rendered.html, /id="overview"/);
   assert.match(rendered.html, /id="overview-1"/);
   assert.match(rendered.html, /class="doc-heading-anchor"/);
+  assert.match(rendered.html, /aria-label="本节链接：Overview"/);
+  assert.match(rendered.html, /<svg[^>]*aria-hidden="true"/);
+  assert.doesNotMatch(rendered.html, />#<\/a>/);
 });
 
 test("document rendering keeps internal links in place and external links safe", () => {

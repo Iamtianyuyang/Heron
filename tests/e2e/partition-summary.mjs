@@ -19,8 +19,8 @@ export default async function run({ page, setViewport, shot }) {
   await recent.or(workspace).waitFor({ timeout: 30000 });
   if (await recent.isVisible()) await recent.click();
 
-  const theoryMode = page.getByRole("button", { name: "理论", exact: true });
-  if ((await theoryMode.getAttribute("aria-pressed")) !== "true") await theoryMode.click();
+  const theoryMode = page.getByRole("button", { name: "显示理论文档", exact: true });
+  if (await theoryMode.isVisible()) await theoryMode.click();
   await page.locator("#unified-theory-pane").waitFor({ timeout: 30000 });
 
   const toggle = page.getByRole("button", { name: "显示或隐藏 Coding Agent" });

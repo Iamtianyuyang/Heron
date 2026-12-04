@@ -42,7 +42,7 @@ function link(muted = false): TheoryLink {
   };
 }
 
-function makeView(options: { region?: boolean; muted?: boolean } = {}) {
+function makeView(options: { region?: boolean; muted?: boolean; warnings?: string[] } = {}) {
   return {
     file: {
       schema: 1,
@@ -52,6 +52,7 @@ function makeView(options: { region?: boolean; muted?: boolean } = {}) {
     },
     hash: "hash-a",
     exists: true,
+    warnings: options.warnings ?? [],
   };
 }
 
@@ -111,7 +112,7 @@ function mountPanel(options: MountOptions = {}) {
         DocReader: {
           props: ["html"],
           template: '<article class="doc-markdown" v-html="html" />',
-          methods: { quoteResolves: () => true, setSelectedRegion: () => {} },
+          methods: { quoteResolves: () => true, scrollToQuote: () => true, setSelectedRegion: () => {} },
         },
         PdfReader: {
           template: '<div class="pdf-pages">PDF target passage</div>',
@@ -144,7 +145,13 @@ function setupOf(wrapper: VueWrapper) {
     openLinkReview: () => void;
     onRegionPicked: (id: string) => void;
     linkNotice: string | null;
+    linkNoticeTone: string;
+    setLinkNotice: (text: string, tone?: string) => void;
     linksError: string | null;
+    registryWarnings: string[];
+    footerDisclosure: "regions" | "links" | null;
+    theorySelection: { quote: { text: string; prefix: string; suffix: string; ordinal: number; hash: string }; start: { text: string; prefix: string; suffix: string; ordinal: number; hash: string }; end: { text: string; prefix: string; suffix: string; ordinal: number; hash: string } } | null;
+    openRegionForm: () => void;
     askAgentForPartition: () => Promise<void>;
     partitionScope: string | null;
   } }).setupState;
@@ -611,4 +618,74 @@ it("keeps many regions and links in one compact footer disclosure", async () => 
   expect(document.activeElement).toBe(
     wrapper.get('[aria-label="原理区域 8 个，打开列表与操作"]').element,
   );
+});
+
+it("closes the region disclosure and returns focus after selecting a region", async () => {
+  const { wrapper } = mountPanel({ view: makeView({ region: true }) });
+  await settle();
+
+  const trigger = wrapper.get('[aria-label="原理区域 1 个，打开列表与操作"]');
+  await trigger.trigger("click");
+  await nextTick();
+  expect(wrapper.find("#doc-regions-panel").exists()).toBe(true);
+
+  await wrapper.get("#doc-regions-panel .doc-region").trigger("click");
+  await nextTick();
+  await nextTick();
+
+  expect(wrapper.find("#doc-regions-panel").exists()).toBe(false);
+  expect(document.activeElement).toBe(trigger.element);
+});
+
+it("tones success and failure notices differently and announces the tone", async () => {
+  const { wrapper } = mountPanel();
+  await settle();
+  const setup = setupOf(wrapper);
+
+  setup.setLinkNotice("已建立区域「前向过程」", "success");
+  await nextTick();
+  const success = wrapper.get(".doc-link-notice");
+  expect(success.classes()).toContain("is-success");
+  expect(success.attributes("aria-live")).toBe("polite");
+  expect(success.text()).toContain("成功");
+
+  setup.setLinkNotice("关联代码不存在：code/a.py", "danger");
+  await nextTick();
+  const failure = wrapper.get(".doc-link-notice");
+  expect(failure.classes()).toContain("is-danger");
+  expect(failure.text()).toContain("错误");
+});
+
+it("suggests a readable formula label without slicing at 24 characters", async () => {
+  const { wrapper } = mountPanel();
+  await settle();
+  const setup = setupOf(wrapper);
+  const formula = "q(xt∣x0)=N(αˉt x0,(1−αˉt)I)";
+  const quote = { text: formula, prefix: "", suffix: "", ordinal: 1, hash: "sha256:0" };
+  setup.theorySelection = {
+    quote,
+    start: { ...quote },
+    end: { ...quote },
+  };
+  setup.openRegionForm();
+  await nextTick();
+
+  expect(setup.regionForm.label).toBe(formula);
+  expect(setup.regionForm.label.endsWith("(")).toBe(false);
+});
+
+it("shows a Chinese warning and keeps readable regions after a skipped record", async () => {
+  const warning =
+    "theory/links.yaml：区域 `reg_bad` 的字段 label 超过 200 字节（当前 201 字节），已跳过。";
+  const { wrapper } = mountPanel({ view: makeView({ region: true, warnings: [warning] }) });
+  await settle();
+
+  const notice = wrapper.get(".doc-link-notice.is-warning");
+  expect(notice.text()).toContain("theory/links.yaml");
+  expect(notice.text()).toContain("label");
+  expect(notice.text()).toContain("已跳过");
+
+  await wrapper.get('[aria-label="原理区域 1 个，打开列表与操作"]').trigger("click");
+  await nextTick();
+  expect(wrapper.findAll("#doc-regions-panel .doc-region")).toHaveLength(1);
 });

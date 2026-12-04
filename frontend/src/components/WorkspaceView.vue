@@ -11,6 +11,7 @@ import { readWorkspaceLayout, workspaceLayoutKeys, clearWorkspaceLayout } from "
 import { READING_SPLIT_MIN_WIDTH } from "../lib/readingLayout";
 import { BridgeKey } from "../lib/bridge";
 import { WorkspaceKey } from "../composables/useWorkspace";
+import { NavigationKey } from "../composables/useNavigation";
 import {
   AgentSessionKey,
   useAgentSession,
@@ -29,6 +30,7 @@ const AgentSettingsDialog = defineAsyncComponent(
 );
 
 const workspace = inject(WorkspaceKey)!;
+const navigation = inject(NavigationKey, null);
 const bridge = inject(BridgeKey)!;
 const agent = useAgentSession(bridge, workspace);
 provide(AgentSessionKey, agent);
@@ -177,6 +179,7 @@ function toggleNav() {
     navigationPinned = true;
     openLeft();
   }
+  syncNavigationVisible();
   scheduleReadingNavigation();
   scheduleSave();
 }
@@ -228,11 +231,16 @@ function onDockPointerEnd(event: PointerEvent | FocusEvent) {
   scheduleReadingNavigation();
 }
 
+function syncNavigationVisible() {
+  navigation?.setNavigationVisible?.(Boolean(navigationGroup()?.api.isVisible));
+}
+
 function scheduleReadingNavigation() {
   if (!readingFrame) {
     readingFrame = window.requestAnimationFrame(() => {
       readingFrame = 0;
       reconcileReadingNavigation();
+      syncNavigationVisible();
     });
   }
 }
@@ -306,18 +314,23 @@ function applyResponsive(previousWidth?: number) {
     return;
   }
   const width = viewportWidth.value;
+  const agentYields = width < 1000 &&
+    (previousWidth === undefined || previousWidth >= 1000) && hasAgent();
+  // A pin used to share space with an open Agent expires when that dock yields.
+  const pinnedBesideAgent = agentYields && navigationPinned;
+  if (pinnedBesideAgent) {
+    navigationPinned = false;
+  }
   if (width < 1200 && !navigationPinned &&
-    (previousWidth === undefined || previousWidth >= 1200)) {
+    (previousWidth === undefined || previousWidth >= 1200 || pinnedBesideAgent)) {
     if (navigationGroup()?.api.isVisible) {
       closeLeft();
       autoClosed.left = true;
     }
   }
-  if (width < 1000 && (previousWidth === undefined || previousWidth >= 1000)) {
-    if (hasAgent()) {
-      closeAgent();
-      autoClosed.agent = true;
-    }
+  if (agentYields) {
+    closeAgent();
+    autoClosed.agent = true;
   } else if (width >= 1000 && autoClosed.agent) {
     openAgent();
     autoClosed.agent = false;
@@ -365,6 +378,7 @@ function onReady(event: DockviewReadyEvent) {
   }
   applyResponsive(restored ? previousWidth : undefined);
   applyConstraints();
+  syncNavigationVisible();
   observeCenter();
   layoutSubscription = dockApi.onDidLayoutChange(() => {
     scheduleReadingNavigation();
@@ -390,6 +404,7 @@ function resetLayout() {
   createDefaultLayout();
   applyResponsive();
   applyConstraints();
+  syncNavigationVisible();
   observeCenter();
 }
 

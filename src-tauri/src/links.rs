@@ -2,7 +2,7 @@ use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-use heron_domain::{links_yaml, parse_links, LinksFile, LINKS_PATH};
+use heron_domain::{links_yaml, parse_links, parse_links_lenient, LinksFile, LINKS_PATH};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 
@@ -14,6 +14,8 @@ pub struct LinksView {
     pub exists: bool,
     pub hash: String,
     pub file: LinksFile,
+    /// Chinese warnings for records skipped by the tolerant registry loader.
+    pub warnings: Vec<String>,
 }
 
 #[cfg(test)]
@@ -33,6 +35,7 @@ pub fn load(root: &Path) -> Result<LinksView, String> {
             exists: false,
             hash: String::new(),
             file: LinksFile::default(),
+            warnings: Vec::new(),
         });
     }
     let metadata = fs::metadata(&path).map_err(|error| error.to_string())?;
@@ -42,11 +45,13 @@ pub fn load(root: &Path) -> Result<LinksView, String> {
     let bytes = fs::read(&path).map_err(|error| error.to_string())?;
     let text = String::from_utf8(bytes.clone())
         .map_err(|_| "theory/links.yaml is not valid UTF-8".to_string())?;
+    let (file, warnings) = parse_links_lenient(&text)?;
     Ok(LinksView {
         path: relative,
         exists: true,
         hash: hash_bytes(&bytes),
-        file: parse_links(&text)?,
+        file,
+        warnings,
     })
 }
 
@@ -78,15 +83,12 @@ pub fn save(
         }
     }
     let exists = path.exists();
-    let current = if exists {
-        Some(hash_bytes(
-            &fs::read(&path).map_err(|error| error.to_string())?,
-        ))
-    } else {
-        None
-    };
+    let current = exists
+        .then(|| fs::read(&path).map_err(|error| error.to_string()))
+        .transpose()?;
+    let current_hash = current.as_deref().map(hash_bytes);
     match (exists, expected_hash.as_deref()) {
-        (true, Some(expected)) if current.as_deref() != Some(expected) => {
+        (true, Some(expected)) if current_hash.as_deref() != Some(expected) => {
             return Err(
                 "theory/links.yaml changed outside Heron; reload before saving".to_string(),
             );
@@ -98,6 +100,17 @@ pub fn save(
             return Err("theory/links.yaml was removed outside Heron".to_string());
         }
         _ => {}
+    }
+    if let Some(bytes) = current {
+        let text = std::str::from_utf8(&bytes)
+            .map_err(|_| "请修复 theory/links.yaml 的 UTF-8 编码后再保存。".to_string())?;
+        if let Err(error) = parse_links(text) {
+            let detail = match parse_links_lenient(text) {
+                Ok((_, warnings)) => warnings.into_iter().next().unwrap_or(error),
+                Err(detail) => detail,
+            };
+            return Err(format!("无法保存。请修复无效记录并重新读取。{detail}"));
+        }
     }
     let text = links_yaml(&file)?;
     let parent = path
@@ -265,6 +278,74 @@ mod tests {
         assert!(load(root.path())
             .unwrap_err()
             .contains("inside the project"));
+    }
+
+    #[test]
+    fn loads_readable_regions_when_one_label_is_invalid() {
+        let root = tempdir().unwrap();
+        fs::create_dir_all(root.path().join("theory")).unwrap();
+        let bad_label = "长".repeat(70);
+        let yaml = format!(
+            "schema: 3\nregions:\n  - id: reg_ok\n    theory:\n      path: theory/ddpm.md\n      start: {{ text: a, hash: sha256:aaaa }}\n      end: {{ text: b, hash: sha256:bbbb }}\n    kind: definition\n    label: ok\n    summary: ''\n    source: user\n    review: confirmed\n  - id: reg_bad\n    theory:\n      path: theory/ddpm.md\n      start: {{ text: a, hash: sha256:aaaa }}\n      end: {{ text: b, hash: sha256:bbbb }}\n    kind: definition\n    label: '{bad_label}'\n    summary: ''\n    source: user\n    review: confirmed\nlinks: []\n"
+        );
+        fs::write(links_path(root.path()), yaml).unwrap();
+
+        let view = load(root.path()).unwrap();
+        assert_eq!(view.file.regions.len(), 1);
+        assert_eq!(view.file.regions[0].id, "reg_ok");
+        assert_eq!(view.warnings.len(), 1);
+        assert!(view.warnings[0].contains("theory/links.yaml"));
+        assert!(view.warnings[0].contains("label"));
+        assert!(view.warnings[0].contains("reg_bad"));
+        let original = fs::read(links_path(root.path())).unwrap();
+        let error = save(root.path(), view.file, Some(view.hash)).unwrap_err();
+        assert!(error.contains("无效记录"));
+        assert_eq!(fs::read(links_path(root.path())).unwrap(), original);
+    }
+
+    #[test]
+    fn rejects_a_stale_hash_before_reporting_a_repair() {
+        let root = tempdir().unwrap();
+        fs::create_dir_all(root.path().join("theory")).unwrap();
+        let yaml = "schema: 3\nregions:\n  - id: reg_bad\n    theory:\n      path: theory/ddpm.md\n      start: { text: a, hash: sha256:aaaa }\n      end: { text: b, hash: sha256:bbbb }\n    kind: definition\n    label: bad\n    summary: ''\n    source: user\n    review: confirmed\nlinks: []\n";
+        fs::write(links_path(root.path()), yaml).unwrap();
+        let view = load(root.path()).unwrap();
+        let original = fs::read(links_path(root.path())).unwrap();
+        let error = save(root.path(), view.file, Some("sha256:stale".to_string())).unwrap_err();
+        assert!(error.contains("changed outside Heron"), "{error}");
+        assert_eq!(fs::read(links_path(root.path())).unwrap(), original);
+    }
+
+    #[test]
+    fn save_error_names_a_malformed_record_and_keeps_the_file() {
+        let root = tempdir().unwrap();
+        fs::create_dir_all(root.path().join("theory")).unwrap();
+        let yaml = "schema: 3\nregions:\n  - id: reg_ok\n    theory:\n      path: theory/ddpm.md\n      start: { text: a, hash: sha256:aaaa }\n      end: { text: b, hash: sha256:bbbb }\n    kind: definition\n    label: ok\n    summary: ''\n    source: user\n    review: confirmed\nlinks:\n  - id: broken\n    code: 123\n";
+        fs::write(links_path(root.path()), yaml).unwrap();
+        let view = load(root.path()).unwrap();
+        assert_eq!(view.file.regions.len(), 1);
+        assert!(view.warnings[0].contains("links[0]"));
+        let original = fs::read(links_path(root.path())).unwrap();
+        let error = save(root.path(), view.file, Some(view.hash)).unwrap_err();
+        assert!(error.contains("links[0]"), "{error}");
+        assert_eq!(fs::read(links_path(root.path())).unwrap(), original);
+    }
+
+    #[test]
+    fn save_error_names_a_parent_cycle_and_keeps_the_file() {
+        let root = tempdir().unwrap();
+        fs::create_dir_all(root.path().join("theory")).unwrap();
+        let yaml = "schema: 3\nregions:\n  - id: reg_a\n    parent_id: reg_b\n    theory:\n      path: theory/ddpm.md\n      start: { text: a, hash: sha256:aaaa }\n      end: { text: b, hash: sha256:bbbb }\n    kind: definition\n    label: a\n    summary: ''\n    source: user\n    review: confirmed\n  - id: reg_b\n    parent_id: reg_a\n    theory:\n      path: theory/ddpm.md\n      start: { text: a, hash: sha256:aaaa }\n      end: { text: b, hash: sha256:bbbb }\n    kind: definition\n    label: b\n    summary: ''\n    source: user\n    review: confirmed\nlinks: []\n";
+        fs::write(links_path(root.path()), yaml).unwrap();
+        let view = load(root.path()).unwrap();
+        assert!(view.file.regions.is_empty());
+        let original = fs::read(links_path(root.path())).unwrap();
+        let error = save(root.path(), view.file, Some(view.hash)).unwrap_err();
+        assert!(
+            error.contains("parent_id") && error.contains("循环"),
+            "{error}"
+        );
+        assert_eq!(fs::read(links_path(root.path())).unwrap(), original);
     }
 
     #[cfg(unix)]
