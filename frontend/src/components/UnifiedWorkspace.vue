@@ -124,7 +124,7 @@ const style = computed(() => {
   }
   const preview = effectiveRatio.value;
   return {
-    gridTemplateColumns: `minmax(0, ${preview}fr) ${RAIL_WIDTH}px minmax(0, ${1 - preview}fr)`,
+    gridTemplateColumns: `minmax(0, ${preview}fr) ${RAIL_WIDTH}px minmax(${CODE_MIN_WIDTH}px, ${1 - preview}fr)`,
   };
 });
 

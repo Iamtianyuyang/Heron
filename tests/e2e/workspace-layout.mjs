@@ -120,5 +120,43 @@ export default async function run({ page, setViewport, shot }) {
     assert.equal((await page.locator(".doc-footer").boundingBox())?.height, 32);
     assert.equal(await page.locator(".unified-view-switch").count(), 0);
   }
+
+  await navToggle.click();
+  await page.waitForTimeout(700);
+  assert.equal(await explorer.isVisible(), true, "explicit navigation open must win");
+  assert.equal(await page.locator(".unified-view-switch").isVisible(), true, "explicit navigation open falls back to one pane");
+  assert.equal(await page.locator(".unified-rail").count(), 0, "fallback has no rail");
+  assert.equal((await page.locator(".doc-footer").boundingBox())?.height, 32);
+  assert.equal(await page.evaluate(() => document.activeElement?.getAttribute("aria-label")), "显示或隐藏项目导航");
+  await page.waitForTimeout(500);
+  assert.equal(await explorer.isVisible(), true, "navigation stays visible after the layout settles");
+  await page.locator(".theory-scroll").evaluate((element) => { element.scrollTop = 180; });
+  await page.waitForTimeout(200);
+  const scrollBefore = await page.locator(".theory-scroll").evaluate((element) => element.scrollTop);
+  assert.ok(scrollBefore > 0, "fallback keeps theory scroll usable");
+  if (shots) await shot(`${shots}/explicit-nav-1280.png`);
+  await page.getByRole("button", { name: "显示源代码", exact: true }).click();
+  await page.waitForTimeout(200);
+  assert.equal(await page.locator("#unified-code-pane").isVisible(), true);
+  await page.getByRole("button", { name: "显示理论文档", exact: true }).click();
+  await page.waitForTimeout(200);
+  assert.equal(await page.locator("#unified-theory-pane").isVisible(), true);
+  const scrollAfter = await page.locator(".theory-scroll").evaluate((element) => element.scrollTop);
+  assert.ok(Math.abs(scrollAfter - scrollBefore) <= 24, `switching preserves theory scroll (${scrollBefore} -> ${scrollAfter})`);
+
+  await page.reload();
+  await workspace.waitFor();
+  await page.waitForTimeout(800);
+  assert.equal(await explorer.isVisible(), true, "explicit navigation open survives reload");
+  assert.equal(await page.locator(".unified-view-switch").isVisible(), true, "reload keeps the fallback at 1280 with Agent open");
+  if (shots) await shot(`${shots}/explicit-nav-reload-1280.png`);
+
+  await agentToggle.click();
+  await agent.waitFor({ state: "detached" });
+  await page.waitForTimeout(500);
+  assert.equal(await explorer.isVisible(), true, "closing Agent keeps navigation visible");
+  assert.equal(await page.locator(".unified-view-switch").count(), 0, "closing Agent restores the split");
+  assert.equal((await page.locator(".unified-rail").boundingBox())?.width, 24);
+  if (shots) await shot(`${shots}/explicit-nav-agent-closed-1280.png`);
   console.log(`Agent width ${custom.width}px and split ${changed}% restored after responsive resize and reload.`);
 }

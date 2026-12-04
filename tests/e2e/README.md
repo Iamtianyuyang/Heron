@@ -65,7 +65,10 @@ node tests/e2e/run.mjs tests/e2e/workspace-responsive.mjs
 
 The layout check explicitly opens the Agent after resetting. It checks sash
 and split restoration at 1600px, then verifies that both reading panes still
-fit with the Agent open at 1440px and 1280px. The responsive check resets the isolated layout
+fit with the Agent open at 1440px and 1280px. At 1280 it also clicks 导航 after
+the navigation yields, requires the navigation to stay visible with the
+single-pane fallback (including after reload and pane switching), then closes
+the Agent and requires the split and navigation to return. The responsive check resets the isolated layout
 and exercises explicit visibility, independent breakpoint crossings, narrow
 reload, and malformed metadata. To check project-specific visibility, configure
 two distinct recent projects in the isolated data directory and set

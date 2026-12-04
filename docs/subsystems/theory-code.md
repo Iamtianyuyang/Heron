@@ -153,7 +153,10 @@ requires 480px for code plus the 24px rail. Theory can yield up to 8px as needed
 The displayed ratio is clamped while the saved per-mode ratio stays intact.
 With the Agent open, a standalone project navigation column yields if its space
 would make the split fit, then returns at its previous width when there is room.
-Below 896px of available centre width, the workspace shows one pane with an
+If the user explicitly opens navigation while it was yielded, navigation stays
+visible and the reading area falls back to one pane until the split fits again,
+the Agent closes, or navigation is explicitly closed; the toggle is never a
+flash. Below 896px of available centre width, the workspace shows one pane with an
 accessible **理论 / 代码** switch, and it moves focus to
 that switch if the splitter was focused. Opening a code link or a region from the
 visible pane selects the other pane in fallback without changing the saved work

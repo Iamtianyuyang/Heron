@@ -38,6 +38,8 @@ provide(AlgorithmIndexKey, algorithmIndex);
 const requiredPanels = ["center"] as const;
 const autoClosed = { left: false, agent: false };
 const sideWidths = { left: 232, agent: 320 };
+// An explicit navigation open wins over automatic reading-budget hiding.
+let navigationPinned = false;
 
 let dockApi: DockviewApi | null = null;
 let layoutSubscription: { dispose: () => void } | null = null;
@@ -71,7 +73,7 @@ function saveLayout() {
   }
   try {
     rememberVisibleWidths();
-    window.localStorage.setItem(layoutKeys.responsive, JSON.stringify({ autoClosed, sideWidths, viewportWidth: window.innerWidth }));
+    window.localStorage.setItem(layoutKeys.responsive, JSON.stringify({ autoClosed, sideWidths, navigationPinned, viewportWidth: window.innerWidth }));
     window.localStorage.setItem(storageKey(), JSON.stringify(dockApi.toJSON()));
   } catch {
     // A layout that cannot be persisted still works for this session.
@@ -169,19 +171,25 @@ function closeAgent() {
 function toggleNav() {
   autoClosed.left = false;
   if (navigationGroup()?.api.isVisible) {
+    navigationPinned = false;
     closeLeft();
   } else {
+    navigationPinned = true;
     openLeft();
   }
+  scheduleReadingNavigation();
+  scheduleSave();
 }
 
 function toggleAgent() {
   autoClosed.agent = false;
   if (hasAgent()) {
+    navigationPinned = false;
     closeAgent();
   } else {
     openAgent();
   }
+  scheduleReadingNavigation();
 }
 
 function openSettings() {
@@ -190,6 +198,7 @@ function openSettings() {
 
 function hideAgent() {
   autoClosed.agent = false;
+  navigationPinned = false;
   closeAgent();
 }
 
@@ -255,6 +264,17 @@ function reconcileReadingNavigation() {
     // sash preference while the navigation column is temporarily hidden.
     agent.api.setSize({ width: sideWidths.agent });
   }
+  if (navigationPinned) {
+    if (!navigation?.api.isVisible) {
+      navigationPinned = false;
+      scheduleSave();
+    } else if (center.api.width >= READING_SPLIT_MIN_WIDTH) {
+      navigationPinned = false;
+      scheduleSave();
+    } else {
+      return;
+    }
+  }
   if (viewportWidth.value < 1200) return;
   const width = center.api.width;
   const agentWidth = agent?.api.width;
@@ -286,7 +306,8 @@ function applyResponsive(previousWidth?: number) {
     return;
   }
   const width = viewportWidth.value;
-  if (width < 1200 && (previousWidth === undefined || previousWidth >= 1200)) {
+  if (width < 1200 && !navigationPinned &&
+    (previousWidth === undefined || previousWidth >= 1200)) {
     if (navigationGroup()?.api.isVisible) {
       closeLeft();
       autoClosed.left = true;
@@ -314,6 +335,7 @@ function onReady(event: DockviewReadyEvent) {
       const saved = JSON.parse(responsive);
       autoClosed.left = saved?.autoClosed?.left === true;
       autoClosed.agent = saved?.autoClosed?.agent === true;
+      navigationPinned = saved?.navigationPinned === true;
       const left = saved?.sideWidths?.left;
       const agent = saved?.sideWidths?.agent;
       if (typeof saved?.viewportWidth === "number" && Number.isFinite(saved.viewportWidth) && saved.viewportWidth > 0) previousWidth = saved.viewportWidth;
@@ -333,8 +355,12 @@ function onReady(event: DockviewReadyEvent) {
     restored = false;
   }
   if (!restored) {
+    navigationPinned = false;
     createDefaultLayout();
   } else {
+    if (navigationPinned && !navigationGroup()?.api.isVisible) {
+      navigationPinned = false;
+    }
     dockApi.getPanel("center")?.api.setActive();
   }
   applyResponsive(restored ? previousWidth : undefined);
@@ -351,6 +377,7 @@ function resetLayout() {
   clearWorkspaceLayout(window.localStorage, workspace.state.project?.root ?? "project");
   autoClosed.left = false;
   autoClosed.agent = false;
+  navigationPinned = false;
   sideWidths.left = 232;
   sideWidths.agent = 320;
   createDefaultLayout();
