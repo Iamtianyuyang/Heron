@@ -29,3 +29,15 @@ export function resolveEditorLayout(
   }
   return width >= MIN_SPLIT_WIDTH ? "split" : "narrow";
 }
+
+/** Monaco reports content wider than its viewport when a line overflows. */
+export function hasHorizontalOverflow(
+  contentWidth: number,
+  viewportWidth: number,
+): boolean {
+  return (
+    Number.isFinite(contentWidth) &&
+    Number.isFinite(viewportWidth) &&
+    contentWidth > viewportWidth + 1
+  );
+}

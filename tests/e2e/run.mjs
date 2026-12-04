@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { writeFileSync } from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -25,12 +26,24 @@ page.on("console", (message) => {
 });
 page.on("pageerror", (error) => consoleErrors.push(String(error)));
 
+async function setViewport(width, height) {
+  const { HERON_RESIZE_SCRIPT: script, HERON_WINDOW_PID: pid } = process.env;
+  if (!script && !pid) {
+    await page.setViewportSize({ width, height });
+    return;
+  }
+  if (!script || !pid) throw new Error("Set both HERON_RESIZE_SCRIPT and HERON_WINDOW_PID");
+  execFileSync("powershell.exe", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script,
+    "-ProcessId", pid, "-Width", String(width), "-Height", String(height)]);
+  await page.waitForFunction(([w, h]) => innerWidth === w && innerHeight === h && devicePixelRatio === 1, [width, height]);
+}
+
 const helpers = {
   page,
   evaluate: (expression) => page.evaluate(expression),
   shot: async (file, width, height) => {
     if (width && height) {
-      await page.setViewportSize({ width, height });
+      await setViewport(width, height);
       await page.waitForTimeout(350);
     }
     await page.screenshot({ path: file });
@@ -53,7 +66,7 @@ const helpers = {
     await page.waitForFunction(expression, undefined, { timeout });
     return true;
   },
-  setViewport: (width, height) => page.setViewportSize({ width, height }),
+  setViewport,
   sleep: (ms) => page.waitForTimeout(ms),
   getEvents: () =>
     consoleErrors.map((text) => ({

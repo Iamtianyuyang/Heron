@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 
 async function measure(page) {
   return page.evaluate(() => {
@@ -118,6 +118,7 @@ export default async function run({ page, setViewport, shot, sleep }) {
   const shots = process.env.HERON_E2E_SHOTS;
   assert.ok(shots, "Set HERON_E2E_SHOTS");
   mkdirSync(shots, { recursive: true });
+  const measurements = {};
 
   await page.evaluate(() => localStorage.removeItem("heron.unified-workspace-hint"));
   await page.reload();
@@ -138,8 +139,8 @@ export default async function run({ page, setViewport, shot, sleep }) {
     await agent.waitFor({ state: "detached" });
   }
 
-  const theoryMode = page.getByRole("button", { name: "理论", exact: true });
-  if ((await theoryMode.getAttribute("aria-pressed")) !== "true") await theoryMode.click();
+  const theoryMode = page.getByRole("button", { name: "显示理论文档", exact: true });
+  if (await theoryMode.isVisible()) await theoryMode.click();
 
   const expandCode = page.getByRole("button", { name: "在分栏工具栏展开代码窗格" });
   const expandTheory = page.getByRole("button", { name: "在分栏工具栏展开理论窗格" });
@@ -177,6 +178,7 @@ export default async function run({ page, setViewport, shot, sleep }) {
     await waitForPaths(page, 2);
   }
   const initial = await measure(page);
+  measurements.initial = initial;
   assertPathsInsideRail(initial, "1280x800");
   assert.ok(await page.locator(".unified-hint").isVisible(), "first-use hint must be visible on first visit");
   await shot(`${shots}/issue4-first-use-1280.png`);
@@ -189,6 +191,7 @@ export default async function run({ page, setViewport, shot, sleep }) {
     await setViewport(width, height);
     await sleep(500);
     const state = await measure(page);
+    measurements[`${width}x${height}`] = state;
     assertPathsInsideRail(state, `${width}x${height}`);
     await shot(`${shots}/issue4-connectors-${width}.png`);
   }
@@ -196,6 +199,14 @@ export default async function run({ page, setViewport, shot, sleep }) {
   await setViewport(1440, 900);
   await sleep(400);
   const divider = page.locator('.unified-panes [role="separator"]');
+  await divider.dblclick();
+  await divider.press("ArrowLeft");
+  await revealAssociation(page, sleep, 0);
+  await waitForPaths(page, 1);
+  const fractional = await measure(page);
+  assert.notEqual(fractional.theory.width, Math.floor(fractional.theory.width));
+  assertPathsInsideRail(fractional, "fractional theory boundary");
+  measurements.fractional = fractional;
   await divider.dblclick();
   await sleep(300);
   const before = await measure(page);
@@ -210,6 +221,7 @@ export default async function run({ page, setViewport, shot, sleep }) {
   await revealAssociation(page, sleep, 0);
   await waitForPaths(page, 1);
   const after = await measure(page);
+  measurements.dragged = after;
   assert.ok(Number(after.divider) < Number(before.divider) - 5, "splitter drag moves the ratio");
   assert.ok(after.theory.width < before.theory.width - 60, "theory pane narrows by drag");
   assertPathsInsideRail(after, "after splitter drag");
@@ -296,6 +308,7 @@ export default async function run({ page, setViewport, shot, sleep }) {
       await revealAssociation(page, sleep, 0);
       await waitForPaths(page, 1);
       const state = await measure(page);
+      measurements[`agent-${width}`] = state;
       assert.ok(state.theory.width >= 392 && state.code.width >= 480, `${width}: both reading panes meet their minimums`);
       assert.equal(state.rail, 24);
       assert.equal(state.footerHeight, 32);
@@ -309,4 +322,5 @@ export default async function run({ page, setViewport, shot, sleep }) {
     await agent.waitFor({ state: "detached" });
     await nav.waitFor();
   }
+  writeFileSync(`${shots}/connectors.json`, JSON.stringify(measurements, null, 2));
 }

@@ -7,6 +7,7 @@ import {
   MIN_THEORY_WIDTH,
   SPLIT_HANDLE_WIDTH,
   clampSplitRatio,
+  hasHorizontalOverflow,
   resolveEditorLayout,
 } from "../src/lib/editorLayout.ts";
 import {
@@ -89,4 +90,12 @@ test("view memory drops non-object entries and caps the list", () => {
   assert.equal(Object.keys(sanitized).length, 60);
   assert.equal("code/broken.py" in sanitized, false);
   assert.equal("code/file-69.py" in sanitized, true);
+});
+
+test("horizontal overflow is only reported when content exceeds the viewport", () => {
+  assert.equal(hasHorizontalOverflow(753, 588), true);
+  assert.equal(hasHorizontalOverflow(588, 588), false);
+  assert.equal(hasHorizontalOverflow(589, 588), false);
+  assert.equal(hasHorizontalOverflow(590, 588), true);
+  assert.equal(hasHorizontalOverflow(Number.NaN, 588), false);
 });

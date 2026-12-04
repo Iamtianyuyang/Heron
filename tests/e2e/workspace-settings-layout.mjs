@@ -79,6 +79,7 @@ export default async function run({ page, setViewport }) {
         theory: bounds("#unified-theory-pane"),
         code: bounds("#unified-code-pane"),
         agent: bounds(".agent-panel"),
+        navigation: bounds(".explorer-panel"),
         activeGroup: [...document.querySelectorAll(".dv-active-group .dv-tab")].map((tab) => tab.textContent.trim()),
         responsive: JSON.parse(localStorage.getItem(key) || "null"),
       };
@@ -142,7 +143,7 @@ export default async function run({ page, setViewport }) {
     const open = await snapshot(`${name}.open`);
     if (checkNarrow) {
       const box = await dialog.boundingBox();
-      assert.ok(box.x >= 0 && box.y >= 0 && box.x + box.width <= 960 && box.y + box.height <= 639, JSON.stringify(box));
+      assert.ok(box.x >= 0 && box.y >= 0 && box.x + box.width <= 960 && box.y + box.height <= 640, JSON.stringify(box));
       await dialog.getByRole("tab", { name: "模型", exact: true }).click();
       await dialog.getByRole("tabpanel", { name: "模型", exact: true }).waitFor();
       await dialog.getByRole("tab", { name: "连接", exact: true }).click();
@@ -204,7 +205,7 @@ export default async function run({ page, setViewport }) {
     await agent.waitFor({ state: "detached" });
     results.push(await checkSettings("wide-collapsed", closeByBackdrop, { left: false, agent: false }));
 
-    await setViewport(960, 639);
+    await setViewport(960, 640);
     await page.locator("#project-switcher-button").click();
     await page.getByRole("menuitem", { name: "重置布局" }).click();
     await agent.waitFor({ state: "detached" });

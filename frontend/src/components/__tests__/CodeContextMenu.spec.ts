@@ -32,7 +32,7 @@ function setup(overrides: { content?: string; selection?: import("../../lib/type
   const workspace = { state: { project: { root: "C:/project" }, file: { path: "code/train.py", content }, codeSelection: selection, fileLoading: false, links: null, theoryPath: "theory/noise.md", theoryPaths: ["theory/noise.md"] }, setCodeSelection: vi.fn(), selectTheory: vi.fn() };
   const agent = { state: { prompt: "", running: false, settings: { agentProgram: "codex" } }, configured: { value: true }, send: vi.fn(), openSettings: vi.fn() };
   const copyText = vi.fn().mockResolvedValue(undefined);
-  const wrapper = mount(CodeContextMenu, { props: { links: { path: "theory/links.yaml", file: menuFile, hash: "hash", exists: true } }, global: { provide: { [WorkspaceKey as symbol]: workspace, [AgentSessionKey as symbol]: agent, [BridgeKey as symbol]: { copyText } } } });
+  const wrapper = mount(CodeContextMenu, { props: { links: { path: "theory/links.yaml", file: menuFile, hash: "hash", exists: true, warnings: [] } }, global: { provide: { [WorkspaceKey as symbol]: workspace, [AgentSessionKey as symbol]: agent, [BridgeKey as symbol]: { copyText } } } });
   return { wrapper, workspace, agent, copyText };
 }
 

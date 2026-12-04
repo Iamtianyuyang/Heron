@@ -8,6 +8,7 @@ import {
 } from "../lib/editorSession";
 import type { CodeAnchor, CodeSelection } from "../lib/types";
 import type { LineAnchor } from "../lib/connectorGeometry";
+import { hasHorizontalOverflow as contentOverflows } from "../lib/editorLayout";
 import { monaco } from "../lib/monaco";
 
 export interface CodeMark {
@@ -44,6 +45,7 @@ const copyNotice = ref("");
 const editorProjectRoot = props.projectRoot;
 let copyGeneration = 0;
 const host = ref<HTMLDivElement | null>(null);
+const hasHorizontalOverflow = ref(false);
 let editor: monaco.editor.IStandaloneCodeEditor | null = null;
 let currentPath: string | null = null;
 let revealedTarget: typeof props.revealTarget;
@@ -215,6 +217,7 @@ function activate(path: string, content: string) {
     }
     applyMarks();
     emitSelection();
+    syncHorizontalOverflow();
     return;
   }
   saveViewState(currentPath);
@@ -229,6 +232,23 @@ function activate(path: string, content: string) {
   pruneModels();
   applyMarks();
   emitSelection();
+  syncHorizontalOverflow();
+}
+
+/** A constant horizontal scrollbar needs a stable, visible overflow state. */
+function syncHorizontalOverflow() {
+  if (
+    !editor ||
+    typeof editor.getScrollWidth !== "function" ||
+    typeof editor.getLayoutInfo !== "function"
+  ) {
+    hasHorizontalOverflow.value = false;
+    return;
+  }
+  hasHorizontalOverflow.value = contentOverflows(
+    editor.getScrollWidth(),
+    editor.getLayoutInfo().contentWidth,
+  );
 }
 
 function createEditor() {
@@ -327,14 +347,20 @@ function createEditor() {
     },
   });
   editor.onDidChangeCursorSelection(emitSelection);
-  editor.onDidScrollChange(() => emit("scroll"));
-  editor.onDidLayoutChange(() => emit("scroll"));
+  const onViewportChange = () => {
+    syncHorizontalOverflow();
+    emit("scroll");
+  };
+  editor.onDidScrollChange(onViewportChange);
+  editor.onDidLayoutChange(onViewportChange);
   applyMarks();
   restoreRememberedView(props.path);
   emitSelection();
+  syncHorizontalOverflow();
 }
 
 function destroyEditor() {
+  hasHorizontalOverflow.value = false;
   copyLocationAction?.dispose();
   copyLocationAction = null;
   saveViewState(currentPath);
@@ -476,11 +502,23 @@ defineExpose({ relayout, getLineAnchor, primarySelection: () => editor?.getSelec
 </script>
 
 <template>
-  <div ref="host" class="code-editor" />
+  <div
+    ref="host"
+    class="code-editor"
+    :class="{ 'has-horizontal-overflow': hasHorizontalOverflow }"
+  />
   <p v-if="copyNotice" class="copy-notice" role="status">{{ copyNotice }}</p>
 </template>
 
 <style scoped>
+/* Monaco fades its native scrollbar when idle; keep the 12px horizontal track
+   visible while the model actually overflows. */
+.code-editor.has-horizontal-overflow
+  :deep(.monaco-scrollable-element > .scrollbar.horizontal) {
+  opacity: 1 !important;
+  pointer-events: auto !important;
+}
+
 .copy-notice {
   position: absolute;
   right: 12px;

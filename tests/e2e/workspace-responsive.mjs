@@ -122,6 +122,14 @@ export default async function run({ page, setViewport }) {
     await reset(960);
     await agent.waitFor({ state: "detached" });
     await nav.waitFor({ state: "detached" });
+    await setViewport(1440, 900);
+    await nav.waitFor();
+    assert.equal(await agent.count(), 0, "reset while narrow preserves the Agent-closed default after widening");
+    assert.equal((await page.locator(".unified-rail").boundingBox())?.width, 24);
+
+    await reset(960);
+    await agent.waitFor({ state: "detached" });
+    await nav.waitFor({ state: "detached" });
     await toggleAgent.click();
     await agent.waitFor();
     await setViewport(1440, 900);

@@ -48,7 +48,7 @@ describe("theory link bridge mapping", () => {
     const command = theoryLinksBinding(expected);
     // Rust serializes optional columns as omitted keys and fills the other DTO fields.
     const persisted = JSON.parse(JSON.stringify(command)) as Parameters<typeof theoryLinksView>[0]["file"];
-    const view = theoryLinksView({ path: "theory/links.yaml", exists: true, hash: "hash", file: persisted });
+    const view = theoryLinksView({ path: "theory/links.yaml", exists: true, hash: "hash", file: persisted, warnings: [] });
     expect(view.file).toEqual(expected);
   });
 });

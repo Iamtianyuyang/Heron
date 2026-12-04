@@ -52,6 +52,14 @@ tone; the user can change it from the swatch under the document; files without
 the field fall back to a stable hash of the region id, so old
 `theory/links.yaml` files keep their colors. Invalid tones (> 7) fail
 validation instead of being repaired.
+- `theory/links.yaml` limits a region label to 200 UTF-8 bytes (about 66 Chinese
+  characters), a summary to 2000 bytes, and a note to 4096 bytes. Loading is
+  tolerant: an invalid region, link, or evidence record is skipped with a
+  Chinese warning that names the file and field, and the remaining readable
+  records still load. Structural problems that cannot be repaired (unparseable
+  YAML, unsupported schema, parent cycles) still fail the whole load. Saving
+  requires repairing the registry and reloading it first, so a save cannot
+  overwrite skipped records.
 
 `linked`, `stale`, and `missing` are computed on open, not stored. The file stores
   user intent (`draft`/`confirmed`, `muted`) and anchors. Heron never silently

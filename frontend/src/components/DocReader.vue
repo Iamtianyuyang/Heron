@@ -304,27 +304,19 @@ defineExpose({ scrollToAnchor, scrollToQuote, quoteResolves, setSelectedRegion }
 }
 
 .doc-markdown :deep(.doc-heading-anchor) {
+  display: inline-flex;
+  align-items: center;
+  vertical-align: middle;
   margin-left: 7px;
-  color: var(--faint);
-  font-weight: 400;
+  color: var(--accent);
   text-decoration: none;
   opacity: 0;
   transition: opacity 120ms ease;
 }
 
-.doc-markdown :deep(h1:hover .doc-heading-anchor),
-.doc-markdown :deep(h2:hover .doc-heading-anchor),
-.doc-markdown :deep(h3:hover .doc-heading-anchor),
-.doc-markdown :deep(h4:hover .doc-heading-anchor),
-.doc-markdown :deep(h5:hover .doc-heading-anchor),
-.doc-markdown :deep(h6:hover .doc-heading-anchor),
-.doc-markdown :deep(h1:focus-within .doc-heading-anchor),
-.doc-markdown :deep(h2:focus-within .doc-heading-anchor),
-.doc-markdown :deep(h3:focus-within .doc-heading-anchor),
-.doc-markdown :deep(h4:focus-within .doc-heading-anchor),
-.doc-markdown :deep(h5:focus-within .doc-heading-anchor),
-.doc-markdown :deep(h6:focus-within .doc-heading-anchor) {
-  opacity: 0.6;
+.doc-markdown :deep(:is(h1, h2, h3, h4, h5, h6):hover .doc-heading-anchor),
+.doc-markdown :deep(.doc-heading-anchor:focus-visible) {
+  opacity: 1;
 }
 
 .doc-markdown :deep(code) {
@@ -474,10 +466,6 @@ defineExpose({ scrollToAnchor, scrollToQuote, quoteResolves, setSelectedRegion }
 
   .doc-markdown :deep(pre) {
     padding: 10px 12px;
-  }
-
-  .doc-markdown :deep(.doc-heading-anchor) {
-    opacity: 0.35;
   }
 }
 

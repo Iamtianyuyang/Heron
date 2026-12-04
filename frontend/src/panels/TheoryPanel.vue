@@ -63,6 +63,7 @@ import { monaco } from "../lib/monaco";
 import { currentHeadingId } from "../lib/tocCurrent";
 import { readTheoryScroll, rememberTheoryScroll } from "../lib/theorySession";
 import { descendantIds, regionEntries } from "../lib/regionTree";
+import { defaultRegionLabel, labelByteLength, REGION_LABEL_MAX_BYTES } from "../lib/regionLabels";
 import { mergeRegions } from "../lib/regionMerge";
 import { splitRegion } from "../lib/regionSplit";
 import { pushUndo } from "../lib/undoHistory";
@@ -142,7 +143,7 @@ async function splitSelectedRegion() {
     selection.rangeCount === 0 ||
     selection.isCollapsed
   ) {
-    linkNotice.value = "先在区域内部选中一段文字，作为拆分位置。";
+    setLinkNotice("先在区域内部选中一段文字，作为拆分位置。", "info");
     return;
   }
   const selected = selection.getRangeAt(0);
@@ -150,13 +151,13 @@ async function splitSelectedRegion() {
     !container.contains(selected.startContainer) ||
     !container.contains(selected.endContainer)
   ) {
-    linkNotice.value = "选区不在正文中，无法拆分。";
+    setLinkNotice("选区不在正文中，无法拆分。", "danger");
     return;
   }
   const start = resolveQuote(container, region.theory.start);
   const end = resolveQuote(container, region.theory.end);
   if (!start || !end) {
-    linkNotice.value = "区域文字已变化，暂时无法拆分。";
+    setLinkNotice("区域文字已变化，暂时无法拆分。", "danger");
     return;
   }
   const boundary = document.createRange();
@@ -166,7 +167,7 @@ async function splitSelectedRegion() {
     start.range.compareBoundaryPoints(Range.START_TO_START, boundary) >= 0 ||
     boundary.compareBoundaryPoints(Range.START_TO_START, end.range) >= 0
   ) {
-    linkNotice.value = "拆分位置必须在区域内部。";
+    setLinkNotice("拆分位置必须在区域内部。", "danger");
     return;
   }
   const leftRange = document.createRange();
@@ -176,13 +177,13 @@ async function splitSelectedRegion() {
   rightRange.setStart(selected.startContainer, selected.startOffset);
   rightRange.setEnd(end.range.endContainer, end.range.endOffset);
   if (leftRange.collapsed || rightRange.collapsed) {
-    linkNotice.value = "拆分位置太靠近区域边界。";
+    setLinkNotice("拆分位置太靠近区域边界。", "danger");
     return;
   }
   const left = captureRegionAnchors(container, leftRange);
   const right = captureRegionAnchors(container, rightRange);
   if (!left || !right) {
-    linkNotice.value = "无法计算拆分后的区域范围。";
+    setLinkNotice("无法计算拆分后的区域范围。", "danger");
     return;
   }
   const anchors = {
@@ -209,13 +210,13 @@ async function splitSelectedRegion() {
   }
   const ok = await persistFile(view, result.file);
   if (!ok) {
-    linkNotice.value = linksError.value ?? "拆分失败。";
+    setLinkNotice(linksError.value ?? "拆分失败。", "danger");
     return;
   }
   selectedRegionId.value = result.newRegionId;
   selection.removeAllRanges();
   theorySelection.value = null;
-  linkNotice.value = `已拆分区域「${region.label}」，新增「${label}」。`;
+  setLinkNotice(`已拆分区域「${region.label}」，新增「${label}」。`, "success");
 }
 
 async function mergeEditingRegion() {
@@ -281,7 +282,7 @@ async function mergeEditingRegion() {
   }
   selectedRegionId.value = target.id;
   closeRegionForm();
-  linkNotice.value = `已将「${editing.label}」并入「${target.label}」，移动 ${moved} 条关联。`;
+  setLinkNotice(`已将「${editing.label}」并入「${target.label}」，移动 ${moved} 条关联。`, "success");
 }
 
 async function undoLastChange() {
@@ -295,7 +296,7 @@ async function undoLastChange() {
   if (ok) {
     undoStack.value = undoStack.value.slice(0, -1);
     redoStack.value = pushUndo(redoStack.value, current);
-    linkNotice.value = "已撤销上一步改动。";
+    setLinkNotice("已撤销上一步改动。", "success");
   }
 }
 
@@ -310,7 +311,7 @@ async function redoLastChange() {
   if (ok) {
     redoStack.value = redoStack.value.slice(0, -1);
     undoStack.value = pushUndo(undoStack.value, current);
-    linkNotice.value = "已重做上一步改动。";
+    setLinkNotice("已重做上一步改动。", "success");
   }
 }
 
@@ -352,7 +353,22 @@ function onRegionMenuKeydown(event: KeyboardEvent) {
   event.preventDefault();
   buttons[next].focus();
 }
+type NoticeTone = "success" | "danger" | "info";
 const linkNotice = ref<string | null>(null);
+const linkNoticeTone = ref<NoticeTone>("info");
+
+function setLinkNotice(text: string, tone: NoticeTone = "info") {
+  linkNotice.value = text;
+  linkNoticeTone.value = tone;
+}
+
+const linkNoticeToneLabel = computed(() =>
+  linkNoticeTone.value === "success"
+    ? "成功"
+    : linkNoticeTone.value === "danger"
+      ? "错误"
+      : "提示",
+);
 const linksView = ref<TheoryLinksView | null>(null);
 let linksRoot: string | null = null;
 let projectGeneration = 0;
@@ -418,6 +434,14 @@ function codeLinkSnapshotProblem(snapshot: CodeLinkSnapshot): string | null {
   return null;
 }
 const linksError = ref<string | null>(null);
+const registryWarnings = ref<string[]>([]);
+const registryWarningOpen = ref(true);
+const registryWarningText = computed(() => registryWarnings.value.join("；"));
+
+function setRegistryWarnings(warnings: string[] | undefined) {
+  registryWarnings.value = warnings ?? [];
+  registryWarningOpen.value = registryWarnings.value.length > 0;
+}
 const theorySelection = ref<TheorySelection | null>(null);
 const selectedRegionId = ref<string | null>(null);
 const regionFormOpen = ref(false);
@@ -550,6 +574,7 @@ async function refreshLinks(): Promise<boolean> {
       currentLinksGeneration = request;
       linksView.value = view;
       linksError.value = null;
+      setRegistryWarnings(view.warnings);
       return true;
     }
   } catch (cause) {
@@ -624,6 +649,10 @@ async function persistFile(
   }
   const root = workspace.state.project?.root;
   const save = bridge.saveTheoryLinks;
+  if (view.warnings?.length) {
+    linksError.value = "请修复 theory/links.yaml 中的无效记录并重新读取后再保存。";
+    return false;
+  }
   if (!save || !root) {
     linksError.value = "当前环境不支持保存关联。";
     return false;
@@ -640,6 +669,7 @@ async function persistFile(
     linksRoot = root;
     currentLinksGeneration = request;
     linksView.value = saved;
+    setRegistryWarnings(saved.warnings);
     if (recordUndo) {
       undoStack.value = pushUndo(undoStack.value, view.file);
       redoStack.value = [];
@@ -695,11 +725,11 @@ const regionCardStyle = computed(() =>
 
 function openRegionForm() {
   if (!theorySelection.value) {
-    linkNotice.value = "先在正文中选择一段文字。";
+    setLinkNotice("先在正文中选择一段文字。", "info");
     return;
   }
   if (!linksView.value) {
-    linkNotice.value = linksError.value ?? "关联文件尚未加载。";
+    setLinkNotice(linksError.value ?? "关联文件尚未加载。", "danger");
     return;
   }
   regionDraft.value = theorySelection.value;
@@ -708,7 +738,7 @@ function openRegionForm() {
   mergeConfirm.value = false;
   regionForm.value = {
     kind: "definition",
-    label: theorySelection.value.quote.text.slice(0, 24),
+    label: defaultRegionLabel(theorySelection.value.quote.text),
     summary: "",
     parentId: null,
   };
@@ -749,6 +779,10 @@ async function saveRegion() {
     regionError.value = "请填写区域名称。";
     return;
   }
+  if (labelByteLength(label) > REGION_LABEL_MAX_BYTES) {
+    regionError.value = "名称超过 200 字节（约 66 个汉字），请缩短后保存。";
+    return;
+  }
   const editing = regionEditingId.value
     ? view.file.regions.find((item) => item.id === regionEditingId.value)
     : undefined;
@@ -782,7 +816,7 @@ async function saveRegion() {
       return;
     }
     closeRegionForm();
-    linkNotice.value = `已更新区域「${label}」`;
+    setLinkNotice(`已更新区域「${label}」`, "success");
     return;
   }
   if (!selection) {
@@ -824,7 +858,7 @@ async function saveRegion() {
   }
   selectedRegionId.value = region.id;
   closeRegionForm();
-  linkNotice.value = `已建立区域「${label}」`;
+  setLinkNotice(`已建立区域「${label}」`, "success");
   document.defaultView?.getSelection()?.removeAllRanges();
 }
 
@@ -863,7 +897,7 @@ async function deleteRegion(region: TheoryRegion) {
     return;
   }
   if (view.file.regions.some((item) => item.parentId === region.id)) {
-    linkNotice.value = "该区域包含子区域，请先删除子区域。";
+    setLinkNotice("该区域包含子区域，请先删除子区域。", "info");
     return;
   }
   const linkCount = view.file.links.filter(
@@ -871,7 +905,7 @@ async function deleteRegion(region: TheoryRegion) {
   ).length;
   if (pendingRegionDelete.value !== region.id) {
     pendingRegionDelete.value = region.id;
-    linkNotice.value = `再次点击「确认删除」：删除区域「${region.label}」会同时删除 ${linkCount} 条关联。`;
+    setLinkNotice(`再次点击「确认删除」：删除区域「${region.label}」会同时删除 ${linkCount} 条关联。`, "info");
     return;
   }
   const ok = await persistFile(view, {
@@ -887,9 +921,9 @@ async function deleteRegion(region: TheoryRegion) {
     if (selectedRegionId.value === region.id) {
       selectedRegionId.value = null;
     }
-    linkNotice.value = `已删除区域「${region.label}」${
+    setLinkNotice(`已删除区域「${region.label}」${
       linkCount ? `及 ${linkCount} 条关联` : ""
-    }`;
+    }`, "success");
   }
 }
 const candidateFiles = computed<CandidateFile[]>(() => {
@@ -950,7 +984,7 @@ function findCandidates() {
     return;
   }
   if (candidateFiles.value.length === 0) {
-    linkNotice.value = "算法索引尚未就绪，稍后再试。";
+    setLinkNotice("算法索引尚未就绪，稍后再试。", "info");
     return;
   }
   candidatesLoading.value = true;
@@ -961,7 +995,7 @@ function findCandidates() {
   );
   candidatesLoading.value = false;
   if (candidates.value.length === 0) {
-    linkNotice.value = "没有找到候选实现；可在代码区手动选择区间后关联。";
+    setLinkNotice("没有找到候选实现；可在代码区手动选择区间后关联。", "info");
   }
 }
 
@@ -1016,7 +1050,7 @@ async function linkCandidate(candidate: CodeCandidate) {
   try {
     link = await linkFromCandidate(region, candidate);
   } catch (cause) {
-    linkNotice.value = errorMessage(cause);
+    setLinkNotice(errorMessage(cause), "danger");
     return;
   }
   const ok = await persistFile(view, {
@@ -1025,7 +1059,7 @@ async function linkCandidate(candidate: CodeCandidate) {
   });
   if (ok) {
     candidates.value = null;
-    linkNotice.value = `已关联 ${candidate.path} → ${region.label}`;
+    setLinkNotice(`已关联 ${candidate.path} → ${region.label}`, "success");
   }
 }
 
@@ -1050,7 +1084,7 @@ const regionSummaryTitle = computed(() => {
 function nextUnbound() {
   const list = unboundRegions.value;
   if (list.length === 0) {
-    linkNotice.value = "所有区域都已绑定代码。";
+    setLinkNotice("所有区域都已绑定代码。", "info");
     return;
   }
   const index = list.findIndex((region) => region.id === selectedRegionId.value);
@@ -1059,7 +1093,7 @@ function nextUnbound() {
 
 function suggestAllLinks() {
   if (candidateFiles.value.length === 0) {
-    linkNotice.value = "算法索引尚未就绪，稍后再试。";
+    setLinkNotice("算法索引尚未就绪，稍后再试。", "info");
     return;
   }
   const proposals: LinkProposal[] = [];
@@ -1078,12 +1112,12 @@ function suggestAllLinks() {
   }
   linkProposals.value = proposals.length ? proposals : null;
   if (proposals.length === 0) {
-    linkNotice.value = "没有找到可用的候选实现；可在代码区手动选择区间后关联。";
+    setLinkNotice("没有找到可用的候选实现；可在代码区手动选择区间后关联。", "info");
     return;
   }
-  linkNotice.value = `为 ${proposals.length} 个未绑定区域找到候选实现，请逐条确认${
+  setLinkNotice(`为 ${proposals.length} 个未绑定区域找到候选实现，请逐条确认${
     empty ? `；${empty} 个区域没有候选` : ""
-  }。`;
+  }。`, "info");
 }
 
 function dismissProposal(proposal: LinkProposal) {
@@ -1100,7 +1134,7 @@ async function adoptProposal(proposal: LinkProposal) {
   try {
     link = await linkFromCandidate(proposal.region, proposal.candidate);
   } catch (cause) {
-    linkNotice.value = errorMessage(cause);
+    setLinkNotice(errorMessage(cause), "danger");
     return;
   }
   const ok = await persistFile(view, {
@@ -1109,7 +1143,7 @@ async function adoptProposal(proposal: LinkProposal) {
   });
   if (ok) {
     dismissProposal(proposal);
-    linkNotice.value = `已关联 ${proposal.candidate.path} → ${proposal.region.label}`;
+    setLinkNotice(`已关联 ${proposal.candidate.path} → ${proposal.region.label}`, "success");
   }
 }
 
@@ -1133,7 +1167,7 @@ async function adoptAllProposals() {
       }
     }
     if (links.length === 0) {
-      linkNotice.value = "候选实现都无法读取；请重新选择区域或手动关联。";
+      setLinkNotice("候选实现都无法读取；请重新选择区域或手动关联。", "danger");
       return;
     }
     const ok = await persistFile(view, {
@@ -1143,9 +1177,9 @@ async function adoptAllProposals() {
     if (ok) {
       const rest = proposals.filter((proposal) => !adopted.includes(proposal));
       linkProposals.value = rest.length ? rest : null;
-      linkNotice.value = `已关联 ${links.length} 个区域${
+      setLinkNotice(`已关联 ${links.length} 个区域${
         failed ? `，${failed} 个候选读取失败` : ""
-      }`;
+      }`, "danger");
     }
   } finally {
     proposalsBusy.value = false;
@@ -1158,7 +1192,7 @@ async function askAgentToExplain() {
     return;
   }
   if (agent.state.running) {
-    linkNotice.value = "Agent 正在运行，等这一轮结束再试。";
+    setLinkNotice("Agent 正在运行，等这一轮结束再试。", "info");
     return;
   }
   const region = selectedRegion.value;
@@ -1175,7 +1209,7 @@ async function askAgentToExplain() {
     quote: selection.quote.text,
     links,
   });
-  linkNotice.value = "已把这段原理发给 Agent，回答会出现在右侧对话里。";
+  setLinkNotice("已把这段原理发给 Agent，回答会出现在右侧对话里。", "success");
   await agent.send();
 }
 
@@ -1197,7 +1231,7 @@ async function askAgentForAlignment() {
     return;
   }
   if (agent.state.running) {
-    linkNotice.value = "Agent 正在运行，等这一轮结束再试。";
+    setLinkNotice("Agent 正在运行，等这一轮结束再试。", "info");
     return;
   }
   agentBusy.value = true;
@@ -1218,7 +1252,7 @@ async function askAgentForAlignment() {
   candidates.value = null;
   if (suggestions.length === 0) {
     agentDrafts.value = null;
-    linkNotice.value = "AI 没有返回可用的对应草稿；可先用本地候选或手动关联。";
+    setLinkNotice("AI 没有返回可用的对应草稿；可先用本地候选或手动关联。", "info");
     return;
   }
   agentDrafts.value = suggestions;
@@ -1440,7 +1474,7 @@ async function askAgentForPartition() {
     return;
   }
   if (agent.state.running) {
-    linkNotice.value = "Agent 正在运行，等这一轮结束再试。";
+    setLinkNotice("Agent 正在运行，等这一轮结束再试。", "info");
     return;
   }
   // Anchors resolve against rendered text, so the agent must quote the
@@ -1467,7 +1501,7 @@ async function askAgentForPartition() {
       return;
     }
     if (!text) {
-      linkNotice.value = "正文尚未渲染完成，稍后再试。";
+      setLinkNotice("正文尚未渲染完成，稍后再试。", "info");
       return;
     }
     const source = partitionSource({
@@ -1478,7 +1512,7 @@ async function askAgentForPartition() {
       return;
     }
     if (source.shortSelection) {
-      linkNotice.value = `当前选区只有 ${source.originalLength} 字，不足以自动分区；请扩大选区，或清除选区后明确对整篇文档分区。`;
+      setLinkNotice(`当前选区只有 ${source.originalLength} 字，不足以自动分区；请扩大选区，或清除选区后明确对整篇文档分区。`, "info");
       return;
     }
     // Keep the selected document range with the request. Adoption resolves
@@ -1506,7 +1540,7 @@ async function askAgentForPartition() {
     if (drafts.length === 0) {
       partitionDrafts.value = null;
       partitionRequestScope.value = null;
-      linkNotice.value = "AI 没有返回可用的分区草稿；可继续手动建立区域。";
+      setLinkNotice("AI 没有返回可用的分区草稿；可继续手动建立区域。", "info");
       return;
     }
     partitionDrafts.value = reviewPartitionDrafts(drafts);
@@ -1516,9 +1550,9 @@ async function askAgentForPartition() {
         ? `仅文档前 ${source.text.length} 字符（原文 ${source.originalLength} 字符）`
         : "整篇文档";
     const needsReview = (partitionDrafts.value ?? []).filter((entry) => entry.issue).length;
-    linkNotice.value = needsReview
+    setLinkNotice(needsReview
       ? `AI 返回 ${drafts.length} 个分区草稿（${partitionScope.value}），${needsReview} 个需要复核。`
-      : `AI 返回 ${drafts.length} 个分区草稿（${partitionScope.value}），请逐条确认。`;
+      : `AI 返回 ${drafts.length} 个分区草稿（${partitionScope.value}），请逐条确认。`, "info");
   } finally {
     if (request === partitionRequest) {
       partitionBusy.value = false;
@@ -1664,7 +1698,7 @@ async function adoptPartitionEntries(entries: PartitionDraftEntry[]) {
       adopted.push(entry.draft);
     }
     if (!regions.length) {
-      linkNotice.value = "草稿需要复核，未写入区域。";
+      setLinkNotice("草稿需要复核，未写入区域。", "info");
       return;
     }
     // Hashing yields to the event loop; verify all candidates again before writing.
@@ -1674,7 +1708,7 @@ async function adoptPartitionEntries(entries: PartitionDraftEntry[]) {
       return !check.location || !initial || check.location.start !== initial.start || check.location.end !== initial.end;
     })) {
       revalidatePartitionDrafts();
-      linkNotice.value = "正文已变化，请复核草稿后重试。";
+      setLinkNotice("正文已变化，请复核草稿后重试。", "danger");
       return;
     }
     const ok = await persistFile(view, { ...view.file, regions: [...view.file.regions, ...regions] });
@@ -1682,7 +1716,7 @@ async function adoptPartitionEntries(entries: PartitionDraftEntry[]) {
       const rest = (partitionDrafts.value ?? []).filter((entry) => !adopted.includes(entry.draft));
       partitionDrafts.value = rest.length ? rest : null;
       selectedRegionId.value = regions[regions.length - 1].id;
-      linkNotice.value = `已采纳 ${regions.length} 个分区${entries.length > regions.length ? `，${entries.length - regions.length} 个需要复核` : ""}`;
+      setLinkNotice(`已采纳 ${regions.length} 个分区${entries.length > regions.length ? `，${entries.length - regions.length} 个需要复核` : ""}`, "success");
     }
   } finally {
     partitionBusy.value = false;
@@ -1719,7 +1753,7 @@ async function adoptSuggestionForRegion(
       text: `${text}\n`,
     });
   } catch (cause) {
-    linkNotice.value = errorMessage(cause);
+    setLinkNotice(errorMessage(cause), "danger");
     return false;
   }
   const now = new Date().toISOString();
@@ -1745,7 +1779,7 @@ async function adoptSuggestionForRegion(
     links: [...view.file.links, link],
   });
   if (ok) {
-    linkNotice.value = `已采纳 AI 草稿：${suggestion.path} → ${region.label}`;
+    setLinkNotice(`已采纳 AI 草稿：${suggestion.path} → ${region.label}`, "success");
   }
   return ok;
 }
@@ -1777,12 +1811,12 @@ async function askAiForAllUnbound() {
     return;
   }
   if (agent.state.running || batchBusy.value) {
-    linkNotice.value = "Agent 正在运行，等这一轮结束再试。";
+    setLinkNotice("Agent 正在运行，等这一轮结束再试。", "info");
     return;
   }
   const queue = unboundRegions.value.slice(0, BATCH_LIMIT);
   if (!queue.length) {
-    linkNotice.value = "所有区域都已绑定代码。";
+    setLinkNotice("所有区域都已绑定代码。", "info");
     return;
   }
   batchDrafts.value = [];
@@ -1795,7 +1829,7 @@ async function askAiForAllUnbound() {
         break;
       }
       batchProgress.value = { done: index, total: queue.length };
-      linkNotice.value = `AI 正在为 ${queue.length} 个区域找实现（${index + 1}/${queue.length}）：${region.label}`;
+      setLinkNotice(`AI 正在为 ${queue.length} 个区域找实现（${index + 1}/${queue.length}）：${region.label}`, "info");
       const before = agent.state.messages.length;
       agent.state.prompt = buildAlignmentRequest({
         theoryPath: region.theory.path,
@@ -1830,9 +1864,9 @@ async function askAiForAllUnbound() {
     batchProgress.value = null;
   }
   const stopped = batchCancel.value ? "（已停止后续区域）" : "";
-  linkNotice.value = `AI 批量找实现结束：${batchDrafts.value.length} 条草稿${
+  setLinkNotice(`AI 批量找实现结束：${batchDrafts.value.length} 条草稿${
     empty ? `，${empty} 个区域没有结果` : ""
-  }${stopped}。`;
+  }${stopped}。`, "info");
   batchCancel.value = false;
 }
 
@@ -1841,7 +1875,7 @@ async function adoptBatchDraft(draft: BatchDraft) {
     (item) => item.id === draft.regionId,
   );
   if (!region) {
-    linkNotice.value = "区域已不存在，这条草稿已作废。";
+    setLinkNotice("区域已不存在，这条草稿已作废。", "danger");
     batchDrafts.value = batchDrafts.value.filter((item) => item !== draft);
     return;
   }
@@ -1864,7 +1898,7 @@ function onRegionPicked(id: string) {
   const snapshot = pendingLinkSnapshot.value;
   pendingLinkSnapshot.value = null;
   if (!snapshot) {
-    linkNotice.value = "代码选区已失效，未保存关联；请重新选择代码。";
+    setLinkNotice("代码选区已失效，未保存关联；请重新选择代码。", "danger");
     return;
   }
   const region = snapshot.view.file.regions.find(
@@ -1880,21 +1914,21 @@ const pendingLinkSnapshot = ref<CodeLinkSnapshot | null>(null);
 async function createLink() {
   const selection = workspace.state.codeSelection;
   if (!selection || !selection.text.trim()) {
-    linkNotice.value = "先在源码中选择一段代码。";
+    setLinkNotice("先在源码中选择一段代码。", "info");
     return;
   }
   if (!linksView.value) {
-    linkNotice.value = linksError.value ?? "关联文件尚未加载。";
+    setLinkNotice(linksError.value ?? "关联文件尚未加载。", "danger");
     return;
   }
   const snapshot = captureCodeLinkSnapshot();
   if (!snapshot) {
-    linkNotice.value = "关联文件尚未加载。";
+    setLinkNotice("关联文件尚未加载。", "danger");
     return;
   }
   if (!selectedRegion.value) {
     if (!pickableRegions.value.length) {
-      linkNotice.value = "还没有原理区域；先在论文中建立区域。";
+      setLinkNotice("还没有原理区域；先在论文中建立区域。", "info");
       return;
     }
     // Code-first flow: pick the target region from every document.
@@ -1907,29 +1941,29 @@ async function createLink() {
 async function createLinkForRegion(region: TheoryRegion, snapshot: CodeLinkSnapshot) {
   const problem = codeLinkSnapshotProblem(snapshot);
   if (problem) {
-    linkNotice.value = problem;
+    setLinkNotice(problem, "danger");
     return;
   }
   const selection = snapshot.selection;
   const view = snapshot.view;
   if (selection.startLine < 1 || selection.endLine < selection.startLine) {
-    linkNotice.value = "代码选区无效，请重新选择。";
+    setLinkNotice("代码选区无效，请重新选择。", "danger");
     return;
   }
   if (view.file.links.some(link => link.regionId === region.id && link.code.path === selection.path && link.code.start <= selection.endLine && link.code.end >= selection.startLine)) {
-    linkNotice.value = "该区域已有关联覆盖此代码选区，未重复创建。";
+    setLinkNotice("该区域已有关联覆盖此代码选区，未重复创建。", "danger");
     return;
   }
   let code;
   try {
     code = await codeAnchorFromSelection(selection);
   } catch (cause) {
-    linkNotice.value = errorMessage(cause);
+    setLinkNotice(errorMessage(cause), "danger");
     return;
   }
   const afterAnchor = codeLinkSnapshotProblem(snapshot);
   if (afterAnchor) {
-    linkNotice.value = afterAnchor;
+    setLinkNotice(afterAnchor, "danger");
     return;
   }
   const now = new Date().toISOString();
@@ -1954,9 +1988,9 @@ async function createLinkForRegion(region: TheoryRegion, snapshot: CodeLinkSnaps
     ...view.file,
     links: [...view.file.links, link],
   });
-  linkNotice.value = ok
+  setLinkNotice(ok
     ? `已关联 ${selection.path} → ${region.label}`
-    : (linksError.value ?? "保存失败。");
+    : (linksError.value ?? "保存失败。"), ok ? "success" : "danger");
 }
 
 function pointerAnchor(event: MouseEvent): { x: number; y: number } {
@@ -2010,14 +2044,14 @@ async function copyTheorySelection() {
     return;
   }
   if (!copy) {
-    linkNotice.value = "当前环境不支持复制。";
+    setLinkNotice("当前环境不支持复制。", "danger");
     return;
   }
   try {
     await copy(text);
-    linkNotice.value = "已复制选区文字。";
+    setLinkNotice("已复制选区文字。", "success");
   } catch (cause) {
-    linkNotice.value = `复制失败：${errorMessage(cause)}`;
+    setLinkNotice(`复制失败：${errorMessage(cause)}`, "danger");
   }
 }
 
@@ -2026,8 +2060,8 @@ async function copyTheoryLatex(range: Range) {
   if (!latex || !bridge.copyText) return;
   try {
     await bridge.copyText(latex);
-    linkNotice.value = "已复制原始 LaTeX 公式。";
-  } catch (cause) { linkNotice.value = `复制失败：${errorMessage(cause)}`; }
+    setLinkNotice("已复制原始 LaTeX 公式。", "success");
+  } catch (cause) { setLinkNotice(`复制失败：${errorMessage(cause)}`, "danger"); }
 }
 
 function theoryComparisonPrompt(): string {
@@ -2040,18 +2074,18 @@ function theoryComparisonPrompt(): string {
 
 async function askTheoryComparison() {
   if (!agent || !theorySelection.value) return;
-  if (!agent.configured.value) { agent.openSettings(); linkNotice.value = "请先配置本地 Agent。"; return; }
-  if (agent.state.running) { linkNotice.value = "Agent 正在处理上一项请求。"; return; }
+  if (!agent.configured.value) { agent.openSettings(); setLinkNotice("请先配置本地 Agent。", "info"); return; }
+  if (agent.state.running) { setLinkNotice("Agent 正在处理上一项请求。", "info"); return; }
   agent.state.prompt = theoryComparisonPrompt();
-  linkNotice.value = "正在请求 Agent；请在 Agent 面板查看结果。";
-  await agent.send().catch((cause: unknown) => { linkNotice.value = errorMessage(cause); });
+  setLinkNotice("正在请求 Agent；请在 Agent 面板查看结果。", "info");
+  await agent.send().catch((cause: unknown) => { setLinkNotice(errorMessage(cause), "danger"); });
 }
 
 function handoffTheorySelection() {
   if (!agent || !theorySelection.value) return;
-  if (!agent.configured.value) { agent.openSettings(); linkNotice.value = "请先配置本地 Agent。"; return; }
+  if (!agent.configured.value) { agent.openSettings(); setLinkNotice("请先配置本地 Agent。", "info"); return; }
   agent.state.prompt = theoryComparisonPrompt();
-  linkNotice.value = "选区及上下文已填入 Agent 输入框，尚未发送。";
+  setLinkNotice("选区及上下文已填入 Agent 输入框，尚未发送。", "info");
 }
 
 function moreMenuItems(): ContextMenuEntry[] {
@@ -2339,7 +2373,7 @@ function requestLinkDelete(link: TheoryLink): void {
     return;
   }
   pendingDelete.value = link.id;
-  linkNotice.value = "再次选择“确认删除”以删除这条关联。";
+  setLinkNotice("再次选择“确认删除”以删除这条关联。", "info");
 }
 
 function onTheoryPanelKeydown(event: KeyboardEvent): void {
@@ -2435,7 +2469,7 @@ async function openRegistryLink(link: TheoryLink) {
   const generation = projectGeneration;
   if (!currentLinks(view, generation)) return;
   if (linkStatus(link) === "missing") {
-    linkNotice.value = `关联代码不存在：${link.code.path}`;
+    setLinkNotice(`关联代码不存在：${link.code.path}`, "danger");
     return;
   }
   let line = link.code.start;
@@ -2444,15 +2478,15 @@ async function openRegistryLink(link: TheoryLink) {
     if (!currentLinks(view, generation)) return;
     const resolved = resolveCodeRange(file.content, link.code);
     if (resolved.status === "stale") {
-      linkNotice.value = "关联代码已变化，无法定位原区间；请在复核中重新绑定。";
+      setLinkNotice("关联代码已变化，无法定位原区间；请在复核中重新绑定。", "danger");
       return;
     }
     if (resolved.status === "moved") {
       line = resolved.start;
-      linkNotice.value = `关联代码已移动：L${link.code.start}–L${link.code.end} → L${resolved.start}–L${resolved.end}`;
+      setLinkNotice(`关联代码已移动：L${link.code.start}–L${link.code.end} → L${resolved.start}–L${resolved.end}`, "info");
     }
   } catch (cause) {
-    if (currentLinks(view, generation)) linkNotice.value = errorMessage(cause);
+    if (currentLinks(view, generation)) setLinkNotice(errorMessage(cause), "danger");
     return;
   }
   openCode(link.code.path, line);
@@ -2463,7 +2497,6 @@ const colorPicker = ref<string | null>(null);
 const footerDisclosure = ref<"regions" | "links" | null>(null);
 const footerPanel = ref<HTMLElement | null>(null);
 const footerTrigger = ref<HTMLElement | null>(null);
-const footerPanelStyle = ref<Record<string, string>>({});
 const linkCount = computed(() => registryLinks.value.length + associations.value.length);
 const footerContext = computed(() => {
   if (selectedRegion.value) {
@@ -2480,22 +2513,6 @@ const footerContext = computed(() => {
   return "尚未建立关联";
 });
 
-function placeFooterDisclosure() {
-  const trigger = footerTrigger.value;
-  if (!trigger) {
-    return;
-  }
-  const rect = trigger.getBoundingClientRect();
-  const width = Math.min(560, window.innerWidth - 24);
-  const left = Math.max(12, Math.min(rect.right - width, window.innerWidth - width - 12));
-  footerPanelStyle.value = {
-    left: `${left}px`,
-    bottom: `${window.innerHeight - rect.top + 6}px`,
-    width: `${width}px`,
-    maxHeight: `min(60vh, 420px, ${Math.max(0, rect.top - 18)}px)`,
-  };
-}
-
 function closeFooterDisclosure(returnFocus = true) {
   if (!footerDisclosure.value) {
     return;
@@ -2510,7 +2527,6 @@ function closeFooterDisclosure(returnFocus = true) {
 function openFooterDisclosure(kind: "regions" | "links", trigger: HTMLElement) {
   footerTrigger.value = trigger;
   footerDisclosure.value = kind;
-  placeFooterDisclosure();
   void nextTick(() => footerPanel.value?.focus());
 }
 
@@ -2520,6 +2536,14 @@ function toggleFooterDisclosure(kind: "regions" | "links", event: MouseEvent) {
     return;
   }
   openFooterDisclosure(kind, event.currentTarget as HTMLElement);
+}
+
+function onFooterFocusIn(event: FocusEvent) {
+  const target = event.target;
+  if (footerDisclosure.value && target instanceof Node &&
+    !footerPanel.value?.contains(target) && !footerTrigger.value?.contains(target)) {
+    closeFooterDisclosure(false);
+  }
 }
 
 function onFooterOutside(event: PointerEvent) {
@@ -2537,11 +2561,6 @@ function onFooterOutside(event: PointerEvent) {
   closeFooterDisclosure(!focusTarget && Boolean(footerPanel.value?.contains(document.activeElement)));
 }
 
-function onFooterViewportChange() {
-  if (footerDisclosure.value) {
-    placeFooterDisclosure();
-  }
-}
 const pickerRegion = computed(
   () =>
     currentRegions.value.find((region) => region.id === colorPicker.value) ??
@@ -2563,14 +2582,22 @@ async function setRegionColor(region: TheoryRegion, tone: number) {
   });
   if (ok) {
     colorPicker.value = null;
-    linkNotice.value = "已更新区域颜色。";
+    setLinkNotice("已更新区域颜色。", "success");
   }
 }
 
 function openRegion(region: TheoryRegion) {
   selectedRegionId.value = region.id;
-  if (!reader.value?.scrollToQuote(region.theory.start)) {
-    linkNotice.value = `区域文字已变化，暂时无法定位：${region.label}`;
+  const scrollToRegion = () => {
+    if (!reader.value?.scrollToQuote(region.theory.start)) {
+      setLinkNotice(`区域文字已变化，暂时无法定位：${region.label}`, "danger");
+    }
+  };
+  if (footerDisclosure.value) {
+    closeFooterDisclosure();
+    void nextTick(scrollToRegion);
+  } else {
+    scrollToRegion();
   }
 }
 
@@ -2648,7 +2675,7 @@ async function onOverviewSelectCode(payload: {
   if (result.status === "exact" || result.status === "moved") {
     navigation.openCode(payload.path, result.start);
   } else {
-    linkNotice.value = "关联代码无法定位，请在复核中重新绑定。";
+    setLinkNotice("关联代码无法定位，请在复核中重新绑定。", "danger");
     navigation.openCode(payload.path);
   }
 }
@@ -2787,6 +2814,7 @@ watch(
     linksRoot = null;
     linksView.value = null;
     linksError.value = null;
+    setRegistryWarnings(undefined);
     codeResolutions.value = {};
     staleLinkIds.value = new Set();
     partitionRequest += 1;
@@ -2831,7 +2859,7 @@ async function setLinkRole(link: TheoryLink, role: LinkRole) {
     ),
   });
   if (ok) {
-    linkNotice.value = `已更新关联类型：${linkRoleLabel(role)}`;
+    setLinkNotice(`已更新关联类型：${linkRoleLabel(role)}`, "success");
   }
 }
 
@@ -2856,7 +2884,7 @@ async function setLinkNote(link: TheoryLink, event: Event) {
     ),
   });
   if (ok) {
-    linkNotice.value = note ? "已更新关联备注。" : "已清空关联备注。";
+    setLinkNotice(note ? "已更新关联备注。" : "已清空关联备注。", "success");
   }
 }
 
@@ -2883,7 +2911,7 @@ function imageMime(path: string): string | null {
 async function previewEvidence(entry: TheoryEvidence) {
   const mime = imageMime(entry.path);
   if (!mime) {
-    linkNotice.value = "只有 png/jpg/webp 证据可以在应用内预览。";
+    setLinkNotice("只有 png/jpg/webp 证据可以在应用内预览。", "info");
     return;
   }
   const read = bridge.readProjectBinaryFile;
@@ -2894,7 +2922,7 @@ async function previewEvidence(entry: TheoryEvidence) {
     const file = await read(entry.path);
     evidencePreview.value = { path: entry.path, base64: file.base64, mime };
   } catch (cause) {
-    linkNotice.value = errorMessage(cause);
+    setLinkNotice(errorMessage(cause), "danger");
   }
 }
 
@@ -2938,7 +2966,7 @@ async function addEvidence(link: TheoryLink, path: string) {
   });
   evidencePicker.value = null;
   if (ok) {
-    linkNotice.value = `已挂上证据：${basename(path)}`;
+    setLinkNotice(`已挂上证据：${basename(path)}`, "success");
   }
 }
 
@@ -2956,7 +2984,7 @@ async function removeEvidence(entry: TheoryEvidence) {
     evidence: (view.file.evidence ?? []).filter((item) => item.id !== entry.id),
   });
   if (ok) {
-    linkNotice.value = `已移除证据：${basename(entry.path)}`;
+    setLinkNotice(`已移除证据：${basename(entry.path)}`, "success");
   }
 }
 
@@ -2980,14 +3008,14 @@ async function copyAlignment() {
   const text = await alignmentText(view, path);
   if (!currentLinks(view, generation)) return;
   if (!bridge.copyText) {
-    linkNotice.value = "当前环境不支持复制。";
+    setLinkNotice("当前环境不支持复制。", "danger");
     return;
   }
   try {
     await bridge.copyText(text);
-    if (currentLinks(view, generation)) linkNotice.value = "已复制对齐摘要到剪贴板。";
+    if (currentLinks(view, generation)) setLinkNotice("已复制对齐摘要到剪贴板。", "success");
   } catch (cause) {
-    if (currentLinks(view, generation)) linkNotice.value = `复制失败：${errorMessage(cause)}`;
+    if (currentLinks(view, generation)) setLinkNotice(`复制失败：${errorMessage(cause)}`, "danger");
   }
 }
 
@@ -3006,7 +3034,7 @@ async function restoreOverviewLink(id: string) {
     ),
   });
   if (ok) {
-    linkNotice.value = "已恢复关联提醒。";
+    setLinkNotice("已恢复关联提醒。", "success");
   }
 }
 
@@ -3021,20 +3049,20 @@ async function removeOverviewLink(id: string) {
     evidence: (view.file.evidence ?? []).filter((item) => item.linkId !== id),
   });
   if (ok) {
-    linkNotice.value = "已删除关联。";
+    setLinkNotice("已删除关联。", "success");
   }
 }
 
 async function openExternalLink(url: string) {
   const open = bridge.openExternalUrl;
   if (!open) {
-    linkNotice.value = "当前环境不支持打开链接。";
+    setLinkNotice("当前环境不支持打开链接。", "danger");
     return;
   }
   try {
     await open(url);
   } catch (cause) {
-    linkNotice.value = `无法打开链接：${errorMessage(cause)}`;
+    setLinkNotice(`无法打开链接：${errorMessage(cause)}`, "danger");
   }
 }
 
@@ -3046,7 +3074,7 @@ async function exportAlignment() {
     return;
   }
   if (!save) {
-    linkNotice.value = "当前环境不支持导出。";
+    setLinkNotice("当前环境不支持导出。", "danger");
     return;
   }
   const generation = projectGeneration;
@@ -3056,9 +3084,9 @@ async function exportAlignment() {
   const base = basename(path).replace(/\.[^.]+$/, "");
   try {
     const saved = await save(`${base}·对齐摘要.md`, text);
-    if (currentLinks(view, generation)) linkNotice.value = saved ? `已导出对齐摘要：${saved}` : "已取消导出。";
+    if (currentLinks(view, generation)) setLinkNotice(saved ? `已导出对齐摘要：${saved}` : "已取消导出。", "success");
   } catch (cause) {
-    if (currentLinks(view, generation)) linkNotice.value = `导出失败：${errorMessage(cause)}`;
+    if (currentLinks(view, generation)) setLinkNotice(`导出失败：${errorMessage(cause)}`, "danger");
   }
 }
 
@@ -3153,7 +3181,7 @@ async function updateLinkTheory(link: TheoryLink) {
         : item,
     ),
   });
-  if (ok) linkNotice.value = "已更新理论位置。";
+  if (ok) setLinkNotice("已更新理论位置。", "success");
 }
 
 async function updateLinkCode(link: TheoryLink) {
@@ -3184,7 +3212,7 @@ async function updateLinkCode(link: TheoryLink) {
         : item,
     ),
   });
-  if (ok) linkNotice.value = "已更新代码位置。";
+  if (ok) setLinkNotice("已更新代码位置。", "success");
 }
 
 async function toggleLinkMute(link: TheoryLink) {
@@ -3200,7 +3228,7 @@ async function toggleLinkMute(link: TheoryLink) {
         : item,
     ),
   });
-  if (ok) linkNotice.value = link.muted ? "已恢复关联提醒。" : "已忽略关联提醒。";
+  if (ok) setLinkNotice(link.muted ? "已恢复关联提醒。" : "已忽略关联提醒。", "success");
 }
 
 async function deleteLink(link: TheoryLink) {
@@ -3217,7 +3245,7 @@ async function deleteLink(link: TheoryLink) {
   });
   if (ok) {
     pendingDelete.value = null;
-    linkNotice.value = "已删除关联。";
+    setLinkNotice("已删除关联。", "success");
   }
 }
 
@@ -3328,7 +3356,7 @@ async function toggleToc() {
 function jumpToHeading(id: string) {
   if (tocOpen.value) closeToc();
   if (!scrollToAnchor(id)) {
-    linkNotice.value = `未找到锚点：#${id}`;
+    setLinkNotice(`未找到锚点：#${id}`, "danger");
   }
 }
 
@@ -3337,7 +3365,7 @@ function jumpToBookmark(bookmark: PdfBookmark) {
   closeToc();
   if (!current || !("scrollToBookmark" in current)) return;
   if (!current.scrollToBookmark(bookmark)) {
-    linkNotice.value = `无法跳到书签「${bookmark.title}」所在页。`;
+    setLinkNotice(`无法跳到书签「${bookmark.title}」所在页。`, "danger");
   }
 }
 
@@ -3357,7 +3385,7 @@ async function applyPendingScroll() {
   pendingRestore = null;
   if (anchor) {
     if (!scrollToAnchor(anchor)) {
-      linkNotice.value = `未找到锚点：#${anchor}`;
+      setLinkNotice(`未找到锚点：#${anchor}`, "danger");
     }
   } else if (scrollEl.value && target !== null) {
     scrollEl.value.scrollTop = target;
@@ -3479,7 +3507,7 @@ watch(
 
 function openAssociation(association: CodeAssociation) {
   if (association.missing) {
-    linkNotice.value = `关联目标不存在：${association.path}`;
+    setLinkNotice(`关联目标不存在：${association.path}`, "danger");
     return;
   }
   openCode(association.path, association.startLine);
@@ -3494,7 +3522,7 @@ function associationTitle(association: CodeAssociation): string {
 function handleNavigate(link: DocLink) {
   if (link.kind === "anchor") {
     if (!link.anchor || !scrollToAnchor(link.anchor)) {
-      linkNotice.value = `未找到锚点：#${link.anchor ?? ""}`;
+      setLinkNotice(`未找到锚点：#${link.anchor ?? ""}`, "danger");
     }
     return;
   }
@@ -3502,11 +3530,11 @@ function handleNavigate(link: DocLink) {
     return;
   }
   if (!link.path) {
-    linkNotice.value = "链接目标不存在。";
+    setLinkNotice("链接目标不存在。", "danger");
     return;
   }
   if (link.missing) {
-    linkNotice.value = `未找到${link.kind === "doc" ? "文档" : "文件"}：${link.path}`;
+    setLinkNotice(`未找到${link.kind === "doc" ? "文档" : "文件"}：${link.path}`, "danger");
     return;
   }
   if (link.kind === "doc") {
@@ -3517,7 +3545,7 @@ function handleNavigate(link: DocLink) {
     openCode(link.path, link.startLine);
     return;
   }
-  linkNotice.value = `链接目标不可用：${link.href}`;
+  setLinkNotice(`链接目标不可用：${link.href}`, "danger");
 }
 
 watch(
@@ -3608,7 +3636,7 @@ onMounted(() => {
   window.addEventListener(THEORY_REGISTRY_SAVE, onRegistrySaveRequest);
   window.addEventListener("keydown", onGlobalKeydown);
   window.addEventListener("pointerdown", onFooterOutside, true);
-  window.addEventListener("resize", onFooterViewportChange);
+  window.addEventListener("focusin", onFooterFocusIn);
 });
 onBeforeUnmount(() => {
   projectGeneration++;
@@ -3618,7 +3646,7 @@ onBeforeUnmount(() => {
   window.removeEventListener(THEORY_REGISTRY_SAVE, onRegistrySaveRequest);
   window.removeEventListener("keydown", onGlobalKeydown);
   window.removeEventListener("pointerdown", onFooterOutside, true);
-  window.removeEventListener("resize", onFooterViewportChange);
+  window.removeEventListener("focusin", onFooterFocusIn);
   window.clearTimeout(findTimer);
   window.clearTimeout(scrollStoreTimer);
   clearFindHighlights();
@@ -3857,9 +3885,32 @@ onBeforeUnmount(() => {
       </div>
     </div>
 
-    <div v-if="linkNotice && !reviewOpen" class="doc-link-notice" role="status">
+    <div
+      v-if="linkNotice && !reviewOpen"
+      class="doc-link-notice"
+      :class="`is-${linkNoticeTone}`"
+      role="status"
+      aria-live="polite"
+    >
+      <span class="doc-notice-tone">{{ linkNoticeToneLabel }}：</span>
       <span>{{ linkNotice }}</span>
       <button class="text-button" type="button" @click="linkNotice = null">
+        关闭
+      </button>
+    </div>
+
+    <div
+      v-if="registryWarnings.length && registryWarningOpen && !reviewOpen"
+      class="doc-link-notice is-warning"
+      role="status"
+      aria-live="polite"
+    >
+      <span>{{ registryWarningText }}</span>
+      <button
+        class="text-button"
+        type="button"
+        @click="registryWarningOpen = false"
+      >
         关闭
       </button>
     </div>
@@ -3968,6 +4019,13 @@ onBeforeUnmount(() => {
         :title="linksError"
         @click="toggleFooterDisclosure('regions', $event)"
       >关联读取失败</button>
+      <button
+        v-if="registryWarnings.length && !registryWarningOpen"
+        class="doc-footer-alert is-warning"
+        type="button"
+        :title="registryWarningText"
+        @click="registryWarningOpen = true"
+      >已跳过无效记录</button>
     </footer>
 
     <footer
@@ -3975,7 +4033,6 @@ onBeforeUnmount(() => {
       id="doc-regions-panel"
       ref="footerPanel"
       class="doc-regions doc-footer-panel"
-      :style="footerPanelStyle"
       role="dialog"
       aria-modal="false"
       aria-label="原理区域与操作"
@@ -4371,7 +4428,6 @@ onBeforeUnmount(() => {
       id="doc-links-panel"
       ref="footerPanel"
       class="doc-associations doc-footer-panel"
-      :style="footerPanelStyle"
       role="dialog"
       aria-modal="false"
       aria-label="关联代码列表"
@@ -4597,9 +4653,9 @@ onBeforeUnmount(() => {
           <input
             ref="regionNameInput"
             v-model.trim="regionForm.label"
-            maxlength="80"
             placeholder="例如：前向过程"
           />
+          <span class="region-field-hint">名称会写入 theory/links.yaml，单条不得超过 200 字节。</span>
         </label>
         <label class="region-field">
           <span>摘要</span>
@@ -4920,7 +4976,6 @@ onBeforeUnmount(() => {
 <style scoped>
 .theory-panel {
   position: relative;
-  position: relative;
   container-type: inline-size;
 }
 
@@ -5098,10 +5153,42 @@ onBeforeUnmount(() => {
   gap: 8px;
   padding: 6px 10px;
   border-bottom: 1px solid var(--line);
+  background: var(--shell);
+  color: var(--body);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.doc-link-notice.is-success {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.doc-link-notice.is-danger {
   background: var(--danger-soft);
   color: var(--danger);
-  font-size: 11px;
-  line-height: 1.5;
+}
+
+.doc-link-notice.is-warning {
+  max-height: 84px;
+  overflow: auto;
+  align-items: flex-start;
+  overflow-wrap: anywhere;
+  background: #fdf6e8;
+  color: #79541e;
+}
+
+.doc-notice-tone {
+  position: absolute;
+  flex: none;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 
 .doc-link-notice span {
@@ -5187,7 +5274,7 @@ onBeforeUnmount(() => {
 }
 
 .doc-region {
-  height: 23px;
+  height: 24px;
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -5197,7 +5284,7 @@ onBeforeUnmount(() => {
   border-radius: 4px;
   background: var(--canvas);
   color: var(--body);
-  font-size: 10.5px;
+  font-size: 11.5px;
   white-space: nowrap;
 }
 
@@ -5212,8 +5299,8 @@ onBeforeUnmount(() => {
 }
 
 .doc-region-kind {
-  color: var(--muted);
-  font: 9px var(--mono);
+  color: var(--body);
+  font: 11px var(--mono);
 }
 
 .doc-region-label {
@@ -5222,12 +5309,14 @@ onBeforeUnmount(() => {
 
 .doc-region-count {
   color: var(--accent);
-  font: 9.5px var(--mono);
+  font: 11px var(--mono);
+  white-space: nowrap;
 }
 
 .doc-region-unbound {
-  color: var(--faint);
-  font: 9.5px var(--mono);
+  color: var(--body);
+  font: 11px var(--mono);
+  white-space: nowrap;
 }
 
 .doc-associations-label {
@@ -5248,7 +5337,7 @@ onBeforeUnmount(() => {
 }
 
 .doc-association {
-  height: 23px;
+  height: 24px;
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -5258,7 +5347,7 @@ onBeforeUnmount(() => {
   border-radius: 4px;
   background: var(--shell);
   color: var(--body);
-  font: 10.5px var(--mono);
+  font: 11.5px var(--mono);
   white-space: nowrap;
 }
 
@@ -5344,13 +5433,13 @@ onBeforeUnmount(() => {
 
 .doc-region-link {
   flex: none;
-  height: 23px;
+  height: 24px;
   padding: 0 8px;
   border: 1px solid var(--line);
   border-radius: 4px;
   background: var(--shell);
   color: var(--body);
-  font: 10.5px var(--sans);
+  font: 11.5px var(--sans);
 }
 
 .doc-region-link:hover:not(:disabled) {
@@ -5378,13 +5467,13 @@ onBeforeUnmount(() => {
 
 .doc-footer-count {
   flex: none;
-  height: 22px;
-  padding: 0 6px;
+  height: 28px;
+  padding: 0 8px;
   border: 1px solid var(--line);
   border-radius: 4px;
   background: var(--shell);
   color: var(--body);
-  font: 11px var(--sans);
+  font: 12px var(--sans);
   cursor: pointer;
 }
 
@@ -5404,7 +5493,7 @@ onBeforeUnmount(() => {
   min-width: 0;
   overflow: hidden;
   color: var(--muted);
-  font-size: 11px;
+  font-size: 12px;
   line-height: 1.3;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -5412,27 +5501,34 @@ onBeforeUnmount(() => {
 
 .doc-footer-alert {
   flex: none;
-  height: 23px;
+  height: 28px;
   padding: 0 8px;
   border: 1px solid var(--danger);
   border-radius: 4px;
   background: var(--danger-soft);
   color: var(--danger);
-  font: 10.5px var(--sans);
+  font: 12px var(--sans);
   cursor: pointer;
 }
 
+.doc-footer-alert.is-warning {
+  border-color: #d8b46a;
+  background: #fdf6e8;
+  color: #8a6425;
+}
+
 .doc-footer-panel {
-  position: fixed;
-  z-index: 60;
   display: block;
+  align-self: flex-start;
+  width: min(560px, calc(100% - 24px));
+  max-height: min(560px, 65%);
+  margin: 0 12px 6px;
   box-sizing: border-box;
   overflow: auto;
   padding: 6px 10px 10px;
   border: 1px solid var(--line-strong);
   border-radius: 8px;
   background: var(--canvas);
-  box-shadow: 0 16px 44px rgb(20 32 38 / 22%);
 }
 
 .doc-footer-panel-head {
@@ -5451,18 +5547,18 @@ onBeforeUnmount(() => {
 .doc-footer-panel-head h2 {
   margin: 0;
   color: var(--ink);
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 650;
 }
 
 .doc-footer-panel-count {
-  color: var(--muted);
-  font: 10px var(--mono);
+  color: var(--body);
+  font: 11px var(--mono);
 }
 
 .doc-footer-panel-close {
-  width: 22px;
-  height: 22px;
+  width: 28px;
+  height: 28px;
   margin-left: auto;
   padding: 0;
   border: 0;
@@ -5494,8 +5590,8 @@ onBeforeUnmount(() => {
 
 .doc-region-row .doc-region-tone {
   border: 0;
-  width: 16px;
-  height: 16px;
+  width: 24px;
+  height: 24px;
   padding: 0;
 }
 
@@ -5503,17 +5599,40 @@ onBeforeUnmount(() => {
   flex: 1;
   min-width: 0;
   height: auto;
-  min-height: 23px;
-  white-space: normal;
+  min-height: 28px;
+  padding: 0 8px;
+  white-space: nowrap;
   text-align: left;
+  font-size: 12px;
 }
 
 .doc-footer-panel .doc-region-label {
-  overflow-wrap: anywhere;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.doc-footer > .doc-region-link,
+.doc-footer-panel .doc-region-link {
+  height: 28px;
+  font-size: 12px;
 }
 
 .doc-footer-panel .doc-region-link {
   margin: 6px 6px 0 0;
+}
+
+.doc-footer-panel .doc-association {
+  min-width: 0;
+  max-width: 100%;
+  min-height: 28px;
+  font-size: 12px;
+}
+
+.doc-footer-panel :is(.doc-association-count, .doc-association-missing) {
+  font-size: 11px;
 }
 
 .doc-footer-panel .doc-color-picker {
@@ -5629,6 +5748,12 @@ onBeforeUnmount(() => {
 
 .region-field textarea {
   resize: vertical;
+}
+
+.region-field-hint {
+  color: var(--faint);
+  font-size: 11px;
+  line-height: 1.4;
 }
 
 .region-dialog-error {

@@ -32,8 +32,8 @@ export default async function run({ page, setViewport, shot }) {
   const workspace = page.locator(".unified-workspace");
   await recent.or(workspace).waitFor({ timeout: 30000 });
   if (await recent.isVisible()) await recent.click();
-  const theoryMode = page.getByRole("button", { name: "理论", exact: true });
-  if ((await theoryMode.getAttribute("aria-pressed")) !== "true") await theoryMode.click();
+  const theoryMode = page.getByRole("button", { name: "显示理论文档", exact: true });
+  if (await theoryMode.isVisible()) await theoryMode.click();
 
   const source = page.getByRole("region", { name: "源代码" });
   const lineChips = source.locator(".source-chip");
