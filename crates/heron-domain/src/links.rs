@@ -144,6 +144,12 @@ pub struct CodeAnchor {
     pub language: Option<String>,
     pub start: u32,
     pub end: u32,
+    /// 1-based inclusive column of the first selected character. Absent on anchors written before columns were stored.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start_column: Option<u32>,
+    /// 1-based column where the selection ends on the last line; 1 means it stopped at that line's start.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub end_column: Option<u32>,
     #[serde(default)]
     pub snippet: String,
     pub hash: String,
@@ -433,6 +439,9 @@ fn validate_code(code: &CodeAnchor, owner: &str) -> Result<(), String> {
     if code.start == 0 || code.end < code.start {
         return Err(format!("`{owner}` has an invalid code range"));
     }
+    if code.start_column == Some(0) || code.end_column == Some(0) {
+        return Err(format!("`{owner}` has an invalid code column"));
+    }
     validate_text("code snippet", &code.snippet, MAX_SNIPPET)?;
     if !code.hash.starts_with("sha256:") || code.hash.len() <= 7 {
         return Err(format!("`{owner}` has an invalid code hash"));
@@ -614,6 +623,34 @@ links:
         duplicate.path = "experiments/other.png".to_string();
         file.evidence.push(duplicate);
         assert!(file.validate().is_err(), "duplicate evidence id");
+    }
+
+    #[test]
+    fn stores_selection_columns_without_breaking_older_anchors() {
+        let mut file = parse_links(YAML).unwrap();
+        assert_eq!(file.links[0].code.start_column, None);
+        assert_eq!(file.links[0].code.end_column, None);
+        let legacy = links_yaml(&file).unwrap();
+        assert!(!legacy.contains("start_column"), "columns stay out of legacy files");
+
+        file.links[0].code.start_column = Some(1);
+        file.links[0].code.end_column = Some(20);
+        let text = links_yaml(&file).unwrap();
+        assert!(text.contains("start_column: 1"));
+        assert!(text.contains("end_column: 20"));
+        let reparsed = parse_links(&text).unwrap();
+        assert_eq!(reparsed.links[0].code, file.links[0].code);
+
+    }
+
+    #[test]
+    fn rejects_a_zero_code_column() {
+        let mut file = parse_links(YAML).unwrap();
+        file.links[0].code.start_column = Some(0);
+        assert!(file.validate().is_err());
+        file.links[0].code.start_column = Some(1);
+        file.links[0].code.end_column = Some(0);
+        assert!(file.validate().is_err());
     }
 
     #[test]

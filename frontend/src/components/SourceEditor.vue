@@ -26,6 +26,8 @@ const props = defineProps<{
   canCopyLocation?: (path: string, root: string) => boolean;
   copyContextGeneration?: () => number;
   copyContextIdentity?: () => readonly [string | undefined, string | null];
+  /** Reads the primary Monaco selection at menu time; it can cover more than one range. */
+  primarySelection?: () => CodeSelection | null;
   marks?: CodeMark[];
   revealTarget?: Pick<CodeAnchor, "path" | "start"> | null;
 }>();
@@ -133,9 +135,23 @@ function emitSelection() {
   emit("selection", {
     path: currentPath ?? props.path,
     startLine: selection.startLineNumber,
+    startColumn: selection.startColumn,
     endLine: selection.endLineNumber,
+    endColumn: selection.endColumn,
     text,
   });
+}
+
+/** The primary selection, including columns; the Vue state also carries it. */
+function selectionOf(selection: monaco.Selection): CodeSelection {
+  return {
+    path: currentPath ?? props.path,
+    startLine: selection.startLineNumber,
+    startColumn: selection.startColumn,
+    endLine: selection.endLineNumber,
+    endColumn: selection.endColumn,
+    text: selection.isEmpty() || !editor?.getModel() ? "" : editor.getModel()!.getValueInRange(selection),
+  };
 }
 
 function saveViewState(path: string | null) {
@@ -259,7 +275,7 @@ function createEditor() {
       return;
     }
     event.event.preventDefault();
-    emit("selection", { path: currentPath!, startLine: selection.startLineNumber, endLine: selection.endLineNumber, text: editor!.getModel()!.getValueInRange(selection) });
+    emit("selection", selectionOf(selection));
     emit("contextmenu", { x: event.event.posx, y: event.event.posy });
   });
   editor.onKeyDown((event) => {
@@ -270,7 +286,7 @@ function createEditor() {
     const position = editor?.getScrolledVisiblePosition(selection.getPosition());
     if (!position) return;
     event.preventDefault();
-    emit("selection", { path: currentPath!, startLine: selection.startLineNumber, endLine: selection.endLineNumber, text: editor!.getModel()!.getValueInRange(selection) });
+    emit("selection", selectionOf(selection));
     const bounds = host.value?.getBoundingClientRect();
     emit("contextmenu", { x: (bounds?.left ?? 0) + position.left + 8, y: (bounds?.top ?? 0) + position.top + position.height });
   });
@@ -454,7 +470,7 @@ onBeforeUnmount(() => {
   destroyEditor();
 });
 
-defineExpose({ relayout, getLineAnchor });
+defineExpose({ relayout, getLineAnchor, primarySelection: () => editor?.getSelection() ? selectionOf(editor.getSelection()!) : null });
 </script>
 
 <template>

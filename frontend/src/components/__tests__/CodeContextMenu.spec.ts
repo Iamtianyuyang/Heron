@@ -1,6 +1,6 @@
 import { mount } from "@vue/test-utils";
 import { nextTick } from "vue";
-import { expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import CodeContextMenu from "../CodeContextMenu.vue";
 import { codeAnchorFromSelection } from "../../lib/codeAnchors";
 import { BridgeKey } from "../../lib/bridge";
@@ -25,11 +25,14 @@ const anchor = { text: "cosine alpha_bar noise schedule", prefix: "", suffix: ""
 const region: TheoryRegion = { id: "region-1", parentId: null, theory: { path: "theory/noise.md", heading: [], start: { ...anchor }, end: { ...anchor } }, kind: "definition", label: "噪声调度", summary: "", source: "user", review: "confirmed", muted: false, color: 0, createdAt: "", updatedAt: "" };
 const file: import("../../lib/types").TheoryLinksFile = { schema: 1 as const, regions: [region], links: [{ id: "link-1", regionId: "other-region", theory: { path: region.theory.path, heading: [], quote: { ...anchor } }, code: { path: "code/train.py", language: "python", symbol: null, start: 1, end: 2, snippet: text, hash: "" }, role: "implements", note: "原始说明", source: "user", review: "confirmed", muted: false, createdAt: "", updatedAt: "" }] };
 
-function setup() {
-  const workspace = { state: { project: { root: "C:/project" }, file: { path: "code/train.py", content: text }, codeSelection: { path: "code/train.py", startLine: 1, endLine: 2, text }, fileLoading: false, links: null, theoryPath: "theory/noise.md", theoryPaths: ["theory/noise.md"] }, setCodeSelection: vi.fn(), selectTheory: vi.fn() };
+function setup(overrides: { content?: string; selection?: import("../../lib/types").CodeSelection; regions?: TheoryRegion[] } = {}) {
+  const content = overrides.content ?? text;
+  const selection = overrides.selection ?? { path: "code/train.py", startLine: 1, endLine: 2, text };
+  const menuFile = overrides.regions ? { ...file, regions: overrides.regions } : file;
+  const workspace = { state: { project: { root: "C:/project" }, file: { path: "code/train.py", content }, codeSelection: selection, fileLoading: false, links: null, theoryPath: "theory/noise.md", theoryPaths: ["theory/noise.md"] }, setCodeSelection: vi.fn(), selectTheory: vi.fn() };
   const agent = { state: { prompt: "", running: false, settings: { agentProgram: "codex" } }, configured: { value: true }, send: vi.fn(), openSettings: vi.fn() };
   const copyText = vi.fn().mockResolvedValue(undefined);
-  const wrapper = mount(CodeContextMenu, { props: { links: { path: "theory/links.yaml", file, hash: "hash", exists: true } }, global: { provide: { [WorkspaceKey as symbol]: workspace, [AgentSessionKey as symbol]: agent, [BridgeKey as symbol]: { copyText } } } });
+  const wrapper = mount(CodeContextMenu, { props: { links: { path: "theory/links.yaml", file: menuFile, hash: "hash", exists: true } }, global: { provide: { [WorkspaceKey as symbol]: workspace, [AgentSessionKey as symbol]: agent, [BridgeKey as symbol]: { copyText } } } });
   return { wrapper, workspace, agent, copyText };
 }
 
@@ -182,4 +185,57 @@ it("searches saved real regions with visible evidence and can create a link", as
   expect((save.mock.calls[0][0] as CustomEvent).detail.file.links[1].code.hash).toMatch(/^sha256:[0-9a-f]{64}$/);
   window.removeEventListener(THEORY_REGISTRY_SAVE, save);
   wrapper.unmount();
+});
+
+describe("selection columns", () => {
+  const rows = Array.from({ length: 240 }, (_, index) => `row_${index + 1} = ${index + 1}`);
+  rows[20] = "    def validate(self) -> None:";
+  rows[21] = "        self.n_samples = 800";
+  rows[22] = "        return None";
+  rows[210] = "    def sample_ddpm(self):";
+  rows[211] = "        for index in range(self.timesteps):";
+  rows[212] = "            x0 = np.clip(x0, -8.0, 8.0)";
+  rows[213] = "            math.sqrt(abar_previous) * beta / one_minus_abar * x0";
+  const content = rows.join("\n");
+
+  async function saveSelection(selection: import("../../lib/types").CodeSelection) {
+    const candidate = { ...region, theory: { ...region.theory, start: { ...anchor, text: "sample_ddpm timesteps" } } };
+    const { wrapper } = setup({ content, selection, regions: [candidate] });
+    const save = vi.fn((event: Event) => {
+      const detail = (event as CustomEvent<{ handled: boolean; resolve: (ok: boolean) => void }>).detail;
+      detail.handled = true;
+      detail.resolve(true);
+    });
+    window.addEventListener(THEORY_REGISTRY_SAVE, save);
+    (wrapper.vm as unknown as { open: (position: { x: number; y: number }) => void }).open({ x: 50, y: 50 });
+    await nextTick();
+    [...document.querySelectorAll<HTMLButtonElement>(".context-menu button")].find(button => button.textContent === "关联理论 / 检索候选")!.click();
+    await nextTick();
+    await wrapper.get(".theory-candidate-link").trigger("click");
+    await vi.waitFor(() => expect(save).toHaveBeenCalledOnce());
+    const saved = (save.mock.calls[0][0] as CustomEvent).detail.file.links[1].code;
+    window.removeEventListener(THEORY_REGISTRY_SAVE, save);
+    wrapper.unmount();
+    return saved;
+  }
+
+  it("stores the last full line when a selection ends at the next line's column 1 (#17)", async () => {
+    const saved = await saveSelection({
+      path: "code/train.py",
+      startLine: 21, startColumn: 1, endLine: 24, endColumn: 1,
+      text: [rows[20], rows[21], rows[22], ""].join("\n"),
+    });
+    expect(saved).toMatchObject({ start: 21, end: 23, startColumn: 1, endColumn: 1 });
+    expect(saved.snippet.split("\n")).toHaveLength(3);
+  });
+
+  it("keeps the end line of a selection that stops mid-line (#23)", async () => {
+    const saved = await saveSelection({
+      path: "code/train.py",
+      startLine: 211, startColumn: 1, endLine: 214, endColumn: 20,
+      text: [...rows.slice(210, 213), rows[213].slice(0, 19)].join("\n"),
+    });
+    expect(saved).toMatchObject({ start: 211, end: 214, startColumn: 1, endColumn: 20 });
+    expect(saved.snippet.split("\n")).toHaveLength(4);
+  });
 });

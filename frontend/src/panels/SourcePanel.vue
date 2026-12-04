@@ -25,7 +25,7 @@ import { regionTone } from "../lib/regionColors";
 import { resolveCodeRange } from "../lib/codeAnchors";
 import type { LineAnchor } from "../lib/connectorGeometry";
 import { regionsOnLine, type LineRegion } from "../lib/codeLineRegions";
-import type { CodeAnchor, TheoryLinksView } from "../lib/types";
+import type { CodeAnchor, CodeSelection, TheoryLinksView } from "../lib/types";
 import { basename, languageLabel } from "../lib/files";
 import TheoryPanel from "./TheoryPanel.vue";
 import CodeContextMenu from "../components/CodeContextMenu.vue";
@@ -56,6 +56,7 @@ const bodyWidth = ref(0);
 const editorRef = ref<{
   relayout: () => void;
   getLineAnchor: (line: number) => LineAnchor | null;
+  primarySelection: () => CodeSelection | null;
 } | null>(null);
 const linksView = ref<TheoryLinksView | null>(null);
 let resizeObserver: ResizeObserver | null = null;
@@ -209,6 +210,10 @@ watch(
   () => { copyContextGeneration.value++; },
   { flush: "sync" },
 );
+
+function getPrimarySelection(): CodeSelection | null {
+  return editorRef.value?.primarySelection() ?? null;
+}
 
 function getCopyContextGeneration(): number {
   return copyContextGeneration.value;
@@ -476,6 +481,7 @@ onBeforeUnmount(() => {
                 :can-copy-location="canCopyLocation"
                 :copy-context-generation="getCopyContextGeneration"
                 :copy-context-identity="getCopyContextIdentity"
+                :primary-selection="getPrimarySelection"
                 :marks="codeMarks"
                 :reveal-target="props.revealTarget"
                 @line="workspace.setActiveLine"

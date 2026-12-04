@@ -705,6 +705,8 @@ links:
       language: python
       start: 104
       end: 109
+      start_column: 1
+      end_column: 21
       snippet: "def p_losses(self, x0, t): ..."
       hash: "sha256:..."
     note: ""
@@ -746,6 +748,14 @@ Fields:
 - `quote.ordinal`: which occurrence of the same text to use when context is not
   unique.
 - `code.snippet`: bounded selected code text used to re-locate a moved range.
+- `code.start_column` / `code.end_column`: optional 1-based selection columns.
+  `start_column` is the first selected character; `end_column` is exclusive,
+  so `end_column: 1` means the selection stopped at the start of the end line
+  and only full lines are covered. Both are absent on links written before
+  columns were stored. No schema bump was needed because the fields are
+  optional additions to schema 2; a Heron build older than this release denies
+  unknown fields, so it rejects a registry that already contains them until
+  those two lines are removed.
 - All paths are project-relative and confined to the project root.
 
 Ordering is deterministic: regions by theory path and start position; links by
@@ -767,9 +777,20 @@ document is gone. Nesting is validated when writing and when boundaries move.
 
 **Code.** The frontend resolves a code anchor against the file text
 (`resolveCodeRange` in [codeAnchors.ts](../../frontend/src/lib/codeAnchors.ts)).
-If the stored range's text still equals the snippet, the range is `exact`.
+The selection is normalized when the anchor is written
+(`normalizeCodeSelection`): a selection that ends at column 1 of the line after
+its last full line is stored as that last line, so `end = start + snippet lines
+- 1`, and `snippet` keeps exactly the selected lines. The end line comes from the
+selection coordinates, not from a trailing-newline test, so a deliberately
+selected blank last line survives. If the stored range still matches, the range
+is `exact`: every line except the last is compared in full, and the last line is
+compared only up to `end_column` (or in full when `end_column` is 1).
 Otherwise a unique snippet match elsewhere in the file yields `moved` and the
 new start/end lines; an ambiguous or missing snippet is `stale`, never guessed.
+Links without columns keep the whole-line comparison; when their unique snippet
+match still lands on the stored lines, or on the line above a stored end that
+counted the next line's column 1, they resolve as `exact` with the matched range
+and are not rewritten.
 Code marks, cursor following, theory scrolling, link jumps, and alignment exports
 use the resolved range. Monaco applies marks after a same-file model refresh so
 model edits cannot discard a moved decoration. A moved jump reports the old and new lines; exports label
@@ -823,7 +844,8 @@ to reload the registry.
 5. Creating a region uses the current theory selection: the reader stores its
    first and last 60 characters as start/end anchors. Creating a link uses the
    current code selection and a selected region; the theory anchor is the region
-   start. Manual creation is confirmed; AI suggestions will be drafts.
+   start, and the code anchor stores the selection's lines, columns, snippet, and
+   hash. Manual creation is confirmed; AI suggestions will be drafts.
 
 The manual slice writes both records through `save_links` with the hash loaded at
 open time. A conflict, read-only failure, or invalid record leaves the modal

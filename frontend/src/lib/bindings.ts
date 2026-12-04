@@ -328,6 +328,10 @@ export type CodeAnchor_Deserialize = {
 	language?: string | null,
 	start: number,
 	end: number,
+	/**  1-based inclusive column of the first selected character. Absent on anchors written before columns were stored. */
+	start_column?: number | null,
+	/**  1-based column where the selection ends on the last line; 1 means it stopped at that line's start. */
+	end_column?: number | null,
 	snippet?: string,
 	hash: string,
 };
@@ -338,6 +342,10 @@ export type CodeAnchor_Serialize = {
 	language: string | null,
 	start: number,
 	end: number,
+	/**  1-based inclusive column of the first selected character. Absent on anchors written before columns were stored. */
+	start_column?: number,
+	/**  1-based column where the selection ends on the last line; 1 means it stopped at that line's start. */
+	end_column?: number,
 	snippet: string,
 	hash: string,
 };

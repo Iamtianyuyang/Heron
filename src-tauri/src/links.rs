@@ -177,6 +177,8 @@ mod tests {
                     language: Some("python".to_string()),
                     start: 10,
                     end: 12,
+                    start_column: None,
+                    end_column: None,
                     snippet: String::new(),
                     hash: "sha256:dddd".to_string(),
                 },
