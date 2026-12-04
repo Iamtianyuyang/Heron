@@ -122,3 +122,25 @@ then links the selected region. It requires the save to be rejected, the panel
 to refresh with a readable error, and the file to keep the outside region with
 no new link. The disposable project accumulates the appended region, so recreate
 it from `tmp/dev/ddpm-2d` when the run should start clean.
+
+To verify selection columns in code anchors (issues #17/#23), start an isolated
+instance on a disposable copy of the DDPM example and run:
+
+```powershell
+$env:HERON_E2E_ISOLATED = '1'
+$env:HERON_SEED_LINKS = '1'
+$env:HERON_ANCHOR_PROJECT = 'D:/code/Heron/tmp/dev/e2e-xxxx/project'
+$env:HERON_E2E_SHOTS = 'tmp/dev/evidence-anchors'
+$env:CDP_URL = 'http://127.0.0.1:9224'
+node tests/e2e/run.mjs tests/e2e/anchor-columns.mjs
+```
+
+`HERON_SEED_LINKS=1` writes three theory regions into that project before it is
+opened, and refuses any path outside `tmp/dev`. The scenario navigates with the
+keyboard, makes a 21:1–24:1 selection and a 211:1–214:20 selection in
+`code/ddpm.py`, opens the Shift+F10 menu, and links each to a region. It then
+reads `theory/links.yaml` and requires `end = start + snippet lines - 1` plus
+`start_column`/`end_column`, checks that the association chips show `L21–L23`
+and `L211–L214` without 已移动, reloads the project, and repeats the status
+check at 1440 and 960 CSS pixels. It writes `anchor-columns.json` and three
+screenshots to `HERON_E2E_SHOTS`; it never calls a backend command.
