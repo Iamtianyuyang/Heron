@@ -651,12 +651,16 @@ directory was rejected. Escape cancelled the dialog with `已取消导出。`.
 ## File format
 
 `theory/links.yaml` is the single registry. It is readable, diffable, and travels
-with the project. Schema version 2 adds optional `evidence` entries; schema 1
-files still load and are upgraded in memory, so the next save writes schema 2.
-Schema 1 files must not carry evidence. Schema version 2:
+with the project. Schema 2 introduced optional `evidence` entries. Schema 3
+adds optional code selection columns. Schemas 1 and 2 load as schema 3 in
+memory. Opening a registry leaves the file intact. The next successful save
+writes schema 3, with both columns omitted from older anchors that lack them.
+Schema 1 files must not carry evidence. Builds that only support schema 1 or 2
+cannot open files saved as schema 3. Strict deserialization in those builds may
+reject the column fields before reporting an unsupported schema version.
 
 ```yaml
-schema: 1
+schema: 3
 
 regions:
   - id: reg_01J9...
@@ -704,10 +708,10 @@ links:
       symbol: "DDPM.p_losses"
       language: python
       start: 104
-      end: 109
-      start_column: 1
-      end_column: 21
-      snippet: "def p_losses(self, x0, t): ..."
+      end: 104
+      start_column: 5
+      end_column: 31
+      snippet: "def p_losses(self, x0, t):"
       hash: "sha256:..."
     note: ""
     source: user
@@ -748,14 +752,11 @@ Fields:
 - `quote.ordinal`: which occurrence of the same text to use when context is not
   unique.
 - `code.snippet`: bounded selected code text used to re-locate a moved range.
-- `code.start_column` / `code.end_column`: optional 1-based selection columns.
-  `start_column` is the first selected character; `end_column` is exclusive,
-  so `end_column: 1` means the selection stopped at the start of the end line
-  and only full lines are covered. Both are absent on links written before
-  columns were stored. No schema bump was needed because the fields are
-  optional additions to schema 2; a Heron build older than this release denies
-  unknown fields, so it rejects a registry that already contains them until
-  those two lines are removed.
+- `code.start_column` / `code.end_column`: a pair of optional 1-based UTF-16
+  selection columns. The start column is inclusive. The end column is exclusive,
+  with `end_column: 1` representing selection through the end of the stored
+  last line after the editor selection stopped at column 1 of the following line.
+  Both fields are absent on anchors without column data.
 - All paths are project-relative and confined to the project root.
 
 Ordering is deterministic: regions by theory path and start position; links by
@@ -777,14 +778,14 @@ document is gone. Nesting is validated when writing and when boundaries move.
 
 **Code.** The frontend resolves a code anchor against the file text
 (`resolveCodeRange` in [codeAnchors.ts](../../frontend/src/lib/codeAnchors.ts)).
-The selection is normalized when the anchor is written
-(`normalizeCodeSelection`): a selection that ends at column 1 of the line after
-its last full line is stored as that last line, so `end = start + snippet lines
-- 1`, and `snippet` keeps exactly the selected lines. The end line comes from the
-selection coordinates, not from a trailing-newline test, so a deliberately
-selected blank last line survives. If the stored range still matches, the range
-is `exact`: every line except the last is compared in full, and the last line is
-compared only up to `end_column` (or in full when `end_column` is 1).
+`normalizeCodeSelection` stores selections ending at column 1 of the next
+line as ending on the preceding line. The selected text retains any blank last
+line before the boundary. The stored `end` equals `start + selected line count - 1`
+before the snippet is bounded. Selections built without columns discard one
+terminal line break before counting lines. The range is `exact` when its text
+matches the snippet at the stored position. The comparison starts at
+`start_column` and ends at `end_column`, with column 1 including the whole
+final line.
 Otherwise a unique snippet match elsewhere in the file yields `moved` and the
 new start/end lines; an ambiguous or missing snippet is `stale`, never guessed.
 Links without columns keep the whole-line comparison; when their unique snippet

@@ -18,11 +18,14 @@ function utf8Slice(text: string, maxBytes: number): string {
  * line break in the selection text.
  */
 export function normalizeCodeSelection(selection: CodeSelection): CodeSelection {
-  const lines = selection.text.replace(/\r\n?/g, "\n").split("\n");
+  const text = selection.text.replace(/\r\n?/g, "\n");
   const { startColumn, endColumn } = selection;
   if (startColumn === undefined || endColumn === undefined) {
-    return { ...selection, endLine: selection.startLine + lines.length - 1, text: lines.join("\n") };
+    // A terminal line break is a separator, so only a second one retains a blank line.
+    const body = text.replace(/\n$/, "");
+    return { ...selection, endLine: selection.startLine + body.split("\n").length - 1, text: body };
   }
+  const lines = text.split("\n");
   const endsAtNextLine = endColumn === 1 && selection.endLine > selection.startLine;
   const endLine = endsAtNextLine ? selection.endLine - 1 : selection.endLine;
   const lineCount = Math.max(1, endLine - selection.startLine + 1);
@@ -68,7 +71,8 @@ function matchesSelectionColumns(
 ): boolean {
   const first = lines[start - 1].slice(startColumn - 1);
   if (snippetLines.length === 1) {
-    return lines[start - 1].slice(startColumn - 1, endColumn - 1) === snippetLines[0];
+    const selected = endColumn === 1 ? first : first.slice(0, endColumn - startColumn);
+    return selected === snippetLines[0];
   }
   if (first !== snippetLines[0]) return false;
   for (let index = 1; index < snippetLines.length - 1; index += 1) {

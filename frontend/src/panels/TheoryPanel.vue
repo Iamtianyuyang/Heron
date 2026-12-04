@@ -983,7 +983,7 @@ async function linkFromCandidate(
     path: candidate.path,
     startLine: candidate.start,
     endLine: candidate.end,
-    text,
+    text: `${text}\n`,
   });
   const now = new Date().toISOString();
   return {
@@ -1710,7 +1710,7 @@ async function adoptSuggestionForRegion(
       path: suggestion.path,
       startLine: suggestion.start,
       endLine: suggestion.end,
-      text,
+      text: `${text}\n`,
     });
   } catch (cause) {
     linkNotice.value = errorMessage(cause);

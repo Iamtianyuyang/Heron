@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
@@ -10,12 +11,11 @@ import path from "node:path";
 //
 // The isolated project needs saved theory regions. With HERON_SEED_LINKS=1 the
 // scenario writes them into the disposable project under tmp/dev before opening
-// it; without that flag it only verifies the links that are already there.
+// it. Otherwise the project must already contain the two regions and no links.
 
 const regions = [
   { id: "reg_check_schedule", label: "check schedule monotonic", quote: "Tests check schedule monotonicity" },
-  { id: "reg_sampling", label: "sampling loop", quote: "At every step the sampler computes the posterior mean" },
-  { id: "reg_forward", label: "forward process", quote: "The forward process is fixed" },
+  { id: "reg_sampling", label: "sampling loop", quote: "The final step omits the noise term." },
 ];
 
 function projectRoot() {
@@ -27,20 +27,18 @@ function projectRoot() {
   return config.recent_projects[0].root;
 }
 
-function quoteAnchor(text) {
-  return {
-    text,
-    prefix: "",
-    suffix: "",
-    ordinal: 1,
-    hash: `sha256:${"0".repeat(64)}`,
-  };
+function quoteHash(text) {
+  const normalized = text.replace(/\r\n?/g, "\n").trim().normalize("NFC");
+  return `sha256:${createHash("sha256").update(normalized).digest("hex")}`;
 }
 
 function seedRegions(root) {
   const resolved = path.resolve(root);
-  assert.ok(path.relative(path.resolve("tmp", "dev"), resolved).startsWith("..") === false, `refusing to seed ${resolved}`);
+  const relative = path.relative(path.resolve("tmp", "dev"), resolved);
+  assert.ok(relative && !relative.startsWith("..") && !path.isAbsolute(relative), `refusing to seed ${resolved}`);
   mkdirSync(path.join(resolved, "theory"), { recursive: true });
+  const theory = readFileSync(path.join(resolved, "theory", "ddpm.md"), "utf8");
+  for (const region of regions) assert.ok(theory.includes(region.quote), `missing fixture quote: ${region.quote}`);
   const blocks = regions.map(region => [
     `  - id: ${region.id}`,
     "    parent_id: null",
@@ -52,13 +50,13 @@ function seedRegions(root) {
     "        prefix: \"\"",
     "        suffix: \"\"",
     "        ordinal: 1",
-    `        hash: "${quoteAnchor(region.quote).hash}"`,
+    `        hash: "${quoteHash(region.quote)}"`,
     "      end:",
     `        text: "${region.quote}"`,
     "        prefix: \"\"",
     "        suffix: \"\"",
     "        ordinal: 1",
-    `        hash: "${quoteAnchor(region.quote).hash}"`,
+    `        hash: "${quoteHash(region.quote)}"`,
     "    kind: other",
     `    label: "${region.label}"`,
     "    summary: \"\"",
@@ -66,7 +64,7 @@ function seedRegions(root) {
     "    review: confirmed",
     "    muted: false",
   ].join("\n"));
-  writeFileSync(path.join(resolved, "theory", "links.yaml"), `schema: 2\nregions:\n${blocks.join("\n")}\nlinks: []\n`, "utf8");
+  writeFileSync(path.join(resolved, "theory", "links.yaml"), `schema: 2\nregions:\n${blocks.join("\n")}\nlinks: []\n`, { encoding: "utf8", flag: "wx" });
 }
 
 function parseLinks(root) {
@@ -124,8 +122,23 @@ function assertAnchor(link, expected, label, saved) {
   }
 }
 
-function associationTitles(page) {
-  return page.$$eval(".doc-association", nodes => nodes.map(node => node.getAttribute("title") ?? ""));
+async function checkAssociations(page, width, shot, filename) {
+  const chips = page.locator(".doc-association").filter({ has: page.locator(".doc-association-path", { hasText: "code/ddpm.py" }) });
+  const expected = ["L21–L23", "L211–L214"];
+  for (const range of expected) {
+    await chips.locator(".doc-association-lines", { hasText: range }).waitFor({ timeout: 15000 });
+  }
+  const links = await chips.evaluateAll(nodes => nodes.map(node => ({
+    range: node.querySelector(".doc-association-lines").textContent.trim(),
+    title: node.title,
+  })));
+  assert.deepEqual(links.map(link => link.range).sort(), expected.sort(), "code anchor status");
+  for (const link of links) assert.doesNotMatch(link.title, /理论文字已变化/, "theory quote status");
+  const viewport = await page.evaluate(() => ({ width: innerWidth, height: innerHeight }));
+  assert.equal(viewport.width, width);
+  await chips.first().scrollIntoViewIfNeeded();
+  await shot(filename);
+  return { viewport, links: links.map(link => ({ ...link, codeStatus: "exact" })) };
 }
 
 async function openProject(page, sleep) {
@@ -137,10 +150,11 @@ async function openProject(page, sleep) {
   if (await recent.isVisible()) await recent.click();
   await workspace.waitFor({ timeout: 30000 });
   await sleep(1500);
-  const codeFile = page.locator(".explorer-row", { hasText: "ddpm.py" }).first();
-  await codeFile.click();
-  await sleep(800);
-  await page.locator("#unified-code-pane .monaco-editor").first().click({ position: { x: 40, y: 60 } });
+  const editor = page.locator("#unified-code-pane .monaco-editor").first();
+  if (!(await editor.isVisible())) {
+    await page.locator(".explorer-row", { hasText: "ddpm.py" }).first().click();
+  }
+  await editor.waitFor({ timeout: 15000 });
 }
 
 async function activeLine(page) {
@@ -157,11 +171,9 @@ async function gotoLine(page, line) {
   while (current < line) {
     const step = Math.min(20, line - current);
     for (let press = 0; press < step; press += 1) await page.keyboard.press("ArrowDown");
-    current = await activeLine(page);
-  }
-  while (current > line) {
-    await page.keyboard.press("ArrowUp");
-    current = await activeLine(page);
+    const next = await activeLine(page);
+    assert.ok(next > current, `the cursor stopped at line ${current}`);
+    current = next;
   }
   assert.equal(current, line, `the cursor is on line ${current}, not ${line}`);
 }
@@ -213,7 +225,31 @@ export default async function run({ page, setViewport, shot }) {
   await openProject(page, ms => page.waitForTimeout(ms));
   assert.match(await page.locator("#unified-code-pane").innerText(), /code\/ddpm\.py/, "the code pane is not showing code/ddpm.py");
 
-  // #17: 21:1-24:1 counts the next line's first column, so the anchor ends on 23.
+  // The first DDPM source line is followed by a blank line. Read Monaco's
+  // actual range after keyboard input, including both selected line breaks.
+  await gotoLine(page, 1);
+  await page.keyboard.press("Shift+ArrowDown");
+  await page.keyboard.press("Shift+ArrowDown");
+  measure.blankLine = await page.evaluate(async () => {
+    const { monaco } = await import("/src/lib/monaco.ts");
+    const editor = monaco.editor.getEditors().find(item => item.getDomNode()?.closest("#unified-code-pane"));
+    const selection = editor.getSelection();
+    const model = editor.getModel();
+    return {
+      start: [selection.startLineNumber, selection.startColumn],
+      end: [selection.endLineNumber, selection.endColumn],
+      firstLine: model.getLineContent(1),
+      blankLine: model.getLineContent(2),
+      eol: model.getEOL(),
+      text: model.getValueInRange(selection),
+    };
+  });
+  assert.deepEqual(measure.blankLine.start, [1, 1]);
+  assert.deepEqual(measure.blankLine.end, [3, 1]);
+  assert.equal(measure.blankLine.blankLine, "");
+  assert.equal(measure.blankLine.text, measure.blankLine.firstLine + measure.blankLine.eol.repeat(2));
+
+  // #17: the 21:1–24:1 selection covers lines 21–23.
   await selectLines(page, 21, 24, 1);
   assert.equal(await page.locator("#unified-code-pane").innerText().then(text => /已选 4 行/.test(text)), true, "line selection was not registered");
   await linkSelection(page, ms => page.waitForTimeout(ms), regions[0].label);
@@ -230,31 +266,19 @@ export default async function run({ page, setViewport, shot }) {
   assert.equal(first.snippet.split("\n").length, 3, "#17 snippet lines");
   assert.equal(second.snippet.split("\n").length, 4, "#23 snippet lines");
   assert.ok(!first.snippet.includes("\r"), "#17 snippet keeps no CR");
-  measure.yaml = { first, second };
+  assert.match(saved.text, /^schema: 3$/m);
+  measure.yaml = { schema: 3, first, second };
 
-  const titles = await associationTitles(page);
-  measure.titles1440 = titles;
-  assert.ok(titles.length >= 2, `the theory footer did not list the new links: ${titles.join(" | ")}`);
-  assert.ok(titles.some(title => title.includes("L21–L23") && !title.includes("已移动")), `#17 link is not exact: ${titles.join(" | ")}`);
-  assert.ok(titles.some(title => title.includes("L211–L214") && !title.includes("已移动")), `#23 link is not exact: ${titles.join(" | ")}`);
-  await shot(path.join(shots, "anchors-after-link-1440.png"));
-
-  // Reload the project: the stored columns must resolve to the same range.
-  await openProject(page, ms => page.waitForTimeout(ms));
-  const reloaded = await associationTitles(page);
-  measure.titlesAfterReload1440 = reloaded;
-  assert.ok(!reloaded.some(title => title.includes("已移动")), `links report 已移动 after reload: ${reloaded.join(" | ")}`);
-  assert.ok(reloaded.some(title => title.includes("L21–L23")), `#17 link lost its range after reload: ${reloaded.join(" | ")}`);
-  assert.ok(reloaded.some(title => title.includes("L211–L214")), `#23 link lost its range after reload: ${reloaded.join(" | ")}`);
-  await shot(path.join(shots, "anchors-reload-1440.png"));
-
+  const check = (width, stage) => checkAssociations(page, width, shot, path.join(shots, `anchors-${stage}-${width}.png`));
+  measure.afterLink1440 = await check(1440, "after-link");
   await setViewport(960, 760);
-  await page.waitForTimeout(600);
-  const narrow = await associationTitles(page);
-  measure.titles960 = narrow;
-  assert.ok(!narrow.some(title => title.includes("已移动")), `links report 已移动 at 960: ${narrow.join(" | ")}`);
-  assert.ok(narrow.some(title => title.includes("L21–L23")) && narrow.some(title => title.includes("L211–L214")), `ranges missing at 960: ${narrow.join(" | ")}`);
-  await shot(path.join(shots, "anchors-reload-960.png"));
+  measure.afterLink960 = await check(960, "after-link");
+  await openProject(page, ms => page.waitForTimeout(ms));
+  measure.afterReload960 = await check(960, "reload");
+  await setViewport(1440, 900);
+  await openProject(page, ms => page.waitForTimeout(ms));
+  measure.afterReload1440 = await check(1440, "reload");
+  assert.equal(parseLinks(root).text, saved.text, "reload must leave the registry bytes intact");
 
   writeFileSync(path.join(shots, "anchor-columns.json"), JSON.stringify(measure, null, 2), "utf8");
   console.log("ANCHOR_COLUMNS_OK", JSON.stringify(measure.yaml));

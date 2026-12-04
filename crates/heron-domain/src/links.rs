@@ -4,8 +4,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::paths::is_safe_relative;
 
-pub const LINKS_SCHEMA: u32 = 2;
+pub const LINKS_SCHEMA: u32 = 3;
 pub const LINKS_SCHEMA_V1: u32 = 1;
+const LINKS_SCHEMA_V2: u32 = 2;
 pub const LINKS_PATH: &str = "theory/links.yaml";
 const MAX_QUOTE_TEXT: usize = 8192;
 const MAX_CONTEXT: usize = 256;
@@ -239,7 +240,10 @@ impl LinksFile {
     }
 
     pub fn validate(&self) -> Result<(), String> {
-        if self.schema != LINKS_SCHEMA && self.schema != LINKS_SCHEMA_V1 {
+        if !matches!(
+            self.schema,
+            LINKS_SCHEMA_V1 | LINKS_SCHEMA_V2 | LINKS_SCHEMA
+        ) {
             return Err(format!(
                 "unsupported theory/links.yaml schema {}, expected {LINKS_SCHEMA}",
                 self.schema
@@ -384,16 +388,14 @@ pub fn parse_links(text: &str) -> Result<LinksFile, String> {
     let mut file: LinksFile = serde_norway::from_str(text)
         .map_err(|error| format!("invalid theory/links.yaml: {error}"))?;
     file.validate()?;
-    if file.schema == LINKS_SCHEMA_V1 {
-        // Upgrade in memory so the next save writes the current schema.
-        file.schema = LINKS_SCHEMA;
-    }
+    file.schema = LINKS_SCHEMA;
     Ok(file)
 }
 
 pub fn links_yaml(file: &LinksFile) -> Result<String, String> {
     let mut file = file.clone();
     file.validate()?;
+    file.schema = LINKS_SCHEMA;
     file.sort();
     serde_norway::to_string(&file)
         .map_err(|error| format!("cannot write theory/links.yaml: {error}"))
@@ -439,8 +441,18 @@ fn validate_code(code: &CodeAnchor, owner: &str) -> Result<(), String> {
     if code.start == 0 || code.end < code.start {
         return Err(format!("`{owner}` has an invalid code range"));
     }
-    if code.start_column == Some(0) || code.end_column == Some(0) {
-        return Err(format!("`{owner}` has an invalid code column"));
+    match (code.start_column, code.end_column) {
+        (None, None) => {}
+        (Some(0), _) | (_, Some(0)) => {
+            return Err(format!("`{owner}` has an invalid code column"));
+        }
+        (Some(start), Some(end)) => {
+            // End column 1 represents selection through the end of the stored last line.
+            if code.start == code.end && end != 1 && end <= start {
+                return Err(format!("`{owner}` has an invalid code column range"));
+            }
+        }
+        _ => return Err(format!("`{owner}` must specify both code columns")),
     }
     validate_text("code snippet", &code.snippet, MAX_SNIPPET)?;
     if !code.hash.starts_with("sha256:") || code.hash.len() <= 7 {
@@ -574,9 +586,26 @@ links:
     }
 
     #[test]
-    fn upgrades_schema_one_and_round_trips_evidence() {
+    fn upgrades_schemas_one_and_two_in_memory_and_on_write() {
+        for schema in [LINKS_SCHEMA_V1, LINKS_SCHEMA_V2] {
+            let yaml = YAML.replace("schema: 1", &format!("schema: {schema}"));
+            let mut file = parse_links(&yaml).unwrap();
+            assert_eq!(file.schema, 3);
+            assert_eq!(file.links[0].code.start_column, None);
+            assert_eq!(file.links[0].code.end_column, None);
+            // Save accepts legacy command payloads as well as upgraded registries.
+            file.schema = schema;
+            let yaml = links_yaml(&file).unwrap();
+            assert!(yaml.contains("schema: 3"));
+            assert!(!yaml.contains("start_column"));
+            assert!(!yaml.contains("end_column"));
+        }
+    }
+
+    #[test]
+    fn upgrades_schema_two_and_round_trips_evidence() {
         let mut file = parse_links(YAML).unwrap();
-        assert_eq!(file.schema, LINKS_SCHEMA);
+        file.schema = LINKS_SCHEMA_V2;
         file.evidence.push(Evidence {
             id: "ev_one".to_string(),
             link_id: Some("lnk_one".to_string()),
@@ -586,9 +615,10 @@ links:
             created_at: String::new(),
         });
         let text = links_yaml(&file).unwrap();
-        assert!(text.contains("schema: 2"));
-        assert!(text.contains("experiments/artifacts/loss.png"));
-        let reparsed = parse_links(&text).unwrap();
+        assert!(text.contains("schema: 3"));
+        let schema_two = text.replace("schema: 3", "schema: 2");
+        let reparsed = parse_links(&schema_two).unwrap();
+        assert_eq!(reparsed.schema, 3);
         assert_eq!(reparsed.evidence, file.evidence);
     }
 
@@ -631,7 +661,10 @@ links:
         assert_eq!(file.links[0].code.start_column, None);
         assert_eq!(file.links[0].code.end_column, None);
         let legacy = links_yaml(&file).unwrap();
-        assert!(!legacy.contains("start_column"), "columns stay out of legacy files");
+        assert!(
+            !legacy.contains("start_column"),
+            "columns stay out of legacy files"
+        );
 
         file.links[0].code.start_column = Some(1);
         file.links[0].code.end_column = Some(20);
@@ -640,24 +673,47 @@ links:
         assert!(text.contains("end_column: 20"));
         let reparsed = parse_links(&text).unwrap();
         assert_eq!(reparsed.links[0].code, file.links[0].code);
-
     }
 
     #[test]
-    fn rejects_a_zero_code_column() {
+    fn requires_paired_positive_code_columns_and_an_ordered_range() {
         let mut file = parse_links(YAML).unwrap();
-        file.links[0].code.start_column = Some(0);
-        assert!(file.validate().is_err());
-        file.links[0].code.start_column = Some(1);
-        file.links[0].code.end_column = Some(0);
-        assert!(file.validate().is_err());
+        for (start, end) in [
+            (Some(1), None),
+            (None, Some(1)),
+            (Some(0), Some(1)),
+            (Some(1), Some(0)),
+        ] {
+            file.links[0].code.start_column = start;
+            file.links[0].code.end_column = end;
+            assert!(
+                file.validate().is_err(),
+                "accepted columns {start:?}–{end:?}"
+            );
+        }
+        let code = &mut file.links[0].code;
+        code.start_column = Some(5);
+        code.end_column = Some(2);
+        assert!(file.validate().is_ok(), "columns may decrease across lines");
+        file.links[0].code.end = file.links[0].code.start;
+        assert!(
+            file.validate().is_err(),
+            "same-line columns must be ordered"
+        );
+        file.links[0].code.end_column = Some(1);
+        assert!(file.validate().is_ok(), "column 1 marks a full last line");
+        file.links[0].code.end -= 1;
+        assert!(
+            file.validate().is_err(),
+            "end line cannot precede start line"
+        );
     }
 
     #[test]
     fn rejects_unsupported_schema_and_invalid_ids() {
-        let mut file = parse_links(YAML).unwrap();
-        file.schema = 3;
-        assert!(file.validate().is_err());
+        assert!(parse_links(&YAML.replace("schema: 1", "schema: 4"))
+            .unwrap_err()
+            .contains("unsupported theory/links.yaml schema 4"));
 
         let mut file = parse_links(YAML).unwrap();
         file.links[0].id = "bad id".to_string();

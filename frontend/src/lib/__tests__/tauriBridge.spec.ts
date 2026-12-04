@@ -6,7 +6,7 @@ const quote = { text: "noise prediction", prefix: "", suffix: "", ordinal: 1, ha
 
 function file(code: TheoryLinksFile["links"][number]["code"]): TheoryLinksFile {
   return {
-    schema: 2,
+    schema: 3,
     regions: [],
     evidence: [],
     links: [{
@@ -30,6 +30,7 @@ const range = { path: "code/ddpm.py", symbol: null, language: "python", hash: `s
 describe("theory link bridge mapping", () => {
   it("writes 1-based selection columns into the saved anchor", () => {
     const payload = theoryLinksBinding(file({ ...range, start: 211, end: 214, startColumn: 1, endColumn: 20, snippet: "a\nb\nc\nd" }));
+    expect(payload.schema).toBe(3);
     expect(payload.links![0].code).toMatchObject({ start: 211, end: 214, start_column: 1, end_column: 20 });
   });
 
@@ -40,20 +41,14 @@ describe("theory link bridge mapping", () => {
   });
 
   it("reads columns and keeps legacy anchors without them", () => {
-    const loaded = file({ ...range, start: 211, end: 214, snippet: "a\nb\nc\nd" });
-    const view = theoryLinksView({
-      path: "theory/links.yaml",
-      exists: true,
-      hash: "hash",
-      file: {
-        ...loaded,
-        links: [
-          { ...loaded.links[0], code: { ...loaded.links[0].code, start_column: 1, end_column: 20 } },
-          { ...loaded.links[0], id: "lnk_two", code: { ...loaded.links[0].code, start: 21, end: 23 } },
-        ],
-      },
-    } as unknown as Parameters<typeof theoryLinksView>[0]);
-    expect(view.file.links[0].code).toMatchObject({ startColumn: 1, endColumn: 20 });
-    expect(view.file.links[1].code).toMatchObject({ startColumn: null, endColumn: null });
+    const linked = { ...range, start: 211, end: 214, startColumn: 1, endColumn: 20, snippet: "a\nb\nc\nd" };
+    const legacy = { ...range, start: 21, end: 23, startColumn: null, endColumn: null, snippet: "a\nb\nc" };
+    const expected = file(linked);
+    expected.links.push({ ...expected.links[0], id: "lnk_two", code: legacy });
+    const command = theoryLinksBinding(expected);
+    // Rust serializes optional columns as omitted keys and fills the other DTO fields.
+    const persisted = JSON.parse(JSON.stringify(command)) as Parameters<typeof theoryLinksView>[0]["file"];
+    const view = theoryLinksView({ path: "theory/links.yaml", exists: true, hash: "hash", file: persisted });
+    expect(view.file).toEqual(expected);
   });
 });

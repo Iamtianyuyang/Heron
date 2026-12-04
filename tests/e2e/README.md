@@ -135,12 +135,12 @@ $env:CDP_URL = 'http://127.0.0.1:9224'
 node tests/e2e/run.mjs tests/e2e/anchor-columns.mjs
 ```
 
-`HERON_SEED_LINKS=1` writes three theory regions into that project before it is
-opened, and refuses any path outside `tmp/dev`. The scenario navigates with the
-keyboard, makes a 21:1–24:1 selection and a 211:1–214:20 selection in
-`code/ddpm.py`, opens the Shift+F10 menu, and links each to a region. It then
-reads `theory/links.yaml` and requires `end = start + snippet lines - 1` plus
-`start_column`/`end_column`, checks that the association chips show `L21–L23`
-and `L211–L214` without 已移动, reloads the project, and repeats the status
-check at 1440 and 960 CSS pixels. It writes `anchor-columns.json` and three
-screenshots to `HERON_E2E_SHOTS`; it never calls a backend command.
+`HERON_SEED_LINKS=1` seeds two regions from the DDPM theory document in a fresh
+project under `tmp/dev` with no registry yet. The scenario uses real mouse and
+keyboard input to select 21:1–24:1 and 211:1–214:20 in `code/ddpm.py`, then links
+each selection through Shift+F10. It checks that `theory/links.yaml` is saved
+as schema 3 with matching line counts and columns. It checks the code ranges
+and theory quote status independently before and after reload at both 1440 and
+960 CSS pixels. It also records the text Monaco returns for 1:1–3:1, where
+line 2 is blank. It writes `anchor-columns.json` and four screenshots to
+`HERON_E2E_SHOTS` without invoking backend commands directly.
