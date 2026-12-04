@@ -68,7 +68,9 @@ and split restoration at 1600px, then verifies that both reading panes still
 fit with the Agent open at 1440px and 1280px. At 1280 it also clicks 导航 after
 the navigation yields, requires the navigation to stay visible with the
 single-pane fallback (including after reload and pane switching), then closes
-the Agent and requires the split and navigation to return. The responsive check resets the isolated layout
+the Agent and requires the split and navigation to return. It resets a 47%
+collapsed layout at 1440 and requires a 50/50 expanded split, 220px navigation,
+and the Agent closed before and after reload. The responsive check resets the isolated layout
 and exercises explicit visibility, independent breakpoint crossings, narrow
 reload, and malformed metadata. To check project-specific visibility, configure
 two distinct recent projects in the isolated data directory and set

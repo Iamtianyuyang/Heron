@@ -28,7 +28,7 @@ export default async function run({ page, setViewport, shot }) {
   const initial = await agent.boundingBox();
   const initialLeft = await explorer.boundingBox();
   assert.ok(initial && Math.abs(initial.width - 320) <= 2, `default agent width ${initial?.width}`);
-  assert.ok(initialLeft && Math.abs(initialLeft.width - 232) <= 2, `default navigation width ${initialLeft?.width}`);
+  assert.ok(initialLeft && Math.abs(initialLeft.width - 220) <= 2, `default navigation width ${initialLeft?.width}`);
   if (shots) await shot(`${shots}/default-1600.png`);
   const x = initial.x;
   await page.mouse.move(x, 300);
@@ -39,13 +39,13 @@ export default async function run({ page, setViewport, shot }) {
   const leftBoundary = (await explorer.boundingBox()).width;
   await page.mouse.move(leftBoundary, 300);
   await page.mouse.down();
-  await page.mouse.move(leftBoundary - 12, 300, { steps: 8 });
+  await page.mouse.move(leftBoundary + 12, 300, { steps: 8 });
   await page.mouse.up();
   await page.waitForTimeout(400);
   const custom = await agent.boundingBox();
   const customLeft = await explorer.boundingBox();
   assert.ok(custom && custom.width > initial.width + 20, "agent dock must resize by dragging its divider");
-  assert.ok(customLeft && customLeft.width < initialLeft.width - 5, "navigation dock must resize by dragging its divider");
+  assert.ok(customLeft && customLeft.width > initialLeft.width + 5, "navigation dock must resize by dragging its divider");
   if (shots) await shot(`${shots}/custom-before-1600.png`);
 
   await setViewport(960, 900);
@@ -158,5 +158,67 @@ export default async function run({ page, setViewport, shot }) {
   assert.equal(await page.locator(".unified-view-switch").count(), 0, "closing Agent restores the split");
   assert.equal((await page.locator(".unified-rail").boundingBox())?.width, 24);
   if (shots) await shot(`${shots}/explicit-nav-agent-closed-1280.png`);
+
+  await setViewport(1440, 900);
+  await page.waitForTimeout(400);
+  await page.locator("#project-switcher-button").click();
+  await page.getByRole("menuitem", { name: "重置布局" }).click();
+  await page.waitForTimeout(800);
+  assert.equal(await agent.count(), 0, "reset starts with Agent closed");
+  assert.ok(Math.abs((await explorer.boundingBox()).width - 220) <= 2, "reset navigation is 220");
+  assert.equal(await page.locator(".unified-divider").getAttribute("aria-valuenow"), "50", "reset split is 50/50");
+
+  await agentToggle.click();
+  await agent.waitFor();
+  await page.waitForTimeout(500);
+  const freshTheory = await page.locator("#unified-theory-pane").boundingBox();
+  const freshCode = await page.locator("#unified-code-pane").boundingBox();
+  assert.ok(Math.abs(freshTheory.width - 396) <= 2, `fresh 1440 Agent-open theory ${freshTheory.width}`);
+  assert.ok(freshCode.width >= 480, `fresh 1440 Agent-open code ${freshCode.width}`);
+  assert.equal((await page.locator(".unified-rail").boundingBox())?.width, 24);
+  assert.equal((await page.locator(".doc-footer").boundingBox())?.height, 32);
+  assert.equal(await page.locator(".unified-view-switch").count(), 0);
+  await page.locator(".theory-scroll").evaluate((element) => { element.scrollTop = 0; });
+  await page.locator("#unified-code-pane .monaco-editor").click({ position: { x: 100, y: 16 } });
+  await page.keyboard.press("Control+Home");
+  await page.waitForTimeout(500);
+  assert.equal(await page.locator(".unified-connectors").count(), 1, "fresh 1440 Agent-open keeps the connector layer");
+
+  await setViewport(1600, 900);
+  await page.waitForTimeout(500);
+  const resetDivider = page.locator(".unified-divider");
+  await resetDivider.press("ArrowLeft");
+  assert.equal(await resetDivider.getAttribute("aria-valuenow"), "47");
+  await page.getByRole("button", { name: "收起代码窗格" }).click();
+  await page.waitForTimeout(200);
+  assert.equal(await page.locator(".unified-rail").count(), 0);
+
+  await page.locator("#project-switcher-button").click();
+  await page.getByRole("menuitem", { name: "重置布局" }).click();
+  await page.waitForTimeout(800);
+  assert.equal(await agent.count(), 0, "reset closes the Agent");
+  assert.equal(await page.locator(".unified-divider").getAttribute("aria-valuenow"), "50", "reset clears the split ratio");
+  const resetTheory = await page.locator("#unified-theory-pane").boundingBox();
+  const resetCode = await page.locator("#unified-code-pane").boundingBox();
+  assert.ok(Math.abs(resetTheory.width - resetCode.width) <= 1, `reset panes are balanced: ${resetTheory.width}/${resetCode.width}`);
+  assert.ok(await page.locator("#unified-code-pane").isVisible(), "reset expands the code pane");
+  assert.equal(await page.locator(".unified-collapsed").count(), 0);
+  assert.equal(await page.locator(".unified-view-switch").count(), 0);
+  assert.ok(Math.abs((await explorer.boundingBox()).width - 220) <= 2, "reset keeps navigation at 220");
+  assert.equal((await page.locator(".unified-rail").boundingBox())?.width, 24);
+  assert.equal((await page.locator(".doc-footer").boundingBox())?.height, 32);
+  if (shots) await shot(`${shots}/reset-1600-50-50.png`);
+
+  await setViewport(1440, 900);
+  await page.reload();
+  await workspace.waitFor();
+  await page.waitForTimeout(800);
+  assert.equal(await page.locator(".unified-divider").getAttribute("aria-valuenow"), "50", "reset 50/50 survives reload at 1440");
+  assert.equal(await agent.count(), 0, "reset Agent-closed survives reload");
+  assert.ok(Math.abs((await explorer.boundingBox()).width - 220) <= 2, "reset navigation 220 survives reload");
+  const reloadedTheory = await page.locator("#unified-theory-pane").boundingBox();
+  const reloadedCode = await page.locator("#unified-code-pane").boundingBox();
+  assert.ok(Math.abs(reloadedTheory.width - reloadedCode.width) <= 1, "reset balanced panes survive reload");
+  if (shots) await shot(`${shots}/reset-1440-50-50-reloaded.png`);
   console.log(`Agent width ${custom.width}px and split ${changed}% restored after responsive resize and reload.`);
 }

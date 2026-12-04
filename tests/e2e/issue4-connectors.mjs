@@ -123,8 +123,10 @@ export default async function run({ page, setViewport, shot, sleep }) {
   const sourcePath = await page.locator("#unified-code-pane .source-path-text").innerText();
   assert.match(sourcePath, /ddpm\.py/, `selected code file is ${sourcePath}`);
 
+  await page.locator(".theory-scroll").evaluate((element) => { element.scrollTop = 0; });
+  await page.locator("#unified-code-pane .monaco-editor").click({ position: { x: 100, y: 14 } });
+  await page.keyboard.press("Control+Home");
   await dragCodeScrollbar(page, sleep, "top");
-  await dragCodeScrollbar(page, sleep, "link");
   await sleep(400);
 
   await page.waitForFunction(

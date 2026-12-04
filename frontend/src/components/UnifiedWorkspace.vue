@@ -144,6 +144,23 @@ function persistLayout() {
   }
 }
 
+function resetReadingPreferences() {
+  cancelDrag();
+  paneOverride.value = null;
+  ratios.theory = DEFAULT_RATIO;
+  ratios.code = DEFAULT_RATIO;
+  collapsed.value.theory = null;
+  collapsed.value.code = null;
+  workMode.set("theory");
+  for (const mode of ["theory", "code"] as const) {
+    window.localStorage.removeItem(storage.ratio(mode));
+    window.localStorage.removeItem(storage.collapse(mode));
+  }
+  window.localStorage.removeItem(storage.mode);
+  void nextTick(() => window.localStorage.removeItem(storage.mode));
+  void nextTick(scheduleConnectors);
+}
+
 function restorePane() {
   collapsed.value[workMode.mode.value] = null;
   hoveredRegionId.value = null;
@@ -825,6 +842,7 @@ onMounted(() => {
   void loadLinks();
   window.addEventListener("heron-links-changed", loadLinks);
   window.addEventListener("heron-focus-region", revealTheoryPane);
+  window.addEventListener("heron-reading-reset", resetReadingPreferences);
   theoryPane.value?.addEventListener("scroll", onTheoryViewportScroll, {
     capture: true,
     passive: true,
@@ -872,6 +890,7 @@ onBeforeUnmount(() => {
   linksGeneration++;
   window.removeEventListener("heron-links-changed", loadLinks);
   window.removeEventListener("heron-focus-region", revealTheoryPane);
+  window.removeEventListener("heron-reading-reset", resetReadingPreferences);
   theoryPane.value?.removeEventListener("scroll", onTheoryViewportScroll, true);
   window.removeEventListener("resize", scheduleConnectors);
   resizeObserver?.disconnect();

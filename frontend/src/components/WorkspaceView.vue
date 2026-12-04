@@ -37,7 +37,7 @@ provide(AlgorithmIndexKey, algorithmIndex);
 
 const requiredPanels = ["center"] as const;
 const autoClosed = { left: false, agent: false };
-const sideWidths = { left: 232, agent: 320 };
+const sideWidths = { left: 220, agent: 320 };
 // An explicit navigation open wins over automatic reading-budget hiding.
 let navigationPinned = false;
 
@@ -374,11 +374,18 @@ function onReady(event: DockviewReadyEvent) {
 }
 
 function resetLayout() {
-  clearWorkspaceLayout(window.localStorage, workspace.state.project?.root ?? "project");
+  const root = workspace.state.project?.root ?? "project";
+  clearWorkspaceLayout(window.localStorage, root);
+  for (const mode of ["theory", "code"]) {
+    window.localStorage.removeItem(`heron.split:${root}:${mode}`);
+    window.localStorage.removeItem(`heron.collapse:${root}:${mode}`);
+  }
+  window.localStorage.removeItem(`heron.workmode:${root}`);
+  window.dispatchEvent(new CustomEvent("heron-reading-reset", { detail: { root } }));
   autoClosed.left = false;
   autoClosed.agent = false;
   navigationPinned = false;
-  sideWidths.left = 232;
+  sideWidths.left = 220;
   sideWidths.agent = 320;
   createDefaultLayout();
   applyResponsive();

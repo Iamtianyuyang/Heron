@@ -153,6 +153,8 @@ requires 480px for code plus the 24px rail. Theory can yield up to 8px as needed
 The displayed ratio is clamped while the saved per-mode ratio stays intact.
 With the Agent open, a standalone project navigation column yields if its space
 would make the split fit, then returns at its previous width when there is room.
+Fresh and reset layouts use 220px for that column; a saved width of 232px can
+still yield at 1440 because it does not leave the 896px reading budget.
 If the user explicitly opens navigation while it was yielded, navigation stays
 visible and the reading area falls back to one pane until the split fits again,
 the Agent closes, or navigation is explicitly closed; the toggle is never a

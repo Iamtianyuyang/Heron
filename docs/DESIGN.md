@@ -95,10 +95,12 @@ separate from the document.
   up to 8px to keep code and the rail visible. The fresh split starts at 50/50
   and clamps to those widths while keeping the saved ratio intact. With the
   Agent open, the project navigation column hides when that makes both panes
-  fit. It returns with its previous tabs and width when there is room. An
-  explicit navigation open always wins: the column stays visible and the
-  reading area falls back to one pane until the split fits, Agent closes, or
-  navigation is closed again.
+  fit. It returns with its previous tabs and width when there is room. A fresh
+  or reset layout uses the 220px navigation width; an older saved 232px width
+  can still yield at 1440 with the Agent open because it leaves less than the
+  reading budget. An explicit navigation open always wins: the column stays
+  visible and the reading area falls back to one pane until the split fits,
+  Agent closes, or navigation is closed again.
 - If the remaining centre is below 896px, it shows one pane with an accessible
   **理论 / 代码** switch. The per-mode ratio, manual collapse, file selection,
   and scroll are retained for when the split returns.
@@ -111,7 +113,9 @@ separate from the document.
   permanently.
 - Dockview handles only the left/right dock and remembers per project width and
   visibility. The Agent starts closed on a fresh or reset layout; navigation
-  remains open by default at wide widths. Automatically hidden panels return
+  starts at 220px and remains open by default at wide widths. Reset also clears
+  the per-mode split ratio, pane collapse, and work-mode choice, so the reading
+  area returns to the expanded 50/50 split. Automatically hidden panels return
   with their saved widths when space permits, including after reloading a narrow
   window; panels explicitly hidden by the user remain hidden. A panel manually
   reopened below its breakpoint stays open through small resizes and reloads
