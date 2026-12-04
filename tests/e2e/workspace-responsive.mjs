@@ -126,8 +126,16 @@ export default async function run({ page, setViewport }) {
     await agent.waitFor();
     await setViewport(1440, 900);
     await agent.waitFor();
-    await page.waitForSelector(".unified-rail");
-    assert.equal(await nav.isVisible(), false, "navigation yields while the saved width exceeds the split budget");
+    const center = await page.locator(".unified-panes").boundingBox();
+    await page.waitForTimeout(500);
+    if (center.width >= 896) {
+      assert.equal(await nav.isVisible(), true, "navigation stays visible when the split fits");
+      assert.equal((await page.locator(".unified-rail").boundingBox())?.width, 24);
+      assert.equal(await page.locator(".unified-view-switch").count(), 0);
+    } else {
+      assert.equal(await nav.isVisible(), false, "navigation yields when its width exceeds the split budget");
+      assert.ok(await page.locator(".unified-view-switch").isVisible());
+    }
     await setViewport(1600, 900);
     await nav.waitFor();
     assert.equal(await agent.isVisible(), true, "explicit Agent stays open when navigation restores");

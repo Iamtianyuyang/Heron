@@ -77,6 +77,42 @@ async function dragCodeScrollbar(page, sleep, target) {
   await sleep(600);
 }
 
+async function countAssociationLinks(page) {
+  const trigger = page.locator('[aria-controls="doc-links-panel"]');
+  await trigger.click();
+  const panel = page.locator("#doc-links-panel");
+  await panel.waitFor();
+  const count = await panel.locator(".doc-association").count();
+  await trigger.click();
+  await panel.waitFor({ state: "detached" });
+  return count;
+}
+
+async function revealAssociation(page, sleep, index) {
+  const trigger = page.locator('[aria-controls="doc-links-panel"]');
+  await trigger.click();
+  const panel = page.locator("#doc-links-panel");
+  await panel.waitFor();
+  const rows = panel.locator(".doc-association");
+  assert.ok(await rows.count() > index, `association row ${index} must exist`);
+  await rows.nth(index).click();
+  await panel.waitFor({ state: "detached" });
+  await sleep(500);
+  const chip = page.locator("#unified-code-pane .source-chip.is-region").first();
+  if (await chip.count()) {
+    await chip.click();
+    await sleep(500);
+  }
+}
+
+async function waitForPaths(page, count = 1) {
+  await page.waitForFunction(
+    (minimum) => document.querySelectorAll(".unified-connectors path").length >= minimum,
+    count,
+    { timeout: 15000 },
+  );
+}
+
 export default async function run({ page, setViewport, shot, sleep }) {
   assert.equal(process.env.HERON_E2E_ISOLATED, "1", "Use an isolated project and application data directory");
   const shots = process.env.HERON_E2E_SHOTS;
@@ -123,17 +159,23 @@ export default async function run({ page, setViewport, shot, sleep }) {
   const sourcePath = await page.locator("#unified-code-pane .source-path-text").innerText();
   assert.match(sourcePath, /ddpm\.py/, `selected code file is ${sourcePath}`);
 
-  await page.locator(".theory-scroll").evaluate((element) => { element.scrollTop = 0; });
-  await page.locator("#unified-code-pane .monaco-editor").click({ position: { x: 100, y: 14 } });
-  await page.keyboard.press("Control+Home");
-  await dragCodeScrollbar(page, sleep, "top");
-  await sleep(400);
-
-  await page.waitForFunction(
-    () => document.querySelectorAll(".unified-connectors path").length >= 2,
-    undefined,
-    { timeout: 15000 },
-  );
+  const associationCount = await countAssociationLinks(page);
+  const sequentialLinks = associationCount <= 2;
+  if (sequentialLinks) {
+    // The 2-link fixture places its regions and code endpoints far apart, so
+    // two simultaneous paths are impossible. Verify both links one by one.
+    await revealAssociation(page, sleep, 0);
+    await waitForPaths(page, 1);
+    assertPathsInsideRail(await measure(page), "1280x800 first association");
+    await revealAssociation(page, sleep, 1);
+    await waitForPaths(page, 1);
+    assertPathsInsideRail(await measure(page), "1280x800 second association");
+    await revealAssociation(page, sleep, 0);
+    await waitForPaths(page, 1);
+  } else {
+    await revealAssociation(page, sleep, 0);
+    await waitForPaths(page, 2);
+  }
   const initial = await measure(page);
   assertPathsInsideRail(initial, "1280x800");
   assert.ok(await page.locator(".unified-hint").isVisible(), "first-use hint must be visible on first visit");
@@ -165,6 +207,8 @@ export default async function run({ page, setViewport, shot, sleep }) {
   await page.mouse.move(box.x + box.width / 2 - 110, y, { steps: 14 });
   await page.mouse.up();
   await sleep(450);
+  await revealAssociation(page, sleep, 0);
+  await waitForPaths(page, 1);
   const after = await measure(page);
   assert.ok(Number(after.divider) < Number(before.divider) - 5, "splitter drag moves the ratio");
   assert.ok(after.theory.width < before.theory.width - 60, "theory pane narrows by drag");
@@ -184,6 +228,8 @@ export default async function run({ page, setViewport, shot, sleep }) {
   await shot(`${shots}/issue4-collapsed-theory-1440.png`);
   await page.getByRole("button", { name: "在分栏工具栏展开理论窗格" }).click();
   await sleep(500);
+  await revealAssociation(page, sleep, 0);
+  await waitForPaths(page, 1);
   assertPathsInsideRail(await measure(page), "after toolbar restore");
 
   await page.getByRole("button", { name: "收起代码窗格" }).click();
@@ -193,6 +239,8 @@ export default async function run({ page, setViewport, shot, sleep }) {
   await shot(`${shots}/issue4-collapsed-code-1440.png`);
   await page.getByRole("button", { name: "展开代码窗格", exact: true }).click();
   await sleep(500);
+  await revealAssociation(page, sleep, 0);
+  await waitForPaths(page, 1);
   assertPathsInsideRail(await measure(page), "after strip restore");
 
   await dragCodeScrollbar(page, sleep, "bottom");
@@ -245,8 +293,8 @@ export default async function run({ page, setViewport, shot, sleep }) {
     for (const [width, height] of [[1440, 900], [1280, 800]]) {
       await setViewport(width, height);
       await sleep(500);
-      await dragCodeScrollbar(page, sleep, "top");
-      await dragCodeScrollbar(page, sleep, "link");
+      await revealAssociation(page, sleep, 0);
+      await waitForPaths(page, 1);
       const state = await measure(page);
       assert.ok(state.theory.width >= 392 && state.code.width >= 480, `${width}: both reading panes meet their minimums`);
       assert.equal(state.rail, 24);

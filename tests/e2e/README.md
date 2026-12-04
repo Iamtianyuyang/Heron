@@ -70,7 +70,11 @@ the navigation yields, requires the navigation to stay visible with the
 single-pane fallback (including after reload and pane switching), then closes
 the Agent and requires the split and navigation to return. It resets a 47%
 collapsed layout at 1440 and requires a 50/50 expanded split, 220px navigation,
-and the Agent closed before and after reload. The responsive check resets the isolated layout
+and the Agent closed before and after reload. The connector scenario opens the
+footer association disclosure and verifies a visible link on a two-link fixture
+one association at a time (its theory and code endpoints are far apart), while
+the 14-link DDPM-B fixture requires at least two simultaneous paths. The
+responsive check resets the isolated layout
 and exercises explicit visibility, independent breakpoint crossings, narrow
 reload, and malformed metadata. To check project-specific visibility, configure
 two distinct recent projects in the isolated data directory and set
