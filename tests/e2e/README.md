@@ -144,3 +144,9 @@ and theory quote status independently before and after reload at both 1440 and
 960 CSS pixels. It also records the text Monaco returns for 1:1–3:1, where
 line 2 is blank. It writes `anchor-columns.json` and four screenshots to
 `HERON_E2E_SHOTS` without invoking backend commands directly.
+
+On a cold Vite cache the first project open waits for the app shell instead of
+reloading the document, because Vite re-optimizes dependencies and reloads it on
+its own; the post-save reopens wait for a settled document before reloading. A
+wait that never sees the start screen or the workspace fails with the page URL,
+`readyState`, Vite overlay presence, and visible text instead of retrying.

@@ -141,14 +141,60 @@ async function checkAssociations(page, width, shot, filename) {
   return { viewport, links: links.map(link => ({ ...link, codeStatus: "exact" })) };
 }
 
-async function openProject(page, sleep) {
-  await page.reload();
-  await sleep(1200);
+/** The page state that a failed app-shell wait should report. */
+async function describePage(page) {
+  const state = await page.evaluate(() => ({
+    url: location.href,
+    readyState: document.readyState,
+    startScreenRows: document.querySelectorAll(".start-screen .recent-row").length,
+    workspace: document.querySelectorAll(".unified-workspace").length,
+    viteOverlay: Boolean(document.querySelector("vite-error-overlay")),
+    text: (document.body?.innerText ?? "").replace(/\s+/g, " ").slice(0, 240),
+  })).catch(error => ({ url: page.url(), evaluateError: String(error) }));
+  return JSON.stringify(state);
+}
+
+async function waitForAppShell(page, stage) {
   const recent = page.locator(".start-screen .recent-row").first();
   const workspace = page.locator(".unified-workspace");
-  await recent.or(workspace).waitFor({ timeout: 30000 });
-  if (await recent.isVisible()) await recent.click();
-  await workspace.waitFor({ timeout: 30000 });
+  try {
+    await recent.or(workspace).first().waitFor({ timeout: 30000 });
+  } catch {
+    throw new Error(`${stage}: the app never reached the start screen or workspace within 30s (${await describePage(page)})`);
+  }
+  return { recent, workspace };
+}
+
+/**
+ * A cold Vite start re-optimizes dependencies and reloads the document on its
+ * own. Wait for the shell and for the document to settle before asking for a
+ * reload, so the two navigations cannot replace each other mid-flight.
+ */
+async function reloadApp(page) {
+  await waitForAppShell(page, "before reload");
+  try {
+    await page.waitForFunction(
+      () => document.readyState === "complete" && Date.now() - performance.timeOrigin > 1500,
+      undefined,
+      { timeout: 30000 },
+    );
+  } catch {
+    throw new Error(`before reload: the document did not settle within 30s (${await describePage(page)})`);
+  }
+  await page.reload({ waitUntil: "load" });
+}
+
+async function openProject(page, sleep, { reload = "auto", stage = "open" } = {}) {
+  const shell = await waitForAppShell(page, stage);
+  // A project that is not open yet reads the registry when it opens, so the
+  // first open after a cold start does not need a reload.
+  if (reload === true || (reload === "auto" && !(await shell.recent.isVisible()))) {
+    await reloadApp(page);
+    await shell.recent.or(shell.workspace).first().waitFor({ timeout: 30000 });
+    await sleep(600);
+  }
+  if (await shell.recent.isVisible()) await shell.recent.click();
+  await shell.workspace.waitFor({ timeout: 30000 });
   await sleep(1500);
   const editor = page.locator("#unified-code-pane .monaco-editor").first();
   if (!(await editor.isVisible())) {
@@ -222,7 +268,7 @@ export default async function run({ page, setViewport, shot }) {
   const measure = {};
 
   await setViewport(1440, 900);
-  await openProject(page, ms => page.waitForTimeout(ms));
+  await openProject(page, ms => page.waitForTimeout(ms), { stage: "first open" });
   assert.match(await page.locator("#unified-code-pane").innerText(), /code\/ddpm\.py/, "the code pane is not showing code/ddpm.py");
 
   // The first DDPM source line is followed by a blank line. Read Monaco's
@@ -273,10 +319,10 @@ export default async function run({ page, setViewport, shot }) {
   measure.afterLink1440 = await check(1440, "after-link");
   await setViewport(960, 760);
   measure.afterLink960 = await check(960, "after-link");
-  await openProject(page, ms => page.waitForTimeout(ms));
+  await openProject(page, ms => page.waitForTimeout(ms), { reload: true, stage: "reload at 960" });
   measure.afterReload960 = await check(960, "reload");
   await setViewport(1440, 900);
-  await openProject(page, ms => page.waitForTimeout(ms));
+  await openProject(page, ms => page.waitForTimeout(ms), { reload: true, stage: "reload at 1440" });
   measure.afterReload1440 = await check(1440, "reload");
   assert.equal(parseLinks(root).text, saved.text, "reload must leave the registry bytes intact");
 
