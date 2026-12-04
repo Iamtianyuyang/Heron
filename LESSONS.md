@@ -266,6 +266,7 @@ This file records corrections that changed how work is done here. Read it before
 **Why:** A manifest is data until a command turns it into code. A single `import {dependency}` interpolation executes arbitrary statements from `plugin.yaml`, even when the current UI does not expose the command.
 
 **Evidence:** On 2026-12-04 `check_python_env` built `format!("import {dependency}")` from an unvalidated `runner.dependencies` entry. The fix validates top-level import names in `PluginManifest` and uses `importlib.util.find_spec(sys.argv[1])` with the name passed as an argument; a marker-path payload test proves it is not executed.
+
 ## A global dialog must not depend on an optional panel
 
 **Rule:** Mount global dialogs and their state ownership at the workspace root, not inside a dock panel that can be hidden. Opening or closing a global dialog must never change dock visibility or side widths.
