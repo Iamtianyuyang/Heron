@@ -69,6 +69,23 @@ project-specific visibility, configure two distinct recent projects in the
 isolated data directory and set `HERON_E2E_PROJECT_A` and `HERON_E2E_PROJECT_B`
 to their full roots before running `tests/e2e/workspace-project-layout.mjs`.
 
+To verify that global settings never changes the workspace layout, open the same
+kind of isolated project and run:
+
+```powershell
+$env:HERON_E2E_ISOLATED = '1'
+$env:CDP_URL = 'http://127.0.0.1:9224'
+$env:HERON_E2E_SHOTS = 'tmp/dev/settings-shots'
+node tests/e2e/run.mjs tests/e2e/workspace-settings-layout.mjs
+```
+
+The settings check opens and closes 设置 with Escape, the close button, and the
+backdrop at 1440 and 960 pixels, with the Agent dock auto-hidden and manually
+collapsed, and at 960x639. It asserts that the theory, code, and Agent
+rectangles and the active Dockview group are unchanged before and after, that
+focus and scroll lock are restored, and that a 960→1440 resize returns the
+theory, code, and Agent rectangles to their pre-960 values.
+
 To check the read-only Agent capability notes against the actual Tauri command,
 open a disposable recent project in an isolated instance and run:
 

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { inject, onBeforeUnmount, onMounted, provide, ref, watch } from "vue";
+import { defineAsyncComponent, inject, onBeforeUnmount, onMounted, provide, ref, watch } from "vue";
 import {
   DockviewVue,
   themeLight,
@@ -22,6 +22,10 @@ import ResourcesPanel from "../panels/ResourcesPanel.vue";
 import ModulesPanel from "../panels/ModulesPanel.vue";
 import CenterWorkspace from "./CenterWorkspace.vue";
 import AgentPanel from "./AgentPanel.vue";
+
+const AgentSettingsDialog = defineAsyncComponent(
+  () => import("./AgentSettingsDialog.vue"),
+);
 
 const workspace = inject(WorkspaceKey)!;
 const bridge = inject(BridgeKey)!;
@@ -173,10 +177,6 @@ function toggleAgent() {
 }
 
 function openSettings() {
-  autoClosed.agent = false;
-  if (!hasAgent()) {
-    openAgent();
-  }
   agent.openSettings();
 }
 
@@ -321,5 +321,6 @@ onBeforeUnmount(() => {
         <div class="dock-watermark">正在准备工作区…</div>
       </template>
     </DockviewVue>
+    <AgentSettingsDialog v-if="agent.state.settingsOpen" />
   </div>
 </template>
