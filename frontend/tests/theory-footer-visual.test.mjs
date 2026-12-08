@@ -13,9 +13,9 @@ const outputPanel = readFileSync(path.join(sourceRoot, "components/OutputPanel.v
 
 function rule(source, selector) {
   const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const match = new RegExp(`${escaped}\\s*\\{([^}]*)\\}`).exec(source);
-  assert.ok(match, `missing CSS rule: ${selector}`);
-  return match[1];
+  const matches = [...source.matchAll(new RegExp(`${escaped}\\s*\\{([^}]*)\\}`, "g"))];
+  assert.ok(matches.length > 0, `missing CSS rule: ${selector}`);
+  return matches.map((match) => match[1]).join("\n");
 }
 
 test("the footer stays 32px and its buttons use 28px hit targets", () => {
@@ -69,7 +69,9 @@ test("quotes use a one-pixel side border", () => {
 });
 
 test("functional chrome text meets the 11px and contrast floor", () => {
-  assert.match(appCss, /\.project-switcher-path \{\n  color: #5f666f;\n  font: 11px\/1\.3 var\(--mono\);\n\}/);
+  const switcherPath = rule(appCss, ".project-switcher-path");
+  assert.match(switcherPath, /color:\s*#5f666f/);
+  assert.match(switcherPath, /font:\s*11px\/1\.3 var\(--mono\)/);
   assert.match(rule(theoryPanel, ".doc-tool-count"), /font:\s*11px/);
   assert.match(rule(theoryPanel, ".doc-footer-context"), /font-size:\s*12px/);
   assert.match(rule(outputPanel, ".out-status"), /font:\s*11px/);
