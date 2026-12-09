@@ -136,8 +136,8 @@ watch(
           <h1 id="close-dialog-title">退出 Heron？</h1>
         </header>
 
-        <div v-if="state === 'failed'" id="close-dialog-body" class="close-body">
-          <p class="close-error-title" role="alert">无法退出 Heron</p>
+        <div v-if="state === 'failed'" id="close-dialog-body" class="close-body" role="alert">
+          <p class="close-error-title">无法退出 Heron</p>
           <p class="close-error-text">{{ bodyText() }}</p>
         </div>
         <div v-else id="close-dialog-body" class="close-body">

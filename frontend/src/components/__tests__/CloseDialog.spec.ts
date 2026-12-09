@@ -78,7 +78,7 @@ describe("CloseDialog", () => {
     const { wrapper } = mountDialog();
     await wrapper.setProps({ state: "failed", error: "等待实验清理超时。" });
     await nextTick();
-    expect(element(".close-error-title").getAttribute("role")).toBe("alert");
+    expect(element(".close-body").getAttribute("role")).toBe("alert");
     expect(element(".close-error-title").textContent).toContain("无法退出 Heron");
     expect(element(".close-error-text").textContent).toContain("等待实验清理超时。");
     await vi.waitFor(() => expect(document.activeElement).toBe(element(".close-safe")));

@@ -87,6 +87,7 @@ export default async function run({ page, setViewport, shot }) {
     await page.locator(".close-progress").waitFor({ timeout: 10000 });
     await errorTitle.waitFor({ timeout: 35000 });
     assert.equal(await errorTitle.innerText(), "无法退出 Heron");
+    assert.equal(await page.locator(".close-body").getAttribute("role"), "alert");
     const text = await errorText.innerText();
     assert.match(text, /清理尚未确认/);
     assert.match(text, /保留项目锁/);
