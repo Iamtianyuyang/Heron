@@ -1,4 +1,11 @@
-import { computed, reactive, watch, type ComputedRef, type InjectionKey } from "vue";
+import {
+  computed,
+  reactive,
+  shallowRef,
+  watch,
+  type ComputedRef,
+  type InjectionKey,
+} from "vue";
 import { errorMessage } from "../lib/errors";
 import { basename } from "../lib/files";
 import type {
@@ -53,6 +60,7 @@ export interface AgentSessionState {
   permission: PermissionRequest | null;
   permissionBusy: boolean;
   error: string | null;
+  historyWarning: string | null;
   connected: boolean;
   sendFailed: boolean;
   settings: AppSettings | null;
@@ -84,6 +92,9 @@ export interface AgentSessionApi {
   respond(optionId: string): Promise<void>;
   clear(): void;
   dismissError(): void;
+  dismissHistoryWarning(): void;
+  canCopyHistoryRaw: ComputedRef<boolean>;
+  copyHistoryRaw(): Promise<boolean>;
   openSettings(section?: AgentSettingsSection | Event): void;
   closeSettings(): void;
   saveSettings(
@@ -134,6 +145,14 @@ export const AGENT_RUNTIMES = Object.entries(RUNTIME_LABELS).map(
   ([id, label]) => ({ id, label }),
 );
 
+// Persisted history policy: keep the newest messages whose JSON fits in this
+// many characters, dropping older messages from the oldest side. The newest
+// message is always kept, even when it alone exceeds the budget, so the latest
+// turn is never lost. The bound applies only to localStorage; the in-memory
+// conversation keeps every message.
+export const AGENT_HISTORY_CHAR_BUDGET = 200_000;
+const HISTORY_BACKUP_SUFFIX = ".unreadable";
+
 export function useAgentSession(
   bridge: Bridge,
   workspace: WorkspaceApi,
@@ -146,6 +165,7 @@ export function useAgentSession(
     permission: null,
     permissionBusy: false,
     error: null,
+    historyWarning: null,
     connected: false,
     sendFailed: false,
     settings: null,
@@ -173,6 +193,16 @@ export function useAgentSession(
   // state before the old view unmounts, and history must stay with its project.
   const sessionRoot = workspace.state.project?.root ?? "";
   const storageKey = `heron.agent.history.v1:${sessionRoot || "project"}`;
+  let historyWarningKind: "load" | "save" | "trim" | null = null;
+  // Set while unreadable stored data has no backup: history writes stay paused
+  // so the original value is not destroyed before the user acknowledges it.
+  let historyWriteBlocked = false;
+  let historyTrimWarned = false;
+  let savedHistory: string | null = null;
+  // The raw unreadable value, kept only while no backup copy could be written,
+  // so the user can copy it before saving resumes.
+  const historyRaw = shallowRef<string | null>(null);
+  const canCopyHistoryRaw = computed(() => historyRaw.value !== null);
 
   const configured = computed(() => Boolean(state.settings?.agentProgram));
   const label = computed(() =>
@@ -205,26 +235,190 @@ export function useAgentSession(
     };
   });
 
-  function loadHistory() {
+  function historyBackupKey() {
+    return `${storageKey}${HISTORY_BACKUP_SUFFIX}`;
+  }
+
+  function setHistoryWarning(
+    kind: "load" | "save" | "trim",
+    text: string,
+  ) {
+    historyWarningKind = kind;
+    state.historyWarning = text;
+  }
+
+  function backupUnreadableHistory(raw: string): boolean {
     try {
-      const raw = window.localStorage.getItem(storageKey);
-      if (!raw) {
-        return;
-      }
-      const messages = restoreMessages(JSON.parse(raw));
-      state.messages = messages;
-      nextId = messages.reduce((max, message) => Math.max(max, message.id), 0) + 1;
+      window.localStorage.setItem(historyBackupKey(), raw);
+      return true;
     } catch {
-      state.messages = [];
+      return false;
     }
   }
 
-  function saveHistory() {
+  // An unreadable stored value is never replaced by an empty array silently.
+  // It is copied to a backup key first; if that copy also fails, saving stays
+  // paused and the raw value stays available for copying until the user
+  // dismisses the warning.
+  function reportUnreadableHistory(raw: string, reason: string) {
+    const backedUp = backupUnreadableHistory(raw);
+    historyWriteBlocked = !backedUp;
+    historyRaw.value = backedUp ? null : raw;
+    setHistoryWarning(
+      "load",
+      backedUp
+        ? `${reason}，当前对话从空历史开始；原始内容已备份到 ${historyBackupKey()}。`
+        : `${reason}，且原始内容无法备份。为避免覆盖原有记录，历史保存已暂停；请先复制原始内容，再关闭此提示。`,
+    );
+  }
+
+  function restoreHistory(messages: AgentMessage[]) {
+    state.messages = messages;
+    nextId = messages.reduce((max, message) => Math.max(max, message.id), 0) + 1;
+  }
+
+  function loadHistory() {
+    let raw: string | null = null;
     try {
-      window.localStorage.setItem(storageKey, JSON.stringify(state.messages));
-    } catch {
-      // A full local-storage quota must not break the conversation.
+      raw = window.localStorage.getItem(storageKey);
+    } catch (cause) {
+      // The stored value is unknown, so a write could destroy it; pause saving
+      // until the user acknowledges the read failure.
+      historyWriteBlocked = true;
+      historyRaw.value = null;
+      setHistoryWarning(
+        "load",
+        `无法读取本地 Agent 历史记录：${errorMessage(cause)}。当前对话仍可使用；为避免覆盖原有记录，历史保存已暂停，关闭此提示后恢复保存。`,
+      );
+      return;
     }
+    if (!raw) {
+      return;
+    }
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(raw);
+    } catch {
+      reportUnreadableHistory(raw, "本地 Agent 历史记录不是有效的 JSON");
+      return;
+    }
+    if (!Array.isArray(parsed)) {
+      reportUnreadableHistory(raw, "本地 Agent 历史记录不是消息列表");
+      return;
+    }
+    const messages = restoreMessages(parsed);
+    if (parsed.length > 0 && messages.length === 0) {
+      reportUnreadableHistory(raw, "本地 Agent 历史记录中没有可恢复的消息");
+      return;
+    }
+    restoreHistory(messages);
+    if (messages.length < parsed.length) {
+      const skipped = parsed.length - messages.length;
+      const backedUp = backupUnreadableHistory(raw);
+      historyWriteBlocked = !backedUp;
+      historyRaw.value = backedUp ? null : raw;
+      setHistoryWarning(
+        "load",
+        backedUp
+          ? `本地 Agent 历史记录有 ${skipped} 条无法恢复，已跳过；原始内容已备份到 ${historyBackupKey()}。`
+          : `本地 Agent 历史记录有 ${skipped} 条无法恢复，已跳过；原始内容无法备份，历史保存已暂停，请先复制原始内容再关闭提示。`,
+      );
+    }
+  }
+
+  function serializeHistory(messages: AgentMessage[]): {
+    text: string;
+    kept: number;
+  } {
+    const parts: string[] = [];
+    let chars = 2; // "[]"
+    // Walk from the newest message and stop at the first one that no longer
+    // fits, so an oversized history never serializes past the budget.
+    for (let index = messages.length - 1; index >= 0; index -= 1) {
+      const json = JSON.stringify(messages[index]);
+      const size = json.length + (parts.length > 0 ? 1 : 0); // comma
+      if (parts.length > 0 && chars + size > AGENT_HISTORY_CHAR_BUDGET) {
+        break;
+      }
+      chars += size;
+      parts.push(json);
+    }
+    parts.reverse();
+    return { text: `[${parts.join(",")}]`, kept: parts.length };
+  }
+
+  function saveHistory() {
+    if (historyWriteBlocked) {
+      return;
+    }
+    let serialized: { text: string; kept: number };
+    try {
+      serialized = serializeHistory(state.messages);
+    } catch (cause) {
+      setHistoryWarning(
+        "save",
+        `Agent 历史记录无法保存：${errorMessage(cause)}。对话仍在当前窗口中继续，但重新打开项目后可能丢失。`,
+      );
+      return;
+    }
+    if (serialized.text === savedHistory) {
+      return;
+    }
+    try {
+      window.localStorage.setItem(storageKey, serialized.text);
+    } catch (cause) {
+      setHistoryWarning(
+        "save",
+        `Agent 历史记录保存失败：${errorMessage(cause)}。对话仍在当前窗口中继续，但重新打开项目后可能丢失。`,
+      );
+      return;
+    }
+    savedHistory = serialized.text;
+    if (historyWarningKind === "save") {
+      historyWarningKind = null;
+      state.historyWarning = null;
+    }
+    const dropped = state.messages.length - serialized.kept;
+    if (dropped > 0 && !historyTrimWarned) {
+      historyTrimWarned = true;
+      setHistoryWarning(
+        "trim",
+        `本地历史保存有大小上限，已只保留最近 ${serialized.kept} 条消息；更早的对话仍保留在当前窗口中，但重新打开项目后不再显示。`,
+      );
+    }
+  }
+
+  function dismissHistoryWarning() {
+    const resume = historyWriteBlocked;
+    historyWriteBlocked = false;
+    historyRaw.value = null;
+    historyWarningKind = null;
+    state.historyWarning = null;
+    // Resume without writing an empty conversation over a stored value the
+    // user just learned about; the next real change saves normally.
+    if (resume && state.messages.length > 0) {
+      saveHistory();
+    }
+  }
+
+  async function copyHistoryRaw(): Promise<boolean> {
+    const raw = historyRaw.value;
+    if (raw === null) {
+      return false;
+    }
+    try {
+      if (bridge.copyText) {
+        await bridge.copyText(raw);
+        return true;
+      }
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(raw);
+        return true;
+      }
+    } catch {
+      return false;
+    }
+    return false;
   }
 
   async function loadSettings() {
@@ -475,6 +669,10 @@ export function useAgentSession(
     if (!bridge.applyAgentChange) throw new Error("当前环境不支持应用 Agent 修改");
     const result = await bridge.applyAgentChange(root, change.path, change.oldText, change.newText);
     change.applied = true;
+    // The applied flag is the one message-content mutation after a turn is
+    // stored, so persist it explicitly; the history watcher only follows
+    // message count and ids.
+    saveHistory();
     if (workspace.state.project?.root !== root) {
       throw new Error("已写入原项目，但项目已切换，未刷新当前工作区");
     }
@@ -513,6 +711,11 @@ export function useAgentSession(
     state.permission = null;
     state.error = null;
     state.sendFailed = false;
+    if (historyWarningKind === "trim") {
+      historyWarningKind = null;
+      state.historyWarning = null;
+    }
+    historyTrimWarned = false;
     saveHistory();
     void bridge.resetAgentSession?.().catch((cause) => {
       state.error = errorMessage(cause);
@@ -585,7 +788,17 @@ export function useAgentSession(
   loadHistory();
   void loadSettings();
   void loadCapabilities();
-  watch(() => state.messages, saveHistory, { deep: true });
+  // Message content is immutable after it is appended, except for a change's
+  // applied flag, which saves explicitly in applyAgentFileChange. Every other
+  // persistence-relevant mutation appends, clears, or restores messages and
+  // changes this key, so the transcript is not re-serialized per token.
+  watch(
+    () =>
+      `${state.messages.length}:${state.messages[0]?.id ?? 0}:${
+        state.messages[state.messages.length - 1]?.id ?? 0
+      }`,
+    saveHistory,
+  );
 
   return {
     state,
@@ -598,6 +811,9 @@ export function useAgentSession(
     respond,
     clear,
     dismissError,
+    dismissHistoryWarning,
+    canCopyHistoryRaw,
+    copyHistoryRaw,
     openSettings,
     closeSettings,
     saveSettings,
