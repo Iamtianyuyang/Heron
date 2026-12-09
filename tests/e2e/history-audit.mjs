@@ -31,6 +31,9 @@ export default async function run({ page, setViewport, shot }) {
     localStorage.setItem(sibling, siblingHistory);
   }, { primary, sibling, corrupt, siblingHistory });
   await recent.click();
+  // The AppBar exists on the start screen too; wait for the workspace before
+  // toggling, otherwise the click can land before WorkspaceView is mounted.
+  await page.locator(".unified-workspace").waitFor({ timeout: 30000 });
   const toggle = page.getByRole("button", { name: "显示或隐藏 Coding Agent" });
   await toggle.waitFor({ timeout: 30000 });
   const warning = page.locator(".agent-history-warning");
