@@ -7,9 +7,11 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use heron_process::ContainedChild;
+
 use crate::launch::agent_command;
 use crate::runtime_defs::LaunchPlan;
-use crate::session::{SessionOutcome, SessionRequest};
+use crate::session::{SessionFailure, SessionOutcome, SessionRequest};
 use crate::EventCallback;
 
 const APPROVAL_POLICY: &str = "never";
@@ -37,43 +39,41 @@ pub async fn run(
     request: SessionRequest,
     on_event: EventCallback,
     cancel: Arc<AtomicBool>,
-) -> Result<SessionOutcome, String> {
+) -> Result<SessionOutcome, SessionFailure> {
     if request.prompt.trim().is_empty() {
-        return Err("提示词不能为空".to_string());
+        return Err(SessionFailure::confirmed("提示词不能为空"));
     }
     tokio::task::spawn_blocking(move || run_blocking(request, on_event, cancel))
         .await
-        .map_err(|error| format!("Codex app-server 会话失败: {error}"))?
+        .map_err(|error| SessionFailure::task_join_failure("Codex app-server", error))?
 }
 
 fn run_blocking(
     request: SessionRequest,
     on_event: EventCallback,
     cancel: Arc<AtomicBool>,
-) -> Result<SessionOutcome, String> {
-    let plan = (request.runtime.def().build)(&request)?;
-    let mut command = agent_command(&plan.program, &plan.args)?;
+) -> Result<SessionOutcome, SessionFailure> {
+    let plan = (request.runtime.def().build)(&request).map_err(SessionFailure::confirmed)?;
+    let mut command =
+        agent_command(&plan.program, &plan.args).map_err(SessionFailure::confirmed)?;
     command
         .current_dir(&request.cwd)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    let mut child = command
-        .spawn()
-        .map_err(|error| format!("无法启动 Codex app-server: {error}"))?;
+    let mut child = ContainedChild::spawn(&mut command).map_err(|error| {
+        SessionFailure::confirmed(format!("无法启动 Codex app-server: {error}"))
+    })?;
 
     let mut stdin = child
-        .stdin
-        .take()
-        .ok_or_else(|| "无法写入 Codex app-server 标准输入".to_string())?;
+        .take_stdin()
+        .ok_or_else(|| SessionFailure::unconfirmed("无法写入 Codex app-server 标准输入"))?;
     let stdout = child
-        .stdout
-        .take()
-        .ok_or_else(|| "无法读取 Codex app-server 标准输出".to_string())?;
+        .take_stdout()
+        .ok_or_else(|| SessionFailure::unconfirmed("无法读取 Codex app-server 标准输出"))?;
     let mut stderr_pipe = child
-        .stderr
-        .take()
-        .ok_or_else(|| "无法读取 Codex app-server 标准错误".to_string())?;
+        .take_stderr()
+        .ok_or_else(|| SessionFailure::unconfirmed("无法读取 Codex app-server 标准错误"))?;
 
     let state = Arc::new(Mutex::new(AppServerState::default()));
     let pending: Pending = Arc::new(Mutex::new(HashMap::new()));
@@ -163,26 +163,73 @@ fn run_blocking(
         Ok(outcome(snapshot))
     })();
 
-    let _ = child.kill();
-    let _ = child.wait();
+    let cleanup_error = child.terminate().err();
+    let cleanup_confirmed = cleanup_error.is_none();
+    if cleanup_error.is_some() {
+        drop(child);
+    }
     let _ = reader.join();
     let stderr = stderr_handle.join().unwrap_or_default();
 
     match result {
-        Ok(outcome) => Ok(outcome),
-        Err(WaitError::Cancelled) => {
-            let mut state = state
-                .lock()
-                .map_err(|_| "状态锁已损坏".to_string())?
-                .clone();
-            state.stop_reason = Some("Cancelled".to_string());
-            Ok(outcome(state))
+        Ok(mut outcome) => {
+            if let Some(error) = cleanup_error {
+                let notice = format!("Codex app-server 进程树清理未确认: {error}");
+                eprintln!("{notice}");
+                outcome.notices.push(notice);
+            }
+            outcome.cleanup_confirmed = cleanup_confirmed;
+            Ok(outcome)
         }
-        Err(WaitError::TimedOut) => Err(format!(
-            "Codex app-server 会话超过 {} 秒",
-            request.timeout_secs
-        )),
-        Err(WaitError::Failed(message)) => Err(with_stderr(message, &stderr)),
+        Err(WaitError::Cancelled) => {
+            let mut state = match state.lock() {
+                Ok(value) => value.clone(),
+                Err(_) => {
+                    let message = "状态锁已损坏".to_string();
+                    return Err(if cleanup_confirmed {
+                        SessionFailure::confirmed(message)
+                    } else {
+                        SessionFailure::unconfirmed(message)
+                    });
+                }
+            };
+            state.stop_reason = Some("Cancelled".to_string());
+            if let Some(error) = cleanup_error {
+                state
+                    .notices
+                    .push(format!("Codex app-server 进程树清理未确认: {error}"));
+            }
+            let mut outcome = outcome(state);
+            outcome.cleanup_confirmed = cleanup_confirmed;
+            Ok(outcome)
+        }
+        Err(WaitError::TimedOut) => {
+            let detail = cleanup_error
+                .as_ref()
+                .map(|error| format!("；进程树清理未确认: {error}"))
+                .unwrap_or_default();
+            let message = format!(
+                "Codex app-server 会话超过 {} 秒{detail}",
+                request.timeout_secs
+            );
+            Err(if cleanup_confirmed {
+                SessionFailure::confirmed(message)
+            } else {
+                SessionFailure::unconfirmed(message)
+            })
+        }
+        Err(WaitError::Failed(message)) => {
+            let detail = cleanup_error
+                .as_ref()
+                .map(|error| format!("；进程树清理未确认: {error}"))
+                .unwrap_or_default();
+            let message = with_stderr(format!("{message}{detail}"), &stderr);
+            Err(if cleanup_confirmed {
+                SessionFailure::confirmed(message)
+            } else {
+                SessionFailure::unconfirmed(message)
+            })
+        }
     }
 }
 
@@ -500,6 +547,7 @@ fn outcome(state: AppServerState) -> SessionOutcome {
         stop_reason: state.stop_reason,
         notices: state.notices,
         changes: Vec::new(),
+        cleanup_confirmed: true,
     }
 }
 
@@ -514,7 +562,11 @@ fn with_stderr(message: String, stderr: &str) -> String {
 
 fn tail(value: &str, limit: usize) -> String {
     if value.len() > limit {
-        value[value.len() - limit..].to_string()
+        let mut start = value.len() - limit;
+        while !value.is_char_boundary(start) {
+            start += 1;
+        }
+        value[start..].to_string()
     } else {
         value.to_string()
     }
@@ -523,6 +575,12 @@ fn tail(value: &str, limit: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tail_keeps_utf8_boundaries() {
+        assert_eq!(tail("日志中文", 7), "中文");
+        assert_eq!(tail("ok", 4), "ok");
+    }
 
     #[test]
     fn streams_agent_message_deltas() {

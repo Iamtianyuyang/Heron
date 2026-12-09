@@ -92,6 +92,7 @@ import { buildAlignmentMarkdown } from "../lib/alignmentExport";
 import { regionTone } from "../lib/regionColors";
 import {
   codeAssociations,
+  externalHref,
   lineRangeLabel,
   renderDocument,
   type CodeAssociation,
@@ -576,6 +577,11 @@ async function refreshLinks(): Promise<boolean> {
   try {
     const view = await load();
     if (request === linksGeneration && generation === projectGeneration && root === workspace.state.project?.root) {
+      const previous = linksView.value;
+      if (previous && (previous.exists !== view.exists || previous.hash !== view.hash)) {
+        undoStack.value = [];
+        redoStack.value = [];
+      }
       linksRoot = root;
       currentLinksGeneration = request;
       linksView.value = view;
@@ -667,7 +673,7 @@ async function persistFile(
   view: TheoryLinksView,
   file: TheoryLinksView["file"],
   recordUndo = true,
-  baseHash?: string | null,
+  base = view,
 ): Promise<boolean> {
   if (saving.value || !currentLinks(view, projectGeneration)) {
     linksError.value = "关联数据已更新，请重试。";
@@ -676,7 +682,7 @@ async function persistFile(
   const root = workspace.state.project?.root;
   const generation = projectGeneration;
   const save = bridge.saveTheoryLinks;
-  if (view.warnings?.length) {
+  if (base.warnings?.length) {
     registrySaveError.value = null;
     registryConflict.value = false;
     registryWriteBlocked.value = true;
@@ -691,8 +697,7 @@ async function persistFile(
   saving.value = true;
   linksError.value = null;
   try {
-    const expectedHash = baseHash === undefined ? (view.exists ? view.hash : null) : baseHash;
-    const saved = await save(file, expectedHash, root);
+    const saved = await save(file, base.exists ? base.hash : null, root);
     if (generation !== projectGeneration || root !== workspace.state.project?.root) {
       return false;
     }
@@ -705,7 +710,8 @@ async function persistFile(
     registryConflict.value = false;
     registryWriteBlocked.value = false;
     if (recordUndo) {
-      undoStack.value = pushUndo(undoStack.value, view.file);
+      const sameBase = view.exists === base.exists && view.hash === base.hash;
+      undoStack.value = pushUndo(sameBase ? undoStack.value : [], base.file);
       redoStack.value = [];
     }
     window.dispatchEvent(new Event("heron-links-changed"));
@@ -749,7 +755,7 @@ function onRegistrySaveRequest(event: Event) {
     request.resolve(false);
     return;
   }
-  void persistFile(view, request.file, true, request.baseHash).then(request.resolve);
+  void persistFile(view, request.file, true, request.base).then(request.resolve);
 }
 
 const regionCard = ref<{ left: number; top: number } | null>(null);
@@ -3171,7 +3177,7 @@ async function openExternalLink(url: string) {
     return;
   }
   try {
-    await open(url);
+    await open(externalHref(url));
   } catch (cause) {
     setLinkNotice(`无法打开链接：${errorMessage(cause)}`, "danger");
   }
@@ -3637,7 +3643,8 @@ function handleNavigate(link: DocLink) {
     }
     return;
   }
-  if (link.kind === "external") {
+  if (link.kind === "external" && !link.missing) {
+    void openExternalLink(link.href);
     return;
   }
   if (!link.path) {

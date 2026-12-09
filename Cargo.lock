@@ -1204,6 +1204,7 @@ checksum = "9a31d2a3fbaaeb2af2368bbdd904aa8e812d3c04a1ee10d3171f52d556e5d0a3"
 dependencies = [
  "futures-channel",
  "futures-core",
+ "futures-executor",
  "futures-io",
  "futures-sink",
  "futures-task",
@@ -1678,10 +1679,15 @@ name = "heron-agent"
 version = "0.0.65"
 dependencies = [
  "agent-client-protocol",
+ "async-process",
+ "futures",
+ "heron-process",
+ "libc",
  "serde",
  "serde_json",
  "tempfile",
  "tokio",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -1694,7 +1700,9 @@ dependencies = [
  "heron-exec",
  "heron-index",
  "heron-network",
+ "heron-process",
  "heron-store",
+ "libc",
  "serde",
  "serde_json",
  "sha2",
@@ -1707,6 +1715,7 @@ dependencies = [
  "tauri-plugin-single-instance",
  "tauri-specta",
  "tempfile",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -1725,6 +1734,7 @@ name = "heron-exec"
 version = "0.0.65"
 dependencies = [
  "heron-domain",
+ "heron-process",
  "libc",
  "serde_json",
  "serde_norway",
@@ -1752,6 +1762,15 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "heron-process"
+version = "0.0.65"
+dependencies = [
+ "libc",
+ "tempfile",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

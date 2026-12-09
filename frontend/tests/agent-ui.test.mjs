@@ -811,7 +811,7 @@ function capability(runtime, reasoning) {
   };
 }
 
-test("a stale runtime settings response cannot replace the latest runtime", async () => {
+test("draft runtime reads stay out of the session cache and do not cancel each other", async () => {
   const previousWindow = globalThis.window;
   globalThis.window = { localStorage: { getItem: () => null, setItem: () => {} } };
   try {
@@ -832,16 +832,19 @@ test("a stale runtime settings response cannot replace the latest runtime", asyn
     const session = useAgentSession(bridge, workspace);
     const first = session.loadRuntimeSettings("acp");
     const second = session.loadRuntimeSettings("opencode");
-    pending.get("opencode")({
+    const opencode = {
       runtime: "opencode", program: null, args: [], model: null, reasoning: null, config: [{ optionId: "reasoning_effort", value: "low" }],
-    });
-    await second;
-    pending.get("acp")({
+    };
+    const acp = {
       runtime: "acp", program: null, args: [], model: null, reasoning: null, config: [{ optionId: "thought_level", value: "high" }],
-    });
-    await first;
-    assert.equal(session.state.runtimeSettings.runtime, "opencode");
-    assert.deepEqual(session.state.runtimeSettings.config, [{ optionId: "reasoning_effort", value: "low" }]);
+    };
+    pending.get("opencode")(opencode);
+    assert.deepEqual(await second, opencode);
+    pending.get("acp")(acp);
+    assert.deepEqual(await first, acp);
+    // The settings dialog owns the latest-draft guard; the session cache only
+    // follows the active runtime from startup or a save.
+    assert.equal(session.state.runtimeSettings, null);
   } finally {
     globalThis.window = previousWindow;
   }

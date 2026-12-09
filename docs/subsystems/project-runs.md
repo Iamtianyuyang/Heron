@@ -43,6 +43,7 @@ Turn an experiment declared inside a project into a reproducible run: read `expe
 - Run markers are keyed by a SHA-256 of the stored canonical root string, so recovery from a deleted project root does not require filesystem access. See [Workspace project](project.md) for the marker and recovery procedure.
 - `result.json` is limited to 1 MiB; inline logs and artifacts are bounded; artifact reads verify size and SHA-256. Exports use a save dialog and never write outside the chosen destination.
 - The frontend does not invent runs or parameters. When the manifest is absent, invalid, or the backend returns a blocker, the Experiments surface displays the real error.
+- The Experiments surface keeps events received on the live channel when it loads the run's stored event snapshot, merging by sequence number.
 
 ## Failure behavior
 
@@ -54,7 +55,7 @@ Turn an experiment declared inside a project into a reproducible run: read `expe
 ## Verification
 
 - `cargo test -p heron-domain -p heron-store` covers manifest parsing, path rejection, identity, migration, and project-run queries.
-- `cargo test -p heron-exec` covers fake runners, result/artifact validation, cancellation, timeout, descendant cleanup, and the Linux scope lifecycle.
+- `cargo test -p heron-exec` covers fake runners, result/artifact validation, cancellation, timeout, descendant cleanup, the incremental event tail, and the Linux scope lifecycle.
 - `cargo test -p heron-desktop` covers project ownership, start/validation/artifact behavior, one-active-run, startup recovery, and marker handling.
 - `cargo test --workspace` is the full backend check; use `cargo +1.100.1` because tauri-specta needs Rust 1.100.1.
 - Real Windows and Linux desktop checks use the DDPM example with an external Python environment. The Experiments panel must show a real run ID, terminal status, validation, and artifact path before the feature is accepted.

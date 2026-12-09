@@ -185,12 +185,24 @@ impl PluginManifest {
             ));
         }
         match &self.runner {
-            Runner::Python { entry, .. } => {
+            Runner::Python {
+                entry,
+                dependencies,
+                ..
+            } => {
                 if !is_safe_relative(entry) || !entry.ends_with(".py") {
                     issues.push(ValidationIssue::new(
                         "runner.entry",
                         "must be a safe relative Python path",
                     ));
+                }
+                for (index, dependency) in dependencies.iter().enumerate() {
+                    if !is_valid_identifier(dependency) {
+                        issues.push(ValidationIssue::new(
+                            format!("runner.dependencies[{index}]"),
+                            "must be a top-level Python import name matching [A-Za-z_][A-Za-z0-9_]*",
+                        ));
+                    }
                 }
             }
             Runner::Executable { path, args, .. } => {
@@ -365,6 +377,51 @@ fn is_valid_id(id: &str) -> bool {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn validates_python_dependency_names() {
+        let manifest: PluginManifest = serde_norway::from_str(
+            r#"
+schema_version: "0.1"
+id: test.python
+name: Python plugin
+version: "0.0.1"
+science:
+  theory: theory.md
+runner:
+  kind: python
+  entry: runner.py
+  dependencies:
+    - numpy
+    - _module2
+    - 'os; invalid'
+    - "os\ninvalid"
+    - "'os'"
+    - 'os()'
+    - 'dir/os'
+    - 'dir\os'
+    - '.os'
+    - 'os..path'
+    - 'os.'
+    - 'os.path'
+    - ''
+    - ' os'
+    - '1os'
+    - 'my-package'
+"#,
+        )
+        .unwrap();
+
+        let fields: Vec<_> = manifest
+            .validate()
+            .into_iter()
+            .map(|issue| issue.field)
+            .collect();
+        let expected: Vec<_> = (2..16)
+            .map(|index| format!("runner.dependencies[{index}]"))
+            .collect();
+        assert_eq!(fields, expected);
+    }
 
     #[test]
     fn checks_fail_for_missing_or_incompatible_metrics() {

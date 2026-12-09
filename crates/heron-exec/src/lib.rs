@@ -1,6 +1,6 @@
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, File};
-use std::io::Read;
+use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -216,29 +216,208 @@ fn verify_results(
     })
 }
 
-pub fn tail_events(output_dir: &Path, after: u64) -> Result<Vec<EventLine>, String> {
-    let path = output_dir.join("events.jsonl");
-    if !path.is_file() {
-        return Ok(Vec::new());
+/// Incremental reader for a run's `events.jsonl`.
+///
+/// Each poll reads only bytes appended after the previous poll, parses
+/// newline-terminated lines, and buffers a trailing incomplete line for the
+/// next poll. Sequence continuity is checked from the previous poll's state.
+#[derive(Debug, Default)]
+pub struct EventTail {
+    offset: u64,
+    pending: Vec<u8>,
+    last_seq: Option<u64>,
+    file_seq: Option<u64>,
+    file_identity: Option<(u64, u64)>,
+    line_count: u64,
+}
+
+/// The valid prefix of a poll and any error that stopped parsing it.
+#[derive(Debug)]
+pub struct EventBatch {
+    pub events: Vec<EventLine>,
+    pub offset: u64,
+    pub error: Option<String>,
+}
+
+impl EventTail {
+    pub fn new() -> Self {
+        Self::default()
     }
-    let text = fs::read_to_string(path).map_err(|error| error.to_string())?;
-    let lines: Vec<&str> = text
-        .lines()
-        .filter(|line| !line.trim().is_empty())
-        .collect();
-    let mut events = Vec::new();
-    for (index, line) in lines.iter().enumerate() {
-        match serde_json::from_str::<EventLine>(line) {
-            Ok(event) => events.push(event),
-            Err(_) if index + 1 == lines.len() => break,
-            Err(error) => return Err(format!("invalid event line {}: {error}", index + 1)),
+
+    /// Read events appended since the previous poll.
+    pub fn poll(&mut self, output_dir: &Path) -> Result<EventBatch, String> {
+        let path = output_dir.join("events.jsonl");
+        let mut file = match File::open(&path) {
+            Ok(file) => file,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                self.reset_file();
+                self.file_identity = None;
+                return Ok(self.empty_batch());
+            }
+            Err(error) => return Err(format!("cannot open events.jsonl: {error}")),
+        };
+        let metadata = file
+            .metadata()
+            .map_err(|error| format!("cannot inspect events.jsonl: {error}"))?;
+        if !metadata.is_file() {
+            return Err("events.jsonl is not a file".to_string());
+        }
+        let identity = file_identity(&file);
+        let len = metadata.len();
+        self.read_from(&mut file, len, identity)
+    }
+
+    /// Parse the buffered final line after the writer has stopped.
+    pub fn finish(&mut self) -> Result<Option<EventLine>, String> {
+        let line = std::mem::take(&mut self.pending);
+        self.parse_line(&line)
+    }
+
+    fn read_from<R: Read + Seek>(
+        &mut self,
+        reader: &mut R,
+        len: u64,
+        identity: Option<(u64, u64)>,
+    ) -> Result<EventBatch, String> {
+        if self.file_identity != identity || len < self.offset {
+            self.reset_file();
+        }
+        self.file_identity = identity;
+        if len == self.offset {
+            return Ok(self.empty_batch());
+        }
+
+        let start = self.offset;
+        reader
+            .seek(SeekFrom::Start(start))
+            .map_err(|error| format!("cannot seek events.jsonl: {error}"))?;
+        let mut bytes = std::mem::take(&mut self.pending);
+        let appended_start = bytes.len();
+        if let Err(error) = reader.take(len - start).read_to_end(&mut bytes) {
+            bytes.truncate(appended_start);
+            self.pending = bytes;
+            return Err(format!("cannot read events.jsonl: {error}"));
+        }
+        if (bytes.len() - appended_start) as u64 != len - start {
+            self.reset_file();
+            return Ok(self.empty_batch());
+        }
+
+        let mut consumed = start - appended_start as u64;
+        let Some(last_newline) = bytes[appended_start..]
+            .iter()
+            .rposition(|byte| *byte == b'\n')
+            .map(|index| index + appended_start)
+        else {
+            self.offset = len;
+            self.pending = bytes;
+            return Ok(self.empty_batch());
+        };
+
+        let mut events = Vec::new();
+        for line in bytes[..=last_newline].split_inclusive(|byte| *byte == b'\n') {
+            match self.parse_line(line) {
+                Ok(Some(event)) => events.push(event),
+                Ok(None) => {}
+                Err(error) => {
+                    self.offset = consumed;
+                    return Ok(EventBatch {
+                        events,
+                        offset: consumed,
+                        error: Some(error),
+                    });
+                }
+            }
+            consumed += line.len() as u64;
+            self.line_count += 1;
+        }
+
+        self.offset = len;
+        self.pending = bytes.split_off(last_newline + 1);
+        Ok(EventBatch {
+            events,
+            offset: len,
+            error: None,
+        })
+    }
+
+    fn parse_line(&mut self, line: &[u8]) -> Result<Option<EventLine>, String> {
+        if line.iter().all(u8::is_ascii_whitespace) {
+            return Ok(None);
+        }
+        let line_number = self.line_count + 1;
+        let event: EventLine = match serde_json::from_slice(line) {
+            Ok(event) => event,
+            Err(error) if error.is_eof() && !line.ends_with(b"\n") => return Ok(None),
+            Err(error) => return Err(format!("invalid event line {line_number}: {error}")),
+        };
+        if !event.is_valid() {
+            return Err(format!("event line {line_number} has invalid fields"));
+        }
+        let already_delivered = self.last_seq.is_some_and(|last| event.seq <= last);
+        let predecessor = self
+            .file_seq
+            .or(self.last_seq.filter(|_| !already_delivered));
+        if predecessor.is_some_and(|previous| previous.checked_add(1) != Some(event.seq)) {
+            return Err(format!(
+                "event line {line_number} has a non-contiguous sequence number"
+            ));
+        }
+        self.file_seq = Some(event.seq);
+        if already_delivered {
+            return Ok(None);
+        }
+        self.last_seq = Some(event.seq);
+        Ok(Some(event))
+    }
+
+    fn reset_file(&mut self) {
+        self.offset = 0;
+        self.pending.clear();
+        self.file_seq = None;
+        self.line_count = 0;
+    }
+
+    fn empty_batch(&self) -> EventBatch {
+        EventBatch {
+            events: Vec::new(),
+            offset: self.offset,
+            error: None,
         }
     }
-    heron_domain::validate_event_sequence(&events)?;
-    Ok(events
-        .into_iter()
-        .filter(|event| event.seq > after)
-        .collect())
+}
+
+#[cfg(unix)]
+fn file_identity(file: &File) -> Option<(u64, u64)> {
+    use std::os::unix::fs::MetadataExt;
+    let metadata = file.metadata().ok()?;
+    Some((metadata.dev(), metadata.ino()))
+}
+
+#[cfg(windows)]
+fn file_identity(file: &File) -> Option<(u64, u64)> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{
+        GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION,
+    };
+    // SAFETY: the handle is valid for the lifetime of `file`, and an all-zero
+    // structure is a valid initial value for this C struct.
+    let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
+    // SAFETY: `file` owns a live handle and `info` is a valid out pointer.
+    let success = unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) };
+    if success == 0 {
+        return None;
+    }
+    let index = (u64::from(info.nFileIndexHigh) << 32) | u64::from(info.nFileIndexLow);
+    Some((u64::from(info.dwVolumeSerialNumber), index))
+}
+
+#[cfg(not(any(unix, windows)))]
+fn file_identity(file: &File) -> Option<(u64, u64)> {
+    let metadata = file.metadata().ok()?;
+    let created = metadata.created().ok()?;
+    let elapsed = created.duration_since(std::time::UNIX_EPOCH).ok()?;
+    Some((elapsed.as_secs(), u64::from(elapsed.subsec_nanos())))
 }
 
 pub fn read_events(output_dir: &Path, after: u64) -> Result<Vec<EventLine>, String> {
@@ -335,15 +514,42 @@ fn runner_command(
 }
 
 fn read_tail(path: &Path, limit: usize) -> String {
-    let Ok(text) = fs::read_to_string(path) else {
+    let Ok(mut file) = File::open(path) else {
         return String::new();
     };
-    let trimmed = text.trim();
-    if trimmed.len() <= limit {
-        trimmed.to_string()
-    } else {
-        trimmed[trimmed.len() - limit..].to_string()
+    let Ok(length) = file.metadata().map(|metadata| metadata.len()) else {
+        return String::new();
+    };
+    tail_from(&mut file, length, limit)
+}
+
+fn tail_from<R: Read + Seek>(reader: &mut R, length: u64, limit: usize) -> String {
+    // Read a margin past the limit so trimming trailing whitespace does not
+    // consume the whole tail.
+    const MARGIN: u64 = 64 * 1024;
+    let window = (limit as u64).saturating_add(MARGIN).min(length);
+    let start = length - window;
+    if reader.seek(SeekFrom::Start(start)).is_err() {
+        return String::new();
     }
+    let mut bytes = Vec::with_capacity(window as usize);
+    if reader.take(window).read_to_end(&mut bytes).is_err() {
+        return String::new();
+    }
+    let first = bytes
+        .iter()
+        .position(|byte| (byte & 0xc0) != 0x80)
+        .unwrap_or(bytes.len());
+    let text = String::from_utf8_lossy(&bytes[first..]);
+    let text = text.trim();
+    if text.len() <= limit {
+        return text.to_string();
+    }
+    let mut start = text.len() - limit;
+    while !text.is_char_boundary(start) {
+        start += 1;
+    }
+    text[start..].to_string()
 }
 
 fn hash_file(path: &Path) -> Result<String, String> {
@@ -381,10 +587,109 @@ fn empty_outcome() -> RunOutcome {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::{Cursor, Read, Seek, SeekFrom, Write};
     use std::sync::atomic::AtomicBool;
 
     const FAKE: &str = include_str!("../tests/fixtures/fake_runner.py");
 
+    fn event_json(seq: u64) -> String {
+        serde_json::json!({
+            "seq": seq,
+            "ts": 1.0,
+            "type": "message",
+            "message": format!("event {seq}"),
+        })
+        .to_string()
+    }
+
+    fn event_line(seq: u64) -> String {
+        format!("{}\n", event_json(seq))
+    }
+
+    fn append_text(path: &Path, text: &str) {
+        let mut file = fs::OpenOptions::new().append(true).open(path).unwrap();
+        file.write_all(text.as_bytes()).unwrap();
+    }
+
+    fn seqs(events: &[EventLine]) -> Vec<u64> {
+        events.iter().map(|event| event.seq).collect()
+    }
+
+    struct CountingFile {
+        file: File,
+        bytes_read: usize,
+    }
+
+    impl std::io::Read for CountingFile {
+        fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+            let read = self.file.read(buffer)?;
+            self.bytes_read += read;
+            Ok(read)
+        }
+    }
+
+    struct CountingReader {
+        inner: Cursor<Vec<u8>>,
+        consumed: usize,
+    }
+
+    impl Read for CountingReader {
+        fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+            let read = self.inner.read(buffer)?;
+            self.consumed += read;
+            Ok(read)
+        }
+    }
+
+    impl std::io::Seek for CountingFile {
+        fn seek(&mut self, position: SeekFrom) -> std::io::Result<u64> {
+            self.file.seek(position)
+        }
+    }
+
+    impl Seek for CountingReader {
+        fn seek(&mut self, position: SeekFrom) -> std::io::Result<u64> {
+            self.inner.seek(position)
+        }
+    }
+
+    #[test]
+    fn read_tail_keeps_utf8_boundaries() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("stderr.log");
+        std::fs::write(&path, "中".repeat(800)).unwrap();
+        let text = read_tail(&path, 2000);
+        assert!(text.len() <= 2000);
+        assert!(text.chars().all(|character| character == '中'));
+        assert_eq!(read_tail(&directory.path().join("missing.log"), 2000), "");
+    }
+
+    #[test]
+    fn read_tail_trims_text_and_keeps_the_limit() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("stderr.log");
+        std::fs::write(&path, "  hello  \n").unwrap();
+        assert_eq!(read_tail(&path, 5), "hello");
+        assert_eq!(read_tail(&path, 4), "ello");
+    }
+
+    #[test]
+    fn read_tail_reads_a_bounded_window() {
+        let bytes = "中".repeat(400_000).into_bytes();
+        let length = bytes.len() as u64;
+        let mut reader = CountingReader {
+            inner: Cursor::new(bytes),
+            consumed: 0,
+        };
+        let text = tail_from(&mut reader, length, 2000);
+        assert!(text.len() <= 2000);
+        assert!(text.chars().all(|character| character == '中'));
+        assert!(
+            reader.consumed < length as usize,
+            "read {} of {length} bytes",
+            reader.consumed
+        );
+    }
     fn python() -> PathBuf {
         if let Some(path) = std::env::var_os("HERON_TEST_PYTHON") {
             return PathBuf::from(path);
@@ -729,6 +1034,199 @@ case \"$2\" in show-environment) exit 0;; show) printf 'LoadState=not-found\nAct
         let all = read_events(output.path(), 0).unwrap();
         assert_eq!(all.len(), 2);
         assert_eq!(all[0].seq, 1);
+    }
+
+    #[test]
+    fn incremental_tail_reads_only_appended_bytes() {
+        let output = tempfile::tempdir().unwrap();
+        let path = output.path().join("events.jsonl");
+        let mut text = String::new();
+        for seq in 0..2000 {
+            text.push_str(&event_line(seq));
+        }
+        fs::write(&path, &text).unwrap();
+
+        let file = File::open(&path).unwrap();
+        let metadata = file.metadata().unwrap();
+        let identity = file_identity(&file);
+        let mut reader = CountingFile {
+            file,
+            bytes_read: 0,
+        };
+        let mut tail = EventTail::new();
+        let batch = tail
+            .read_from(&mut reader, metadata.len(), identity)
+            .unwrap();
+        assert!(batch.error.is_none());
+        assert_eq!(seqs(&batch.events), (0..2000).collect::<Vec<_>>());
+        assert_eq!(batch.offset, metadata.len());
+        assert_eq!(reader.bytes_read as u64, metadata.len());
+
+        let appended = event_line(2000);
+        append_text(&path, &appended);
+        let metadata = fs::metadata(&path).unwrap();
+        let identity = file_identity(&reader.file);
+        reader.bytes_read = 0;
+        let batch = tail
+            .read_from(&mut reader, metadata.len(), identity)
+            .unwrap();
+        assert!(batch.error.is_none());
+        assert_eq!(seqs(&batch.events), vec![2000]);
+        assert_eq!(reader.bytes_read, appended.len());
+        assert_eq!(batch.offset, metadata.len());
+    }
+
+    #[test]
+    fn incremental_tail_keeps_partial_lines_until_complete() {
+        let output = tempfile::tempdir().unwrap();
+        let path = output.path().join("events.jsonl");
+        let mut tail = EventTail::new();
+        let second = event_json(1);
+        let split = second.len() / 2;
+        let mut first_batch = event_line(0);
+        first_batch.push_str(&second[..split]);
+        fs::write(&path, &first_batch).unwrap();
+
+        let batch = tail.poll(output.path()).unwrap();
+        assert_eq!(seqs(&batch.events), vec![0]);
+        assert_eq!(batch.offset, first_batch.len() as u64);
+        assert!(tail.poll(output.path()).unwrap().events.is_empty());
+
+        let mut rest = second[split..].to_string();
+        rest.push('\n');
+        rest.push_str(&event_line(2));
+        rest.push_str(&event_json(3));
+        append_text(&path, &rest);
+        let batch = tail.poll(output.path()).unwrap();
+        assert_eq!(seqs(&batch.events), vec![1, 2]);
+        assert_eq!(batch.offset, fs::metadata(&path).unwrap().len());
+        assert_eq!(tail.finish().unwrap().unwrap().seq, 3);
+    }
+
+    #[cfg(any(unix, windows))]
+    #[test]
+    fn incremental_tail_restarts_safely_after_truncation_and_replacement() {
+        let output = tempfile::tempdir().unwrap();
+        let path = output.path().join("events.jsonl");
+        let mut tail = EventTail::new();
+        let mut initial = String::new();
+        for seq in 0..3 {
+            initial.push_str(&event_line(seq));
+        }
+        fs::write(&path, &initial).unwrap();
+        assert_eq!(
+            seqs(&tail.poll(output.path()).unwrap().events),
+            vec![0, 1, 2]
+        );
+
+        fs::write(&path, "").unwrap();
+        let batch = tail.poll(output.path()).unwrap();
+        assert!(batch.events.is_empty());
+        assert_eq!(batch.offset, 0);
+
+        let mut continued = String::new();
+        for seq in 3..5 {
+            continued.push_str(&event_line(seq));
+        }
+        append_text(&path, &continued);
+        assert_eq!(seqs(&tail.poll(output.path()).unwrap().events), vec![3, 4]);
+
+        let replacement = output.path().join("replacement.jsonl");
+        let mut replaced_text = String::new();
+        for seq in 0..3 {
+            replaced_text.push_str(&event_line(seq));
+        }
+        fs::write(&replacement, &replaced_text).unwrap();
+        fs::remove_file(&path).unwrap();
+        fs::rename(&replacement, &path).unwrap();
+
+        let batch = tail.poll(output.path()).unwrap();
+        assert!(batch.error.is_none());
+        assert!(batch.events.is_empty());
+        assert_eq!(batch.offset, replaced_text.len() as u64);
+        let rest: String = (3..8).map(event_line).collect();
+        append_text(&path, &rest);
+        let batch = tail.poll(output.path()).unwrap();
+        assert!(batch.error.is_none());
+        assert_eq!(seqs(&batch.events), vec![5, 6, 7]);
+        assert_eq!(batch.offset, (replaced_text.len() + rest.len()) as u64);
+    }
+
+    #[test]
+    fn incremental_tail_reports_corrupt_complete_lines_and_holds_partial_tail() {
+        let output = tempfile::tempdir().unwrap();
+        let path = output.path().join("events.jsonl");
+        let mut tail = EventTail::new();
+        let mut corrupt = event_line(0);
+        corrupt.push_str("not json\n");
+        fs::write(&path, &corrupt).unwrap();
+        let batch = tail.poll(output.path()).unwrap();
+        let error = batch.error.unwrap();
+        assert!(error.contains("invalid event line 2"), "{error}");
+        assert_eq!(seqs(&batch.events), vec![0]);
+        assert_eq!(batch.offset, event_line(0).len() as u64);
+
+        let second = event_json(1);
+        let split = second.len() / 2;
+        let mut partial = event_line(0);
+        partial.push_str(&second[..split]);
+        fs::write(&path, &partial).unwrap();
+        let batch = tail.poll(output.path()).unwrap();
+        assert!(batch.events.is_empty());
+        assert!(batch.error.is_none());
+        assert_eq!(batch.offset, partial.len() as u64);
+
+        let mut rest = second[split..].to_string();
+        rest.push('\n');
+        append_text(&path, &rest);
+        let batch = tail.poll(output.path()).unwrap();
+        assert_eq!(seqs(&batch.events), vec![1]);
+        append_text(&path, "{\"seq\":");
+        assert!(tail.poll(output.path()).unwrap().events.is_empty());
+        assert!(tail.finish().unwrap().is_none());
+    }
+
+    #[test]
+    fn incremental_tail_handles_missing_empty_and_created_files() {
+        let output = tempfile::tempdir().unwrap();
+        let path = output.path().join("events.jsonl");
+        let mut tail = EventTail::new();
+
+        let batch = tail.poll(output.path()).unwrap();
+        assert!(batch.events.is_empty());
+        assert_eq!(batch.offset, 0);
+
+        fs::write(&path, "").unwrap();
+        let batch = tail.poll(output.path()).unwrap();
+        assert!(batch.events.is_empty());
+        assert_eq!(batch.offset, 0);
+
+        append_text(&path, &event_line(0));
+        let batch = tail.poll(output.path()).unwrap();
+        assert_eq!(seqs(&batch.events), vec![0]);
+        assert_eq!(batch.offset, event_line(0).len() as u64);
+    }
+
+    #[test]
+    fn incremental_tail_rejects_appended_sequence_gaps() {
+        let output = tempfile::tempdir().unwrap();
+        let path = output.path().join("events.jsonl");
+        let mut tail = EventTail::new();
+        let mut text = event_line(0);
+        text.push_str(&event_line(1));
+        fs::write(&path, &text).unwrap();
+        assert_eq!(seqs(&tail.poll(output.path()).unwrap().events), vec![0, 1]);
+
+        append_text(&path, &event_line(3));
+        let batch = tail.poll(output.path()).unwrap();
+        let error = batch.error.unwrap();
+        assert!(error.contains("non-contiguous"), "{error}");
+        assert_eq!(batch.offset, text.len() as u64);
+
+        let mut fixed = text;
+        fixed.push_str(&event_line(2));
+        fs::write(&path, &fixed).unwrap();
+        assert_eq!(seqs(&tail.poll(output.path()).unwrap().events), vec![2]);
     }
 
     #[test]

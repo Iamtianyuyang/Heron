@@ -104,7 +104,7 @@ validation instead of being repaired.
 - Project file load, atomic save, conflict detection: [`links.rs`](../../src-tauri/src/links.rs).
 - Commands and registration: [`commands/mod.rs`](../../src-tauri/src/commands/mod.rs), [`lib.rs`](../../src-tauri/src/lib.rs).
 - Theory document lists and loading: [`useWorkspace.ts`](../../frontend/src/composables/useWorkspace.ts) (`theory/*.md`, `theory/*.pdf`, `papers/*.pdf`). Theory and experiment reads track their latest requests independently. Content, errors, and loading completion require the same project root and selected path. Switching roots or closing the project clears both channels and discards their pending responses.
-- Existing Markdown link reader: [`markdown.ts`](../../frontend/src/lib/markdown.ts), [`TheoryPanel.vue`](../../frontend/src/panels/TheoryPanel.vue).
+- Markdown link rendering and routing: [`markdown.ts`](../../frontend/src/lib/markdown.ts), [`DocReader.vue`](../../frontend/src/components/DocReader.vue), and [`TheoryPanel.vue`](../../frontend/src/panels/TheoryPanel.vue). The reader forwards external clicks to the theory panel, which opens them through the same `open_external_url` desktop command used for PDF links.
 - PDF reader: [`PdfReader.vue`](../../frontend/src/components/PdfReader.vue), binary project file read in [`project.rs`](../../src-tauri/src/commands/project.rs) (`read_project_binary_file`: PDFs up to 64 MiB and png/jpg/webp images up to 20 MiB, base64 over IPC).
 - Region marking shared by both readers: [`theoryMarks.ts`](../../frontend/src/lib/theoryMarks.ts) (resolves quote anchors; wraps `.theory-region-mark` spans for prose and decorates the existing `.katex` root with `.theory-formula-mark` plus the multi-owner `data-region-ids`/`data-region-tones`/visible `data-region-id` contract for formulas; tone comes from `regionTone` in [`regionColors.ts`](../../frontend/src/lib/regionColors.ts)).
 - Split layout, toolbar, first-use hint, and connector overlay: [`UnifiedWorkspace.vue`](../../frontend/src/components/UnifiedWorkspace.vue); pure anchor and curve planning in [`connectorGeometry.ts`](../../frontend/src/lib/connectorGeometry.ts).
@@ -323,23 +323,25 @@ The code-side AI action is labeled AI 解读与理论对照.
 registry changes to [TheoryPanel.vue](../../frontend/src/panels/TheoryPanel.vue)
 through the typed `heron:theory-registry-save` request, so code-side changes
 reuse the existing hash/root generation checks, atomic backend save, undo stack,
-and `heron-links-changed` refresh. The menu freezes the project root and registry
-hash when it opens. A project switch before submission refuses the write, and the
-request carries that base hash instead of the panel's current view hash. A hash
-conflict reloads the registry instead of retrying the stale snapshot; the open
-menu replaces its view and base hash while keeping the code selection and chosen
-region, so an immediate retry uses the fresh hash and preserves the external
-change. The header, close button, and conflict notice stay visible above the
-scrolling content. After a failed write, focus moves to the notice if the panel
-is still open, and Tab continues to its form controls. A failed reload keeps
-its actionable read error. The editor shows the refreshed role and note and
-asks the user to save again or confirm removal again, according to the action
-that failed. A link removed externally closes the editor. A manually chosen
-region removed by the reload clears the
-selection. A same-hash rejection uses neutral wording because it can mean a
-blocked partial registry, a busy panel, or an unready panel; the specific state
-stays in the theory status. A successful reload notifies other views. A
-non-conflict write failure remains a distinct save error. New links freeze their
+and `heron-links-changed` refresh. The menu freezes the project root and the
+registry view (existence, hash, warnings, and records) when it opens. A project
+switch before submission refuses the write. The request carries the base view
+used to build the edit, whose hash guards the atomic save. On a hash conflict,
+the menu reloads the registry while keeping the code selection and chosen region.
+A confirmed retry uses the refreshed view. Undo restores the registry snapshot
+used by the successful write. If an external version replaces the current
+registry, earlier undo and redo entries are discarded to protect outside edits.
+The header, close button, and conflict notice stay visible above the scrolling
+content. After a failed write, focus moves to the notice if the panel stays
+open, and Tab continues to its form controls. A failed reload keeps its
+read error available. The editor shows the refreshed role and note and prompts
+for another save or removal confirmation according to the action that failed.
+A link removed externally closes the editor. The menu clears a chosen region
+if the reload finds it missing. A same-hash rejection uses neutral wording
+because it can mean a blocked partial registry, a busy panel, or an unready
+panel. The specific state stays in the theory status. A successful reload
+notifies other views. A non-conflict write failure remains a distinct save
+error. New links freeze their
 snapshot before the asynchronous anchor and abort if it changed before saving. A request is claimed synchronously by only the first
 ready theory panel for that project; other panels and panels for another project
 reject it without writing. A missing theory-panel handler also fails without
@@ -664,9 +666,11 @@ with `getDestination`/`getPageIndex` through
 destination is an XYZ target, its top coordinate is converted through the
 page viewport so the reader lands at that line inside the page (clamped to the
 scroll range) instead of the page top, and the page flashes briefly. Bookmarks
-still scroll to the page top. External `http(s)` URLs are handed to the system opener
+still scroll to the page top. External `http(s)` and `mailto:` URLs are handed to the system opener
 through `open_external_url`, which rejects any other scheme and uses
 `xdg-open`, `rundll32 url.dll,FileProtocolHandler`, or `open` per platform.
+Scheme-relative Markdown links (`//host/...`) are normalized to `https:` before
+they reach the opener.
 Damaged annotations are ignored, and a zoom rebuild recreates the hit areas with
 the new scale.
 

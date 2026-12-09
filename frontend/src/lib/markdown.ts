@@ -174,6 +174,13 @@ export function lineRangeLabel(
   return `L${link.startLine}–L${link.endLine}`;
 }
 
+export function externalHref(href: string): string {
+  const trimmed = href.trim();
+  // Markdown may carry a scheme-relative URL copied from a web page. The
+  // desktop opener only accepts explicit schemes, so open it as https.
+  return trimmed.startsWith("//") ? `https:${trimmed}` : trimmed;
+}
+
 export function classifyLink(
   href: string,
   docPath: string,

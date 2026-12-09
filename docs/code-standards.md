@@ -37,7 +37,10 @@ References: [Cargo](https://github.com/rust-lang/cargo) and [Rust API Guidelines
 - Default crate-internal modules and items to the narrowest appropriate visibility, typically `pub(crate)`. Expose the public API explicitly from `lib.rs`; do not use glob re-exports.
 - Treat public APIs as commitments. Hide implementation details unless consumers need them, and expose fields when a type is intentionally a passive data structure.
 - Each crate defines its own error enum using thiserror. Reserve `anyhow` for binary entry points.
-- Do not block the UI thread with file I/O, SQLite, or subprocess waits; use async commands and `spawn_blocking` where applicable.
+- Do not block the UI thread with file I/O, SQLite, or subprocess waits; use async commands and `spawn_blocking` where applicable. A synchronous Tauri command performs its work on the desktop main thread, so subprocess or network waits belong in an async command.
+- Read a project's Git metadata through libgit2 (`heron_store::project_git_state`) rather than spawning `git` in the project directory. Repository configuration such as `core.fsmonitor` can execute a program when `git status` runs.
+- Never slice a `String` at an arbitrary byte count. When keeping a byte-bounded tail, move the start to `is_char_boundary`; when reading only a file tail, seek and read a bounded window instead of loading the whole file. Lossy UTF-8 decoding expands each invalid byte to a 3-byte replacement character, so re-check the decoded length and trim again before returning a byte-bounded payload.
+- Never interpolate an external name (dependency, plugin field, or command argument) into interpreter or shell source. Pass it as a separate argument and validate it at the manifest boundary.
 
 ## Go
 
@@ -92,6 +95,8 @@ References: Magpie's [Tests](https://github.com/yetone/magpie/blob/main/docs/cod
 - When a shared interface, schema, protocol, or contract changes, run the full relevant suite, not only the package or file you edited.
 - For examples, experiments, and interfaces, run the real entry point and inspect the produced artifact. Unit tests alone do not establish the visible result.
 - Frontend UI changes include a Playwright check against the real Tauri window. Shell tests and SSR component tests do not substitute for it; see [tests/e2e](../tests/e2e/README.md).
+- An interaction test triggers the event through the control and asserts the emitted action, state change, or call. Asserting only rendered markup is not an interaction test.
+- A fake child process that emits non-ASCII output must write explicit UTF-8 bytes (for example through `sys.stdout.buffer`); do not rely on the host locale or Python's pipe encoding. Run the test with a non-UTF-8 `PYTHONIOENCODING` when the fixture is portable enough to do so.
 
 A change is ready to report complete when:
 
@@ -105,6 +110,7 @@ A change is ready to report complete when:
 
 - APIs that accept file paths must take a restricted root and a relative path, canonicalize the result, and verify it stays inside the root.
 - Do not execute commands through a shell or provide a general-purpose command execution interface. Spawn processes directly; Runner arguments must come from registered plugin protocols.
+- When an unconfirmed process-tree cleanup keeps a session, run, or catalog probe registered, retain the containment boundary when the owner can hand it over without breaking its own worker's cleanup (the ACP adapter can once it is attached; a blocking backend whose reader threads join when the containment drops cannot), and re-check it on later close attempts. Do not keep only a flag whose owner has returned; such an entry can never clear. If no re-checkable handle exists, name the affected work and the recovery (end the Heron process and reopen) in the error. Treat an empty containment as confirmed even when the terminate call itself failed. Signal a Unix process group at most once after a delivered signal; a failed signal may be retried, but after a delivered signal later checks must only observe the group, because an empty group id can be reused by an unrelated process.
 
 ## Validation
 

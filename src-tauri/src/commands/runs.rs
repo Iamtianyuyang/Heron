@@ -1,13 +1,19 @@
 use std::fs;
+use std::io::{self, Read, Seek, SeekFrom, Write};
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::sync::Arc;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use heron_domain::protocol::{RunConfig, PROTOCOL_SCHEMA_VERSION};
 use heron_exec::{RunOutcome, RunRequest, RunStatus};
+use heron_store::Database;
 
 use crate::commands::plugins::discover;
 use crate::state::AppState;
+
+const LOG_TAIL_LIMIT: usize = 64 * 1024;
 
 #[derive(Debug, Clone, serde::Serialize, specta::Type)]
 pub struct RunView {
@@ -154,6 +160,11 @@ pub fn start(
                 .collect::<Vec<_>>()
                 .join("; ")
         })?;
+    let _transition = state
+        .project_transition
+        .lock()
+        .map_err(|_| "project transition lock poisoned".to_string())?;
+    state.ensure_open_for_work()?;
     let run_id = next_run_id();
     let run_dir = state.data_dir.join("runs").join(&run_id);
     fs::create_dir_all(&run_dir).map_err(|error| error.to_string())?;
@@ -215,44 +226,81 @@ pub fn start(
         .ok_or_else(|| "run record missing".to_string())?;
 
     let relay_dir = run_dir.clone();
-    spawn_worker(
+    let worker = spawn_worker(
         state,
         plugin.manifest.clone(),
         plugin.root.clone(),
-        run_id.clone(),
+        run_id,
         run_dir,
         &new_run.parameters,
     )?;
-    if let Some(channel) = events {
-        let registry = state.cancel.clone();
-        let run_id = run_id.clone();
-        std::thread::spawn(move || {
-            let mut cursor = 0_u64;
-            loop {
-                if let Ok(batch) = heron_exec::tail_events(&relay_dir, cursor) {
-                    for event in batch {
-                        cursor = event.seq;
-                        let _ = channel.send(event_view(event));
-                    }
-                }
-                let active = registry
-                    .lock()
-                    .map(|registry| registry.contains_key(&run_id))
-                    .unwrap_or(false);
-                if !active {
-                    if let Ok(batch) = heron_exec::tail_events(&relay_dir, cursor) {
-                        for event in batch {
-                            let _ = channel.send(event_view(event));
-                        }
-                    }
-                    break;
-                }
-                std::thread::sleep(std::time::Duration::from_millis(200));
-            }
-        });
-    }
+    spawn_event_relay(worker, relay_dir, events);
 
     Ok(view(stored))
+}
+
+pub(crate) fn spawn_event_relay(
+    worker: Receiver<()>,
+    run_dir: PathBuf,
+    channel: Option<tauri::ipc::Channel<EventView>>,
+) {
+    let Some(channel) = channel else {
+        return;
+    };
+    std::thread::spawn(move || {
+        let mut tail = heron_exec::EventTail::new();
+        let mut next_seq = 0;
+        // A worker releases its sender even if process cleanup is unconfirmed.
+        let mut finished = false;
+        loop {
+            let error = match tail.poll(&run_dir) {
+                Ok(batch) => {
+                    for event in batch.events {
+                        let view = event_view(event);
+                        next_seq = view.seq.saturating_add(1);
+                        if channel.send(view).is_err() {
+                            return;
+                        }
+                    }
+                    batch.error
+                }
+                Err(error) => Some(error),
+            };
+            if let Some(error) = error {
+                let _ = channel.send(tail_error_event(next_seq, error));
+                break;
+            }
+            if finished {
+                match tail.finish() {
+                    Ok(Some(event)) => {
+                        let _ = channel.send(event_view(event));
+                    }
+                    Ok(None) => {}
+                    Err(error) => {
+                        let _ = channel.send(tail_error_event(next_seq, error));
+                    }
+                }
+                break;
+            }
+            finished = matches!(
+                worker.recv_timeout(Duration::from_millis(200)),
+                Err(RecvTimeoutError::Disconnected)
+            );
+        }
+    });
+}
+
+fn tail_error_event(seq: u32, message: String) -> EventView {
+    EventView {
+        seq,
+        ts: SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|elapsed| elapsed.as_secs_f64())
+            .unwrap_or(0.0),
+        event_type: "error".to_string(),
+        progress: None,
+        message: Some(format!("读取运行事件失败：{message}")),
+    }
 }
 
 pub(crate) fn event_view(event: heron_domain::protocol::EventLine) -> EventView {
@@ -271,6 +319,70 @@ pub(crate) fn event_view(event: heron_domain::protocol::EventLine) -> EventView 
     }
 }
 
+struct RunCleanup<'a> {
+    registry: Arc<std::sync::Mutex<std::collections::HashMap<String, Arc<AtomicBool>>>>,
+    run_id: &'a str,
+    /// Keep the run registered when its process tree could not be confirmed
+    /// gone, so window close still waits for it instead of treating the run
+    /// as settled.
+    confirmed: bool,
+}
+
+impl Drop for RunCleanup<'_> {
+    fn drop(&mut self) {
+        if self.confirmed {
+            if let Ok(mut registry) = self.registry.lock() {
+                registry.remove(self.run_id);
+            }
+            return;
+        }
+        eprintln!("run {}: 进程清理未确认，保持运行注册", self.run_id);
+    }
+}
+
+fn launch_reservation_path(data_dir: &Path, run_id: &str) -> PathBuf {
+    let key = heron_store::sha256_hex(run_id.as_bytes());
+    data_dir.join("plugin-launch-reservations").join(key)
+}
+
+fn reserve_launch(data_dir: &Path, run_id: &str) -> Result<(), String> {
+    let path = launch_reservation_path(data_dir, run_id);
+    let directory = path.parent().expect("launch reservation directory");
+    fs::create_dir_all(directory)
+        .and_then(|_| fs::File::create_new(&path))
+        .and_then(|file| file.sync_all())
+        .map_err(|error| {
+            format!(
+                "cannot write launch reservation {}: {error}",
+                path.display()
+            )
+        })?;
+    crate::state::sync_directory(directory)?;
+    crate::state::sync_directory(data_dir)
+}
+
+fn release_launch(data_dir: &Path, run_id: &str) {
+    let path = launch_reservation_path(data_dir, run_id);
+    match fs::remove_file(&path) {
+        Ok(()) => {}
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => eprintln!(
+            "cannot remove plugin launch reservation {}: {error}",
+            path.display()
+        ),
+    }
+}
+
+fn fail_unlaunched_run(db: &Database, data_dir: &Path, run_id: &str, message: &str) {
+    if let Err(error) = db.finish(run_id, "failed", None, Some(message)) {
+        record_persistence_failure(
+            data_dir,
+            run_id,
+            &format!("{message}. Cannot record the failed status: {error}"),
+        );
+    }
+}
+
 pub(crate) fn spawn_worker(
     state: &AppState,
     manifest: heron_domain::manifest::PluginManifest,
@@ -278,7 +390,8 @@ pub(crate) fn spawn_worker(
     run_id: String,
     run_dir: std::path::PathBuf,
     parameters_json: &str,
-) -> Result<(), String> {
+) -> Result<Receiver<()>, String> {
+    let (relay_lifetime, worker) = mpsc::channel();
     let cancel = Arc::new(AtomicBool::new(false));
     state
         .cancel
@@ -288,31 +401,48 @@ pub(crate) fn spawn_worker(
     let gate = state.gate.clone();
     let db = state.db.clone();
     let registry = state.cancel.clone();
+    let data_dir = state.data_dir.clone();
     let python = state.python_path();
-    let checks = manifest.validation.checks.clone();
-    let worker_parameters: serde_json::Map<String, serde_json::Value> =
+    let parameters: serde_json::Map<String, serde_json::Value> =
         serde_json::from_str(parameters_json).unwrap_or_default();
     std::thread::spawn(move || {
+        let _relay_lifetime = relay_lifetime;
+        let mut cleanup = RunCleanup {
+            registry,
+            run_id: &run_id,
+            confirmed: false,
+        };
         let _guard = gate.lock().expect("run gate poisoned");
-        let _ = db.mark_running(&run_id);
+        if let Err(error) = reserve_launch(&data_dir, &run_id) {
+            fail_unlaunched_run(&db, &data_dir, &run_id, &error);
+            cleanup.confirmed = true;
+            return;
+        }
+        if let Err(error) = db.mark_running(&run_id) {
+            let error = format!("cannot mark run running: {error}");
+            fail_unlaunched_run(&db, &data_dir, &run_id, &error);
+            cleanup.confirmed = true;
+            return;
+        }
+        release_launch(&data_dir, &run_id);
         let outcome = heron_exec::execute(RunRequest {
             manifest: &manifest,
             config: RunConfig {
                 schema_version: PROTOCOL_SCHEMA_VERSION.to_string(),
-                parameters: worker_parameters,
+                parameters,
             },
             plugin_root,
             output_dir: run_dir,
             python,
             cancel,
-            require_cleanup: false,
+            require_cleanup: true,
         });
-        persist(&db, &run_id, &checks, &outcome);
-        if let Ok(mut registry) = registry.lock() {
-            registry.remove(&run_id);
+        cleanup.confirmed = outcome.cleanup_confirmed;
+        if let Err(error) = persist(&db, &run_id, &manifest.validation.checks, &outcome) {
+            record_persistence_failure(&data_dir, &run_id, &error);
         }
     });
-    Ok(())
+    Ok(worker)
 }
 
 pub fn resume_queued(state: &AppState) -> Result<(), String> {
@@ -325,16 +455,28 @@ pub fn resume_queued(state: &AppState) -> Result<(), String> {
         .map(view)
         .collect();
     for run in queued {
+        let reservation = launch_reservation_path(&state.data_dir, &run.id);
+        let failure = match fs::symlink_metadata(&reservation) {
+            Ok(_) => Some("previous launch reservation did not reach running".to_string()),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+            Err(error) => Some(format!(
+                "cannot verify previous launch reservation: {error}"
+            )),
+        };
+        if let Some(message) = failure {
+            fail_unlaunched_run(&state.db, &state.data_dir, &run.id, &message);
+            continue;
+        }
         let Some(plugin) = report
             .plugins
             .iter()
             .find(|plugin| plugin.manifest.id == run.plugin_id)
         else {
-            let _ = state.db.finish(
+            fail_unlaunched_run(
+                &state.db,
+                &state.data_dir,
                 &run.id,
-                "failed",
-                None,
-                Some("plugin is no longer registered"),
+                "plugin is no longer registered",
             );
             continue;
         };
@@ -352,13 +494,36 @@ pub fn resume_queued(state: &AppState) -> Result<(), String> {
     Ok(())
 }
 
+pub(crate) fn record_persistence_failure(data_dir: &Path, run_id: &str, message: &str) {
+    let path = data_dir.join("persistence-error.log");
+    let millis = heron_store::db::now_ms();
+    let line = format!("{millis} run {run_id}: {message}\n");
+    let result = fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&path)
+        .and_then(|mut file| {
+            file.write_all(line.as_bytes())?;
+            file.sync_all()
+        })
+        .map_err(|error| error.to_string())
+        .and_then(|()| crate::state::sync_directory(data_dir));
+    match result {
+        Ok(()) => eprintln!("run {run_id}: {message}"),
+        Err(error) => eprintln!(
+            "run {run_id}: {message}. Cannot write {}: {error}",
+            path.display()
+        ),
+    }
+}
+
 pub(crate) fn persist(
-    db: &heron_store::Database,
+    db: &Database,
     run_id: &str,
     checks: &[heron_domain::manifest::CheckSpec],
     outcome: &RunOutcome,
-) {
-    let (status, error) = match &outcome.status {
+) -> Result<(), String> {
+    let (status, run_error) = match &outcome.status {
         RunStatus::Succeeded => ("succeeded", None),
         RunStatus::Failed(message) => ("failed", Some(message.clone())),
         RunStatus::Canceled => ("canceled", None),
@@ -375,19 +540,34 @@ pub(crate) fn persist(
     } else {
         "not_run"
     };
+    let mut failures = Vec::new();
     if outcome.status == RunStatus::Succeeded {
         for artifact in &outcome.artifacts {
-            let _ = db.add_artifact(&heron_store::ArtifactRecord {
+            let result = db.add_artifact(&heron_store::ArtifactRecord {
                 run_id: run_id.to_string(),
                 name: artifact.name.clone(),
                 path: artifact.path.clone(),
                 size: artifact.size,
                 sha256: artifact.sha256.clone(),
             });
+            if let Err(error) = result {
+                failures.push(format!("artifact `{}`: {error}", artifact.name));
+            }
         }
     }
-    let _ = db.set_validation(run_id, validation);
-    let _ = db.finish(run_id, status, outcome.exit_code, error.as_deref());
+    if let Err(error) = db.set_validation(run_id, validation) {
+        failures.push(format!("validation status: {error}"));
+    }
+    if let Err(error) = db.finish(run_id, status, outcome.exit_code, run_error.as_deref()) {
+        failures.push(format!("run status: {error}"));
+    }
+    if failures.is_empty() {
+        return Ok(());
+    }
+    Err(format!(
+        "cannot persist run record: {}",
+        failures.join("; ")
+    ))
 }
 
 fn plugin_run(state: &AppState, run_id: &str) -> Result<heron_store::RunRecord, String> {
@@ -475,14 +655,40 @@ pub fn log(state: &AppState, run_id: &str, stream: &str) -> Result<String, Strin
         "stderr" => "stderr.log",
         _ => return Err("stream must be stdout or stderr".to_string()),
     };
-    let text = fs::read_to_string(std::path::Path::new(&run.run_dir).join(name))
+    log_tail(&std::path::Path::new(&run.run_dir).join(name))
+}
+
+fn log_tail(path: &std::path::Path) -> Result<String, String> {
+    let mut file = fs::File::open(path).map_err(|error| error.to_string())?;
+    let length = file.metadata().map_err(|error| error.to_string())?.len();
+    read_tail(&mut file, length, LOG_TAIL_LIMIT)
+}
+
+fn read_tail<R: Read + Seek>(reader: &mut R, length: u64, limit: usize) -> Result<String, String> {
+    let start = length.saturating_sub(limit as u64);
+    reader
+        .seek(SeekFrom::Start(start))
         .map_err(|error| error.to_string())?;
-    const LIMIT: usize = 64 * 1024;
-    Ok(if text.len() > LIMIT {
-        text[text.len() - LIMIT..].to_string()
-    } else {
-        text
-    })
+    let mut bytes = Vec::with_capacity((length - start) as usize);
+    reader
+        .take(limit as u64)
+        .read_to_end(&mut bytes)
+        .map_err(|error| error.to_string())?;
+    let first = bytes
+        .iter()
+        .position(|byte| (byte & 0xc0) != 0x80)
+        .unwrap_or(bytes.len());
+    let text = String::from_utf8_lossy(&bytes[first..]);
+    if text.len() <= limit {
+        return Ok(text.into_owned());
+    }
+    // Invalid bytes expand to U+FFFD; keep the IPC payload within the same
+    // byte budget while preserving the end of the stream.
+    let mut start = text.len() - limit;
+    while !text.is_char_boundary(start) {
+        start += 1;
+    }
+    Ok(text[start..].to_string())
 }
 
 pub(crate) fn verified_artifact(
@@ -719,6 +925,47 @@ validation:
         PathBuf::from(String::from_utf8(output.stdout).unwrap().trim())
     }
 
+    #[test]
+    fn keeps_a_run_registered_when_cleanup_is_unconfirmed() {
+        let registry = Arc::new(std::sync::Mutex::new(std::collections::HashMap::new()));
+        registry
+            .lock()
+            .unwrap()
+            .insert("run-1".to_string(), Arc::new(AtomicBool::new(false)));
+        let run_dir = tempfile::tempdir().unwrap();
+        let (relay_lifetime, worker) = mpsc::channel();
+        let (channel_lifetime, stopped) = mpsc::channel::<()>();
+        let channel = tauri::ipc::Channel::new(move |_| {
+            let _ = &channel_lifetime;
+            Ok(())
+        });
+        spawn_event_relay(worker, run_dir.path().to_path_buf(), Some(channel));
+        drop(RunCleanup {
+            registry: registry.clone(),
+            run_id: "run-1",
+            confirmed: false,
+        });
+        drop(relay_lifetime);
+        assert_eq!(
+            stopped.recv_timeout(Duration::from_secs(5)),
+            Err(RecvTimeoutError::Disconnected),
+            "the event relay must stop when the worker exits"
+        );
+        assert!(
+            registry.lock().unwrap().contains_key("run-1"),
+            "unconfirmed cleanup must keep the run visible to close"
+        );
+        drop(RunCleanup {
+            registry: registry.clone(),
+            run_id: "run-1",
+            confirmed: true,
+        });
+        assert!(
+            !registry.lock().unwrap().contains_key("run-1"),
+            "confirmed cleanup must release the run registration"
+        );
+    }
+
     fn fixture() -> (tempfile::TempDir, tempfile::TempDir) {
         let plugins = tempfile::tempdir().unwrap();
         let plugin = plugins.path().join("test-exec");
@@ -742,6 +989,91 @@ validation:
             assert!(std::time::Instant::now() < deadline, "run did not finish");
             std::thread::sleep(std::time::Duration::from_millis(50));
         }
+    }
+
+    fn execute_sql(state: &AppState, sql: &str) {
+        let output = std::process::Command::new(state.python_path().unwrap())
+            .args([
+                "-c",
+                "import sqlite3, sys; sqlite3.connect(sys.argv[1]).executescript(sys.argv[2])",
+            ])
+            .arg(state.data_dir.join("heron.db"))
+            .arg(sql)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    fn wait_for_worker(state: &AppState) {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while state.runs_unsettled() {
+            assert!(std::time::Instant::now() < deadline, "worker did not exit");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+    }
+
+    #[test]
+    fn failed_launch_reservation_is_not_retried_on_startup() {
+        let (plugins, data) = fixture();
+        let open_state = || {
+            AppState::new(
+                data.path().to_path_buf(),
+                plugins.path().to_path_buf(),
+                Some(python()),
+            )
+            .unwrap()
+        };
+        let state = open_state();
+        execute_sql(
+            &state,
+            "CREATE TRIGGER reject_running BEFORE UPDATE OF status ON runs
+             WHEN NEW.status = 'running'
+             BEGIN SELECT RAISE(ABORT, 'running write failed'); END;
+             CREATE TRIGGER reject_finish BEFORE UPDATE OF status ON runs
+             WHEN NEW.status = 'failed'
+             BEGIN SELECT RAISE(ABORT, 'finish write failed'); END;",
+        );
+        let run = start(
+            &state,
+            "test.exec",
+            BTreeMap::from([("mode".into(), ParamValue::Text("ok".into()))]),
+            None,
+        )
+        .unwrap();
+        let run_dir = PathBuf::from(&run.run_dir);
+        wait_for_worker(&state);
+        assert_eq!(get(&state, &run.id).unwrap().status, "queued");
+        assert!(
+            launch_reservation_path(data.path(), &run.id).exists(),
+            "the failed launch reservation was removed"
+        );
+        assert!(!run_dir.join("run.json").exists());
+        let log = fs::read_to_string(data.path().join("persistence-error.log")).unwrap();
+        assert!(log.contains("running write failed"), "{log}");
+        assert!(log.contains("finish write failed"), "{log}");
+        drop(state);
+
+        let restarted = open_state();
+        execute_sql(&restarted, "DROP TRIGGER reject_running;");
+        resume_queued(&restarted).unwrap();
+        wait_for_worker(&restarted);
+        assert!(
+            !run_dir.join("run.json").exists(),
+            "startup launched a run after both reservation writes failed"
+        );
+        assert_eq!(get(&restarted, &run.id).unwrap().status, "queued");
+
+        execute_sql(&restarted, "DROP TRIGGER reject_finish;");
+        resume_queued(&restarted).unwrap();
+        wait_for_worker(&restarted);
+        let recovered = get(&restarted, &run.id).unwrap();
+        assert_eq!(recovered.status, "failed");
+        assert!(recovered.error.unwrap().contains("launch reservation"));
+        assert!(!run_dir.join("run.json").exists());
     }
 
     #[test]
@@ -774,6 +1106,10 @@ validation:
         .unwrap();
         assert_eq!(view.status, "queued");
         let finished = wait_for(&state, &view.id);
+        assert!(
+            !launch_reservation_path(data.path(), &view.id).exists(),
+            "the successful run left a launch reservation behind"
+        );
         assert_eq!(finished.status, "succeeded", "{:?}", finished.error);
         assert_eq!(finished.validation_status, "passed");
         assert_eq!(finished.exit_code, Some(0));
@@ -929,6 +1265,100 @@ validation:
     }
 
     #[test]
+    fn log_returns_a_bounded_utf8_tail() {
+        let (plugins, data) = fixture();
+        let state = AppState::new(
+            data.path().to_path_buf(),
+            plugins.path().to_path_buf(),
+            None,
+        )
+        .unwrap();
+        let run_dir = data.path().join("runs/log-tail");
+        std::fs::create_dir_all(&run_dir).unwrap();
+        state
+            .db
+            .insert_run(&heron_store::NewRun {
+                id: "log-tail".to_string(),
+                plugin_id: "test.exec".to_string(),
+                plugin_version: "0.0.1".to_string(),
+                revision: "test".to_string(),
+                revision_kind: "content_hash".to_string(),
+                dirty: false,
+                parameters: "{}".to_string(),
+                input_hash: "hash".to_string(),
+                environment: "{}".to_string(),
+                run_dir: run_dir.display().to_string(),
+                project_root: None,
+                experiment_id: None,
+            })
+            .unwrap();
+        std::fs::write(run_dir.join("stdout.log"), "中".repeat(LOG_TAIL_LIMIT)).unwrap();
+        let text = log(&state, "log-tail", "stdout").unwrap();
+        assert!(text.len() <= LOG_TAIL_LIMIT);
+        assert!(text.chars().all(|character| character == '中'));
+        assert_eq!(
+            log(&state, "log-tail", "events").unwrap_err(),
+            "stream must be stdout or stderr"
+        );
+        let expected = std::fs::read_to_string(run_dir.join("stderr.log"))
+            .unwrap_err()
+            .to_string();
+        assert_eq!(log(&state, "log-tail", "stderr").unwrap_err(), expected);
+    }
+
+    struct CountingReader {
+        inner: std::io::Cursor<Vec<u8>>,
+        consumed: usize,
+    }
+
+    impl Read for CountingReader {
+        fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+            let read = self.inner.read(buffer)?;
+            self.consumed += read;
+            Ok(read)
+        }
+    }
+
+    impl Seek for CountingReader {
+        fn seek(&mut self, position: SeekFrom) -> std::io::Result<u64> {
+            self.inner.seek(position)
+        }
+    }
+
+    #[test]
+    fn log_tail_reads_only_the_end_of_the_file() {
+        let bytes = "中".repeat(LOG_TAIL_LIMIT * 4).into_bytes();
+        let length = bytes.len() as u64;
+        let mut reader = CountingReader {
+            inner: std::io::Cursor::new(bytes),
+            consumed: 0,
+        };
+        let text = read_tail(&mut reader, length, LOG_TAIL_LIMIT).unwrap();
+        assert!(text.len() <= LOG_TAIL_LIMIT);
+        assert!(text.chars().all(|character| character == '中'));
+        assert!(
+            reader.consumed < length as usize,
+            "read {} of {length} bytes",
+            reader.consumed
+        );
+    }
+
+    #[test]
+    fn log_tail_caps_lossy_decoded_output() {
+        // 0xff is never valid UTF-8, so every byte decodes to a 3-byte
+        // replacement character and the decoded tail exceeds the byte limit.
+        let bytes = vec![0xff; LOG_TAIL_LIMIT * 2];
+        let length = bytes.len() as u64;
+        let mut reader = CountingReader {
+            inner: std::io::Cursor::new(bytes),
+            consumed: 0,
+        };
+        let text = read_tail(&mut reader, length, LOG_TAIL_LIMIT).unwrap();
+        assert!(text.len() <= LOG_TAIL_LIMIT, "{} bytes", text.len());
+        assert!(text.chars().all(|character| character == '\u{fffd}'));
+    }
+
+    #[test]
     fn plugin_run_apis_do_not_expose_project_runs() {
         let (plugins, data) = fixture();
         let state = AppState::new(
@@ -986,5 +1416,127 @@ validation:
         .unwrap_err();
         assert!(error.contains("extra"));
         assert!(list(&state, None).unwrap().is_empty());
+    }
+
+    #[test]
+    fn mark_running_failure_fails_the_run_without_starting_it() {
+        let (plugins, data) = fixture();
+        let state = AppState::new(
+            data.path().to_path_buf(),
+            plugins.path().to_path_buf(),
+            Some(python()),
+        )
+        .unwrap();
+        execute_sql(
+            &state,
+            "CREATE TRIGGER reject_running BEFORE UPDATE OF status ON runs
+             WHEN NEW.status = 'running'
+             BEGIN SELECT RAISE(ABORT, 'running write failed'); END;",
+        );
+        let run = start(
+            &state,
+            "test.exec",
+            BTreeMap::from([("mode".into(), ParamValue::Text("ok".into()))]),
+            None,
+        )
+        .unwrap();
+        wait_for_worker(&state);
+        let finished = get(&state, &run.id).unwrap();
+        assert!(
+            !Path::new(&finished.run_dir).join("run.json").exists(),
+            "execution began after mark_running failed"
+        );
+        assert_eq!(finished.status, "failed");
+        assert_eq!(finished.exit_code, None);
+        let error = finished.error.unwrap();
+        assert!(error.contains("cannot mark run running"), "{error}");
+        assert!(error.contains("running write failed"), "{error}");
+    }
+
+    #[cfg(any(target_os = "linux", windows))]
+    #[test]
+    fn persistence_failures_are_logged_outside_the_runner_output() {
+        let (plugins, data) = fixture();
+        let state = AppState::new(
+            data.path().to_path_buf(),
+            plugins.path().to_path_buf(),
+            Some(python()),
+        )
+        .unwrap();
+        execute_sql(
+            &state,
+            "CREATE TRIGGER reject_artifact BEFORE INSERT ON artifacts
+             BEGIN SELECT RAISE(ABORT, 'artifact insert failed'); END;
+             CREATE TRIGGER reject_validation BEFORE UPDATE OF validation_status ON runs
+             BEGIN SELECT RAISE(ABORT, 'validation update failed'); END;
+             CREATE TRIGGER reject_finish BEFORE UPDATE OF status ON runs
+             WHEN NEW.status = 'succeeded'
+             BEGIN SELECT RAISE(ABORT, 'status update failed'); END;",
+        );
+        let gate = state.gate.lock().unwrap();
+        let run = start(
+            &state,
+            "test.exec",
+            BTreeMap::from([("mode".into(), ParamValue::Text("ok".into()))]),
+            None,
+        )
+        .unwrap();
+        let output_log = Path::new(&run.run_dir).join("persistence-error.log");
+        fs::write(&output_log, "runner-owned file").unwrap();
+        drop(gate);
+        wait_for_worker(&state);
+        assert_eq!(get(&state, &run.id).unwrap().status, "running");
+        assert_eq!(fs::read_to_string(output_log).unwrap(), "runner-owned file");
+        let log = fs::read_to_string(data.path().join("persistence-error.log")).unwrap();
+        assert!(log.contains(&run.id), "{log}");
+        for expected in [
+            "artifact insert failed",
+            "validation update failed",
+            "status update failed",
+        ] {
+            assert!(log.contains(expected), "{log}");
+        }
+    }
+
+    #[cfg(any(target_os = "linux", windows))]
+    #[test]
+    fn canceling_plugin_run_stops_runner_and_descendant() {
+        let (plugins, data) = fixture();
+        let state = AppState::new(
+            data.path().to_path_buf(),
+            plugins.path().to_path_buf(),
+            Some(python()),
+        )
+        .unwrap();
+        let view = start(
+            &state,
+            "test.exec",
+            BTreeMap::from([(
+                "mode".to_string(),
+                ParamValue::Text("tree-cancel".to_string()),
+            )]),
+            None,
+        )
+        .unwrap();
+        let run_dir = PathBuf::from(&view.run_dir);
+        let ready = run_dir.join("descendant-ready");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+        while !ready.exists() && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert!(ready.exists(), "the descendant did not start");
+        cancel(&state, &view.id).unwrap();
+        let finished = wait_for(&state, &view.id);
+        assert_eq!(finished.status, "canceled", "{:?}", finished.error);
+        std::fs::write(run_dir.join("release-descendant"), "go").unwrap();
+        let marker = run_dir.join("descendant-wrote");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        while !marker.exists() && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert!(
+            !marker.exists(),
+            "the descendant survived cancellation of its plugin run"
+        );
     }
 }

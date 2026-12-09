@@ -192,11 +192,27 @@ export default async function run({ page, setViewport, getEvents }) {
       assert.match(deleted, /reg_issue48_external/);
       assert.match(deleted, /links: \[\]/);
       await takeShot(`${size}-delete-retried`);
+      let deleteHistory;
+      if (!baseline) {
+        await page.locator(".source-context-notice:not(.is-inline)").click();
+        await page.keyboard.press("Control+z");
+        await page.getByText("已撤销上一步改动。", { exact: true }).first().waitFor();
+        const undone = readRegistry();
+        assert.ok(undone.includes(`- id: ${targetId}`));
+        assert.match(undone, /note: issue48-external-delete/);
+        assert.match(undone, /reg_issue48_external/);
+        await takeShot(`${size}-delete-undone`);
+        await page.keyboard.press("Control+y");
+        await page.getByText("已重做上一步改动。", { exact: true }).first().waitFor();
+        assert.equal(readRegistry(), deleted);
+        await takeShot(`${size}-delete-redone`);
+        deleteHistory = { undoRestoredExternalNote: true, redoRestoredDeletedRegistry: true };
+      }
 
       results[size] = { viewport, candidate: candidateState, editor: editorState, deletion: {
         ...deleteState, targetId, externalEditPreserved: preserved === externalDelete,
         targetPresentAfterConflict: preserved.includes(`- id: ${targetId}`),
-        targetDeletedAfterRetry: !deleted.includes(`- id: ${targetId}`),
+        targetDeletedAfterRetry: !deleted.includes(`- id: ${targetId}`), deleteHistory,
       } };
       writeFileSync(path.join(shots, "notice-consistency.json"), JSON.stringify({ results, consoleErrors: getEvents() }, null, 2));
 

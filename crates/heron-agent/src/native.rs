@@ -7,9 +7,11 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use heron_process::ContainedChild;
+
 use crate::launch::agent_command;
 use crate::runtime_defs::{LaunchPlan, StreamFormat};
-use crate::session::{SessionOutcome, SessionRequest};
+use crate::session::{SessionFailure, SessionOutcome, SessionRequest};
 use crate::EventCallback;
 
 static CLAUDE_CAPABILITIES: OnceLock<Mutex<HashMap<PathBuf, bool>>> = OnceLock::new();
@@ -28,43 +30,45 @@ pub async fn run(
     request: SessionRequest,
     on_event: EventCallback,
     cancel: Arc<AtomicBool>,
-) -> Result<SessionOutcome, String> {
+) -> Result<SessionOutcome, SessionFailure> {
     if request.prompt.trim().is_empty() {
-        return Err("提示词不能为空".to_string());
+        return Err(SessionFailure::confirmed("提示词不能为空"));
     }
     let label = request.runtime.def().name;
     tokio::task::spawn_blocking(move || run_blocking(request, on_event, cancel))
         .await
-        .map_err(|error| format!("{label} 会话失败: {error}"))?
+        .map_err(|error| SessionFailure::task_join_failure(label, error))?
 }
 
 fn run_blocking(
     request: SessionRequest,
     on_event: EventCallback,
     cancel: Arc<AtomicBool>,
-) -> Result<SessionOutcome, String> {
+) -> Result<SessionOutcome, SessionFailure> {
     let definition = request.runtime.def();
     if !matches!(
         definition.stream,
         StreamFormat::Codex | StreamFormat::Claude
     ) {
-        return Err(format!("运行时 {} 不是本地流", definition.id));
+        return Err(SessionFailure::confirmed(format!(
+            "运行时 {} 不是本地流",
+            definition.id
+        )));
     }
-    let plan = (definition.build)(&request)?;
-    let mut command = agent_command(&plan.program, &plan.args)?;
+    let plan = (definition.build)(&request).map_err(SessionFailure::confirmed)?;
+    let mut command =
+        agent_command(&plan.program, &plan.args).map_err(SessionFailure::confirmed)?;
     command
         .current_dir(&request.cwd)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    let mut child = command
-        .spawn()
-        .map_err(|error| format!("无法启动 Agent: {error}"))?;
+    let mut child = ContainedChild::spawn(&mut command)
+        .map_err(|error| SessionFailure::confirmed(format!("无法启动 Agent: {error}")))?;
 
     let mut stdin = child
-        .stdin
-        .take()
-        .ok_or_else(|| "无法写入 Agent 标准输入".to_string())?;
+        .take_stdin()
+        .ok_or_else(|| SessionFailure::unconfirmed("无法写入 Agent 标准输入"))?;
     let prompt = request.prompt.clone();
     let writer = thread::spawn(move || {
         let _ = stdin.write_all(prompt.as_bytes());
@@ -76,9 +80,8 @@ fn run_blocking(
     let runtime = request.runtime;
     let stream = runtime.def().stream;
     let stdout = child
-        .stdout
-        .take()
-        .ok_or_else(|| "无法读取 Agent 标准输出".to_string())?;
+        .take_stdout()
+        .ok_or_else(|| SessionFailure::unconfirmed("无法读取 Agent 标准输出"))?;
     let reader = thread::spawn(move || {
         let reader = BufReader::new(stdout);
         for line in reader.lines() {
@@ -99,9 +102,8 @@ fn run_blocking(
     });
 
     let mut stderr_pipe = child
-        .stderr
-        .take()
-        .ok_or_else(|| "无法读取 Agent 标准错误".to_string())?;
+        .take_stderr()
+        .ok_or_else(|| SessionFailure::unconfirmed("无法读取 Agent 标准错误"))?;
     let stderr_handle = thread::spawn(move || {
         let mut bytes = Vec::new();
         let _ = stderr_pipe.read_to_end(&mut bytes);
@@ -111,53 +113,88 @@ fn run_blocking(
     let deadline = Instant::now() + Duration::from_secs(request.timeout_secs.max(1));
     let mut cancelled = false;
     let mut timed_out = false;
-    let exit_code = loop {
+    let (exit_code, cleanup_error) = loop {
         if cancel.load(Ordering::Relaxed) {
             cancelled = true;
-            let _ = child.kill();
-            let _ = child.wait();
-            break None;
+            break (None, child.terminate().err());
         }
-        if let Some(status) = child.try_wait().map_err(|error| error.to_string())? {
-            break status.code();
+        if let Some(status) = child
+            .try_wait()
+            .map_err(|error| SessionFailure::unconfirmed(error.to_string()))?
+        {
+            break (status.code(), child.cleanup_after_exit().err());
         }
         if Instant::now() >= deadline {
-            // shortcut: killing the CLI does not end tools it started; add a job object when timeout cleanup must be complete.
             timed_out = true;
-            let _ = child.kill();
-            let _ = child.wait();
-            break None;
+            break (None, child.terminate().err());
         }
         thread::sleep(Duration::from_millis(50));
     };
+    if cleanup_error.is_some() {
+        // Closing the containment is the last-resort kill-on-close path. It
+        // also closes descendant-held pipes so these joins cannot wait forever.
+        drop(child);
+    }
     let _ = writer.join();
     let _ = reader.join();
     let stderr = stderr_handle.join().unwrap_or_default();
 
+    let cleanup_confirmed = cleanup_error.is_none();
     if timed_out {
-        return Err(format!(
-            "{} 会话超过 {} 秒",
+        let detail = cleanup_error
+            .as_ref()
+            .map(|error| format!("；进程树清理未确认: {error}"))
+            .unwrap_or_default();
+        let message = format!(
+            "{} 会话超过 {} 秒{detail}",
             definition.name, request.timeout_secs
-        ));
+        );
+        return Err(if cleanup_confirmed {
+            SessionFailure::confirmed(message)
+        } else {
+            SessionFailure::unconfirmed(message)
+        });
     }
-    let mut state = state
-        .lock()
-        .map_err(|_| "会话状态锁已损坏".to_string())?
-        .clone();
+    let mut state = match state.lock() {
+        Ok(value) => value.clone(),
+        Err(_) => {
+            let message = "会话状态锁已损坏".to_string();
+            return Err(if cleanup_confirmed {
+                SessionFailure::confirmed(message)
+            } else {
+                SessionFailure::unconfirmed(message)
+            });
+        }
+    };
     if cancelled {
         state.stop_reason = Some("Cancelled".to_string());
-        return Ok(outcome(state));
+        if let Some(error) = cleanup_error {
+            let notice = format!("Agent 进程树清理未确认: {error}");
+            state.notices.push(notice.clone());
+            on_event("notice", &notice);
+        }
+        let mut outcome = outcome(state);
+        outcome.cleanup_confirmed = cleanup_confirmed;
+        return Ok(outcome);
+    }
+    if let Some(error) = cleanup_error {
+        return Err(SessionFailure::unconfirmed(format!(
+            "Agent 进程树清理未确认: {error}"
+        )));
     }
     if let Some(failure) = state.failure.take() {
-        return Err(format!("{} 会话失败: {failure}", definition.name));
+        return Err(SessionFailure::confirmed(format!(
+            "{} 会话失败: {failure}",
+            definition.name
+        )));
     }
     if exit_code != Some(0) || state.stop_reason.is_none() {
         let detail = stderr.trim();
-        return Err(if detail.is_empty() {
+        return Err(SessionFailure::confirmed(if detail.is_empty() {
             "Agent 会话未正常结束".to_string()
         } else {
             format!("Agent 会话未正常结束: {}", tail(detail, 4000))
-        });
+        }));
     }
     Ok(outcome(state))
 }
@@ -508,12 +545,17 @@ fn outcome(state: CodexState) -> SessionOutcome {
         stop_reason: state.stop_reason,
         notices: state.notices,
         changes: Vec::new(),
+        cleanup_confirmed: true,
     }
 }
 
 fn tail(value: &str, limit: usize) -> String {
     if value.len() > limit {
-        value[value.len() - limit..].to_string()
+        let mut start = value.len() - limit;
+        while !value.is_char_boundary(start) {
+            start += 1;
+        }
+        value[start..].to_string()
     } else {
         value.to_string()
     }
@@ -523,9 +565,140 @@ fn tail(value: &str, limit: usize) -> String {
 mod tests {
     use super::*;
     use std::path::PathBuf;
+    use std::process::Command;
 
     fn state() -> Arc<Mutex<CodexState>> {
         Arc::new(Mutex::new(CodexState::default()))
+    }
+
+    fn python() -> PathBuf {
+        let output = Command::new("uv")
+            .args(["python", "find"])
+            .output()
+            .expect("uv is required for Agent process tests");
+        assert!(output.status.success());
+        PathBuf::from(String::from_utf8(output.stdout).unwrap().trim())
+    }
+
+    fn wait_for_pid(path: &PathBuf) -> u32 {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            if let Ok(text) = std::fs::read_to_string(path) {
+                if let Ok(pid) = text.trim().parse() {
+                    return pid;
+                }
+            }
+            assert!(
+                Instant::now() < deadline,
+                "timed out waiting for descendant pid at {}",
+                path.display()
+            );
+            thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    fn assert_process_gone(pid: u32) {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while process_alive(pid) {
+            assert!(
+                Instant::now() < deadline,
+                "descendant process {pid} survived Agent cleanup"
+            );
+            thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    #[cfg(windows)]
+    fn process_alive(pid: u32) -> bool {
+        use windows_sys::Win32::Foundation::{CloseHandle, STILL_ACTIVE};
+        use windows_sys::Win32::System::Threading::{
+            GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+        };
+
+        // SAFETY: the returned handle is checked and closed below.
+        let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+        if handle.is_null() {
+            return false;
+        }
+        let mut code = 0;
+        // SAFETY: handle is live and code is writable.
+        let ok = unsafe { GetExitCodeProcess(handle, &mut code) };
+        // SAFETY: handle came from OpenProcess and is owned here.
+        unsafe {
+            CloseHandle(handle);
+        }
+        ok != 0 && code == STILL_ACTIVE as u32
+    }
+
+    #[cfg(unix)]
+    fn process_alive(pid: u32) -> bool {
+        // SAFETY: signal 0 only checks existence and permission.
+        unsafe { libc::kill(pid as i32, 0) == 0 }
+    }
+
+    fn descendant_request(temp: &std::path::Path, timeout_secs: u64) -> SessionRequest {
+        let script = temp.join("fake_agent_with_descendant.py");
+        std::fs::write(
+            &script,
+            include_str!("../tests/fixtures/fake_agent_with_descendant.py"),
+        )
+        .unwrap();
+        let pid_file = temp.join("descendant.pid");
+        #[cfg(windows)]
+        let (program, args) = {
+            let launcher = temp.join("fake-agent.cmd");
+            std::fs::write(
+                &launcher,
+                format!(
+                    "@echo off\r\n\"{}\" \"{}\" \"{}\"\r\n",
+                    python().display(),
+                    script.display(),
+                    pid_file.display()
+                ),
+            )
+            .unwrap();
+            (launcher, Vec::new())
+        };
+        #[cfg(not(windows))]
+        let (program, args) = {
+            use std::os::unix::fs::PermissionsExt;
+            // The Codex plan appends its own arguments, so a direct Python
+            // program would treat `exec` as the script path. A launcher that
+            // ignores its arguments mirrors the `.cmd` case on Windows.
+            let launcher = temp.join("fake-agent");
+            std::fs::write(
+                &launcher,
+                format!(
+                    "#!/bin/sh\nexec \"{}\" \"{}\" \"{}\"\n",
+                    python().display(),
+                    script.display(),
+                    pid_file.display()
+                ),
+            )
+            .unwrap();
+            let mut permissions = std::fs::metadata(&launcher).unwrap().permissions();
+            permissions.set_mode(0o755);
+            std::fs::set_permissions(&launcher, permissions).unwrap();
+            (launcher, Vec::new())
+        };
+        SessionRequest {
+            runtime: crate::Runtime::Codex,
+            program,
+            args,
+            cwd: temp.to_path_buf(),
+            prompt: "wait".to_string(),
+            timeout_secs,
+            model: None,
+            reasoning: None,
+            config: Vec::new(),
+            permission: crate::PermissionPolicy::Ask,
+        }
+    }
+
+    #[test]
+    fn tail_keeps_utf8_boundaries() {
+        assert_eq!(tail("日志中文", 7), "中文");
+        assert_eq!(tail("ok", 4), "ok");
     }
 
     #[test]
@@ -824,5 +997,40 @@ mod tests {
         .unwrap();
         assert_eq!(outcome.text, "OK");
         assert_eq!(outcome.stop_reason.as_deref(), Some("completed"));
+    }
+
+    #[cfg(windows)]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn cancel_kills_a_batch_launcher_and_its_descendant() {
+        let temp = tempfile::tempdir().unwrap();
+        let request = descendant_request(temp.path(), 30);
+        let pid_file = temp.path().join("descendant.pid");
+        let cancel = Arc::new(AtomicBool::new(false));
+        let task = tokio::spawn(run(request, Arc::new(|_, _| {}), cancel.clone()));
+        let pid = wait_for_pid(&pid_file);
+        cancel.store(true, Ordering::Relaxed);
+        let outcome = task.await.unwrap().unwrap();
+        assert_eq!(outcome.stop_reason.as_deref(), Some("Cancelled"));
+        assert_process_gone(pid);
+    }
+
+    #[tokio::test]
+    async fn timeout_kills_the_agent_and_its_descendant() {
+        let temp = tempfile::tempdir().unwrap();
+        let request = descendant_request(temp.path(), 1);
+        let pid_file = temp.path().join("descendant.pid");
+        let result = run(
+            request,
+            Arc::new(|_, _| {}),
+            Arc::new(AtomicBool::new(false)),
+        )
+        .await;
+        let error = result.unwrap_err();
+        assert!(
+            error.message.contains("超过"),
+            "unexpected Agent result: {error}"
+        );
+        let pid = wait_for_pid(&pid_file);
+        assert_process_gone(pid);
     }
 }

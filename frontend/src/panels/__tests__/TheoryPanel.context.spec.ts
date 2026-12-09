@@ -6,6 +6,7 @@ import { AgentSessionKey } from "../../composables/useAgentSession";
 import { WorkspaceKey } from "../../composables/useWorkspace";
 import { NavigationKey } from "../../composables/useNavigation";
 import { BridgeKey } from "../../lib/bridge";
+import { classifyLink, type DocLink } from "../../lib/markdown";
 import { saveTheoryRegistry } from "../../lib/theoryRegistrySave";
 import type { TheoryLink, TheoryRegion } from "../../lib/types";
 
@@ -44,6 +45,7 @@ function link(muted = false): TheoryLink {
 
 function makeView(options: { region?: boolean; muted?: boolean; warnings?: string[] } = {}) {
   return {
+    path: "theory/links.yaml",
     file: {
       schema: 1,
       regions: options.region ? [region()] : [],
@@ -96,6 +98,7 @@ function mountPanel(options: MountOptions = {}) {
     readProjectFile: vi.fn().mockResolvedValue({ content: "target" }),
     saveTheoryLinks: vi.fn().mockResolvedValue(view),
     copyText: vi.fn().mockResolvedValue(undefined),
+    openExternalUrl: vi.fn().mockResolvedValue(undefined),
   };
   const wrapper = mount(TheoryPanel, {
     attachTo: document.body,
@@ -142,6 +145,7 @@ function setupOf(wrapper: VueWrapper) {
     pendingDelete: string | null;
     undoStack: unknown[];
     redoStack: unknown[];
+    handleNavigate: (link: DocLink) => void;
     openLinkReview: () => void;
     onRegionPicked: (id: string) => void;
     linkNotice: string | null;
@@ -222,6 +226,40 @@ async function openContextMenu(element: HTMLElement) {
   }));
   await settle();
 }
+
+it("opens an external document link through the desktop bridge", async () => {
+  const { wrapper, bridge } = mountPanel();
+  await settle();
+  const href = "https://example.com/paper#results";
+
+  setupOf(wrapper).handleNavigate(classifyLink(href, "theory/a.md", new Set()));
+
+  expect(bridge.openExternalUrl).toHaveBeenCalledExactlyOnceWith(href);
+});
+
+it.each([
+  ["//example.com/paper", "https://example.com/paper"],
+  ["mailto:author@example.com", "mailto:author@example.com"],
+])("opens %s through the desktop bridge as %s", async (href, target) => {
+  const { wrapper, bridge } = mountPanel();
+  await settle();
+
+  setupOf(wrapper).handleNavigate(classifyLink(href, "theory/a.md", new Set()));
+
+  expect(bridge.openExternalUrl).toHaveBeenCalledExactlyOnceWith(target);
+});
+
+it.each(["missing.md", "javascript:void(0)"])(
+  "does not send %s to the desktop opener",
+  async (href) => {
+    const { wrapper, bridge } = mountPanel();
+    await settle();
+
+    setupOf(wrapper).handleNavigate(classifyLink(href, "theory/a.md", new Set()));
+
+    expect(bridge.openExternalUrl).not.toHaveBeenCalled();
+  },
+);
 
 it("opens the selection menu without clearing the selection and disables linking without code", async () => {
   const { wrapper, bridge } = mountPanel();
@@ -345,24 +383,31 @@ it("lets only one matching ready panel save a registry request", async () => {
   const first = mountPanel();
   const second = mountPanel();
   await settle();
-  const result = await saveTheoryRegistry(makeView().file, "project-a", "hash-a");
+  const result = await saveTheoryRegistry(makeView().file, "project-a", makeView());
   expect(result).toBe(true);
   expect(first.bridge.saveTheoryLinks).toHaveBeenCalledOnce();
   expect(second.bridge.saveTheoryLinks).not.toHaveBeenCalled();
 
-  const mismatch = await saveTheoryRegistry(makeView().file, "project-b", "hash-a");
+  const mismatch = await saveTheoryRegistry(makeView().file, "project-b", makeView());
   expect(mismatch).toBe(false);
   expect(first.bridge.saveTheoryLinks).toHaveBeenCalledOnce();
   expect(second.bridge.saveTheoryLinks).not.toHaveBeenCalled();
 });
 
-it("saves a registry request with its base hash, not the panel's current view hash", async () => {
-  const { bridge } = mountPanel();
+it("undoes a save from a refreshed code snapshot without removing the external region", async () => {
+  const { bridge, wrapper, view } = mountPanel();
   await settle();
-  const stale = { ...makeView(), hash: "hash-old" };
-  const result = await saveTheoryRegistry(stale.file, "project-a", "hash-old");
-  expect(result).toBe(true);
-  expect(bridge.saveTheoryLinks).toHaveBeenCalledWith(stale.file, "hash-old", "project-a");
+  setupOf(wrapper).undoStack = [view.file];
+  const external = { ...makeView({ region: true }), hash: "hash-external" };
+  const saved = { ...makeView({ region: true, muted: false }), hash: "hash-saved" };
+  bridge.saveTheoryLinks.mockResolvedValueOnce(saved);
+  expect(await saveTheoryRegistry(saved.file, "project-a", external)).toBe(true);
+  expect(bridge.saveTheoryLinks).toHaveBeenCalledWith(saved.file, external.hash, "project-a");
+
+  bridge.saveTheoryLinks.mockResolvedValueOnce(external);
+  await setupOf(wrapper).undoLastChange();
+  expect(bridge.saveTheoryLinks).toHaveBeenLastCalledWith(external.file, saved.hash, "project-a");
+  expect(setupOf(wrapper).undoStack).toHaveLength(0);
 });
 
 it("reports a base-hash conflict and refreshes the registry", async () => {
@@ -371,7 +416,7 @@ it("reports a base-hash conflict and refreshes the registry", async () => {
   bridge.saveTheoryLinks.mockRejectedValueOnce(new Error("theory/links.yaml changed outside Heron; reload before saving"));
   const changed = vi.fn();
   window.addEventListener("heron-links-changed", changed);
-  const result = await saveTheoryRegistry(makeView().file, "project-a", "hash-stale");
+  const result = await saveTheoryRegistry(makeView().file, "project-a", { ...makeView(), hash: "hash-stale" });
   await settle();
   window.removeEventListener("heron-links-changed", changed);
   expect(result).toBe(false);
@@ -389,7 +434,7 @@ it("preserves the read error when a conflict refresh fails", async () => {
   bridge.loadTheoryLinks.mockRejectedValueOnce(new Error("registry read failed"));
   const changed = vi.fn();
   window.addEventListener("heron-links-changed", changed);
-  expect(await saveTheoryRegistry(makeView().file, "project-a", "hash-stale")).toBe(false);
+  expect(await saveTheoryRegistry(makeView().file, "project-a", { ...makeView(), hash: "hash-stale" })).toBe(false);
   window.removeEventListener("heron-links-changed", changed);
   expect(bridge.loadTheoryLinks).toHaveBeenCalledTimes(2);
   expect(setupOf(wrapper).registryLoadError).toBe("registry read failed");

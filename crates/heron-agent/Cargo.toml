@@ -5,7 +5,19 @@ edition.workspace = true
 
 [dependencies]
 agent-client-protocol = { version = "5", features = ["process"] }
+async-process = "2"
+futures = "0.3"
+heron-process = { path = "../heron-process" }
 tokio = { version = "1", features = ["rt-multi-thread", "time", "sync", "macros"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
 tempfile = "3"
+
+[target.'cfg(unix)'.dev-dependencies]
+libc = "0.2"
+
+[target.'cfg(windows)'.dev-dependencies]
+windows-sys = { version = "0.61", features = [
+  "Win32_Foundation",
+  "Win32_System_Threading",
+] }

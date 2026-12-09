@@ -124,6 +124,17 @@ export default async function run({ page, setViewport }) {
     assert.equal(await page.evaluate(() => document.querySelector(".theory-scroll")?.scrollWidth <= document.querySelector(".theory-scroll")?.clientWidth), true);
     await page.screenshot({ path: path.join(shots, `conflict-retry-${width}x${height}.png`) });
 
+    // Undo should restore the refreshed registry and retain the outside edit.
+    await page.locator(".source-context-notice:not(.is-inline)").click();
+    await page.keyboard.press("Control+z");
+    await page.getByText("已撤销上一步改动。", { exact: true }).first().waitFor();
+    const undone = readFileSync(registry, "utf8");
+    assert.match(undone, new RegExp(externalId));
+    assert.match(undone, /links: \[\]/);
+    await page.keyboard.press("Control+y");
+    await page.getByText("已重做上一步改动。", { exact: true }).first().waitFor();
+    assert.equal(readFileSync(registry, "utf8"), saved);
+
     await page.evaluate(async () => {
       const { monaco } = await import("/src/lib/monaco.ts");
       monaco.editor.getEditors().find(editor => editor.getDomNode()?.closest("#unified-code-pane"))?.focus();

@@ -2,7 +2,7 @@
 
 ## Code standards
 
-Write and review project-owned code against [code standards](docs/code-standards.md). Add future code standards there.
+Write and review project-owned code against [code standards](docs/code-standards.md), including the untrusted-input, VCS metadata, UTF-8 tail, and UI interaction rules. Add future code standards there.
 
 ## Local test window
 
