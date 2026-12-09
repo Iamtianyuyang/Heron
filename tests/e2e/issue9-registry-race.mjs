@@ -7,7 +7,9 @@ import path from "node:path";
 // written outside Heron. Run against an isolated instance whose project copy
 // still has two unbound theory regions.
 export default async function ({ page, sleep, shot, setViewport }) {
-  const projectRoot = process.env.HERON_ISSUE9_PROJECT ?? "D:/code/Heron/tmp/dev/issue9-project";
+  const projectRoot = process.env.HERON_ISSUE9_PROJECT;
+  const shots = process.env.HERON_E2E_SHOTS;
+  assert.ok(projectRoot && shots, "Set HERON_ISSUE9_PROJECT and HERON_E2E_SHOTS");
   const linksPath = path.join(projectRoot, "theory", "links.yaml");
   await setViewport(1440, 900);
   await page.reload();
@@ -69,12 +71,15 @@ export default async function ({ page, sleep, shot, setViewport }) {
   const notice = page.locator(".source-context-notice");
   await notice.waitFor({ timeout: 15000 });
   const noticeText = await notice.innerText();
-  assert.match(noticeText, /关联未保存/, `unexpected notice: ${noticeText}`);
-  const panelError = page.locator(".inline-error").first();
+  assert.match(noticeText, /外部改动已保留/, `unexpected notice: ${noticeText}`);
+  assert.match(noticeText, /再次确认/, `unexpected notice: ${noticeText}`);
+  const panelError = page.locator(".doc-registry-status").first();
   await panelError.waitFor({ timeout: 15000 });
   const panelText = await panelError.innerText();
-  assert.match(panelText, /关联数据已更新|已被其他操作更新/, `unexpected panel error: ${panelText}`);
-  const box = await panelError.boundingBox();
+  assert.match(panelText, /关联数据已更新/, `unexpected panel error: ${panelText}`);
+  const panelBox = await panelError.boundingBox();
+  assert.ok(panelBox && panelBox.width >= 120 && panelBox.height <= 90, `panel status is squeezed: ${JSON.stringify(panelBox)}`);
+  const box = await notice.boundingBox();
   assert.ok(box && box.width >= 120 && box.height <= 90, `error message is squeezed: ${JSON.stringify(box)}`);
 
   const after = await readFile(linksPath, "utf8");
@@ -86,9 +91,9 @@ export default async function ({ page, sleep, shot, setViewport }) {
     "registry should keep every earlier region plus the outside one",
   );
 
-  await shot("D:/code/Heron/tmp/dev/issue9-race-1440.png");
+  await shot(`${shots}/issue9-race-1440.png`);
   await setViewport(960, 760);
   await sleep(400);
-  await shot("D:/code/Heron/tmp/dev/issue9-race-960.png");
+  await shot(`${shots}/issue9-race-960.png`);
   console.log("ISSUE9_RACE_OK", { noticeText, panelText, regions: beforeRegions + 1 });
 }
