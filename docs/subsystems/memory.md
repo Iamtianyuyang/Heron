@@ -69,7 +69,10 @@ memory engine instead of a purpose-built layer or a heavier framework.
    settings show the binary path and version, daemon state and port, and the Pi
    package spec. Starting and stopping affect the shared local daemon. Every Engram
    subprocess runs with `ENGRAM_NO_UPDATE_CHECK=1` so a network update check cannot
-   delay or fail a local operation.
+   delay or fail a local operation. Every CLI call is also bounded: status reads
+   (`--version`, `ps`) wait at most 10 seconds, start and stop at most 30 seconds, and
+   `setup pi` at most 120 seconds; a timeout terminates the child and surfaces the
+   normal failure state for that action.
 5. The memory section lists recent observations and searches them. Heron resolves
    the project name with `GET /project/current?cwd=<project root>`, then reads
    `GET /observations/recent` or `GET /search`; observations show title, type,
