@@ -160,6 +160,13 @@ and requires the first notice to stay visible inside the candidate surface, the
 first write to preserve the external region and leave links empty, and the
 immediate second click to save with the refreshed hash at 1440×900 and 960×640.
 
+To verify issue #46, use a project whose registry has valid records plus
+warnings. Set `HERON_ISSUE46_PROJECT`, `HERON_ISSUE46_WARNINGS` and
+`HERON_ISSUE46_VALID`; the scenario opens details, corrupts the YAML, rereads,
+and requires only the error and retry to remain, the retry focused, and the
+malformed file unchanged. It then repairs the file and verifies the panel closes
+and a write succeeds.
+
 A plain browser page without Tauri IPC is not valid evidence. Unit, SSR, and jsdom tests supplement this check; they do not replace it.
 
 To verify that a stale code-menu snapshot cannot overwrite a newer registry,
