@@ -337,7 +337,7 @@ labeled with the code path and line range when several, and 确认解除关联 w
 link is already pending deletion). The AI group holds an AI 解读 submenu
 (解释理论, 推导公式, 解释符号与变量, 生成伪代码, 对照代码实现) and 发送至 Agent,
 which only fills the prompt and explicitly leaves it unsent. 添加笔记 opens the
-region card focused on its summary field and is disabled with a named reason
+region card with its summary prefilled and is disabled with a named reason
 when the selection has no region. The selected range stays active while the menu
 has focus. 创建理论区域 reuses the inline region card and its prefilled quote;
 关联代码 reuses the code-first region picker and is disabled with an explanation
@@ -370,8 +370,8 @@ creates a new theory region, or offers local candidates. Its AI 解读 submenu
 offers 解释代码, 还原数学公式, 分析算法流程, 时间与空间复杂度, and
 检查理论与实现是否一致; each sends the selected code plus linked theory context
 under the same read-only rules, and 发送至 Agent fills the prompt without
-sending it. 添加笔记 opens the intersecting link's editor focused on its note
-and is disabled with a named reason when the selection has no link.
+sending it. 添加笔记 opens the intersecting link's editor with its note
+prefilled and is disabled with a named reason when the selection has no link.
 [CodeContextMenu.vue](../../frontend/src/components/CodeContextMenu.vue) sends
 registry changes to [TheoryPanel.vue](../../frontend/src/panels/TheoryPanel.vue)
 through the typed `heron:theory-registry-save` request, so code-side changes
