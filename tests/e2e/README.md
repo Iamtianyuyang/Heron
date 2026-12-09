@@ -198,7 +198,21 @@ and requires the first notice to stay visible inside the candidate surface, the
 first write to preserve the external region and leave links empty, and the
 immediate second click to save with the refreshed hash at 1440×900 and 960×640.
 At each viewport, undo must retain the external region and remove the new link,
-and redo must restore the saved registry.
+and redo must restore the saved registry. The candidate body must actually
+overflow; the scenario asserts `scrollHeight > clientHeight` and `scrollTop > 0`
+before checking that the notice keeps its position.
+
+To verify issue #48, run `tests/e2e/issue48-notice-consistency.mjs` with the same
+isolated DDPM project and base registry as #16. Set `HERON_ISSUE48_PROJECT` and
+`HERON_ISSUE48_BASE` to those paths and `HERON_E2E_SHOTS` to a new evidence
+directory. The fixture needs `reg_clone_2` and `code/ddpm.py` from the #16 setup.
+Use native Windows client-area resizing for 1440×900 and 960×640 at DPR 1. The
+scenario checks notice typography, scrolls both panels and clicks their close
+buttons, checks focus and the next Tab stop after a failed write, and verifies
+that a deletion conflict preserves the external edit until the user confirms
+removal again. Undo then restores the externally edited link, and redo
+restores the deletion. The scenario restores the registry and writes
+screenshots and `notice-consistency.json`.
 
 To verify issue #46, use a project whose registry has valid records plus
 warnings. Set `HERON_ISSUE46_PROJECT`, `HERON_ISSUE46_WARNINGS` and
@@ -314,11 +328,12 @@ to exit, no `runner.py` process for that project to remain, the run row to be
 persisted as `canceled`, and both the project lock and pending project-run marker
 to be released. The scenario renders the native dialog by its window handle,
 not from the screen, and writes `HERON_E2E_SHOTS/close-dialog.png`. Every run
-also writes `HERON_E2E_SHOTS/close-dialog.json` with the result, the commit
-under test, and any failure reason — including an abort after the dialog
-appears, where it records `captureFailed: true`, `exited: null`, and `shot`
-naming the PNG if one was written. A capture failure alone writes no
-screenshot and stays separate from the close assertions.
+that reaches the harness also writes `HERON_E2E_SHOTS/close-dialog.json` with
+the result, the commit under test, and any failure reason — including an abort
+after the dialog appears, where it records `captureFailed: true` and the
+error, keeps `exited`/`runnerAfter` when they were already known, and names the
+PNG in `shot` if one was written. A capture failure alone writes no screenshot
+and stays separate from the close assertions.
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File tests/e2e/run-desktop.ps1 -Scenario tests/e2e/close-active-run.mjs
