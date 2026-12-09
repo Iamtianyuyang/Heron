@@ -60,6 +60,7 @@ export default async function run({ page, setViewport }) {
     return option;
   }
 
+  try {
   for (const [width, height] of [[1440, 900], [960, 640]]) {
     await setViewport(1440, 900);
     await page.waitForTimeout(300);
@@ -100,6 +101,10 @@ export default async function run({ page, setViewport }) {
       y: firstBox.y + firstBox.height / 2,
     });
     assert.match(String(hit), /source-context-notice/);
+    assert.equal(await notice.evaluate(el => getComputedStyle(el).position), "sticky");
+    await candidate.evaluate(el => { el.scrollTop = el.scrollHeight; });
+    const stickyBox = await notice.boundingBox();
+    assert.ok(stickyBox && Math.abs(stickyBox.y - firstBox.y) <= 1, JSON.stringify({ firstBox, stickyBox }));
     assert.equal(await candidate.isVisible(), true);
     assert.equal(hash(), afterExternal.hash);
     assert.equal(mtime(), afterExternal.mtime);
@@ -119,8 +124,49 @@ export default async function run({ page, setViewport }) {
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
     assert.equal(await page.evaluate(() => document.querySelector(".theory-scroll")?.scrollWidth <= document.querySelector(".theory-scroll")?.clientWidth), true);
     await page.screenshot({ path: path.join(shots, `conflict-retry-${width}x${height}.png`) });
-    results[`${width}x${height}`] = { before, afterExternal, first: { text: firstText, box: firstBox, hit }, second: secondText };
+
+    await page.evaluate(async () => {
+      const { monaco } = await import("/src/lib/monaco.ts");
+      monaco.editor.getEditors().find(editor => editor.getDomNode()?.closest("#unified-code-pane"))?.focus();
+    });
+    await page.keyboard.press("Shift+F10");
+    const editItem = page.locator(".context-menu-item", { hasText: "编辑关联" });
+    await editItem.waitFor();
+    await editItem.click();
+    const editor = page.locator(".source-link-editor");
+    await editor.waitFor();
+    await editor.locator("textarea").fill("本地竞态说明");
+    const linked = readFileSync(registry, "utf8");
+    const linksAt = linked.indexOf("\nlinks:");
+    const linkPart = linked.slice(linksAt).replace(/^(\s+)note:.*$/m, "$1note: 外部修改说明").replace(/^(\s+)role:.*$/m, "$1role: validates");
+    writeFileSync(registry, linked.slice(0, linksAt) + linkPart);
+    await editor.locator(".primary-button").click();
+    const editorNotice = editor.locator(".source-context-notice");
+    await editorNotice.waitFor();
+    const editorText = await editorNotice.innerText();
+    assert.match(editorText, /外部改动已保留/);
+    assert.match(editorText, /角色和说明/);
+    assert.equal(await editor.locator("textarea").inputValue(), "外部修改说明");
+    assert.equal(await editor.locator("select").inputValue(), "validates");
+    const editorBox = await editorNotice.boundingBox();
+    assert.ok(editorBox.width >= 120 && editorBox.height <= 90, JSON.stringify(editorBox));
+    const editorHit = await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.className ?? null, {
+      x: editorBox.x + editorBox.width / 2,
+      y: editorBox.y + editorBox.height / 2,
+    });
+    assert.match(String(editorHit), /source-context-notice/);
+    await page.screenshot({ path: path.join(shots, `editor-conflict-${width}x${height}.png`) });
+    await editor.locator(".primary-button").click();
+    await editor.waitFor({ state: "detached" });
+    await page.locator(".source-context-notice:not(.is-inline)").waitFor();
+    const editorSaved = readFileSync(registry, "utf8");
+    assert.match(editorSaved, /note: 外部修改说明/);
+    assert.match(editorSaved, /role: validates/);
+    assert.doesNotMatch(editorSaved, /本地竞态说明/);
+    results[`${width}x${height}`] = { before, afterExternal, first: { text: firstText, box: firstBox, hit }, second: secondText, editor: { text: editorText, box: editorBox, hit: editorHit } };
     writeFileSync(path.join(shots, "conflict.json"), JSON.stringify(results, null, 2));
   }
-  writeFileSync(registry, base);
+  } finally {
+    writeFileSync(registry, base);
+  }
 }

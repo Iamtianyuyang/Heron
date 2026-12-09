@@ -160,9 +160,27 @@ async function saveFile(file: TheoryLinksView["file"]) {
       const nextHash = refreshed.exists ? refreshed.hash : null;
       if (nextHash !== current.baseHash) {
         snapshot.value = { ...current, view: refreshed, baseHash: nextHash };
-        notice.value = "外部改动已保留，已重新载入；请再次确认关联。";
+        if (editingId.value) {
+          const refreshedLink = refreshed.file.links.find(item => item.id === editingId.value);
+          if (!refreshedLink) {
+            editingId.value = null;
+            deleteArmed.value = false;
+            notice.value = "该关联已被外部操作删除，编辑已关闭；未保存。";
+          } else {
+            role.value = refreshedLink.role;
+            note.value = refreshedLink.note;
+            deleteArmed.value = false;
+            notice.value = "外部改动已保留，已重新载入；请确认更新后的角色和说明后再次保存。";
+          }
+        } else if (manualRegionId.value &&
+          !refreshed.file.regions.some(item => item.id === manualRegionId.value && !item.muted)) {
+          manualRegionId.value = "";
+          notice.value = "外部改动已保留，已重新载入；所选区域已不存在，请重新选择区域后确认。";
+        } else {
+          notice.value = "外部改动已保留，已重新载入；请再次确认关联。";
+        }
       } else {
-        notice.value = "关联未保存；未检测到外部更新，请检查项目写入权限后重试。";
+        notice.value = "关联未保存；最新数据未变化，请检查理论区状态后重试。";
       }
     } catch (cause) {
       if (snapshot.value === current && workspace.state.project?.root === current.projectRoot) {
@@ -211,6 +229,10 @@ async function createLink(region: TheoryRegion) {
   catch (cause) { notice.value = `无法保存代码锚点：${errorMessage(cause)}`; return; }
   if (workspace.state.project?.root !== projectRoot || projectRoot !== current.projectRoot) {
     notice.value = "项目已切换，关联未保存。";
+    return;
+  }
+  if (snapshot.value !== current) {
+    notice.value = "关联数据已重新载入，请再次确认区域后保存。";
     return;
   }
   if (workspace.state.file?.path !== filePath || filePath !== selection.path) {
@@ -284,6 +306,7 @@ function handoff() {
   </section>
 
   <div v-if="editingLink" class="source-link-editor" role="dialog" aria-modal="true" aria-label="编辑代码理论关联" @keydown.esc="editingId = null">
+    <p v-if="notice" class="source-context-notice is-inline" role="status">{{ notice }}</p>
     <header><strong>{{ editingRegion?.label ?? "理论关联" }}</strong><button type="button" aria-label="关闭编辑" @click="editingId = null">×</button></header>
     <p>{{ editingLink.code.path }}:L{{ editingLink.code.start }}-L{{ editingLink.code.end }}</p>
     <label>角色<select v-model="role"><option v-for="item in LINK_ROLES" :key="item.value" :value="item.value">{{ item.label }}</option></select></label>
@@ -291,7 +314,7 @@ function handoff() {
     <p v-if="deleteArmed" role="alert">再次点击“确认解除关联”才会删除；此操作可撤销。</p>
     <footer><button type="button" class="source-link-cancel" @click="editingId = null">取消</button><button type="button" class="danger-button" @click="deleteLink">{{ deleteArmed ? "确认解除关联" : "解除关联" }}</button><button type="button" class="primary-button" :disabled="pending" @click="saveEdit">保存关联</button></footer>
   </div>
-  <p v-if="notice && !candidatesOpen" class="source-context-notice" role="status">{{ notice }}</p>
+  <p v-if="notice && !candidatesOpen && !editingLink" class="source-context-notice" role="status">{{ notice }}</p>
 </template>
 
 <style scoped>
@@ -324,5 +347,5 @@ header button { border: 0; background: transparent; color: var(--muted); font-si
 .source-link-editor label { display: grid; gap: 6px; color: var(--muted); font-size: 12px; }
 .source-link-editor select, .source-link-editor textarea { padding: 6px 8px; border: 1px solid var(--line-strong); border-radius: 5px; background: var(--canvas); color: var(--body); }
 .source-context-notice { position: absolute; right: 16px; bottom: 12px; z-index: 60; margin: 0; padding: 8px 10px; border: 1px solid var(--line); border-radius: 5px; background: var(--canvas); color: var(--body); font-size: 12px; }
-.source-context-notice.is-inline { position: static; max-height: 90px; overflow: auto; margin-bottom: 8px; border-color: var(--line-strong); }
+.source-context-notice.is-inline { position: sticky; top: 0; z-index: 1; max-height: 90px; overflow: auto; margin-bottom: 8px; border-color: var(--line-strong); }
 </style>

@@ -77,6 +77,8 @@ export default async function ({ page, sleep, shot, setViewport }) {
   await panelError.waitFor({ timeout: 15000 });
   const panelText = await panelError.innerText();
   assert.match(panelText, /关联数据已更新/, `unexpected panel error: ${panelText}`);
+  const panelBox = await panelError.boundingBox();
+  assert.ok(panelBox && panelBox.width >= 120 && panelBox.height <= 90, `panel status is squeezed: ${JSON.stringify(panelBox)}`);
   const box = await notice.boundingBox();
   assert.ok(box && box.width >= 120 && box.height <= 90, `error message is squeezed: ${JSON.stringify(box)}`);
 

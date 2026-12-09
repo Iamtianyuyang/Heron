@@ -309,10 +309,16 @@ request carries that base hash instead of the panel's current view hash. A hash
 conflict reloads the registry instead of retrying the stale snapshot; the open
 menu replaces its view and base hash while keeping the code selection and chosen
 region, so an immediate retry uses the fresh hash and preserves the external
-change. The conflict notice states that the external change was preserved and
-reloaded, stays inside the visible candidate surface, and asks for confirmation;
-a failed reload keeps its actionable read error. A successful reload notifies
-other views. A non-conflict write failure remains a distinct save error. A request is claimed synchronously by only the first
+change. The conflict notice is sticky inside the visible candidate or editor
+surface and asks for confirmation; a failed reload keeps its actionable read
+error. If the link editor is open, the refreshed role and note replace the local
+draft and remain visible until the user saves again; a link removed externally
+closes the editor. A manually chosen region removed by the reload clears the
+selection. A same-hash rejection uses neutral wording because it can mean a
+blocked partial registry, a busy panel, or an unready panel; the specific state
+stays in the theory status. A successful reload notifies other views. A
+non-conflict write failure remains a distinct save error. New links freeze their
+snapshot before the asynchronous anchor and abort if it changed before saving. A request is claimed synchronously by only the first
 ready theory panel for that project; other panels and panels for another project
 reject it without writing. A missing theory-panel handler also fails without
 writing. New links use the same
