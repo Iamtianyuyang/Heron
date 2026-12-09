@@ -9,6 +9,7 @@ import {
 } from "vue";
 import logo from "../../assets/brand/icons/logo-128.png";
 import AppBar from "./components/AppBar.vue";
+import CloseDialog from "./components/CloseDialog.vue";
 import GlobalSearch from "./components/GlobalSearch.vue";
 import StartScreen from "./components/StartScreen.vue";
 import StatusBar from "./components/StatusBar.vue";
@@ -16,12 +17,22 @@ import { NavigationKey, createNavigation } from "./composables/useNavigation";
 import { WorkModeKey, useWorkMode } from "./composables/useWorkMode";
 import { WorkspaceKey, useWorkspace } from "./composables/useWorkspace";
 import { BridgeKey, createBridge } from "./lib/bridge";
+import { useCloseDialog } from "./composables/useCloseDialog";
 
 const WorkspaceView = defineAsyncComponent(
   () => import("./components/WorkspaceView.vue"),
 );
 
 const bridge = createBridge();
+const {
+  info: closeInfo,
+  phase: closePhase,
+  error: closeError,
+  start: startCloseDialog,
+  stop: stopCloseDialog,
+  confirm: confirmClose,
+  cancel: cancelClose,
+} = useCloseDialog(bridge);
 const workspace = useWorkspace(bridge);
 const navigation = createNavigation(workspace);
 const workMode = useWorkMode();
@@ -36,16 +47,19 @@ const workspaceView = ref<{
   toggleAgent: () => void;
   openSettings: () => void;
 } | null>(null);
+const appRoot = ref<HTMLElement | null>(null);
 const searchOpen = ref(false);
 const available = computed(() => workspace.mode === "tauri");
 
 onMounted(() => {
   window.addEventListener("keydown", onKeyDown);
   void workspace.boot();
+  void startCloseDialog().catch(() => {});
 });
 
 onBeforeUnmount(() => {
   window.removeEventListener("keydown", onKeyDown);
+  stopCloseDialog();
 });
 
 function resetLayout() {
@@ -77,7 +91,7 @@ function onKeyDown(event: KeyboardEvent) {
 </script>
 
 <template>
-  <div class="app">
+  <div ref="appRoot" class="app">
     <AppBar
       @toggle-nav="toggleNav"
       @toggle-agent="toggleAgent"
@@ -122,5 +136,15 @@ function onKeyDown(event: KeyboardEvent) {
       />
     </template>
     <GlobalSearch :open="searchOpen" @close="searchOpen = false" />
+    <CloseDialog
+      v-if="closeInfo"
+      :state="closePhase"
+      :message="closeInfo.message"
+      :error="closeError"
+      :app-root="appRoot"
+      @cancel="cancelClose"
+      @confirm="confirmClose"
+      @dismiss="cancelClose"
+    />
   </div>
 </template>

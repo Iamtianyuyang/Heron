@@ -3,7 +3,7 @@ use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use heron_process::Containment;
@@ -389,11 +389,12 @@ pub(crate) struct ActiveProjectRun {
 
 const CLOSE_CLEANUP_TIMEOUT: Duration = Duration::from_secs(15);
 
-#[derive(Default, PartialEq, Eq)]
-enum ClosePhase {
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ClosePhase {
     #[default]
     Idle,
     Closing,
+    Cleaning,
     Ready,
 }
 
@@ -732,8 +733,12 @@ impl AppState {
         }
     }
 
+    fn close_guard(&self) -> MutexGuard<'_, ClosePhase> {
+        self.close.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     pub(crate) fn begin_close(&self) -> bool {
-        let mut phase = self.close.lock().expect("close phase lock poisoned");
+        let mut phase = self.close_guard();
         if *phase != ClosePhase::Idle {
             return false;
         }
@@ -741,17 +746,39 @@ impl AppState {
         true
     }
 
+    pub(crate) fn begin_cleanup(&self) -> bool {
+        let mut phase = self.close_guard();
+        if *phase != ClosePhase::Closing {
+            return false;
+        }
+        *phase = ClosePhase::Cleaning;
+        true
+    }
+
+    pub(crate) fn cancel_close(&self) -> bool {
+        let mut phase = self.close_guard();
+        if *phase != ClosePhase::Closing {
+            return false;
+        }
+        *phase = ClosePhase::Idle;
+        true
+    }
+
+    pub(crate) fn close_phase(&self) -> ClosePhase {
+        *self.close_guard()
+    }
+
     pub(crate) fn abort_close(&self) {
-        *self.close.lock().expect("close phase lock poisoned") = ClosePhase::Idle;
+        *self.close_guard() = ClosePhase::Idle;
     }
 
     pub(crate) fn exit_ready(&self) -> bool {
-        *self.close.lock().expect("close phase lock poisoned") == ClosePhase::Ready
+        *self.close_guard() == ClosePhase::Ready
     }
 
     // Call under project_transition so an admitted operation is visible before cleanup.
     pub(crate) fn ensure_open_for_work(&self) -> Result<(), String> {
-        if *self.close.lock().expect("close phase lock poisoned") != ClosePhase::Idle {
+        if *self.close_guard() != ClosePhase::Idle {
             return Err("Heron 正在关闭，请稍后重试".to_string());
         }
         Ok(())
@@ -799,7 +826,7 @@ impl AppState {
             .lock()
             .map_err(|_| "project transition lock poisoned".to_string())?;
         self.release_project()?;
-        *self.close.lock().expect("close phase lock poisoned") = ClosePhase::Ready;
+        *self.close_guard() = ClosePhase::Ready;
         Ok(())
     }
 
@@ -1761,6 +1788,26 @@ mod tests {
         assert!(state.exit_ready());
         assert!(!state.begin_close());
         assert!(!lock.exists());
+    }
+
+    #[test]
+    fn close_phase_separates_confirmation_from_cleanup() {
+        let temp = tempfile::tempdir().unwrap();
+        let state = open_state(&temp.path().join("data"));
+        assert_eq!(state.close_phase(), ClosePhase::Idle);
+        assert!(state.begin_close());
+        assert!(!state.begin_close());
+        assert_eq!(state.close_phase(), ClosePhase::Closing);
+        assert!(state.begin_cleanup());
+        assert!(!state.begin_cleanup());
+        assert_eq!(state.close_phase(), ClosePhase::Cleaning);
+        assert!(!state.cancel_close());
+        state.abort_close();
+        assert_eq!(state.close_phase(), ClosePhase::Idle);
+
+        assert!(state.begin_close());
+        assert!(state.cancel_close());
+        assert_eq!(state.close_phase(), ClosePhase::Idle);
     }
 
     #[test]
