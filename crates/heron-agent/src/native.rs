@@ -581,7 +581,11 @@ mod tests {
     }
 
     fn wait_for_pid(path: &PathBuf) -> u32 {
-        let deadline = Instant::now() + Duration::from_secs(10);
+        // A cold, fully parallel suite can delay the launcher's Python start
+        // past ten seconds. The wait is a readiness gate, not the behavior
+        // under test, and the longer deadline only costs time when the setup
+        // has actually failed.
+        let deadline = Instant::now() + Duration::from_secs(30);
         loop {
             if let Ok(text) = std::fs::read_to_string(path) {
                 if let Ok(pid) = text.trim().parse() {
