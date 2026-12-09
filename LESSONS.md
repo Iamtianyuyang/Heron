@@ -11,6 +11,14 @@ This file records corrections that changed how work is done here. Read it before
 
 **Evidence:** On 2026-11-16 the DDPM 2D example was first created under `modules/` with a plugin manifest. The user corrected the model: it is a research example, not a module or plugin. It was moved to `examples/ddpm-2d`.
 
+## A clean dependency audit does not prove the shipped code is clean
+
+**Rule:** When a dependency can vendor or re-export its own copy of a security-sensitive library, verify the installed source and the emitted production chunk, not only `npm audit` or the declared package version. Add a fail-closed build check for the actual module path.
+
+**Why:** Audit tools compare declared package versions. A package can import a private copy from its own source tree, so an override can make the registry tree look fixed while the vulnerable copy still ships in the application bundle.
+
+**Evidence:** On 2026-12-09 the root `overrides` installed `dompurify@3.5.1`, and `npm audit --omit=dev` reported zero vulnerabilities. `monaco-editor@0.56.0` still imported its bundled `dompurify.js` 3.4.8 from `esm/vs/base/browser/domSanitize.js`, and that copy was present in `dist/assets/editor.api-*.js`. `frontend/vite.monacoSanitizer.ts` now redirects that internal import and fails the build if the vendored or duplicate copy returns.
+
 ## Rename a concept at every layer or not at all
 
 **Rule:** When renaming a domain concept, update the type names, command names, field names, database schema (with a migration), environment variables, directory names, manifest filenames, documentation, and tests in the same change. Do not leave a compatibility layer that quietly mixes both names.
