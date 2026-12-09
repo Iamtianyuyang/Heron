@@ -4,7 +4,8 @@
 //! installed binary, reports the local daemon and Pi package, and offers an
 //! explicit start, stop, and install action.
 
-use std::io::{Read, Seek, SeekFrom, Write};
+use std::fs::File;
+use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
@@ -204,11 +205,18 @@ fn engram_command(binary: &Path) -> Command {
 /// caller indefinitely even after the direct child exits. Reading a regular
 /// file never waits for another writer, so this helper returns as soon as the
 /// child exits or the deadline passes.
+///
+/// The parent keeps a cloned handle to each capture file, which shares its
+/// file cursor with the child and any descendant that inherited the original
+/// handle. The snapshot is therefore read positionally at explicit offsets,
+/// never by seeking or by a sequential read through the shared cursor, so a
+/// descendant that is still writing cannot move or reuse the bytes the
+/// capture is reading.
 fn bounded_output(command: &mut Command, timeout: Duration) -> std::io::Result<Output> {
     let stdout = tempfile::tempfile()?;
     let stderr = tempfile::tempfile()?;
-    let mut stdout_reader = stdout.try_clone()?;
-    let mut stderr_reader = stderr.try_clone()?;
+    let stdout_reader = stdout.try_clone()?;
+    let stderr_reader = stderr.try_clone()?;
     command
         .stdin(Stdio::null())
         .stdout(Stdio::from(stdout))
@@ -235,23 +243,44 @@ fn bounded_output(command: &mut Command, timeout: Duration) -> std::io::Result<O
         }
         std::thread::sleep(POLL_INTERVAL);
     };
-    let mut stdout_bytes = Vec::new();
-    stdout_reader.seek(SeekFrom::Start(0))?;
-    let stdout_len = stdout_reader.metadata()?.len();
-    (&mut stdout_reader)
-        .take(stdout_len)
-        .read_to_end(&mut stdout_bytes)?;
-    let mut stderr_bytes = Vec::new();
-    stderr_reader.seek(SeekFrom::Start(0))?;
-    let stderr_len = stderr_reader.metadata()?.len();
-    (&mut stderr_reader)
-        .take(stderr_len)
-        .read_to_end(&mut stderr_bytes)?;
     Ok(Output {
         status,
-        stdout: stdout_bytes,
-        stderr: stderr_bytes,
+        stdout: read_snapshot(&stdout_reader)?,
+        stderr: read_snapshot(&stderr_reader)?,
     })
+}
+
+/// Read the bytes currently in a capture file using positional reads.
+///
+/// The file shares its cursor with the child's inherited write handle, so a
+/// sequential read or a seek would race a descendant that is still writing.
+/// `read_at` and `seek_read` take an explicit offset and leave the cursor
+/// alone, which keeps the snapshot stable.
+fn read_snapshot(file: &File) -> std::io::Result<Vec<u8>> {
+    let length = file.metadata()?.len();
+    let mut bytes = vec![0u8; length as usize];
+    let mut filled = 0;
+    while filled < bytes.len() {
+        let read = read_at(file, &mut bytes[filled..], filled as u64)?;
+        if read == 0 {
+            break;
+        }
+        filled += read;
+    }
+    bytes.truncate(filled);
+    Ok(bytes)
+}
+
+#[cfg(unix)]
+fn read_at(file: &File, buffer: &mut [u8], offset: u64) -> std::io::Result<usize> {
+    use std::os::unix::fs::FileExt;
+    file.read_at(buffer, offset)
+}
+
+#[cfg(windows)]
+fn read_at(file: &File, buffer: &mut [u8], offset: u64) -> std::io::Result<usize> {
+    use std::os::windows::fs::FileExt;
+    file.seek_read(buffer, offset)
 }
 
 fn command_text(binary: &Path, args: &[&str]) -> Option<String> {
@@ -698,5 +727,133 @@ mod tests {
         let failure: &[&str] = &["/C", "exit 3"];
         assert_eq!(command_text(binary, success).as_deref(), Some("hello"));
         assert_eq!(command_text(binary, failure), None);
+    }
+
+    const CAPTURE_PREFIX_LEN: usize = 4 * 1024 * 1024;
+    const CAPTURE_DESCENDANT_LIMIT: usize = 64 * 1024 * 1024;
+
+    struct StopDescendant {
+        path: PathBuf,
+    }
+
+    impl Drop for StopDescendant {
+        fn drop(&mut self) {
+            let _ = std::fs::write(&self.path, b"stop");
+        }
+    }
+
+    fn longest_run(bytes: &[u8], value: u8) -> usize {
+        let mut longest = 0;
+        let mut current = 0;
+        for &byte in bytes {
+            if byte == value {
+                current += 1;
+                longest = longest.max(current);
+            } else {
+                current = 0;
+            }
+        }
+        longest
+    }
+
+    /// Child-process fixture for `captures_a_stable_prefix_while_a_descendant_writes`.
+    /// Without `HERON_MEMORY_CAPTURE_MODE` it is a no-op inside the normal suite.
+    #[test]
+    fn capture_stream_helper() {
+        let Ok(mode) = std::env::var("HERON_MEMORY_CAPTURE_MODE") else {
+            return;
+        };
+        let path = |name: &str| std::env::var_os(name).map(PathBuf::from);
+        let marker = path("HERON_MEMORY_CAPTURE_MARKER");
+        let stop = path("HERON_MEMORY_CAPTURE_STOP");
+        let done = path("HERON_MEMORY_CAPTURE_DONE");
+        match mode.as_str() {
+            "child" => {
+                let mut stdout = std::io::stdout().lock();
+                stdout.write_all(&vec![b'A'; CAPTURE_PREFIX_LEN]).unwrap();
+                stdout.flush().unwrap();
+                drop(stdout);
+                let descendant = Command::new(std::env::current_exe().unwrap())
+                    .args([
+                        "--exact",
+                        "memory::tests::capture_stream_helper",
+                        "--nocapture",
+                    ])
+                    .env("HERON_MEMORY_CAPTURE_MODE", "descendant")
+                    .spawn()
+                    .expect("spawn the descendant");
+                let marker = marker.expect("the marker path is set");
+                let deadline = Instant::now() + Duration::from_secs(10);
+                while !marker.exists() {
+                    assert!(
+                        Instant::now() < deadline,
+                        "the descendant did not signal readiness"
+                    );
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                drop(descendant);
+            }
+            "descendant" => {
+                let marker = marker.expect("the marker path is set");
+                std::fs::write(&marker, b"ready").unwrap();
+                let stop = stop.expect("the stop path is set");
+                let mut stdout = std::io::stdout().lock();
+                let chunk = [b'B'; 4096];
+                let deadline = Instant::now() + Duration::from_secs(2);
+                let mut written = 0;
+                while !stop.exists()
+                    && Instant::now() < deadline
+                    && written < CAPTURE_DESCENDANT_LIMIT
+                {
+                    stdout.write_all(&chunk).unwrap();
+                    stdout.flush().unwrap();
+                    written += chunk.len();
+                }
+                drop(stdout);
+                if let Some(done) = done {
+                    std::fs::write(done, b"done").unwrap();
+                }
+            }
+            _ => {}
+        }
+    }
+
+    #[test]
+    fn captures_a_stable_prefix_while_a_descendant_writes() {
+        let directory = tempfile::tempdir().unwrap();
+        let marker = directory.path().join("marker");
+        let stop = directory.path().join("stop");
+        let done = directory.path().join("done");
+        let mut command = Command::new(std::env::current_exe().unwrap());
+        command
+            .args([
+                "--exact",
+                "memory::tests::capture_stream_helper",
+                "--nocapture",
+            ])
+            .env("HERON_MEMORY_CAPTURE_MODE", "child")
+            .env("HERON_MEMORY_CAPTURE_MARKER", &marker)
+            .env("HERON_MEMORY_CAPTURE_STOP", &stop)
+            .env("HERON_MEMORY_CAPTURE_DONE", &done);
+        let stop_guard = StopDescendant { path: stop };
+        let started = Instant::now();
+        let output = bounded_output(&mut command, Duration::from_secs(15)).unwrap();
+        let elapsed = started.elapsed();
+        assert!(output.status.success(), "child failed: {:?}", output.status);
+        assert!(
+            elapsed < Duration::from_secs(5),
+            "capture waited for the descendant: {elapsed:?}"
+        );
+        let run = longest_run(&output.stdout, b'A');
+        assert_eq!(
+            run, CAPTURE_PREFIX_LEN,
+            "captured prefix was corrupted: longest run {run} of {CAPTURE_PREFIX_LEN}"
+        );
+        drop(stop_guard);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !done.exists() {
+            assert!(Instant::now() < deadline, "the descendant did not exit");
+            std::thread::sleep(Duration::from_millis(10));
+        }
     }
 }
