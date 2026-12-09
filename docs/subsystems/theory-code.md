@@ -60,7 +60,9 @@ validation instead of being repaired.
   missing, or cyclic parents are skipped along with dependent links and evidence.
   Unparseable YAML or an unsupported schema can still fail the whole load.
   The reader reports retained and skipped record counts and opens diagnostics on
-  demand. A failed write keeps its message in the one-line status and details
+  demand. A failed reread shows only the read error and `重新读取`, not the prior
+  summary or warning list as current state; a successful reread restores them.
+  A failed write keeps its message in the one-line status and details
   after the list closes; rereading a repaired file clears it and restores write
   readiness. Saving checks for an external change first and rejects writes to a
   partially readable registry until it is repaired and reloaded.
