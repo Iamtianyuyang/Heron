@@ -38,7 +38,9 @@ confirms them.
   id is in the owner set. Selection wins; region-array, YAML, and input order
   cannot change the unselected appearance. `markFormula` merges owners rather
   than keeping only the first, reconciliation drops owners that were removed or
-  whose quote signature changed, rewrites the surviving owners and visible
+  whose quote signature changed, and a container with no recorded signature is
+  re-resolved from its quotes instead of trusting an existing decoration.
+  It rewrites the surviving owners and visible
   owner, and removes the decoration only when no owners remain. A formula root
   is never unwrapped, and `clearRegionMarks` removes all owner datasets. Inline,
   display, and multiline formulas use the same root decoration. Display and

@@ -408,3 +408,33 @@ test("formulaOwnerIds falls back to data-region-id for legacy single-owner marks
   assert.deepEqual(formulaOwnerIds(formula), ["legacy"]);
   assert.deepEqual(formulaOwnerIds(container.querySelector("p")), []);
 });
+
+test("re-resolves an untracked formula decoration instead of trusting it", () => {
+  const first = katex.renderToString("a^2", { throwOnError: false, strict: "ignore" });
+  const second = katex.renderToString("b^2", { throwOnError: false, strict: "ignore" });
+  const container = root(
+    `<div class="math-block" id="first">${first}</div>` +
+      `<div class="math-block" id="second">${second}</div>`,
+  );
+  const formulas = container.querySelectorAll(".katex");
+  const firstFormula = formulas[0];
+  const secondFormula = formulas[1];
+  firstFormula.classList.add("theory-region-mark", "theory-formula-mark", "tone-2");
+  firstFormula.dataset.regionId = "a";
+  firstFormula.dataset.regionIds = '["a"]';
+  firstFormula.dataset.regionTones = '{"a":2}';
+
+  const text = visibleText(secondFormula);
+  applyRegionMarks(container, [region("a", text, text, 4)], null);
+
+  assert.equal(firstFormula.classList.contains("theory-region-mark"), false);
+  assert.equal(firstFormula.classList.contains("theory-formula-mark"), false);
+  assert.equal(firstFormula.hasAttribute("data-region-id"), false);
+  assert.equal(firstFormula.hasAttribute("data-region-ids"), false);
+  assert.equal(firstFormula.hasAttribute("data-region-tones"), false);
+  assert.equal([...firstFormula.classList].some((name) => /^tone-\d+$/.test(name)), false);
+  assert.equal(secondFormula.dataset.regionId, "a");
+  assert.deepEqual(formulaOwnerIds(secondFormula), ["a"]);
+  assert.equal(secondFormula.classList.contains("tone-4"), true);
+  assert.equal(secondFormula.querySelectorAll(".theory-region-mark").length, 0);
+});

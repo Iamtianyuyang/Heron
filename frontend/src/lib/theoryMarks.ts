@@ -202,7 +202,9 @@ export function applyRegionMarks(
         if (!region) {
           continue;
         }
-        if (previous && previous.get(ownerId) !== signature(region)) {
+        // Keep a decoration only when the last applied signature still
+        // matches; an untracked container is re-resolved from its quotes.
+        if (!previous || previous.get(ownerId) !== signature(region)) {
           continue;
         }
         survivors.set(ownerId, region.tone);
