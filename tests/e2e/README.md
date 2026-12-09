@@ -163,3 +163,20 @@ reloading the document, because Vite re-optimizes dependencies and reloads it on
 its own; the post-save reopens wait for a settled document before reloading. A
 wait that never sees the start screen or the workspace fails with the page URL,
 `readyState`, Vite overlay presence, and visible text instead of retrying.
+
+## Isolated desktop launcher
+
+On Windows, `tests/e2e/run-desktop.ps1` seeds a disposable DDPM project under
+`tmp/dev/`, starts the desktop app with `tests/e2e/tauri.audit.conf.json` on Vite
+port 1477 and CDP port 9224, runs one scenario, and stops only the process tree
+it started. Pass `-KeepApp` to leave the window open for inspection.
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File tests/e2e/run-desktop.ps1 -Scenario tests/e2e/external-link.mjs
+```
+
+The external-link scenario serves `http://127.0.0.1:8765/clicked` locally, clicks
+the seeded `external-audit` link in the theory document, and requires the system
+browser, not the WebView, to make the request. The launcher sets
+`HERON_SEED_EXTERNAL_LINK=1` for that scenario; other scenarios seed the same
+project without the extra link.
