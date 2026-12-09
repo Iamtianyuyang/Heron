@@ -293,11 +293,12 @@ to exit, no `runner.py` process for that project to remain, the run row to be
 persisted as `canceled`, and both the project lock and pending project-run marker
 to be released. The scenario renders the native dialog by its window handle,
 not from the screen, and writes `HERON_E2E_SHOTS/close-dialog.png`. Every run
-also writes `HERON_E2E_SHOTS/close-dialog.json` with the result, the commit
-under test, and any failure reason — including an abort after the dialog
-appears, where it records `captureFailed: true`, `exited: null`, and `shot`
-naming the PNG if one was written. A capture failure alone writes no
-screenshot and stays separate from the close assertions.
+that reaches the harness also writes `HERON_E2E_SHOTS/close-dialog.json` with
+the result, the commit under test, and any failure reason — including an abort
+after the dialog appears, where it records `captureFailed: true` and the
+error, keeps `exited`/`runnerAfter` when they were already known, and names the
+PNG in `shot` if one was written. A capture failure alone writes no screenshot
+and stays separate from the close assertions.
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File tests/e2e/run-desktop.ps1 -Scenario tests/e2e/close-active-run.mjs
