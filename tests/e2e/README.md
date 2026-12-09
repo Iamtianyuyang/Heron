@@ -152,6 +152,14 @@ retries expire. `issue4-registry-reread.mjs` checks a failed reread stays open
 and actionable, a repaired reread closes cleanly with focus restored, and a
 subsequent colour write succeeds.
 
+To verify issue #16, open a disposable project with eight saved regions and
+`links: []`, plus a long-enough code file. Set `HERON_ISSUE16_PROJECT` to the
+project and `HERON_ISSUE16_BASE` to a copy of that registry. The scenario
+selects code lines, opens the candidate menu, appends a region outside Heron,
+and requires the first notice to stay visible inside the candidate surface, the
+first write to preserve the external region and leave links empty, and the
+immediate second click to save with the refreshed hash at 1440×900 and 960×640.
+
 A plain browser page without Tauri IPC is not valid evidence. Unit, SSR, and jsdom tests supplement this check; they do not replace it.
 
 To verify Monaco's shipped DOMPurify path, open a project with a text file in
