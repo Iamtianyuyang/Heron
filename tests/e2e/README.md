@@ -225,6 +225,7 @@ To verify region-frame linkage, open the isolated app and run:
 
 ```powershell
 $env:HERON_E2E_ISOLATED = '1'
+$env:HERON_DATA_DIR = '<isolated-data>'   # or set HERON_FRAME_PROJECT
 $env:CDP_URL = 'http://127.0.0.1:9224'
 $env:HERON_E2E_SHOTS = 'tmp/dev/region-frames'
 node tests/e2e/run.mjs tests/e2e/region-frames.mjs
@@ -241,6 +242,12 @@ picker that relocates the reader; a stale link stays dashed without a code frame
 or connector segment; and frames plus connector remain at 960. It writes
 screenshots and `region-frames.json` to `HERON_E2E_SHOTS` and fails on any
 console error.
+
+`tests/e2e/capture-workspace.mjs` records the start screen and the split
+workspace at 1440 and 960 for visual review. It uses the same isolated instance
+and writes `<prefix>-start/workspace/regions/links-<width>.png` under
+`HERON_E2E_SHOTS`; set `HERON_VISUAL_PREFIX` to label a run and
+`HERON_SEED_FRAMES=1` to install the shared region and link fixture first.
 
 A plain browser page without Tauri IPC is not valid evidence. Unit, SSR, and jsdom tests supplement this check; they do not replace it.
 
