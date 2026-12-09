@@ -53,9 +53,9 @@ contrast; menus, dialogs, and floating chips use `--shadow-popover` or
   `Noto Sans SC`, and the system sans stack.
 - Code, paths, and measurements: `JetBrains Mono`, `Consolas`,
   `SFMono-Regular`, `Cascadia Mono`, `Courier New`.
-- Start heading 28px/600; primary navigation 13px; body and tree rows 14px;
-  panel labels, secondary controls, and counts are at least 11px; file and
-  Dockview tabs are 12.5px; Monaco code
+- Start heading 28px/600; primary navigation 13px; body 14px; tree and
+  explorer rows 13px; panel labels, secondary controls, and counts are at least
+  11px; file and Dockview tabs are 12.5px; Monaco code
   13px/22px; the docs reader 14.5px/1.75 with an 800px reading cap; other
   Markdown surfaces keep 13.5px/1.7.
 - The references keep large display at weight 400. In the workbench, short
@@ -65,8 +65,8 @@ contrast; menus, dialogs, and floating chips use `--shadow-popover` or
 ## Layout
 
 - Global top bar 54px; workspace dock fills the middle; status bar 26px.
-  Primary panel tabs/toolbars and the Agent control header use a shared 32px
-  height; secondary source/theory path rows use 30px.
+  Primary panel toolbars use a shared 36px height, the Agent control header
+  34px, tab strips 32px, and secondary source/theory path rows 30px.
 - The first layer is always the global top bar: Heron mark, project switcher,
   centered primary navigation (**工作区 / 算法 / 实验**), Git state when
   space allows, navigation toggle, global search, Coding Agent toggle, settings.
