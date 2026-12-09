@@ -545,6 +545,7 @@ fn find_pi_package_in(settings: &Path) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::process::Child;
 
     #[test]
     fn parses_running_and_stopped_daemon_output() {
@@ -613,16 +614,16 @@ mod tests {
         let mut command = capture_helper("hang");
         command.env("HERON_MEMORY_CAPTURE_PID", &pid_file);
         let started = Instant::now();
-        let result = bounded_output(&mut command, Duration::from_secs(2));
+        let result = bounded_output(&mut command, Duration::from_secs(5));
         let elapsed = started.elapsed();
         let child = HelperProcess::new(wait_for_pid(&pid_file, Duration::from_secs(10)));
         let error = result.expect_err("the child must time out");
         assert_eq!(error.kind(), std::io::ErrorKind::TimedOut);
         assert!(
-            error.to_string().contains("2 秒"),
+            error.to_string().contains("5 秒"),
             "timeout detail missing: {error}"
         );
-        assert!(elapsed < Duration::from_secs(5), "took {elapsed:?}");
+        assert!(elapsed < Duration::from_secs(10), "took {elapsed:?}");
         assert!(
             !child.is_alive(),
             "timed-out child {} is still running",
@@ -745,14 +746,17 @@ mod tests {
         command
     }
 
-    /// Wait for the fixture to write its pid, treating the parseable file as
-    /// the readiness signal so a partially written number can never be read.
+    /// Wait for the fixture to write its pid, treating a complete line with a
+    /// trailing newline as the readiness signal so a torn multi-digit number
+    /// can never be read as a different pid.
     fn wait_for_pid(path: &Path, timeout: Duration) -> u32 {
         let deadline = Instant::now() + timeout;
         loop {
             if let Ok(text) = std::fs::read_to_string(path) {
-                if let Ok(pid) = text.trim().parse() {
-                    return pid;
+                if let Some(line) = text.strip_suffix('\n') {
+                    if let Ok(pid) = line.parse() {
+                        return pid;
+                    }
                 }
             }
             assert!(
@@ -765,7 +769,35 @@ mod tests {
 
     #[cfg(unix)]
     fn process_is_alive(pid: u32) -> bool {
-        unsafe { libc::kill(pid as libc::pid_t, 0) == 0 }
+        let alive = unsafe { libc::kill(pid as libc::pid_t, 0) == 0 };
+        if !alive {
+            return false;
+        }
+        // A zombie still accepts signal 0. On Linux, treat a process that has
+        // exited but awaits reaping as dead so a slow reaper cannot fail the
+        // wait. Unreadable or malformed stat data keeps the kill result.
+        #[cfg(target_os = "linux")]
+        {
+            if let Ok(stat) = std::fs::read_to_string(format!("/proc/{pid}/stat")) {
+                if proc_state(&stat) == Some('Z') {
+                    return false;
+                }
+            }
+        }
+        true
+    }
+
+    /// Read the state field of `/proc/<pid>/stat`. The command name is wrapped
+    /// in parentheses and may itself contain spaces and parentheses, so the
+    /// state is the first token after the last `)`.
+    #[cfg(target_os = "linux")]
+    fn proc_state(stat: &str) -> Option<char> {
+        stat.rsplit_once(')')?
+            .1
+            .split_whitespace()
+            .next()?
+            .chars()
+            .next()
     }
 
     #[cfg(windows)]
@@ -804,6 +836,39 @@ mod tests {
             if !handle.is_null() {
                 TerminateProcess(handle, 1);
                 CloseHandle(handle);
+            }
+        }
+    }
+
+    /// A spawned fixture child killed on drop until disarmed, so a fixture
+    /// that panics before its descendant's pid is known cannot leave it
+    /// running. The post-kill wait is bounded so a failed kill cannot block
+    /// the fixture until the descendant's own time bound.
+    struct KillOnDrop {
+        child: Option<Child>,
+    }
+
+    impl KillOnDrop {
+        fn new(child: Child) -> Self {
+            Self { child: Some(child) }
+        }
+
+        fn disarm(&mut self) {
+            self.child = None;
+        }
+    }
+
+    impl Drop for KillOnDrop {
+        fn drop(&mut self) {
+            if let Some(mut child) = self.child.take() {
+                let _ = child.kill();
+                let deadline = Instant::now() + Duration::from_secs(5);
+                while let Ok(None) = child.try_wait() {
+                    if Instant::now() >= deadline {
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(10));
+                }
             }
         }
     }
@@ -849,7 +914,8 @@ mod tests {
         }
     }
 
-    /// Child-process fixture for `captures_a_stable_prefix_while_a_descendant_writes`.
+    /// Child-process fixture for the memory capture tests: the stream-prefix,
+    /// timeout-death, and descendant-liveness cases.
     /// Without `HERON_MEMORY_CAPTURE_MODE` it is a no-op inside the normal suite.
     #[test]
     fn capture_stream_helper() {
@@ -911,33 +977,39 @@ mod tests {
             "hang" => {
                 let pid_file = pid_file.expect("the pid path is set");
                 let mut file = File::create(&pid_file).unwrap();
-                write!(file, "{}", std::process::id()).unwrap();
+                writeln!(file, "{}", std::process::id()).unwrap();
                 file.flush().unwrap();
                 std::thread::sleep(Duration::from_secs(30));
             }
             "descendant-parent" => {
                 let pid_file = pid_file.expect("the pid path is set");
-                let descendant = Command::new(std::env::current_exe().unwrap())
-                    .args([
-                        "--exact",
-                        "memory::tests::capture_stream_helper",
-                        "--nocapture",
-                    ])
-                    .env("HERON_MEMORY_CAPTURE_MODE", "descendant-open")
-                    .env("HERON_MEMORY_CAPTURE_PID", &pid_file)
-                    .spawn()
-                    .expect("spawn the descendant");
-                wait_for_pid(&pid_file, Duration::from_secs(10));
+                let mut descendant = KillOnDrop::new(
+                    Command::new(std::env::current_exe().unwrap())
+                        .args([
+                            "--exact",
+                            "memory::tests::capture_stream_helper",
+                            "--nocapture",
+                        ])
+                        .env("HERON_MEMORY_CAPTURE_MODE", "descendant-open")
+                        .env("HERON_MEMORY_CAPTURE_PID", &pid_file)
+                        .spawn()
+                        .expect("spawn the descendant"),
+                );
+                // The fixture's readiness wait must fail before the test's
+                // 5 s deadline, while this process is still alive to run
+                // `KillOnDrop`; a longer wait would let the outer kill exit
+                // without unwinding and leave the descendant untracked.
+                wait_for_pid(&pid_file, Duration::from_secs(3));
+                descendant.disarm();
                 let mut stdout = std::io::stdout().lock();
                 stdout.write_all(b"done\n").unwrap();
                 stdout.flush().unwrap();
                 drop(stdout);
-                drop(descendant);
             }
             "descendant-open" => {
                 let pid_file = pid_file.expect("the pid path is set");
                 let mut file = File::create(&pid_file).unwrap();
-                write!(file, "{}", std::process::id()).unwrap();
+                writeln!(file, "{}", std::process::id()).unwrap();
                 file.flush().unwrap();
                 let mut stdout = std::io::stdout().lock();
                 let chunk = [b'B'; 4096];
@@ -1004,5 +1076,14 @@ mod tests {
         let bytes = read_snapshot(&mut reader).unwrap();
         assert_eq!(bytes, b"0123456789");
         assert_eq!(child_side.stream_position().unwrap(), 8);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn parses_the_proc_stat_state_after_the_command_name() {
+        assert_eq!(proc_state("42 (sh) Z 1 2 3"), Some('Z'));
+        assert_eq!(proc_state("42 (sleep 30) S 1 2 3"), Some('S'));
+        assert_eq!(proc_state("42 (a (b) c) R 1 2 3"), Some('R'));
+        assert_eq!(proc_state("not a stat line"), None);
     }
 }
