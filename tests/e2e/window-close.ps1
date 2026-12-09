@@ -29,6 +29,8 @@ $buttonNames = @()
 $clickedBy = $null
 $captureFailureReason = $null
 $captured = $false
+$exited = $null
+$after = $null
 $script:RecordWritten = $false
 
 # Every outcome after this point writes one close-dialog.json. Errors that
@@ -47,9 +49,9 @@ trap {
       shot                   = if ($captured) { $Shot } else { $null }
       captureFailed          = $true
       captureFailureReason   = $reason
-      exited                 = $null
+      exited                 = $exited
       runnerBefore           = @($before).Count
-      runnerAfter            = $null
+      runnerAfter            = if ($null -eq $after) { $null } else { @($after).Count }
     }) -RecordPath $RecordPath
     $script:RecordWritten = $true
   }
@@ -60,6 +62,9 @@ Add-Type -AssemblyName UIAutomationClient
 Add-Type -AssemblyName UIAutomationTypes
 Add-Type -AssemblyName System.Drawing
 . (Join-Path $PSScriptRoot "window-close-render.ps1")
+if (-not (Get-Command Test-RenderedDialog -ErrorAction SilentlyContinue)) {
+  throw "window-close-render.ps1 did not define Test-RenderedDialog."
+}
 
 Add-Type @"
 using System;
@@ -286,8 +291,10 @@ try {
       $buttonNames += $element.Current.Name
       if ($element.Current.Name -eq "取消并退出") {
         $invoke = $element.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)
-        $invoke.Invoke()
+        # Treat the click as delivered before invoking: a throw from a dialog
+        # being destroyed must not send a second click through the TaskDialog.
         $clickedBy = "uia"
+        $invoke.Invoke()
       }
     }
   }

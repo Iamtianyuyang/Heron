@@ -38,6 +38,20 @@ test(
       const lines = stdout.trim().split(/\r?\n/).filter(Boolean);
       assert.equal(lines.length, 1, `expected one JSON line, got: ${lines.join(" | ")}`);
       const result = JSON.parse(lines[0]);
+      assert.deepEqual(Object.keys(result).sort(), [
+        "buttons",
+        "buttonsIncludeRunLabel",
+        "captureFailed",
+        "captureFailureReason",
+        "clickedBy",
+        "commit",
+        "dialogSeen",
+        "exited",
+        "messageSeen",
+        "runnerAfter",
+        "runnerBefore",
+        "shot",
+      ]);
       assert.equal(result.dialogSeen, false);
       assert.equal(result.messageSeen, false);
       assert.deepEqual(result.buttons, []);
