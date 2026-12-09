@@ -465,13 +465,15 @@ fn spawn_worker(
                 parameters,
             },
             plugin_root: root,
-            output_dir: run_dir,
+            output_dir: run_dir.clone(),
             python,
             cancel,
             require_cleanup: true,
         });
         cleanup.confirmed = outcome.cleanup_confirmed;
-        persist(&db, &worker_run, &checks, &outcome);
+        if let Err(error) = persist(&db, &run_dir, &worker_run, &checks, &outcome) {
+            eprintln!("project run {worker_run}: {error}");
+        }
     });
     Ok(())
 }
