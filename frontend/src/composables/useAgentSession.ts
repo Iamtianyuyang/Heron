@@ -1,4 +1,11 @@
-import { computed, reactive, watch, type ComputedRef, type InjectionKey } from "vue";
+import {
+  computed,
+  reactive,
+  shallowRef,
+  watch,
+  type ComputedRef,
+  type InjectionKey,
+} from "vue";
 import { errorMessage } from "../lib/errors";
 import { basename } from "../lib/files";
 import type {
@@ -53,6 +60,7 @@ export interface AgentSessionState {
   permission: PermissionRequest | null;
   permissionBusy: boolean;
   error: string | null;
+  historyWarning: string | null;
   connected: boolean;
   sendFailed: boolean;
   settings: AppSettings | null;
@@ -84,6 +92,10 @@ export interface AgentSessionApi {
   respond(optionId: string): Promise<void>;
   clear(): void;
   dismissError(): void;
+  dismissHistoryWarning(): void;
+  canCopyHistoryRaw: ComputedRef<boolean>;
+  historyReplacementRequired: ComputedRef<boolean>;
+  copyHistoryRaw(): Promise<boolean>;
   openSettings(section?: AgentSettingsSection | Event): void;
   closeSettings(): void;
   saveSettings(
@@ -134,6 +146,10 @@ export const AGENT_RUNTIMES = Object.entries(RUNTIME_LABELS).map(
   ([id, label]) => ({ id, label }),
 );
 
+// Keep the newest contiguous messages that fit in the JSON budget (UTF-16
+// code units). If the newest alone does not fit, leave the prior save intact.
+export const AGENT_HISTORY_CHAR_BUDGET = 200_000;
+
 export function useAgentSession(
   bridge: Bridge,
   workspace: WorkspaceApi,
@@ -146,6 +162,7 @@ export function useAgentSession(
     permission: null,
     permissionBusy: false,
     error: null,
+    historyWarning: null,
     connected: false,
     sendFailed: false,
     settings: null,
@@ -173,7 +190,17 @@ export function useAgentSession(
   // state before the old view unmounts, and history must stay with its project.
   const sessionRoot = workspace.state.project?.root ?? "";
   const storageKey = `heron.agent.history.v1:${sessionRoot || "project"}`;
-
+  const backupKey = `heron.agent.history.backup.v1:${sessionRoot || "project"}`;
+  let historyWarningKind: "load" | "save" | "trim" | null = null;
+  let historyWriteBlocked = false;
+  let historyTrimWarned = false;
+  let savedHistory = "[]";
+  const historyRaw = shallowRef<string | null>(null);
+  const historyRawCopied = shallowRef(false);
+  const canCopyHistoryRaw = computed(() => historyRaw.value !== null);
+  const historyReplacementRequired = computed(
+    () => historyRaw.value !== null && !historyRawCopied.value,
+  );
   const configured = computed(() => Boolean(state.settings?.agentProgram));
   const label = computed(() =>
     state.settings?.agentProgram
@@ -205,25 +232,181 @@ export function useAgentSession(
     };
   });
 
-  function loadHistory() {
+  function setHistoryWarning(
+    kind: "load" | "save" | "trim",
+    text: string,
+  ) {
+    historyWarningKind = kind;
+    state.historyWarning = text;
+  }
+
+  function backupUnreadableHistory(raw: string): boolean {
     try {
-      const raw = window.localStorage.getItem(storageKey);
-      if (!raw) {
-        return;
+      const storage = window.localStorage;
+      const existing = storage.getItem(backupKey);
+      if (existing !== null) {
+        return existing === raw;
       }
-      const messages = restoreMessages(JSON.parse(raw));
-      state.messages = messages;
-      nextId = messages.reduce((max, message) => Math.max(max, message.id), 0) + 1;
+      storage.setItem(backupKey, raw);
+      return true;
     } catch {
-      state.messages = [];
+      return false;
     }
   }
 
-  function saveHistory() {
+  function reportUnreadableHistory(raw: string, reason: string) {
+    const backedUp = backupUnreadableHistory(raw);
+    historyWriteBlocked = !backedUp;
+    historyRaw.value = backedUp ? null : raw;
+    setHistoryWarning(
+      "load",
+      backedUp
+        ? `${reason}。原始内容已备份到 ${backupKey}。`
+        : `${reason}。无法备份原始内容，历史保存已暂停。复制成功后关闭提示，即可恢复保存。`,
+    );
+  }
+
+  function restoreHistory(messages: AgentMessage[]) {
+    state.messages = messages;
+    nextId = messages.reduce((max, message) => Math.max(max, message.id), 0) + 1;
+  }
+
+  function loadHistory() {
+    let raw: string | null = null;
     try {
-      window.localStorage.setItem(storageKey, JSON.stringify(state.messages));
+      raw = window.localStorage.getItem(storageKey);
+    } catch (cause) {
+      historyWriteBlocked = true;
+      setHistoryWarning(
+        "load",
+        `无法读取本地 Agent 历史记录：${errorMessage(cause)}。当前对话仍可使用，本次打开项目期间将暂停保存历史记录。`,
+      );
+      return;
+    }
+    if (raw === null) {
+      return;
+    }
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(raw);
     } catch {
-      // A full local-storage quota must not break the conversation.
+      reportUnreadableHistory(raw, "本地 Agent 历史记录不是有效的 JSON");
+      return;
+    }
+    if (!Array.isArray(parsed)) {
+      reportUnreadableHistory(raw, "本地 Agent 历史记录不是消息列表");
+      return;
+    }
+    const messages = restoreMessages(parsed);
+    if (parsed.length > 0 && messages.length === 0) {
+      reportUnreadableHistory(raw, "本地 Agent 历史记录中没有可恢复的消息");
+      return;
+    }
+    restoreHistory(messages);
+    savedHistory = raw;
+    if (messages.length < parsed.length) {
+      reportUnreadableHistory(raw, `本地 Agent 历史记录有 ${parsed.length - messages.length} 条无法恢复，已跳过`);
+    }
+  }
+
+  function serializeHistory(messages: AgentMessage[]): { text: string; kept: number } | null {
+    const parts: string[] = [];
+    let chars = 2; // "[]"
+    // Stop at the first message that does not fit, keeping the newest suffix.
+    for (let index = messages.length - 1; index >= 0; index -= 1) {
+      const json = JSON.stringify(messages[index]);
+      const size = json.length + (parts.length > 0 ? 1 : 0); // comma
+      if (chars + size > AGENT_HISTORY_CHAR_BUDGET) {
+        if (parts.length === 0) {
+          return null;
+        }
+        break;
+      }
+      chars += size;
+      parts.push(json);
+    }
+    parts.reverse();
+    return { text: `[${parts.join(",")}]`, kept: parts.length };
+  }
+
+  function saveHistory() {
+    if (historyWriteBlocked) {
+      return;
+    }
+    let serialized: ReturnType<typeof serializeHistory>;
+    try {
+      serialized = serializeHistory(state.messages);
+    } catch (cause) {
+      setHistoryWarning(
+        "save",
+        `Agent 历史记录无法保存：${errorMessage(cause)}。对话仍在当前窗口中继续，但重新打开项目后可能丢失。`,
+      );
+      return;
+    }
+    if (serialized === null) {
+      setHistoryWarning(
+        "save",
+        `最新一条消息超过本地历史记录的 ${AGENT_HISTORY_CHAR_BUDGET.toLocaleString("zh-CN")} 字符上限，本次未更新历史。已保存的记录保持原样，最新消息仍可在当前窗口查看。`,
+      );
+      return;
+    }
+    if (serialized.text !== savedHistory) {
+      try {
+        window.localStorage.setItem(storageKey, serialized.text);
+      } catch (cause) {
+        setHistoryWarning(
+          "save",
+          `Agent 历史记录保存失败：${errorMessage(cause)}。对话仍在当前窗口中继续，但重新打开项目后可能丢失。`,
+        );
+        return;
+      }
+      savedHistory = serialized.text;
+    }
+    if (historyWarningKind === "save") {
+      historyWarningKind = null;
+      state.historyWarning = null;
+    }
+    const dropped = state.messages.length - serialized.kept;
+    if (dropped > 0 && !historyTrimWarned) {
+      historyTrimWarned = true;
+      setHistoryWarning(
+        "trim",
+        `本地历史保存有大小上限，已只保留最近 ${serialized.kept} 条消息；更早的对话仍保留在当前窗口中，但重新打开项目后不再显示。`,
+      );
+    }
+  }
+
+  function dismissHistoryWarning() {
+    if (historyReplacementRequired.value) {
+      return;
+    }
+    historyWarningKind = null;
+    state.historyWarning = null;
+    if (historyRawCopied.value) {
+      historyWriteBlocked = false;
+      historyRaw.value = null;
+      historyRawCopied.value = false;
+      if (state.messages.length > 0) {
+        saveHistory();
+      }
+    }
+  }
+
+  async function copyHistoryRaw(): Promise<boolean> {
+    if (historyRaw.value === null) {
+      return false;
+    }
+    try {
+      if (bridge.copyText) {
+        await bridge.copyText(historyRaw.value);
+      } else {
+        await navigator.clipboard.writeText(historyRaw.value);
+      }
+      historyRawCopied.value = true;
+      return true;
+    } catch {
+      historyRawCopied.value = false;
+      return false;
     }
   }
 
@@ -475,6 +658,10 @@ export function useAgentSession(
     if (!bridge.applyAgentChange) throw new Error("当前环境不支持应用 Agent 修改");
     const result = await bridge.applyAgentChange(root, change.path, change.oldText, change.newText);
     change.applied = true;
+    // The applied flag is the one message-content mutation after a turn is
+    // stored, so persist it explicitly; the history watcher only follows
+    // message count and ids.
+    saveHistory();
     if (workspace.state.project?.root !== root) {
       throw new Error("已写入原项目，但项目已切换，未刷新当前工作区");
     }
@@ -513,6 +700,11 @@ export function useAgentSession(
     state.permission = null;
     state.error = null;
     state.sendFailed = false;
+    if (historyWarningKind === "trim") {
+      historyWarningKind = null;
+      state.historyWarning = null;
+    }
+    historyTrimWarned = false;
     saveHistory();
     void bridge.resetAgentSession?.().catch((cause) => {
       state.error = errorMessage(cause);
@@ -585,7 +777,17 @@ export function useAgentSession(
   loadHistory();
   void loadSettings();
   void loadCapabilities();
-  watch(() => state.messages, saveHistory, { deep: true });
+  // Message content is immutable after it is appended, except for a change's
+  // applied flag, which saves explicitly in applyAgentFileChange. Every other
+  // persistence-relevant mutation appends, clears, or restores messages and
+  // changes this key, so the transcript is not re-serialized per token.
+  watch(
+    () =>
+      `${state.messages.length}:${state.messages[0]?.id ?? 0}:${
+        state.messages[state.messages.length - 1]?.id ?? 0
+      }`,
+    saveHistory,
+  );
 
   return {
     state,
@@ -598,6 +800,10 @@ export function useAgentSession(
     respond,
     clear,
     dismissError,
+    dismissHistoryWarning,
+    canCopyHistoryRaw,
+    historyReplacementRequired,
+    copyHistoryRaw,
     openSettings,
     closeSettings,
     saveSettings,

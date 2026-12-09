@@ -21,7 +21,7 @@ const applyChange = computed(() =>
 const openAgentFile = computed(() =>
   sessionRootMatches.value ? workspace.selectCode : undefined,
 );
-const { state, configured, runtimeLabel, context } = agent;
+const { state, configured, runtimeLabel, context, canCopyHistoryRaw, historyReplacementRequired } = agent;
 
 const reasoningLabel = computed(() => {
   const settings = state.settings;
@@ -152,6 +152,19 @@ function hidePanel() {
   emit("hide");
 }
 
+const historyCopy = ref<"idle" | "copied" | "failed">("idle");
+
+async function copyHistoryRaw() {
+  historyCopy.value = (await agent.copyHistoryRaw()) ? "copied" : "failed";
+}
+
+watch(
+  () => state.historyWarning,
+  () => {
+    historyCopy.value = "idle";
+  },
+);
+
 watch(
   () => state.permission?.id,
   (id) => {
@@ -221,6 +234,29 @@ watch(
     </header>
 
     <AgentContextBar :context="context" />
+
+    <div v-if="state.historyWarning" class="agent-history-warning" role="alert">
+      <p>{{ state.historyWarning }}</p>
+      <div class="agent-history-warning-actions">
+        <button
+          v-if="canCopyHistoryRaw"
+          class="secondary-button is-small"
+          type="button"
+          :disabled="historyCopy === 'copied'"
+          @click="copyHistoryRaw"
+        >
+          {{ historyCopy === "copied" ? "已复制" : historyCopy === "failed" ? "复制失败" : "复制原始内容" }}
+        </button>
+        <button
+          v-if="!historyReplacementRequired"
+          class="secondary-button is-small"
+          type="button"
+          @click="agent.dismissHistoryWarning"
+        >
+          关闭
+        </button>
+      </div>
+    </div>
 
     <div class="agent-chat">
       <AgentConversation ref="conversation">
@@ -432,6 +468,38 @@ watch(
   min-height: 0;
   display: flex;
   background: var(--canvas);
+}
+
+.agent-history-warning {
+  flex: none;
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 8px 8px 0;
+  padding: 7px 8px;
+  border: 1px solid #ecd7d2;
+  border-radius: 8px;
+  background: var(--danger-soft);
+}
+
+.agent-history-warning p {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  color: var(--danger);
+  font-size: 10.5px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.agent-history-warning .secondary-button {
+  flex: none;
+}
+
+.agent-history-warning-actions {
+  flex: none;
+  display: flex;
+  gap: 6px;
 }
 
 .agent-empty {
