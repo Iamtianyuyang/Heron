@@ -293,6 +293,7 @@ function catalogInputs(): string {
 }
 
 async function loadModels() {
+  if (runtimeSettingsLoading.value) return;
   const request = ++catalogRequest;
   const target = [runtime.value, program.value, argsList(), model.value.trim() || null] as const;
   await agent.refreshCatalog(...target);
@@ -321,7 +322,7 @@ async function loadModels() {
   reconcileReasoning();
 }
 
-async function loadRuntimeSettings(target: string) {
+async function loadRuntimeSettings(target: string, detectedProgram?: string) {
   const request = ++runtimeSettingsRequest;
   runtimeSettingsLoading.value = true;
   try {
@@ -332,9 +333,9 @@ async function loadRuntimeSettings(target: string) {
       return;
     }
     runtimeSettingsError.value = "";
-    program.value = saved?.program ?? "";
-    args.value = saved?.args.join("\n") ?? "";
-    model.value = saved?.model ?? "";
+    program.value = detectedProgram ?? saved.program ?? "";
+    args.value = detectedProgram ? "" : saved.args.join("\n");
+    model.value = detectedProgram ? "" : saved.model ?? "";
     reasoning.value = saved?.reasoning ?? "";
     configValues.value = {};
     configTouched.value = {};
@@ -353,27 +354,32 @@ async function loadRuntimeSettings(target: string) {
   if (request === runtimeSettingsRequest && runtime.value === target) void loadModels();
 }
 
-function onRuntimeChange(event: Event) {
+function switchRuntime(target: string, detectedProgram?: string) {
   userEdited.value = true;
-  runtime.value = (event.target as HTMLSelectElement).value;
+  runtime.value = target;
   probeResult.value = null;
   modelQuery.value = "";
   reasoningMessage.value = "";
   catalogRequest++;
   agent.clearModels();
-  void loadRuntimeSettings(runtime.value);
+  void loadRuntimeSettings(target, detectedProgram);
+}
+
+function onRuntimeChange(event: Event) {
+  switchRuntime((event.target as HTMLSelectElement).value);
 }
 
 function fillAgent(item: LocalAgent) {
+  const detected = RUNTIME_BY_AGENT[item.id];
+  if (detected && runtime.value !== detected) {
+    switchRuntime(detected, item.path);
+    return;
+  }
   userEdited.value = true;
   program.value = item.path;
   args.value = "";
   model.value = "";
   probeResult.value = null;
-  const detected = RUNTIME_BY_AGENT[item.id];
-  if (detected) {
-    runtime.value = detected;
-  }
   void nextTick(() => loadModels());
 }
 
@@ -571,18 +577,10 @@ watch(
     const opened = !previous?.[0];
     const sectionChanged = requestedSection !== previous?.[2];
     const firstSettings = settings !== null && !settingsApplied;
-    if (!opened && !sectionChanged && !firstSettings) return;
-    if (opened) {
-      userEdited.value = false;
-      section.value = requestedSection;
-    }
-    if (sectionChanged) {
-      section.value = requestedSection;
-    }
+    if (opened || sectionChanged) section.value = requestedSection;
+    if (!opened && !firstSettings) return;
     if (firstSettings) {
       settingsApplied = true;
-      // A late first settings read must not overwrite the runtime or fields
-      // the user already changed in this open.
       if (userEdited.value) return;
     }
     probeResult.value = null;
@@ -601,7 +599,7 @@ watch(
 <template>
   <Teleport to="body">
     <div class="agent-settings-backdrop" @click.self="agent.closeSettings">
-      <section ref="dialog" class="agent-settings" role="dialog" aria-modal="true" aria-labelledby="agent-settings-title" tabindex="-1" @input="userEdited = true" @change="userEdited = true">
+      <section ref="dialog" class="agent-settings" role="dialog" aria-modal="true" aria-labelledby="agent-settings-title" tabindex="-1">
         <header class="agent-settings-head">
           <h2 id="agent-settings-title">Coding Agent 设置</h2>
           <button class="icon-button" type="button" aria-label="关闭 Agent 设置" title="关闭" @click="agent.closeSettings">
@@ -654,6 +652,8 @@ watch(
                 type="text"
                 spellcheck="false"
                 placeholder="可执行文件或解释器路径"
+                :disabled="runtimeSettingsLoading"
+                @input="userEdited = true"
                 @change="loadModels()"
               />
             </label>
@@ -664,6 +664,8 @@ watch(
                 rows="3"
                 spellcheck="false"
                 placeholder="每行一个参数"
+                :disabled="runtimeSettingsLoading"
+                @input="userEdited = true"
                 @change="loadModels()"
               />
               <p v-if="runtimeFlags" class="agent-settings-help">
@@ -697,6 +699,7 @@ watch(
                 class="detected-agent"
                 type="button"
                 :title="item.path"
+                :disabled="runtimeSettingsLoading"
                 @click="fillAgent(item)"
               >
                 <span class="detected-name">{{ item.name }}</span>
@@ -712,7 +715,7 @@ watch(
               <button
                 class="secondary-button is-small"
                 type="button"
-                :disabled="state.agentModelsLoading || !program.trim()"
+                :disabled="runtimeSettingsLoading || state.agentModelsLoading || !program.trim()"
                 data-refresh-models
                 @click="loadModels()"
               >
@@ -765,6 +768,7 @@ watch(
                 class="model-option"
                 type="button"
                 role="option"
+                :disabled="runtimeSettingsLoading"
                 :aria-selected="model ? item.id === model : item.current"
                 :data-selected="(model ? item.id === model : item.current) ? 'true' : null"
                 @click="chooseModel(item.id, item.current)"
@@ -827,7 +831,7 @@ watch(
               </p>
               <label v-else class="settings-field" data-reasoning-state="ready">
                 <span>思考强度</span>
-                <select v-model="reasoning" :disabled="runtimeSettingsLoading || state.agentCatalogLoading" @change="reasoningMessage = ''">
+                <select v-model="reasoning" :disabled="runtimeSettingsLoading || state.agentCatalogLoading" @change="userEdited = true; reasoningMessage = ''">
                   <option value="">运行时默认</option>
                   <option
                     v-for="item in reasoningValues"
@@ -863,6 +867,8 @@ watch(
                 type="text"
                 spellcheck="false"
                 placeholder="留空使用 Agent 默认模型"
+                :disabled="runtimeSettingsLoading"
+                @input="userEdited = true"
                 @change="loadModels()"
               />
             </label>
@@ -876,7 +882,8 @@ watch(
                 <span>{{ option.name }} <code>{{ option.id }}</code></span>
                 <select
                   v-model="configValues[option.id]"
-                  @change="configTouched[option.id] = true"
+                  :disabled="runtimeSettingsLoading"
+                  @change="userEdited = true; configTouched[option.id] = true"
                 >
                   <option
                     v-for="value in option.values"

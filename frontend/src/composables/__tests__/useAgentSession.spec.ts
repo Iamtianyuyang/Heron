@@ -86,8 +86,45 @@ function message(id: number, text = `message ${id}`): AgentMessage {
   };
 }
 
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>(done => { resolve = done; });
+  return { promise, resolve };
+}
+
 afterEach(() => {
   vi.unstubAllGlobals();
+});
+
+it("keeps the draft runtime read independent of the startup settings read", async () => {
+  const bridge = makeBridge();
+  const startupSettings = await bridge.getSettings();
+  const startup = deferred<typeof startupSettings>();
+  const draft = deferred<Awaited<ReturnType<Bridge["getAgentSettings"]>>>();
+  bridge.getSettings = () => startup.promise;
+  bridge.getAgentSettings = vi.fn((runtime: string) => runtime === "opencode"
+    ? draft.promise
+    : Promise.resolve({ runtime, program: "saved.exe", args: [], model: null, reasoning: null, config: [] }));
+  const agent = useAgentSession(bridge, makeWorkspace());
+  const draftRead = agent.loadRuntimeSettings("opencode");
+  startup.resolve({ ...startupSettings, agentRuntime: "codex" });
+  await nextTick();
+  const draftSettings = { runtime: "opencode", program: "draft.exe", args: [], model: null, reasoning: null, config: [] };
+  draft.resolve(draftSettings);
+
+  expect(await draftRead).toEqual(draftSettings);
+  expect(agent.state.runtimeSettings?.runtime).toBe("codex");
+});
+
+it("reports a startup runtime settings read that fails", async () => {
+  const bridge = makeBridge();
+  const startup = { ...(await bridge.getSettings()), agentRuntime: "codex" };
+  bridge.getSettings = async () => startup;
+  bridge.getAgentSettings = vi.fn().mockRejectedValue(new Error("read failed"));
+  const agent = useAgentSession(bridge, makeWorkspace());
+
+  await vi.waitFor(() => expect(agent.state.error).toBe("无法读取当前运行时的已保存设置。"));
+  expect(agent.state.runtimeSettings).toBeNull();
 });
 
 describe("agent history persistence", () => {

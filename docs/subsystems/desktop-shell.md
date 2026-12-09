@@ -30,18 +30,18 @@ Assemble backend state, register Tauri commands, resolve data and plugin directo
 
 ## Close and shutdown
 
-- The window close button keeps the window open and asks for confirmation while a run or Agent session is active. Keeping the work dismisses the prompt without canceling anything; canceling starts cleanup on a blocking worker. Closing an idle window proceeds without a prompt.
+- The window close button keeps the window open and asks for confirmation while a run, Agent session, or model-catalog discovery is active. Keeping the work dismisses the prompt without canceling anything; canceling starts cleanup on a blocking worker. Closing an idle window proceeds without a prompt.
 - The native confirmation dialog is shown from the Rust window-close handler. Both choices and the cleanup run on a blocking worker, so the window and async runtime stay responsive.
-- One close attempt covers the prompt and the cleanup. New run starts, Agent sessions, and project transitions are refused during the attempt, and the worker waits up to 15 seconds for the cancellation registry, the active project run, and the active Agent session to clear without holding a mutex across that wait.
+- One close attempt covers the prompt and the cleanup. New run starts, Agent sessions, catalog probes, and project transitions are refused during the attempt, and the worker waits up to 15 seconds for the cancellation registry, the active project run, the active Agent session, and the catalog-probe registry to clear without holding a mutex across that wait.
 - Tauri 2.12.5 delivers `RunEvent::ExitRequested` before committing a normal application exit. Heron calls `prevent_exit` while cleanup is pending, then calls `AppHandle::exit` once the worker confirms cleanup and releases the project lock. The next exit request passes through, and `RunEvent::Exit` has no cleanup work.
 
 ## State and contracts
 
-- `AppState` owns the data directory, plugins root, config path, database, run gate, cancellation registry, active ACP session, permission broker, optional network service, the open project session with its write lock, the recent project list, and the close phase.
+- `AppState` owns the data directory, plugins root, config path, database, run gate, cancellation registry, active ACP session, permission broker, model-catalog probe registry, optional network service, the open project session with its write lock, the recent project list, and the close phase.
 - Settings and recent projects share `config.json`. Configuration writes are serialized and replace the whole file from the current in-memory state; a failed write leaves the in-memory state unchanged.
 - `CommandResult<T>` wraps a value or a `CommandError` with a message. Commands return errors rather than panicking on user input.
-- Long-lived services are process-wide: SQLite is opened once, the network sidecar is lazy, only one run executes at a time, and only one ACP session may be active.
-- The close phase refuses new run and Agent-session starts and project transitions while a close attempt is in progress. A failed attempt returns to idle, and the project lock stays held because the run's cleanup is not confirmed.
+- Long-lived services are process-wide: SQLite is opened once, the network sidecar is lazy, only one run executes at a time, and only one ACP session may be active; catalog probes may run concurrently with each other and with that session.
+- The close phase refuses new run and Agent-session starts, catalog probes, and project transitions while a close attempt is in progress. A failed attempt returns to idle, and the project lock stays held because the run's cleanup is not confirmed.
 
 ## Failure behavior
 
@@ -54,7 +54,7 @@ Assemble backend state, register Tauri commands, resolve data and plugin directo
 ## Verification
 
 - `cargo test -p heron-desktop` covers startup state, settings, command adapters, plugin commands, run commands, and agent commands.
-- The close regression test verifies that duplicate requests are rejected, an unconfirmed cleanup retains the lock even after the cancellation entry clears, and confirmed cleanup allows exit.
+- The close regression test verifies that duplicate requests are rejected, an unconfirmed cleanup retains the lock even after the cancellation entry clears, confirmed cleanup allows exit, and a model-catalog probe is canceled and awaited like a session.
 - Configuration and path changes should be checked against a temporary data directory, not the user's live data.
 - `cargo test --workspace` plus `cargo clippy --workspace --all-targets -- -D warnings` is the full backend check.
 

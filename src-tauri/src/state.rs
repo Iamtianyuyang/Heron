@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -409,6 +409,11 @@ pub struct AppState {
     pub(crate) cancel: Arc<Mutex<HashMap<String, Arc<AtomicBool>>>>,
     pub(crate) agent_cancel: Arc<Mutex<Option<Arc<AtomicBool>>>>,
     pub(crate) agent_permissions: Arc<Mutex<Option<heron_agent::PermissionBroker>>>,
+    /// Model-catalog discovery processes. Several may run at once (a dialog
+    /// load and a runtime switch), so this is a registry rather than the
+    /// single Agent session slot.
+    pub(crate) catalog_probes: Arc<Mutex<HashMap<u64, Arc<AtomicBool>>>>,
+    next_catalog_probe: AtomicU64,
     pub(crate) network: Arc<Mutex<Option<heron_network::NetworkService>>>,
     close: Mutex<ClosePhase>,
 }
@@ -513,6 +518,8 @@ impl AppState {
             cancel: Arc::new(Mutex::new(HashMap::new())),
             agent_cancel: Arc::new(Mutex::new(None)),
             agent_permissions: Arc::new(Mutex::new(None)),
+            catalog_probes: Arc::new(Mutex::new(HashMap::new())),
+            next_catalog_probe: AtomicU64::new(0),
             network: Arc::new(Mutex::new(None)),
             close: Mutex::default(),
         })
@@ -528,7 +535,41 @@ impl AppState {
                 .lock()
                 .map(|active| active.is_some())
                 .unwrap_or(true)
+            || self
+                .catalog_probes
+                .lock()
+                .map(|probes| !probes.is_empty())
+                .unwrap_or(true)
             || self.has_active_agents()
+    }
+
+    /// Register a model-catalog discovery process so close can cancel it and
+    /// wait for its process-tree cleanup. Call under `project_transition`
+    /// after `ensure_open_for_work`, matching Agent session registration.
+    pub(crate) fn begin_catalog_probe(&self, cancel: Arc<AtomicBool>) -> Result<u64, String> {
+        let id = self.next_catalog_probe.fetch_add(1, Ordering::Relaxed);
+        self.catalog_probes
+            .lock()
+            .map_err(|_| "catalog probe registry is poisoned".to_string())?
+            .insert(id, cancel);
+        Ok(id)
+    }
+
+    pub(crate) fn finish_catalog_probe(&self, id: u64) {
+        if let Ok(mut probes) = self.catalog_probes.lock() {
+            probes.remove(&id);
+        }
+    }
+
+    fn request_catalog_cancel(&self) -> Result<(), String> {
+        let probes = self
+            .catalog_probes
+            .lock()
+            .map_err(|_| "catalog probe registry is poisoned".to_string())?;
+        for cancel in probes.values() {
+            cancel.store(true, Ordering::Relaxed);
+        }
+        Ok(())
     }
 
     pub fn has_active_agents(&self) -> bool {
@@ -644,6 +685,7 @@ impl AppState {
             }
         }
         self.request_agent_cancel()?;
+        self.request_catalog_cancel()?;
         while self.runs_unsettled() {
             let remaining = deadline.saturating_duration_since(Instant::now());
             if remaining.is_zero() {
@@ -1064,6 +1106,51 @@ mod tests {
         assert!(cancel.load(std::sync::atomic::Ordering::Relaxed));
         assert!(!state.exit_ready());
         *state.agent_cancel.lock().unwrap() = None;
+    }
+
+    #[test]
+    fn app_exit_waits_for_catalog_probe_cleanup() {
+        let temp = tempfile::tempdir().unwrap();
+        let state = open_state(&temp.path().join("data"));
+        let cancel = Arc::new(AtomicBool::new(false));
+        let id = state.begin_catalog_probe(cancel.clone()).unwrap();
+        assert!(state.runs_unsettled());
+        let error = state
+            .prepare_exit_with(false, std::time::Duration::from_millis(50))
+            .unwrap_err();
+        assert!(error.contains("仍在运行"), "{error}");
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+                while !cancel.load(std::sync::atomic::Ordering::Relaxed) {
+                    assert!(
+                        std::time::Instant::now() < deadline,
+                        "close did not cancel the catalog probe"
+                    );
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
+                state.finish_catalog_probe(id);
+            });
+            state
+                .prepare_exit_with(true, std::time::Duration::from_secs(2))
+                .unwrap();
+        });
+        assert!(cancel.load(std::sync::atomic::Ordering::Relaxed));
+        assert!(state.exit_ready());
+    }
+
+    #[test]
+    fn app_exit_reports_unconfirmed_catalog_cleanup() {
+        let temp = tempfile::tempdir().unwrap();
+        let state = open_state(&temp.path().join("data"));
+        let cancel = Arc::new(AtomicBool::new(false));
+        state.begin_catalog_probe(cancel.clone()).unwrap();
+        let error = state
+            .prepare_exit_with(true, std::time::Duration::from_millis(50))
+            .unwrap_err();
+        assert!(error.contains("清理超时"), "{error}");
+        assert!(cancel.load(std::sync::atomic::Ordering::Relaxed));
+        assert!(!state.exit_ready());
     }
 
     #[test]

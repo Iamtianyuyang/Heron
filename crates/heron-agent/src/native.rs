@@ -37,7 +37,7 @@ pub async fn run(
     let label = request.runtime.def().name;
     tokio::task::spawn_blocking(move || run_blocking(request, on_event, cancel))
         .await
-        .map_err(|error| SessionFailure::confirmed(format!("{label} 会话失败: {error}")))?
+        .map_err(|error| SessionFailure::task_join_failure(label, error))?
 }
 
 fn run_blocking(

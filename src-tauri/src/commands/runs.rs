@@ -2,6 +2,7 @@ use std::fs;
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -225,37 +226,33 @@ pub fn start(
         .ok_or_else(|| "run record missing".to_string())?;
 
     let relay_dir = run_dir.clone();
-    spawn_worker(
+    let worker = spawn_worker(
         state,
         plugin.manifest.clone(),
         plugin.root.clone(),
-        run_id.clone(),
+        run_id,
         run_dir,
         &new_run.parameters,
     )?;
-    spawn_event_relay(state, run_id, relay_dir, events);
+    spawn_event_relay(worker, relay_dir, events);
 
     Ok(view(stored))
 }
 
 pub(crate) fn spawn_event_relay(
-    state: &AppState,
-    run_id: String,
+    worker: Receiver<()>,
     run_dir: PathBuf,
     channel: Option<tauri::ipc::Channel<EventView>>,
 ) {
     let Some(channel) = channel else {
         return;
     };
-    let registry = state.cancel.clone();
     std::thread::spawn(move || {
         let mut tail = heron_exec::EventTail::new();
         let mut next_seq = 0;
+        // A worker releases its sender even if process cleanup is unconfirmed.
+        let mut finished = false;
         loop {
-            let active = registry
-                .lock()
-                .map(|registry| registry.contains_key(&run_id))
-                .unwrap_or(false);
             let error = match tail.poll(&run_dir) {
                 Ok(batch) => {
                     for event in batch.events {
@@ -273,7 +270,7 @@ pub(crate) fn spawn_event_relay(
                 let _ = channel.send(tail_error_event(next_seq, error));
                 break;
             }
-            if !active {
+            if finished {
                 match tail.finish() {
                     Ok(Some(event)) => {
                         let _ = channel.send(event_view(event));
@@ -285,7 +282,10 @@ pub(crate) fn spawn_event_relay(
                 }
                 break;
             }
-            std::thread::sleep(Duration::from_millis(200));
+            finished = matches!(
+                worker.recv_timeout(Duration::from_millis(200)),
+                Err(RecvTimeoutError::Disconnected)
+            );
         }
     });
 }
@@ -390,7 +390,8 @@ pub(crate) fn spawn_worker(
     run_id: String,
     run_dir: std::path::PathBuf,
     parameters_json: &str,
-) -> Result<(), String> {
+) -> Result<Receiver<()>, String> {
+    let (relay_lifetime, worker) = mpsc::channel();
     let cancel = Arc::new(AtomicBool::new(false));
     state
         .cancel
@@ -405,6 +406,7 @@ pub(crate) fn spawn_worker(
     let parameters: serde_json::Map<String, serde_json::Value> =
         serde_json::from_str(parameters_json).unwrap_or_default();
     std::thread::spawn(move || {
+        let _relay_lifetime = relay_lifetime;
         let mut cleanup = RunCleanup {
             registry,
             run_id: &run_id,
@@ -440,7 +442,7 @@ pub(crate) fn spawn_worker(
             record_persistence_failure(&data_dir, &run_id, &error);
         }
     });
-    Ok(())
+    Ok(worker)
 }
 
 pub fn resume_queued(state: &AppState) -> Result<(), String> {
@@ -930,11 +932,25 @@ validation:
             .lock()
             .unwrap()
             .insert("run-1".to_string(), Arc::new(AtomicBool::new(false)));
+        let run_dir = tempfile::tempdir().unwrap();
+        let (relay_lifetime, worker) = mpsc::channel();
+        let (channel_lifetime, stopped) = mpsc::channel::<()>();
+        let channel = tauri::ipc::Channel::new(move |_| {
+            let _ = &channel_lifetime;
+            Ok(())
+        });
+        spawn_event_relay(worker, run_dir.path().to_path_buf(), Some(channel));
         drop(RunCleanup {
             registry: registry.clone(),
             run_id: "run-1",
             confirmed: false,
         });
+        drop(relay_lifetime);
+        assert_eq!(
+            stopped.recv_timeout(Duration::from_secs(5)),
+            Err(RecvTimeoutError::Disconnected),
+            "the event relay must stop when the worker exits"
+        );
         assert!(
             registry.lock().unwrap().contains_key("run-1"),
             "unconfirmed cleanup must keep the run visible to close"

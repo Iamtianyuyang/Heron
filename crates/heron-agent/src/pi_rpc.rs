@@ -77,7 +77,7 @@ pub async fn run(
     }
     tokio::task::spawn_blocking(move || run_blocking(request, on_event, cancel))
         .await
-        .map_err(|error| SessionFailure::confirmed(format!("Pi 会话失败: {error}")))?
+        .map_err(|error| SessionFailure::task_join_failure("Pi", error))?
 }
 
 fn run_blocking(

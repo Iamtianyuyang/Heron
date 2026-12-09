@@ -7,6 +7,8 @@ use async_process::{Child, ChildStdin, ChildStdout};
 use futures::AsyncReadExt;
 use heron_process::Containment;
 
+use crate::session::SessionFailure;
+
 const CLEANUP_TIMEOUT: Duration = Duration::from_secs(5);
 const STDERR_WAIT_TIMEOUT: Duration = Duration::from_secs(1);
 const STDERR_TAIL_BYTES: usize = 64 * 1024;
@@ -23,7 +25,7 @@ pub(crate) struct AcpProcess {
 }
 
 impl AcpProcess {
-    pub(crate) fn spawn(program: &Path, args: &[String]) -> Result<Self, String> {
+    pub(crate) async fn spawn(program: &Path, args: &[String]) -> Result<Self, SessionFailure> {
         let mut command = Command::new(program);
         command
             .args(args)
@@ -36,23 +38,47 @@ impl AcpProcess {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        let mut child = command
-            .spawn()
-            .map_err(|error| format!("无法启动 ACP 适配器 {}: {error}", program.display()))?;
+        let mut child = command.spawn().map_err(|error| {
+            SessionFailure::confirmed(format!(
+                "无法启动 ACP 适配器 {}: {error}",
+                program.display()
+            ))
+        })?;
         let containment = match Containment::attach(child.id()) {
             Ok(containment) => containment,
             Err(error) => {
+                // A partial Windows resume may already have run the launcher
+                // and created descendants, so killing and reaping the direct
+                // child is not enough to confirm the tree is gone.
                 let _ = child.kill();
-                return Err(format!("无法隔离 ACP 适配器进程: {error}"));
+                let _ = tokio::time::timeout(CLEANUP_TIMEOUT, child.status()).await;
+                return Err(SessionFailure::unconfirmed(format!(
+                    "无法隔离 ACP 适配器进程: {error}"
+                )));
             }
         };
-        let stderr_pipe = child
+        let mut process = Self {
+            child,
+            containment,
+            stderr: Arc::new(Mutex::new(String::new())),
+            stderr_task: None,
+            cleaned: false,
+        };
+        if let Err(error) = process.capture_stderr() {
+            let message = format!("无法读取 ACP 适配器标准错误: {error}");
+            return Err(process.cleanup_failure(message).await);
+        }
+        Ok(process)
+    }
+
+    fn capture_stderr(&mut self) -> Result<(), String> {
+        let stderr_pipe = self
+            .child
             .stderr
             .take()
-            .ok_or_else(|| "无法读取 ACP 适配器标准错误".to_string())?;
-        let stderr = Arc::new(Mutex::new(String::new()));
-        let sink = stderr.clone();
-        let stderr_task = tokio::spawn(async move {
+            .ok_or_else(|| "标准错误管道已被占用".to_string())?;
+        let sink = self.stderr.clone();
+        self.stderr_task = Some(tokio::spawn(async move {
             let mut pipe = stderr_pipe;
             let mut bytes = Vec::new();
             let mut chunk = [0u8; 8192];
@@ -70,14 +96,20 @@ impl AcpProcess {
             if let Ok(mut sink) = sink.lock() {
                 *sink = String::from_utf8_lossy(&bytes).to_string();
             }
-        });
-        Ok(Self {
-            child,
-            containment,
-            stderr,
-            stderr_task: Some(stderr_task),
-            cleaned: false,
-        })
+        }));
+        Ok(())
+    }
+
+    /// Turn a failure after the process was started into a session failure.
+    /// Cleanup is confirmed only when termination and the empty-tree check
+    /// both succeed; otherwise the caller must keep the session registered.
+    async fn cleanup_failure(&mut self, message: String) -> SessionFailure {
+        match self.terminate().await {
+            Ok(()) => SessionFailure::confirmed(message),
+            Err(error) => SessionFailure::unconfirmed(format!(
+                "{message}; ACP 适配器进程树清理未确认: {error}"
+            )),
+        }
     }
 
     pub(crate) fn take_stdin(&mut self) -> Result<ChildStdin, String> {
@@ -146,5 +178,49 @@ impl Drop for AcpProcess {
         if let Some(task) = self.stderr_task.take() {
             task.abort();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    fn python() -> PathBuf {
+        let output = std::process::Command::new("uv")
+            .args(["python", "find"])
+            .output()
+            .expect("uv is required for ACP tests");
+        assert!(output.status.success());
+        PathBuf::from(String::from_utf8(output.stdout).unwrap().trim())
+    }
+
+    #[tokio::test]
+    async fn spawn_failure_before_start_is_confirmed() {
+        let temp = tempfile::tempdir().unwrap();
+        let missing = temp.path().join("missing-agent");
+        let failure = match AcpProcess::spawn(&missing, &[]).await {
+            Ok(_) => panic!("spawn unexpectedly succeeded"),
+            Err(failure) => failure,
+        };
+        assert!(failure.cleanup_confirmed, "{}", failure.message);
+    }
+
+    #[tokio::test]
+    async fn post_spawn_setup_failure_terminates_the_adapter() {
+        let temp = tempfile::tempdir().unwrap();
+        let script = temp.path().join("sleep_agent.py");
+        std::fs::write(&script, "import time\ntime.sleep(60)\n").unwrap();
+        let mut process = AcpProcess::spawn(&python(), &[script.display().to_string()])
+            .await
+            .unwrap();
+        // Simulate a post-spawn setup failure: the stderr pipe is gone.
+        process.child.stderr.take();
+        let error = process.capture_stderr().unwrap_err();
+        let failure = process
+            .cleanup_failure(format!("无法读取 ACP 适配器标准错误: {error}"))
+            .await;
+        assert!(failure.cleanup_confirmed, "{}", failure.message);
+        assert!(process.cleaned, "the adapter tree must be reaped");
     }
 }

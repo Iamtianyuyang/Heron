@@ -3,30 +3,42 @@ import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 
-// The scenario writes to the real clipboard, so it must put the developer's
-// text back. Non-text clipboard content is left untouched and never replaced.
-const NO_TEXT = "<<heron-e2e-no-text-clipboard>>";
+// Inspect native formats before replacing the clipboard. Only an empty
+// clipboard or plain Unicode text can be restored by this scenario.
+const CLIPBOARD_SETUP = String.raw`
+  $ErrorActionPreference = 'Stop'
+  Add-Type -AssemblyName System.Windows.Forms
+  [Console]::InputEncoding = [Text.UTF8Encoding]::new($false)
+  [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+  $clipboard = [System.Windows.Forms.Clipboard]::GetDataObject()
+  $formats = if ($null -ne $clipboard) { $clipboard.GetFormats($false) }
+  $text = if ($formats -contains 'UnicodeText') { $clipboard.GetData('UnicodeText', $false) }
+`;
 
-function readClipboard() {
-  return execFileSync(
-    "powershell",
-    [
-      "-NoProfile",
-      "-Command",
-      `Add-Type -AssemblyName System.Windows.Forms; if ([System.Windows.Forms.Clipboard]::ContainsText()) { [Console]::Out.Write([System.Windows.Forms.Clipboard]::GetText()) } else { [Console]::Out.Write('${NO_TEXT}') }`,
-    ],
-    { encoding: "utf8" },
-  );
+function clipboardCommand(command, input) {
+  return execFileSync("powershell", ["-NoProfile", "-Sta", "-Command", CLIPBOARD_SETUP + command], {
+    input,
+    encoding: "utf8",
+  });
 }
 
-function writeClipboard(text) {
-  // Pass the text through stdin so quotes or newlines in the saved content
-  // cannot break the PowerShell command line.
-  execFileSync(
-    "powershell",
-    ["-NoProfile", "-Command", "Set-Clipboard -Value ([Console]::In.ReadToEnd())"],
-    { input: text, encoding: "utf8" },
-  );
+function readClipboard() {
+  return JSON.parse(clipboardCommand(String.raw`
+    @{ formats = @($formats | Where-Object { $_ }); text = $text } | ConvertTo-Json -Compress
+  `));
+}
+
+function restoreClipboard(snapshot, testText) {
+  clipboardCommand(String.raw`
+    $restore = [Console]::In.ReadToEnd() | ConvertFrom-Json
+    if (@($formats).Count -ne 1 -or $formats -cne 'UnicodeText' -or $text -cne $restore.testText) { exit }
+    if ($null -eq $restore.text) { [System.Windows.Forms.Clipboard]::Clear() }
+    else {
+      $data = New-Object System.Windows.Forms.DataObject
+      $data.SetData('UnicodeText', $false, $restore.text)
+      [System.Windows.Forms.Clipboard]::SetDataObject($data, $true)
+    }
+  `, JSON.stringify({ text: snapshot.text, testText }));
 }
 
 export default async function run({ page, setViewport, shot }) {
@@ -95,6 +107,7 @@ export default async function run({ page, setViewport, shot }) {
     };
   }, { primary, backup, corrupt });
   await reopened.click();
+  await page.locator(".unified-workspace").waitFor({ timeout: 30000 });
   const secondToggle = page.getByRole("button", { name: "显示或隐藏 Coding Agent" });
   await secondToggle.waitFor({ timeout: 30000 });
   if (!(await warning.isVisible())) await secondToggle.click();
@@ -102,19 +115,17 @@ export default async function run({ page, setViewport, shot }) {
   assert.match(await warning.innerText(), /无法备份.*历史保存已暂停/);
   assert.equal(await warning.getByRole("button", { name: "关闭", exact: true }).count(), 0);
   const savedClipboard = readClipboard();
+  assert.ok(
+    savedClipboard.formats.every((format) => format === "UnicodeText"),
+    `Use an empty or plain Unicode clipboard for this test. Found: ${savedClipboard.formats.join(", ")}`,
+  );
   try {
     await warning.getByRole("button", { name: "复制原始内容" }).click();
     await warning.getByRole("button", { name: "已复制" }).waitFor();
-    assert.equal(readClipboard().trimEnd(), corrupt);
+    assert.equal(readClipboard().text, corrupt);
     await shot(path.join(process.env.HERON_E2E_SHOTS, "agent-history-copy-gate.png"));
   } finally {
-    if (savedClipboard !== NO_TEXT) {
-      try {
-        writeClipboard(savedClipboard);
-      } catch {
-        // A failed restore must not hide the scenario result.
-      }
-    }
+    restoreClipboard(savedClipboard, corrupt);
   }
   await warning.getByRole("button", { name: "关闭", exact: true }).click();
   await warning.waitFor({ state: "hidden" });

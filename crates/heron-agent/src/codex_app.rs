@@ -45,7 +45,7 @@ pub async fn run(
     }
     tokio::task::spawn_blocking(move || run_blocking(request, on_event, cancel))
         .await
-        .map_err(|error| SessionFailure::confirmed(format!("Codex app-server 会话失败: {error}")))?
+        .map_err(|error| SessionFailure::task_join_failure("Codex app-server", error))?
 }
 
 fn run_blocking(

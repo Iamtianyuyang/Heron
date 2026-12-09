@@ -3,6 +3,7 @@ use std::fs;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Receiver};
 use std::sync::Arc;
 
 use sha2::{Digest, Sha256};
@@ -310,7 +311,7 @@ pub fn start(
             .get_run(&run_id)?
             .ok_or_else(|| "run record missing".to_string())?;
         let relay_dir = run_dir.clone();
-        spawn_worker(
+        let worker = spawn_worker(
             state,
             loaded.plugin.clone(),
             loaded.root.clone(),
@@ -318,7 +319,7 @@ pub fn start(
             run_dir,
             &new_run.parameters,
         )?;
-        spawn_event_relay(state, run_id.clone(), relay_dir, events);
+        spawn_event_relay(worker, relay_dir, events);
         Ok(view(stored))
     })();
     if let Err(error) = &result {
@@ -390,7 +391,8 @@ fn spawn_worker(
     run_id: String,
     run_dir: PathBuf,
     parameters_json: &str,
-) -> Result<(), String> {
+) -> Result<Receiver<()>, String> {
+    let (relay_lifetime, worker) = mpsc::channel();
     let cancel = Arc::new(AtomicBool::new(false));
     state
         .cancel
@@ -408,6 +410,7 @@ fn spawn_worker(
         serde_json::from_str(parameters_json).unwrap_or_default();
     let worker_run = run_id.clone();
     std::thread::spawn(move || {
+        let _relay_lifetime = relay_lifetime;
         let mut cleanup = WorkerCleanup {
             registry: registry.clone(),
             active: active.clone(),
@@ -450,7 +453,7 @@ fn spawn_worker(
             record_persistence_failure(&cleanup.data_dir, &worker_run, &error);
         }
     });
-    Ok(())
+    Ok(worker)
 }
 
 pub fn get(state: &AppState, run_id: &str) -> Result<RunView, String> {

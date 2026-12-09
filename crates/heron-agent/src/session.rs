@@ -155,6 +155,14 @@ impl SessionFailure {
             cleanup_confirmed: false,
         }
     }
+
+    /// A blocking session task ended without returning its own failure, for
+    /// example because it panicked. The task owned the child process, so its
+    /// process-tree cleanup cannot be confirmed; the caller must keep the
+    /// session registered so close cannot treat it as settled.
+    pub(crate) fn task_join_failure(label: &str, error: tokio::task::JoinError) -> Self {
+        Self::unconfirmed(format!("{label} 会话任务异常结束: {error}"))
+    }
 }
 
 impl std::fmt::Display for SessionFailure {
@@ -212,5 +220,20 @@ pub async fn run_session(
         }
         StreamFormat::PiRpc => crate::pi_rpc::run(request, on_event, cancel).await,
         StreamFormat::CodexAppServer => crate::codex_app::run(request, on_event, cancel).await,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn blocking_task_join_failure_is_unconfirmed() {
+        let error = tokio::task::spawn_blocking(|| panic!("injected panic"))
+            .await
+            .unwrap_err();
+        let failure = SessionFailure::task_join_failure("Codex", error);
+        assert!(!failure.cleanup_confirmed);
+        assert!(failure.message.contains("Codex"), "{}", failure.message);
     }
 }

@@ -259,6 +259,38 @@ async fn load_catalog(
     args: Vec<String>,
     model: Option<String>,
 ) -> Result<AgentCatalogView, String> {
+    let cancel = Arc::new(AtomicBool::new(false));
+    let id = {
+        // Register under the project transition so a close attempt either
+        // waits for this discovery or refuses it, never misses it.
+        let _transition = state
+            .project_transition
+            .lock()
+            .map_err(|_| "project transition lock is poisoned".to_string())?;
+        state.ensure_open_for_work()?;
+        state.begin_catalog_probe(cancel.clone())?
+    };
+    let mut guard = CatalogProbeGuard {
+        state,
+        id,
+        // Stay fail-closed if the discovery future itself unwinds before it
+        // can report cleanup.
+        retain: true,
+    };
+    let result = load_catalog_inner(state, parsed, definition, program, args, model, cancel).await;
+    guard.retain = matches!(&result, Err(failure) if !failure.cleanup_confirmed);
+    result.map_err(|failure| failure.message)
+}
+
+async fn load_catalog_inner(
+    state: &AppState,
+    parsed: Runtime,
+    definition: &'static heron_agent::RuntimeDef,
+    program: PathBuf,
+    args: Vec<String>,
+    model: Option<String>,
+    cancel: Arc<AtomicBool>,
+) -> Result<AgentCatalogView, heron_agent::SessionFailure> {
     // ACP session/new can perform a provider round trip before it returns the
     // model list; OpenCode took 13 to 36 seconds in local measurements. Match
     // the 120-second wait the settings panel uses, so a slow provider is
@@ -288,19 +320,24 @@ async fn load_catalog(
                 config: Vec::new(),
                 permission,
             };
-            let plan = heron_agent::launch_plan(definition, &request)?;
-            let program = heron_agent::resolve_acp_program(&plan.program)?;
-            let discovered = heron_agent::list_catalog(heron_agent::AcpRequest {
-                program,
-                args: plan.args,
-                cwd,
-                prompt: String::new(),
-                timeout_secs: CATALOG_TIMEOUT_SECS,
-                model,
-                reasoning: None,
-                config: Vec::new(),
-                permission,
-            })
+            let plan = heron_agent::launch_plan(definition, &request)
+                .map_err(heron_agent::SessionFailure::confirmed)?;
+            let program = heron_agent::resolve_acp_program(&plan.program)
+                .map_err(heron_agent::SessionFailure::confirmed)?;
+            let discovered = heron_agent::list_catalog(
+                heron_agent::AcpRequest {
+                    program,
+                    args: plan.args,
+                    cwd,
+                    prompt: String::new(),
+                    timeout_secs: CATALOG_TIMEOUT_SECS,
+                    model,
+                    reasoning: None,
+                    config: Vec::new(),
+                    permission,
+                },
+                cancel.clone(),
+            )
             .await?;
             catalog.models = discovered
                 .models
@@ -343,8 +380,10 @@ async fn load_catalog(
         }
         ModelSource::CodexCatalog => {
             let (program, args) = codex_list_command(&program, &args);
-            let output = run_capture(program, args, state.data_dir.clone(), 30).await?;
-            catalog.models = parse_codex_models(&output)?;
+            let output =
+                run_capture(program, args, state.data_dir.clone(), 30, cancel.clone()).await?;
+            catalog.models =
+                parse_codex_models(&output).map_err(heron_agent::SessionFailure::confirmed)?;
         }
         ModelSource::PiList => {
             let output = run_capture(
@@ -352,6 +391,7 @@ async fn load_catalog(
                 vec!["--list-models".to_string()],
                 state.data_dir.clone(),
                 30,
+                cancel.clone(),
             )
             .await?;
             catalog.models = parse_pi_models(&output);
@@ -477,12 +517,17 @@ async fn run_capture(
     args: Vec<String>,
     cwd: PathBuf,
     timeout_secs: u64,
-) -> Result<String, String> {
+    cancel: Arc<AtomicBool>,
+) -> Result<String, heron_agent::SessionFailure> {
     tauri::async_runtime::spawn_blocking(move || {
-        run_capture_blocking(&program, &args, &cwd, timeout_secs)
+        run_capture_blocking(&program, &args, &cwd, timeout_secs, &cancel)
     })
     .await
-    .map_err(|error| error.to_string())?
+    .map_err(|error| {
+        // The blocking task owned the child process, so a panic or runtime
+        // shutdown leaves its cleanup unconfirmed.
+        heron_agent::SessionFailure::unconfirmed(format!("读取模型列表任务异常结束: {error}"))
+    })?
 }
 
 fn run_capture_blocking(
@@ -490,15 +535,17 @@ fn run_capture_blocking(
     args: &[String],
     cwd: &std::path::Path,
     timeout_secs: u64,
-) -> Result<String, String> {
-    let mut command = agent_command(program, args)?;
+    cancel: &AtomicBool,
+) -> Result<String, heron_agent::SessionFailure> {
+    let mut command =
+        agent_command(program, args).map_err(heron_agent::SessionFailure::confirmed)?;
     let mut child = ContainedChild::spawn(
         command
             .current_dir(cwd)
             .stdout(Stdio::piped())
             .stderr(Stdio::piped()),
     )
-    .map_err(|error| format!("无法启动 Agent: {error}"))?;
+    .map_err(|error| heron_agent::SessionFailure::confirmed(format!("无法启动 Agent: {error}")))?;
     let read_pipe = |mut pipe: Box<dyn Read + Send>| {
         thread::spawn(move || {
             let mut bytes = Vec::new();
@@ -509,9 +556,16 @@ fn run_capture_blocking(
     let stdout_handle = child.take_stdout().map(|pipe| read_pipe(Box::new(pipe)));
     let stderr_handle = child.take_stderr().map(|pipe| read_pipe(Box::new(pipe)));
     let deadline = Instant::now() + Duration::from_secs(timeout_secs.max(1));
+    let mut cancelled = false;
     let (status, cleanup_error) = loop {
-        if let Some(status) = child.try_wait().map_err(|error| error.to_string())? {
+        if let Some(status) = child.try_wait().map_err(|error| {
+            heron_agent::SessionFailure::unconfirmed(format!("无法等待 Agent 退出: {error}"))
+        })? {
             break (Some(status), child.cleanup_after_exit().err());
+        }
+        if cancel.load(Ordering::Relaxed) {
+            cancelled = true;
+            break (None, child.terminate().err());
         }
         if Instant::now() >= deadline {
             break (None, child.terminate().err());
@@ -527,23 +581,34 @@ fn run_capture_blocking(
     let stderr = stderr_handle
         .and_then(|handle| handle.join().ok())
         .unwrap_or_default();
-    if status.is_none() {
-        let detail = cleanup_error
-            .map(|error| format!("；进程树清理未确认: {error}"))
-            .unwrap_or_default();
-        return Err(format!("读取模型列表超过 {timeout_secs} 秒{detail}"));
-    }
     if let Some(error) = cleanup_error {
-        return Err(format!("读取模型列表时进程树清理未确认: {error}"));
+        let message = if cancelled {
+            "读取模型列表已取消".to_string()
+        } else if status.is_none() {
+            format!("读取模型列表超过 {timeout_secs} 秒")
+        } else {
+            "读取模型列表会话已结束".to_string()
+        };
+        return Err(heron_agent::SessionFailure::unconfirmed(format!(
+            "{message}；进程树清理未确认: {error}"
+        )));
+    }
+    if cancelled {
+        return Err(heron_agent::SessionFailure::confirmed("读取模型列表已取消"));
+    }
+    if status.is_none() {
+        return Err(heron_agent::SessionFailure::confirmed(format!(
+            "读取模型列表超过 {timeout_secs} 秒"
+        )));
     }
     let status = status.expect("timeout returned above");
     if status.success() {
         Ok(stdout)
     } else {
-        Err(format!(
+        Err(heron_agent::SessionFailure::confirmed(format!(
             "读取模型列表失败: {}",
             stderr.trim().chars().take(500).collect::<String>()
-        ))
+        )))
     }
 }
 
@@ -565,6 +630,26 @@ impl Drop for AgentRunGuard<'_> {
         if let Ok(mut active) = self.slot.lock() {
             *active = None;
         }
+    }
+}
+
+struct CatalogProbeGuard<'a> {
+    state: &'a AppState,
+    id: u64,
+    /// Keep the probe registered when its process tree could not be
+    /// confirmed gone. The next close attempt then still sees it and refuses
+    /// to exit, instead of releasing the project while a discovery process
+    /// may still be running in it.
+    retain: bool,
+}
+
+impl Drop for CatalogProbeGuard<'_> {
+    fn drop(&mut self) {
+        if self.retain {
+            eprintln!("模型发现进程树清理未确认，保持探测注册");
+            return;
+        }
+        self.state.finish_catalog_probe(self.id);
     }
 }
 
@@ -1021,7 +1106,9 @@ print(f"echo:{prompt}")
     }
 
     fn wait_for_pid(path: &Path) -> u32 {
-        let deadline = Instant::now() + Duration::from_secs(10);
+        // A cold, fully parallel suite can delay the launcher's Python start
+        // past ten seconds; the wait is setup, not the behavior under test.
+        let deadline = Instant::now() + Duration::from_secs(30);
         loop {
             if let Ok(text) = std::fs::read_to_string(path) {
                 if let Ok(pid) = text.trim().parse() {
@@ -1187,8 +1274,40 @@ sys.stdout.buffer.write(b"A" + "中".encode("utf-8") * 70000)
         let temp = tempfile::tempdir().unwrap();
         let pid_file = temp.path().join("descendant.pid");
         let (program, args) = descendant_launcher(temp.path(), &pid_file);
-        let error = run_capture_blocking(&program, &args, temp.path(), 1).unwrap_err();
-        assert!(error.contains("超过"));
+        let cancel = Arc::new(AtomicBool::new(false));
+        let error = run_capture_blocking(&program, &args, temp.path(), 1, &cancel).unwrap_err();
+        assert!(error.message.contains("超过"), "{}", error.message);
+        assert!(error.cleanup_confirmed, "{}", error.message);
+        assert_process_gone(wait_for_pid(&pid_file));
+    }
+
+    #[test]
+    fn model_probe_cancellation_kills_the_launcher_child_tree() {
+        let temp = tempfile::tempdir().unwrap();
+        let pid_file = temp.path().join("descendant.pid");
+        let (program, args) = descendant_launcher(temp.path(), &pid_file);
+        let cancel = Arc::new(AtomicBool::new(false));
+        std::thread::scope(|scope| {
+            let trigger = cancel.clone();
+            let ready = pid_file.clone();
+            scope.spawn(move || {
+                // Cancel only after the launcher has written its descendant
+                // pid, so the test observes a live tree being terminated.
+                let deadline = Instant::now() + Duration::from_secs(10);
+                while !ready.exists() {
+                    assert!(
+                        Instant::now() < deadline,
+                        "the launcher never wrote its descendant pid"
+                    );
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+                trigger.store(true, Ordering::Relaxed);
+            });
+            let error =
+                run_capture_blocking(&program, &args, temp.path(), 30, &cancel).unwrap_err();
+            assert!(error.message.contains("取消"), "{}", error.message);
+            assert!(error.cleanup_confirmed, "{}", error.message);
+        });
         assert_process_gone(wait_for_pid(&pid_file));
     }
 
@@ -1250,6 +1369,55 @@ sys.stdout.buffer.write(b"A" + "中".encode("utf-8") * 70000)
             slot.lock().unwrap().is_none(),
             "confirmed cleanup must release the session slot"
         );
+    }
+
+    #[test]
+    fn refuses_catalog_load_while_closing() {
+        let temp = tempfile::tempdir().unwrap();
+        let state =
+            AppState::new(temp.path().to_path_buf(), temp.path().to_path_buf(), None).unwrap();
+        let (parsed, definition, program) =
+            catalog_program(&state, "claude", Some(python().display().to_string())).unwrap();
+        assert!(state.begin_close());
+        let error = tauri::async_runtime::block_on(load_catalog(
+            &state,
+            parsed,
+            definition,
+            program,
+            Vec::new(),
+            None,
+        ))
+        .unwrap_err();
+        assert!(error.contains("正在关闭"), "{error}");
+        assert!(!state.runs_unsettled());
+    }
+
+    #[test]
+    fn keeps_the_catalog_probe_registered_when_cleanup_is_unconfirmed() {
+        let temp = tempfile::tempdir().unwrap();
+        let state =
+            AppState::new(temp.path().to_path_buf(), temp.path().to_path_buf(), None).unwrap();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let id = state.begin_catalog_probe(cancel.clone()).unwrap();
+        drop(CatalogProbeGuard {
+            state: &state,
+            id,
+            retain: true,
+        });
+        assert!(
+            state.runs_unsettled(),
+            "unconfirmed cleanup must keep the probe visible to close"
+        );
+        drop(CatalogProbeGuard {
+            state: &state,
+            id,
+            retain: false,
+        });
+        assert!(
+            !state.runs_unsettled(),
+            "confirmed cleanup must release the probe registration"
+        );
+        assert!(!cancel.load(Ordering::Relaxed));
     }
 
     #[test]

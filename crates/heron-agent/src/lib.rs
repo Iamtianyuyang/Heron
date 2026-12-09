@@ -196,8 +196,7 @@ pub async fn run_prompt(
     if request.prompt.trim().is_empty() {
         return Err(SessionFailure::confirmed("提示词不能为空"));
     }
-    let mut process =
-        AcpProcess::spawn(&request.program, &request.args).map_err(SessionFailure::confirmed)?;
+    let mut process = AcpProcess::spawn(&request.program, &request.args).await?;
     let transport = ByteStreams::new(
         // The adapter is already running, so failing to take its pipes is an
         // unconfirmed cleanup: Drop only terminates the containment best-effort.
@@ -773,26 +772,39 @@ async fn apply_config(
 }
 
 pub async fn list_models(request: AcpRequest) -> Result<Vec<AcpModel>, String> {
-    list_catalog(request).await.map(|catalog| {
-        catalog
-            .models
-            .into_iter()
-            .map(|model| AcpModel {
-                id: model.id,
-                name: model.name,
-                current: model.current,
-            })
-            .collect()
-    })
+    list_catalog(request, Arc::new(AtomicBool::new(false)))
+        .await
+        .map(|catalog| {
+            catalog
+                .models
+                .into_iter()
+                .map(|model| AcpModel {
+                    id: model.id,
+                    name: model.name,
+                    current: model.current,
+                })
+                .collect()
+        })
+        .map_err(|failure| failure.message)
 }
 
 /// Open one ACP session and read both the model list and every non-model
 /// configuration option. No prompt is sent. When a model is supplied it is
 /// applied first, so model-dependent options (for example thought levels) are
-/// read for that model.
-pub async fn list_catalog(request: AcpRequest) -> Result<AcpCatalog, String> {
-    let mut process = AcpProcess::spawn(&request.program, &request.args)?;
-    let transport = ByteStreams::new(process.take_stdin()?, process.take_stdout()?);
+/// read for that model. Cancellation terminates the adapter; the error reports
+/// whether its process tree was confirmed gone.
+pub async fn list_catalog(
+    request: AcpRequest,
+    cancel: Arc<AtomicBool>,
+) -> Result<AcpCatalog, SessionFailure> {
+    if cancel.load(Ordering::Relaxed) {
+        return Err(SessionFailure::confirmed("模型列表读取已取消"));
+    }
+    let mut process = AcpProcess::spawn(&request.program, &request.args).await?;
+    let transport = ByteStreams::new(
+        process.take_stdin().map_err(SessionFailure::unconfirmed)?,
+        process.take_stdout().map_err(SessionFailure::unconfirmed)?,
+    );
     let cwd = request.cwd.clone();
     let catalog = Arc::new(Mutex::new(AcpCatalog::default()));
     let sink = catalog.clone();
@@ -818,23 +830,35 @@ pub async fn list_catalog(request: AcpRequest) -> Result<AcpCatalog, String> {
             Ok(())
         },
     );
-    let run_result = tokio::time::timeout(Duration::from_secs(request.timeout_secs.max(1)), run)
-        .await
-        .map_err(|_| format!("读取模型列表超过 {} 秒", request.timeout_secs))
-        .and_then(|result| result.map_err(|error| format!("ACP 模型列表失败: {error}")));
-    let cleanup_error = process.terminate().await.err();
-    let stderr = process.stderr();
-    match run_result {
-        Ok(()) => {
-            if let Some(error) = cleanup_error {
-                return Err(acp_failure(
-                    "ACP 模型列表会话已结束".to_string(),
-                    &stderr,
-                    Some(error),
-                ));
+    let run_result = tokio::select! {
+        result = tokio::time::timeout(Duration::from_secs(request.timeout_secs.max(1)), run) => {
+            match result {
+                Err(_) => Err(format!("读取模型列表超过 {} 秒", request.timeout_secs)),
+                Ok(result) => result.map_err(|error| format!("ACP 模型列表失败: {error}")),
             }
         }
-        Err(error) => return Err(acp_failure(error, &stderr, cleanup_error)),
+        _ = wait_for_cancel(&cancel) => Err("模型列表读取已取消".to_string()),
+    };
+    let cleanup_error = process.terminate().await.err();
+    let cleanup_confirmed = cleanup_error.is_none();
+    let stderr = process.stderr();
+    let run_result = match run_result {
+        Ok(()) => match cleanup_error {
+            Some(error) => Err(acp_failure(
+                "ACP 模型列表会话已结束".to_string(),
+                &stderr,
+                Some(error),
+            )),
+            None => Ok(()),
+        },
+        Err(error) => Err(acp_failure(error, &stderr, cleanup_error)),
+    };
+    if let Err(message) = run_result {
+        return Err(if cleanup_confirmed {
+            SessionFailure::confirmed(message)
+        } else {
+            SessionFailure::unconfirmed(message)
+        });
     }
     Ok(catalog
         .lock()
@@ -860,7 +884,9 @@ mod tests {
     }
 
     fn wait_for_pid(path: &Path) -> u32 {
-        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        // A cold, fully parallel suite can delay the launcher's Python start
+        // past ten seconds; the wait is setup, not the behavior under test.
+        let deadline = std::time::Instant::now() + Duration::from_secs(30);
         loop {
             if let Ok(text) = std::fs::read_to_string(path) {
                 if let Ok(pid) = text.trim().parse() {
@@ -1431,17 +1457,20 @@ runpy.run_path(sys.argv[0], run_name="__main__")
         let temp = tempfile::tempdir().unwrap();
         let script = temp.path().join("fake_acp_agent.py");
         std::fs::write(&script, FAKE).unwrap();
-        let catalog = list_catalog(AcpRequest {
-            program: python(),
-            args: vec![script.display().to_string()],
-            cwd: temp.path().to_path_buf(),
-            prompt: String::new(),
-            timeout_secs: 15,
-            model: None,
-            reasoning: None,
-            config: Vec::new(),
-            permission: PermissionPolicy::Ask,
-        })
+        let catalog = list_catalog(
+            AcpRequest {
+                program: python(),
+                args: vec![script.display().to_string()],
+                cwd: temp.path().to_path_buf(),
+                prompt: String::new(),
+                timeout_secs: 15,
+                model: None,
+                reasoning: None,
+                config: Vec::new(),
+                permission: PermissionPolicy::Ask,
+            },
+            Arc::new(AtomicBool::new(false)),
+        )
         .await
         .unwrap();
         assert_eq!(catalog.models.len(), 2);
@@ -1457,6 +1486,65 @@ runpy.run_path(sys.argv[0], run_name="__main__")
             .config_options
             .iter()
             .all(|option| option.id != "model"));
+    }
+
+    #[tokio::test]
+    async fn catalog_cancelled_before_start_spawns_nothing() {
+        let temp = tempfile::tempdir().unwrap();
+        let cancel = Arc::new(AtomicBool::new(true));
+        let failure = list_catalog(
+            AcpRequest {
+                program: temp.path().join("missing-agent"),
+                args: Vec::new(),
+                cwd: temp.path().to_path_buf(),
+                prompt: String::new(),
+                timeout_secs: 15,
+                model: None,
+                reasoning: None,
+                config: Vec::new(),
+                permission: PermissionPolicy::Ask,
+            },
+            cancel,
+        )
+        .await
+        .unwrap_err();
+        assert!(failure.message.contains("已取消"), "{}", failure.message);
+        assert!(failure.cleanup_confirmed);
+    }
+
+    #[tokio::test]
+    async fn catalog_cancellation_terminates_the_adapter() {
+        let temp = tempfile::tempdir().unwrap();
+        let script = temp.path().join("sleeping_acp_agent.py");
+        std::fs::write(&script, "import time\ntime.sleep(60)\n").unwrap();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let trigger = cancel.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            trigger.store(true, Ordering::Relaxed);
+        });
+        let failure = list_catalog(
+            AcpRequest {
+                program: python(),
+                args: vec![script.display().to_string()],
+                cwd: temp.path().to_path_buf(),
+                prompt: String::new(),
+                timeout_secs: 15,
+                model: None,
+                reasoning: None,
+                config: Vec::new(),
+                permission: PermissionPolicy::Ask,
+            },
+            cancel,
+        )
+        .await
+        .unwrap_err();
+        assert!(failure.message.contains("已取消"), "{}", failure.message);
+        assert!(
+            failure.cleanup_confirmed,
+            "the cancelled adapter tree must be gone: {}",
+            failure.message
+        );
     }
 
     #[tokio::test]

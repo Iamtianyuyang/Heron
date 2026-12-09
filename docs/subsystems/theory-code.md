@@ -309,7 +309,10 @@ request carries that base hash instead of the panel's current view hash. A hash
 conflict reloads the registry instead of retrying the stale snapshot; the open
 menu replaces its view and base hash while keeping the code selection and chosen
 region, so an immediate retry uses the fresh hash and preserves the external
-change. The conflict notice is sticky inside the visible candidate or editor
+change. Undo restores the registry snapshot used by the successful write. If an
+external version replaces the current registry, earlier undo and redo entries
+are discarded so a later undo cannot overwrite outside changes. The conflict
+notice is sticky inside the visible candidate or editor
 surface and asks for confirmation; a failed reload keeps its actionable read
 error. If the link editor is open, the refreshed role and note replace the local
 draft and remain visible until the user saves again; a link removed externally

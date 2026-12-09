@@ -159,6 +159,8 @@ selects code lines, opens the candidate menu, appends a region outside Heron,
 and requires the first notice to stay visible inside the candidate surface, the
 first write to preserve the external region and leave links empty, and the
 immediate second click to save with the refreshed hash at 1440×900 and 960×640.
+At each viewport, undo must retain the external region and remove the new link,
+and redo must restore the saved registry.
 
 A plain browser page without Tauri IPC is not valid evidence. Unit, SSR, and jsdom tests supplement this check; they do not replace it.
 
@@ -172,8 +174,9 @@ production chunk must contain `3.5.1` and not `3.4.8`; the build guard fails if
 Monaco's internal import or the vendored copy returns.
 
 To verify that a stale code-menu snapshot cannot overwrite a newer registry,
-open a disposable project with at least two saved theory regions, no links, and
-the theory document plus a code file open in the unified workspace, then run:
+open a disposable project under `tmp/dev/` with at least two saved theory regions,
+no links, and `code/ddpm.py` in a `code/` directory. The scenario opens the code
+file itself when a restored layout does not contain it, then runs:
 
 ```powershell
 $env:HERON_E2E_ISOLATED = '1'
@@ -186,8 +189,7 @@ The scenario selects code, opens 关联理论 / 检索候选, appends a region t
 `theory/links.yaml` outside Heron while the menu still holds its snapshot, and
 then links the selected region. It requires the save to be rejected, the panel
 to refresh with a readable error, and the file to keep the outside region with
-no new link. The disposable project accumulates the appended region, so recreate
-it from `tmp/dev/ddpm-2d` when the run should start clean.
+no new link. The scenario restores the original registry bytes on exit.
 
 To verify selection columns in code anchors (issues #17/#23), start an isolated
 instance on a disposable copy of the DDPM example and run:
@@ -242,9 +244,9 @@ sleeps for two minutes, resolves a real interpreter (an explicit
 run through the Experiments UI, posts `WM_CLOSE`, requires the native
 "退出 Heron？" confirmation with the unsettled-run message, confirms through
 UIA, and then requires the app process to exit, no `runner.py` process for
-that project to remain, and no pending project-run marker under
-`HERON_DATA_DIR/run-markers`. The dialog screenshot is written to
-`HERON_E2E_SHOTS/close-dialog.png`.
+that project to remain, the run row to be persisted as `canceled`, and both the
+project lock and pending project-run marker to be released. The dialog
+screenshot is written to `HERON_E2E_SHOTS/close-dialog.png`.
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File tests/e2e/run-desktop.ps1 -Scenario tests/e2e/close-active-run.mjs
