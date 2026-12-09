@@ -29,17 +29,17 @@ Validate a plugin run, prepare its inputs and provenance, launch the Runner subp
 1. `start_run` discovers plugins, validates the requested parameters against the manifest, fills defaults, and creates a run directory under `data/runs/<run_id>`.
 2. File parameters must reference a content-addressed input under `data/inputs/<sha256>/<filename>`. Heron verifies the hash, copies the file into the run directory as `inputs/<parameter>-<filename>`, and records its size and hash.
 3. Heron resolves the plugin revision, summarizes the environment, computes an input hash, and writes `provenance.json` with plugin ID/version, revision and dirty state, parameters, files, and environment.
-4. A `queued` row is inserted into SQLite. A worker thread acquires the global run gate, marks the run `running`, and calls `heron_exec::execute`. If the row cannot be marked `running`, no process starts; the row is finished as `failed` with the persistence error so startup recovery cannot execute it again.
+4. A `queued` row is inserted into SQLite. The plugin worker acquires the global run gate and creates a durable launch reservation under `data/plugin-launch-reservations/`. It calls `heron_exec::execute` only after the reservation exists and the row is marked `running`. After the `running` write commits, Heron best-effort removes the reservation; if removal fails, it reports the path to stderr and continues. If launch never reaches `running`, the reservation remains.
 5. The worker writes `run.json`, starts the Runner in its root, redirects logs to `stdout.log` and `stderr.log`, and polls for exit. Plugin and project runs use the platform containment described above; project runs release their project-run marker only after cleanup is confirmed.
 6. After a normal exit, `verify_results` requires `result.json`, validates artifacts against declared outputs, confines artifact paths to the run directory, verifies that each artifact exists, and computes its SHA-256.
-7. The worker stores artifacts only for a successful execution, evaluates `validation.checks`, sets `validation_status` to `passed`, `failed`, or `not_run`, and finishes the run record. A failed run-record write is never silent: it appends a diagnostic to `persistence-error.log` in the run directory and to stderr.
+7. The worker stores artifacts only for a successful execution, evaluates `validation.checks`, sets `validation_status` to `passed`, `failed`, or `not_run`, and finishes the run record. A completion write failure is reported to stderr and to `data/persistence-error.log` with the run ID.
 8. An attached event channel tails `events.jsonl` every 200 ms until the run leaves the cancellation registry.
 
 ## State and contracts
 
 - Execution statuses are `queued`, `running`, `succeeded`, `failed`, `canceled`, and `interrupted`.
 - Validation status is `not_run` unless execution succeeded; `passed`/`failed` reflect the declared metric checks only.
-- Startup recovery differs by run kind. For plugin runs, `running` rows become `interrupted` and `queued` rows resume. Project runs are never resumed: both `queued` and `running` project rows become `interrupted` after their recovery evidence is established, and an unresolved project row stays active and blocks that project (see [Workspace project](project.md)). Closing the window while a run is active is blocked.
+- For plugin runs, `running` rows become `interrupted`. A `queued` row resumes only if recovery can verify that its launch reservation is absent. A remaining reservation means the launch never reached `running`, so recovery fails the queued row instead of retrying it; recovery attempts that update and skips execution even if it fails. Project runs use [project-run recovery](project-runs.md). Closing the window while a run is active is blocked.
 - The Runner receives `--config <run.json> --output <run_dir>` for Python. Executable runners receive only the declared placeholders. The working directory is the plugin root.
 - `result.json` paths must be relative to the run directory. Artifacts are registered with size and SHA-256; later reads verify both.
 - Inline artifact reads are limited to 20 MiB; exports are verified before being written.
@@ -48,7 +48,7 @@ Validate a plugin run, prepare its inputs and provenance, launch the Runner subp
 
 - Invalid or unknown parameters fail before a run record is created.
 - A missing executable, spawn failure, non-zero exit, timeout, or cancellation produces a failed or canceled outcome with logs preserved. If process cleanup cannot be confirmed, the outcome reports failure; a project run also leaves its project blocked, see [Workspace project](project.md) for recovery.
-- A run-record write failure is reported, never swallowed. A failed `mark_running` prevents the process from starting and records the row as failed; artifact, validation, and finish write failures are written to `persistence-error.log` in the run directory and stderr.
+- A reservation or `mark_running` failure prevents launch. The worker attempts to finish the row as `failed` with the cause. If the update also fails, the diagnostic goes to the application data log and stderr. If the log write fails, stderr includes both errors.
 - Missing `result.json`, an invalid result manifest, a missing or escaped artifact, or a hash failure fails the run even when the process exited zero.
 - A failed or canceled run records `validation_status = not_run`; validation is never inferred from execution alone.
 

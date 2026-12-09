@@ -148,7 +148,7 @@ fn drop_cleaned_receipt(data_dir: &Path, root: &Path) {
     }
 }
 
-fn sync_directory(directory: &Path) -> Result<(), String> {
+pub(crate) fn sync_directory(directory: &Path) -> Result<(), String> {
     #[cfg(unix)]
     {
         fs::File::open(directory)
