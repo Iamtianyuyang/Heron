@@ -92,7 +92,7 @@ node tests/e2e/run.mjs tests/e2e/workspace-settings-layout.mjs
 ```
 
 The settings check dismisses 设置 with Escape, the close button, and the
-backdrop across 1440px, 1280px, 960px, and 960×639. It covers the Agent open,
+backdrop across 1440px, 1280px, 960px, and 960×640. It covers the Agent open,
 automatically hidden, and manually closed. It checks both reading panes,
 the 24px connector rail, and the 32px footer at every size. It also compares
 before, open, and after rectangles and active Dockview groups, checks focus and
@@ -115,6 +115,42 @@ controls. It also requires the dialog to render from the document root, cover
 the viewport without another surface intercepting it, lock scrolling, contain
 focus, and restore the opening control after Escape or a backdrop click. It
 does not launch or query an external agent.
+
+For native Windows client-area resizing at DPR 1, set `HERON_WINDOW_PID` to the
+isolated Tauri process ID and `HERON_RESIZE_SCRIPT` to the path of a PowerShell
+script accepting `-ProcessId`, `-Width`, and `-Height`. The runner waits for the
+requested client dimensions before continuing. With both variables unset, the
+runner sizes the WebView viewport using Playwright.
+
+Run `node tests/e2e/run.mjs tests/e2e/issue4-reading-visual.mjs` with the same
+`CDP_URL`, `HERON_E2E_ISOLATED`, and `HERON_E2E_SHOTS` settings. Use an isolated
+DDPM copy containing ten regions, including the `reg_check_schedule` fixture
+and a long label that must be ellipsized. The code needs a line near the top
+that overflows at 1440px. The scenario records disclosure, reader, scrollbar,
+and navigation measurements at 1440×900, 960×760, and 960×640, then verifies the
+Agent and navigation breakpoint sequence.
+
+`issue4-disclosure-budget.mjs` exercises 0, 1, 10, and 50 regions and a mixed
+10-valid/24-invalid registry at all three sizes. It checks the 120px net reader
+budget, internal list scrolling, pane-local details, keyboard return with scroll
+and focus restoration, blocked-write status, unchanged YAML hashes, and a maximized output drawer temporarily capped while the disclosure is open. Set
+`HERON_DISCLOSURE_PROJECT` to the disposable project and
+`HERON_DISCLOSURE_FIXTURE` to a saved, valid `theory/links.yaml`; the scenario
+restores that fixture when it finishes.
+
+`issue4-scrollbar.mjs` uses `HERON_DISCLOSURE_PROJECT` and verifies the code
+overflow scrollbar at DPR 1: 3:1 contrast at rest, hover, and focus, a unique
+`aria-controls` target, value/range integrity, Home/End and arrow keys, track
+click and drag, viewport separation, and removal/restoration when content changes.
+It also checks a mid-drag overflow teardown and an emulated forced-colors pass;
+the forced-colors result is labeled as emulation, not native Windows evidence.
+
+`issue4-navigation-scroll.mjs` uses the same project and fixture. It opens the
+list after a clamped scroll position, resizes, chooses a distant region with the
+keyboard, and requires the resolved anchor to remain visible after the restore
+retries expire. `issue4-registry-reread.mjs` checks a failed reread stays open
+and actionable, a repaired reread closes cleanly with focus restored, and a
+subsequent colour write succeeds.
 
 A plain browser page without Tauri IPC is not valid evidence. Unit, SSR, and jsdom tests supplement this check; they do not replace it.
 

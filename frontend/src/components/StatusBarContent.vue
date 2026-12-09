@@ -126,7 +126,7 @@ const language = computed(() =>
   padding: 0 5px;
   border: 1px solid var(--line);
   border-radius: 3px;
-  color: var(--muted);
+  color: #5f666f;
   line-height: 15px;
 }
 
@@ -141,14 +141,14 @@ const language = computed(() =>
 .status-language,
 .status-encoding,
 .status-line {
-  color: var(--muted);
+  color: #5f666f;
 }
 
 .status-run {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  color: var(--muted);
+  color: #5f666f;
   white-space: nowrap;
 }
 

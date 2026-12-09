@@ -1169,7 +1169,7 @@ onBeforeUnmount(() => {
   min-width: 0;
   max-width: 260px;
   overflow: hidden;
-  color: var(--muted);
+  color: #5f666f;
   font-size: 11px;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1185,7 +1185,7 @@ onBeforeUnmount(() => {
   border: 1px solid var(--line-strong);
   border-radius: 5px;
   background: var(--canvas);
-  color: var(--muted);
+  color: #5f666f;
   font-size: 11px;
   cursor: pointer;
 }
@@ -1305,7 +1305,7 @@ onBeforeUnmount(() => {
   border: 1px solid var(--line-strong);
   border-radius: 999px;
   background: var(--canvas);
-  color: var(--muted);
+  color: #5f666f;
   font-size: 11.5px;
   cursor: pointer;
   box-shadow: 0 2px 6px rgb(20 32 38 / 10%);

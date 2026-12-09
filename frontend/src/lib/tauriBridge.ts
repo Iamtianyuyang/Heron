@@ -221,6 +221,8 @@ export function theoryLinksView(
     path: view.path,
     exists: view.exists,
     hash: view.hash,
+    warnings: view.warnings ?? [],
+    skippedRecords: view.skipped_records ?? view.warnings?.length ?? 0,
     file: {
       schema: view.file.schema,
       regions: view.file.regions.map((region) => ({

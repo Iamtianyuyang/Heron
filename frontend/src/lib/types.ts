@@ -285,6 +285,8 @@ export interface TheoryLinksView {
   exists: boolean;
   hash: string;
   file: TheoryLinksFile;
+  warnings: string[];
+  skippedRecords?: number;
 }
 
 export interface PermissionOption {
