@@ -48,6 +48,7 @@ if (Test-PortInUse $CdpPort) { throw "CDP port $CdpPort is already in use." }
 if (Test-PortInUse 1477) { throw "Vite port 1477 is already in use." }
 
 if ($Scenario -like "*external-link*") { $env:HERON_SEED_EXTERNAL_LINK = "1" }
+if ($Scenario -like "*issue14-formula-identity*") { $env:HERON_SEED_SCENARIO = "issue14" }
 if ($Scenario -like "*close-active-run*") {
   $env:HERON_SEED_SCENARIO = "close-active-run"
   $env:HERON_PYTHON = Resolve-Python
@@ -66,6 +67,10 @@ $env:HERON_E2E_ISOLATED = "1"
 $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = "--remote-debugging-port=$CdpPort"
 $env:CDP_URL = "http://127.0.0.1:$CdpPort"
 $env:HERON_E2E_SHOTS = $Shots
+if ($Scenario -like "*issue14-formula-identity*") {
+  $env:HERON_ISSUE14_PROJECT = Join-Path $LogDir "project"
+  $env:HERON_ISSUE14_BASE = Join-Path $LogDir "links-base.yaml"
+}
 # Get-Command prefers the npm .ps1 shim, which CreateProcess cannot launch.
 # Pass the .exe/.cmd variant so the app gets a spawnable program.
 $OpenCode = Get-Command opencode -All -ErrorAction SilentlyContinue |

@@ -152,27 +152,41 @@ retries expire. `issue4-registry-reread.mjs` checks a failed reread stays open
 and actionable, a repaired reread closes cleanly with focus restored, and a
 subsequent colour write succeeds.
 
-To verify issue #14 (shared KaTeX formula identity), use an isolated project with
-two regions whose theory start/end quotes are identical and cover the same block
-formula, plus one code link from each region to a different line. Save a clean
-copy of `theory/links.yaml`, start the isolated desktop instance, and run:
+To verify issue #14 (shared KaTeX formula identity) on Windows, let the desktop
+launcher create the disposable project and clean registry for you:
 
 ```powershell
-$env:HERON_E2E_ISOLATED = '1'
-$env:HERON_ISSUE14_PROJECT = 'D:/code/Heron/tmp/dev/issue14-project'
-$env:HERON_ISSUE14_BASE = 'D:/code/Heron/tmp/dev/issue14-links.yaml'
-$env:HERON_E2E_SHOTS = 'tmp/dev/evidence-14/fix'
-$env:CDP_URL = 'http://127.0.0.1:9224'
-node tests/e2e/run.mjs tests/e2e/issue14-formula-identity.mjs
+pwsh -File tests/e2e/run-desktop.ps1 -Scenario tests/e2e/issue14-formula-identity.mjs
 ```
+
+The launcher uses `HERON_SEED_SCENARIO=issue14` with `tests/e2e/seed.mjs` and
+passes the generated `project/` and `links-base.yaml` as `HERON_ISSUE14_PROJECT`
+and `HERON_ISSUE14_BASE`. Use the same seed if attaching to an already-running
+isolated instance. The scenario expects these exact fixture identities, not
+arbitrary regions:
+
+| Label | Region ID | Initial tone | Code line in `code/model.py` |
+| --- | --- | --- | --- |
+| QA 公式乙 | `reg_62d0cb1eeca7487c805f6955bc211543` | 7 | 2 |
+| QA 公式甲 | `reg_8201143191ff492994d133ffd4be88c5` | 2 | 3 |
+
+Both regions quote the same block formula in `theory/ddpm.md`. The project also
+contains `theory/other.md` for the document-switch check and the unlinked
+`code/notes.py`, which stays selected while a code read is held so a stale
+follow is visible as a file change.
 
 The scenario restores `HERON_ISSUE14_BASE` before each size and checks
 1440x900 and 960x640 at DPR 1. It requires one formula root carrying both owner
 ids with two connectors, selecting each owner switching the formula tone and
 selection, deleting the first region and its link leaving the second formula
-mark and connector, undo/redo for deletion and color changes preserving the
-other owner, a document switch restoring both owners and tones, zero nested
-KaTeX marks, and zero console errors. It writes screenshots plus `e2e.json`
+mark and connector, keyboard undo restoring both hover highlights without
+pointer movement, redo and colour changes preserving the other owner, and a
+document switch restoring both owners and tones. It also opens `code/notes.py`,
+holds a real `code/model.py` read while switching the visible owner without
+any new scroll event, and requires the held read to leave the code file
+unchanged; only a later scroll follows the newly visible owner and opens
+`code/model.py` at line 2. It requires zero nested KaTeX marks and
+zero console errors. It writes screenshots plus `e2e.json`
 with owner ids, visible owner, tone classes, selection, connector paths, boxes,
 and console errors to `HERON_E2E_SHOTS`.
 

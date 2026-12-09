@@ -141,12 +141,24 @@ export default async function run({ page, setViewport }) {
 
   const selectRegion = async (label) => {
     await openPanel();
-    await page.locator("#doc-regions-panel .doc-region", { hasText: label }).first().click();
+    const row = page.locator("#doc-regions-panel .doc-region", { hasText: label }).first();
+    await row.focus();
+    await page.keyboard.press("Enter");
     await page.waitForTimeout(700);
   };
 
   const screenshot = async (name) => {
     await page.screenshot({ path: path.join(shots, `${name}.png`) });
+  };
+
+  // The formula's right tip sits above the connector rail, where the theory
+  // pane still receives pointer events.
+  const hoverFormulaGutter = async () => {
+    const box = await page.locator(".theory-scroll .theory-formula-mark").boundingBox();
+    const pane = await page.locator("#unified-theory-pane").boundingBox();
+    assert.ok(box && pane, "the formula and theory pane must be visible");
+    await page.mouse.move(box.x + box.width - 1, box.y + box.height / 2);
+    assert.ok(box.x + box.width < pane.x + pane.width, "the gutter point must stay in the theory pane");
   };
 
   const selectAndWait = async (label, id, tone) => {
@@ -173,6 +185,154 @@ export default async function run({ page, setViewport }) {
       .getByRole("button", { name: "确认删除", exact: true })
       .click();
     await waitFor(1, 1);
+  };
+
+  const code = page.locator("#unified-code-pane");
+  const activeCodeFile = () =>
+    page.evaluate(
+      () =>
+        document.querySelector("#unified-code-pane .file-tab.is-active .file-tab-main")?.title ?? "",
+    );
+  const waitCodeLine = (line) =>
+    page.waitForFunction(
+      (value) =>
+        [...document.querySelectorAll("#unified-code-pane .source-chip")].some(
+          (chip) => chip.textContent?.trim() === `L${value}`,
+        ),
+      line,
+    );
+  const openCodeDoc = async (name) => {
+    const tab = code.locator(`button.file-tab-main[title^="code/${name}"]`);
+    if (await tab.count()) {
+      await tab.first().click();
+      return;
+    }
+    const row = page.locator(`.explorer-row[data-path="code/${name}"]`);
+    if (!(await row.count())) {
+      await page.locator('.explorer-row[data-path="code"]').first().click();
+      await page.waitForTimeout(250);
+    }
+    await page.locator(`.explorer-row[data-path="code/${name}"]`).first().click();
+    await tab.first().waitFor();
+  };
+
+  const checkPendingFollow = async (size) => {
+    const reader = page.locator(".theory-scroll");
+    const mark = reader.locator(".theory-formula-mark");
+    const waitMark = (id) =>
+      page.waitForFunction(
+        (expected) =>
+          document.querySelector(".theory-scroll .theory-formula-mark")?.dataset.regionId ===
+          expected,
+        id,
+      );
+    const selectFromMenu = async (label) => {
+      await page.locator('button[aria-controls="doc-region-menu"]').click();
+      await page.locator("#doc-region-menu .doc-region-menu-item", { hasText: label }).click();
+    };
+    const jumpScroll = async (value) => {
+      await reader.evaluate((element, next) => {
+        const behavior = element.style.scrollBehavior;
+        element.style.scrollBehavior = "auto";
+        element.scrollTo({ top: next, behavior: "instant" });
+        element.style.scrollBehavior = behavior;
+      }, value);
+    };
+    // Start from the top so one programmatic scroll is the only scroll event.
+    await jumpScroll(0);
+    await page.waitForTimeout(600);
+    // An unlinked file makes a stale selectCode observable as a file change.
+    await openCodeDoc("notes.py");
+    await page.waitForFunction(
+      () =>
+        document
+          .querySelector("#unified-code-pane .file-tab.is-active .file-tab-main")
+          ?.title.startsWith("code/notes.py"),
+    );
+    const resume = page.getByRole("button", { name: "已暂停 · 恢复跟随", exact: true });
+    if (await resume.count()) await resume.click();
+    // Gate the first matching response, but let the isolated desktop read the real file.
+    await page.evaluate(() => {
+      const fetch = window.fetch;
+      const pending = { ready: false, release: null, restore: () => { window.fetch = fetch; } };
+      const gate = new Promise((resolve) => { pending.release = resolve; });
+      let gated = false;
+      window.issue14Read = pending;
+      window.fetch = async (url, options) => {
+        if (!gated && String(url).endsWith("/read_project_file") &&
+          JSON.parse(options.body).relativePath === "code/model.py") {
+          gated = true;
+          const response = await fetch(url, options);
+          pending.ready = true;
+          await gate;
+          return response;
+        }
+        return fetch(url, options);
+      };
+    });
+    try {
+      // Suppress selection scrolling so the owner switch causes no scroll event.
+      await page.evaluate(() => {
+        window.issue14ScrollIntoView = Element.prototype.scrollIntoView;
+        Element.prototype.scrollIntoView = function () {};
+      });
+      // The document switch can leave the saved selection on beta; visit alpha
+      // first so switching to beta is a real selection change.
+      await selectFromMenu(alpha);
+      await waitMark(alphaId);
+      await selectFromMenu(beta);
+      await waitMark(betaId);
+      // One scroll event at the centered formula starts the pending read.
+      const centered = await page.evaluate(() => {
+        const element = document.querySelector(".theory-scroll");
+        const formula = document.querySelector(".theory-scroll .theory-formula-mark");
+        const readerRect = element.getBoundingClientRect();
+        const formulaRect = formula.getBoundingClientRect();
+        return element.scrollTop + (formulaRect.top - readerRect.top) -
+          readerRect.height / 2 + formulaRect.height / 2;
+      });
+      await jumpScroll(centered);
+      await page.waitForFunction(() => window.issue14Read.ready);
+      assert.equal(await mark.getAttribute("data-region-id"), betaId);
+      assert.ok(
+        (await activeCodeFile()).startsWith("code/notes.py"),
+        `${size}: the pending read opened a code file before the owner switch`,
+      );
+
+      await selectFromMenu(alpha);
+      await waitMark(alphaId);
+      await page.evaluate(async () => {
+        window.issue14Read.release();
+        await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      });
+      await page.waitForTimeout(200);
+      assert.ok(
+        (await activeCodeFile()).startsWith("code/notes.py"),
+        `${size}: the old owner did not open its code file`,
+      );
+    } finally {
+      await page.evaluate(() => {
+        window.issue14Read.release();
+        window.issue14Read.restore();
+        delete window.issue14Read;
+        if (window.issue14ScrollIntoView) {
+          Element.prototype.scrollIntoView = window.issue14ScrollIntoView;
+          delete window.issue14ScrollIntoView;
+        }
+      });
+    }
+    // The next scroll follows the owner that is visible now.
+    await mark.hover();
+    await page.mouse.wheel(0, 16);
+    await page.waitForFunction(
+      () =>
+        document
+          .querySelector("#unified-code-pane .file-tab.is-active .file-tab-main")
+          ?.title.startsWith("code/model.py"),
+    );
+    await waitCodeLine(2);
+    await screenshot(`follow-current-owner-${size}`);
+    return { ...(await read()), codeFile: await activeCodeFile(), activeLine: 2 };
   };
 
   const openTheoryDoc = async (name) => {
@@ -206,6 +366,15 @@ export default async function run({ page, setViewport }) {
     const hint = page.getByRole("button", { name: "关闭分栏使用提示" });
     if (await hint.count()) await hint.first().click().catch(() => {});
     await openTheoryDoc("ddpm.md");
+    if (!(await activeCodeFile()).startsWith("code/model.py")) await openCodeDoc("model.py");
+    await page.locator(".theory-scroll").evaluate((element) => {
+      element.style.scrollBehavior = "auto";
+      element.scrollTo({ top: 0, behavior: "instant" });
+      element.style.scrollBehavior = "";
+    });
+    await page.waitForTimeout(300);
+    // A restored session can finish laying out after the first connector pass.
+    await page.evaluate(() => window.dispatchEvent(new Event("resize")));
     await waitFor(2, 2);
   };
 
@@ -216,7 +385,7 @@ export default async function run({ page, setViewport }) {
     const size = `${width}x${height}`;
     await setViewport(width, height);
     await prepare();
-    assert.equal(await page.evaluate(() => devicePixelRatio), 1, `${size}: DPR 1`);
+    assert.ok(Math.abs((await page.evaluate(() => devicePixelRatio)) - 1) < 1e-6, `${size}: DPR 1`);
     const check = { size, yamlHash: yamlHash(), steps: {} };
 
     const initial = await read();
@@ -262,14 +431,32 @@ export default async function run({ page, setViewport }) {
     assert.equal(deleted.paths.length, 1);
     assert.equal(deleted.formulaMarkCount, 1);
     await closePanel();
+    await page.locator(".theory-scroll .theory-formula-mark").hover();
+    assert.equal((await read()).paths.filter((entry) => entry.active).length, 1);
+    await hoverFormulaGutter();
+    const gutter = await page.evaluate(() => {
+      const mark = document.querySelector(".theory-scroll .theory-formula-mark");
+      const rect = mark.getBoundingClientRect();
+      const hit = document.elementFromPoint(rect.right - 1, rect.top + rect.height / 2);
+      return { atRightEdge: Boolean(hit && mark.contains(hit)) };
+    });
+    assert.equal(gutter.atRightEdge, true, `${size}: the pointer rests on the formula`);
     await screenshot(`deleted-alpha-${size}`);
 
     await page.keyboard.press("Control+z");
+    await page.waitForFunction(
+      ([expectedId, expectedTone]) => {
+        const mark = document.querySelector(".theory-scroll .theory-formula-mark");
+        return mark?.dataset.regionId === expectedId && mark.classList.contains(expectedTone);
+      },
+      [alphaId, "tone-7"],
+    );
     await waitFor(2, 2);
     const undoneDelete = await read();
     check.steps.undoDelete = { ...undoneDelete, yamlHash: yamlHash() };
     assert.deepEqual(undoneDelete.formula?.ids, [alphaId, betaId]);
     assert.equal(undoneDelete.paths.length, 2);
+    assert.ok(undoneDelete.paths.every((entry) => entry.active), `${size}: undo restores hover without moving the pointer`);
     await screenshot(`undo-delete-${size}`);
 
     await page.keyboard.press("Control+Shift+z");
@@ -352,6 +539,7 @@ export default async function run({ page, setViewport }) {
     assert.equal(reopened.nestedFormulaMarks, 0);
     assert.equal(reopened.paths.length, 2);
     await screenshot(`reopened-${size}`);
+    check.steps.follow = await checkPendingFollow(size);
 
     check.consoleErrors = consoleErrors.slice();
     assert.deepEqual(check.consoleErrors, []);
