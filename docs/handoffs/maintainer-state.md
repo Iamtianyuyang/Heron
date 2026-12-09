@@ -43,5 +43,5 @@
 
 ### Open items
 
-- Awaiting CI on the PR and a maintainer review. No Rust or backend files were
-  changed, so the Rust gate was not rerun locally.
+- PR #64 is open against `main`; CI results and review state live on the PR.
+  No Rust or backend files were changed, so the Rust gate was not rerun locally.
