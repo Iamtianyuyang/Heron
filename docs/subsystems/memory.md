@@ -71,8 +71,10 @@ memory engine instead of a purpose-built layer or a heavier framework.
    subprocess runs with `ENGRAM_NO_UPDATE_CHECK=1` so a network update check cannot
    delay or fail a local operation. Every CLI call is also bounded: status reads
    (`--version`, `ps`) wait at most 10 seconds, start and stop at most 30 seconds, and
-   `setup pi` at most 120 seconds; a timeout terminates the child and surfaces the
-   normal failure state for that action.
+   `setup pi` at most 120 seconds; a timeout terminates the direct child and reports
+   `命令等待超时（N 秒），已终止进程`. Captured stdout and stderr are each capped at
+   8 MiB; a larger capture fails with `命令输出超过上限（8 MiB），已拒绝读取` instead
+   of being read into memory.
 5. The memory section lists recent observations and searches them. Heron resolves
    the project name with `GET /project/current?cwd=<project root>`, then reads
    `GET /observations/recent` or `GET /search`; observations show title, type,
@@ -108,6 +110,40 @@ memory engine instead of a purpose-built layer or a heavier framework.
   agents, and stopping or restarting it is an explicit user action.
 - A version mismatch between the binary, the server, and the Pi package is surfaced
   with `engram doctor` guidance; Heron does not silently upgrade any of them.
+
+## Capture bounds and child lifetime
+
+- Every CLI call captures stdout and stderr into a fresh pair of randomly named
+  temporary files created for that call. The child writes and the parent reads
+  through independently opened handles, so the parent's read cannot move a
+  descendant's cursor. Both files are deleted on drop when the call returns; on
+  Windows a descendant that still holds an inherited handle defers the actual
+  removal until that handle closes.
+- Each stream is capped at 8 MiB (`CAPTURE_LIMIT`). The reader snapshots the
+  capture file's length once and reads at most the cap plus one byte, so a
+  descendant that keeps writing cannot extend the read and the allocation never
+  follows the file's full length. A capture over the cap fails with
+  `命令输出超过上限（8 MiB），已拒绝读取` (I/O error kind `InvalidData`).
+  `engram --version` and `engram ps` print a few KiB, `engram setup pi` npm logs
+  stay well under the cap, and 8 MiB matches the network sidecar's response-body
+  cap.
+- On a timeout the helper kills and reaps only the direct child and reports
+  `命令等待超时（N 秒），已终止进程`. Only the direct child is killed on purpose:
+  `engram run -d` daemonizes, so a descendant can be the shared memory service
+  itself, and a status read must not stop memory for every wired agent. The call
+  never waits for inherited handles to close, so a descendant that keeps the
+  capture handles open cannot delay the return.
+- Status keeps the two failures distinct: a timeout reads
+  `engram ps 执行失败: 命令等待超时（10 秒），已终止进程`, and a non-zero exit reads
+  `engram ps 执行失败: 命令以退出码 N 结束`, with trimmed stderr appended when
+  present. The `engram ps 执行失败` prefix is preserved for the settings UI, which
+  renders `error` as-is.
+- Repeated `status` polling does not accumulate Heron-side state: each call uses
+  its own capture files, reads through handles it drops on return, and retains no
+  process handle. `repeated_capture_calls_do_not_accumulate_processes` runs five
+  captures whose descendants keep the output handles open, asserts every call
+  returns within its five-second bound, then kills its own fixture descendants and
+  asserts no helper or descendant process is left.
 
 ## Verification
 

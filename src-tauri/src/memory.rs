@@ -20,6 +20,13 @@ const STATUS_TIMEOUT: Duration = Duration::from_secs(10);
 const LIFECYCLE_TIMEOUT: Duration = Duration::from_secs(30);
 /// `engram setup pi` runs npm and may be slow.
 const SETUP_TIMEOUT: Duration = Duration::from_secs(120);
+/// Per-stream cap on captured stdout and stderr.
+///
+/// `engram --version` and `engram ps` print a few KiB, `engram setup pi` npm
+/// logs stay well under this, and 8 MiB matches the network sidecar's body
+/// cap. The bound stops a runaway child, or a descendant that keeps writing
+/// the capture file, from forcing an unbounded allocation.
+const CAPTURE_LIMIT: u64 = 8 * 1024 * 1024;
 const POLL_INTERVAL: Duration = Duration::from_millis(25);
 
 #[derive(Debug, Clone, Serialize, specta::Type)]
@@ -67,9 +74,15 @@ pub fn status(project_root: Option<&Path>) -> MemoryStatusView {
         status.pi_settings = pi_settings_path().map(|path| path.display().to_string());
         return status;
     };
-    status.version = command_text(&binary, &["--version"]);
-    match command_text(&binary, &["ps"]) {
-        Some(output) => {
+    let mut version = engram_command(&binary);
+    version.arg("--version");
+    status.version = command_text(version, STATUS_TIMEOUT)
+        .ok()
+        .filter(|text| !text.is_empty());
+    let mut ps = engram_command(&binary);
+    ps.arg("ps");
+    match command_text(ps, STATUS_TIMEOUT) {
+        Ok(output) => {
             let daemon = parse_ps(&output);
             status.daemon = daemon.running;
             status.port = daemon.port;
@@ -77,8 +90,8 @@ pub fn status(project_root: Option<&Path>) -> MemoryStatusView {
                 status.project = project_root.and_then(|root| current_project(port, root));
             }
         }
-        None => {
-            status.error = Some("engram ps 执行失败".to_string());
+        Err(error) => {
+            status.error = Some(format!("engram ps 执行失败: {error}"));
         }
     }
     status.pi_package = find_pi_package();
@@ -262,28 +275,55 @@ fn bounded_output(command: &mut Command, timeout: Duration) -> std::io::Result<O
 /// The reader has an independent cursor, so seeking to the start and reading
 /// sequentially cannot disturb a writer's cursor. The length is snapshotted
 /// first, so a descendant that keeps appending cannot extend the read
-/// indefinitely.
+/// indefinitely, and at most `CAPTURE_LIMIT` bytes are accepted.
 fn read_snapshot(reader: &mut File) -> std::io::Result<Vec<u8>> {
+    read_snapshot_with_limit(reader, CAPTURE_LIMIT)
+}
+
+/// Read at most `limit` bytes from a capture file, rejecting a longer one.
+///
+/// At most `limit + 1` bytes are read and allocated: the extra byte
+/// distinguishes a capture exactly at the limit from one that exceeds it
+/// without ever sizing the allocation from the file's full length.
+fn read_snapshot_with_limit(reader: &mut File, limit: u64) -> std::io::Result<Vec<u8>> {
     let length = reader.metadata()?.len();
     reader.seek(SeekFrom::Start(0))?;
-    let mut bytes = Vec::with_capacity(length as usize);
-    reader.take(length).read_to_end(&mut bytes)?;
+    let read_len = length.min(limit.saturating_add(1));
+    let mut bytes = Vec::with_capacity(read_len as usize);
+    reader.take(read_len).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > limit {
+        let limit_text = if limit.is_multiple_of(1024 * 1024) {
+            format!("{} MiB", limit / (1024 * 1024))
+        } else {
+            format!("{limit} 字节")
+        };
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            format!("命令输出超过上限（{limit_text}），已拒绝读取"),
+        ));
+    }
     Ok(bytes)
 }
 
-fn command_text(binary: &Path, args: &[&str]) -> Option<String> {
-    let mut command = engram_command(binary);
-    command.args(args);
-    let output = bounded_output(&mut command, STATUS_TIMEOUT).ok()?;
+fn command_text(mut command: Command, timeout: Duration) -> Result<String, String> {
+    let output = bounded_output(&mut command, timeout).map_err(|error| error.to_string())?;
     if !output.status.success() {
-        return None;
+        let code = output
+            .status
+            .code()
+            .map_or_else(|| "未知".to_string(), |code| code.to_string());
+        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        return Err(if stderr.is_empty() {
+            format!("命令以退出码 {code} 结束")
+        } else {
+            format!("命令以退出码 {code} 结束: {stderr}")
+        });
     }
     let text = String::from_utf8_lossy(&output.stdout).trim().to_string();
     if text.is_empty() {
-        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
-        (!stderr.is_empty()).then_some(stderr)
+        Ok(String::from_utf8_lossy(&output.stderr).trim().to_string())
     } else {
-        Some(text)
+        Ok(text)
     }
 }
 
@@ -665,6 +705,54 @@ mod tests {
         );
     }
 
+    /// Five captures in a row, each with a descendant that keeps the output
+    /// handles open, must all return on the direct child's exit and leave no
+    /// Heron-side process behind. The test kills the descendants it started
+    /// and then asserts none survived.
+    #[test]
+    fn repeated_capture_calls_do_not_accumulate_processes() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut descendants = Vec::new();
+        for round in 0..5 {
+            let pid_file = directory.path().join(format!("descendant-{round}.pid"));
+            let mut command = capture_helper("descendant-parent");
+            command.env("HERON_MEMORY_CAPTURE_PID", &pid_file);
+            let started = Instant::now();
+            let result = bounded_output(&mut command, Duration::from_secs(5));
+            let elapsed = started.elapsed();
+            descendants.push(HelperProcess::new(wait_for_pid(
+                &pid_file,
+                Duration::from_secs(10),
+            )));
+            let output = result.unwrap_or_else(|error| panic!("capture {round} failed: {error}"));
+            assert!(
+                elapsed < Duration::from_secs(5),
+                "capture {round} waited for its descendant: {elapsed:?}"
+            );
+            assert!(
+                output.status.success(),
+                "capture {round} failed: {:?}",
+                output.status
+            );
+            assert!(
+                String::from_utf8_lossy(&output.stdout).contains("done"),
+                "capture {round} lost the child output"
+            );
+        }
+        for descendant in &descendants {
+            assert!(
+                descendant.is_alive(),
+                "descendant {} exited before the test cleaned it up",
+                descendant.pid
+            );
+            descendant.kill_and_wait();
+        }
+        assert!(
+            descendants.iter().all(|descendant| !descendant.is_alive()),
+            "a helper or descendant process survived the loop"
+        );
+    }
+
     /// Parity test: passes with `Command::output` too; it guards the captured
     /// output contents, not the deadline behavior.
     #[test]
@@ -689,25 +777,136 @@ mod tests {
     /// Parity test: passes with `Command::output` too; it guards `command_text`
     /// behavior, not the deadline helper.
     #[test]
-    fn command_text_trims_stdout_and_hides_failures() {
+    fn command_text_trims_output_and_reports_exit_failures() {
         #[cfg(unix)]
-        let binary = Path::new("sh");
+        let success = {
+            let mut command = Command::new("sh");
+            command.args(["-c", "printf '  hello  \\n'"]);
+            command
+        };
         #[cfg(unix)]
-        let success: &[&str] = &["-c", "printf '  hello  \\n'"];
+        let stderr_only = {
+            let mut command = Command::new("sh");
+            command.args(["-c", "printf '  fallback  ' >&2"]);
+            command
+        };
         #[cfg(unix)]
-        let failure: &[&str] = &["-c", "exit 3"];
+        let failure = {
+            let mut command = Command::new("sh");
+            command.args(["-c", "exit 3"]);
+            command
+        };
         #[cfg(windows)]
-        let binary = Path::new("cmd");
+        let success = {
+            let mut command = Command::new("cmd");
+            command.args(["/C", "echo   hello  "]);
+            command
+        };
         #[cfg(windows)]
-        let success: &[&str] = &["/C", "echo   hello  "];
+        let stderr_only = {
+            let mut command = Command::new("cmd");
+            command.args(["/C", "echo   fallback  1>&2"]);
+            command
+        };
         #[cfg(windows)]
-        let failure: &[&str] = &["/C", "exit 3"];
-        assert_eq!(command_text(binary, success).as_deref(), Some("hello"));
-        assert_eq!(command_text(binary, failure), None);
+        let failure = {
+            let mut command = Command::new("cmd");
+            command.args(["/C", "exit 3"]);
+            command
+        };
+        assert_eq!(
+            command_text(success, Duration::from_secs(5)).unwrap(),
+            "hello"
+        );
+        assert_eq!(
+            command_text(stderr_only, Duration::from_secs(5)).unwrap(),
+            "fallback"
+        );
+        let error = command_text(failure, Duration::from_secs(5)).unwrap_err();
+        assert!(error.contains("退出码 3"), "{error}");
+    }
+
+    #[test]
+    fn command_text_reports_a_timeout() {
+        let directory = tempfile::tempdir().unwrap();
+        let pid_file = directory.path().join("child.pid");
+        let mut command = capture_helper("hang");
+        command.env("HERON_MEMORY_CAPTURE_PID", &pid_file);
+        let started = Instant::now();
+        let error = command_text(command, Duration::from_secs(1)).unwrap_err();
+        let elapsed = started.elapsed();
+        let child = HelperProcess::new(wait_for_pid(&pid_file, Duration::from_secs(10)));
+        assert!(
+            error.contains("命令等待超时（1 秒），已终止进程"),
+            "timeout detail missing: {error}"
+        );
+        assert!(elapsed < Duration::from_secs(10), "took {elapsed:?}");
+        assert!(
+            !child.is_alive(),
+            "timed-out child {} is still running",
+            child.pid
+        );
+    }
+
+    #[test]
+    fn command_text_reports_an_exit_code_and_stderr() {
+        let error =
+            command_text(capture_helper("fail-stderr"), Duration::from_secs(5)).unwrap_err();
+        assert!(
+            error.contains("命令以退出码 1 结束"),
+            "exit code missing: {error}"
+        );
+        assert!(
+            error.contains("memory capture fixture failure"),
+            "stderr missing: {error}"
+        );
+    }
+
+    #[test]
+    fn read_snapshot_with_limit_reads_a_capture_under_the_limit() {
+        let mut capture = tempfile::NamedTempFile::new().unwrap();
+        capture.write_all(b"hello").unwrap();
+        capture.flush().unwrap();
+        let mut reader = capture_reader(&capture).unwrap();
+        assert_eq!(read_snapshot_with_limit(&mut reader, 16).unwrap(), b"hello");
+    }
+
+    #[test]
+    fn read_snapshot_with_limit_accepts_a_capture_exactly_at_the_limit() {
+        let mut capture = tempfile::NamedTempFile::new().unwrap();
+        capture.write_all(b"0123456789abcdef").unwrap();
+        capture.flush().unwrap();
+        let mut reader = capture_reader(&capture).unwrap();
+        assert_eq!(
+            read_snapshot_with_limit(&mut reader, 16).unwrap(),
+            b"0123456789abcdef"
+        );
+    }
+
+    #[test]
+    fn read_snapshot_with_limit_rejects_a_capture_over_the_limit() {
+        let mut capture = tempfile::NamedTempFile::new().unwrap();
+        capture.write_all(b"0123456789abcdefg").unwrap();
+        capture.flush().unwrap();
+        let mut reader = capture_reader(&capture).unwrap();
+        let error = read_snapshot_with_limit(&mut reader, 16).unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
+        assert!(
+            error.to_string().contains("16 字节"),
+            "limit missing: {error}"
+        );
+    }
+
+    #[test]
+    fn capture_limit_is_eight_mebibytes() {
+        assert_eq!(CAPTURE_LIMIT, 8 * 1024 * 1024);
     }
 
     const CAPTURE_PREFIX_LEN: usize = 4 * 1024 * 1024;
-    const CAPTURE_DESCENDANT_LIMIT: usize = 64 * 1024 * 1024;
+    /// Bytes the descendant fixture may append. Keep the prefix plus this
+    /// limit below `CAPTURE_LIMIT` so the test exercises a concurrent writer
+    /// without tripping the production capture cap.
+    const CAPTURE_DESCENDANT_LIMIT: usize = 1024 * 1024;
 
     struct StopDescendant {
         path: PathBuf,
@@ -980,6 +1179,15 @@ mod tests {
                 writeln!(file, "{}", std::process::id()).unwrap();
                 file.flush().unwrap();
                 std::thread::sleep(Duration::from_secs(30));
+            }
+            "fail-stderr" => {
+                let mut stderr = std::io::stderr().lock();
+                stderr
+                    .write_all(b"memory capture fixture failure\n")
+                    .unwrap();
+                stderr.flush().unwrap();
+                drop(stderr);
+                std::process::exit(1);
             }
             "descendant-parent" => {
                 let pid_file = pid_file.expect("the pid path is set");
