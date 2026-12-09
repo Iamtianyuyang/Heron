@@ -5,7 +5,7 @@
 //! explicit start, stop, and install action.
 
 use std::fs::File;
-use std::io::{Read, Write};
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::net::TcpStream;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
@@ -197,8 +197,17 @@ fn engram_command(binary: &Path) -> Command {
     command
 }
 
+/// Open an independent handle to a capture file.
+///
+/// The handle returned by `reopen` has its own cursor on both platforms
+/// (`ReOpenFile` on Windows, a new descriptor on Unix), so reads through it
+/// never move the cursor of the child's or a descendant's write handle.
+fn capture_reader(capture: &tempfile::NamedTempFile) -> std::io::Result<File> {
+    capture.reopen()
+}
+
 /// Run a command with a hard deadline, capturing stdout and stderr through
-/// temporary files instead of pipes.
+/// named temporary files instead of pipes.
 ///
 /// `Command::output` and `wait_with_output` wait until every inherited write
 /// handle closes, so a wedged binary or a daemonized descendant can block the
@@ -206,21 +215,19 @@ fn engram_command(binary: &Path) -> Command {
 /// file never waits for another writer, so this helper returns as soon as the
 /// child exits or the deadline passes.
 ///
-/// The parent keeps a cloned handle to each capture file, which shares its
-/// file cursor with the child and any descendant that inherited the original
-/// handle. The snapshot is therefore read positionally at explicit offsets,
-/// never by seeking or by a sequential read through the shared cursor, so a
-/// descendant that is still writing cannot move or reuse the bytes the
-/// capture is reading.
+/// The child writes through one reopened handle and the parent reads through
+/// another, and the two handles have independent cursors. The parent can seek
+/// to the start without moving the cursor a descendant uses to append, so the
+/// snapshot stays stable while the descendant keeps writing.
 fn bounded_output(command: &mut Command, timeout: Duration) -> std::io::Result<Output> {
-    let stdout = tempfile::tempfile()?;
-    let stderr = tempfile::tempfile()?;
-    let stdout_reader = stdout.try_clone()?;
-    let stderr_reader = stderr.try_clone()?;
+    let stdout = tempfile::NamedTempFile::new()?;
+    let stderr = tempfile::NamedTempFile::new()?;
+    let mut stdout_reader = capture_reader(&stdout)?;
+    let mut stderr_reader = capture_reader(&stderr)?;
     command
         .stdin(Stdio::null())
-        .stdout(Stdio::from(stdout))
-        .stderr(Stdio::from(stderr));
+        .stdout(Stdio::from(capture_reader(&stdout)?))
+        .stderr(Stdio::from(capture_reader(&stderr)?));
     let mut child = command.spawn()?;
     let deadline = Instant::now() + timeout;
     let status = loop {
@@ -245,42 +252,23 @@ fn bounded_output(command: &mut Command, timeout: Duration) -> std::io::Result<O
     };
     Ok(Output {
         status,
-        stdout: read_snapshot(&stdout_reader)?,
-        stderr: read_snapshot(&stderr_reader)?,
+        stdout: read_snapshot(&mut stdout_reader)?,
+        stderr: read_snapshot(&mut stderr_reader)?,
     })
 }
 
-/// Read the bytes currently in a capture file using positional reads.
+/// Read the bytes present in a capture file through its private reader.
 ///
-/// The file shares its cursor with the child's inherited write handle, so a
-/// sequential read or a seek would race a descendant that is still writing.
-/// `read_at` and `seek_read` take an explicit offset and leave the cursor
-/// alone, which keeps the snapshot stable.
-fn read_snapshot(file: &File) -> std::io::Result<Vec<u8>> {
-    let length = file.metadata()?.len();
-    let mut bytes = vec![0u8; length as usize];
-    let mut filled = 0;
-    while filled < bytes.len() {
-        let read = read_at(file, &mut bytes[filled..], filled as u64)?;
-        if read == 0 {
-            break;
-        }
-        filled += read;
-    }
-    bytes.truncate(filled);
+/// The reader has an independent cursor, so seeking to the start and reading
+/// sequentially cannot disturb a writer's cursor. The length is snapshotted
+/// first, so a descendant that keeps appending cannot extend the read
+/// indefinitely.
+fn read_snapshot(reader: &mut File) -> std::io::Result<Vec<u8>> {
+    let length = reader.metadata()?.len();
+    reader.seek(SeekFrom::Start(0))?;
+    let mut bytes = Vec::with_capacity(length as usize);
+    reader.take(length).read_to_end(&mut bytes)?;
     Ok(bytes)
-}
-
-#[cfg(unix)]
-fn read_at(file: &File, buffer: &mut [u8], offset: u64) -> std::io::Result<usize> {
-    use std::os::unix::fs::FileExt;
-    file.read_at(buffer, offset)
-}
-
-#[cfg(windows)]
-fn read_at(file: &File, buffer: &mut [u8], offset: u64) -> std::io::Result<usize> {
-    use std::os::windows::fs::FileExt;
-    file.seek_read(buffer, offset)
 }
 
 fn command_text(binary: &Path, args: &[&str]) -> Option<String> {
@@ -855,5 +843,19 @@ mod tests {
             assert!(Instant::now() < deadline, "the descendant did not exit");
             std::thread::sleep(Duration::from_millis(10));
         }
+    }
+
+    #[test]
+    fn capture_reader_does_not_share_the_child_cursor() {
+        use std::io::{Seek, SeekFrom};
+        let mut capture = tempfile::NamedTempFile::new().unwrap();
+        capture.write_all(b"0123456789").unwrap();
+        capture.flush().unwrap();
+        let mut child_side = capture_reader(&capture).unwrap();
+        child_side.seek(SeekFrom::Start(8)).unwrap();
+        let mut reader = capture_reader(&capture).unwrap();
+        let bytes = read_snapshot(&mut reader).unwrap();
+        assert_eq!(bytes, b"0123456789");
+        assert_eq!(child_side.stream_position().unwrap(), 8);
     }
 }
