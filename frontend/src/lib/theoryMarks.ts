@@ -5,6 +5,7 @@ import { resolveQuote } from "./theoryAnchors";
 const SHOW_TEXT = 4;
 const FILTER_ACCEPT = 1;
 const FILTER_REJECT = 2;
+const TONE_CLASS = /^tone-\d+$/;
 
 export interface RegionHighlight {
   id: string;
@@ -36,24 +37,121 @@ function unwrapMark(mark: Element) {
   parent.removeChild(mark);
 }
 
+function toneClass(mark: Element): number | null {
+  const name = Array.from(mark.classList).find((value) => TONE_CLASS.test(value));
+  if (!name) {
+    return null;
+  }
+  const tone = Number.parseInt(name.slice("tone-".length), 10);
+  return Number.isFinite(tone) ? tone : null;
+}
+
+function removeToneClasses(mark: Element) {
+  for (const name of Array.from(mark.classList)) {
+    if (TONE_CLASS.test(name)) {
+      mark.classList.remove(name);
+    }
+  }
+}
+
 /**
  * Remove a region decoration. Text marks are wrapper spans and get unwrapped;
  * formula marks are the existing KaTeX root, so only the decoration classes and
- * dataset entry are removed. Returns true when text nodes were unwrapped.
+ * owner datasets are removed. Returns true when text nodes were unwrapped.
  */
 function removeRegionMark(mark: Element): boolean {
   if (mark.classList.contains("theory-formula-mark")) {
     mark.classList.remove("theory-region-mark", "theory-formula-mark", "is-selected");
-    for (const name of Array.from(mark.classList)) {
-      if (/^tone-\d+$/.test(name)) {
-        mark.classList.remove(name);
-      }
-    }
-    delete (mark as HTMLElement).dataset.regionId;
+    removeToneClasses(mark);
+    const element = mark as HTMLElement;
+    delete element.dataset.regionId;
+    delete element.dataset.regionIds;
+    delete element.dataset.regionTones;
     return false;
   }
   unwrapMark(mark);
   return true;
+}
+
+function formulaOwners(mark: Element): Map<string, number> {
+  const owners = new Map<string, number>();
+  if (!mark.classList.contains("theory-formula-mark")) {
+    return owners;
+  }
+  const element = mark as HTMLElement;
+  let ids: string[] = [];
+  if (element.dataset.regionIds) {
+    try {
+      const parsed: unknown = JSON.parse(element.dataset.regionIds);
+      if (Array.isArray(parsed)) {
+        ids = parsed.filter(
+          (id): id is string => typeof id === "string" && id.length > 0,
+        );
+      }
+    } catch {
+      ids = [];
+    }
+  }
+  if (ids.length === 0 && element.dataset.regionId) {
+    ids = [element.dataset.regionId];
+  }
+  let tones: Record<string, unknown> = {};
+  if (element.dataset.regionTones) {
+    try {
+      const parsed: unknown = JSON.parse(element.dataset.regionTones);
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        tones = parsed as Record<string, unknown>;
+      }
+    } catch {
+      tones = {};
+    }
+  }
+  const fallbackTone = toneClass(mark) ?? 0;
+  for (const id of new Set(ids)) {
+    const stored = tones[id];
+    owners.set(
+      id,
+      typeof stored === "number" && Number.isFinite(stored) ? stored : fallbackTone,
+    );
+  }
+  return owners;
+}
+
+/**
+ * Owner ids of a shared formula mark, sorted ascending. Falls back to the
+ * single `data-region-id` for old or single-owner decorations.
+ */
+export function formulaOwnerIds(mark: Element): string[] {
+  if (!mark.classList.contains("theory-formula-mark")) {
+    return [];
+  }
+  return [...formulaOwners(mark).keys()].sort();
+}
+
+function writeFormulaMark(
+  mark: Element,
+  owners: Map<string, number>,
+  selectedId: string | null,
+) {
+  const element = mark as HTMLElement;
+  const ids = [...owners.keys()].sort();
+  if (ids.length === 0) {
+    removeRegionMark(mark);
+    return;
+  }
+  const visible = selectedId && owners.has(selectedId) ? selectedId : ids[0];
+  element.classList.add("theory-region-mark", "theory-formula-mark");
+  removeToneClasses(element);
+  element.classList.add(`tone-${owners.get(visible)}`);
+  element.dataset.regionIds = JSON.stringify(ids);
+  element.dataset.regionTones = JSON.stringify(
+    Object.fromEntries(ids.map((id) => [id, owners.get(id)])),
+  );
+  element.dataset.regionId = visible;
+  element.classList.toggle(
+    "is-selected",
+    selectedId !== null && owners.has(selectedId),
+  );
 }
 
 /**
@@ -73,10 +171,18 @@ function signature(region: RegionHighlight): string {
   ].join("\u0000");
 }
 
+function markIds(mark: HTMLElement): string[] {
+  if (mark.classList.contains("theory-formula-mark")) {
+    return formulaOwnerIds(mark);
+  }
+  const id = mark.dataset.regionId;
+  return id ? [id] : [];
+}
+
 /**
  * Apply resolved regions over any text DOM (Markdown reader or PDF text layer).
- * Prose is wrapped in `.theory-region-mark` spans; a formula intersecting a
- * region is decorated once at its KaTeX root.
+ * Prose is wrapped in `.theory-region-mark` spans; a formula intersecting one or
+ * more regions is decorated once at its KaTeX root.
  */
 export function applyRegionMarks(
   container: HTMLElement,
@@ -89,6 +195,25 @@ export function applyRegionMarks(
   for (const mark of Array.from(
     container.querySelectorAll<HTMLElement>(".theory-region-mark"),
   )) {
+    if (mark.classList.contains("theory-formula-mark")) {
+      const survivors = new Map<string, number>();
+      for (const ownerId of formulaOwners(mark).keys()) {
+        const region = wanted.get(ownerId);
+        if (!region) {
+          continue;
+        }
+        if (previous && previous.get(ownerId) !== signature(region)) {
+          continue;
+        }
+        survivors.set(ownerId, region.tone);
+      }
+      if (survivors.size === 0) {
+        removeRegionMark(mark);
+      } else {
+        writeFormulaMark(mark, survivors, selectedId);
+      }
+      continue;
+    }
     const id = mark.dataset.regionId ?? "";
     const region = wanted.get(id);
     if (!region || !previous || previous.get(id) !== signature(region)) {
@@ -98,11 +223,12 @@ export function applyRegionMarks(
   if (removedText) {
     container.normalize();
   }
-  const present = new Set(
-    Array.from(container.querySelectorAll<HTMLElement>(".theory-region-mark")).map(
-      (mark) => mark.dataset.regionId ?? "",
-    ),
-  );
+  const present = new Set<string>();
+  for (const mark of container.querySelectorAll<HTMLElement>(".theory-region-mark")) {
+    for (const id of markIds(mark)) {
+      present.add(id);
+    }
+  }
   const next = new Map<string, string>();
   for (const region of regions) {
     const sig = signature(region);
@@ -126,6 +252,15 @@ export function applyRegionMarks(
 
 export function setSelectedRegionMark(container: HTMLElement, id: string | null) {
   container.querySelectorAll<HTMLElement>(".theory-region-mark").forEach((mark) => {
+    if (mark.classList.contains("theory-formula-mark")) {
+      const owners = formulaOwners(mark);
+      if (owners.size === 0) {
+        removeRegionMark(mark);
+        return;
+      }
+      writeFormulaMark(mark, owners, id);
+      return;
+    }
     mark.classList.toggle("is-selected", mark.dataset.regionId === id);
   });
 }
@@ -159,16 +294,9 @@ function markFormula(
   id: string,
   selectedId: string | null,
 ) {
-  // One element cannot carry two region identities. Keep the first region's
-  // decoration rather than replacing it and losing that region's color.
-  if (formula.classList.contains("theory-region-mark")) {
-    return;
-  }
-  formula.classList.add("theory-region-mark", "theory-formula-mark", `tone-${tone}`);
-  formula.dataset.regionId = id;
-  if (selectedId === id) {
-    formula.classList.add("is-selected");
-  }
+  const owners = formulaOwners(formula);
+  owners.set(id, tone);
+  writeFormulaMark(formula, owners, selectedId);
 }
 
 function formulaRootsInRange(container: HTMLElement, range: Range): HTMLElement[] {

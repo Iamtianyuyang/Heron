@@ -44,7 +44,12 @@ afterEach(() => localStorage.clear());
 
 const theoryPath = "theory/ddpm.md";
 
-function mountWorkspace() {
+interface WorkspaceFixture {
+  regions?: Array<Record<string, unknown>>;
+  links?: Array<Record<string, unknown>>;
+}
+
+function mountWorkspace(fixture: WorkspaceFixture = {}) {
   const workspace = {
     state: {
       project: { root: "fixture" },
@@ -54,6 +59,23 @@ function mountWorkspace() {
       selectCode: vi.fn(),
     },
   };
+  const regions = fixture.regions ?? [
+    { id: "reg_a", theory: { path: theoryPath }, label: "前向过程" },
+  ];
+  const links = fixture.links ?? [
+    {
+      id: "lnk_a",
+      regionId: "reg_a",
+      muted: false,
+      code: { path: "code/ddpm.py", start: 1, end: 1, snippet: "first" },
+    },
+    {
+      id: "lnk_b",
+      regionId: "reg_a",
+      muted: false,
+      code: { path: "code/ddpm.py", start: 2, end: 2, snippet: "second" },
+    },
+  ];
   const wrapper = mount(UnifiedWorkspace, {
     attachTo: document.body,
     global: {
@@ -62,25 +84,7 @@ function mountWorkspace() {
         [WorkspaceKey]: workspace,
         [BridgeKey]: {
           mode: "ready",
-          loadTheoryLinks: async () => ({
-            file: {
-              regions: [{ id: "reg_a", theory: { path: theoryPath }, label: "前向过程" }],
-              links: [
-                {
-                  id: "lnk_a",
-                  regionId: "reg_a",
-                  muted: false,
-                  code: { path: "code/ddpm.py", start: 1, end: 1, snippet: "first" },
-                },
-                {
-                  id: "lnk_b",
-                  regionId: "reg_a",
-                  muted: false,
-                  code: { path: "code/ddpm.py", start: 2, end: 2, snippet: "second" },
-                },
-              ],
-            },
-          }),
+          loadTheoryLinks: async () => ({ file: { regions, links } }),
         },
       },
     },
@@ -102,6 +106,24 @@ function addRegion(theory: Element, top: number) {
   const mark = document.createElement("span");
   mark.className = "theory-region-mark";
   mark.dataset.regionId = "reg_a";
+  vi.spyOn(mark, "getBoundingClientRect").mockReturnValue(
+    new DOMRect(300, top, 150, 20),
+  );
+  theory.append(mark);
+  return mark;
+}
+
+function addSharedFormula(
+  theory: Element,
+  owners: string[],
+  tones: Record<string, number>,
+  top: number,
+) {
+  const mark = document.createElement("span");
+  mark.className = `theory-region-mark theory-formula-mark tone-${tones[owners[0]]}`;
+  mark.dataset.regionIds = JSON.stringify(owners);
+  mark.dataset.regionTones = JSON.stringify(tones);
+  mark.dataset.regionId = owners[0];
   vi.spyOn(mark, "getBoundingClientRect").mockReturnValue(
     new DOMRect(300, top, 150, 20),
   );
@@ -143,6 +165,60 @@ it("draws one line per code link and tracks theory and code scroll", async () =>
   mark.dispatchEvent(new Event("scroll", { bubbles: false }));
   await settle();
   expect(wrapper.findAll(".unified-connectors path")[0].attributes("d")).toContain("M 480 210 ");
+});
+
+it("maps a shared formula to every real owner link without fabricating a third", async () => {
+  source.lineTop = 100;
+  source.calls = [];
+  const { wrapper } = mountWorkspace({
+    regions: [
+      { id: "reg_a", theory: { path: theoryPath }, label: "alpha" },
+      { id: "reg_b", theory: { path: theoryPath }, label: "beta" },
+    ],
+    links: [
+      {
+        id: "lnk_a",
+        regionId: "reg_a",
+        muted: false,
+        code: { path: "code/ddpm.py", start: 1, end: 1, snippet: "first" },
+      },
+      {
+        id: "lnk_b",
+        regionId: "reg_b",
+        muted: false,
+        code: { path: "code/ddpm.py", start: 2, end: 2, snippet: "second" },
+      },
+    ],
+  });
+  await flushPromises();
+  const { theory } = rects(wrapper);
+  const mark = addSharedFormula(theory, ["reg_a", "reg_b"], { reg_a: 1, reg_b: 3 }, 100);
+  mark.dispatchEvent(new Event("scroll"));
+  await settle();
+
+  const paths = wrapper.findAll(".unified-connectors path");
+  expect(paths).toHaveLength(2);
+  const d = paths.map((path) => path.attributes("d") ?? "");
+  expect(d.every((value) => value.includes("M 480 110 "))).toBe(true);
+  expect(d.some((value) => value.includes("530 130"))).toBe(true);
+  expect(d.some((value) => value.includes("530 150"))).toBe(true);
+  expect(JSON.parse(mark.dataset.regionIds ?? "[]")).toEqual(["reg_a", "reg_b"]);
+
+  mark.dispatchEvent(new Event("pointerover", { bubbles: true }));
+  await nextTick();
+  expect(wrapper.findAll(".unified-connectors path.is-active")).toHaveLength(2);
+
+  mark.dataset.regionId = "reg_b";
+  mark.classList.remove("tone-1");
+  mark.classList.add("tone-3");
+  mark.dispatchEvent(new Event("scroll"));
+  await settle();
+  expect(wrapper.findAll(".unified-connectors path")).toHaveLength(2);
+  expect(wrapper.findAll(".unified-connectors path.is-active")).toHaveLength(2);
+
+  theory.dispatchEvent(new Event("pointerleave"));
+  await nextTick();
+  expect(wrapper.findAll(".unified-connectors path.is-active")).toHaveLength(0);
 });
 
 it("hides the line and offers a located edge hint when the region is offscreen", async () => {
