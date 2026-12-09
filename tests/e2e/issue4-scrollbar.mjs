@@ -59,6 +59,16 @@ export default async function run({ page, setViewport }) {
   await page.getByRole("menuitem", { name: "重置布局" }).click();
   const firstUse = page.getByRole("button", { name: "关闭分栏使用提示" });
   if (await firstUse.isVisible()) await firstUse.click();
+  if (!(await page.locator(".explorer-row[data-path=\"code/ddpm.py\"]").count())) {
+    await page.evaluate(() => document.querySelector(".explorer-row[data-path=\"code\"]")?.click());
+  }
+  await page.evaluate(() => document.querySelector(".explorer-row[data-path=\"code/ddpm.py\"]")?.click());
+  await page.evaluate(async () => {
+    const { monaco } = await import("/src/lib/monaco.ts");
+    monaco.editor.getEditors().find(editor => editor.getDomNode()?.closest("#unified-code-pane"))?.setScrollTop(0);
+  });
+  await page.waitForTimeout(250);
+  await scrollbar.waitFor();
   for (const [width, height] of [[1440, 900], [960, 760], [960, 640]]) {
     await setViewport(width, height);
     await scrollbar.evaluate(el => el.blur());
@@ -119,6 +129,30 @@ export default async function run({ page, setViewport }) {
   await scrollbar.waitFor();
   const restored = await read();
   assert.ok(restored.now >= restored.min && restored.now <= restored.max);
+  await page.emulateMedia({ forcedColors: "active" });
+  const forcedColor = () => scrollbar.evaluate(el => ({
+    thumb: getComputedStyle(el.querySelector(".code-hscroll-thumb")).backgroundColor,
+    track: getComputedStyle(el.querySelector(".code-hscroll-track")).backgroundColor,
+    outline: getComputedStyle(el).outlineColor,
+  }));
+  await page.mouse.move(1, 1);
+  await scrollbar.evaluate(el => el.blur());
+  const forcedRest = await forcedColor();
+  await track.hover();
+  await page.waitForTimeout(100);
+  const forcedHover = await forcedColor();
+  await page.mouse.move(1, 1);
+  await scrollbar.focus();
+  await page.waitForTimeout(100);
+  const forcedFocus = await forcedColor();
+  for (const state of [forcedRest, forcedHover, forcedFocus]) {
+    assert.notEqual(state.thumb, state.track);
+  }
+  assert.equal(forcedHover.thumb, forcedRest.thumb);
+  assert.equal(forcedFocus.thumb, forcedRest.thumb);
+  assert.equal(forcedFocus.outline, forcedRest.thumb);
+  results.forcedColors = { emulated: true, rest: forcedRest, hover: forcedHover, focus: forcedFocus };
+  await page.emulateMedia({ forcedColors: null });
   try {
     await setViewport(1440, 900);
     await page.locator(".explorer-panel").waitFor();

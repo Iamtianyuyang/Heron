@@ -149,10 +149,13 @@ function setupOf(wrapper: VueWrapper) {
     setLinkNotice: (text: string, tone?: string) => void;
     linksError: string | null;
     registryLoadError: string | null;
+    registrySaveError: string | null;
     registryWarnings: string[];
     footerDisclosure: "regions" | "links" | null;
     theorySelection: { quote: { text: string; prefix: string; suffix: string; ordinal: number; hash: string }; start: { text: string; prefix: string; suffix: string; ordinal: number; hash: string }; end: { text: string; prefix: string; suffix: string; ordinal: number; hash: string } } | null;
     openRegionForm: () => void;
+    undoLastChange: () => Promise<void>;
+    redoLastChange: () => Promise<void>;
     askAgentForPartition: () => Promise<void>;
     partitionScope: string | null;
   } }).setupState;
@@ -374,6 +377,8 @@ it("reports a base-hash conflict and refreshes the registry", async () => {
   expect(result).toBe(false);
   expect(bridge.loadTheoryLinks).toHaveBeenCalledTimes(2);
   expect(setupOf(wrapper).linksError).toBe("关联数据已更新，请重试。");
+  expect(wrapper.get(".doc-registry-status").text()).toContain("关联数据已更新，请重试。");
+  expect(wrapper.get(".doc-registry-status").text()).not.toContain("保存失败");
   expect(changed).toHaveBeenCalledOnce();
 });
 
@@ -388,6 +393,7 @@ it("preserves the read error when a conflict refresh fails", async () => {
   window.removeEventListener("heron-links-changed", changed);
   expect(bridge.loadTheoryLinks).toHaveBeenCalledTimes(2);
   expect(setupOf(wrapper).registryLoadError).toBe("registry read failed");
+  expect(wrapper.get(".doc-registry-status").text()).toContain("关联文件读取失败");
   expect(changed).not.toHaveBeenCalled();
 });
 
@@ -673,6 +679,42 @@ it("suggests a readable formula label without slicing at 24 characters", async (
 
   expect(setup.regionForm.label).toBe(formula);
   expect(setup.regionForm.label.endsWith("(")).toBe(false);
+});
+
+it("keeps a generic save failure visible after the disclosure closes", async () => {
+  const { wrapper, bridge } = mountPanel({ view: makeView({ region: true }) });
+  await settle();
+  bridge.saveTheoryLinks.mockRejectedValueOnce(new Error("cannot write theory/links.yaml: permission denied"));
+  await wrapper.get('[aria-label="原理区域 1 个，打开列表与操作"]').trigger("click");
+  await wrapper.get("#doc-regions-panel .doc-region-tone").trigger("click");
+  await wrapper.get('[aria-label="颜色 8"]').trigger("click");
+  await settle();
+
+  const status = wrapper.get(".doc-registry-status");
+  expect(status.text()).toContain("关联文件保存失败");
+  expect(status.text()).not.toContain("读取失败");
+  await wrapper.get(".doc-footer-return").trigger("click");
+  await nextTick();
+  expect(wrapper.get(".doc-registry-status").text()).toContain("关联文件保存失败");
+  await wrapper.get(".doc-registry-status button").trigger("click");
+  expect(wrapper.get("#doc-registry-panel").text()).toContain("permission denied");
+  expect(setupOf(wrapper).registrySaveError).toContain("permission denied");
+});
+
+it("reports a failed undo and redo through the same durable status", async () => {
+  const { wrapper, bridge } = mountPanel({ view: makeView({ region: true }) });
+  await settle();
+  const setup = setupOf(wrapper);
+  setup.undoStack = [makeView({ region: true }).file];
+  bridge.saveTheoryLinks.mockRejectedValueOnce(new Error("cannot write theory/links.yaml: disk full"));
+  await setup.undoLastChange();
+  await settle();
+  expect(wrapper.get(".doc-registry-status").text()).toContain("关联文件保存失败");
+  setup.redoStack = [makeView({ region: true }).file];
+  bridge.saveTheoryLinks.mockRejectedValueOnce(new Error("cannot write theory/links.yaml: disk full"));
+  await setup.redoLastChange();
+  await settle();
+  expect(wrapper.get(".doc-registry-status").text()).toContain("关联文件保存失败");
 });
 
 it("keeps partial-load diagnostics separate from blocked saves and readable regions", async () => {

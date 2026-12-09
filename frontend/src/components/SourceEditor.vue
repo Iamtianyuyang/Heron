@@ -685,9 +685,15 @@ defineExpose({ relayout, getLineAnchor, primarySelection: () => editor?.getSelec
     background: Canvas;
   }
 
-  .code-hscroll .code-hscroll-thumb {
+  .code-hscroll .code-hscroll-thumb,
+  .code-hscroll:hover .code-hscroll-thumb,
+  .code-hscroll.is-focused .code-hscroll-thumb {
     forced-color-adjust: none;
     background: CanvasText;
+  }
+
+  .code-hscroll.is-focused {
+    outline-color: CanvasText;
   }
 }
 

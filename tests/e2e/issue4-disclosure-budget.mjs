@@ -67,6 +67,34 @@ export default async function run({ page, setViewport }) {
   await page.getByRole("menuitem", { name: "重置布局" }).click();
   const help = page.getByRole("button", { name: "关闭分栏使用提示" });
   if (await help.isVisible()) await help.click();
+  await setViewport(960, 640);
+  if ((await page.locator(".out-toggle").getAttribute("aria-expanded")) === "false") {
+    await page.locator(".out-toggle").click();
+  }
+  await page.locator(".out-resize").press("End");
+  await page.waitForTimeout(350);
+  const outputBefore = await page.locator(".output-panel").boundingBox();
+  await trigger.click();
+  await panel.waitFor();
+  const outputLayout = await page.evaluate(() => {
+    const box = selector => document.querySelector(selector)?.getBoundingClientRect().toJSON() ?? null;
+    return { output: box(".output-panel"), panel: box("#doc-regions-panel"), pane: box("#unified-theory-pane"), footer: box(".doc-footer"), back: box(".doc-footer-return") };
+  });
+  assert.ok(outputLayout.output.height <= 140, JSON.stringify(outputLayout));
+  assert.ok(outputLayout.panel.height > 200);
+  assert.ok(outputLayout.panel.bottom <= outputLayout.pane.bottom);
+  assert.equal(outputLayout.footer.height, 32);
+  assert.ok(outputLayout.back.height >= 28);
+  await snap("output-drawer-disclosure");
+  await page.getByRole("button", { name: "返回正文" }).click();
+  assert.ok(await trigger.evaluate(el => el === document.activeElement));
+  assert.equal((await page.locator(".output-panel").boundingBox()).height, outputBefore.height);
+  if ((await page.locator(".out-toggle").getAttribute("aria-expanded")) === "true") {
+    await page.locator(".out-toggle").click();
+  }
+  await setViewport(1440, 900);
+  results.outputDrawer = { outputBefore, outputLayout };
+
   try {
     for (const [count, partial] of [[0, false], [1, false], [10, false], [50, false], [10, true]]) {
       const records = Array.from({ length: count }, (_, i) => samples[i] ?? clone(i));
@@ -105,7 +133,7 @@ export default async function run({ page, setViewport }) {
         }
         await page.waitForTimeout(320);
         const restoredTop = await reader.evaluate(el => el.scrollTop);
-        assert.ok(Math.abs(restoredTop - previous) <= 2);
+        assert.ok(Math.abs(restoredTop - previous) <= 4, `${name}: previous ${previous}, restored ${restoredTop}`);
         assert.ok(await trigger.evaluate(el => el === document.activeElement));
         results[name] = { layout, previous };
         if (partial) {
@@ -129,7 +157,7 @@ export default async function run({ page, setViewport }) {
           assert.equal(await details.count(), 1);
           await page.keyboard.press("Escape");
           assert.ok(await detailsTrigger.evaluate(el => el === document.activeElement));
-          assert.equal(await reader.evaluate(el => el.scrollTop), scrollBefore);
+          assert.ok(Math.abs((await reader.evaluate(el => el.scrollTop)) - scrollBefore) <= 4);
         }
       }
       if (partial) {

@@ -60,7 +60,9 @@ validation instead of being repaired.
   missing, or cyclic parents are skipped along with dependent links and evidence.
   Unparseable YAML or an unsupported schema can still fail the whole load.
   The reader reports retained and skipped record counts and opens diagnostics on
-  demand. Saving checks for an external change first and rejects writes to a
+  demand. A failed write keeps its message in the one-line status and details
+  after the list closes; rereading a repaired file clears it and restores write
+  readiness. Saving checks for an external change first and rejects writes to a
   partially readable registry until it is repaired and reloaded.
 
 `linked`, `stale`, and `missing` are computed on open, not stored. The file stores
@@ -186,7 +188,9 @@ When there is too little space for a useful list, it takes the theory reading
 area with a Return to document action. Tabs, the toolbar and the footer remain
 visible. Registry details use the same pane-local view. Returning or pressing
 Escape restores the reader's scroll position and trigger focus. Selecting a
-region returns to the reader and reveals its anchor. The code editor has a 12px
+region cancels pending scroll restoration, returns to the reader and reveals its
+anchor. While a disclosure is open, a tall output drawer is temporarily shown at
+140 px; its saved height returns when the disclosure closes. The code editor has a 12px
 horizontal scrollbar below the text viewport. It follows Monaco's scroll
 position and can be operated with the pointer, arrow keys, Home, and End.
 

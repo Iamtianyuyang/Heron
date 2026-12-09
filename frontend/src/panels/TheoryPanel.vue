@@ -435,6 +435,8 @@ function codeLinkSnapshotProblem(snapshot: CodeLinkSnapshot): string | null {
 }
 const linksError = ref<string | null>(null);
 const registryLoadError = ref<string | null>(null);
+const registrySaveError = ref<string | null>(null);
+const registryConflict = ref(false);
 const registryWriteBlocked = ref(false);
 const registryWarnings = computed(() => linksView.value?.warnings ?? []);
 const registrySummary = computed(() => {
@@ -559,6 +561,8 @@ async function refreshLinks(): Promise<boolean> {
   const generation = projectGeneration;
   linksRoot = null;
   linksError.value = null;
+  registrySaveError.value = null;
+  registryConflict.value = false;
   const load = bridge.loadTheoryLinks;
   if (!load) {
     linksView.value = null;
@@ -577,20 +581,27 @@ async function refreshLinks(): Promise<boolean> {
       linksView.value = view;
       linksError.value = null;
       registryLoadError.value = null;
+      registryConflict.value = false;
       registryWriteBlocked.value = false;
       return true;
     }
   } catch (cause) {
     if (request === linksGeneration && generation === projectGeneration && root === workspace.state.project?.root) {
       registryLoadError.value = errorMessage(cause);
-      if (footerDisclosure.value === "registry") closeFooterDisclosure(false);
     }
   }
   return false;
 }
 
 async function reloadRegistryDetails() {
-  if (await refreshLinks() && !registrySummary.value) closeFooterDisclosure();
+  const trigger = footerTrigger.value;
+  if (await refreshLinks() && footerDisclosure.value === "registry" && footerTrigger.value === trigger) {
+    if (!registrySummary.value && !registrySaveError.value && !registryConflict.value) {
+      closeFooterDisclosure();
+    } else if (document.activeElement === document.body) {
+      footerPanel.value?.focus({ preventScroll: true });
+    }
+  }
 }
 
 const selectionBar = ref<{ left: number; top: number } | null>(null);
@@ -656,14 +667,18 @@ async function persistFile(
     return false;
   }
   const root = workspace.state.project?.root;
+  const generation = projectGeneration;
   const save = bridge.saveTheoryLinks;
   if (view.warnings?.length) {
+    registrySaveError.value = null;
+    registryConflict.value = false;
     registryWriteBlocked.value = true;
     linksError.value = "未保存。请修复 theory/links.yaml 中的无效记录并重新读取。";
     return false;
   }
   if (!save || !root) {
     linksError.value = "当前环境不支持保存关联。";
+    registrySaveError.value = linksError.value;
     return false;
   }
   saving.value = true;
@@ -671,7 +686,7 @@ async function persistFile(
   try {
     const expectedHash = baseHash === undefined ? (view.exists ? view.hash : null) : baseHash;
     const saved = await save(file, expectedHash, root);
-    if (root !== workspace.state.project?.root) {
+    if (generation !== projectGeneration || root !== workspace.state.project?.root) {
       return false;
     }
     const request = ++linksGeneration;
@@ -679,6 +694,8 @@ async function persistFile(
     currentLinksGeneration = request;
     linksView.value = saved;
     registryLoadError.value = null;
+    registrySaveError.value = null;
+    registryConflict.value = false;
     registryWriteBlocked.value = false;
     if (recordUndo) {
       undoStack.value = pushUndo(undoStack.value, view.file);
@@ -687,17 +704,20 @@ async function persistFile(
     window.dispatchEvent(new Event("heron-links-changed"));
     return true;
   } catch (cause) {
-    if (root === workspace.state.project?.root) {
+    if (generation === projectGeneration && root === workspace.state.project?.root) {
       const message = errorMessage(cause);
       if (isRegistryConflict(message)) {
+        registrySaveError.value = null;
         linksError.value = "关联数据已更新，请重试。";
         const refreshed = await refreshLinks();
-        if (refreshed && root === workspace.state.project?.root) {
+        if (refreshed && generation === projectGeneration && root === workspace.state.project?.root) {
           linksError.value = "关联数据已更新，请重试。";
+          registryConflict.value = true;
           window.dispatchEvent(new Event("heron-links-changed"));
         }
       } else {
         linksError.value = message;
+        registrySaveError.value = message;
       }
     }
     return false;
@@ -2530,6 +2550,17 @@ function measureFooterBudget() {
   const footer = readingFrame.value.querySelector(".doc-footer")?.getBoundingClientRect().height ?? 0;
   const available = Math.floor(readingFrame.value.getBoundingClientRect().height) - footer;
   footerBudget.value = Math.max(0, available - readerPadding - 128 - disclosureGap);
+  if (!footerDisclosure.value) return;
+  const output = readingFrame.value.closest(".center-workspace")?.querySelector<HTMLElement>(".output-panel");
+  const declared = parseFloat(output?.style.height ?? "0");
+  // Keep the drawer from squeezing the pane-local disclosure below a usable height.
+  readingFrame.value.closest(".center-workspace")?.classList.toggle("is-disclosure-open", declared > 160);
+  document.documentElement.style.setProperty("--output-disclosure-cap", `${declared}px`);
+}
+
+function releaseOutputCap() {
+  document.documentElement.style.removeProperty("--output-disclosure-cap");
+  readingFrame.value?.closest(".center-workspace")?.classList.remove("is-disclosure-open");
 }
 const linkCount = computed(() => registryLinks.value.length + associations.value.length);
 const footerContext = computed(() => {
@@ -2547,28 +2578,27 @@ const footerContext = computed(() => {
   return "尚未建立关联";
 });
 
-function closeFooterDisclosure(returnFocus = true) {
+function closeFooterDisclosure(returnFocus = true, restoreScroll = true) {
   if (!footerDisclosure.value) {
     return;
   }
   const trigger = footerTrigger.value;
   const restoreKey = disclosureKey;
   const top = disclosureScroll;
+  const token = ++scrollRestoreToken;
   footerDisclosure.value = null;
   colorPicker.value = null;
+  releaseOutputCap();
   void nextTick(() => {
-    if (footerDisclosure.value) return;
+    if (token !== scrollRestoreToken || restoreKey !== currentKey) return;
     if (returnFocus) {
       (trigger?.isConnected ? trigger : scrollEl.value)?.focus({ preventScroll: true });
     }
-    if (restoreKey === currentKey && scrollEl.value) {
-      restoreReaderScroll(restoreKey, top);
-    }
+    if (restoreScroll) restoreReaderScroll(token, restoreKey, top);
   });
 }
 
-function restoreReaderScroll(key: string | null, top: number) {
-  const token = ++scrollRestoreToken;
+function restoreReaderScroll(token: number, key: string | null, top: number) {
   let attempts = 0;
   const apply = () => {
     if (token !== scrollRestoreToken || footerDisclosure.value || key !== currentKey || !scrollEl.value) return;
@@ -2590,7 +2620,10 @@ function openFooterDisclosure(kind: FooterDisclosure, trigger: HTMLElement) {
   measureFooterBudget();
   footerTrigger.value = trigger;
   footerDisclosure.value = kind;
-  void nextTick(() => footerPanel.value?.focus({ preventScroll: true }));
+  void nextTick(() => {
+    measureFooterBudget();
+    footerPanel.value?.focus({ preventScroll: true });
+  });
 }
 
 function toggleFooterDisclosure(kind: FooterDisclosure, event: MouseEvent) {
@@ -2650,6 +2683,7 @@ async function setRegionColor(region: TheoryRegion, tone: number) {
 }
 
 function openRegion(region: TheoryRegion) {
+  scrollRestoreToken += 1;
   selectedRegionId.value = region.id;
   const scrollToRegion = () => {
     if (!reader.value?.scrollToQuote(region.theory.start)) {
@@ -2657,8 +2691,11 @@ function openRegion(region: TheoryRegion) {
     }
   };
   if (footerDisclosure.value) {
-    closeFooterDisclosure();
-    void nextTick(scrollToRegion);
+    closeFooterDisclosure(true, false);
+    const token = scrollRestoreToken;
+    void nextTick(() => {
+      if (token === scrollRestoreToken) scrollToRegion();
+    });
   } else {
     scrollToRegion();
   }
@@ -2878,6 +2915,8 @@ watch(
     linksView.value = null;
     linksError.value = null;
     registryLoadError.value = null;
+    registrySaveError.value = null;
+    registryConflict.value = false;
     registryWriteBlocked.value = false;
     codeResolutions.value = {};
     staleLinkIds.value = new Set();
@@ -3676,11 +3715,13 @@ onActivated(() => {
 watch(
   [() => workspace.state.project?.root, () => workspace.state.theoryPath],
   () => {
-    closeFooterDisclosure(false);
+    scrollRestoreToken += 1;
+    closeFooterDisclosure(false, false);
     if (reviewOpen.value) {
       resetReview();
     }
   },
+  { flush: "sync" },
 );
 onActivated(() => {
   if (!saving.value) {
@@ -3707,6 +3748,8 @@ onMounted(() => {
   window.addEventListener("focusin", onFooterFocusIn);
 });
 onBeforeUnmount(() => {
+  scrollRestoreToken += 1;
+  releaseOutputCap();
   readingObserver?.disconnect();
   projectGeneration++;
   linksGeneration++;
@@ -3968,9 +4011,9 @@ onBeforeUnmount(() => {
       </button>
     </div>
 
-    <div v-if="registryLoadError || registryWriteBlocked || registrySummary" class="doc-registry-status" :class="{ 'is-danger': registryLoadError || registryWriteBlocked }">
-      <span role="status" :title="registryLoadError ?? (registryWriteBlocked ? '未保存。请先修复 theory/links.yaml 中的无效记录，原文件未被修改。' : registrySummary)">
-        {{ registryLoadError ? "关联文件读取失败" : registryWriteBlocked ? "未保存：请先修复无效记录。" : registrySummary }}
+    <div v-if="registryLoadError || registryWriteBlocked || registryConflict || registrySaveError || registrySummary" class="doc-registry-status" :class="{ 'is-danger': registryLoadError || registryWriteBlocked || registrySaveError }">
+      <span role="status" :title="registryLoadError ?? (registryWriteBlocked ? '未保存。请先修复 theory/links.yaml 中的无效记录，原文件未被修改。' : registryConflict ? '关联数据已更新：外部修改未被覆盖，请重试。' : registrySaveError ?? registrySummary)">
+        {{ registryLoadError ? "关联文件读取失败" : registryWriteBlocked ? "未保存：请先修复无效记录。" : registryConflict ? "关联数据已更新，请重试。" : registrySaveError ? "关联文件保存失败" : registrySummary }}
       </span>
       <button
         class="doc-footer-count"
@@ -4099,8 +4142,10 @@ onBeforeUnmount(() => {
         <h2>关联文件详情</h2>
         <button class="doc-footer-return" type="button" @click="closeFooterDisclosure()">返回正文</button>
       </header>
-      <p v-if="registryLoadError" role="alert">{{ registryLoadError }}</p>
-      <button v-if="registryLoadError" class="doc-footer-count" type="button" @click="reloadRegistryDetails">重新读取</button>
+      <p v-if="registryLoadError" role="alert">读取失败：{{ registryLoadError }}</p>
+      <p v-if="registryConflict">关联数据已更新：外部修改未被覆盖，请重试。</p>
+      <p v-if="registrySaveError">保存失败：{{ registrySaveError }}</p>
+      <button v-if="registryLoadError || registrySaveError || registryWriteBlocked || registryConflict || registrySummary" class="doc-footer-count" type="button" @click="reloadRegistryDetails">重新读取</button>
       <template v-if="registrySummary">
         <p>{{ registrySummary }}</p>
         <ul>

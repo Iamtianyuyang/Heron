@@ -2482,6 +2482,11 @@ body {
   min-height: 0;
 }
 
+/* Keep a pane-local disclosure usable while a tall output drawer is open. */
+.center-workspace.is-disclosure-open .output-panel {
+  height: min(var(--output-disclosure-cap, 140px), 140px) !important;
+}
+
 .panel-toolbar {
   height: 32px;
 }

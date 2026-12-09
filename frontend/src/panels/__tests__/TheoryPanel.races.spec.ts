@@ -36,6 +36,7 @@ interface PanelSetup {
   linksView: PanelView | null;
   linksError: string | null;
   registryLoadError: string | null;
+  registrySaveError: string | null;
   codeResolutions: Record<string, unknown>;
   staleLinkIds: Set<string>;
   partitionDrafts: unknown[] | null;
@@ -133,6 +134,22 @@ it("ignores a late refresh failure after a newer registry succeeds", async () =>
   await flushPromises();
   expect(setup.linksError).toBeNull();
   expect(setup.linksView?.file.links[0].code.path).toBe("code/new.py");
+  f.wrapper.unmount();
+});
+
+it("ignores a save failure that arrives after the project changes", async () => {
+  const f = fixture();
+  await flushPromises();
+  const setup = panelSetup(f.wrapper);
+  const pending = deferred<PanelView>();
+  f.bridge.saveTheoryLinks.mockReturnValueOnce(pending.promise);
+  const saving = setup.persistFile(setup.linksView!, setup.linksView!.file);
+  f.state.project = { root: "project-b", codeRoots: ["code"] };
+  pending.reject(new Error("old save failed"));
+  await saving;
+  await flushPromises();
+  expect(setup.registrySaveError).toBeNull();
+  expect(setup.linksError).toBeNull();
   f.wrapper.unmount();
 });
 
