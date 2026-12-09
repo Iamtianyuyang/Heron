@@ -59,14 +59,43 @@ pub fn project_git_state(root: &Path) -> Option<ProjectGitState> {
     let mut options = git2::StatusOptions::new();
     // Match `git status --porcelain --untracked-files=no`.
     options.include_untracked(false).include_ignored(false);
-    let dirty = repo
-        .statuses(Some(&mut options))
-        .is_ok_and(|statuses| !statuses.is_empty());
+    let dirty = repo.statuses(Some(&mut options)).is_ok_and(|statuses| {
+        statuses
+            .iter()
+            .any(|entry| !is_untracked_submodule_change(&repo, &entry))
+    });
     Some(ProjectGitState {
         branch,
         revision,
         dirty,
     })
+}
+
+/// libgit2 reports a submodule entry when its workdir contains only untracked
+/// files, while `git status --untracked-files=no` hides that case. Keep every
+/// other submodule change visible, including a different checked-out commit.
+fn is_untracked_submodule_change(repo: &git2::Repository, entry: &git2::StatusEntry<'_>) -> bool {
+    let Some(path) = entry.path() else {
+        return false;
+    };
+    let Ok(submodule) = repo.find_submodule(path) else {
+        return false;
+    };
+    let Some(name) = submodule.name() else {
+        return false;
+    };
+    let Ok(status) = repo.submodule_status(name, submodule.ignore_rule()) else {
+        return false;
+    };
+    let changed = git2::SubmoduleStatus::INDEX_ADDED
+        | git2::SubmoduleStatus::INDEX_DELETED
+        | git2::SubmoduleStatus::INDEX_MODIFIED
+        | git2::SubmoduleStatus::WD_ADDED
+        | git2::SubmoduleStatus::WD_DELETED
+        | git2::SubmoduleStatus::WD_MODIFIED
+        | git2::SubmoduleStatus::WD_INDEX_MODIFIED
+        | git2::SubmoduleStatus::WD_WD_MODIFIED;
+    (status & changed).is_empty()
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -309,6 +338,55 @@ mod tests {
         fs::write(temp.path().join("staged.txt"), "new\n").unwrap();
         git(temp.path(), &["add", "staged.txt"]);
         assert!(project_git_state(temp.path()).unwrap().dirty);
+    }
+
+    #[test]
+    fn ignores_untracked_content_inside_a_submodule() {
+        let temp = tempfile::tempdir().unwrap();
+        let origin = temp.path().join("sub-origin");
+        init_repo(&origin);
+        let superproject = temp.path().join("super");
+        init_repo(&superproject);
+        git(
+            &superproject,
+            &[
+                "-c",
+                "protocol.file.allow=always",
+                "submodule",
+                "add",
+                origin.to_str().unwrap(),
+                "sub",
+            ],
+        );
+        git(
+            &superproject,
+            &[
+                "-c",
+                "user.email=test@example.com",
+                "-c",
+                "user.name=Test",
+                "commit",
+                "-qm",
+                "add submodule",
+            ],
+        );
+        assert!(!project_git_state(&superproject).unwrap().dirty);
+
+        fs::write(superproject.join("sub/untracked.txt"), "new\n").unwrap();
+        let cli = git(
+            &superproject,
+            &["status", "--porcelain", "--untracked-files=no"],
+        );
+        assert!(cli.is_empty(), "git -uno unexpectedly reports: {cli}");
+        assert!(!project_git_state(&superproject).unwrap().dirty);
+
+        fs::write(superproject.join("sub/tracked.txt"), "two\n").unwrap();
+        let cli = git(
+            &superproject,
+            &["status", "--porcelain", "--untracked-files=no"],
+        );
+        assert!(!cli.is_empty());
+        assert!(project_git_state(&superproject).unwrap().dirty);
     }
 
     #[test]
