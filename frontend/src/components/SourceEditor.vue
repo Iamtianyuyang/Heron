@@ -265,7 +265,9 @@ function createEditor() {
     padding: { top: 10, bottom: 24 },
     scrollbar: {
       verticalScrollbarSize: 10,
-      horizontalScrollbarSize: 10,
+      horizontal: "visible",
+      horizontalScrollbarSize: 12,
+      horizontalSliderSize: 10,
     },
   });
   editor.onContextMenu((event) => {

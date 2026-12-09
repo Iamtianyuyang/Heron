@@ -8,6 +8,7 @@ import {
 } from "dockview-vue";
 import "dockview-vue/dist/styles/dockview.css";
 import { readWorkspaceLayout, workspaceLayoutKeys, clearWorkspaceLayout } from "../lib/workspaceLayoutStorage";
+import { READING_SPLIT_MIN_WIDTH } from "../lib/readingLayout";
 import { BridgeKey } from "../lib/bridge";
 import { WorkspaceKey } from "../composables/useWorkspace";
 import {
@@ -36,11 +37,16 @@ provide(AlgorithmIndexKey, algorithmIndex);
 
 const requiredPanels = ["center"] as const;
 const autoClosed = { left: false, agent: false };
-const sideWidths = { left: 232, agent: 320 };
+const sideWidths = { left: 220, agent: 320 };
+// An explicit navigation open wins over automatic reading-budget hiding.
+let navigationPinned = false;
 
 let dockApi: DockviewApi | null = null;
 let layoutSubscription: { dispose: () => void } | null = null;
 let saveTimer: number | undefined;
+let readingFrame = 0;
+let sashPointer: number | undefined;
+let centerObserver: ResizeObserver | undefined;
 const widthTimers = new Map<string, number>();
 const viewportWidth = ref(window.innerWidth);
 
@@ -53,10 +59,12 @@ function storageKey(): string {
 
 function rememberVisibleWidths() {
   if (!dockApi || widthTimers.size) return;
-  const left = dockApi.getPanel("resources")?.api.width;
+  const left = navigationGroup()?.api;
+  const leftWidth = left?.isVisible ? left.width : 0;
   const agentWidth = dockApi.getPanel("agent")?.api.width;
-  if (window.innerWidth >= 1200 && left) sideWidths.left = left;
-  if (window.innerWidth >= 1000 && agentWidth) sideWidths.agent = agentWidth;
+  if (window.innerWidth >= 1200 && leftWidth) sideWidths.left = leftWidth;
+  const navigationHidden = autoClosed.left && left && !left.isVisible;
+  if (window.innerWidth >= 1000 && agentWidth && !navigationHidden) sideWidths.agent = agentWidth;
 }
 
 function saveLayout() {
@@ -65,7 +73,7 @@ function saveLayout() {
   }
   try {
     rememberVisibleWidths();
-    window.localStorage.setItem(layoutKeys.responsive, JSON.stringify({ autoClosed, sideWidths, viewportWidth: window.innerWidth }));
+    window.localStorage.setItem(layoutKeys.responsive, JSON.stringify({ autoClosed, sideWidths, navigationPinned, viewportWidth: window.innerWidth }));
     window.localStorage.setItem(storageKey(), JSON.stringify(dockApi.toJSON()));
   } catch {
     // A layout that cannot be persisted still works for this session.
@@ -83,6 +91,7 @@ function setInitialWidth(panel: string, width: number) {
   widthTimers.set(panel, window.setTimeout(() => {
     dockApi?.getPanel(panel)?.api.setSize({ width });
     widthTimers.delete(panel);
+    scheduleReadingNavigation();
   }, 80));
 }
 
@@ -98,14 +107,15 @@ function applyConstraints() {
     ?.api.setConstraints({ minimumWidth: 320, maximumWidth: 420 });
 }
 
-function hasLeft() {
-  return Boolean(
-    dockApi?.getPanel("resources") || dockApi?.getPanel("modules"),
-  );
+function navigationGroup() {
+  return (dockApi?.getPanel("resources") ?? dockApi?.getPanel("modules"))?.api.group;
 }
 
 function openLeft() {
-  if (!dockApi || hasLeft()) {
+  if (!dockApi) return;
+  const group = navigationGroup();
+  if (group) {
+    if (!group.api.isVisible) group.api.setVisible(true);
     return;
   }
   dockApi.addPanel({
@@ -160,20 +170,26 @@ function closeAgent() {
 
 function toggleNav() {
   autoClosed.left = false;
-  if (hasLeft()) {
+  if (navigationGroup()?.api.isVisible) {
+    navigationPinned = false;
     closeLeft();
   } else {
+    navigationPinned = true;
     openLeft();
   }
+  scheduleReadingNavigation();
+  scheduleSave();
 }
 
 function toggleAgent() {
   autoClosed.agent = false;
   if (hasAgent()) {
+    navigationPinned = false;
     closeAgent();
   } else {
     openAgent();
   }
+  scheduleReadingNavigation();
 }
 
 function openSettings() {
@@ -182,7 +198,43 @@ function openSettings() {
 
 function hideAgent() {
   autoClosed.agent = false;
+  navigationPinned = false;
   closeAgent();
+}
+
+function observeCenter() {
+  centerObserver?.disconnect();
+  const center = dockApi?.getPanel("center")?.api.group;
+  if (center && typeof ResizeObserver !== "undefined") {
+    centerObserver = new ResizeObserver(scheduleReadingNavigation);
+    centerObserver.observe(center.element);
+  }
+}
+
+function onDockPointerDown(event: PointerEvent) {
+  if (event.button === 0 && event.target instanceof Element && event.target.closest(".dv-sash")) {
+    sashPointer = event.pointerId;
+  }
+}
+
+function onDockPointerEnd(event: PointerEvent | FocusEvent) {
+  if (event.type !== "blur" && (event as PointerEvent).pointerId !== sashPointer) return;
+  const agent = dockApi?.getPanel("agent")?.api;
+  if (autoClosed.left && navigationGroup()?.api.isVisible === false && agent &&
+    agent.width >= 320 && agent.width <= 420) {
+    sideWidths.agent = agent.width;
+  }
+  sashPointer = undefined;
+  scheduleReadingNavigation();
+}
+
+function scheduleReadingNavigation() {
+  if (!readingFrame) {
+    readingFrame = window.requestAnimationFrame(() => {
+      readingFrame = 0;
+      reconcileReadingNavigation();
+    });
+  }
 }
 
 function createDefaultLayout() {
@@ -197,8 +249,56 @@ function createDefaultLayout() {
     minimumWidth: 420,
   });
   openLeft();
-  openAgent();
   dockApi.getPanel("center")?.api.setActive();
+}
+
+function reconcileReadingNavigation() {
+  if (!dockApi || widthTimers.size || sashPointer !== undefined) return;
+  const center = dockApi.getPanel("center")?.api.group;
+  if (!center?.api.width) return;
+  const navigation = navigationGroup();
+  const agent = dockApi.getPanel("agent");
+  if (autoClosed.left && navigation && !navigation.api.isVisible && agent &&
+    Math.abs(agent.api.width - sideWidths.agent) > 1) {
+    // Dockview distributes resize space among visible groups. Keep the Agent
+    // sash preference while the navigation column is temporarily hidden.
+    agent.api.setSize({ width: sideWidths.agent });
+  }
+  if (navigationPinned) {
+    if (!navigation?.api.isVisible) {
+      navigationPinned = false;
+      scheduleSave();
+    } else if (center.api.width >= READING_SPLIT_MIN_WIDTH) {
+      navigationPinned = false;
+      scheduleSave();
+    } else {
+      return;
+    }
+  }
+  if (viewportWidth.value < 1200) return;
+  const width = center.api.width;
+  const agentWidth = agent?.api.width;
+
+  if (autoClosed.left) {
+    if (!agentWidth || width < READING_SPLIT_MIN_WIDTH ||
+      width - sideWidths.left >= READING_SPLIT_MIN_WIDTH) {
+      autoClosed.left = false;
+      openLeft();
+      setInitialWidth("agent", sideWidths.agent);
+    }
+    return;
+  }
+
+  // Only hide a standalone navigation column so custom groups stay intact.
+  if (!agentWidth || !navigation?.api.isVisible || navigation === center ||
+    navigation.api.location.type !== "grid" || navigation.api.height !== center.api.height ||
+    navigation.panels.some(({ id }) => id !== "resources" && id !== "modules")) return;
+  if (width < READING_SPLIT_MIN_WIDTH && width + navigation.api.width >= READING_SPLIT_MIN_WIDTH) {
+    sideWidths.left = navigation.api.width;
+    autoClosed.left = true;
+    navigation.api.setVisible(false);
+    setInitialWidth("agent", sideWidths.agent);
+  }
 }
 
 function applyResponsive(previousWidth?: number) {
@@ -206,14 +306,12 @@ function applyResponsive(previousWidth?: number) {
     return;
   }
   const width = viewportWidth.value;
-  if (width < 1200 && (previousWidth === undefined || previousWidth >= 1200)) {
-    if (hasLeft()) {
+  if (width < 1200 && !navigationPinned &&
+    (previousWidth === undefined || previousWidth >= 1200)) {
+    if (navigationGroup()?.api.isVisible) {
       closeLeft();
       autoClosed.left = true;
     }
-  } else if (width >= 1200 && autoClosed.left) {
-    openLeft();
-    autoClosed.left = false;
   }
   if (width < 1000 && (previousWidth === undefined || previousWidth >= 1000)) {
     if (hasAgent()) {
@@ -224,6 +322,7 @@ function applyResponsive(previousWidth?: number) {
     openAgent();
     autoClosed.agent = false;
   }
+  scheduleReadingNavigation();
 }
 
 function onReady(event: DockviewReadyEvent) {
@@ -236,6 +335,7 @@ function onReady(event: DockviewReadyEvent) {
       const saved = JSON.parse(responsive);
       autoClosed.left = saved?.autoClosed?.left === true;
       autoClosed.agent = saved?.autoClosed?.agent === true;
+      navigationPinned = saved?.navigationPinned === true;
       const left = saved?.sideWidths?.left;
       const agent = saved?.sideWidths?.agent;
       if (typeof saved?.viewportWidth === "number" && Number.isFinite(saved.viewportWidth) && saved.viewportWidth > 0) previousWidth = saved.viewportWidth;
@@ -255,25 +355,42 @@ function onReady(event: DockviewReadyEvent) {
     restored = false;
   }
   if (!restored) {
+    navigationPinned = false;
     createDefaultLayout();
   } else {
+    if (navigationPinned && !navigationGroup()?.api.isVisible) {
+      navigationPinned = false;
+    }
     dockApi.getPanel("center")?.api.setActive();
   }
   applyResponsive(restored ? previousWidth : undefined);
   applyConstraints();
-  layoutSubscription = dockApi.onDidLayoutChange(scheduleSave);
+  observeCenter();
+  layoutSubscription = dockApi.onDidLayoutChange(() => {
+    scheduleReadingNavigation();
+    scheduleSave();
+  });
   scheduleSave();
 }
 
 function resetLayout() {
-  clearWorkspaceLayout(window.localStorage, workspace.state.project?.root ?? "project");
+  const root = workspace.state.project?.root ?? "project";
+  clearWorkspaceLayout(window.localStorage, root);
+  for (const mode of ["theory", "code"]) {
+    window.localStorage.removeItem(`heron.split:${root}:${mode}`);
+    window.localStorage.removeItem(`heron.collapse:${root}:${mode}`);
+  }
+  window.localStorage.removeItem(`heron.workmode:${root}`);
+  window.dispatchEvent(new CustomEvent("heron-reading-reset", { detail: { root } }));
   autoClosed.left = false;
   autoClosed.agent = false;
-  sideWidths.left = 232;
+  navigationPinned = false;
+  sideWidths.left = 220;
   sideWidths.agent = 320;
   createDefaultLayout();
   applyResponsive();
   applyConstraints();
+  observeCenter();
 }
 
 function onResize() {
@@ -288,10 +405,18 @@ defineExpose({ resetLayout, toggleNav, toggleAgent, openSettings });
 
 onMounted(() => {
   window.addEventListener("resize", onResize);
+  window.addEventListener("pointerup", onDockPointerEnd);
+  window.addEventListener("pointercancel", onDockPointerEnd);
+  window.addEventListener("blur", onDockPointerEnd);
 });
 
 onBeforeUnmount(() => {
   window.removeEventListener("resize", onResize);
+  window.removeEventListener("pointerup", onDockPointerEnd);
+  window.removeEventListener("pointercancel", onDockPointerEnd);
+  window.removeEventListener("blur", onDockPointerEnd);
+  centerObserver?.disconnect();
+  window.cancelAnimationFrame(readingFrame);
   agent.dispose();
   window.clearTimeout(saveTimer);
   for (const timer of widthTimers.values()) window.clearTimeout(timer);
@@ -303,7 +428,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="workspace-dock">
+  <div class="workspace-dock" @pointerdown.capture="onDockPointerDown">
     <DockviewVue class="heron-dock" :theme="themeLight" @ready="onReady">
       <template #panel-resources>
         <ResourcesPanel />

@@ -10,26 +10,26 @@ export default async function run({ page, setViewport, shot }) {
   await workspace.waitFor();
   const shots = process.env.HERON_E2E_SHOTS;
   if (shots) mkdirSync(shots, { recursive: true });
-  await setViewport(1440, 900);
+  await setViewport(1600, 900);
   await page.waitForTimeout(500);
   const navToggle = page.getByRole("button", { name: "显示或隐藏项目导航" });
   const agentToggle = page.getByRole("button", { name: "显示或隐藏 Coding Agent" });
-  if (!(await page.locator(".explorer-panel").count())) await navToggle.click();
-  if (!(await page.locator(".agent-panel").count())) await agentToggle.click();
-  await page.waitForTimeout(500);
   await page.locator("#project-switcher-button").click();
   await page.getByRole("menuitem", { name: "重置布局" }).click();
   await page.waitForTimeout(500);
+  assert.equal(await page.locator(".agent-panel").count(), 0, "reset starts with the Agent closed");
+  await agentToggle.click();
+  await page.waitForTimeout(500);
   const initialDivider = page.locator('.unified-panes [role="separator"]');
   await initialDivider.dblclick();
-  assert.equal(await initialDivider.getAttribute("aria-valuenow"), "55");
+  assert.equal(await initialDivider.getAttribute("aria-valuenow"), "50");
   const agent = page.locator(".agent-panel");
   const explorer = page.locator(".explorer-panel");
   const initial = await agent.boundingBox();
   const initialLeft = await explorer.boundingBox();
   assert.ok(initial && Math.abs(initial.width - 320) <= 2, `default agent width ${initial?.width}`);
-  assert.ok(initialLeft && Math.abs(initialLeft.width - 232) <= 2, `default navigation width ${initialLeft?.width}`);
-  if (shots) await shot(`${shots}/default-1440.png`);
+  assert.ok(initialLeft && Math.abs(initialLeft.width - 220) <= 2, `default navigation width ${initialLeft?.width}`);
+  if (shots) await shot(`${shots}/default-1600.png`);
   const x = initial.x;
   await page.mouse.move(x, 300);
   await page.mouse.down();
@@ -39,20 +39,20 @@ export default async function run({ page, setViewport, shot }) {
   const leftBoundary = (await explorer.boundingBox()).width;
   await page.mouse.move(leftBoundary, 300);
   await page.mouse.down();
-  await page.mouse.move(leftBoundary - 12, 300, { steps: 8 });
+  await page.mouse.move(leftBoundary + 12, 300, { steps: 8 });
   await page.mouse.up();
   await page.waitForTimeout(400);
   const custom = await agent.boundingBox();
   const customLeft = await explorer.boundingBox();
   assert.ok(custom && custom.width > initial.width + 20, "agent dock must resize by dragging its divider");
-  assert.ok(customLeft && customLeft.width < initialLeft.width - 5, "navigation dock must resize by dragging its divider");
-  if (shots) await shot(`${shots}/custom-before-1440.png`);
+  assert.ok(customLeft && customLeft.width > initialLeft.width + 5, "navigation dock must resize by dragging its divider");
+  if (shots) await shot(`${shots}/custom-before-1600.png`);
 
   await setViewport(960, 900);
   await page.locator(".agent-panel").waitFor({ state: "detached" });
   await page.locator(".explorer-panel").waitFor({ state: "detached" });
   if (shots) await shot(`${shots}/auto-hidden-960.png`);
-  await setViewport(1440, 900);
+  await setViewport(1600, 900);
   await agent.waitFor();
   await page.locator(".explorer-panel").waitFor();
   await page.waitForTimeout(400);
@@ -60,14 +60,14 @@ export default async function run({ page, setViewport, shot }) {
   const restoredLeft = await explorer.boundingBox();
   assert.ok(restored && Math.abs(restored.width - custom.width) <= 2, `agent width: ${custom.width} -> ${restored?.width}`);
   assert.ok(restoredLeft && Math.abs(restoredLeft.width - customLeft.width) <= 2, `navigation width: ${customLeft.width} -> ${restoredLeft?.width}`);
-  if (shots) await shot(`${shots}/custom-after-1440.png`);
+  if (shots) await shot(`${shots}/custom-after-1600.png`);
 
   await setViewport(960, 900);
   await page.locator(".agent-panel").waitFor({ state: "detached" });
   await page.waitForTimeout(400);
   await page.reload();
   await workspace.waitFor();
-  await setViewport(1440, 900);
+  await setViewport(1600, 900);
   await agent.waitFor({ timeout: 10000 });
   await page.locator(".explorer-panel").waitFor({ timeout: 10000 });
   await page.waitForTimeout(400);
@@ -75,7 +75,7 @@ export default async function run({ page, setViewport, shot }) {
   const reloadedLeft = await explorer.boundingBox();
   assert.ok(reloaded && Math.abs(reloaded.width - custom.width) <= 2, `reloaded agent width: ${custom.width} -> ${reloaded?.width}`);
   assert.ok(reloadedLeft && Math.abs(reloadedLeft.width - customLeft.width) <= 2, `reloaded navigation width: ${customLeft.width} -> ${reloadedLeft?.width}`);
-  if (shots) await shot(`${shots}/reloaded-1440.png`);
+  if (shots) await shot(`${shots}/reloaded-1600.png`);
 
   await agentToggle.click();
   await navToggle.click();
@@ -85,7 +85,7 @@ export default async function run({ page, setViewport, shot }) {
   await page.waitForTimeout(400);
   await page.reload();
   await workspace.waitFor();
-  await setViewport(1440, 900);
+  await setViewport(1600, 900);
   await page.waitForTimeout(400);
   assert.equal(await agent.count(), 0, "a manually hidden agent must stay hidden");
   assert.equal(await explorer.count(), 0, "a manually hidden navigation panel must stay hidden");
@@ -93,15 +93,132 @@ export default async function run({ page, setViewport, shot }) {
   await navToggle.click();
   await agent.waitFor();
   await explorer.waitFor();
+  await page.waitForFunction(() => {
+    const project = document.querySelector(".project-switcher-path").textContent;
+    const layout = JSON.parse(localStorage.getItem(`heron.workspace.layout.v5:project:${encodeURIComponent(project)}:layout`) || "null");
+    return Boolean(layout?.panels?.agent && layout?.panels?.resources);
+  });
 
   const divider = page.locator('.unified-panes [role="separator"]');
-  await divider.focus();
   const before = Number(await divider.getAttribute("aria-valuenow"));
-  await page.keyboard.press("ArrowLeft");
+  await divider.press("ArrowLeft");
   const changed = Number(await divider.getAttribute("aria-valuenow"));
   assert.equal(changed, before - 3);
   await page.reload();
   await workspace.waitFor();
+  await setViewport(1600, 900);
+  await agent.waitFor();
   await page.waitForFunction((value) => document.querySelector('.unified-panes [role="separator"]')?.getAttribute('aria-valuenow') === String(value), changed);
+  for (const [width, height] of [[1440, 900], [1280, 800]]) {
+    await setViewport(width, height);
+    await page.waitForTimeout(500);
+    const theory = await page.locator("#unified-theory-pane").boundingBox();
+    const code = await page.locator("#unified-code-pane").boundingBox();
+    assert.ok(await agent.isVisible(), `${width}: the explicitly opened Agent remains visible`);
+    assert.ok(theory?.width >= 392 && code?.width >= 480, `${width}: reading panes still fit with Agent open`);
+    assert.equal((await page.locator(".unified-rail").boundingBox())?.width, 24);
+    assert.equal((await page.locator(".doc-footer").boundingBox())?.height, 32);
+    assert.equal(await page.locator(".unified-view-switch").count(), 0);
+  }
+
+  await navToggle.click();
+  await page.waitForTimeout(700);
+  assert.equal(await explorer.isVisible(), true, "explicit navigation open must win");
+  assert.equal(await page.locator(".unified-view-switch").isVisible(), true, "explicit navigation open falls back to one pane");
+  assert.equal(await page.locator(".unified-rail").count(), 0, "fallback has no rail");
+  assert.equal((await page.locator(".doc-footer").boundingBox())?.height, 32);
+  assert.equal(await page.evaluate(() => document.activeElement?.getAttribute("aria-label")), "显示或隐藏项目导航");
+  await page.waitForTimeout(500);
+  assert.equal(await explorer.isVisible(), true, "navigation stays visible after the layout settles");
+  await page.locator(".theory-scroll").evaluate((element) => { element.scrollTop = 180; });
+  await page.waitForTimeout(200);
+  const scrollBefore = await page.locator(".theory-scroll").evaluate((element) => element.scrollTop);
+  assert.ok(scrollBefore > 0, "fallback keeps theory scroll usable");
+  if (shots) await shot(`${shots}/explicit-nav-1280.png`);
+  await page.getByRole("button", { name: "显示源代码", exact: true }).click();
+  await page.waitForTimeout(200);
+  assert.equal(await page.locator("#unified-code-pane").isVisible(), true);
+  await page.getByRole("button", { name: "显示理论文档", exact: true }).click();
+  await page.waitForTimeout(200);
+  assert.equal(await page.locator("#unified-theory-pane").isVisible(), true);
+  const scrollAfter = await page.locator(".theory-scroll").evaluate((element) => element.scrollTop);
+  assert.ok(Math.abs(scrollAfter - scrollBefore) <= 24, `switching preserves theory scroll (${scrollBefore} -> ${scrollAfter})`);
+
+  await page.reload();
+  await workspace.waitFor();
+  await page.waitForTimeout(800);
+  assert.equal(await explorer.isVisible(), true, "explicit navigation open survives reload");
+  assert.equal(await page.locator(".unified-view-switch").isVisible(), true, "reload keeps the fallback at 1280 with Agent open");
+  if (shots) await shot(`${shots}/explicit-nav-reload-1280.png`);
+
+  await agentToggle.click();
+  await agent.waitFor({ state: "detached" });
+  await page.waitForTimeout(500);
+  assert.equal(await explorer.isVisible(), true, "closing Agent keeps navigation visible");
+  assert.equal(await page.locator(".unified-view-switch").count(), 0, "closing Agent restores the split");
+  assert.equal((await page.locator(".unified-rail").boundingBox())?.width, 24);
+  if (shots) await shot(`${shots}/explicit-nav-agent-closed-1280.png`);
+
+  await setViewport(1440, 900);
+  await page.waitForTimeout(400);
+  await page.locator("#project-switcher-button").click();
+  await page.getByRole("menuitem", { name: "重置布局" }).click();
+  await page.waitForTimeout(800);
+  assert.equal(await agent.count(), 0, "reset starts with Agent closed");
+  assert.ok(Math.abs((await explorer.boundingBox()).width - 220) <= 2, "reset navigation is 220");
+  assert.equal(await page.locator(".unified-divider").getAttribute("aria-valuenow"), "50", "reset split is 50/50");
+
+  await agentToggle.click();
+  await agent.waitFor();
+  await page.waitForTimeout(500);
+  const freshTheory = await page.locator("#unified-theory-pane").boundingBox();
+  const freshCode = await page.locator("#unified-code-pane").boundingBox();
+  assert.ok(Math.abs(freshTheory.width - 396) <= 2, `fresh 1440 Agent-open theory ${freshTheory.width}`);
+  assert.ok(freshCode.width >= 480, `fresh 1440 Agent-open code ${freshCode.width}`);
+  assert.equal((await page.locator(".unified-rail").boundingBox())?.width, 24);
+  assert.equal((await page.locator(".doc-footer").boundingBox())?.height, 32);
+  assert.equal(await page.locator(".unified-view-switch").count(), 0);
+  await page.locator(".theory-scroll").evaluate((element) => { element.scrollTop = 0; });
+  await page.locator("#unified-code-pane .monaco-editor").click({ position: { x: 100, y: 16 } });
+  await page.keyboard.press("Control+Home");
+  await page.waitForTimeout(500);
+  assert.equal(await page.locator(".unified-connectors").count(), 1, "fresh 1440 Agent-open keeps the connector layer");
+
+  await setViewport(1600, 900);
+  await page.waitForTimeout(500);
+  const resetDivider = page.locator(".unified-divider");
+  await resetDivider.press("ArrowLeft");
+  assert.equal(await resetDivider.getAttribute("aria-valuenow"), "47");
+  await page.getByRole("button", { name: "收起代码窗格" }).click();
+  await page.waitForTimeout(200);
+  assert.equal(await page.locator(".unified-rail").count(), 0);
+
+  await page.locator("#project-switcher-button").click();
+  await page.getByRole("menuitem", { name: "重置布局" }).click();
+  await page.waitForTimeout(800);
+  assert.equal(await agent.count(), 0, "reset closes the Agent");
+  assert.equal(await page.locator(".unified-divider").getAttribute("aria-valuenow"), "50", "reset clears the split ratio");
+  const resetTheory = await page.locator("#unified-theory-pane").boundingBox();
+  const resetCode = await page.locator("#unified-code-pane").boundingBox();
+  assert.ok(Math.abs(resetTheory.width - resetCode.width) <= 1, `reset panes are balanced: ${resetTheory.width}/${resetCode.width}`);
+  assert.ok(await page.locator("#unified-code-pane").isVisible(), "reset expands the code pane");
+  assert.equal(await page.locator(".unified-collapsed").count(), 0);
+  assert.equal(await page.locator(".unified-view-switch").count(), 0);
+  assert.ok(Math.abs((await explorer.boundingBox()).width - 220) <= 2, "reset keeps navigation at 220");
+  assert.equal((await page.locator(".unified-rail").boundingBox())?.width, 24);
+  assert.equal((await page.locator(".doc-footer").boundingBox())?.height, 32);
+  if (shots) await shot(`${shots}/reset-1600-50-50.png`);
+
+  await setViewport(1440, 900);
+  await page.reload();
+  await workspace.waitFor();
+  await page.waitForTimeout(800);
+  assert.equal(await page.locator(".unified-divider").getAttribute("aria-valuenow"), "50", "reset 50/50 survives reload at 1440");
+  assert.equal(await agent.count(), 0, "reset Agent-closed survives reload");
+  assert.ok(Math.abs((await explorer.boundingBox()).width - 220) <= 2, "reset navigation 220 survives reload");
+  const reloadedTheory = await page.locator("#unified-theory-pane").boundingBox();
+  const reloadedCode = await page.locator("#unified-code-pane").boundingBox();
+  assert.ok(Math.abs(reloadedTheory.width - reloadedCode.width) <= 1, "reset balanced panes survive reload");
+  if (shots) await shot(`${shots}/reset-1440-50-50-reloaded.png`);
   console.log(`Agent width ${custom.width}px and split ${changed}% restored after responsive resize and reload.`);
 }

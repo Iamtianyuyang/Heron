@@ -148,6 +148,33 @@ first-use hint explains drag, edge-collapse, and toolbar restore; it is
 dismissible, stored under `heron.unified-workspace-hint`, and can be reopened with the
 toolbar help button.
 
+The split follows the measured centre width. It aims for 400px for theory and
+requires 480px for code plus the 24px rail. Theory can yield up to 8px as needed.
+The displayed ratio is clamped while the saved per-mode ratio stays intact.
+With the Agent open, a standalone project navigation column yields if its space
+would make the split fit, then returns at its previous width when there is room.
+Fresh and reset layouts use 220px for that column; a saved width of 232px can
+still yield at 1440 because it does not leave the 896px reading budget.
+If the user explicitly opens navigation while it was yielded, navigation stays
+visible and the reading area falls back to one pane until the split fits again,
+the Agent closes, or navigation is explicitly closed; the toggle is never a
+flash. Below 896px of available centre width, the workspace shows one pane with an
+accessible **理论 / 代码** switch, and it moves focus to
+that switch if the splitter was focused. Opening a code link or a region from the
+visible pane selects the other pane in fallback without changing the saved work
+mode; the switch remains the explicit control. The hidden pane stays mounted, so
+its file selection and scroll survive switching, resize, and reload. Manual
+collapse is not overwritten by the fallback and resumes when the split returns.
+
+The theory footer is one 32px in-flow row with region and link counts plus the
+current context. Region selection, long labels, secondary actions, and the full
+region or link lists open in a viewport-constrained disclosure with an accessible
+name and count; Escape or an outside pointerdown closes it and returns focus to
+the count button. The disclosure is positioned above the footer, never over the
+reading column while it is closed. The read-only Monaco editor keeps native
+horizontal scrolling when source lines overflow; the visible slider uses the
+`heron-light` theme's darker scrollbar colours.
+
 The rail is the only channel for lines. `connectorGeometry.ts` picks the region
 fragment nearest the theory viewport center and anchors it in the theory pane's
 20px right gutter (a fragment that already reaches the gutter keeps its own

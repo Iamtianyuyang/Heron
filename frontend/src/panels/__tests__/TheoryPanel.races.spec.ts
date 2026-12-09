@@ -208,6 +208,7 @@ it("clears a registry refresh error after a successful retry", async () => {
   await setup.refreshLinks();
   await flushPromises();
   expect(setup.linksError).toMatch(/registry unavailable/);
+  await f.wrapper.get(".doc-footer-alert").trigger("click");
   const retry = f.wrapper.findAll("button").find((button) => button.text() === "重新读取");
   expect(retry).toBeDefined();
   await retry!.trigger("click");

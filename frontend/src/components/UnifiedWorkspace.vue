@@ -10,6 +10,7 @@ import {
   watch,
 } from "vue";
 import { WorkModeKey, type WorkMode } from "../composables/useWorkMode";
+import { NavigationKey } from "../composables/useNavigation";
 import { WorkspaceKey } from "../composables/useWorkspace";
 import { BridgeKey } from "../lib/bridge";
 import { resolveCodeFile, resolveCodeRange } from "../lib/codeAnchors";
@@ -31,12 +32,20 @@ import type { TheoryLink, TheoryLinksView } from "../lib/types";
 import SourcePanel from "../panels/SourcePanel.vue";
 import TheoryPanel from "../panels/TheoryPanel.vue";
 
-const RAIL_WIDTH = 24;
+import {
+  CODE_MIN_WIDTH,
+  CONNECTOR_RAIL_WIDTH as RAIL_WIDTH,
+  READING_SPLIT_MIN_WIDTH,
+  THEORY_TARGET_WIDTH,
+} from "../lib/readingLayout";
+
+const DEFAULT_RATIO = 0.5;
 const HINT_STORAGE_KEY = "heron.unified-workspace-hint";
 
 const workspace = inject(WorkspaceKey)!;
 const bridge = inject(BridgeKey)!;
 const workMode = inject(WorkModeKey)!;
+const navigation = inject(NavigationKey, null);
 const root = workspace.state.project?.root ?? "project";
 
 const storage = {
@@ -58,12 +67,13 @@ function storedCollapse(mode: WorkMode): "left" | "right" | null {
 }
 
 const ratios = reactive<Record<WorkMode, number>>({
-  theory: storedRatio("theory", 0.55),
-  code: storedRatio("code", 0.45),
+  theory: storedRatio("theory", DEFAULT_RATIO),
+  code: storedRatio("code", DEFAULT_RATIO),
 });
 const panes = ref<HTMLDivElement | null>(null);
 const divider = ref<HTMLElement | null>(null);
 const restoreButton = ref<HTMLButtonElement | null>(null);
+const availableWidth = ref(0);
 const dragRatio = ref<number | null>(null);
 let pointerId: number | null = null;
 const minRatio = 0.1;
@@ -75,22 +85,50 @@ const collapsed = ref<Record<WorkMode, "left" | "right" | null>>({
 });
 const ratio = computed(() => ratios[workMode.mode.value]);
 const collapsedSide = computed(() => collapsed.value[workMode.mode.value]);
+const constrained = computed(
+  () =>
+    availableWidth.value > 0 &&
+    availableWidth.value < READING_SPLIT_MIN_WIDTH,
+);
+// Focus and explicit navigation can temporarily choose the visible pane during fallback.
+const paneOverride = ref<WorkMode | null>(null);
+const visiblePane = computed(() => paneOverride.value ?? workMode.mode.value);
+const hiddenSide = computed<"left" | "right" | null>(() => {
+  if (constrained.value) {
+    return visiblePane.value === "theory" ? "right" : "left";
+  }
+  return collapsedSide.value;
+});
+const effectiveRatio = computed(() => {
+  const content = Math.max(0, availableWidth.value - RAIL_WIDTH);
+  const preferred = clamp(dragRatio.value ?? ratio.value);
+  if (!content) {
+    return preferred;
+  }
+  if (constrained.value) {
+    return preferred;
+  }
+  const upper = 1 - CODE_MIN_WIDTH / content;
+  const lower = Math.min(THEORY_TARGET_WIDTH / content, upper);
+  return Math.min(upper, Math.max(lower, preferred));
+});
 const style = computed(() => {
+  if (constrained.value) {
+    return { gridTemplateColumns: "minmax(0, 1fr)" };
+  }
   if (collapsedSide.value === "right") {
     return { gridTemplateColumns: "minmax(0, 1fr) 32px" };
   }
   if (collapsedSide.value === "left") {
     return { gridTemplateColumns: "32px minmax(0, 1fr)" };
   }
-  const preview = clamp(dragRatio.value ?? ratio.value);
+  const preview = effectiveRatio.value;
   return {
-    gridTemplateColumns: `minmax(0, ${preview}fr) ${RAIL_WIDTH}px minmax(0, ${1 - preview}fr)`,
+    gridTemplateColumns: `minmax(0, ${preview}fr) ${RAIL_WIDTH}px minmax(${CODE_MIN_WIDTH}px, ${1 - preview}fr)`,
   };
 });
 
-const splitPercent = computed(() =>
-  Math.round(clamp(dragRatio.value ?? ratio.value) * 100),
-);
+const splitPercent = computed(() => Math.round(effectiveRatio.value * 100));
 const splitValueText = computed(
   () => `理论 ${splitPercent.value}%，代码 ${100 - splitPercent.value}%`,
 );
@@ -106,6 +144,23 @@ function persistLayout() {
   }
 }
 
+function resetReadingPreferences() {
+  cancelDrag();
+  paneOverride.value = null;
+  ratios.theory = DEFAULT_RATIO;
+  ratios.code = DEFAULT_RATIO;
+  collapsed.value.theory = null;
+  collapsed.value.code = null;
+  workMode.set("theory");
+  for (const mode of ["theory", "code"] as const) {
+    window.localStorage.removeItem(storage.ratio(mode));
+    window.localStorage.removeItem(storage.collapse(mode));
+  }
+  window.localStorage.removeItem(storage.mode);
+  void nextTick(() => window.localStorage.removeItem(storage.mode));
+  void nextTick(scheduleConnectors);
+}
+
 function restorePane() {
   collapsed.value[workMode.mode.value] = null;
   hoveredRegionId.value = null;
@@ -116,8 +171,54 @@ function restorePane() {
   });
 }
 
+const paneSwitch = ref<HTMLElement | null>(null);
+
+function showPane(mode: WorkMode) {
+  paneOverride.value = null;
+  workMode.set(mode);
+}
+
+function focusPaneSwitch() {
+  void nextTick(() => paneSwitch.value?.querySelector<HTMLElement>('[aria-pressed="true"]')?.focus());
+}
+
+watch(constrained, (isConstrained) => {
+  const active = document.activeElement;
+  if (isConstrained) {
+    cancelDrag();
+    if (theoryPane.value?.contains(active) || collapsedSide.value === "right") {
+      paneOverride.value = "theory";
+    } else if (codePane.value?.contains(active) || collapsedSide.value === "left") {
+      paneOverride.value = "code";
+    }
+    if (active === divider.value || active === restoreButton.value || active?.closest(".unified-tool-button:not(.unified-tool-help)")) {
+      focusPaneSwitch();
+    }
+  } else {
+    paneOverride.value = null;
+    if (paneSwitch.value?.contains(active)) {
+      void nextTick(() => (divider.value ?? restoreButton.value)?.focus());
+    }
+  }
+});
+
+function revealPane(mode: WorkMode) {
+  if (!constrained.value || mode === visiblePane.value) return;
+  const previous = visiblePane.value === "theory" ? theoryPane.value : codePane.value;
+  const containedFocus = previous?.contains(document.activeElement);
+  paneOverride.value = mode;
+  if (containedFocus) focusPaneSwitch();
+}
+
+const revealTheoryPane = () => revealPane("theory");
+if (navigation?.readingTarget) {
+  watch(navigation.readingTarget, (target) => {
+    if (target) revealPane(target.pane);
+  });
+}
+
 function resetRatio() {
-  ratios[workMode.mode.value] = workMode.mode.value === "theory" ? 0.55 : 0.45;
+  ratios[workMode.mode.value] = DEFAULT_RATIO;
   persistLayout();
   scheduleConnectors();
 }
@@ -142,7 +243,7 @@ function togglePane(side: "left" | "right") {
 }
 
 function nudge(delta: number) {
-  ratios[workMode.mode.value] = clamp(ratio.value + delta * 0.03);
+  ratios[workMode.mode.value] = clamp(effectiveRatio.value + delta * 0.03);
   persistLayout();
   scheduleConnectors();
 }
@@ -151,6 +252,7 @@ watch(
   () => workMode.mode.value,
   (mode) => {
     cancelDrag();
+    paneOverride.value = null;
     window.localStorage.setItem(storage.mode, mode);
     void nextTick(scheduleConnectors);
   },
@@ -162,7 +264,11 @@ function onDrag(event: PointerEvent) {
   }
   const rect = panes.value.getBoundingClientRect();
   if (rect.width > 0) {
-    dragRatio.value = (event.clientX - rect.left) / rect.width;
+    const offset = event.clientX - rect.left;
+    const edge = offset / rect.width;
+    dragRatio.value = edge < minRatio || edge > maxRatio || rect.width <= RAIL_WIDTH
+      ? edge
+      : clamp((offset - RAIL_WIDTH / 2) / (rect.width - RAIL_WIDTH));
     scheduleConnectors();
   }
 }
@@ -209,6 +315,7 @@ const theoryPane = ref<HTMLElement | null>(null);
 const codePane = ref<HTMLElement | null>(null);
 const sourcePane = ref<{
   getLineAnchor: (line: number) => LineAnchor | null;
+  relayout?: () => void;
 } | null>(null);
 const linksView = ref<TheoryLinksView | null>(null);
 const followLinks = computed(() => {
@@ -590,7 +697,7 @@ function updateConnectors() {
   const source = sourcePane.value;
   if (
     !pane || !theory || !code || !source ||
-    collapsedSide.value ||
+    hiddenSide.value ||
     connectorLinks.value.length === 0
   ) {
     clearConnectors();
@@ -713,12 +820,16 @@ watch(
     () => workspace.state.file?.path,
     workMode.mode,
     collapsedSide,
+    hiddenSide,
     ratio,
   ],
   scheduleConnectors,
   { flush: "post" },
 );
 watch(dragRatio, scheduleConnectors);
+watch(hiddenSide, (side, previous) => {
+  if (previous === "right" && side !== "right") sourcePane.value?.relayout?.();
+}, { flush: "post" });
 
 let resizeObserver: ResizeObserver | null = null;
 let theoryObserver: MutationObserver | null = null;
@@ -730,15 +841,24 @@ onMounted(() => {
   }
   void loadLinks();
   window.addEventListener("heron-links-changed", loadLinks);
+  window.addEventListener("heron-focus-region", revealTheoryPane);
+  window.addEventListener("heron-reading-reset", resetReadingPreferences);
   theoryPane.value?.addEventListener("scroll", onTheoryViewportScroll, {
     capture: true,
     passive: true,
   });
   window.addEventListener("resize", scheduleConnectors);
   if (typeof ResizeObserver !== "undefined") {
-    resizeObserver = new ResizeObserver(() => scheduleConnectors());
+    resizeObserver = new ResizeObserver((entries) => {
+      const pane = entries.find((entry) => entry.target === panes.value);
+      if (pane) {
+        availableWidth.value = pane.contentRect.width;
+      }
+      scheduleConnectors();
+    });
     if (panes.value) {
       resizeObserver.observe(panes.value);
+      availableWidth.value = panes.value.clientWidth;
     }
     if (theoryPane.value) {
       resizeObserver.observe(theoryPane.value);
@@ -769,6 +889,8 @@ onBeforeUnmount(() => {
   followGeneration++;
   linksGeneration++;
   window.removeEventListener("heron-links-changed", loadLinks);
+  window.removeEventListener("heron-focus-region", revealTheoryPane);
+  window.removeEventListener("heron-reading-reset", resetReadingPreferences);
   theoryPane.value?.removeEventListener("scroll", onTheoryViewportScroll, true);
   window.removeEventListener("resize", scheduleConnectors);
   resizeObserver?.disconnect();
@@ -793,7 +915,32 @@ onBeforeUnmount(() => {
         :title="linkSummary"
       >{{ linkSummary }}</span>
       <span class="unified-toolbar-spacer" />
+      <div
+        v-if="constrained"
+        ref="paneSwitch"
+        class="unified-view-switch"
+        role="group"
+        aria-label="单栏阅读窗格"
+      >
+        <button
+          type="button"
+          :aria-pressed="visiblePane === 'theory'"
+          aria-controls="unified-theory-pane"
+          aria-label="显示理论文档"
+          title="显示理论文档"
+          @click="showPane('theory')"
+        >理论</button>
+        <button
+          type="button"
+          :aria-pressed="visiblePane === 'code'"
+          aria-controls="unified-code-pane"
+          aria-label="显示源代码"
+          title="显示源代码"
+          @click="showPane('code')"
+        >代码</button>
+      </div>
       <button
+        v-if="!constrained"
         type="button"
         class="unified-tool-button"
         :aria-expanded="collapsedSide !== 'left'"
@@ -803,6 +950,7 @@ onBeforeUnmount(() => {
         @click="togglePane('left')"
       >{{ collapsedSide === "left" ? "展开理论" : "收起理论" }}</button>
       <button
+        v-if="!constrained"
         type="button"
         class="unified-tool-button"
         :aria-expanded="collapsedSide !== 'right'"
@@ -839,7 +987,7 @@ onBeforeUnmount(() => {
     >
       <section
         id="unified-theory-pane"
-        v-show="collapsedSide !== 'left'"
+        v-show="hiddenSide !== 'left'"
         ref="theoryPane"
         class="unified-pane"
         aria-label="理论文档"
@@ -857,7 +1005,7 @@ onBeforeUnmount(() => {
         </div>
         <TheoryPanel />
       </section>
-      <div v-if="collapsedSide" class="unified-collapsed">
+      <div v-if="!constrained && collapsedSide" class="unified-collapsed">
         <button
           ref="restoreButton"
           type="button"
@@ -874,7 +1022,7 @@ onBeforeUnmount(() => {
           }}</span>
         </button>
       </div>
-      <div v-else class="unified-rail">
+      <div v-else-if="!constrained" class="unified-rail">
         <div
           ref="divider"
           class="unified-divider"
@@ -956,7 +1104,7 @@ onBeforeUnmount(() => {
       </div>
       <section
         id="unified-code-pane"
-        v-show="collapsedSide !== 'right'"
+        v-show="hiddenSide !== 'right'"
         ref="codePane"
         class="unified-pane"
         aria-label="源代码"
@@ -971,7 +1119,7 @@ onBeforeUnmount(() => {
         />
       </section>
       <svg
-        v-if="!collapsedSide"
+        v-if="!hiddenSide"
         class="unified-connectors"
         aria-hidden="true"
         focusable="false"
@@ -1051,6 +1199,40 @@ onBeforeUnmount(() => {
 .unified-tool-help {
   width: 22px;
   padding: 0;
+  font-weight: 600;
+}
+
+.unified-view-switch {
+  display: inline-flex;
+  height: 22px;
+  overflow: hidden;
+  border: 1px solid var(--line-strong);
+  border-radius: 5px;
+  background: var(--canvas);
+}
+
+.unified-view-switch button {
+  min-width: 44px;
+  padding: 0 9px;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.unified-view-switch button + button {
+  border-left: 1px solid var(--line);
+}
+
+.unified-view-switch button:hover,
+.unified-view-switch button:focus-visible {
+  color: var(--accent);
+}
+
+.unified-view-switch button[aria-pressed="true"] {
+  background: var(--accent-soft);
+  color: var(--accent);
   font-weight: 600;
 }
 
