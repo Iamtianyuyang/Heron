@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, inject, ref } from "vue";
+import { computed, inject, nextTick, ref } from "vue";
 import ContextMenu, { type ContextMenuState } from "./ContextMenu.vue";
 import { AgentSessionKey } from "../composables/useAgentSession";
 import { WorkspaceKey } from "../composables/useWorkspace";
@@ -29,6 +29,7 @@ const note = ref("");
 const deleteArmed = ref(false);
 const manualRegionId = ref("");
 const notice = ref("");
+const savePanel = ref<HTMLElement | null>(null);
 const pending = ref(false);
 
 const selectedLinks = computed(() => {
@@ -128,22 +129,23 @@ function editSelectedLink() {
 
 // Edits and removals target stable link IDs, not the active file; the snapshot baseHash guards a file
 // switch through CAS. Only new links recheck the project and active file after their asynchronous anchor resolves.
-async function saveFile(file: TheoryLinksView["file"]) {
+async function saveFile(file: TheoryLinksView["file"], intent: "save" | "delete" = "save") {
   if (pending.value) return false;
   const current = snapshot.value;
   if (!current) return false;
+  const panel = savePanel.value;
   const projectRoot = workspace.state.project?.root;
-  if (!projectRoot) {
-    notice.value = "项目尚未打开，关联未保存。";
-    return false;
-  }
-  if (!current.projectRoot || current.projectRoot !== projectRoot) {
-    notice.value = "项目已切换，关联未保存。";
-    return false;
-  }
-  pending.value = true;
   let ok = false;
   try {
+    if (!projectRoot) {
+      notice.value = "项目尚未打开，关联未保存。";
+      return false;
+    }
+    if (!current.projectRoot || current.projectRoot !== projectRoot) {
+      notice.value = "项目已切换，关联未保存。";
+      return false;
+    }
+    pending.value = true;
     ok = await saveTheoryRegistry(file, current.projectRoot, current.baseHash);
     if (ok) {
       notice.value = "关联已保存，可撤销。";
@@ -170,7 +172,9 @@ async function saveFile(file: TheoryLinksView["file"]) {
             role.value = refreshedLink.role;
             note.value = refreshedLink.note;
             deleteArmed.value = false;
-            notice.value = "外部改动已保留，已重新载入；请确认更新后的角色和说明后再次保存。";
+            notice.value = intent === "delete"
+              ? "外部改动已保留，已重新载入；请再次点击解除关联。"
+              : "外部改动已保留，已重新载入；请确认更新后的角色和说明后再次保存。";
           }
         } else if (manualRegionId.value &&
           !refreshed.file.regions.some(item => item.id === manualRegionId.value && !item.muted)) {
@@ -188,7 +192,13 @@ async function saveFile(file: TheoryLinksView["file"]) {
       }
     }
     return false;
-  } finally { pending.value = false; }
+  } finally {
+    pending.value = false;
+    if (!ok) {
+      await nextTick();
+      if (savePanel.value === panel) panel?.querySelector<HTMLElement>(".source-context-notice")?.focus();
+    }
+  }
 }
 
 async function saveEdit() {
@@ -206,7 +216,7 @@ async function deleteLink() {
   if (!current || !link) return;
   if (!deleteArmed.value) { deleteArmed.value = true; return; }
   const file = { ...current.view.file, links: current.view.file.links.filter(item => item.id !== link.id) };
-  if (await saveFile(file)) editingId.value = null;
+  if (await saveFile(file, "delete")) editingId.value = null;
 }
 
 function linkManualRegion() {
@@ -282,37 +292,41 @@ function handoff() {
 <template>
   <ContextMenu v-if="menu" :state="menu" @close="menu = null" />
 
-  <section v-if="candidatesOpen && snapshot" class="source-theory-candidates" aria-label="理论候选">
-    <p v-if="notice" class="source-context-notice is-inline" role="status">{{ notice }}</p>
+  <section v-if="candidatesOpen && snapshot" ref="savePanel" class="source-theory-candidates" aria-label="理论候选">
     <header><strong>关联理论 / 检索候选</strong><button type="button" aria-label="关闭候选" @click="candidatesOpen = false">×</button></header>
-    <p class="candidate-scope">仅检索已保存且未静音的理论区域，按真实原文匹配代码标识符。</p>
-    <p v-if="!candidates.length" class="candidate-empty">没有足够明确的自动候选。仍可手动选择已有区域，或选择新理论选区。</p>
-    <div class="manual-region-link">
-      <label>已有理论区域
-        <select v-model="manualRegionId" aria-label="选择已有理论区域">
-          <option value="">请选择…</option>
-          <option v-for="region in regions.filter(item => !item.muted)" :key="region.id" :value="region.id">{{ region.label }} · {{ region.theory.path }}</option>
-        </select>
-      </label>
-      <button type="button" :disabled="!manualRegionId || pending" @click="linkManualRegion">关联所选区域</button>
-      <button type="button" @click="chooseNewTheorySelection">选择新理论选区</button>
+    <p v-if="notice" class="source-context-notice is-inline" role="status" tabindex="-1">{{ notice }}</p>
+    <div class="source-context-body">
+      <p class="candidate-scope">仅检索已保存且未静音的理论区域，按真实原文匹配代码标识符。</p>
+      <p v-if="!candidates.length" class="candidate-empty">没有足够明确的自动候选。仍可手动选择已有区域，或选择新理论选区。</p>
+      <div class="manual-region-link">
+        <label>已有理论区域
+          <select v-model="manualRegionId" aria-label="选择已有理论区域">
+            <option value="">请选择…</option>
+            <option v-for="region in regions.filter(item => !item.muted)" :key="region.id" :value="region.id">{{ region.label }} · {{ region.theory.path }}</option>
+          </select>
+        </label>
+        <button type="button" :disabled="!manualRegionId || pending" @click="linkManualRegion">关联所选区域</button>
+        <button type="button" @click="chooseNewTheorySelection">选择新理论选区</button>
+      </div>
+      <article v-for="candidate in candidates" :key="candidate.region.id" class="theory-candidate">
+        <button type="button" class="theory-candidate-open" @click="focusRegion(candidate.region.id)">{{ candidate.region.label }}</button>
+        <span>{{ candidate.reason }}</span>
+        <blockquote>{{ candidate.quote }}</blockquote>
+        <button type="button" class="theory-candidate-link" :disabled="pending" @click="createLink(candidate.region)">关联代码选区</button>
+      </article>
     </div>
-    <article v-for="candidate in candidates" :key="candidate.region.id" class="theory-candidate">
-      <button type="button" class="theory-candidate-open" @click="focusRegion(candidate.region.id)">{{ candidate.region.label }}</button>
-      <span>{{ candidate.reason }}</span>
-      <blockquote>{{ candidate.quote }}</blockquote>
-      <button type="button" class="theory-candidate-link" :disabled="pending" @click="createLink(candidate.region)">关联代码选区</button>
-    </article>
   </section>
 
-  <div v-if="editingLink" class="source-link-editor" role="dialog" aria-modal="true" aria-label="编辑代码理论关联" @keydown.esc="editingId = null">
-    <p v-if="notice" class="source-context-notice is-inline" role="status">{{ notice }}</p>
+  <div v-if="editingLink" ref="savePanel" class="source-link-editor" role="dialog" aria-modal="true" aria-label="编辑代码理论关联" @keydown.esc="editingId = null">
     <header><strong>{{ editingRegion?.label ?? "理论关联" }}</strong><button type="button" aria-label="关闭编辑" @click="editingId = null">×</button></header>
-    <p>{{ editingLink.code.path }}:L{{ editingLink.code.start }}-L{{ editingLink.code.end }}</p>
-    <label>角色<select v-model="role"><option v-for="item in LINK_ROLES" :key="item.value" :value="item.value">{{ item.label }}</option></select></label>
-    <label>说明<textarea v-model="note" rows="4" maxlength="500" /></label>
-    <p v-if="deleteArmed" role="alert">再次点击“确认解除关联”才会删除；此操作可撤销。</p>
-    <footer><button type="button" class="source-link-cancel" @click="editingId = null">取消</button><button type="button" class="danger-button" @click="deleteLink">{{ deleteArmed ? "确认解除关联" : "解除关联" }}</button><button type="button" class="primary-button" :disabled="pending" @click="saveEdit">保存关联</button></footer>
+    <p v-if="notice" class="source-context-notice is-inline" role="status" tabindex="-1">{{ notice }}</p>
+    <div class="source-context-body">
+      <p>{{ editingLink.code.path }}:L{{ editingLink.code.start }}-L{{ editingLink.code.end }}</p>
+      <label>角色<select v-model="role"><option v-for="item in LINK_ROLES" :key="item.value" :value="item.value">{{ item.label }}</option></select></label>
+      <label>说明<textarea v-model="note" rows="4" maxlength="500" /></label>
+      <p v-if="deleteArmed" role="alert">再次点击“确认解除关联”才会删除；此操作可撤销。</p>
+      <footer><button type="button" class="source-link-cancel" @click="editingId = null">取消</button><button type="button" class="danger-button" @click="deleteLink">{{ deleteArmed ? "确认解除关联" : "解除关联" }}</button><button type="button" class="primary-button" :disabled="pending" @click="saveEdit">保存关联</button></footer>
+    </div>
   </div>
   <p v-if="notice && !candidatesOpen && !editingLink" class="source-context-notice" role="status">{{ notice }}</p>
 </template>
@@ -325,7 +339,9 @@ function handoff() {
   bottom: 16px;
   width: min(380px, calc(100% - 32px));
   max-height: min(70%, 480px);
-  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
   padding: 12px;
   border: 1px solid var(--line-strong);
   border-radius: 8px;
@@ -333,8 +349,10 @@ function handoff() {
   box-shadow: 0 8px 24px rgb(20 32 38 / 16%);
 }
 header, footer { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+header { flex: none; }
 header button { border: 0; background: transparent; color: var(--muted); font-size: 20px; }
-.candidate-scope, .candidate-empty, .source-link-editor p { color: var(--muted); font-size: 12px; line-height: 1.6; }
+.source-context-body { overflow: auto; }
+.candidate-scope, .candidate-empty, .source-link-editor .source-context-body > p { color: var(--muted); font-size: 12px; line-height: 1.6; }
 .theory-candidate { display: grid; gap: 6px; padding: 10px 0; border-top: 1px solid var(--line); font-size: 12px; }
 .theory-candidate-open { padding: 0; text-align: left; color: var(--accent); font-weight: 600; }
 .theory-candidate blockquote { margin: 0; color: var(--muted); line-height: 1.6; overflow-wrap: anywhere; }
@@ -343,9 +361,9 @@ header button { border: 0; background: transparent; color: var(--muted); font-si
 .manual-region-link label { display: grid; gap: 5px; color: var(--muted); font-size: 12px; }
 .manual-region-link select { min-width: 0; padding: 6px; border: 1px solid var(--line-strong); border-radius: 5px; background: var(--canvas); color: var(--body); }
 .manual-region-link button { justify-self: start; }
-.source-link-editor { display: grid; gap: 12px; }
+.source-link-editor .source-context-body { display: grid; gap: 12px; }
 .source-link-editor label { display: grid; gap: 6px; color: var(--muted); font-size: 12px; }
 .source-link-editor select, .source-link-editor textarea { padding: 6px 8px; border: 1px solid var(--line-strong); border-radius: 5px; background: var(--canvas); color: var(--body); }
 .source-context-notice { position: absolute; right: 16px; bottom: 12px; z-index: 60; margin: 0; padding: 8px 10px; border: 1px solid var(--line); border-radius: 5px; background: var(--canvas); color: var(--body); font-size: 12px; }
-.source-context-notice.is-inline { position: sticky; top: 0; z-index: 1; max-height: 90px; overflow: auto; margin-bottom: 8px; border-color: var(--line-strong); }
+.source-context-notice.is-inline { position: static; flex: none; max-height: 90px; overflow: auto; border-color: var(--line-strong); }
 </style>
