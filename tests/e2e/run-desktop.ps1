@@ -47,6 +47,10 @@ function Test-ProcessDescendsFrom([int]$ChildId, [int]$AncestorId) {
 if (Test-PortInUse $CdpPort) { throw "CDP port $CdpPort is already in use." }
 if (Test-PortInUse 1477) { throw "Vite port 1477 is already in use." }
 
+# $env: values survive an interactive &/dot-source call; clear a previous
+# scenario's selectors so its fixture cannot seed this run.
+Remove-Item Env:HERON_SEED_SCENARIO, Env:HERON_SEED_EXTERNAL_LINK, Env:HERON_ISSUE14_PROJECT, Env:HERON_ISSUE14_BASE -ErrorAction SilentlyContinue
+
 if ($Scenario -like "*external-link*") { $env:HERON_SEED_EXTERNAL_LINK = "1" }
 if ($Scenario -like "*issue14-formula-identity*") { $env:HERON_SEED_SCENARIO = "issue14" }
 if ($Scenario -like "*close-active-run*") {
