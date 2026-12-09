@@ -842,7 +842,8 @@ mod tests {
 
     /// A spawned fixture child killed on drop until disarmed, so a fixture
     /// that panics before its descendant's pid is known cannot leave it
-    /// running.
+    /// running. The post-kill wait is bounded so a failed kill cannot block
+    /// the fixture until the descendant's own time bound.
     struct KillOnDrop {
         child: Option<Child>,
     }
@@ -861,7 +862,13 @@ mod tests {
         fn drop(&mut self) {
             if let Some(mut child) = self.child.take() {
                 let _ = child.kill();
-                let _ = child.wait();
+                let deadline = Instant::now() + Duration::from_secs(5);
+                while let Ok(None) = child.try_wait() {
+                    if Instant::now() >= deadline {
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(10));
+                }
             }
         }
     }
@@ -988,7 +995,11 @@ mod tests {
                         .spawn()
                         .expect("spawn the descendant"),
                 );
-                wait_for_pid(&pid_file, Duration::from_secs(10));
+                // The fixture's readiness wait must fail before the test's
+                // 5 s deadline, while this process is still alive to run
+                // `KillOnDrop`; a longer wait would let the outer kill exit
+                // without unwinding and leave the descendant untracked.
+                wait_for_pid(&pid_file, Duration::from_secs(3));
                 descendant.disarm();
                 let mut stdout = std::io::stdout().lock();
                 stdout.write_all(b"done\n").unwrap();
