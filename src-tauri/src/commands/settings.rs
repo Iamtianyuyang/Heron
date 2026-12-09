@@ -183,8 +183,8 @@ mod tests {
         PathBuf::from(String::from_utf8(output.stdout).unwrap().trim())
     }
 
-    fn write_plugin(root: &Path, dependencies: &[&str]) {
-        let dir = root.join("demo");
+    fn write_plugin_named(root: &Path, directory: &str, id: &str, dependencies: &[&str]) {
+        let dir = root.join(directory);
         std::fs::create_dir_all(&dir).unwrap();
         let dependencies = serde_json::to_string(dependencies).unwrap();
         std::fs::write(
@@ -192,7 +192,7 @@ mod tests {
             format!(
                 r#"
 schema_version: "0.1"
-id: test.demo
+id: {id}
 name: Demo Plugin
 version: "0.0.1"
 science:
@@ -207,6 +207,10 @@ runner:
         .unwrap();
         std::fs::write(dir.join("theory.md"), "# Demo\n").unwrap();
         std::fs::write(dir.join("runner.py"), "").unwrap();
+    }
+
+    fn write_plugin(root: &Path, dependencies: &[&str]) {
+        write_plugin_named(root, "demo", "test.demo", dependencies);
     }
 
     #[test]
@@ -255,6 +259,50 @@ runner:
 
         assert!(result.is_err());
         assert!(!temp.path().join("payload-executed").exists());
+    }
+
+    #[test]
+    fn check_python_env_rejects_injection_shapes_through_the_manifest() {
+        let temp = tempfile::tempdir().unwrap();
+        let plugins = temp.path().join("plugins");
+        let marker = temp.path().join("payload-executed");
+        let marker = marker.display().to_string().replace('\\', "/");
+        let payloads = [
+            "os; touch PWNED".to_string(),
+            "$(touch PWNED)".to_string(),
+            "`touch PWNED`".to_string(),
+            format!("x' ; import os; os.system(\"touch {marker}\") ; '"),
+            format!("os\nimport pathlib\npathlib.Path(\"{marker}\").write_text(\"executed\")"),
+        ];
+        for (index, payload) in payloads.iter().enumerate() {
+            write_plugin_named(
+                &plugins,
+                &format!("payload-{index}"),
+                &format!("test.payload{index}"),
+                &[payload.as_str()],
+            );
+        }
+        const MISSING: &str = "heron_test_dependency_does_not_exist";
+        write_plugin_named(&plugins, "legit", "test.legit", &["sys", MISSING]);
+        let state = AppState::new(temp.path().join("data"), plugins, Some(python())).unwrap();
+
+        for index in 0..payloads.len() {
+            let error = check_python_env(&state, &format!("test.payload{index}")).unwrap_err();
+            assert_eq!(
+                error,
+                format!("plugin `test.payload{index}` is not registered")
+            );
+        }
+        assert!(!temp.path().join("payload-executed").exists());
+        let report = discover(&state.plugins_root).unwrap();
+        assert_eq!(report.errors.len(), payloads.len());
+        assert!(report
+            .errors
+            .iter()
+            .all(|issue| issue.message.starts_with("runner.dependencies[")));
+
+        let check = check_python_env(&state, "test.legit").unwrap();
+        assert_eq!(check.missing, vec![MISSING]);
     }
 
     #[test]
