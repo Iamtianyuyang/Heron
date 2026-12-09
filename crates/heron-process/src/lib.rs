@@ -51,7 +51,11 @@ impl Containment {
         self.inner.terminate()
     }
 
-    fn is_empty(&self) -> io::Result<bool> {
+    /// Whether the containment currently has no processes. A caller that
+    /// retained the containment after a failed cleanup can poll this to
+    /// confirm the tree later, instead of treating the one failure as
+    /// permanent.
+    pub fn is_empty(&self) -> io::Result<bool> {
         self.inner.is_empty()
     }
 
@@ -158,12 +162,15 @@ impl ContainedChild {
             .containment
             .wait_for_empty(CLEANUP_TIMEOUT)
             .map_err(|error| error.to_string());
-        self.cleaned = terminated.is_ok() && empty.is_ok();
+        // An empty containment is the confirmation that matters. A failed
+        // terminate call against an already-empty tree is not a cleanup
+        // failure, and reporting it as one would keep the caller's run
+        // registered forever.
+        self.cleaned = empty.is_ok();
         match (terminated, empty) {
+            (_, Ok(())) => Ok(status),
             (Err(error), Err(empty)) => Err(format!("{error}; {empty}")),
-            (Err(error), Ok(())) => Err(error.to_string()),
             (Ok(()), Err(empty)) => Err(empty),
-            (Ok(()), Ok(())) => Ok(status),
         }
     }
 
@@ -180,9 +187,9 @@ impl ContainedChild {
             self.cleaned = true;
             return Ok(());
         }
-        self.containment
-            .terminate()
-            .map_err(|error| error.to_string())?;
+        // Empty is the goal; a failed terminate against an already-empty
+        // tree must not be reported as unconfirmed cleanup.
+        let _ = self.containment.terminate();
         self.containment
             .wait_for_empty(CLEANUP_TIMEOUT)
             .map_err(|error| error.to_string())?;

@@ -18,7 +18,9 @@ const STDERR_TAIL_BYTES: usize = 64 * 1024;
 /// type owns only lifecycle and stderr.
 pub(crate) struct AcpProcess {
     child: Child,
-    containment: Containment,
+    /// `None` once [`Self::take_containment`] handed the boundary to a caller
+    /// that will keep retrying cleanup.
+    containment: Option<Containment>,
     stderr: Arc<Mutex<String>>,
     stderr_task: Option<tokio::task::JoinHandle<()>>,
     cleaned: bool,
@@ -59,7 +61,7 @@ impl AcpProcess {
         };
         let mut process = Self {
             child,
-            containment,
+            containment: Some(containment),
             stderr: Arc::new(Mutex::new(String::new())),
             stderr_task: None,
             cleaned: false,
@@ -133,14 +135,25 @@ impl AcpProcess {
             .unwrap_or_default()
     }
 
+    /// Hand the containment boundary to a caller that will keep retrying
+    /// cleanup. On Windows the job handle keeps the tree contained (and
+    /// kills it when the handle closes); on Unix the process group id remains
+    /// addressable. Without this, an unconfirmed cleanup loses the only
+    /// handle that could ever confirm the tree later.
+    pub(crate) fn take_containment(&mut self) -> Option<Containment> {
+        self.cleaned = true;
+        self.containment.take()
+    }
+
     pub(crate) async fn terminate(&mut self) -> Result<(), String> {
         if self.cleaned {
             return Ok(());
         }
-        let terminated = self
-            .containment
-            .terminate()
-            .map_err(|error| error.to_string());
+        let Some(containment) = self.containment.as_ref() else {
+            self.cleaned = true;
+            return Ok(());
+        };
+        let terminated = containment.terminate().map_err(|error| error.to_string());
         if !matches!(
             tokio::time::timeout(CLEANUP_TIMEOUT, self.child.status()).await,
             Ok(Ok(_))
@@ -148,8 +161,7 @@ impl AcpProcess {
             let _ = self.child.kill();
             let _ = tokio::time::timeout(CLEANUP_TIMEOUT, self.child.status()).await;
         }
-        let empty = self
-            .containment
+        let empty = containment
             .wait_for_empty(CLEANUP_TIMEOUT)
             .map_err(|error| error.to_string());
         if let Some(mut task) = self.stderr_task.take() {
@@ -160,12 +172,14 @@ impl AcpProcess {
                 task.abort();
             }
         }
-        self.cleaned = terminated.is_ok() && empty.is_ok();
+        // The empty-boundary check is the confirmation that matters. A
+        // terminate error against a tree that is already gone must not keep
+        // the session or catalog probe registered forever.
+        self.cleaned = empty.is_ok();
         match (terminated, empty) {
+            (_, Ok(())) => Ok(()),
             (Err(error), Err(empty)) => Err(format!("{error}; {empty}")),
-            (Err(error), Ok(())) => Err(error),
             (Ok(()), Err(empty)) => Err(empty),
-            (Ok(()), Ok(())) => Ok(()),
         }
     }
 }
@@ -173,7 +187,9 @@ impl AcpProcess {
 impl Drop for AcpProcess {
     fn drop(&mut self) {
         if !self.cleaned {
-            let _ = self.containment.terminate();
+            if let Some(containment) = self.containment.as_ref() {
+                let _ = containment.terminate();
+            }
         }
         if let Some(task) = self.stderr_task.take() {
             task.abort();
@@ -222,5 +238,21 @@ mod tests {
             .await;
         assert!(failure.cleanup_confirmed, "{}", failure.message);
         assert!(process.cleaned, "the adapter tree must be reaped");
+    }
+
+    #[tokio::test]
+    async fn retained_containment_stays_addressable_after_handoff() {
+        let temp = tempfile::tempdir().unwrap();
+        let script = temp.path().join("sleep_agent.py");
+        std::fs::write(&script, "import time\ntime.sleep(60)\n").unwrap();
+        let mut process = AcpProcess::spawn(&python(), &[script.display().to_string()])
+            .await
+            .unwrap();
+        let containment = process.take_containment().expect("containment boundary");
+        drop(process);
+        containment.terminate().expect("retained tree terminates");
+        containment
+            .wait_for_empty(Duration::from_secs(5))
+            .expect("retained tree is confirmed empty");
     }
 }

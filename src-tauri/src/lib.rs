@@ -76,7 +76,7 @@ fn request_window_close(app: &tauri::AppHandle) {
     if !state.begin_close() {
         return;
     }
-    if !state.runs_unsettled() {
+    if state.admissions_quiescent() {
         close_in_background(app.clone(), false, 0);
         return;
     }
@@ -87,7 +87,7 @@ fn request_window_close(app: &tauri::AppHandle) {
     let app = app.clone();
     window
         .dialog()
-        .message("实验或 Agent 仍在运行。取消并确认清理完成后，Heron 会退出。")
+        .message("实验、Agent 或模型发现仍在运行。取消并确认清理完成后，Heron 会退出。")
         .title("退出 Heron？")
         .buttons(MessageDialogButtons::OkCancelCustom(
             "取消并退出".into(),

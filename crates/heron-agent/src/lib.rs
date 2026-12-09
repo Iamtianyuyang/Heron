@@ -17,6 +17,7 @@ use agent_client_protocol::v1::schema::{
 use agent_client_protocol::v1::schema::{PermissionOption, PermissionOptionKind};
 use agent_client_protocol::v1::ConnectionTo;
 use agent_client_protocol::{Agent, ByteStreams, Client};
+use heron_process::Containment;
 
 mod acp_process;
 mod codex_app;
@@ -797,14 +798,46 @@ pub async fn list_catalog(
     request: AcpRequest,
     cancel: Arc<AtomicBool>,
 ) -> Result<AcpCatalog, SessionFailure> {
+    list_catalog_with_retention(request, cancel, &mut None).await
+}
+
+/// Read the model catalog and, when cleanup is unconfirmed, hand the
+/// containment boundary to the caller through `retained`. A caller with a
+/// close path can then re-check the tree later instead of retaining a probe
+/// with no way to ever confirm it.
+pub async fn list_catalog_with_retention(
+    request: AcpRequest,
+    cancel: Arc<AtomicBool>,
+    retained: &mut Option<Containment>,
+) -> Result<AcpCatalog, SessionFailure> {
     if cancel.load(Ordering::Relaxed) {
         return Err(SessionFailure::confirmed("模型列表读取已取消"));
     }
     let mut process = AcpProcess::spawn(&request.program, &request.args).await?;
-    let transport = ByteStreams::new(
-        process.take_stdin().map_err(SessionFailure::unconfirmed)?,
-        process.take_stdout().map_err(SessionFailure::unconfirmed)?,
-    );
+    let stdin = match process.take_stdin() {
+        Ok(stdin) => stdin,
+        Err(error) => {
+            return Err(terminate_after_failure(
+                &mut process,
+                format!("无法写入 ACP 适配器标准输入: {error}"),
+                retained,
+            )
+            .await);
+        }
+    };
+    let stdout = match process.take_stdout() {
+        Ok(stdout) => stdout,
+        Err(error) => {
+            drop(stdin);
+            return Err(terminate_after_failure(
+                &mut process,
+                format!("无法读取 ACP 适配器标准输出: {error}"),
+                retained,
+            )
+            .await);
+        }
+    };
+    let transport = ByteStreams::new(stdin, stdout);
     let cwd = request.cwd.clone();
     let catalog = Arc::new(Mutex::new(AcpCatalog::default()));
     let sink = catalog.clone();
@@ -841,6 +874,9 @@ pub async fn list_catalog(
     };
     let cleanup_error = process.terminate().await.err();
     let cleanup_confirmed = cleanup_error.is_none();
+    if !cleanup_confirmed {
+        *retained = process.take_containment();
+    }
     let stderr = process.stderr();
     let run_result = match run_result {
         Ok(()) => match cleanup_error {
@@ -864,6 +900,22 @@ pub async fn list_catalog(
         .lock()
         .map(|value| value.clone())
         .unwrap_or_default())
+}
+
+/// Terminate an adapter whose pipes could not be taken. The caller keeps the
+/// containment when cleanup is unconfirmed so a close path can retry it.
+async fn terminate_after_failure(
+    process: &mut AcpProcess,
+    message: String,
+    retained: &mut Option<Containment>,
+) -> SessionFailure {
+    match process.terminate().await {
+        Ok(()) => SessionFailure::confirmed(message),
+        Err(error) => {
+            *retained = process.take_containment();
+            SessionFailure::unconfirmed(format!("{message}; ACP 适配器进程树清理未确认: {error}"))
+        }
+    }
 }
 
 #[cfg(test)]

@@ -6,6 +6,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use heron_process::Containment;
 use heron_store::Database;
 use serde::{Deserialize, Serialize};
 
@@ -396,6 +397,15 @@ enum ClosePhase {
     Ready,
 }
 
+/// One model-catalog discovery process. `retained` holds the containment
+/// boundary when cleanup was unconfirmed, so a later close can retry
+/// termination and confirmation instead of keeping an entry that can never
+/// be removed.
+pub(crate) struct CatalogProbe {
+    cancel: Arc<AtomicBool>,
+    retained: Option<Containment>,
+}
+
 pub struct AppState {
     pub data_dir: PathBuf,
     pub plugins_root: PathBuf,
@@ -412,7 +422,7 @@ pub struct AppState {
     /// Model-catalog discovery processes. Several may run at once (a dialog
     /// load and a runtime switch), so this is a registry rather than the
     /// single Agent session slot.
-    pub(crate) catalog_probes: Arc<Mutex<HashMap<u64, Arc<AtomicBool>>>>,
+    pub(crate) catalog_probes: Arc<Mutex<HashMap<u64, CatalogProbe>>>,
     next_catalog_probe: AtomicU64,
     pub(crate) network: Arc<Mutex<Option<heron_network::NetworkService>>>,
     close: Mutex<ClosePhase>,
@@ -551,7 +561,13 @@ impl AppState {
         self.catalog_probes
             .lock()
             .map_err(|_| "catalog probe registry is poisoned".to_string())?
-            .insert(id, cancel);
+            .insert(
+                id,
+                CatalogProbe {
+                    cancel,
+                    retained: None,
+                },
+            );
         Ok(id)
     }
 
@@ -561,13 +577,42 @@ impl AppState {
         }
     }
 
+    /// Keep the containment boundary of a probe whose cleanup was not
+    /// confirmed. A later close retries termination and drops the probe once
+    /// the boundary is empty, so a transient failure does not block exit
+    /// forever.
+    pub(crate) fn retain_catalog_cleanup(&self, id: u64, containment: Containment) {
+        if let Ok(mut probes) = self.catalog_probes.lock() {
+            if let Some(probe) = probes.get_mut(&id) {
+                probe.retained = Some(containment);
+            }
+        }
+    }
+
+    /// Drop retained probes whose process tree is now empty. Probes whose
+    /// discovery future is still running have no retained boundary and stay
+    /// registered until their guard removes them. Termination is retried here
+    /// because a transient failure may clear on a later close round.
+    fn release_settled_catalog_probes(&self) {
+        let Ok(mut probes) = self.catalog_probes.lock() else {
+            return;
+        };
+        probes.retain(|_, probe| match probe.retained.as_ref() {
+            Some(containment) => {
+                let _ = containment.terminate();
+                !matches!(containment.is_empty(), Ok(true))
+            }
+            None => true,
+        });
+    }
+
     fn request_catalog_cancel(&self) -> Result<(), String> {
         let probes = self
             .catalog_probes
             .lock()
             .map_err(|_| "catalog probe registry is poisoned".to_string())?;
-        for cancel in probes.values() {
-            cancel.store(true, Ordering::Relaxed);
+        for probe in probes.values() {
+            probe.cancel.store(true, Ordering::Relaxed);
         }
         Ok(())
     }
@@ -647,6 +692,18 @@ impl AppState {
         Ok(())
     }
 
+    /// Whether no admission is in flight and nothing is running. An operation
+    /// that already passed `ensure_open_for_work` may still register a probe
+    /// or session before it releases `project_transition`, so a close that
+    /// cannot take that lock must ask for confirmation instead of exiting
+    /// directly.
+    pub(crate) fn admissions_quiescent(&self) -> bool {
+        match self.project_transition.try_lock() {
+            Ok(_transition) => !self.runs_unsettled(),
+            Err(_) => false,
+        }
+    }
+
     pub(crate) fn prepare_exit(&self, cancel: bool) -> Result<(), String> {
         self.prepare_exit_with(cancel, CLOSE_CLEANUP_TIMEOUT)
     }
@@ -661,8 +718,11 @@ impl AppState {
         );
         if cancel {
             self.cancel_all_and_wait(timeout)?;
-        } else if self.runs_unsettled() {
-            return Err("实验或 Agent 仍在运行，请等待结束或取消后再退出".to_string());
+        } else {
+            self.release_settled_catalog_probes();
+            if self.runs_unsettled() {
+                return Err("实验、Agent 或模型发现仍在运行，请等待结束或取消后再退出".to_string());
+            }
         }
         let _transition = self
             .project_transition
@@ -686,11 +746,15 @@ impl AppState {
         }
         self.request_agent_cancel()?;
         self.request_catalog_cancel()?;
-        while self.runs_unsettled() {
+        loop {
+            self.release_settled_catalog_probes();
+            if !self.runs_unsettled() {
+                break;
+            }
             let remaining = deadline.saturating_duration_since(Instant::now());
             if remaining.is_zero() {
                 return Err(
-                    "等待实验或 Agent 清理超时。清理尚未确认，Heron 将保持运行并保留项目锁。"
+                    "等待实验、Agent 或模型发现清理超时。清理尚未确认，Heron 将保持运行并保留项目锁。请在任务管理器确认没有遗留进程后重启 Heron。"
                         .to_string(),
                 );
             }
@@ -1073,6 +1137,22 @@ mod tests {
         project
     }
 
+    /// A portable child that stays alive until its containment is terminated.
+    fn sleeper_command() -> std::process::Command {
+        #[cfg(windows)]
+        {
+            let mut command = std::process::Command::new("cmd");
+            command.args(["/C", "ping -n 60 127.0.0.1 > NUL"]);
+            command
+        }
+        #[cfg(unix)]
+        {
+            let mut command = std::process::Command::new("sh");
+            command.args(["-c", "sleep 60"]);
+            command
+        }
+    }
+
     #[test]
     fn app_exit_cancels_and_waits_for_agent_cleanup() {
         let temp = tempfile::tempdir().unwrap();
@@ -1151,6 +1231,32 @@ mod tests {
         assert!(error.contains("清理超时"), "{error}");
         assert!(cancel.load(std::sync::atomic::Ordering::Relaxed));
         assert!(!state.exit_ready());
+    }
+
+    #[test]
+    fn app_exit_rechecks_a_retained_catalog_probe() {
+        let temp = tempfile::tempdir().unwrap();
+        let state = open_state(&temp.path().join("data"));
+        let mut command = sleeper_command();
+        Containment::prepare(&mut command);
+        let mut child = command.spawn().unwrap();
+        let containment = Containment::attach(child.id()).unwrap();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let id = state.begin_catalog_probe(cancel.clone()).unwrap();
+        state.retain_catalog_cleanup(id, containment);
+        std::thread::scope(|scope| {
+            // Reap the killed direct child so a Unix zombie does not keep the
+            // process group non-empty while close checks it.
+            scope.spawn(|| {
+                let _ = child.wait();
+            });
+            state
+                .prepare_exit_with(true, std::time::Duration::from_secs(5))
+                .unwrap();
+        });
+        assert!(cancel.load(std::sync::atomic::Ordering::Relaxed));
+        assert!(state.exit_ready());
+        assert_eq!(state.catalog_probes.lock().unwrap().len(), 0);
     }
 
     #[test]
@@ -1529,5 +1635,23 @@ mod tests {
         assert!(state.exit_ready());
         assert!(!state.begin_close());
         assert!(!lock.exists());
+    }
+
+    #[test]
+    fn close_prompts_while_an_admission_is_in_flight() {
+        let temp = tempfile::tempdir().unwrap();
+        let state = open_state(&temp.path().join("data"));
+        assert!(state.admissions_quiescent());
+        let transition = state.project_transition.lock().unwrap();
+        assert!(
+            !state.admissions_quiescent(),
+            "a close that cannot take the transition must ask instead of exiting"
+        );
+        drop(transition);
+        assert!(state.admissions_quiescent());
+        state
+            .begin_catalog_probe(Arc::new(AtomicBool::new(false)))
+            .unwrap();
+        assert!(!state.admissions_quiescent());
     }
 }

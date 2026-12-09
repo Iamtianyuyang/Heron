@@ -30,9 +30,9 @@ Assemble backend state, register Tauri commands, resolve data and plugin directo
 
 ## Close and shutdown
 
-- The window close button keeps the window open and asks for confirmation while a run, Agent session, or model-catalog discovery is active. Keeping the work dismisses the prompt without canceling anything; canceling starts cleanup on a blocking worker. Closing an idle window proceeds without a prompt.
+- The window close button keeps the window open and asks for confirmation while a run, Agent session, or model-catalog discovery is active. Keeping the work dismisses the prompt without canceling anything; canceling starts cleanup on a blocking worker. Closing an idle window proceeds without a prompt. If a project transition is in flight, the shell asks for confirmation instead of treating the window as idle, because an admitted operation may register a probe or session before it releases the transition.
 - The native confirmation dialog is shown from the Rust window-close handler. Both choices and the cleanup run on a blocking worker, so the window and async runtime stay responsive.
-- One close attempt covers the prompt and the cleanup. New run starts, Agent sessions, catalog probes, and project transitions are refused during the attempt, and the worker waits up to 15 seconds for the cancellation registry, the active project run, the active Agent session, and the catalog-probe registry to clear without holding a mutex across that wait.
+- One close attempt covers the prompt and the cleanup. New run starts, Agent sessions, catalog probes, and project transitions are refused during the attempt, and the worker waits up to 15 seconds for the cancellation registry, the active project run, the active Agent session, and the catalog-probe registry to clear without holding a mutex across that wait. A retained catalog probe carries its containment boundary; each wait round terminates it again and drops the probe once the boundary reports empty, so a transient cleanup failure does not block every later exit.
 - Tauri 2.12.5 delivers `RunEvent::ExitRequested` before committing a normal application exit. Heron calls `prevent_exit` while cleanup is pending, then calls `AppHandle::exit` once the worker confirms cleanup and releases the project lock. The next exit request passes through, and `RunEvent::Exit` has no cleanup work.
 
 ## State and contracts
@@ -54,7 +54,7 @@ Assemble backend state, register Tauri commands, resolve data and plugin directo
 ## Verification
 
 - `cargo test -p heron-desktop` covers startup state, settings, command adapters, plugin commands, run commands, and agent commands.
-- The close regression test verifies that duplicate requests are rejected, an unconfirmed cleanup retains the lock even after the cancellation entry clears, confirmed cleanup allows exit, and a model-catalog probe is canceled and awaited like a session.
+- The close regression test verifies that duplicate requests are rejected, an unconfirmed cleanup retains the lock even after the cancellation entry clears, confirmed cleanup allows exit, a model-catalog probe is canceled and awaited like a session, and a retained catalog probe is released once its containment is confirmed empty. A separate test checks that a close asks for confirmation while a project transition is in flight.
 - Configuration and path changes should be checked against a temporary data directory, not the user's live data.
 - `cargo test --workspace` plus `cargo clippy --workspace --all-targets -- -D warnings` is the full backend check.
 

@@ -251,6 +251,14 @@ fn catalog_program(
     Ok((parsed, definition, program))
 }
 
+/// Launch inputs for one catalog probe. Grouped so the probe function keeps a
+/// readable argument list as cleanup state is added.
+struct CatalogLaunch {
+    program: PathBuf,
+    args: Vec<String>,
+    model: Option<String>,
+}
+
 async fn load_catalog(
     state: &AppState,
     parsed: Runtime,
@@ -277,20 +285,49 @@ async fn load_catalog(
         // can report cleanup.
         retain: true,
     };
-    let result = load_catalog_inner(state, parsed, definition, program, args, model, cancel).await;
-    guard.retain = matches!(&result, Err(failure) if !failure.cleanup_confirmed);
+    let mut retained = None;
+    let result = load_catalog_inner(
+        state,
+        parsed,
+        definition,
+        CatalogLaunch {
+            program,
+            args,
+            model,
+        },
+        cancel,
+        &mut retained,
+    )
+    .await;
+    guard.retain = retains_catalog_probe(&result);
+    if guard.retain {
+        if let Some(containment) = retained {
+            state.retain_catalog_cleanup(id, containment);
+        }
+    }
     result.map_err(|failure| failure.message)
+}
+
+/// A probe must stay registered when its cleanup is unconfirmed. The retained
+/// containment (when the adapter could hand one over) lets a later close
+/// re-check the tree instead of blocking exit forever.
+fn retains_catalog_probe(result: &Result<AgentCatalogView, heron_agent::SessionFailure>) -> bool {
+    matches!(result, Err(failure) if !failure.cleanup_confirmed)
 }
 
 async fn load_catalog_inner(
     state: &AppState,
     parsed: Runtime,
     definition: &'static heron_agent::RuntimeDef,
-    program: PathBuf,
-    args: Vec<String>,
-    model: Option<String>,
+    launch: CatalogLaunch,
     cancel: Arc<AtomicBool>,
+    retained: &mut Option<heron_process::Containment>,
 ) -> Result<AgentCatalogView, heron_agent::SessionFailure> {
+    let CatalogLaunch {
+        program,
+        args,
+        model,
+    } = launch;
     // ACP session/new can perform a provider round trip before it returns the
     // model list; OpenCode took 13 to 36 seconds in local measurements. Match
     // the 120-second wait the settings panel uses, so a slow provider is
@@ -324,7 +361,7 @@ async fn load_catalog_inner(
                 .map_err(heron_agent::SessionFailure::confirmed)?;
             let program = heron_agent::resolve_acp_program(&plan.program)
                 .map_err(heron_agent::SessionFailure::confirmed)?;
-            let discovered = heron_agent::list_catalog(
+            let discovered = heron_agent::list_catalog_with_retention(
                 heron_agent::AcpRequest {
                     program,
                     args: plan.args,
@@ -337,6 +374,7 @@ async fn load_catalog_inner(
                     permission,
                 },
                 cancel.clone(),
+                retained,
             )
             .await?;
             catalog.models = discovered
@@ -1418,6 +1456,22 @@ sys.stdout.buffer.write(b"A" + "中".encode("utf-8") * 70000)
             "confirmed cleanup must release the probe registration"
         );
         assert!(!cancel.load(Ordering::Relaxed));
+    }
+
+    #[test]
+    fn catalog_probe_retention_follows_cleanup_confirmation() {
+        let confirmed: Result<AgentCatalogView, heron_agent::SessionFailure> =
+            Err(heron_agent::SessionFailure::confirmed("failed"));
+        assert!(!retains_catalog_probe(&confirmed));
+        let unconfirmed: Result<AgentCatalogView, heron_agent::SessionFailure> =
+            Err(heron_agent::SessionFailure::unconfirmed("failed"));
+        assert!(retains_catalog_probe(&unconfirmed));
+        let ready: Result<AgentCatalogView, heron_agent::SessionFailure> = Ok(AgentCatalogView {
+            models: Vec::new(),
+            config_options: Vec::new(),
+            discovery_error: None,
+        });
+        assert!(!retains_catalog_probe(&ready));
     }
 
     #[test]

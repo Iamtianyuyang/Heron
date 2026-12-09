@@ -303,13 +303,15 @@ The code-side AI action is labeled AI 解读与理论对照.
 registry changes to [TheoryPanel.vue](../../frontend/src/panels/TheoryPanel.vue)
 through the typed `heron:theory-registry-save` request, so code-side changes
 reuse the existing hash/root generation checks, atomic backend save, undo stack,
-and `heron-links-changed` refresh. The menu freezes the project root and registry
-hash when it opens. A project switch before submission refuses the write, and the
-request carries that base hash instead of the panel's current view hash. A hash
-conflict reloads the registry instead of retrying the stale snapshot; the open
-menu replaces its view and base hash while keeping the code selection and chosen
-region, so an immediate retry uses the fresh hash and preserves the external
-change. Undo restores the registry snapshot used by the successful write. If an
+and `heron-links-changed` refresh. The menu freezes the project root and the
+registry view (existence, hash, warnings, and regions) when it opens. A project
+switch before submission refuses the write, and the request carries that base
+view instead of the panel's current view; its hash becomes the expected hash for
+the atomic save. A hash conflict reloads the registry instead of retrying the
+stale snapshot; the open menu replaces its view and base view while keeping the
+code selection and chosen region, so an immediate retry uses the fresh hash and
+preserves the external change. Undo restores the registry snapshot used by the
+successful write. If an
 external version replaces the current registry, earlier undo and redo entries
 are discarded so a later undo cannot overwrite outside changes. The conflict
 notice is sticky inside the visible candidate or editor
