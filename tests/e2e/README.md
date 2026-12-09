@@ -225,3 +225,18 @@ the seeded `external-audit` link in the theory document, and requires the system
 browser, not the WebView, to make the request. The launcher sets
 `HERON_SEED_EXTERNAL_LINK=1` for that scenario; other scenarios seed the same
 project without the extra link.
+
+To verify that closing the window cancels active work, the launcher also accepts
+`tests/e2e/close-active-run.mjs`. It seeds a minimal project whose Python runner
+sleeps for two minutes, resolves a real interpreter (an explicit
+`HERON_E2E_PYTHON`, then `uv python find`, then `python3`/`python` outside
+`WindowsApps`), and passes the app PID to the scenario. The scenario starts the
+run through the Experiments UI, posts `WM_CLOSE`, requires the native
+"退出 Heron？" confirmation with the unsettled-run message, confirms through
+UIA, and then requires the app process to exit and no `runner.py` process for
+that project to remain. The dialog screenshot is written to
+`HERON_E2E_SHOTS/close-dialog.png`.
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File tests/e2e/run-desktop.ps1 -Scenario tests/e2e/close-active-run.mjs
+```
