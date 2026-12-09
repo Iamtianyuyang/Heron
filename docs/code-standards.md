@@ -110,6 +110,7 @@ A change is ready to report complete when:
 
 - APIs that accept file paths must take a restricted root and a relative path, canonicalize the result, and verify it stays inside the root.
 - Do not execute commands through a shell or provide a general-purpose command execution interface. Spawn processes directly; Runner arguments must come from registered plugin protocols.
+- When an unconfirmed process-tree cleanup keeps a session, run, or catalog probe registered, retain the containment boundary when the owner can hand it over, and re-check it on later close attempts. Do not keep only a flag whose owner has returned; such an entry can never clear. If no re-checkable handle exists, name the affected work and the restart recovery in the error. Treat an empty containment as confirmed even when the terminate call itself failed.
 
 ## Validation
 
