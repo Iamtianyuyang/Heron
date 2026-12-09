@@ -50,7 +50,7 @@ Validate a plugin run, prepare its inputs and provenance, launch the Runner subp
 ## Failure behavior
 
 - Invalid or unknown parameters fail before a run record is created.
-- A missing executable, spawn failure, non-zero exit, timeout, or cancellation produces a failed or canceled outcome with logs preserved. If process cleanup cannot be confirmed, the outcome reports failure; a project run also leaves its project blocked, see [Workspace project](project.md) for recovery.
+- A missing executable, spawn failure, non-zero exit, timeout, or cancellation produces a failed or canceled outcome with logs preserved. If process cleanup cannot be confirmed, the outcome reports failure and the run stays registered, so window close keeps waiting for it instead of treating the run as settled; a project run also leaves its project blocked, see [Workspace project](project.md) for recovery.
 - A reservation or `mark_running` failure prevents launch. The worker attempts to finish the row as `failed` with the cause. If the update also fails, the diagnostic goes to the application data log and stderr. If the log write fails, stderr includes both errors.
 - Missing `result.json`, an invalid result manifest, a missing or escaped artifact, or a hash failure fails the run even when the process exited zero.
 - A failed or canceled run records `validation_status = not_run`; validation is never inferred from execution alone.

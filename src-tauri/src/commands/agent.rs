@@ -259,6 +259,11 @@ async fn load_catalog(
     args: Vec<String>,
     model: Option<String>,
 ) -> Result<AgentCatalogView, String> {
+    // ACP session/new can perform a provider round trip before it returns the
+    // model list; OpenCode took 13 to 36 seconds in local measurements. Match
+    // the 120-second wait the settings panel uses, so a slow provider is
+    // reported as an error instead of a timeout.
+    const CATALOG_TIMEOUT_SECS: u64 = 120;
     let permission =
         PermissionPolicy::parse(&state.agent_permission()).unwrap_or(PermissionPolicy::Ask);
     let mut catalog = AgentCatalogView {
@@ -277,7 +282,7 @@ async fn load_catalog(
                 args: args.clone(),
                 cwd: cwd.clone(),
                 prompt: String::new(),
-                timeout_secs: 30,
+                timeout_secs: CATALOG_TIMEOUT_SECS,
                 model: model.clone(),
                 reasoning: None,
                 config: Vec::new(),
@@ -290,7 +295,7 @@ async fn load_catalog(
                 args: plan.args,
                 cwd,
                 prompt: String::new(),
-                timeout_secs: 30,
+                timeout_secs: CATALOG_TIMEOUT_SECS,
                 model,
                 reasoning: None,
                 config: Vec::new(),
@@ -542,11 +547,22 @@ fn run_capture_blocking(
     }
 }
 
-struct AgentRunGuard<'a>(&'a Mutex<Option<Arc<AtomicBool>>>);
+struct AgentRunGuard<'a> {
+    slot: &'a Mutex<Option<Arc<AtomicBool>>>,
+    /// Keep the session registered when its process tree could not be
+    /// confirmed gone. The next close attempt then still sees it and refuses
+    /// to exit, instead of releasing the project while an Agent may still be
+    /// running in it.
+    retain: bool,
+}
 
 impl Drop for AgentRunGuard<'_> {
     fn drop(&mut self) {
-        if let Ok(mut active) = self.0.lock() {
+        if self.retain {
+            eprintln!("Agent 会话进程树清理未确认，保持会话注册");
+            return;
+        }
+        if let Ok(mut active) = self.slot.lock() {
             *active = None;
         }
     }
@@ -783,7 +799,10 @@ async fn run_at_with(
         }
         *active = Some(cancel.clone());
     }
-    let _guard = AgentRunGuard(&state.agent_cancel);
+    let mut guard = AgentRunGuard {
+        slot: &state.agent_cancel,
+        retain: false,
+    };
     let permissions = heron_agent::PermissionBroker::default();
     {
         let mut active = state
@@ -799,7 +818,7 @@ async fn run_at_with(
             value: String::new(),
         });
     }
-    let outcome = heron_agent::run_session(
+    let result = heron_agent::run_session(
         SessionRequest {
             runtime,
             program,
@@ -824,7 +843,12 @@ async fn run_at_with(
         cancel,
         permissions,
     )
-    .await?;
+    .await;
+    guard.retain = match &result {
+        Ok(outcome) => !outcome.cleanup_confirmed,
+        Err(failure) => !failure.cleanup_confirmed,
+    };
+    let outcome = result.map_err(|failure| failure.message)?;
     Ok(AgentAcpView {
         text: outcome.text,
         stop_reason: outcome.stop_reason,
@@ -1205,6 +1229,27 @@ sys.stdout.buffer.write(b"A" + "中".encode("utf-8") * 70000)
         .unwrap_err();
         assert!(error.contains("正在关闭"), "{error}");
         assert!(!state.has_active_agents());
+    }
+
+    #[test]
+    fn keeps_the_agent_session_registered_when_cleanup_is_unconfirmed() {
+        let slot = Mutex::new(Some(Arc::new(AtomicBool::new(false))));
+        drop(AgentRunGuard {
+            slot: &slot,
+            retain: true,
+        });
+        assert!(
+            slot.lock().unwrap().is_some(),
+            "unconfirmed cleanup must keep the session visible to close"
+        );
+        drop(AgentRunGuard {
+            slot: &slot,
+            retain: false,
+        });
+        assert!(
+            slot.lock().unwrap().is_none(),
+            "confirmed cleanup must release the session slot"
+        );
     }
 
     #[test]

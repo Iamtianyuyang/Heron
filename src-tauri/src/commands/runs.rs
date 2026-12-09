@@ -322,13 +322,21 @@ pub(crate) fn event_view(event: heron_domain::protocol::EventLine) -> EventView 
 struct RunCleanup<'a> {
     registry: Arc<std::sync::Mutex<std::collections::HashMap<String, Arc<AtomicBool>>>>,
     run_id: &'a str,
+    /// Keep the run registered when its process tree could not be confirmed
+    /// gone, so window close still waits for it instead of treating the run
+    /// as settled.
+    confirmed: bool,
 }
 
 impl Drop for RunCleanup<'_> {
     fn drop(&mut self) {
-        if let Ok(mut registry) = self.registry.lock() {
-            registry.remove(self.run_id);
+        if self.confirmed {
+            if let Ok(mut registry) = self.registry.lock() {
+                registry.remove(self.run_id);
+            }
+            return;
         }
+        eprintln!("run {}: 进程清理未确认，保持运行注册", self.run_id);
     }
 }
 
@@ -397,18 +405,21 @@ pub(crate) fn spawn_worker(
     let parameters: serde_json::Map<String, serde_json::Value> =
         serde_json::from_str(parameters_json).unwrap_or_default();
     std::thread::spawn(move || {
-        let _cleanup = RunCleanup {
+        let mut cleanup = RunCleanup {
             registry,
             run_id: &run_id,
+            confirmed: false,
         };
         let _guard = gate.lock().expect("run gate poisoned");
         if let Err(error) = reserve_launch(&data_dir, &run_id) {
             fail_unlaunched_run(&db, &data_dir, &run_id, &error);
+            cleanup.confirmed = true;
             return;
         }
         if let Err(error) = db.mark_running(&run_id) {
             let error = format!("cannot mark run running: {error}");
             fail_unlaunched_run(&db, &data_dir, &run_id, &error);
+            cleanup.confirmed = true;
             return;
         }
         release_launch(&data_dir, &run_id);
@@ -424,6 +435,7 @@ pub(crate) fn spawn_worker(
             cancel,
             require_cleanup: true,
         });
+        cleanup.confirmed = outcome.cleanup_confirmed;
         if let Err(error) = persist(&db, &run_id, &manifest.validation.checks, &outcome) {
             record_persistence_failure(&data_dir, &run_id, &error);
         }
@@ -909,6 +921,33 @@ validation:
             .expect("uv is required for run integration tests");
         assert!(output.status.success());
         PathBuf::from(String::from_utf8(output.stdout).unwrap().trim())
+    }
+
+    #[test]
+    fn keeps_a_run_registered_when_cleanup_is_unconfirmed() {
+        let registry = Arc::new(std::sync::Mutex::new(std::collections::HashMap::new()));
+        registry
+            .lock()
+            .unwrap()
+            .insert("run-1".to_string(), Arc::new(AtomicBool::new(false)));
+        drop(RunCleanup {
+            registry: registry.clone(),
+            run_id: "run-1",
+            confirmed: false,
+        });
+        assert!(
+            registry.lock().unwrap().contains_key("run-1"),
+            "unconfirmed cleanup must keep the run visible to close"
+        );
+        drop(RunCleanup {
+            registry: registry.clone(),
+            run_id: "run-1",
+            confirmed: true,
+        });
+        assert!(
+            !registry.lock().unwrap().contains_key("run-1"),
+            "confirmed cleanup must release the run registration"
+        );
     }
 
     fn fixture() -> (tempfile::TempDir, tempfile::TempDir) {

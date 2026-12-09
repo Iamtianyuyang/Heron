@@ -38,7 +38,7 @@ impl AcpProcess {
             .stderr(Stdio::piped());
         let mut child = command
             .spawn()
-            .map_err(|error| format!("无法启动 ACP 适配器: {error}"))?;
+            .map_err(|error| format!("无法启动 ACP 适配器 {}: {error}", program.display()))?;
         let containment = match Containment::attach(child.id()) {
             Ok(containment) => containment,
             Err(error) => {

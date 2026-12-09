@@ -11,7 +11,7 @@ use heron_process::ContainedChild;
 
 use crate::launch::agent_command;
 use crate::runtime_defs::LaunchPlan;
-use crate::session::{SessionOutcome, SessionRequest};
+use crate::session::{SessionFailure, SessionOutcome, SessionRequest};
 use crate::EventCallback;
 
 const APPROVAL_POLICY: &str = "never";
@@ -39,39 +39,41 @@ pub async fn run(
     request: SessionRequest,
     on_event: EventCallback,
     cancel: Arc<AtomicBool>,
-) -> Result<SessionOutcome, String> {
+) -> Result<SessionOutcome, SessionFailure> {
     if request.prompt.trim().is_empty() {
-        return Err("提示词不能为空".to_string());
+        return Err(SessionFailure::confirmed("提示词不能为空"));
     }
     tokio::task::spawn_blocking(move || run_blocking(request, on_event, cancel))
         .await
-        .map_err(|error| format!("Codex app-server 会话失败: {error}"))?
+        .map_err(|error| SessionFailure::confirmed(format!("Codex app-server 会话失败: {error}")))?
 }
 
 fn run_blocking(
     request: SessionRequest,
     on_event: EventCallback,
     cancel: Arc<AtomicBool>,
-) -> Result<SessionOutcome, String> {
-    let plan = (request.runtime.def().build)(&request)?;
-    let mut command = agent_command(&plan.program, &plan.args)?;
+) -> Result<SessionOutcome, SessionFailure> {
+    let plan = (request.runtime.def().build)(&request).map_err(SessionFailure::confirmed)?;
+    let mut command =
+        agent_command(&plan.program, &plan.args).map_err(SessionFailure::confirmed)?;
     command
         .current_dir(&request.cwd)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    let mut child = ContainedChild::spawn(&mut command)
-        .map_err(|error| format!("无法启动 Codex app-server: {error}"))?;
+    let mut child = ContainedChild::spawn(&mut command).map_err(|error| {
+        SessionFailure::confirmed(format!("无法启动 Codex app-server: {error}"))
+    })?;
 
     let mut stdin = child
         .take_stdin()
-        .ok_or_else(|| "无法写入 Codex app-server 标准输入".to_string())?;
+        .ok_or_else(|| SessionFailure::unconfirmed("无法写入 Codex app-server 标准输入"))?;
     let stdout = child
         .take_stdout()
-        .ok_or_else(|| "无法读取 Codex app-server 标准输出".to_string())?;
+        .ok_or_else(|| SessionFailure::unconfirmed("无法读取 Codex app-server 标准输出"))?;
     let mut stderr_pipe = child
         .take_stderr()
-        .ok_or_else(|| "无法读取 Codex app-server 标准错误".to_string())?;
+        .ok_or_else(|| SessionFailure::unconfirmed("无法读取 Codex app-server 标准错误"))?;
 
     let state = Arc::new(Mutex::new(AppServerState::default()));
     let pending: Pending = Arc::new(Mutex::new(HashMap::new()));
@@ -162,6 +164,7 @@ fn run_blocking(
     })();
 
     let cleanup_error = child.terminate().err();
+    let cleanup_confirmed = cleanup_error.is_none();
     if cleanup_error.is_some() {
         drop(child);
     }
@@ -175,35 +178,57 @@ fn run_blocking(
                 eprintln!("{notice}");
                 outcome.notices.push(notice);
             }
+            outcome.cleanup_confirmed = cleanup_confirmed;
             Ok(outcome)
         }
         Err(WaitError::Cancelled) => {
-            let mut state = state
-                .lock()
-                .map_err(|_| "状态锁已损坏".to_string())?
-                .clone();
+            let mut state = match state.lock() {
+                Ok(value) => value.clone(),
+                Err(_) => {
+                    let message = "状态锁已损坏".to_string();
+                    return Err(if cleanup_confirmed {
+                        SessionFailure::confirmed(message)
+                    } else {
+                        SessionFailure::unconfirmed(message)
+                    });
+                }
+            };
             state.stop_reason = Some("Cancelled".to_string());
             if let Some(error) = cleanup_error {
                 state
                     .notices
                     .push(format!("Codex app-server 进程树清理未确认: {error}"));
             }
-            Ok(outcome(state))
+            let mut outcome = outcome(state);
+            outcome.cleanup_confirmed = cleanup_confirmed;
+            Ok(outcome)
         }
         Err(WaitError::TimedOut) => {
             let detail = cleanup_error
+                .as_ref()
                 .map(|error| format!("；进程树清理未确认: {error}"))
                 .unwrap_or_default();
-            Err(format!(
+            let message = format!(
                 "Codex app-server 会话超过 {} 秒{detail}",
                 request.timeout_secs
-            ))
+            );
+            Err(if cleanup_confirmed {
+                SessionFailure::confirmed(message)
+            } else {
+                SessionFailure::unconfirmed(message)
+            })
         }
         Err(WaitError::Failed(message)) => {
             let detail = cleanup_error
+                .as_ref()
                 .map(|error| format!("；进程树清理未确认: {error}"))
                 .unwrap_or_default();
-            Err(with_stderr(format!("{message}{detail}"), &stderr))
+            let message = with_stderr(format!("{message}{detail}"), &stderr);
+            Err(if cleanup_confirmed {
+                SessionFailure::confirmed(message)
+            } else {
+                SessionFailure::unconfirmed(message)
+            })
         }
     }
 }
@@ -522,6 +547,7 @@ fn outcome(state: AppServerState) -> SessionOutcome {
         stop_reason: state.stop_reason,
         notices: state.notices,
         changes: Vec::new(),
+        cleanup_confirmed: true,
     }
 }
 

@@ -35,7 +35,8 @@ pub use runtime_defs::{
     StreamFormat, RUNTIME_DEFS,
 };
 pub use session::{
-    run_session, PermissionPolicy, Runtime, SessionConfigSelection, SessionOutcome, SessionRequest,
+    run_session, PermissionPolicy, Runtime, SessionConfigSelection, SessionFailure, SessionOutcome,
+    SessionRequest,
 };
 
 #[derive(Debug, Clone)]
@@ -117,6 +118,8 @@ pub struct AcpOutcome {
     pub stop_reason: Option<String>,
     pub notices: Vec<String>,
     pub changes: Vec<AcpChange>,
+    /// False when the adapter process tree could not be confirmed gone.
+    pub cleanup_confirmed: bool,
 }
 
 pub type EventCallback = Arc<dyn Fn(&str, &str) + Send + Sync>;
@@ -189,12 +192,16 @@ pub async fn run_prompt(
     on_event: EventCallback,
     cancel: Arc<AtomicBool>,
     permissions: PermissionBroker,
-) -> Result<AcpOutcome, String> {
+) -> Result<AcpOutcome, SessionFailure> {
     if request.prompt.trim().is_empty() {
-        return Err("提示词不能为空".to_string());
+        return Err(SessionFailure::confirmed("提示词不能为空"));
     }
-    let mut process = AcpProcess::spawn(&request.program, &request.args)?;
-    let transport = ByteStreams::new(process.take_stdin()?, process.take_stdout()?);
+    let mut process =
+        AcpProcess::spawn(&request.program, &request.args).map_err(SessionFailure::confirmed)?;
+    let transport = ByteStreams::new(
+        process.take_stdin().map_err(SessionFailure::confirmed)?,
+        process.take_stdout().map_err(SessionFailure::confirmed)?,
+    );
     let text = Arc::new(Mutex::new(String::new()));
     let notices = Arc::new(Mutex::new(Vec::new()));
     let changes = Arc::new(Mutex::new(Vec::<AcpChange>::new()));
@@ -406,9 +413,15 @@ pub async fn run_prompt(
         } => Err("ACP 适配器未及时响应取消请求，会话已断开".to_string()),
     };
     let cleanup_error = process.terminate().await.err();
+    let cleanup_confirmed = cleanup_error.is_none();
     let stderr = process.stderr();
     if let Err(message) = run_result {
-        return Err(acp_failure(message, &stderr, cleanup_error));
+        let failure = acp_failure(message, &stderr, cleanup_error);
+        return Err(if cleanup_confirmed {
+            SessionFailure::confirmed(failure)
+        } else {
+            SessionFailure::unconfirmed(failure)
+        });
     }
 
     let text = text_connect
@@ -434,6 +447,7 @@ pub async fn run_prompt(
         stop_reason,
         notices,
         changes,
+        cleanup_confirmed,
     })
 }
 
@@ -1055,6 +1069,7 @@ runpy.run_path(sys.argv[0], run_name="__main__")
             "cleanup was not confirmed: {:?}",
             outcome.notices
         );
+        assert!(outcome.cleanup_confirmed);
         assert_process_gone(wait_for_pid(&descendant_pid_file));
         assert_process_reaped(wait_for_pid(&direct_pid_file));
     }
@@ -1087,7 +1102,7 @@ runpy.run_path(sys.argv[0], run_name="__main__")
             PermissionBroker::default(),
         )
         .await;
-        assert!(result.unwrap_err().contains("未及时响应取消请求"));
+        assert!(result.unwrap_err().message.contains("未及时响应取消请求"));
     }
 
     #[tokio::test]
@@ -1370,7 +1385,9 @@ runpy.run_path(sys.argv[0], run_name="__main__")
         .await;
         let error = result.unwrap_err();
         assert!(
-            error.contains("配置项 Thought level 不支持取值：high"),
+            error
+                .message
+                .contains("配置项 Thought level 不支持取值：high"),
             "{error}"
         );
     }
@@ -1401,7 +1418,10 @@ runpy.run_path(sys.argv[0], run_name="__main__")
         )
         .await;
         let error = result.unwrap_err();
-        assert!(error.contains("该 Agent 不支持配置项：nope"), "{error}");
+        assert!(
+            error.message.contains("该 Agent 不支持配置项：nope"),
+            "{error}"
+        );
     }
 
     #[tokio::test]

@@ -125,6 +125,42 @@ pub struct SessionOutcome {
     pub stop_reason: Option<String>,
     pub notices: Vec<String>,
     pub changes: Vec<AcpChange>,
+    /// False when the Agent process tree could not be confirmed gone. The
+    /// caller must keep the session registered so window close cannot treat
+    /// the session as settled.
+    pub cleanup_confirmed: bool,
+}
+
+/// A session that ended without a usable outcome.
+#[derive(Debug, Clone)]
+pub struct SessionFailure {
+    pub message: String,
+    /// False when the Agent process tree could not be confirmed gone. The
+    /// caller must keep the session registered so window close cannot treat
+    /// the session as settled.
+    pub cleanup_confirmed: bool,
+}
+
+impl SessionFailure {
+    pub fn confirmed(message: impl Into<String>) -> Self {
+        Self {
+            message: message.into(),
+            cleanup_confirmed: true,
+        }
+    }
+
+    pub fn unconfirmed(message: impl Into<String>) -> Self {
+        Self {
+            message: message.into(),
+            cleanup_confirmed: false,
+        }
+    }
+}
+
+impl std::fmt::Display for SessionFailure {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(&self.message)
+    }
 }
 
 impl From<AcpOutcome> for SessionOutcome {
@@ -134,6 +170,7 @@ impl From<AcpOutcome> for SessionOutcome {
             stop_reason: outcome.stop_reason,
             notices: outcome.notices,
             changes: outcome.changes,
+            cleanup_confirmed: outcome.cleanup_confirmed,
         }
     }
 }
@@ -143,12 +180,14 @@ pub async fn run_session(
     on_event: EventCallback,
     cancel: Arc<AtomicBool>,
     permissions: PermissionBroker,
-) -> Result<SessionOutcome, String> {
+) -> Result<SessionOutcome, SessionFailure> {
     let definition = request.runtime.def();
     match definition.stream {
         StreamFormat::Acp => {
-            let plan = crate::runtime_defs::launch_plan(definition, &request)?;
-            let program = crate::launch::resolve_acp_program(&plan.program)?;
+            let plan = crate::runtime_defs::launch_plan(definition, &request)
+                .map_err(SessionFailure::confirmed)?;
+            let program = crate::launch::resolve_acp_program(&plan.program)
+                .map_err(SessionFailure::confirmed)?;
             let outcome = crate::run_prompt(
                 AcpRequest {
                     program,

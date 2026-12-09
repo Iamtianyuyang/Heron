@@ -11,7 +11,7 @@ use heron_process::ContainedChild;
 
 use crate::launch::agent_command;
 use crate::runtime_defs::{LaunchPlan, StreamFormat};
-use crate::session::{SessionOutcome, SessionRequest};
+use crate::session::{SessionFailure, SessionOutcome, SessionRequest};
 use crate::EventCallback;
 
 static CLAUDE_CAPABILITIES: OnceLock<Mutex<HashMap<PathBuf, bool>>> = OnceLock::new();
@@ -30,41 +30,45 @@ pub async fn run(
     request: SessionRequest,
     on_event: EventCallback,
     cancel: Arc<AtomicBool>,
-) -> Result<SessionOutcome, String> {
+) -> Result<SessionOutcome, SessionFailure> {
     if request.prompt.trim().is_empty() {
-        return Err("提示词不能为空".to_string());
+        return Err(SessionFailure::confirmed("提示词不能为空"));
     }
     let label = request.runtime.def().name;
     tokio::task::spawn_blocking(move || run_blocking(request, on_event, cancel))
         .await
-        .map_err(|error| format!("{label} 会话失败: {error}"))?
+        .map_err(|error| SessionFailure::confirmed(format!("{label} 会话失败: {error}")))?
 }
 
 fn run_blocking(
     request: SessionRequest,
     on_event: EventCallback,
     cancel: Arc<AtomicBool>,
-) -> Result<SessionOutcome, String> {
+) -> Result<SessionOutcome, SessionFailure> {
     let definition = request.runtime.def();
     if !matches!(
         definition.stream,
         StreamFormat::Codex | StreamFormat::Claude
     ) {
-        return Err(format!("运行时 {} 不是本地流", definition.id));
+        return Err(SessionFailure::confirmed(format!(
+            "运行时 {} 不是本地流",
+            definition.id
+        )));
     }
-    let plan = (definition.build)(&request)?;
-    let mut command = agent_command(&plan.program, &plan.args)?;
+    let plan = (definition.build)(&request).map_err(SessionFailure::confirmed)?;
+    let mut command =
+        agent_command(&plan.program, &plan.args).map_err(SessionFailure::confirmed)?;
     command
         .current_dir(&request.cwd)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    let mut child =
-        ContainedChild::spawn(&mut command).map_err(|error| format!("无法启动 Agent: {error}"))?;
+    let mut child = ContainedChild::spawn(&mut command)
+        .map_err(|error| SessionFailure::confirmed(format!("无法启动 Agent: {error}")))?;
 
     let mut stdin = child
         .take_stdin()
-        .ok_or_else(|| "无法写入 Agent 标准输入".to_string())?;
+        .ok_or_else(|| SessionFailure::unconfirmed("无法写入 Agent 标准输入"))?;
     let prompt = request.prompt.clone();
     let writer = thread::spawn(move || {
         let _ = stdin.write_all(prompt.as_bytes());
@@ -77,7 +81,7 @@ fn run_blocking(
     let stream = runtime.def().stream;
     let stdout = child
         .take_stdout()
-        .ok_or_else(|| "无法读取 Agent 标准输出".to_string())?;
+        .ok_or_else(|| SessionFailure::unconfirmed("无法读取 Agent 标准输出"))?;
     let reader = thread::spawn(move || {
         let reader = BufReader::new(stdout);
         for line in reader.lines() {
@@ -99,7 +103,7 @@ fn run_blocking(
 
     let mut stderr_pipe = child
         .take_stderr()
-        .ok_or_else(|| "无法读取 Agent 标准错误".to_string())?;
+        .ok_or_else(|| SessionFailure::unconfirmed("无法读取 Agent 标准错误"))?;
     let stderr_handle = thread::spawn(move || {
         let mut bytes = Vec::new();
         let _ = stderr_pipe.read_to_end(&mut bytes);
@@ -114,7 +118,10 @@ fn run_blocking(
             cancelled = true;
             break (None, child.terminate().err());
         }
-        if let Some(status) = child.try_wait().map_err(|error| error.to_string())? {
+        if let Some(status) = child
+            .try_wait()
+            .map_err(|error| SessionFailure::unconfirmed(error.to_string()))?
+        {
             break (status.code(), child.cleanup_after_exit().err());
         }
         if Instant::now() >= deadline {
@@ -132,19 +139,33 @@ fn run_blocking(
     let _ = reader.join();
     let stderr = stderr_handle.join().unwrap_or_default();
 
+    let cleanup_confirmed = cleanup_error.is_none();
     if timed_out {
         let detail = cleanup_error
+            .as_ref()
             .map(|error| format!("；进程树清理未确认: {error}"))
             .unwrap_or_default();
-        return Err(format!(
+        let message = format!(
             "{} 会话超过 {} 秒{detail}",
             definition.name, request.timeout_secs
-        ));
+        );
+        return Err(if cleanup_confirmed {
+            SessionFailure::confirmed(message)
+        } else {
+            SessionFailure::unconfirmed(message)
+        });
     }
-    let mut state = state
-        .lock()
-        .map_err(|_| "会话状态锁已损坏".to_string())?
-        .clone();
+    let mut state = match state.lock() {
+        Ok(value) => value.clone(),
+        Err(_) => {
+            let message = "会话状态锁已损坏".to_string();
+            return Err(if cleanup_confirmed {
+                SessionFailure::confirmed(message)
+            } else {
+                SessionFailure::unconfirmed(message)
+            });
+        }
+    };
     if cancelled {
         state.stop_reason = Some("Cancelled".to_string());
         if let Some(error) = cleanup_error {
@@ -152,21 +173,28 @@ fn run_blocking(
             state.notices.push(notice.clone());
             on_event("notice", &notice);
         }
-        return Ok(outcome(state));
+        let mut outcome = outcome(state);
+        outcome.cleanup_confirmed = cleanup_confirmed;
+        return Ok(outcome);
     }
     if let Some(error) = cleanup_error {
-        return Err(format!("Agent 进程树清理未确认: {error}"));
+        return Err(SessionFailure::unconfirmed(format!(
+            "Agent 进程树清理未确认: {error}"
+        )));
     }
     if let Some(failure) = state.failure.take() {
-        return Err(format!("{} 会话失败: {failure}", definition.name));
+        return Err(SessionFailure::confirmed(format!(
+            "{} 会话失败: {failure}",
+            definition.name
+        )));
     }
     if exit_code != Some(0) || state.stop_reason.is_none() {
         let detail = stderr.trim();
-        return Err(if detail.is_empty() {
+        return Err(SessionFailure::confirmed(if detail.is_empty() {
             "Agent 会话未正常结束".to_string()
         } else {
             format!("Agent 会话未正常结束: {}", tail(detail, 4000))
-        });
+        }));
     }
     Ok(outcome(state))
 }
@@ -517,6 +545,7 @@ fn outcome(state: CodexState) -> SessionOutcome {
         stop_reason: state.stop_reason,
         notices: state.notices,
         changes: Vec::new(),
+        cleanup_confirmed: true,
     }
 }
 
@@ -997,7 +1026,10 @@ mod tests {
         )
         .await;
         let error = result.unwrap_err();
-        assert!(error.contains("超过"), "unexpected Agent result: {error}");
+        assert!(
+            error.message.contains("超过"),
+            "unexpected Agent result: {error}"
+        );
         let pid = wait_for_pid(&pid_file);
         assert_process_gone(pid);
     }

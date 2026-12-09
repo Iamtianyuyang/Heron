@@ -10,7 +10,7 @@ use heron_process::ContainedChild;
 
 use crate::launch::agent_command;
 use crate::runtime_defs::LaunchPlan;
-use crate::session::{PermissionPolicy, SessionOutcome, SessionRequest};
+use crate::session::{PermissionPolicy, SessionFailure, SessionOutcome, SessionRequest};
 use crate::AcpChange;
 use crate::EventCallback;
 
@@ -71,49 +71,52 @@ pub async fn run(
     request: SessionRequest,
     on_event: EventCallback,
     cancel: Arc<AtomicBool>,
-) -> Result<SessionOutcome, String> {
+) -> Result<SessionOutcome, SessionFailure> {
     if request.prompt.trim().is_empty() {
-        return Err("提示词不能为空".to_string());
+        return Err(SessionFailure::confirmed("提示词不能为空"));
     }
     tokio::task::spawn_blocking(move || run_blocking(request, on_event, cancel))
         .await
-        .map_err(|error| format!("Pi 会话失败: {error}"))?
+        .map_err(|error| SessionFailure::confirmed(format!("Pi 会话失败: {error}")))?
 }
 
 fn run_blocking(
     request: SessionRequest,
     on_event: EventCallback,
     cancel: Arc<AtomicBool>,
-) -> Result<SessionOutcome, String> {
-    let mut plan = plan(&request)?;
+) -> Result<SessionOutcome, SessionFailure> {
+    let mut plan = plan(&request).map_err(SessionFailure::confirmed)?;
     let session_dir = request.cwd.join(SESSION_DIR);
     std::fs::create_dir_all(&session_dir)
-        .map_err(|error| format!("无法创建 Pi 会话目录: {error}"))?;
+        .map_err(|error| SessionFailure::confirmed(format!("无法创建 Pi 会话目录: {error}")))?;
 
     let extension = if request.permission == PermissionPolicy::ReadOnly {
         None
     } else {
-        let directory =
-            tempfile::tempdir().map_err(|error| format!("无法准备 Pi 文件差异扩展: {error}"))?;
+        let directory = tempfile::tempdir().map_err(|error| {
+            SessionFailure::confirmed(format!("无法准备 Pi 文件差异扩展: {error}"))
+        })?;
         let path = directory.path().join("heron-file-changes.js");
-        std::fs::write(&path, include_str!("pi_file_changes.js"))
-            .map_err(|error| format!("无法准备 Pi 文件差异扩展: {error}"))?;
+        std::fs::write(&path, include_str!("pi_file_changes.js")).map_err(|error| {
+            SessionFailure::confirmed(format!("无法准备 Pi 文件差异扩展: {error}"))
+        })?;
         plan.args
             .extend(["--extension".into(), path.to_string_lossy().into_owned()]);
         Some(directory)
     };
-    let mut command = agent_command(&plan.program, &plan.args)?;
+    let mut command =
+        agent_command(&plan.program, &plan.args).map_err(SessionFailure::confirmed)?;
     command
         .current_dir(&request.cwd)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    let mut child =
-        ContainedChild::spawn(&mut command).map_err(|error| format!("无法启动 Pi: {error}"))?;
+    let mut child = ContainedChild::spawn(&mut command)
+        .map_err(|error| SessionFailure::confirmed(format!("无法启动 Pi: {error}")))?;
 
     let stdin = child
         .take_stdin()
-        .ok_or_else(|| "无法写入 Pi 标准输入".to_string())?;
+        .ok_or_else(|| SessionFailure::unconfirmed("无法写入 Pi 标准输入"))?;
     let writer = Arc::new(Mutex::new(stdin));
     write_command(
         &writer,
@@ -122,13 +125,14 @@ fn run_blocking(
             "type": "prompt",
             "message": request.prompt,
         }),
-    )?;
+    )
+    .map_err(SessionFailure::unconfirmed)?;
 
     let state = Arc::new(Mutex::new(RpcState::default()));
     let done = Arc::new(AtomicBool::new(false));
     let stdout = child
         .take_stdout()
-        .ok_or_else(|| "无法读取 Pi 标准输出".to_string())?;
+        .ok_or_else(|| SessionFailure::unconfirmed("无法读取 Pi 标准输出"))?;
     let reader_state = state.clone();
     let reader_events = on_event.clone();
     let reader_writer = writer.clone();
@@ -155,7 +159,7 @@ fn run_blocking(
 
     let mut stderr_pipe = child
         .take_stderr()
-        .ok_or_else(|| "无法读取 Pi 标准错误".to_string())?;
+        .ok_or_else(|| SessionFailure::unconfirmed("无法读取 Pi 标准错误"))?;
     let stderr_handle = thread::spawn(move || {
         let mut bytes = Vec::new();
         let _ = stderr_pipe.read_to_end(&mut bytes);
@@ -195,7 +199,11 @@ fn run_blocking(
                 break;
             }
             Ok(None) => {}
-            Err(error) => return Err(format!("Pi 进程状态读取失败: {error}")),
+            Err(error) => {
+                return Err(SessionFailure::unconfirmed(format!(
+                    "Pi 进程状态读取失败: {error}"
+                )))
+            }
         }
         thread::sleep(Duration::from_millis(50));
     }
@@ -220,16 +228,30 @@ fn run_blocking(
     drop(extension);
     let stderr = stderr_handle.join().unwrap_or_default();
 
+    let cleanup_confirmed = cleanup_error.is_none();
     if timed_out {
         let detail = cleanup_error
+            .as_ref()
             .map(|error| format!("；进程树清理未确认: {error}"))
             .unwrap_or_default();
-        return Err(format!("Pi 会话超过 {} 秒{detail}", request.timeout_secs));
+        let message = format!("Pi 会话超过 {} 秒{detail}", request.timeout_secs);
+        return Err(if cleanup_confirmed {
+            SessionFailure::confirmed(message)
+        } else {
+            SessionFailure::unconfirmed(message)
+        });
     }
-    let state = state
-        .lock()
-        .map_err(|_| "会话状态锁已损坏".to_string())?
-        .clone();
+    let state = match state.lock() {
+        Ok(value) => value.clone(),
+        Err(_) => {
+            let message = "会话状态锁已损坏".to_string();
+            return Err(if cleanup_confirmed {
+                SessionFailure::confirmed(message)
+            } else {
+                SessionFailure::unconfirmed(message)
+            });
+        }
+    };
     if cancelled {
         let mut notices = state.notices;
         if let Some(error) = cleanup_error {
@@ -240,27 +262,31 @@ fn run_blocking(
             stop_reason: Some("Cancelled".to_string()),
             notices,
             changes: state.changes,
+            cleanup_confirmed,
         });
     }
     if let Some(error) = cleanup_error {
-        return Err(format!("Pi 进程树清理未确认: {error}"));
+        return Err(SessionFailure::unconfirmed(format!(
+            "Pi 进程树清理未确认: {error}"
+        )));
     }
     if let Some(failure) = state.failure {
-        return Err(format!("Pi 会话失败: {failure}"));
+        return Err(SessionFailure::confirmed(format!("Pi 会话失败: {failure}")));
     }
     if !state.settled && exit_code != Some(0) {
         let detail = stderr.trim();
-        return Err(if detail.is_empty() {
+        return Err(SessionFailure::confirmed(if detail.is_empty() {
             "Pi 会话未正常结束".to_string()
         } else {
             format!("Pi 会话未正常结束: {}", tail(detail, 4000))
-        });
+        }));
     }
     Ok(SessionOutcome {
         text: state.text,
         stop_reason: state.stop_reason.or(Some("completed".to_string())),
         notices: state.notices,
         changes: state.changes,
+        cleanup_confirmed: true,
     })
 }
 
