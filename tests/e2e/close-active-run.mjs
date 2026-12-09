@@ -45,6 +45,7 @@ export default async function run({ page, setViewport, shot }) {
   // The confirmation dialog is a native Tauri dialog, so drive it through
   // Win32/UIAutomation rather than the CDP page.
   const dialogShot = path.join(process.env.HERON_E2E_SHOTS, "close-dialog.png");
+  const recordPath = path.join(process.env.HERON_E2E_SHOTS, "close-dialog.json");
   const { stdout, status, error } = spawnSync(
     "powershell",
     [
@@ -95,16 +96,37 @@ export default async function run({ page, setViewport, shot }) {
   console.log("close-active-run: native confirmation shown while the run was active");
   console.log(`close-active-run: confirmed via ${result.clickedBy} (UIA buttons: ${result.buttons.join(", ")})`);
   console.log("close-active-run: confirming canceled the runner, persisted canceled status, released the run marker and project lock, and exited");
+  assert.equal(result.buttonsIncludeRunLabel, false, "the dialog's UIA tree must not include the workspace run label");
   assert.ok(!result.buttons.includes("运行实验"), "the native dialog must not include the workspace's run button");
+  // The durable record is written by the helper for both capture outcomes.
+  assert.ok(existsSync(recordPath), "the scenario must record its result next to the shots");
+  const record = JSON.parse(readFileSync(recordPath, "utf8"));
+  for (const key of [
+    "commit",
+    "dialogSeen",
+    "messageSeen",
+    "buttons",
+    "buttonsIncludeRunLabel",
+    "clickedBy",
+    "shot",
+    "captureFailed",
+    "captureFailureReason",
+    "exited",
+    "runnerBefore",
+    "runnerAfter",
+  ]) {
+    // Also catches a console encoding that garbles the piped strings.
+    assert.deepEqual(record[key], result[key], `close-dialog.json ${key} must match the reported result`);
+  }
   if (result.captureFailed === true) {
     assert.equal(result.shot, null);
     assert.ok(result.captureFailureReason, "capture failures must explain why no screenshot was written");
     assert.ok(!existsSync(dialogShot), "a failed capture must leave no screenshot");
-    console.warn(JSON.stringify({ captureFailed: true, captureFailureReason: result.captureFailureReason }));
+    console.warn(JSON.stringify({ captureFailed: true, captureFailureReason: result.captureFailureReason, record: recordPath }));
   } else {
     assert.equal(result.captureFailed, false);
     assert.equal(result.shot, dialogShot);
     assert.ok(existsSync(dialogShot), "a successful capture must write the dialog screenshot");
-    console.log(`close-active-run: dialog screenshot ${result.shot}`);
+    console.log(`close-active-run: dialog screenshot ${result.shot} (record ${recordPath})`);
   }
 }
