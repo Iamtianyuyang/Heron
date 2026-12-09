@@ -389,11 +389,12 @@ pub(crate) struct ActiveProjectRun {
 
 const CLOSE_CLEANUP_TIMEOUT: Duration = Duration::from_secs(15);
 
-#[derive(Default, PartialEq, Eq)]
-enum ClosePhase {
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ClosePhase {
     #[default]
     Idle,
     Closing,
+    Cleaning,
     Ready,
 }
 
@@ -739,6 +740,28 @@ impl AppState {
         }
         *phase = ClosePhase::Closing;
         true
+    }
+
+    pub(crate) fn begin_cleanup(&self) -> bool {
+        let mut phase = self.close.lock().expect("close phase lock poisoned");
+        if *phase != ClosePhase::Closing {
+            return false;
+        }
+        *phase = ClosePhase::Cleaning;
+        true
+    }
+
+    pub(crate) fn cancel_close(&self) -> bool {
+        let mut phase = self.close.lock().expect("close phase lock poisoned");
+        if *phase != ClosePhase::Closing {
+            return false;
+        }
+        *phase = ClosePhase::Idle;
+        true
+    }
+
+    pub(crate) fn close_phase(&self) -> ClosePhase {
+        *self.close.lock().expect("close phase lock poisoned")
     }
 
     pub(crate) fn abort_close(&self) {
@@ -1761,6 +1784,26 @@ mod tests {
         assert!(state.exit_ready());
         assert!(!state.begin_close());
         assert!(!lock.exists());
+    }
+
+    #[test]
+    fn close_phase_separates_confirmation_from_cleanup() {
+        let temp = tempfile::tempdir().unwrap();
+        let state = open_state(&temp.path().join("data"));
+        assert_eq!(state.close_phase(), ClosePhase::Idle);
+        assert!(state.begin_close());
+        assert!(!state.begin_close());
+        assert_eq!(state.close_phase(), ClosePhase::Closing);
+        assert!(state.begin_cleanup());
+        assert!(!state.begin_cleanup());
+        assert_eq!(state.close_phase(), ClosePhase::Cleaning);
+        assert!(!state.cancel_close());
+        state.abort_close();
+        assert_eq!(state.close_phase(), ClosePhase::Idle);
+
+        assert!(state.begin_close());
+        assert!(state.cancel_close());
+        assert_eq!(state.close_phase(), ClosePhase::Idle);
     }
 
     #[test]

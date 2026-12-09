@@ -43,6 +43,11 @@ function createUnavailableBridge(): Bridge {
     runProjectAgent: () => unavailable(),
     cancelAgent: () => unavailable(),
     respondPermission: () => unavailable(),
+    getCloseState: async () => ({ pending: false, phase: null, message: null }),
+    confirmClose: async () => {},
+    cancelClose: async () => {},
+    onCloseRequested: async () => () => {},
+    onCloseCancelled: async () => () => {},
   };
 }
 

@@ -29,6 +29,9 @@ export const commands = {
 	updateAgentRuntime: (runtime: string, options?: InvokeOptions) => __TAURI_INVOKE<SettingsView_Serialize>("update_agent_runtime", { runtime }, options),
 	updateAgentPermission: (permission: string, options?: InvokeOptions) => __TAURI_INVOKE<SettingsView_Serialize>("update_agent_permission", { permission }, options),
 	checkPythonEnv: (pluginId: string, options?: InvokeOptions) => __TAURI_INVOKE<EnvCheck_Serialize>("check_python_env", { pluginId }, options),
+	getCloseState: (options?: InvokeOptions) => __TAURI_INVOKE<CloseStateView_Serialize>("get_close_state", undefined, options),
+	cancelClose: (options?: InvokeOptions) => __TAURI_INVOKE<void>("cancel_close", undefined, options),
+	confirmClose: (options?: InvokeOptions) => __TAURI_INVOKE<null>("confirm_close", undefined, options),
 	openProject: (options?: InvokeOptions) => __TAURI_INVOKE<ProjectView_Serialize | null>("open_project", undefined, options),
 	openProjectAt: (root: string, options?: InvokeOptions) => __TAURI_INVOKE<ProjectView_Serialize>("open_project_at", { root }, options),
 	importProject: (options?: InvokeOptions) => __TAURI_INVOKE<ProjectView_Serialize | null>("import_project", undefined, options),
@@ -317,6 +320,20 @@ export type ArtifactView = {
 	path: string,
 	size: number | null,
 	sha256: string,
+};
+
+export type CloseStateView = CloseStateView_Serialize | CloseStateView_Deserialize;
+
+export type CloseStateView_Deserialize = {
+	pending: boolean,
+	phase?: string | null,
+	message?: string | null,
+};
+
+export type CloseStateView_Serialize = {
+	pending: boolean,
+	phase: string | null,
+	message: string | null,
 };
 
 export type CodeAnchor = CodeAnchor_Serialize | CodeAnchor_Deserialize;

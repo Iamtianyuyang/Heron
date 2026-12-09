@@ -1,4 +1,5 @@
 import { Channel } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import {
   commands,
   type AgentCatalogView_Serialize,
@@ -7,6 +8,7 @@ import {
   type AgentEvent as AgentEventBinding,
   type AgentRuntimeSettingsView_Serialize,
   type AgentRuntimeView_Serialize,
+  type CloseStateView_Serialize,
   type ProjectView_Serialize,
   type RecentProjectView,
   type SettingsView_Serialize,
@@ -22,6 +24,7 @@ import type {
   AgentRuntimeSettings,
   AppSettings,
   Bridge,
+  CloseStateInfo,
   LocalAgent,
   MemoryObservation,
   MemoryStatus,
@@ -132,6 +135,17 @@ function fromRuntimeSettings(
     option_id: selection.optionId,
     value: selection.value,
   }));
+}
+
+function toCloseState(view: CloseStateView_Serialize): CloseStateInfo {
+  return {
+    pending: view.pending,
+    phase:
+      view.phase === "confirm" || view.phase === "canceling"
+        ? view.phase
+        : null,
+    message: view.message ?? null,
+  };
 }
 
 function toSettings(view: SettingsView_Serialize): AppSettings {
@@ -549,6 +563,23 @@ export function createTauriBridge(): Bridge {
     },
     async respondPermission(id, optionId) {
       await commands.respondAgentPermission(id, optionId);
+    },
+    async getCloseState() {
+      return toCloseState(await commands.getCloseState());
+    },
+    async confirmClose() {
+      await commands.confirmClose();
+    },
+    async cancelClose() {
+      await commands.cancelClose();
+    },
+    async onCloseRequested(handler) {
+      return listen<CloseStateView_Serialize>("close-requested", (event) => {
+        handler(toCloseState(event.payload));
+      });
+    },
+    async onCloseCancelled(handler) {
+      return listen("close-cancelled", () => handler());
     },
   };
 }

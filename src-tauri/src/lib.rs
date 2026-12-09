@@ -6,9 +6,11 @@ mod state;
 
 use std::path::PathBuf;
 
-use state::{AppState, CloseReadiness};
-use tauri::Manager;
-use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
+use state::{AppState, ClosePhase, CloseReadiness};
+use tauri::{Emitter, Manager};
+
+#[cfg(all(feature = "e2e-faults", not(debug_assertions)))]
+compile_error!("the e2e-faults feature is only available in debug builds");
 
 fn default_paths(app: &tauri::AppHandle) -> Result<(PathBuf, PathBuf, Option<PathBuf>), String> {
     let data_dir = match std::env::var_os("HERON_DATA_DIR") {
@@ -58,62 +60,51 @@ fn close_and_exit(app: &tauri::AppHandle, cancel: bool, code: i32) -> Result<(),
 fn close_in_background(app: tauri::AppHandle, cancel: bool, code: i32) {
     tauri::async_runtime::spawn_blocking(move || {
         if let Err(error) = close_and_exit(&app, cancel, code) {
-            let mut dialog = app
-                .dialog()
-                .message(error)
-                .title("无法退出 Heron")
-                .kind(MessageDialogKind::Error);
-            if let Some(window) = app.get_webview_window("main") {
-                dialog = dialog.parent(&window);
-            }
-            dialog.show(|_| {});
+            app.state::<AppState>().abort_close();
+            eprintln!("close failed: {error}");
         }
     });
 }
 
-fn close_prompt_message(readiness: CloseReadiness) -> &'static str {
-    match readiness {
-        CloseReadiness::WorkRunning => {
-            "实验、Agent 或模型发现仍在运行。取消并确认清理完成后，Heron 会退出。"
-        }
-        CloseReadiness::AdmissionInFlight => {
-            "仍有操作正在进行。取消并确认清理完成后，Heron 会退出。"
-        }
-        CloseReadiness::Quiescent => "确认清理完成后，Heron 会退出。",
-    }
-}
-
 fn request_window_close(app: &tauri::AppHandle) {
     let state = app.state::<AppState>();
-    if !state.begin_close() {
-        return;
+    match state.close_phase() {
+        ClosePhase::Closing => {
+            if state.cancel_close() {
+                if let Some(window) = app.get_webview_window("main") {
+                    let _ = window.emit("close-cancelled", ());
+                }
+            }
+            return;
+        }
+        ClosePhase::Cleaning | ClosePhase::Ready => return,
+        ClosePhase::Idle => {}
     }
+    commands::close::maybe_inject_close_fault(&state);
     let readiness = state.close_readiness();
     if readiness == CloseReadiness::Quiescent {
-        close_in_background(app.clone(), false, 0);
+        if state.begin_close() && state.begin_cleanup() {
+            close_in_background(app.clone(), false, 0);
+        } else {
+            state.abort_close();
+        }
+        return;
+    }
+    if !state.begin_close() {
         return;
     }
     let Some(window) = app.get_webview_window("main") else {
         state.abort_close();
         return;
     };
-    let app = app.clone();
-    window
-        .dialog()
-        .message(close_prompt_message(readiness))
-        .title("退出 Heron？")
-        .buttons(MessageDialogButtons::OkCancelCustom(
-            "取消并退出".into(),
-            "继续运行".into(),
-        ))
-        .parent(&window)
-        .show(move |confirmed| {
-            if confirmed {
-                close_in_background(app, true, 0);
-            } else {
-                app.state::<AppState>().abort_close();
-            }
-        });
+    let view = commands::close::CloseStateView {
+        pending: true,
+        phase: Some("confirm".to_string()),
+        message: Some(commands::close::prompt_message(readiness).to_string()),
+    };
+    if window.emit("close-requested", view).is_err() {
+        state.abort_close();
+    }
 }
 
 pub fn export_bindings() {
@@ -143,6 +134,9 @@ pub fn export_bindings() {
             commands::update_agent_runtime,
             commands::update_agent_permission,
             commands::check_python_env,
+            commands::close::get_close_state,
+            commands::close::cancel_close,
+            commands::close::confirm_close,
             commands::open_project,
             commands::open_project_at,
             commands::import_project,
@@ -261,6 +255,9 @@ pub fn run() {
             commands::update_agent_runtime,
             commands::update_agent_permission,
             commands::check_python_env,
+            commands::close::get_close_state,
+            commands::close::cancel_close,
+            commands::close::confirm_close,
             commands::open_project,
             commands::open_project_at,
             commands::import_project,
@@ -326,7 +323,7 @@ pub fn run() {
                 }
                 // ExitRequested is preventable. Exit is already committed by Tauri.
                 api.prevent_exit();
-                if state.begin_close() {
+                if state.begin_close() && state.begin_cleanup() {
                     close_in_background(app.clone(), true, code.unwrap_or(0));
                 }
             }
@@ -335,13 +332,14 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
-    use super::{close_prompt_message, CloseReadiness};
+    use super::CloseReadiness;
+    use crate::commands::close::prompt_message;
 
     #[test]
     fn close_prompt_names_running_work_but_not_a_bare_admission() {
-        let work = close_prompt_message(CloseReadiness::WorkRunning);
+        let work = prompt_message(CloseReadiness::WorkRunning);
         assert!(work.contains("仍在运行"), "{work}");
-        let admission = close_prompt_message(CloseReadiness::AdmissionInFlight);
+        let admission = prompt_message(CloseReadiness::AdmissionInFlight);
         assert!(admission.contains("操作正在进行"), "{admission}");
         assert!(!admission.contains("仍在运行"), "{admission}");
     }
