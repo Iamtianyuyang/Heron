@@ -198,7 +198,7 @@ fn a_delivered_signal_is_never_repeated_on_the_group_id() {
     let mut command = Command::new("sleep");
     command.arg("60");
     Containment::prepare(&mut command);
-    let mut leader = ReapedChild(command.spawn().expect("spawn the group leader"));
+    let leader = ReapedChild(command.spawn().expect("spawn the group leader"));
     let containment = Containment::attach(leader.id()).expect("attach the containment");
     containment
         .terminate()
