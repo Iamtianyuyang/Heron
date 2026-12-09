@@ -35,6 +35,7 @@ interface PanelSetup {
   reader: { documentText?: () => Promise<string> } | null;
   linksView: PanelView | null;
   linksError: string | null;
+  registryLoadError: string | null;
   codeResolutions: Record<string, unknown>;
   staleLinkIds: Set<string>;
   partitionDrafts: unknown[] | null;
@@ -207,14 +208,15 @@ it("clears a registry refresh error after a successful retry", async () => {
   f.bridge.loadTheoryLinks.mockRejectedValueOnce(new Error("registry unavailable"));
   await setup.refreshLinks();
   await flushPromises();
-  expect(setup.linksError).toMatch(/registry unavailable/);
-  await f.wrapper.get(".doc-footer-alert").trigger("click");
-  const retry = f.wrapper.findAll("button").find((button) => button.text() === "重新读取");
+  expect(setup.registryLoadError).toMatch(/registry unavailable/);
+  expect(f.wrapper.get(".doc-registry-status").text()).toContain("关联文件读取失败");
+  await f.wrapper.get('[aria-controls="doc-registry-panel"]').trigger("click");
+  const retry = f.wrapper.get("#doc-registry-panel").findAll("button").find((button) => button.text() === "重新读取");
   expect(retry).toBeDefined();
   await retry!.trigger("click");
   await flushPromises();
-  expect(setup.linksError).toBeNull();
-  expect(f.wrapper.find(".inline-error").exists()).toBe(false);
+  expect(setup.registryLoadError).toBeNull();
+  expect(f.wrapper.find("#doc-registry-panel").exists()).toBe(false);
   f.wrapper.unmount();
 });
 

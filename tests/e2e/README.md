@@ -130,6 +130,19 @@ that overflows at 1440px. The scenario records disclosure, reader, scrollbar,
 and navigation measurements at 1440×900, 960×760, and 960×640, then verifies the
 Agent and navigation breakpoint sequence.
 
+`issue4-disclosure-budget.mjs` exercises 0, 1, 10, and 50 regions and a mixed
+10-valid/24-invalid registry at all three sizes. It checks the 120px net reader
+budget, internal list scrolling, pane-local details, keyboard return with scroll
+and focus restoration, blocked-write status, and unchanged YAML hashes. Set
+`HERON_DISCLOSURE_PROJECT` to the disposable project and
+`HERON_DISCLOSURE_FIXTURE` to a saved, valid `theory/links.yaml`; the scenario
+restores that fixture when it finishes.
+
+`issue4-scrollbar.mjs` uses `HERON_DISCLOSURE_PROJECT` and verifies the code
+overflow scrollbar at DPR 1: 3:1 contrast at rest, hover, and focus, a unique
+`aria-controls` target, value/range integrity, Home/End and arrow keys, track
+click and drag, viewport separation, and removal/restoration when content changes.
+
 A plain browser page without Tauri IPC is not valid evidence. Unit, SSR, and jsdom tests supplement this check; they do not replace it.
 
 To verify that a stale code-menu snapshot cannot overwrite a newer registry,

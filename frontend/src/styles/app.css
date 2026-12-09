@@ -1966,6 +1966,8 @@ button:disabled {
   --body: #24272d;
   --muted: #5f666f;
   --faint: #9a9ea6;
+  --code-scroll-thumb: #747e89;
+  --code-scroll-thumb-active: #5f666f;
   --line: #e5e7eb;
   --line-strong: #d8dadf;
   --accent: #08466d;

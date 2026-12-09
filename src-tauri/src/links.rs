@@ -16,6 +16,7 @@ pub struct LinksView {
     pub file: LinksFile,
     /// Chinese warnings for records skipped by the tolerant registry loader.
     pub warnings: Vec<String>,
+    pub skipped_records: u32,
 }
 
 #[cfg(test)]
@@ -36,6 +37,7 @@ pub fn load(root: &Path) -> Result<LinksView, String> {
             hash: String::new(),
             file: LinksFile::default(),
             warnings: Vec::new(),
+            skipped_records: 0,
         });
     }
     let metadata = fs::metadata(&path).map_err(|error| error.to_string())?;
@@ -45,13 +47,15 @@ pub fn load(root: &Path) -> Result<LinksView, String> {
     let bytes = fs::read(&path).map_err(|error| error.to_string())?;
     let text = String::from_utf8(bytes.clone())
         .map_err(|_| "theory/links.yaml is not valid UTF-8".to_string())?;
-    let (file, warnings) = parse_links_lenient(&text)?;
+    let (file, warnings, skipped) = parse_links_lenient(&text)?;
     Ok(LinksView {
         path: relative,
         exists: true,
         hash: hash_bytes(&bytes),
         file,
         warnings,
+        // Each record occupies at least one byte within the 1 MiB file limit.
+        skipped_records: skipped as u32,
     })
 }
 
@@ -106,7 +110,7 @@ pub fn save(
             .map_err(|_| "请修复 theory/links.yaml 的 UTF-8 编码后再保存。".to_string())?;
         if let Err(error) = parse_links(text) {
             let detail = match parse_links_lenient(text) {
-                Ok((_, warnings)) => warnings.into_iter().next().unwrap_or(error),
+                Ok((_, warnings, _)) => warnings.into_iter().next().unwrap_or(error),
                 Err(detail) => detail,
             };
             return Err(format!("无法保存。请修复无效记录并重新读取。{detail}"));

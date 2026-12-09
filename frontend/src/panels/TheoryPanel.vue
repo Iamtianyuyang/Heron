@@ -434,14 +434,16 @@ function codeLinkSnapshotProblem(snapshot: CodeLinkSnapshot): string | null {
   return null;
 }
 const linksError = ref<string | null>(null);
-const registryWarnings = ref<string[]>([]);
-const registryWarningOpen = ref(true);
-const registryWarningText = computed(() => registryWarnings.value.join("；"));
-
-function setRegistryWarnings(warnings: string[] | undefined) {
-  registryWarnings.value = warnings ?? [];
-  registryWarningOpen.value = registryWarnings.value.length > 0;
-}
+const registryLoadError = ref<string | null>(null);
+const registryWriteBlocked = ref(false);
+const registryWarnings = computed(() => linksView.value?.warnings ?? []);
+const registrySummary = computed(() => {
+  const view = linksView.value;
+  if (!view || !registryWarnings.value.length) return "";
+  const { regions, links, evidence } = view.file;
+  const loaded = regions.length + links.length + (evidence?.length ?? 0);
+  return `已读取 ${loaded} 条，跳过 ${view.skippedRecords ?? registryWarnings.value.length} 条。修复后可写。`;
+});
 const theorySelection = ref<TheorySelection | null>(null);
 const selectedRegionId = ref<string | null>(null);
 const regionFormOpen = ref(false);
@@ -574,15 +576,21 @@ async function refreshLinks(): Promise<boolean> {
       currentLinksGeneration = request;
       linksView.value = view;
       linksError.value = null;
-      setRegistryWarnings(view.warnings);
+      registryLoadError.value = null;
+      registryWriteBlocked.value = false;
       return true;
     }
   } catch (cause) {
     if (request === linksGeneration && generation === projectGeneration && root === workspace.state.project?.root) {
-      linksError.value = errorMessage(cause);
+      registryLoadError.value = errorMessage(cause);
+      if (footerDisclosure.value === "registry") closeFooterDisclosure(false);
     }
   }
   return false;
+}
+
+async function reloadRegistryDetails() {
+  if (await refreshLinks() && !registrySummary.value) closeFooterDisclosure();
 }
 
 const selectionBar = ref<{ left: number; top: number } | null>(null);
@@ -650,7 +658,8 @@ async function persistFile(
   const root = workspace.state.project?.root;
   const save = bridge.saveTheoryLinks;
   if (view.warnings?.length) {
-    linksError.value = "请修复 theory/links.yaml 中的无效记录并重新读取后再保存。";
+    registryWriteBlocked.value = true;
+    linksError.value = "未保存。请修复 theory/links.yaml 中的无效记录并重新读取。";
     return false;
   }
   if (!save || !root) {
@@ -669,7 +678,8 @@ async function persistFile(
     linksRoot = root;
     currentLinksGeneration = request;
     linksView.value = saved;
-    setRegistryWarnings(saved.warnings);
+    registryLoadError.value = null;
+    registryWriteBlocked.value = false;
     if (recordUndo) {
       undoStack.value = pushUndo(undoStack.value, view.file);
       redoStack.value = [];
@@ -2494,9 +2504,33 @@ async function openRegistryLink(link: TheoryLink) {
 }
 
 const colorPicker = ref<string | null>(null);
-const footerDisclosure = ref<"regions" | "links" | null>(null);
+type FooterDisclosure = "regions" | "links" | "registry";
+const footerDisclosure = ref<FooterDisclosure | null>(null);
+const readingFrame = ref<HTMLElement | null>(null);
 const footerPanel = ref<HTMLElement | null>(null);
 const footerTrigger = ref<HTMLElement | null>(null);
+const footerBudget = ref(0);
+const disclosureGap = 6;
+const listOnly = computed(() => {
+  const kind = footerDisclosure.value;
+  if (!kind) return false;
+  if (kind === "registry") return true;
+  const count = kind === "regions" ? currentRegions.value.length : linkCount.value;
+  return footerBudget.value < (count > 3 ? 224 : 112);
+});
+let disclosureScroll = 0;
+let disclosureKey: string | null = null;
+let scrollRestoreToken = 0;
+let readingObserver: ResizeObserver | undefined;
+
+function measureFooterBudget() {
+  if (!readingFrame.value || !scrollEl.value) return;
+  const style = getComputedStyle(scrollEl.value);
+  const readerPadding = (parseFloat(style.paddingTop) || 0) + (parseFloat(style.paddingBottom) || 0);
+  const footer = readingFrame.value.querySelector(".doc-footer")?.getBoundingClientRect().height ?? 0;
+  const available = Math.floor(readingFrame.value.getBoundingClientRect().height) - footer;
+  footerBudget.value = Math.max(0, available - readerPadding - 128 - disclosureGap);
+}
 const linkCount = computed(() => registryLinks.value.length + associations.value.length);
 const footerContext = computed(() => {
   if (selectedRegion.value) {
@@ -2517,20 +2551,49 @@ function closeFooterDisclosure(returnFocus = true) {
   if (!footerDisclosure.value) {
     return;
   }
+  const trigger = footerTrigger.value;
+  const restoreKey = disclosureKey;
+  const top = disclosureScroll;
   footerDisclosure.value = null;
   colorPicker.value = null;
-  if (returnFocus) {
-    void nextTick(() => footerTrigger.value?.focus());
-  }
+  void nextTick(() => {
+    if (footerDisclosure.value) return;
+    if (returnFocus) {
+      (trigger?.isConnected ? trigger : scrollEl.value)?.focus({ preventScroll: true });
+    }
+    if (restoreKey === currentKey && scrollEl.value) {
+      restoreReaderScroll(restoreKey, top);
+    }
+  });
 }
 
-function openFooterDisclosure(kind: "regions" | "links", trigger: HTMLElement) {
+function restoreReaderScroll(key: string | null, top: number) {
+  const token = ++scrollRestoreToken;
+  let attempts = 0;
+  const apply = () => {
+    if (token !== scrollRestoreToken || footerDisclosure.value || key !== currentKey || !scrollEl.value) return;
+    scrollEl.value.scrollTop = top;
+    if (Math.abs(scrollEl.value.scrollTop - top) > 0.5 && attempts < 6) {
+      attempts += 1;
+      window.setTimeout(apply, 40);
+    }
+  };
+  apply();
+}
+
+function openFooterDisclosure(kind: FooterDisclosure, trigger: HTMLElement) {
+  scrollRestoreToken += 1;
+  if (!footerDisclosure.value) {
+    disclosureScroll = scrollEl.value?.scrollTop ?? 0;
+    disclosureKey = currentKey;
+  }
+  measureFooterBudget();
   footerTrigger.value = trigger;
   footerDisclosure.value = kind;
-  void nextTick(() => footerPanel.value?.focus());
+  void nextTick(() => footerPanel.value?.focus({ preventScroll: true }));
 }
 
-function toggleFooterDisclosure(kind: "regions" | "links", event: MouseEvent) {
+function toggleFooterDisclosure(kind: FooterDisclosure, event: MouseEvent) {
   if (footerDisclosure.value === kind) {
     closeFooterDisclosure();
     return;
@@ -2814,7 +2877,8 @@ watch(
     linksRoot = null;
     linksView.value = null;
     linksError.value = null;
-    setRegistryWarnings(undefined);
+    registryLoadError.value = null;
+    registryWriteBlocked.value = false;
     codeResolutions.value = {};
     staleLinkIds.value = new Set();
     partitionRequest += 1;
@@ -3278,7 +3342,7 @@ let scrollStoreTimer = 0;
 
 function saveScroll() {
   selectionBar.value = null;
-  if (suppressSave || !currentKey || !scrollEl.value) {
+  if (suppressSave || footerDisclosure.value || !currentKey || !scrollEl.value) {
     return;
   }
   const top = scrollEl.value.scrollTop;
@@ -3631,6 +3695,10 @@ onDeactivated(() => {
   saveScroll();
 });
 onMounted(() => {
+  if (typeof ResizeObserver !== "undefined" && readingFrame.value) {
+    readingObserver = new ResizeObserver(measureFooterBudget);
+    readingObserver.observe(readingFrame.value);
+  }
   window.addEventListener("pdf-text-ready", onPdfTextReady);
   window.addEventListener("heron-focus-region", onFocusRegion);
   window.addEventListener(THEORY_REGISTRY_SAVE, onRegistrySaveRequest);
@@ -3639,6 +3707,7 @@ onMounted(() => {
   window.addEventListener("focusin", onFooterFocusIn);
 });
 onBeforeUnmount(() => {
+  readingObserver?.disconnect();
   projectGeneration++;
   linksGeneration++;
   window.removeEventListener("pdf-text-ready", onPdfTextReady);
@@ -3899,23 +3968,25 @@ onBeforeUnmount(() => {
       </button>
     </div>
 
-    <div
-      v-if="registryWarnings.length && registryWarningOpen && !reviewOpen"
-      class="doc-link-notice is-warning"
-      role="status"
-      aria-live="polite"
-    >
-      <span>{{ registryWarningText }}</span>
+    <div v-if="registryLoadError || registryWriteBlocked || registrySummary" class="doc-registry-status" :class="{ 'is-danger': registryLoadError || registryWriteBlocked }">
+      <span role="status" :title="registryLoadError ?? (registryWriteBlocked ? '未保存。请先修复 theory/links.yaml 中的无效记录，原文件未被修改。' : registrySummary)">
+        {{ registryLoadError ? "关联文件读取失败" : registryWriteBlocked ? "未保存：请先修复无效记录。" : registrySummary }}
+      </span>
       <button
-        class="text-button"
+        class="doc-footer-count"
         type="button"
-        @click="registryWarningOpen = false"
-      >
-        关闭
-      </button>
+        aria-label="关联文件详情"
+        aria-haspopup="dialog"
+        aria-controls="doc-registry-panel"
+        :aria-expanded="footerDisclosure === 'registry'"
+        @click="toggleFooterDisclosure('registry', $event)"
+      >详情</button>
     </div>
 
+    <div ref="readingFrame" class="doc-reading-frame" :class="{ 'is-list-only': listOnly }"
+      :style="{ '--doc-list-budget': `${footerBudget}px`, '--doc-list-gap': `${disclosureGap}px` }">
     <div
+      v-show="!listOnly"
       ref="scrollEl"
       class="theory-scroll"
       tabindex="0"
@@ -4012,21 +4083,31 @@ onBeforeUnmount(() => {
         "
         @click="createLink"
       >关联代码</button>
-      <button
-        v-if="linksError"
-        class="doc-footer-alert"
-        type="button"
-        :title="linksError"
-        @click="toggleFooterDisclosure('regions', $event)"
-      >关联读取失败</button>
-      <button
-        v-if="registryWarnings.length && !registryWarningOpen"
-        class="doc-footer-alert is-warning"
-        type="button"
-        :title="registryWarningText"
-        @click="registryWarningOpen = true"
-      >已跳过无效记录</button>
     </footer>
+
+    <section
+      v-if="footerDisclosure === 'registry'"
+      id="doc-registry-panel"
+      ref="footerPanel"
+      class="doc-footer-panel doc-registry-panel"
+      role="dialog"
+      aria-label="关联文件详情"
+      tabindex="-1"
+      @keydown.esc.stop.prevent="closeFooterDisclosure()"
+    >
+      <header class="doc-footer-panel-head">
+        <h2>关联文件详情</h2>
+        <button class="doc-footer-return" type="button" @click="closeFooterDisclosure()">返回正文</button>
+      </header>
+      <p v-if="registryLoadError" role="alert">{{ registryLoadError }}</p>
+      <button v-if="registryLoadError" class="doc-footer-count" type="button" @click="reloadRegistryDetails">重新读取</button>
+      <template v-if="registrySummary">
+        <p>{{ registrySummary }}</p>
+        <ul>
+          <li v-for="(warning, index) in registryWarnings" :key="index">{{ warning }}</li>
+        </ul>
+      </template>
+    </section>
 
     <footer
       v-if="footerDisclosure === 'regions'"
@@ -4043,12 +4124,13 @@ onBeforeUnmount(() => {
         <h2>原理区域</h2>
         <span class="doc-footer-panel-count">{{ currentRegions.length }} 个</span>
         <button
-          class="doc-footer-panel-close"
+          :class="listOnly ? 'doc-footer-return' : 'doc-footer-panel-close'"
           type="button"
-          aria-label="关闭原理区域列表"
+          :aria-label="listOnly ? '返回正文' : '关闭原理区域列表'"
           @click="closeFooterDisclosure()"
-        >×</button>
+        >{{ listOnly ? '返回正文' : '×' }}</button>
       </header>
+      <p v-if="linksError && registrySummary" class="inline-error" role="alert">{{ linksError }}</p>
       <span v-if="!currentRegions.length" class="doc-association-empty">
         还没有原理区域；在正文中选中文字后可建立区域。
       </span>
@@ -4367,7 +4449,7 @@ onBeforeUnmount(() => {
           </div>
         </div>
       </div>
-      <template v-if="linksError">
+      <template v-if="linksError && !registrySummary">
         <span class="inline-error" role="alert">{{ linksError }}</span>
         <button class="doc-region-link" type="button" @click="refreshLinks">
           重新读取
@@ -4438,11 +4520,11 @@ onBeforeUnmount(() => {
         <h2>关联代码</h2>
         <span class="doc-footer-panel-count">{{ linkCount }} 条</span>
         <button
-          class="doc-footer-panel-close"
+          :class="listOnly ? 'doc-footer-return' : 'doc-footer-panel-close'"
           type="button"
-          aria-label="关闭关联代码列表"
+          :aria-label="listOnly ? '返回正文' : '关闭关联代码列表'"
           @click="closeFooterDisclosure()"
-        >×</button>
+        >{{ listOnly ? '返回正文' : '×' }}</button>
       </header>
       <div
         v-if="associations.length || registryLinks.length"
@@ -4497,6 +4579,7 @@ onBeforeUnmount(() => {
         </span>
       </template>
     </footer>
+    </div>
 
     <footer
       v-if="partitionDrafts && partitionDrafts.length"
@@ -5169,13 +5252,56 @@ onBeforeUnmount(() => {
   color: var(--danger);
 }
 
-.doc-link-notice.is-warning {
-  max-height: 84px;
-  overflow: auto;
-  align-items: flex-start;
+.doc-registry-status {
+  flex: none;
+  min-height: 34px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 2px 10px;
+  border-bottom: 1px solid var(--line);
+  background: var(--shell);
+  color: var(--body);
+  font-size: 12px;
+}
+
+.doc-registry-status.is-danger {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.doc-registry-status span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.doc-reading-frame {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.doc-reading-frame.is-list-only .doc-footer {
+  order: 1;
+}
+
+.doc-reading-frame.is-list-only .doc-footer-panel {
+  flex: 1;
+  min-height: 0;
+  max-height: none;
+}
+
+.doc-registry-panel p,
+.doc-registry-panel li {
   overflow-wrap: anywhere;
-  background: #fdf6e8;
-  color: #79541e;
+}
+
+.doc-registry-panel li + li {
+  margin-top: 8px;
 }
 
 .doc-notice-tone {
@@ -5197,6 +5323,7 @@ onBeforeUnmount(() => {
 }
 
 .theory-scroll {
+  overflow-anchor: none;
   padding: 20px 24px 28px;
 }
 
@@ -5499,30 +5626,24 @@ onBeforeUnmount(() => {
   white-space: nowrap;
 }
 
-.doc-footer-alert {
-  flex: none;
-  height: 28px;
+.doc-footer-return {
+  min-height: 28px;
+  margin-left: auto;
   padding: 0 8px;
-  border: 1px solid var(--danger);
+  border: 1px solid var(--line);
   border-radius: 4px;
-  background: var(--danger-soft);
-  color: var(--danger);
-  font: 12px var(--sans);
-  cursor: pointer;
-}
-
-.doc-footer-alert.is-warning {
-  border-color: #d8b46a;
-  background: #fdf6e8;
-  color: #8a6425;
+  background: var(--shell);
+  color: var(--accent);
+  font-size: 12px;
+  white-space: nowrap;
 }
 
 .doc-footer-panel {
   display: block;
   align-self: flex-start;
   width: min(560px, calc(100% - 24px));
-  max-height: min(560px, 65%);
-  margin: 0 12px 6px;
+  max-height: min(560px, var(--doc-list-budget));
+  margin: 0 12px var(--doc-list-gap);
   box-sizing: border-box;
   overflow: auto;
   padding: 6px 10px 10px;

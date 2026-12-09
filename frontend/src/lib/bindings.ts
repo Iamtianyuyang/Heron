@@ -473,6 +473,7 @@ export type LinksView_Deserialize = {
 	file: LinksFile_Deserialize,
 	/**  Chinese warnings for records skipped by the tolerant registry loader. */
 	warnings: string[],
+	skipped_records: number,
 };
 
 export type LinksView_Serialize = {
@@ -482,6 +483,7 @@ export type LinksView_Serialize = {
 	file: LinksFile_Serialize,
 	/**  Chinese warnings for records skipped by the tolerant registry loader. */
 	warnings: string[],
+	skipped_records: number,
 };
 
 export type LocalAgentView = {

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { inject, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { inject, nextTick, onBeforeUnmount, onMounted, ref, useId, watch } from "vue";
 import { BridgeKey } from "../lib/bridge";
 import { errorMessage } from "../lib/errors";
 import {
@@ -48,10 +48,12 @@ const copyNotice = ref("");
 const editorProjectRoot = props.projectRoot;
 let copyGeneration = 0;
 const host = ref<HTMLDivElement | null>(null);
+const viewportId = `source-viewport-${useId()}`;
 const hasHorizontalOverflow = ref(false);
 const scrollTrack = ref<HTMLElement | null>(null);
 const scrollThumb = ref({ width: 0, left: 0 });
 const scrollRange = ref({ max: 0, now: 0 });
+const scrollFocused = ref(false);
 let scrollDrag: {
   pointerId: number;
   startX: number;
@@ -266,22 +268,25 @@ function syncHorizontalOverflow() {
   if (!overflow) {
     scrollThumb.value = { width: 0, left: 0 };
     scrollRange.value = { max: 0, now: 0 };
+    scrollFocused.value = false;
+    scrollDrag = null;
     return;
   }
   const trackWidth = scrollTrack.value?.clientWidth ?? Math.max(0, layout.contentWidth - 10);
+  const scrollLeft = editor.getScrollLeft();
   const geometry = horizontalScrollbarGeometry(
     contentWidth,
     layout.contentWidth,
-    editor.getScrollLeft(),
+    scrollLeft,
     trackWidth,
   );
   scrollThumb.value = { width: geometry.thumbWidth, left: geometry.thumbLeft };
-  scrollRange.value = { max: geometry.maxScroll, now: editor.getScrollLeft() };
+  scrollRange.value = { max: geometry.maxScroll, now: Math.min(geometry.maxScroll, Math.max(0, scrollLeft)) };
   if (!wasOverflow) void nextTick(syncHorizontalOverflow);
 }
 
 function onHorizontalScrollPointerDown(event: PointerEvent) {
-  if (!editor || !scrollTrack.value) return;
+  if (!editor || !scrollTrack.value || event.button !== 0 || scrollDrag) return;
   const track = scrollTrack.value.getBoundingClientRect();
   const thumbStart = track.left + scrollThumb.value.left;
   const thumbEnd = thumbStart + scrollThumb.value.width;
@@ -317,15 +322,24 @@ function onHorizontalScrollPointerMove(event: PointerEvent) {
 function onHorizontalScrollPointerUp(event: PointerEvent) {
   if (!scrollDrag || scrollDrag.pointerId !== event.pointerId) return;
   scrollDrag = null;
-  (event.currentTarget as HTMLElement).releasePointerCapture(event.pointerId);
 }
 
 function onHorizontalScrollKeydown(event: KeyboardEvent) {
-  if (!editor || (event.key !== "ArrowLeft" && event.key !== "ArrowRight")) return;
+  if (!editor) return;
   const step = event.shiftKey ? 240 : 48;
-  editor.setScrollLeft(editor.getScrollLeft() + (event.key === "ArrowRight" ? step : -step));
+  const current = editor.getScrollLeft();
+  let next: number;
+  switch (event.key) {
+    case "Home": next = 0; break;
+    case "End": next = scrollRange.value.max; break;
+    case "ArrowLeft": next = current - step; break;
+    case "ArrowRight": next = current + step; break;
+    default: return;
+  }
+  editor.setScrollLeft(next);
   syncHorizontalOverflow();
   event.preventDefault();
+  event.stopPropagation();
 }
 
 function createEditor() {
@@ -436,6 +450,8 @@ function createEditor() {
 
 function destroyEditor() {
   hasHorizontalOverflow.value = false;
+  scrollFocused.value = false;
+  scrollDrag = null;
   copyLocationAction?.dispose();
   copyLocationAction = null;
   saveViewState(currentPath);
@@ -578,21 +594,25 @@ defineExpose({ relayout, getLineAnchor, primarySelection: () => editor?.getSelec
 
 <template>
   <div class="source-editor-root">
-    <div ref="host" class="code-editor" />
+    <div :id="viewportId" ref="host" class="code-editor" />
     <div
       v-if="hasHorizontalOverflow"
       class="code-hscroll"
+      :class="{ 'is-focused': scrollFocused }"
       role="scrollbar"
       aria-label="代码水平滚动"
       aria-orientation="horizontal"
+      :aria-controls="viewportId"
       :aria-valuemin="0"
       :aria-valuemax="scrollRange.max"
       :aria-valuenow="scrollRange.now"
       tabindex="0"
+      @focus="scrollFocused = true"
+      @blur="scrollFocused = false"
       @pointerdown="onHorizontalScrollPointerDown"
       @pointermove="onHorizontalScrollPointerMove"
       @pointerup="onHorizontalScrollPointerUp"
-      @pointercancel="onHorizontalScrollPointerUp"
+      @lostpointercapture="onHorizontalScrollPointerUp"
       @keydown="onHorizontalScrollKeydown"
     >
       <div ref="scrollTrack" class="code-hscroll-track">
@@ -631,7 +651,7 @@ defineExpose({ relayout, getLineAnchor, primarySelection: () => editor?.getSelec
   touch-action: none;
 }
 
-.code-hscroll:focus-visible {
+.code-hscroll.is-focused {
   outline: 1px solid var(--accent);
   outline-offset: -1px;
 }
@@ -651,12 +671,24 @@ defineExpose({ relayout, getLineAnchor, primarySelection: () => editor?.getSelec
   left: 0;
   height: 10px;
   border-radius: 5px;
-  background: var(--faint);
+  background: var(--code-scroll-thumb);
 }
 
 .code-hscroll:hover .code-hscroll-thumb,
-.code-hscroll:focus-visible .code-hscroll-thumb {
-  background: var(--muted);
+.code-hscroll.is-focused .code-hscroll-thumb {
+  background: var(--code-scroll-thumb-active);
+}
+
+@media (forced-colors: active) {
+  .code-hscroll-track {
+    forced-color-adjust: none;
+    background: Canvas;
+  }
+
+  .code-hscroll .code-hscroll-thumb {
+    forced-color-adjust: none;
+    background: CanvasText;
+  }
 }
 
 .copy-notice {

@@ -357,7 +357,7 @@ pub fn parse_links(text: &str) -> Result<LinksFile, String> {
 /// every readable region and link, so bad items are skipped with a warning that
 /// names the file and field. Structural problems that cannot be repaired still
 /// fail the whole load.
-pub fn parse_links_lenient(text: &str) -> Result<(LinksFile, Vec<String>), String> {
+pub fn parse_links_lenient(text: &str) -> Result<(LinksFile, Vec<String>, usize), String> {
     #[derive(Deserialize)]
     #[serde(deny_unknown_fields)]
     struct RegistryRecords {
@@ -391,7 +391,8 @@ pub fn parse_links_lenient(text: &str) -> Result<(LinksFile, Vec<String>), Strin
     }
 
     let records: RegistryRecords = serde_norway::from_str(text)
-        .map_err(|error| format!("theory/links.yaml 无法解析：{error}"))?;
+        .map_err(|error| format!("theory/links.yaml 格式或结构无效：{error}"))?;
+    let record_count = records.regions.len() + records.links.len() + records.evidence.len();
     let mut warnings = Vec::new();
     let mut file = LinksFile {
         schema: records.schema,
@@ -545,7 +546,8 @@ pub fn parse_links_lenient(text: &str) -> Result<(LinksFile, Vec<String>), Strin
     file.schema = LINKS_SCHEMA;
     file.validate()
         .map_err(|error| format!("theory/links.yaml 结构无效：{error}"))?;
-    Ok((file, warnings))
+    let skipped = record_count - file.regions.len() - file.links.len() - file.evidence.len();
+    Ok((file, warnings, skipped))
 }
 
 fn invalid_region_parents(regions: &[Region]) -> HashMap<String, &'static str> {
@@ -993,7 +995,7 @@ links:
         file.regions.push(invalid);
         let text = serde_norway::to_string(&file).unwrap();
 
-        let (loaded, warnings) = parse_links_lenient(&text).unwrap();
+        let (loaded, warnings, _skipped) = parse_links_lenient(&text).unwrap();
         assert_eq!(loaded.regions.len(), 1);
         assert_eq!(loaded.regions[0].id, "reg_one");
         assert_eq!(loaded.links.len(), 1);
@@ -1014,7 +1016,8 @@ links:
         file.regions[0].label = "x".repeat(201);
         let text = serde_norway::to_string(&file).unwrap();
 
-        let (loaded, warnings) = parse_links_lenient(&text).unwrap();
+        let (loaded, warnings, skipped) = parse_links_lenient(&text).unwrap();
+        assert_eq!(skipped, 2);
         assert!(loaded.regions.is_empty());
         assert!(loaded.links.is_empty());
         assert!(warnings
@@ -1025,7 +1028,7 @@ links:
     #[test]
     fn lenient_load_skips_a_malformed_record_without_hiding_other_entries() {
         let text = YAML.replace("links:\n", "links:\n  - id: broken\n    code: 123\n");
-        let (loaded, warnings) = parse_links_lenient(&text).unwrap();
+        let (loaded, warnings, _skipped) = parse_links_lenient(&text).unwrap();
         assert_eq!(loaded.regions.len(), 1);
         assert_eq!(loaded.links[0].id, "lnk_one");
         assert_eq!(warnings.len(), 1);
@@ -1052,7 +1055,7 @@ links:
         file.links.push(dependent);
         let text = serde_norway::to_string(&file).unwrap();
 
-        let (loaded, warnings) = parse_links_lenient(&text).unwrap();
+        let (loaded, warnings, _skipped) = parse_links_lenient(&text).unwrap();
         assert_eq!(loaded.regions.len(), 1);
         assert_eq!(loaded.regions[0].id, "reg_one");
         assert_eq!(loaded.links.len(), 1);
@@ -1076,7 +1079,7 @@ links:
         let mut file = parse_links(YAML).unwrap();
         file.regions[0].parent_id = Some("reg_one".to_string());
         let text = serde_norway::to_string(&file).unwrap();
-        let (loaded, warnings) = parse_links_lenient(&text).unwrap();
+        let (loaded, warnings, _skipped) = parse_links_lenient(&text).unwrap();
         assert!(loaded.regions.is_empty());
         assert!(loaded.links.is_empty());
         assert!(warnings

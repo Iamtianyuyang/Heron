@@ -56,10 +56,12 @@ validation instead of being repaired.
   characters), a summary to 2000 bytes, and a note to 4096 bytes. Loading is
   tolerant: an invalid region, link, or evidence record is skipped with a
   Chinese warning that names the file and field, and the remaining readable
-  records still load. Structural problems that cannot be repaired (unparseable
-  YAML, unsupported schema, parent cycles) still fail the whole load. Saving
-  requires repairing the registry and reloading it first, so a save cannot
-  overwrite skipped records.
+  records still load. Regions in a parent cycle and descendants of invalid,
+  missing, or cyclic parents are skipped along with dependent links and evidence.
+  Unparseable YAML or an unsupported schema can still fail the whole load.
+  The reader reports retained and skipped record counts and opens diagnostics on
+  demand. Saving checks for an external change first and rejects writes to a
+  partially readable registry until it is repaired and reloaded.
 
 `linked`, `stale`, and `missing` are computed on open, not stored. The file stores
   user intent (`draft`/`confirmed`, `muted`) and anchors. Heron never silently
@@ -178,11 +180,15 @@ collapse is not overwritten by the fallback and resumes when the split returns.
 
 The theory footer is one 32px in-flow row with region and link counts plus the
 current context. Region selection, long labels, secondary actions, and the full
-region or link lists open in a scrollable section inside the theory pane. The
-reader shrinks while the list is open. Escape and region selection close it and
-return focus to the trigger; a pointerdown outside closes it without stealing
-focus. The read-only Monaco editor keeps its 12px horizontal scroll track below
-the text view, so the bar stays discoverable without covering the last code line.
+region or link lists scroll inside the theory pane. The list's budget reserves
+120 CSS pixels of document content after reader padding and visible chrome.
+When there is too little space for a useful list, it takes the theory reading
+area with a Return to document action. Tabs, the toolbar and the footer remain
+visible. Registry details use the same pane-local view. Returning or pressing
+Escape restores the reader's scroll position and trigger focus. Selecting a
+region returns to the reader and reveals its anchor. The code editor has a 12px
+horizontal scrollbar below the text viewport. It follows Monaco's scroll
+position and can be operated with the pointer, arrow keys, Home, and End.
 
 The rail is the only channel for lines. `connectorGeometry.ts` picks the region
 fragment nearest the theory viewport center and anchors it in the theory pane's
@@ -1002,7 +1008,8 @@ feature.
 Implemented storage tests (`cargo test -p heron-domain`, `cargo test -p heron-desktop`):
 
 - Schema round-trip, unsupported schema, invalid IDs, duplicate edges and IDs.
-- Missing parents and parent cycles; path confinement and quote/code limits.
+- Missing parents and parent cycles: strict validation rejects them; tolerant loading skips the chain and its dependent links with record diagnostics.
+- Path confinement and quote/code limits.
 - Atomic save, conflict detection, removed-file conflict, read-only project.
 - Invalid YAML leaves the existing file untouched; symlinks cannot escape the
   project root.

@@ -148,6 +148,7 @@ function setupOf(wrapper: VueWrapper) {
     linkNoticeTone: string;
     setLinkNotice: (text: string, tone?: string) => void;
     linksError: string | null;
+    registryLoadError: string | null;
     registryWarnings: string[];
     footerDisclosure: "regions" | "links" | null;
     theorySelection: { quote: { text: string; prefix: string; suffix: string; ordinal: number; hash: string }; start: { text: string; prefix: string; suffix: string; ordinal: number; hash: string }; end: { text: string; prefix: string; suffix: string; ordinal: number; hash: string } } | null;
@@ -386,7 +387,7 @@ it("preserves the read error when a conflict refresh fails", async () => {
   expect(await saveTheoryRegistry(makeView().file, "project-a", "hash-stale")).toBe(false);
   window.removeEventListener("heron-links-changed", changed);
   expect(bridge.loadTheoryLinks).toHaveBeenCalledTimes(2);
-  expect(setupOf(wrapper).linksError).toBe("registry read failed");
+  expect(setupOf(wrapper).registryLoadError).toBe("registry read failed");
   expect(changed).not.toHaveBeenCalled();
 });
 
@@ -674,18 +675,32 @@ it("suggests a readable formula label without slicing at 24 characters", async (
   expect(setup.regionForm.label.endsWith("(")).toBe(false);
 });
 
-it("shows a Chinese warning and keeps readable regions after a skipped record", async () => {
+it("keeps partial-load diagnostics separate from blocked saves and readable regions", async () => {
   const warning =
     "theory/links.yaml：区域 `reg_bad` 的字段 label 超过 200 字节（当前 201 字节），已跳过。";
-  const { wrapper } = mountPanel({ view: makeView({ region: true, warnings: [warning] }) });
+  const { wrapper, bridge } = mountPanel({ view: makeView({ region: true, warnings: [warning] }) });
   await settle();
 
-  const notice = wrapper.get(".doc-link-notice.is-warning");
-  expect(notice.text()).toContain("theory/links.yaml");
-  expect(notice.text()).toContain("label");
-  expect(notice.text()).toContain("已跳过");
+  const status = wrapper.get(".doc-registry-status");
+  expect(status.text()).toContain("已读取 1 条，跳过 1 条。修复后可写。");
+  expect(wrapper.find("#doc-registry-panel").exists()).toBe(false);
+  const details = status.get("button");
+  await details.trigger("click");
+  expect(wrapper.get("#doc-registry-panel").text()).toContain(warning);
+  expect(wrapper.get(".theory-scroll").isVisible()).toBe(false);
+  await wrapper.get(".doc-footer-return").trigger("click");
+  expect(wrapper.get(".theory-scroll").isVisible()).toBe(true);
+  expect(document.activeElement).toBe(details.element);
 
   await wrapper.get('[aria-label="原理区域 1 个，打开列表与操作"]').trigger("click");
-  await nextTick();
   expect(wrapper.findAll("#doc-regions-panel .doc-region")).toHaveLength(1);
+  await wrapper.get("#doc-regions-panel .doc-region-tone").trigger("click");
+  await wrapper.get('[aria-label="颜色 8"]').trigger("click");
+  expect(bridge.saveTheoryLinks).not.toHaveBeenCalled();
+  expect(wrapper.get('#doc-regions-panel [role="alert"]').text()).toContain("未保存");
+  expect(status.text()).toContain("未保存：请先修复无效记录。");
+  await status.get("button").trigger("click");
+  expect(wrapper.get("#doc-registry-panel").text()).toContain("已读取 1 条，跳过 1 条");
+  expect(wrapper.get("#doc-registry-panel").text()).toContain(warning);
+  expect(wrapper.text()).not.toContain("关联文件读取失败");
 });
