@@ -292,9 +292,11 @@ UIA or the native TaskDialog button message, and then requires the app process
 to exit, no `runner.py` process for that project to remain, the run row to be
 persisted as `canceled`, and both the project lock and pending project-run marker
 to be released. The scenario renders the native dialog by its window handle,
-not from the screen, and writes `HERON_E2E_SHOTS/close-dialog.png`. If capture
-fails, it writes no screenshot and reports `captureFailed: true` with a reason,
-separately from the close assertions.
+not from the screen, and writes `HERON_E2E_SHOTS/close-dialog.png`. Every run
+also writes `HERON_E2E_SHOTS/close-dialog.json` with the result, the commit
+under test, and any capture failure reason. If capture fails, it writes no
+screenshot and reports `captureFailed: true` with a reason, separately from the
+close assertions.
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File tests/e2e/run-desktop.ps1 -Scenario tests/e2e/close-active-run.mjs

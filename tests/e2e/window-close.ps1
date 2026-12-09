@@ -8,6 +8,20 @@
 
 $ErrorActionPreference = "Stop"
 
+# UTF-8 on the pipe and in the record file; Windows PowerShell 5.1 otherwise
+# writes non-ASCII JSON in the console code page.
+. (Join-Path $PSScriptRoot "window-close-result.ps1")
+$ShotDir = Split-Path -Parent $Shot
+$RecordPath = if ($ShotDir) { Join-Path $ShotDir "close-dialog.json" } else { "close-dialog.json" }
+
+$Commit = $null
+try {
+  $Commit = (& git -C (Split-Path (Split-Path $PSScriptRoot -Parent) -Parent) rev-parse HEAD 2>$null |
+    Select-Object -First 1)
+} catch {
+  $Commit = $null
+}
+
 Add-Type -AssemblyName UIAutomationClient
 Add-Type -AssemblyName UIAutomationTypes
 Add-Type -AssemblyName System.Drawing
@@ -110,18 +124,24 @@ function Find-CloseDialog {
   # UIA may expose an owned TaskDialog as a descendant of the main window.
   # Start from native dialog handles so the owner's bounds never match.
   foreach ($handle in [HeronWin32]::FindDialogs([uint32]$ProcessId)) {
-    $window = [System.Windows.Automation.AutomationElement]::FromHandle($handle)
-    if ([IntPtr]$window.Current.NativeWindowHandle -ne $handle) { continue }
-    if (Test-ContainsText -Element $window -Text "仍在运行") { return $window }
+    try {
+      $window = [System.Windows.Automation.AutomationElement]::FromHandle($handle)
+      if ([IntPtr]$window.Current.NativeWindowHandle -ne $handle) { continue }
+      if (Test-ContainsText -Element $window -Text "仍在运行") { return $window }
+    } catch {
+      # A candidate can be destroyed between EnumWindows and UIA access.
+      continue
+    }
   }
   return $null
 }
 
 function Test-RenderedDialog {
   param([System.Drawing.Bitmap] $Bitmap)
-  # Some windows return success without painting. Sample inside the frame.
+  # Some windows return success without painting the client area. Sample the
+  # middle band below the title bar, where the message text and buttons paint.
   $left = [int]($Bitmap.Width / 8)
-  $top = [int]($Bitmap.Height / 8)
+  $top = [int]($Bitmap.Height / 3)
   $first = $Bitmap.GetPixel($left, $top).ToArgb()
   for ($y = $top; $y -lt ($Bitmap.Height - $top); $y += 4) {
     for ($x = $left; $x -lt ($Bitmap.Width - $left); $x += 4) {
@@ -202,14 +222,30 @@ while ((Get-Date) -lt $deadline) {
   if ($dialog) { break }
   Start-Sleep -Milliseconds 300
 }
-$messageSeen = $dialog -and (Test-ContainsText -Element $dialog -Text "仍在运行")
+$messageSeen = $false
+if ($dialog) {
+  try { $messageSeen = Test-ContainsText -Element $dialog -Text "仍在运行" } catch { $messageSeen = $false }
+}
 if (-not $messageSeen) {
   $reason = if (-not $dialog) {
     "The close confirmation dialog did not appear within $DialogTimeoutSeconds seconds."
   } else {
     "The dialog did not show the unsettled-run message."
   }
-  @{ captureFailed = $true; captureFailureReason = $reason; shot = $null } | ConvertTo-Json -Compress
+  Write-CloseResult -Result ([pscustomobject]@{
+    commit                 = $Commit
+    dialogSeen             = [bool]$dialog
+    messageSeen            = $false
+    buttons                = @()
+    buttonsIncludeRunLabel = $false
+    clickedBy              = $null
+    shot                   = $null
+    captureFailed          = $true
+    captureFailureReason   = $reason
+    exited                 = $null
+    runnerBefore           = $before.Count
+    runnerAfter            = $null
+  }) -RecordPath $RecordPath
   throw $reason
 }
 
@@ -258,18 +294,21 @@ $exited = -not [bool](Get-Process -Id $AppPid -ErrorAction SilentlyContinue)
 Start-Sleep -Milliseconds 800
 $after = @(Get-RunnerProcesses -Root $ProjectRoot)
 
-[pscustomobject]@{
-  dialogSeen           = $true
-  messageSeen          = $messageSeen
-  buttons              = $buttonNames
-  clickedBy            = $clickedBy
-  shot                 = if (-not $captureFailureReason) { $Shot } else { $null }
-  captureFailed        = [bool]$captureFailureReason
-  captureFailureReason = $captureFailureReason
-  exited               = $exited
-  runnerBefore         = $before.Count
-  runnerAfter          = $after.Count
-} | ConvertTo-Json -Compress
+$result = [pscustomobject]@{
+  commit                 = $Commit
+  dialogSeen             = $true
+  messageSeen            = $messageSeen
+  buttons                = $buttonNames
+  buttonsIncludeRunLabel = $buttonNames -contains "运行实验"
+  clickedBy              = $clickedBy
+  shot                   = if (-not $captureFailureReason) { $Shot } else { $null }
+  captureFailed          = [bool]$captureFailureReason
+  captureFailureReason   = $captureFailureReason
+  exited                 = $exited
+  runnerBefore           = $before.Count
+  runnerAfter            = $after.Count
+}
+Write-CloseResult -Result $result -RecordPath $RecordPath
 
 if (-not $exited) { throw "Heron did not exit within $ExitTimeoutSeconds seconds after confirming the close." }
 if ($after.Count -gt 0) {
