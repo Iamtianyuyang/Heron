@@ -31,7 +31,7 @@ Open and close an existing research project, validate its `project.yaml`, expose
 5. `read_project_file` accepts a safe relative path, canonicalizes it inside the project, and rejects escapes, non-files, unsupported extensions, non-UTF-8 content, and files over 2 MiB.
 6. `get_open_project` re-reads the manifest and Git state. If the folder or manifest is no longer valid, the session is closed and the error is returned.
 7. `apply_agent_change` holds the project transition lock across validation and writing, requires the displayed project root to match, checks the proposed old text, and publishes one file only after canonical parent/target checks. Paths with dot-prefixed components, `.heron*`, `.heron.lock`, and `project.yaml` (including case and Windows alias forms) are refused. Existing content equal to the proposed new text is an idempotent success.
-8. `close_project` releases the lock and forgets the session. Application shutdown and `confirm_close` also release it; `AppState` drop releases it as a final guard.
+8. `close_project` releases the lock and forgets the session. Desktop shutdown releases it after active-run cleanup is confirmed. See [Desktop shell](desktop-shell.md).
 
 ## Verification
 

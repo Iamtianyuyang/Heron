@@ -1126,6 +1126,7 @@ pub fn apply_agent_change(
         .project_transition
         .lock()
         .map_err(|_| "project transition lock poisoned".to_string())?;
+    state.ensure_open_for_work()?;
     let root = require_root(state)?;
     if display_path(&root) != project_root {
         return Err("项目已切换，Agent 修改未应用".to_string());

@@ -159,6 +159,11 @@ pub fn start(
                 .collect::<Vec<_>>()
                 .join("; ")
         })?;
+    let _transition = state
+        .project_transition
+        .lock()
+        .map_err(|_| "project transition lock poisoned".to_string())?;
+    state.ensure_open_for_work()?;
     let run_id = next_run_id();
     let run_dir = state.data_dir.join("runs").join(&run_id);
     fs::create_dir_all(&run_dir).map_err(|error| error.to_string())?;
@@ -902,7 +907,7 @@ validation:
 
     fn wait_for_worker(state: &AppState) {
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
-        while state.has_active_runs() {
+        while state.runs_unsettled() {
             assert!(std::time::Instant::now() < deadline, "worker did not exit");
             std::thread::sleep(std::time::Duration::from_millis(20));
         }

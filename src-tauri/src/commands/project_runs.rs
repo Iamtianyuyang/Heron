@@ -211,6 +211,7 @@ pub fn start(
         .project_transition
         .lock()
         .map_err(|_| "project transition lock poisoned".to_string())?;
+    state.ensure_open_for_work()?;
     let loaded = load_experiment(state)?
         .ok_or_else(|| "项目没有 experiments/experiment.yaml 运行配置".to_string())?;
     let parameters = parameters
@@ -1158,6 +1159,6 @@ validation:
         let stored = restarted.db.get_run("stale").unwrap().unwrap();
         assert_eq!(stored.status, "interrupted");
         assert_eq!(list(&restarted).unwrap().len(), 1);
-        assert!(!restarted.has_active_runs());
+        assert!(!restarted.runs_unsettled());
     }
 }

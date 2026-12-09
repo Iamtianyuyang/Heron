@@ -282,3 +282,11 @@ This file records corrections that changed how work is done here. Read it before
 **Why:** Monaco can include or omit the line break at the end of a selection, so "the text ends with `\n`" does not identify a selection that stopped at the next line's column 1; a deliberately selected blank last line fails the same test. Without columns, a selection that ends part way through a line can never equal the whole line, and the unique-substring fallback then reports a false 已移动.
 
 **Evidence:** Issues #17/#23. A 21:1–24:1 selection was stored as `start: 21`/`end: 24` with a 3-line snippet, and a 211:1–214:20 selection stored a prefix snippet that whole-line comparison could not match; both showed 已移动 right after saving. The 2026-12-04 Windows desktop run stored 21–23 and 211–214 with `start_column`/`end_column`, stayed exact after a project reload at 1440 and 960, and `tests/e2e/anchor-columns.mjs` keeps the check.
+
+## Keep a bounded shutdown wait off the desktop main thread
+
+**Rule:** A Tauri command or event-loop handler that can wait must not wait on the desktop main thread. Make the command async and dispatch the wait through `tauri::async_runtime::spawn_blocking`, and decide shutdown in `RunEvent::ExitRequested` with `prevent_exit`, because `RunEvent::Exit` cannot be prevented and runs on the main thread.
+
+**Why:** A synchronous command runs inline on the main thread, so a 15-second cancellation wait stops WebView repaints and can make Windows report the window as unresponsive. Running the same wait in `RunEvent::Exit` freezes the window at the one moment the process cannot stay alive; only `ExitRequested` can hold the exit until cleanup is confirmed.
+
+**Evidence:** Issue #18. Both `confirm_close` and `RunEvent::Exit` called `cancel_all_and_wait` on the main thread. The fix moves both waits to a blocking worker and tests that a timeout leaves the project lock held.

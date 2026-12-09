@@ -83,7 +83,6 @@ export const commands = {
 	readProjectRunLog: (runId: string, stream: string, options?: InvokeOptions) => __TAURI_INVOKE<string>("read_project_run_log", { runId, stream }, options),
 	readProjectRunArtifact: (runId: string, name: string, options?: InvokeOptions) => __TAURI_INVOKE<string>("read_project_run_artifact", { runId, name }, options),
 	exportProjectRunArtifact: (runId: string, name: string, options?: InvokeOptions) => __TAURI_INVOKE<string | null>("export_project_run_artifact", { runId, name }, options),
-	confirmClose: (cancel: boolean, options?: InvokeOptions) => __TAURI_INVOKE<void>("confirm_close", { cancel }, options),
 };
 
 /* Types */
