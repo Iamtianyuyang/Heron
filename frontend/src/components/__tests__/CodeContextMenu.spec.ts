@@ -32,8 +32,9 @@ function setup(overrides: { content?: string; selection?: import("../../lib/type
   const workspace = { state: { project: { root: "C:/project" }, file: { path: "code/train.py", content }, codeSelection: selection, fileLoading: false, links: null, theoryPath: "theory/noise.md", theoryPaths: ["theory/noise.md"] }, setCodeSelection: vi.fn(), selectTheory: vi.fn() };
   const agent = { state: { prompt: "", running: false, settings: { agentProgram: "codex" } }, configured: { value: true }, send: vi.fn(), openSettings: vi.fn() };
   const copyText = vi.fn().mockResolvedValue(undefined);
-  const wrapper = mount(CodeContextMenu, { props: { links: { path: "theory/links.yaml", file: menuFile, hash: "hash", exists: true, warnings: [] } }, global: { provide: { [WorkspaceKey as symbol]: workspace, [AgentSessionKey as symbol]: agent, [BridgeKey as symbol]: { copyText } } } });
-  return { wrapper, workspace, agent, copyText };
+  const loadTheoryLinks = vi.fn();
+  const wrapper = mount(CodeContextMenu, { props: { links: { path: "theory/links.yaml", file: menuFile, hash: "hash", exists: true, warnings: [] } }, global: { provide: { [WorkspaceKey as symbol]: workspace, [AgentSessionKey as symbol]: agent, [BridgeKey as symbol]: { copyText, loadTheoryLinks } } } });
+  return { wrapper, workspace, agent, copyText, loadTheoryLinks };
 }
 
 it("opens a dynamic code selection menu with search, comparison and handoff", async () => {
@@ -164,6 +165,62 @@ it.each(["project", "file"] as const)("drops a new link when the %s changes whil
   pendingAnchor.resolve({ path: "code/train.py", language: "python", symbol: null, start: 1, end: 2, snippet: text, hash: "sha256:0" });
   await vi.waitFor(() => expect(wrapper.text()).toContain("已切换，关联未保存"));
   expect(save).not.toHaveBeenCalled();
+  window.removeEventListener(THEORY_REGISTRY_SAVE, save);
+  wrapper.unmount();
+});
+
+it("refreshes the open snapshot after a conflict so the same menu retry succeeds", async () => {
+  const { wrapper, loadTheoryLinks } = setup();
+  const external = { ...region, id: "region-external", label: "外部新增区域" };
+  const refreshed = { path: "theory/links.yaml", hash: "hash-new", exists: true, warnings: [], file: { ...file, regions: [...file.regions, external] } };
+  loadTheoryLinks.mockResolvedValue(refreshed);
+  const saves: Array<{ baseHash: string | null; file: typeof file; handled: boolean; resolve: (ok: boolean) => void }> = [];
+  const save = vi.fn((event: Event) => {
+    const detail = (event as CustomEvent<{ baseHash: string | null; file: typeof file; handled: boolean; resolve: (ok: boolean) => void }>).detail;
+    saves.push(detail);
+    detail.handled = true;
+    detail.resolve(saves.length > 1);
+  });
+  window.addEventListener(THEORY_REGISTRY_SAVE, save);
+  (wrapper.vm as unknown as { open: (position: { x: number; y: number }) => void }).open({ x: 50, y: 50 });
+  await nextTick();
+  [...document.querySelectorAll<HTMLButtonElement>(".context-menu button")].find(button => button.textContent === "关联理论 / 检索候选")!.click();
+  await nextTick();
+  await wrapper.get(".manual-region-link select").setValue("region-1");
+  await wrapper.get(".manual-region-link button:first-of-type").trigger("click");
+  await vi.waitFor(() => expect(loadTheoryLinks).toHaveBeenCalledOnce());
+  expect(wrapper.get(".source-theory-candidates .source-context-notice").text()).toContain("外部改动已保留");
+  expect(wrapper.text()).toContain("再次确认");
+  expect(saves[0].baseHash).toBe("hash");
+  await wrapper.get(".manual-region-link button:first-of-type").trigger("click");
+  await vi.waitFor(() => expect(saves).toHaveLength(2));
+  expect(saves[1].baseHash).toBe("hash-new");
+  expect(saves[1].file.regions).toContainEqual(external);
+  expect(saves[1].file.links).toHaveLength(2);
+  await vi.waitFor(() => expect(wrapper.find(".source-theory-candidates").exists()).toBe(false));
+  expect(wrapper.text()).toContain("关联已保存");
+  window.removeEventListener(THEORY_REGISTRY_SAVE, save);
+  wrapper.unmount();
+});
+
+it("keeps a failed conflict refresh actionable and never overwrites", async () => {
+  const { wrapper, loadTheoryLinks } = setup();
+  loadTheoryLinks.mockRejectedValue(new Error("registry read failed"));
+  const save = vi.fn((event: Event) => {
+    const detail = (event as CustomEvent<{ handled: boolean; resolve: (ok: boolean) => void }>).detail;
+    detail.handled = true;
+    detail.resolve(false);
+  });
+  window.addEventListener(THEORY_REGISTRY_SAVE, save);
+  (wrapper.vm as unknown as { open: (position: { x: number; y: number }) => void }).open({ x: 50, y: 50 });
+  await nextTick();
+  [...document.querySelectorAll<HTMLButtonElement>(".context-menu button")].find(button => button.textContent === "关联理论 / 检索候选")!.click();
+  await nextTick();
+  await wrapper.get(".manual-region-link select").setValue("region-1");
+  await wrapper.get(".manual-region-link button:first-of-type").trigger("click");
+  await vi.waitFor(() => expect(wrapper.text()).toContain("读取最新数据失败"));
+  expect(wrapper.find(".source-theory-candidates").exists()).toBe(true);
+  expect(save).toHaveBeenCalledOnce();
   window.removeEventListener(THEORY_REGISTRY_SAVE, save);
   wrapper.unmount();
 });

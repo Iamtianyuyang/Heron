@@ -142,10 +142,34 @@ async function saveFile(file: TheoryLinksView["file"]) {
     return false;
   }
   pending.value = true;
+  let ok = false;
   try {
-    const ok = await saveTheoryRegistry(file, current.projectRoot, current.baseHash);
-    notice.value = ok ? "关联已保存，可撤销。" : "关联未保存；请打开理论面板，确认没有并发写入后重试。";
-    return ok;
+    ok = await saveTheoryRegistry(file, current.projectRoot, current.baseHash);
+    if (ok) {
+      notice.value = "关联已保存，可撤销。";
+      return true;
+    }
+    const load = bridge?.loadTheoryLinks;
+    if (!load) {
+      notice.value = "关联未保存；当前环境无法读取最新关联数据。";
+      return false;
+    }
+    try {
+      const refreshed = await load();
+      if (snapshot.value !== current || workspace.state.project?.root !== current.projectRoot) return false;
+      const nextHash = refreshed.exists ? refreshed.hash : null;
+      if (nextHash !== current.baseHash) {
+        snapshot.value = { ...current, view: refreshed, baseHash: nextHash };
+        notice.value = "外部改动已保留，已重新载入；请再次确认关联。";
+      } else {
+        notice.value = "关联未保存；未检测到外部更新，请检查项目写入权限后重试。";
+      }
+    } catch (cause) {
+      if (snapshot.value === current && workspace.state.project?.root === current.projectRoot) {
+        notice.value = `关联未保存；读取最新数据失败：${errorMessage(cause)}`;
+      }
+    }
+    return false;
   } finally { pending.value = false; }
 }
 
@@ -237,6 +261,7 @@ function handoff() {
   <ContextMenu v-if="menu" :state="menu" @close="menu = null" />
 
   <section v-if="candidatesOpen && snapshot" class="source-theory-candidates" aria-label="理论候选">
+    <p v-if="notice" class="source-context-notice is-inline" role="status">{{ notice }}</p>
     <header><strong>关联理论 / 检索候选</strong><button type="button" aria-label="关闭候选" @click="candidatesOpen = false">×</button></header>
     <p class="candidate-scope">仅检索已保存且未静音的理论区域，按真实原文匹配代码标识符。</p>
     <p v-if="!candidates.length" class="candidate-empty">没有足够明确的自动候选。仍可手动选择已有区域，或选择新理论选区。</p>
@@ -266,7 +291,7 @@ function handoff() {
     <p v-if="deleteArmed" role="alert">再次点击“确认解除关联”才会删除；此操作可撤销。</p>
     <footer><button type="button" class="source-link-cancel" @click="editingId = null">取消</button><button type="button" class="danger-button" @click="deleteLink">{{ deleteArmed ? "确认解除关联" : "解除关联" }}</button><button type="button" class="primary-button" :disabled="pending" @click="saveEdit">保存关联</button></footer>
   </div>
-  <p v-if="notice" class="source-context-notice" role="status">{{ notice }}</p>
+  <p v-if="notice && !candidatesOpen" class="source-context-notice" role="status">{{ notice }}</p>
 </template>
 
 <style scoped>
@@ -299,4 +324,5 @@ header button { border: 0; background: transparent; color: var(--muted); font-si
 .source-link-editor label { display: grid; gap: 6px; color: var(--muted); font-size: 12px; }
 .source-link-editor select, .source-link-editor textarea { padding: 6px 8px; border: 1px solid var(--line-strong); border-radius: 5px; background: var(--canvas); color: var(--body); }
 .source-context-notice { position: absolute; right: 16px; bottom: 12px; z-index: 60; margin: 0; padding: 8px 10px; border: 1px solid var(--line); border-radius: 5px; background: var(--canvas); color: var(--body); font-size: 12px; }
+.source-context-notice.is-inline { position: static; max-height: 90px; overflow: auto; margin-bottom: 8px; border-color: var(--line-strong); }
 </style>

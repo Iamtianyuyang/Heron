@@ -306,9 +306,13 @@ reuse the existing hash/root generation checks, atomic backend save, undo stack,
 and `heron-links-changed` refresh. The menu freezes the project root and registry
 hash when it opens. A project switch before submission refuses the write, and the
 request carries that base hash instead of the panel's current view hash. A hash
-conflict reloads the registry instead of retrying the stale snapshot. A successful
-reload reports `关联数据已更新，请重试。` and notifies other views; a failed reload
-preserves its read error and sends no change notification. A request is claimed synchronously by only the first
+conflict reloads the registry instead of retrying the stale snapshot; the open
+menu replaces its view and base hash while keeping the code selection and chosen
+region, so an immediate retry uses the fresh hash and preserves the external
+change. The conflict notice states that the external change was preserved and
+reloaded, stays inside the visible candidate surface, and asks for confirmation;
+a failed reload keeps its actionable read error. A successful reload notifies
+other views. A non-conflict write failure remains a distinct save error. A request is claimed synchronously by only the first
 ready theory panel for that project; other panels and panels for another project
 reject it without writing. A missing theory-panel handler also fails without
 writing. New links use the same
