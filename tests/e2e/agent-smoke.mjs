@@ -92,11 +92,35 @@ export default async function run({ page, shot }) {
     if ((await option.getAttribute("aria-selected")) === "true") return null;
     await option.click();
     await dialog.getByText(`已选择 ${id}`).waitFor({ timeout: 120000 });
+    // Selecting a model reloads the ACP catalog (session/new) so the config
+    // options match the new model; 保存 stays disabled until that finishes.
+    // OpenCode's session/new has been measured at 12-35 s, so wait for the
+    // refresh control to leave its loading state before saving.
+    await page.waitForFunction(
+      () => {
+        const refresh = document.querySelector("[data-refresh-models]");
+        return refresh instanceof HTMLButtonElement && !refresh.disabled;
+      },
+      null,
+      { timeout: 120000 },
+    );
     return id;
   }
   const chosen = (await pickModel(MODEL)) ?? (await pickModel("opencode-go/deepseek-v4.1-flash"));
   assert.ok(chosen, `OpenCode did not list a selectable model besides ${MODEL}`);
-  await dialog.locator(".primary-button").click();
+  try {
+    await dialog.locator(".primary-button").click();
+  } catch (error) {
+    // 保存 is disabled while the catalog reload or a settings read is running,
+    // or when a saved ACP config cannot be verified; report which one.
+    const alert = await dialog.locator(".foot-alert").innerText().catch(() => "");
+    const refreshState = await dialog
+      .locator("[data-refresh-models]")
+      .evaluate((element) => ({ disabled: element.disabled, text: element.textContent.trim() }))
+      .catch(() => null);
+    if (process.env.HERON_E2E_SHOTS) await shot(`${process.env.HERON_E2E_SHOTS}/agent-save-failed.png`);
+    throw new Error(`save click failed (alert=${alert}, refresh=${JSON.stringify(refreshState)}): ${error.message}`);
+  }
   await dialog.waitFor({ state: "hidden" });
   assert.ok((await page.locator(".agent-model").textContent()).includes(chosen), "composer does not show the selected model");
 
