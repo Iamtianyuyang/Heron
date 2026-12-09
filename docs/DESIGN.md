@@ -44,8 +44,8 @@ previous `assigned.html` workspace is historical for this branch.
 One deep-blue accent carries navigation, selection, and action; teal is no longer
 a separate interface identity. No warm cream, orange, pastel timeline, gradients,
 glass, or decorative elevation. Depth is a 1px hairline and white-on-warm-white
-contrast; only menus and the search palette use a restrained popover shadow to
-separate from the document.
+contrast; menus, dialogs, and floating chips use `--shadow-popover` or
+`--shadow-float`, both neutral, offset downward, and under 20% opacity.
 
 ## Type
 
@@ -165,6 +165,15 @@ separate from the document.
   into `code/` remain explicit associations; the footer says **尚未建立关联**
   when no link exists and marks targets that are missing. No association is
   inferred.
+- **Region frames and connectors:** an optional **区域框** layer outlines each
+  current region and its linked code range with the region tone at a 4% tint,
+  a 1px border at 48%, and a 10px radius; the active pair deepens to 9% and a
+  full-tone border. Frames never carry page shadow, never cross the connector
+  rail, and their tabs and 10px corner handles are the only pointer targets.
+  Curves use the same tone and stay inside the 24px rail. Offscreen ends become
+  round edge hints; a mixed-tone group uses one neutral dot with a count
+  instead of picking an arbitrary colour. Stale pairs are dashed outlines
+  without a code frame or line.
 - **Coding Agent:** right panel, 320–420px wide when open; a fresh or reset
   layout starts with it closed. The Dockview tab
   carries the panel title; the internal control header shows only the configured
@@ -212,10 +221,11 @@ separate from the document.
 
 ## Motion
 
-Dockview supplies drag, resize, and tab transitions. The app adds no entrance
-animation; dropdown and drawer chevrons use a 140ms rotation. The Agent streaming
-caret is the one authored motion. All motion is removed under
-`prefers-reduced-motion`.
+Dockview supplies drag, resize, and tab transitions. Menus, dialogs, and their
+veils enter over 150ms with `--ease-out` or a plain fade; frame tint, connector
+activation, and control hovers transition over 160ms. There is no panel entrance
+animation. The Agent streaming caret is the one authored loop. All motion is
+removed under `prefers-reduced-motion`.
 
 ## Content rules
 
