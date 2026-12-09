@@ -1,5 +1,5 @@
 import { enableAutoUnmount, flushPromises, mount } from "@vue/test-utils";
-import { h, nextTick } from "vue";
+import { h, nextTick, reactive } from "vue";
 import { afterEach, expect, it, vi } from "vitest";
 import UnifiedWorkspace from "../UnifiedWorkspace.vue";
 import SourcePanel from "../../panels/SourcePanel.vue";
@@ -44,16 +44,60 @@ afterEach(() => localStorage.clear());
 
 const theoryPath = "theory/ddpm.md";
 
-function mountWorkspace() {
+const followRegions = [
+  { id: "reg_a", theory: { path: theoryPath }, label: "alpha" },
+  { id: "reg_b", theory: { path: theoryPath }, label: "beta" },
+];
+const followLinks = [
+  {
+    id: "lnk_a",
+    regionId: "reg_a",
+    muted: false,
+    code: { path: "code/a.py", start: 1, end: 1, snippet: "alpha" },
+  },
+  {
+    id: "lnk_b",
+    regionId: "reg_b",
+    muted: false,
+    code: { path: "code/b.py", start: 1, end: 1, snippet: "beta" },
+  },
+];
+
+interface WorkspaceFixture {
+  regions?: Array<Record<string, unknown>>;
+  links?: Array<Record<string, unknown>>;
+  files?: Record<string, string>;
+}
+
+function mountWorkspace(fixture: WorkspaceFixture = {}) {
+  const selectCode = vi.fn();
   const workspace = {
-    state: {
+    selectCode,
+    state: reactive({
       project: { root: "fixture" },
       theoryPath,
       selectedPath: "code/ddpm.py",
       file: { path: "code/ddpm.py", content: "first\nsecond" },
-      selectCode: vi.fn(),
-    },
+      selectCode,
+    }),
   };
+  const regions = fixture.regions ?? [
+    { id: "reg_a", theory: { path: theoryPath }, label: "前向过程" },
+  ];
+  const links = fixture.links ?? [
+    {
+      id: "lnk_a",
+      regionId: "reg_a",
+      muted: false,
+      code: { path: "code/ddpm.py", start: 1, end: 1, snippet: "first" },
+    },
+    {
+      id: "lnk_b",
+      regionId: "reg_a",
+      muted: false,
+      code: { path: "code/ddpm.py", start: 2, end: 2, snippet: "second" },
+    },
+  ];
   const wrapper = mount(UnifiedWorkspace, {
     attachTo: document.body,
     global: {
@@ -62,30 +106,24 @@ function mountWorkspace() {
         [WorkspaceKey]: workspace,
         [BridgeKey]: {
           mode: "ready",
-          loadTheoryLinks: async () => ({
-            file: {
-              regions: [{ id: "reg_a", theory: { path: theoryPath }, label: "前向过程" }],
-              links: [
-                {
-                  id: "lnk_a",
-                  regionId: "reg_a",
-                  muted: false,
-                  code: { path: "code/ddpm.py", start: 1, end: 1, snippet: "first" },
-                },
-                {
-                  id: "lnk_b",
-                  regionId: "reg_a",
-                  muted: false,
-                  code: { path: "code/ddpm.py", start: 2, end: 2, snippet: "second" },
-                },
-              ],
-            },
+          loadTheoryLinks: async () => ({ file: { regions, links } }),
+          readProjectFile: async (path: string) => ({
+            path,
+            content: fixture.files?.[path] ?? "first\nsecond",
           }),
         },
       },
     },
   });
   return { wrapper, workspace };
+}
+
+function mountFollowWorkspace(links = followLinks) {
+  return mountWorkspace({
+    regions: followRegions,
+    links,
+    files: { "code/a.py": "alpha\nrest", "code/b.py": "beta\nrest" },
+  });
 }
 
 function rects(wrapper: ReturnType<typeof mountWorkspace>["wrapper"]) {
@@ -102,6 +140,24 @@ function addRegion(theory: Element, top: number) {
   const mark = document.createElement("span");
   mark.className = "theory-region-mark";
   mark.dataset.regionId = "reg_a";
+  vi.spyOn(mark, "getBoundingClientRect").mockReturnValue(
+    new DOMRect(300, top, 150, 20),
+  );
+  theory.append(mark);
+  return mark;
+}
+
+function addSharedFormula(
+  theory: Element,
+  owners: string[],
+  tones: Record<string, number>,
+  top: number,
+) {
+  const mark = document.createElement("span");
+  mark.className = `theory-region-mark theory-formula-mark tone-${tones[owners[0]]}`;
+  mark.dataset.regionIds = JSON.stringify(owners);
+  mark.dataset.regionTones = JSON.stringify(tones);
+  mark.dataset.regionId = owners[0];
   vi.spyOn(mark, "getBoundingClientRect").mockReturnValue(
     new DOMRect(300, top, 150, 20),
   );
@@ -143,6 +199,134 @@ it("draws one line per code link and tracks theory and code scroll", async () =>
   mark.dispatchEvent(new Event("scroll", { bubbles: false }));
   await settle();
   expect(wrapper.findAll(".unified-connectors path")[0].attributes("d")).toContain("M 480 210 ");
+});
+
+it("maps a shared formula to every real owner link without fabricating a third", async () => {
+  source.lineTop = 100;
+  source.calls = [];
+  const { wrapper } = mountWorkspace({
+    regions: [
+      { id: "reg_a", theory: { path: theoryPath }, label: "alpha" },
+      { id: "reg_b", theory: { path: theoryPath }, label: "beta" },
+    ],
+    links: [
+      {
+        id: "lnk_a",
+        regionId: "reg_a",
+        muted: false,
+        code: { path: "code/ddpm.py", start: 1, end: 1, snippet: "first" },
+      },
+      {
+        id: "lnk_b",
+        regionId: "reg_b",
+        muted: false,
+        code: { path: "code/ddpm.py", start: 2, end: 2, snippet: "second" },
+      },
+    ],
+  });
+  await flushPromises();
+  const { theory } = rects(wrapper);
+  const mark = addSharedFormula(theory, ["reg_a", "reg_b"], { reg_a: 1, reg_b: 3 }, 100);
+  mark.dispatchEvent(new Event("scroll"));
+  await settle();
+
+  const paths = wrapper.findAll(".unified-connectors path");
+  expect(paths).toHaveLength(2);
+  const d = paths.map((path) => path.attributes("d") ?? "");
+  expect(d.every((value) => value.includes("M 480 110 "))).toBe(true);
+  expect(d.some((value) => value.includes("530 130"))).toBe(true);
+  expect(d.some((value) => value.includes("530 150"))).toBe(true);
+  expect(JSON.parse(mark.dataset.regionIds ?? "[]")).toEqual(["reg_a", "reg_b"]);
+
+  mark.dispatchEvent(new Event("pointerover", { bubbles: true }));
+  await nextTick();
+  expect(wrapper.findAll(".unified-connectors path.is-active")).toHaveLength(2);
+  theory.dispatchEvent(new Event("pointerleave"));
+  await nextTick();
+  expect(wrapper.findAll(".unified-connectors path.is-active")).toHaveLength(0);
+
+  mark.dataset.regionId = "reg_b";
+  mark.classList.remove("tone-1");
+  mark.classList.add("tone-3");
+  mark.dispatchEvent(new Event("scroll"));
+  await settle();
+  expect(wrapper.findAll(".unified-connectors path")).toHaveLength(2);
+
+  mark.dispatchEvent(new Event("pointerover", { bubbles: true }));
+  await nextTick();
+  expect(wrapper.findAll(".unified-connectors path.is-active")).toHaveLength(2);
+
+  theory.dispatchEvent(new Event("pointerleave"));
+  await nextTick();
+  expect(wrapper.findAll(".unified-connectors path.is-active")).toHaveLength(0);
+});
+
+it("follows the visible owner of a shared formula first", async () => {
+  const { wrapper, workspace } = mountFollowWorkspace();
+  await flushPromises();
+  const { theory } = rects(wrapper);
+  addSharedFormula(theory, ["reg_a", "reg_b"], { reg_a: 1, reg_b: 2 }, 200);
+
+  theory.dispatchEvent(new Event("scroll"));
+  await settle();
+
+  expect(workspace.selectCode).toHaveBeenLastCalledWith("code/a.py");
+});
+
+it("follows the newly visible owner after the shared formula switches", async () => {
+  const { wrapper, workspace } = mountFollowWorkspace();
+  await flushPromises();
+  const { theory } = rects(wrapper);
+  const mark = addSharedFormula(theory, ["reg_a", "reg_b"], { reg_a: 1, reg_b: 2 }, 200);
+
+  theory.dispatchEvent(new Event("scroll"));
+  await settle();
+  expect(workspace.selectCode).toHaveBeenLastCalledWith("code/a.py");
+
+  workspace.selectCode.mockClear();
+  mark.dataset.regionId = "reg_b";
+  mark.classList.remove("tone-1");
+  mark.classList.add("tone-2");
+  mark.dispatchEvent(new Event("scroll"));
+  await settle();
+
+  workspace.state.selectedPath = "code/reset.py";
+  await nextTick();
+  workspace.selectCode.mockClear();
+  theory.dispatchEvent(new Event("scroll"));
+  await settle();
+
+  expect(workspace.selectCode).toHaveBeenLastCalledWith("code/b.py");
+});
+
+it("follows the other owner when the visible owner's link is muted", async () => {
+  const links = followLinks.map((link) =>
+    link.regionId === "reg_a" ? { ...link, muted: true } : link,
+  );
+  const { wrapper, workspace } = mountFollowWorkspace(links);
+  await flushPromises();
+  const { theory } = rects(wrapper);
+  addSharedFormula(theory, ["reg_a", "reg_b"], { reg_a: 1, reg_b: 2 }, 200);
+
+  theory.dispatchEvent(new Event("scroll"));
+  await settle();
+
+  expect(workspace.selectCode).toHaveBeenLastCalledWith("code/b.py");
+  expect(workspace.selectCode).not.toHaveBeenCalledWith("code/a.py");
+});
+
+it("follows the second owner when only that owner is linked", async () => {
+  const links = followLinks.filter((link) => link.regionId === "reg_b");
+  const { wrapper, workspace } = mountFollowWorkspace(links);
+  await flushPromises();
+  const { theory } = rects(wrapper);
+  addSharedFormula(theory, ["reg_a", "reg_b"], { reg_a: 1, reg_b: 2 }, 200);
+
+  theory.dispatchEvent(new Event("scroll"));
+  await settle();
+
+  expect(workspace.selectCode).toHaveBeenLastCalledWith("code/b.py");
+  expect(workspace.selectCode).not.toHaveBeenCalledWith("code/a.py");
 });
 
 it("hides the line and offers a located edge hint when the region is offscreen", async () => {

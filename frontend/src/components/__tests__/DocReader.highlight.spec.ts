@@ -70,6 +70,90 @@ describe("DocReader region highlights", () => {
     expect(wrapper.find(".katex").exists()).toBe(true);
   });
 
+  it("selects each owner of a shared formula with its own identity and tone", async () => {
+    const rendered = katex.renderToString("x^2", {
+      displayMode: true,
+      throwOnError: false,
+      strict: "ignore",
+    });
+    const wrapper = mount(DocReader, {
+      props: {
+        html: `<article><div class="math-block">${rendered}</div></article>`,
+        regions: [
+          {
+            id: "alpha",
+            tone: 0,
+            start: quote("x2"),
+            end: quote("x2"),
+          },
+          {
+            id: "beta",
+            tone: 2,
+            start: quote("x2"),
+            end: quote("x2"),
+          },
+        ],
+      },
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(wrapper.findAll(".katex.theory-formula-mark")).toHaveLength(1);
+    expect(wrapper.findAll(".katex .theory-region-mark")).toHaveLength(0);
+    const formula = wrapper.find(".katex");
+    const reader = wrapper.vm as unknown as {
+      setSelectedRegion(id: string | null): void;
+    };
+
+    reader.setSelectedRegion("alpha");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(formula.classes()).toContain("is-selected");
+    expect(formula.attributes("data-region-id")).toBe("alpha");
+    expect(formula.classes()).toContain("tone-0");
+
+    reader.setSelectedRegion("beta");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(formula.classes()).toContain("is-selected");
+    expect(formula.attributes("data-region-id")).toBe("beta");
+    expect(formula.classes()).toContain("tone-2");
+    expect(formula.classes()).not.toContain("tone-0");
+    expect(wrapper.findAll(".katex .theory-region-mark")).toHaveLength(0);
+  });
+
+  it("keeps the second owner's formula mark after the first owner is removed", async () => {
+    const rendered = katex.renderToString("x^2", {
+      displayMode: true,
+      throwOnError: false,
+      strict: "ignore",
+    });
+    const alpha = {
+      id: "alpha",
+      tone: 0,
+      start: quote("x2"),
+      end: quote("x2"),
+    };
+    const beta = {
+      id: "beta",
+      tone: 2,
+      start: quote("Before x2 after"),
+      end: quote("Before x2 after"),
+    };
+    const wrapper = mount(DocReader, {
+      props: {
+        html: `<article><p>Before <span class="math-inline">${rendered}</span> after</p></article>`,
+        regions: [alpha, beta],
+      },
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(wrapper.findAll(".theory-region-mark[data-region-id=\"beta\"]").length).toBeGreaterThan(0);
+    expect(wrapper.find(".katex").attributes("data-region-id")).toBe("alpha");
+
+    await wrapper.setProps({ regions: [beta] });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const formula = wrapper.find(".katex");
+    expect(formula.classes()).toContain("theory-formula-mark");
+    expect(formula.attributes("data-region-id")).toBe("beta");
+    expect(formula.classes()).toContain("tone-2");
+  });
+
   it("scrolls a display formula quote to its math block", async () => {
     const rendered = katex.renderToString("x^2", {
       displayMode: true,
