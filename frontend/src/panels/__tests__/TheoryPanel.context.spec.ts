@@ -141,8 +141,9 @@ function mountPanel(options: MountOptions = {}) {
 function setupOf(wrapper: VueWrapper) {
   return (wrapper.vm.$ as unknown as { setupState: {
     regionFormOpen: boolean;
-    regionForm: { label: string };
+    regionForm: { label: string; summary: string };
     regionDraft: { quote: { text: string } } | null;
+    regionEditingId: string | null;
     regionPickOpen: boolean;
     pendingDelete: string | null;
     undoStack: unknown[];
@@ -219,6 +220,12 @@ function labels(): string[] {
   );
 }
 
+function submenuLabels(): string[] {
+  return [...document.querySelectorAll<HTMLElement>("[data-context-subaction]")].map(
+    (item) => item.querySelector(".context-menu-label")?.textContent ?? "",
+  );
+}
+
 async function openContextMenu(element: HTMLElement) {
   element.dispatchEvent(new MouseEvent("contextmenu", {
     bubbles: true,
@@ -269,7 +276,7 @@ it("opens the selection menu without clearing the selection and disables linking
   const target = selectText(wrapper, ".doc-markdown", "target passage");
   await openContextMenu(target);
 
-  expect(labels()).toEqual(["复制", "建区域", "关联代码"]);
+  expect(labels()).toEqual(["复制选区", "创建理论区域", "关联代码", "查找对应实现", "添加笔记"]);
   expect(window.getSelection()?.toString()).toBe("target passage");
   const linkCode = itemByLabel("关联代码");
   expect(linkCode.getAttribute("aria-disabled")).toBe("true");
@@ -277,7 +284,7 @@ it("opens the selection menu without clearing the selection and disables linking
     document.getElementById(linkCode.getAttribute("aria-describedby") ?? "")?.textContent,
   ).toContain("先在源码中选择一段代码");
 
-  itemByLabel("复制").click();
+  itemByLabel("复制选区").click();
   await settle();
   expect(bridge.copyText).toHaveBeenCalledWith("target passage");
   expect(document.querySelector('[role="menu"]')).toBeNull();
@@ -288,7 +295,7 @@ it("creates a region from the selection menu with the existing inline card", asy
   await settle();
   const target = selectText(wrapper, ".doc-markdown", "target passage");
   await openContextMenu(target);
-  itemByLabel("建区域").click();
+  itemByLabel("创建理论区域").click();
   await settle();
 
   const setup = setupOf(wrapper);
@@ -316,7 +323,7 @@ it("opens the selection menu from a PDF text-layer selection", async () => {
   await settle();
   const target = selectText(wrapper, ".pdf-pages", "PDF target passage");
   await openContextMenu(target);
-  expect(labels()).toEqual(["复制", "建区域", "关联代码"]);
+  expect(labels()).toEqual(["复制选区", "创建理论区域", "关联代码", "查找对应实现", "添加笔记"]);
 });
 
 it("opens the selection menu with Shift+F10 and restores focus on Escape", async () => {
@@ -355,7 +362,7 @@ it("copies LaTeX only for a complete formula selection", async () => {
   selection?.addRange(range);
   Object.defineProperty(range, "getBoundingClientRect", { value: () => new DOMRect(40, 50, 120, 20) });
   await openContextMenu(math as HTMLElement);
-  itemByLabel("复制公式 LaTeX").click();
+  itemByLabel("复制 LaTeX").click();
   await settle();
   expect(bridge.copyText).toHaveBeenCalledWith("x^2 + y^2");
 });
@@ -444,23 +451,45 @@ it("preserves the read error when a conflict refresh fails", async () => {
   expect(changed).not.toHaveBeenCalled();
 });
 
-it("opens the linked code from 打开关联代码", async () => {
+it("opens the linked code from 定位关联代码", async () => {
   const { wrapper, navigation } = mountPanel({ view: makeView({ region: true, muted: false }) });
   await settle();
   const target = selectText(wrapper, ".doc-markdown", "Theory");
   await openContextMenu(target);
-  itemByLabel("打开关联代码").click();
+  itemByLabel("定位关联代码").click();
   await settle();
   expect(navigation.openCode).toHaveBeenCalledWith("code/a.py");
 });
 
-it("shows existing association actions and sends exact selection context to a configured Agent", async () => {
+it("shows grouped association actions and sends exact selection context to a configured Agent", async () => {
   const { wrapper, agent } = mountPanel({ view: makeView({ region: true, muted: false }), agent: true });
   await settle();
   const target = selectText(wrapper, ".doc-markdown", "Theory");
   await openContextMenu(target);
-  expect(labels()).toEqual(["复制", "打开关联代码", "编辑关联", "建区域", "关联代码", "AI 解读与代码对照", "发送至 Agent"]);
-  itemByLabel("AI 解读与代码对照").click();
+  expect(labels()).toEqual([
+    "复制选区",
+    "创建理论区域",
+    "关联代码",
+    "查找对应实现",
+    "编辑区域",
+    "拆分区域",
+    "定位关联代码",
+    "编辑关联",
+    "解除关联",
+    "AI 解读",
+    "发送至 Agent",
+    "添加笔记",
+  ]);
+  itemByLabel("AI 解读").click();
+  await settle();
+  expect(submenuLabels()).toEqual([
+    "解释理论",
+    "推导公式",
+    "解释符号与变量",
+    "生成伪代码",
+    "对照代码实现",
+  ]);
+  itemByLabel("解释理论").click();
   await settle();
   expect(agent.send).toHaveBeenCalledOnce();
   expect(agent.state.prompt).toContain("Theory");
@@ -473,7 +502,9 @@ it("opens Agent settings instead of sending when the Agent is unconfigured", asy
   await settle();
   const target = selectText(wrapper, ".doc-markdown", "target passage");
   await openContextMenu(target);
-  itemByLabel("AI 解读与代码对照").click();
+  itemByLabel("AI 解读").click();
+  await settle();
+  itemByLabel("解释理论").click();
   await settle();
   expect(agent.openSettings).toHaveBeenCalledOnce();
   expect(agent.send).not.toHaveBeenCalled();
@@ -633,7 +664,90 @@ it("asks before widening a short selection to the whole document", async () => {
 
   expect(agent.send).not.toHaveBeenCalled();
   expect(wrapper.text()).toContain("当前选区只有 14 字");
-  expect(wrapper.text()).toContain("清除选区后明确对整篇文档分区");
+  expect(wrapper.text()).toContain("明确对整篇文档分区");
+});
+
+it("offers explicit whole-document and selection scopes from the AI partition submenu", async () => {
+  const { wrapper, agent } = mountPanel({ agent: true });
+  await settle();
+  const more = wrapper.findAll(".doc-path-row button")
+    .find((button) => button.text().trim() === "更多")!;
+  await more.trigger("click");
+  await settle();
+  itemByLabel("AI 分区").click();
+  await settle();
+
+  expect(submenuLabels()).toEqual(["整篇文档", "仅当前选段"]);
+  const selection = itemByLabel("仅当前选段");
+  expect(selection.getAttribute("aria-disabled")).toBe("true");
+  expect(
+    document.getElementById(selection.getAttribute("aria-describedby") ?? "")?.textContent,
+  ).toContain("先在正文中选择一段文字");
+
+  const reply = JSON.stringify({
+    regions: [
+      {
+        quote: "The target passage",
+        end_quote: "is selected.",
+        kind: "definition",
+        label: "目标段",
+        summary: "",
+      },
+    ],
+  });
+  agent.send.mockImplementationOnce(async (options: { partition: (text: string) => number }) => {
+    options.partition(`\`\`\`json\n${reply}\n\`\`\``);
+  });
+  itemByLabel("整篇文档").click();
+  await settle();
+
+  expect(agent.send).toHaveBeenCalledTimes(1);
+  expect(agent.state.prompt).toContain("只使用三引号内的文字");
+  expect(agent.state.prompt).not.toContain("本次只分区选段");
+  expect(setupOf(wrapper).partitionScope).toBe("整篇文档");
+});
+
+it("adds a note through the existing region summary form", async () => {
+  const { wrapper } = mountPanel({ view: makeView({ region: true }) });
+  await settle();
+  const target = selectText(wrapper, ".doc-markdown", "Theory");
+  await openContextMenu(target);
+  itemByLabel("添加笔记").click();
+  await settle();
+
+  const setup = setupOf(wrapper);
+  expect(setup.regionFormOpen).toBe(true);
+  expect(setup.regionEditingId).toBe("reg_a");
+  expect(setup.regionForm.label).toBe("Theory");
+});
+
+it("requires confirmation before removing the selected region link", async () => {
+  const { wrapper, bridge } = mountPanel({ view: makeView({ region: true, muted: false }) });
+  await settle();
+  const target = selectText(wrapper, ".doc-markdown", "Theory");
+  await openContextMenu(target);
+  itemByLabel("解除关联").click();
+  await settle();
+  expect(setupOf(wrapper).pendingDelete).toBe("lnk_a");
+  expect(bridge.saveTheoryLinks).not.toHaveBeenCalled();
+
+  selectText(wrapper, ".doc-markdown", "Theory");
+  await openContextMenu(target);
+  itemByLabel("确认解除关联").click();
+  await settle();
+  expect(bridge.saveTheoryLinks).toHaveBeenCalledTimes(1);
+  expect((bridge.saveTheoryLinks.mock.calls[0][0] as { links: TheoryLink[] }).links).toHaveLength(0);
+});
+
+it("routes 查找对应实现 through the local candidate search for the region", async () => {
+  const { wrapper } = mountPanel({ view: makeView({ region: true }) });
+  await settle();
+  const target = selectText(wrapper, ".doc-markdown", "Theory");
+  await openContextMenu(target);
+  itemByLabel("查找对应实现").click();
+  await settle();
+
+  expect(setupOf(wrapper).linkNotice).toContain("算法索引尚未就绪");
 });
 
 it("shows the scope of accepted partition drafts in the existing draft strip", async () => {

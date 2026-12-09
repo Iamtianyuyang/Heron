@@ -174,6 +174,15 @@ contrast; menus, dialogs, and floating chips use `--shadow-popover` or
   round edge hints; a mixed-tone group uses one neutral dot with a count
   instead of picking an arbitrary colour. Stale pairs are dashed outlines
   without a code frame or line.
+- **Selection menus:** theory and code selections open one shared grouped
+  context menu (copy, association, AI, note) with the same 322px column,
+  hairline separators, and 28px rows as other menus. AI actions and multi-link
+  unlinking open a one-level submenu that flips at the viewport edge instead of
+  clipping; hover opens after a short delay, and ArrowRight/ArrowLeft plus
+  Enter/Space operate it from the keyboard. Disabled rows name their reason.
+  The menu never writes on its own: link and note actions reuse the existing
+  review and editing flows, and AI actions fill a read-only prompt or Agent
+  draft.
 - **Coding Agent:** right panel, 320–420px wide when open; a fresh or reset
   layout starts with it closed. The Dockview tab
   carries the panel title; the internal control header shows only the configured

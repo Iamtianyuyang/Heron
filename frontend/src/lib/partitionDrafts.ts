@@ -148,6 +148,9 @@ export function parsePartitionDrafts(
 
 export const PARTITION_SELECTION_MIN = 200;
 
+/** Explicit scope chosen from the AI partition submenu. */
+export type PartitionMode = "auto" | "document" | "selection";
+
 export interface PartitionSource {
   /** The exact text sent to the agent and used to validate returned quotes. */
   text: string;
@@ -161,17 +164,39 @@ export interface PartitionSource {
 }
 
 /**
- * Resolve one effective partition input. A substantial selection is scoped;
- * no selection means the whole document. A short non-empty selection is
- * returned as `shortSelection` so the caller can ask for an explicit choice
- * instead of silently widening the request. All inputs share the same limit.
+ * Resolve one effective partition input. The default `auto` mode scopes a
+ * substantial selection; no selection means the whole document; a short
+ * non-empty selection is returned as `shortSelection` so the caller can ask for
+ * an explicit choice instead of silently widening the request. `document` and
+ * `selection` are the explicit submenu choices and never fall back to the other
+ * scope. All inputs share the same limit.
  */
 export function partitionSource(input: {
   selection?: string | null;
   document: string;
+  mode?: PartitionMode;
 }): PartitionSource {
   const selection = input.selection?.trim() ?? "";
   const document = input.document.trim();
+  const mode = input.mode ?? "auto";
+  if (mode === "document") {
+    return {
+      text: document.slice(0, MAX_PARTITION_DOCUMENT),
+      scoped: false,
+      truncated: document.length > MAX_PARTITION_DOCUMENT,
+      shortSelection: false,
+      originalLength: document.length,
+    };
+  }
+  if (mode === "selection") {
+    return {
+      text: selection.slice(0, MAX_PARTITION_DOCUMENT),
+      scoped: true,
+      truncated: selection.length > MAX_PARTITION_DOCUMENT,
+      shortSelection: selection.length < PARTITION_SELECTION_MIN,
+      originalLength: selection.length,
+    };
+  }
   const shortSelection = selection.length > 0 && selection.length < PARTITION_SELECTION_MIN;
   const raw = shortSelection ? selection : selection || document;
   return {

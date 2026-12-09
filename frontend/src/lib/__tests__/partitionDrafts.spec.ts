@@ -145,6 +145,32 @@ describe("partitionSource", () => {
     expect(partitionSource({ document: `${exact}x` }).text).toHaveLength(60000);
   });
 
+  it("uses the whole document when the document scope is explicit", () => {
+    const selection = "x".repeat(PARTITION_SELECTION_MIN);
+    const source = partitionSource({ selection, document: "whole doc", mode: "document" });
+    expect(source).toEqual({
+      text: "whole doc",
+      scoped: false,
+      truncated: false,
+      shortSelection: false,
+      originalLength: 9,
+    });
+  });
+
+  it("keeps an explicit selection scope even below the auto minimum", () => {
+    const source = partitionSource({ selection: "short selected text", document: "whole doc", mode: "selection" });
+    expect(source).toEqual({
+      text: "short selected text",
+      scoped: true,
+      truncated: false,
+      shortSelection: true,
+      originalLength: 19,
+    });
+    expect(
+      partitionSource({ selection: "", document: "whole doc", mode: "selection" }),
+    ).toMatchObject({ text: "", scoped: true, shortSelection: true, originalLength: 0 });
+  });
+
   it("uses the truncated text for prompt and quote validation", () => {
     const source = partitionSource({ document: `inside ${"x".repeat(60000)} outside` });
     const prompt = buildPartitionRequest({

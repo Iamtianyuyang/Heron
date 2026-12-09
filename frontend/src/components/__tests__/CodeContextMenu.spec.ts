@@ -1,6 +1,6 @@
-import { mount } from "@vue/test-utils";
+import { enableAutoUnmount, mount } from "@vue/test-utils";
 import { nextTick } from "vue";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import CodeContextMenu from "../CodeContextMenu.vue";
 import { codeAnchorFromSelection } from "../../lib/codeAnchors";
 import { BridgeKey } from "../../lib/bridge";
@@ -8,6 +8,12 @@ import { AgentSessionKey } from "../../composables/useAgentSession";
 import { WorkspaceKey } from "../../composables/useWorkspace";
 import { THEORY_REGISTRY_SAVE, type RegistrySaveRequest } from "../../lib/theoryRegistrySave";
 import type { CodeAnchor, TheoryRegion } from "../../lib/types";
+
+enableAutoUnmount(afterEach);
+
+afterEach(() => {
+  document.body.innerHTML = "";
+});
 
 vi.mock("../../lib/codeAnchors", async importOriginal => {
   const actual = await importOriginal<typeof import("../../lib/codeAnchors")>();
@@ -38,6 +44,16 @@ function setup(overrides: { content?: string; selection?: import("../../lib/type
   return { wrapper, workspace, agent, copyText, loadTheoryLinks, bridge };
 }
 
+function menuButton(label: string): HTMLButtonElement {
+  const button = [...document.querySelectorAll<HTMLButtonElement>(".context-menu button")].find(
+    item => item.querySelector(".context-menu-label")?.textContent === label,
+  );
+  if (!button) {
+    throw new Error(`menu button not found: ${label}`);
+  }
+  return button;
+}
+
 it("opens a dynamic code selection menu with search, comparison and handoff", async () => {
   const { wrapper, copyText } = setup();
   (wrapper.vm as unknown as { open: (position: { x: number; y: number }) => void }).open({ x: 50, y: 50 });
@@ -46,7 +62,7 @@ it("opens a dynamic code selection menu with search, comparison and handoff", as
   expect(text).toContain("复制代码");
   expect(text).toContain("复制代码与位置");
   expect(text).toContain("关联理论 / 检索候选");
-  expect(text).toContain("AI 解读与理论对照");
+  expect(text).toContain("AI 解读");
   expect(text).toContain("发送至 Agent");
   const copy = [...document.querySelectorAll<HTMLButtonElement>(".context-menu button")].find(button => button.textContent === "复制代码与位置")!;
   copy.click();
@@ -456,6 +472,68 @@ it("searches saved real regions with visible evidence and can create a link", as
   expect((save.mock.calls[0][0] as CustomEvent).detail.file.links[1].code.hash).toMatch(/^sha256:[0-9a-f]{64}$/);
   window.removeEventListener(THEORY_REGISTRY_SAVE, save);
   wrapper.unmount();
+});
+
+it("opens the AI submenu and sends the chosen intent with the exact code context", async () => {
+  const { wrapper, agent } = setup();
+  (wrapper.vm as unknown as { open: (position: { x: number; y: number }) => void }).open({ x: 50, y: 50 });
+  await nextTick();
+
+  menuButton("AI 解读").click();
+  await nextTick();
+  const submenuLabels = [...document.querySelectorAll<HTMLElement>("[data-context-subaction] .context-menu-label")]
+    .map(label => label.textContent);
+  expect(submenuLabels).toEqual([
+    "解释代码",
+    "还原数学公式",
+    "分析算法流程",
+    "时间与空间复杂度",
+    "检查理论与实现是否一致",
+  ]);
+
+  menuButton("还原数学公式").click();
+  await nextTick();
+  expect(agent.send).toHaveBeenCalledOnce();
+  expect(agent.state.prompt).toContain("还原对应的数学公式");
+  expect(agent.state.prompt).toContain("code/train.py");
+  expect(agent.state.prompt).toContain("def cosine_schedule");
+  expect(document.querySelector('[role="menu"]')).toBeNull();
+});
+
+it("adds a note through the existing link editor", async () => {
+  const { wrapper } = setup();
+  (wrapper.vm as unknown as { open: (position: { x: number; y: number }) => void }).open({ x: 50, y: 50 });
+  await nextTick();
+
+  menuButton("编辑笔记").click();
+  await nextTick();
+
+  expect(wrapper.find(".source-link-editor").exists()).toBe(true);
+  expect((wrapper.get(".source-link-editor textarea").element as HTMLTextAreaElement).value).toBe("原始说明");
+});
+
+it("arms deletion in the editor before removing the selected link", async () => {
+  const { wrapper } = setup();
+  const save = vi.fn((event: Event) => {
+    const detail = (event as CustomEvent<{ handled: boolean; resolve: (ok: boolean) => void }>).detail;
+    detail.handled = true;
+    detail.resolve(true);
+  });
+  window.addEventListener(THEORY_REGISTRY_SAVE, save);
+  try {
+    (wrapper.vm as unknown as { open: (position: { x: number; y: number }) => void }).open({ x: 50, y: 50 });
+    await nextTick();
+    menuButton("解除关联").click();
+    await nextTick();
+
+    const danger = wrapper.get(".source-link-editor .danger-button");
+    expect(danger.text()).toBe("确认解除关联");
+    await danger.trigger("click");
+    await vi.waitFor(() => expect(save).toHaveBeenCalledOnce());
+    expect((save.mock.calls[0][0] as CustomEvent).detail.file.links).toHaveLength(0);
+  } finally {
+    window.removeEventListener(THEORY_REGISTRY_SAVE, save);
+  }
 });
 
 describe("selection columns", () => {

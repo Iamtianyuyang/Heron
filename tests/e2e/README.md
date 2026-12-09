@@ -243,6 +243,24 @@ or connector segment; and frames plus connector remain at 960. It writes
 screenshots and `region-frames.json` to `HERON_E2E_SHOTS` and fails on any
 console error.
 
+To verify issue #5's grouped selection menus and their submenus, run the same
+kind of isolated instance:
+
+```powershell
+$env:HERON_E2E_ISOLATED = '1'
+$env:CDP_URL = 'http://127.0.0.1:9224'
+$env:HERON_E2E_SHOTS = 'tmp/dev/issue5-shots'
+node tests/e2e/run.mjs tests/e2e/issue5-menus.mjs
+```
+
+The scenario seeds the shared DDPM region/link fixture, opens `code/ddpm.py`
+and `theory/ddpm.md`, and drives both selection menus with Shift+F10. It
+requires the exact grouped labels at 1440, the five theory and five code AI
+intents inside their submenus, the note action opening the region summary form,
+the AI partition scope submenu with the short-selection disabled reason, and
+both the root menu and submenu inside a 960×760 viewport. It writes screenshots
+plus `issue5-menus.json` to `HERON_E2E_SHOTS` and fails on any console error.
+
 `tests/e2e/capture-workspace.mjs` records the start screen and the split
 workspace at 1440 and 960 for visual review. It uses the same isolated instance
 and writes `<prefix>-start/workspace/regions/links-<width>.png` under

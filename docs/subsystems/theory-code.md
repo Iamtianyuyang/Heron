@@ -2,9 +2,10 @@
 
 > Status: schema, project storage, quote resolution, manual region/link creation,
 > region strip, code-chip navigation, manual review of stale associations,
-> whole-formula highlighting, text-PDF reading with selection anchors, and the
-> split layout with theory-to-code connector lines and bidirectional selection
-> menus are implemented (2026-12-01). Code symbol resolution is still planned.
+> whole-formula highlighting, text-PDF reading with selection anchors, the
+> split layout with theory-to-code connector lines, and grouped bidirectional
+> selection menus with AI intent and partition-scope submenus are implemented
+> (2026-12-10). Code symbol resolution is still planned.
 
 ## Responsibilities
 
@@ -324,40 +325,53 @@ code chips changed from 7 to 8 段关联 while the footer showed 1 处代码 und
 Enter selected 前向加噪与终点近似 with the same persisted link and notice.
 
 Right-clicking a selection in a Markdown or PDF text layer opens a shared
-context menu with 复制, 建区域, and 关联代码. The selected range stays active
-while the menu has focus. 建区域 reuses the inline region card and its prefilled
-quote; 关联代码 reuses the code-first region picker and is disabled with an
-explanation until code is selected. Right-clicking an association row in the
-overview review tab or the document review drawer offers 打开代码, 打开复核,
-忽略/恢复提醒, and 删除. Delete writes nothing on the first choice: it sets the
-existing pending-delete state, and only the subsequent 确认删除 removes the link.
+context menu grouped by purpose. Copy actions come first: 复制选区, plus
+复制 LaTeX only when the whole selection belongs to one rendered inline or
+display formula and KaTeX retains its original TeX annotation; partial formulas
+and ordinary prose never produce guessed source. The association group offers
+创建理论区域, 关联代码, and 查找对应实现. A selection inside a saved region adds
+编辑区域 and 拆分区域; when the region has links it adds 定位关联代码 (opens the
+linked code at its resolved line), 编辑关联 (reuses the review drawer; several
+links read 管理 N 条关联), and 解除关联 (direct with one link, a per-link submenu
+labeled with the code path and line range when several, and 确认解除关联 when the
+link is already pending deletion). The AI group holds an AI 解读 submenu
+(解释理论, 推导公式, 解释符号与变量, 生成伪代码, 对照代码实现) and 发送至 Agent,
+which only fills the prompt and explicitly leaves it unsent. 添加笔记 opens the
+region card focused on its summary field and is disabled with a named reason
+when the selection has no region. The selected range stays active while the menu
+has focus. 创建理论区域 reuses the inline region card and its prefilled quote;
+关联代码 reuses the code-first region picker and is disabled with an explanation
+until code is selected. Right-clicking an association row in the overview review
+tab or the document review drawer offers 打开代码, 打开复核, 忽略/恢复提醒, and
+删除. Delete writes nothing on the first choice: it sets the existing
+pending-delete state, and only the subsequent 确认删除 removes the link.
 Shift+F10 and the Menu key open the same menus for a focused row or selection;
 Escape, arrows, viewport clamping, and focus restoration come from the shared
 [ContextMenu](../../frontend/src/components/ContextMenu.vue).
 
-The theory selection menu also exposes 复制公式 LaTeX only when the whole
-selection belongs to one rendered inline or display formula and KaTeX retains
-its original TeX annotation. Partial formulas and ordinary prose never produce
-guessed source. A selection inside a saved region adds 打开关联代码 and
-编辑关联; 打开关联代码 opens the linked code at its resolved line, while
-编辑关联 reuses the review drawer. The theory action is labeled
-AI 解读与代码对照: it sends the selected quote and existing code context, while
-发送至 Agent only fills the prompt and explicitly leaves it unsent. An
-unconfigured session opens settings instead of sending, a running session is
-not interrupted, and failures remain visible. Creating a link from the theory
-menu freezes the code selection, project root, and registry generation before
-opening the region picker; changing any of them before confirmation leaves the
-registry untouched and reports that nothing was saved.
+An AI intent sends the selected quote and the existing code context with a
+task-specific instruction (explain, derive, symbols, pseudocode, or compare);
+the reply stays read-only, never creates or edits associations, and must mark
+uncertainty. An unconfigured session opens settings instead of sending, a
+running session is not interrupted, and failures remain visible. Creating a
+link from the theory menu freezes the code selection, project root, and registry
+generation before opening the region picker; changing any of them before
+confirmation leaves the registry untouched and reports that nothing was saved.
 
 The read-only code editor keeps Monaco's native menu for an empty selection and
 intercepts only a non-empty right-click, Shift+F10, or the ContextMenu key for
 the shared keyboard [ContextMenu](../../frontend/src/components/ContextMenu.vue).
 The code selection menu copies code alone or code with its project-relative
-path and line range, locates an intersecting resolved theory link, and edits
-or deletes it after confirmation. Cancelling edit/delete writes nothing.
-关联理论 / 检索候选 can link a manually chosen saved region, preserve the code
-selection while the user creates a new theory region, or offer local candidates.
-The code-side AI action is labeled AI 解读与理论对照.
+path and line range; locates an intersecting resolved theory link
+(定位对应理论); edits it (编辑关联); or deletes it after confirmation
+(解除关联). Cancelling edit/delete writes nothing. 关联理论 / 检索候选 links a
+manually chosen saved region, preserves the code selection while the user
+creates a new theory region, or offers local candidates. Its AI 解读 submenu
+offers 解释代码, 还原数学公式, 分析算法流程, 时间与空间复杂度, and
+检查理论与实现是否一致; each sends the selected code plus linked theory context
+under the same read-only rules, and 发送至 Agent fills the prompt without
+sending it. 添加笔记 opens the intersecting link's editor focused on its note
+and is disabled with a named reason when the selection has no link.
 [CodeContextMenu.vue](../../frontend/src/components/CodeContextMenu.vue) sends
 registry changes to [TheoryPanel.vue](../../frontend/src/panels/TheoryPanel.vue)
 through the typed `heron:theory-registry-save` request, so code-side changes
@@ -394,6 +408,17 @@ the link if either changed.
 Monaco retains its generation-guarded 复制代码位置 keyboard action and Ctrl+C.
 The original editor integration is in [SourceEditor.vue](../../frontend/src/components/SourceEditor.vue)
 and [SourcePanel.vue](../../frontend/src/panels/SourcePanel.vue).
+
+Both selection menus support one level of nested actions. A row with children
+shows a chevron and reports `aria-haspopup="menu"` plus its expanded state. Its
+submenu renders as a sibling fixed-position menu teleported to the document
+body, so the root menu's own scroll area cannot clip it; it opens to the right,
+flips left at the viewport edge, and keeps 8px margins. Hover opens after 120ms
+and leaves a 180ms grace period, while ArrowRight, Enter, or Space opens it and
+ArrowLeft, Escape, or Tab returns to the parent row. Arrow keys, Home, End,
+Enter, and Space traverse items; disabled rows expose their reason through
+`aria-describedby`. The root menu keeps its single 322px column and item styling,
+so a submenu reads as the same surface, not a second dialog.
 
 ## Merging regions
 
@@ -982,11 +1007,17 @@ document is an explicit option.
 
 - **Partition** (`AI 分区` in the document header) sends the document's rendered
   text, not the Markdown source, because anchors resolve against rendered text.
-  A selection of at least 200 characters scopes the request to that passage
-  (`partitionSource`); a shorter selection does not silently widen to the whole
-  document. It shows a notice asking the user to enlarge the selection, or to
-  clear it and ask again for explicit whole-document partitioning. With no
-  selection the scope is the whole document. The request supplies at most
+  It opens a scope submenu: 整篇文档 ignores any selection, while 仅当前选段
+  scopes the request to the selection even below the auto minimum and is
+  disabled with the real character count when the selection is shorter than
+  `PARTITION_SELECTION_MIN` (200) or empty. The chosen scope is carried into the
+  notice and the captured draft boundaries. The implicit auto path
+  (`partitionSource`, modes `auto`, `document`, and `selection`) treats a
+  selection of at least 200 characters as the passage scope and does not
+  silently widen a shorter selection: it shows a notice asking the user to
+  enlarge the selection, or to clear it and ask again for explicit
+  whole-document partitioning. With no selection the scope is the whole
+  document. The request supplies at most
   `MAX_PARTITION_DOCUMENT` (60000) characters, the prompt states when the text
   was truncated, and the draft footer names the accepted scope (`整篇文档`,
   `仅当前选段`, or `仅文档前 N 字符`). Structurally valid drafts remain
