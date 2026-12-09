@@ -823,31 +823,37 @@ watch(
 
 .explorer-toolbar {
   flex: none;
-  height: 32px;
+  height: 36px;
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 0 8px;
+  gap: 7px;
+  padding: 0 10px;
   border-bottom: 1px solid var(--line);
+  background: var(--app-bg);
 }
 
 .explorer-search {
   min-width: 0;
   flex: 1;
-  height: 26px;
+  height: 28px;
   display: flex;
   align-items: center;
-  gap: 5px;
-  padding: 0 6px;
-  border: 1px solid var(--line);
-  border-radius: 5px;
-  background: var(--canvas);
+  gap: 6px;
+  padding: 0 8px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: var(--shell);
   color: var(--faint);
+}
+
+.explorer-search:hover {
+  background: var(--shell-strong);
 }
 
 .explorer-search:focus-within {
   border-color: var(--accent-line);
-  box-shadow: 0 0 0 2px rgba(8, 70, 109, 0.06);
+  background: var(--canvas);
+  box-shadow: 0 0 0 3px rgb(8 70 109 / 6%);
 }
 
 .explorer-search input {
@@ -857,7 +863,7 @@ watch(
   outline: none;
   background: transparent;
   color: var(--body);
-  font-size: 12px;
+  font-size: 12.5px;
 }
 
 .explorer-search input::placeholder {
@@ -908,25 +914,26 @@ watch(
   flex: 1;
   min-height: 0;
   overflow: auto;
-  padding: 4px 0 8px;
+  padding: 6px 0 10px;
 }
 
 .explorer-row {
   width: 100%;
-  height: 26px;
+  height: 28px;
   display: flex;
   align-items: center;
-  gap: 5px;
-  padding-right: 8px;
+  gap: 6px;
+  padding-right: 10px;
   background: transparent;
   color: var(--body);
-  font-size: 12.5px;
+  font-size: 13px;
   text-align: left;
   cursor: pointer;
   user-select: none;
 }
 
 .explorer-row.is-directory {
+  color: var(--ink);
   font-weight: 500;
 }
 

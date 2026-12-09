@@ -677,7 +677,7 @@ defineExpose({
 
 .code-hscroll {
   flex: none;
-  height: 12px;
+  height: 11px;
   display: flex;
   align-items: center;
   padding: 0 10px 0 31px;
@@ -695,9 +695,9 @@ defineExpose({
 .code-hscroll-track {
   position: relative;
   width: 100%;
-  height: 10px;
+  height: 8px;
   overflow: hidden;
-  border-radius: 5px;
+  border-radius: 4px;
   background: var(--shell);
 }
 
@@ -705,8 +705,8 @@ defineExpose({
   position: absolute;
   top: 0;
   left: 0;
-  height: 10px;
-  border-radius: 5px;
+  height: 8px;
+  border-radius: 4px;
   background: var(--code-scroll-thumb);
 }
 

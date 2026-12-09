@@ -42,7 +42,9 @@ function onInput(event: Event) {
 }
 
 function onKeydown(event: KeyboardEvent) {
-  if (event.key !== "Enter" || event.shiftKey || event.isComposing) {
+  // WebView2 reports the Enter that commits a Chinese IME composition with
+  // isComposing false and keyCode 229, so both checks are needed.
+  if (event.key !== "Enter" || event.shiftKey || event.isComposing || event.keyCode === 229) {
     return;
   }
   event.preventDefault();

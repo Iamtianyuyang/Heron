@@ -107,4 +107,24 @@ describe("GlobalSearch paper PDFs", () => {
     await results[0].trigger("click");
     expect(navigation.openCode).toHaveBeenCalledWith("code/ddpm.py", 3);
   });
+
+  it("does not open a result while a Chinese IME commits Enter", async () => {
+    const { wrapper, navigation } = mountSearch();
+    await wrapper.get("input").setValue("solve");
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(wrapper.findAll(".search-result")).toHaveLength(1);
+    const dialog = wrapper.get(".search-dialog");
+    await dialog.trigger("keydown", { key: "Enter", isComposing: true });
+    const composing = new KeyboardEvent("keydown", {
+      key: "Enter",
+      bubbles: true,
+      cancelable: true,
+    });
+    Object.defineProperty(composing, "keyCode", { value: 229 });
+    dialog.element.dispatchEvent(composing);
+    expect(navigation.openCode).not.toHaveBeenCalled();
+
+    await dialog.trigger("keydown", { key: "Enter" });
+    expect(navigation.openCode).toHaveBeenCalledWith("code/ddpm.py", 3);
+  });
 });

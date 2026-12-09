@@ -688,14 +688,36 @@ function pointInPane(event: PointerEvent): { x: number; y: number } | null {
   return { x: event.clientX - rect.left, y: event.clientY - rect.top };
 }
 
+interface HintTarget {
+  id: string;
+  kind: "theory" | "code";
+  label: string;
+  meta: string;
+  path?: string;
+  start?: number;
+  regionId?: string;
+}
+
 interface EdgeHintView {
   id: string;
   side: EdgeSide;
   kind: "theory" | "code";
-  tone: number;
+  tones: number[];
+  count: number;
+  targets: HintTarget[];
   regionIds: string[];
   linkIds: string[];
   title: string;
+}
+
+interface HintPickerState {
+  id: string;
+  title: string;
+  items: HintTarget[];
+  left: number;
+  top: number;
+  width: number;
+  placement: "above" | "below";
 }
 
 function regionLabel(id: string): string {
@@ -707,51 +729,205 @@ function linkLabel(id: string): string {
   return link ? `${basename(link.code.path)}:${link.code.start}` : "关联代码";
 }
 
+function theoryHintTarget(id: string): HintTarget {
+  const region = regionsById.value.get(id);
+  return {
+    id,
+    kind: "theory",
+    label: regionLabel(id),
+    meta: region?.theory.path ?? "理论文档",
+    path: region?.theory.path,
+    regionId: id,
+  };
+}
+
+function codeHintTarget(id: string): HintTarget | null {
+  const link = connectorLinks.value.find((candidate) => candidate.id === id);
+  if (!link) {
+    return null;
+  }
+  return {
+    id,
+    kind: "code",
+    label: linkLabel(id),
+    meta: regionLabel(link.regionId),
+    path: link.codePath,
+    start: link.start,
+    regionId: link.regionId,
+  };
+}
+
 const edgeHints = computed<EdgeHintView[]>(() => {
   const views: EdgeHintView[] = [];
   for (const hint of connectorTheoryHints.value) {
     const where = hint.side === "above" ? "视口上方" : "视口下方";
     const labels = hint.regionIds.slice(0, 3).map(regionLabel);
+    const targets = hint.regionIds.map(theoryHintTarget);
     views.push({
       id: `theory-${hint.side}`,
       side: hint.side,
       kind: "theory",
-      tone: hint.tone,
+      tones: hint.tones,
+      count: targets.length,
+      targets,
       regionIds: hint.regionIds,
       linkIds: [],
-      title: `${where}还有 ${hint.regionIds.length} 个原理区域：${labels.join("、")}${hint.regionIds.length > 3 ? " 等" : ""}。点击定位。`,
+      title: `${where}还有 ${hint.regionIds.length} 个原理区域：${labels.join("、")}${hint.regionIds.length > 3 ? " 等" : ""}。${targets.length > 1 ? "点击选择目标。" : "点击定位。"}`,
     });
   }
   for (const hint of connectorCodeHints.value) {
     const where = hint.side === "above" ? "视口上方" : "视口下方";
     const labels = hint.linkIds.slice(0, 3).map(linkLabel);
+    const targets = hint.linkIds.flatMap((id) => {
+      const target = codeHintTarget(id);
+      return target ? [target] : [];
+    });
     views.push({
       id: `code-${hint.side}`,
       side: hint.side,
       kind: "code",
-      tone: hint.tone,
+      tones: hint.tones,
+      count: targets.length,
+      targets,
       regionIds: [],
       linkIds: hint.linkIds,
-      title: `${where}还有 ${hint.linkIds.length} 条代码关联：${labels.join("、")}${hint.linkIds.length > 3 ? " 等" : ""}。点击定位。`,
+      title: `${where}还有 ${hint.linkIds.length} 条代码关联：${labels.join("、")}${hint.linkIds.length > 3 ? " 等" : ""}。${targets.length > 1 ? "点击选择目标。" : "点击定位。"}`,
     });
   }
   return views;
 });
 const aboveHints = computed(() => edgeHints.value.filter((hint) => hint.side === "above"));
 const belowHints = computed(() => edgeHints.value.filter((hint) => hint.side === "below"));
-const otherFileHint = computed(() => {
+const otherFileHint = computed<EdgeHintView | null>(() => {
   const links = otherFileLinks.value;
-  const first = links[0];
-  if (!first) {
+  if (links.length === 0) {
     return null;
   }
   const paths = [...new Set(links.map((link) => basename(link.path)))];
+  const tones = [...new Set(links.map((link) => link.tone))].sort((a, b) => a - b);
+  const targets: HintTarget[] = links.map((link) => ({
+    id: link.id,
+    kind: "code",
+    label: `${basename(link.path)}:L${link.start}`,
+    meta: regionLabel(link.regionId),
+    path: link.path,
+    start: link.start,
+    regionId: link.regionId,
+  }));
   return {
-    count: links.length,
-    tone: first.tone,
-    link: first,
-    title: `${links.length} 条关联在其他文件：${paths.slice(0, 3).join("、")}${paths.length > 3 ? " 等" : ""}。点击打开第一条关联。`,
+    id: "other-file",
+    side: "above",
+    kind: "code",
+    tones,
+    count: targets.length,
+    targets,
+    regionIds: [],
+    linkIds: links.map((link) => link.id),
+    title: `${links.length} 条关联在其他文件：${paths.slice(0, 3).join("、")}${paths.length > 3 ? " 等" : ""}。${targets.length > 1 ? "点击选择文件。" : "点击打开关联。"}`,
   };
+});
+
+const hintPicker = ref<HintPickerState | null>(null);
+const hintPickerEl = ref<HTMLElement | null>(null);
+let hintPickerTrigger: HTMLElement | null = null;
+
+const hintPickerStyle = computed(() => {
+  const picker = hintPicker.value;
+  if (!picker) {
+    return {};
+  }
+  return {
+    left: `${picker.left}px`,
+    width: `${picker.width}px`,
+    ...(picker.placement === "below"
+      ? { top: `${picker.top}px` }
+      : { bottom: `${window.innerHeight - picker.top}px` }),
+  };
+});
+
+function openHintPicker(event: MouseEvent, hint: EdgeHintView) {
+  if (hint.targets.length === 0) {
+    return;
+  }
+  if (hint.targets.length === 1) {
+    focusHintTarget(hint.targets[0]);
+    return;
+  }
+  const trigger = event.currentTarget;
+  if (!(trigger instanceof HTMLElement)) {
+    return;
+  }
+  const rect = trigger.getBoundingClientRect();
+  const width = Math.min(248, window.innerWidth - 16);
+  hintPicker.value = {
+    id: hint.id,
+    title: hint.title,
+    items: hint.targets,
+    left: Math.min(Math.max(rect.left + rect.width / 2 - width / 2, 8), window.innerWidth - width - 8),
+    top: hint.side === "above" ? rect.bottom + 6 : rect.top - 6,
+    width,
+    placement: hint.side === "above" ? "below" : "above",
+  };
+  hintPickerTrigger = trigger;
+  window.addEventListener("pointerdown", onHintPickerPointerDown, true);
+  window.addEventListener("resize", onHintPickerDismiss);
+  void nextTick(() => hintPickerEl.value?.querySelector<HTMLButtonElement>("button")?.focus());
+}
+
+function onHintPickerDismiss() {
+  closeHintPicker();
+}
+
+function onHintPickerPointerDown(event: PointerEvent) {
+  if (event.target instanceof Node && hintPickerEl.value?.contains(event.target)) {
+    return;
+  }
+  closeHintPicker();
+}
+
+function closeHintPicker(restoreFocus = false) {
+  if (!hintPicker.value) {
+    return;
+  }
+  hintPicker.value = null;
+  window.removeEventListener("pointerdown", onHintPickerPointerDown, true);
+  window.removeEventListener("resize", onHintPickerDismiss);
+  const trigger = hintPickerTrigger;
+  hintPickerTrigger = null;
+  if (restoreFocus) {
+    void nextTick(() => trigger?.focus());
+  }
+}
+
+function focusHintTarget(target: HintTarget) {
+  closeHintPicker();
+  if (target.kind === "theory") {
+    window.dispatchEvent(
+      new CustomEvent("heron-focus-region", {
+        detail: { path: target.path ?? workspace.state.theoryPath, regionId: target.regionId },
+      }),
+    );
+    scheduleConnectors();
+    return;
+  }
+  if (target.path && target.start) {
+    revealCodeTarget(target.path, target.start, target.regionId ?? "");
+  }
+}
+
+// A scroll, file switch, or registry edit changes the aggregated targets; do not
+// leave a picker listing entries that no longer resolve.
+watch([edgeHints, otherFileHint, () => workspace.state.file?.path], () => {
+  const open = hintPicker.value;
+  if (!open) {
+    return;
+  }
+  const current = [...edgeHints.value, ...(otherFileHint.value ? [otherFileHint.value] : [])]
+    .find((hint) => hint.id === open.id);
+  const ids = current?.targets.map((target) => target.id).join("|") ?? "";
+  if (!current || current.targets.length < 2 || ids !== open.items.map((target) => target.id).join("|")) {
+    closeHintPicker();
+  }
 });
 
 function revealCodeTarget(path: string, start: number, regionId: string) {
@@ -760,46 +936,17 @@ function revealCodeTarget(path: string, start: number, regionId: string) {
   void nextTick(scheduleConnectors);
 }
 
-function focusTheoryHint(hint: EdgeHintView) {
-  const regionId = hint.regionIds[0];
-  if (!regionId) {
-    return;
-  }
-  window.dispatchEvent(
-    new CustomEvent("heron-focus-region", {
-      detail: { path: workspace.state.theoryPath, regionId },
-    }),
-  );
-  scheduleConnectors();
+function focusEdgeHint(event: MouseEvent, hint: EdgeHintView) {
+  openHintPicker(event, hint);
 }
-
-function focusCodeHint(hint: EdgeHintView) {
-  const id = hint.linkIds[0];
-  const link = connectorLinks.value.find((candidate) => candidate.id === id);
-  if (link) {
-    revealCodeTarget(link.codePath, link.start, link.regionId);
-  }
-}
-
-function focusEdgeHint(hint: EdgeHintView) {
-  if (hint.kind === "theory") {
-    focusTheoryHint(hint);
-  } else {
-    focusCodeHint(hint);
-  }
-}
-
-function focusOtherFile() {
-  const hint = otherFileHint.value;
-  if (hint) {
-    revealCodeTarget(hint.link.path, hint.link.start, hint.link.regionId);
-  }
-}
-
-let hoveredMark: HTMLElement | null = null;
 
 function onTheoryPointerMove(event: PointerEvent) {
   const target = event.target;
+  // A corner handle straddles the frame edge. Keep the frame active while the
+  // pointer is on it, otherwise the handle would disappear mid-drag.
+  if (target instanceof Element && target.closest(".region-frame-handle")) {
+    return;
+  }
   const mark =
     target instanceof Element
       ? target.closest<HTMLElement>(".theory-region-mark[data-region-id]")
@@ -834,9 +981,27 @@ function refreshTheoryHover() {
   }
 }
 
-function onTheoryPointerLeave() {
+function onTheoryPointerLeave(event?: PointerEvent) {
+  // Frame handles and tabs are overlay siblings of the pane, not descendants. Moving
+  // onto one leaves the pane even though the pair should stay hovered; clearing here
+  // would hide the handle under the pointer, which then re-activates the frame.
+  if (event?.relatedTarget instanceof Element && event.relatedTarget.closest(".unified-frames")) {
+    return;
+  }
   hoveredMark = null;
   hoveredRegionIds.value = new Set();
+}
+
+// Leaving an overlay control for the rail or the other pane must still clear the
+// hover, because the pane's own pointerleave already fired when the pointer moved
+// onto the control.
+function onFrameOverlayLeave(event: PointerEvent) {
+  if (event.relatedTarget instanceof Element && event.relatedTarget.closest(".unified-frames")) {
+    return;
+  }
+  hoveredMark = null;
+  hoveredRegionIds.value = new Set();
+  onCodePointerLeave();
 }
 
 function onCodePointerMove(event: PointerEvent) {
@@ -852,7 +1017,10 @@ function onCodePointerMove(event: PointerEvent) {
   hoveredLinkIds.value = new Set(frame ? [frame.linkId] : []);
 }
 
-function onCodePointerLeave() {
+function onCodePointerLeave(event?: PointerEvent) {
+  if (event?.relatedTarget instanceof Element && event.relatedTarget.closest(".unified-frames")) {
+    return;
+  }
   hoveredCodeRegionIds.value = new Set();
   hoveredLinkIds.value = new Set();
 }
@@ -1542,25 +1710,29 @@ onBeforeUnmount(() => {
             :key="hint.id"
             type="button"
             class="unified-edge-hint"
+            :class="{ 'has-count': hint.count > 1 }"
             :aria-label="hint.title"
             :title="hint.title"
-            @click="focusEdgeHint(hint)"
+            @click="focusEdgeHint($event, hint)"
           >
             <svg aria-hidden="true" width="10" height="10" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5">
               <path d="M2 8L6 4L10 8" />
             </svg>
             <span
               class="unified-edge-dot"
-              :style="{ background: `var(--region-${hint.tone})` }"
+              :class="{ 'is-mixed': hint.tones.length > 1 }"
+              :style="hint.tones.length === 1 ? { background: `var(--region-${hint.tones[0]})` } : undefined"
             />
+            <span v-if="hint.count > 1" class="unified-edge-count">{{ hint.count }}</span>
           </button>
           <button
             v-if="otherFileHint"
             type="button"
             class="unified-edge-hint is-file"
+            :class="{ 'has-count': otherFileHint.count > 1 }"
             :aria-label="otherFileHint.title"
             :title="otherFileHint.title"
-            @click="focusOtherFile"
+            @click="focusEdgeHint($event, otherFileHint)"
           >
             <svg aria-hidden="true" width="10" height="10" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.4">
               <path d="M3 1.5h4l2 2v7H3z" />
@@ -1568,8 +1740,10 @@ onBeforeUnmount(() => {
             </svg>
             <span
               class="unified-edge-dot"
-              :style="{ background: `var(--region-${otherFileHint.tone})` }"
+              :class="{ 'is-mixed': otherFileHint.tones.length > 1 }"
+              :style="otherFileHint.tones.length === 1 ? { background: `var(--region-${otherFileHint.tones[0]})` } : undefined"
             />
+            <span v-if="otherFileHint.count > 1" class="unified-edge-count">{{ otherFileHint.count }}</span>
           </button>
         </div>
         <div v-if="belowHints.length" class="unified-edge-stack is-bottom">
@@ -1578,17 +1752,20 @@ onBeforeUnmount(() => {
             :key="hint.id"
             type="button"
             class="unified-edge-hint"
+            :class="{ 'has-count': hint.count > 1 }"
             :aria-label="hint.title"
             :title="hint.title"
-            @click="focusEdgeHint(hint)"
+            @click="focusEdgeHint($event, hint)"
           >
             <svg aria-hidden="true" width="10" height="10" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5">
               <path d="M2 4L6 8L10 4" />
             </svg>
             <span
               class="unified-edge-dot"
-              :style="{ background: `var(--region-${hint.tone})` }"
+              :class="{ 'is-mixed': hint.tones.length > 1 }"
+              :style="hint.tones.length === 1 ? { background: `var(--region-${hint.tones[0]})` } : undefined"
             />
+            <span v-if="hint.count > 1" class="unified-edge-count">{{ hint.count }}</span>
           </button>
         </div>
       </div>
@@ -1613,6 +1790,7 @@ onBeforeUnmount(() => {
       <div
         v-if="framesEnabled && !hiddenSide && (theoryFrames.length || codeFrames.length)"
         class="unified-frames"
+        @pointerleave="onFrameOverlayLeave"
       >
         <div
           v-for="frame in theoryFrames"
@@ -1723,6 +1901,29 @@ onBeforeUnmount(() => {
         />
       </svg>
     </div>
+    <Teleport to="body">
+      <div
+        v-if="hintPicker"
+        ref="hintPickerEl"
+        class="unified-hint-picker"
+        :style="hintPickerStyle"
+        role="group"
+        :aria-label="hintPicker.title"
+        @keydown.esc.stop.prevent="closeHintPicker(true)"
+      >
+        <p class="unified-hint-picker-title">{{ hintPicker.title }}</p>
+        <button
+          v-for="item in hintPicker.items"
+          :key="item.id"
+          type="button"
+          class="unified-hint-target"
+          @click="focusHintTarget(item)"
+        >
+          <span class="unified-hint-target-label">{{ item.label }}</span>
+          <span class="unified-hint-target-meta">{{ item.meta }}</span>
+        </button>
+      </div>
+    </Teleport>
   </div>
 </template>
 
@@ -1738,27 +1939,28 @@ onBeforeUnmount(() => {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
-  padding: 4px 8px;
-  min-height: 32px;
+  gap: 4px;
+  padding: 5px 12px;
+  min-height: 36px;
   border-bottom: 1px solid var(--line);
-  background: var(--canvas);
+  background: var(--app-bg);
   flex: 0 0 auto;
 }
 
 .unified-toolbar-label {
+  margin-right: 2px;
   color: var(--ink);
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 600;
-  letter-spacing: 0.4px;
+  letter-spacing: 0.02em;
 }
 
 .unified-toolbar-meta {
   min-width: 0;
   max-width: 260px;
   overflow: hidden;
-  color: #5f666f;
-  font-size: 11px;
+  color: var(--muted);
+  font-size: 11.5px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -1768,41 +1970,50 @@ onBeforeUnmount(() => {
 }
 
 .unified-tool-button {
-  height: 22px;
-  padding: 0 8px;
-  border: 1px solid var(--line-strong);
-  border-radius: 5px;
-  background: var(--canvas);
-  color: #5f666f;
-  font-size: 11px;
+  height: 24px;
+  padding: 0 9px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 11.5px;
   cursor: pointer;
+  transition: background-color 140ms ease, color 140ms ease;
 }
 
 .unified-tool-button:hover,
 .unified-tool-button:focus-visible {
-  border-color: var(--accent-line);
+  background: var(--shell-strong);
+  color: var(--ink);
+}
+
+.unified-tool-button[aria-pressed="true"] {
+  background: var(--accent-soft);
   color: var(--accent);
 }
 
 .unified-tool-help {
-  width: 22px;
+  width: 24px;
   padding: 0;
+  color: var(--faint);
   font-weight: 600;
 }
 
 .unified-view-switch {
   display: inline-flex;
-  height: 22px;
+  height: 24px;
   overflow: hidden;
-  border: 1px solid var(--line-strong);
-  border-radius: 5px;
-  background: var(--canvas);
+  padding: 2px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: var(--shell-strong);
 }
 
 .unified-view-switch button {
   min-width: 44px;
   padding: 0 9px;
   border: 0;
+  border-radius: 5px;
   background: transparent;
   color: var(--muted);
   font-size: 11px;
@@ -1810,18 +2021,19 @@ onBeforeUnmount(() => {
 }
 
 .unified-view-switch button + button {
-  border-left: 1px solid var(--line);
+  border-left: 0;
 }
 
 .unified-view-switch button:hover,
 .unified-view-switch button:focus-visible {
-  color: var(--accent);
+  color: var(--ink);
 }
 
 .unified-view-switch button[aria-pressed="true"] {
-  background: var(--accent-soft);
+  background: var(--canvas);
   color: var(--accent);
   font-weight: 600;
+  box-shadow: 0 1px 2px rgb(24 28 32 / 8%);
 }
 
 .unified-hint {
@@ -1915,7 +2127,7 @@ onBeforeUnmount(() => {
 .unified-rail {
   position: relative;
   min-width: 24px;
-  background: transparent;
+  background: var(--app-bg);
   border-left: 1px solid var(--line);
   border-right: 1px solid var(--line);
   z-index: 3;
@@ -2007,9 +2219,9 @@ onBeforeUnmount(() => {
 
 .region-frame {
   position: absolute;
-  border: 1px solid color-mix(in srgb, var(--frame-tone) 55%, transparent);
-  border-radius: 8px;
-  background: color-mix(in srgb, var(--frame-tone) 5%, transparent);
+  border: 1px solid color-mix(in srgb, var(--frame-tone) 48%, transparent);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--frame-tone) 4%, transparent);
   pointer-events: none;
   transition: background-color 160ms ease, border-color 160ms ease;
 }
@@ -2136,7 +2348,7 @@ onBeforeUnmount(() => {
 .unified-connectors path {
   fill: none;
   stroke-width: 1.25;
-  opacity: 0.42;
+  opacity: 0.5;
   vector-effect: non-scaling-stroke;
 }
 
@@ -2185,6 +2397,17 @@ onBeforeUnmount(() => {
   color: var(--accent);
 }
 
+.unified-edge-hint.has-count {
+  width: auto;
+  min-width: 20px;
+  gap: 3px;
+  padding: 0 5px;
+}
+
+.unified-edge-hint.has-count .unified-edge-dot {
+  position: static;
+}
+
 .unified-edge-dot {
   position: absolute;
   right: 2px;
@@ -2192,6 +2415,65 @@ onBeforeUnmount(() => {
   width: 5px;
   height: 5px;
   border-radius: 50%;
+}
+
+.unified-edge-dot.is-mixed {
+  background: var(--line-strong);
+}
+
+.unified-edge-count {
+  color: var(--muted);
+  font: 11px/1 var(--sans);
+  font-variant-numeric: tabular-nums;
+}
+
+.unified-hint-picker {
+  position: fixed;
+  z-index: 80;
+  display: grid;
+  gap: 2px;
+  max-height: min(340px, 60vh);
+  overflow: auto;
+  padding: 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+  background: var(--canvas);
+  box-shadow: var(--shadow-popover, 0 16px 40px rgb(20 32 38 / 16%));
+}
+
+.unified-hint-picker-title {
+  margin: 0 0 4px;
+  padding: 0 4px;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.unified-hint-target {
+  display: grid;
+  gap: 1px;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+}
+
+.unified-hint-target:hover,
+.unified-hint-target:focus-visible {
+  background: var(--accent-soft);
+}
+
+.unified-hint-target-label {
+  color: var(--body);
+  font-size: 12px;
+  font-weight: 550;
+}
+
+.unified-hint-target-meta {
+  color: var(--muted);
+  font-size: 11px;
 }
 
 @media (prefers-reduced-motion: no-preference) {

@@ -207,6 +207,27 @@ and requires only the error and retry to remain, the retry focused, and the
 malformed file unchanged. It then repairs the file and verifies the panel closes
 and a write succeeds.
 
+To verify region-frame linkage, open the isolated app and run:
+
+```powershell
+$env:HERON_E2E_ISOLATED = '1'
+$env:CDP_URL = 'http://127.0.0.1:9224'
+$env:HERON_E2E_SHOTS = 'tmp/dev/region-frames'
+node tests/e2e/run.mjs tests/e2e/region-frames.mjs
+```
+
+The scenario seeds its own disposable project with live and stale pairs and
+clears any saved frame padding before starting. It enables 区域框 and requires a
+translucent tinted frame on both ends of a pair plus a connector; hovering the
+theory frame activates the code frame and path; dragging the south-east handle
+grows the frame and writes `right`/`bottom` padding to the
+`heron.region-frames:<root>` key; a reload restores the size; an aggregated
+offscreen hint with mixed tones uses the neutral marker with a count and opens a
+picker that relocates the reader; a stale link stays dashed without a code frame
+or connector segment; and frames plus connector remain at 960. It writes
+screenshots and `region-frames.json` to `HERON_E2E_SHOTS` and fails on any
+console error.
+
 A plain browser page without Tauri IPC is not valid evidence. Unit, SSR, and jsdom tests supplement this check; they do not replace it.
 
 To verify Monaco's shipped DOMPurify path, open a project with a text file in

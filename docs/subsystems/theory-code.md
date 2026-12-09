@@ -229,15 +229,51 @@ aggregated file hint instead of a fake line.
 A line renders only when both endpoints are inside their scroll viewports.
 Otherwise a round edge hint sits at the top or bottom of the rail, with an
 up/down chevron and the region tone; its title and accessible name name the
-region, direction, and code target. Clicking a theory hint dispatches
-`heron-focus-region`; clicking a code hint selects the file and reveals the
-line. The overlay SVG is `aria-hidden` and `pointer-events: none`, and no
-decorations are added to Monaco or the theory document. Lines refresh on either
-pane's scroll, window resize, splitter drag, collapse or restore, document or
-tab switches, link changes, and theory mark mutations, coalesced in one
-`requestAnimationFrame`. Hovering a region mark or placing the cursor inside a
-linked range strengthens that region's lines. Hover follows the mark's current
-owners without pointer movement and ends when the mark leaves the theory pane.
+region, direction, and code target. Hints aggregate by direction and keep every
+source ID. Their marker uses the region tone only when the group has one tone;
+mixed groups use a neutral dot plus a compact count, with the derived tone set
+sorted so input order cannot change the result. A single target is located
+directly. Several targets open a small picker listing every region or link with
+its document or line; Enter activates, Escape closes, and a pointer press
+outside or a resize dismisses it. Scrolling or a registry change that alters the
+group closes the picker so no stale target stays reachable. The same rules cover
+the other-file hint, whose picker lists each external link. Clicking a theory
+target dispatches `heron-focus-region`; clicking a code target selects the file
+and reveals the line. The overlay SVG is `aria-hidden` and `pointer-events: none`,
+and no decorations are added to Monaco or the theory document. Lines refresh on
+either pane's scroll, window resize, splitter drag, collapse or restore,
+document or tab switches, link changes, and theory mark mutations, coalesced in
+one `requestAnimationFrame`. Hovering a region mark or placing the cursor inside
+a linked range strengthens that region's lines. Hover follows the mark's current
+owners without pointer movement and ends when the mark leaves the theory pane;
+frame handles and tabs are overlay controls, so entering one keeps the pair
+hovered until the pointer reaches the rail or the other pane.
+
+## Region frames
+
+The `区域框` toolbar toggle draws frames around the current theory regions and
+their linked code ranges. Frames are view state, not registry data: enabling the
+toggle, resizing, or resetting a frame never rewrites `theory/links.yaml`, whose
+schema stays 3, so older registries need no migration. A frame uses a 4% tint of
+its region tone, a one-pixel border at 48% of the tone, a 10px radius, a small
+label tab, and four corner handles that appear on hover. Hovering a frame, a
+handle, a tab, or the region's text mark activates the whole pair: the theory and
+code frames plus the shared connector strengthen together (the tint deepens to
+9% and the border reaches the full tone), which keeps several pairs
+distinguishable by the same tone language. The overlay ignores pointer
+events except on its tabs and handles, and connector lines are drawn above the
+tint but below the frame controls so text and code stay readable.
+
+Dragging a corner handle resizes with pointer capture; arrow keys nudge the
+focused side by 4px, and a double-click restores the default padding. Padding is
+stored per project under the `heron.region-frames:<root>` local-storage key and
+restored after a reload or restart. Frames derive from the union of the region's
+DOM fragments and, on the code side, from Monaco's scrolled line geometry, so
+they follow scrolling, wrapping, and splitter changes. A clipped frame keeps its
+handles reachable at the pane edge. Links whose snippet no longer resolves stay
+reviewable as a dashed theory outline without a code frame or connector, matching
+the stale-link rules above; muted links and formats that cannot be measured draw
+no frame. Collapsing a pane hides its frames until the pane returns.
 
 Only the current theory document and current code file participate; muted links
 and links whose snippet no longer resolves are excluded. With both side panels

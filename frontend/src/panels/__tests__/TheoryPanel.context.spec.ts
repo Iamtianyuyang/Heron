@@ -12,6 +12,8 @@ import type { TheoryLink, TheoryRegion } from "../../lib/types";
 
 vi.mock("../../lib/monaco", () => ({ monaco: { editor: { getEditors: () => [] } } }));
 vi.stubGlobal("CSS", {});
+// jsdom has no layout, and the find flow reveals its match by scrolling it into view.
+Element.prototype.scrollIntoView ??= () => {};
 
 afterEach(() => {
   for (const panel of mountedPanels.splice(0)) {
@@ -588,6 +590,36 @@ it("opens More from the keyboard and restores focus on Escape or selection", asy
   expect(document.querySelector('[role="menu"]')).toBeNull();
   expect(f.wrapper.find("#doc-find").exists()).toBe(true);
   expect(document.activeElement).toBe(f.wrapper.get(".doc-find-input").element);
+});
+
+it("keeps the find position while a Chinese IME commits Enter", async () => {
+  const f = mountPanel({ markdown: "# Theory\n\nalpha beta alpha gamma alpha" });
+  await settle();
+  const more = f.wrapper.findAll(".doc-path-row button")
+    .find((button) => button.text().trim() === "更多")!;
+  await more.trigger("click");
+  await settle();
+  itemByLabel("查找").click();
+  await settle();
+  const input = f.wrapper.get(".doc-find-input");
+  await input.setValue("alpha");
+  const count = () => f.wrapper.get(".doc-find-count").text();
+  await vi.waitFor(() => expect(count()).toBe("1 / 3"));
+
+  await input.trigger("keydown", { key: "Enter", isComposing: true });
+  const composing = new KeyboardEvent("keydown", {
+    key: "Enter",
+    bubbles: true,
+    cancelable: true,
+  });
+  Object.defineProperty(composing, "keyCode", { value: 229 });
+  input.element.dispatchEvent(composing);
+  await settle();
+  expect(count()).toBe("1 / 3");
+
+  await input.trigger("keydown", { key: "Enter" });
+  await settle();
+  expect(count()).toBe("2 / 3");
 });
 
 it("asks before widening a short selection to the whole document", async () => {

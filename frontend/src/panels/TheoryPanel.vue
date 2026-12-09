@@ -4300,7 +4300,7 @@ onBeforeUnmount(() => {
       </button>
       <button
         v-if="batchBusy"
-        class="doc-region-link is-warning"
+        class="doc-region-link is-caution"
         type="button"
         title="停止后续区域；当前这一轮会先完成"
         @click="batchCancel = true"
@@ -5152,32 +5152,47 @@ onBeforeUnmount(() => {
   gap: 5px;
   flex: none;
   padding: 0 8px;
-  border: 1px solid var(--line);
+  border: 1px solid transparent;
   border-radius: 5px;
-  background: var(--canvas);
+  background: transparent;
   color: var(--muted);
-  font-size: 11px;
+  font-size: 11.5px;
+  transition: background-color 140ms ease, color 140ms ease;
 }
 
 .doc-tool:hover {
-  border-color: var(--accent-line);
-  color: var(--accent);
+  background: var(--shell);
+  color: var(--ink);
 }
 
 .doc-tool.is-active {
-  border-color: var(--accent-line);
   background: var(--accent-soft);
   color: var(--accent);
 }
 
 .doc-tool.is-warning {
-  border-color: #d8b46a;
-  color: #8a6425;
+  background: #faf3e4;
+  color: #7a5a1f;
+}
+
+.doc-tool.is-warning:hover {
+  background: #f6ebd5;
+  color: #614714;
 }
 
 .doc-tool-count {
-  color: #5f666f;
-  font: 11px var(--mono);
+  min-width: 16px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: var(--shell-strong);
+  color: var(--muted);
+  font: 11px/16px var(--mono);
+  text-align: center;
+}
+
+.doc-tool.is-warning .doc-tool-count {
+  background: #efe0bd;
+  color: #6f5019;
 }
 
 .doc-toc-backdrop {
@@ -5306,7 +5321,7 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 6px 10px;
+  padding: 7px 12px;
   border-bottom: 1px solid var(--line);
   background: var(--shell);
   color: var(--body);
@@ -5315,22 +5330,30 @@ onBeforeUnmount(() => {
 }
 
 .doc-link-notice.is-success {
+  border-bottom-color: var(--accent-line);
   background: var(--accent-soft);
   color: var(--accent);
 }
 
+.doc-link-notice.is-warning {
+  border-bottom-color: #ebd9b4;
+  background: #fbf5e9;
+  color: #6f5019;
+}
+
 .doc-link-notice.is-danger {
+  border-bottom-color: #ecd7d2;
   background: var(--danger-soft);
   color: var(--danger);
 }
 
 .doc-registry-status {
   flex: none;
-  min-height: 34px;
+  min-height: 32px;
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 2px 10px;
+  padding: 2px 12px;
   border-bottom: 1px solid var(--line);
   background: var(--shell);
   color: var(--body);
@@ -5396,7 +5419,7 @@ onBeforeUnmount(() => {
 
 .theory-scroll {
   overflow-anchor: none;
-  padding: 20px 24px 28px;
+  padding: 28px 28px 40px;
 }
 
 .theory-scroll :deep(.doc-markdown) {
@@ -5632,18 +5655,45 @@ onBeforeUnmount(() => {
 
 .doc-region-link {
   flex: none;
-  height: 24px;
-  padding: 0 8px;
+  height: 26px;
+  padding: 0 9px;
   border: 1px solid var(--line);
-  border-radius: 4px;
+  border-radius: 5px;
   background: var(--shell);
   color: var(--body);
-  font: 11.5px var(--sans);
+  font: 12px var(--sans);
 }
 
 .doc-region-link:hover:not(:disabled) {
   border-color: var(--accent-line);
   color: var(--accent);
+}
+
+/* An armed destructive action keeps its danger cue without hovering. */
+.doc-region-link.is-warning {
+  border-color: #d9a9a2;
+  background: var(--danger-soft);
+  color: var(--danger);
+  font-weight: 600;
+}
+
+.doc-region-link.is-warning:hover:not(:disabled) {
+  border-color: var(--danger);
+  background: #f6e5e2;
+  color: var(--danger);
+}
+
+/* Stopping a batch is a caution, not a deletion. */
+.doc-region-link.is-caution {
+  border-color: #e3cfa5;
+  background: #fbf5e9;
+  color: #6f5019;
+}
+
+.doc-region-link.is-caution:hover:not(:disabled) {
+  border-color: #c9a869;
+  background: #f7edd8;
+  color: #614714;
 }
 
 .doc-tool:disabled,

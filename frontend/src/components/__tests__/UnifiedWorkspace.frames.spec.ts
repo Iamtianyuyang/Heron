@@ -2,7 +2,6 @@ import { enableAutoUnmount, flushPromises, mount } from "@vue/test-utils";
 import { h, nextTick, reactive } from "vue";
 import { afterEach, expect, it, vi } from "vitest";
 import UnifiedWorkspace from "../UnifiedWorkspace.vue";
-import SourcePanel from "../../panels/SourcePanel.vue";
 import { useWorkMode, WorkModeKey } from "../../composables/useWorkMode";
 import { WorkspaceKey } from "../../composables/useWorkspace";
 import { BridgeKey } from "../../lib/bridge";
@@ -190,7 +189,14 @@ it("highlights a pair from either frame and clears on pointer leave", async () =
   expect(wrapper.get(".region-frame.is-theory").classes()).toContain("is-active");
   expect(wrapper.findAll(".unified-connectors path.is-active")).toHaveLength(1);
 
-  pointer(theory, "pointerleave");
+  // Frame controls are overlay siblings: moving onto one leaves the pane, but the
+  // pair must stay active or the handle would vanish under the pointer.
+  const theoryHandle = wrapper.get(".region-frame.is-theory .region-frame-handle.is-se").element;
+  pointer(theory, "pointerleave", { relatedTarget: theoryHandle });
+  await nextTick();
+  expect(wrapper.get(".region-frame.is-theory").classes()).toContain("is-active");
+  expect(wrapper.findAll(".unified-connectors path.is-active")).toHaveLength(1);
+  pointer(wrapper.get(".unified-frames").element, "pointerleave", { relatedTarget: code });
   await nextTick();
   expect(wrapper.findAll(".unified-connectors path.is-active")).toHaveLength(0);
 
@@ -199,7 +205,11 @@ it("highlights a pair from either frame and clears on pointer leave", async () =
   expect(wrapper.get(".region-frame.is-code").classes()).toContain("is-active");
   expect(wrapper.findAll(".unified-connectors path.is-active")).toHaveLength(1);
 
-  pointer(code, "pointerleave");
+  const codeHandle = wrapper.get(".region-frame.is-code .region-frame-handle.is-se").element;
+  pointer(code, "pointerleave", { relatedTarget: codeHandle });
+  await nextTick();
+  expect(wrapper.get(".region-frame.is-code").classes()).toContain("is-active");
+  pointer(wrapper.get(".unified-frames").element, "pointerleave", { relatedTarget: theory });
   await nextTick();
   expect(wrapper.findAll(".unified-connectors path.is-active")).toHaveLength(0);
 });

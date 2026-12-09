@@ -56,7 +56,7 @@
 /* DocReader wraps resolved regions in spans; ::highlight above serves the CSS Highlight API path. */
 .theory-region-mark {
   border-radius: 2px;
-  background: color-mix(in srgb, var(--region, var(--muted)) 15%, transparent);
+  background: color-mix(in srgb, var(--region, var(--muted)) 12%, transparent);
 }
 /* All find matches share a soft amber; the active match stays a text selection. */
 ::highlight(partition-preview) {
@@ -77,7 +77,7 @@
 .theory-region-mark.tone-6 { --region: var(--region-6); }
 .theory-region-mark.tone-7 { --region: var(--region-7); }
 .theory-region-mark.is-selected {
-  background: color-mix(in srgb, var(--region, var(--muted)) 28%, transparent);
+  background: color-mix(in srgb, var(--region, var(--muted)) 22%, transparent);
   box-shadow: inset 0 -2px 0 var(--region, var(--muted));
 }
 
@@ -132,7 +132,7 @@
 .doc-color-picker {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
   padding: 6px 8px;
   border: 1px solid var(--line);
   border-radius: 6px;
@@ -146,8 +146,8 @@
 .doc-color-swatch {
   display: grid;
   place-items: center;
-  width: 16px;
-  height: 16px;
+  width: 24px;
+  height: 24px;
   padding: 0;
   border: 0;
   border-radius: 50%;
@@ -1966,8 +1966,8 @@ button:disabled {
   --body: #24272d;
   --muted: #5f666f;
   --faint: #9a9ea6;
-  --code-scroll-thumb: #747e89;
-  --code-scroll-thumb-active: #5f666f;
+  --code-scroll-thumb: #c9ced4;
+  --code-scroll-thumb-active: #aab1b9;
   --line: #e5e7eb;
   --line-strong: #d8dadf;
   --accent: #08466d;
@@ -2991,20 +2991,396 @@ body {
   }
 }
 
-.monaco-editor .heron-code-region.tone-0 { background: var(--region-0-soft) !important; }
+.monaco-editor .heron-code-region.tone-0 { background: color-mix(in srgb, var(--region-0) 6%, transparent) !important; }
 .heron-code-bar.tone-0 { background: var(--region-0); }
-.monaco-editor .heron-code-region.tone-1 { background: var(--region-1-soft) !important; }
+.monaco-editor .heron-code-region.tone-1 { background: color-mix(in srgb, var(--region-1) 6%, transparent) !important; }
 .heron-code-bar.tone-1 { background: var(--region-1); }
-.monaco-editor .heron-code-region.tone-2 { background: var(--region-2-soft) !important; }
+.monaco-editor .heron-code-region.tone-2 { background: color-mix(in srgb, var(--region-2) 6%, transparent) !important; }
 .heron-code-bar.tone-2 { background: var(--region-2); }
-.monaco-editor .heron-code-region.tone-3 { background: var(--region-3-soft) !important; }
+.monaco-editor .heron-code-region.tone-3 { background: color-mix(in srgb, var(--region-3) 6%, transparent) !important; }
 .heron-code-bar.tone-3 { background: var(--region-3); }
-.monaco-editor .heron-code-region.tone-4 { background: var(--region-4-soft) !important; }
+.monaco-editor .heron-code-region.tone-4 { background: color-mix(in srgb, var(--region-4) 6%, transparent) !important; }
 .heron-code-bar.tone-4 { background: var(--region-4); }
-.monaco-editor .heron-code-region.tone-5 { background: var(--region-5-soft) !important; }
+.monaco-editor .heron-code-region.tone-5 { background: color-mix(in srgb, var(--region-5) 6%, transparent) !important; }
 .heron-code-bar.tone-5 { background: var(--region-5); }
-.monaco-editor .heron-code-region.tone-6 { background: var(--region-6-soft) !important; }
+.monaco-editor .heron-code-region.tone-6 { background: color-mix(in srgb, var(--region-6) 6%, transparent) !important; }
 .heron-code-bar.tone-6 { background: var(--region-6); }
-.monaco-editor .heron-code-region.tone-7 { background: var(--region-7-soft) !important; }
+.monaco-editor .heron-code-region.tone-7 { background: color-mix(in srgb, var(--region-7) 6%, transparent) !important; }
 .heron-code-bar.tone-7 { background: var(--region-7); }
 .heron-code-bar { width: 3px !important; }
+
+/* --------------------------------------------------------------------------
+   Quiet paper: a final rhythm and material pass over the reading workspace
+   -------------------------------------------------------------------------- */
+
+:root {
+  --shadow-popover:
+    0 18px 44px rgb(24 28 32 / 13%),
+    0 2px 8px rgb(24 28 32 / 6%);
+  --shadow-float: 0 6px 18px rgb(24 28 32 / 10%);
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+body {
+  font-size: 13.5px;
+  letter-spacing: 0.002em;
+}
+
+/* App bar: one flat paper strip, one accent, quieter metadata. */
+.app-bar {
+  padding: 0 14px;
+  gap: 14px;
+  background: var(--app-bg);
+}
+
+.brand-lockup {
+  gap: 8px;
+}
+
+.brand-name {
+  letter-spacing: 0.015em;
+}
+
+.project-switcher {
+  height: 36px;
+  max-width: 320px;
+  padding: 0 9px 0 11px;
+  border-color: var(--line);
+  border-radius: 8px;
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+
+.project-switcher-wrap,
+.project-switcher {
+  flex-basis: 320px;
+}
+
+.project-switcher:hover {
+  border-color: var(--line-strong);
+}
+
+.project-switcher[aria-expanded="true"] {
+  border-color: var(--accent-line);
+  background: var(--canvas);
+}
+
+.project-switcher-name {
+  font-size: 12.5px;
+}
+
+.project-switcher-path {
+  color: var(--muted);
+  font-size: 10.5px;
+}
+
+.primary-nav-item {
+  padding: 0 13px;
+  color: var(--muted);
+  transition: color 140ms ease;
+}
+
+.primary-nav-item.is-active::after {
+  left: 11px;
+  right: 11px;
+  height: 2px;
+  border-radius: 2px 2px 0 0;
+}
+
+.app-bar .git-state {
+  color: var(--faint);
+  font-size: 10px;
+  letter-spacing: 0.01em;
+}
+
+.app-bar .icon-button {
+  width: 30px;
+  height: 30px;
+  border-radius: 6px;
+  color: var(--muted);
+  transition: background-color 140ms ease, color 140ms ease;
+}
+
+.app-bar .icon-button:hover:not(:disabled) {
+  background: var(--shell-strong);
+  color: var(--ink);
+}
+
+/* Start: a calm title page instead of a landing page. */
+.start-screen {
+  grid-template-columns: minmax(0, 1fr) minmax(280px, 0.72fr);
+  gap: clamp(48px, 7vw, 96px);
+  padding-top: 56px;
+  padding-bottom: 56px;
+}
+
+.start-main {
+  max-width: 580px;
+}
+
+.start-main h1 {
+  margin-bottom: 14px;
+  font-size: 30px;
+  letter-spacing: -0.022em;
+}
+
+.start-lead {
+  margin-bottom: 10px;
+  color: var(--ink);
+  font-size: 15.5px;
+  line-height: 1.7;
+}
+
+.start-body {
+  margin-bottom: 24px;
+  color: var(--muted);
+  font-size: 13.5px;
+  line-height: 1.75;
+}
+
+.start-actions {
+  gap: 10px;
+}
+
+.start-actions .primary-button {
+  height: 32px;
+  padding: 0 15px;
+}
+
+.start-actions .secondary-button {
+  height: 32px;
+  padding: 0 12px;
+}
+
+.recent-section {
+  margin-top: 40px;
+  padding-top: 18px;
+}
+
+.section-head h2 {
+  color: var(--muted);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+}
+
+.recent-row {
+  align-items: center;
+  padding: 11px 8px;
+  border-radius: 6px;
+  border-bottom-color: var(--line);
+  transition: background-color 140ms ease;
+}
+
+.recent-row:hover:not(:disabled) {
+  background: var(--shell);
+}
+
+.recent-name {
+  font-size: 13px;
+}
+
+.recent-path {
+  color: var(--faint);
+  font-size: 10.5px;
+}
+
+.recent-state {
+  color: var(--accent);
+  font-size: 11.5px;
+  opacity: 0;
+  transition: opacity 140ms ease;
+}
+
+.recent-row:hover .recent-state,
+.recent-row:focus-visible .recent-state {
+  opacity: 1;
+}
+
+.start-map {
+  max-width: 360px;
+  padding-left: 36px;
+}
+
+.map-title {
+  margin-bottom: 14px;
+  font-size: 10.5px;
+  letter-spacing: 0.12em;
+}
+
+.start-map li {
+  gap: 4px;
+  padding: 13px 0;
+}
+
+.map-name {
+  font-size: 13px;
+}
+
+.map-copy {
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.65;
+}
+
+.map-note {
+  font-size: 11px;
+  line-height: 1.7;
+}
+
+/* Panel chrome: 4/8 rhythm, quiet fields, one selected treatment. */
+.panel-toolbar {
+  height: 34px;
+  padding: 0 10px;
+}
+
+.filter-input {
+  height: 26px;
+  padding: 0 8px;
+  border-color: transparent;
+  border-radius: 6px;
+  background: var(--shell);
+  font-size: 12.5px;
+}
+
+.filter-input:hover {
+  background: var(--shell-strong);
+}
+
+.filter-input:focus {
+  border-color: var(--accent-line);
+  background: var(--canvas);
+}
+
+.file-tabs {
+  height: 34px !important;
+  background: var(--app-bg);
+}
+
+.file-tab-main {
+  font-size: 12.5px;
+}
+
+.source-path-row {
+  height: 32px;
+  padding: 0 12px;
+  background: var(--canvas);
+}
+
+.source-path-text {
+  color: var(--muted);
+  font-size: 11px;
+  letter-spacing: 0.01em;
+}
+
+/* Status: readable, even, and visibly secondary. */
+.status-bar {
+  height: 26px;
+  gap: 14px;
+  padding: 0 12px;
+  border-top-color: var(--line);
+  background: var(--app-bg);
+  color: var(--muted);
+  font-size: 10.5px;
+  letter-spacing: 0.01em;
+}
+
+.status-git {
+  gap: 6px;
+  color: var(--body);
+}
+
+/* Popovers and dialogs share one material and one short entrance. */
+.project-menu,
+.search-dialog,
+.agent-settings {
+  border-color: var(--line);
+  border-radius: 10px;
+  box-shadow: var(--shadow-popover);
+  animation: popover-in 150ms var(--ease-out);
+}
+
+.project-menu {
+  padding: 5px;
+}
+
+.project-menu-open {
+  height: 36px;
+  border-radius: 6px;
+  font-size: 13px;
+}
+
+.project-menu-row {
+  padding: 8px;
+  border-radius: 6px;
+}
+
+.project-menu-actions button {
+  height: 30px;
+  border-radius: 6px;
+}
+
+.search-backdrop,
+.agent-settings-backdrop {
+  background: rgb(24 28 32 / 24%);
+  animation: veil-in 150ms ease-out;
+}
+
+.search-dialog {
+  max-height: 64vh;
+}
+
+.search-input-row {
+  height: 50px;
+  padding: 0 14px;
+}
+
+.search-result {
+  padding: 9px 14px;
+}
+
+.search-result.is-active,
+.search-result:hover {
+  background: var(--accent-soft);
+}
+
+@keyframes popover-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes veil-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+/* Tooltips and floating notices borrow the same lift without a border stack. */
+.follow-chip button,
+.copy-notice {
+  border-color: var(--line);
+  border-radius: 999px;
+  box-shadow: var(--shadow-float);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .project-menu,
+  .search-dialog,
+  .agent-settings,
+  .search-backdrop,
+  .agent-settings-backdrop {
+    animation: none;
+  }
+}
+
+@media (max-width: 1120px) {
+  .project-switcher-wrap,
+  .project-switcher {
+    flex-basis: 250px;
+    max-width: 250px;
+  }
+}

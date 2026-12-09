@@ -575,33 +575,32 @@ onBeforeUnmount(() => {
 
 .source-chip {
   flex: none;
-  height: 20px;
+  height: 22px;
   display: inline-flex;
   align-items: center;
-  gap: 3px;
-  padding: 0 5px;
-  border: 1px solid var(--line);
-  border-radius: 4px;
-  background: var(--canvas);
+  gap: 4px;
+  padding: 0 7px;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: var(--shell);
   color: var(--muted);
   font-size: 11px;
   white-space: nowrap;
 }
 
 .source-chip.is-readonly {
-  border-color: var(--line-strong);
   background: var(--shell);
   color: var(--body);
 }
 
 .source-chip.is-selection {
-  border-color: var(--accent-line);
   background: var(--accent-soft);
   color: var(--accent);
 }
 
 .source-chip.is-region {
-  border-color: var(--line-strong);
+  border-color: var(--line);
+  background: var(--canvas);
   color: var(--body);
   cursor: pointer;
 }
