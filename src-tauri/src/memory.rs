@@ -20,6 +20,17 @@ const STATUS_TIMEOUT: Duration = Duration::from_secs(10);
 const LIFECYCLE_TIMEOUT: Duration = Duration::from_secs(30);
 /// `engram setup pi` runs npm and may be slow.
 const SETUP_TIMEOUT: Duration = Duration::from_secs(120);
+/// Per-stream cap on captured stdout and stderr.
+///
+/// `engram --version` and `engram ps` print a few KiB, `engram setup pi` npm
+/// logs stay well under this, and 8 MiB matches the network sidecar's body
+/// cap. The bound stops a runaway child, or a descendant that keeps writing
+/// the capture file, from forcing an unbounded allocation.
+const CAPTURE_LIMIT: u64 = 8 * 1024 * 1024;
+/// Longest diagnostic text Heron forwards from a capture. Longer text keeps
+/// only its tail, so a captured stream cannot push a multi-megabyte message
+/// through Tauri IPC into the settings dialog.
+const DISPLAY_TAIL: usize = 2000;
 const POLL_INTERVAL: Duration = Duration::from_millis(25);
 
 #[derive(Debug, Clone, Serialize, specta::Type)]
@@ -67,9 +78,13 @@ pub fn status(project_root: Option<&Path>) -> MemoryStatusView {
         status.pi_settings = pi_settings_path().map(|path| path.display().to_string());
         return status;
     };
-    status.version = command_text(&binary, &["--version"]);
-    match command_text(&binary, &["ps"]) {
-        Some(output) => {
+    let mut version = engram_command(&binary);
+    version.arg("--version");
+    status.version = version_text(command_text(version, STATUS_TIMEOUT));
+    let mut ps = engram_command(&binary);
+    ps.arg("ps");
+    match command_text(ps, STATUS_TIMEOUT) {
+        Ok(output) => {
             let daemon = parse_ps(&output);
             status.daemon = daemon.running;
             status.port = daemon.port;
@@ -77,8 +92,8 @@ pub fn status(project_root: Option<&Path>) -> MemoryStatusView {
                 status.project = project_root.and_then(|root| current_project(port, root));
             }
         }
-        None => {
-            status.error = Some("engram ps 执行失败".to_string());
+        Err(error) => {
+            status.error = Some(format!("engram ps 执行失败: {error}"));
         }
     }
     status.pi_package = find_pi_package();
@@ -95,7 +110,7 @@ pub fn start(project_root: Option<&Path>) -> Result<MemoryStatusView, String> {
     if !output.status.success() {
         return Err(format!(
             "Engram 启动失败: {}",
-            String::from_utf8_lossy(&output.stderr).trim()
+            clipped(&String::from_utf8_lossy(&output.stderr), DISPLAY_TAIL)
         ));
     }
     let deadline = Instant::now() + Duration::from_secs(10);
@@ -117,7 +132,7 @@ pub fn stop(project_root: Option<&Path>) -> Result<MemoryStatusView, String> {
     if !output.status.success() {
         return Err(format!(
             "Engram 停止失败: {}",
-            String::from_utf8_lossy(&output.stderr).trim()
+            clipped(&String::from_utf8_lossy(&output.stderr), DISPLAY_TAIL)
         ));
     }
     let deadline = Instant::now() + Duration::from_secs(5);
@@ -149,8 +164,8 @@ pub fn install_pi() -> Result<String, String> {
     }
     let output = bounded_output(&mut command, SETUP_TIMEOUT)
         .map_err(|error| format!("无法运行 engram setup pi: {error}"))?;
-    let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
-    let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+    let stdout = clipped(&String::from_utf8_lossy(&output.stdout), DISPLAY_TAIL);
+    let stderr = clipped(&String::from_utf8_lossy(&output.stderr), DISPLAY_TAIL);
     if !output.status.success() {
         return Err(if stderr.is_empty() {
             format!("engram setup pi 失败（退出码 {:?}）", output.status.code())
@@ -262,29 +277,86 @@ fn bounded_output(command: &mut Command, timeout: Duration) -> std::io::Result<O
 /// The reader has an independent cursor, so seeking to the start and reading
 /// sequentially cannot disturb a writer's cursor. The length is snapshotted
 /// first, so a descendant that keeps appending cannot extend the read
-/// indefinitely.
+/// indefinitely, and at most `CAPTURE_LIMIT` bytes are accepted.
 fn read_snapshot(reader: &mut File) -> std::io::Result<Vec<u8>> {
+    read_snapshot_with_limit(reader, CAPTURE_LIMIT)
+}
+
+/// Read at most `limit` bytes from a capture file, rejecting a longer one.
+///
+/// At most `limit + 1` bytes are read and allocated: the extra byte
+/// distinguishes a capture exactly at the limit from one that exceeds it
+/// without ever sizing the allocation from the file's full length.
+fn read_snapshot_with_limit(reader: &mut File, limit: u64) -> std::io::Result<Vec<u8>> {
     let length = reader.metadata()?.len();
     reader.seek(SeekFrom::Start(0))?;
-    let mut bytes = Vec::with_capacity(length as usize);
-    reader.take(length).read_to_end(&mut bytes)?;
+    let read_len = length.min(limit.saturating_add(1));
+    let mut bytes = Vec::with_capacity(read_len as usize);
+    reader.take(read_len).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > limit {
+        let limit_text = if limit.is_multiple_of(1024 * 1024) {
+            format!("{} MiB", limit / (1024 * 1024))
+        } else {
+            format!("{limit} 字节")
+        };
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            format!("命令输出超过上限（{limit_text}），已拒绝读取"),
+        ));
+    }
     Ok(bytes)
 }
 
-fn command_text(binary: &Path, args: &[&str]) -> Option<String> {
-    let mut command = engram_command(binary);
-    command.args(args);
-    let output = bounded_output(&mut command, STATUS_TIMEOUT).ok()?;
+/// Trim `text` and keep at most the last `limit` characters.
+///
+/// Clipping operates on characters, never byte offsets, so a cut inside
+/// multibyte text still returns valid UTF-8. The result is prefixed with `…`
+/// when anything was removed, which makes the truncation visible.
+fn clipped(text: &str, limit: usize) -> String {
+    let text = text.trim();
+    let count = text.chars().count();
+    if count <= limit {
+        return text.to_string();
+    }
+    let tail: String = text.chars().skip(count - limit).collect();
+    format!("…{tail}")
+}
+
+fn command_text(mut command: Command, timeout: Duration) -> Result<String, String> {
+    let output = bounded_output(&mut command, timeout).map_err(|error| error.to_string())?;
     if !output.status.success() {
-        return None;
+        let code = output
+            .status
+            .code()
+            .map_or_else(|| "未知".to_string(), |code| code.to_string());
+        let stderr = clipped(&String::from_utf8_lossy(&output.stderr), DISPLAY_TAIL);
+        return Err(if stderr.is_empty() {
+            format!("命令以退出码 {code} 结束")
+        } else {
+            format!("命令以退出码 {code} 结束: {stderr}")
+        });
     }
     let text = String::from_utf8_lossy(&output.stdout).trim().to_string();
     if text.is_empty() {
-        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
-        (!stderr.is_empty()).then_some(stderr)
+        Ok(clipped(
+            &String::from_utf8_lossy(&output.stderr),
+            DISPLAY_TAIL,
+        ))
     } else {
-        Some(text)
+        Ok(text)
     }
+}
+
+/// Clip the `engram --version` text at the display bound.
+///
+/// `command_text` keeps successful stdout intact so `parse_ps` still sees the
+/// full `ps` listing. The version sink is display-only, so it is bounded here
+/// before it can reach `MemoryStatusView` and the settings dialog.
+fn version_text(result: Result<String, String>) -> Option<String> {
+    result
+        .ok()
+        .map(|text| clipped(&text, DISPLAY_TAIL))
+        .filter(|text| !text.is_empty())
 }
 
 pub fn recent(
@@ -665,6 +737,54 @@ mod tests {
         );
     }
 
+    /// Five captures in a row, each with a descendant that keeps the output
+    /// handles open, must all return on the direct child's exit and leave no
+    /// Heron-side process behind. The test kills the descendants it started
+    /// and then asserts none survived.
+    #[test]
+    fn repeated_capture_calls_do_not_accumulate_processes() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut descendants = Vec::new();
+        for round in 0..5 {
+            let pid_file = directory.path().join(format!("descendant-{round}.pid"));
+            let mut command = capture_helper("descendant-parent");
+            command.env("HERON_MEMORY_CAPTURE_PID", &pid_file);
+            let started = Instant::now();
+            let result = bounded_output(&mut command, Duration::from_secs(5));
+            let elapsed = started.elapsed();
+            descendants.push(HelperProcess::new(wait_for_pid(
+                &pid_file,
+                Duration::from_secs(10),
+            )));
+            let output = result.unwrap_or_else(|error| panic!("capture {round} failed: {error}"));
+            assert!(
+                elapsed < Duration::from_secs(5),
+                "capture {round} waited for its descendant: {elapsed:?}"
+            );
+            assert!(
+                output.status.success(),
+                "capture {round} failed: {:?}",
+                output.status
+            );
+            assert!(
+                String::from_utf8_lossy(&output.stdout).contains("done"),
+                "capture {round} lost the child output"
+            );
+        }
+        for descendant in &descendants {
+            assert!(
+                descendant.is_alive(),
+                "descendant {} exited before the test cleaned it up",
+                descendant.pid
+            );
+            descendant.kill_and_wait();
+        }
+        assert!(
+            descendants.iter().all(|descendant| !descendant.is_alive()),
+            "a helper or descendant process survived the loop"
+        );
+    }
+
     /// Parity test: passes with `Command::output` too; it guards the captured
     /// output contents, not the deadline behavior.
     #[test]
@@ -689,25 +809,229 @@ mod tests {
     /// Parity test: passes with `Command::output` too; it guards `command_text`
     /// behavior, not the deadline helper.
     #[test]
-    fn command_text_trims_stdout_and_hides_failures() {
+    fn command_text_trims_output_and_reports_exit_failures() {
         #[cfg(unix)]
-        let binary = Path::new("sh");
+        let success = {
+            let mut command = Command::new("sh");
+            command.args(["-c", "printf '  hello  \\n'"]);
+            command
+        };
         #[cfg(unix)]
-        let success: &[&str] = &["-c", "printf '  hello  \\n'"];
+        let stderr_only = {
+            let mut command = Command::new("sh");
+            command.args(["-c", "printf '  fallback  ' >&2"]);
+            command
+        };
         #[cfg(unix)]
-        let failure: &[&str] = &["-c", "exit 3"];
+        let failure = {
+            let mut command = Command::new("sh");
+            command.args(["-c", "exit 3"]);
+            command
+        };
         #[cfg(windows)]
-        let binary = Path::new("cmd");
+        let success = {
+            let mut command = Command::new("cmd");
+            command.args(["/C", "echo   hello  "]);
+            command
+        };
         #[cfg(windows)]
-        let success: &[&str] = &["/C", "echo   hello  "];
+        let stderr_only = {
+            let mut command = Command::new("cmd");
+            command.args(["/C", "echo   fallback  1>&2"]);
+            command
+        };
         #[cfg(windows)]
-        let failure: &[&str] = &["/C", "exit 3"];
-        assert_eq!(command_text(binary, success).as_deref(), Some("hello"));
-        assert_eq!(command_text(binary, failure), None);
+        let failure = {
+            let mut command = Command::new("cmd");
+            command.args(["/C", "exit 3"]);
+            command
+        };
+        assert_eq!(
+            command_text(success, Duration::from_secs(5)).unwrap(),
+            "hello"
+        );
+        assert_eq!(
+            command_text(stderr_only, Duration::from_secs(5)).unwrap(),
+            "fallback"
+        );
+        let error = command_text(failure, Duration::from_secs(5)).unwrap_err();
+        assert!(error.contains("退出码 3"), "{error}");
+    }
+
+    #[test]
+    fn command_text_reports_a_timeout() {
+        let directory = tempfile::tempdir().unwrap();
+        let pid_file = directory.path().join("child.pid");
+        let mut command = capture_helper("hang");
+        command.env("HERON_MEMORY_CAPTURE_PID", &pid_file);
+        let started = Instant::now();
+        let error = command_text(command, Duration::from_secs(1)).unwrap_err();
+        let elapsed = started.elapsed();
+        let child = HelperProcess::new(wait_for_pid(&pid_file, Duration::from_secs(10)));
+        assert!(
+            error.contains("命令等待超时（1 秒），已终止进程"),
+            "timeout detail missing: {error}"
+        );
+        assert!(elapsed < Duration::from_secs(10), "took {elapsed:?}");
+        assert!(
+            !child.is_alive(),
+            "timed-out child {} is still running",
+            child.pid
+        );
+    }
+
+    #[test]
+    fn command_text_reports_an_exit_code_and_stderr() {
+        let error =
+            command_text(capture_helper("fail-stderr"), Duration::from_secs(5)).unwrap_err();
+        assert!(
+            error.contains("命令以退出码 1 结束"),
+            "exit code missing: {error}"
+        );
+        assert!(
+            error.contains("memory capture fixture failure"),
+            "stderr missing: {error}"
+        );
+    }
+
+    #[test]
+    fn clipped_keeps_short_and_exactly_at_limit_text_unchanged() {
+        assert_eq!(clipped("  hello  ", 8), "hello");
+        assert_eq!(clipped("hello", 5), "hello");
+    }
+
+    #[test]
+    fn clipped_keeps_a_multibyte_tail_on_character_boundaries() {
+        let tail = clipped("记忆服务已停止", 4);
+        assert_eq!(tail, "…务已停止");
+        assert_eq!(tail.chars().count(), 5);
+        assert_eq!(tail.chars().last(), Some('止'));
+        assert!(std::str::from_utf8(tail.as_bytes()).is_ok());
+    }
+
+    #[test]
+    fn command_text_bounds_a_large_stderr() {
+        let error =
+            command_text(capture_helper("fail-stderr-large"), Duration::from_secs(5)).unwrap_err();
+        assert!(
+            error.len() < 4 * 1024,
+            "large stderr reached the error: {} bytes",
+            error.len()
+        );
+        assert!(error.contains("退出码 1"), "{error}");
+        assert!(
+            error.ends_with("memory capture fixture failure"),
+            "the tail lost the marker: {error}"
+        );
+        assert!(
+            std::str::from_utf8(error.as_bytes()).is_ok(),
+            "clipped text must stay valid UTF-8"
+        );
+    }
+
+    #[test]
+    fn command_text_bounds_a_large_stderr_fallback() {
+        let text = command_text(capture_helper("ok-stderr-large"), Duration::from_secs(5)).unwrap();
+        assert!(
+            text.len() < 4 * 1024,
+            "large stderr reached the text: {} bytes",
+            text.len()
+        );
+        assert!(
+            text.ends_with("memory capture fixture failure"),
+            "the tail lost the marker: {text}"
+        );
+        assert!(
+            std::str::from_utf8(text.as_bytes()).is_ok(),
+            "clipped text must stay valid UTF-8"
+        );
+    }
+
+    #[test]
+    fn version_text_clips_a_large_version_to_the_display_tail() {
+        let marker = "memory version fixture";
+        let large = format!("{}{marker}", "v".repeat(64 * 1024));
+        let text = version_text(Ok(large)).expect("a large version stays a value");
+        assert!(
+            text.chars().count() <= DISPLAY_TAIL + 1,
+            "version kept {} characters",
+            text.chars().count()
+        );
+        assert!(text.starts_with('…'), "the truncation marker is missing");
+        assert!(text.ends_with(marker), "the tail lost the marker: {text}");
+        assert!(
+            std::str::from_utf8(text.as_bytes()).is_ok(),
+            "clipped text must stay valid UTF-8"
+        );
+    }
+
+    #[test]
+    fn version_text_is_none_for_empty_or_failed_versions() {
+        assert_eq!(version_text(Ok(String::new())), None);
+        assert_eq!(version_text(Ok("  \n".to_string())), None);
+        assert_eq!(
+            version_text(Err("命令等待超时（10 秒），已终止进程".to_string())),
+            None
+        );
+    }
+
+    #[test]
+    fn read_snapshot_rejects_a_capture_one_byte_over_the_production_cap() {
+        let mut capture = tempfile::NamedTempFile::new().unwrap();
+        let filler = vec![b'x'; (CAPTURE_LIMIT + 1) as usize];
+        capture.write_all(&filler).unwrap();
+        capture.flush().unwrap();
+        let mut reader = capture_reader(&capture).unwrap();
+        let error = read_snapshot(&mut reader).unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
+        assert_eq!(error.to_string(), "命令输出超过上限（8 MiB），已拒绝读取");
+    }
+
+    #[test]
+    fn read_snapshot_with_limit_reads_a_capture_under_the_limit() {
+        let mut capture = tempfile::NamedTempFile::new().unwrap();
+        capture.write_all(b"hello").unwrap();
+        capture.flush().unwrap();
+        let mut reader = capture_reader(&capture).unwrap();
+        assert_eq!(read_snapshot_with_limit(&mut reader, 16).unwrap(), b"hello");
+    }
+
+    #[test]
+    fn read_snapshot_with_limit_accepts_a_capture_exactly_at_the_limit() {
+        let mut capture = tempfile::NamedTempFile::new().unwrap();
+        capture.write_all(b"0123456789abcdef").unwrap();
+        capture.flush().unwrap();
+        let mut reader = capture_reader(&capture).unwrap();
+        assert_eq!(
+            read_snapshot_with_limit(&mut reader, 16).unwrap(),
+            b"0123456789abcdef"
+        );
+    }
+
+    #[test]
+    fn read_snapshot_with_limit_rejects_a_capture_over_the_limit() {
+        let mut capture = tempfile::NamedTempFile::new().unwrap();
+        capture.write_all(b"0123456789abcdefg").unwrap();
+        capture.flush().unwrap();
+        let mut reader = capture_reader(&capture).unwrap();
+        let error = read_snapshot_with_limit(&mut reader, 16).unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
+        assert!(
+            error.to_string().contains("16 字节"),
+            "limit missing: {error}"
+        );
+    }
+
+    #[test]
+    fn capture_limit_is_eight_mebibytes() {
+        assert_eq!(CAPTURE_LIMIT, 8 * 1024 * 1024);
     }
 
     const CAPTURE_PREFIX_LEN: usize = 4 * 1024 * 1024;
-    const CAPTURE_DESCENDANT_LIMIT: usize = 64 * 1024 * 1024;
+    /// Bytes the descendant fixture may append. Keep the prefix plus this
+    /// limit below `CAPTURE_LIMIT` so the test exercises a concurrent writer
+    /// without tripping the production capture cap.
+    const CAPTURE_DESCENDANT_LIMIT: usize = 1024 * 1024;
 
     struct StopDescendant {
         path: PathBuf,
@@ -731,6 +1055,47 @@ mod tests {
             }
         }
         longest
+    }
+
+    /// Busy-wait for `duration`, because Windows rounds sub-millisecond sleeps
+    /// up to the timer granularity and the writer fixture must keep a cadence
+    /// shorter than the parent's snapshot read.
+    fn spin_wait(duration: Duration) {
+        let start = Instant::now();
+        while start.elapsed() < duration {
+            std::hint::spin_loop();
+        }
+    }
+
+    /// Empty the capture stdout of the harness's own `running 1 test` banner,
+    /// so `command_text` sees an empty stdout and takes its stderr fallback.
+    /// Libtest writes the banner before the fixture runs, and the fixture must
+    /// end with `process::exit` so the harness does not append its summary.
+    fn truncate_stdout() {
+        #[cfg(unix)]
+        {
+            use std::os::unix::io::AsRawFd;
+            let stdout = std::io::stdout();
+            let descriptor = stdout.as_raw_fd();
+            // SAFETY: descriptor 1 is the capture file the parent opened for
+            // this child, and both calls accept it as an open file.
+            unsafe {
+                libc::ftruncate(descriptor, 0);
+                libc::lseek(descriptor, 0, libc::SEEK_SET);
+            }
+        }
+        #[cfg(windows)]
+        {
+            use std::mem::ManuallyDrop;
+            use std::os::windows::io::{AsRawHandle, FromRawHandle};
+            let stdout = std::io::stdout();
+            // SAFETY: the handle belongs to `stdout`; `ManuallyDrop` keeps the
+            // temporary File from closing the shared handle.
+            let file = ManuallyDrop::new(unsafe {
+                std::fs::File::from_raw_handle(stdout.as_raw_handle())
+            });
+            file.set_len(0).unwrap();
+        }
     }
 
     /// Rerun this test binary as the capture fixture in `mode`.
@@ -954,17 +1319,33 @@ mod tests {
                 drop(descendant);
             }
             "descendant" => {
+                if let Some(pid_file) = pid_file {
+                    let mut file = File::create(&pid_file).unwrap();
+                    writeln!(file, "{}", std::process::id()).unwrap();
+                    file.flush().unwrap();
+                }
                 let marker = marker.expect("the marker path is set");
-                std::fs::write(&marker, b"ready").unwrap();
                 let stop = stop.expect("the stop path is set");
                 let mut stdout = std::io::stdout().lock();
-                let chunk = [b'B'; 4096];
-                let deadline = Instant::now() + Duration::from_secs(2);
-                let mut written = 0;
+                let chunk = [b'B'; 128];
+                // Append once before signalling readiness, so the parent's
+                // snapshot length always includes writer data. The parent's
+                // snapshot read takes about a millisecond, and Windows sleeps
+                // round sub-millisecond waits up to the timer granularity, so
+                // pace the remaining chunks with a busy-wait shorter than the
+                // read: the writer then appends while the parent reads instead
+                // of finishing first. 128 B every 128 us reaches the 1 MiB
+                // bound only after about a second.
+                stdout.write_all(&chunk).unwrap();
+                stdout.flush().unwrap();
+                let mut written = chunk.len();
+                std::fs::write(&marker, b"ready").unwrap();
+                let deadline = Instant::now() + Duration::from_secs(5);
                 while !stop.exists()
                     && Instant::now() < deadline
                     && written < CAPTURE_DESCENDANT_LIMIT
                 {
+                    spin_wait(Duration::from_micros(128));
                     stdout.write_all(&chunk).unwrap();
                     stdout.flush().unwrap();
                     written += chunk.len();
@@ -980,6 +1361,42 @@ mod tests {
                 writeln!(file, "{}", std::process::id()).unwrap();
                 file.flush().unwrap();
                 std::thread::sleep(Duration::from_secs(30));
+            }
+            "fail-stderr" => {
+                let mut stderr = std::io::stderr().lock();
+                stderr
+                    .write_all(b"memory capture fixture failure\n")
+                    .unwrap();
+                stderr.flush().unwrap();
+                drop(stderr);
+                std::process::exit(1);
+            }
+            "fail-stderr-large" => {
+                let mut stderr = std::io::stderr().lock();
+                let filler = [b'x'; 4096];
+                for _ in 0..16 {
+                    stderr.write_all(&filler).unwrap();
+                }
+                stderr
+                    .write_all(b"\nmemory capture fixture failure\n")
+                    .unwrap();
+                stderr.flush().unwrap();
+                drop(stderr);
+                std::process::exit(1);
+            }
+            "ok-stderr-large" => {
+                truncate_stdout();
+                let mut stderr = std::io::stderr().lock();
+                let filler = [b'x'; 4096];
+                for _ in 0..16 {
+                    stderr.write_all(&filler).unwrap();
+                }
+                stderr
+                    .write_all(b"\nmemory capture fixture failure\n")
+                    .unwrap();
+                stderr.flush().unwrap();
+                drop(stderr);
+                std::process::exit(0);
             }
             "descendant-parent" => {
                 let pid_file = pid_file.expect("the pid path is set");
@@ -1031,6 +1448,7 @@ mod tests {
         let marker = directory.path().join("marker");
         let stop = directory.path().join("stop");
         let done = directory.path().join("done");
+        let pid_file = directory.path().join("descendant.pid");
         let mut command = Command::new(std::env::current_exe().unwrap());
         command
             .args([
@@ -1041,15 +1459,28 @@ mod tests {
             .env("HERON_MEMORY_CAPTURE_MODE", "child")
             .env("HERON_MEMORY_CAPTURE_MARKER", &marker)
             .env("HERON_MEMORY_CAPTURE_STOP", &stop)
-            .env("HERON_MEMORY_CAPTURE_DONE", &done);
+            .env("HERON_MEMORY_CAPTURE_DONE", &done)
+            .env("HERON_MEMORY_CAPTURE_PID", &pid_file);
         let stop_guard = StopDescendant { path: stop };
         let started = Instant::now();
         let output = bounded_output(&mut command, Duration::from_secs(15)).unwrap();
         let elapsed = started.elapsed();
+        let descendant = HelperProcess::new(wait_for_pid(&pid_file, Duration::from_secs(10)));
         assert!(output.status.success(), "child failed: {:?}", output.status);
         assert!(
             elapsed < Duration::from_secs(5),
             "capture waited for the descendant: {elapsed:?}"
+        );
+        assert!(
+            descendant.is_alive(),
+            "the descendant {} had already exited when the snapshot was read; \
+             the test no longer overlaps a live writer",
+            descendant.pid
+        );
+        assert!(
+            output.stdout.len() > CAPTURE_PREFIX_LEN,
+            "the snapshot missed the writer's first chunk: {} bytes",
+            output.stdout.len()
         );
         let run = longest_run(&output.stdout, b'A');
         assert_eq!(
