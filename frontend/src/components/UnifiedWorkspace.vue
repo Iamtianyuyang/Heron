@@ -28,6 +28,7 @@ import {
 } from "../lib/connectorGeometry";
 import { basename } from "../lib/files";
 import { regionTone } from "../lib/regionColors";
+import { formulaOwnerIds } from "../lib/theoryMarks";
 import type { TheoryLink, TheoryLinksView } from "../lib/types";
 import SourcePanel from "../panels/SourcePanel.vue";
 import TheoryPanel from "../panels/TheoryPanel.vue";
@@ -163,7 +164,7 @@ function resetReadingPreferences() {
 
 function restorePane() {
   collapsed.value[workMode.mode.value] = null;
-  hoveredRegionId.value = null;
+  hoveredRegionIds.value = new Set();
   persistLayout();
   void nextTick(() => {
     divider.value?.focus();
@@ -225,7 +226,7 @@ function resetRatio() {
 
 function collapsePane(side: "left" | "right") {
   collapsed.value[workMode.mode.value] = side;
-  hoveredRegionId.value = null;
+  hoveredRegionIds.value = new Set();
   persistLayout();
   void nextTick(() => {
     restoreButton.value?.focus();
@@ -407,26 +408,24 @@ function onTheoryScroll() {
     for (const mark of pane.querySelectorAll<HTMLElement>(
       ".theory-region-mark[data-region-id]",
     )) {
-      const id = mark.dataset.regionId;
-      if (!id) {
-        continue;
-      }
-      const link = links.get(id);
-      if (!link) {
-        continue;
-      }
       const rect = mark.getBoundingClientRect();
       if (rect.bottom < bandTop || rect.top > bandBottom) {
         continue;
       }
-      if (id !== followTarget.value?.regionId) {
-        const result = await resolveCodeFile(link.code, bridge.readProjectFile, workspace.state.tree);
-        if (generation !== followGeneration || followPaused.value || workMode.mode.value !== "theory") return;
-        if (result.status !== "exact" && result.status !== "moved") continue;
-        workspace.selectCode(link.code.path);
-        followTarget.value = { regionId: id, path: link.code.path, start: result.start };
+      for (const id of markOwnerIds(mark)) {
+        const link = links.get(id);
+        if (!link) {
+          continue;
+        }
+        if (id !== followTarget.value?.regionId) {
+          const result = await resolveCodeFile(link.code, bridge.readProjectFile, workspace.state.tree);
+          if (generation !== followGeneration || followPaused.value || workMode.mode.value !== "theory") return;
+          if (result.status !== "exact" && result.status !== "moved") continue;
+          workspace.selectCode(link.code.path);
+          followTarget.value = { regionId: id, path: link.code.path, start: result.start };
+        }
+        return;
       }
-      return;
     }
   });
 }
@@ -533,7 +532,7 @@ const linkSummary = computed(() => {
 const connectorPaths = ref<PlannedPath[]>([]);
 const connectorTheoryHints = ref<EdgeHint[]>([]);
 const connectorCodeHints = ref<EdgeHint[]>([]);
-const hoveredRegionId = ref<string | null>(null);
+const hoveredRegionIds = ref<Set<string>>(new Set());
 
 interface EdgeHintView {
   id: string;
@@ -649,11 +648,23 @@ function onTheoryPointerOver(event: PointerEvent) {
     return;
   }
   const mark = target.closest<HTMLElement>(".theory-region-mark[data-region-id]");
-  hoveredRegionId.value = mark?.dataset.regionId ?? null;
+  hoveredRegionIds.value = new Set(mark ? markOwnerIds(mark) : []);
 }
 
 function onTheoryPointerLeave() {
-  hoveredRegionId.value = null;
+  hoveredRegionIds.value = new Set();
+}
+
+function markOwnerIds(mark: HTMLElement): string[] {
+  if (mark.classList.contains("theory-formula-mark")) {
+    const owners = formulaOwnerIds(mark);
+    const visible = mark.dataset.regionId;
+    return visible && owners.includes(visible)
+      ? [visible, ...owners.filter((id) => id !== visible)]
+      : owners;
+  }
+  const id = mark.dataset.regionId;
+  return id ? [id] : [];
 }
 
 function isLineActive(line: PlannedPath): boolean {
@@ -727,19 +738,20 @@ function updateConnectors() {
   for (const mark of theory.querySelectorAll<HTMLElement>(
     ".theory-region-mark[data-region-id]",
   )) {
-    const id = mark.dataset.regionId;
-    if (!id || !regionsById.value.has(id)) {
-      continue;
-    }
     const rect = localRect(rectOf(mark), panesRect.left, panesRect.top);
     if (rect.width <= 0 || rect.height <= 0) {
       continue;
     }
-    const fragments = fragmentMap.get(id);
-    if (fragments) {
-      fragments.push(rect);
-    } else {
-      fragmentMap.set(id, [rect]);
+    for (const id of markOwnerIds(mark)) {
+      if (!regionsById.value.has(id)) {
+        continue;
+      }
+      const fragments = fragmentMap.get(id);
+      if (fragments) {
+        fragments.push(rect);
+      } else {
+        fragmentMap.set(id, [rect]);
+      }
     }
   }
 
@@ -872,7 +884,7 @@ onMounted(() => {
     theoryObserver.observe(theoryPane.value, {
       childList: true,
       subtree: true,
-      attributeFilter: ["data-region-id"],
+      attributeFilter: ["data-region-id", "data-region-ids", "data-region-tones"],
     });
   }
   try {
@@ -1131,7 +1143,7 @@ onBeforeUnmount(() => {
           :key="line.id"
           :d="line.d"
           :stroke="`var(--region-${line.tone})`"
-          :class="{ 'is-active': isLineActive(line) || line.regionId === hoveredRegionId }"
+          :class="{ 'is-active': isLineActive(line) || hoveredRegionIds.has(line.regionId) }"
         />
       </svg>
     </div>

@@ -152,6 +152,30 @@ retries expire. `issue4-registry-reread.mjs` checks a failed reread stays open
 and actionable, a repaired reread closes cleanly with focus restored, and a
 subsequent colour write succeeds.
 
+To verify issue #14 (shared KaTeX formula identity), use an isolated project with
+two regions whose theory start/end quotes are identical and cover the same block
+formula, plus one code link from each region to a different line. Save a clean
+copy of `theory/links.yaml`, start the isolated desktop instance, and run:
+
+```powershell
+$env:HERON_E2E_ISOLATED = '1'
+$env:HERON_ISSUE14_PROJECT = 'D:/code/Heron/tmp/dev/issue14-project'
+$env:HERON_ISSUE14_BASE = 'D:/code/Heron/tmp/dev/issue14-links.yaml'
+$env:HERON_E2E_SHOTS = 'tmp/dev/evidence-14/fix'
+$env:CDP_URL = 'http://127.0.0.1:9224'
+node tests/e2e/run.mjs tests/e2e/issue14-formula-identity.mjs
+```
+
+The scenario restores `HERON_ISSUE14_BASE` before each size and checks
+1440x900 and 960x640 at DPR 1. It requires one formula root carrying both owner
+ids with two connectors, selecting each owner switching the formula tone and
+selection, deleting the first region and its link leaving the second formula
+mark and connector, undo/redo for deletion and color changes preserving the
+other owner, a document switch restoring both owners and tones, zero nested
+KaTeX marks, and zero console errors. It writes screenshots plus `e2e.json`
+with owner ids, visible owner, tone classes, selection, connector paths, boxes,
+and console errors to `HERON_E2E_SHOTS`.
+
 To verify issue #16, open a disposable project with eight saved regions and
 `links: []`, plus a long-enough code file. Set `HERON_ISSUE16_PROJECT` to the
 project and `HERON_ISSUE16_BASE` to a copy of that registry. The scenario

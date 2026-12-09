@@ -5,6 +5,7 @@ import katex from "katex";
 import {
   applyRegionMarks,
   clearRegionMarks,
+  formulaOwnerIds,
   setSelectedRegionMark,
 } from "../src/lib/theoryMarks.ts";
 
@@ -196,4 +197,244 @@ test("leaves an ordinary text selection intact around a formula mark", () => {
 
   clearRegionMarks(container);
   assert.equal(selection.toString(), "before");
+});
+
+test("merges a second owner into a shared formula and keeps both identities", () => {
+  const { container } = inlineFormula("x^2");
+  const text = visibleText(container);
+  const formula = container.querySelector(".katex");
+
+  applyRegionMarks(container, [region("a", text, text, 1)], null);
+  applyRegionMarks(
+    container,
+    [region("a", text, text, 1), region("b", text, text, 3)],
+    null,
+  );
+
+  assert.deepEqual(formulaOwnerIds(formula), ["a", "b"]);
+  assert.equal(formula.dataset.regionId, "a");
+  assert.equal(formula.classList.contains("tone-1"), true);
+  assert.equal(formula.classList.contains("tone-3"), false);
+  assert.equal(formula.classList.contains("is-selected"), false);
+  assert.equal(formula.querySelectorAll(".theory-region-mark").length, 0);
+});
+
+test("keeps the second owner when the first formula-only owner is removed", () => {
+  const rendered = katex.renderToString("x^2", { throwOnError: false, strict: "ignore" });
+  const container = root(`<span class="math-inline">${rendered}</span>`);
+  const text = visibleText(container);
+  const formula = container.querySelector(".katex");
+
+  applyRegionMarks(
+    container,
+    [region("a", text, text, 1), region("b", text, text, 3)],
+    null,
+  );
+  applyRegionMarks(container, [region("b", text, text, 3)], null);
+
+  assert.deepEqual(formulaOwnerIds(formula), ["b"]);
+  assert.equal(formula.dataset.regionId, "b");
+  assert.equal(formula.classList.contains("tone-3"), true);
+  assert.equal(formula.classList.contains("theory-formula-mark"), true);
+  assert.equal(formula.hasAttribute("data-region-ids"), true);
+});
+
+test("keeps the second owner when the first owner has only the formula", () => {
+  const rendered = katex.renderToString("x^2", { throwOnError: false, strict: "ignore" });
+  const container = root(`<p>before <span class="math-inline">${rendered}</span> after</p>`);
+  const formula = container.querySelector(".katex");
+  const formulaText = visibleText(formula);
+  const allText = visibleText(container);
+
+  applyRegionMarks(
+    container,
+    [
+      region("a", formulaText, formulaText, 1),
+      region("b", allText, allText, 3),
+    ],
+    null,
+  );
+  assert.deepEqual(formulaOwnerIds(formula), ["a", "b"]);
+
+  applyRegionMarks(container, [region("b", allText, allText, 3)], null);
+
+  assert.deepEqual(formulaOwnerIds(formula), ["b"]);
+  assert.equal(formula.dataset.regionId, "b");
+  assert.equal(formula.classList.contains("tone-3"), true);
+  assert.equal(container.querySelectorAll('[data-region-id="b"].theory-region-mark').length > 1, true);
+});
+
+test("removing the last owner clears every shared formula attribute", () => {
+  const { container } = inlineFormula("x^2");
+  const text = visibleText(container);
+  const formula = container.querySelector(".katex");
+
+  applyRegionMarks(
+    container,
+    [region("a", text, text, 1), region("b", text, text, 3)],
+    "b",
+  );
+  applyRegionMarks(container, [], null);
+
+  assert.equal(formula.classList.contains("katex"), true);
+  assert.equal(formula.classList.contains("theory-region-mark"), false);
+  assert.equal(formula.classList.contains("theory-formula-mark"), false);
+  assert.equal(formula.classList.contains("is-selected"), false);
+  assert.equal(formula.hasAttribute("data-region-id"), false);
+  assert.equal(formula.hasAttribute("data-region-ids"), false);
+  assert.equal(formula.hasAttribute("data-region-tones"), false);
+  assert.equal([...formula.classList].some((name) => /^tone-\d+$/.test(name)), false);
+});
+
+test("changing one owner's tone preserves the other owner", () => {
+  const { container } = inlineFormula("x^2");
+  const text = visibleText(container);
+  const formula = container.querySelector(".katex");
+
+  applyRegionMarks(
+    container,
+    [region("a", text, text, 1), region("b", text, text, 3)],
+    null,
+  );
+  applyRegionMarks(
+    container,
+    [region("a", text, text, 1), region("b", text, text, 5)],
+    null,
+  );
+
+  assert.deepEqual(formulaOwnerIds(formula), ["a", "b"]);
+  assert.equal(formula.dataset.regionId, "a");
+  assert.equal(formula.classList.contains("tone-1"), true);
+  assert.equal(formula.classList.contains("tone-5"), false);
+  assert.deepEqual(JSON.parse(formula.dataset.regionTones), { a: 1, b: 5 });
+});
+
+test("uses the smallest owner id for the unselected formula regardless of input order", () => {
+  const variants = [
+    [region("b", "x2", "x2", 7), region("a", "x2", "x2", 2)],
+    [region("a", "x2", "x2", 2), region("b", "x2", "x2", 7)],
+  ];
+  for (const regions of variants) {
+    const rendered = katex.renderToString("x^2", { throwOnError: false, strict: "ignore" });
+    const container = root(`<span class="math-inline">${rendered}</span>`);
+    const formula = container.querySelector(".katex");
+    applyRegionMarks(container, regions, null);
+    assert.deepEqual(formulaOwnerIds(formula), ["a", "b"]);
+    assert.equal(formula.dataset.regionId, "a");
+    assert.equal(formula.classList.contains("tone-2"), true);
+    assert.equal(formula.classList.contains("is-selected"), false);
+  }
+});
+
+test("selection switches visible owner and tone for every shared owner", () => {
+  const { container } = inlineFormula("x^2");
+  const text = visibleText(container);
+  const formula = container.querySelector(".katex");
+  applyRegionMarks(
+    container,
+    [region("a", text, text, 1), region("b", text, text, 3)],
+    null,
+  );
+
+  setSelectedRegionMark(container, "b");
+  assert.equal(formula.dataset.regionId, "b");
+  assert.equal(formula.classList.contains("tone-3"), true);
+  assert.equal(formula.classList.contains("tone-1"), false);
+  assert.equal(formula.classList.contains("is-selected"), true);
+  assert.deepEqual(formulaOwnerIds(formula), ["a", "b"]);
+
+  setSelectedRegionMark(container, "a");
+  assert.equal(formula.dataset.regionId, "a");
+  assert.equal(formula.classList.contains("tone-1"), true);
+  assert.equal(formula.classList.contains("tone-3"), false);
+  assert.equal(formula.classList.contains("is-selected"), true);
+
+  setSelectedRegionMark(container, null);
+  assert.equal(formula.dataset.regionId, "a");
+  assert.equal(formula.classList.contains("tone-1"), true);
+  assert.equal(formula.classList.contains("is-selected"), false);
+});
+
+test("marks inline and parent/child formula owners independently", () => {
+  const rendered = katex.renderToString("x^2", { throwOnError: false, strict: "ignore" });
+  const container = root(`<span class="math-inline">${rendered}</span>`);
+  const text = visibleText(container);
+  const formula = container.querySelector(".katex");
+
+  applyRegionMarks(
+    container,
+    [
+      region("parent", text, text, 4),
+      region("child", text, text, 6),
+    ],
+    "parent",
+  );
+
+  assert.deepEqual(formulaOwnerIds(formula), ["child", "parent"]);
+  assert.equal(formula.dataset.regionId, "parent");
+  assert.equal(formula.classList.contains("tone-4"), true);
+  assert.equal(formula.classList.contains("is-selected"), true);
+  assert.deepEqual(JSON.parse(formula.dataset.regionTones), { child: 6, parent: 4 });
+  assert.equal(formula.querySelectorAll(".theory-region-mark").length, 0);
+});
+
+test("clearRegionMarks removes shared owner metadata without touching KaTeX", () => {
+  const { container } = inlineFormula("x^2");
+  const text = visibleText(container);
+  const formula = container.querySelector(".katex");
+  const htmlBefore = formula.innerHTML;
+
+  applyRegionMarks(
+    container,
+    [region("a", text, text, 1), region("b", text, text, 3)],
+    "b",
+  );
+  clearRegionMarks(container);
+
+  assert.equal(formula.innerHTML, htmlBefore);
+  assert.equal(formula.classList.contains("katex"), true);
+  assert.equal(formula.hasAttribute("data-region-id"), false);
+  assert.equal(formula.hasAttribute("data-region-ids"), false);
+  assert.equal(formula.hasAttribute("data-region-tones"), false);
+  assert.equal(container.querySelectorAll(".theory-region-mark").length, 0);
+});
+
+test("formulaOwnerIds falls back to data-region-id for legacy single-owner marks", () => {
+  const { container } = inlineFormula("x^2");
+  const formula = container.querySelector(".katex");
+  formula.classList.add("theory-region-mark", "theory-formula-mark", "tone-4");
+  formula.dataset.regionId = "legacy";
+
+  assert.deepEqual(formulaOwnerIds(formula), ["legacy"]);
+  assert.deepEqual(formulaOwnerIds(container.querySelector("p")), []);
+});
+
+test("re-resolves an untracked formula decoration instead of trusting it", () => {
+  const first = katex.renderToString("a^2", { throwOnError: false, strict: "ignore" });
+  const second = katex.renderToString("b^2", { throwOnError: false, strict: "ignore" });
+  const container = root(
+    `<div class="math-block" id="first">${first}</div>` +
+      `<div class="math-block" id="second">${second}</div>`,
+  );
+  const formulas = container.querySelectorAll(".katex");
+  const firstFormula = formulas[0];
+  const secondFormula = formulas[1];
+  firstFormula.classList.add("theory-region-mark", "theory-formula-mark", "tone-2");
+  firstFormula.dataset.regionId = "a";
+  firstFormula.dataset.regionIds = '["a"]';
+  firstFormula.dataset.regionTones = '{"a":2}';
+
+  const text = visibleText(secondFormula);
+  applyRegionMarks(container, [region("a", text, text, 4)], null);
+
+  assert.equal(firstFormula.classList.contains("theory-region-mark"), false);
+  assert.equal(firstFormula.classList.contains("theory-formula-mark"), false);
+  assert.equal(firstFormula.hasAttribute("data-region-id"), false);
+  assert.equal(firstFormula.hasAttribute("data-region-ids"), false);
+  assert.equal(firstFormula.hasAttribute("data-region-tones"), false);
+  assert.equal([...firstFormula.classList].some((name) => /^tone-\d+$/.test(name)), false);
+  assert.equal(secondFormula.dataset.regionId, "a");
+  assert.deepEqual(formulaOwnerIds(secondFormula), ["a"]);
+  assert.equal(secondFormula.classList.contains("tone-4"), true);
+  assert.equal(secondFormula.querySelectorAll(".theory-region-mark").length, 0);
 });

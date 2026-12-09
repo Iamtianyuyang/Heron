@@ -27,15 +27,33 @@ confirms them.
   anchor shape over the rendered PDF text layer; the anchor is document-wide, not
   page-scoped, so resolution scans the page text in reading order.
 - A resolved region that intersects a rendered KaTeX formula highlights the whole
-  formula. `theoryMarks.ts` decorates the existing `.katex` root with
-  `.theory-region-mark.theory-formula-mark` and the region tone instead of
-  wrapping text nodes inside `.katex-html`. Inline, display, and multiline
-  formulas use the same root decoration. Selecting the region toggles
-  `is-selected` on that root; clearing or replacing the region removes only the
-  decoration classes and `data-region-id`, leaving KaTeX's DOM and layout
-  untouched. Display and multiline quote navigation uses the enclosing
-  `.math-block` as its scroll target. Plain prose still uses text-node
-  `.theory-region-mark` spans.
+  formula at its existing `.katex` root instead of wrapping text nodes inside
+  `.katex-html`. The root carries `.theory-region-mark.theory-formula-mark` and
+  may represent several regions that share the formula. `data-region-ids` is a
+  JSON array of every owner id sorted ascending, `data-region-tones` maps each
+  owner id to its numeric tone, and `data-region-id` is the visible owner. The
+  visible owner is the selected owner when the selected id is an owner,
+  otherwise the lexicographically smallest owner id. Exactly one `tone-N` class
+  follows that visible owner, and `is-selected` is present only when the selected
+  id is in the owner set. Selection wins; region-array, YAML, and input order
+  cannot change the unselected appearance. `markFormula` merges owners rather
+  than keeping only the first, reconciliation drops owners that were removed or
+  whose quote signature changed, and a container with no recorded signature is
+  re-resolved from its quotes instead of trusting an existing decoration.
+  It rewrites the surviving owners and visible
+  owner, and removes the decoration only when no owners remain. A formula root
+  is never unwrapped, and `clearRegionMarks` removes all owner datasets. Inline,
+  display, and multiline formulas use the same root decoration. Display and
+  multiline quote navigation uses the enclosing `.math-block` as its scroll
+  target. Plain prose still uses text-node `.theory-region-mark` spans.
+- Consumers treat the formula owner set as real identities. Connector geometry
+  anchors the same formula rect for every owner id from `formulaOwnerIds`;
+  theory-follow considers the visible owner first, then the remaining owners in
+  sorted order, and follows the first owner with a non-muted link; hover may
+  activate every real code line linked to the shared formula. Hover, follow,
+  connectors, and the marker mutation observer watch `data-region-id`,
+  `data-region-ids`, and `data-region-tones`. No consumer derives a secondary
+  owner from the visible id or invents a link.
 - Scanned PDFs render as images without a text layer. They can be viewed but not
   selected or linked until OCR exists; Heron shows the pages and creates no
   anchors.
@@ -88,7 +106,7 @@ validation instead of being repaired.
 - Theory document lists and loading: [`useWorkspace.ts`](../../frontend/src/composables/useWorkspace.ts) (`theory/*.md`, `theory/*.pdf`, `papers/*.pdf`). Theory and experiment reads track their latest requests independently. Content, errors, and loading completion require the same project root and selected path. Switching roots or closing the project clears both channels and discards their pending responses.
 - Existing Markdown link reader: [`markdown.ts`](../../frontend/src/lib/markdown.ts), [`TheoryPanel.vue`](../../frontend/src/panels/TheoryPanel.vue).
 - PDF reader: [`PdfReader.vue`](../../frontend/src/components/PdfReader.vue), binary project file read in [`project.rs`](../../src-tauri/src/commands/project.rs) (`read_project_binary_file`: PDFs up to 64 MiB and png/jpg/webp images up to 20 MiB, base64 over IPC).
-- Region marking shared by both readers: [`theoryMarks.ts`](../../frontend/src/lib/theoryMarks.ts) (resolves quote anchors; wraps `.theory-region-mark` spans for prose and decorates the existing `.katex` root with `.theory-formula-mark` for formulas; tone comes from `regionTone` in [`regionColors.ts`](../../frontend/src/lib/regionColors.ts)).
+- Region marking shared by both readers: [`theoryMarks.ts`](../../frontend/src/lib/theoryMarks.ts) (resolves quote anchors; wraps `.theory-region-mark` spans for prose and decorates the existing `.katex` root with `.theory-formula-mark` plus the multi-owner `data-region-ids`/`data-region-tones`/visible `data-region-id` contract for formulas; tone comes from `regionTone` in [`regionColors.ts`](../../frontend/src/lib/regionColors.ts)).
 - Split layout, toolbar, first-use hint, and connector overlay: [`UnifiedWorkspace.vue`](../../frontend/src/components/UnifiedWorkspace.vue); pure anchor and curve planning in [`connectorGeometry.ts`](../../frontend/src/lib/connectorGeometry.ts).
 - Code line geometry for connectors: `getLineAnchor` in [`SourceEditor.vue`](../../frontend/src/components/SourceEditor.vue), forwarded by [`SourcePanel.vue`](../../frontend/src/panels/SourcePanel.vue).
 - Regression tests: [`connectorGeometry.spec.ts`](../../frontend/src/lib/__tests__/connectorGeometry.spec.ts), [`UnifiedWorkspace.connectors.spec.ts`](../../frontend/src/components/__tests__/UnifiedWorkspace.connectors.spec.ts), and the real-window [`issue4-connectors.mjs`](../../tests/e2e/issue4-connectors.mjs).
