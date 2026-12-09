@@ -103,8 +103,9 @@ impl AcpProcess {
     }
 
     /// Turn a failure after the process was started into a session failure.
-    /// Cleanup is confirmed only when termination and the empty-tree check
-    /// both succeed; otherwise the caller must keep the session registered.
+    /// Confirmed when the empty-tree check succeeds; a terminate error against
+    /// an already-empty tree is ignored. Otherwise the caller must keep the
+    /// session registered.
     async fn cleanup_failure(&mut self, message: String) -> SessionFailure {
         match self.terminate().await {
             Ok(()) => SessionFailure::confirmed(message),
@@ -135,13 +136,14 @@ impl AcpProcess {
             .unwrap_or_default()
     }
 
-    /// Hand the containment boundary to a caller that will keep retrying
+    /// Hand the containment boundary to a caller that will keep checking
     /// cleanup. On Windows the job handle keeps the tree contained (and
     /// kills it when the handle closes); on Unix the process group id remains
     /// addressable. Without this, an unconfirmed cleanup loses the only
-    /// handle that could ever confirm the tree later. The retained Unix group
-    /// was already signaled during this cleanup; later checks only observe
-    /// it, because an empty group id can be reused by an unrelated process.
+    /// handle that could ever confirm the tree later. On Unix, a group whose
+    /// signal succeeded is only observed afterwards, because an empty group
+    /// id can be reused by an unrelated process; a failed signal is retried,
+    /// since the group may still be alive.
     pub(crate) fn take_containment(&mut self) -> Option<Containment> {
         self.cleaned = true;
         self.containment.take()

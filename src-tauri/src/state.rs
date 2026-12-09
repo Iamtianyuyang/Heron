@@ -412,9 +412,9 @@ pub(crate) enum CloseReadiness {
 }
 
 /// One model-catalog discovery process. `retained` holds the containment
-/// boundary when cleanup was unconfirmed, so a later close can retry
-/// termination and confirmation instead of keeping an entry that can never
-/// be removed.
+/// boundary when cleanup was unconfirmed, so a later close can re-check the
+/// tree (and terminate it again where the platform allows another attempt)
+/// instead of keeping an entry that can never be removed.
 pub(crate) struct CatalogProbe {
     cancel: Arc<AtomicBool>,
     retained: Option<Containment>,
@@ -432,6 +432,10 @@ pub struct AppState {
     pub(crate) project_run: Arc<Mutex<Option<ActiveProjectRun>>>,
     pub(crate) cancel: Arc<Mutex<HashMap<String, Arc<AtomicBool>>>>,
     pub(crate) agent_cancel: Arc<Mutex<Option<Arc<AtomicBool>>>>,
+    /// The containment boundary of an Agent session whose cleanup was not
+    /// confirmed. `agent_cancel` keeps the session registered; this boundary
+    /// lets a later close re-check the tree and release both when it is empty.
+    pub(crate) agent_cleanup: Arc<Mutex<Option<Containment>>>,
     pub(crate) agent_permissions: Arc<Mutex<Option<heron_agent::PermissionBroker>>>,
     /// Model-catalog discovery processes. Several may run at once (a dialog
     /// load and a runtime switch), so this is a registry rather than the
@@ -541,6 +545,7 @@ impl AppState {
             project_run: Arc::new(Mutex::new(None)),
             cancel: Arc::new(Mutex::new(HashMap::new())),
             agent_cancel: Arc::new(Mutex::new(None)),
+            agent_cleanup: Arc::new(Mutex::new(None)),
             agent_permissions: Arc::new(Mutex::new(None)),
             catalog_probes: Arc::new(Mutex::new(HashMap::new())),
             next_catalog_probe: AtomicU64::new(0),
@@ -563,6 +568,11 @@ impl AppState {
                 .catalog_probes
                 .lock()
                 .map(|probes| !probes.is_empty())
+                .unwrap_or(true)
+            || self
+                .agent_cleanup
+                .lock()
+                .map(|cleanup| cleanup.is_some())
                 .unwrap_or(true)
             || self.has_active_agents()
     }
@@ -592,9 +602,10 @@ impl AppState {
     }
 
     /// Keep the containment boundary of a probe whose cleanup was not
-    /// confirmed. A later close retries termination and drops the probe once
-    /// the boundary is empty, so a transient failure does not block exit
-    /// forever.
+    /// confirmed. A later close re-checks the tree, asks the boundary to
+    /// terminate anything still active where the platform allows it, and drops
+    /// the probe once the boundary is empty, so a transient failure does not
+    /// block exit forever.
     pub(crate) fn retain_catalog_cleanup(&self, id: u64, containment: Containment) {
         if let Ok(mut probes) = self.catalog_probes.lock() {
             if let Some(probe) = probes.get_mut(&id) {
@@ -606,8 +617,9 @@ impl AppState {
     /// Drop retained probes whose process tree is now empty. Probes whose
     /// discovery future is still running have no retained boundary and stay
     /// registered until their guard removes them. Each round re-checks the
-    /// boundary and attempts termination while the tree is still active; a
-    /// transient terminate failure can clear on a later close round.
+    /// boundary and asks it to terminate any remaining tree (on Unix a
+    /// delivered group signal is not repeated); a transient terminate failure
+    /// can clear on a later close round.
     fn release_settled_catalog_probes(&self) {
         let Ok(mut probes) = self.catalog_probes.lock() else {
             return;
@@ -651,6 +663,44 @@ impl AppState {
             cancel.store(true, std::sync::atomic::Ordering::Relaxed);
         }
         Ok(())
+    }
+
+    /// Keep the containment boundary of an Agent session whose cleanup was
+    /// not confirmed. A later close re-checks the tree and releases the
+    /// session once the boundary is empty, so a transient failure does not
+    /// block exit forever.
+    pub(crate) fn retain_agent_cleanup(&self, containment: Containment) {
+        if let Ok(mut cleanup) = self.agent_cleanup.lock() {
+            *cleanup = Some(containment);
+        }
+    }
+
+    /// Drop a retained Agent boundary whose process tree is now empty and
+    /// release the session slot together with it. The session has returned,
+    /// so only this registration keeps it visible to close.
+    fn release_settled_agent_cleanup(&self) {
+        let settled = {
+            let Ok(mut cleanup) = self.agent_cleanup.lock() else {
+                return;
+            };
+            match cleanup.as_ref() {
+                Some(containment) => {
+                    let _ = containment.terminate();
+                    if matches!(containment.is_empty(), Ok(true)) {
+                        *cleanup = None;
+                        true
+                    } else {
+                        false
+                    }
+                }
+                None => false,
+            }
+        };
+        if settled {
+            if let Ok(mut active) = self.agent_cancel.lock() {
+                *active = None;
+            }
+        }
     }
 
     pub(crate) fn try_begin_project_run(&self, run_id: &str, root: PathBuf) -> Result<(), String> {
@@ -738,6 +788,7 @@ impl AppState {
         if cancel {
             self.cancel_all_and_wait(timeout)?;
         } else {
+            self.release_settled_agent_cleanup();
             self.release_settled_catalog_probes();
             if self.runs_unsettled() {
                 return Err("实验、Agent 或模型发现仍在运行，请等待结束或取消后再退出".to_string());
@@ -766,6 +817,7 @@ impl AppState {
         self.request_agent_cancel()?;
         self.request_catalog_cancel()?;
         loop {
+            self.release_settled_agent_cleanup();
             self.release_settled_catalog_probes();
             if !self.runs_unsettled() {
                 break;
@@ -1276,6 +1328,33 @@ mod tests {
         assert!(cancel.load(std::sync::atomic::Ordering::Relaxed));
         assert!(state.exit_ready());
         assert_eq!(state.catalog_probes.lock().unwrap().len(), 0);
+    }
+
+    #[test]
+    fn app_exit_rechecks_a_retained_agent_session() {
+        let temp = tempfile::tempdir().unwrap();
+        let state = open_state(&temp.path().join("data"));
+        let mut command = sleeper_command();
+        Containment::prepare(&mut command);
+        let mut child = command.spawn().unwrap();
+        let containment = Containment::attach(child.id()).unwrap();
+        let cancel = Arc::new(AtomicBool::new(false));
+        *state.agent_cancel.lock().unwrap() = Some(cancel.clone());
+        state.retain_agent_cleanup(containment);
+        assert!(state.runs_unsettled());
+        std::thread::scope(|scope| {
+            // Reap the killed direct child so a Unix zombie does not keep the
+            // process group non-empty while close checks it.
+            scope.spawn(|| {
+                let _ = child.wait();
+            });
+            state
+                .prepare_exit_with(true, std::time::Duration::from_secs(5))
+                .unwrap();
+        });
+        assert!(cancel.load(std::sync::atomic::Ordering::Relaxed));
+        assert!(!state.has_active_agents());
+        assert!(state.exit_ready());
     }
 
     #[test]

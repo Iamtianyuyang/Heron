@@ -2,6 +2,8 @@ use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 
+use heron_process::Containment;
+
 use crate::runtime_defs::StreamFormat;
 use crate::{AcpChange, AcpOutcome, AcpRequest, EventCallback, PermissionBroker};
 
@@ -183,11 +185,20 @@ impl From<AcpOutcome> for SessionOutcome {
     }
 }
 
+/// Run one Agent session.
+///
+/// `retained` receives the process boundary when an ACP session's cleanup
+/// could not be confirmed; the caller must keep it registered so a later
+/// close can re-check the tree. The blocking backends (native, Pi, Codex
+/// app-server) own their containment inside the blocking task and cannot
+/// hand it over, so they leave it untouched and their unconfirmed failures
+/// stay registered without a re-checkable handle.
 pub async fn run_session(
     request: SessionRequest,
     on_event: EventCallback,
     cancel: Arc<AtomicBool>,
     permissions: PermissionBroker,
+    retained: &mut Option<Containment>,
 ) -> Result<SessionOutcome, SessionFailure> {
     let definition = request.runtime.def();
     match definition.stream {
@@ -211,6 +222,7 @@ pub async fn run_session(
                 on_event,
                 cancel,
                 permissions,
+                retained,
             )
             .await?;
             Ok(outcome.into())

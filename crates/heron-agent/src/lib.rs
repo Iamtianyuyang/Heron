@@ -188,11 +188,18 @@ impl PermissionBroker {
     }
 }
 
+/// Run one ACP prompt.
+///
+/// `retained` receives the process boundary when cleanup could not be
+/// confirmed. The caller must keep it registered so a later close can
+/// re-check the tree; dropping it here would leave the session registered
+/// with no handle that could ever confirm cleanup.
 pub async fn run_prompt(
     request: AcpRequest,
     on_event: EventCallback,
     cancel: Arc<AtomicBool>,
     permissions: PermissionBroker,
+    retained: &mut Option<Containment>,
 ) -> Result<AcpOutcome, SessionFailure> {
     if request.prompt.trim().is_empty() {
         return Err(SessionFailure::confirmed("提示词不能为空"));
@@ -416,6 +423,11 @@ pub async fn run_prompt(
     };
     let cleanup_error = process.terminate().await.err();
     let cleanup_confirmed = cleanup_error.is_none();
+    if !cleanup_confirmed {
+        // Keep the boundary re-checkable instead of dropping it with the
+        // process handle; the caller stores it until the tree empties.
+        *retained = process.take_containment();
+    }
     let stderr = process.stderr();
     if let Err(message) = run_result {
         let failure = acp_failure(message, &stderr, cleanup_error);
@@ -1031,6 +1043,7 @@ mod tests {
             }),
             cancel,
             PermissionBroker::default(),
+            &mut None,
         )
         .await
         .unwrap();
@@ -1083,6 +1096,7 @@ runpy.run_path(sys.argv[0], run_name="__main__")
             }),
             cancel,
             PermissionBroker::default(),
+            &mut None,
         )
         .await
         .unwrap();
@@ -1140,6 +1154,7 @@ runpy.run_path(sys.argv[0], run_name="__main__")
             }),
             cancel,
             PermissionBroker::default(),
+            &mut None,
         )
         .await
         .unwrap();
@@ -1180,6 +1195,7 @@ runpy.run_path(sys.argv[0], run_name="__main__")
             }),
             cancel,
             PermissionBroker::default(),
+            &mut None,
         )
         .await;
         assert!(result.unwrap_err().message.contains("未及时响应取消请求"));
@@ -1215,6 +1231,7 @@ runpy.run_path(sys.argv[0], run_name="__main__")
             }),
             Arc::new(AtomicBool::new(false)),
             broker,
+            &mut None,
         )
         .await
         .unwrap();
@@ -1248,6 +1265,7 @@ runpy.run_path(sys.argv[0], run_name="__main__")
             Arc::new(|_, _| {}),
             Arc::new(AtomicBool::new(false)),
             PermissionBroker::with_timeout(Duration::from_millis(200)),
+            &mut None,
         )
         .await
         .unwrap();
@@ -1282,6 +1300,7 @@ runpy.run_path(sys.argv[0], run_name="__main__")
             }),
             Arc::new(AtomicBool::new(false)),
             PermissionBroker::default(),
+            &mut None,
         )
         .await
         .unwrap();
@@ -1321,6 +1340,7 @@ runpy.run_path(sys.argv[0], run_name="__main__")
             Arc::new(|_, _| {}),
             Arc::new(AtomicBool::new(false)),
             PermissionBroker::default(),
+            &mut None,
         )
         .await
         .unwrap();
@@ -1428,6 +1448,7 @@ runpy.run_path(sys.argv[0], run_name="__main__")
             Arc::new(|_, _| {}),
             Arc::new(AtomicBool::new(false)),
             PermissionBroker::default(),
+            &mut None,
         )
         .await
         .unwrap();
@@ -1461,6 +1482,7 @@ runpy.run_path(sys.argv[0], run_name="__main__")
             Arc::new(|_, _| {}),
             Arc::new(AtomicBool::new(false)),
             PermissionBroker::default(),
+            &mut None,
         )
         .await;
         let error = result.unwrap_err();
@@ -1495,6 +1517,7 @@ runpy.run_path(sys.argv[0], run_name="__main__")
             Arc::new(|_, _| {}),
             Arc::new(AtomicBool::new(false)),
             PermissionBroker::default(),
+            &mut None,
         )
         .await;
         let error = result.unwrap_err();
@@ -1627,6 +1650,7 @@ runpy.run_path(sys.argv[0], run_name="__main__")
             }),
             Arc::new(AtomicBool::new(false)),
             PermissionBroker::default(),
+            &mut None,
         )
         .await
         .unwrap();

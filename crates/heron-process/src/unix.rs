@@ -21,11 +21,12 @@ impl Containment {
     }
 
     pub(crate) fn terminate(&self) -> io::Result<()> {
-        // Signal the group at most once. A retained boundary can outlive the
-        // tree it described, and the kernel may reuse an empty group's id for
-        // an unrelated process group. Later calls can no longer tell that
-        // reuse apart from a surviving descendant, so they must only observe
-        // the group through `is_empty`.
+        // Signal the group at most once after a delivered signal. A retained
+        // boundary can outlive the tree it described, and the kernel may reuse
+        // an empty group's id for an unrelated process group. Later calls can
+        // no longer tell that reuse apart from a surviving descendant, so once
+        // a signal is delivered they must only observe the group through
+        // `is_empty`. A failed signal is retried: the group may still exist.
         if self.terminated.load(Ordering::Relaxed) {
             return Ok(());
         }

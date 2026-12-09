@@ -4,6 +4,8 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use heron_process::ContainedChild;
+#[cfg(unix)]
+use heron_process::Containment;
 
 const FIXTURE: &str = "HERON_PROCESS_FIXTURE";
 const PID_FILE: &str = "HERON_PROCESS_PID_FILE";
@@ -161,6 +163,58 @@ fn terminates_a_descendant_behind_a_batch_launcher() {
     let pid = descendant_pid(&temp.path().join("descendant.pid"));
     child.terminate().unwrap();
     assert_process_gone(pid);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_delivered_signal_is_never_repeated_on_the_group_id() {
+    use std::os::unix::process::CommandExt;
+
+    let mut command = Command::new("sleep");
+    command.arg("60");
+    Containment::prepare(&mut command);
+    let mut leader = command.spawn().expect("spawn the group leader");
+    let containment = Containment::attach(leader.id()).expect("attach the containment");
+    containment
+        .terminate()
+        .expect("the first signal is delivered");
+
+    // Leave the leader unreaped: a zombie still belongs to its process
+    // group, so the id stays allocated and another process can join it.
+    // An empty id could instead be reused by an unrelated group, which a
+    // retained boundary must never signal.
+    thread::sleep(Duration::from_millis(300));
+
+    let pgid = leader.id() as i32;
+    let mut command = Command::new("sleep");
+    command.arg("60");
+    // SAFETY: setpgid only moves the child into the group this test owns.
+    unsafe {
+        command.pre_exec(move || {
+            if libc::setpgid(0, pgid) == -1 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+    let mut joiner = command.spawn().expect("spawn a process in the old group");
+    thread::sleep(Duration::from_millis(100));
+
+    // A retained boundary re-checks a group it already signaled. It must
+    // observe the group instead of signaling the id again.
+    containment
+        .terminate()
+        .expect("re-checking a signaled group succeeds without signaling");
+    thread::sleep(Duration::from_millis(300));
+    assert!(
+        joiner.try_wait().expect("poll the joiner").is_none(),
+        "a repeated terminate killed a process in the signaled group id"
+    );
+
+    // SAFETY: signal and reap the two children this test spawned.
+    unsafe { libc::kill(joiner.id() as i32, libc::SIGKILL) };
+    joiner.wait().expect("reap the joiner");
+    leader.wait().expect("reap the leader");
 }
 
 #[test]

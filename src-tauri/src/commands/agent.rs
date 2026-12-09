@@ -647,21 +647,32 @@ fn run_capture_blocking(
 }
 
 struct AgentRunGuard<'a> {
-    slot: &'a Mutex<Option<Arc<AtomicBool>>>,
+    state: &'a AppState,
+    /// Set while `run_session` is executing. A panic at that time must keep
+    /// the session registered and hand over any captured boundary, because
+    /// the process may still be running and no result will report it.
+    running: bool,
     /// Keep the session registered when its process tree could not be
     /// confirmed gone. The next close attempt then still sees it and refuses
     /// to exit, instead of releasing the project while an Agent may still be
     /// running in it.
     retain: bool,
+    /// The containment boundary handed over by an ACP session whose cleanup
+    /// was unconfirmed. The guard owns it so a panic still hands it to
+    /// `AppState` for a later close to re-check.
+    retained: Option<heron_process::Containment>,
 }
 
 impl Drop for AgentRunGuard<'_> {
     fn drop(&mut self) {
-        if self.retain {
+        if self.retain || self.running {
+            if let Some(containment) = self.retained.take() {
+                self.state.retain_agent_cleanup(containment);
+            }
             eprintln!("Agent 会话进程树清理未确认，保持会话注册");
             return;
         }
-        if let Ok(mut active) = self.slot.lock() {
+        if let Ok(mut active) = self.state.agent_cancel.lock() {
             *active = None;
         }
     }
@@ -926,8 +937,10 @@ async fn run_at_with(
         *active = Some(cancel.clone());
     }
     let mut guard = AgentRunGuard {
-        slot: &state.agent_cancel,
+        state,
+        running: false,
         retain: false,
+        retained: None,
     };
     let permissions = heron_agent::PermissionBroker::default();
     {
@@ -944,6 +957,7 @@ async fn run_at_with(
             value: String::new(),
         });
     }
+    guard.running = true;
     let result = heron_agent::run_session(
         SessionRequest {
             runtime,
@@ -968,8 +982,10 @@ async fn run_at_with(
         }),
         cancel,
         permissions,
+        &mut guard.retained,
     )
     .await;
+    guard.running = false;
     guard.retain = match &result {
         Ok(outcome) => !outcome.cleanup_confirmed,
         Err(failure) => !failure.cleanup_confirmed,
@@ -1409,23 +1425,87 @@ sys.stdout.buffer.write(b"A" + "中".encode("utf-8") * 70000)
 
     #[test]
     fn keeps_the_agent_session_registered_when_cleanup_is_unconfirmed() {
-        let slot = Mutex::new(Some(Arc::new(AtomicBool::new(false))));
+        let temp = tempfile::tempdir().unwrap();
+        let state =
+            AppState::new(temp.path().to_path_buf(), temp.path().to_path_buf(), None).unwrap();
+        *state.agent_cancel.lock().unwrap() = Some(Arc::new(AtomicBool::new(false)));
         drop(AgentRunGuard {
-            slot: &slot,
+            state: &state,
+            running: false,
             retain: true,
+            retained: None,
         });
         assert!(
-            slot.lock().unwrap().is_some(),
+            state.has_active_agents(),
             "unconfirmed cleanup must keep the session visible to close"
         );
         drop(AgentRunGuard {
-            slot: &slot,
+            state: &state,
+            running: false,
             retain: false,
+            retained: None,
         });
         assert!(
-            slot.lock().unwrap().is_none(),
+            !state.has_active_agents(),
             "confirmed cleanup must release the session slot"
         );
+    }
+
+    #[test]
+    fn a_panic_during_the_session_keeps_it_registered() {
+        let temp = tempfile::tempdir().unwrap();
+        let state =
+            AppState::new(temp.path().to_path_buf(), temp.path().to_path_buf(), None).unwrap();
+        *state.agent_cancel.lock().unwrap() = Some(Arc::new(AtomicBool::new(false)));
+        // An unwind inside run_session reaches Drop without a result, so the
+        // running flag must keep the session visible to close.
+        drop(AgentRunGuard {
+            state: &state,
+            running: true,
+            retain: false,
+            retained: None,
+        });
+        assert!(
+            state.has_active_agents(),
+            "a panicking session must stay registered"
+        );
+    }
+
+    #[test]
+    fn unconfirmed_agent_cleanup_hands_its_boundary_to_app_state() {
+        let temp = tempfile::tempdir().unwrap();
+        let state =
+            AppState::new(temp.path().to_path_buf(), temp.path().to_path_buf(), None).unwrap();
+        let cancel = Arc::new(AtomicBool::new(false));
+        *state.agent_cancel.lock().unwrap() = Some(cancel.clone());
+
+        // The boundary an ACP session would have retained.
+        let mut command = sleeper_command();
+        heron_process::Containment::prepare(&mut command);
+        let mut child = command.spawn().unwrap();
+        let containment = heron_process::Containment::attach(child.id()).unwrap();
+        drop(AgentRunGuard {
+            state: &state,
+            running: false,
+            retain: true,
+            retained: Some(containment),
+        });
+        assert!(
+            state.runs_unsettled(),
+            "the session must stay registered for close to re-check"
+        );
+
+        std::thread::scope(|scope| {
+            // Reap the killed direct child so a Unix zombie does not keep the
+            // process group non-empty while close checks it.
+            scope.spawn(|| {
+                let _ = child.wait();
+            });
+            state.prepare_exit(true).unwrap();
+        });
+        assert!(cancel.load(Ordering::Relaxed));
+        assert!(!state.has_active_agents());
+        assert!(state.exit_ready());
     }
 
     #[test]

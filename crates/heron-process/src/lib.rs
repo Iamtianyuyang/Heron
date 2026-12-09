@@ -48,9 +48,11 @@ impl Containment {
 
     /// Terminate every process still in the containment.
     ///
-    /// On Unix the process group is signaled at most once; later calls only
-    /// observe it. The group id can be reused after the tree empties, so a
-    /// retained boundary must never signal it again.
+    /// On Unix a group whose signal was delivered is signaled at most once;
+    /// later calls only observe it. The group id can be reused after the tree
+    /// empties, so a retained boundary must never signal such a group again.
+    /// A signal that failed (for example with `EPERM`) is not latched and is
+    /// retried by the next call.
     pub fn terminate(&self) -> io::Result<()> {
         self.inner.terminate()
     }
