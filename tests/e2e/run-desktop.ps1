@@ -89,6 +89,7 @@ $OpenCode = Get-Command opencode -All -ErrorAction SilentlyContinue |
   Where-Object { $_.Source -match '\.(exe|cmd)$' } |
   Select-Object -First 1 -ExpandProperty Source
 if ($OpenCode) { $env:HERON_E2E_OPENCODE = $OpenCode }
+if ($Scenario -like "*close-*") { $env:__COMPAT_LAYER = "DPIUNAWARE" }
 
 if ($FaultMode) {
   $env:HERON_E2E_CLOSE_FAULT = $FaultMode

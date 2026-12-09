@@ -1,6 +1,6 @@
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
 use tauri::Manager;
@@ -125,29 +125,34 @@ pub(crate) fn maybe_inject_close_fault(state: &AppState) {
 }
 
 pub(crate) fn apply_close_fault(state: &AppState, fault: CloseFault) {
-    const KEY: &str = "e2e-close-fault";
+    const MARKER_RUN_ID: &str = "e2e-close-fault";
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_nanos())
+        .unwrap_or(0);
+    let key = format!("e2e-close-fault-{stamp}");
     let flag = Arc::new(AtomicBool::new(false));
     if let Ok(mut registry) = state.cancel.lock() {
-        registry.insert(KEY.to_string(), flag);
+        registry.insert(key.clone(), flag);
     }
     if fault == CloseFault::DelaySettle {
         let registry = state.cancel.clone();
         std::thread::spawn(move || {
             std::thread::sleep(Duration::from_millis(2000));
             if let Ok(mut registry) = registry.lock() {
-                registry.remove(KEY);
+                registry.remove(&key);
             }
         });
         return;
     }
     // Keep a pending marker after the real project run cleans itself up so the
     // timeout scenario also exercises the retained-lock branch. Debug-only.
-    if let (Some(root), Some(_)) = (state.project_root(), Some(())) {
+    if let Some(root) = state.project_root() {
         let data_dir = state.data_dir.clone();
         std::thread::spawn(move || {
             let deadline = std::time::Instant::now() + Duration::from_secs(60);
             while std::time::Instant::now() < deadline {
-                if crate::state::mark_project_run(&data_dir, &root, KEY).is_ok() {
+                if crate::state::mark_project_run(&data_dir, &root, MARKER_RUN_ID).is_ok() {
                     break;
                 }
                 std::thread::sleep(Duration::from_millis(50));
@@ -193,7 +198,7 @@ mod tests {
         let (_temp, state) = state();
         apply_close_fault(&state, CloseFault::RetainUnsettled);
         assert!(state.runs_unsettled());
-        state.cancel.lock().unwrap().remove("e2e-close-fault");
+        state.cancel.lock().unwrap().clear();
         assert!(!state.runs_unsettled());
     }
 }

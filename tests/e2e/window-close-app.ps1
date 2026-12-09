@@ -92,7 +92,7 @@ if ($ExpectFocusName) {
     Start-Sleep -Milliseconds 200
   } while ((Get-Date) -lt $deadline)
 } else {
-  Start-Sleep -Milliseconds 400
+  Start-Sleep -Milliseconds 50
   try { $focused = [System.Windows.Automation.AutomationElement]::FocusedElement } catch { $focused = $null }
 }
 

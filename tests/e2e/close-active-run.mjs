@@ -34,7 +34,7 @@ function processAlive(pid) {
   return result.stdout
     .split(/\r?\n/)
     .filter(Boolean)
-    .map((line) => line.split(",")[0].replace(/^"|"$/g, ""))
+    .map((line) => line.split(",")[1]?.replace(/^"|"$/g, "") ?? "")
     .includes(String(pid));
 }
 
@@ -161,7 +161,7 @@ export default async function run({ page, setViewport, shot }) {
   assert.equal(await activeText(), "取消运行", "second X restores focus");
   await shot(path.join(shots, `close-after-second-x-${size}.png`));
 
-  postClose(appPid, "继续运行");
+  postClose(appPid);
   await dialog.waitFor();
   await page.evaluate(() => {
     window.__closeFrames = 0;
