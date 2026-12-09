@@ -282,10 +282,11 @@ async fn load_catalog(
         state,
         id,
         // Stay fail-closed if the discovery future itself unwinds before it
-        // can report cleanup.
+        // can report cleanup. The guard then hands over any boundary that was
+        // already captured instead of dropping the only re-checkable handle.
         retain: true,
+        retained: None,
     };
-    let mut retained = None;
     let result = load_catalog_inner(
         state,
         parsed,
@@ -296,15 +297,10 @@ async fn load_catalog(
             model,
         },
         cancel,
-        &mut retained,
+        &mut guard.retained,
     )
     .await;
     guard.retain = retains_catalog_probe(&result);
-    if guard.retain {
-        if let Some(containment) = retained {
-            state.retain_catalog_cleanup(id, containment);
-        }
-    }
     result.map_err(|failure| failure.message)
 }
 
@@ -679,11 +675,18 @@ struct CatalogProbeGuard<'a> {
     /// to exit, instead of releasing the project while a discovery process
     /// may still be running in it.
     retain: bool,
+    /// The containment boundary handed over by an ACP probe whose cleanup is
+    /// unconfirmed. The guard owns it so a panic still hands it to `AppState`
+    /// for a later close to re-check.
+    retained: Option<heron_process::Containment>,
 }
 
 impl Drop for CatalogProbeGuard<'_> {
     fn drop(&mut self) {
         if self.retain {
+            if let Some(containment) = self.retained.take() {
+                self.state.retain_catalog_cleanup(self.id, containment);
+            }
             eprintln!("模型发现进程树清理未确认，保持探测注册");
             return;
         }
@@ -1143,6 +1146,22 @@ print(f"echo:{prompt}")
         PathBuf::from(String::from_utf8(output.stdout).unwrap().trim())
     }
 
+    /// A portable child that stays alive until its containment is terminated.
+    fn sleeper_command() -> Command {
+        #[cfg(windows)]
+        {
+            let mut command = Command::new("cmd");
+            command.args(["/C", "ping -n 60 127.0.0.1 > NUL"]);
+            command
+        }
+        #[cfg(unix)]
+        {
+            let mut command = Command::new("sh");
+            command.args(["-c", "sleep 60"]);
+            command
+        }
+    }
+
     fn wait_for_pid(path: &Path) -> u32 {
         // A cold, fully parallel suite can delay the launcher's Python start
         // past ten seconds; the wait is setup, not the behavior under test.
@@ -1441,6 +1460,7 @@ sys.stdout.buffer.write(b"A" + "中".encode("utf-8") * 70000)
             state: &state,
             id,
             retain: true,
+            retained: None,
         });
         assert!(
             state.runs_unsettled(),
@@ -1450,6 +1470,7 @@ sys.stdout.buffer.write(b"A" + "中".encode("utf-8") * 70000)
             state: &state,
             id,
             retain: false,
+            retained: None,
         });
         assert!(
             !state.runs_unsettled(),
@@ -1472,6 +1493,42 @@ sys.stdout.buffer.write(b"A" + "中".encode("utf-8") * 70000)
             discovery_error: None,
         });
         assert!(!retains_catalog_probe(&ready));
+    }
+
+    #[test]
+    fn unconfirmed_catalog_cleanup_hands_its_boundary_to_app_state() {
+        let temp = tempfile::tempdir().unwrap();
+        let state =
+            AppState::new(temp.path().to_path_buf(), temp.path().to_path_buf(), None).unwrap();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let id = state.begin_catalog_probe(cancel.clone()).unwrap();
+
+        // The boundary a failed ACP probe would have retained.
+        let mut command = sleeper_command();
+        heron_process::Containment::prepare(&mut command);
+        let mut child = command.spawn().unwrap();
+        let containment = heron_process::Containment::attach(child.id()).unwrap();
+        drop(CatalogProbeGuard {
+            state: &state,
+            id,
+            retain: true,
+            retained: Some(containment),
+        });
+        assert!(
+            state.runs_unsettled(),
+            "the probe must stay registered for close to re-check"
+        );
+
+        std::thread::scope(|scope| {
+            // Reap the killed direct child so a Unix zombie does not keep the
+            // process group non-empty while close checks it.
+            scope.spawn(|| {
+                let _ = child.wait();
+            });
+            state.prepare_exit(true).unwrap();
+        });
+        assert!(!state.runs_unsettled());
+        assert!(state.exit_ready());
     }
 
     #[test]

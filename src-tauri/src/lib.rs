@@ -6,7 +6,7 @@ mod state;
 
 use std::path::PathBuf;
 
-use state::AppState;
+use state::{AppState, CloseReadiness};
 use tauri::Manager;
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 
@@ -71,12 +71,25 @@ fn close_in_background(app: tauri::AppHandle, cancel: bool, code: i32) {
     });
 }
 
+fn close_prompt_message(readiness: CloseReadiness) -> &'static str {
+    match readiness {
+        CloseReadiness::WorkRunning => {
+            "实验、Agent 或模型发现仍在运行。取消并确认清理完成后，Heron 会退出。"
+        }
+        CloseReadiness::AdmissionInFlight => {
+            "仍有操作正在进行。取消并确认清理完成后，Heron 会退出。"
+        }
+        CloseReadiness::Quiescent => "确认清理完成后，Heron 会退出。",
+    }
+}
+
 fn request_window_close(app: &tauri::AppHandle) {
     let state = app.state::<AppState>();
     if !state.begin_close() {
         return;
     }
-    if state.admissions_quiescent() {
+    let readiness = state.close_readiness();
+    if readiness == CloseReadiness::Quiescent {
         close_in_background(app.clone(), false, 0);
         return;
     }
@@ -87,7 +100,7 @@ fn request_window_close(app: &tauri::AppHandle) {
     let app = app.clone();
     window
         .dialog()
-        .message("实验、Agent 或模型发现仍在运行。取消并确认清理完成后，Heron 会退出。")
+        .message(close_prompt_message(readiness))
         .title("退出 Heron？")
         .buttons(MessageDialogButtons::OkCancelCustom(
             "取消并退出".into(),
@@ -318,4 +331,18 @@ pub fn run() {
                 }
             }
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{close_prompt_message, CloseReadiness};
+
+    #[test]
+    fn close_prompt_names_running_work_but_not_a_bare_admission() {
+        let work = close_prompt_message(CloseReadiness::WorkRunning);
+        assert!(work.contains("仍在运行"), "{work}");
+        let admission = close_prompt_message(CloseReadiness::AdmissionInFlight);
+        assert!(admission.contains("操作正在进行"), "{admission}");
+        assert!(!admission.contains("仍在运行"), "{admission}");
+    }
 }

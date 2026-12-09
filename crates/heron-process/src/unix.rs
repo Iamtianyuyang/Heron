@@ -21,6 +21,14 @@ impl Containment {
     }
 
     pub(crate) fn terminate(&self) -> io::Result<()> {
+        // Signal the group at most once. A retained boundary can outlive the
+        // tree it described, and the kernel may reuse an empty group's id for
+        // an unrelated process group. Later calls can no longer tell that
+        // reuse apart from a surviving descendant, so they must only observe
+        // the group through `is_empty`.
+        if self.terminated.load(Ordering::Relaxed) {
+            return Ok(());
+        }
         // SAFETY: a negative pid addresses the process group created by
         // `process_group(0)`. ESRCH means it is already empty.
         let result = unsafe { libc::kill(-self.pgid, libc::SIGKILL) };

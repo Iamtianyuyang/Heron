@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use async_process::{Child, ChildStdin, ChildStdout};
 use futures::AsyncReadExt;
-use heron_process::Containment;
+use heron_process::{classify_cleanup, Containment};
 
 use crate::session::SessionFailure;
 
@@ -139,7 +139,9 @@ impl AcpProcess {
     /// cleanup. On Windows the job handle keeps the tree contained (and
     /// kills it when the handle closes); on Unix the process group id remains
     /// addressable. Without this, an unconfirmed cleanup loses the only
-    /// handle that could ever confirm the tree later.
+    /// handle that could ever confirm the tree later. The retained Unix group
+    /// was already signaled during this cleanup; later checks only observe
+    /// it, because an empty group id can be reused by an unrelated process.
     pub(crate) fn take_containment(&mut self) -> Option<Containment> {
         self.cleaned = true;
         self.containment.take()
@@ -175,12 +177,9 @@ impl AcpProcess {
         // The empty-boundary check is the confirmation that matters. A
         // terminate error against a tree that is already gone must not keep
         // the session or catalog probe registered forever.
-        self.cleaned = empty.is_ok();
-        match (terminated, empty) {
-            (_, Ok(())) => Ok(()),
-            (Err(error), Err(empty)) => Err(format!("{error}; {empty}")),
-            (Ok(()), Err(empty)) => Err(empty),
-        }
+        let (confirmed, cleanup) = classify_cleanup(terminated, empty);
+        self.cleaned = confirmed;
+        cleanup
     }
 }
 
@@ -250,6 +249,12 @@ mod tests {
             .unwrap();
         let containment = process.take_containment().expect("containment boundary");
         drop(process);
+        assert!(
+            !containment
+                .is_empty()
+                .expect("the retained boundary is checkable"),
+            "the handoff must leave the tree running for a later close to clean up"
+        );
         containment.terminate().expect("retained tree terminates");
         containment
             .wait_for_empty(Duration::from_secs(5))

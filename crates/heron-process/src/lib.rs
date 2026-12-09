@@ -47,6 +47,10 @@ impl Containment {
     }
 
     /// Terminate every process still in the containment.
+    ///
+    /// On Unix the process group is signaled at most once; later calls only
+    /// observe it. The group id can be reused after the tree empties, so a
+    /// retained boundary must never signal it again.
     pub fn terminate(&self) -> io::Result<()> {
         self.inner.terminate()
     }
@@ -166,12 +170,10 @@ impl ContainedChild {
         // terminate call against an already-empty tree is not a cleanup
         // failure, and reporting it as one would keep the caller's run
         // registered forever.
-        self.cleaned = empty.is_ok();
-        match (terminated, empty) {
-            (_, Ok(())) => Ok(status),
-            (Err(error), Err(empty)) => Err(format!("{error}; {empty}")),
-            (Ok(()), Err(empty)) => Err(empty),
-        }
+        let (confirmed, cleanup) =
+            classify_cleanup(terminated.map_err(|error| error.to_string()), empty);
+        self.cleaned = confirmed;
+        cleanup.map(|()| status)
     }
 
     /// Clean up descendants after the direct child exited normally.
@@ -189,12 +191,17 @@ impl ContainedChild {
         }
         // Empty is the goal; a failed terminate against an already-empty
         // tree must not be reported as unconfirmed cleanup.
-        let _ = self.containment.terminate();
-        self.containment
+        let terminated = self
+            .containment
+            .terminate()
+            .map_err(|error| error.to_string());
+        let empty = self
+            .containment
             .wait_for_empty(CLEANUP_TIMEOUT)
-            .map_err(|error| error.to_string())?;
-        self.cleaned = true;
-        Ok(())
+            .map_err(|error| error.to_string());
+        let (confirmed, cleanup) = classify_cleanup(terminated, empty);
+        self.cleaned = confirmed;
+        cleanup
     }
 }
 
@@ -219,5 +226,53 @@ fn wait_with_timeout(child: &mut Child, timeout: Duration) -> Option<ExitStatus>
             return None;
         }
         std::thread::sleep(POLL_INTERVAL);
+    }
+}
+
+/// Classify a cleanup attempt from its terminate and empty-boundary results.
+///
+/// The empty-boundary check is the confirmation that matters: a failed
+/// terminate call against a tree that is already gone is not a cleanup
+/// failure, and reporting it as one would keep a session, run, or catalog
+/// probe registered forever. Returns whether cleanup is confirmed and the
+/// error to report when it is not.
+pub fn classify_cleanup(
+    terminated: Result<(), String>,
+    empty: Result<(), String>,
+) -> (bool, Result<(), String>) {
+    let confirmed = empty.is_ok();
+    let result = match (terminated, empty) {
+        (_, Ok(())) => Ok(()),
+        (Err(terminate), Err(empty)) => Err(format!("{terminate}; {empty}")),
+        (Ok(()), Err(empty)) => Err(empty),
+    };
+    (confirmed, result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::classify_cleanup;
+
+    #[test]
+    fn an_empty_boundary_confirms_cleanup_even_when_terminate_fails() {
+        let (confirmed, cleanup) = classify_cleanup(Err("terminate failed".into()), Ok(()));
+        assert!(confirmed);
+        assert!(cleanup.is_ok());
+    }
+
+    #[test]
+    fn an_active_boundary_keeps_cleanup_unconfirmed() {
+        let (confirmed, cleanup) = classify_cleanup(Ok(()), Err("still active".into()));
+        assert!(!confirmed);
+        assert_eq!(cleanup.unwrap_err(), "still active");
+
+        let (confirmed, cleanup) =
+            classify_cleanup(Err("terminate failed".into()), Err("still active".into()));
+        assert!(!confirmed);
+        assert_eq!(cleanup.unwrap_err(), "terminate failed; still active");
+
+        let (confirmed, cleanup) = classify_cleanup(Ok(()), Ok(()));
+        assert!(confirmed);
+        assert!(cleanup.is_ok());
     }
 }

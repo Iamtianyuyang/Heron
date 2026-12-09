@@ -397,6 +397,20 @@ enum ClosePhase {
     Ready,
 }
 
+/// What a window close should do next. A project transition that holds
+/// admission can register work before it releases the lock, so a close that
+/// cannot take the lock must ask for confirmation even when nothing is
+/// running yet; the prompt should not claim that work is running then.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CloseReadiness {
+    /// Nothing is running and no admission is in flight.
+    Quiescent,
+    /// An admission holds `project_transition`; it may still register work.
+    AdmissionInFlight,
+    /// A run, Agent session, or catalog probe is registered.
+    WorkRunning,
+}
+
 /// One model-catalog discovery process. `retained` holds the containment
 /// boundary when cleanup was unconfirmed, so a later close can retry
 /// termination and confirmation instead of keeping an entry that can never
@@ -591,8 +605,9 @@ impl AppState {
 
     /// Drop retained probes whose process tree is now empty. Probes whose
     /// discovery future is still running have no retained boundary and stay
-    /// registered until their guard removes them. Termination is retried here
-    /// because a transient failure may clear on a later close round.
+    /// registered until their guard removes them. Each round re-checks the
+    /// boundary and attempts termination while the tree is still active; a
+    /// transient terminate failure can clear on a later close round.
     fn release_settled_catalog_probes(&self) {
         let Ok(mut probes) = self.catalog_probes.lock() else {
             return;
@@ -692,15 +707,19 @@ impl AppState {
         Ok(())
     }
 
-    /// Whether no admission is in flight and nothing is running. An operation
-    /// that already passed `ensure_open_for_work` may still register a probe
-    /// or session before it releases `project_transition`, so a close that
-    /// cannot take that lock must ask for confirmation instead of exiting
-    /// directly.
-    pub(crate) fn admissions_quiescent(&self) -> bool {
-        match self.project_transition.try_lock() {
-            Ok(_transition) => !self.runs_unsettled(),
-            Err(_) => false,
+    /// Whether a close may exit directly, and what it should say when it
+    /// cannot. An operation that already passed `ensure_open_for_work` may
+    /// still register a probe or session before it releases
+    /// `project_transition`, so a close that cannot take that lock must ask
+    /// for confirmation instead of exiting directly.
+    pub(crate) fn close_readiness(&self) -> CloseReadiness {
+        let admission_in_flight = self.project_transition.try_lock().is_err();
+        if self.runs_unsettled() {
+            CloseReadiness::WorkRunning
+        } else if admission_in_flight {
+            CloseReadiness::AdmissionInFlight
+        } else {
+            CloseReadiness::Quiescent
         }
     }
 
@@ -754,7 +773,7 @@ impl AppState {
             let remaining = deadline.saturating_duration_since(Instant::now());
             if remaining.is_zero() {
                 return Err(
-                    "等待实验、Agent 或模型发现清理超时。清理尚未确认，Heron 将保持运行并保留项目锁。请在任务管理器确认没有遗留进程后重启 Heron。"
+                    "等待实验、Agent 或模型发现清理超时。清理尚未确认，Heron 将保持运行并保留项目锁。请在系统进程列表中确认没有遗留进程，然后结束 Heron 进程并重新打开。"
                         .to_string(),
                 );
             }
@@ -1638,20 +1657,27 @@ mod tests {
     }
 
     #[test]
-    fn close_prompts_while_an_admission_is_in_flight() {
+    fn close_readiness_distinguishes_an_admission_from_running_work() {
         let temp = tempfile::tempdir().unwrap();
         let state = open_state(&temp.path().join("data"));
-        assert!(state.admissions_quiescent());
+        assert_eq!(state.close_readiness(), CloseReadiness::Quiescent);
         let transition = state.project_transition.lock().unwrap();
-        assert!(
-            !state.admissions_quiescent(),
+        assert_eq!(
+            state.close_readiness(),
+            CloseReadiness::AdmissionInFlight,
             "a close that cannot take the transition must ask instead of exiting"
         );
-        drop(transition);
-        assert!(state.admissions_quiescent());
-        state
+        let id = state
             .begin_catalog_probe(Arc::new(AtomicBool::new(false)))
             .unwrap();
-        assert!(!state.admissions_quiescent());
+        assert_eq!(
+            state.close_readiness(),
+            CloseReadiness::WorkRunning,
+            "registered work must be named even while an admission holds the transition"
+        );
+        drop(transition);
+        assert_eq!(state.close_readiness(), CloseReadiness::WorkRunning);
+        state.finish_catalog_probe(id);
+        assert_eq!(state.close_readiness(), CloseReadiness::Quiescent);
     }
 }
