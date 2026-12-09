@@ -290,21 +290,6 @@ pub async fn export_artifact(
 
 #[tauri::command]
 #[specta::specta]
-pub fn confirm_close(app: tauri::AppHandle, state: tauri::State<'_, AppState>, cancel: bool) {
-    if cancel {
-        state.cancel_all_and_wait(std::time::Duration::from_secs(15));
-    }
-    if state.has_active_runs() {
-        return;
-    }
-    if state.close_project().is_err() {
-        return;
-    }
-    app.exit(0);
-}
-
-#[tauri::command]
-#[specta::specta]
 pub fn get_project_run_config(
     state: tauri::State<'_, AppState>,
 ) -> CommandResult<Option<ProjectRunConfigView>> {

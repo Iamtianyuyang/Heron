@@ -39,7 +39,7 @@ Validate a plugin run, prepare its inputs and provenance, launch the Runner subp
 
 - Execution statuses are `queued`, `running`, `succeeded`, `failed`, `canceled`, and `interrupted`.
 - Validation status is `not_run` unless execution succeeded; `passed`/`failed` reflect the declared metric checks only.
-- Startup recovery differs by run kind. For legacy plugin runs, `running` rows become `interrupted` and `queued` rows resume. Project runs are never resumed: both `queued` and `running` project rows become `interrupted` after their recovery evidence is established, and an unresolved project row stays active and blocks that project (see [Workspace project](project.md)). Closing the window while a run is active is blocked.
+- Startup recovery differs by run kind. For legacy plugin runs, `running` rows become `interrupted` and `queued` rows resume. Project runs are never resumed: both `queued` and `running` project rows become `interrupted` after their recovery evidence is established, and an unresolved project row stays active and blocks that project (see [Workspace project](project.md)). The [desktop shell](desktop-shell.md) prompts before canceling active runs on window close.
 - The Runner receives `--config <run.json> --output <run_dir>` for Python. Executable runners receive only the declared placeholders. The working directory is the plugin root.
 - `result.json` paths must be relative to the run directory. Artifacts are registered with size and SHA-256; later reads verify both.
 - Inline artifact reads are limited to 20 MiB; exports are verified before being written.

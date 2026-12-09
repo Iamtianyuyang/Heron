@@ -2,9 +2,9 @@ use std::collections::{BTreeMap, HashMap};
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use heron_store::Database;
 use serde::{Deserialize, Serialize};
@@ -386,6 +386,16 @@ pub(crate) struct ActiveProjectRun {
     pub root: PathBuf,
 }
 
+const CLOSE_CLEANUP_TIMEOUT: Duration = Duration::from_secs(15);
+
+#[derive(Default, PartialEq, Eq)]
+enum ClosePhase {
+    #[default]
+    Idle,
+    Closing,
+    Ready,
+}
+
 pub struct AppState {
     pub data_dir: PathBuf,
     pub plugins_root: PathBuf,
@@ -400,6 +410,7 @@ pub struct AppState {
     pub(crate) agent_cancel: Arc<Mutex<Option<Arc<AtomicBool>>>>,
     pub(crate) agent_permissions: Arc<Mutex<Option<heron_agent::PermissionBroker>>>,
     pub(crate) network: Arc<Mutex<Option<heron_network::NetworkService>>>,
+    close: Mutex<ClosePhase>,
 }
 
 impl AppState {
@@ -503,14 +514,20 @@ impl AppState {
             agent_cancel: Arc::new(Mutex::new(None)),
             agent_permissions: Arc::new(Mutex::new(None)),
             network: Arc::new(Mutex::new(None)),
+            close: Mutex::default(),
         })
     }
 
-    pub fn has_active_runs(&self) -> bool {
+    pub(crate) fn runs_unsettled(&self) -> bool {
         self.cancel
             .lock()
             .map(|registry| !registry.is_empty())
-            .unwrap_or(false)
+            .unwrap_or(true)
+            || self
+                .project_run
+                .lock()
+                .map(|active| active.is_some())
+                .unwrap_or(true)
     }
 
     pub(crate) fn try_begin_project_run(&self, run_id: &str, root: PathBuf) -> Result<(), String> {
@@ -542,30 +559,78 @@ impl AppState {
         }
     }
 
-    pub fn cancel_all_and_wait(&self, timeout: std::time::Duration) {
-        let Ok(_transition) = self.project_transition.lock() else {
-            return;
-        };
-        if let Ok(registry) = self.cancel.lock() {
-            for flag in registry.values() {
-                flag.store(true, std::sync::atomic::Ordering::Relaxed);
-            }
+    pub(crate) fn begin_close(&self) -> bool {
+        let mut phase = self.close.lock().expect("close phase lock poisoned");
+        if *phase != ClosePhase::Idle {
+            return false;
         }
-        let deadline = std::time::Instant::now() + timeout;
-        loop {
-            let project_active = self
-                .project_run
+        *phase = ClosePhase::Closing;
+        true
+    }
+
+    pub(crate) fn abort_close(&self) {
+        *self.close.lock().expect("close phase lock poisoned") = ClosePhase::Idle;
+    }
+
+    pub(crate) fn exit_ready(&self) -> bool {
+        *self.close.lock().expect("close phase lock poisoned") == ClosePhase::Ready
+    }
+
+    // Call under project_transition so an admitted operation is visible before cleanup.
+    pub(crate) fn ensure_open_for_work(&self) -> Result<(), String> {
+        if *self.close.lock().expect("close phase lock poisoned") != ClosePhase::Idle {
+            return Err("Heron 正在关闭，请稍后重试".to_string());
+        }
+        Ok(())
+    }
+
+    pub(crate) fn prepare_exit(&self, cancel: bool) -> Result<(), String> {
+        self.prepare_exit_with(cancel, CLOSE_CLEANUP_TIMEOUT)
+    }
+
+    fn prepare_exit_with(&self, cancel: bool, timeout: Duration) -> Result<(), String> {
+        // Let admitted work finish registering. Later starts see Closing,
+        // so the worker can wait for cleanup without holding this mutex.
+        drop(
+            self.project_transition
                 .lock()
-                .map(|active| active.is_some())
-                .unwrap_or(true);
-            if !self.has_active_runs() && !project_active {
-                break;
-            }
-            if std::time::Instant::now() >= deadline {
-                break;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(50));
+                .map_err(|_| "project transition lock poisoned".to_string())?,
+        );
+        if cancel {
+            self.cancel_all_and_wait(timeout)?;
+        } else if self.runs_unsettled() {
+            return Err("实验仍在运行，请等待结束或取消后再退出".to_string());
         }
+        let _transition = self
+            .project_transition
+            .lock()
+            .map_err(|_| "project transition lock poisoned".to_string())?;
+        self.release_project()?;
+        *self.close.lock().expect("close phase lock poisoned") = ClosePhase::Ready;
+        Ok(())
+    }
+
+    fn cancel_all_and_wait(&self, timeout: Duration) -> Result<(), String> {
+        let deadline = Instant::now() + timeout;
+        {
+            let registry = self
+                .cancel
+                .lock()
+                .map_err(|_| "cancel registry is poisoned".to_string())?;
+            for flag in registry.values() {
+                flag.store(true, Ordering::Relaxed);
+            }
+        }
+        while self.runs_unsettled() {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return Err(
+                    "等待实验清理超时。清理尚未确认，Heron 将保持运行并保留项目锁。".to_string(),
+                );
+            }
+            std::thread::sleep(remaining.min(Duration::from_millis(50)));
+        }
+        Ok(())
     }
 
     pub fn project_root(&self) -> Option<PathBuf> {
@@ -617,6 +682,7 @@ impl AppState {
             .project_transition
             .lock()
             .map_err(|_| "project transition lock poisoned".to_string())?;
+        self.ensure_open_for_work()?;
         if self
             .project_run
             .lock()
@@ -652,6 +718,7 @@ impl AppState {
             .project_transition
             .lock()
             .map_err(|_| "project transition lock poisoned".to_string())?;
+        self.ensure_open_for_work()?;
         if self
             .project_run
             .lock()
@@ -660,6 +727,10 @@ impl AppState {
         {
             return Err("项目实验正在运行，完成或取消后才能关闭项目".to_string());
         }
+        self.release_project()
+    }
+
+    fn release_project(&self) -> Result<(), String> {
         let session = self
             .project
             .lock()
@@ -1266,5 +1337,51 @@ mod tests {
         assert_eq!(state.agent_runtime(), "pi");
         assert_eq!(state.agent_model().as_deref(), Some("test-model"));
         assert_eq!(state.agent_permission(), "auto");
+    }
+
+    #[test]
+    fn close_timeout_keeps_project_locked_until_cleanup_is_confirmed() {
+        let temp = tempfile::tempdir().unwrap();
+        let project = project_dir(temp.path(), "project");
+        let lock = project.join(PROJECT_LOCK_FILE);
+        let state = open_state(&temp.path().join("data"));
+        state.open_project(project.clone(), "Demo").unwrap();
+        state.try_begin_project_run("run", project).unwrap();
+        let flag = Arc::new(AtomicBool::new(false));
+        state
+            .cancel
+            .lock()
+            .unwrap()
+            .insert("run".into(), flag.clone());
+
+        assert!(state.begin_close());
+        assert!(!state.begin_close());
+        assert!(!state.exit_ready());
+        assert!(state.ensure_open_for_work().is_err());
+        assert!(state.prepare_exit_with(false, Duration::ZERO).is_err());
+        assert!(!flag.load(Ordering::Relaxed));
+
+        let error = state.prepare_exit_with(true, Duration::ZERO).unwrap_err();
+        assert!(error.contains("超时"));
+        assert!(flag.load(Ordering::Relaxed));
+        assert!(lock.exists());
+        assert!(!state.exit_ready());
+        state.abort_close();
+        assert!(state.ensure_open_for_work().is_ok());
+
+        // The worker may drop the cancel flag even when process cleanup fails.
+        state.cancel.lock().unwrap().remove("run");
+        assert!(state.begin_close());
+        assert!(state.prepare_exit_with(true, Duration::ZERO).is_err());
+        assert!(lock.exists());
+        assert!(!state.exit_ready());
+        state.abort_close();
+
+        state.finish_project_run("run");
+        assert!(state.begin_close());
+        state.prepare_exit_with(true, Duration::ZERO).unwrap();
+        assert!(state.exit_ready());
+        assert!(!state.begin_close());
+        assert!(!lock.exists());
     }
 }
