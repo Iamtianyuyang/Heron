@@ -1356,7 +1356,12 @@ sys.stdout.buffer.write(b"A" + "中".encode("utf-8") * 70000)
         let pid_file = temp.path().join("descendant.pid");
         let (program, args) = descendant_launcher(temp.path(), &pid_file);
         let cancel = Arc::new(AtomicBool::new(false));
-        let error = run_capture_blocking(&program, &args, temp.path(), 1, &cancel).unwrap_err();
+        // The launcher writes its descendant pid only after a cold Python
+        // start. Match wait_for_pid's 30-second cold-start bound so the probe
+        // cannot time out before there is a descendant to prove gone. Each
+        // timeout test runs for the full timeout; the two timeout tests run
+        // in parallel, so together they cost one timeout.
+        let error = run_capture_blocking(&program, &args, temp.path(), 30, &cancel).unwrap_err();
         assert!(error.message.contains("超过"), "{}", error.message);
         assert!(error.cleanup_confirmed, "{}", error.message);
         assert_process_gone(wait_for_pid(&pid_file));
@@ -1372,16 +1377,13 @@ sys.stdout.buffer.write(b"A" + "中".encode("utf-8") * 70000)
             let trigger = cancel.clone();
             let ready = pid_file.clone();
             scope.spawn(move || {
-                // Cancel only after the launcher has written its descendant
-                // pid, so the test observes a live tree being terminated.
-                let deadline = Instant::now() + Duration::from_secs(10);
-                while !ready.exists() {
-                    assert!(
-                        Instant::now() < deadline,
-                        "the launcher never wrote its descendant pid"
-                    );
-                    std::thread::sleep(Duration::from_millis(20));
-                }
+                // Cancel only after the launcher has written a parseable
+                // descendant pid, so the test observes a live tree being
+                // terminated. wait_for_pid also rejects the empty file that
+                // write_text creates before it writes the pid. Readiness is
+                // setup, not the behavior under test, so it uses the same
+                // 30-second cold-start bound.
+                wait_for_pid(&ready);
                 trigger.store(true, Ordering::Relaxed);
             });
             let error =
@@ -1402,7 +1404,11 @@ sys.stdout.buffer.write(b"A" + "中".encode("utf-8") * 70000)
         state
             .set_agent(Some(program.display().to_string()), args, None)
             .unwrap();
-        let result = run_with_timeout(&state, None, "wait", 1).unwrap();
+        // As in the model-probe timeout above, match wait_for_pid's
+        // 30-second cold-start bound so the descendant exists before the
+        // timeout fires. It runs for the full timeout, in parallel with the
+        // model-probe timeout test.
+        let result = run_with_timeout(&state, None, "wait", 30).unwrap();
         assert!(result.timed_out);
         assert_process_gone(wait_for_pid(&pid_file));
     }

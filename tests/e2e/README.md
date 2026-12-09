@@ -288,10 +288,15 @@ sleeps for two minutes, resolves a real interpreter (an explicit
 `WindowsApps`), and passes the app PID to the scenario. The scenario starts the
 run through the Experiments UI, posts `WM_CLOSE`, requires the native
 "退出 Heron？" confirmation with the unsettled-run message, confirms through
-UIA, and then requires the app process to exit, no `runner.py` process for
-that project to remain, the run row to be persisted as `canceled`, and both the
-project lock and pending project-run marker to be released. The dialog
-screenshot is written to `HERON_E2E_SHOTS/close-dialog.png`.
+UIA or the native TaskDialog button message, and then requires the app process
+to exit, no `runner.py` process for that project to remain, the run row to be
+persisted as `canceled`, and both the project lock and pending project-run marker
+to be released. The scenario renders the native dialog by its window handle,
+not from the screen, and writes `HERON_E2E_SHOTS/close-dialog.png`. Every run
+also writes `HERON_E2E_SHOTS/close-dialog.json` with the result, the commit
+under test, and any capture failure reason. If capture fails, it writes no
+screenshot and reports `captureFailed: true` with a reason, separately from the
+close assertions.
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File tests/e2e/run-desktop.ps1 -Scenario tests/e2e/close-active-run.mjs

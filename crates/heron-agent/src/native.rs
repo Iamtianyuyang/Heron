@@ -581,7 +581,11 @@ mod tests {
     }
 
     fn wait_for_pid(path: &PathBuf) -> u32 {
-        let deadline = Instant::now() + Duration::from_secs(10);
+        // A cold, fully parallel suite can delay the launcher's Python start
+        // past ten seconds. The wait is a readiness gate, not the behavior
+        // under test, and the longer deadline only costs time when the setup
+        // has actually failed.
+        let deadline = Instant::now() + Duration::from_secs(30);
         loop {
             if let Ok(text) = std::fs::read_to_string(path) {
                 if let Ok(pid) = text.trim().parse() {
@@ -1017,7 +1021,12 @@ mod tests {
     #[tokio::test]
     async fn timeout_kills_the_agent_and_its_descendant() {
         let temp = tempfile::tempdir().unwrap();
-        let request = descendant_request(temp.path(), 1);
+        // crate::tests::wait_for_pid documents the launcher's cold start as a
+        // 30-second bound; the fixture writes its descendant pid only after
+        // the launcher, Python, and the descendant have started, so a shorter
+        // timeout could kill the tree before the pid exists. This test now
+        // runs for the full timeout.
+        let request = descendant_request(temp.path(), 30);
         let pid_file = temp.path().join("descendant.pid");
         let result = run(
             request,

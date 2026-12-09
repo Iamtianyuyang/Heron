@@ -9,7 +9,7 @@
     "dev": "npm run dev --workspace frontend",
     "build": "npm run build --workspace frontend",
     "typecheck": "npm run typecheck --workspace frontend",
-    "test": "npm run test --workspace frontend",
+    "test": "npm run test --workspace frontend && node --test tests/e2e/window-close-result.test.mjs",
     "test:e2e": "node tests/e2e/run.mjs tests/e2e/agent-smoke.mjs",
     "tauri": "tauri",
     "bench:align": "node --import ./frontend/tests/register-loader.mjs scripts/bench-align.mjs"
