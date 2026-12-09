@@ -1419,6 +1419,25 @@ mod apply_agent_change_tests {
     }
 
     #[test]
+    fn rejects_new_file_proposal_when_existing_content_matches_new_text() {
+        let (root, _data, state) = fixture();
+        let before = fs::read(root.path().join("code/demo.py")).unwrap();
+        let error = apply_agent_change(
+            &state,
+            &display(&state),
+            "code/demo.py",
+            None,
+            "old\n".into(),
+        )
+        .unwrap_err();
+        assert!(
+            error.contains("已存在") || error.contains("已变化"),
+            "{error}"
+        );
+        assert_eq!(fs::read(root.path().join("code/demo.py")).unwrap(), before);
+    }
+
+    #[test]
     fn rejects_protected_canonical_names_on_every_platform() {
         for name in [
             "project.yaml",

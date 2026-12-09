@@ -6,7 +6,7 @@ import {
   AGENT_HISTORY_CHAR_BUDGET,
   useAgentSession,
 } from "../useAgentSession";
-import type { Bridge } from "../../lib/types";
+import type { AgentChange, Bridge } from "../../lib/types";
 import type { WorkspaceApi } from "../useWorkspace";
 
 const ROOT = "/work/demo";
@@ -454,4 +454,29 @@ describe("agent history persistence", () => {
       3, 4, 5, 6,
     ]);
   });
+});
+
+it("does not turn a workspace refresh error into a successful apply", async () => {
+  const bridge = makeBridge();
+  bridge.applyAgentChange = async (_root, path) => ({ path, created: false });
+  const workspace = makeWorkspace();
+  workspace.state.file = { path: "code/demo.py", content: "old\n" } as never;
+  workspace.state.selectedPath = "code/demo.py";
+  workspace.selectCode = vi.fn();
+  workspace.reloadCode = vi.fn(async () => {});
+  workspace.refresh = vi.fn(async () => {
+    (workspace.state as unknown as { error: string }).error = "项目树读取失败";
+  });
+  const session = useAgentSession(bridge, workspace);
+  await nextTick();
+  const change: AgentChange = {
+    path: "code/demo.py",
+    oldText: "old\n",
+    newText: "new\n",
+    applied: false,
+    toolCallId: "call-refresh",
+  };
+
+  await expect(session.applyAgentFileChange(change)).rejects.toThrow(/刷新|项目树/);
+  session.dispose();
 });
