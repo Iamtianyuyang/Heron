@@ -608,66 +608,39 @@ mod tests {
 
     #[test]
     fn kills_a_child_that_outlives_the_deadline() {
-        let timeout = Duration::from_millis(400);
-        #[cfg(unix)]
         let directory = tempfile::tempdir().unwrap();
-        #[cfg(unix)]
         let pid_file = directory.path().join("child.pid");
-        #[cfg(unix)]
-        let mut command = {
-            let mut command = Command::new("sh");
-            command.args([
-                "-c",
-                "echo $$ > \"$1\"; sleep 30",
-                "sh",
-                pid_file.to_str().unwrap(),
-            ]);
-            command
-        };
-        #[cfg(windows)]
-        let mut command = {
-            let mut command = Command::new("cmd");
-            command.args(["/C", "ping -n 31 127.0.0.1 >NUL"]);
-            command
-        };
+        let mut command = capture_helper("hang");
+        command.env("HERON_MEMORY_CAPTURE_PID", &pid_file);
         let started = Instant::now();
-        let error = bounded_output(&mut command, timeout).expect_err("the child must time out");
+        let result = bounded_output(&mut command, Duration::from_secs(2));
         let elapsed = started.elapsed();
+        let child = HelperProcess::new(wait_for_pid(&pid_file, Duration::from_secs(10)));
+        let error = result.expect_err("the child must time out");
         assert_eq!(error.kind(), std::io::ErrorKind::TimedOut);
         assert!(
-            error.to_string().contains("0.4"),
+            error.to_string().contains("2 秒"),
             "timeout detail missing: {error}"
         );
         assert!(elapsed < Duration::from_secs(5), "took {elapsed:?}");
-        #[cfg(unix)]
-        {
-            let pid: i32 = std::fs::read_to_string(&pid_file)
-                .expect("the child writes its pid")
-                .trim()
-                .parse()
-                .expect("the pid file holds a number");
-            let alive = unsafe { libc::kill(pid, 0) } == 0;
-            assert!(!alive, "killed child {pid} is still running");
-        }
+        assert!(
+            !child.is_alive(),
+            "timed-out child {} is still running",
+            child.pid
+        );
     }
 
     #[test]
     fn returns_when_a_descendant_keeps_the_output_handles_open() {
-        #[cfg(unix)]
-        let mut command = {
-            let mut command = Command::new("sh");
-            command.args(["-c", "sleep 30 & echo done"]);
-            command
-        };
-        #[cfg(windows)]
-        let mut command = {
-            let mut command = Command::new("cmd");
-            command.args(["/C", "start /B ping -n 31 127.0.0.1 & echo done"]);
-            command
-        };
+        let directory = tempfile::tempdir().unwrap();
+        let pid_file = directory.path().join("descendant.pid");
+        let mut command = capture_helper("descendant-parent");
+        command.env("HERON_MEMORY_CAPTURE_PID", &pid_file);
         let started = Instant::now();
-        let output = bounded_output(&mut command, Duration::from_secs(5)).unwrap();
+        let result = bounded_output(&mut command, Duration::from_secs(5));
         let elapsed = started.elapsed();
+        let descendant = HelperProcess::new(wait_for_pid(&pid_file, Duration::from_secs(10)));
+        let output = result.unwrap();
         assert!(output.status.success());
         assert!(
             String::from_utf8_lossy(&output.stdout).contains("done"),
@@ -678,8 +651,21 @@ mod tests {
             elapsed < Duration::from_secs(5),
             "pipe EOF held the call for {elapsed:?}"
         );
+        assert!(
+            descendant.is_alive(),
+            "the descendant {} exited instead of holding the handles",
+            descendant.pid
+        );
+        descendant.kill_and_wait();
+        assert!(
+            !descendant.is_alive(),
+            "killed descendant {} is still running",
+            descendant.pid
+        );
     }
 
+    /// Parity test: passes with `Command::output` too; it guards the captured
+    /// output contents, not the deadline behavior.
     #[test]
     fn captures_the_exit_status_and_stderr_of_a_failing_child() {
         #[cfg(unix)]
@@ -699,6 +685,8 @@ mod tests {
         assert!(String::from_utf8_lossy(&output.stderr).contains("oops"));
     }
 
+    /// Parity test: passes with `Command::output` too; it guards `command_text`
+    /// behavior, not the deadline helper.
     #[test]
     fn command_text_trims_stdout_and_hides_failures() {
         #[cfg(unix)]
@@ -744,6 +732,123 @@ mod tests {
         longest
     }
 
+    /// Rerun this test binary as the capture fixture in `mode`.
+    fn capture_helper(mode: &str) -> Command {
+        let mut command = Command::new(std::env::current_exe().unwrap());
+        command
+            .args([
+                "--exact",
+                "memory::tests::capture_stream_helper",
+                "--nocapture",
+            ])
+            .env("HERON_MEMORY_CAPTURE_MODE", mode);
+        command
+    }
+
+    /// Wait for the fixture to write its pid, treating the parseable file as
+    /// the readiness signal so a partially written number can never be read.
+    fn wait_for_pid(path: &Path, timeout: Duration) -> u32 {
+        let deadline = Instant::now() + timeout;
+        loop {
+            if let Ok(text) = std::fs::read_to_string(path) {
+                if let Ok(pid) = text.trim().parse() {
+                    return pid;
+                }
+            }
+            assert!(
+                Instant::now() < deadline,
+                "the helper did not write its pid"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    #[cfg(unix)]
+    fn process_is_alive(pid: u32) -> bool {
+        unsafe { libc::kill(pid as libc::pid_t, 0) == 0 }
+    }
+
+    #[cfg(windows)]
+    fn process_is_alive(pid: u32) -> bool {
+        use windows_sys::Win32::Foundation::{CloseHandle, STILL_ACTIVE};
+        use windows_sys::Win32::System::Threading::{
+            GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+        };
+        unsafe {
+            let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+            if handle.is_null() {
+                return false;
+            }
+            let mut code = 0u32;
+            let queried = GetExitCodeProcess(handle, &mut code) != 0;
+            CloseHandle(handle);
+            queried && code == STILL_ACTIVE as u32
+        }
+    }
+
+    #[cfg(unix)]
+    fn kill_process(pid: u32) {
+        unsafe {
+            libc::kill(pid as libc::pid_t, libc::SIGKILL);
+        }
+    }
+
+    #[cfg(windows)]
+    fn kill_process(pid: u32) {
+        use windows_sys::Win32::Foundation::CloseHandle;
+        use windows_sys::Win32::System::Threading::{
+            OpenProcess, TerminateProcess, PROCESS_TERMINATE,
+        };
+        unsafe {
+            let handle = OpenProcess(PROCESS_TERMINATE, 0, pid);
+            if !handle.is_null() {
+                TerminateProcess(handle, 1);
+                CloseHandle(handle);
+            }
+        }
+    }
+
+    /// A fixture process identified by pid, killed on drop so a failed
+    /// assertion cannot leave a helper behind.
+    struct HelperProcess {
+        pid: u32,
+    }
+
+    impl HelperProcess {
+        fn new(pid: u32) -> Self {
+            Self { pid }
+        }
+
+        fn is_alive(&self) -> bool {
+            process_is_alive(self.pid)
+        }
+
+        fn kill_and_wait(&self) {
+            kill_process(self.pid);
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while process_is_alive(self.pid) {
+                assert!(
+                    Instant::now() < deadline,
+                    "helper process {} did not exit",
+                    self.pid
+                );
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
+    }
+
+    impl Drop for HelperProcess {
+        fn drop(&mut self) {
+            if process_is_alive(self.pid) {
+                kill_process(self.pid);
+                let deadline = Instant::now() + Duration::from_secs(10);
+                while process_is_alive(self.pid) && Instant::now() < deadline {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+            }
+        }
+    }
+
     /// Child-process fixture for `captures_a_stable_prefix_while_a_descendant_writes`.
     /// Without `HERON_MEMORY_CAPTURE_MODE` it is a no-op inside the normal suite.
     #[test]
@@ -755,6 +860,7 @@ mod tests {
         let marker = path("HERON_MEMORY_CAPTURE_MARKER");
         let stop = path("HERON_MEMORY_CAPTURE_STOP");
         let done = path("HERON_MEMORY_CAPTURE_DONE");
+        let pid_file = path("HERON_MEMORY_CAPTURE_PID");
         match mode.as_str() {
             "child" => {
                 let mut stdout = std::io::stdout().lock();
@@ -801,6 +907,47 @@ mod tests {
                 if let Some(done) = done {
                     std::fs::write(done, b"done").unwrap();
                 }
+            }
+            "hang" => {
+                let pid_file = pid_file.expect("the pid path is set");
+                let mut file = File::create(&pid_file).unwrap();
+                write!(file, "{}", std::process::id()).unwrap();
+                file.flush().unwrap();
+                std::thread::sleep(Duration::from_secs(30));
+            }
+            "descendant-parent" => {
+                let pid_file = pid_file.expect("the pid path is set");
+                let descendant = Command::new(std::env::current_exe().unwrap())
+                    .args([
+                        "--exact",
+                        "memory::tests::capture_stream_helper",
+                        "--nocapture",
+                    ])
+                    .env("HERON_MEMORY_CAPTURE_MODE", "descendant-open")
+                    .env("HERON_MEMORY_CAPTURE_PID", &pid_file)
+                    .spawn()
+                    .expect("spawn the descendant");
+                wait_for_pid(&pid_file, Duration::from_secs(10));
+                let mut stdout = std::io::stdout().lock();
+                stdout.write_all(b"done\n").unwrap();
+                stdout.flush().unwrap();
+                drop(stdout);
+                drop(descendant);
+            }
+            "descendant-open" => {
+                let pid_file = pid_file.expect("the pid path is set");
+                let mut file = File::create(&pid_file).unwrap();
+                write!(file, "{}", std::process::id()).unwrap();
+                file.flush().unwrap();
+                let mut stdout = std::io::stdout().lock();
+                let chunk = [b'B'; 4096];
+                let deadline = Instant::now() + Duration::from_secs(60);
+                while Instant::now() < deadline {
+                    stdout.write_all(&chunk).unwrap();
+                    stdout.flush().unwrap();
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+                drop(stdout);
             }
             _ => {}
         }
