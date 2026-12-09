@@ -208,24 +208,14 @@ pub async fn run_prompt(
     let stdin = match process.take_stdin() {
         Ok(stdin) => stdin,
         Err(error) => {
-            return Err(terminate_after_failure(
-                &mut process,
-                format!("无法写入 ACP 适配器标准输入: {error}"),
-                retained,
-            )
-            .await);
+            return Err(terminate_after_failure(&mut process, error, retained).await);
         }
     };
     let stdout = match process.take_stdout() {
         Ok(stdout) => stdout,
         Err(error) => {
             drop(stdin);
-            return Err(terminate_after_failure(
-                &mut process,
-                format!("无法读取 ACP 适配器标准输出: {error}"),
-                retained,
-            )
-            .await);
+            return Err(terminate_after_failure(&mut process, error, retained).await);
         }
     };
     let transport = ByteStreams::new(stdin, stdout);
@@ -847,24 +837,14 @@ pub async fn list_catalog_with_retention(
     let stdin = match process.take_stdin() {
         Ok(stdin) => stdin,
         Err(error) => {
-            return Err(terminate_after_failure(
-                &mut process,
-                format!("无法写入 ACP 适配器标准输入: {error}"),
-                retained,
-            )
-            .await);
+            return Err(terminate_after_failure(&mut process, error, retained).await);
         }
     };
     let stdout = match process.take_stdout() {
         Ok(stdout) => stdout,
         Err(error) => {
             drop(stdin);
-            return Err(terminate_after_failure(
-                &mut process,
-                format!("无法读取 ACP 适配器标准输出: {error}"),
-                retained,
-            )
-            .await);
+            return Err(terminate_after_failure(&mut process, error, retained).await);
         }
     };
     let transport = ByteStreams::new(stdin, stdout);

@@ -183,10 +183,14 @@ impl ReapedChild {
 #[cfg(unix)]
 impl Drop for ReapedChild {
     fn drop(&mut self) {
-        // SAFETY: signal only the child this guard owns, then reap it. A
-        // zombie accepts the signal harmlessly.
-        unsafe { libc::kill(self.0.id() as i32, libc::SIGKILL) };
-        let _ = self.0.wait();
+        // Only signal a child that is still running. `try_wait` returns
+        // `Some` when the child was already reaped (for example by the
+        // survival check), and its pid may then belong to another process.
+        if matches!(self.0.try_wait(), Ok(None)) {
+            // SAFETY: signal only the child this guard owns, then reap it.
+            unsafe { libc::kill(self.0.id() as i32, libc::SIGKILL) };
+            let _ = self.0.wait();
+        }
     }
 }
 
