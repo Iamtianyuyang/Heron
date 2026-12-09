@@ -327,25 +327,26 @@ registry changes to [TheoryPanel.vue](../../frontend/src/panels/TheoryPanel.vue)
 through the typed `heron:theory-registry-save` request, so code-side changes
 reuse the existing hash/root generation checks, atomic backend save, undo stack,
 and `heron-links-changed` refresh. The menu freezes the project root and the
-registry view (existence, hash, warnings, and regions) when it opens. A project
-switch before submission refuses the write, and the request carries that base
-view instead of the panel's current view; its hash becomes the expected hash for
-the atomic save. A hash conflict reloads the registry instead of retrying the
-stale snapshot; the open menu replaces its view and base view while keeping the
-code selection and chosen region, so an immediate retry uses the fresh hash and
-preserves the external change. Undo restores the registry snapshot used by the
-successful write. If an
-external version replaces the current registry, earlier undo and redo entries
-are discarded so a later undo cannot overwrite outside changes. The conflict
-notice is sticky inside the visible candidate or editor
-surface and asks for confirmation; a failed reload keeps its actionable read
-error. If the link editor is open, the refreshed role and note replace the local
-draft and remain visible until the user saves again; a link removed externally
-closes the editor. A manually chosen region removed by the reload clears the
-selection. A same-hash rejection uses neutral wording because it can mean a
-blocked partial registry, a busy panel, or an unready panel; the specific state
-stays in the theory status. A successful reload notifies other views. A
-non-conflict write failure remains a distinct save error. New links freeze their
+registry view (existence, hash, warnings, and records) when it opens. A project
+switch before submission refuses the write. The request carries the base view
+used to build the edit, whose hash guards the atomic save. On a hash conflict,
+the menu reloads the registry while keeping the code selection and chosen region.
+A confirmed retry uses the refreshed view. Undo restores the registry snapshot
+used by the successful write. If an external version replaces the current
+registry, earlier undo and redo entries are discarded to protect outside edits.
+The header, close button, and conflict notice stay visible above the scrolling
+content. After a failed write, focus moves to the notice in the currently open
+panel of the initiating kind, including when that panel was closed and reopened
+while the save was pending. If the panel stays closed, focus is unchanged. Tab
+continues to its form controls. A failed reload keeps its
+read error available. The editor shows the refreshed role and note and prompts
+for another save or removal confirmation according to the action that failed.
+A link removed externally closes the editor. The menu clears a chosen region
+if the reload finds it missing. A same-hash rejection uses neutral wording
+because it can mean a blocked partial registry, a busy panel, or an unready
+panel. The specific state stays in the theory status. A successful reload
+notifies other views. A non-conflict write failure remains a distinct save
+error. New links freeze their
 snapshot before the asynchronous anchor and abort if it changed before saving. A request is claimed synchronously by only the first
 ready theory panel for that project; other panels and panels for another project
 reject it without writing. A missing theory-panel handler also fails without
