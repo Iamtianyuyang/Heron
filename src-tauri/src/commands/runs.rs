@@ -3,7 +3,7 @@ use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use heron_domain::protocol::{RunConfig, PROTOCOL_SCHEMA_VERSION};
 use heron_exec::{RunOutcome, RunRequest, RunStatus};
@@ -233,36 +233,74 @@ pub fn start(
         run_dir,
         &new_run.parameters,
     )?;
-    if let Some(channel) = events {
-        let registry = state.cancel.clone();
-        let run_id = run_id.clone();
-        std::thread::spawn(move || {
-            let mut cursor = 0_u64;
-            loop {
-                if let Ok(batch) = heron_exec::tail_events(&relay_dir, cursor) {
-                    for event in batch {
-                        cursor = event.seq;
-                        let _ = channel.send(event_view(event));
-                    }
-                }
-                let active = registry
-                    .lock()
-                    .map(|registry| registry.contains_key(&run_id))
-                    .unwrap_or(false);
-                if !active {
-                    if let Ok(batch) = heron_exec::tail_events(&relay_dir, cursor) {
-                        for event in batch {
-                            let _ = channel.send(event_view(event));
-                        }
-                    }
-                    break;
-                }
-                std::thread::sleep(std::time::Duration::from_millis(200));
-            }
-        });
-    }
+    spawn_event_relay(state, run_id, relay_dir, events);
 
     Ok(view(stored))
+}
+
+pub(crate) fn spawn_event_relay(
+    state: &AppState,
+    run_id: String,
+    run_dir: PathBuf,
+    channel: Option<tauri::ipc::Channel<EventView>>,
+) {
+    let Some(channel) = channel else {
+        return;
+    };
+    let registry = state.cancel.clone();
+    std::thread::spawn(move || {
+        let mut tail = heron_exec::EventTail::new();
+        let mut next_seq = 0;
+        loop {
+            let active = registry
+                .lock()
+                .map(|registry| registry.contains_key(&run_id))
+                .unwrap_or(false);
+            let error = match tail.poll(&run_dir) {
+                Ok(batch) => {
+                    for event in batch.events {
+                        let view = event_view(event);
+                        next_seq = view.seq.saturating_add(1);
+                        if channel.send(view).is_err() {
+                            return;
+                        }
+                    }
+                    batch.error
+                }
+                Err(error) => Some(error),
+            };
+            if let Some(error) = error {
+                let _ = channel.send(tail_error_event(next_seq, error));
+                break;
+            }
+            if !active {
+                match tail.finish() {
+                    Ok(Some(event)) => {
+                        let _ = channel.send(event_view(event));
+                    }
+                    Ok(None) => {}
+                    Err(error) => {
+                        let _ = channel.send(tail_error_event(next_seq, error));
+                    }
+                }
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(200));
+        }
+    });
+}
+
+fn tail_error_event(seq: u32, message: String) -> EventView {
+    EventView {
+        seq,
+        ts: SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|elapsed| elapsed.as_secs_f64())
+            .unwrap_or(0.0),
+        event_type: "error".to_string(),
+        progress: None,
+        message: Some(format!("读取运行事件失败：{message}")),
+    }
 }
 
 pub(crate) fn event_view(event: heron_domain::protocol::EventLine) -> EventView {

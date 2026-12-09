@@ -15,8 +15,8 @@ use heron_exec::RunRequest;
 use crate::commands::plugins::{parameter_views, ParameterView};
 use crate::commands::runs::{
     environment_summary, event_view, next_run_id, parameter_json, persist,
-    record_persistence_failure, stage_file_parameters, view, ArtifactView, EventView,
-    InputSelectionView, MetricView, ParamValue, RunView,
+    record_persistence_failure, spawn_event_relay, stage_file_parameters, view, ArtifactView,
+    EventView, InputSelectionView, MetricView, ParamValue, RunView,
 };
 use crate::state::{ActiveProjectRun, AppState};
 
@@ -318,34 +318,7 @@ pub fn start(
             run_dir,
             &new_run.parameters,
         )?;
-        if let Some(channel) = events {
-            let registry = state.cancel.clone();
-            let relay_run = run_id.clone();
-            std::thread::spawn(move || {
-                let mut cursor = 0_u64;
-                loop {
-                    if let Ok(batch) = heron_exec::tail_events(&relay_dir, cursor) {
-                        for event in batch {
-                            cursor = event.seq;
-                            let _ = channel.send(event_view(event));
-                        }
-                    }
-                    let active = registry
-                        .lock()
-                        .map(|registry| registry.contains_key(&relay_run))
-                        .unwrap_or(false);
-                    if !active {
-                        if let Ok(batch) = heron_exec::tail_events(&relay_dir, cursor) {
-                            for event in batch {
-                                let _ = channel.send(event_view(event));
-                            }
-                        }
-                        break;
-                    }
-                    std::thread::sleep(std::time::Duration::from_millis(200));
-                }
-            });
-        }
+        spawn_event_relay(state, run_id.clone(), relay_dir, events);
         Ok(view(stored))
     })();
     if let Err(error) = &result {

@@ -466,7 +466,15 @@ export function useExperiments(
     }
 
     if (eventsResult.status === "fulfilled") {
-      state.events = eventsResult.value;
+      const eventsBySequence = new Map(
+        eventsResult.value.map((event) => [event.seq, event]),
+      );
+      for (const event of state.events) {
+        eventsBySequence.set(event.seq, event);
+      }
+      state.events = [...eventsBySequence.values()].sort(
+        (left, right) => left.seq - right.seq,
+      );
       publishFeedEvents(eventsResult.value);
     }
     if (artifactsResult.status === "fulfilled") {
