@@ -883,10 +883,14 @@ pub fn save_links(
     cmd(crate::links::save(&root, file, expected_hash))
 }
 
+// Engram subprocess and HTTP waits must stay off the desktop main thread.
 #[tauri::command]
 #[specta::specta]
-pub fn memory_status(state: tauri::State<'_, AppState>) -> CommandResult<MemoryStatusView> {
-    cmd(Ok(crate::memory::status(state.project_root().as_deref())))
+pub async fn memory_status(state: tauri::State<'_, AppState>) -> CommandResult<MemoryStatusView> {
+    let root = state.project_root();
+    let result =
+        tauri::async_runtime::spawn_blocking(move || crate::memory::status(root.as_deref())).await;
+    cmd(Ok(result.map_err(|error| error.to_string())?))
 }
 
 #[tauri::command]
@@ -909,28 +913,31 @@ pub async fn memory_stop(state: tauri::State<'_, AppState>) -> CommandResult<Mem
 
 #[tauri::command]
 #[specta::specta]
-pub fn memory_recent(
+pub async fn memory_recent(
     state: tauri::State<'_, AppState>,
     limit: Option<u32>,
 ) -> CommandResult<Vec<MemoryObservationView>> {
-    cmd(crate::memory::recent(
-        state.project_root().as_deref(),
-        limit.unwrap_or(20),
-    ))
+    let root = state.project_root();
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        crate::memory::recent(root.as_deref(), limit.unwrap_or(20))
+    })
+    .await;
+    cmd(result.map_err(|error| error.to_string())?)
 }
 
 #[tauri::command]
 #[specta::specta]
-pub fn memory_search(
+pub async fn memory_search(
     state: tauri::State<'_, AppState>,
     query: String,
     limit: Option<u32>,
 ) -> CommandResult<Vec<MemoryObservationView>> {
-    cmd(crate::memory::search(
-        state.project_root().as_deref(),
-        &query,
-        limit.unwrap_or(20),
-    ))
+    let root = state.project_root();
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        crate::memory::search(root.as_deref(), &query, limit.unwrap_or(20))
+    })
+    .await;
+    cmd(result.map_err(|error| error.to_string())?)
 }
 
 #[tauri::command]
