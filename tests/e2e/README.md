@@ -118,6 +118,15 @@ does not launch or query an external agent.
 
 A plain browser page without Tauri IPC is not valid evidence. Unit, SSR, and jsdom tests supplement this check; they do not replace it.
 
+To verify Monaco's shipped DOMPurify path, open a project with a text file in
+an isolated instance. Run `npm test` for the redirect and production build
+guards, then confirm the real window by attaching over CDP and rendering benign
+Markdown through the live `markdownRenderer.js` module. The sanitizer request
+must import `/node_modules/dompurify/dist/purify.es.mjs`, and the rendered
+result must keep the heading, inline code, and safe link. The `editor.api`
+production chunk must contain `3.5.1` and not `3.4.8`; the build guard fails if
+Monaco's internal import or the vendored copy returns.
+
 To verify that a stale code-menu snapshot cannot overwrite a newer registry,
 open a disposable project with at least two saved theory regions, no links, and
 the theory document plus a code file open in the unified workspace, then run:
