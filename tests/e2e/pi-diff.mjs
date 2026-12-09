@@ -47,8 +47,8 @@ export default async function run({ page, setViewport, shot }) {
 
   const shots = process.env.HERON_E2E_SHOTS;
   if (shots) {
-    for (const width of [1440, 960]) {
-      await setViewport(width, 900);
+    for (const [width, height] of [[1440, 900], [960, 640]]) {
+      await setViewport(width, height);
       if (!(await panel.isVisible())) {
         await page.getByRole("button", { name: "显示或隐藏 Coding Agent" }).click();
       }
