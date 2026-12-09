@@ -81,7 +81,10 @@ if (scenario === "close-active-run") {
 } else {
   cpSync(path.join(root, "examples", "ddpm-2d"), project, {
     recursive: true,
-    filter: (source) => ![".heron.lock", "__pycache__", ".git", "data"].includes(path.basename(source)),
+    // A developer may have opened the example directly in Heron; its runtime
+    // state (locks, Agent sessions) must not leak into the seeded project.
+    filter: (source) =>
+      ![".heron", ".heron.lock", "__pycache__", ".git", "data"].includes(path.basename(source)),
   });
   const theory = path.join(project, "theory", "ddpm.md");
   if (process.env.HERON_SEED_EXTERNAL_LINK === "1") {

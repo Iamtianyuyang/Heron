@@ -16,7 +16,7 @@ Frontend UI changes are verified in the real Tauri window with Playwright. Playw
    CDP_URL=http://127.0.0.1:9224 npm run test:e2e
    ```
 
-The smoke opens the recent project, checks that the runtime selector does not offer the generic `acp` entry, configures OpenCode ACP with a detected OpenCode path, reads its real model list, selects `opencode/deepseek-v4.1-flash`, saves, sends a real message, and requires the reply marker. Set `HERON_E2E_OPENCODE` when detection is unavailable, `HERON_E2E_MODEL` to use a different model, and `HERON_E2E_SHOTS` to a directory to keep a screenshot. The tests must never modify the user's live configuration or project.
+The smoke opens the recent project, checks that the runtime selector lists the generic `acp` entry and the named ACP runtimes, configures OpenCode ACP with a detected OpenCode path, reads its real model list, selects `opencode-go/deepseek-v4-pro`, saves, sends a real message, and requires the reply marker. Set `HERON_E2E_OPENCODE` when detection is unavailable, `HERON_E2E_MODEL` to use a different model, and `HERON_E2E_SHOTS` to a directory to keep a screenshot. The tests must never modify the user's live configuration or project.
 
 To verify Pi file changes, configure a working Pi CLI in the isolated desktop app. Open a disposable project with a `code/` directory. The check creates and edits a test file and verifies the read-only Monaco diff and the applied status.
 
@@ -233,8 +233,9 @@ sleeps for two minutes, resolves a real interpreter (an explicit
 `WindowsApps`), and passes the app PID to the scenario. The scenario starts the
 run through the Experiments UI, posts `WM_CLOSE`, requires the native
 "退出 Heron？" confirmation with the unsettled-run message, confirms through
-UIA, and then requires the app process to exit and no `runner.py` process for
-that project to remain. The dialog screenshot is written to
+UIA, and then requires the app process to exit, no `runner.py` process for
+that project to remain, and no pending project-run marker under
+`HERON_DATA_DIR/run-markers`. The dialog screenshot is written to
 `HERON_E2E_SHOTS/close-dialog.png`.
 
 ```powershell

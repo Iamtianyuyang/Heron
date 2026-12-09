@@ -66,7 +66,11 @@ $env:HERON_E2E_ISOLATED = "1"
 $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = "--remote-debugging-port=$CdpPort"
 $env:CDP_URL = "http://127.0.0.1:$CdpPort"
 $env:HERON_E2E_SHOTS = $Shots
-$OpenCode = (Get-Command opencode -ErrorAction SilentlyContinue).Source
+# Get-Command prefers the npm .ps1 shim, which CreateProcess cannot launch.
+# Pass the .exe/.cmd variant so the app gets a spawnable program.
+$OpenCode = Get-Command opencode -All -ErrorAction SilentlyContinue |
+  Where-Object { $_.Source -match '\.(exe|cmd)$' } |
+  Select-Object -First 1 -ExpandProperty Source
 if ($OpenCode) { $env:HERON_E2E_OPENCODE = $OpenCode }
 
 Write-Host "Starting Heron (isolated identifier dev.heron.desktop.e2e, data $($env:HERON_DATA_DIR))..."
@@ -108,8 +112,14 @@ try {
       Where-Object { Test-ProcessDescendsFrom $_.Id $Process.Id } |
       Select-Object -First 1
     if (-not $App) {
+      # Fall back only to a binary launched from this worktree after this run
+      # started; a bare StartTime match could pick an unrelated checkout.
       $App = Get-Process heron-desktop -ErrorAction SilentlyContinue |
-        Where-Object { $_.StartTime -ge $LaunchedAt } |
+        Where-Object {
+          $_.StartTime -ge $LaunchedAt -and
+          $_.Path -and
+          $_.Path.StartsWith($Root, [StringComparison]::OrdinalIgnoreCase)
+        } |
         Select-Object -First 1
     }
     if (-not $App) { throw "Cannot find the heron-desktop process for the close scenario." }

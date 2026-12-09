@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 
 export default async function run({ page, setViewport, shot }) {
@@ -66,8 +66,16 @@ export default async function run({ page, setViewport, shot }) {
   assert.equal(result.exited, true);
   assert.equal(result.runnerBefore, 1);
   assert.equal(result.runnerAfter, 0);
+  // A confirmed exit must also release the project-run marker; a leftover
+  // pending marker would keep the project locked on the next start.
+  const markerDir = path.join(process.env.HERON_DATA_DIR, "run-markers");
+  const markers = existsSync(markerDir) ? readdirSync(markerDir) : [];
+  assert.ok(
+    !markers.some((name) => name.endsWith(".pending")),
+    `project-run cleanup marker still pending after exit: ${markers.join(", ")}`,
+  );
   console.log("close-active-run: native confirmation shown while the run was active");
   console.log(`close-active-run: confirmed via ${result.clickedBy} (UIA buttons: ${result.buttons.join(", ")})`);
-  console.log("close-active-run: confirming canceled the runner and the app exited");
+  console.log("close-active-run: confirming canceled the runner, released the run marker, and the app exited");
   console.log(`close-active-run: dialog screenshot ${result.shot}`);
 }

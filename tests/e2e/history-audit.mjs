@@ -3,6 +3,32 @@ import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 
+// The scenario writes to the real clipboard, so it must put the developer's
+// text back. Non-text clipboard content is left untouched and never replaced.
+const NO_TEXT = "<<heron-e2e-no-text-clipboard>>";
+
+function readClipboard() {
+  return execFileSync(
+    "powershell",
+    [
+      "-NoProfile",
+      "-Command",
+      `Add-Type -AssemblyName System.Windows.Forms; if ([System.Windows.Forms.Clipboard]::ContainsText()) { [Console]::Out.Write([System.Windows.Forms.Clipboard]::GetText()) } else { [Console]::Out.Write('${NO_TEXT}') }`,
+    ],
+    { encoding: "utf8" },
+  );
+}
+
+function writeClipboard(text) {
+  // Pass the text through stdin so quotes or newlines in the saved content
+  // cannot break the PowerShell command line.
+  execFileSync(
+    "powershell",
+    ["-NoProfile", "-Command", "Set-Clipboard -Value ([Console]::In.ReadToEnd())"],
+    { input: text, encoding: "utf8" },
+  );
+}
+
 export default async function run({ page, setViewport, shot }) {
   assert.equal(process.env.HERON_E2E_ISOLATED, "1");
   const config = JSON.parse(readFileSync(path.join(process.env.HERON_DATA_DIR, "config.json"), "utf8"));
@@ -75,15 +101,21 @@ export default async function run({ page, setViewport, shot }) {
   await warning.waitFor({ timeout: 30000 });
   assert.match(await warning.innerText(), /无法备份.*历史保存已暂停/);
   assert.equal(await warning.getByRole("button", { name: "关闭", exact: true }).count(), 0);
-  await warning.getByRole("button", { name: "复制原始内容" }).click();
-  await warning.getByRole("button", { name: "已复制" }).waitFor();
-  const clipboard = execFileSync(
-    "powershell",
-    ["-NoProfile", "-Command", "Get-Clipboard -Raw"],
-    { encoding: "utf8" },
-  ).trimEnd();
-  assert.equal(clipboard, corrupt);
-  await shot(path.join(process.env.HERON_E2E_SHOTS, "agent-history-copy-gate.png"));
+  const savedClipboard = readClipboard();
+  try {
+    await warning.getByRole("button", { name: "复制原始内容" }).click();
+    await warning.getByRole("button", { name: "已复制" }).waitFor();
+    assert.equal(readClipboard().trimEnd(), corrupt);
+    await shot(path.join(process.env.HERON_E2E_SHOTS, "agent-history-copy-gate.png"));
+  } finally {
+    if (savedClipboard !== NO_TEXT) {
+      try {
+        writeClipboard(savedClipboard);
+      } catch {
+        // A failed restore must not hide the scenario result.
+      }
+    }
+  }
   await warning.getByRole("button", { name: "关闭", exact: true }).click();
   await warning.waitFor({ state: "hidden" });
   assert.equal(await page.evaluate((key) => localStorage.getItem(key), primary), corrupt);
