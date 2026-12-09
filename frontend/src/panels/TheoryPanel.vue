@@ -595,7 +595,14 @@ async function refreshLinks(): Promise<boolean> {
 
 async function reloadRegistryDetails() {
   const trigger = footerTrigger.value;
-  if (await refreshLinks() && footerDisclosure.value === "registry" && footerTrigger.value === trigger) {
+  const ok = await refreshLinks();
+  if (!ok) {
+    await nextTick();
+    const retry = footerPanel.value?.querySelector<HTMLButtonElement>("[data-registry-retry]") ?? registryRetry.value;
+    retry?.focus({ preventScroll: true });
+    return;
+  }
+  if (footerDisclosure.value === "registry" && footerTrigger.value === trigger) {
     if (!registrySummary.value && !registrySaveError.value && !registryConflict.value) {
       closeFooterDisclosure();
     } else if (document.activeElement === document.body) {
@@ -2529,6 +2536,7 @@ const footerDisclosure = ref<FooterDisclosure | null>(null);
 const readingFrame = ref<HTMLElement | null>(null);
 const footerPanel = ref<HTMLElement | null>(null);
 const footerTrigger = ref<HTMLElement | null>(null);
+const registryRetry = ref<HTMLButtonElement | null>(null);
 const footerBudget = ref(0);
 const disclosureGap = 6;
 const listOnly = computed(() => {
@@ -4145,10 +4153,10 @@ onBeforeUnmount(() => {
       <p v-if="registryLoadError" role="alert">读取失败：{{ registryLoadError }}</p>
       <p v-if="registryConflict">关联数据已更新：外部修改未被覆盖，请重试。</p>
       <p v-if="registrySaveError">保存失败：{{ registrySaveError }}</p>
-      <button v-if="registryLoadError || registrySaveError || registryWriteBlocked || registryConflict || registrySummary" class="doc-footer-count" type="button" @click="reloadRegistryDetails">重新读取</button>
-      <template v-if="registrySummary">
-        <p>{{ registrySummary }}</p>
-        <ul>
+      <button v-if="registryLoadError || registrySaveError || registryWriteBlocked || registryConflict || registrySummary" ref="registryRetry" data-registry-retry class="doc-footer-count" type="button" @click="reloadRegistryDetails">重新读取</button>
+      <template v-if="registrySummary && !registryLoadError">
+        <p class="doc-registry-summary">{{ registrySummary }}</p>
+        <ul class="doc-registry-warnings">
           <li v-for="(warning, index) in registryWarnings" :key="index">{{ warning }}</li>
         </ul>
       </template>

@@ -23,6 +23,8 @@ function deferred<T>() {
 }
 
 interface PanelView {
+  warnings?: string[];
+  skippedRecords?: number;
   file: {
     regions: unknown[];
     links: TheoryLink[];
@@ -37,6 +39,7 @@ interface PanelSetup {
   linksError: string | null;
   registryLoadError: string | null;
   registrySaveError: string | null;
+  footerDisclosure: "regions" | "links" | "registry" | null;
   codeResolutions: Record<string, unknown>;
   staleLinkIds: Set<string>;
   partitionDrafts: unknown[] | null;
@@ -94,6 +97,33 @@ function fixture() {
   } });
   return { state, bridge, navigation, agent, view, link, wrapper };
 }
+
+it("hides the previous summary and warnings after a failed registry reread", async () => {
+  const f = fixture();
+  document.body.appendChild(f.wrapper.element);
+  await flushPromises();
+  const setup = panelSetup(f.wrapper);
+  setup.linksView = { ...f.view, warnings: ["theory/links.yaml：区域 reg_old 的字段 label 超过 200 字节，已跳过。"], skippedRecords: 1 };
+  setup.footerDisclosure = "registry";
+  await flushPromises();
+  const panel = f.wrapper.get("#doc-registry-panel");
+  expect(panel.text()).toContain("已读取 1 条，跳过 1 条");
+  expect(panel.text()).toContain("reg_old");
+  f.bridge.loadTheoryLinks.mockRejectedValueOnce(new Error("theory/links.yaml 格式或结构无效"));
+  const retry = panel.findAll("button").find(button => button.text() === "重新读取")!;
+  retry.element.focus();
+  await retry.trigger("click");
+  await flushPromises();
+  const failed = f.wrapper.get("#doc-registry-panel");
+  expect(failed.text()).toContain("读取失败");
+  expect(failed.text()).toContain("重新读取");
+  expect(failed.text()).not.toMatch(/已读取 \d+ 条/);
+  expect(failed.text()).not.toContain("reg_old");
+  expect(setup.registryLoadError).toBe("theory/links.yaml 格式或结构无效");
+  expect(document.activeElement).toBe(retry.element);
+  f.wrapper.unmount();
+  document.body.innerHTML = "";
+});
 
 it("ignores a late component refresh response", async () => {
   const f = fixture();
