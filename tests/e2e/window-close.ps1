@@ -60,6 +60,23 @@ public static class HeronWin32 {
     }, IntPtr.Zero);
     return found.ToArray();
   }
+
+  public static IntPtr FindMainWindow(uint processId) {
+    IntPtr found = IntPtr.Zero;
+    EnumWindows((handle, state) => {
+      uint owner;
+      GetWindowThreadProcessId(handle, out owner);
+      if (owner != processId || !IsWindowVisible(handle)) { return true; }
+      StringBuilder buffer = new StringBuilder(64);
+      GetClassName(handle, buffer, buffer.Capacity);
+      if (buffer.ToString() == "Tauri Window") {
+        found = handle;
+        return false;
+      }
+      return true;
+    }, IntPtr.Zero);
+    return found;
+  }
 }
 "@
 
@@ -147,7 +164,7 @@ function Save-DialogShot {
     }
     if (-not $rendered) { throw "PrintWindow could not render the confirmation dialog (failed or blank)." }
 
-    # Publish the PNG only after encoding succeeds, without replacing an old shot.
+    # Publish the PNG only after encoding succeeds; this run owns $Shot.
     $partial = "$Path.$PID.tmp"
     try {
       $bitmap.Save($partial, [System.Drawing.Imaging.ImageFormat]::Png)
@@ -162,13 +179,19 @@ function Save-DialogShot {
 
 $app = Get-Process -Id $AppPid -ErrorAction SilentlyContinue
 if (-not $app) { throw "Heron process $AppPid is not running." }
-$handle = $app.MainWindowHandle
+# MainWindowHandle can name a WebView2 auxiliary window; the close handler is
+# only on the Tauri window.
+$handle = [HeronWin32]::FindMainWindow([uint32]$AppPid)
 if ($handle -eq [IntPtr]::Zero) { throw "Heron process $AppPid has no main window." }
 
 $before = @(Get-RunnerProcesses -Root $ProjectRoot)
 if ($before.Count -eq 0) {
   throw "No active runner process for $ProjectRoot before closing; the scenario did not start a run."
 }
+
+# This run owns the shot path: a failed capture must not leave an older image
+# that reads as this run's evidence.
+if (Test-Path -LiteralPath $Shot) { Remove-Item -LiteralPath $Shot -Force }
 
 [HeronWin32]::PostMessage($handle, [HeronWin32]::WM_CLOSE, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null
 
