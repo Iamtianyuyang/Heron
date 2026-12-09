@@ -7,16 +7,98 @@ mkdirSync(base, { recursive: true });
 const run = mkdtempSync(path.join(base, "e2e-"));
 const project = path.join(run, "project");
 const data = path.join(run, "data");
-cpSync(path.join(root, "examples", "ddpm-2d"), project, {
-  recursive: true,
-  filter: (source) => ![".heron.lock", "__pycache__", ".git", "data"].includes(path.basename(source)),
-});
-const theory = path.join(project, "theory", "ddpm.md");
-if (process.env.HERON_SEED_EXTERNAL_LINK === "1") {
-  appendFileSync(theory, "\n\n[external-audit](http://127.0.0.1:8765/clicked)\n");
+const scenario = process.env.HERON_SEED_SCENARIO ?? "";
+
+function seedCloseActiveRun() {
+  mkdirSync(path.join(project, "experiments"), { recursive: true });
+  mkdirSync(path.join(project, "code"), { recursive: true });
+  mkdirSync(path.join(project, "theory"), { recursive: true });
+  writeFileSync(
+    path.join(project, "project.yaml"),
+    'schema_version: "0.1"\nname: Close active run\ndescription: Disposable project for the window-close scenario.\n',
+  );
+  writeFileSync(
+    path.join(project, "experiments", "experiment.yaml"),
+    [
+      'schema_version: "0.1"',
+      "id: close-active-run",
+      "name: Close active run",
+      'version: "0.1.0"',
+      "runner:",
+      "  kind: python",
+      "  entry: experiments/runner.py",
+      "  timeout_seconds: 120",
+      "  dependencies: []",
+      "parameters: {}",
+      "outputs: []",
+      "validation:",
+      "  checks: []",
+      "",
+    ].join("\n"),
+  );
+  writeFileSync(
+    path.join(project, "experiments", "runner.py"),
+    [
+      '"""Long-running runner used to verify the window-close cancellation path."""',
+      "",
+      "import json",
+      "import sys",
+      "import time",
+      "from pathlib import Path",
+      "",
+      'args = sys.argv[1:]',
+      'output = Path(args[args.index("--output") + 1]) if "--output" in args else None',
+      "if output is not None:",
+      '    output.mkdir(parents=True, exist_ok=True)',
+      '    with (output / "events.jsonl").open("a", encoding="utf-8") as handle:',
+      "        handle.write(",
+      "            json.dumps(",
+      "                {",
+      '                    "seq": 0,',
+      '                    "ts": time.time(),',
+      '                    "type": "progress",',
+      '                    "progress": 1,',
+      '                    "message": "close-active-run started",',
+      "                }",
+      "            )",
+      '            + "\\n"',
+      "        )",
+      "        handle.flush()",
+      'print("close-active-run started", flush=True)',
+      "time.sleep(120)",
+      "",
+    ].join("\n"),
+  );
+  writeFileSync(path.join(project, "code", "main.py"), "VALUE = 1\n");
+  writeFileSync(
+    path.join(project, "theory", "notes.md"),
+    "# Close check\n\nDisposable theory note for the window-close scenario.\n",
+  );
+}
+
+if (scenario === "close-active-run") {
+  seedCloseActiveRun();
+} else {
+  cpSync(path.join(root, "examples", "ddpm-2d"), project, {
+    recursive: true,
+    filter: (source) => ![".heron.lock", "__pycache__", ".git", "data"].includes(path.basename(source)),
+  });
+  const theory = path.join(project, "theory", "ddpm.md");
+  if (process.env.HERON_SEED_EXTERNAL_LINK === "1") {
+    appendFileSync(theory, "\n\n[external-audit](http://127.0.0.1:8765/clicked)\n");
+  }
 }
 mkdirSync(data);
-writeFileSync(path.join(data, "config.json"), JSON.stringify({
-  recent_projects: [{ root: project, name: "DDPM 2D (E2E)" }],
-}));
+const config = {
+  recent_projects: [
+    {
+      root: project,
+      name: scenario === "close-active-run" ? "Close active run (E2E)" : "DDPM 2D (E2E)",
+    },
+  ],
+};
+if (scenario === "close-active-run" && process.env.HERON_PYTHON) {
+  config.python = process.env.HERON_PYTHON;
+}
+writeFileSync(path.join(data, "config.json"), JSON.stringify(config));
 console.log(run);

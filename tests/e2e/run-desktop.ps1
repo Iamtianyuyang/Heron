@@ -12,10 +12,46 @@ function Test-PortInUse([int]$Port) {
   return [bool](Get-NetTCPConnection -State Listen -LocalPort $Port -ErrorAction SilentlyContinue)
 }
 
+function Resolve-Python {
+  if ($env:HERON_E2E_PYTHON) { return $env:HERON_E2E_PYTHON }
+  $candidates = @()
+  $uv = Get-Command uv -ErrorAction SilentlyContinue
+  if ($uv) {
+    $found = & $uv.Source python find 2>$null
+    if ($LASTEXITCODE -eq 0 -and $found) { $candidates += "$found".Trim() }
+  }
+  foreach ($name in @("python3", "python")) {
+    $command = Get-Command $name -ErrorAction SilentlyContinue
+    if ($command -and $command.Source) { $candidates += $command.Source }
+  }
+  foreach ($candidate in $candidates) {
+    if (-not (Test-Path $candidate)) { continue }
+    if ($candidate -like "*\WindowsApps\*") { continue }
+    $probe = & $candidate -c "print(1)" 2>$null
+    if ($LASTEXITCODE -eq 0 -and "$probe".Trim() -eq "1") { return $candidate }
+  }
+  throw "No usable Python interpreter found for the close-active-run scenario. Set HERON_E2E_PYTHON."
+}
+
+function Test-ProcessDescendsFrom([int]$ChildId, [int]$AncestorId) {
+  $current = $ChildId
+  for ($i = 0; $i -lt 12 -and $current -gt 0; $i++) {
+    if ($current -eq $AncestorId) { return $true }
+    $parent = (Get-CimInstance Win32_Process -Filter "ProcessId = $current" -ErrorAction SilentlyContinue).ParentProcessId
+    if (-not $parent) { return $false }
+    $current = [int]$parent
+  }
+  return $false
+}
+
 if (Test-PortInUse $CdpPort) { throw "CDP port $CdpPort is already in use." }
 if (Test-PortInUse 1477) { throw "Vite port 1477 is already in use." }
 
 if ($Scenario -like "*external-link*") { $env:HERON_SEED_EXTERNAL_LINK = "1" }
+if ($Scenario -like "*close-active-run*") {
+  $env:HERON_SEED_SCENARIO = "close-active-run"
+  $env:HERON_PYTHON = Resolve-Python
+}
 $LogDir = node tests/e2e/seed.mjs
 if ($LASTEXITCODE -ne 0 -or -not $LogDir) { throw "Seeding failed." }
 $Stdout = Join-Path $LogDir "e2e-app.log"
@@ -35,6 +71,7 @@ if ($OpenCode) { $env:HERON_E2E_OPENCODE = $OpenCode }
 
 Write-Host "Starting Heron (isolated identifier dev.heron.desktop.e2e, data $($env:HERON_DATA_DIR))..."
 $Command = "npm run tauri dev -- --no-watch --config tests/e2e/tauri.audit.conf.json"
+$LaunchedAt = Get-Date
 $Process = Start-Process -FilePath "cmd.exe" `
   -ArgumentList @("/c", $Command) `
   -WorkingDirectory $Root `
@@ -64,6 +101,20 @@ try {
   }
   if (-not $Ready) {
     throw "CDP did not become ready at http://127.0.0.1:$CdpPort within 20 minutes. See $Stdout and $Stderr."
+  }
+
+  if ($Scenario -like "*close-active-run*") {
+    $App = Get-Process heron-desktop -ErrorAction SilentlyContinue |
+      Where-Object { Test-ProcessDescendsFrom $_.Id $Process.Id } |
+      Select-Object -First 1
+    if (-not $App) {
+      $App = Get-Process heron-desktop -ErrorAction SilentlyContinue |
+        Where-Object { $_.StartTime -ge $LaunchedAt } |
+        Select-Object -First 1
+    }
+    if (-not $App) { throw "Cannot find the heron-desktop process for the close scenario." }
+    $env:HERON_E2E_APP_PID = "$($App.Id)"
+    Write-Host "Heron app PID $($App.Id) for the close scenario."
   }
 
   Write-Host "CDP ready. Running $Scenario..."

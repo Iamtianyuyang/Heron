@@ -298,3 +298,19 @@ This file records corrections that changed how work is done here. Read it before
 **Why:** A synchronous command runs inline on the main thread, so a 15-second cancellation wait stops WebView repaints and can make Windows report the window as unresponsive. Running the same wait in `RunEvent::Exit` freezes the window at the one moment the process cannot stay alive; only `ExitRequested` can hold the exit until cleanup is confirmed.
 
 **Evidence:** Issue #18. Both `confirm_close` and `RunEvent::Exit` called `cancel_all_and_wait` on the main thread. The fix moves both waits to a blocking worker and tests that a timeout leaves the project lock held.
+
+## Assert the reported cleanup result, not only that the process vanished
+
+**Rule:** A test for process cleanup must assert what the application reports to the user (no cleanup warning) as well as that the process is gone. A process can disappear because the runtime reaps it on drop after the code under test already returned.
+
+**Why:** `async-process` on Linux reaps a killed unawaited child when the `Child` is dropped or registered with the global reaper. A disappearance check can therefore pass without proving that the cleanup path itself confirmed containment. If the handle is later kept alive or moved, the test stays green and users start seeing cleanup warnings.
+
+**Evidence:** On 2026-12-09 the Unix ACP regression test `reaps_the_direct_acp_child_after_terminate` passed without the fix because `run_prompt` dropped the child after returning and the reaper collected it. Strengthening the assertion to require `outcome.notices.is_empty()` failed on the unfixed code with `ACP 适配器进程树清理未确认: contained process tree is still active` (5.10s) and passed with the fix (0.15s).
+
+## Wait for the target view before clicking a control shared by both screens
+
+**Rule:** In a desktop E2E scenario, after opening a project, wait for the workspace root element before clicking a control that also exists on the start screen. Do not assume a click on a shared AppBar control lands in the view the previous action is switching to.
+
+**Why:** The start screen and the workspace share the AppBar. A click issued right after a recent-project click can resolve against the start screen's AppBar before the workspace mounts; the click then has no panel or state to act on and is silently lost. The failure surfaces later as a missing element or warning, which looks like a product bug.
+
+**Evidence:** On 2026-12-09 `tests/e2e/history-audit.mjs` timed out twice waiting for `.agent-history-warning`. The Agent toggle exists in the start screen's AppBar; the click ran before the workspace view was non-null, so the panel never opened and the corrupt history was backed up only when the workspace mounted later. Waiting for `.unified-workspace` after `recent.click()` fixed the scenario with no product change.
