@@ -21,7 +21,7 @@ const applyChange = computed(() =>
 const openAgentFile = computed(() =>
   sessionRootMatches.value ? workspace.selectCode : undefined,
 );
-const { state, configured, runtimeLabel, context, canCopyHistoryRaw } = agent;
+const { state, configured, runtimeLabel, context, canCopyHistoryRaw, historyReplacementRequired } = agent;
 
 const reasoningLabel = computed(() => {
   const settings = state.settings;
@@ -248,6 +248,7 @@ watch(
           {{ historyCopy === "copied" ? "已复制" : historyCopy === "failed" ? "复制失败" : "复制原始内容" }}
         </button>
         <button
+          v-if="!historyReplacementRequired"
           class="secondary-button is-small"
           type="button"
           @click="agent.dismissHistoryWarning"

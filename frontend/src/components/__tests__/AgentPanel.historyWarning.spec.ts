@@ -54,6 +54,7 @@ function panel(historyWarning: string | null = null) {
       theoryPath: null,
     }),
     canCopyHistoryRaw: ref(false),
+    historyReplacementRequired: ref(false),
     copyHistoryRaw,
     dismissHistoryWarning,
     openSettings: vi.fn(),
@@ -98,6 +99,23 @@ it("renders a dismissible history warning in the Agent panel", async () => {
   expect(agent.dismissHistoryWarning).toHaveBeenCalledTimes(1);
   await nextTick();
   expect(wrapper.find(".agent-history-warning").exists()).toBe(false);
+  wrapper.unmount();
+});
+
+it("keeps copy reachable and hides Close until copying succeeds", async () => {
+  const { agent, wrapper } = panel("原始内容无法备份，历史保存已暂停。");
+  agent.canCopyHistoryRaw.value = true;
+  agent.historyReplacementRequired.value = true;
+  await nextTick();
+
+  const labels = () => wrapper.get(".agent-history-warning").findAll("button").map((button) => button.text());
+  expect(labels()).toContain("复制原始内容");
+  expect(labels()).not.toContain("关闭");
+
+  await wrapper.get(".agent-history-warning").findAll("button")[0].trigger("click");
+  agent.historyReplacementRequired.value = false;
+  await nextTick();
+  expect(labels()).toContain("关闭");
   wrapper.unmount();
 });
 

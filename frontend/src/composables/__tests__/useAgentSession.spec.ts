@@ -11,7 +11,7 @@ import type { WorkspaceApi } from "../useWorkspace";
 
 const ROOT = "/work/demo";
 const STORAGE_KEY = `heron.agent.history.v1:${ROOT}`;
-const BACKUP_KEY = `${STORAGE_KEY}.unreadable`;
+const BACKUP_KEY = `heron.agent.history.backup.v1:${ROOT}`;
 
 interface FakeStorage {
   map: Map<string, string>;
@@ -63,10 +63,10 @@ function makeBridge(): Bridge {
   } as unknown as Bridge;
 }
 
-function makeWorkspace(): WorkspaceApi {
+function makeWorkspace(root = ROOT): WorkspaceApi {
   return {
     state: {
-      project: { name: "Demo", root: ROOT },
+      project: { name: "Demo", root },
       file: null,
       selectedPath: null,
       codeSelection: null,
@@ -151,20 +151,38 @@ describe("agent history persistence", () => {
     );
   });
 
-  it("keeps the newest message even when it alone exceeds the budget", async () => {
+  it("keeps the last saved history when the newest message alone exceeds the budget", async () => {
+    const saved = JSON.stringify([message(1)]);
+    const storage = fakeStorage({ [STORAGE_KEY]: saved });
+    stubStorage(storage);
+    const session = useAgentSession(makeBridge(), makeWorkspace());
+    const oversized = message(2, "y".repeat(AGENT_HISTORY_CHAR_BUDGET + 1));
+    session.state.messages.push(oversized);
+    await nextTick();
+
+    expect(session.state.messages[1]).toEqual(oversized);
+    expect(storage.map.get(STORAGE_KEY)).toBe(saved);
+    expect(session.state.historyWarning).toContain("最新一条消息超过");
+    expect(session.state.historyWarning).toContain("已保存的记录保持原样");
+
+    session.state.messages.push(message(3));
+    await nextTick();
+    const later = storage.map.get(STORAGE_KEY)!;
+    expect(later.length).toBeLessThanOrEqual(AGENT_HISTORY_CHAR_BUDGET);
+    expect(restoreMessages(JSON.parse(later)).map((item) => item.id)).toEqual([3]);
+    expect(session.state.historyWarning).toContain("已只保留最近");
+  });
+
+  it("stores a message that fits the character budget exactly", async () => {
     const storage = fakeStorage();
     stubStorage(storage);
     const session = useAgentSession(makeBridge(), makeWorkspace());
-    session.state.messages.push(
-      message(1, "y".repeat(AGENT_HISTORY_CHAR_BUDGET + 1_000)),
-    );
+    const overhead = JSON.stringify([message(1, "")]).length;
+    session.state.messages.push(message(1, "字".repeat(AGENT_HISTORY_CHAR_BUDGET - overhead)));
     await nextTick();
 
-    const saved = storage.map.get(STORAGE_KEY);
-    expect(saved!.length).toBeGreaterThan(AGENT_HISTORY_CHAR_BUDGET);
-    expect(restoreMessages(JSON.parse(saved!)).map((item) => item.id)).toEqual([
-      1,
-    ]);
+    expect(storage.map.get(STORAGE_KEY)?.length).toBe(AGENT_HISTORY_CHAR_BUDGET);
+    expect(session.state.historyWarning).toBeNull();
   });
 
   it("keeps malformed history instead of replacing it with an empty array", async () => {
@@ -190,11 +208,42 @@ describe("agent history persistence", () => {
     expect(nonList.map.get(STORAGE_KEY)).toBe("null");
   });
 
-  it("pauses saving until an unreadable history without a backup is acknowledged", async () => {
+  it("backs up malformed history without overwriting a project whose root ends in .unreadable", () => {
+    const siblingRoot = `${ROOT}.unreadable`;
+    const siblingKey = `heron.agent.history.v1:${siblingRoot}`;
+    const siblingHistory = JSON.stringify([message(1, "sibling history")]);
+    const raw = "malformed";
+    const storage = fakeStorage({ [STORAGE_KEY]: raw, [siblingKey]: siblingHistory });
+    stubStorage(storage);
+
+    useAgentSession(makeBridge(), makeWorkspace()).dispose();
+
+    expect(storage.map.get(siblingKey)).toBe(siblingHistory);
+    expect(storage.map.get(BACKUP_KEY)).toBe(raw);
+    expect(storage.map.get(STORAGE_KEY)).toBe(raw);
+    const sibling = useAgentSession(makeBridge(), makeWorkspace(siblingRoot));
+    expect(sibling.state.messages[0].text).toBe("sibling history");
+  });
+
+  it("preserves an existing backup when a different malformed value is found", async () => {
+    const raw = "new malformed value";
+    const previous = "earlier malformed value";
+    const storage = fakeStorage({ [STORAGE_KEY]: raw, [BACKUP_KEY]: previous });
+    stubStorage(storage);
+    const session = useAgentSession(makeBridge(), makeWorkspace());
+    session.state.messages.push(message(1));
+    await nextTick();
+
+    expect(storage.map.get(BACKUP_KEY)).toBe(previous);
+    expect(storage.map.get(STORAGE_KEY)).toBe(raw);
+    expect(session.canCopyHistoryRaw.value).toBe(true);
+  });
+
+  it("resumes saving after a successful copy when the backup write fails", async () => {
     const raw = "not json at all";
     const storage = fakeStorage({ [STORAGE_KEY]: raw });
     storage.setItem = (key, value) => {
-      if (key === BACKUP_KEY) {
+      if (key !== STORAGE_KEY) {
         throw new DOMException("quota exceeded", "QuotaExceededError");
       }
       storage.map.set(key, value);
@@ -205,40 +254,64 @@ describe("agent history persistence", () => {
     const session = useAgentSession(bridge, makeWorkspace());
 
     expect(session.state.historyWarning).toContain("无法备份");
-    expect(session.canCopyHistoryRaw.value).toBe(true);
-    expect(await session.copyHistoryRaw()).toBe(true);
-    expect(bridge.copyText).toHaveBeenCalledWith(raw);
-
     session.state.messages.push(message(1));
     await nextTick();
     expect(storage.map.get(STORAGE_KEY)).toBe(raw);
-    expect(session.state.historyWarning).toContain("历史保存已暂停");
 
+    expect(await session.copyHistoryRaw()).toBe(true);
+    expect(bridge.copyText).toHaveBeenCalledWith(raw);
+    expect(storage.map.get(STORAGE_KEY)).toBe(raw);
     session.dismissHistoryWarning();
-    expect(storage.map.get(STORAGE_KEY)).not.toBe(raw);
     expect(JSON.parse(storage.map.get(STORAGE_KEY)!)).toHaveLength(1);
-    expect(session.canCopyHistoryRaw.value).toBe(false);
   });
 
-  it("does not overwrite unreadable history when the warning is dismissed with no conversation", async () => {
+  it.each(["skipped", "failed"])("keeps history recovery available when copying is %s", async (copy) => {
     const raw = "not json at all";
     const storage = fakeStorage({ [STORAGE_KEY]: raw });
     storage.setItem = (key, value) => {
-      if (key === BACKUP_KEY) {
+      if (key !== STORAGE_KEY) {
         throw new DOMException("quota exceeded", "QuotaExceededError");
       }
       storage.map.set(key, value);
     };
     stubStorage(storage);
-    const session = useAgentSession(makeBridge(), makeWorkspace());
-
-    expect(session.canCopyHistoryRaw.value).toBe(true);
-    session.dismissHistoryWarning();
-    expect(storage.map.get(STORAGE_KEY)).toBe(raw);
-
+    const bridge = makeBridge();
+    const copyText = vi.fn<NonNullable<Bridge["copyText"]>>().mockResolvedValue(undefined);
+    bridge.copyText = copyText;
+    const session = useAgentSession(bridge, makeWorkspace());
     session.state.messages.push(message(1));
     await nextTick();
-    expect(JSON.parse(storage.map.get(STORAGE_KEY)!)).toHaveLength(1);
+    if (copy === "failed") {
+      copyText.mockRejectedValueOnce(new Error("clipboard unavailable"));
+      expect(await session.copyHistoryRaw()).toBe(false);
+    }
+    session.dismissHistoryWarning();
+    expect(session.state.historyWarning).toContain("无法备份");
+    expect(session.canCopyHistoryRaw.value).toBe(true);
+    expect(session.historyReplacementRequired.value).toBe(true);
+    session.state.messages.push(message(2));
+    await nextTick();
+    expect(storage.map.get(STORAGE_KEY)).toBe(raw);
+
+    expect(await session.copyHistoryRaw()).toBe(true);
+    session.dismissHistoryWarning();
+    expect(session.state.historyWarning).toBeNull();
+    expect(session.historyReplacementRequired.value).toBe(false);
+    expect(restoreMessages(JSON.parse(storage.map.get(STORAGE_KEY)!)).map(({ id }) => id)).toEqual([1, 2]);
+  });
+
+  it("preserves a stored value when reading fails but writing would succeed", async () => {
+    const raw = JSON.stringify([message(1)]);
+    const storage = fakeStorage({ [STORAGE_KEY]: raw });
+    storage.getItem = () => { throw new DOMException("denied", "SecurityError"); };
+    stubStorage(storage);
+    const session = useAgentSession(makeBridge(), makeWorkspace());
+    session.dismissHistoryWarning();
+    session.state.messages.push(message(2));
+    await nextTick();
+    session.dispose();
+
+    expect(storage.map.get(STORAGE_KEY)).toBe(raw);
   });
 
   it("warns once when trimming and can warn again after the conversation is cleared", async () => {
