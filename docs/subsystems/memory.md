@@ -138,13 +138,15 @@ memory engine instead of a purpose-built layer or a heavier framework.
   `engram ps 执行失败: 命令以退出码 N 结束`, with a bounded stderr tail (last 2000
   characters) appended when present. The `engram ps 执行失败` prefix is preserved
   for the settings UI, which renders `error` as-is.
-- Diagnostic text that leaves the helper is clipped to its trimmed last 2000
+- Diagnostic text that reaches the UI is clipped to its trimmed last 2000
   characters (`DISPLAY_TAIL`) and prefixed with `…` when anything was removed.
-  Every user-visible capture message is bounded: `start` and `stop` failure
-  stderr, `command_text`'s non-zero-exit stderr and its empty-stdout stderr
-  fallback, and `install_pi`'s failure stderr and returned stdout/stderr. A
-  large capture therefore cannot be serialized through Tauri IPC into the
-  settings dialog.
+  Every user-visible capture message is bounded: `status.version`, `start` and
+  `stop` failure stderr, `command_text`'s non-zero-exit stderr and its
+  empty-stdout stderr fallback, and `install_pi`'s failure stderr and returned
+  stdout/stderr. Successful stdout stays unclipped inside `command_text` so
+  `parse_ps` reads the full `ps` listing; the `--version` sink clips it just
+  before it becomes `status.version`. A large capture therefore cannot be
+  serialized through Tauri IPC into the settings dialog.
 - Repeated `status` polling does not accumulate Heron-side state: each call uses
   its own capture files, reads through handles it drops on return, and retains no
   process handle. `repeated_capture_calls_do_not_accumulate_processes` runs five
