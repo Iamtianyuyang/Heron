@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { appendFileSync, cpSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
@@ -76,8 +77,52 @@ function seedCloseActiveRun() {
   );
 }
 
+function seedIssue14() {
+  const theory = path.join(project, "theory");
+  const code = path.join(project, "code");
+  mkdirSync(theory, { recursive: true });
+  mkdirSync(code, { recursive: true });
+  writeFileSync(path.join(project, "project.yaml"), 'schema_version: "0.1"\nname: Shared formula (E2E)\n');
+  const before = Array.from({ length: 7 }, (_, i) => `Background paragraph ${i + 1}.`);
+  const after = Array.from({ length: 20 }, (_, i) => `Discussion paragraph ${i + 1}.`);
+  writeFileSync(path.join(theory, "ddpm.md"), ["# Shared formula", ...before, "$$\nx = 1\n$$", ...after, ""].join("\n\n"));
+  writeFileSync(path.join(theory, "other.md"), "# Another document\n\nThis document has no regions.\n");
+  writeFileSync(path.join(code, "model.py"), "# Linked values\nalpha = 1\nbeta = 1\n");
+  writeFileSync(path.join(code, "notes.py"), "# Unlinked notes\nnote = 0\n");
+
+  const hash = (text) => `sha256:${createHash("sha256").update(text).digest("hex")}`;
+  const quote = { text: "x=1", hash: hash("x=1") };
+  const theoryPath = "theory/ddpm.md";
+  const regions = [
+    { id: "reg_62d0cb1eeca7487c805f6955bc211543", label: "QA 公式乙", color: 7 },
+    { id: "reg_8201143191ff492994d133ffd4be88c5", label: "QA 公式甲", color: 2 },
+  ].map((region) => ({
+    ...region,
+    theory: { path: theoryPath, start: quote, end: quote },
+    kind: "definition",
+    summary: "",
+    source: "user",
+    review: "confirmed",
+  }));
+  const links = regions.map((region, i) => {
+    const name = ["alpha", "beta"][i];
+    const snippet = `${name} = 1`;
+    return {
+      id: `lnk_${name}`,
+      region_id: region.id,
+      theory: { path: theoryPath, quote },
+      code: { path: "code/model.py", start: i + 2, end: i + 2, snippet, hash: hash(snippet) },
+    };
+  });
+  const registry = `${JSON.stringify({ schema: 3, regions, links }, null, 2)}\n`;
+  writeFileSync(path.join(theory, "links.yaml"), registry);
+  writeFileSync(path.join(run, "links-base.yaml"), registry);
+}
+
 if (scenario === "close-active-run") {
   seedCloseActiveRun();
+} else if (scenario === "issue14") {
+  seedIssue14();
 } else {
   cpSync(path.join(root, "examples", "ddpm-2d"), project, {
     recursive: true,
@@ -96,7 +141,10 @@ const config = {
   recent_projects: [
     {
       root: project,
-      name: scenario === "close-active-run" ? "Close active run (E2E)" : "DDPM 2D (E2E)",
+      name: {
+        "close-active-run": "Close active run (E2E)",
+        issue14: "Shared formula (E2E)",
+      }[scenario] ?? "DDPM 2D (E2E)",
     },
   ],
 };

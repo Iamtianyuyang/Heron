@@ -159,7 +159,9 @@ Both panes follow each other, with the active mode choosing the master:
   band with an unmuted link. It opens the file and centers the cursor at the
   start of that region's first unmuted link, keeping focus in the reader.
   Unlinked regions, regions with only muted links, and plain prose leave the
-  code position alone. Scrolling or clicking the code pane
+  code position alone. A pending read is discarded if the mark's owner order
+  or eligible links change before it completes, even without another scroll.
+  Scrolling or clicking the code pane
   pauses the follow and shows a 已暂停 · 恢复跟随 chip in the theory pane;
   the chip resumes it. A manual file selection also invalidates a follow still
   resolving its target, so a late read cannot switch the selection back.
@@ -234,7 +236,8 @@ decorations are added to Monaco or the theory document. Lines refresh on either
 pane's scroll, window resize, splitter drag, collapse or restore, document or
 tab switches, link changes, and theory mark mutations, coalesced in one
 `requestAnimationFrame`. Hovering a region mark or placing the cursor inside a
-linked range strengthens that region's lines.
+linked range strengthens that region's lines. Hover follows the mark's current
+owners without pointer movement and ends when the mark leaves the theory pane.
 
 Only the current theory document and current code file participate; muted links
 and links whose snippet no longer resolves are excluded. With both side panels

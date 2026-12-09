@@ -164,7 +164,7 @@ function resetReadingPreferences() {
 
 function restorePane() {
   collapsed.value[workMode.mode.value] = null;
-  hoveredRegionIds.value = new Set();
+  onTheoryPointerLeave();
   persistLayout();
   void nextTick(() => {
     divider.value?.focus();
@@ -226,7 +226,7 @@ function resetRatio() {
 
 function collapsePane(side: "left" | "right") {
   collapsed.value[workMode.mode.value] = side;
-  hoveredRegionIds.value = new Set();
+  onTheoryPointerLeave();
   persistLayout();
   void nextTick(() => {
     restoreButton.value?.focus();
@@ -412,7 +412,8 @@ function onTheoryScroll() {
       if (rect.bottom < bandTop || rect.top > bandBottom) {
         continue;
       }
-      for (const id of markOwnerIds(mark)) {
+      const owners = markOwnerIds(mark);
+      for (const id of owners) {
         const link = links.get(id);
         if (!link) {
           continue;
@@ -420,6 +421,12 @@ function onTheoryScroll() {
         if (id !== followTarget.value?.regionId) {
           const result = await resolveCodeFile(link.code, bridge.readProjectFile, workspace.state.tree);
           if (generation !== followGeneration || followPaused.value || workMode.mode.value !== "theory") return;
+          // Selecting another owner of the same formula may not scroll the reader.
+          const currentOwners = markOwnerIds(mark);
+          if (
+            !pane.contains(mark) || links !== followLinks.value ||
+            currentOwners.length !== owners.length || owners.some((owner, i) => owner !== currentOwners[i])
+          ) return;
           if (result.status !== "exact" && result.status !== "moved") continue;
           workspace.selectCode(link.code.path);
           followTarget.value = { regionId: id, path: link.code.path, start: result.start };
@@ -532,6 +539,7 @@ const linkSummary = computed(() => {
 const connectorPaths = ref<PlannedPath[]>([]);
 const connectorTheoryHints = ref<EdgeHint[]>([]);
 const connectorCodeHints = ref<EdgeHint[]>([]);
+let hoveredMark: HTMLElement | null = null;
 const hoveredRegionIds = ref<Set<string>>(new Set());
 
 interface EdgeHintView {
@@ -647,11 +655,20 @@ function onTheoryPointerOver(event: PointerEvent) {
   if (!(target instanceof Element)) {
     return;
   }
-  const mark = target.closest<HTMLElement>(".theory-region-mark[data-region-id]");
-  hoveredRegionIds.value = new Set(mark ? markOwnerIds(mark) : []);
+  hoveredMark = target.closest<HTMLElement>(".theory-region-mark[data-region-id]");
+  refreshTheoryHover();
+}
+
+function refreshTheoryHover() {
+  if (hoveredMark && theoryPane.value?.contains(hoveredMark)) {
+    hoveredRegionIds.value = new Set(markOwnerIds(hoveredMark));
+  } else {
+    onTheoryPointerLeave();
+  }
 }
 
 function onTheoryPointerLeave() {
+  hoveredMark = null;
   hoveredRegionIds.value = new Set();
 }
 
@@ -880,7 +897,10 @@ onMounted(() => {
     }
   }
   if (theoryPane.value && typeof MutationObserver !== "undefined") {
-    theoryObserver = new MutationObserver(() => scheduleConnectors());
+    theoryObserver = new MutationObserver(() => {
+      if (hoveredMark) refreshTheoryHover();
+      scheduleConnectors();
+    });
     theoryObserver.observe(theoryPane.value, {
       childList: true,
       subtree: true,

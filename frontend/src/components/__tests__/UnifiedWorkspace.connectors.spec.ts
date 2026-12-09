@@ -67,6 +67,7 @@ interface WorkspaceFixture {
   regions?: Array<Record<string, unknown>>;
   links?: Array<Record<string, unknown>>;
   files?: Record<string, string>;
+  readProjectFile?: (path: string) => Promise<{ path: string; content: string }>;
 }
 
 function mountWorkspace(fixture: WorkspaceFixture = {}) {
@@ -107,10 +108,10 @@ function mountWorkspace(fixture: WorkspaceFixture = {}) {
         [BridgeKey]: {
           mode: "ready",
           loadTheoryLinks: async () => ({ file: { regions, links } }),
-          readProjectFile: async (path: string) => ({
+          readProjectFile: fixture.readProjectFile ?? (async (path: string) => ({
             path,
             content: fixture.files?.[path] ?? "first\nsecond",
-          }),
+          })),
         },
       },
     },
@@ -261,6 +262,39 @@ it("maps a shared formula to every real owner link without fabricating a third",
   expect(wrapper.findAll(".unified-connectors path.is-active")).toHaveLength(0);
 });
 
+it("updates hover as formula owners return and clears it when the mark detaches", async () => {
+  const { wrapper } = mountWorkspace({
+    regions: followRegions,
+    links: [
+      { id: "lnk_a", regionId: "reg_a", muted: false, code: { path: "code/ddpm.py", start: 1, end: 1, snippet: "first" } },
+      { id: "lnk_b", regionId: "reg_b", muted: false, code: { path: "code/ddpm.py", start: 2, end: 2, snippet: "second" } },
+    ],
+  });
+  await flushPromises();
+  const { theory } = rects(wrapper);
+  const mark = addSharedFormula(theory, ["reg_a"], { reg_a: 1 }, 100);
+  mark.dispatchEvent(new Event("scroll"));
+  await settle();
+  expect(wrapper.findAll(".unified-connectors path")).toHaveLength(1);
+  mark.dispatchEvent(new Event("pointerover", { bubbles: true }));
+  await settle();
+  expect(wrapper.findAll(".unified-connectors path.is-active")).toHaveLength(1);
+
+  mark.dataset.regionIds = JSON.stringify(["reg_a", "reg_b"]);
+  mark.dataset.regionTones = JSON.stringify({ reg_a: 1, reg_b: 2 });
+  await settle();
+  expect(wrapper.findAll(".unified-connectors path.is-active")).toHaveLength(2);
+
+  const repainted = mark.cloneNode(true) as HTMLElement;
+  vi.spyOn(repainted, "getBoundingClientRect").mockReturnValue(new DOMRect(300, 100, 150, 20));
+  mark.replaceWith(repainted);
+  await settle();
+  expect(wrapper.findAll(".unified-connectors path.is-active")).toHaveLength(0);
+  repainted.dispatchEvent(new Event("pointerover", { bubbles: true }));
+  await settle();
+  expect(wrapper.findAll(".unified-connectors path.is-active")).toHaveLength(2);
+});
+
 it("follows the visible owner of a shared formula first", async () => {
   const { wrapper, workspace } = mountFollowWorkspace();
   await flushPromises();
@@ -296,6 +330,38 @@ it("follows the newly visible owner after the shared formula switches", async ()
   theory.dispatchEvent(new Event("scroll"));
   await settle();
 
+  expect(workspace.selectCode).toHaveBeenLastCalledWith("code/b.py");
+});
+
+it("discards a pending follow when the visible formula owner changes without scrolling", async () => {
+  let finishRead!: (file: { path: string; content: string }) => void;
+  const firstRead = new Promise<{ path: string; content: string }>((resolve) => {
+    finishRead = resolve;
+  });
+  const readProjectFile = vi.fn((path: string) =>
+    path === "code/a.py" ? firstRead : Promise.resolve({ path, content: "beta\nrest" }),
+  );
+  const { wrapper, workspace } = mountWorkspace({
+    regions: followRegions,
+    links: followLinks,
+    readProjectFile,
+  });
+  await flushPromises();
+  const { theory } = rects(wrapper);
+  const mark = addSharedFormula(theory, ["reg_a", "reg_b"], { reg_a: 1, reg_b: 2 }, 200);
+
+  theory.dispatchEvent(new Event("scroll"));
+  await settle();
+  expect(readProjectFile).toHaveBeenCalledWith("code/a.py");
+  expect(workspace.selectCode).not.toHaveBeenCalled();
+
+  mark.dataset.regionId = "reg_b";
+  finishRead({ path: "code/a.py", content: "alpha\nrest" });
+  await settle();
+  expect(workspace.selectCode).not.toHaveBeenCalledWith("code/a.py");
+
+  theory.dispatchEvent(new Event("scroll"));
+  await settle();
   expect(workspace.selectCode).toHaveBeenLastCalledWith("code/b.py");
 });
 
