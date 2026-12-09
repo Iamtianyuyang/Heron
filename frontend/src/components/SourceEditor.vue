@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { inject, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { inject, nextTick, onBeforeUnmount, onMounted, ref, useId, watch } from "vue";
 import { BridgeKey } from "../lib/bridge";
 import { errorMessage } from "../lib/errors";
 import {
@@ -8,6 +8,10 @@ import {
 } from "../lib/editorSession";
 import type { CodeAnchor, CodeSelection } from "../lib/types";
 import type { LineAnchor } from "../lib/connectorGeometry";
+import {
+  hasHorizontalOverflow as contentOverflows,
+  horizontalScrollbarGeometry,
+} from "../lib/editorLayout";
 import { monaco } from "../lib/monaco";
 
 export interface CodeMark {
@@ -44,6 +48,19 @@ const copyNotice = ref("");
 const editorProjectRoot = props.projectRoot;
 let copyGeneration = 0;
 const host = ref<HTMLDivElement | null>(null);
+const viewportId = `source-viewport-${useId()}`;
+const hasHorizontalOverflow = ref(false);
+const scrollTrack = ref<HTMLElement | null>(null);
+const scrollThumb = ref({ width: 0, left: 0 });
+const scrollRange = ref({ max: 0, now: 0 });
+const scrollFocused = ref(false);
+let scrollDrag: {
+  pointerId: number;
+  startX: number;
+  startScroll: number;
+  max: number;
+  thumbWidth: number;
+} | null = null;
 let editor: monaco.editor.IStandaloneCodeEditor | null = null;
 let currentPath: string | null = null;
 let revealedTarget: typeof props.revealTarget;
@@ -215,6 +232,7 @@ function activate(path: string, content: string) {
     }
     applyMarks();
     emitSelection();
+    syncHorizontalOverflow();
     return;
   }
   saveViewState(currentPath);
@@ -229,6 +247,99 @@ function activate(path: string, content: string) {
   pruneModels();
   applyMarks();
   emitSelection();
+  syncHorizontalOverflow();
+}
+
+/** A constant horizontal scrollbar needs a stable, visible overflow state. */
+function syncHorizontalOverflow() {
+  if (
+    !editor ||
+    typeof editor.getScrollWidth !== "function" ||
+    typeof editor.getLayoutInfo !== "function"
+  ) {
+    hasHorizontalOverflow.value = false;
+    return;
+  }
+  const layout = editor.getLayoutInfo();
+  const contentWidth = editor.getScrollWidth();
+  const overflow = contentOverflows(contentWidth, layout.contentWidth);
+  const wasOverflow = hasHorizontalOverflow.value;
+  hasHorizontalOverflow.value = overflow;
+  if (!overflow) {
+    scrollThumb.value = { width: 0, left: 0 };
+    scrollRange.value = { max: 0, now: 0 };
+    scrollFocused.value = false;
+    scrollDrag = null;
+    return;
+  }
+  const trackWidth = scrollTrack.value?.clientWidth ?? Math.max(0, layout.contentWidth - 10);
+  const scrollLeft = editor.getScrollLeft();
+  const geometry = horizontalScrollbarGeometry(
+    contentWidth,
+    layout.contentWidth,
+    scrollLeft,
+    trackWidth,
+  );
+  scrollThumb.value = { width: geometry.thumbWidth, left: geometry.thumbLeft };
+  scrollRange.value = { max: geometry.maxScroll, now: Math.min(geometry.maxScroll, Math.max(0, scrollLeft)) };
+  if (!wasOverflow) void nextTick(syncHorizontalOverflow);
+}
+
+function onHorizontalScrollPointerDown(event: PointerEvent) {
+  if (!editor || !scrollTrack.value || event.button !== 0 || scrollDrag) return;
+  const track = scrollTrack.value.getBoundingClientRect();
+  const thumbStart = track.left + scrollThumb.value.left;
+  const thumbEnd = thumbStart + scrollThumb.value.width;
+  if (event.clientX < thumbStart || event.clientX > thumbEnd) {
+    const maxLeft = Math.max(1, track.width - scrollThumb.value.width);
+    const ratio = Math.min(1, Math.max(0,
+      (event.clientX - track.left - scrollThumb.value.width / 2) / maxLeft));
+    editor.setScrollLeft(ratio * scrollRange.value.max);
+    syncHorizontalOverflow();
+    return;
+  }
+  scrollDrag = {
+    pointerId: event.pointerId,
+    startX: event.clientX,
+    startScroll: editor.getScrollLeft(),
+    max: scrollRange.value.max,
+    thumbWidth: scrollThumb.value.width,
+  };
+  (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
+  event.preventDefault();
+}
+
+function onHorizontalScrollPointerMove(event: PointerEvent) {
+  if (!editor || !scrollDrag || scrollDrag.pointerId !== event.pointerId) return;
+  const track = scrollTrack.value?.getBoundingClientRect();
+  if (!track) return;
+  const maxLeft = Math.max(1, track.width - scrollDrag.thumbWidth);
+  const delta = (event.clientX - scrollDrag.startX) / maxLeft;
+  editor.setScrollLeft(scrollDrag.startScroll + delta * scrollDrag.max);
+  syncHorizontalOverflow();
+}
+
+function onHorizontalScrollPointerUp(event: PointerEvent) {
+  if (!scrollDrag || scrollDrag.pointerId !== event.pointerId) return;
+  scrollDrag = null;
+}
+
+function onHorizontalScrollKeydown(event: KeyboardEvent) {
+  if (!editor) return;
+  const step = event.shiftKey ? 240 : 48;
+  const current = editor.getScrollLeft();
+  let next: number;
+  switch (event.key) {
+    case "Home": next = 0; break;
+    case "End": next = scrollRange.value.max; break;
+    case "ArrowLeft": next = current - step; break;
+    case "ArrowRight": next = current + step; break;
+    default: return;
+  }
+  editor.setScrollLeft(next);
+  syncHorizontalOverflow();
+  event.preventDefault();
+  event.stopPropagation();
 }
 
 function createEditor() {
@@ -265,9 +376,7 @@ function createEditor() {
     padding: { top: 10, bottom: 24 },
     scrollbar: {
       verticalScrollbarSize: 10,
-      horizontal: "visible",
-      horizontalScrollbarSize: 12,
-      horizontalSliderSize: 10,
+      horizontal: "hidden",
     },
   });
   editor.onContextMenu((event) => {
@@ -327,14 +436,22 @@ function createEditor() {
     },
   });
   editor.onDidChangeCursorSelection(emitSelection);
-  editor.onDidScrollChange(() => emit("scroll"));
-  editor.onDidLayoutChange(() => emit("scroll"));
+  const onViewportChange = () => {
+    syncHorizontalOverflow();
+    emit("scroll");
+  };
+  editor.onDidScrollChange(onViewportChange);
+  editor.onDidLayoutChange(onViewportChange);
   applyMarks();
   restoreRememberedView(props.path);
   emitSelection();
+  syncHorizontalOverflow();
 }
 
 function destroyEditor() {
+  hasHorizontalOverflow.value = false;
+  scrollFocused.value = false;
+  scrollDrag = null;
   copyLocationAction?.dispose();
   copyLocationAction = null;
   saveViewState(currentPath);
@@ -476,11 +593,110 @@ defineExpose({ relayout, getLineAnchor, primarySelection: () => editor?.getSelec
 </script>
 
 <template>
-  <div ref="host" class="code-editor" />
-  <p v-if="copyNotice" class="copy-notice" role="status">{{ copyNotice }}</p>
+  <div class="source-editor-root">
+    <div :id="viewportId" ref="host" class="code-editor" />
+    <div
+      v-if="hasHorizontalOverflow"
+      class="code-hscroll"
+      :class="{ 'is-focused': scrollFocused }"
+      role="scrollbar"
+      aria-label="代码水平滚动"
+      aria-orientation="horizontal"
+      :aria-controls="viewportId"
+      :aria-valuemin="0"
+      :aria-valuemax="scrollRange.max"
+      :aria-valuenow="scrollRange.now"
+      tabindex="0"
+      @focus="scrollFocused = true"
+      @blur="scrollFocused = false"
+      @pointerdown="onHorizontalScrollPointerDown"
+      @pointermove="onHorizontalScrollPointerMove"
+      @pointerup="onHorizontalScrollPointerUp"
+      @lostpointercapture="onHorizontalScrollPointerUp"
+      @keydown="onHorizontalScrollKeydown"
+    >
+      <div ref="scrollTrack" class="code-hscroll-track">
+        <div
+          class="code-hscroll-thumb"
+          :style="{
+            width: `${scrollThumb.width}px`,
+            transform: `translateX(${scrollThumb.left}px)`,
+          }"
+        />
+      </div>
+    </div>
+    <p v-if="copyNotice" class="copy-notice" role="status">{{ copyNotice }}</p>
+  </div>
 </template>
 
 <style scoped>
+.source-editor-root {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.code-hscroll {
+  flex: none;
+  height: 12px;
+  display: flex;
+  align-items: center;
+  padding: 0 10px 0 31px;
+  border-top: 1px solid var(--line);
+  background: var(--canvas);
+  cursor: pointer;
+  touch-action: none;
+}
+
+.code-hscroll.is-focused {
+  outline: 1px solid var(--accent);
+  outline-offset: -1px;
+}
+
+.code-hscroll-track {
+  position: relative;
+  width: 100%;
+  height: 10px;
+  overflow: hidden;
+  border-radius: 5px;
+  background: var(--shell);
+}
+
+.code-hscroll-thumb {
+  position: absolute;
+  top: 0;
+  left: 0;
+  height: 10px;
+  border-radius: 5px;
+  background: var(--code-scroll-thumb);
+}
+
+.code-hscroll:hover .code-hscroll-thumb,
+.code-hscroll.is-focused .code-hscroll-thumb {
+  background: var(--code-scroll-thumb-active);
+}
+
+@media (forced-colors: active) {
+  .code-hscroll-track {
+    forced-color-adjust: none;
+    background: Canvas;
+  }
+
+  .code-hscroll .code-hscroll-thumb,
+  .code-hscroll:hover .code-hscroll-thumb,
+  .code-hscroll.is-focused .code-hscroll-thumb {
+    forced-color-adjust: none;
+    background: CanvasText;
+  }
+
+  .code-hscroll.is-focused {
+    outline-color: CanvasText;
+  }
+}
+
 .copy-notice {
   position: absolute;
   right: 12px;

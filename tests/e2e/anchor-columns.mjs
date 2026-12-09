@@ -142,7 +142,9 @@ async function checkAssociations(page, width, shot, filename) {
   assert.equal(viewport.width, width);
   await chips.first().scrollIntoViewIfNeeded();
   await shot(filename);
-  return { viewport, links: links.map(link => ({ ...link, codeStatus: "exact" })) };
+  const agentWidth = await page.evaluate(() => document.querySelector(".agent-panel")?.getBoundingClientRect().width ?? 0);
+  assert.equal(agentWidth > 0, width === 1440, `${width}: Agent visibility`);
+  return { viewport, agentWidth, links: links.map(link => ({ ...link, codeStatus: "exact" })) };
 }
 
 /** The page state that a failed app-shell wait should report. */
@@ -273,11 +275,12 @@ export default async function run({ page, setViewport, shot }) {
 
   await setViewport(1440, 900);
   await openProject(page, ms => page.waitForTimeout(ms), { stage: "first open" });
-  if (await page.locator(".agent-panel").count()) {
+  const agent = page.locator(".agent-panel");
+  if (!(await agent.isVisible())) {
     await page.getByRole("button", { name: "显示或隐藏 Coding Agent" }).click();
-    await page.locator(".agent-panel").waitFor({ state: "detached" });
-    await page.waitForTimeout(500);
   }
+  await agent.waitFor();
+  await page.locator("#unified-code-pane").waitFor();
   assert.match(await page.locator("#unified-code-pane").innerText(), /code\/ddpm\.py/, "the code pane is not showing code/ddpm.py");
 
   // The first DDPM source line is followed by a blank line. Read Monaco's

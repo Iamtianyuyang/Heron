@@ -52,6 +52,18 @@ tone; the user can change it from the swatch under the document; files without
 the field fall back to a stable hash of the region id, so old
 `theory/links.yaml` files keep their colors. Invalid tones (> 7) fail
 validation instead of being repaired.
+- `theory/links.yaml` limits a region label to 200 UTF-8 bytes (about 66 Chinese
+  characters), a summary to 2000 bytes, and a note to 4096 bytes. Loading is
+  tolerant: an invalid region, link, or evidence record is skipped with a
+  Chinese warning that names the file and field, and the remaining readable
+  records still load. Regions in a parent cycle and descendants of invalid,
+  missing, or cyclic parents are skipped along with dependent links and evidence.
+  Unparseable YAML or an unsupported schema can still fail the whole load.
+  The reader reports retained and skipped record counts and opens diagnostics on
+  demand. A failed write keeps its message in the one-line status and details
+  after the list closes; rereading a repaired file clears it and restores write
+  readiness. Saving checks for an external change first and rejects writes to a
+  partially readable registry until it is repaired and reloaded.
 
 `linked`, `stale`, and `missing` are computed on open, not stored. The file stores
   user intent (`draft`/`confirmed`, `muted`) and anchors. Heron never silently
@@ -157,8 +169,10 @@ Fresh and reset layouts use 220px for that column; a saved width of 232px can
 still yield at 1440 because it does not leave the 896px reading budget.
 If the user explicitly opens navigation while it was yielded, navigation stays
 visible and the reading area falls back to one pane until the split fits again,
-the Agent closes, or navigation is explicitly closed; the toggle is never a
-flash. Below 896px of available centre width, the workspace shows one pane with an
+the Agent closes, or navigation is explicitly closed. A sash drag preserves
+the pin; closing through the toggle or a dockview tab clears it, and each
+project stores its own pin so switching projects cannot inherit a stale one.
+The toggle reports the true state through `aria-pressed` and `aria-expanded`. Below 896px of available centre width, the workspace shows one pane with an
 accessible **理论 / 代码** switch, and it moves focus to
 that switch if the splitter was focused. Opening a code link or a region from the
 visible pane selects the other pane in fallback without changing the saved work
@@ -168,12 +182,17 @@ collapse is not overwritten by the fallback and resumes when the split returns.
 
 The theory footer is one 32px in-flow row with region and link counts plus the
 current context. Region selection, long labels, secondary actions, and the full
-region or link lists open in a viewport-constrained disclosure with an accessible
-name and count; Escape or an outside pointerdown closes it and returns focus to
-the count button. The disclosure is positioned above the footer, never over the
-reading column while it is closed. The read-only Monaco editor keeps native
-horizontal scrolling when source lines overflow; the visible slider uses the
-`heron-light` theme's darker scrollbar colours.
+region or link lists scroll inside the theory pane. The list's budget reserves
+120 CSS pixels of document content after reader padding and visible chrome.
+When there is too little space for a useful list, it takes the theory reading
+area with a Return to document action. Tabs, the toolbar and the footer remain
+visible. Registry details use the same pane-local view. Returning or pressing
+Escape restores the reader's scroll position and trigger focus. Selecting a
+region cancels pending scroll restoration, returns to the reader and reveals its
+anchor. While a disclosure is open, a tall output drawer is temporarily shown at
+140 px; its saved height returns when the disclosure closes. The code editor has a 12px
+horizontal scrollbar below the text viewport. It follows Monaco's scroll
+position and can be operated with the pointer, arrow keys, Home, and End.
 
 The rail is the only channel for lines. `connectorGeometry.ts` picks the region
 fragment nearest the theory viewport center and anchors it in the theory pane's
@@ -995,7 +1014,8 @@ feature.
 Implemented storage tests (`cargo test -p heron-domain`, `cargo test -p heron-desktop`):
 
 - Schema round-trip, unsupported schema, invalid IDs, duplicate edges and IDs.
-- Missing parents and parent cycles; path confinement and quote/code limits.
+- Missing parents and parent cycles: strict validation rejects them; tolerant loading skips the chain and its dependent links with record diagnostics.
+- Path confinement and quote/code limits.
 - Atomic save, conflict detection, removed-file conflict, read-only project.
 - Invalid YAML leaves the existing file untouched; symlinks cannot escape the
   project root.

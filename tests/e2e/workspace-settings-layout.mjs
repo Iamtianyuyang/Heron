@@ -79,6 +79,7 @@ export default async function run({ page, setViewport }) {
         theory: bounds("#unified-theory-pane"),
         code: bounds("#unified-code-pane"),
         agent: bounds(".agent-panel"),
+        navigation: bounds(".explorer-panel"),
         activeGroup: [...document.querySelectorAll(".dv-active-group .dv-tab")].map((tab) => tab.textContent.trim()),
         responsive: JSON.parse(localStorage.getItem(key) || "null"),
       };
@@ -142,7 +143,8 @@ export default async function run({ page, setViewport }) {
     const open = await snapshot(`${name}.open`);
     if (checkNarrow) {
       const box = await dialog.boundingBox();
-      assert.ok(box.x >= 0 && box.y >= 0 && box.x + box.width <= 960 && box.y + box.height <= 639, JSON.stringify(box));
+      const viewportHeight = await page.evaluate(() => innerHeight);
+      assert.ok(box.x >= 0 && box.y >= 0 && box.x + box.width <= 960 && box.y + box.height <= viewportHeight, JSON.stringify(box));
       await dialog.getByRole("tab", { name: "模型", exact: true }).click();
       await dialog.getByRole("tabpanel", { name: "模型", exact: true }).waitFor();
       await dialog.getByRole("tab", { name: "连接", exact: true }).click();
@@ -204,11 +206,15 @@ export default async function run({ page, setViewport }) {
     await agent.waitFor({ state: "detached" });
     results.push(await checkSettings("wide-collapsed", closeByBackdrop, { left: false, agent: false }));
 
-    await setViewport(960, 639);
+    await setViewport(960, 640);
     await page.locator("#project-switcher-button").click();
     await page.getByRole("menuitem", { name: "重置布局" }).click();
     await agent.waitFor({ state: "detached" });
     results.push(await checkSettings("short", closeByButton, { left: true, agent: false }, { checkNarrow: true }));
+
+    await page.setViewportSize({ width: 960, height: 639 });
+    await page.waitForTimeout(300);
+    results.push(await checkSettings("short-639", closeByButton, { left: true, agent: false }, { checkNarrow: true }));
   } finally {
     if (shots) writeFileSync(path.join(shots, "measurements.json"), JSON.stringify(measurements, null, 2) + "\n");
   }
@@ -229,5 +235,5 @@ export default async function run({ page, setViewport }) {
   for (const pane of ["theory", "code", "agent"]) {
     assert.deepEqual(restored[pane], custom[pane], `${pane} rectangle must return to the pre-960 380px layout`);
   }
-  console.log("Settings preserves layout, focus trap, and scroll across all six cases; a 380px Agent returns after 960→1440.");
+  console.log("Settings preserves layout, focus trap, and scroll across all seven cases; a 380px Agent returns after 960→1440.");
 }

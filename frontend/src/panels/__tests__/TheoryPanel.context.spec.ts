@@ -43,7 +43,7 @@ function link(muted = false): TheoryLink {
   };
 }
 
-function makeView(options: { region?: boolean; muted?: boolean } = {}) {
+function makeView(options: { region?: boolean; muted?: boolean; warnings?: string[] } = {}) {
   return {
     file: {
       schema: 1,
@@ -53,6 +53,7 @@ function makeView(options: { region?: boolean; muted?: boolean } = {}) {
     },
     hash: "hash-a",
     exists: true,
+    warnings: options.warnings ?? [],
   };
 }
 
@@ -113,7 +114,7 @@ function mountPanel(options: MountOptions = {}) {
         DocReader: {
           props: ["html"],
           template: '<article class="doc-markdown" v-html="html" />',
-          methods: { quoteResolves: () => true, setSelectedRegion: () => {} },
+          methods: { quoteResolves: () => true, scrollToQuote: () => true, setSelectedRegion: () => {} },
         },
         PdfReader: {
           template: '<div class="pdf-pages">PDF target passage</div>',
@@ -147,7 +148,17 @@ function setupOf(wrapper: VueWrapper) {
     openLinkReview: () => void;
     onRegionPicked: (id: string) => void;
     linkNotice: string | null;
+    linkNoticeTone: string;
+    setLinkNotice: (text: string, tone?: string) => void;
     linksError: string | null;
+    registryLoadError: string | null;
+    registrySaveError: string | null;
+    registryWarnings: string[];
+    footerDisclosure: "regions" | "links" | null;
+    theorySelection: { quote: { text: string; prefix: string; suffix: string; ordinal: number; hash: string }; start: { text: string; prefix: string; suffix: string; ordinal: number; hash: string }; end: { text: string; prefix: string; suffix: string; ordinal: number; hash: string } } | null;
+    openRegionForm: () => void;
+    undoLastChange: () => Promise<void>;
+    redoLastChange: () => Promise<void>;
     askAgentForPartition: () => Promise<void>;
     partitionScope: string | null;
   } }).setupState;
@@ -403,6 +414,8 @@ it("reports a base-hash conflict and refreshes the registry", async () => {
   expect(result).toBe(false);
   expect(bridge.loadTheoryLinks).toHaveBeenCalledTimes(2);
   expect(setupOf(wrapper).linksError).toBe("关联数据已更新，请重试。");
+  expect(wrapper.get(".doc-registry-status").text()).toContain("关联数据已更新，请重试。");
+  expect(wrapper.get(".doc-registry-status").text()).not.toContain("保存失败");
   expect(changed).toHaveBeenCalledOnce();
 });
 
@@ -416,7 +429,8 @@ it("preserves the read error when a conflict refresh fails", async () => {
   expect(await saveTheoryRegistry(makeView().file, "project-a", "hash-stale")).toBe(false);
   window.removeEventListener("heron-links-changed", changed);
   expect(bridge.loadTheoryLinks).toHaveBeenCalledTimes(2);
-  expect(setupOf(wrapper).linksError).toBe("registry read failed");
+  expect(setupOf(wrapper).registryLoadError).toBe("registry read failed");
+  expect(wrapper.get(".doc-registry-status").text()).toContain("关联文件读取失败");
   expect(changed).not.toHaveBeenCalled();
 });
 
@@ -648,4 +662,124 @@ it("keeps many regions and links in one compact footer disclosure", async () => 
   expect(document.activeElement).toBe(
     wrapper.get('[aria-label="原理区域 8 个，打开列表与操作"]').element,
   );
+});
+
+it("closes the region disclosure and returns focus after selecting a region", async () => {
+  const { wrapper } = mountPanel({ view: makeView({ region: true }) });
+  await settle();
+
+  const trigger = wrapper.get('[aria-label="原理区域 1 个，打开列表与操作"]');
+  await trigger.trigger("click");
+  await nextTick();
+  expect(wrapper.find("#doc-regions-panel").exists()).toBe(true);
+
+  await wrapper.get("#doc-regions-panel .doc-region").trigger("click");
+  await nextTick();
+  await nextTick();
+
+  expect(wrapper.find("#doc-regions-panel").exists()).toBe(false);
+  expect(document.activeElement).toBe(trigger.element);
+});
+
+it("tones success and failure notices differently and announces the tone", async () => {
+  const { wrapper } = mountPanel();
+  await settle();
+  const setup = setupOf(wrapper);
+
+  setup.setLinkNotice("已建立区域「前向过程」", "success");
+  await nextTick();
+  const success = wrapper.get(".doc-link-notice");
+  expect(success.classes()).toContain("is-success");
+  expect(success.attributes("aria-live")).toBe("polite");
+  expect(success.text()).toContain("成功");
+
+  setup.setLinkNotice("关联代码不存在：code/a.py", "danger");
+  await nextTick();
+  const failure = wrapper.get(".doc-link-notice");
+  expect(failure.classes()).toContain("is-danger");
+  expect(failure.text()).toContain("错误");
+});
+
+it("suggests a readable formula label without slicing at 24 characters", async () => {
+  const { wrapper } = mountPanel();
+  await settle();
+  const setup = setupOf(wrapper);
+  const formula = "q(xt∣x0)=N(αˉt x0,(1−αˉt)I)";
+  const quote = { text: formula, prefix: "", suffix: "", ordinal: 1, hash: "sha256:0" };
+  setup.theorySelection = {
+    quote,
+    start: { ...quote },
+    end: { ...quote },
+  };
+  setup.openRegionForm();
+  await nextTick();
+
+  expect(setup.regionForm.label).toBe(formula);
+  expect(setup.regionForm.label.endsWith("(")).toBe(false);
+});
+
+it("keeps a generic save failure visible after the disclosure closes", async () => {
+  const { wrapper, bridge } = mountPanel({ view: makeView({ region: true }) });
+  await settle();
+  bridge.saveTheoryLinks.mockRejectedValueOnce(new Error("cannot write theory/links.yaml: permission denied"));
+  await wrapper.get('[aria-label="原理区域 1 个，打开列表与操作"]').trigger("click");
+  await wrapper.get("#doc-regions-panel .doc-region-tone").trigger("click");
+  await wrapper.get('[aria-label="颜色 8"]').trigger("click");
+  await settle();
+
+  const status = wrapper.get(".doc-registry-status");
+  expect(status.text()).toContain("关联文件保存失败");
+  expect(status.text()).not.toContain("读取失败");
+  await wrapper.get(".doc-footer-return").trigger("click");
+  await nextTick();
+  expect(wrapper.get(".doc-registry-status").text()).toContain("关联文件保存失败");
+  await wrapper.get(".doc-registry-status button").trigger("click");
+  expect(wrapper.get("#doc-registry-panel").text()).toContain("permission denied");
+  expect(setupOf(wrapper).registrySaveError).toContain("permission denied");
+});
+
+it("reports a failed undo and redo through the same durable status", async () => {
+  const { wrapper, bridge } = mountPanel({ view: makeView({ region: true }) });
+  await settle();
+  const setup = setupOf(wrapper);
+  setup.undoStack = [makeView({ region: true }).file];
+  bridge.saveTheoryLinks.mockRejectedValueOnce(new Error("cannot write theory/links.yaml: disk full"));
+  await setup.undoLastChange();
+  await settle();
+  expect(wrapper.get(".doc-registry-status").text()).toContain("关联文件保存失败");
+  setup.redoStack = [makeView({ region: true }).file];
+  bridge.saveTheoryLinks.mockRejectedValueOnce(new Error("cannot write theory/links.yaml: disk full"));
+  await setup.redoLastChange();
+  await settle();
+  expect(wrapper.get(".doc-registry-status").text()).toContain("关联文件保存失败");
+});
+
+it("keeps partial-load diagnostics separate from blocked saves and readable regions", async () => {
+  const warning =
+    "theory/links.yaml：区域 `reg_bad` 的字段 label 超过 200 字节（当前 201 字节），已跳过。";
+  const { wrapper, bridge } = mountPanel({ view: makeView({ region: true, warnings: [warning] }) });
+  await settle();
+
+  const status = wrapper.get(".doc-registry-status");
+  expect(status.text()).toContain("已读取 1 条，跳过 1 条。修复后可写。");
+  expect(wrapper.find("#doc-registry-panel").exists()).toBe(false);
+  const details = status.get("button");
+  await details.trigger("click");
+  expect(wrapper.get("#doc-registry-panel").text()).toContain(warning);
+  expect(wrapper.get(".theory-scroll").isVisible()).toBe(false);
+  await wrapper.get(".doc-footer-return").trigger("click");
+  expect(wrapper.get(".theory-scroll").isVisible()).toBe(true);
+  expect(document.activeElement).toBe(details.element);
+
+  await wrapper.get('[aria-label="原理区域 1 个，打开列表与操作"]').trigger("click");
+  expect(wrapper.findAll("#doc-regions-panel .doc-region")).toHaveLength(1);
+  await wrapper.get("#doc-regions-panel .doc-region-tone").trigger("click");
+  await wrapper.get('[aria-label="颜色 8"]').trigger("click");
+  expect(bridge.saveTheoryLinks).not.toHaveBeenCalled();
+  expect(wrapper.get('#doc-regions-panel [role="alert"]').text()).toContain("未保存");
+  expect(status.text()).toContain("未保存：请先修复无效记录。");
+  await status.get("button").trigger("click");
+  expect(wrapper.get("#doc-registry-panel").text()).toContain("已读取 1 条，跳过 1 条");
+  expect(wrapper.get("#doc-registry-panel").text()).toContain(warning);
+  expect(wrapper.text()).not.toContain("关联文件读取失败");
 });

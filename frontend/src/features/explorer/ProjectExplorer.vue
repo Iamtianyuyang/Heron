@@ -861,7 +861,7 @@ watch(
 }
 
 .explorer-search input::placeholder {
-  color: var(--faint);
+  color: #5f666f;
 }
 
 .explorer-search input::-webkit-search-cancel-button {
@@ -1021,8 +1021,8 @@ watch(
   padding: 0 9px;
   overflow: hidden;
   border-top: 1px solid var(--line);
-  color: var(--faint);
-  font: 10px var(--mono);
+  color: #5f666f;
+  font: 11px var(--mono);
   line-height: 24px;
   white-space: nowrap;
   text-overflow: ellipsis;
