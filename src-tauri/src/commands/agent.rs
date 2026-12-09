@@ -311,6 +311,17 @@ fn retains_catalog_probe(result: &Result<AgentCatalogView, heron_agent::SessionF
     matches!(result, Err(failure) if !failure.cleanup_confirmed)
 }
 
+/// An Agent session must stay registered when its cleanup is unconfirmed,
+/// whether it returned an outcome or a failure.
+fn retains_agent_session(
+    result: &Result<heron_agent::SessionOutcome, heron_agent::SessionFailure>,
+) -> bool {
+    match result {
+        Ok(outcome) => !outcome.cleanup_confirmed,
+        Err(failure) => !failure.cleanup_confirmed,
+    }
+}
+
 async fn load_catalog_inner(
     state: &AppState,
     parsed: Runtime,
@@ -986,10 +997,7 @@ async fn run_at_with(
     )
     .await;
     guard.running = false;
-    guard.retain = match &result {
-        Ok(outcome) => !outcome.cleanup_confirmed,
-        Err(failure) => !failure.cleanup_confirmed,
-    };
+    guard.retain = retains_agent_session(&result);
     let outcome = result.map_err(|failure| failure.message)?;
     Ok(AgentAcpView {
         text: outcome.text,
@@ -1573,6 +1581,27 @@ sys.stdout.buffer.write(b"A" + "中".encode("utf-8") * 70000)
             discovery_error: None,
         });
         assert!(!retains_catalog_probe(&ready));
+    }
+
+    #[test]
+    fn agent_session_retention_follows_cleanup_confirmation() {
+        let confirmed_failure: Result<heron_agent::SessionOutcome, heron_agent::SessionFailure> =
+            Err(heron_agent::SessionFailure::confirmed("failed"));
+        assert!(!retains_agent_session(&confirmed_failure));
+        let unconfirmed_failure: Result<heron_agent::SessionOutcome, heron_agent::SessionFailure> =
+            Err(heron_agent::SessionFailure::unconfirmed("failed"));
+        assert!(retains_agent_session(&unconfirmed_failure));
+
+        let mut outcome = heron_agent::SessionOutcome {
+            text: String::new(),
+            stop_reason: None,
+            notices: Vec::new(),
+            changes: Vec::new(),
+            cleanup_confirmed: true,
+        };
+        assert!(!retains_agent_session(&Ok(outcome.clone())));
+        outcome.cleanup_confirmed = false;
+        assert!(retains_agent_session(&Ok(outcome)));
     }
 
     #[test]

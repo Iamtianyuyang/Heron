@@ -27,7 +27,16 @@ pub(crate) struct AcpProcess {
 }
 
 impl AcpProcess {
-    pub(crate) async fn spawn(program: &Path, args: &[String]) -> Result<Self, SessionFailure> {
+    /// Spawn an adapter inside a containment boundary.
+    ///
+    /// `retained` receives the boundary when a post-spawn setup failure leaves
+    /// cleanup unconfirmed, so the caller can keep it re-checkable instead of
+    /// dropping the only handle that could confirm the tree later.
+    pub(crate) async fn spawn(
+        program: &Path,
+        args: &[String],
+        retained: &mut Option<Containment>,
+    ) -> Result<Self, SessionFailure> {
         let mut command = Command::new(program);
         command
             .args(args)
@@ -68,7 +77,11 @@ impl AcpProcess {
         };
         if let Err(error) = process.capture_stderr() {
             let message = format!("无法读取 ACP 适配器标准错误: {error}");
-            return Err(process.cleanup_failure(message).await);
+            let failure = process.cleanup_failure(message).await;
+            if !failure.cleanup_confirmed {
+                *retained = process.take_containment();
+            }
+            return Err(failure);
         }
         Ok(process)
     }
@@ -216,7 +229,7 @@ mod tests {
     async fn spawn_failure_before_start_is_confirmed() {
         let temp = tempfile::tempdir().unwrap();
         let missing = temp.path().join("missing-agent");
-        let failure = match AcpProcess::spawn(&missing, &[]).await {
+        let failure = match AcpProcess::spawn(&missing, &[], &mut None).await {
             Ok(_) => panic!("spawn unexpectedly succeeded"),
             Err(failure) => failure,
         };
@@ -228,7 +241,7 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let script = temp.path().join("sleep_agent.py");
         std::fs::write(&script, "import time\ntime.sleep(60)\n").unwrap();
-        let mut process = AcpProcess::spawn(&python(), &[script.display().to_string()])
+        let mut process = AcpProcess::spawn(&python(), &[script.display().to_string()], &mut None)
             .await
             .unwrap();
         // Simulate a post-spawn setup failure: the stderr pipe is gone.
@@ -246,7 +259,7 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let script = temp.path().join("sleep_agent.py");
         std::fs::write(&script, "import time\ntime.sleep(60)\n").unwrap();
-        let mut process = AcpProcess::spawn(&python(), &[script.display().to_string()])
+        let mut process = AcpProcess::spawn(&python(), &[script.display().to_string()], &mut None)
             .await
             .unwrap();
         let containment = process.take_containment().expect("containment boundary");

@@ -1358,6 +1358,34 @@ mod tests {
     }
 
     #[test]
+    fn runs_unsettled_sees_a_retained_cleanup_without_a_session_flag() {
+        let temp = tempfile::tempdir().unwrap();
+        let state = open_state(&temp.path().join("data"));
+        let mut command = sleeper_command();
+        Containment::prepare(&mut command);
+        let mut child = command.spawn().unwrap();
+        let containment = Containment::attach(child.id()).unwrap();
+        state.retain_agent_cleanup(containment);
+        assert!(
+            state.runs_unsettled(),
+            "a retained boundary alone must keep the close unsettled"
+        );
+        assert!(!state.has_active_agents());
+
+        std::thread::scope(|scope| {
+            // Reap the killed direct child so a Unix zombie does not keep the
+            // process group non-empty while close checks it.
+            scope.spawn(|| {
+                let _ = child.wait();
+            });
+            state
+                .prepare_exit_with(true, std::time::Duration::from_secs(5))
+                .unwrap();
+        });
+        assert!(state.exit_ready());
+    }
+
+    #[test]
     fn failed_marker_write_removes_partial_file() {
         let root = tempfile::tempdir().unwrap();
         let data = tempfile::tempdir().unwrap();

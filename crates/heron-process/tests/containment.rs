@@ -165,6 +165,31 @@ fn terminates_a_descendant_behind_a_batch_launcher() {
     assert_process_gone(pid);
 }
 
+/// A child that is killed and reaped on every exit path, including a panic.
+#[cfg(unix)]
+struct ReapedChild(std::process::Child);
+
+#[cfg(unix)]
+impl ReapedChild {
+    fn id(&self) -> u32 {
+        self.0.id()
+    }
+
+    fn try_wait(&mut self) -> std::io::Result<Option<std::process::ExitStatus>> {
+        self.0.try_wait()
+    }
+}
+
+#[cfg(unix)]
+impl Drop for ReapedChild {
+    fn drop(&mut self) {
+        // SAFETY: signal only the child this guard owns, then reap it. A
+        // zombie accepts the signal harmlessly.
+        unsafe { libc::kill(self.0.id() as i32, libc::SIGKILL) };
+        let _ = self.0.wait();
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn a_delivered_signal_is_never_repeated_on_the_group_id() {
@@ -173,7 +198,7 @@ fn a_delivered_signal_is_never_repeated_on_the_group_id() {
     let mut command = Command::new("sleep");
     command.arg("60");
     Containment::prepare(&mut command);
-    let mut leader = command.spawn().expect("spawn the group leader");
+    let mut leader = ReapedChild(command.spawn().expect("spawn the group leader"));
     let containment = Containment::attach(leader.id()).expect("attach the containment");
     containment
         .terminate()
@@ -184,8 +209,14 @@ fn a_delivered_signal_is_never_repeated_on_the_group_id() {
     // An empty id could instead be reused by an unrelated group, which a
     // retained boundary must never signal.
     thread::sleep(Duration::from_millis(300));
-
     let pgid = leader.id() as i32;
+    // SAFETY: signal 0 only checks that the group exists.
+    assert_eq!(
+        unsafe { libc::kill(-pgid, 0) },
+        0,
+        "the signaled group must still exist, or the reuse check proves nothing"
+    );
+
     let mut command = Command::new("sleep");
     command.arg("60");
     // SAFETY: setpgid only moves the child into the group this test owns.
@@ -197,7 +228,7 @@ fn a_delivered_signal_is_never_repeated_on_the_group_id() {
             Ok(())
         });
     }
-    let mut joiner = command.spawn().expect("spawn a process in the old group");
+    let mut joiner = ReapedChild(command.spawn().expect("spawn a process in the old group"));
     thread::sleep(Duration::from_millis(100));
 
     // A retained boundary re-checks a group it already signaled. It must
@@ -210,11 +241,6 @@ fn a_delivered_signal_is_never_repeated_on_the_group_id() {
         joiner.try_wait().expect("poll the joiner").is_none(),
         "a repeated terminate killed a process in the signaled group id"
     );
-
-    // SAFETY: signal and reap the two children this test spawned.
-    unsafe { libc::kill(joiner.id() as i32, libc::SIGKILL) };
-    joiner.wait().expect("reap the joiner");
-    leader.wait().expect("reap the leader");
 }
 
 #[test]

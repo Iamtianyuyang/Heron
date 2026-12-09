@@ -204,13 +204,31 @@ pub async fn run_prompt(
     if request.prompt.trim().is_empty() {
         return Err(SessionFailure::confirmed("提示词不能为空"));
     }
-    let mut process = AcpProcess::spawn(&request.program, &request.args).await?;
-    let transport = ByteStreams::new(
-        // The adapter is already running, so failing to take its pipes is an
-        // unconfirmed cleanup: Drop only terminates the containment best-effort.
-        process.take_stdin().map_err(SessionFailure::unconfirmed)?,
-        process.take_stdout().map_err(SessionFailure::unconfirmed)?,
-    );
+    let mut process = AcpProcess::spawn(&request.program, &request.args, retained).await?;
+    let stdin = match process.take_stdin() {
+        Ok(stdin) => stdin,
+        Err(error) => {
+            return Err(terminate_after_failure(
+                &mut process,
+                format!("无法写入 ACP 适配器标准输入: {error}"),
+                retained,
+            )
+            .await);
+        }
+    };
+    let stdout = match process.take_stdout() {
+        Ok(stdout) => stdout,
+        Err(error) => {
+            drop(stdin);
+            return Err(terminate_after_failure(
+                &mut process,
+                format!("无法读取 ACP 适配器标准输出: {error}"),
+                retained,
+            )
+            .await);
+        }
+    };
+    let transport = ByteStreams::new(stdin, stdout);
     let text = Arc::new(Mutex::new(String::new()));
     let notices = Arc::new(Mutex::new(Vec::new()));
     let changes = Arc::new(Mutex::new(Vec::<AcpChange>::new()));
@@ -825,7 +843,7 @@ pub async fn list_catalog_with_retention(
     if cancel.load(Ordering::Relaxed) {
         return Err(SessionFailure::confirmed("模型列表读取已取消"));
     }
-    let mut process = AcpProcess::spawn(&request.program, &request.args).await?;
+    let mut process = AcpProcess::spawn(&request.program, &request.args, retained).await?;
     let stdin = match process.take_stdin() {
         Ok(stdin) => stdin,
         Err(error) => {
