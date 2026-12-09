@@ -22,9 +22,44 @@ try {
   $Commit = $null
 }
 
+$before = @()
+$dialog = $null
+$messageSeen = $false
+$buttonNames = @()
+$clickedBy = $null
+$captureFailureReason = $null
+$captured = $false
+$script:RecordWritten = $false
+
+# Every outcome after this point writes one close-dialog.json. Errors that
+# escape the explicit paths are recorded here before they abort the run.
+trap {
+  if (-not $script:RecordWritten) {
+    $reason = $_.Exception.Message
+    if ($captureFailureReason) { $reason = "$captureFailureReason; $reason" }
+    Write-CloseResult -Result ([pscustomobject]@{
+      commit                 = $Commit
+      dialogSeen             = [bool]$dialog
+      messageSeen            = [bool]$messageSeen
+      buttons                = @($buttonNames)
+      buttonsIncludeRunLabel = @($buttonNames) -contains "运行实验"
+      clickedBy              = $clickedBy
+      shot                   = if ($captured) { $Shot } else { $null }
+      captureFailed          = $true
+      captureFailureReason   = $reason
+      exited                 = $null
+      runnerBefore           = @($before).Count
+      runnerAfter            = $null
+    }) -RecordPath $RecordPath
+    $script:RecordWritten = $true
+  }
+  break
+}
+
 Add-Type -AssemblyName UIAutomationClient
 Add-Type -AssemblyName UIAutomationTypes
 Add-Type -AssemblyName System.Drawing
+. (Join-Path $PSScriptRoot "window-close-render.ps1")
 
 Add-Type @"
 using System;
@@ -136,21 +171,6 @@ function Find-CloseDialog {
   return $null
 }
 
-function Test-RenderedDialog {
-  param([System.Drawing.Bitmap] $Bitmap)
-  # Some windows return success without painting the client area. Sample the
-  # middle band below the title bar, where the message text and buttons paint.
-  $left = [int]($Bitmap.Width / 8)
-  $top = [int]($Bitmap.Height / 3)
-  $first = $Bitmap.GetPixel($left, $top).ToArgb()
-  for ($y = $top; $y -lt ($Bitmap.Height - $top); $y += 4) {
-    for ($x = $left; $x -lt ($Bitmap.Width - $left); $x += 4) {
-      if ($Bitmap.GetPixel($x, $y).ToArgb() -ne $first) { return $true }
-    }
-  }
-  return $false
-}
-
 function Save-DialogShot {
   param($Dialog, [int] $ProcessId, [string] $Path)
   $window = [IntPtr]$Dialog.Current.NativeWindowHandle
@@ -197,14 +217,14 @@ function Save-DialogShot {
   }
 }
 
+$before = @(Get-RunnerProcesses -Root $ProjectRoot)
+
 $app = Get-Process -Id $AppPid -ErrorAction SilentlyContinue
 if (-not $app) { throw "Heron process $AppPid is not running." }
 # MainWindowHandle can name a WebView2 auxiliary window; the close handler is
 # only on the Tauri window.
 $handle = [HeronWin32]::FindMainWindow([uint32]$AppPid)
 if ($handle -eq [IntPtr]::Zero) { throw "Heron process $AppPid has no main window." }
-
-$before = @(Get-RunnerProcesses -Root $ProjectRoot)
 if ($before.Count -eq 0) {
   throw "No active runner process for $ProjectRoot before closing; the scenario did not start a run."
 }
@@ -246,27 +266,33 @@ if (-not $messageSeen) {
     runnerBefore           = $before.Count
     runnerAfter            = $null
   }) -RecordPath $RecordPath
+  $script:RecordWritten = $true
   throw $reason
 }
 
 $captureFailureReason = $null
 try {
   Save-DialogShot -Dialog $dialog -ProcessId $AppPid -Path $Shot
+  $captured = $true
 } catch {
   $captureFailureReason = $_.Exception.Message
 }
 
 $clickedBy = $null
 $buttonNames = @()
-foreach ($element in Get-Descendants -Element $dialog) {
-  if ($element.Current.ControlType -eq [System.Windows.Automation.ControlType]::Button -and $element.Current.Name) {
-    $buttonNames += $element.Current.Name
-    if ($element.Current.Name -eq "取消并退出") {
-      $invoke = $element.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)
-      $invoke.Invoke()
-      $clickedBy = "uia"
+try {
+  foreach ($element in Get-Descendants -Element $dialog) {
+    if ($element.Current.ControlType -eq [System.Windows.Automation.ControlType]::Button -and $element.Current.Name) {
+      $buttonNames += $element.Current.Name
+      if ($element.Current.Name -eq "取消并退出") {
+        $invoke = $element.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)
+        $invoke.Invoke()
+        $clickedBy = "uia"
+      }
     }
   }
+} catch {
+  # A dialog dismissed during the scan falls through to the TaskDialog message.
 }
 
 if (-not $clickedBy) {
@@ -309,6 +335,7 @@ $result = [pscustomobject]@{
   runnerAfter            = $after.Count
 }
 Write-CloseResult -Result $result -RecordPath $RecordPath
+$script:RecordWritten = $true
 
 if (-not $exited) { throw "Heron did not exit within $ExitTimeoutSeconds seconds after confirming the close." }
 if ($after.Count -gt 0) {

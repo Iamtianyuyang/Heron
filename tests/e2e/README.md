@@ -280,9 +280,10 @@ persisted as `canceled`, and both the project lock and pending project-run marke
 to be released. The scenario renders the native dialog by its window handle,
 not from the screen, and writes `HERON_E2E_SHOTS/close-dialog.png`. Every run
 also writes `HERON_E2E_SHOTS/close-dialog.json` with the result, the commit
-under test, and any capture failure reason. If capture fails, it writes no
-screenshot and reports `captureFailed: true` with a reason, separately from the
-close assertions.
+under test, and any failure reason — including an abort after the dialog
+appears, where it records `captureFailed: true`, `exited: null`, and `shot`
+naming the PNG if one was written. A capture failure alone writes no
+screenshot and stays separate from the close assertions.
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File tests/e2e/run-desktop.ps1 -Scenario tests/e2e/close-active-run.mjs
