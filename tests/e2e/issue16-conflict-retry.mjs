@@ -102,6 +102,13 @@ export default async function run({ page, setViewport }) {
     });
     assert.match(String(hit), /source-context-notice/);
     await candidate.locator(".source-context-body").evaluate(el => { el.scrollTop = el.scrollHeight; });
+    const scroll = await candidate.locator(".source-context-body").evaluate(el => ({
+      scrollTop: el.scrollTop,
+      scrollHeight: el.scrollHeight,
+      clientHeight: el.clientHeight,
+    }));
+    assert.ok(scroll.scrollHeight > scroll.clientHeight, `candidate body does not overflow: ${JSON.stringify(scroll)}`);
+    assert.ok(scroll.scrollTop > 0, `candidate body did not scroll: ${JSON.stringify(scroll)}`);
     const scrolledBox = await notice.boundingBox();
     assert.ok(scrolledBox && Math.abs(scrolledBox.y - firstBox.y) <= 1, JSON.stringify({ firstBox, scrolledBox }));
     assert.equal(await candidate.isVisible(), true);
@@ -173,7 +180,7 @@ export default async function run({ page, setViewport }) {
     assert.match(editorSaved, /note: 外部修改说明/);
     assert.match(editorSaved, /role: validates/);
     assert.doesNotMatch(editorSaved, /本地竞态说明/);
-    results[`${width}x${height}`] = { before, afterExternal, first: { text: firstText, box: firstBox, hit }, second: secondText, editor: { text: editorText, box: editorBox, hit: editorHit } };
+    results[`${width}x${height}`] = { before, afterExternal, first: { text: firstText, box: firstBox, hit, scroll }, second: secondText, editor: { text: editorText, box: editorBox, hit: editorHit } };
     writeFileSync(path.join(shots, "conflict.json"), JSON.stringify(results, null, 2));
   }
   } finally {

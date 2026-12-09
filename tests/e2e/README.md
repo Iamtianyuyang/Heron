@@ -184,7 +184,9 @@ and requires the first notice to stay visible inside the candidate surface, the
 first write to preserve the external region and leave links empty, and the
 immediate second click to save with the refreshed hash at 1440×900 and 960×640.
 At each viewport, undo must retain the external region and remove the new link,
-and redo must restore the saved registry.
+and redo must restore the saved registry. The candidate body must actually
+overflow; the scenario asserts `scrollHeight > clientHeight` and `scrollTop > 0`
+before checking that the notice keeps its position.
 
 To verify issue #48, run `tests/e2e/issue48-notice-consistency.mjs` with the same
 isolated DDPM project and base registry as #16. Set `HERON_ISSUE48_PROJECT` and

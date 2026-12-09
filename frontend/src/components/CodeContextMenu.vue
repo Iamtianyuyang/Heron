@@ -29,7 +29,8 @@ const note = ref("");
 const deleteArmed = ref(false);
 const manualRegionId = ref("");
 const notice = ref("");
-const savePanel = ref<HTMLElement | null>(null);
+const candidatePanel = ref<HTMLElement | null>(null);
+const editorPanel = ref<HTMLElement | null>(null);
 const pending = ref(false);
 
 const selectedLinks = computed(() => {
@@ -129,11 +130,17 @@ function editSelectedLink() {
 
 // Edits and removals target stable link IDs, not the active file; the snapshot baseHash guards a file
 // switch through CAS. Only new links recheck the project and active file after their asynchronous anchor resolves.
-async function saveFile(file: TheoryLinksView["file"], intent: "save" | "delete" = "save") {
+async function saveFile(
+  file: TheoryLinksView["file"],
+  intent: "save" | "delete" = "save",
+  panelKind: "candidates" | "editor" = "editor",
+) {
   if (pending.value) return false;
   const current = snapshot.value;
   if (!current) return false;
-  const panel = savePanel.value;
+  const samePanelSnapshot = (active: typeof current) =>
+    active === current ||
+    (active.projectRoot === current.projectRoot && sameSelection(active.selection, current.selection));
   const projectRoot = workspace.state.project?.root;
   let ok = false;
   try {
@@ -158,10 +165,13 @@ async function saveFile(file: TheoryLinksView["file"], intent: "save" | "delete"
     }
     try {
       const refreshed = await load();
-      if (snapshot.value !== current || workspace.state.project?.root !== current.projectRoot) return false;
+      const active = snapshot.value;
+      if (!active || workspace.state.project?.root !== current.projectRoot || !samePanelSnapshot(active)) {
+        return false;
+      }
       const nextHash = refreshed.exists ? refreshed.hash : null;
       if (nextHash !== current.baseHash) {
-        snapshot.value = { ...current, view: refreshed, baseHash: nextHash };
+        snapshot.value = { ...active, view: refreshed, baseHash: nextHash };
         if (editingId.value) {
           const refreshedLink = refreshed.file.links.find(item => item.id === editingId.value);
           if (!refreshedLink) {
@@ -187,7 +197,7 @@ async function saveFile(file: TheoryLinksView["file"], intent: "save" | "delete"
         notice.value = "关联未保存；最新数据未变化，请检查理论区状态后重试。";
       }
     } catch (cause) {
-      if (snapshot.value === current && workspace.state.project?.root === current.projectRoot) {
+      if (snapshot.value && workspace.state.project?.root === current.projectRoot && samePanelSnapshot(snapshot.value)) {
         notice.value = `关联未保存；读取最新数据失败：${errorMessage(cause)}`;
       }
     }
@@ -196,7 +206,8 @@ async function saveFile(file: TheoryLinksView["file"], intent: "save" | "delete"
     pending.value = false;
     if (!ok) {
       await nextTick();
-      if (savePanel.value === panel) panel?.querySelector<HTMLElement>(".source-context-notice")?.focus();
+      const panel = panelKind === "candidates" ? candidatePanel.value : editorPanel.value;
+      panel?.querySelector<HTMLElement>(".source-context-notice")?.focus();
     }
   }
 }
@@ -216,7 +227,7 @@ async function deleteLink() {
   if (!current || !link) return;
   if (!deleteArmed.value) { deleteArmed.value = true; return; }
   const file = { ...current.view.file, links: current.view.file.links.filter(item => item.id !== link.id) };
-  if (await saveFile(file, "delete")) editingId.value = null;
+  if (await saveFile(file, "delete", "editor")) editingId.value = null;
 }
 
 function linkManualRegion() {
@@ -255,7 +266,7 @@ async function createLink(region: TheoryRegion) {
     theory: { path: region.theory.path, heading: [...region.theory.heading], quote: { ...region.theory.start } },
     code,
   };
-  void saveFile({ ...current.view.file, links: [...current.view.file.links, link] }).then(ok => { if (ok) candidatesOpen.value = false; });
+  void saveFile({ ...current.view.file, links: [...current.view.file.links, link] }, "save", "candidates").then(ok => { if (ok) candidatesOpen.value = false; });
 }
 
 function comparisonPrompt(): string | null {
@@ -292,7 +303,7 @@ function handoff() {
 <template>
   <ContextMenu v-if="menu" :state="menu" @close="menu = null" />
 
-  <section v-if="candidatesOpen && snapshot" ref="savePanel" class="source-theory-candidates" aria-label="理论候选">
+  <section v-if="candidatesOpen && snapshot" ref="candidatePanel" class="source-theory-candidates" aria-label="理论候选">
     <header><strong>关联理论 / 检索候选</strong><button type="button" aria-label="关闭候选" @click="candidatesOpen = false">×</button></header>
     <p v-if="notice" class="source-context-notice is-inline" role="status" tabindex="-1">{{ notice }}</p>
     <div class="source-context-body">
@@ -317,7 +328,7 @@ function handoff() {
     </div>
   </section>
 
-  <div v-if="editingLink" ref="savePanel" class="source-link-editor" role="dialog" aria-modal="true" aria-label="编辑代码理论关联" @keydown.esc="editingId = null">
+  <div v-if="editingLink" ref="editorPanel" class="source-link-editor" role="dialog" aria-modal="true" aria-label="编辑代码理论关联" @keydown.esc="editingId = null">
     <header><strong>{{ editingRegion?.label ?? "理论关联" }}</strong><button type="button" aria-label="关闭编辑" @click="editingId = null">×</button></header>
     <p v-if="notice" class="source-context-notice is-inline" role="status" tabindex="-1">{{ notice }}</p>
     <div class="source-context-body">

@@ -332,8 +332,10 @@ A confirmed retry uses the refreshed view. Undo restores the registry snapshot
 used by the successful write. If an external version replaces the current
 registry, earlier undo and redo entries are discarded to protect outside edits.
 The header, close button, and conflict notice stay visible above the scrolling
-content. After a failed write, focus moves to the notice if the panel stays
-open, and Tab continues to its form controls. A failed reload keeps its
+content. After a failed write, focus moves to the notice in the currently open
+panel of the initiating kind, including when that panel was closed and reopened
+while the save was pending. If the panel stays closed, focus is unchanged. Tab
+continues to its form controls. A failed reload keeps its
 read error available. The editor shows the refreshed role and note and prompts
 for another save or removal confirmation according to the action that failed.
 A link removed externally closes the editor. The menu clears a chosen region

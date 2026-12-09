@@ -278,6 +278,43 @@ it("asks to confirm deletion again after a conflict and uses the refreshed regis
   }
 });
 
+it("focuses the reopened editor after a pending save fails", async () => {
+  const { wrapper, loadTheoryLinks } = setup();
+  const refreshedLink = { ...file.links[0], note: "外部修改说明" };
+  loadTheoryLinks.mockResolvedValue({ path: "theory/links.yaml", hash: "hash-new", exists: true, warnings: [], file: { ...file, links: [refreshedLink] } });
+  let resolveSave!: (ok: boolean) => void;
+  const save = vi.fn((event: Event) => {
+    const detail = (event as CustomEvent<RegistrySaveRequest>).detail;
+    detail.handled = true;
+    resolveSave = detail.resolve;
+  });
+  window.addEventListener(THEORY_REGISTRY_SAVE, save);
+  try {
+    wrapper.vm.open({ x: 50, y: 50 });
+    await nextTick();
+    document.querySelector<HTMLButtonElement>('.context-menu [data-action-id="edit"]')!.click();
+    await nextTick();
+    await wrapper.get(".source-link-editor .primary-button").trigger("click");
+    await vi.waitFor(() => expect(save).toHaveBeenCalledOnce());
+
+    await wrapper.get(".source-link-cancel").trigger("click");
+    expect(wrapper.find(".source-link-editor").exists()).toBe(false);
+    wrapper.vm.open({ x: 50, y: 50 });
+    await nextTick();
+    document.querySelector<HTMLButtonElement>('.context-menu [data-action-id="edit"]')!.click();
+    await nextTick();
+    expect(wrapper.find(".source-link-editor").exists()).toBe(true);
+
+    resolveSave(false);
+    const notice = () => wrapper.get(".source-link-editor [role=status]");
+    await vi.waitFor(() => expect(notice().text()).toContain("外部改动已保留"));
+    await vi.waitFor(() => expect(document.activeElement).toBe(notice().element));
+  } finally {
+    window.removeEventListener(THEORY_REGISTRY_SAVE, save);
+    wrapper.unmount();
+  }
+});
+
 it("closes the editor when the external change removed its link", async () => {
   const { wrapper, loadTheoryLinks } = setup();
   loadTheoryLinks.mockResolvedValue({ path: "theory/links.yaml", hash: "hash-new", exists: true, warnings: [], file: { ...file, links: [] } });
