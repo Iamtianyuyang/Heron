@@ -112,7 +112,7 @@ pub fn start(project_root: Option<&Path>) -> Result<MemoryStatusView, String> {
     if !output.status.success() {
         return Err(format!(
             "Engram 启动失败: {}",
-            String::from_utf8_lossy(&output.stderr).trim()
+            clipped(&String::from_utf8_lossy(&output.stderr), DISPLAY_TAIL)
         ));
     }
     let deadline = Instant::now() + Duration::from_secs(10);
@@ -134,7 +134,7 @@ pub fn stop(project_root: Option<&Path>) -> Result<MemoryStatusView, String> {
     if !output.status.success() {
         return Err(format!(
             "Engram 停止失败: {}",
-            String::from_utf8_lossy(&output.stderr).trim()
+            clipped(&String::from_utf8_lossy(&output.stderr), DISPLAY_TAIL)
         ));
     }
     let deadline = Instant::now() + Duration::from_secs(5);
@@ -340,7 +340,10 @@ fn command_text(mut command: Command, timeout: Duration) -> Result<String, Strin
     }
     let text = String::from_utf8_lossy(&output.stdout).trim().to_string();
     if text.is_empty() {
-        Ok(String::from_utf8_lossy(&output.stderr).trim().to_string())
+        Ok(clipped(
+            &String::from_utf8_lossy(&output.stderr),
+            DISPLAY_TAIL,
+        ))
     } else {
         Ok(text)
     }
@@ -917,6 +920,24 @@ mod tests {
     }
 
     #[test]
+    fn command_text_bounds_a_large_stderr_fallback() {
+        let text = command_text(capture_helper("ok-stderr-large"), Duration::from_secs(5)).unwrap();
+        assert!(
+            text.len() < 4 * 1024,
+            "large stderr reached the text: {} bytes",
+            text.len()
+        );
+        assert!(
+            text.ends_with("memory capture fixture failure"),
+            "the tail lost the marker: {text}"
+        );
+        assert!(
+            std::str::from_utf8(text.as_bytes()).is_ok(),
+            "clipped text must stay valid UTF-8"
+        );
+    }
+
+    #[test]
     fn read_snapshot_with_limit_reads_a_capture_under_the_limit() {
         let mut capture = tempfile::NamedTempFile::new().unwrap();
         capture.write_all(b"hello").unwrap();
@@ -984,6 +1005,37 @@ mod tests {
             }
         }
         longest
+    }
+
+    /// Empty the capture stdout of the harness's own `running 1 test` banner,
+    /// so `command_text` sees an empty stdout and takes its stderr fallback.
+    /// Libtest writes the banner before the fixture runs, and the fixture must
+    /// end with `process::exit` so the harness does not append its summary.
+    fn truncate_stdout() {
+        #[cfg(unix)]
+        {
+            use std::os::unix::io::AsRawFd;
+            let stdout = std::io::stdout();
+            let descriptor = stdout.as_raw_fd();
+            // SAFETY: descriptor 1 is the capture file the parent opened for
+            // this child, and both calls accept it as an open file.
+            unsafe {
+                libc::ftruncate(descriptor, 0);
+                libc::lseek(descriptor, 0, libc::SEEK_SET);
+            }
+        }
+        #[cfg(windows)]
+        {
+            use std::mem::ManuallyDrop;
+            use std::os::windows::io::{AsRawHandle, FromRawHandle};
+            let stdout = std::io::stdout();
+            // SAFETY: the handle belongs to `stdout`; `ManuallyDrop` keeps the
+            // temporary File from closing the shared handle.
+            let file = ManuallyDrop::new(unsafe {
+                std::fs::File::from_raw_handle(stdout.as_raw_handle())
+            });
+            file.set_len(0).unwrap();
+        }
     }
 
     /// Rerun this test binary as the capture fixture in `mode`.
@@ -1255,6 +1307,20 @@ mod tests {
                 stderr.flush().unwrap();
                 drop(stderr);
                 std::process::exit(1);
+            }
+            "ok-stderr-large" => {
+                truncate_stdout();
+                let mut stderr = std::io::stderr().lock();
+                let filler = [b'x'; 4096];
+                for _ in 0..16 {
+                    stderr.write_all(&filler).unwrap();
+                }
+                stderr
+                    .write_all(b"\nmemory capture fixture failure\n")
+                    .unwrap();
+                stderr.flush().unwrap();
+                drop(stderr);
+                std::process::exit(0);
             }
             "descendant-parent" => {
                 let pid_file = pid_file.expect("the pid path is set");
