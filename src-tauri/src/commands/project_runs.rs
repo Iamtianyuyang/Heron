@@ -14,8 +14,9 @@ use heron_exec::RunRequest;
 
 use crate::commands::plugins::{parameter_views, ParameterView};
 use crate::commands::runs::{
-    environment_summary, event_view, next_run_id, parameter_json, persist, stage_file_parameters,
-    view, ArtifactView, EventView, InputSelectionView, MetricView, ParamValue, RunView,
+    environment_summary, event_view, next_run_id, parameter_json, persist,
+    record_persistence_failure, stage_file_parameters, view, ArtifactView, EventView,
+    InputSelectionView, MetricView, ParamValue, RunView,
 };
 use crate::state::{ActiveProjectRun, AppState};
 
@@ -471,7 +472,9 @@ fn spawn_worker(
             require_cleanup: true,
         });
         cleanup.confirmed = outcome.cleanup_confirmed;
-        persist(&db, &worker_run, &checks, &outcome);
+        if let Err(error) = persist(&db, &worker_run, &checks, &outcome) {
+            record_persistence_failure(&cleanup.data_dir, &worker_run, &error);
+        }
     });
     Ok(())
 }
