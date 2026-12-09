@@ -552,19 +552,32 @@ async function save() {
   );
 }
 
+// Apply saved settings once per open. A settings reload while the dialog is
+// open (for example the initial load finishing after the user opened it) must
+// not move the user back to the connection tab or overwrite edited fields.
+let settingsApplied = false;
 watch(
-  () => [state.settingsOpen, state.settings, state.settingsSection],
-  () => {
-    if (state.settingsOpen) {
-      section.value = state.settingsSection;
-      probeResult.value = null;
-      memoryMessage.value = "";
-      memoryError.value = "";
-      runtime.value =
-        state.settings?.agentRuntime ?? AGENT_RUNTIMES[0]?.id ?? "codex";
-      void loadRuntimeSettings(runtime.value);
-      refreshMemory();
+  () => [state.settingsOpen, state.settings, state.settingsSection] as const,
+  ([open, settings, requestedSection], previous) => {
+    if (!open) {
+      settingsApplied = false;
+      return;
     }
+    const opened = !previous?.[0];
+    const sectionChanged = requestedSection !== previous?.[2];
+    const firstSettings = settings !== null && !settingsApplied;
+    if (!opened && !sectionChanged && !firstSettings) return;
+    if (opened || sectionChanged) {
+      section.value = requestedSection;
+    }
+    probeResult.value = null;
+    memoryMessage.value = "";
+    memoryError.value = "";
+    runtime.value =
+      settings?.agentRuntime ?? AGENT_RUNTIMES[0]?.id ?? "codex";
+    void loadRuntimeSettings(runtime.value);
+    refreshMemory();
+    if (firstSettings) settingsApplied = true;
   },
   { immediate: true },
 );
