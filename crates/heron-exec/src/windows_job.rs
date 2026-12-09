@@ -10,12 +10,6 @@ use std::time::{Duration, Instant};
 use windows_sys::Win32::Foundation::{
     DuplicateHandle, DUPLICATE_SAME_ACCESS, HANDLE, WAIT_OBJECT_0, WAIT_TIMEOUT,
 };
-use windows_sys::Win32::System::JobObjects::{
-    CreateJobObjectW, JobObjectBasicAccountingInformation, JobObjectExtendedLimitInformation,
-    QueryInformationJobObject, SetInformationJobObject, TerminateJobObject,
-    JOBOBJECT_BASIC_ACCOUNTING_INFORMATION, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
-    JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
-};
 use windows_sys::Win32::System::Threading::{
     CreateProcessW, DeleteProcThreadAttributeList, GetCurrentProcess, GetExitCodeProcess,
     InitializeProcThreadAttributeList, UpdateProcThreadAttribute, WaitForSingleObject,
@@ -28,6 +22,10 @@ use super::{outcome, verify_results, RunOutcome, RunRequest, RunStatus, POLL_INT
 
 fn os_error(message: &str) -> String {
     format!("{message}: {}", std::io::Error::last_os_error())
+}
+
+fn io_error(message: &str, error: std::io::Error) -> String {
+    format!("{message}: {error}")
 }
 
 fn executable(program: &OsStr) -> Result<PathBuf, String> {
@@ -159,31 +157,6 @@ impl Drop for Attributes {
     }
 }
 
-fn job() -> Result<OwnedHandle, String> {
-    // SAFETY: null security attributes and name create an anonymous job.
-    let raw = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
-    if raw.is_null() {
-        return Err(os_error("cannot create job"));
-    }
-    // SAFETY: CreateJobObjectW returned an owned handle.
-    let job = unsafe { OwnedHandle::from_raw_handle(raw) };
-    let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
-    limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-    // SAFETY: limits is a live correctly sized job-information structure.
-    if unsafe {
-        SetInformationJobObject(
-            job.as_raw_handle(),
-            JobObjectExtendedLimitInformation,
-            (&limits as *const JOBOBJECT_EXTENDED_LIMIT_INFORMATION).cast(),
-            std::mem::size_of_val(&limits) as u32,
-        )
-    } == 0
-    {
-        return Err(os_error("cannot configure job"));
-    }
-    Ok(job)
-}
-
 fn spawn(
     command: &Command,
     root: &Path,
@@ -254,28 +227,11 @@ fn spawn(
 }
 
 fn active_processes(job: &OwnedHandle) -> Result<u32, String> {
-    let mut info = JOBOBJECT_BASIC_ACCOUNTING_INFORMATION::default();
-    // SAFETY: job is live and info is a correctly sized writable buffer.
-    if unsafe {
-        QueryInformationJobObject(
-            job.as_raw_handle(),
-            JobObjectBasicAccountingInformation,
-            (&mut info as *mut JOBOBJECT_BASIC_ACCOUNTING_INFORMATION).cast(),
-            std::mem::size_of_val(&info) as u32,
-            std::ptr::null_mut(),
-        )
-    } == 0
-    {
-        return Err(os_error("cannot query job"));
-    }
-    Ok(info.ActiveProcesses)
+    heron_process::job::active_processes(job).map_err(|error| io_error("cannot query job", error))
 }
 
 fn cleanup(job: &OwnedHandle) -> Result<(), String> {
-    // SAFETY: job is a live job handle with terminate access.
-    if unsafe { TerminateJobObject(job.as_raw_handle(), 1) } == 0 {
-        return Err(os_error("cannot terminate job"));
-    }
+    heron_process::job::terminate(job).map_err(|error| io_error("cannot terminate job", error))?;
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
         if active_processes(job)? == 0 {
@@ -294,7 +250,7 @@ pub(super) fn run(
     stdout: File,
     stderr: File,
 ) -> Result<RunOutcome, String> {
-    let job = job()?;
+    let job = heron_process::job::create().map_err(|error| io_error("cannot create job", error))?;
     if request.cancel.load(Ordering::Relaxed) {
         return Ok(outcome(RunStatus::Canceled, None));
     }

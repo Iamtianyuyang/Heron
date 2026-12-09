@@ -528,6 +528,28 @@ impl AppState {
                 .lock()
                 .map(|active| active.is_some())
                 .unwrap_or(true)
+            || self.has_active_agents()
+    }
+
+    pub fn has_active_agents(&self) -> bool {
+        self.agent_cancel
+            .lock()
+            .map(|active| active.is_some())
+            .unwrap_or(true)
+    }
+
+    /// Ask the active Agent session to cancel. The session guard clears the
+    /// slot after its process-tree cleanup returns.
+    fn request_agent_cancel(&self) -> Result<(), String> {
+        let cancel = self
+            .agent_cancel
+            .lock()
+            .map_err(|_| "Agent 取消状态锁已损坏".to_string())?
+            .clone();
+        if let Some(cancel) = cancel {
+            cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+        Ok(())
     }
 
     pub(crate) fn try_begin_project_run(&self, run_id: &str, root: PathBuf) -> Result<(), String> {
@@ -599,7 +621,7 @@ impl AppState {
         if cancel {
             self.cancel_all_and_wait(timeout)?;
         } else if self.runs_unsettled() {
-            return Err("实验仍在运行，请等待结束或取消后再退出".to_string());
+            return Err("实验或 Agent 仍在运行，请等待结束或取消后再退出".to_string());
         }
         let _transition = self
             .project_transition
@@ -621,11 +643,13 @@ impl AppState {
                 flag.store(true, Ordering::Relaxed);
             }
         }
+        self.request_agent_cancel()?;
         while self.runs_unsettled() {
             let remaining = deadline.saturating_duration_since(Instant::now());
             if remaining.is_zero() {
                 return Err(
-                    "等待实验清理超时。清理尚未确认，Heron 将保持运行并保留项目锁。".to_string(),
+                    "等待实验或 Agent 清理超时。清理尚未确认，Heron 将保持运行并保留项目锁。"
+                        .to_string(),
                 );
             }
             std::thread::sleep(remaining.min(Duration::from_millis(50)));
@@ -1005,6 +1029,41 @@ mod tests {
         let project = temp.join(name);
         fs::create_dir_all(&project).unwrap();
         project
+    }
+
+    #[test]
+    fn app_exit_cancels_and_waits_for_agent_cleanup() {
+        let temp = tempfile::tempdir().unwrap();
+        let state = open_state(&temp.path().join("data"));
+        let cancel = Arc::new(AtomicBool::new(false));
+        *state.agent_cancel.lock().unwrap() = Some(cancel.clone());
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                std::thread::sleep(std::time::Duration::from_millis(100));
+                *state.agent_cancel.lock().unwrap() = None;
+            });
+            state
+                .prepare_exit_with(true, std::time::Duration::from_secs(2))
+                .unwrap();
+        });
+        assert!(cancel.load(std::sync::atomic::Ordering::Relaxed));
+        assert!(!state.has_active_agents());
+        assert!(state.exit_ready());
+    }
+
+    #[test]
+    fn app_exit_reports_unconfirmed_agent_cleanup() {
+        let temp = tempfile::tempdir().unwrap();
+        let state = open_state(&temp.path().join("data"));
+        let cancel = Arc::new(AtomicBool::new(false));
+        *state.agent_cancel.lock().unwrap() = Some(cancel.clone());
+        let error = state
+            .prepare_exit_with(true, std::time::Duration::from_millis(50))
+            .unwrap_err();
+        assert!(error.contains("清理超时"));
+        assert!(cancel.load(std::sync::atomic::Ordering::Relaxed));
+        assert!(!state.exit_ready());
+        *state.agent_cancel.lock().unwrap() = None;
     }
 
     #[test]

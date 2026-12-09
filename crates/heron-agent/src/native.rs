@@ -7,6 +7,8 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use heron_process::ContainedChild;
+
 use crate::launch::agent_command;
 use crate::runtime_defs::{LaunchPlan, StreamFormat};
 use crate::session::{SessionOutcome, SessionRequest};
@@ -57,13 +59,11 @@ fn run_blocking(
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    let mut child = command
-        .spawn()
-        .map_err(|error| format!("无法启动 Agent: {error}"))?;
+    let mut child =
+        ContainedChild::spawn(&mut command).map_err(|error| format!("无法启动 Agent: {error}"))?;
 
     let mut stdin = child
-        .stdin
-        .take()
+        .take_stdin()
         .ok_or_else(|| "无法写入 Agent 标准输入".to_string())?;
     let prompt = request.prompt.clone();
     let writer = thread::spawn(move || {
@@ -76,8 +76,7 @@ fn run_blocking(
     let runtime = request.runtime;
     let stream = runtime.def().stream;
     let stdout = child
-        .stdout
-        .take()
+        .take_stdout()
         .ok_or_else(|| "无法读取 Agent 标准输出".to_string())?;
     let reader = thread::spawn(move || {
         let reader = BufReader::new(stdout);
@@ -99,8 +98,7 @@ fn run_blocking(
     });
 
     let mut stderr_pipe = child
-        .stderr
-        .take()
+        .take_stderr()
         .ok_or_else(|| "无法读取 Agent 标准错误".to_string())?;
     let stderr_handle = thread::spawn(move || {
         let mut bytes = Vec::new();
@@ -111,32 +109,35 @@ fn run_blocking(
     let deadline = Instant::now() + Duration::from_secs(request.timeout_secs.max(1));
     let mut cancelled = false;
     let mut timed_out = false;
-    let exit_code = loop {
+    let (exit_code, cleanup_error) = loop {
         if cancel.load(Ordering::Relaxed) {
             cancelled = true;
-            let _ = child.kill();
-            let _ = child.wait();
-            break None;
+            break (None, child.terminate().err());
         }
         if let Some(status) = child.try_wait().map_err(|error| error.to_string())? {
-            break status.code();
+            break (status.code(), child.cleanup_after_exit().err());
         }
         if Instant::now() >= deadline {
-            // shortcut: killing the CLI does not end tools it started; add a job object when timeout cleanup must be complete.
             timed_out = true;
-            let _ = child.kill();
-            let _ = child.wait();
-            break None;
+            break (None, child.terminate().err());
         }
         thread::sleep(Duration::from_millis(50));
     };
+    if cleanup_error.is_some() {
+        // Closing the containment is the last-resort kill-on-close path. It
+        // also closes descendant-held pipes so these joins cannot wait forever.
+        drop(child);
+    }
     let _ = writer.join();
     let _ = reader.join();
     let stderr = stderr_handle.join().unwrap_or_default();
 
     if timed_out {
+        let detail = cleanup_error
+            .map(|error| format!("；进程树清理未确认: {error}"))
+            .unwrap_or_default();
         return Err(format!(
-            "{} 会话超过 {} 秒",
+            "{} 会话超过 {} 秒{detail}",
             definition.name, request.timeout_secs
         ));
     }
@@ -146,7 +147,15 @@ fn run_blocking(
         .clone();
     if cancelled {
         state.stop_reason = Some("Cancelled".to_string());
+        if let Some(error) = cleanup_error {
+            let notice = format!("Agent 进程树清理未确认: {error}");
+            state.notices.push(notice.clone());
+            on_event("notice", &notice);
+        }
         return Ok(outcome(state));
+    }
+    if let Some(error) = cleanup_error {
+        return Err(format!("Agent 进程树清理未确认: {error}"));
     }
     if let Some(failure) = state.failure.take() {
         return Err(format!("{} 会话失败: {failure}", definition.name));
@@ -527,9 +536,134 @@ fn tail(value: &str, limit: usize) -> String {
 mod tests {
     use super::*;
     use std::path::PathBuf;
+    use std::process::Command;
 
     fn state() -> Arc<Mutex<CodexState>> {
         Arc::new(Mutex::new(CodexState::default()))
+    }
+
+    fn python() -> PathBuf {
+        let output = Command::new("uv")
+            .args(["python", "find"])
+            .output()
+            .expect("uv is required for Agent process tests");
+        assert!(output.status.success());
+        PathBuf::from(String::from_utf8(output.stdout).unwrap().trim())
+    }
+
+    fn wait_for_pid(path: &PathBuf) -> u32 {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            if let Ok(text) = std::fs::read_to_string(path) {
+                if let Ok(pid) = text.trim().parse() {
+                    return pid;
+                }
+            }
+            assert!(
+                Instant::now() < deadline,
+                "timed out waiting for descendant pid at {}",
+                path.display()
+            );
+            thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    fn assert_process_gone(pid: u32) {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while process_alive(pid) {
+            assert!(
+                Instant::now() < deadline,
+                "descendant process {pid} survived Agent cleanup"
+            );
+            thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    #[cfg(windows)]
+    fn process_alive(pid: u32) -> bool {
+        use windows_sys::Win32::Foundation::{CloseHandle, STILL_ACTIVE};
+        use windows_sys::Win32::System::Threading::{
+            GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+        };
+
+        // SAFETY: the returned handle is checked and closed below.
+        let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+        if handle.is_null() {
+            return false;
+        }
+        let mut code = 0;
+        // SAFETY: handle is live and code is writable.
+        let ok = unsafe { GetExitCodeProcess(handle, &mut code) };
+        // SAFETY: handle came from OpenProcess and is owned here.
+        unsafe {
+            CloseHandle(handle);
+        }
+        ok != 0 && code == STILL_ACTIVE as u32
+    }
+
+    #[cfg(unix)]
+    fn process_alive(pid: u32) -> bool {
+        // SAFETY: signal 0 only checks existence and permission.
+        unsafe { libc::kill(pid as i32, 0) == 0 }
+    }
+
+    fn descendant_request(temp: &std::path::Path, timeout_secs: u64) -> SessionRequest {
+        let script = temp.join("fake_agent_with_descendant.py");
+        std::fs::write(
+            &script,
+            include_str!("../tests/fixtures/fake_agent_with_descendant.py"),
+        )
+        .unwrap();
+        let pid_file = temp.join("descendant.pid");
+        #[cfg(windows)]
+        let (program, args) = {
+            let launcher = temp.join("fake-agent.cmd");
+            std::fs::write(
+                &launcher,
+                format!(
+                    "@echo off\r\n\"{}\" \"{}\" \"{}\"\r\n",
+                    python().display(),
+                    script.display(),
+                    pid_file.display()
+                ),
+            )
+            .unwrap();
+            (launcher, Vec::new())
+        };
+        #[cfg(not(windows))]
+        let (program, args) = {
+            use std::os::unix::fs::PermissionsExt;
+            // The Codex plan appends its own arguments, so a direct Python
+            // program would treat `exec` as the script path. A launcher that
+            // ignores its arguments mirrors the `.cmd` case on Windows.
+            let launcher = temp.join("fake-agent");
+            std::fs::write(
+                &launcher,
+                format!(
+                    "#!/bin/sh\nexec \"{}\" \"{}\" \"{}\"\n",
+                    python().display(),
+                    script.display(),
+                    pid_file.display()
+                ),
+            )
+            .unwrap();
+            let mut permissions = std::fs::metadata(&launcher).unwrap().permissions();
+            permissions.set_mode(0o755);
+            std::fs::set_permissions(&launcher, permissions).unwrap();
+            (launcher, Vec::new())
+        };
+        SessionRequest {
+            runtime: crate::Runtime::Codex,
+            program,
+            args,
+            cwd: temp.to_path_buf(),
+            prompt: "wait".to_string(),
+            timeout_secs,
+            model: None,
+            reasoning: None,
+            config: Vec::new(),
+            permission: crate::PermissionPolicy::Ask,
+        }
     }
 
     #[test]
@@ -834,5 +968,37 @@ mod tests {
         .unwrap();
         assert_eq!(outcome.text, "OK");
         assert_eq!(outcome.stop_reason.as_deref(), Some("completed"));
+    }
+
+    #[cfg(windows)]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn cancel_kills_a_batch_launcher_and_its_descendant() {
+        let temp = tempfile::tempdir().unwrap();
+        let request = descendant_request(temp.path(), 30);
+        let pid_file = temp.path().join("descendant.pid");
+        let cancel = Arc::new(AtomicBool::new(false));
+        let task = tokio::spawn(run(request, Arc::new(|_, _| {}), cancel.clone()));
+        let pid = wait_for_pid(&pid_file);
+        cancel.store(true, Ordering::Relaxed);
+        let outcome = task.await.unwrap().unwrap();
+        assert_eq!(outcome.stop_reason.as_deref(), Some("Cancelled"));
+        assert_process_gone(pid);
+    }
+
+    #[tokio::test]
+    async fn timeout_kills_the_agent_and_its_descendant() {
+        let temp = tempfile::tempdir().unwrap();
+        let request = descendant_request(temp.path(), 1);
+        let pid_file = temp.path().join("descendant.pid");
+        let result = run(
+            request,
+            Arc::new(|_, _| {}),
+            Arc::new(AtomicBool::new(false)),
+        )
+        .await;
+        let error = result.unwrap_err();
+        assert!(error.contains("超过"), "unexpected Agent result: {error}");
+        let pid = wait_for_pid(&pid_file);
+        assert_process_gone(pid);
     }
 }

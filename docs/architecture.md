@@ -7,11 +7,14 @@ Backend subsystem references are indexed in [subsystems/README.md](subsystems/RE
 ```text
 Frontend (Vue 3 + Dockview) → Tauri commands → src-tauri → heron-agent / heron-index / heron-exec / heron-store → heron-domain
                                                     ↓
-                                              Runner subprocess (Python / executable)
+                                              heron-process
+                                                    ↓
+                                   Runner and Agent subprocesses
 ```
 
 - `heron-domain` defines `plugin.yaml`, project manifests, parameters, Runner I/O, and validation rules; it has no internal crate dependencies.
 - `heron-agent` defines data-driven runtime definitions, the generic session engine, ACP/native/Pi RPC transports, detection, and model discovery.
+- `heron-process` owns the platform process-containment primitive: a Windows Job Object or a Unix process group, with termination and empty-confirmation helpers. `heron-agent` and `heron-exec` share its Job Object operations; neither crate introduces a second Job implementation.
 - `heron-index` parses Python and C/C++/CUDA with tree-sitter; link validation performs static checks only.
 - `heron-exec` launches a single Runner subprocess and manages timeouts, cancellation, and result validation; `heron-store` handles state persistence.
 - `heron-store` maintains SQLite data, plugin revisions (Git or content hashes), artifact hashes, export verification, and project Git state read through git2 without spawning `git`.

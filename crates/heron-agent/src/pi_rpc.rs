@@ -6,6 +6,8 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use heron_process::ContainedChild;
+
 use crate::launch::agent_command;
 use crate::runtime_defs::LaunchPlan;
 use crate::session::{PermissionPolicy, SessionOutcome, SessionRequest};
@@ -106,13 +108,11 @@ fn run_blocking(
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    let mut child = command
-        .spawn()
-        .map_err(|error| format!("无法启动 Pi: {error}"))?;
+    let mut child =
+        ContainedChild::spawn(&mut command).map_err(|error| format!("无法启动 Pi: {error}"))?;
 
     let stdin = child
-        .stdin
-        .take()
+        .take_stdin()
         .ok_or_else(|| "无法写入 Pi 标准输入".to_string())?;
     let writer = Arc::new(Mutex::new(stdin));
     write_command(
@@ -127,8 +127,7 @@ fn run_blocking(
     let state = Arc::new(Mutex::new(RpcState::default()));
     let done = Arc::new(AtomicBool::new(false));
     let stdout = child
-        .stdout
-        .take()
+        .take_stdout()
         .ok_or_else(|| "无法读取 Pi 标准输出".to_string())?;
     let reader_state = state.clone();
     let reader_events = on_event.clone();
@@ -155,8 +154,7 @@ fn run_blocking(
     });
 
     let mut stderr_pipe = child
-        .stderr
-        .take()
+        .take_stderr()
         .ok_or_else(|| "无法读取 Pi 标准错误".to_string())?;
     let stderr_handle = thread::spawn(move || {
         let mut bytes = Vec::new();
@@ -167,6 +165,7 @@ fn run_blocking(
     let deadline = Instant::now() + Duration::from_secs(request.timeout_secs.max(1));
     let mut cancelled = false;
     let mut timed_out = false;
+    let mut cleanup_error = None;
     let mut exit_code = None;
     loop {
         if done.load(Ordering::Relaxed) {
@@ -180,17 +179,18 @@ fn run_blocking(
                 thread::sleep(Duration::from_millis(50));
             }
             if !done.load(Ordering::Relaxed) {
-                let _ = child.kill();
+                cleanup_error = child.terminate().err();
             }
             break;
         }
         if Instant::now() >= deadline {
             timed_out = true;
-            let _ = child.kill();
+            cleanup_error = child.terminate().err();
             break;
         }
         match child.try_wait() {
             Ok(Some(status)) => {
+                cleanup_error = child.cleanup_after_exit().err();
                 exit_code = status.code();
                 break;
             }
@@ -202,25 +202,48 @@ fn run_blocking(
 
     // Closing stdin asks Pi to shut down after the current turn.
     drop(writer);
+    if !timed_out && cleanup_error.is_none() {
+        match child.wait_for_exit(Duration::from_secs(5)) {
+            Ok(Some(_)) => {
+                cleanup_error = child.cleanup_after_exit().err();
+            }
+            Ok(None) => {
+                cleanup_error = child.terminate().err();
+            }
+            Err(error) => cleanup_error = Some(error.to_string()),
+        }
+    }
+    if cleanup_error.is_some() {
+        drop(child);
+    }
     let _ = reader.join();
-    let _ = child.wait();
     drop(extension);
     let stderr = stderr_handle.join().unwrap_or_default();
 
     if timed_out {
-        return Err(format!("Pi 会话超过 {} 秒", request.timeout_secs));
+        let detail = cleanup_error
+            .map(|error| format!("；进程树清理未确认: {error}"))
+            .unwrap_or_default();
+        return Err(format!("Pi 会话超过 {} 秒{detail}", request.timeout_secs));
     }
     let state = state
         .lock()
         .map_err(|_| "会话状态锁已损坏".to_string())?
         .clone();
     if cancelled {
+        let mut notices = state.notices;
+        if let Some(error) = cleanup_error {
+            notices.push(format!("Pi 进程树清理未确认: {error}"));
+        }
         return Ok(SessionOutcome {
             text: state.text,
             stop_reason: Some("Cancelled".to_string()),
-            notices: state.notices,
+            notices,
             changes: state.changes,
         });
+    }
+    if let Some(error) = cleanup_error {
+        return Err(format!("Pi 进程树清理未确认: {error}"));
     }
     if let Some(failure) = state.failure {
         return Err(format!("Pi 会话失败: {failure}"));

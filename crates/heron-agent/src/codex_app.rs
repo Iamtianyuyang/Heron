@@ -7,6 +7,8 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use heron_process::ContainedChild;
+
 use crate::launch::agent_command;
 use crate::runtime_defs::LaunchPlan;
 use crate::session::{SessionOutcome, SessionRequest};
@@ -58,21 +60,17 @@ fn run_blocking(
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    let mut child = command
-        .spawn()
+    let mut child = ContainedChild::spawn(&mut command)
         .map_err(|error| format!("无法启动 Codex app-server: {error}"))?;
 
     let mut stdin = child
-        .stdin
-        .take()
+        .take_stdin()
         .ok_or_else(|| "无法写入 Codex app-server 标准输入".to_string())?;
     let stdout = child
-        .stdout
-        .take()
+        .take_stdout()
         .ok_or_else(|| "无法读取 Codex app-server 标准输出".to_string())?;
     let mut stderr_pipe = child
-        .stderr
-        .take()
+        .take_stderr()
         .ok_or_else(|| "无法读取 Codex app-server 标准错误".to_string())?;
 
     let state = Arc::new(Mutex::new(AppServerState::default()));
@@ -163,26 +161,50 @@ fn run_blocking(
         Ok(outcome(snapshot))
     })();
 
-    let _ = child.kill();
-    let _ = child.wait();
+    let cleanup_error = child.terminate().err();
+    if cleanup_error.is_some() {
+        drop(child);
+    }
     let _ = reader.join();
     let stderr = stderr_handle.join().unwrap_or_default();
 
     match result {
-        Ok(outcome) => Ok(outcome),
+        Ok(mut outcome) => {
+            if let Some(error) = cleanup_error {
+                let notice = format!("Codex app-server 进程树清理未确认: {error}");
+                eprintln!("{notice}");
+                outcome.notices.push(notice);
+            }
+            Ok(outcome)
+        }
         Err(WaitError::Cancelled) => {
             let mut state = state
                 .lock()
                 .map_err(|_| "状态锁已损坏".to_string())?
                 .clone();
             state.stop_reason = Some("Cancelled".to_string());
+            if let Some(error) = cleanup_error {
+                state
+                    .notices
+                    .push(format!("Codex app-server 进程树清理未确认: {error}"));
+            }
             Ok(outcome(state))
         }
-        Err(WaitError::TimedOut) => Err(format!(
-            "Codex app-server 会话超过 {} 秒",
-            request.timeout_secs
-        )),
-        Err(WaitError::Failed(message)) => Err(with_stderr(message, &stderr)),
+        Err(WaitError::TimedOut) => {
+            let detail = cleanup_error
+                .map(|error| format!("；进程树清理未确认: {error}"))
+                .unwrap_or_default();
+            Err(format!(
+                "Codex app-server 会话超过 {} 秒{detail}",
+                request.timeout_secs
+            ))
+        }
+        Err(WaitError::Failed(message)) => {
+            let detail = cleanup_error
+                .map(|error| format!("；进程树清理未确认: {error}"))
+                .unwrap_or_default();
+            Err(with_stderr(format!("{message}{detail}"), &stderr))
+        }
     }
 }
 

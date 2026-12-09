@@ -87,10 +87,10 @@ fn request_window_close(app: &tauri::AppHandle) {
     let app = app.clone();
     window
         .dialog()
-        .message("实验仍在运行。取消实验并确认清理完成后，Heron 会退出。")
+        .message("实验或 Agent 仍在运行。取消并确认清理完成后，Heron 会退出。")
         .title("退出 Heron？")
         .buttons(MessageDialogButtons::OkCancelCustom(
-            "取消实验并退出".into(),
+            "取消并退出".into(),
             "继续运行".into(),
         ))
         .parent(&window)

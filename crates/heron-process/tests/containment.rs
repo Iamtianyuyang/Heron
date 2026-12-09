@@ -1,0 +1,187 @@
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use heron_process::ContainedChild;
+
+const FIXTURE: &str = "HERON_PROCESS_FIXTURE";
+const PID_FILE: &str = "HERON_PROCESS_PID_FILE";
+const RELEASE_FILE: &str = "HERON_PROCESS_RELEASE_FILE";
+const MARKER_FILE: &str = "HERON_PROCESS_MARKER_FILE";
+
+fn wait_for_file(path: &Path) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !path.is_file() {
+        assert!(
+            Instant::now() < deadline,
+            "timed out waiting for {}",
+            path.display()
+        );
+        thread::sleep(Duration::from_millis(20));
+    }
+}
+
+fn descendant_pid(path: &Path) -> u32 {
+    wait_for_file(path);
+    let text = std::fs::read_to_string(path).unwrap();
+    text.trim().parse().unwrap()
+}
+
+fn assert_process_gone(pid: u32) {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while process_alive(pid) {
+        assert!(
+            Instant::now() < deadline,
+            "descendant process {pid} survived containment termination"
+        );
+        thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[cfg(windows)]
+fn process_alive(pid: u32) -> bool {
+    use windows_sys::Win32::Foundation::{CloseHandle, STILL_ACTIVE};
+    use windows_sys::Win32::System::Threading::{
+        GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+    };
+
+    // SAFETY: the returned handle is checked and closed below.
+    let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+    if handle.is_null() {
+        return false;
+    }
+    let mut code = 0;
+    // SAFETY: handle is live and code is writable.
+    let ok = unsafe { GetExitCodeProcess(handle, &mut code) };
+    // SAFETY: handle came from OpenProcess and is owned here.
+    unsafe {
+        CloseHandle(handle);
+    }
+    ok != 0 && code == STILL_ACTIVE as u32
+}
+
+#[cfg(unix)]
+fn process_alive(pid: u32) -> bool {
+    // SAFETY: signal 0 only checks existence and permission.
+    unsafe { libc::kill(pid as i32, 0) == 0 }
+}
+
+#[test]
+#[allow(clippy::zombie_processes)]
+fn fixture_host() {
+    if std::env::var(FIXTURE).as_deref() != Ok("host") {
+        return;
+    }
+    let pid_file = PathBuf::from(std::env::var_os(PID_FILE).expect("pid file"));
+    let release = PathBuf::from(std::env::var_os(RELEASE_FILE).expect("release file"));
+    let marker = PathBuf::from(std::env::var_os(MARKER_FILE).expect("marker file"));
+    let child = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "fixture_descendant", "--nocapture"])
+        .env(FIXTURE, "descendant")
+        .env(RELEASE_FILE, &release)
+        .env(MARKER_FILE, &marker)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("spawn descendant");
+    std::fs::write(pid_file, child.id().to_string()).expect("write descendant pid");
+    thread::sleep(Duration::from_secs(60));
+}
+
+#[test]
+fn fixture_descendant() {
+    if std::env::var(FIXTURE).as_deref() != Ok("descendant") {
+        return;
+    }
+    let release = PathBuf::from(std::env::var_os(RELEASE_FILE).expect("release file"));
+    let marker = PathBuf::from(std::env::var_os(MARKER_FILE).expect("marker file"));
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while !release.is_file() {
+        assert!(Instant::now() < deadline, "descendant was not released");
+        thread::sleep(Duration::from_millis(20));
+    }
+    std::fs::write(marker, "alive").expect("write descendant marker");
+}
+
+fn fixture_environment(command: &mut Command, directory: &Path) {
+    command
+        .env(FIXTURE, "host")
+        .env(PID_FILE, directory.join("descendant.pid"))
+        .env(RELEASE_FILE, directory.join("release"))
+        .env(MARKER_FILE, directory.join("marker"));
+}
+
+#[cfg(unix)]
+#[test]
+fn terminates_a_descendant_created_by_the_agent() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut command = Command::new(std::env::current_exe().unwrap());
+    command
+        .args(["--exact", "fixture_host", "--nocapture"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    fixture_environment(&mut command, temp.path());
+    let mut child = ContainedChild::spawn(&mut command).unwrap();
+    let pid = descendant_pid(&temp.path().join("descendant.pid"));
+    assert!(process_alive(pid));
+    child.terminate().unwrap();
+    assert_process_gone(pid);
+    std::fs::write(temp.path().join("release"), "release").unwrap();
+    thread::sleep(Duration::from_millis(100));
+    assert!(!temp.path().join("marker").exists());
+}
+
+#[cfg(windows)]
+#[test]
+fn terminates_a_descendant_behind_a_batch_launcher() {
+    use std::os::windows::process::CommandExt;
+
+    let temp = tempfile::tempdir().unwrap();
+    let launcher = temp.path().join("fake-agent.cmd");
+    std::fs::write(
+        &launcher,
+        format!(
+            "@echo off\r\n\"{}\" --exact fixture_host --nocapture\r\n",
+            std::env::current_exe().unwrap().display()
+        ),
+    )
+    .unwrap();
+    let mut command = Command::new(std::env::var_os("ComSpec").unwrap_or_else(|| "cmd.exe".into()));
+    command
+        .args(["/d", "/s", "/c"])
+        .raw_arg(format!("\"{}\"", launcher.display()))
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    fixture_environment(&mut command, temp.path());
+    let mut child = ContainedChild::spawn(&mut command).unwrap();
+    let pid = descendant_pid(&temp.path().join("descendant.pid"));
+    child.terminate().unwrap();
+    assert_process_gone(pid);
+}
+
+#[test]
+fn terminates_a_descendant_reached_through_the_timeout_path() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut command = Command::new(std::env::current_exe().unwrap());
+    command
+        .args(["--exact", "fixture_host", "--nocapture"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    fixture_environment(&mut command, temp.path());
+    let mut child = ContainedChild::spawn(&mut command).unwrap();
+    let pid = descendant_pid(&temp.path().join("descendant.pid"));
+    let deadline = Instant::now() + Duration::from_millis(200);
+    while Instant::now() < deadline {
+        if child.try_wait().unwrap().is_some() {
+            panic!("fixture host exited before the timeout");
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+    child.terminate().unwrap();
+    assert_process_gone(pid);
+}
