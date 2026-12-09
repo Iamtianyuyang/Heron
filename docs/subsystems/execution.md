@@ -33,7 +33,7 @@ Validate a plugin run, prepare its inputs and provenance, launch the Runner subp
 5. The worker writes `run.json`, starts the Runner in its root, redirects logs to `stdout.log` and `stderr.log`, and polls for exit. Project runs use the platform containment described above and release their project-run marker only after cleanup is confirmed; legacy plugin runs still kill only the direct process on cancellation or timeout.
 6. After a normal exit, `verify_results` requires `result.json`, validates artifacts against declared outputs, confines artifact paths to the run directory, verifies that each artifact exists, and computes its SHA-256.
 7. The worker stores artifacts only for a successful execution, evaluates `validation.checks`, sets `validation_status` to `passed`, `failed`, or `not_run`, and finishes the run record.
-8. An attached event channel tails `events.jsonl` every 200 ms until the run leaves the cancellation registry.
+8. An attached event channel polls `events.jsonl` every 200 ms. The cursor reads appended bytes, buffers a partial trailing line, and checks sequence continuity as it parses. When the run leaves the cancellation registry, the relay drains the file and accepts a complete final event at EOF. A file that shrinks below the cursor or changes identity is read from byte zero, and the relay forwards only sequences it has yet to deliver. A corrupt line stops the relay after forwarding the valid prefix and reporting an error event.
 
 ## State and contracts
 
@@ -43,6 +43,7 @@ Validate a plugin run, prepare its inputs and provenance, launch the Runner subp
 - The Runner receives `--config <run.json> --output <run_dir>` for Python. Executable runners receive only the declared placeholders. The working directory is the plugin root.
 - `result.json` paths must be relative to the run directory. Artifacts are registered with size and SHA-256; later reads verify both.
 - Inline artifact reads are limited to 20 MiB; exports are verified before being written.
+- Event delivery has no event-count or file-size cap. Replacement detection uses platform file identity where available. An in-place rewrite that fills the previous offset before the next poll can evade the length check.
 
 ## Failure behavior
 

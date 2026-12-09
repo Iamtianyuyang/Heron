@@ -179,11 +179,15 @@ test("valid parameters submit once and real run details reach the UI and feed", 
   let startCalls = 0;
   let finished = false;
   const adapter = fakeAdapter({
-    startRun: () => {
+    startRun: ({ onEvent }) => {
       startCalls += 1;
+      onEvent({ seq: 0, ts: 1, type: "progress", progress: 0, message: null });
       return pending;
     },
     getRun: async () => run(finished ? "succeeded" : "queued"),
+    getEvents: async () => [
+      { seq: 1, ts: 2, type: "progress", progress: 1, message: "done" },
+    ],
   });
   const api = useExperiments(workspace, adapter, { pollIntervalMs: 5 });
 
@@ -230,7 +234,7 @@ test("valid parameters submit once and real run details reach the UI and feed", 
   assert.equal(api.state.metrics[0].name, "loss");
   assert.equal(api.state.stdout, "stdout log");
   assert.equal(api.state.stderr, "stderr log");
-  assert.equal(api.state.events[0].seq, 0);
+  assert.deepEqual(api.state.events.map((event) => event.seq), [0, 1]);
   assert.equal(experimentFeed.status, "succeeded");
   assert.equal(experimentFeed.artifacts.length, 1);
 
