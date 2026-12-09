@@ -613,9 +613,11 @@ with `getDestination`/`getPageIndex` through
 destination is an XYZ target, its top coordinate is converted through the
 page viewport so the reader lands at that line inside the page (clamped to the
 scroll range) instead of the page top, and the page flashes briefly. Bookmarks
-still scroll to the page top. External `http(s)` URLs are handed to the system opener
+still scroll to the page top. External `http(s)` and `mailto:` URLs are handed to the system opener
 through `open_external_url`, which rejects any other scheme and uses
 `xdg-open`, `rundll32 url.dll,FileProtocolHandler`, or `open` per platform.
+Scheme-relative Markdown links (`//host/...`) are normalized to `https:` before
+they reach the opener.
 Damaged annotations are ignored, and a zoom rebuild recreates the hit areas with
 the new scale.
 

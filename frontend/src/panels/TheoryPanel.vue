@@ -91,6 +91,7 @@ import { buildAlignmentMarkdown } from "../lib/alignmentExport";
 import { regionTone } from "../lib/regionColors";
 import {
   codeAssociations,
+  externalHref,
   lineRangeLabel,
   renderDocument,
   type CodeAssociation,
@@ -3032,7 +3033,7 @@ async function openExternalLink(url: string) {
     return;
   }
   try {
-    await open(url);
+    await open(externalHref(url));
   } catch (cause) {
     linkNotice.value = `无法打开链接：${errorMessage(cause)}`;
   }

@@ -206,15 +206,18 @@ pub fn tree(state: &AppState) -> Result<ProjectTree, String> {
 const MAX_SEARCH_LINE: usize = 300;
 const MAX_SEARCH_FILES: usize = 1200;
 
-/// Only plain web links may be handed to the system opener.
+/// Only plain web and mail links may be handed to the system opener.
 pub fn validate_external_url(url: &str) -> Result<&str, String> {
     let trimmed = url.trim();
     if trimmed.is_empty() || trimmed.len() > 2048 {
         return Err("链接为空或过长".to_string());
     }
     let lower = trimmed.to_ascii_lowercase();
-    if !lower.starts_with("http://") && !lower.starts_with("https://") {
-        return Err("只支持 http/https 链接".to_string());
+    if !lower.starts_with("http://")
+        && !lower.starts_with("https://")
+        && !lower.starts_with("mailto:")
+    {
+        return Err("只支持 http/https/mailto 链接".to_string());
     }
     Ok(trimmed)
 }
@@ -651,8 +654,13 @@ mod tests {
     fn validates_external_links() {
         assert!(validate_external_url(" https://example.com/a ").is_ok());
         assert!(validate_external_url("http://example.com").is_ok());
+        assert!(validate_external_url("mailto:author@example.com").is_ok());
+        assert!(validate_external_url("MAILTO:author@example.com?subject=Hi").is_ok());
         assert!(validate_external_url("file:///etc/passwd").is_err());
         assert!(validate_external_url("javascript:alert(1)").is_err());
+        assert!(validate_external_url("ftp://example.com").is_err());
+        // The frontend normalizes scheme-relative links before invoking.
+        assert!(validate_external_url("//example.com").is_err());
         assert!(validate_external_url("").is_err());
         assert!(validate_external_url(&format!("https://e.com/{}", "a".repeat(3000))).is_err());
     }

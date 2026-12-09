@@ -225,6 +225,18 @@ it("opens an external document link through the desktop bridge", async () => {
   expect(bridge.openExternalUrl).toHaveBeenCalledExactlyOnceWith(href);
 });
 
+it.each([
+  ["//example.com/paper", "https://example.com/paper"],
+  ["mailto:author@example.com", "mailto:author@example.com"],
+])("opens %s through the desktop bridge as %s", async (href, target) => {
+  const { wrapper, bridge } = mountPanel();
+  await settle();
+
+  setupOf(wrapper).handleNavigate(classifyLink(href, "theory/a.md", new Set()));
+
+  expect(bridge.openExternalUrl).toHaveBeenCalledExactlyOnceWith(target);
+});
+
 it.each(["missing.md", "javascript:void(0)"])(
   "does not send %s to the desktop opener",
   async (href) => {
