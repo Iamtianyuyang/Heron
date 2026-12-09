@@ -1356,7 +1356,10 @@ sys.stdout.buffer.write(b"A" + "中".encode("utf-8") * 70000)
         let pid_file = temp.path().join("descendant.pid");
         let (program, args) = descendant_launcher(temp.path(), &pid_file);
         let cancel = Arc::new(AtomicBool::new(false));
-        let error = run_capture_blocking(&program, &args, temp.path(), 1, &cancel).unwrap_err();
+        // The launcher writes its descendant pid only after a cold Python
+        // start. The probe must time out after that point, or it kills the
+        // tree before there is a descendant to prove gone.
+        let error = run_capture_blocking(&program, &args, temp.path(), 10, &cancel).unwrap_err();
         assert!(error.message.contains("超过"), "{}", error.message);
         assert!(error.cleanup_confirmed, "{}", error.message);
         assert_process_gone(wait_for_pid(&pid_file));
@@ -1374,7 +1377,10 @@ sys.stdout.buffer.write(b"A" + "中".encode("utf-8") * 70000)
             scope.spawn(move || {
                 // Cancel only after the launcher has written its descendant
                 // pid, so the test observes a live tree being terminated.
-                let deadline = Instant::now() + Duration::from_secs(10);
+                // Match wait_for_pid: readiness is setup, not the behavior
+                // under test, and a cold start under load can take many
+                // seconds.
+                let deadline = Instant::now() + Duration::from_secs(30);
                 while !ready.exists() {
                     assert!(
                         Instant::now() < deadline,
@@ -1402,7 +1408,9 @@ sys.stdout.buffer.write(b"A" + "中".encode("utf-8") * 70000)
         state
             .set_agent(Some(program.display().to_string()), args, None)
             .unwrap();
-        let result = run_with_timeout(&state, None, "wait", 1).unwrap();
+        // As in the model-probe timeout above, this timeout must outlast the
+        // launcher's cold start so the descendant exists before it fires.
+        let result = run_with_timeout(&state, None, "wait", 10).unwrap();
         assert!(result.timed_out);
         assert_process_gone(wait_for_pid(&pid_file));
     }
