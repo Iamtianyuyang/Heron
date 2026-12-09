@@ -11,10 +11,10 @@ $ErrorActionPreference = "Stop"
 Add-Type -AssemblyName UIAutomationClient
 Add-Type -AssemblyName UIAutomationTypes
 Add-Type -AssemblyName System.Drawing
-Add-Type -AssemblyName System.Windows.Forms
 
 Add-Type @"
 using System;
+using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using System.Text;
 public static class HeronWin32 {
@@ -42,17 +42,26 @@ public static class HeronWin32 {
   public static extern bool IsWindowVisible(IntPtr hWnd);
 
   [DllImport("user32.dll")]
-  public static extern bool SetWindowPos(IntPtr hWnd, IntPtr after, int x, int y, int cx, int cy, uint flags);
+  public static extern bool PrintWindow(IntPtr hWnd, IntPtr hdcBlt, uint flags);
 
-  public static readonly IntPtr HWND_TOPMOST = new IntPtr(-1);
-  public static readonly IntPtr HWND_NOTOPMOST = new IntPtr(-2);
-  public const uint SWP_NOSIZE = 0x0001;
-  public const uint SWP_NOMOVE = 0x0002;
-  public const uint SWP_SHOWWINDOW = 0x0040;
-
+  public const uint PW_RENDERFULLCONTENT = 0x0002;
   public delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
 
-  public static IntPtr FindDialog(uint processId, string className) {
+  public static IntPtr[] FindDialogs(uint processId) {
+    var found = new List<IntPtr>();
+    EnumWindows((handle, state) => {
+      uint owner;
+      GetWindowThreadProcessId(handle, out owner);
+      if (owner != processId || !IsWindowVisible(handle)) { return true; }
+      StringBuilder buffer = new StringBuilder(64);
+      GetClassName(handle, buffer, buffer.Capacity);
+      if (buffer.ToString() == "#32770") { found.Add(handle); }
+      return true;
+    }, IntPtr.Zero);
+    return found.ToArray();
+  }
+
+  public static IntPtr FindMainWindow(uint processId) {
     IntPtr found = IntPtr.Zero;
     EnumWindows((handle, state) => {
       uint owner;
@@ -60,7 +69,7 @@ public static class HeronWin32 {
       if (owner != processId || !IsWindowVisible(handle)) { return true; }
       StringBuilder buffer = new StringBuilder(64);
       GetClassName(handle, buffer, buffer.Capacity);
-      if (buffer.ToString() == className) {
+      if (buffer.ToString() == "Tauri Window") {
         found = handle;
         return false;
       }
@@ -81,12 +90,6 @@ function Get-RunnerProcesses {
     }
 }
 
-function Get-TopWindows {
-  return [System.Windows.Automation.AutomationElement]::RootElement.FindAll(
-    [System.Windows.Automation.TreeScope]::Children,
-    [System.Windows.Automation.Condition]::TrueCondition)
-}
-
 function Get-Descendants {
   param($Element)
   return $Element.FindAll(
@@ -104,78 +107,91 @@ function Test-ContainsText {
 
 function Find-CloseDialog {
   param([int] $ProcessId)
-  # Match the app's own top-level window that contains the message. The
-  # TaskDialog title is not exposed as the window Name, and a global title
-  # search could match another running Heron instance.
-  foreach ($window in Get-TopWindows) {
-    if ($window.Current.ProcessId -ne $ProcessId) { continue }
+  # UIA may expose an owned TaskDialog as a descendant of the main window.
+  # Start from native dialog handles so the owner's bounds never match.
+  foreach ($handle in [HeronWin32]::FindDialogs([uint32]$ProcessId)) {
+    $window = [System.Windows.Automation.AutomationElement]::FromHandle($handle)
+    if ([IntPtr]$window.Current.NativeWindowHandle -ne $handle) { continue }
     if (Test-ContainsText -Element $window -Text "仍在运行") { return $window }
   }
   return $null
 }
 
-function Save-ScreenShot {
-  param([string] $Path)
-  $bounds = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
-  $bitmap = New-Object System.Drawing.Bitmap($bounds.Width, $bounds.Height)
-  $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
-  try {
-    $graphics.CopyFromScreen($bounds.X, $bounds.Y, 0, 0, $bitmap.Size)
-    $bitmap.Save($Path, [System.Drawing.Imaging.ImageFormat]::Png)
-  } finally {
-    $graphics.Dispose()
-    $bitmap.Dispose()
+function Test-RenderedDialog {
+  param([System.Drawing.Bitmap] $Bitmap)
+  # Some windows return success without painting. Sample inside the frame.
+  $left = [int]($Bitmap.Width / 8)
+  $top = [int]($Bitmap.Height / 8)
+  $first = $Bitmap.GetPixel($left, $top).ToArgb()
+  for ($y = $top; $y -lt ($Bitmap.Height - $top); $y += 4) {
+    for ($x = $left; $x -lt ($Bitmap.Width - $left); $x += 4) {
+      if ($Bitmap.GetPixel($x, $y).ToArgb() -ne $first) { return $true }
+    }
   }
+  return $false
 }
 
 function Save-DialogShot {
-  param($Dialog, [string] $Path)
+  param($Dialog, [int] $ProcessId, [string] $Path)
+  $window = [IntPtr]$Dialog.Current.NativeWindowHandle
+  $owner = [uint32]0
+  if ([HeronWin32]::GetWindowThreadProcessId($window, [ref]$owner) -eq 0 -or $owner -ne $ProcessId) {
+    throw "The confirmation dialog has no valid window handle for process $ProcessId."
+  }
   $rect = $Dialog.Current.BoundingRectangle
   if ($rect.IsEmpty -or $rect.Width -le 0 -or $rect.Height -le 0) {
-    Save-ScreenShot -Path $Path
-    return
+    throw "The confirmation dialog has no renderable bounds."
   }
-  # Another Heron instance can cover the app. Raise the app window (its owned
-  # dialog stays above it) so CopyFromScreen captures the confirmation, then
-  # restore the normal z-order.
-  $window = [IntPtr]$Dialog.Current.NativeWindowHandle
-  $raised = $false
-  if ($window -ne [IntPtr]::Zero) {
-    $flags = [HeronWin32]::SWP_NOMOVE -bor [HeronWin32]::SWP_NOSIZE -bor [HeronWin32]::SWP_SHOWWINDOW
-    $raised = [bool][HeronWin32]::SetWindowPos($window, [HeronWin32]::HWND_TOPMOST, 0, 0, 0, 0, $flags)
-    Start-Sleep -Milliseconds 300
-  }
-  # The comma operator binds tighter than arithmetic, so compute each bound
-  # before building the rectangle.
-  $left = [int][Math]::Floor($rect.X) - 12
-  $top = [int][Math]::Floor($rect.Y) - 12
-  $width = [int][Math]::Ceiling($rect.Width) + 24
-  $height = [int][Math]::Ceiling($rect.Height) + 24
-  $bounds = [System.Drawing.Rectangle]::new($left, $top, $width, $height)
-  $bitmap = New-Object System.Drawing.Bitmap($bounds.Width, $bounds.Height)
-  $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
+  $bitmap = [System.Drawing.Bitmap]::new(
+    [int][Math]::Ceiling($rect.Width), [int][Math]::Ceiling($rect.Height),
+    [System.Drawing.Imaging.PixelFormat]::Format24bppRgb)
   try {
-    $graphics.CopyFromScreen($bounds.X, $bounds.Y, 0, 0, $bitmap.Size)
-    $bitmap.Save($Path, [System.Drawing.Imaging.ImageFormat]::Png)
-  } finally {
-    $graphics.Dispose()
-    $bitmap.Dispose()
-    if ($raised) {
-      $flags = [HeronWin32]::SWP_NOMOVE -bor [HeronWin32]::SWP_NOSIZE
-      [HeronWin32]::SetWindowPos($window, [HeronWin32]::HWND_NOTOPMOST, 0, 0, 0, 0, $flags) | Out-Null
+    $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
+    try {
+      foreach ($flags in @([HeronWin32]::PW_RENDERFULLCONTENT, 0)) {
+        $graphics.Clear([System.Drawing.Color]::Black)
+        $hdc = $graphics.GetHdc()
+        try {
+          $rendered = [HeronWin32]::PrintWindow($window, $hdc, $flags)
+        } finally {
+          $graphics.ReleaseHdc($hdc)
+        }
+        if ($rendered -and (Test-RenderedDialog -Bitmap $bitmap)) { break }
+        $rendered = $false
+      }
+    } finally {
+      $graphics.Dispose()
     }
+    if (-not $rendered) { throw "PrintWindow could not render the confirmation dialog (failed or blank)." }
+
+    # Publish the PNG only after encoding succeeds; this run owns $Shot.
+    $partial = "$Path.$PID.tmp"
+    try {
+      $bitmap.Save($partial, [System.Drawing.Imaging.ImageFormat]::Png)
+      [System.IO.File]::Move($partial, $Path)
+    } finally {
+      if (Test-Path -LiteralPath $partial) { Remove-Item -LiteralPath $partial }
+    }
+  } finally {
+    $bitmap.Dispose()
   }
 }
 
 $app = Get-Process -Id $AppPid -ErrorAction SilentlyContinue
 if (-not $app) { throw "Heron process $AppPid is not running." }
-$handle = $app.MainWindowHandle
+# MainWindowHandle can name a WebView2 auxiliary window; the close handler is
+# only on the Tauri window.
+$handle = [HeronWin32]::FindMainWindow([uint32]$AppPid)
 if ($handle -eq [IntPtr]::Zero) { throw "Heron process $AppPid has no main window." }
 
 $before = @(Get-RunnerProcesses -Root $ProjectRoot)
 if ($before.Count -eq 0) {
   throw "No active runner process for $ProjectRoot before closing; the scenario did not start a run."
 }
+
+# This run owns the shot path: a failed capture must not leave an older image
+# that reads as this run's evidence.
+if (Test-Path -LiteralPath $Shot) { Remove-Item -LiteralPath $Shot -Force }
 
 [HeronWin32]::PostMessage($handle, [HeronWin32]::WM_CLOSE, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null
 
@@ -186,18 +202,23 @@ while ((Get-Date) -lt $deadline) {
   if ($dialog) { break }
   Start-Sleep -Milliseconds 300
 }
-if (-not $dialog) {
-  Save-ScreenShot -Path $Shot
-  throw "The close confirmation dialog did not appear within $DialogTimeoutSeconds seconds."
-}
-
-$messageSeen = Test-ContainsText -Element $dialog -Text "仍在运行"
+$messageSeen = $dialog -and (Test-ContainsText -Element $dialog -Text "仍在运行")
 if (-not $messageSeen) {
-  Save-ScreenShot -Path $Shot
-  throw "The dialog did not show the unsettled-run message."
+  $reason = if (-not $dialog) {
+    "The close confirmation dialog did not appear within $DialogTimeoutSeconds seconds."
+  } else {
+    "The dialog did not show the unsettled-run message."
+  }
+  @{ captureFailed = $true; captureFailureReason = $reason; shot = $null } | ConvertTo-Json -Compress
+  throw $reason
 }
 
-Save-DialogShot -Dialog $dialog -Path $Shot
+$captureFailureReason = $null
+try {
+  Save-DialogShot -Dialog $dialog -ProcessId $AppPid -Path $Shot
+} catch {
+  $captureFailureReason = $_.Exception.Message
+}
 
 $clickedBy = $null
 $buttonNames = @()
@@ -217,9 +238,6 @@ if (-not $clickedBy) {
   # custom OK button through the TaskDialog message. rfd assigns it ID 1000;
   # the plugin maps that result to the first custom label ("取消并退出").
   $dialogHandle = [IntPtr]$dialog.Current.NativeWindowHandle
-  if ($dialogHandle -eq [IntPtr]::Zero) {
-    $dialogHandle = [HeronWin32]::FindDialog([uint32]$AppPid, "#32770")
-  }
   if ($dialogHandle -eq [IntPtr]::Zero) { throw "The confirmation dialog has no window handle." }
   $unused = [IntPtr]::Zero
   $sent = [HeronWin32]::SendMessageTimeout(
@@ -241,14 +259,16 @@ Start-Sleep -Milliseconds 800
 $after = @(Get-RunnerProcesses -Root $ProjectRoot)
 
 [pscustomobject]@{
-  dialogSeen   = $true
-  messageSeen  = $messageSeen
-  buttons      = $buttonNames
-  clickedBy    = $clickedBy
-  shot         = $Shot
-  exited       = $exited
-  runnerBefore = $before.Count
-  runnerAfter  = $after.Count
+  dialogSeen           = $true
+  messageSeen          = $messageSeen
+  buttons              = $buttonNames
+  clickedBy            = $clickedBy
+  shot                 = if (-not $captureFailureReason) { $Shot } else { $null }
+  captureFailed        = [bool]$captureFailureReason
+  captureFailureReason = $captureFailureReason
+  exited               = $exited
+  runnerBefore         = $before.Count
+  runnerAfter          = $after.Count
 } | ConvertTo-Json -Compress
 
 if (-not $exited) { throw "Heron did not exit within $ExitTimeoutSeconds seconds after confirming the close." }
