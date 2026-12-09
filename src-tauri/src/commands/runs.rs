@@ -966,6 +966,52 @@ validation:
         );
     }
 
+    #[test]
+    fn cleanup_failure_is_persisted_as_a_failed_run() {
+        let (plugins, data) = fixture();
+        let state = AppState::new(
+            data.path().to_path_buf(),
+            plugins.path().to_path_buf(),
+            None,
+        )
+        .unwrap();
+        let run_id = "cleanup-failed";
+        state
+            .db
+            .insert_run(&heron_store::NewRun {
+                id: run_id.into(),
+                plugin_id: "test.exec".into(),
+                plugin_version: "0.0.1".into(),
+                revision: "test".into(),
+                revision_kind: "content_hash".into(),
+                dirty: false,
+                parameters: "{}".into(),
+                input_hash: "hash".into(),
+                environment: "{}".into(),
+                run_dir: data
+                    .path()
+                    .join("runs/cleanup-failed")
+                    .display()
+                    .to_string(),
+                project_root: None,
+                experiment_id: None,
+            })
+            .unwrap();
+        let outcome = RunOutcome {
+            status: RunStatus::Failed("job cleanup unconfirmed: access denied".into()),
+            exit_code: None,
+            metrics: Default::default(),
+            artifacts: Vec::new(),
+            cleanup_confirmed: false,
+        };
+        persist(&state.db, run_id, &[], &outcome).unwrap();
+        let stored = get(&state, run_id).unwrap();
+        assert_eq!(stored.status, "failed");
+        assert!(stored
+            .error
+            .is_some_and(|error| error.contains("cleanup unconfirmed")));
+    }
+
     fn fixture() -> (tempfile::TempDir, tempfile::TempDir) {
         let plugins = tempfile::tempdir().unwrap();
         let plugin = plugins.path().join("test-exec");
@@ -1012,6 +1058,47 @@ validation:
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
         while state.runs_unsettled() {
             assert!(std::time::Instant::now() < deadline, "worker did not exit");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+    }
+
+    fn wait_for_file(path: &Path) {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while !path.exists() {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "missing {}",
+                path.display()
+            );
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+    }
+
+    fn read_pid(path: &Path) -> u32 {
+        fs::read_to_string(path).unwrap().trim().parse().unwrap()
+    }
+
+    #[cfg(windows)]
+    fn pid_alive(pid: u32) -> bool {
+        let output = std::process::Command::new("tasklist")
+            .args(["/FI", &format!("PID eq {pid}"), "/NH"])
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&output.stdout).contains(&pid.to_string())
+    }
+
+    #[cfg(target_os = "linux")]
+    fn pid_alive(pid: u32) -> bool {
+        Path::new("/proc").join(pid.to_string()).exists()
+    }
+
+    fn wait_for_pid_gone(pid: u32, label: &str) {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while pid_alive(pid) {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "{label} {pid} survived cleanup"
+            );
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
     }
@@ -1525,15 +1612,73 @@ validation:
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
         assert!(ready.exists(), "the descendant did not start");
+        let runner_pid = read_pid(&run_dir.join("runner-pid"));
+        let descendant_pid = read_pid(&run_dir.join("descendant-pid"));
+        wait_for_file(&run_dir.join("runner-heartbeat"));
+        wait_for_file(&run_dir.join("descendant-heartbeat"));
+        assert!(pid_alive(runner_pid), "runner {runner_pid} was not alive");
+        assert!(
+            pid_alive(descendant_pid),
+            "descendant {descendant_pid} was not alive"
+        );
+        let runner_heartbeat = fs::read_to_string(run_dir.join("runner-heartbeat")).unwrap();
+        let descendant_heartbeat =
+            fs::read_to_string(run_dir.join("descendant-heartbeat")).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(150));
+        assert_ne!(
+            fs::read_to_string(run_dir.join("runner-heartbeat")).unwrap(),
+            runner_heartbeat,
+            "runner heartbeat did not advance before cancellation"
+        );
+        assert_ne!(
+            fs::read_to_string(run_dir.join("descendant-heartbeat")).unwrap(),
+            descendant_heartbeat,
+            "descendant heartbeat did not advance before cancellation"
+        );
+        println!(
+            "PLUGIN_CLEANUP before run_id={} status={} runner_pid={runner_pid} descendant_pid={descendant_pid} runner_heartbeat={runner_heartbeat:?} descendant_heartbeat={descendant_heartbeat:?}",
+            view.id,
+            get(&state, &view.id).unwrap().status
+        );
         cancel(&state, &view.id).unwrap();
         let finished = wait_for(&state, &view.id);
         assert_eq!(finished.status, "canceled", "{:?}", finished.error);
+        wait_for_worker(&state);
+        wait_for_pid_gone(runner_pid, "runner");
+        wait_for_pid_gone(descendant_pid, "descendant");
+        let stopped_runner = fs::read_to_string(run_dir.join("runner-heartbeat")).unwrap();
+        let stopped_descendant = fs::read_to_string(run_dir.join("descendant-heartbeat")).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        assert_eq!(
+            fs::read_to_string(run_dir.join("runner-heartbeat")).unwrap(),
+            stopped_runner,
+            "runner heartbeat advanced after cancellation"
+        );
+        assert_eq!(
+            fs::read_to_string(run_dir.join("descendant-heartbeat")).unwrap(),
+            stopped_descendant,
+            "descendant heartbeat advanced after cancellation"
+        );
+        assert!(
+            state.cancel.lock().unwrap().get(&view.id).is_none(),
+            "confirmed plugin cleanup must release the cancel registration"
+        );
         std::fs::write(run_dir.join("release-descendant"), "go").unwrap();
         let marker = run_dir.join("descendant-wrote");
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
         while !marker.exists() && std::time::Instant::now() < deadline {
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
+        println!(
+            "PLUGIN_CLEANUP after run_id={} status={} runner_pid={runner_pid} descendant_pid={descendant_pid} runner_gone={} descendant_gone={} runner_heartbeat_stopped={} descendant_heartbeat_stopped={}",
+            view.id,
+            finished.status,
+            !pid_alive(runner_pid),
+            !pid_alive(descendant_pid),
+            stopped_runner == fs::read_to_string(run_dir.join("runner-heartbeat")).unwrap(),
+            stopped_descendant
+                == fs::read_to_string(run_dir.join("descendant-heartbeat")).unwrap()
+        );
         assert!(
             !marker.exists(),
             "the descendant survived cancellation of its plugin run"
