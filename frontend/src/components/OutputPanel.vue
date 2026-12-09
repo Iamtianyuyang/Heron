@@ -75,8 +75,8 @@ const rootEl = ref<HTMLElement | null>(null);
 const logScroll = ref<HTMLElement | null>(null);
 const following = ref(true);
 const dragging = ref(false);
-let copyTimer: ReturnType<typeof setTimeout> | undefined;
-let artifactTimer: ReturnType<typeof setTimeout> | undefined;
+let copyTimer: number | undefined;
+let artifactTimer: number | undefined;
 let dragStartY = 0;
 let dragStartHeight = 0;
 
@@ -143,9 +143,9 @@ function clearLogs() {
 function flashCopy(stateValue: "copied" | "failed") {
   copyState.value = stateValue;
   window.clearTimeout(copyTimer);
-  copyTimer = window.setTimeout(() => {
+  copyTimer = Number(window.setTimeout(() => {
     copyState.value = "idle";
-  }, 1600);
+  }, 1600));
 }
 
 async function copyCurrent() {
@@ -169,9 +169,9 @@ async function copyArtifactPath(item: OutputArtifact) {
     artifactCopy.value = { path: item.path, ok: false };
   }
   window.clearTimeout(artifactTimer);
-  artifactTimer = window.setTimeout(() => {
+  artifactTimer = Number(window.setTimeout(() => {
     artifactCopy.value = null;
-  }, 1600);
+  }, 1600));
 }
 
 function maxHeight(): number {

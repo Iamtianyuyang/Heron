@@ -1,0 +1,9 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "identifier": "dev.heron.desktop.historyaudit",
+  "build": {
+    "devUrl": "http://localhost:1482",
+    "beforeDevCommand": "npm run dev --workspace frontend -- --port 1482 --strictPort"
+  },
+  "bundle": { "active": false }
+}

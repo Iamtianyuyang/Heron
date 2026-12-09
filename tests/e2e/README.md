@@ -16,7 +16,7 @@ Frontend UI changes are verified in the real Tauri window with Playwright. Playw
    CDP_URL=http://127.0.0.1:9224 npm run test:e2e
    ```
 
-The smoke opens the recent project, checks that the runtime selector does not offer the generic `acp` entry, configures OpenCode ACP with a detected OpenCode path, reads its real model list, selects `opencode/deepseek-v4.1-flash`, saves, sends a real message, and requires the reply marker. Set `HERON_E2E_OPENCODE` when detection is unavailable, `HERON_E2E_MODEL` to use a different model, and `HERON_E2E_SHOTS` to a directory to keep a screenshot. The tests must never modify the user's live configuration or project.
+The smoke opens the recent project, checks that the runtime selector lists the generic `acp` entry and the named ACP runtimes, configures OpenCode ACP with a detected OpenCode path, reads its real model list, selects `opencode-go/deepseek-v4-pro`, saves, sends a real message, and requires the reply marker. Set `HERON_E2E_OPENCODE` when detection is unavailable, `HERON_E2E_MODEL` to use a different model, and `HERON_E2E_SHOTS` to a directory to keep a screenshot. The tests must never modify the user's live configuration or project.
 
 To verify Pi file changes, configure a working Pi CLI in the isolated desktop app. Open a disposable project with a `code/` directory. The check creates and edits a test file and verifies the read-only Monaco diff and the applied status.
 
@@ -183,6 +183,8 @@ selects code lines, opens the candidate menu, appends a region outside Heron,
 and requires the first notice to stay visible inside the candidate surface, the
 first write to preserve the external region and leave links empty, and the
 immediate second click to save with the refreshed hash at 1440×900 and 960×640.
+At each viewport, undo must retain the external region and remove the new link,
+and redo must restore the saved registry.
 
 To verify issue #46, use a project whose registry has valid records plus
 warnings. Set `HERON_ISSUE46_PROJECT`, `HERON_ISSUE46_WARNINGS` and
@@ -193,9 +195,19 @@ and a write succeeds.
 
 A plain browser page without Tauri IPC is not valid evidence. Unit, SSR, and jsdom tests supplement this check; they do not replace it.
 
+To verify Monaco's shipped DOMPurify path, open a project with a text file in
+an isolated instance. Run `npm test` for the redirect and production build
+guards, then confirm the real window by attaching over CDP and rendering benign
+Markdown through the live `markdownRenderer.js` module. The sanitizer request
+must import `/node_modules/dompurify/dist/purify.es.mjs`, and the rendered
+result must keep the heading, inline code, and safe link. The `editor.api`
+production chunk must contain `3.5.1` and not `3.4.8`; the build guard fails if
+Monaco's internal import or the vendored copy returns.
+
 To verify that a stale code-menu snapshot cannot overwrite a newer registry,
-open a disposable project with at least two saved theory regions, no links, and
-the theory document plus a code file open in the unified workspace, then run:
+open a disposable project under `tmp/dev/` with at least two saved theory regions,
+no links, and `code/ddpm.py` in a `code/` directory. The scenario opens the code
+file itself when a restored layout does not contain it, then runs:
 
 ```powershell
 $env:HERON_E2E_ISOLATED = '1'
@@ -208,8 +220,7 @@ The scenario selects code, opens 关联理论 / 检索候选, appends a region t
 `theory/links.yaml` outside Heron while the menu still holds its snapshot, and
 then links the selected region. It requires the save to be rejected, the panel
 to refresh with a readable error, and the file to keep the outside region with
-no new link. The disposable project accumulates the appended region, so recreate
-it from `tmp/dev/ddpm-2d` when the run should start clean.
+no new link. The scenario restores the original registry bytes on exit.
 
 To verify selection columns in code anchors (issues #17/#23), start an isolated
 instance on a disposable copy of the DDPM example and run:
@@ -238,3 +249,36 @@ reloading the document, because Vite re-optimizes dependencies and reloads it on
 its own; the post-save reopens wait for a settled document before reloading. A
 wait that never sees the start screen or the workspace fails with the page URL,
 `readyState`, Vite overlay presence, and visible text instead of retrying.
+
+## Isolated desktop launcher
+
+On Windows, `tests/e2e/run-desktop.ps1` seeds a disposable DDPM project under
+`tmp/dev/`, starts the desktop app with `tests/e2e/tauri.audit.conf.json` on Vite
+port 1477 and CDP port 9224, runs one scenario, and stops only the process tree
+it started. Pass `-KeepApp` to leave the window open for inspection.
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File tests/e2e/run-desktop.ps1 -Scenario tests/e2e/external-link.mjs
+```
+
+The external-link scenario serves `http://127.0.0.1:8765/clicked` locally, clicks
+the seeded `external-audit` link in the theory document, and requires the system
+browser, not the WebView, to make the request. The launcher sets
+`HERON_SEED_EXTERNAL_LINK=1` for that scenario; other scenarios seed the same
+project without the extra link.
+
+To verify that closing the window cancels active work, the launcher also accepts
+`tests/e2e/close-active-run.mjs`. It seeds a minimal project whose Python runner
+sleeps for two minutes, resolves a real interpreter (an explicit
+`HERON_E2E_PYTHON`, then `uv python find`, then `python3`/`python` outside
+`WindowsApps`), and passes the app PID to the scenario. The scenario starts the
+run through the Experiments UI, posts `WM_CLOSE`, requires the native
+"退出 Heron？" confirmation with the unsettled-run message, confirms through
+UIA, and then requires the app process to exit, no `runner.py` process for
+that project to remain, the run row to be persisted as `canceled`, and both the
+project lock and pending project-run marker to be released. The dialog
+screenshot is written to `HERON_E2E_SHOTS/close-dialog.png`.
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File tests/e2e/run-desktop.ps1 -Scenario tests/e2e/close-active-run.mjs
+```

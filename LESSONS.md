@@ -11,6 +11,14 @@ This file records corrections that changed how work is done here. Read it before
 
 **Evidence:** On 2026-11-16 the DDPM 2D example was first created under `modules/` with a plugin manifest. The user corrected the model: it is a research example, not a module or plugin. It was moved to `examples/ddpm-2d`.
 
+## A clean dependency audit does not prove the shipped code is clean
+
+**Rule:** When a dependency can vendor or re-export its own copy of a security-sensitive library, verify the installed source and the emitted production chunk, not only `npm audit` or the declared package version. Add a fail-closed build check for the actual module path.
+
+**Why:** Audit tools compare declared package versions. A package can import a private copy from its own source tree, so an override can make the registry tree look fixed while the vulnerable copy still ships in the application bundle.
+
+**Evidence:** On 2026-12-09 the root `overrides` installed `dompurify@3.5.1`, and `npm audit --omit=dev` reported zero vulnerabilities. `monaco-editor@0.56.0` still imported its bundled `dompurify.js` 3.4.8 from `esm/vs/base/browser/domSanitize.js`, and that copy was present in `dist/assets/editor.api-*.js`. `frontend/vite.monacoSanitizer.ts` now redirects that internal import and fails the build if the vendored or duplicate copy returns.
+
 ## Rename a concept at every layer or not at all
 
 **Rule:** When renaming a domain concept, update the type names, command names, field names, database schema (with a migration), environment variables, directory names, manifest filenames, documentation, and tests in the same change. Do not leave a compatibility layer that quietly mixes both names.
@@ -235,6 +243,38 @@ This file records corrections that changed how work is done here. Read it before
 
 **Evidence:** The 2026-12-03 audit found that `tests/e2e/issue9-registry-race.mjs` asserted the conflict message's dimensions at 1440 CSS pixels. At 960 it only took a screenshot. A passing script does not establish that the narrow message met the same requirements.
 
+## Cut byte tails on UTF-8 character boundaries
+
+**Rule:** A helper that keeps the last N bytes of a string or file must move the start forward to a character boundary (or skip leading continuation bytes) before slicing, and read a file from a seeked offset instead of `read_to_string` when only the tail is needed.
+
+**Why:** A byte offset computed from a length can land inside a multibyte character. Slicing then panics, so the command that was only formatting a failure message can crash on a Chinese log or agent error.
+
+**Evidence:** On 2026-12-04 six tail helpers in `heron-agent`, `heron-exec`, and `src-tauri` panicked with `start byte index ... is not a char boundary` on `"中"` fixtures; each now returns a bounded, valid UTF-8 tail, and tests cover the boundary plus a counting reader that proves the file tail is read without consuming the whole file.
+
+## Test the interaction, not only the rendered markup
+
+**Rule:** A frontend interaction test must trigger the event through the control and assert the resulting emitted action, state change, or call. Asserting only generated HTML attributes is a rendering test, not proof that the control works.
+
+**Why:** The renderer can produce the expected `target`, `rel`, and `data-*` attributes while the click handler returns early or the parent drops the event. The markup test stays green and the user-facing action remains broken.
+
+**Evidence:** On 2026-12-04 the Markdown reader rendered external links with `data-doc-kind="external"`, `target="_blank"`, and `rel="noreferrer"`, and the renderer tests passed. `DocReader.vue` returned before `preventDefault()` for that kind, so the click never reached `open_external_url`; the behavior had been shipped since `09f98ed` on 2026-11-17. The fix adds a real click test plus a TheoryPanel routing test.
+
+## Read project Git state through libgit2, never the git CLI
+
+**Rule:** Read a project's Git branch, revision, and dirty state with the `git2` crate (`heron_store::project_git_state`), never by spawning `git` inside the project folder. Keep a marker-writing `core.fsmonitor` fixture in the regression test.
+
+**Why:** `git status` executes the repository's configured `core.fsmonitor` program, so opening an untrusted project archive could run arbitrary code. libgit2 computes status without executing repository-configured programs.
+
+**Evidence:** On 2026-12-04 `src-tauri/src/commands/project.rs` read Git state through `std::process::Command::new("git")`; a `core.fsmonitor` script created a marker during `git status --porcelain --untracked-files=no`. `project_git_state` now uses git2, and the regression test proves the monitor runs under the `git` CLI but not when project state is read.
+
+## Never interpolate an external name into executable code
+
+**Rule:** When a dependency, plugin field, or other external name must be checked by an interpreter or shell, pass it as an argument and use a lookup API; never concatenate it into source text or a command line. Validate the name at the manifest boundary as well.
+
+**Why:** A manifest is data until a command turns it into code. A single `import {dependency}` interpolation executes arbitrary statements from `plugin.yaml`, even when the current UI does not expose the command.
+
+**Evidence:** On 2026-12-04 `check_python_env` built `format!("import {dependency}")` from an unvalidated `runner.dependencies` entry. The fix validates top-level import names in `PluginManifest` and uses `importlib.util.find_spec(sys.argv[1])` with the name passed as an argument; a marker-path payload test proves it is not executed.
+
 ## A global dialog must not depend on an optional panel
 
 **Rule:** Mount global dialogs and their state ownership at the workspace root, not inside a dock panel that can be hidden. Opening or closing a global dialog must never change dock visibility or side widths.
@@ -250,3 +290,27 @@ This file records corrections that changed how work is done here. Read it before
 **Why:** Monaco can include or omit the line break at the end of a selection, so "the text ends with `\n`" does not identify a selection that stopped at the next line's column 1; a deliberately selected blank last line fails the same test. Without columns, a selection that ends part way through a line can never equal the whole line, and the unique-substring fallback then reports a false 已移动.
 
 **Evidence:** Issues #17/#23. A 21:1–24:1 selection was stored as `start: 21`/`end: 24` with a 3-line snippet, and a 211:1–214:20 selection stored a prefix snippet that whole-line comparison could not match; both showed 已移动 right after saving. The 2026-12-04 Windows desktop run stored 21–23 and 211–214 with `start_column`/`end_column`, stayed exact after a project reload at 1440 and 960, and `tests/e2e/anchor-columns.mjs` keeps the check.
+
+## Keep a bounded shutdown wait off the desktop main thread
+
+**Rule:** A Tauri command or event-loop handler that can wait must not wait on the desktop main thread. Make the command async and dispatch the wait through `tauri::async_runtime::spawn_blocking`, and decide shutdown in `RunEvent::ExitRequested` with `prevent_exit`, because `RunEvent::Exit` cannot be prevented and runs on the main thread.
+
+**Why:** A synchronous command runs inline on the main thread, so a 15-second cancellation wait stops WebView repaints and can make Windows report the window as unresponsive. Running the same wait in `RunEvent::Exit` freezes the window at the one moment the process cannot stay alive; only `ExitRequested` can hold the exit until cleanup is confirmed.
+
+**Evidence:** Issue #18. Both `confirm_close` and `RunEvent::Exit` called `cancel_all_and_wait` on the main thread. The fix moves both waits to a blocking worker and tests that a timeout leaves the project lock held.
+
+## Assert the reported cleanup result, not only that the process vanished
+
+**Rule:** A test for process cleanup must assert what the application reports to the user (no cleanup warning) as well as that the process is gone. A process can disappear because the runtime reaps it on drop after the code under test already returned.
+
+**Why:** `async-process` on Linux reaps a killed unawaited child when the `Child` is dropped or registered with the global reaper. A disappearance check can therefore pass without proving that the cleanup path itself confirmed containment. If the handle is later kept alive or moved, the test stays green and users start seeing cleanup warnings.
+
+**Evidence:** On 2026-12-09 the Unix ACP regression test `reaps_the_direct_acp_child_after_terminate` passed without the fix because `run_prompt` dropped the child after returning and the reaper collected it. Strengthening the assertion to require `outcome.notices.is_empty()` failed on the unfixed code with `ACP 适配器进程树清理未确认: contained process tree is still active` (5.10s) and passed with the fix (0.15s).
+
+## Wait for the target view before clicking a control shared by both screens
+
+**Rule:** In a desktop E2E scenario, after opening a project, wait for the workspace root element before clicking a control that also exists on the start screen. Do not assume a click on a shared AppBar control lands in the view the previous action is switching to. When the next click depends on asynchronous state (a reload, a catalog refresh), wait for that state to settle instead of for a nearby text or element that appears earlier.
+
+**Why:** The start screen and the workspace share the AppBar. A click issued right after a recent-project click can resolve against the start screen's AppBar before the workspace mounts; the click then has no panel or state to act on and is silently lost. The failure surfaces later as a missing element or warning, which looks like a product bug. Likewise, a control can be visible and correctly labelled while disabled by a background reload, so a click that follows only the visible text times out.
+
+**Evidence:** On 2026-12-09 `tests/e2e/history-audit.mjs` timed out twice waiting for `.agent-history-warning`. The Agent toggle exists in the start screen's AppBar; the click ran before the workspace view was non-null, so the panel never opened and the corrupt history was backed up only when the workspace mounted later. Waiting for `.unified-workspace` after `recent.click()` fixed the scenario with no product change. On the same day `tests/e2e/agent-smoke.mjs` clicked 保存 right after the 已选择 text appeared, while choosing a model was still reloading the ACP catalog; OpenCode's `session/new` takes 12-35 s, the button stayed disabled, and the click timed out. The scenario now waits for the refresh control to leave its loading state before saving.

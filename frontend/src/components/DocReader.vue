@@ -74,9 +74,6 @@ function onClick(event: MouseEvent) {
     return;
   }
   const kind = rawKind as DocLinkKind;
-  if (kind === "external") {
-    return;
-  }
   event.preventDefault();
   emit("navigate", {
     href: anchor.getAttribute("href") ?? "",

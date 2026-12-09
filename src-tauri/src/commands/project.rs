@@ -4,6 +4,7 @@ use std::path::{Component, Path, PathBuf};
 
 use base64::Engine;
 use heron_domain::project::{parse_project_manifest, PROJECT_DIRS};
+use heron_store::project_git_state;
 
 use crate::state::{display_path, AppState};
 
@@ -205,15 +206,18 @@ pub fn tree(state: &AppState) -> Result<ProjectTree, String> {
 const MAX_SEARCH_LINE: usize = 300;
 const MAX_SEARCH_FILES: usize = 1200;
 
-/// Only plain web links may be handed to the system opener.
+/// Only plain web and mail links may be handed to the system opener.
 pub fn validate_external_url(url: &str) -> Result<&str, String> {
     let trimmed = url.trim();
     if trimmed.is_empty() || trimmed.len() > 2048 {
         return Err("链接为空或过长".to_string());
     }
     let lower = trimmed.to_ascii_lowercase();
-    if !lower.starts_with("http://") && !lower.starts_with("https://") {
-        return Err("只支持 http/https 链接".to_string());
+    if !lower.starts_with("http://")
+        && !lower.starts_with("https://")
+        && !lower.starts_with("mailto:")
+    {
+        return Err("只支持 http/https/mailto 链接".to_string());
     }
     Ok(trimmed)
 }
@@ -451,7 +455,10 @@ fn view_for(root: &Path) -> Result<ProjectView, String> {
         .filter(|name| !root.join(name).is_dir())
         .map(|name| name.to_string())
         .collect();
-    let (branch, revision, dirty) = git_state(root);
+    let (branch, revision, dirty) = match project_git_state(root) {
+        Some(git) => (git.branch, git.revision, git.dirty),
+        None => (None, None, false),
+    };
     Ok(ProjectView {
         name: manifest.name.trim().to_string(),
         description: manifest
@@ -566,37 +573,6 @@ fn contains_source_file(dir: &Path, depth: usize) -> bool {
     false
 }
 
-fn git_state(root: &Path) -> (Option<String>, Option<String>, bool) {
-    let Some(top) = git(root, &["rev-parse", "--show-toplevel"]) else {
-        return (None, None, false);
-    };
-    let Ok(top) = PathBuf::from(top).canonicalize() else {
-        return (None, None, false);
-    };
-    if top != root {
-        // A nested project inside another repository is not committed separately.
-        return (None, None, false);
-    }
-    let branch = git(root, &["rev-parse", "--abbrev-ref", "HEAD"]).filter(|name| name != "HEAD");
-    let revision = git(root, &["rev-parse", "--short", "HEAD"]);
-    let dirty = git(root, &["status", "--porcelain", "--untracked-files=no"])
-        .is_some_and(|status| !status.is_empty());
-    (branch, revision, dirty)
-}
-
-fn git(root: &Path, args: &[&str]) -> Option<String> {
-    let output = std::process::Command::new("git")
-        .arg("-C")
-        .arg(root)
-        .args(args)
-        .output()
-        .ok()?;
-    if !output.status.success() {
-        return None;
-    }
-    Some(String::from_utf8_lossy(&output.stdout).trim().to_string())
-}
-
 fn walk(
     root: &Path,
     dir: &Path,
@@ -678,8 +654,13 @@ mod tests {
     fn validates_external_links() {
         assert!(validate_external_url(" https://example.com/a ").is_ok());
         assert!(validate_external_url("http://example.com").is_ok());
+        assert!(validate_external_url("mailto:author@example.com").is_ok());
+        assert!(validate_external_url("MAILTO:author@example.com?subject=Hi").is_ok());
         assert!(validate_external_url("file:///etc/passwd").is_err());
         assert!(validate_external_url("javascript:alert(1)").is_err());
+        assert!(validate_external_url("ftp://example.com").is_err());
+        // The frontend normalizes scheme-relative links before invoking.
+        assert!(validate_external_url("//example.com").is_err());
         assert!(validate_external_url("").is_err());
         assert!(validate_external_url(&format!("https://e.com/{}", "a".repeat(3000))).is_err());
     }
@@ -720,6 +701,27 @@ mod tests {
 
     fn canonical_text(root: &Path) -> String {
         display_path(&root.canonicalize().unwrap())
+    }
+
+    #[cfg(windows)]
+    fn fsmonitor_script(directory: &Path, marker: &Path) -> PathBuf {
+        let script = directory.join("fsmonitor.cmd");
+        let marker = marker.to_string_lossy().replace('\\', "/");
+        fs::write(&script, format!("@echo off\r\necho ran > \"{marker}\"\r\n")).unwrap();
+        script
+    }
+
+    #[cfg(not(windows))]
+    fn fsmonitor_script(directory: &Path, marker: &Path) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        let script = directory.join("fsmonitor.sh");
+        fs::write(
+            &script,
+            format!("#!/bin/sh\necho ran > \"{}\"\n", marker.display()),
+        )
+        .unwrap();
+        fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+        script
     }
 
     #[test]
@@ -875,11 +877,21 @@ mod tests {
         run(&["config", "user.name", "Test"]);
         run(&["add", "project.yaml", "code", "theory", "papers"]);
         run(&["commit", "-m", "init"]);
+        let marker = temp.path().join("fsmonitor-ran");
+        let script = fsmonitor_script(temp.path(), &marker);
+        let hook = script.to_string_lossy().replace('\\', "/");
+        run(&["config", "core.fsmonitor", &hook]);
+        // The fixture must run the monitor under git, or a missing marker
+        // would not prove anything.
+        run(&["status", "--porcelain", "--untracked-files=no"]);
+        assert!(marker.exists(), "fsmonitor fixture did not run under git");
+        fs::remove_file(&marker).unwrap();
         let state = open_state(temp.path());
         let view = open_at(&state, temp.path()).unwrap();
         assert!(view.branch.is_some());
         assert!(view.revision.is_some());
         assert!(!view.dirty);
+        assert!(!marker.exists(), "opening a project ran core.fsmonitor");
     }
 
     #[test]
@@ -1114,6 +1126,7 @@ pub fn apply_agent_change(
         .project_transition
         .lock()
         .map_err(|_| "project transition lock poisoned".to_string())?;
+    state.ensure_open_for_work()?;
     let root = require_root(state)?;
     if display_path(&root) != project_root {
         return Err("项目已切换，Agent 修改未应用".to_string());

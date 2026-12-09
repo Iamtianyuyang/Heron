@@ -16,8 +16,10 @@ use agent_client_protocol::v1::schema::{
 };
 use agent_client_protocol::v1::schema::{PermissionOption, PermissionOptionKind};
 use agent_client_protocol::v1::ConnectionTo;
-use agent_client_protocol::{AcpAgent, AcpAgentConfig, Agent, Client};
+use agent_client_protocol::{Agent, ByteStreams, Client};
+use heron_process::Containment;
 
+mod acp_process;
 mod codex_app;
 mod detect;
 mod launch;
@@ -25,6 +27,7 @@ mod native;
 mod pi_rpc;
 mod runtime_defs;
 mod session;
+use acp_process::AcpProcess;
 pub use detect::{detect_local_agents, LocalAgent};
 pub use launch::{agent_command, is_batch_program, resolve_acp_program, resolve_node_shim};
 pub use runtime_defs::{
@@ -33,7 +36,8 @@ pub use runtime_defs::{
     StreamFormat, RUNTIME_DEFS,
 };
 pub use session::{
-    run_session, PermissionPolicy, Runtime, SessionConfigSelection, SessionOutcome, SessionRequest,
+    run_session, PermissionPolicy, Runtime, SessionConfigSelection, SessionFailure, SessionOutcome,
+    SessionRequest,
 };
 
 #[derive(Debug, Clone)]
@@ -115,6 +119,8 @@ pub struct AcpOutcome {
     pub stop_reason: Option<String>,
     pub notices: Vec<String>,
     pub changes: Vec<AcpChange>,
+    /// False when the adapter process tree could not be confirmed gone.
+    pub cleanup_confirmed: bool,
 }
 
 pub type EventCallback = Arc<dyn Fn(&str, &str) + Send + Sync>;
@@ -182,21 +188,43 @@ impl PermissionBroker {
     }
 }
 
+/// Run one ACP prompt.
+///
+/// `retained` receives the process boundary when cleanup could not be
+/// confirmed. The caller must keep it registered so a later close can
+/// re-check the tree; dropping it here would leave the session registered
+/// with no handle that could ever confirm cleanup.
 pub async fn run_prompt(
     request: AcpRequest,
     on_event: EventCallback,
     cancel: Arc<AtomicBool>,
     permissions: PermissionBroker,
-) -> Result<AcpOutcome, String> {
+    retained: &mut Option<Containment>,
+) -> Result<AcpOutcome, SessionFailure> {
     if request.prompt.trim().is_empty() {
-        return Err("提示词不能为空".to_string());
+        return Err(SessionFailure::confirmed("提示词不能为空"));
     }
-    let agent = AcpAgent::new(AcpAgentConfig::new(&request.program).args(request.args.clone()));
+    let mut process = AcpProcess::spawn(&request.program, &request.args, retained).await?;
+    let stdin = match process.take_stdin() {
+        Ok(stdin) => stdin,
+        Err(error) => {
+            return Err(terminate_after_failure(&mut process, error, retained).await);
+        }
+    };
+    let stdout = match process.take_stdout() {
+        Ok(stdout) => stdout,
+        Err(error) => {
+            drop(stdin);
+            return Err(terminate_after_failure(&mut process, error, retained).await);
+        }
+    };
+    let transport = ByteStreams::new(stdin, stdout);
     let text = Arc::new(Mutex::new(String::new()));
     let notices = Arc::new(Mutex::new(Vec::new()));
     let changes = Arc::new(Mutex::new(Vec::<AcpChange>::new()));
     let stop_reason = Arc::new(Mutex::new(None));
 
+    let cleanup_events = on_event.clone();
     let notify_event = on_event.clone();
     let request_event = on_event;
     let permission_events = notify_event.clone();
@@ -341,7 +369,7 @@ pub async fn run_prompt(
             },
             agent_client_protocol::on_receive_request!(),
         )
-        .connect_with(agent, |connection: ConnectionTo<Agent>| async move {
+        .connect_with(transport, |connection: ConnectionTo<Agent>| async move {
             connection
                 .send_request(InitializeRequest::new(ProtocolVersion::V1))
                 .block_task()
@@ -389,25 +417,48 @@ pub async fn run_prompt(
             Ok(())
         });
 
-    tokio::select! {
+    let run_result = tokio::select! {
         result = tokio::time::timeout(Duration::from_secs(request.timeout_secs), run) => {
-            result.map_err(|_| format!("ACP 会话超过 {} 秒", request.timeout_secs))?
-                .map_err(|error| format!("ACP 会话失败: {error}"))?;
+            match result {
+                Err(_) => Err(format!("ACP 会话超过 {} 秒", request.timeout_secs)),
+                Ok(result) => result.map_err(|error| format!("ACP 会话失败: {error}")),
+            }
         }
         _ = async {
             wait_for_cancel(&cancel).await;
             tokio::time::sleep(Duration::from_secs(5)).await;
-        } => return Err("ACP 适配器未及时响应取消请求，会话已断开".to_string()),
+        } => Err("ACP 适配器未及时响应取消请求，会话已断开".to_string()),
+    };
+    let cleanup_error = process.terminate().await.err();
+    let cleanup_confirmed = cleanup_error.is_none();
+    if !cleanup_confirmed {
+        // Keep the boundary re-checkable instead of dropping it with the
+        // process handle; the caller stores it until the tree empties.
+        *retained = process.take_containment();
+    }
+    let stderr = process.stderr();
+    if let Err(message) = run_result {
+        let failure = acp_failure(message, &stderr, cleanup_error);
+        return Err(if cleanup_confirmed {
+            SessionFailure::confirmed(failure)
+        } else {
+            SessionFailure::unconfirmed(failure)
+        });
     }
 
     let text = text_connect
         .lock()
         .map(|value| value.clone())
         .unwrap_or_default();
-    let notices = notices
+    let mut notices = notices
         .lock()
         .map(|value| value.clone())
         .unwrap_or_default();
+    if let Some(error) = cleanup_error {
+        let notice = format!("ACP 适配器进程树清理未确认: {error}");
+        cleanup_events("notice", &notice);
+        notices.push(notice);
+    }
     let stop_reason = stop_reason.lock().ok().and_then(|value| value.clone());
     let changes = changes
         .lock()
@@ -418,6 +469,7 @@ pub async fn run_prompt(
         stop_reason,
         notices,
         changes,
+        cleanup_confirmed,
     })
 }
 
@@ -449,6 +501,25 @@ fn tool_changes(update: &SessionUpdate) -> Vec<AcpChange> {
 async fn wait_for_cancel(cancel: &AtomicBool) {
     while !cancel.load(Ordering::Relaxed) {
         tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+fn acp_failure(message: String, stderr: &str, cleanup: Option<String>) -> String {
+    let stderr = stderr.trim();
+    let message = if stderr.is_empty() {
+        message
+    } else {
+        let count = stderr.chars().count();
+        let tail: String = if count > 4000 {
+            stderr.chars().skip(count - 4000).collect()
+        } else {
+            stderr.to_string()
+        };
+        format!("{message}: {tail}")
+    };
+    match cleanup {
+        Some(error) => format!("{message}; ACP 适配器进程树清理未确认: {error}"),
+        None => message,
     }
 }
 
@@ -722,31 +793,67 @@ async fn apply_config(
 }
 
 pub async fn list_models(request: AcpRequest) -> Result<Vec<AcpModel>, String> {
-    list_catalog(request).await.map(|catalog| {
-        catalog
-            .models
-            .into_iter()
-            .map(|model| AcpModel {
-                id: model.id,
-                name: model.name,
-                current: model.current,
-            })
-            .collect()
-    })
+    list_catalog(request, Arc::new(AtomicBool::new(false)))
+        .await
+        .map(|catalog| {
+            catalog
+                .models
+                .into_iter()
+                .map(|model| AcpModel {
+                    id: model.id,
+                    name: model.name,
+                    current: model.current,
+                })
+                .collect()
+        })
+        .map_err(|failure| failure.message)
 }
 
 /// Open one ACP session and read both the model list and every non-model
 /// configuration option. No prompt is sent. When a model is supplied it is
 /// applied first, so model-dependent options (for example thought levels) are
-/// read for that model.
-pub async fn list_catalog(request: AcpRequest) -> Result<AcpCatalog, String> {
-    let agent = AcpAgent::new(AcpAgentConfig::new(&request.program).args(request.args.clone()));
+/// read for that model. Cancellation terminates the adapter; the error reports
+/// whether its process tree was confirmed gone.
+pub async fn list_catalog(
+    request: AcpRequest,
+    cancel: Arc<AtomicBool>,
+) -> Result<AcpCatalog, SessionFailure> {
+    list_catalog_with_retention(request, cancel, &mut None).await
+}
+
+/// Read the model catalog and, when cleanup is unconfirmed, hand the
+/// containment boundary to the caller through `retained`. A caller with a
+/// close path can then re-check the tree later instead of retaining a probe
+/// with no way to ever confirm it.
+pub async fn list_catalog_with_retention(
+    request: AcpRequest,
+    cancel: Arc<AtomicBool>,
+    retained: &mut Option<Containment>,
+) -> Result<AcpCatalog, SessionFailure> {
+    if cancel.load(Ordering::Relaxed) {
+        return Err(SessionFailure::confirmed("模型列表读取已取消"));
+    }
+    let mut process = AcpProcess::spawn(&request.program, &request.args, retained).await?;
+    let stdin = match process.take_stdin() {
+        Ok(stdin) => stdin,
+        Err(error) => {
+            return Err(terminate_after_failure(&mut process, error, retained).await);
+        }
+    };
+    let stdout = match process.take_stdout() {
+        Ok(stdout) => stdout,
+        Err(error) => {
+            drop(stdin);
+            return Err(terminate_after_failure(&mut process, error, retained).await);
+        }
+    };
+    let transport = ByteStreams::new(stdin, stdout);
     let cwd = request.cwd.clone();
     let catalog = Arc::new(Mutex::new(AcpCatalog::default()));
     let sink = catalog.clone();
     let model = request.model.clone();
     let run = Client.v1().name("heron").connect_with(
-        agent,
+        transport,
         |connection: ConnectionTo<Agent>| async move {
             connection
                 .send_request(InitializeRequest::new(ProtocolVersion::V1))
@@ -766,14 +873,59 @@ pub async fn list_catalog(request: AcpRequest) -> Result<AcpCatalog, String> {
             Ok(())
         },
     );
-    tokio::time::timeout(Duration::from_secs(request.timeout_secs.max(1)), run)
-        .await
-        .map_err(|_| format!("读取模型列表超过 {} 秒", request.timeout_secs))?
-        .map_err(|error| format!("ACP 模型列表失败: {error}"))?;
+    let run_result = tokio::select! {
+        result = tokio::time::timeout(Duration::from_secs(request.timeout_secs.max(1)), run) => {
+            match result {
+                Err(_) => Err(format!("读取模型列表超过 {} 秒", request.timeout_secs)),
+                Ok(result) => result.map_err(|error| format!("ACP 模型列表失败: {error}")),
+            }
+        }
+        _ = wait_for_cancel(&cancel) => Err("模型列表读取已取消".to_string()),
+    };
+    let cleanup_error = process.terminate().await.err();
+    let cleanup_confirmed = cleanup_error.is_none();
+    if !cleanup_confirmed {
+        *retained = process.take_containment();
+    }
+    let stderr = process.stderr();
+    let run_result = match run_result {
+        Ok(()) => match cleanup_error {
+            Some(error) => Err(acp_failure(
+                "ACP 模型列表会话已结束".to_string(),
+                &stderr,
+                Some(error),
+            )),
+            None => Ok(()),
+        },
+        Err(error) => Err(acp_failure(error, &stderr, cleanup_error)),
+    };
+    if let Err(message) = run_result {
+        return Err(if cleanup_confirmed {
+            SessionFailure::confirmed(message)
+        } else {
+            SessionFailure::unconfirmed(message)
+        });
+    }
     Ok(catalog
         .lock()
         .map(|value| value.clone())
         .unwrap_or_default())
+}
+
+/// Terminate an adapter whose pipes could not be taken. The caller keeps the
+/// containment when cleanup is unconfirmed so a close path can retry it.
+async fn terminate_after_failure(
+    process: &mut AcpProcess,
+    message: String,
+    retained: &mut Option<Containment>,
+) -> SessionFailure {
+    match process.terminate().await {
+        Ok(()) => SessionFailure::confirmed(message),
+        Err(error) => {
+            *retained = process.take_containment();
+            SessionFailure::unconfirmed(format!("{message}; ACP 适配器进程树清理未确认: {error}"))
+        }
+    }
 }
 
 #[cfg(test)]
@@ -791,6 +943,76 @@ mod tests {
             .expect("uv is required for ACP tests");
         assert!(output.status.success());
         PathBuf::from(String::from_utf8(output.stdout).unwrap().trim())
+    }
+
+    fn wait_for_pid(path: &Path) -> u32 {
+        // A cold, fully parallel suite can delay the launcher's Python start
+        // past ten seconds; the wait is setup, not the behavior under test.
+        let deadline = std::time::Instant::now() + Duration::from_secs(30);
+        loop {
+            if let Ok(text) = std::fs::read_to_string(path) {
+                if let Ok(pid) = text.trim().parse() {
+                    return pid;
+                }
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "timed out waiting for descendant pid at {}",
+                path.display()
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    fn assert_process_gone(pid: u32) {
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while process_alive(pid) {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "descendant process {pid} survived ACP cleanup"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    #[cfg(unix)]
+    fn assert_process_reaped(pid: u32) {
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while process_alive(pid) {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "ACP direct child {pid} was not reaped"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    #[cfg(windows)]
+    fn process_alive(pid: u32) -> bool {
+        use windows_sys::Win32::Foundation::{CloseHandle, STILL_ACTIVE};
+        use windows_sys::Win32::System::Threading::{
+            GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+        };
+
+        // SAFETY: the returned handle is checked and closed below.
+        let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+        if handle.is_null() {
+            return false;
+        }
+        let mut code = 0;
+        // SAFETY: handle is live and code is writable.
+        let ok = unsafe { GetExitCodeProcess(handle, &mut code) };
+        // SAFETY: handle came from OpenProcess and is owned here.
+        unsafe {
+            CloseHandle(handle);
+        }
+        ok != 0 && code == STILL_ACTIVE as u32
+    }
+
+    #[cfg(unix)]
+    fn process_alive(pid: u32) -> bool {
+        // SAFETY: signal 0 only checks existence and permission.
+        unsafe { libc::kill(pid as i32, 0) == 0 }
     }
 
     #[tokio::test]
@@ -819,11 +1041,130 @@ mod tests {
             }),
             cancel,
             PermissionBroker::default(),
+            &mut None,
         )
         .await
         .unwrap();
         assert_eq!(outcome.stop_reason.as_deref(), Some("Cancelled"));
         assert!(outcome.text.contains("stub reply"));
+    }
+
+    #[tokio::test]
+    async fn cancel_kills_a_descendant_started_by_the_acp_adapter() {
+        let temp = tempfile::tempdir().unwrap();
+        let script = temp.path().join("fake_acp_agent.py");
+        std::fs::write(&script, FAKE).unwrap();
+        let wrapper = temp.path().join("fake_acp_wrapper.py");
+        std::fs::write(
+            &wrapper,
+            r#"
+import os
+import runpy
+import sys
+
+os.environ["FAKE_ACP_DESCENDANT_PID_FILE"] = sys.argv[2]
+sys.argv = [sys.argv[1]]
+runpy.run_path(sys.argv[0], run_name="__main__")
+"#,
+        )
+        .unwrap();
+        let pid_file = temp.path().join("descendant.pid");
+        let cancel = Arc::new(AtomicBool::new(false));
+        let callback_cancel = cancel.clone();
+        let outcome = run_prompt(
+            AcpRequest {
+                program: python(),
+                args: vec![
+                    wrapper.display().to_string(),
+                    script.display().to_string(),
+                    pid_file.display().to_string(),
+                ],
+                cwd: temp.path().to_path_buf(),
+                prompt: "wait for cancel".to_string(),
+                timeout_secs: 15,
+                model: None,
+                reasoning: None,
+                config: Vec::new(),
+                permission: PermissionPolicy::Ask,
+            },
+            Arc::new(move |kind, _| {
+                if kind == "text" {
+                    callback_cancel.store(true, Ordering::Relaxed);
+                }
+            }),
+            cancel,
+            PermissionBroker::default(),
+            &mut None,
+        )
+        .await
+        .unwrap();
+        assert_eq!(outcome.stop_reason.as_deref(), Some("Cancelled"));
+        assert_process_gone(wait_for_pid(&pid_file));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn reaps_the_direct_acp_child_after_terminate() {
+        let temp = tempfile::tempdir().unwrap();
+        let script = temp.path().join("fake_acp_agent.py");
+        std::fs::write(&script, FAKE).unwrap();
+        let wrapper = temp.path().join("fake_acp_wrapper.py");
+        std::fs::write(
+            &wrapper,
+            r#"
+import os
+import pathlib
+import runpy
+import sys
+
+os.environ["FAKE_ACP_DESCENDANT_PID_FILE"] = sys.argv[2]
+pathlib.Path(sys.argv[3]).write_text(str(os.getpid()), encoding="utf-8")
+sys.argv = [sys.argv[1]]
+runpy.run_path(sys.argv[0], run_name="__main__")
+"#,
+        )
+        .unwrap();
+        let descendant_pid_file = temp.path().join("descendant.pid");
+        let direct_pid_file = temp.path().join("direct.pid");
+        let cancel = Arc::new(AtomicBool::new(false));
+        let callback_cancel = cancel.clone();
+        let outcome = run_prompt(
+            AcpRequest {
+                program: python(),
+                args: vec![
+                    wrapper.display().to_string(),
+                    script.display().to_string(),
+                    descendant_pid_file.display().to_string(),
+                    direct_pid_file.display().to_string(),
+                ],
+                cwd: temp.path().to_path_buf(),
+                prompt: "wait for cancel".to_string(),
+                timeout_secs: 15,
+                model: None,
+                reasoning: None,
+                config: Vec::new(),
+                permission: PermissionPolicy::Ask,
+            },
+            Arc::new(move |kind, _| {
+                if kind == "text" {
+                    callback_cancel.store(true, Ordering::Relaxed);
+                }
+            }),
+            cancel,
+            PermissionBroker::default(),
+            &mut None,
+        )
+        .await
+        .unwrap();
+        assert_eq!(outcome.stop_reason.as_deref(), Some("Cancelled"));
+        assert!(
+            outcome.notices.is_empty(),
+            "cleanup was not confirmed: {:?}",
+            outcome.notices
+        );
+        assert!(outcome.cleanup_confirmed);
+        assert_process_gone(wait_for_pid(&descendant_pid_file));
+        assert_process_reaped(wait_for_pid(&direct_pid_file));
     }
 
     #[tokio::test]
@@ -852,9 +1193,10 @@ mod tests {
             }),
             cancel,
             PermissionBroker::default(),
+            &mut None,
         )
         .await;
-        assert!(result.unwrap_err().contains("未及时响应取消请求"));
+        assert!(result.unwrap_err().message.contains("未及时响应取消请求"));
     }
 
     #[tokio::test]
@@ -887,6 +1229,7 @@ mod tests {
             }),
             Arc::new(AtomicBool::new(false)),
             broker,
+            &mut None,
         )
         .await
         .unwrap();
@@ -920,6 +1263,7 @@ mod tests {
             Arc::new(|_, _| {}),
             Arc::new(AtomicBool::new(false)),
             PermissionBroker::with_timeout(Duration::from_millis(200)),
+            &mut None,
         )
         .await
         .unwrap();
@@ -954,6 +1298,7 @@ mod tests {
             }),
             Arc::new(AtomicBool::new(false)),
             PermissionBroker::default(),
+            &mut None,
         )
         .await
         .unwrap();
@@ -993,6 +1338,7 @@ mod tests {
             Arc::new(|_, _| {}),
             Arc::new(AtomicBool::new(false)),
             PermissionBroker::default(),
+            &mut None,
         )
         .await
         .unwrap();
@@ -1100,6 +1446,7 @@ mod tests {
             Arc::new(|_, _| {}),
             Arc::new(AtomicBool::new(false)),
             PermissionBroker::default(),
+            &mut None,
         )
         .await
         .unwrap();
@@ -1133,11 +1480,14 @@ mod tests {
             Arc::new(|_, _| {}),
             Arc::new(AtomicBool::new(false)),
             PermissionBroker::default(),
+            &mut None,
         )
         .await;
         let error = result.unwrap_err();
         assert!(
-            error.contains("配置项 Thought level 不支持取值：high"),
+            error
+                .message
+                .contains("配置项 Thought level 不支持取值：high"),
             "{error}"
         );
     }
@@ -1165,10 +1515,14 @@ mod tests {
             Arc::new(|_, _| {}),
             Arc::new(AtomicBool::new(false)),
             PermissionBroker::default(),
+            &mut None,
         )
         .await;
         let error = result.unwrap_err();
-        assert!(error.contains("该 Agent 不支持配置项：nope"), "{error}");
+        assert!(
+            error.message.contains("该 Agent 不支持配置项：nope"),
+            "{error}"
+        );
     }
 
     #[tokio::test]
@@ -1176,17 +1530,20 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let script = temp.path().join("fake_acp_agent.py");
         std::fs::write(&script, FAKE).unwrap();
-        let catalog = list_catalog(AcpRequest {
-            program: python(),
-            args: vec![script.display().to_string()],
-            cwd: temp.path().to_path_buf(),
-            prompt: String::new(),
-            timeout_secs: 15,
-            model: None,
-            reasoning: None,
-            config: Vec::new(),
-            permission: PermissionPolicy::Ask,
-        })
+        let catalog = list_catalog(
+            AcpRequest {
+                program: python(),
+                args: vec![script.display().to_string()],
+                cwd: temp.path().to_path_buf(),
+                prompt: String::new(),
+                timeout_secs: 15,
+                model: None,
+                reasoning: None,
+                config: Vec::new(),
+                permission: PermissionPolicy::Ask,
+            },
+            Arc::new(AtomicBool::new(false)),
+        )
         .await
         .unwrap();
         assert_eq!(catalog.models.len(), 2);
@@ -1202,6 +1559,65 @@ mod tests {
             .config_options
             .iter()
             .all(|option| option.id != "model"));
+    }
+
+    #[tokio::test]
+    async fn catalog_cancelled_before_start_spawns_nothing() {
+        let temp = tempfile::tempdir().unwrap();
+        let cancel = Arc::new(AtomicBool::new(true));
+        let failure = list_catalog(
+            AcpRequest {
+                program: temp.path().join("missing-agent"),
+                args: Vec::new(),
+                cwd: temp.path().to_path_buf(),
+                prompt: String::new(),
+                timeout_secs: 15,
+                model: None,
+                reasoning: None,
+                config: Vec::new(),
+                permission: PermissionPolicy::Ask,
+            },
+            cancel,
+        )
+        .await
+        .unwrap_err();
+        assert!(failure.message.contains("已取消"), "{}", failure.message);
+        assert!(failure.cleanup_confirmed);
+    }
+
+    #[tokio::test]
+    async fn catalog_cancellation_terminates_the_adapter() {
+        let temp = tempfile::tempdir().unwrap();
+        let script = temp.path().join("sleeping_acp_agent.py");
+        std::fs::write(&script, "import time\ntime.sleep(60)\n").unwrap();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let trigger = cancel.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            trigger.store(true, Ordering::Relaxed);
+        });
+        let failure = list_catalog(
+            AcpRequest {
+                program: python(),
+                args: vec![script.display().to_string()],
+                cwd: temp.path().to_path_buf(),
+                prompt: String::new(),
+                timeout_secs: 15,
+                model: None,
+                reasoning: None,
+                config: Vec::new(),
+                permission: PermissionPolicy::Ask,
+            },
+            cancel,
+        )
+        .await
+        .unwrap_err();
+        assert!(failure.message.contains("已取消"), "{}", failure.message);
+        assert!(
+            failure.cleanup_confirmed,
+            "the cancelled adapter tree must be gone: {}",
+            failure.message
+        );
     }
 
     #[tokio::test]
@@ -1232,6 +1648,7 @@ mod tests {
             }),
             Arc::new(AtomicBool::new(false)),
             PermissionBroker::default(),
+            &mut None,
         )
         .await
         .unwrap();

@@ -144,7 +144,7 @@ async function saveFile(file: TheoryLinksView["file"]) {
   pending.value = true;
   let ok = false;
   try {
-    ok = await saveTheoryRegistry(file, current.projectRoot, current.baseHash);
+    ok = await saveTheoryRegistry(file, current.projectRoot, current.view);
     if (ok) {
       notice.value = "关联已保存，可撤销。";
       return true;

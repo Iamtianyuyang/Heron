@@ -14,7 +14,8 @@ Open and close an existing research project, validate its `project.yaml`, expose
 ## Source of truth
 
 - Manifest schema, fixed directories, and validation: [`parse_project_manifest`](../../crates/heron-domain/src/project.rs).
-- Open, close, tree, file reading, Git summary: [`commands/project.rs`](../../src-tauri/src/commands/project.rs).
+- Open, close, tree, and file reading: [`commands/project.rs`](../../src-tauri/src/commands/project.rs).
+- Project Git summary: [`project_git_state`](../../crates/heron-store/src/lib.rs); it uses git2 and never spawns `git`.
 - Project session, lock record, recent list, and configuration persistence: [`AppState`](../../src-tauri/src/state.rs).
 - Association registry load/save and conflict checks: [`links.rs`](../../src-tauri/src/links.rs); schema and validation: [`heron-domain/links.rs`](../../crates/heron-domain/src/links.rs).
 - Command registration and development example shortcut: [`src-tauri/src/lib.rs`](../../src-tauri/src/lib.rs), [`commands/mod.rs`](../../src-tauri/src/commands/mod.rs).
@@ -30,7 +31,7 @@ Open and close an existing research project, validate its `project.yaml`, expose
 5. `read_project_file` accepts a safe relative path, canonicalizes it inside the project, and rejects escapes, non-files, unsupported extensions, non-UTF-8 content, and files over 2 MiB.
 6. `get_open_project` re-reads the manifest and Git state. If the folder or manifest is no longer valid, the session is closed and the error is returned.
 7. `apply_agent_change` holds the project transition lock across validation and writing, requires the displayed project root to match, checks the proposed old text, and publishes one file only after canonical parent/target checks. Paths with dot-prefixed components, `.heron*`, `.heron.lock`, and `project.yaml` (including case and Windows alias forms) are refused. Existing content equal to the proposed new text is an idempotent success.
-8. `close_project` releases the lock and forgets the session. Application shutdown and `confirm_close` also release it; `AppState` drop releases it as a final guard.
+8. `close_project` releases the lock and forgets the session. Desktop shutdown releases it after active-run cleanup is confirmed. See [Desktop shell](desktop-shell.md).
 
 ## Verification
 
@@ -60,7 +61,7 @@ line through the theory panel's jump path.
 - `project.yaml` holds `schema_version`, `name`, an optional `description`, and an optional `code_roots` list (at most 16 safe relative directories, no duplicates, `code/` when omitted); unknown fields and unsupported schema versions are rejected. A created project starts with `schema_version: "0.1"` and an escaped quoted name.
 - `ProjectView.code_roots` always carries the effective roots. `missing_dirs` keeps reporting the six scaffold directories but stops listing `code/` when the project's roots do not include it.
 - A created project folder must not already exist; the parent must exist. Creation is not transactional beyond removing nothing it did not create: an interrupted creation can leave a partial folder that the user can delete and retry.
-- The Git summary reports branch, short revision, and dirty state only when the project folder is the root of its own repository. A project nested inside another repository reports no revision.
+- The Git summary reports branch, short revision, and dirty state only when the project folder is the root of its own repository. A project nested inside another repository reports no revision. An unborn repository reports its symbolic branch (for example `main`) with no revision. It is read through libgit2 in `heron-store`, so repository-configured programs such as `core.fsmonitor`, which `git status` executes, never run when a project opens. Dirty means tracked modifications, matching `git status --porcelain --untracked-files=no`; untracked files do not make a project dirty.
 - The project lock file is `.heron.lock` in the project root and records machine name, process ID, and start time in Unix seconds.
 - On the same machine, a lock whose process is no longer running is replaced. A lock from another machine or a malformed lock is refused with the holder information; the user must confirm no other Heron is writing before removing it.
 - Run recovery markers live under `<data_dir>/run-markers/`, keyed by a SHA-256 of the canonical root string already stored on the run row (no filesystem canonicalization), so startup and cleanup never depend on project write access and a deleted project root can still be recovered. A project run first persists its `queued` row, then writes and flushes the pending marker. The worker marks the row `running` before it launches a process. This order makes crash recovery unambiguous: a `queued` row never has a live process, while a `running` row with a pending marker may. Confirmed process cleanup writes a `.cleaned` receipt and then removes the pending marker; the receipt closes the crash window between "cleanup confirmed" and "marker removed". On startup and on open, Heron clears a pending marker when the run is `queued`, has no row, or matches a receipt, and blocks a `running` or terminal row without that evidence.
@@ -79,7 +80,8 @@ line through the theory panel's jump path.
 ## Verification
 
 - `cargo test -p heron-domain` covers manifest parsing and rejection.
-- `cargo test -p heron-desktop` covers opening, tree limits, path confinement, text limits, Git state, recent ordering and availability, lock conflict, stale-lock takeover, switching projects, and release on close and drop.
+- `cargo test -p heron-desktop` covers opening, tree limits, path confinement, text limits, Git state, recent ordering and availability, lock conflict, stale-lock takeover, switching projects, and release on close and drop. Its Git state test opens a project with a marker-writing `core.fsmonitor` configured and asserts that opening it does not create the marker.
+- `cargo test -p heron-store` covers tracked versus untracked changes, nested projects, detached and unborn HEAD, bare repositories, and missing folders; its `core.fsmonitor` fixture proves the script runs under the `git` CLI but not through `project_git_state`.
 - Tests use temporary folders and isolated data directories; they do not open the user's live projects.
 
 ## Related

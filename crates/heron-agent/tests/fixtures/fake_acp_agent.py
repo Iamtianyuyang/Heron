@@ -1,4 +1,7 @@
 import json
+import os
+import pathlib
+import subprocess
 import sys
 
 
@@ -15,6 +18,10 @@ def send(payload):
 
 
 def main():
+    descendant_pid_file = os.environ.get("FAKE_ACP_DESCENDANT_PID_FILE")
+    if descendant_pid_file:
+        child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+        pathlib.Path(descendant_pid_file).write_text(str(child.pid), encoding="utf-8")
     session_id = "session-1"
     pending_id = None
     permission_id = None

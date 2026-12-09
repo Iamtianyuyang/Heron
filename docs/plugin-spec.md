@@ -38,6 +38,7 @@ A `file` parameter declares a `format` (file extension). When a user selects a f
 python src/runner.py --config run.json --output <run_dir>
 ```
 
+- `runner.dependencies` lists top-level Python import names such as `numpy`. Each name must match `[A-Za-z_][A-Za-z0-9_]*`. Dotted submodules and pip distribution names that differ from their import names are outside this contract. The environment check looks for each module without importing it.
 - An `executable` uses placeholders in `args`; only `{config}`, `{output}`, and `{plugin_root}` are allowed. The platform spawns it directly, without a shell.
 - `run.json`: `{ "schema_version": "0.1", "parameters": {...} }`. The platform validates parameters against the manifest and fills in defaults.
 - `events.jsonl`: one `{seq, ts, type, progress?, message?}` object per line. `type` is `progress|message|warning|error`, and `seq` increases consecutively from 0.

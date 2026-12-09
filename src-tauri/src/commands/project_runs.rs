@@ -3,6 +3,7 @@ use std::fs;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Receiver};
 use std::sync::Arc;
 
 use sha2::{Digest, Sha256};
@@ -14,8 +15,9 @@ use heron_exec::RunRequest;
 
 use crate::commands::plugins::{parameter_views, ParameterView};
 use crate::commands::runs::{
-    environment_summary, event_view, next_run_id, parameter_json, persist, stage_file_parameters,
-    view, ArtifactView, EventView, InputSelectionView, MetricView, ParamValue, RunView,
+    environment_summary, event_view, next_run_id, parameter_json, persist,
+    record_persistence_failure, spawn_event_relay, stage_file_parameters, view, ArtifactView,
+    EventView, InputSelectionView, MetricView, ParamValue, RunView,
 };
 use crate::state::{ActiveProjectRun, AppState};
 
@@ -210,6 +212,7 @@ pub fn start(
         .project_transition
         .lock()
         .map_err(|_| "project transition lock poisoned".to_string())?;
+    state.ensure_open_for_work()?;
     let loaded = load_experiment(state)?
         .ok_or_else(|| "项目没有 experiments/experiment.yaml 运行配置".to_string())?;
     let parameters = parameters
@@ -308,7 +311,7 @@ pub fn start(
             .get_run(&run_id)?
             .ok_or_else(|| "run record missing".to_string())?;
         let relay_dir = run_dir.clone();
-        spawn_worker(
+        let worker = spawn_worker(
             state,
             loaded.plugin.clone(),
             loaded.root.clone(),
@@ -316,34 +319,7 @@ pub fn start(
             run_dir,
             &new_run.parameters,
         )?;
-        if let Some(channel) = events {
-            let registry = state.cancel.clone();
-            let relay_run = run_id.clone();
-            std::thread::spawn(move || {
-                let mut cursor = 0_u64;
-                loop {
-                    if let Ok(batch) = heron_exec::tail_events(&relay_dir, cursor) {
-                        for event in batch {
-                            cursor = event.seq;
-                            let _ = channel.send(event_view(event));
-                        }
-                    }
-                    let active = registry
-                        .lock()
-                        .map(|registry| registry.contains_key(&relay_run))
-                        .unwrap_or(false);
-                    if !active {
-                        if let Ok(batch) = heron_exec::tail_events(&relay_dir, cursor) {
-                            for event in batch {
-                                let _ = channel.send(event_view(event));
-                            }
-                        }
-                        break;
-                    }
-                    std::thread::sleep(std::time::Duration::from_millis(200));
-                }
-            });
-        }
+        spawn_event_relay(worker, relay_dir, events);
         Ok(view(stored))
     })();
     if let Err(error) = &result {
@@ -415,7 +391,8 @@ fn spawn_worker(
     run_id: String,
     run_dir: PathBuf,
     parameters_json: &str,
-) -> Result<(), String> {
+) -> Result<Receiver<()>, String> {
+    let (relay_lifetime, worker) = mpsc::channel();
     let cancel = Arc::new(AtomicBool::new(false));
     state
         .cancel
@@ -433,6 +410,7 @@ fn spawn_worker(
         serde_json::from_str(parameters_json).unwrap_or_default();
     let worker_run = run_id.clone();
     std::thread::spawn(move || {
+        let _relay_lifetime = relay_lifetime;
         let mut cleanup = WorkerCleanup {
             registry: registry.clone(),
             active: active.clone(),
@@ -471,9 +449,11 @@ fn spawn_worker(
             require_cleanup: true,
         });
         cleanup.confirmed = outcome.cleanup_confirmed;
-        persist(&db, &worker_run, &checks, &outcome);
+        if let Err(error) = persist(&db, &worker_run, &checks, &outcome) {
+            record_persistence_failure(&cleanup.data_dir, &worker_run, &error);
+        }
     });
-    Ok(())
+    Ok(worker)
 }
 
 pub fn get(state: &AppState, run_id: &str) -> Result<RunView, String> {
@@ -568,7 +548,17 @@ fn log_tail(path: &Path) -> Result<String, String> {
         .iter()
         .position(|byte| (byte & 0xc0) != 0x80)
         .unwrap_or(bytes.len());
-    Ok(String::from_utf8_lossy(&bytes[first..]).into_owned())
+    let text = String::from_utf8_lossy(&bytes[first..]);
+    if text.len() <= MAX_LOG_BYTES {
+        return Ok(text.into_owned());
+    }
+    // Invalid bytes expand to U+FFFD; keep the IPC payload within the same
+    // byte budget while preserving the end of the stream.
+    let mut start = text.len() - MAX_LOG_BYTES;
+    while !text.is_char_boundary(start) {
+        start += 1;
+    }
+    Ok(text[start..].to_string())
 }
 
 pub fn log(state: &AppState, run_id: &str, stream: &str) -> Result<String, String> {
@@ -1110,6 +1100,18 @@ validation:
     }
 
     #[test]
+    fn bounds_lossy_decoded_log_tail() {
+        let (_, data) = fixture();
+        let path = data.path().join("binary.log");
+        // 0xff is never valid UTF-8, so each byte decodes to a 3-byte
+        // replacement character and the decoded tail exceeds the byte limit.
+        fs::write(&path, vec![0xff; MAX_LOG_BYTES * 2]).unwrap();
+        let tail = log_tail(&path).unwrap();
+        assert!(tail.len() <= MAX_LOG_BYTES, "{} bytes", tail.len());
+        assert!(tail.chars().all(|character| character == '\u{fffd}'));
+    }
+
+    #[test]
     fn startup_interrupts_project_runs_and_does_not_resume_them() {
         let (projects, data) = fixture();
         let project = projects.path().join("project");
@@ -1155,6 +1157,6 @@ validation:
         let stored = restarted.db.get_run("stale").unwrap().unwrap();
         assert_eq!(stored.status, "interrupted");
         assert_eq!(list(&restarted).unwrap().len(), 1);
-        assert!(!restarted.has_active_runs());
+        assert!(!restarted.runs_unsettled());
     }
 }

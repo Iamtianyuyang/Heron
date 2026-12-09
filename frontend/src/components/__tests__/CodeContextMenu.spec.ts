@@ -6,7 +6,7 @@ import { codeAnchorFromSelection } from "../../lib/codeAnchors";
 import { BridgeKey } from "../../lib/bridge";
 import { AgentSessionKey } from "../../composables/useAgentSession";
 import { WorkspaceKey } from "../../composables/useWorkspace";
-import { THEORY_REGISTRY_SAVE } from "../../lib/theoryRegistrySave";
+import { THEORY_REGISTRY_SAVE, type RegistrySaveRequest } from "../../lib/theoryRegistrySave";
 import type { CodeAnchor, TheoryRegion } from "../../lib/types";
 
 vi.mock("../../lib/codeAnchors", async importOriginal => {
@@ -84,11 +84,11 @@ it("keeps the code selection when starting a new theory selection", async () => 
   wrapper.unmount();
 });
 
-it("freezes the project root and registry hash when the menu opens", async () => {
+it("freezes the project root and registry snapshot when the menu opens", async () => {
   const { wrapper } = setup();
-  const captured: Array<{ baseHash: string | null; projectRoot: string }> = [];
+  const captured: RegistrySaveRequest[] = [];
   const save = vi.fn((event: Event) => {
-    const detail = (event as CustomEvent<{ baseHash: string | null; projectRoot: string; handled: boolean; resolve: (ok: boolean) => void }>).detail;
+    const detail = (event as CustomEvent<RegistrySaveRequest>).detail;
     captured.push(detail);
     detail.handled = true;
     detail.resolve(true);
@@ -101,7 +101,7 @@ it("freezes the project root and registry hash when the menu opens", async () =>
   await wrapper.get(".primary-button").trigger("click");
   await vi.waitFor(() => expect(save).toHaveBeenCalledOnce());
   expect(captured[0].projectRoot).toBe("C:/project");
-  expect(captured[0].baseHash).toBe("hash");
+  expect(captured[0].base).toMatchObject({ hash: "hash", exists: true, file: { links: [{ id: "link-1" }] } });
   window.removeEventListener(THEORY_REGISTRY_SAVE, save);
   wrapper.unmount();
 });
@@ -124,7 +124,7 @@ it("edits the snapshot link after switching files using its project and hash", a
   expect(save).toHaveBeenCalledOnce();
   const detail = (save.mock.calls[0][0] as CustomEvent).detail;
   expect(detail.projectRoot).toBe("C:/project");
-  expect(detail.baseHash).toBe("hash");
+  expect(detail.base.hash).toBe("hash");
   expect(detail.file.links[0]).toMatchObject({ id: "link-1", note: "updated", code: { path: "code/train.py" } });
   window.removeEventListener(THEORY_REGISTRY_SAVE, save);
   wrapper.unmount();
@@ -175,9 +175,9 @@ it("refreshes the open snapshot after a conflict so the same menu retry succeeds
   const external = { ...region, id: "region-external", label: "外部新增区域" };
   const refreshed = { path: "theory/links.yaml", hash: "hash-new", exists: true, warnings: [], file: { ...file, regions: [...file.regions, external] } };
   loadTheoryLinks.mockResolvedValue(refreshed);
-  const saves: Array<{ baseHash: string | null; file: typeof file; handled: boolean; resolve: (ok: boolean) => void }> = [];
+  const saves: RegistrySaveRequest[] = [];
   const save = vi.fn((event: Event) => {
-    const detail = (event as CustomEvent<{ baseHash: string | null; file: typeof file; handled: boolean; resolve: (ok: boolean) => void }>).detail;
+    const detail = (event as CustomEvent<RegistrySaveRequest>).detail;
     saves.push(detail);
     detail.handled = true;
     detail.resolve(saves.length > 1);
@@ -192,10 +192,11 @@ it("refreshes the open snapshot after a conflict so the same menu retry succeeds
   await vi.waitFor(() => expect(loadTheoryLinks).toHaveBeenCalledOnce());
   expect(wrapper.get(".source-theory-candidates .source-context-notice").text()).toContain("外部改动已保留");
   expect(wrapper.text()).toContain("再次确认");
-  expect(saves[0].baseHash).toBe("hash");
+  expect(saves[0].base.hash).toBe("hash");
   await wrapper.get(".manual-region-link button:first-of-type").trigger("click");
   await vi.waitFor(() => expect(saves).toHaveLength(2));
-  expect(saves[1].baseHash).toBe("hash-new");
+  expect(saves[1].base).toMatchObject({ hash: "hash-new" });
+  expect(saves[1].base.file.regions).toContainEqual(external);
   expect(saves[1].file.regions).toContainEqual(external);
   expect(saves[1].file.links).toHaveLength(2);
   await vi.waitFor(() => expect(wrapper.find(".source-theory-candidates").exists()).toBe(false));
@@ -209,9 +210,9 @@ it("shows refreshed link values and requires confirmation after an editor confli
   const refreshedLink = { ...file.links[0], role: "validates" as const, note: "外部修改说明" };
   const refreshed = { path: "theory/links.yaml", hash: "hash-new", exists: true, warnings: [], file: { ...file, links: [refreshedLink] } };
   loadTheoryLinks.mockResolvedValue(refreshed);
-  const saves: Array<{ baseHash: string | null; file: typeof file; handled: boolean; resolve: (ok: boolean) => void }> = [];
+  const saves: RegistrySaveRequest[] = [];
   const save = vi.fn((event: Event) => {
-    const detail = (event as CustomEvent<{ baseHash: string | null; file: typeof file; handled: boolean; resolve: (ok: boolean) => void }>).detail;
+    const detail = (event as CustomEvent<RegistrySaveRequest>).detail;
     saves.push(detail);
     detail.handled = true;
     detail.resolve(saves.length > 1);
