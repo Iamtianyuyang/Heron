@@ -1017,7 +1017,12 @@ mod tests {
     #[tokio::test]
     async fn timeout_kills_the_agent_and_its_descendant() {
         let temp = tempfile::tempdir().unwrap();
-        let request = descendant_request(temp.path(), 1);
+        // crate::tests::wait_for_pid documents the launcher's cold start as a
+        // 30-second bound; the fixture writes its descendant pid only after
+        // the launcher, Python, and the descendant have started, so a shorter
+        // timeout could kill the tree before the pid exists. This test now
+        // runs for the full timeout.
+        let request = descendant_request(temp.path(), 30);
         let pid_file = temp.path().join("descendant.pid");
         let result = run(
             request,
