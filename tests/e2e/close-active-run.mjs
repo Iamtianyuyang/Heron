@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -44,7 +44,8 @@ export default async function run({ page, setViewport, shot }) {
 
   // The confirmation dialog is a native Tauri dialog, so drive it through
   // Win32/UIAutomation rather than the CDP page.
-  const output = execFileSync(
+  const dialogShot = path.join(process.env.HERON_E2E_SHOTS, "close-dialog.png");
+  const { stdout, status, error } = spawnSync(
     "powershell",
     [
       "-NoProfile",
@@ -57,11 +58,16 @@ export default async function run({ page, setViewport, shot }) {
       "-ProjectRoot",
       root,
       "-Shot",
-      path.join(process.env.HERON_E2E_SHOTS, "close-dialog.png"),
+      dialogShot,
     ],
-    { encoding: "utf8", timeout: 180000 },
+    { encoding: "utf8", timeout: 180000, stdio: ["ignore", "pipe", "inherit"] },
   );
-  const result = JSON.parse(output.trim().split(/\r?\n/).filter(Boolean).pop());
+  if (error) throw error;
+  if (status !== 0) {
+    process.stderr.write(stdout);
+    throw new Error(`window-close.ps1 failed (exit ${status})`);
+  }
+  const result = JSON.parse(stdout.trim().split(/\r?\n/).filter(Boolean).pop());
   assert.equal(result.dialogSeen, true);
   assert.equal(result.messageSeen, true);
   assert.ok(
@@ -89,5 +95,16 @@ export default async function run({ page, setViewport, shot }) {
   console.log("close-active-run: native confirmation shown while the run was active");
   console.log(`close-active-run: confirmed via ${result.clickedBy} (UIA buttons: ${result.buttons.join(", ")})`);
   console.log("close-active-run: confirming canceled the runner, persisted canceled status, released the run marker and project lock, and exited");
-  console.log(`close-active-run: dialog screenshot ${result.shot}`);
+  assert.ok(!result.buttons.includes("运行实验"), "the native dialog must not include the workspace's run button");
+  if (result.captureFailed === true) {
+    assert.equal(result.shot, null);
+    assert.ok(result.captureFailureReason, "capture failures must explain why no screenshot was written");
+    assert.ok(!existsSync(dialogShot), "a failed capture must leave no screenshot");
+    console.warn(JSON.stringify({ captureFailed: true, captureFailureReason: result.captureFailureReason }));
+  } else {
+    assert.equal(result.captureFailed, false);
+    assert.equal(result.shot, dialogShot);
+    assert.ok(existsSync(dialogShot), "a successful capture must write the dialog screenshot");
+    console.log(`close-active-run: dialog screenshot ${result.shot}`);
+  }
 }
