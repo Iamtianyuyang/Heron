@@ -1,6 +1,9 @@
 param(
   [string]$Scenario = "tests/e2e/agent-smoke.mjs",
   [ValidateRange(1024, 65535)] [int]$CdpPort = 9224,
+  [ValidateRange(1024, 65535)] [int]$VitePort = 1477,
+  [string]$Config = "tests/e2e/tauri.audit.conf.json",
+  [string]$FaultMode = $env:HERON_E2E_CLOSE_FAULT,
   [switch]$KeepApp
 )
 
@@ -45,7 +48,7 @@ function Test-ProcessDescendsFrom([int]$ChildId, [int]$AncestorId) {
 }
 
 if (Test-PortInUse $CdpPort) { throw "CDP port $CdpPort is already in use." }
-if (Test-PortInUse 1477) { throw "Vite port 1477 is already in use." }
+if (Test-PortInUse $VitePort) { throw "Vite port $VitePort is already in use." }
 
 # $env: values survive an interactive &/dot-source call; clear a previous
 # scenario's selectors so its fixture cannot seed this run.
@@ -54,6 +57,10 @@ Remove-Item Env:HERON_SEED_SCENARIO, Env:HERON_SEED_EXTERNAL_LINK, Env:HERON_ISS
 if ($Scenario -like "*external-link*") { $env:HERON_SEED_EXTERNAL_LINK = "1" }
 if ($Scenario -like "*issue14-formula-identity*") { $env:HERON_SEED_SCENARIO = "issue14" }
 if ($Scenario -like "*close-active-run*") {
+  $env:HERON_SEED_SCENARIO = "close-active-run"
+  $env:HERON_PYTHON = Resolve-Python
+}
+if ($Scenario -like "*close-cleanup-timeout*") {
   $env:HERON_SEED_SCENARIO = "close-active-run"
   $env:HERON_PYTHON = Resolve-Python
 }
@@ -69,6 +76,7 @@ $env:HERON_PLUGINS_DIR = Join-Path $LogDir "data\plugins"
 $env:WEBVIEW2_USER_DATA_FOLDER = Join-Path $LogDir "webview"
 $env:HERON_E2E_ISOLATED = "1"
 $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = "--remote-debugging-port=$CdpPort"
+if ($Scenario -like "*close-*") { $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS += " --force-renderer-accessibility" }
 $env:CDP_URL = "http://127.0.0.1:$CdpPort"
 $env:HERON_E2E_SHOTS = $Shots
 if ($Scenario -like "*issue14-formula-identity*") {
@@ -81,9 +89,17 @@ $OpenCode = Get-Command opencode -All -ErrorAction SilentlyContinue |
   Where-Object { $_.Source -match '\.(exe|cmd)$' } |
   Select-Object -First 1 -ExpandProperty Source
 if ($OpenCode) { $env:HERON_E2E_OPENCODE = $OpenCode }
+if ($Scenario -like "*close-*") { $env:__COMPAT_LAYER = "DPIUNAWARE" }
+
+if ($FaultMode) {
+  $env:HERON_E2E_CLOSE_FAULT = $FaultMode
+} else {
+  Remove-Item Env:HERON_E2E_CLOSE_FAULT -ErrorAction SilentlyContinue
+}
 
 Write-Host "Starting Heron (isolated identifier dev.heron.desktop.e2e, data $($env:HERON_DATA_DIR))..."
-$Command = "npm run tauri dev -- --no-watch --config tests/e2e/tauri.audit.conf.json"
+$Command = "npm run tauri dev -- --no-watch --config $Config"
+if ($FaultMode) { $Command += " --features e2e-faults" }
 $LaunchedAt = Get-Date
 $Process = Start-Process -FilePath "cmd.exe" `
   -ArgumentList @("/c", $Command) `
@@ -116,7 +132,7 @@ try {
     throw "CDP did not become ready at http://127.0.0.1:$CdpPort within 20 minutes. See $Stdout and $Stderr."
   }
 
-  if ($Scenario -like "*close-active-run*") {
+  if ($Scenario -like "*close-*") {
     $App = Get-Process heron-desktop -ErrorAction SilentlyContinue |
       Where-Object { Test-ProcessDescendsFrom $_.Id $Process.Id } |
       Select-Object -First 1
@@ -133,7 +149,9 @@ try {
     }
     if (-not $App) { throw "Cannot find the heron-desktop process for the close scenario." }
     $env:HERON_E2E_APP_PID = "$($App.Id)"
-    Write-Host "Heron app PID $($App.Id) for the close scenario."
+    $env:HERON_WINDOW_PID = "$($App.Id)"
+    $env:HERON_RESIZE_SCRIPT = Join-Path $PSScriptRoot "resize-window.ps1"
+    Write-Host "Heron app PID $($App.Id) for the close scenario (native resize)."
   }
 
   Write-Host "CDP ready. Running $Scenario..."

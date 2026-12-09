@@ -4,6 +4,10 @@ default-run = "heron-desktop"
 version.workspace = true
 edition.workspace = true
 
+[features]
+default = []
+e2e-faults = []
+
 [lib]
 name = "heron_desktop_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]

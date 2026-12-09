@@ -1,4 +1,5 @@
 pub mod agent;
+pub mod close;
 pub mod error;
 pub mod plugins;
 pub mod project;
