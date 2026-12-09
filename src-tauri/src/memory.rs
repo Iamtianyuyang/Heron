@@ -4,13 +4,22 @@
 //! installed binary, reports the local daemon and Pi package, and offers an
 //! explicit start, stop, and install action.
 
-use std::io::{Read, Write};
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::net::TcpStream;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
+
+/// How long `engram --version` and `engram ps` may take before the status
+/// read gives up.
+const STATUS_TIMEOUT: Duration = Duration::from_secs(10);
+/// How long `engram run -d` and `engram stop` may take.
+const LIFECYCLE_TIMEOUT: Duration = Duration::from_secs(30);
+/// `engram setup pi` runs npm and may be slow.
+const SETUP_TIMEOUT: Duration = Duration::from_secs(120);
+const POLL_INTERVAL: Duration = Duration::from_millis(25);
 
 #[derive(Debug, Clone, Serialize, specta::Type)]
 pub struct MemoryStatusView {
@@ -78,9 +87,9 @@ pub fn status(project_root: Option<&Path>) -> MemoryStatusView {
 
 pub fn start(project_root: Option<&Path>) -> Result<MemoryStatusView, String> {
     let binary = require_binary()?;
-    let output = engram_command(&binary)
-        .args(["run", "-d"])
-        .output()
+    let mut command = engram_command(&binary);
+    command.args(["run", "-d"]);
+    let output = bounded_output(&mut command, LIFECYCLE_TIMEOUT)
         .map_err(|error| format!("无法启动 Engram: {error}"))?;
     if !output.status.success() {
         return Err(format!(
@@ -100,9 +109,9 @@ pub fn start(project_root: Option<&Path>) -> Result<MemoryStatusView, String> {
 
 pub fn stop(project_root: Option<&Path>) -> Result<MemoryStatusView, String> {
     let binary = require_binary()?;
-    let output = engram_command(&binary)
-        .arg("stop")
-        .output()
+    let mut command = engram_command(&binary);
+    command.arg("stop");
+    let output = bounded_output(&mut command, LIFECYCLE_TIMEOUT)
         .map_err(|error| format!("无法停止 Engram: {error}"))?;
     if !output.status.success() {
         return Err(format!(
@@ -137,8 +146,7 @@ pub fn install_pi() -> Result<String, String> {
             std::env::join_paths(paths).map_err(|error| error.to_string())?,
         );
     }
-    let output = command
-        .output()
+    let output = bounded_output(&mut command, SETUP_TIMEOUT)
         .map_err(|error| format!("无法运行 engram setup pi: {error}"))?;
     let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
     let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
@@ -188,8 +196,68 @@ fn engram_command(binary: &Path) -> Command {
     command
 }
 
+/// Run a command with a hard deadline, capturing stdout and stderr through
+/// temporary files instead of pipes.
+///
+/// `Command::output` and `wait_with_output` wait until every inherited write
+/// handle closes, so a wedged binary or a daemonized descendant can block the
+/// caller indefinitely even after the direct child exits. Reading a regular
+/// file never waits for another writer, so this helper returns as soon as the
+/// child exits or the deadline passes.
+fn bounded_output(command: &mut Command, timeout: Duration) -> std::io::Result<Output> {
+    let stdout = tempfile::tempfile()?;
+    let stderr = tempfile::tempfile()?;
+    let mut stdout_reader = stdout.try_clone()?;
+    let mut stderr_reader = stderr.try_clone()?;
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::from(stdout))
+        .stderr(Stdio::from(stderr));
+    let mut child = command.spawn()?;
+    let deadline = Instant::now() + timeout;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) => {}
+            Err(error) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(error);
+            }
+        }
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::TimedOut,
+                format!("命令等待超时（{} 秒），已终止进程", timeout.as_secs_f64()),
+            ));
+        }
+        std::thread::sleep(POLL_INTERVAL);
+    };
+    let mut stdout_bytes = Vec::new();
+    stdout_reader.seek(SeekFrom::Start(0))?;
+    let stdout_len = stdout_reader.metadata()?.len();
+    (&mut stdout_reader)
+        .take(stdout_len)
+        .read_to_end(&mut stdout_bytes)?;
+    let mut stderr_bytes = Vec::new();
+    stderr_reader.seek(SeekFrom::Start(0))?;
+    let stderr_len = stderr_reader.metadata()?.len();
+    (&mut stderr_reader)
+        .take(stderr_len)
+        .read_to_end(&mut stderr_bytes)?;
+    Ok(Output {
+        status,
+        stdout: stdout_bytes,
+        stderr: stderr_bytes,
+    })
+}
+
 fn command_text(binary: &Path, args: &[&str]) -> Option<String> {
-    let output = engram_command(binary).args(args).output().ok()?;
+    let mut command = engram_command(binary);
+    command.args(args);
+    let output = bounded_output(&mut command, STATUS_TIMEOUT).ok()?;
     if !output.status.success() {
         return None;
     }
@@ -519,5 +587,116 @@ mod tests {
         );
         std::fs::write(&settings, r#"{"packages":["npm:other"]}"#).unwrap();
         assert_eq!(find_pi_package_in(&settings), None);
+    }
+
+    #[test]
+    fn kills_a_child_that_outlives_the_deadline() {
+        let timeout = Duration::from_millis(400);
+        #[cfg(unix)]
+        let directory = tempfile::tempdir().unwrap();
+        #[cfg(unix)]
+        let pid_file = directory.path().join("child.pid");
+        #[cfg(unix)]
+        let mut command = {
+            let mut command = Command::new("sh");
+            command.args([
+                "-c",
+                "echo $$ > \"$1\"; sleep 30",
+                "sh",
+                pid_file.to_str().unwrap(),
+            ]);
+            command
+        };
+        #[cfg(windows)]
+        let mut command = {
+            let mut command = Command::new("cmd");
+            command.args(["/C", "ping -n 31 127.0.0.1 >NUL"]);
+            command
+        };
+        let started = Instant::now();
+        let error = bounded_output(&mut command, timeout).expect_err("the child must time out");
+        let elapsed = started.elapsed();
+        assert_eq!(error.kind(), std::io::ErrorKind::TimedOut);
+        assert!(
+            error.to_string().contains("0.4"),
+            "timeout detail missing: {error}"
+        );
+        assert!(elapsed < Duration::from_secs(5), "took {elapsed:?}");
+        #[cfg(unix)]
+        {
+            let pid: i32 = std::fs::read_to_string(&pid_file)
+                .expect("the child writes its pid")
+                .trim()
+                .parse()
+                .expect("the pid file holds a number");
+            let alive = unsafe { libc::kill(pid, 0) } == 0;
+            assert!(!alive, "killed child {pid} is still running");
+        }
+    }
+
+    #[test]
+    fn returns_when_a_descendant_keeps_the_output_handles_open() {
+        #[cfg(unix)]
+        let mut command = {
+            let mut command = Command::new("sh");
+            command.args(["-c", "sleep 30 & echo done"]);
+            command
+        };
+        #[cfg(windows)]
+        let mut command = {
+            let mut command = Command::new("cmd");
+            command.args(["/C", "start /B ping -n 31 127.0.0.1 & echo done"]);
+            command
+        };
+        let started = Instant::now();
+        let output = bounded_output(&mut command, Duration::from_secs(5)).unwrap();
+        let elapsed = started.elapsed();
+        assert!(output.status.success());
+        assert!(
+            String::from_utf8_lossy(&output.stdout).contains("done"),
+            "missing child output: {:?}",
+            String::from_utf8_lossy(&output.stdout)
+        );
+        assert!(
+            elapsed < Duration::from_secs(5),
+            "pipe EOF held the call for {elapsed:?}"
+        );
+    }
+
+    #[test]
+    fn captures_the_exit_status_and_stderr_of_a_failing_child() {
+        #[cfg(unix)]
+        let mut command = {
+            let mut command = Command::new("sh");
+            command.args(["-c", "echo oops >&2; exit 7"]);
+            command
+        };
+        #[cfg(windows)]
+        let mut command = {
+            let mut command = Command::new("cmd");
+            command.args(["/C", "echo oops 1>&2 & exit 7"]);
+            command
+        };
+        let output = bounded_output(&mut command, Duration::from_secs(5)).unwrap();
+        assert_eq!(output.status.code(), Some(7));
+        assert!(String::from_utf8_lossy(&output.stderr).contains("oops"));
+    }
+
+    #[test]
+    fn command_text_trims_stdout_and_hides_failures() {
+        #[cfg(unix)]
+        let binary = Path::new("sh");
+        #[cfg(unix)]
+        let success: &[&str] = &["-c", "printf '  hello  \\n'"];
+        #[cfg(unix)]
+        let failure: &[&str] = &["-c", "exit 3"];
+        #[cfg(windows)]
+        let binary = Path::new("cmd");
+        #[cfg(windows)]
+        let success: &[&str] = &["/C", "echo   hello  "];
+        #[cfg(windows)]
+        let failure: &[&str] = &["/C", "exit 3"];
+        assert_eq!(command_text(binary, success).as_deref(), Some("hello"));
+        assert_eq!(command_text(binary, failure), None);
     }
 }
