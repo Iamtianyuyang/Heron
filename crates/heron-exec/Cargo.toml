@@ -5,6 +5,7 @@ edition.workspace = true
 
 [dependencies]
 heron-domain = { path = "../heron-domain" }
+heron-process = { path = "../heron-process" }
 serde_json.workspace = true
 sha2 = "0.10"
 

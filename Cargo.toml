@@ -5,6 +5,7 @@ members = [
   "crates/heron-domain",
   "crates/heron-index",
   "crates/heron-exec",
+  "crates/heron-process",
   "crates/heron-store",
   "crates/heron-agent",
   "crates/heron-network",

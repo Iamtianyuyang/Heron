@@ -5,6 +5,8 @@ mod sidecar;
 mod state;
 
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 
 use state::AppState;
 use tauri::{Emitter, Manager};
@@ -252,13 +254,36 @@ pub fn run() {
         ])
         .build(tauri::generate_context!())
         .expect("error while building Heron")
-        .run(|app, event| {
-            if let tauri::RunEvent::Exit = event {
-                let state = app.state::<AppState>();
-                state.cancel_all_and_wait(std::time::Duration::from_secs(15));
-                if let Err(error) = state.close_project() {
-                    eprintln!("Heron exit left the project open: {error}");
+        .run({
+            let agent_exit_started = Arc::new(AtomicBool::new(false));
+            move |app, event| match event {
+                tauri::RunEvent::ExitRequested { api, code, .. } => {
+                    let state = app.state::<AppState>();
+                    if agent_exit_started.swap(true, Ordering::SeqCst) || !state.has_active_agents()
+                    {
+                        return;
+                    }
+                    api.prevent_exit();
+                    let handle = app.clone();
+                    std::thread::spawn(move || {
+                        let state = handle.state::<AppState>();
+                        if let Err(error) =
+                            state.cancel_agents_and_wait(std::time::Duration::from_secs(15))
+                        {
+                            eprintln!("Heron exit left an Agent process tree unconfirmed: {error}");
+                            let _ = handle.emit("agent-cleanup-unconfirmed", error);
+                        }
+                        handle.exit(code.unwrap_or(0));
+                    });
                 }
+                tauri::RunEvent::Exit => {
+                    let state = app.state::<AppState>();
+                    state.cancel_all_and_wait(std::time::Duration::from_secs(15));
+                    if let Err(error) = state.close_project() {
+                        eprintln!("Heron exit left the project open: {error}");
+                    }
+                }
+                _ => {}
             }
         });
 }

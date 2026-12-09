@@ -513,6 +513,43 @@ impl AppState {
             .unwrap_or(false)
     }
 
+    pub fn has_active_agents(&self) -> bool {
+        self.agent_cancel
+            .lock()
+            .map(|active| active.is_some())
+            .unwrap_or(true)
+    }
+
+    /// Request cancellation of the active Agent session and wait for its
+    /// cleanup. This never holds the Agent slot while sleeping, so the session
+    /// guard remains free to clear it when the run actually returns.
+    pub fn cancel_agents_and_wait(&self, timeout: std::time::Duration) -> Result<(), String> {
+        let cancel = self
+            .agent_cancel
+            .lock()
+            .map_err(|_| "Agent 取消状态锁已损坏".to_string())?
+            .clone();
+        let Some(cancel) = cancel else {
+            return Ok(());
+        };
+        cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+        let deadline = std::time::Instant::now() + timeout;
+        loop {
+            let active = self
+                .agent_cancel
+                .lock()
+                .map_err(|_| "Agent 取消状态锁已损坏".to_string())?
+                .is_some();
+            if !active {
+                return Ok(());
+            }
+            if std::time::Instant::now() >= deadline {
+                return Err("Agent 会话未在退出期限内完成进程树清理".to_string());
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+    }
+
     pub(crate) fn try_begin_project_run(&self, run_id: &str, root: PathBuf) -> Result<(), String> {
         let mut active = self
             .project_run
@@ -934,6 +971,39 @@ mod tests {
         let project = temp.join(name);
         fs::create_dir_all(&project).unwrap();
         project
+    }
+
+    #[test]
+    fn app_exit_cancels_and_waits_for_agent_cleanup() {
+        let temp = tempfile::tempdir().unwrap();
+        let state = open_state(&temp.path().join("data"));
+        let cancel = Arc::new(AtomicBool::new(false));
+        *state.agent_cancel.lock().unwrap() = Some(cancel.clone());
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                std::thread::sleep(std::time::Duration::from_millis(100));
+                *state.agent_cancel.lock().unwrap() = None;
+            });
+            state
+                .cancel_agents_and_wait(std::time::Duration::from_secs(2))
+                .unwrap();
+        });
+        assert!(cancel.load(std::sync::atomic::Ordering::Relaxed));
+        assert!(!state.has_active_agents());
+    }
+
+    #[test]
+    fn app_exit_reports_unconfirmed_agent_cleanup() {
+        let temp = tempfile::tempdir().unwrap();
+        let state = open_state(&temp.path().join("data"));
+        let cancel = Arc::new(AtomicBool::new(false));
+        *state.agent_cancel.lock().unwrap() = Some(cancel.clone());
+        let error = state
+            .cancel_agents_and_wait(std::time::Duration::from_millis(50))
+            .unwrap_err();
+        assert!(error.contains("未在退出期限内"));
+        assert!(cancel.load(std::sync::atomic::Ordering::Relaxed));
+        *state.agent_cancel.lock().unwrap() = None;
     }
 
     #[test]

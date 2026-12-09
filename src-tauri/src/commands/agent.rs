@@ -8,6 +8,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use heron_agent::{agent_command, ModelSource, PermissionPolicy, Runtime, SessionRequest};
+use heron_process::ContainedChild;
 
 use crate::commands::plugins::discover;
 use crate::state::AppState;
@@ -486,12 +487,13 @@ fn run_capture_blocking(
     timeout_secs: u64,
 ) -> Result<String, String> {
     let mut command = agent_command(program, args)?;
-    let mut child = command
-        .current_dir(cwd)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|error| format!("无法启动 Agent: {error}"))?;
+    let mut child = ContainedChild::spawn(
+        command
+            .current_dir(cwd)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped()),
+    )
+    .map_err(|error| format!("无法启动 Agent: {error}"))?;
     let read_pipe = |mut pipe: Box<dyn Read + Send>| {
         thread::spawn(move || {
             let mut bytes = Vec::new();
@@ -499,26 +501,37 @@ fn run_capture_blocking(
             String::from_utf8_lossy(&bytes).to_string()
         })
     };
-    let stdout_handle = child.stdout.take().map(|pipe| read_pipe(Box::new(pipe)));
-    let stderr_handle = child.stderr.take().map(|pipe| read_pipe(Box::new(pipe)));
+    let stdout_handle = child.take_stdout().map(|pipe| read_pipe(Box::new(pipe)));
+    let stderr_handle = child.take_stderr().map(|pipe| read_pipe(Box::new(pipe)));
     let deadline = Instant::now() + Duration::from_secs(timeout_secs.max(1));
-    let status = loop {
+    let (status, cleanup_error) = loop {
         if let Some(status) = child.try_wait().map_err(|error| error.to_string())? {
-            break status;
+            break (Some(status), child.cleanup_after_exit().err());
         }
         if Instant::now() >= deadline {
-            let _ = child.kill();
-            let _ = child.wait();
-            return Err(format!("读取模型列表超过 {timeout_secs} 秒"));
+            break (None, child.terminate().err());
         }
         thread::sleep(Duration::from_millis(50));
     };
+    if cleanup_error.is_some() {
+        drop(child);
+    }
     let stdout = stdout_handle
         .and_then(|handle| handle.join().ok())
         .unwrap_or_default();
     let stderr = stderr_handle
         .and_then(|handle| handle.join().ok())
         .unwrap_or_default();
+    if status.is_none() {
+        let detail = cleanup_error
+            .map(|error| format!("；进程树清理未确认: {error}"))
+            .unwrap_or_default();
+        return Err(format!("读取模型列表超过 {timeout_secs} 秒{detail}"));
+    }
+    if let Some(error) = cleanup_error {
+        return Err(format!("读取模型列表时进程树清理未确认: {error}"));
+    }
+    let status = status.expect("timeout returned above");
     if status.success() {
         Ok(stdout)
     } else {
@@ -855,6 +868,15 @@ pub fn run(
     plugin_id: Option<&str>,
     prompt: &str,
 ) -> Result<AgentRunView, String> {
+    run_with_timeout(state, plugin_id, prompt, 180)
+}
+
+fn run_with_timeout(
+    state: &AppState,
+    plugin_id: Option<&str>,
+    prompt: &str,
+    timeout_secs: u64,
+) -> Result<AgentRunView, String> {
     if prompt.trim().is_empty() {
         return Err("提示词不能为空".to_string());
     }
@@ -888,12 +910,13 @@ pub fn run(
         args.push(prompt.to_string());
     }
     let mut command = agent_command(&program, &args)?;
-    let mut child = command
-        .current_dir(cwd)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|error| format!("无法启动 Agent: {error}"))?;
+    let mut child = ContainedChild::spawn(
+        command
+            .current_dir(cwd)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped()),
+    )
+    .map_err(|error| format!("无法启动 Agent: {error}"))?;
     let read_pipe = |mut pipe: Box<dyn Read + Send>| {
         thread::spawn(move || {
             let mut bytes = Vec::new();
@@ -901,26 +924,27 @@ pub fn run(
             String::from_utf8_lossy(&bytes).to_string()
         })
     };
-    let stdout_handle = child.stdout.take().map(|pipe| read_pipe(Box::new(pipe)));
-    let stderr_handle = child.stderr.take().map(|pipe| read_pipe(Box::new(pipe)));
-    let deadline = Instant::now() + Duration::from_secs(180);
-    let mut timed_out = false;
-    let exit_code = loop {
+    let stdout_handle = child.take_stdout().map(|pipe| read_pipe(Box::new(pipe)));
+    let stderr_handle = child.take_stderr().map(|pipe| read_pipe(Box::new(pipe)));
+    let deadline = Instant::now() + Duration::from_secs(timeout_secs.max(1));
+    let (exit_code, timed_out, cleanup_error) = loop {
         if let Some(status) = child.try_wait().map_err(|error| error.to_string())? {
-            break status.code();
+            break (status.code(), false, child.cleanup_after_exit().err());
         }
         if Instant::now() >= deadline {
-            // shortcut: killing the launcher does not end a batch's child; add a job object when timeout cleanup must be complete.
-            let _ = child.kill();
-            let _ = child.wait();
-            timed_out = true;
-            break None;
+            break (None, true, child.terminate().err());
         }
         thread::sleep(Duration::from_millis(100));
     };
+    if cleanup_error.is_some() {
+        drop(child);
+    }
     let stdout = stdout_handle
         .and_then(|handle| handle.join().ok())
         .unwrap_or_default();
+    if let Some(error) = cleanup_error {
+        return Err(format!("Agent 进程树清理未确认: {error}"));
+    }
     let stderr = stderr_handle
         .and_then(|handle| handle.join().ok())
         .unwrap_or_default();
@@ -959,6 +983,95 @@ print(f"echo:{prompt}")
             .expect("uv is required for agent tests");
         assert!(output.status.success());
         PathBuf::from(String::from_utf8(output.stdout).unwrap().trim())
+    }
+
+    fn wait_for_pid(path: &Path) -> u32 {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            if let Ok(text) = std::fs::read_to_string(path) {
+                if let Ok(pid) = text.trim().parse() {
+                    return pid;
+                }
+            }
+            assert!(
+                Instant::now() < deadline,
+                "timed out waiting for descendant pid at {}",
+                path.display()
+            );
+            thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    fn assert_process_gone(pid: u32) {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while process_alive(pid) {
+            assert!(
+                Instant::now() < deadline,
+                "descendant process {pid} survived Agent probe cleanup"
+            );
+            thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    #[cfg(windows)]
+    fn process_alive(pid: u32) -> bool {
+        use windows_sys::Win32::Foundation::{CloseHandle, STILL_ACTIVE};
+        use windows_sys::Win32::System::Threading::{
+            GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+        };
+
+        // SAFETY: the returned handle is checked and closed below.
+        let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+        if handle.is_null() {
+            return false;
+        }
+        let mut code = 0;
+        // SAFETY: handle is live and code is writable.
+        let ok = unsafe { GetExitCodeProcess(handle, &mut code) };
+        // SAFETY: handle came from OpenProcess and is owned here.
+        unsafe {
+            CloseHandle(handle);
+        }
+        ok != 0 && code == STILL_ACTIVE as u32
+    }
+
+    #[cfg(unix)]
+    fn process_alive(pid: u32) -> bool {
+        // SAFETY: signal 0 only checks existence and permission.
+        unsafe { libc::kill(pid as i32, 0) == 0 }
+    }
+
+    fn descendant_launcher(temp: &Path, pid_file: &Path) -> (PathBuf, Vec<String>) {
+        let script = temp.join("fake_agent_with_descendant.py");
+        std::fs::write(
+            &script,
+            include_str!(
+                "../../../crates/heron-agent/tests/fixtures/fake_agent_with_descendant.py"
+            ),
+        )
+        .unwrap();
+        #[cfg(windows)]
+        {
+            let launcher = temp.join("fake-probe.cmd");
+            std::fs::write(
+                &launcher,
+                format!(
+                    "@echo off\r\n\"{}\" \"{}\" \"{}\"\r\n",
+                    python().display(),
+                    script.display(),
+                    pid_file.display()
+                ),
+            )
+            .unwrap();
+            (launcher, Vec::new())
+        }
+        #[cfg(not(windows))]
+        {
+            (
+                python(),
+                vec![script.display().to_string(), pid_file.display().to_string()],
+            )
+        }
     }
 
     #[test]
@@ -1006,6 +1119,31 @@ print(f"echo:{prompt}")
         assert_eq!(result.exit_code, Some(0));
         assert!(result.stdout.contains("explain this code"));
         assert!(run(&state, None, "   ").is_err());
+    }
+
+    #[test]
+    fn model_probe_timeout_kills_the_launcher_child_tree() {
+        let temp = tempfile::tempdir().unwrap();
+        let pid_file = temp.path().join("descendant.pid");
+        let (program, args) = descendant_launcher(temp.path(), &pid_file);
+        let error = run_capture_blocking(&program, &args, temp.path(), 1).unwrap_err();
+        assert!(error.contains("超过"));
+        assert_process_gone(wait_for_pid(&pid_file));
+    }
+
+    #[test]
+    fn legacy_agent_timeout_kills_the_launcher_child_tree() {
+        let temp = tempfile::tempdir().unwrap();
+        let pid_file = temp.path().join("descendant.pid");
+        let (program, args) = descendant_launcher(temp.path(), &pid_file);
+        let state =
+            AppState::new(temp.path().to_path_buf(), temp.path().to_path_buf(), None).unwrap();
+        state
+            .set_agent(Some(program.display().to_string()), args, None)
+            .unwrap();
+        let result = run_with_timeout(&state, None, "wait", 1).unwrap();
+        assert!(result.timed_out);
+        assert_process_gone(wait_for_pid(&pid_file));
     }
 
     #[test]

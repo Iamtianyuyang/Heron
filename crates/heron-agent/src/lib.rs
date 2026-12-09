@@ -16,8 +16,9 @@ use agent_client_protocol::v1::schema::{
 };
 use agent_client_protocol::v1::schema::{PermissionOption, PermissionOptionKind};
 use agent_client_protocol::v1::ConnectionTo;
-use agent_client_protocol::{AcpAgent, AcpAgentConfig, Agent, Client};
+use agent_client_protocol::{Agent, ByteStreams, Client};
 
+mod acp_process;
 mod codex_app;
 mod detect;
 mod launch;
@@ -25,6 +26,7 @@ mod native;
 mod pi_rpc;
 mod runtime_defs;
 mod session;
+use acp_process::AcpProcess;
 pub use detect::{detect_local_agents, LocalAgent};
 pub use launch::{agent_command, is_batch_program, resolve_acp_program, resolve_node_shim};
 pub use runtime_defs::{
@@ -191,12 +193,14 @@ pub async fn run_prompt(
     if request.prompt.trim().is_empty() {
         return Err("提示词不能为空".to_string());
     }
-    let agent = AcpAgent::new(AcpAgentConfig::new(&request.program).args(request.args.clone()));
+    let mut process = AcpProcess::spawn(&request.program, &request.args)?;
+    let transport = ByteStreams::new(process.take_stdin()?, process.take_stdout()?);
     let text = Arc::new(Mutex::new(String::new()));
     let notices = Arc::new(Mutex::new(Vec::new()));
     let changes = Arc::new(Mutex::new(Vec::<AcpChange>::new()));
     let stop_reason = Arc::new(Mutex::new(None));
 
+    let cleanup_events = on_event.clone();
     let notify_event = on_event.clone();
     let request_event = on_event;
     let permission_events = notify_event.clone();
@@ -341,7 +345,7 @@ pub async fn run_prompt(
             },
             agent_client_protocol::on_receive_request!(),
         )
-        .connect_with(agent, |connection: ConnectionTo<Agent>| async move {
+        .connect_with(transport, |connection: ConnectionTo<Agent>| async move {
             connection
                 .send_request(InitializeRequest::new(ProtocolVersion::V1))
                 .block_task()
@@ -389,25 +393,37 @@ pub async fn run_prompt(
             Ok(())
         });
 
-    tokio::select! {
+    let run_result = tokio::select! {
         result = tokio::time::timeout(Duration::from_secs(request.timeout_secs), run) => {
-            result.map_err(|_| format!("ACP 会话超过 {} 秒", request.timeout_secs))?
-                .map_err(|error| format!("ACP 会话失败: {error}"))?;
+            match result {
+                Err(_) => Err(format!("ACP 会话超过 {} 秒", request.timeout_secs)),
+                Ok(result) => result.map_err(|error| format!("ACP 会话失败: {error}")),
+            }
         }
         _ = async {
             wait_for_cancel(&cancel).await;
             tokio::time::sleep(Duration::from_secs(5)).await;
-        } => return Err("ACP 适配器未及时响应取消请求，会话已断开".to_string()),
+        } => Err("ACP 适配器未及时响应取消请求，会话已断开".to_string()),
+    };
+    let cleanup_error = process.terminate().await.err();
+    let stderr = process.stderr();
+    if let Err(message) = run_result {
+        return Err(acp_failure(message, &stderr, cleanup_error));
     }
 
     let text = text_connect
         .lock()
         .map(|value| value.clone())
         .unwrap_or_default();
-    let notices = notices
+    let mut notices = notices
         .lock()
         .map(|value| value.clone())
         .unwrap_or_default();
+    if let Some(error) = cleanup_error {
+        let notice = format!("ACP 适配器进程树清理未确认: {error}");
+        cleanup_events("notice", &notice);
+        notices.push(notice);
+    }
     let stop_reason = stop_reason.lock().ok().and_then(|value| value.clone());
     let changes = changes
         .lock()
@@ -449,6 +465,25 @@ fn tool_changes(update: &SessionUpdate) -> Vec<AcpChange> {
 async fn wait_for_cancel(cancel: &AtomicBool) {
     while !cancel.load(Ordering::Relaxed) {
         tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+fn acp_failure(message: String, stderr: &str, cleanup: Option<String>) -> String {
+    let stderr = stderr.trim();
+    let message = if stderr.is_empty() {
+        message
+    } else {
+        let count = stderr.chars().count();
+        let tail: String = if count > 4000 {
+            stderr.chars().skip(count - 4000).collect()
+        } else {
+            stderr.to_string()
+        };
+        format!("{message}: {tail}")
+    };
+    match cleanup {
+        Some(error) => format!("{message}; ACP 适配器进程树清理未确认: {error}"),
+        None => message,
     }
 }
 
@@ -740,13 +775,14 @@ pub async fn list_models(request: AcpRequest) -> Result<Vec<AcpModel>, String> {
 /// applied first, so model-dependent options (for example thought levels) are
 /// read for that model.
 pub async fn list_catalog(request: AcpRequest) -> Result<AcpCatalog, String> {
-    let agent = AcpAgent::new(AcpAgentConfig::new(&request.program).args(request.args.clone()));
+    let mut process = AcpProcess::spawn(&request.program, &request.args)?;
+    let transport = ByteStreams::new(process.take_stdin()?, process.take_stdout()?);
     let cwd = request.cwd.clone();
     let catalog = Arc::new(Mutex::new(AcpCatalog::default()));
     let sink = catalog.clone();
     let model = request.model.clone();
     let run = Client.v1().name("heron").connect_with(
-        agent,
+        transport,
         |connection: ConnectionTo<Agent>| async move {
             connection
                 .send_request(InitializeRequest::new(ProtocolVersion::V1))
@@ -766,10 +802,24 @@ pub async fn list_catalog(request: AcpRequest) -> Result<AcpCatalog, String> {
             Ok(())
         },
     );
-    tokio::time::timeout(Duration::from_secs(request.timeout_secs.max(1)), run)
+    let run_result = tokio::time::timeout(Duration::from_secs(request.timeout_secs.max(1)), run)
         .await
-        .map_err(|_| format!("读取模型列表超过 {} 秒", request.timeout_secs))?
-        .map_err(|error| format!("ACP 模型列表失败: {error}"))?;
+        .map_err(|_| format!("读取模型列表超过 {} 秒", request.timeout_secs))
+        .and_then(|result| result.map_err(|error| format!("ACP 模型列表失败: {error}")));
+    let cleanup_error = process.terminate().await.err();
+    let stderr = process.stderr();
+    match run_result {
+        Ok(()) => {
+            if let Some(error) = cleanup_error {
+                return Err(acp_failure(
+                    "ACP 模型列表会话已结束".to_string(),
+                    &stderr,
+                    Some(error),
+                ));
+            }
+        }
+        Err(error) => return Err(acp_failure(error, &stderr, cleanup_error)),
+    }
     Ok(catalog
         .lock()
         .map(|value| value.clone())
@@ -791,6 +841,74 @@ mod tests {
             .expect("uv is required for ACP tests");
         assert!(output.status.success());
         PathBuf::from(String::from_utf8(output.stdout).unwrap().trim())
+    }
+
+    fn wait_for_pid(path: &Path) -> u32 {
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        loop {
+            if let Ok(text) = std::fs::read_to_string(path) {
+                if let Ok(pid) = text.trim().parse() {
+                    return pid;
+                }
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "timed out waiting for descendant pid at {}",
+                path.display()
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    fn assert_process_gone(pid: u32) {
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while process_alive(pid) {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "descendant process {pid} survived ACP cleanup"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    #[cfg(unix)]
+    fn assert_process_reaped(pid: u32) {
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while process_alive(pid) {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "ACP direct child {pid} was not reaped"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    #[cfg(windows)]
+    fn process_alive(pid: u32) -> bool {
+        use windows_sys::Win32::Foundation::{CloseHandle, STILL_ACTIVE};
+        use windows_sys::Win32::System::Threading::{
+            GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+        };
+
+        // SAFETY: the returned handle is checked and closed below.
+        let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+        if handle.is_null() {
+            return false;
+        }
+        let mut code = 0;
+        // SAFETY: handle is live and code is writable.
+        let ok = unsafe { GetExitCodeProcess(handle, &mut code) };
+        // SAFETY: handle came from OpenProcess and is owned here.
+        unsafe {
+            CloseHandle(handle);
+        }
+        ok != 0 && code == STILL_ACTIVE as u32
+    }
+
+    #[cfg(unix)]
+    fn process_alive(pid: u32) -> bool {
+        // SAFETY: signal 0 only checks existence and permission.
+        unsafe { libc::kill(pid as i32, 0) == 0 }
     }
 
     #[tokio::test]
@@ -824,6 +942,121 @@ mod tests {
         .unwrap();
         assert_eq!(outcome.stop_reason.as_deref(), Some("Cancelled"));
         assert!(outcome.text.contains("stub reply"));
+    }
+
+    #[tokio::test]
+    async fn cancel_kills_a_descendant_started_by_the_acp_adapter() {
+        let temp = tempfile::tempdir().unwrap();
+        let script = temp.path().join("fake_acp_agent.py");
+        std::fs::write(&script, FAKE).unwrap();
+        let wrapper = temp.path().join("fake_acp_wrapper.py");
+        std::fs::write(
+            &wrapper,
+            r#"
+import os
+import runpy
+import sys
+
+os.environ["FAKE_ACP_DESCENDANT_PID_FILE"] = sys.argv[2]
+sys.argv = [sys.argv[1]]
+runpy.run_path(sys.argv[0], run_name="__main__")
+"#,
+        )
+        .unwrap();
+        let pid_file = temp.path().join("descendant.pid");
+        let cancel = Arc::new(AtomicBool::new(false));
+        let callback_cancel = cancel.clone();
+        let outcome = run_prompt(
+            AcpRequest {
+                program: python(),
+                args: vec![
+                    wrapper.display().to_string(),
+                    script.display().to_string(),
+                    pid_file.display().to_string(),
+                ],
+                cwd: temp.path().to_path_buf(),
+                prompt: "wait for cancel".to_string(),
+                timeout_secs: 15,
+                model: None,
+                reasoning: None,
+                config: Vec::new(),
+                permission: PermissionPolicy::Ask,
+            },
+            Arc::new(move |kind, _| {
+                if kind == "text" {
+                    callback_cancel.store(true, Ordering::Relaxed);
+                }
+            }),
+            cancel,
+            PermissionBroker::default(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(outcome.stop_reason.as_deref(), Some("Cancelled"));
+        assert_process_gone(wait_for_pid(&pid_file));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn reaps_the_direct_acp_child_after_terminate() {
+        let temp = tempfile::tempdir().unwrap();
+        let script = temp.path().join("fake_acp_agent.py");
+        std::fs::write(&script, FAKE).unwrap();
+        let wrapper = temp.path().join("fake_acp_wrapper.py");
+        std::fs::write(
+            &wrapper,
+            r#"
+import os
+import pathlib
+import runpy
+import sys
+
+os.environ["FAKE_ACP_DESCENDANT_PID_FILE"] = sys.argv[2]
+pathlib.Path(sys.argv[3]).write_text(str(os.getpid()), encoding="utf-8")
+sys.argv = [sys.argv[1]]
+runpy.run_path(sys.argv[0], run_name="__main__")
+"#,
+        )
+        .unwrap();
+        let descendant_pid_file = temp.path().join("descendant.pid");
+        let direct_pid_file = temp.path().join("direct.pid");
+        let cancel = Arc::new(AtomicBool::new(false));
+        let callback_cancel = cancel.clone();
+        let outcome = run_prompt(
+            AcpRequest {
+                program: python(),
+                args: vec![
+                    wrapper.display().to_string(),
+                    script.display().to_string(),
+                    descendant_pid_file.display().to_string(),
+                    direct_pid_file.display().to_string(),
+                ],
+                cwd: temp.path().to_path_buf(),
+                prompt: "wait for cancel".to_string(),
+                timeout_secs: 15,
+                model: None,
+                reasoning: None,
+                config: Vec::new(),
+                permission: PermissionPolicy::Ask,
+            },
+            Arc::new(move |kind, _| {
+                if kind == "text" {
+                    callback_cancel.store(true, Ordering::Relaxed);
+                }
+            }),
+            cancel,
+            PermissionBroker::default(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(outcome.stop_reason.as_deref(), Some("Cancelled"));
+        assert!(
+            outcome.notices.is_empty(),
+            "cleanup was not confirmed: {:?}",
+            outcome.notices
+        );
+        assert_process_gone(wait_for_pid(&descendant_pid_file));
+        assert_process_reaped(wait_for_pid(&direct_pid_file));
     }
 
     #[tokio::test]
