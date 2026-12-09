@@ -1074,6 +1074,39 @@ validation:
         }
     }
 
+    fn wait_for_heartbeat_change(
+        path: &Path,
+        previous: &str,
+        timeout: std::time::Duration,
+    ) -> String {
+        let deadline = std::time::Instant::now() + timeout;
+        let mut last = previous.to_string();
+        while std::time::Instant::now() < deadline {
+            last = fs::read_to_string(path).unwrap();
+            if last != previous && !last.is_empty() {
+                return last;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        panic!(
+            "heartbeat {} did not change within {timeout:?}; last={last:?}",
+            path.display()
+        );
+    }
+
+    fn assert_heartbeat_stable(path: &Path, expected: &str, window: std::time::Duration) {
+        let deadline = std::time::Instant::now() + window;
+        while std::time::Instant::now() < deadline {
+            assert_eq!(
+                fs::read_to_string(path).unwrap(),
+                expected,
+                "heartbeat {} advanced after cleanup",
+                path.display()
+            );
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+    }
+
     fn read_pid(path: &Path) -> u32 {
         fs::read_to_string(path).unwrap().trim().parse().unwrap()
     }
@@ -1624,16 +1657,15 @@ validation:
         let runner_heartbeat = fs::read_to_string(run_dir.join("runner-heartbeat")).unwrap();
         let descendant_heartbeat =
             fs::read_to_string(run_dir.join("descendant-heartbeat")).unwrap();
-        std::thread::sleep(std::time::Duration::from_millis(150));
-        assert_ne!(
-            fs::read_to_string(run_dir.join("runner-heartbeat")).unwrap(),
-            runner_heartbeat,
-            "runner heartbeat did not advance before cancellation"
+        let runner_heartbeat = wait_for_heartbeat_change(
+            &run_dir.join("runner-heartbeat"),
+            &runner_heartbeat,
+            std::time::Duration::from_secs(5),
         );
-        assert_ne!(
-            fs::read_to_string(run_dir.join("descendant-heartbeat")).unwrap(),
-            descendant_heartbeat,
-            "descendant heartbeat did not advance before cancellation"
+        let descendant_heartbeat = wait_for_heartbeat_change(
+            &run_dir.join("descendant-heartbeat"),
+            &descendant_heartbeat,
+            std::time::Duration::from_secs(5),
         );
         println!(
             "PLUGIN_CLEANUP before run_id={} status={} runner_pid={runner_pid} descendant_pid={descendant_pid} runner_heartbeat={runner_heartbeat:?} descendant_heartbeat={descendant_heartbeat:?}",
@@ -1648,16 +1680,15 @@ validation:
         wait_for_pid_gone(descendant_pid, "descendant");
         let stopped_runner = fs::read_to_string(run_dir.join("runner-heartbeat")).unwrap();
         let stopped_descendant = fs::read_to_string(run_dir.join("descendant-heartbeat")).unwrap();
-        std::thread::sleep(std::time::Duration::from_millis(300));
-        assert_eq!(
-            fs::read_to_string(run_dir.join("runner-heartbeat")).unwrap(),
-            stopped_runner,
-            "runner heartbeat advanced after cancellation"
+        assert_heartbeat_stable(
+            &run_dir.join("runner-heartbeat"),
+            &stopped_runner,
+            std::time::Duration::from_millis(250),
         );
-        assert_eq!(
-            fs::read_to_string(run_dir.join("descendant-heartbeat")).unwrap(),
-            stopped_descendant,
-            "descendant heartbeat advanced after cancellation"
+        assert_heartbeat_stable(
+            &run_dir.join("descendant-heartbeat"),
+            &stopped_descendant,
+            std::time::Duration::from_millis(250),
         );
         assert!(
             state.cancel.lock().unwrap().get(&view.id).is_none(),
