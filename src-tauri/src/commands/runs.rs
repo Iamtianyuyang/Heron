@@ -664,7 +664,17 @@ fn read_tail<R: Read + Seek>(reader: &mut R, length: u64, limit: usize) -> Resul
         .iter()
         .position(|byte| (byte & 0xc0) != 0x80)
         .unwrap_or(bytes.len());
-    Ok(String::from_utf8_lossy(&bytes[first..]).into_owned())
+    let text = String::from_utf8_lossy(&bytes[first..]);
+    if text.len() <= limit {
+        return Ok(text.into_owned());
+    }
+    // Invalid bytes expand to U+FFFD; keep the IPC payload within the same
+    // byte budget while preserving the end of the stream.
+    let mut start = text.len() - limit;
+    while !text.is_char_boundary(start) {
+        start += 1;
+    }
+    Ok(text[start..].to_string())
 }
 
 pub(crate) fn verified_artifact(
@@ -1276,6 +1286,21 @@ validation:
             "read {} of {length} bytes",
             reader.consumed
         );
+    }
+
+    #[test]
+    fn log_tail_caps_lossy_decoded_output() {
+        // 0xff is never valid UTF-8, so every byte decodes to a 3-byte
+        // replacement character and the decoded tail exceeds the byte limit.
+        let bytes = vec![0xff; LOG_TAIL_LIMIT * 2];
+        let length = bytes.len() as u64;
+        let mut reader = CountingReader {
+            inner: std::io::Cursor::new(bytes),
+            consumed: 0,
+        };
+        let text = read_tail(&mut reader, length, LOG_TAIL_LIMIT).unwrap();
+        assert!(text.len() <= LOG_TAIL_LIMIT, "{} bytes", text.len());
+        assert!(text.chars().all(|character| character == '\u{fffd}'));
     }
 
     #[test]

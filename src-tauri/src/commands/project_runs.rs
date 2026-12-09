@@ -545,7 +545,17 @@ fn log_tail(path: &Path) -> Result<String, String> {
         .iter()
         .position(|byte| (byte & 0xc0) != 0x80)
         .unwrap_or(bytes.len());
-    Ok(String::from_utf8_lossy(&bytes[first..]).into_owned())
+    let text = String::from_utf8_lossy(&bytes[first..]);
+    if text.len() <= MAX_LOG_BYTES {
+        return Ok(text.into_owned());
+    }
+    // Invalid bytes expand to U+FFFD; keep the IPC payload within the same
+    // byte budget while preserving the end of the stream.
+    let mut start = text.len() - MAX_LOG_BYTES;
+    while !text.is_char_boundary(start) {
+        start += 1;
+    }
+    Ok(text[start..].to_string())
 }
 
 pub fn log(state: &AppState, run_id: &str, stream: &str) -> Result<String, String> {
@@ -1084,6 +1094,18 @@ validation:
         let tail = log_tail(&path).unwrap();
         assert!(tail.ends_with('界'));
         assert!(tail.len() <= MAX_LOG_BYTES + 3);
+    }
+
+    #[test]
+    fn bounds_lossy_decoded_log_tail() {
+        let (_, data) = fixture();
+        let path = data.path().join("binary.log");
+        // 0xff is never valid UTF-8, so each byte decodes to a 3-byte
+        // replacement character and the decoded tail exceeds the byte limit.
+        fs::write(&path, vec![0xff; MAX_LOG_BYTES * 2]).unwrap();
+        let tail = log_tail(&path).unwrap();
+        assert!(tail.len() <= MAX_LOG_BYTES, "{} bytes", tail.len());
+        assert!(tail.chars().all(|character| character == '\u{fffd}'));
     }
 
     #[test]
