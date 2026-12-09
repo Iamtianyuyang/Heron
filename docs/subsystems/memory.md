@@ -135,9 +135,14 @@ memory engine instead of a purpose-built layer or a heavier framework.
   capture handles open cannot delay the return.
 - Status keeps the two failures distinct: a timeout reads
   `engram ps 执行失败: 命令等待超时（10 秒），已终止进程`, and a non-zero exit reads
-  `engram ps 执行失败: 命令以退出码 N 结束`, with trimmed stderr appended when
-  present. The `engram ps 执行失败` prefix is preserved for the settings UI, which
-  renders `error` as-is.
+  `engram ps 执行失败: 命令以退出码 N 结束`, with a bounded stderr tail (last 2000
+  characters) appended when present. The `engram ps 执行失败` prefix is preserved
+  for the settings UI, which renders `error` as-is.
+- Diagnostic text that leaves the helper is clipped to its trimmed last 2000
+  characters (`DISPLAY_TAIL`) and prefixed with `…` when anything was removed.
+  This bounds the stderr in `command_text`'s non-zero-exit error, `install_pi`'s
+  failure stderr, and `install_pi`'s returned stdout/stderr, so a large capture
+  cannot be serialized through Tauri IPC into the settings dialog.
 - Repeated `status` polling does not accumulate Heron-side state: each call uses
   its own capture files, reads through handles it drops on return, and retains no
   process handle. `repeated_capture_calls_do_not_accumulate_processes` runs five

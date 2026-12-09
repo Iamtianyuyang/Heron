@@ -27,6 +27,10 @@ const SETUP_TIMEOUT: Duration = Duration::from_secs(120);
 /// cap. The bound stops a runaway child, or a descendant that keeps writing
 /// the capture file, from forcing an unbounded allocation.
 const CAPTURE_LIMIT: u64 = 8 * 1024 * 1024;
+/// Longest diagnostic text Heron forwards from a capture. Longer text keeps
+/// only its tail, so a captured stream cannot push a multi-megabyte message
+/// through Tauri IPC into the settings dialog.
+const DISPLAY_TAIL: usize = 2000;
 const POLL_INTERVAL: Duration = Duration::from_millis(25);
 
 #[derive(Debug, Clone, Serialize, specta::Type)]
@@ -162,8 +166,8 @@ pub fn install_pi() -> Result<String, String> {
     }
     let output = bounded_output(&mut command, SETUP_TIMEOUT)
         .map_err(|error| format!("无法运行 engram setup pi: {error}"))?;
-    let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
-    let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+    let stdout = clipped(&String::from_utf8_lossy(&output.stdout), DISPLAY_TAIL);
+    let stderr = clipped(&String::from_utf8_lossy(&output.stderr), DISPLAY_TAIL);
     if !output.status.success() {
         return Err(if stderr.is_empty() {
             format!("engram setup pi 失败（退出码 {:?}）", output.status.code())
@@ -305,6 +309,21 @@ fn read_snapshot_with_limit(reader: &mut File, limit: u64) -> std::io::Result<Ve
     Ok(bytes)
 }
 
+/// Trim `text` and keep at most the last `limit` characters.
+///
+/// Clipping operates on characters, never byte offsets, so a cut inside
+/// multibyte text still returns valid UTF-8. The result is prefixed with `…`
+/// when anything was removed, which makes the truncation visible.
+fn clipped(text: &str, limit: usize) -> String {
+    let text = text.trim();
+    let count = text.chars().count();
+    if count <= limit {
+        return text.to_string();
+    }
+    let tail: String = text.chars().skip(count - limit).collect();
+    format!("…{tail}")
+}
+
 fn command_text(mut command: Command, timeout: Duration) -> Result<String, String> {
     let output = bounded_output(&mut command, timeout).map_err(|error| error.to_string())?;
     if !output.status.success() {
@@ -312,7 +331,7 @@ fn command_text(mut command: Command, timeout: Duration) -> Result<String, Strin
             .status
             .code()
             .map_or_else(|| "未知".to_string(), |code| code.to_string());
-        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        let stderr = clipped(&String::from_utf8_lossy(&output.stderr), DISPLAY_TAIL);
         return Err(if stderr.is_empty() {
             format!("命令以退出码 {code} 结束")
         } else {
@@ -863,6 +882,41 @@ mod tests {
     }
 
     #[test]
+    fn clipped_keeps_short_and_exactly_at_limit_text_unchanged() {
+        assert_eq!(clipped("  hello  ", 8), "hello");
+        assert_eq!(clipped("hello", 5), "hello");
+    }
+
+    #[test]
+    fn clipped_keeps_a_multibyte_tail_on_character_boundaries() {
+        let tail = clipped("记忆服务已停止", 4);
+        assert_eq!(tail, "…务已停止");
+        assert_eq!(tail.chars().count(), 5);
+        assert_eq!(tail.chars().last(), Some('止'));
+        assert!(std::str::from_utf8(tail.as_bytes()).is_ok());
+    }
+
+    #[test]
+    fn command_text_bounds_a_large_stderr() {
+        let error =
+            command_text(capture_helper("fail-stderr-large"), Duration::from_secs(5)).unwrap_err();
+        assert!(
+            error.len() < 4 * 1024,
+            "large stderr reached the error: {} bytes",
+            error.len()
+        );
+        assert!(error.contains("退出码 1"), "{error}");
+        assert!(
+            error.ends_with("memory capture fixture failure"),
+            "the tail lost the marker: {error}"
+        );
+        assert!(
+            std::str::from_utf8(error.as_bytes()).is_ok(),
+            "clipped text must stay valid UTF-8"
+        );
+    }
+
+    #[test]
     fn read_snapshot_with_limit_reads_a_capture_under_the_limit() {
         let mut capture = tempfile::NamedTempFile::new().unwrap();
         capture.write_all(b"hello").unwrap();
@@ -1184,6 +1238,19 @@ mod tests {
                 let mut stderr = std::io::stderr().lock();
                 stderr
                     .write_all(b"memory capture fixture failure\n")
+                    .unwrap();
+                stderr.flush().unwrap();
+                drop(stderr);
+                std::process::exit(1);
+            }
+            "fail-stderr-large" => {
+                let mut stderr = std::io::stderr().lock();
+                let filler = [b'x'; 4096];
+                for _ in 0..16 {
+                    stderr.write_all(&filler).unwrap();
+                }
+                stderr
+                    .write_all(b"\nmemory capture fixture failure\n")
                     .unwrap();
                 stderr.flush().unwrap();
                 drop(stderr);
