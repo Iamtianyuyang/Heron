@@ -354,6 +354,7 @@ async function loadRuntimeSettings(target: string) {
 }
 
 function onRuntimeChange(event: Event) {
+  userEdited.value = true;
   runtime.value = (event.target as HTMLSelectElement).value;
   probeResult.value = null;
   modelQuery.value = "";
@@ -364,6 +365,7 @@ function onRuntimeChange(event: Event) {
 }
 
 function fillAgent(item: LocalAgent) {
+  userEdited.value = true;
   program.value = item.path;
   args.value = "";
   model.value = "";
@@ -376,6 +378,7 @@ function fillAgent(item: LocalAgent) {
 }
 
 async function chooseModel(id: string, isDefault: boolean) {
+  userEdited.value = true;
   model.value = isDefault ? "" : id;
   reasoningMessage.value = "";
   await loadModels();
@@ -556,19 +559,31 @@ async function save() {
 // open (for example the initial load finishing after the user opened it) must
 // not move the user back to the connection tab or overwrite edited fields.
 let settingsApplied = false;
+const userEdited = ref(false);
 watch(
   () => [state.settingsOpen, state.settings, state.settingsSection] as const,
   ([open, settings, requestedSection], previous) => {
     if (!open) {
       settingsApplied = false;
+      userEdited.value = false;
       return;
     }
     const opened = !previous?.[0];
     const sectionChanged = requestedSection !== previous?.[2];
     const firstSettings = settings !== null && !settingsApplied;
     if (!opened && !sectionChanged && !firstSettings) return;
-    if (opened || sectionChanged) {
+    if (opened) {
+      userEdited.value = false;
       section.value = requestedSection;
+    }
+    if (sectionChanged) {
+      section.value = requestedSection;
+    }
+    if (firstSettings) {
+      settingsApplied = true;
+      // A late first settings read must not overwrite the runtime or fields
+      // the user already changed in this open.
+      if (userEdited.value) return;
     }
     probeResult.value = null;
     memoryMessage.value = "";
@@ -577,7 +592,6 @@ watch(
       settings?.agentRuntime ?? AGENT_RUNTIMES[0]?.id ?? "codex";
     void loadRuntimeSettings(runtime.value);
     refreshMemory();
-    if (firstSettings) settingsApplied = true;
   },
   { immediate: true },
 );
@@ -587,7 +601,7 @@ watch(
 <template>
   <Teleport to="body">
     <div class="agent-settings-backdrop" @click.self="agent.closeSettings">
-      <section ref="dialog" class="agent-settings" role="dialog" aria-modal="true" aria-labelledby="agent-settings-title" tabindex="-1">
+      <section ref="dialog" class="agent-settings" role="dialog" aria-modal="true" aria-labelledby="agent-settings-title" tabindex="-1" @input="userEdited = true" @change="userEdited = true">
         <header class="agent-settings-head">
           <h2 id="agent-settings-title">Coding Agent 设置</h2>
           <button class="icon-button" type="button" aria-label="关闭 Agent 设置" title="关闭" @click="agent.closeSettings">

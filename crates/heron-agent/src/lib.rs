@@ -199,8 +199,10 @@ pub async fn run_prompt(
     let mut process =
         AcpProcess::spawn(&request.program, &request.args).map_err(SessionFailure::confirmed)?;
     let transport = ByteStreams::new(
-        process.take_stdin().map_err(SessionFailure::confirmed)?,
-        process.take_stdout().map_err(SessionFailure::confirmed)?,
+        // The adapter is already running, so failing to take its pipes is an
+        // unconfirmed cleanup: Drop only terminates the containment best-effort.
+        process.take_stdin().map_err(SessionFailure::unconfirmed)?,
+        process.take_stdout().map_err(SessionFailure::unconfirmed)?,
     );
     let text = Arc::new(Mutex::new(String::new()));
     let notices = Arc::new(Mutex::new(Vec::new()));

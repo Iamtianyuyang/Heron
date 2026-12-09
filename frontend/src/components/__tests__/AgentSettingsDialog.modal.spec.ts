@@ -8,12 +8,12 @@ import { BridgeKey } from "../../lib/bridge";
 afterEach(() => { document.body.innerHTML = ""; document.body.style.overflow = ""; document.documentElement.style.overflow = ""; });
 
 function setup() {
-  const state = reactive({ settingsOpen: false, settingsSection: "connection", settings: null,
+  const state = reactive({ settingsOpen: false, settingsSection: "connection", settings: null as null | { agentRuntime?: string },
     runtimeCapabilities: [], localAgents: [], agentModels: [], agentModelsLoading: false,
     agentCatalog: null, agentCatalogLoading: false, agentCatalogError: null,
     agentModelsError: null, agentModelsFetched: false, error: null, settingsSaving: false });
   const agent = { state, loadRuntimeSettings: async () => null, refreshCatalog: async () => {},
-    closeSettings: vi.fn(() => { state.settingsOpen = false; }) };
+    clearModels: vi.fn(), closeSettings: vi.fn(() => { state.settingsOpen = false; }) };
   const root = document.createElement("div"); document.body.append(root);
   const host = defineComponent({ setup: () => () => h("div", [
     h("button", { id: "trigger", onClick: () => { state.settingsOpen = true; } }, "Open"),
@@ -49,6 +49,22 @@ it("teleports, locks scrolling, traps focus and restores it on Escape", async ()
   expect(document.activeElement).toBe(trigger);
   expect(document.body.style.overflow).toBe("auto");
   expect(document.documentElement.style.overflow).toBe("scroll");
+  wrapper.unmount();
+});
+
+it("keeps a user-chosen runtime when the initial settings load finishes late", async () => {
+  const { wrapper, state } = setup();
+  document.querySelector<HTMLButtonElement>("#trigger")!.click();
+  await flushPromises();
+  const select = document.body.querySelector<HTMLSelectElement>("[data-runtime-select]")!;
+  select.value = "opencode";
+  select.dispatchEvent(new Event("change", { bubbles: true }));
+  await nextTick();
+  expect(select.value).toBe("opencode");
+
+  state.settings = { agentRuntime: "claude" };
+  await flushPromises();
+  expect(select.value).toBe("opencode");
   wrapper.unmount();
 });
 
