@@ -323,10 +323,10 @@ This file records corrections that changed how work is done here. Read it before
 
 **Evidence:** On 2026-12-09 the close-active-run scenario passed while `CopyFromScreen` over the UIA rectangle wrote the whole Heron workspace and neighbouring windows; the UIA element treated as the dialog was the owner window. A probe also showed `MainWindowHandle` naming `dev.heron.desktop.audit-sic` while the real TaskDialog opened only after `WM_CLOSE` went to the `Tauri Window`. Rendering the native `#32770` dialog by its handle produced an image of only the confirmation.
 
-## A cloned output handle shares its cursor; Windows `seek_read` is not positional
+## A cloned output handle shares its cursor; Windows `seek_read` moves it
 
 **Rule:** Open a capture file's reader through an independently opened handle (`tempfile::NamedTempFile::reopen()`), never a `File::try_clone()` of the handle given to the child. Bound every wait and snapshot the file length before reading.
 
 **Why:** `try_clone` duplicates the handle, not the cursor, so parent and child share one file position. On Windows `FileExt::seek_read` performs the read at the explicit offset but still moves the shared cursor to the end of that read, so a descendant that keeps writing corrupts the parent's capture even though the read itself was positional.
 
-**Evidence:** On 2026-12-10 a Windows probe with the file at position 8 and a 2-byte `seek_read` at offset 3 left both handles at position 5. The `e1f0a47` cursor test failed with child cursor 10 vs 8; `24e3767` fixed it with independent `reopen()` readers.
+**Evidence:** On 2026-12-10 a Windows probe with the file at position 8 and a 2-byte `seek_read` at offset 3 left both handles at position 5. Run against `e1f0a47`'s implementation, the cursor test failed with child cursor 10 vs 8; the test itself ships in `24e3767`, which fixed it with independent `reopen()` readers.
