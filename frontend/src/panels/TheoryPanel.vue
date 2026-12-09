@@ -990,6 +990,15 @@ watch(selectedRegionId, () => {
   pendingRegionDelete.value = null;
 });
 
+// The split workspace outlines the selected region and its linked code range.
+watch(selectedRegionId, (id) => {
+  window.dispatchEvent(
+    new CustomEvent("heron-region-selected", {
+      detail: { path: workspace.state.theoryPath, regionId: id },
+    }),
+  );
+});
+
 // Code-primary mode: the cursor entering a linked code range locates its theory
 // region. Scrolling does not move the cursor, so wheel reading stays put.
 watch(
@@ -1430,6 +1439,9 @@ function scheduleFind() {
 }
 
 function onFindKeydown(event: KeyboardEvent) {
+  if (event.isComposing || event.keyCode === 229) {
+    return;
+  }
   if (event.key === "Enter") {
     event.preventDefault();
     stepFind(event.shiftKey ? -1 : 1);

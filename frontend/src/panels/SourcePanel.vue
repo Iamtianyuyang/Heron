@@ -24,6 +24,7 @@ import { readEditorView, writeEditorView } from "../lib/editorSession";
 import { regionTone } from "../lib/regionColors";
 import { resolveCodeRange } from "../lib/codeAnchors";
 import type { LineAnchor } from "../lib/connectorGeometry";
+import type { CodeRangeAnchor } from "../lib/regionFrames";
 import { regionsOnLine, type LineRegion } from "../lib/codeLineRegions";
 import type { CodeAnchor, CodeSelection, TheoryLinksView } from "../lib/types";
 import { basename, languageLabel } from "../lib/files";
@@ -56,6 +57,7 @@ const bodyWidth = ref(0);
 const editorRef = ref<{
   relayout: () => void;
   getLineAnchor: (line: number) => LineAnchor | null;
+  getRangeAnchor: (start: number, end: number) => CodeRangeAnchor | null;
   primarySelection: () => CodeSelection | null;
 } | null>(null);
 const linksView = ref<TheoryLinksView | null>(null);
@@ -298,7 +300,15 @@ function getLineAnchor(line: number): LineAnchor | null {
   return editorRef.value?.getLineAnchor(line) ?? null;
 }
 
-defineExpose({ getLineAnchor, relayout: () => editorRef.value?.relayout() });
+function getRangeAnchor(start: number, end: number): CodeRangeAnchor | null {
+  return editorRef.value?.getRangeAnchor(start, end) ?? null;
+}
+
+defineExpose({
+  getLineAnchor,
+  getRangeAnchor,
+  relayout: () => editorRef.value?.relayout(),
+});
 
 watch(mode, () => {
   void nextTick(() => editorRef.value?.relayout());

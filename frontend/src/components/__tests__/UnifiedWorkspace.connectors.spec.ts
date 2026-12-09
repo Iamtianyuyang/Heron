@@ -186,7 +186,9 @@ it("draws one line per code link and tracks theory and code scroll", async () =>
 
   const paths = wrapper.findAll(".unified-connectors path");
   expect(paths).toHaveLength(2);
-  expect(paths[0].attributes("d")).toContain("M 480 110 ");
+  // The region frame wraps the mark (right edge 450) plus its 12px padding,
+  // and the connector leaves from that frame edge instead of the old gutter.
+  expect(paths[0].attributes("d")).toContain("M 462 110 ");
   expect(paths[0].attributes("d")).toContain("530 130");
   expect(paths[1].attributes("d")).toContain("530 150");
   expect(source.calls).toEqual(expect.arrayContaining([1, 2]));
@@ -199,7 +201,7 @@ it("draws one line per code link and tracks theory and code scroll", async () =>
   vi.spyOn(mark, "getBoundingClientRect").mockReturnValue(new DOMRect(300, 200, 150, 20));
   mark.dispatchEvent(new Event("scroll", { bubbles: false }));
   await settle();
-  expect(wrapper.findAll(".unified-connectors path")[0].attributes("d")).toContain("M 480 210 ");
+  expect(wrapper.findAll(".unified-connectors path")[0].attributes("d")).toContain("M 462 210 ");
 });
 
 it("maps a shared formula to every real owner link without fabricating a third", async () => {
@@ -234,7 +236,7 @@ it("maps a shared formula to every real owner link without fabricating a third",
   const paths = wrapper.findAll(".unified-connectors path");
   expect(paths).toHaveLength(2);
   const d = paths.map((path) => path.attributes("d") ?? "");
-  expect(d.every((value) => value.includes("M 480 110 "))).toBe(true);
+  expect(d.every((value) => value.startsWith("M 462 "))).toBe(true);
   expect(d.some((value) => value.includes("530 130"))).toBe(true);
   expect(d.some((value) => value.includes("530 150"))).toBe(true);
   expect(JSON.parse(mark.dataset.regionIds ?? "[]")).toEqual(["reg_a", "reg_b"]);

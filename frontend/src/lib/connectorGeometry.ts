@@ -212,6 +212,8 @@ export function planConnectors(
   codeAnchors: Map<string, AnchorPoint | null>,
   railLeft: number,
   railRight: number,
+  /** Optional per-link start points; a frame edge can fan out several links. */
+  theoryAnchors?: Map<string, AnchorPoint | null>,
 ): ConnectorPlan {
   const plan: ConnectorPlan = {
     paths: [],
@@ -220,7 +222,7 @@ export function planConnectors(
     missing: [],
   };
   for (const link of links) {
-    const region = regionAnchors.get(link.regionId);
+    const region = theoryAnchors?.get(link.id) ?? regionAnchors.get(link.regionId);
     const code = codeAnchors.get(link.id);
     if (!region || !code) {
       plan.missing.push(link.id);

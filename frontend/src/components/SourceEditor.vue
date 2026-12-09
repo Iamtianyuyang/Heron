@@ -8,6 +8,7 @@ import {
 } from "../lib/editorSession";
 import type { CodeAnchor, CodeSelection } from "../lib/types";
 import type { LineAnchor } from "../lib/connectorGeometry";
+import type { CodeRangeAnchor } from "../lib/regionFrames";
 import {
   hasHorizontalOverflow as contentOverflows,
   horizontalScrollbarGeometry,
@@ -518,6 +519,36 @@ function getLineAnchor(line: number): LineAnchor | null {
   };
 }
 
+/**
+ * Measured start and end lines for a linked range. The editor node supplies
+ * the viewport bounds so a frame overlay can clip the range like the panes do.
+ */
+function getRangeAnchor(start: number, end: number): CodeRangeAnchor | null {
+  if (!editor) {
+    return null;
+  }
+  const node = editor.getDomNode();
+  const startLine = getLineAnchor(start);
+  const endLine = getLineAnchor(end);
+  if (!node || !startLine || !endLine) {
+    return null;
+  }
+  const rect = node.getBoundingClientRect();
+  return {
+    start: startLine,
+    end: endLine,
+    contentLeft: rect.left + editor.getLayoutInfo().contentLeft,
+    editor: {
+      left: rect.left,
+      top: rect.top,
+      right: rect.right,
+      bottom: rect.bottom,
+      width: rect.width,
+      height: rect.height,
+    },
+  };
+}
+
 function saveCurrentView() {
   saveViewState(currentPath);
 }
@@ -589,7 +620,12 @@ onBeforeUnmount(() => {
   destroyEditor();
 });
 
-defineExpose({ relayout, getLineAnchor, primarySelection: () => editor?.getSelection() ? selectionOf(editor.getSelection()!) : null });
+defineExpose({
+  relayout,
+  getLineAnchor,
+  getRangeAnchor,
+  primarySelection: () => editor?.getSelection() ? selectionOf(editor.getSelection()!) : null,
+});
 </script>
 
 <template>
