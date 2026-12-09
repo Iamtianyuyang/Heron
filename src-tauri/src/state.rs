@@ -3,7 +3,7 @@ use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use heron_process::Containment;
@@ -733,8 +733,12 @@ impl AppState {
         }
     }
 
+    fn close_guard(&self) -> MutexGuard<'_, ClosePhase> {
+        self.close.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     pub(crate) fn begin_close(&self) -> bool {
-        let mut phase = self.close.lock().expect("close phase lock poisoned");
+        let mut phase = self.close_guard();
         if *phase != ClosePhase::Idle {
             return false;
         }
@@ -743,7 +747,7 @@ impl AppState {
     }
 
     pub(crate) fn begin_cleanup(&self) -> bool {
-        let mut phase = self.close.lock().expect("close phase lock poisoned");
+        let mut phase = self.close_guard();
         if *phase != ClosePhase::Closing {
             return false;
         }
@@ -752,7 +756,7 @@ impl AppState {
     }
 
     pub(crate) fn cancel_close(&self) -> bool {
-        let mut phase = self.close.lock().expect("close phase lock poisoned");
+        let mut phase = self.close_guard();
         if *phase != ClosePhase::Closing {
             return false;
         }
@@ -761,20 +765,20 @@ impl AppState {
     }
 
     pub(crate) fn close_phase(&self) -> ClosePhase {
-        *self.close.lock().expect("close phase lock poisoned")
+        *self.close_guard()
     }
 
     pub(crate) fn abort_close(&self) {
-        *self.close.lock().expect("close phase lock poisoned") = ClosePhase::Idle;
+        *self.close_guard() = ClosePhase::Idle;
     }
 
     pub(crate) fn exit_ready(&self) -> bool {
-        *self.close.lock().expect("close phase lock poisoned") == ClosePhase::Ready
+        *self.close_guard() == ClosePhase::Ready
     }
 
     // Call under project_transition so an admitted operation is visible before cleanup.
     pub(crate) fn ensure_open_for_work(&self) -> Result<(), String> {
-        if *self.close.lock().expect("close phase lock poisoned") != ClosePhase::Idle {
+        if *self.close_guard() != ClosePhase::Idle {
             return Err("Heron 正在关闭，请稍后重试".to_string());
         }
         Ok(())
@@ -822,7 +826,7 @@ impl AppState {
             .lock()
             .map_err(|_| "project transition lock poisoned".to_string())?;
         self.release_project()?;
-        *self.close.lock().expect("close phase lock poisoned") = ClosePhase::Ready;
+        *self.close_guard() = ClosePhase::Ready;
         Ok(())
     }
 

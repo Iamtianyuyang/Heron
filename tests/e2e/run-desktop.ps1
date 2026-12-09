@@ -148,7 +148,9 @@ try {
     }
     if (-not $App) { throw "Cannot find the heron-desktop process for the close scenario." }
     $env:HERON_E2E_APP_PID = "$($App.Id)"
-    Write-Host "Heron app PID $($App.Id) for the close scenario."
+    $env:HERON_WINDOW_PID = "$($App.Id)"
+    $env:HERON_RESIZE_SCRIPT = Join-Path $PSScriptRoot "resize-window.ps1"
+    Write-Host "Heron app PID $($App.Id) for the close scenario (native resize)."
   }
 
   Write-Host "CDP ready. Running $Scenario..."

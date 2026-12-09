@@ -28,7 +28,7 @@ let hadInert = false;
 const bodyText = () => {
   if (props.state === "failed") return props.error ?? "退出没有完成，请稍后重试。";
   if (props.state === "canceling") {
-    return "正在停止实验并确认进程清理，完成后会自动退出。";
+    return "正在停止当前工作并确认进程清理，完成后会自动退出。";
   }
   return props.message ?? "取消正在运行的工作并确认清理完成后，Heron 会退出。";
 };

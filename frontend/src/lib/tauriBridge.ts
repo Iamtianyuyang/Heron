@@ -568,7 +568,7 @@ export function createTauriBridge(): Bridge {
       return toCloseState(await commands.getCloseState());
     },
     async confirmClose() {
-      await commands.confirmClose();
+      return toCloseState(await commands.confirmClose());
     },
     async cancelClose() {
       await commands.cancelClose();
@@ -580,6 +580,9 @@ export function createTauriBridge(): Bridge {
     },
     async onCloseCancelled(handler) {
       return listen("close-cancelled", () => handler());
+    },
+    async onCloseFailed(handler) {
+      return listen<string>("close-failed", (event) => handler(event.payload));
     },
   };
 }

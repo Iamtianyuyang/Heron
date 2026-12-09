@@ -35,9 +35,7 @@ fn idle() -> CloseStateView {
     }
 }
 
-#[tauri::command]
-#[specta::specta]
-pub fn get_close_state(state: tauri::State<'_, AppState>) -> CloseStateView {
+fn state_view(state: &AppState) -> CloseStateView {
     match state.close_phase() {
         ClosePhase::Closing => CloseStateView {
             pending: true,
@@ -55,33 +53,42 @@ pub fn get_close_state(state: tauri::State<'_, AppState>) -> CloseStateView {
 
 #[tauri::command]
 #[specta::specta]
+pub fn get_close_state(state: tauri::State<'_, AppState>) -> CloseStateView {
+    state_view(&state)
+}
+
+#[tauri::command]
+#[specta::specta]
 pub fn cancel_close(state: tauri::State<'_, AppState>) {
     state.cancel_close();
 }
 
 #[tauri::command]
 #[specta::specta]
-pub async fn confirm_close(app: tauri::AppHandle) -> CommandResult<()> {
+pub async fn confirm_close(app: tauri::AppHandle) -> CommandResult<CloseStateView> {
     let state = app.state::<AppState>();
     if !state.begin_cleanup() {
-        // The prompt was already dismissed, or cleanup already started.
-        return Ok(());
+        // A second title-bar X can cancel the prompt before this IPC arrives.
+        return Ok(state_view(&state));
     }
 
     let handle = app.clone();
     let prepared =
         tauri::async_runtime::spawn_blocking(move || handle.state::<AppState>().prepare_exit(true))
-            .await
-            .map_err(|error| CommandError::from(error.to_string()))?;
+            .await;
 
     match prepared {
-        Ok(()) => {
+        Ok(Ok(())) => {
             app.exit(0);
-            Ok(())
+            Ok(state_view(&app.state::<AppState>()))
+        }
+        Ok(Err(error)) => {
+            app.state::<AppState>().abort_close();
+            Err(CommandError::from(error))
         }
         Err(error) => {
             app.state::<AppState>().abort_close();
-            Err(CommandError::from(error))
+            Err(CommandError::from(format!("关闭任务失败：{error}")))
         }
     }
 }

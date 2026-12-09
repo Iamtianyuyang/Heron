@@ -301,15 +301,20 @@ sleeps for two minutes, resolves a real interpreter (an explicit
 `HERON_E2E_PYTHON`, then `uv python find`, then `python3`/`python` outside
 `WindowsApps`), and passes the app PID to the scenario. The scenario starts the
 run through the Experiments UI, posts a real `WM_CLOSE`, and drives the modal in
-the Tauri window. At 1440×900 and 960×640 it checks initial focus on 「继续运行」
+the Tauri window. At the selected size it checks initial focus on 「继续运行」
 through both the DOM and UIAutomation (`ControlType.Button`), background `inert`,
-Tab/Shift+Tab wrapping, Escape dismissal with focus restoration, a second X that
-dismisses the modal, the `取消并退出` progress state and animation-frame ticks,
-and the final exit, canceled run row, released lock/marker, and database
-integrity. The `delay-settle-2000` fault makes the progress state visible for
-two seconds before cleanup succeeds.
+Tab/Shift+Tab wrapping through the DOM, the CDP accessibility tree contains the
+modal buttons but not 「运行实验」, Escape dismissal with focus restoration, a
+second X that dismisses the modal, the `取消并退出` progress state and
+animation-frame ticks, and the final exit, canceled run row, released
+lock/marker, and database integrity. The `delay-settle-2000` fault keeps the
+progress state visible for two seconds before cleanup succeeds. Run it once per
+size:
 
 ```powershell
+$env:HERON_E2E_CLOSE_SIZE = '1440x900'
+powershell -NoProfile -ExecutionPolicy Bypass -File tests/e2e/run-desktop.ps1 -Scenario tests/e2e/close-active-run.mjs -FaultMode delay-settle-2000
+$env:HERON_E2E_CLOSE_SIZE = '960x640'
 powershell -NoProfile -ExecutionPolicy Bypass -File tests/e2e/run-desktop.ps1 -Scenario tests/e2e/close-active-run.mjs -FaultMode delay-settle-2000
 ```
 

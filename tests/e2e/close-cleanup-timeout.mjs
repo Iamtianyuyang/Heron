@@ -83,9 +83,26 @@ export default async function run({ page, setViewport, shot }) {
     assert.equal(opened.nativeDialogs, 0);
     await shot(path.join(shots, `timeout-modal-${label}.png`));
 
+    await page.evaluate(() => {
+      window.__closeFrames = 0;
+      const tick = () => {
+        window.__closeFrames += 1;
+        requestAnimationFrame(tick);
+      };
+      requestAnimationFrame(tick);
+    });
+    const started = Date.now();
     await danger.click();
     await page.locator(".close-progress").waitFor({ timeout: 10000 });
+    await page.waitForTimeout(1000);
+    const midFrames = await page.evaluate(() => window.__closeFrames ?? 0);
+    assert.ok(midFrames > 0, `${label}: progress did not repaint during cleanup`);
+    await shot(path.join(shots, `timeout-progress-${label}.png`));
     await errorTitle.waitFor({ timeout: 35000 });
+    const elapsed = Date.now() - started;
+    const frames = await page.evaluate(() => window.__closeFrames ?? 0);
+    assert.ok(elapsed >= 14000, `${label}: timeout finished too early: ${elapsed}ms`);
+    assert.ok(frames >= 60, `${label}: too few animation frames: ${frames}`);
     assert.equal(await errorTitle.innerText(), "无法退出 Heron");
     assert.equal(await page.locator(".close-body").getAttribute("role"), "alert");
     const text = await errorText.innerText();
@@ -132,6 +149,9 @@ export default async function run({ page, setViewport, shot }) {
       lockHeld: true,
       pendingMarkerHeld: true,
       nativeDialogs: 0,
+      timeoutMs: elapsed,
+      animationFrames: frames,
+      midFrames,
     };
   }
 

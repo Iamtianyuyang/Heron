@@ -24,20 +24,26 @@ function postClose(appPid, expectFocusName = "") {
   if (result.status !== 0) {
     throw new Error(`window-close-app.ps1 failed: ${result.stderr || result.stdout}`);
   }
-  const line = result.stdout.trim().split(/\r?\n/).filter(Boolean).pop();
-  return JSON.parse(line);
+  return JSON.parse(result.stdout.trim().split(/\r?\n/).filter(Boolean).pop());
 }
 
 function processAlive(pid) {
-  const result = spawnSync("tasklist", ["/FI", `PID eq ${pid}`, "/NH"], {
+  const result = spawnSync("tasklist", ["/FI", `PID eq ${pid}`, "/FO", "CSV", "/NH"], {
     encoding: "utf8",
   });
-  return result.stdout.includes(String(pid));
+  return result.stdout
+    .split(/\r?\n/)
+    .filter(Boolean)
+    .map((line) => line.split(",")[0].replace(/^"|"$/g, ""))
+    .includes(String(pid));
 }
 
 export default async function run({ page, setViewport, shot }) {
   assert.equal(process.env.HERON_E2E_ISOLATED, "1");
   assert.equal(process.env.HERON_E2E_CLOSE_FAULT, "delay-settle-2000");
+  const size = process.env.HERON_E2E_CLOSE_SIZE;
+  assert.match(size ?? "", /^\d+x\d+$/, "HERON_E2E_CLOSE_SIZE must be WIDTHxHEIGHT");
+  const [width, height] = size.split("x").map(Number);
   const appPid = Number(process.env.HERON_E2E_APP_PID ?? "");
   assert.ok(Number.isInteger(appPid) && appPid > 0, "HERON_E2E_APP_PID is required");
   const shots = process.env.HERON_E2E_SHOTS;
@@ -47,7 +53,9 @@ export default async function run({ page, setViewport, shot }) {
   const lock = path.join(root, ".heron.lock");
   const markerDir = path.join(dataDir, "run-markers");
   const commit = spawnSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).stdout.trim();
-  const results = { commit, appPid, sizes: {}, consoleErrors: [] };
+  const results = { commit, size, appPid, consoleErrors: [] };
+  const ax = await page.context().newCDPSession(page);
+  await ax.send("Accessibility.enable");
 
   const dialog = page.locator(".close-dialog");
   const progress = page.locator(".close-progress");
@@ -56,12 +64,36 @@ export default async function run({ page, setViewport, shot }) {
   const activeText = () =>
     page.evaluate(() => document.activeElement?.textContent?.trim() ?? "");
   const waitDialogGone = () => dialog.waitFor({ state: "detached", timeout: 15000 });
-  const assertRunning = async (label) => {
-    const chip = page.locator(".exp-section-head .exp-chip").filter({ hasText: "运行中" });
-    await chip.waitFor({ timeout: 15000 });
-    assert.ok(existsSync(lock), `${label}: project lock must remain`);
+
+  const accessibility = async () => {
+    const tree = await ax.send("Accessibility.getFullAXTree");
+    const nodes = tree.nodes
+      .map((node) => ({
+        role: node.role?.value ?? null,
+        name: node.name?.value ?? null,
+      }))
+      .filter((node) => node.name);
+    const names = nodes.map((node) => node.name);
+    assert.ok(
+      nodes.some((node) => node.role === "button" && node.name === "继续运行"),
+      `AX tree missing safe button: ${JSON.stringify(names)}`,
+    );
+    assert.ok(
+      nodes.some((node) => node.role === "button" && node.name === "取消并退出"),
+      `AX tree missing danger button: ${JSON.stringify(names)}`,
+    );
+    assert.equal(names.includes("运行实验"), false, "background run action leaked into AX tree");
+    return { buttons: ["继续运行", "取消并退出"], runActionPresent: false };
   };
-  const openRun = async () => {
+
+  const openProject = async () => {
+    const recent = page.locator(".start-screen .recent-row").filter({ hasText: root });
+    await recent.waitFor({ timeout: 30000 });
+    await recent.click();
+    await page.locator(".unified-workspace").waitFor({ timeout: 30000 });
+  };
+
+  const startRun = async () => {
     await page.locator(".primary-nav-item").filter({ hasText: "实验" }).click();
     const runButton = page.getByRole("button", { name: "运行实验", exact: true });
     await runButton.waitFor({ timeout: 30000 });
@@ -77,70 +109,57 @@ export default async function run({ page, setViewport, shot }) {
     );
     await runButton.click();
     await page.locator(".exp-section-head .exp-chip").filter({ hasText: "运行中" }).waitFor({ timeout: 30000 });
-  };
-  const assertFocus = async (label, uia) => {
-    assert.equal(await activeText(), "继续运行", `${label}: initial safe focus`);
-    assert.equal(uia.focusSeen, true, `${label}: UIA focus ${JSON.stringify(uia)}`);
-    assert.match(uia.focusedControlType ?? "", /Button/, `${label}: UIA control type`);
-    assert.equal(uia.focusedName, "继续运行");
-    assert.equal(uia.nativeDialogs, 0, `${label}: no native dialog`);
-    assert.equal(await page.locator(".close-dialog").getByText("运行实验", { exact: true }).count(), 0);
-    assert.equal(
-      await page.evaluate(() => document.querySelector(".app")?.hasAttribute("inert") ?? false),
-      true,
-      `${label}: app root must be inert`,
-    );
-  };
-  const assertTrap = async (label) => {
-    await page.keyboard.press("Tab");
-    assert.equal(await activeText(), "取消并退出", `${label}: Tab wraps to danger`);
-    await page.keyboard.press("Shift+Tab");
-    assert.equal(await activeText(), "继续运行", `${label}: Shift+Tab wraps to safe`);
+    await page.getByRole("button", { name: "取消运行", exact: true }).focus();
+    assert.equal(await activeText(), "取消运行", "focus starts on the run cancel action");
+    assert.ok(existsSync(lock), "the active project must hold its lock");
+    assert.ok(readdirSync(markerDir).some((name) => name.endsWith(".pending")), "pending marker missing");
   };
 
-  await setViewport(1440, 900);
-  const recent = page.locator(".start-screen .recent-row").filter({ hasText: root });
-  await recent.waitFor({ timeout: 30000 });
-  await recent.click();
-  await page.locator(".unified-workspace").waitFor({ timeout: 30000 });
-  await openRun();
-  await page.getByRole("button", { name: "取消运行", exact: true }).focus();
-  assert.equal(await activeText(), "取消运行", "focus starts on the run cancel action");
-  assert.ok(readdirSync(markerDir).some((name) => name.endsWith(".pending")), "pending marker missing");
-  await shot(path.join(shots, "close-active-before.png"));
+  const assertRunning = async () => {
+    await page.locator(".exp-section-head .exp-chip").filter({ hasText: "运行中" }).waitFor({ timeout: 15000 });
+    assert.ok(existsSync(lock), "project lock must remain");
+  };
+
+  await setViewport(width, height);
+  await openProject();
+  await startRun();
+  await shot(path.join(shots, `close-active-before-${size}.png`));
 
   const first = postClose(appPid, "继续运行");
   await dialog.waitFor();
-  await assertFocus("1440", first);
-  await assertTrap("1440");
-  await shot(path.join(shots, "close-modal-1440.png"));
+  assert.equal(await activeText(), "继续运行", "initial focus");
+  assert.equal(first.focusSeen, true, `UIA focus ${JSON.stringify(first)}`);
+  assert.match(first.focusedControlType ?? "", /Button/);
+  assert.equal(first.focusedName, "继续运行");
+  assert.equal(first.nativeDialogs, 0);
+  assert.equal(
+    await page.evaluate(() => document.querySelector(".app")?.hasAttribute("inert") ?? false),
+    true,
+  );
+  assert.equal(await page.locator(".close-dialog").getByText("运行实验", { exact: true }).count(), 0);
+  const axTree = await accessibility();
+  await page.keyboard.press("Tab");
+  assert.equal(await activeText(), "取消并退出", "Tab wraps to danger");
+  await page.keyboard.press("Shift+Tab");
+  assert.equal(await activeText(), "继续运行", "Shift+Tab wraps to safe");
+  await shot(path.join(shots, `close-modal-${size}.png`));
+
   await page.keyboard.press("Escape");
   await waitDialogGone();
-  await assertRunning("after Esc 1440");
-  assert.equal(await activeText(), "取消运行", "1440: focus restored to run action");
-  results.sizes["1440x900"] = { uia: first, firstEscape: "dismissed", runStillActive: true };
+  await assertRunning();
+  assert.equal(await activeText(), "取消运行", "Esc restores focus");
+  await shot(path.join(shots, `close-after-escape-${size}.png`));
 
   const secondOpen = postClose(appPid, "继续运行");
   await dialog.waitFor();
-  const second = postClose(appPid);
+  const secondClose = postClose(appPid);
   await waitDialogGone();
-  assert.equal(second.nativeDialogs, 0);
+  assert.equal(secondOpen.nativeDialogs, 0);
+  assert.equal(secondClose.nativeDialogs, 0);
   assert.equal(processAlive(appPid), true, "second X must leave the app running");
-  await assertRunning("after second X");
-  assert.equal(await activeText(), "取消运行", "second X: focus restored to run action");
-  results.secondX = { open: secondOpen, close: second, appAlive: true };
-
-  await setViewport(960, 640);
-  await page.getByRole("button", { name: "取消运行", exact: true }).focus();
-  const small = postClose(appPid, "继续运行");
-  await dialog.waitFor();
-  await assertFocus("960", small);
-  await assertTrap("960");
-  await shot(path.join(shots, "close-modal-960.png"));
-  await page.keyboard.press("Escape");
-  await waitDialogGone();
-  await assertRunning("after Esc 960");
-  results.sizes["960x640"] = { uia: small, firstEscape: "dismissed", runStillActive: true };
+  await assertRunning();
+  assert.equal(await activeText(), "取消运行", "second X restores focus");
+  await shot(path.join(shots, `close-after-second-x-${size}.png`));
 
   postClose(appPid, "继续运行");
   await dialog.waitFor();
@@ -156,14 +175,15 @@ export default async function run({ page, setViewport, shot }) {
   await danger.click();
   await progress.waitFor({ timeout: 10000 });
   assert.equal(await page.locator(".close-dialog").getAttribute("aria-busy"), "true");
+  assert.equal(await progress.getAttribute("aria-live"), "polite");
   assert.equal(await safe.isDisabled(), true);
   assert.equal(await danger.isDisabled(), true);
   await page.waitForTimeout(150);
-  await shot(path.join(shots, "close-progress-960-a.png"));
+  await shot(path.join(shots, `close-progress-${size}-a.png`));
   await page.waitForTimeout(1000);
   const frames = await page.evaluate(() => window.__closeFrames ?? 0);
-  await shot(path.join(shots, "close-progress-960-b.png"));
-  assert.ok(frames >= 10, `requestAnimationFrame ticks did not advance: ${frames}`);
+  await shot(path.join(shots, `close-progress-${size}-b.png`));
+  assert.ok(frames >= 60, `requestAnimationFrame ticks did not advance across the 2s window: ${frames}`);
   await closed;
   assert.equal(processAlive(appPid), false, "app did not exit after confirmation");
   assert.equal(existsSync(lock), false, "project lock remained after exit");
@@ -177,19 +197,30 @@ export default async function run({ page, setViewport, shot }) {
   } finally {
     db.close();
   }
+  results.uia = first;
+  results.uiaMeaning = {
+    focusSeen: "AutomationElement.FocusedElement reported the safe button",
+    buttonHadFocus: "true only if the close-safe UIA element itself reported HasKeyboardFocus",
+    nativeDialogs: "native #32770 dialog count; expected 0",
+  };
+  results.ax = axTree;
+  results.secondX = { open: secondOpen, close: secondClose, appAlive: true };
   results.confirmed = {
     exited: true,
     lockReleased: true,
     markerReleased: true,
     runStatus: "canceled",
     animationFrames: frames,
+    ariaBusy: true,
+    ariaLive: "polite",
   };
   results.screenshots = [
-    "close-modal-1440.png",
-    "close-modal-960.png",
-    "close-progress-960-a.png",
-    "close-progress-960-b.png",
+    `close-modal-${size}.png`,
+    `close-after-escape-${size}.png`,
+    `close-after-second-x-${size}.png`,
+    `close-progress-${size}-a.png`,
+    `close-progress-${size}-b.png`,
   ];
-  writeFileSync(path.join(shots, "close-active-run.json"), JSON.stringify(results, null, 2));
-  console.log("close-active-run: in-app modal focus, trap, second-X, cancellation and exit passed");
+  writeFileSync(path.join(shots, `close-active-run-${size}.json`), JSON.stringify(results, null, 2));
+  console.log(`close-active-run: ${size} in-app modal focus, trap, AX tree, second-X, progress and exit passed`);
 }

@@ -392,10 +392,11 @@ export interface Bridge {
   cancelAgent(): Promise<void>;
   respondPermission(id: string, optionId: string): Promise<void>;
   getCloseState(): Promise<CloseStateInfo>;
-  confirmClose(): Promise<void>;
+  confirmClose(): Promise<CloseStateInfo>;
   cancelClose(): Promise<void>;
   onCloseRequested(handler: (state: CloseStateInfo) => void): Promise<() => void>;
   onCloseCancelled(handler: () => void): Promise<() => void>;
+  onCloseFailed(handler: (message: string) => void): Promise<() => void>;
   resetAgentSession?(): Promise<boolean>;
   memoryStatus?(): Promise<MemoryStatus>;
   memoryStart?(): Promise<MemoryStatus>;

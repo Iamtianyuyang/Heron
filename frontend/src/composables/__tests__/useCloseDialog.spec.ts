@@ -12,14 +12,17 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 
+const idleState: CloseStateInfo = { pending: false, phase: null, message: null };
+
 function bridge(overrides: Partial<Bridge> = {}): Bridge {
   return {
     mode: "unavailable",
-    getCloseState: async () => ({ pending: false, phase: null, message: null }),
-    confirmClose: async () => {},
+    getCloseState: async () => idleState,
+    confirmClose: async () => idleState,
     cancelClose: async () => {},
     onCloseRequested: async () => () => {},
     onCloseCancelled: async () => () => {},
+    onCloseFailed: async () => () => {},
     ...overrides,
   } as Bridge;
 }
@@ -61,7 +64,7 @@ describe("useCloseDialog", () => {
   });
 
   it("does not start a second cleanup on double confirm", async () => {
-    const pending = deferred<void>();
+    const pending = deferred<CloseStateInfo>();
     const confirmClose = vi.fn(() => pending.promise);
     const dialog = useCloseDialog(
       bridge({
@@ -74,8 +77,34 @@ describe("useCloseDialog", () => {
     const second = dialog.confirm();
     expect(confirmClose).toHaveBeenCalledOnce();
     expect(dialog.phase.value).toBe("canceling");
-    pending.resolve();
+    pending.resolve({ pending: true, phase: "canceling", message: null });
     await Promise.all([first, second]);
+    expect(dialog.phase.value).toBe("canceling");
+    dialog.stop();
+  });
+
+  it("exits canceling when a second X arrives before confirm resolves", async () => {
+    const pending = deferred<CloseStateInfo>();
+    let cancelled: () => void = () => {};
+    const dialog = useCloseDialog(
+      bridge({
+        getCloseState: async () => confirmState,
+        confirmClose: () => pending.promise,
+        onCloseCancelled: async (handler) => {
+          cancelled = handler;
+          return () => {};
+        },
+      }),
+    );
+    await dialog.start();
+    const confirming = dialog.confirm();
+    expect(dialog.phase.value).toBe("canceling");
+    cancelled();
+    expect(dialog.info.value).toBeNull();
+    expect(dialog.phase.value).toBe("confirm");
+    pending.resolve(idleState);
+    await confirming;
+    expect(dialog.info.value).toBeNull();
     dialog.stop();
   });
 
@@ -95,6 +124,25 @@ describe("useCloseDialog", () => {
     await dialog.cancel();
     expect(dialog.info.value).toBeNull();
     expect(dialog.error.value).toBe("");
+    dialog.stop();
+  });
+
+  it("shows close-failed as the shared dialog failure", async () => {
+    let failed: (message: string) => void = () => {};
+    const dialog = useCloseDialog(
+      bridge({
+        getCloseState: async () => idleState,
+        onCloseFailed: async (handler) => {
+          failed = handler;
+          return () => {};
+        },
+      }),
+    );
+    await dialog.start();
+    failed("关闭任务失败：后台任务崩溃");
+    expect(dialog.info.value?.pending).toBe(true);
+    expect(dialog.phase.value).toBe("failed");
+    expect(dialog.error.value).toContain("后台任务崩溃");
     dialog.stop();
   });
 
@@ -131,7 +179,7 @@ describe("useCloseDialog", () => {
     requested({ pending: true, phase: "canceling", message: null });
     expect(dialog.phase.value).toBe("canceling");
     cancelled();
-    expect(dialog.info.value?.phase).toBe("canceling");
+    expect(dialog.info.value).toBeNull();
     dialog.stop();
   });
 });

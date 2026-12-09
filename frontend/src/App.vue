@@ -54,7 +54,7 @@ const available = computed(() => workspace.mode === "tauri");
 onMounted(() => {
   window.addEventListener("keydown", onKeyDown);
   void workspace.boot();
-  void startCloseDialog();
+  void startCloseDialog().catch(() => {});
 });
 
 onBeforeUnmount(() => {
