@@ -1263,6 +1263,44 @@ mod tests {
     }
 
     #[test]
+    fn event_line_accepts_both_terminators_at_exactly_the_limit() {
+        // The terminator is not content: `abcd\n` and `abcd\r\n` must both fit
+        // a 4-byte bound, including when a fill boundary splits the content
+        // from the `\r` or the `\r` from the `\n`.
+        for source in [&b"abcd\n"[..], &b"abcd\r\n"[..]] {
+            for capacity in 1..=6 {
+                let mut reader = std::io::BufReader::with_capacity(
+                    capacity,
+                    std::io::Cursor::new(source.to_vec()),
+                );
+                let EventLine::Line(line) = read_event_line(&mut reader, 4) else {
+                    panic!("expected a complete line for {source:?} with capacity {capacity}");
+                };
+                assert_eq!(
+                    line, b"abcd",
+                    "unexpected content for {source:?} with capacity {capacity}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn event_line_rejects_one_byte_over_the_limit_for_both_terminators() {
+        for source in [&b"abcde\n"[..], &b"abcde\r\n"[..]] {
+            for capacity in 1..=7 {
+                let mut reader = std::io::BufReader::with_capacity(
+                    capacity,
+                    std::io::Cursor::new(source.to_vec()),
+                );
+                assert!(
+                    matches!(read_event_line(&mut reader, 4), EventLine::Oversized),
+                    "expected Oversized for {source:?} with capacity {capacity}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn event_line_rejects_a_line_over_the_limit_without_a_newline() {
         let mut reader = std::io::Cursor::new(b"abcde".to_vec());
         assert!(matches!(
