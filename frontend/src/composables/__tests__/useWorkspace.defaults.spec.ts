@@ -87,6 +87,27 @@ describe("project entry defaults", () => {
     expect(workspace.state.experimentPath).toBe("experiments/aaa.txt");
   });
 
+  it("prefers the shallow file over a nested file listed earlier", async () => {
+    const nested: ProjectTree = {
+      truncated: false,
+      entries: [
+        { path: "code/tests/test_main.py", kind: "file", size: 1 },
+        { path: "code/main.py", kind: "file", size: 1 },
+        { path: "theory/notes.md", kind: "file", size: 1 },
+        { path: "experiments/trials/run_trial.py", kind: "file", size: 1 },
+        { path: "experiments/run.py", kind: "file", size: 1 },
+      ],
+    };
+    const workspace = useWorkspace(bridge(nested));
+    await workspace.boot();
+    await tick();
+
+    // The tree lists the nested test first; the group root file must win.
+    expect(workspace.state.selectedPath).toBe("code/main.py");
+    expect(workspace.state.openPaths).toEqual(["code/main.py"]);
+    expect(workspace.state.experimentPath).toBe("experiments/run.py");
+  });
+
   it("restores the remembered tab and theory document", async () => {
     writeEditorTabs(ROOT, {
       openPaths: ["code/ddpm.py"],

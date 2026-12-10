@@ -104,6 +104,22 @@ function experimentFiles(tree: ProjectTree): string[] {
     .map((entry) => entry.path);
 }
 
+// The tree lists directories before their files, so the first code file can be
+// a nested test or helper. Prefer the shallowest file (the one directly under
+// the group root) and keep tree order for ties.
+function shallowestFile(paths: string[]): string | null {
+  let best: string | null = null;
+  let bestDepth = Number.POSITIVE_INFINITY;
+  for (const path of paths) {
+    const depth = path.split("/").length;
+    if (depth < bestDepth) {
+      best = path;
+      bestDepth = depth;
+    }
+  }
+  return best;
+}
+
 function restoreEditorTabs(
   root: string,
   tree: ProjectTree,
@@ -334,16 +350,16 @@ export function useWorkspace(bridge: Bridge): WorkspaceApi {
       const code = codeFiles(tree, project.codeRoots);
       const theory = theoryFiles(tree);
       const experiments = experimentFiles(tree);
-      // Prefer the remembered document, then the first available file. Do not
-      // prefer a research-example filename: a project only opens its first
-      // file when it has no remembered tab.
+      // Prefer the remembered document, then the shallowest available file
+      // (a nested test or helper must not become the first impression). Do not
+      // prefer a research-example filename.
       const rememberedTheory = readTheoryPath(project.root);
-      const defaultCode = code[0] ?? null;
+      const defaultCode = shallowestFile(code);
       const defaultTheory =
         rememberedTheory && theory.includes(rememberedTheory)
           ? rememberedTheory
           : theory[0] ?? null;
-      const defaultExperiment = experiments[0] ?? null;
+      const defaultExperiment = shallowestFile(experiments);
       const restored = restoreEditorTabs(project.root, tree, defaultCode);
 
       state.tree = tree;
