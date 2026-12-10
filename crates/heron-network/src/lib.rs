@@ -9,6 +9,9 @@ use serde_json::{json, Value};
 use thiserror::Error;
 
 const RESPONSE_TIMEOUT: Duration = Duration::from_secs(120);
+/// How long the client keeps waiting for the reader after the direct child
+/// was killed, before detaching the thread.
+const RESPONSE_GRACE: Duration = Duration::from_secs(2);
 const MAX_RESPONSE_BYTES: usize = 8 * 1024 * 1024;
 
 #[derive(Debug, Error)]
@@ -89,7 +92,7 @@ impl NetworkService {
         self.input.write_all(b"\n")?;
         self.input.flush()?;
         let output = self.output.take().ok_or(NetworkError::InvalidResponse)?;
-        let (done_tx, done_rx) = mpsc::channel();
+        let (result_tx, result_rx) = mpsc::channel();
         let reader = thread::spawn(move || {
             let mut output = output;
             let mut line = Vec::new();
@@ -97,23 +100,38 @@ impl NetworkService {
                 .by_ref()
                 .take(MAX_RESPONSE_BYTES as u64 + 1)
                 .read_until(b'\n', &mut line);
-            let _ = done_tx.send(());
-            (output, line, read)
+            let _ = result_tx.send((output, line, read));
         });
-        let (output, line, read) = match done_rx.recv_timeout(timeout) {
-            Ok(()) | Err(RecvTimeoutError::Disconnected) => {
-                reader.join().map_err(|_| NetworkError::InvalidResponse)?
+        let timeout_error = || {
+            NetworkError::Service(format!(
+                "heron-network 响应超时（{} 秒）",
+                timeout.as_secs()
+            ))
+        };
+        let (output, line, read) = match result_rx.recv_timeout(timeout) {
+            Ok(result) => {
+                // The reader already delivered its result, so it has nothing
+                // left to do and this join cannot wait on the pipe.
+                let _ = reader.join();
+                result
+            }
+            Err(RecvTimeoutError::Disconnected) => {
+                let _ = reader.join();
+                return Err(NetworkError::InvalidResponse);
             }
             Err(RecvTimeoutError::Timeout) => {
-                // Killing and reaping the child closes its stdout pipe, so the
-                // reader returns and this join is bounded.
+                // Kill and reap the direct child, then wait a fixed grace for
+                // the reader's result. A descendant that inherited the stdout
+                // pipe can keep the reader blocked after the direct child is
+                // gone, so a reader that misses the grace is detached instead
+                // of joined; it exits when the pipe finally closes.
                 let _ = self.child.kill();
                 let _ = self.child.wait();
-                let _ = reader.join();
-                return Err(NetworkError::Service(format!(
-                    "heron-network 响应超时（{} 秒）",
-                    timeout.as_secs()
-                )));
+                if let Ok((output, _, _)) = result_rx.recv_timeout(RESPONSE_GRACE) {
+                    let _ = reader.join();
+                    self.output = Some(output);
+                }
+                return Err(timeout_error());
             }
         };
         self.output = Some(output);
@@ -145,6 +163,8 @@ impl Drop for NetworkService {
 #[cfg(test)]
 mod tests {
     use std::time::Instant;
+    #[cfg(unix)]
+    use std::time::{SystemTime, UNIX_EPOCH};
 
     use super::*;
 
@@ -169,8 +189,50 @@ mod tests {
 
     #[cfg(windows)]
     const HANG_SCRIPT: &str = "Start-Sleep -Seconds 120";
+
+    /// Unix fixture that leaves a descendant holding the inherited stdout
+    /// pipe: the shell records the background sleeper's pid and waits for it.
+    /// Killing the shell alone does not close the pipe, so a reader join can
+    /// outlive the direct child.
     #[cfg(unix)]
-    const HANG_SCRIPT: &str = "sleep 120";
+    fn hanging_child(pid_file: &std::path::Path) -> Command {
+        let mut command = Command::new("sh");
+        command.env("HERON_TEST_DESCENDANT_PID", pid_file).args([
+            "-c",
+            "sleep 120 & echo $! > \"$HERON_TEST_DESCENDANT_PID\"; wait",
+        ]);
+        command
+    }
+
+    #[cfg(unix)]
+    fn descendant_pid_file() -> std::path::PathBuf {
+        std::env::temp_dir().join(format!(
+            "heron-network-descendant-{}-{}.pid",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|duration| duration.as_nanos())
+                .unwrap_or(0)
+        ))
+    }
+
+    /// Kill the fixture's background sleeper so a timed-out test does not
+    /// leave a process or a blocked reader thread behind.
+    #[cfg(unix)]
+    struct DescendantGuard(std::path::PathBuf);
+
+    #[cfg(unix)]
+    impl Drop for DescendantGuard {
+        fn drop(&mut self) {
+            if let Ok(pid) = std::fs::read_to_string(&self.0) {
+                let pid = pid.trim();
+                if !pid.is_empty() {
+                    let _ = Command::new("kill").args(["-9", pid]).status();
+                }
+            }
+            let _ = std::fs::remove_file(&self.0);
+        }
+    }
 
     #[test]
     fn waits_for_a_prompt_response() {
@@ -183,7 +245,31 @@ mod tests {
 
     #[test]
     fn times_out_when_the_child_never_answers() {
-        let mut service = NetworkService::spawn(fake_child(HANG_SCRIPT)).unwrap();
+        #[cfg(unix)]
+        let pid_file = descendant_pid_file();
+        #[cfg(unix)]
+        let _guard = DescendantGuard(pid_file.clone());
+        #[cfg(unix)]
+        let command = hanging_child(&pid_file);
+        #[cfg(windows)]
+        let command = fake_child(HANG_SCRIPT);
+
+        let mut service = NetworkService::spawn(command).unwrap();
+
+        #[cfg(unix)]
+        {
+            // Wait until the descendant exists so it is holding the pipe when
+            // the request kills the shell.
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while !pid_file.exists() {
+                assert!(
+                    Instant::now() < deadline,
+                    "the fixture did not start its descendant"
+                );
+                thread::sleep(Duration::from_millis(10));
+            }
+        }
+
         let started = Instant::now();
         let error = service
             .request_with_timeout(json!({ "method": "test" }), Duration::from_secs(2))

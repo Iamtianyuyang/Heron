@@ -26,7 +26,7 @@ Search the Skills and MCP markets and manage a local skill library through a Go 
 3. Sidecar names and paths come from `src-tauri/src/sidecar.rs`, which is unit-tested for Windows, Linux, and macOS naming. Do not hardcode `heron-network.exe` outside that module and the platform configs.
 4. A bundle for another platform must be built on that platform (Windows installers on Windows, deb/AppImage in Linux such as WSL), so `.tools/heron-network` holds a Linux executable. The Go sources themselves are platform-independent.
 5. The first network command starts `NetworkService` lazily with `HERON_LIBRARY_ROOT` set to `<data>/library`. The process is kept in `AppState` behind a mutex and killed and waited for on drop.
-6. Rust sends one JSON object per line with an `id` and receives one JSON response with the same `id`, either a `result` or an `error`. Responses are limited to 8 MiB per line, and the client waits at most 120 s for one response before killing the sidecar and reporting a timeout.
+6. Rust sends one JSON object per line with an `id` and receives one JSON response with the same `id`, either a `result` or an `error`. Responses are limited to 8 MiB per line, and the client waits at most 120 s for one response before killing the sidecar and reporting a timeout; a reader still blocked on a pipe held by a descendant process is abandoned after a 2 s grace.
 7. A protocol or service error drops the service handle so the next command starts a fresh sidecar.
 
 ## Protocol
