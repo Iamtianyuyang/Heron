@@ -215,6 +215,19 @@ pub fn start(
     state.ensure_open_for_work()?;
     let loaded = load_experiment(state)?
         .ok_or_else(|| "项目没有 experiments/experiment.yaml 运行配置".to_string())?;
+    let environment = crate::commands::experiment_env::evaluate_at(
+        &loaded.root,
+        &state.python_setting(),
+        None,
+        std::time::Duration::from_secs(10),
+    )?;
+    if !matches!(
+        environment.state,
+        crate::commands::experiment_env::EnvironmentState::Ready
+            | crate::commands::experiment_env::EnvironmentState::NotApplicable
+    ) {
+        return Err("运行环境未就绪，无法启动实验".to_string());
+    }
     let parameters = parameters
         .into_iter()
         .map(|(name, value)| {

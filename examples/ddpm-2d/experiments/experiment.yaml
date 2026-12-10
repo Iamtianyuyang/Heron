@@ -6,7 +6,7 @@ runner:
   kind: python
   entry: experiments/runner.py
   timeout_seconds: 120
-  dependencies: []
+  dependencies: ["matplotlib", "numpy"]
 parameters:
   samples:
     type: integer

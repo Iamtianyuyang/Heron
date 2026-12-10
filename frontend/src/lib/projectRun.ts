@@ -7,6 +7,7 @@ import {
   type ParameterView_Serialize,
   type ParamValue,
   type RunView_Serialize,
+  type ExperimentEnvironmentView_Serialize,
 } from "./bindings";
 import {
   toExperimentParameter,
@@ -21,6 +22,22 @@ export type RunStatus =
   | "canceled"
   | "interrupted"
   | "unknown";
+
+export type EnvironmentState = "not_configured" | "path_invalid" | "not_runnable" | "version_unsupported" | "dependencies_missing" | "ready" | "check_failed" | "not_applicable";
+export interface ExperimentEnvironment {
+  experimentId: string;
+  runnerKind: string;
+  state: EnvironmentState;
+  interpreter: { path: string; source: "stored" | "environment" | "candidate"; version: string | null; implementation: string | null } | null;
+  requiredDependencies: { name: string; present: boolean | null }[];
+  missingDependencies: string[];
+  minimumPython: string;
+  checkedAt: number;
+  fingerprint: string;
+  failure: { code: string; message: string; hint: string | null } | null;
+}
+
+export interface RunFailure { code: string; message: string; missingDependencies: string[]; artifact: string | null; exitCode: number | null; hint: string | null; }
 
 export interface ExperimentRun {
   id: string;
@@ -37,6 +54,7 @@ export interface ExperimentRun {
   createdAt: number | null;
   startedAt: number | null;
   finishedAt: number | null;
+  failure?: RunFailure | null;
 }
 
 export interface ExperimentArtifact {
@@ -120,6 +138,8 @@ export interface ProjectRunAdapter {
   readLog(runId: string, stream: "stdout" | "stderr"): Promise<string>;
   readArtifact(runId: string, name: string): Promise<string>;
   exportArtifact(runId: string, name: string): Promise<string | null>;
+  checkEnvironment(candidate?: string | null): Promise<ExperimentEnvironment>;
+  setInterpreter(path: string | null): Promise<void>;
 }
 
 export type CommandRegistry = Record<string, unknown>;
@@ -137,6 +157,8 @@ export const PROJECT_RUN_COMMANDS = [
   "readProjectRunLog",
   "readProjectRunArtifact",
   "exportProjectRunArtifact",
+  "checkExperimentEnvironment",
+  "setPythonInterpreter",
 ] as const;
 
 export interface ProjectRunInterfaceProbe {
@@ -239,6 +261,12 @@ export function createProjectRunAdapter(
     runId: string,
     name: string,
   ) => Promise<string | null>;
+  const checkEnvironment = registry.checkExperimentEnvironment as (
+    candidate: string | null,
+  ) => Promise<ExperimentEnvironmentView_Serialize>;
+  const setInterpreter = registry.setPythonInterpreter as (
+    python: string | null,
+  ) => Promise<unknown>;
 
   return {
     kind: "tauri",
@@ -294,6 +322,12 @@ export function createProjectRunAdapter(
     exportArtifact(runId, name) {
       return exportArtifact(runId, name);
     },
+    async checkEnvironment(candidate) {
+      return toExperimentEnvironment(await checkEnvironment(candidate ?? null));
+    },
+    async setInterpreter(path) {
+      await setInterpreter(path);
+    },
   };
 }
 
@@ -319,6 +353,8 @@ export function createUnavailableProjectRunAdapter(
     readLog: reject,
     readArtifact: reject,
     exportArtifact: reject,
+    checkEnvironment: reject,
+    setInterpreter: reject,
   };
 }
 
@@ -378,6 +414,21 @@ function toExperimentEvent(view: EventView_Serialize): ExperimentEvent {
     progress: view.progress,
     message: view.message,
     synthetic: view.synthetic,
+  };
+}
+
+function toExperimentEnvironment(view: ExperimentEnvironmentView_Serialize): ExperimentEnvironment {
+  return {
+    experimentId: view.experiment_id,
+    runnerKind: view.runner_kind,
+    state: view.state as EnvironmentState,
+    interpreter: view.interpreter ? { path: view.interpreter.path, source: view.interpreter.source, version: view.interpreter.version ?? null, implementation: view.interpreter.implementation ?? null } : null,
+    requiredDependencies: view.required_dependencies.map((item) => ({ name: item.name, present: item.present ?? null })),
+    missingDependencies: view.missing_dependencies,
+    minimumPython: view.minimum_python,
+    checkedAt: view.checked_at ?? 0,
+    fingerprint: view.fingerprint,
+    failure: view.failure ? { code: view.failure.code, message: view.failure.message, hint: view.failure.hint ?? null } : null,
   };
 }
 

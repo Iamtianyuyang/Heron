@@ -81,6 +81,12 @@ function fullRegistry(overrides: Partial<CommandRegistry> = {}): CommandRegistry
     readProjectRunLog: async (_runId: string, stream: string) => `${stream} log`,
     readProjectRunArtifact: async () => "data:image/png;base64,AAAA",
     exportProjectRunArtifact: async () => "C:/exports/samples.png",
+    checkExperimentEnvironment: async () => ({
+      experiment_id: "demo", runner_kind: "python", state: "ready",
+      interpreter: { path: "C:/python.exe", source: "stored", version: "3.12.0", implementation: "CPython" },
+      required_dependencies: [], missing_dependencies: [], minimum_python: "3.9", checked_at: 1, fingerprint: "x", failure: null,
+    }),
+    setPythonInterpreter: async () => undefined,
   };
   return { ...registry, ...overrides };
 }

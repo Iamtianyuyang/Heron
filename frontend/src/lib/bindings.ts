@@ -82,6 +82,8 @@ export const commands = {
 	respondAgentPermission: (permissionId: string, optionId: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("respond_agent_permission", { permissionId, optionId }, options),
 	exportArtifact: (runId: string, name: string, options?: InvokeOptions) => __TAURI_INVOKE<string | null>("export_artifact", { runId, name }, options),
 	getProjectRunConfig: (options?: InvokeOptions) => __TAURI_INVOKE<ProjectRunConfigView_Serialize | null>("get_project_run_config", undefined, options),
+	checkExperimentEnvironment: (candidate: string | null, options?: InvokeOptions) => __TAURI_INVOKE<ExperimentEnvironmentView_Serialize>("check_experiment_environment", { candidate }, options),
+	setPythonInterpreter: (python: string | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_python_interpreter", { python }, options),
 	selectProjectRunInput: (parameter: string, options?: InvokeOptions) => __TAURI_INVOKE<InputSelectionView | null>("select_project_run_input", { parameter }, options),
 	startProjectRun: (parameters: { [key in string]: ParamValue }, onEvent: Channel<EventView_Deserialize>, options?: InvokeOptions) => __TAURI_INVOKE<RunView_Serialize>("start_project_run", { parameters, onEvent }, options),
 	getProjectRun: (runId: string, options?: InvokeOptions) => __TAURI_INVOKE<RunView_Serialize>("get_project_run", { runId }, options),
@@ -362,6 +364,18 @@ export type CommandError = {
 	message: string,
 };
 
+export type DependencyStatusView = DependencyStatusView_Serialize | DependencyStatusView_Deserialize;
+
+export type DependencyStatusView_Deserialize = {
+	name: string,
+	present?: boolean | null,
+};
+
+export type DependencyStatusView_Serialize = {
+	name: string,
+	present: boolean | null,
+};
+
 export type EnvCheck = EnvCheck_Serialize | EnvCheck_Deserialize;
 
 export type EnvCheck_Deserialize = {
@@ -377,6 +391,22 @@ export type EnvCheck_Serialize = {
 	dependencies: string[],
 	missing: string[],
 };
+
+export type EnvironmentFailureView = EnvironmentFailureView_Serialize | EnvironmentFailureView_Deserialize;
+
+export type EnvironmentFailureView_Deserialize = {
+	code: string,
+	message: string,
+	hint?: string | null,
+};
+
+export type EnvironmentFailureView_Serialize = {
+	code: string,
+	message: string,
+	hint: string | null,
+};
+
+export type EnvironmentState = "not_configured" | "path_invalid" | "not_runnable" | "version_unsupported" | "dependencies_missing" | "ready" | "check_failed" | "not_applicable";
 
 export type EventView = EventView_Serialize | EventView_Deserialize;
 
@@ -420,11 +450,57 @@ export type Evidence_Serialize = {
 	created_at: string,
 };
 
+export type ExperimentEnvironmentView = ExperimentEnvironmentView_Serialize | ExperimentEnvironmentView_Deserialize;
+
+export type ExperimentEnvironmentView_Deserialize = {
+	experiment_id: string,
+	runner_kind: string,
+	state: EnvironmentState,
+	interpreter?: InterpreterView_Deserialize | null,
+	required_dependencies: DependencyStatusView_Deserialize[],
+	missing_dependencies: string[],
+	minimum_python: string,
+	checked_at: number | null,
+	fingerprint: string,
+	failure?: EnvironmentFailureView_Deserialize | null,
+};
+
+export type ExperimentEnvironmentView_Serialize = {
+	experiment_id: string,
+	runner_kind: string,
+	state: EnvironmentState,
+	interpreter: InterpreterView_Serialize | null,
+	required_dependencies: DependencyStatusView_Serialize[],
+	missing_dependencies: string[],
+	minimum_python: string,
+	checked_at: number | null,
+	fingerprint: string,
+	failure: EnvironmentFailureView_Serialize | null,
+};
+
 export type InputSelectionView = {
 	value: string,
 	file_name: string,
 	sha256: string,
 	size: number | null,
+};
+
+export type InterpreterSource = "stored" | "environment" | "candidate";
+
+export type InterpreterView = InterpreterView_Serialize | InterpreterView_Deserialize;
+
+export type InterpreterView_Deserialize = {
+	path: string,
+	source: InterpreterSource,
+	version?: string | null,
+	implementation?: string | null,
+};
+
+export type InterpreterView_Serialize = {
+	path: string,
+	source: InterpreterSource,
+	version: string | null,
+	implementation: string | null,
 };
 
 export type Link = Link_Serialize | Link_Deserialize;

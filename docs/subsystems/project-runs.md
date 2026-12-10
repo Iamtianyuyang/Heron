@@ -68,3 +68,5 @@ Turn an experiment declared inside a project into a reproducible run: read `expe
 - [Workspace project](project.md)
 - [Storage](storage.md)
 - [Plugin protocol](../plugin-spec.md)
+
+- Python experiments use one app-level interpreter setting stored in `config.json`. A stored path is preserved even when the file disappears (reported as path_invalid); `HERON_PYTHON` is captured once at startup as a fallback and is never written into the stored config. Project runs never fall back to `PATH`. `runner.dependencies` lists top-level import names (not distribution names); an empty list checks only the interpreter and minimum Python 3.9. The panel's 运行环境 block validates a candidate before saving only structurally usable paths, and `start_project_run` re-evaluates the environment before creating a run row, marker, or run directory. Missing dependencies are guidance only: there is no automatic install. The Facts row reports the environment state for Python runners rather than treating command availability as readiness.

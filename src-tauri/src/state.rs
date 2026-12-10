@@ -1143,11 +1143,25 @@ fn persist_config(path: &Path, contents: &[u8]) -> Result<(), String> {
     Ok(())
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "snake_case")]
+pub enum PythonSource {
+    Stored,
+    Environment,
+}
+
+#[derive(Debug, Clone)]
+pub struct PythonSetting {
+    pub path: Option<PathBuf>,
+    pub source: Option<PythonSource>,
+}
+
 pub struct AppState {
     pub data_dir: PathBuf,
     pub plugins_root: PathBuf,
     pub config_path: PathBuf,
     config: Mutex<StoredConfig>,
+    python_from_environment: Option<PathBuf>,
     project: Mutex<Option<ProjectSession>>,
     pub db: Database,
     pub(crate) gate: Arc<Mutex<()>>,
@@ -1183,12 +1197,13 @@ impl AppState {
             eprintln!("{}", warning);
         }
         let mut config = loaded.config;
-        config.python = match config.python.take() {
-            Some(value) => Some(PathBuf::from(value)),
-            None => python,
-        }
-        .filter(|path| path.is_file())
-        .map(|path| path.display().to_string());
+        // Keep the raw stored path so a deleted interpreter remains visible as
+        // path_invalid. HERON_PYTHON is a captured fallback, never stored.
+        let python_from_environment = if config.python.is_some() {
+            None
+        } else {
+            python
+        };
         config.agent_program = config
             .agent_program
             .take()
@@ -1289,6 +1304,7 @@ impl AppState {
             plugins_root,
             config_path,
             config: Mutex::new(config),
+            python_from_environment,
             project: Mutex::new(None),
             db,
             gate: Arc::new(Mutex::new(())),
@@ -1767,12 +1783,34 @@ impl AppState {
         Some(warning)
     }
 
-    pub fn python_path(&self) -> Option<PathBuf> {
-        self.config
+    pub fn python_setting(&self) -> PythonSetting {
+        let stored = self
+            .config
             .lock()
             .ok()
-            .and_then(|config| config.python.clone())
-            .map(PathBuf::from)
+            .and_then(|config| config.python.clone());
+        match stored {
+            Some(value) => PythonSetting {
+                path: Some(PathBuf::from(value)),
+                source: Some(PythonSource::Stored),
+            },
+            None => match &self.python_from_environment {
+                Some(path) => PythonSetting {
+                    path: Some(path.clone()),
+                    source: Some(PythonSource::Environment),
+                },
+                None => PythonSetting {
+                    path: None,
+                    source: None,
+                },
+            },
+        }
+    }
+
+    pub fn python_path(&self) -> Option<PathBuf> {
+        self.python_setting()
+            .path
+            .filter(|path| path.is_absolute() && path.is_file())
     }
 
     pub fn agent_settings(&self, runtime: &str) -> RuntimeSettings {
@@ -1980,8 +2018,21 @@ impl AppState {
         let path = match python {
             Some(value) if !value.trim().is_empty() => {
                 let path = PathBuf::from(value.trim());
+                if !path.is_absolute() {
+                    return Err("解释器路径必须是绝对路径".to_string());
+                }
                 if !path.is_file() {
                     return Err(format!("解释器路径不存在: {}", path.display()));
+                }
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    if std::fs::metadata(&path)
+                        .map(|m| m.permissions().mode() & 0o111 == 0)
+                        .unwrap_or(true)
+                    {
+                        return Err("解释器文件不可执行".to_string());
+                    }
                 }
                 Some(path)
             }

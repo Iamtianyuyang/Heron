@@ -1,6 +1,7 @@
 pub mod agent;
 pub mod close;
 pub mod error;
+pub mod experiment_env;
 pub mod plugins;
 pub mod project;
 pub mod project_runs;
@@ -295,6 +296,24 @@ pub async fn export_artifact(
         .map_err(|error| CommandError::from(error.to_string()))?;
     runs::export_to(&state, &run_id, &name, &destination)?;
     Ok(Some(destination.display().to_string()))
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn check_experiment_environment(
+    state: tauri::State<'_, AppState>,
+    candidate: Option<String>,
+) -> CommandResult<experiment_env::ExperimentEnvironmentView> {
+    experiment_env::check(&state, candidate)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn set_python_interpreter(
+    state: tauri::State<'_, AppState>,
+    python: Option<String>,
+) -> CommandResult<()> {
+    experiment_env::set_interpreter(&state, python)
 }
 
 #[tauri::command]

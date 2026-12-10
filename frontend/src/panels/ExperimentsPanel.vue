@@ -9,6 +9,7 @@ import {
 } from "vue";
 import { WorkspaceKey } from "../composables/useWorkspace";
 import ExperimentMetrics from "../components/ExperimentMetrics.vue";
+import ExperimentEnvironment from "../components/ExperimentEnvironment.vue";
 import {
   experimentDurationLabel,
   useExperiments,
@@ -40,6 +41,9 @@ const {
   state,
   parameters,
   runningRun,
+  checkEnvironment,
+  configureInterpreter,
+  markInterpreterDraft,
   runDisabledReason,
   canRun,
   interfaceMissing,
@@ -462,6 +466,18 @@ function inputValue(parameter: ExperimentParameter): string {
               </p>
             </div>
           </section>
+
+          <ExperimentEnvironment
+            v-if="state.config?.runnerKind === 'python' && adapter.kind !== 'unavailable'"
+            :view="state.environment"
+            :candidate="state.candidateEnvironment"
+            :phase="state.environmentPhase"
+            :dirty="state.environmentDirty"
+            :error="state.environmentError"
+            :check="() => checkEnvironment()"
+            :configure="configureInterpreter"
+            :mark-draft="markInterpreterDraft"
+          />
 
           <section class="exp-section" aria-labelledby="exp-run-title">
             <div class="exp-section-head">

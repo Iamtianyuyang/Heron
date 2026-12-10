@@ -206,7 +206,7 @@ fn is_python_timeout(error: &str) -> bool {
     error.starts_with(PYTHON_TIMEOUT_PREFIX)
 }
 
-fn run_python_with_timeout(
+pub(crate) fn run_python_with_timeout(
     python: &std::path::Path,
     code: &str,
     args: &[&str],
