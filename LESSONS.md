@@ -417,3 +417,27 @@ A reviewed patch can also fail the same comparison when `main` advanced in a fil
 **Why:** A narrowed fixture turns the regression test into a test of a different, easier scenario. The green run then proves nothing about the failure that motivated the change, and a documented bound can be false while the suite is green.
 
 **Evidence:** On 2026-12-10 PR #115's item-2 fix created the abort deadline after the run loop and changed the `wedged` fixture to wait for a completed `show` before wedging, so the green test avoided a cancel that arrives during an in-flight query. The reviewer measured 40.26 s for that scenario against the documented 35 s `CANCEL_CLEANUP_WORST_CASE`; the committed test also asserted a hand-picked 25 s. The fix created the deadline at the cancel decision with the re-observation inside it, restored the wedged-from-first-call fixture, and asserted `cancel_elapsed < CANCEL_CLEANUP_WORST_CASE` (red 40.19 s, green 30.39 s).
+
+## A green CI run can exercise a different dependency version than the manifest declares
+
+**Rule:** Before accepting a major dependency bump, verify which version the actual toolchain resolves and runs, not only that CI passed. If the toolchain resolves an older copy (a peer dependency, a nested workspace install, or a vendored compiler), the green run is not evidence for the bump.
+
+**Why:** A manifest can declare a new major while the tool that consumes the package still resolves the old one from another location. The bump then lands unexercised and becomes a latent break on the next lockfile re-resolution.
+
+**Evidence:** On 2026-12-11 PR #156 bumped `typescript` from 5.9.3 to 7.0.2. CI passed `npm run typecheck` and `npm run build`, but `vue-tsc` resolves `typescript` from `node_modules/vue-tsc`'s path, which is the root `node_modules/typescript` still at 5.9.3, kept there as a peer. TypeScript 7 ships no compiler API, so the real compiler could not have run and the green check proved nothing about TypeScript 7; the bump was held.
+
+## Gate the test merge when main advanced after the PR's CI run
+
+**Rule:** When `main` has moved since the PR head's last CI run, run the canonical gate on a clean local test merge of the reviewed head with current `main` (and prove the pushed merge commit's tree equals that gated tree), not only on the isolated head. The head's green CI compiled the head against the `main` of that moment.
+
+**Why:** A green head run cannot show that the head still compiles and passes together with code merged afterwards. The interaction is invisible until the merged tree is built.
+
+**Evidence:** On 2026-12-11, PR #155 bumped `rusqlite` from 0.37 to 0.43, and its CI ran before S-4 (PR #158) rewrote the migration transaction in `crates/heron-store/src/db.rs`. Gating the test merge of #155's head with post-S-4 `main` (record `verify-69218040faf6-2026-12-10T22-23-54-416Z.json`, tree `fd80b9375efa`) was the only run that compiled the new `db.rs` against rusqlite 0.43 before landing.
+
+## Give workers the gate tooling path in the spec
+
+**Rule:** The canonical gate script is untracked local tooling. A fresh Orca worktree does not contain it, so every spec that requires the gate must say where it lives and that the worker copies `maintainer/` into its worktree without committing it.
+
+**Why:** Without the line, a worker either skips the gate or improvises; both produce a completion report that cannot be checked against the canonical record.
+
+**Evidence:** On 2026-12-11 the new workspaces `fix-index-a-tree-bounds` and `fix-index-b-frontend-cost` were created from the primary checkout at `0fa576a` with no `maintainer/` directory; the specs now carry the copy instruction.
