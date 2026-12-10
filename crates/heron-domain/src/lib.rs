@@ -1,4 +1,5 @@
 pub mod discovery;
+pub mod exclusions;
 pub mod experiment;
 pub mod links;
 pub mod manifest;
@@ -10,6 +11,7 @@ pub mod protocol;
 pub mod yaml_guard;
 
 pub use discovery::{discover_plugins, DiscoveredPlugin, DiscoveryReport, PluginLoadError};
+pub use exclusions::{is_index_excluded_dir, is_runtime_dir, INDEX_ONLY_DIRS, RUNTIME_DIRS};
 pub use experiment::{project_manifest_id, ProjectExperimentManifest, EXPERIMENT_PATH};
 pub use links::{
     links_yaml, parse_links, parse_links_lenient, CodeAnchor, Link, LinksFile, QuoteAnchor, Region,
@@ -21,7 +23,7 @@ pub use manifest::{
     SUPPORTED_SCHEMA_VERSION,
 };
 pub use parameters::{BooleanSpec, EnumSpec, FileSpec, NumericSpec, ParameterSpec, StringSpec};
-pub use paths::is_safe_relative;
+pub use paths::{is_safe_relative, is_safe_relative_path};
 pub use project::{parse_project_manifest, ProjectManifest, PROJECT_DIRS, PROJECT_SCHEMA_VERSION};
 pub use protocol::{
     validate_event_sequence, ArtifactRef, EventLine, EventType, ResultManifest, RunConfig,

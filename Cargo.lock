@@ -1777,6 +1777,7 @@ name = "heron-store"
 version = "0.0.65"
 dependencies = [
  "git2",
+ "heron-domain",
  "rusqlite",
  "sha2",
  "tempfile",

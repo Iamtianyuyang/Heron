@@ -8,16 +8,9 @@ use std::path::{Path, PathBuf};
 
 use sha2::{Digest, Sha256};
 
-// Directory names that hold runtime or build state rather than project
-// content, so a revision ignores them.
-const EXCLUDED_DIRS: [&str; 6] = [
-    ".git",
-    "__pycache__",
-    "target",
-    "node_modules",
-    ".venv",
-    "venv",
-];
+// The walk skips runtime and build directories with the same rule the symbol
+// index uses (`heron_domain::exclusions`), so a revision and the index keyed
+// by it always read the same tree.
 
 /// Runtime lock file held in an open project root while Heron uses it.
 ///
@@ -361,8 +354,7 @@ fn collect_files(root: &Path, limits: &Limits, files: &mut Vec<HashFile>) -> Res
                 .file_type()
                 .map_err(|error| format!("cannot inspect `{}`: {error}", path.display()))?;
             if file_type.is_dir() {
-                let name = entry.file_name().to_string_lossy().to_string();
-                if EXCLUDED_DIRS.contains(&name.as_str()) {
+                if heron_domain::is_runtime_dir(&entry.file_name()) {
                     continue;
                 }
                 if depth + 1 > limits.max_directory_depth {
@@ -973,6 +965,23 @@ mod tests {
         assert!(
             error.contains("64 MiB total content limit"),
             "unexpected error: {error}"
+        );
+    }
+
+    #[test]
+    fn content_hash_ignores_runtime_directories_in_any_case() {
+        let temp = tempfile::tempdir().unwrap();
+        fs::write(temp.path().join("a.txt"), "one").unwrap();
+        let before = content_hash(temp.path()).unwrap();
+        for directory in [".venv", "venv", "node_modules", "Target", "__pycache__"] {
+            let path = temp.path().join(directory);
+            fs::create_dir(&path).unwrap();
+            fs::write(path.join("x.py"), "print('hidden')").unwrap();
+        }
+        assert_eq!(
+            content_hash(temp.path()).unwrap(),
+            before,
+            "runtime directories are not project content"
         );
     }
 

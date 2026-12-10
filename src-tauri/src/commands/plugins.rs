@@ -1,14 +1,19 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, MutexGuard, OnceLock};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
 use heron_domain::manifest::PluginManifest;
 
 use heron_domain::{discover_plugins, DiscoveryReport};
 
-static SYMBOL_CACHE: OnceLock<Mutex<HashMap<String, SymbolIndex>>> = OnceLock::new();
+/// How many plugin symbol indexes stay cached. Each entry holds one full
+/// index, so the bound is deliberately small; the least recently used entry
+/// is evicted on insert.
+const SYMBOL_CACHE_CAPACITY: usize = 16;
+
+static SYMBOL_CACHE: OnceLock<Mutex<SymbolCache>> = OnceLock::new();
 
 pub const PLUGIN_SOURCE_LIMIT: u64 = 2 * 1024 * 1024;
 const TEXT_EXTENSIONS: [&str; 8] = ["py", "md", "txt", "toml", "yaml", "yml", "json", "cfg"];
@@ -97,7 +102,7 @@ pub fn list(root: &Path) -> Result<PluginList, String> {
 pub fn detail(root: &Path, plugin_id: &str) -> Result<PluginDetail, String> {
     let report = discover(root)?;
     let plugin = find(&report, plugin_id)?;
-    let theory_path = confined_path(&plugin.root, &plugin.manifest.science.theory)
+    let theory_path = confined_raw_path(&plugin.root, &plugin.manifest.science.theory)
         .map_err(|error| format!("cannot read theory: {error}"))?;
     let theory = read_text_bounded(&theory_path, "theory file")?;
     let missing_paths = plugin
@@ -232,36 +237,95 @@ pub struct SymbolIndex {
 }
 
 pub fn symbols(root: &Path, plugin_id: &str) -> Result<SymbolIndex, String> {
+    symbols_with_cache(symbol_cache(), root, plugin_id)
+}
+
+fn symbols_with_cache(
+    cache: &Mutex<SymbolCache>,
+    root: &Path,
+    plugin_id: &str,
+) -> Result<SymbolIndex, String> {
+    // The cache key is the plugins root plus the plugin id, so a hit needs no
+    // discovery. Each entry is validated against a cheap signature of the
+    // plugin tree, which covers every file the index can read, including
+    // files Git ignores.
+    let root_key = root
+        .canonicalize()
+        .unwrap_or_else(|_| root.to_path_buf())
+        .display()
+        .to_string();
+    let key = (root_key, plugin_id.to_string());
+    let cached = lock_cache(cache).get(&key);
+    if let Some(cached) = &cached {
+        if heron_index::plugin_signature(&cached.plugin_root)
+            .is_ok_and(|signature| signature == cached.signature)
+        {
+            // The command returns an owned index for serialization; the clone
+            // is the response, not a re-index. A cache hit runs no discovery,
+            // no Git status query, and no content hash.
+            return Ok((*cached.index).clone());
+        }
+    }
+
     let report = discover(root)?;
     let plugin = find(&report, plugin_id)?;
+    // The signature walks every file outside the runtime directories so it
+    // also covers theory and test references; a large `tests/` corpus can
+    // therefore cross a walk bound the symbol index itself (which skips
+    // `tests/`) would not. Such a plugin still gets its index, just without a
+    // cache entry.
+    let signature = heron_index::plugin_signature(&plugin.root).ok();
     let revision = heron_store::revision(&plugin.root)?;
-    // A dirty tree keeps the same commit id while its files change, so the
-    // cache key must use the content hash until the edit is committed. The
-    // hash is paid only for dirty trees; a clean tree reuses the commit id.
-    // `plugin_is_dirty` currently treats ignored files as dirty (store audit
-    // S-1), so an ignored-only change still pays for one hash here until that
-    // separate fix lands.
-    let key = if revision.dirty {
-        format!(
-            "{}|dirty|{}",
-            plugin.root.display(),
-            heron_store::content_hash(&plugin.root)?
-        )
+    // For a dirty Git tree the commit id does not change with an edit, so the
+    // content hash identifies the exact content. A non-Git revision id is
+    // already its content hash. A clean Git tree needs no extra hash: its
+    // content is the commit, and a change the commit does not cover (an
+    // ignored file) changes the signature above, which re-indexes.
+    let content_hash = if revision.dirty {
+        Some(content_hash_for_cache(&plugin.root)?)
+    } else if revision.kind == heron_store::RevisionKind::ContentHash {
+        Some(revision.id.clone())
     } else {
-        format!("{}|clean|{}", plugin.root.display(), revision.id)
+        None
     };
-    if let Some(cached) = symbol_cache().get(&key) {
-        return Ok(cached.clone());
+
+    if let (Some(signature), Some(cached)) = (&signature, &cached) {
+        // A changed signature may be only a touch of file metadata or an edit
+        // that was undone. When the revision and the content hash still name
+        // the same content, the previous index is valid; refresh the
+        // signature so the next call is a hit again.
+        let same_content = content_hash.is_some()
+            && cached.revision_id == revision.id
+            && cached.content_hash == content_hash;
+        if same_content {
+            let index = Arc::clone(&cached.index);
+            lock_cache(cache).insert(
+                key,
+                CachedSymbols {
+                    plugin_root: plugin.root.clone(),
+                    signature: signature.clone(),
+                    revision_id: revision.id,
+                    content_hash,
+                    index: Arc::clone(&index),
+                },
+            );
+            return Ok((*index).clone());
+        }
     }
+
     let indexed = heron_index::index_plugin(&plugin.root)?;
-    let index = SymbolIndex {
+    let index = Arc::new(SymbolIndex {
         symbols: indexed
             .symbols
             .into_iter()
             .map(|symbol| SymbolSummary {
                 stable_id: format!(
-                    "{}::{}::{}::{}",
-                    plugin.manifest.id, symbol.relative_path, symbol.qualified_name, revision.id
+                    "{}::{}::{}::{}::{}",
+                    plugin.manifest.id,
+                    symbol.relative_path,
+                    symbol.qualified_name,
+                    symbol.start_line,
+                    revision.id
                 ),
                 relative_path: symbol.relative_path,
                 qualified_name: symbol.qualified_name,
@@ -279,16 +343,120 @@ pub fn symbols(root: &Path, plugin_id: &str) -> Result<SymbolIndex, String> {
                 reason: diagnostic.reason,
             })
             .collect(),
-    };
-    symbol_cache().insert(key, index.clone());
-    Ok(index)
+    });
+    if let Some(signature) = signature {
+        lock_cache(cache).insert(
+            key,
+            CachedSymbols {
+                plugin_root: plugin.root.clone(),
+                signature,
+                revision_id: revision.id,
+                content_hash,
+                index: Arc::clone(&index),
+            },
+        );
+    }
+    Ok((*index).clone())
 }
 
-fn symbol_cache() -> MutexGuard<'static, HashMap<String, SymbolIndex>> {
-    let cache = SYMBOL_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+/// One plugin's cached symbol index and the tree state it was built from.
+#[derive(Clone)]
+struct CachedSymbols {
+    plugin_root: PathBuf,
+    signature: heron_index::PluginSignature,
+    revision_id: String,
+    /// Content hash when the revision does not already identify the exact
+    /// content (a dirty Git tree), or the revision id itself for a non-Git
+    /// tree. `None` for a clean Git tree, whose tracked content is identified
+    /// by the commit id.
+    content_hash: Option<String>,
+    index: Arc<SymbolIndex>,
+}
+
+/// A small LRU of symbol indexes, keyed by plugins root and plugin id.
+#[derive(Default)]
+struct SymbolCache {
+    entries: HashMap<(String, String), CachedSymbols>,
+    /// Keys from least to most recently used.
+    order: VecDeque<(String, String)>,
+}
+
+impl SymbolCache {
+    fn get(&mut self, key: &(String, String)) -> Option<CachedSymbols> {
+        let entry = self.entries.get(key).cloned()?;
+        self.touch(key);
+        Some(entry)
+    }
+
+    fn insert(&mut self, key: (String, String), entry: CachedSymbols) {
+        if self.entries.insert(key.clone(), entry).is_some() {
+            self.touch(&key);
+            return;
+        }
+        self.order.push_back(key);
+        while self.entries.len() > SYMBOL_CACHE_CAPACITY {
+            let Some(oldest) = self.order.pop_front() else {
+                break;
+            };
+            self.entries.remove(&oldest);
+        }
+    }
+
+    fn touch(&mut self, key: &(String, String)) {
+        if let Some(position) = self.order.iter().position(|existing| existing == key) {
+            self.order.remove(position);
+        }
+        self.order.push_back(key.clone());
+    }
+
+    #[cfg(test)]
+    fn len(&self) -> usize {
+        self.entries.len()
+    }
+}
+
+fn symbol_cache() -> &'static Mutex<SymbolCache> {
+    SYMBOL_CACHE.get_or_init(|| Mutex::new(SymbolCache::default()))
+}
+
+fn lock_cache(cache: &Mutex<SymbolCache>) -> MutexGuard<'_, SymbolCache> {
     cache
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// Content hash used to validate a cached index when the revision does not
+/// identify the exact content. The test hook counts calls per plugin root so a
+/// cache hit can be proven not to re-hash.
+fn content_hash_for_cache(root: &Path) -> Result<String, String> {
+    #[cfg(test)]
+    record_content_hash_call(root);
+    heron_store::content_hash(root)
+}
+
+#[cfg(test)]
+static CONTENT_HASH_CALLS: OnceLock<Mutex<HashMap<PathBuf, usize>>> = OnceLock::new();
+
+#[cfg(test)]
+fn record_content_hash_call(root: &Path) {
+    let key = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
+    let mut calls = CONTENT_HASH_CALLS
+        .get_or_init(|| Mutex::new(HashMap::new()))
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    *calls.entry(key).or_insert(0) += 1;
+}
+
+#[cfg(test)]
+fn content_hash_calls(root: &Path) -> usize {
+    let key = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
+    CONTENT_HASH_CALLS
+        .get_or_init(|| Mutex::new(HashMap::new()))
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .get(&key)
+        .copied()
+        .unwrap_or(0)
 }
 
 fn link<T>(link: T) -> SymbolLink
@@ -432,18 +600,82 @@ fn summary(plugin: &heron_domain::DiscoveredPlugin) -> Result<PluginSummary, Str
     })
 }
 
+/// Resolve a symbol's plugin-relative path, decoding the percent escapes the
+/// indexer writes (`%` as `%25`, an invalid UTF-8 byte as `%XX`).
 fn confined_path(root: &Path, relative: &str) -> Result<PathBuf, String> {
-    if !heron_domain::is_safe_relative(relative) {
+    let decoded = decode_percent_path(relative)?;
+    if !heron_domain::is_safe_relative_path(&decoded) {
+        return Err("path must be safe and relative".to_string());
+    }
+    confine_relative(root, &decoded)
+}
+
+/// Resolve a path written literally by a plugin manifest. Manifest paths are
+/// not percent-encoded, so a literal `%25` in a file name must not be decoded.
+fn confined_raw_path(root: &Path, relative: &str) -> Result<PathBuf, String> {
+    confine_relative(root, Path::new(relative))
+}
+
+fn confine_relative(root: &Path, relative: &Path) -> Result<PathBuf, String> {
+    if !heron_domain::is_safe_relative_path(relative) {
         return Err("path must be safe and relative".to_string());
     }
     let canonical = root
         .join(relative)
         .canonicalize()
-        .map_err(|_| format!("`{relative}` does not exist"))?;
+        .map_err(|_| format!("`{}` does not exist", relative.display()))?;
     if !canonical.starts_with(root) {
         return Err("path escapes the plugin directory".to_string());
     }
     Ok(canonical)
+}
+
+/// Decode the percent escapes `heron_index` writes into symbol paths.
+///
+/// A `%` that is not followed by two hexadecimal digits is kept as written,
+/// so a path that already contains a literal `%` still resolves.
+fn decode_percent_path(encoded: &str) -> Result<PathBuf, String> {
+    let bytes = encoded.as_bytes();
+    let mut decoded = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        if bytes[index] == b'%' && index + 2 < bytes.len() {
+            if let (Some(high), Some(low)) =
+                (hex_digit(bytes[index + 1]), hex_digit(bytes[index + 2]))
+            {
+                decoded.push(high << 4 | low);
+                index += 3;
+                continue;
+            }
+        }
+        decoded.push(bytes[index]);
+        index += 1;
+    }
+    path_from_bytes(decoded)
+}
+
+fn hex_digit(byte: u8) -> Option<u8> {
+    match byte {
+        b'0'..=b'9' => Some(byte - b'0'),
+        b'a'..=b'f' => Some(byte - b'a' + 10),
+        b'A'..=b'F' => Some(byte - b'A' + 10),
+        _ => None,
+    }
+}
+
+#[cfg(unix)]
+fn path_from_bytes(bytes: Vec<u8>) -> Result<PathBuf, String> {
+    use std::os::unix::ffi::OsStringExt;
+    Ok(PathBuf::from(std::ffi::OsString::from_vec(bytes)))
+}
+
+#[cfg(not(unix))]
+fn path_from_bytes(bytes: Vec<u8>) -> Result<PathBuf, String> {
+    // Windows file names are UTF-16; the indexer only percent-encodes bytes
+    // that encode back to the original name.
+    String::from_utf8(bytes)
+        .map(PathBuf::from)
+        .map_err(|_| "path is not valid UTF-8".to_string())
 }
 
 fn slice_lines(
@@ -611,7 +843,7 @@ runner:
     fn recovers_a_poisoned_symbol_cache() {
         let temp = tempfile::tempdir().unwrap();
         write_plugin(temp.path());
-        let cache = SYMBOL_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+        let cache = symbol_cache();
         let _ = std::thread::spawn(move || {
             let _guard = cache.lock().unwrap();
             panic!("poison the symbol cache on purpose");
@@ -792,5 +1024,275 @@ runner:
             "the unreadable file must be reported: {:?}",
             index.diagnostics
         );
+    }
+
+    #[test]
+    fn refreshes_symbols_after_an_ignored_edit() {
+        // The Git dirty flag ignores ignored files, but the index reads them:
+        // `generated/` is not a runtime directory and its `.py` files become
+        // symbols. The tree signature must catch that edit even though the
+        // revision stays clean.
+        let temp = tempfile::tempdir().unwrap();
+        write_plugin(temp.path());
+        std::fs::write(temp.path().join(".gitignore"), "demo/generated/\n").unwrap();
+        git2::Repository::init(temp.path()).unwrap();
+        commit_all(temp.path(), "initial");
+        let root = temp.path();
+        assert!(
+            !heron_store::revision(&root.join("demo")).unwrap().dirty,
+            "the fixture must keep the revision clean"
+        );
+        let before = symbols(root, "test.demo").unwrap();
+        assert!(!before
+            .symbols
+            .iter()
+            .any(|symbol| symbol.qualified_name == "generated"));
+
+        std::fs::create_dir_all(root.join("demo/generated")).unwrap();
+        std::fs::write(
+            root.join("demo/generated/extra.py"),
+            "def generated():\n    return 1\n",
+        )
+        .unwrap();
+        // Prove the fixture is ignored rather than merely untracked.
+        let status = std::process::Command::new("git")
+            .arg("-C")
+            .arg(root)
+            .args(["status", "--porcelain", "--ignored"])
+            .output()
+            .expect("git must be installed for the fixture");
+        let status = String::from_utf8_lossy(&status.stdout);
+        assert!(
+            status.contains("demo/generated/"),
+            "generated/ is not ignored: {status}"
+        );
+
+        let after = symbols(root, "test.demo").unwrap();
+        assert!(
+            after
+                .symbols
+                .iter()
+                .any(|symbol| symbol.qualified_name == "generated"),
+            "an ignored-file edit must produce a fresh index: {:?}",
+            after
+                .symbols
+                .iter()
+                .map(|symbol| &symbol.qualified_name)
+                .collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn does_not_rehash_an_unchanged_dirty_plugin() {
+        let temp = tempfile::tempdir().unwrap();
+        write_plugin(temp.path());
+        git2::Repository::init(temp.path()).unwrap();
+        commit_all(temp.path(), "initial");
+        let root = temp.path();
+        let plugin_root = root.join("demo");
+        std::fs::write(
+            root.join("demo/src/demo.py"),
+            "def solve():\n    return 2\n",
+        )
+        .unwrap();
+
+        // A local cache keeps the count independent of other tests sharing
+        // the global one.
+        let cache = Mutex::new(SymbolCache::default());
+        let first = symbols_with_cache(&cache, root, "test.demo").unwrap();
+        assert!(first
+            .symbols
+            .iter()
+            .any(|symbol| symbol.qualified_name == "solve"));
+        let calls = content_hash_calls(&plugin_root);
+        assert_eq!(calls, 1, "the first dirty index pays one content hash");
+
+        let second = symbols_with_cache(&cache, root, "test.demo").unwrap();
+        assert!(second
+            .symbols
+            .iter()
+            .any(|symbol| symbol.qualified_name == "solve"));
+        assert_eq!(
+            content_hash_calls(&plugin_root),
+            calls,
+            "an unchanged tree must be served from the cache without re-hashing"
+        );
+    }
+
+    #[test]
+    fn bounds_the_symbol_cache() {
+        let mut cache = SymbolCache::default();
+        let key = |index: usize| ("root".to_string(), format!("plugin{index}"));
+        let entry = |index: usize| CachedSymbols {
+            plugin_root: PathBuf::from("root"),
+            signature: heron_index::PluginSignature {
+                root: "root".to_string(),
+                files: index,
+                max_modified_nanos: 0,
+                max_file_bytes: 0,
+                metadata_digest: 0,
+            },
+            revision_id: "revision".to_string(),
+            content_hash: None,
+            index: Arc::new(SymbolIndex {
+                symbols: Vec::new(),
+                diagnostics: Vec::new(),
+            }),
+        };
+        for index in 0..SYMBOL_CACHE_CAPACITY + 4 {
+            cache.insert(key(index), entry(index));
+        }
+        assert_eq!(cache.len(), SYMBOL_CACHE_CAPACITY);
+        assert!(
+            cache.get(&key(0)).is_none(),
+            "the least recently used entry must be evicted"
+        );
+        assert!(
+            cache.get(&key(SYMBOL_CACHE_CAPACITY + 3)).is_some(),
+            "the newest entry must stay"
+        );
+    }
+
+    #[test]
+    fn opens_percent_encoded_source_paths() {
+        let temp = tempfile::tempdir().unwrap();
+        write_plugin(temp.path());
+        let root = temp.path();
+        std::fs::write(
+            root.join("demo/src/100%.py"),
+            "def percent():\n    return 1\n",
+        )
+        .unwrap();
+        let index = symbols(root, "test.demo").unwrap();
+        let symbol = index
+            .symbols
+            .iter()
+            .find(|symbol| symbol.qualified_name == "percent")
+            .expect("the percent-named source was not indexed");
+        assert_eq!(symbol.relative_path, "src/100%25.py");
+        let file = source(root, "test.demo", &symbol.relative_path, None, None).unwrap();
+        assert!(
+            file.content.contains("def percent"),
+            "the encoded path must open the real file: {}",
+            file.content
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn opens_an_invalid_byte_source_path() {
+        use std::ffi::OsString;
+        use std::os::unix::ffi::OsStringExt;
+
+        let temp = tempfile::tempdir().unwrap();
+        write_plugin(temp.path());
+        let root = temp.path();
+        let name = OsString::from_vec(b"weird\xFF.py".to_vec());
+        std::fs::write(
+            root.join("demo/src").join(name),
+            "def weird():\n    return 1\n",
+        )
+        .unwrap();
+        let index = symbols(root, "test.demo").unwrap();
+        let symbol = index
+            .symbols
+            .iter()
+            .find(|symbol| symbol.qualified_name == "weird")
+            .expect("the invalid-byte source was not indexed");
+        assert_eq!(symbol.relative_path, "src/weird%FF.py");
+        let file = source(root, "test.demo", &symbol.relative_path, None, None).unwrap();
+        assert!(
+            file.content.contains("def weird"),
+            "the decoded invalid-byte path must open the real file: {}",
+            file.content
+        );
+    }
+
+    #[test]
+    fn indexes_a_plugin_with_a_local_virtual_environment() {
+        let temp = tempfile::tempdir().unwrap();
+        write_plugin(temp.path());
+        let root = temp.path();
+        for index in 0..50 {
+            let path = root.join(format!("demo/.venv/lib/site-packages/mod{index}.py"));
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, format!("def hidden_{index}():\n    return {index}\n")).unwrap();
+        }
+        std::fs::create_dir_all(root.join("demo/node_modules/pkg")).unwrap();
+        std::fs::write(
+            root.join("demo/node_modules/pkg/index.py"),
+            "def installed():\n    return 1\n",
+        )
+        .unwrap();
+
+        let index = symbols(root, "test.demo").unwrap();
+        assert!(
+            index
+                .symbols
+                .iter()
+                .any(|symbol| symbol.qualified_name == "solve"),
+            "the plugin source must still be indexed"
+        );
+        assert!(
+            index
+                .symbols
+                .iter()
+                .all(|symbol| !symbol.relative_path.starts_with(".venv/")
+                    && !symbol.relative_path.starts_with("node_modules/")),
+            "runtime directories must not be indexed: {:?}",
+            index
+                .symbols
+                .iter()
+                .map(|symbol| &symbol.relative_path)
+                .collect::<Vec<_>>()
+        );
+        assert!(index.diagnostics.is_empty(), "{:?}", index.diagnostics);
+    }
+
+    #[test]
+    fn gives_duplicate_definitions_distinct_stable_ids() {
+        let temp = tempfile::tempdir().unwrap();
+        write_plugin(temp.path());
+        let root = temp.path();
+        std::fs::write(
+            root.join("demo/src/demo.py"),
+            "def solve():\n    return 1\n\n\ndef solve():\n    return 2\n\n\nclass Solver:\n    def solve(self):\n        return 3\n",
+        )
+        .unwrap();
+        let index = symbols(root, "test.demo").unwrap();
+        let ids: Vec<&str> = index
+            .symbols
+            .iter()
+            .filter(|symbol| symbol.qualified_name.ends_with("solve"))
+            .map(|symbol| symbol.stable_id.as_str())
+            .collect();
+        assert_eq!(ids.len(), 3, "each definition is a symbol: {ids:?}");
+        let mut unique = ids.clone();
+        unique.sort_unstable();
+        unique.dedup();
+        assert_eq!(
+            unique.len(),
+            ids.len(),
+            "duplicate definitions must not share a stable id: {ids:?}"
+        );
+    }
+
+    #[test]
+    fn resolves_literal_and_encoded_percent_names() {
+        let temp = tempfile::tempdir().unwrap();
+        write_plugin(temp.path());
+        // Discovery hands commands a canonical plugin root, so compare with
+        // the same form here.
+        let dir = temp.path().join("demo").canonicalize().unwrap();
+        std::fs::write(dir.join("100%.md"), "# Percent\n").unwrap();
+        std::fs::write(dir.join("100%25.md"), "# Encoded\n").unwrap();
+
+        // A manifest writes the name literally; a symbol path is encoded.
+        let raw = confined_raw_path(&dir, "100%25.md").unwrap();
+        assert!(std::fs::read_to_string(raw).unwrap().contains("Encoded"));
+        let encoded = confined_path(&dir, "100%25.md").unwrap();
+        assert!(std::fs::read_to_string(encoded)
+            .unwrap()
+            .contains("Percent"));
     }
 }
