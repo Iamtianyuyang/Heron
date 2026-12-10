@@ -304,6 +304,22 @@ impl Database {
             .map_err(|error| error.to_string())
     }
 
+    /// Plugin runs that are still waiting to launch.
+    ///
+    /// `list_runs` is the UI listing capped at the newest 100 rows; startup
+    /// recovery must see every queued row, including ones older than that cap.
+    pub fn queued_plugin_runs(&self) -> Result<Vec<RunRecord>, String> {
+        let connection = self.connect()?;
+        let mut statement = connection
+            .prepare("SELECT * FROM runs WHERE project_root IS NULL AND status = 'queued' ORDER BY created_at ASC")
+            .map_err(|error| error.to_string())?;
+        let rows = statement
+            .query_map([], map_run)
+            .map_err(|error| error.to_string())?;
+        rows.collect::<Result<Vec<_>, _>>()
+            .map_err(|error| error.to_string())
+    }
+
     pub fn interrupt_project_run(&self, id: &str) -> Result<(), String> {
         self.connect()?
             .execute(
@@ -557,6 +573,39 @@ mod tests {
         let listed = database.list_runs(Some("test.plugin")).unwrap();
         assert_eq!(listed.len(), 2);
         assert_eq!(database.interrupt_active().unwrap(), 0);
+    }
+
+    #[test]
+    fn queued_plugin_runs_sees_rows_older_than_the_listing_cap() {
+        let temp = tempfile::tempdir().unwrap();
+        let database = Database::open(temp.path().join("heron.db")).unwrap();
+        database.insert_run(&run("old-queued")).unwrap();
+        database
+            .connect()
+            .unwrap()
+            .execute("UPDATE runs SET created_at = 1 WHERE id = 'old-queued'", [])
+            .unwrap();
+        for index in 0..120 {
+            let id = format!("settled-{index}");
+            database.insert_run(&run(&id)).unwrap();
+            database.finish(&id, "succeeded", Some(0), None).unwrap();
+        }
+        let mut project_queued = run("project-queued");
+        project_queued.project_root = Some("/work/a".to_string());
+        database.insert_run(&project_queued).unwrap();
+
+        let queued: Vec<String> = database
+            .queued_plugin_runs()
+            .unwrap()
+            .into_iter()
+            .map(|run| run.id)
+            .collect();
+        assert_eq!(queued, vec!["old-queued"]);
+        assert!(database
+            .list_runs(None)
+            .unwrap()
+            .iter()
+            .all(|run| run.id != "old-queued"));
     }
 
     #[test]

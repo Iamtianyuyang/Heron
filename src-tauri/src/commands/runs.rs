@@ -470,9 +470,8 @@ pub fn resume_queued(state: &AppState) -> Result<(), String> {
     let report = discover(&state.plugins_root)?;
     let queued: Vec<RunView> = state
         .db
-        .list_runs(None)?
+        .queued_plugin_runs()?
         .into_iter()
-        .filter(|run| run.status == "queued" && run.project_root.is_none())
         .map(view)
         .collect();
     for run in queued {
@@ -1504,6 +1503,61 @@ validation:
             .unwrap();
         resume_queued(&state).unwrap();
         let finished = wait_for(&state, "resume-1");
+        assert_eq!(finished.status, "succeeded", "{:?}", finished.error);
+        assert_eq!(finished.validation_status, "passed");
+    }
+
+    #[test]
+    fn resumes_a_queued_run_older_than_the_ui_listing_cap() {
+        let (plugins, data) = fixture();
+        let state = AppState::new(
+            data.path().to_path_buf(),
+            plugins.path().to_path_buf(),
+            Some(python()),
+        )
+        .unwrap();
+        let run_dir = data.path().join("runs/resume-old");
+        std::fs::create_dir_all(&run_dir).unwrap();
+        let parameters = serde_json::json!({"mode": "ok"}).to_string();
+        state
+            .db
+            .insert_run(&heron_store::NewRun {
+                id: "resume-old".to_string(),
+                plugin_id: "test.exec".to_string(),
+                plugin_version: "0.0.1".to_string(),
+                revision: "test".to_string(),
+                revision_kind: "content_hash".to_string(),
+                dirty: false,
+                parameters: parameters.clone(),
+                input_hash: heron_store::sha256_hex(parameters.as_bytes()),
+                environment: "{}".to_string(),
+                run_dir: run_dir.display().to_string(),
+                project_root: None,
+                experiment_id: None,
+            })
+            .unwrap();
+        execute_sql(
+            &state,
+            "UPDATE runs SET created_at = 1 WHERE id = 'resume-old';
+             WITH RECURSIVE newer(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM newer WHERE i < 120)
+             INSERT INTO runs (id, plugin_id, plugin_version, revision, revision_kind, dirty,
+                 parameters, input_hash, environment, status, validation_status, run_dir, created_at)
+             SELECT 'settled-' || i, 'test.exec', '0.0.1', 'test', 'content_hash', 0,
+                 '{}', 'hash', '{}', 'succeeded', 'passed', 'runs/settled-' || i, 1000 + i
+             FROM newer;",
+        );
+        assert!(
+            state
+                .db
+                .list_runs(None)
+                .unwrap()
+                .iter()
+                .all(|run| run.id != "resume-old"),
+            "the fixture must put the queued run beyond the UI listing cap"
+        );
+
+        resume_queued(&state).unwrap();
+        let finished = wait_for(&state, "resume-old");
         assert_eq!(finished.status, "succeeded", "{:?}", finished.error);
         assert_eq!(finished.validation_status, "passed");
     }
