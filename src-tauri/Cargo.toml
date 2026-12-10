@@ -44,7 +44,7 @@ libc = "0.2"
 # is already in the dependency tree through `heron-store`; a direct dev-dependency
 # avoids shelling out to `git` in tests.
 [dev-dependencies]
-git2 = "0.20"
+git2 = { version = "0.20", default-features = false }
 
 [target.'cfg(unix)'.dev-dependencies]
 libc = "0.2"

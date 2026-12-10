@@ -19,6 +19,13 @@ const EXCLUDED_DIRS: [&str; 6] = [
     "venv",
 ];
 
+/// Runtime lock file held in an open project root while Heron uses it.
+///
+/// It is not project content: it changes every session, and on Windows its
+/// mandatory byte-range lock makes it unreadable while the project is open.
+/// The content hash and the Git dirty flag both exclude it.
+pub const PROJECT_LOCK_FILE: &str = ".heron.lock";
+
 pub fn discover_repo(path: &Path) -> Option<git2::Repository> {
     git2::Repository::discover(path).ok()
 }
@@ -37,6 +44,8 @@ pub struct ProjectGitState {
 /// configured in the repository, such as the `core.fsmonitor` hook that
 /// `git status` would execute. Returns `None` when `root` is not the
 /// worktree root of its own repository, or the repository cannot be read.
+/// A status query that fails counts as dirty, so the result never claims a
+/// clean worktree from an error.
 pub fn project_git_state(root: &Path) -> Option<ProjectGitState> {
     let root = root.canonicalize().ok()?;
     let repo = git2::Repository::discover(&root).ok()?;
@@ -68,7 +77,9 @@ pub fn project_git_state(root: &Path) -> Option<ProjectGitState> {
     let mut options = git2::StatusOptions::new();
     // Match `git status --porcelain --untracked-files=no`.
     options.include_untracked(false).include_ignored(false);
-    let dirty = repo.statuses(Some(&mut options)).is_ok_and(|statuses| {
+    // A failed status query means the working tree cannot be proven clean, so
+    // report dirty instead of claiming a clean checkout from an error.
+    let dirty = repo.statuses(Some(&mut options)).map_or(true, |statuses| {
         statuses
             .iter()
             .any(|entry| !is_untracked_submodule_change(&repo, &entry))
@@ -155,6 +166,11 @@ fn revision_with(root: &Path, limits: Limits) -> Result<Revision, String> {
     })
 }
 
+/// Whether content under `plugin_root` has uncommitted changes in `repo`.
+///
+/// Tracked modifications and untracked files mark the revision dirty; ignored
+/// files do not. `PROJECT_LOCK_FILE` is runtime state held in an open project
+/// root, so it never marks a revision dirty even when it is untracked.
 fn plugin_is_dirty(repo: &git2::Repository, plugin_root: &Path) -> Result<bool, String> {
     let workdir = repo
         .workdir()
@@ -166,11 +182,22 @@ fn plugin_is_dirty(repo: &git2::Repository, plugin_root: &Path) -> Result<bool, 
     let relative = plugin_root
         .strip_prefix(&workdir)
         .map_err(|_| "plugin is outside the repository worktree".to_string())?;
-    let statuses = repo.statuses(None).map_err(|error| error.to_string())?;
+    let lock = relative.join(PROJECT_LOCK_FILE);
+    let mut options = git2::StatusOptions::new();
+    // libgit2's defaults also include ignored entries, which would mark a
+    // plugin dirty forever once it holds a `__pycache__/` or similar.
+    options
+        .include_untracked(true)
+        .include_ignored(false)
+        .recurse_untracked_dirs(true);
+    let statuses = repo
+        .statuses(Some(&mut options))
+        .map_err(|error| error.to_string())?;
     Ok(statuses.iter().any(|entry| {
-        entry
-            .path()
-            .is_some_and(|path| Path::new(path).starts_with(relative))
+        entry.path().is_some_and(|path| {
+            let path = Path::new(path);
+            path.starts_with(relative) && path != lock
+        })
     }))
 }
 
@@ -360,7 +387,7 @@ fn collect_files(root: &Path, limits: &Limits, files: &mut Vec<HashFile>) -> Res
                 // The project lock is runtime state, not project content: it
                 // changes every session, and on Windows its mandatory byte-range
                 // lock makes it unreadable while the project is open.
-                if entry.file_name().to_str() == Some(".heron.lock") {
+                if entry.file_name().to_str() == Some(PROJECT_LOCK_FILE) {
                     continue;
                 }
                 discovered_files += 1;
@@ -458,6 +485,24 @@ mod tests {
         String::from_utf8_lossy(&output.stdout).trim().to_string()
     }
 
+    fn commit_all(root: &Path, message: &str) {
+        git(root, &["add", "-A"]);
+        git(
+            root,
+            &[
+                "-c",
+                "user.email=test@example.com",
+                "-c",
+                "user.name=Test",
+                "-c",
+                "commit.gpgsign=false",
+                "commit",
+                "-qm",
+                message,
+            ],
+        );
+    }
+
     fn init_repo(root: &Path) {
         fs::create_dir_all(root).unwrap();
         git(root, &["init", "-q", "-b", "main"]);
@@ -477,6 +522,97 @@ mod tests {
                 "init",
             ],
         );
+    }
+
+    #[test]
+    fn git_revision_ignores_an_untracked_project_lock() {
+        let temp = tempfile::tempdir().unwrap();
+        init_repo(temp.path());
+        fs::write(temp.path().join(PROJECT_LOCK_FILE), "locked").unwrap();
+        let revision = revision(temp.path()).unwrap();
+        assert_eq!(revision.kind, RevisionKind::Git);
+        assert!(!revision.dirty);
+    }
+
+    #[test]
+    fn git_revision_ignores_an_ignored_project_lock() {
+        let temp = tempfile::tempdir().unwrap();
+        init_repo(temp.path());
+        fs::write(
+            temp.path().join(".gitignore"),
+            format!("{PROJECT_LOCK_FILE}\n"),
+        )
+        .unwrap();
+        commit_all(temp.path(), "ignore the project lock");
+        fs::write(temp.path().join(PROJECT_LOCK_FILE), "locked").unwrap();
+
+        // Prove the fixture ignores the lock rather than merely missing it.
+        let cli = git(temp.path(), &["status", "--porcelain", "--ignored"]);
+        assert!(
+            cli.contains(PROJECT_LOCK_FILE),
+            "lock is not ignored: {cli}"
+        );
+        assert!(!revision(temp.path()).unwrap().dirty);
+    }
+
+    #[test]
+    fn git_revision_dirty_tracks_content_but_not_ignored_files() {
+        let temp = tempfile::tempdir().unwrap();
+        init_repo(temp.path());
+        assert!(!revision(temp.path()).unwrap().dirty);
+
+        // An untracked source file is content, not runtime state.
+        fs::write(temp.path().join("new.txt"), "new\n").unwrap();
+        assert!(revision(temp.path()).unwrap().dirty);
+        fs::remove_file(temp.path().join("new.txt")).unwrap();
+
+        // A tracked modification is dirty.
+        fs::write(temp.path().join("tracked.txt"), "two\n").unwrap();
+        assert!(revision(temp.path()).unwrap().dirty);
+        fs::write(temp.path().join("tracked.txt"), "one\n").unwrap();
+
+        // An ignored build artifact is not.
+        fs::write(temp.path().join(".gitignore"), "__pycache__/\n").unwrap();
+        commit_all(temp.path(), "ignore build artifacts");
+        fs::create_dir(temp.path().join("__pycache__")).unwrap();
+        fs::write(temp.path().join("__pycache__/x.pyc"), "bytecode").unwrap();
+        git(temp.path(), &["check-ignore", "-q", "__pycache__/x.pyc"]);
+        assert!(!revision(temp.path()).unwrap().dirty);
+    }
+
+    #[test]
+    fn git_revision_scopes_dirty_state_to_the_plugin_directory() {
+        let temp = tempfile::tempdir().unwrap();
+        let repository = temp.path().join("repo");
+        init_repo(&repository);
+        let plugin = repository.join("plugins/example");
+        fs::create_dir_all(&plugin).unwrap();
+        fs::write(plugin.join("main.py"), "print('hi')\n").unwrap();
+        assert!(revision(&plugin).unwrap().dirty);
+
+        commit_all(&repository, "add plugin");
+        assert!(!revision(&plugin).unwrap().dirty);
+
+        // Runtime state inside the plugin and untracked content at the
+        // repository root are both outside the plugin's dirty scope.
+        fs::write(plugin.join(PROJECT_LOCK_FILE), "locked").unwrap();
+        fs::write(repository.join("root.txt"), "new\n").unwrap();
+        assert!(!revision(&plugin).unwrap().dirty);
+
+        fs::write(plugin.join("extra.py"), "print('more')\n").unwrap();
+        assert!(revision(&plugin).unwrap().dirty);
+    }
+
+    #[test]
+    fn project_git_state_reports_dirty_when_status_fails() {
+        let temp = tempfile::tempdir().unwrap();
+        init_repo(temp.path());
+        assert!(!project_git_state(temp.path()).unwrap().dirty);
+
+        // A corrupt index makes libgit2's status query fail; the view must not
+        // claim a clean tree from a query it could not complete.
+        fs::write(temp.path().join(".git/index"), b"corrupt index").unwrap();
+        assert!(project_git_state(temp.path()).unwrap().dirty);
     }
 
     #[cfg(windows)]
