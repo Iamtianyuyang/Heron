@@ -10,7 +10,7 @@ dialog) in the result table at the end.
 
 ## 0. Environment and gates
 
-- Windows 10/11 x64 with the WebView2 runtime; Rust MSVC toolchain; Node 24;
+- Windows 10/11 x64 with the WebView2 runtime; Rust MSVC toolchain; Node 24.15+（不支持 25.x）;
   Go on `PATH` (the Tauri build compiles the network sidecar).
 - `cargo fmt --all -- --check`
 - `cargo clippy --workspace --all-targets -- -D warnings`
