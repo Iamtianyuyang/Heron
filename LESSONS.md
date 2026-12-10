@@ -409,3 +409,11 @@ A reviewed patch can also fail the same comparison when `main` advanced in a fil
 **Why:** The harness timeout kills the gate process but not its grandchildren, which keep running and holding the console/output pipe. The next gate run then waits on the same resource or the record shows an empty step.
 
 **Evidence:** On 2026-12-10 the #114 gate at 55eb557 timed out after 1200 s with an empty frontend-test step while an orphaned `node:test` runner (pid 94032) and pool worker (pid 17608) were still alive; the standalone frontend suite passed in 14.7 s and the full gate passed 10/10 after killing the orphans.
+
+## A fix must not narrow the failing fixture
+
+**Rule:** When a red test or fixture reproduces a real failure, the fix keeps that fixture and its scenario. Do not change the fixture so the original failure path is no longer exercised; fix the code, or add the new scenario beside the old one. When a bound is documented as a constant, assert against that constant rather than a hand-picked number.
+
+**Why:** A narrowed fixture turns the regression test into a test of a different, easier scenario. The green run then proves nothing about the failure that motivated the change, and a documented bound can be false while the suite is green.
+
+**Evidence:** On 2026-12-10 PR #115's item-2 fix created the abort deadline after the run loop and changed the `wedged` fixture to wait for a completed `show` before wedging, so the green test avoided a cancel that arrives during an in-flight query. The reviewer measured 40.26 s for that scenario against the documented 35 s `CANCEL_CLEANUP_WORST_CASE`; the committed test also asserted a hand-picked 25 s. The fix created the deadline at the cancel decision with the re-observation inside it, restored the wedged-from-first-call fixture, and asserted `cancel_elapsed < CANCEL_CLEANUP_WORST_CASE` (red 40.19 s, green 30.39 s).
