@@ -3,6 +3,11 @@ import { errorMessage } from "../../lib/errors";
 import { isTextPath } from "../../lib/files";
 import type { ProjectEntry } from "../../lib/types";
 import {
+  FILE_READ_CONCURRENCY,
+  MAX_REFERENCES_PER_MODULE,
+  MAX_REFERENCES_PER_SYMBOL,
+} from "./limits";
+import {
   resolveTheoryReference,
   resolveValidationReference,
   type FileReadResult,
@@ -139,6 +144,116 @@ async function buildInterface(
   };
 }
 
+type ParsedInterface = ReturnType<
+  typeof parsePythonModule
+>["interfaces"][number];
+
+interface CappedInterfaces {
+  interfaces: ParsedInterface[];
+  surplus: number;
+}
+
+/**
+ * Apply the per-module reference budget. Symbol-level references are capped in
+ * `parseReferences`; this keeps one module from resolving far more than one
+ * symbol's worth even when many symbols contribute a few references each.
+ */
+function capModuleReferences(interfaces: ParsedInterface[]): CappedInterfaces {
+  let remaining = MAX_REFERENCES_PER_MODULE;
+  let surplus = 0;
+  const capped = interfaces.map((item) => {
+    const theory = item.theory.slice(0, Math.max(remaining, 0));
+    remaining -= theory.length;
+    const validation = item.validation.slice(0, Math.max(remaining, 0));
+    remaining -= validation.length;
+    surplus +=
+      item.referenceSurplus +
+      item.theory.length -
+      theory.length +
+      item.validation.length -
+      validation.length;
+    if (
+      theory.length === item.theory.length &&
+      validation.length === item.validation.length
+    ) {
+      return item;
+    }
+    return { ...item, theory, validation };
+  });
+  return { interfaces: capped, surplus };
+}
+
+/**
+ * Build a cached project-file reader that only reads paths present in the
+ * project tree and keeps at most `FILE_READ_CONCURRENCY` reads in flight.
+ * `read_project_file` is a synchronous command on the desktop main thread, so
+ * a missing reference must not become an IPC call, and a reference-heavy
+ * module must not queue thousands of reads at once.
+ */
+function createProjectReader(
+  entries: ProjectEntry[],
+  readFile: (path: string) => Promise<string>,
+): ProjectFileReader {
+  const treeFiles = new Set(
+    entries.filter((entry) => entry.kind === "file").map((entry) => entry.path),
+  );
+  const cache = new Map<string, Promise<FileReadResult>>();
+  let active = 0;
+  const waiting: Array<() => void> = [];
+
+  function acquire(): Promise<void> {
+    if (active < FILE_READ_CONCURRENCY) {
+      active += 1;
+      return Promise.resolve();
+    }
+    return new Promise((resolve) => waiting.push(resolve));
+  }
+
+  function release() {
+    const next = waiting.shift();
+    if (next) {
+      // Hand the slot to the next waiter instead of releasing it.
+      next();
+      return;
+    }
+    active -= 1;
+  }
+
+  function read(path: string): Promise<FileReadResult> {
+    const cached = cache.get(path);
+    if (cached) {
+      return cached;
+    }
+    let pending: Promise<FileReadResult>;
+    if (!treeFiles.has(path)) {
+      // The project tree is also the module source. A reference the tree does
+      // not list is reported missing without an IPC call; a path beyond the
+      // tree's entry cap is reported the same way rather than read blindly.
+      pending = Promise.resolve({
+        ok: false,
+        text: "",
+        error: `文件不存在: ${path}`,
+      });
+    } else {
+      pending = acquire()
+        .then(() => readFile(path))
+        .then(
+          (text): FileReadResult => ({ ok: true, text, error: null }),
+          (cause): FileReadResult => ({
+            ok: false,
+            text: "",
+            error: errorMessage(cause),
+          }),
+        )
+        .finally(release);
+    }
+    cache.set(path, pending);
+    return pending;
+  }
+
+  return read;
+}
+
 function countsOf(
   modules: AlgorithmModule[],
   unregisteredTotal: number,
@@ -186,22 +301,8 @@ export async function buildAlgorithmIndex(
     size: entry.size,
   }));
 
-  const cache = new Map<string, Promise<FileReadResult>>();
-  const read: ProjectFileReader = (path) => {
-    let pending = cache.get(path);
-    if (!pending) {
-      pending = source.readFile(path).then(
-        (text): FileReadResult => ({ ok: true, text, error: null }),
-        (cause): FileReadResult => ({
-          ok: false,
-          text: "",
-          error: errorMessage(cause),
-        }),
-      );
-      cache.set(path, pending);
-    }
-    return pending;
-  };
+  const read = createProjectReader(source.entries, source.readFile);
+  let surplusReferences = 0;
 
   const modules: AlgorithmModule[] = [];
   for (const entry of indexed) {
@@ -226,8 +327,10 @@ export async function buildAlgorithmIndex(
       continue;
     }
     const parsed = parsePythonModule(result.text);
+    const capped = capModuleReferences(parsed.interfaces);
+    surplusReferences += capped.surplus;
     const interfaces = await Promise.all(
-      parsed.interfaces.map((parsedInterface) =>
+      capped.interfaces.map((parsedInterface) =>
         buildInterface(parsedInterface, read),
       ),
     );
@@ -268,6 +371,12 @@ export async function buildAlgorithmIndex(
     unregisteredTotal: unregistered.length,
     truncatedFiles: Math.max(moduleFiles.length - indexed.length, 0),
     counts: countsOf(modules, unregistered.length),
+    notices:
+      surplusReferences > 0
+        ? [
+            `共 ${surplusReferences} 条引用超出索引上限，已忽略（每个接口最多 ${MAX_REFERENCES_PER_SYMBOL} 条，每个模块最多 ${MAX_REFERENCES_PER_MODULE} 条）。`,
+          ]
+        : [],
   };
 }
 

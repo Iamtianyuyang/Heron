@@ -92,6 +92,8 @@ export interface AlgorithmIndex {
   unregisteredTotal: number;
   truncatedFiles: number;
   counts: AlgorithmCounts;
+  /** One entry when references were dropped by the reference caps. */
+  notices: string[];
 }
 
 export interface AlgorithmIndexState {
