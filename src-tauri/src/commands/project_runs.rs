@@ -1075,6 +1075,7 @@ validation:
         let restarted = make_state(&projects, &data);
         let error = restarted.open_project(root.clone(), "Project").unwrap_err();
         assert!(error.contains("清理尚未确认"), "{error}");
+        crate::state::clear_project_run_marker(data.path(), &root, "unconfirmed").unwrap();
         restarted.open_project(root, "Project").unwrap();
     }
 
@@ -1155,6 +1156,7 @@ validation:
             .open_project(root.clone(), "Project")
             .unwrap_err()
             .contains("清理尚未确认"));
+        crate::state::clear_project_run_marker(data.path(), &root, "unmarked").unwrap();
         reopened.open_project(root, "Project").unwrap();
     }
 
@@ -1180,6 +1182,7 @@ validation:
         let error = restarted.open_project(root.clone(), "Project").unwrap_err();
         assert!(error.contains("清理尚未确认"), "{error}");
         assert!(pending_marker(data.path(), &root).exists());
+        crate::state::clear_project_run_marker(data.path(), &root, "missing-root").unwrap();
         restarted.open_project(root, "Project").unwrap();
     }
 
@@ -1302,6 +1305,7 @@ validation:
             .open_project(root.clone(), "Project")
             .unwrap_err()
             .contains("清理尚未确认"));
+        crate::state::clear_project_run_marker(data.path(), &root, "stale").unwrap();
         restarted.open_project(root, "Project").unwrap();
         let stored = restarted.db.get_run("stale").unwrap().unwrap();
         assert_eq!(stored.status, "interrupted");
