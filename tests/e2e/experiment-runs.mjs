@@ -165,7 +165,10 @@ export default async function run({ page, setViewport, shot }) {
   await page.getByRole("button", { name: "实验", exact: true }).click();
   await view.waitFor({ timeout: 30000 });
   await rows.filter({ hasText: failId }).click();
-  await detail.getByText("stdout 读取失败", { exact: false }).waitFor({ timeout: 30000 });
+  const failure960 = detail.getByText("stdout 读取失败", { exact: false });
+  await failure960.waitFor({ state: "attached", timeout: 30000 });
+  await failure960.evaluate((element) => { const details = element.closest("details"); if (details) details.open = true; });
+  await failure960.waitFor({ timeout: 30000 });
   await shot(`${shots}/experiment-detail-failure-960.png`);
   await rows.filter({ hasText: emptyId }).click();
   await detail.getByText("没有登记指标", { exact: false }).waitFor({ timeout: 30000 });
