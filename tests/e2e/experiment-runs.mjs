@@ -139,6 +139,7 @@ export default async function run({ page, setViewport, shot }) {
   await page.waitForFunction((id) => (document.querySelector(".exp-run-detail")?.innerText ?? "").includes(id), failId, { timeout: 30000 });
   const runDir = (await detail.locator(".exp-path").innerText()).trim();
   const stdoutPath = `${runDir.replaceAll("\\", "/")}/stdout.log`;
+  assert.equal(existsSync(stdoutPath), true, `target ${stdoutPath}`);
   rmSync(stdoutPath, { force: true });
   assert.equal(existsSync(stdoutPath), false, `deleted ${stdoutPath}`);
   const countBefore = await rows.count();
