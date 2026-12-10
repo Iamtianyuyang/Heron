@@ -1178,7 +1178,8 @@ test("a missing dependency blocks submit before startRun", async () => {
 test("clearing the interpreter persists null and re-checks", async () => {
   const workspace = fakeWorkspace("C:/project-a");
   let setCalls = 0;
-  const setInterpreter = async () => { setCalls += 1; };
+  let setArg: string | null | undefined;
+  const setInterpreter = async (value: string | null) => { setCalls += 1; setArg = value; };
   let cleared = false;
   const adapter = fakeAdapter({
     setInterpreter,
@@ -1195,6 +1196,94 @@ test("clearing the interpreter persists null and re-checks", async () => {
   cleared = true;
   await api.configureInterpreter("");
   assert.equal(setCalls, 1);
+  assert.equal(setArg, null);
   assert.equal(api.state.environment?.state, "not_configured");
   api.dispose();
 });
+
+test("checks a Python runner once and never checks an executable runner", async () => {
+  const workspace = fakeWorkspace("C:/project-a");
+  let checks = 0;
+  const adapter = fakeAdapter({
+    checkEnvironment: async () => { checks += 1; return readyView(); },
+  });
+  const api = useExperiments(workspace, adapter, { pollIntervalMs: 1000 });
+  api.start(); await settle();
+  assert.equal(checks, 1);
+  api.dispose();
+
+  const executable = fakeWorkspace("C:/project-b");
+  let executableChecks = 0;
+  const exAdapter = fakeAdapter({
+    getConfig: async () => ({ ...config("demo"), runnerKind: "executable" }),
+    checkEnvironment: async () => { executableChecks += 1; return readyView(); },
+  });
+  const ex = useExperiments(executable, exAdapter, { pollIntervalMs: 1000 });
+  ex.start(); await settle();
+  assert.equal(executableChecks, 0);
+  ex.dispose();
+});
+
+test("checking disables run and editing the path marks it dirty", async () => {
+  const workspace = fakeWorkspace("C:/project-a");
+  const deferredCheck = deferred<ReturnType<typeof readyView>>();
+  const adapter = fakeAdapter({ checkEnvironment: async () => deferredCheck.promise });
+  const api = useExperiments(workspace, adapter, { pollIntervalMs: 1000 });
+  api.start(); await settle();
+  assert.equal(api.state.environmentPhase, "checking");
+  assert.equal(api.canRun.value, false);
+  assert.match(api.runDisabledReason.value ?? "", /正在检查/);
+  deferredCheck.resolve(readyView("dependencies_missing"));
+  await settle();
+  api.markInterpreterDraft("C:/other.exe");
+  assert.equal(api.state.environmentDirty, true);
+  assert.equal(api.canRun.value, false);
+  assert.match(api.runDisabledReason.value ?? "", /验证并保存/);
+  api.dispose();
+});
+
+test("candidate save rules and save-failure retention", async () => {
+  const workspace = fakeWorkspace("C:/project-a");
+  let setCalls = 0;
+  let candidateState: "path_invalid" | "dependencies_missing" = "path_invalid";
+  const adapter = fakeAdapter({
+    setInterpreter: async () => { setCalls += 1; throw new Error("save failed"); },
+    checkEnvironment: async (candidate) => candidate
+      ? readyView(candidateState)
+      : readyView("ready"),
+  });
+  const api = useExperiments(workspace, adapter, { pollIntervalMs: 1000 });
+  api.start(); await settle();
+  const previous = api.state.environment;
+  await api.configureInterpreter("C:/bad.exe");
+  assert.equal(setCalls, 0);
+  assert.equal(api.state.environment, previous);
+  candidateState = "dependencies_missing";
+  await api.configureInterpreter("C:/python.exe");
+  assert.equal(setCalls, 1);
+  assert.match(api.state.environmentError ?? "", /save failed/);
+  assert.equal(api.state.environment, previous);
+  api.dispose();
+});
+
+test("applies typed environment details from submit refusal and resets submitting", async () => {
+  const workspace = fakeWorkspace("C:/project-a");
+  const adapter = fakeAdapter({
+    startRun: async () => { throw { code: "experiment_environment_not_ready", message: "not ready", details: { environment: { experiment_id: "demo", runner_kind: "python", state: "dependencies_missing", interpreter: { path: "C:/python.exe", source: "stored", version: "3.12.0", implementation: "CPython" }, required_dependencies: [], missing_dependencies: ["matplotlib"], minimum_python: "3.9", checked_at: 1, fingerprint: "x", failure: null } } }; },
+  });
+  const api = useExperiments(workspace, adapter, { pollIntervalMs: 1000 });
+  api.start(); await settle();
+  await api.submit();
+  assert.equal(api.state.environment?.state, "dependencies_missing");
+  assert.equal(api.state.submitting, false);
+  api.dispose();
+});
+
+function readyView(state: "ready" | "dependencies_missing" | "path_invalid" = "ready") {
+  return {
+    experimentId: "demo", runnerKind: "python", state,
+    interpreter: { path: "C:/python.exe", source: "stored" as const, version: "3.12.0", implementation: "CPython" },
+    requiredDependencies: [], missingDependencies: state === "dependencies_missing" ? ["matplotlib"] : [],
+    minimumPython: "3.9", checkedAt: 1, fingerprint: "x", failure: null,
+  };
+}

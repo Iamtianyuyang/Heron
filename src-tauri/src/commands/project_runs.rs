@@ -844,6 +844,80 @@ validation:
     }
 
     #[test]
+    fn ddpm_manifest_declares_exact_import_dependencies() {
+        let text = fs::read_to_string(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../examples/ddpm-2d/experiments/experiment.yaml"
+        ))
+        .unwrap();
+        let manifest = ProjectExperimentManifest::parse(&text).unwrap();
+        match manifest.as_plugin_manifest().runner {
+            heron_domain::Runner::Python { dependencies, .. } => {
+                assert_eq!(dependencies, vec!["matplotlib", "numpy"])
+            }
+            _ => panic!("expected python runner"),
+        }
+    }
+
+    #[test]
+    fn executable_runner_is_not_applicable_without_python() {
+        let (projects, data) = fixture();
+        let project = projects.path().join("project");
+        fs::write(
+            project.join(EXPERIMENT_PATH),
+            MANIFEST
+                .replace("kind: python", "kind: executable")
+                .replace(
+                    "entry: experiments/runner.py",
+                    "path: experiments/runner.py",
+                ),
+        )
+        .unwrap();
+        let state = AppState::new(
+            data.path().to_path_buf(),
+            projects.path().join("plugins"),
+            None,
+        )
+        .unwrap();
+        state
+            .open_project(project.canonicalize().unwrap(), "Project")
+            .unwrap();
+        let view = crate::commands::experiment_env::evaluate_at(
+            &state.project_root().unwrap(),
+            &state.python_setting(),
+            None,
+            std::time::Duration::from_secs(1),
+        )
+        .unwrap();
+        assert!(matches!(
+            view.state,
+            crate::commands::experiment_env::EnvironmentState::NotApplicable
+        ));
+    }
+
+    #[test]
+    fn declared_missing_dependency_refusal_carries_environment_details() {
+        let (projects, data) = fixture();
+        let project = projects.path().join("project");
+        fs::write(
+            project.join(EXPERIMENT_PATH),
+            MANIFEST.replace(
+                "timeout_seconds: 30",
+                "timeout_seconds: 30
+  dependencies: [\"definitely_missing_heron_dep\"]",
+            ),
+        )
+        .unwrap();
+        let state = make_state(&projects, &data);
+        state
+            .open_project(project.canonicalize().unwrap(), "Project")
+            .unwrap();
+        let error = start_sync(&state, BTreeMap::new(), None).unwrap_err();
+        assert_eq!(error.code, "experiment_environment_not_ready");
+        assert!(error.details.is_some());
+    }
+
+    #[test]
     fn starts_and_exposes_a_project_run() {
         let (projects, data) = fixture();
         let state = make_state(&projects, &data);

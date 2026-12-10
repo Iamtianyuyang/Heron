@@ -3662,8 +3662,27 @@ mod python_setting_tests {
         assert_eq!(fallback.source, Some(PythonSource::Environment));
         assert!(state.set_python(Some("python".into())).is_err());
         assert!(state
+            .set_python(Some(temp.path().display().to_string()))
+            .is_err());
+        assert!(state
             .set_python(Some(temp.path().join("missing.exe").display().to_string()))
             .is_err());
+        let roundtrip = temp.path().join("roundtrip.exe");
+        fs::write(&roundtrip, "x").unwrap();
+        state
+            .set_python(Some(roundtrip.display().to_string()))
+            .unwrap();
+        let reloaded = AppState::new(
+            data.clone(),
+            data.join("plugins"),
+            Some(temp.path().join("other.exe")),
+        )
+        .unwrap();
+        assert_eq!(
+            reloaded.python_setting().path.as_deref(),
+            Some(roundtrip.as_path())
+        );
+        assert_eq!(reloaded.python_setting().source, Some(PythonSource::Stored));
         let reopened = AppState::new(data.clone(), data.join("plugins"), Some(captured)).unwrap();
         assert_eq!(
             reopened.python_setting().source,
