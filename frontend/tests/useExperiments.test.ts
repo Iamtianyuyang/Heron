@@ -1151,3 +1151,26 @@ test("a cancel rejection keeps the active run and clears the busy flag", async (
   assert.equal(api.canRun.value, false);
   api.dispose();
 });
+
+test("a missing dependency blocks submit before startRun", async () => {
+  const workspace = fakeWorkspace("C:/project-a");
+  let starts = 0;
+  const adapter = fakeAdapter({
+    startRun: async () => { starts += 1; return run("running"); },
+    checkEnvironment: async () => ({
+      experimentId: "demo", runnerKind: "python", state: "dependencies_missing" as const,
+      interpreter: { path: "C:/python.exe", source: "stored" as const, version: "3.12.0", implementation: "CPython" },
+      requiredDependencies: [{ name: "matplotlib", present: false }], missingDependencies: ["matplotlib"],
+      minimumPython: "3.9", checkedAt: 1, fingerprint: "x", failure: null,
+    }),
+  });
+  const api = useExperiments(workspace, adapter, { pollIntervalMs: 1000 });
+  api.start();
+  await settle();
+  assert.equal(api.state.environment?.state, "dependencies_missing");
+  assert.equal(api.canRun.value, false);
+  assert.match(api.runDisabledReason.value ?? "", /matplotlib/);
+  await api.submit();
+  assert.equal(starts, 0);
+  api.dispose();
+});
