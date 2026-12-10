@@ -1561,11 +1561,12 @@ case \"$2\" in show-environment) exit 0;; show) printf 'LoadState=not-found\nAct
         assert_eq!(outcome.artifacts[0].sha256.len(), 64);
         assert_eq!(read_events(output.path(), u64::MAX).unwrap().len(), 0);
         let events = read_events(output.path(), 1).unwrap();
-        assert_eq!(events.len(), 1);
-        assert_eq!(events[0].seq, 2);
+        assert_eq!(events.len(), 2);
+        assert_eq!(events[0].seq, 1);
+        assert_eq!(events[1].seq, 2);
         let all = read_events(output.path(), 0).unwrap();
-        assert_eq!(all.len(), 2);
-        assert_eq!(all[0].seq, 1);
+        assert_eq!(all.len(), 3);
+        assert_eq!(all[0].seq, 0);
     }
 
     #[test]
