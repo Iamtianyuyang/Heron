@@ -27,7 +27,7 @@ Open and close an existing research project, validate its `project.yaml`, expose
 1b. `create_project` asks for the project name in the start screen, shows a folder dialog for the parent location, and calls the internal `create_at`, which validates the name (non-empty, at most 80 characters, no path separators or Windows-reserved characters, no control characters), refuses an existing target directory or a missing parent, creates the project folder with `code/`, `papers/`, `theory/`, `experiments/`, `research/`, and `data/`, writes a minimal `project.yaml`, and opens it through `open_at`. The path-taking `create_project_at` IPC command exists only in debug builds.
 2. The folder is canonicalized, `project.yaml` is read with a 64 KiB limit, and the manifest must use schema version `0.1` with a non-empty name. Missing `code/`, `papers/`, `theory/`, `experiments/`, `research/`, or `data/` directories are reported but do not prevent opening.
 3. `AppState::open_project` takes `.heron.lock` (an OS advisory lock, falling back to the pid scheme on filesystems without locks), replaces the previous session (releasing its lock), and records the project at the front of the recent list. Opening the same folder again is a no-op that refreshes its recent entry. Run-marker resolution and lock acquisition happen before the in-memory project mutex is taken, so a slow database, filesystem, or process probe does not block project lookups.
-4. `get_project_tree` walks the folder depth-first, listing directories before files, and stops at 4000 entries or depth 8; it reports truncation instead of failing. Hidden entries, symlinks, and runtime directories are skipped.
+4. `get_project_tree` runs on a blocking worker, so opening a project never waits on the folder walk. It walks the folder depth-first, listing directories before files in a deterministic name order: case-insensitive, with the original name as a case-sensitive tiebreaker for names that differ only by case. Each directory is scanned incrementally with a bounded selection: at most 4,000 entries are retained in display order and the rest are compared and discarded, so a whole directory is never collected or sorted, and the walk stops descending once the budget is full. The walk descends at most 8 levels. An entry kept in the bounded selection is canonicalized and must stay inside the project root before it is listed or descended into, so a link that resolves outside is skipped. Hidden entries, symlinks, and runtime directories are skipped. Truncation is reported instead of failing when entries are dropped, when a depth-limited directory still has listable children, or when a directory cannot be read.
 5. `read_project_file` accepts a safe relative path, canonicalizes it inside the project, and rejects escapes, non-files, unsupported extensions, non-UTF-8 content, and files over 2 MiB.
 6. `get_open_project` re-reads the manifest and Git state. If the folder or manifest is no longer valid, the session is closed and the error is returned.
 7. `apply_agent_change` holds the project transition lock across validation and writing, requires the displayed project root to match, checks the proposed old text, and publishes one file only after canonical parent/target checks. Paths with dot-prefixed components, `.heron*`, `.heron.lock`, and `project.yaml` (including case and Windows alias forms) are refused. Existing content equal to the proposed new text is an idempotent success.
@@ -47,12 +47,17 @@ Open and close an existing research project, validate its `project.yaml`, expose
 ## Search
 
 `search_project(query, limit)` scans project text files case-insensitively in a
-background thread. It skips hidden entries, VCS/build directories, symlinks,
-files over 2 MiB, non-text extensions, and `theory/links.yaml`, whose registry
-metadata repeats theory text. Hits stop at `limit` (default 60, capped at 200)
-or after 1200 scanned files and return `{path, line, text}` with the matching
-line trimmed to 300 characters. The query must be 2–200 characters. The global
-palette debounces queries, lists 内容 rows after regions and before path
+background thread. It enumerates one directory at a time, inspecting files as
+they are yielded and queueing subdirectories, so a wide directory is not
+materialized. Every inspected text file counts against the 1,200-file budget
+before its bytes are read or decoded, so undecodable files still use the budget.
+It skips hidden entries, VCS/build directories, symlinks, files over 2 MiB,
+non-text extensions, and `theory/links.yaml`, whose registry metadata repeats
+theory text. Each entry is canonicalized and must stay inside the project root
+before it is read or descended into. Hits stop at `limit` (default 60, capped at
+200) or after 1200 inspected files and return `{path, line, text}` with the
+matching line trimmed to 300 characters. The query must be 2–200 characters. The
+global palette debounces queries, lists 内容 rows after regions and before path
 matches, and `navigation.openCode(path, line)` opens the file and reveals the
 line through the theory panel's jump path.
 
