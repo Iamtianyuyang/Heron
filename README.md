@@ -64,7 +64,7 @@ Heron 把这件事变成项目的一部分：
 
 ## 快速开始
 
-依赖：Rust 1.100.1+、Node.js 24+（CI 固定 24.22.3）、Python（带 NumPy/Matplotlib，实验用）、Go（构建网络 sidecar 时需要）。Windows 需要 WebView2 运行时；Linux 需要 WebKitGTK 4.1（`libwebkit2gtk-4.1-0`）与中文字体（如 `fonts-noto-cjk`），缺字体时界面的中文会显示成方框。Linux 的项目实验还要求可用的 `systemd --user` 会话（`systemctl --user`/`systemd-run`）；没有时实验会明确报错而不是假装启动。
+依赖：Rust 1.100.1+、Node.js 24.15+（CI 固定 24.22.3）、Python（带 NumPy/Matplotlib，实验用）、Go（构建网络 sidecar 时需要）。Windows 需要 WebView2 运行时；Linux 需要 WebKitGTK 4.1（`libwebkit2gtk-4.1-0`）与中文字体（如 `fonts-noto-cjk`），缺字体时界面的中文会显示成方框。Linux 的项目实验还要求可用的 `systemd --user` 会话（`systemctl --user`/`systemd-run`）；没有时实验会明确报错而不是假装启动。
 
 ```bash
 npm install
@@ -77,7 +77,7 @@ npm run tauri dev      # 启动桌面应用（Vite + Rust）
 
 ## 构建安装包
 
-需要先按要求装好 Rust 1.100.1、Node.js 24+ 和 Go。Windows 与 Linux 的安装包分别构建：
+需要先按要求装好 Rust 1.100.1、Node.js 24.15+ 和 Go。Windows 与 Linux 的安装包分别构建：
 
 ```bash
 npm ci
