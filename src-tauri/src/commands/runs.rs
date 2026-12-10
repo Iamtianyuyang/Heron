@@ -167,7 +167,7 @@ pub fn start(
     state.ensure_open_for_work()?;
     let run_id = next_run_id();
     let run_dir = state.data_dir.join("runs").join(&run_id);
-    fs::create_dir_all(&run_dir).map_err(|error| error.to_string())?;
+    heron_exec::create_run_dir(&run_dir)?;
     let input_files = stage_file_parameters(
         &state.data_dir,
         &run_dir,
@@ -253,7 +253,7 @@ pub(crate) fn spawn_event_relay(
         // A worker releases its sender even if process cleanup is unconfirmed.
         let mut finished = false;
         loop {
-            let error = match tail.poll(&run_dir) {
+            let (error, more) = match tail.poll(&run_dir) {
                 Ok(batch) => {
                     for event in batch.events {
                         let view = event_view(event);
@@ -262,13 +262,19 @@ pub(crate) fn spawn_event_relay(
                             return;
                         }
                     }
-                    batch.error
+                    (batch.error, batch.more)
                 }
-                Err(error) => Some(error),
+                Err(error) => (Some(error), false),
             };
             if let Some(error) = error {
                 let _ = channel.send(tail_error_event(next_seq, error));
                 break;
+            }
+            // A poll reads one bounded budget of appended bytes; keep polling
+            // until the file is drained so a finished worker's remaining
+            // events are delivered before the final partial line is parsed.
+            if more {
+                continue;
             }
             if finished {
                 match tail.finish() {
@@ -436,7 +442,6 @@ pub(crate) fn spawn_worker(
             output_dir: run_dir,
             python,
             cancel,
-            require_cleanup: true,
         });
         cleanup.confirmed = outcome.cleanup_confirmed;
         if let Err(error) = persist(&db, &run_id, &manifest.validation.checks, &outcome) {
@@ -482,7 +487,7 @@ pub fn resume_queued(state: &AppState) -> Result<(), String> {
             continue;
         };
         let run_dir = std::path::PathBuf::from(&run.run_dir);
-        std::fs::create_dir_all(&run_dir).map_err(|error| error.to_string())?;
+        heron_exec::create_run_dir(&run_dir)?;
         spawn_worker(
             state,
             plugin.manifest.clone(),
@@ -965,6 +970,45 @@ validation:
             !registry.lock().unwrap().contains_key("run-1"),
             "confirmed cleanup must release the run registration"
         );
+    }
+
+    #[test]
+    fn event_relay_drains_a_burst_larger_than_one_poll_before_finishing() {
+        let run_dir = tempfile::tempdir().unwrap();
+        let mut text = String::new();
+        for seq in 0..20_000u64 {
+            text.push_str(&format!(
+                "{{\"seq\":{seq},\"ts\":1.0,\"type\":\"message\",\"message\":\"event {seq}\"}}\n"
+            ));
+        }
+        assert!(text.len() > 4 * heron_exec::EVENT_POLL_BYTES);
+        // A final complete line without a trailing newline is delivered by
+        // `finish` only after the whole burst has been polled.
+        text.push_str("{\"seq\":20000,\"ts\":1.0,\"type\":\"message\",\"message\":\"final\"}");
+        std::fs::write(run_dir.path().join("events.jsonl"), text).unwrap();
+
+        let (relay_lifetime, worker) = mpsc::channel();
+        let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let collected = seen.clone();
+        let (channel_lifetime, stopped) = mpsc::channel::<()>();
+        let channel = tauri::ipc::Channel::new(move |body| {
+            let _ = &channel_lifetime;
+            if let tauri::ipc::InvokeResponseBody::Json(text) = body {
+                if let Ok(event) = serde_json::from_str::<EventView>(&text) {
+                    collected.lock().unwrap().push(event.seq);
+                }
+            }
+            Ok(())
+        });
+        spawn_event_relay(worker, run_dir.path().to_path_buf(), Some(channel));
+        drop(relay_lifetime);
+        assert_eq!(
+            stopped.recv_timeout(Duration::from_secs(10)),
+            Err(RecvTimeoutError::Disconnected),
+            "the event relay must stop when the worker exits"
+        );
+        let seqs = seen.lock().unwrap().clone();
+        assert_eq!(seqs, (0..=20_000u32).collect::<Vec<_>>());
     }
 
     #[test]

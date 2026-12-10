@@ -242,7 +242,7 @@ pub fn start(
     let mut marker_created = false;
     let result: Result<RunView, String> = (|| {
         let run_dir = state.data_dir.join("runs").join(&run_id);
-        fs::create_dir_all(&run_dir).map_err(|error| error.to_string())?;
+        heron_exec::create_run_dir(&run_dir)?;
         fs::copy(&loaded.manifest_source, run_dir.join("experiment.yaml"))
             .map_err(|error| error.to_string())?;
         let input_files = stage_file_parameters(
@@ -447,7 +447,6 @@ fn spawn_worker(
             output_dir: run_dir,
             python,
             cancel,
-            require_cleanup: true,
         });
         cleanup.confirmed = outcome.cleanup_confirmed;
         if let Err(error) = persist(&db, &worker_run, &checks, &outcome) {

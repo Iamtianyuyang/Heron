@@ -13,9 +13,9 @@ use windows_sys::Win32::Foundation::{
 use windows_sys::Win32::System::Threading::{
     CreateProcessW, DeleteProcThreadAttributeList, GetCurrentProcess, GetExitCodeProcess,
     InitializeProcThreadAttributeList, UpdateProcThreadAttribute, WaitForSingleObject,
-    EXTENDED_STARTUPINFO_PRESENT, LPPROC_THREAD_ATTRIBUTE_LIST, PROCESS_INFORMATION,
-    PROC_THREAD_ATTRIBUTE_HANDLE_LIST, PROC_THREAD_ATTRIBUTE_JOB_LIST, STARTF_USESTDHANDLES,
-    STARTUPINFOEXW,
+    CREATE_NO_WINDOW, EXTENDED_STARTUPINFO_PRESENT, LPPROC_THREAD_ATTRIBUTE_LIST,
+    PROCESS_INFORMATION, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, PROC_THREAD_ATTRIBUTE_JOB_LIST,
+    STARTF_USESTDHANDLES, STARTUPINFOEXW,
 };
 
 use super::{outcome, verify_results, RunOutcome, RunRequest, RunStatus, POLL_INTERVAL};
@@ -209,7 +209,7 @@ fn spawn(
             std::ptr::null(),
             std::ptr::null(),
             1,
-            EXTENDED_STARTUPINFO_PRESENT,
+            EXTENDED_STARTUPINFO_PRESENT | CREATE_NO_WINDOW,
             std::ptr::null(),
             root_wide.as_ptr(),
             &startup.StartupInfo,
@@ -230,8 +230,7 @@ fn active_processes(job: &OwnedHandle) -> Result<u32, String> {
     heron_process::job::active_processes(job).map_err(|error| io_error("cannot query job", error))
 }
 
-fn cleanup(job: &OwnedHandle) -> Result<(), String> {
-    heron_process::job::terminate(job).map_err(|error| io_error("cannot terminate job", error))?;
+fn wait_for_empty_job(job: &OwnedHandle) -> Result<(), String> {
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
         if active_processes(job)? == 0 {
@@ -242,6 +241,16 @@ fn cleanup(job: &OwnedHandle) -> Result<(), String> {
         }
         std::thread::sleep(Duration::from_millis(20));
     }
+}
+
+fn cleanup(job: &OwnedHandle) -> Result<(), String> {
+    let terminated =
+        heron_process::job::terminate(job).map_err(|error| io_error("cannot terminate job", error));
+    let empty = wait_for_empty_job(job);
+    // An empty job confirms cleanup even when the terminate call itself
+    // failed; the terminate error matters only while the job is populated.
+    let (_confirmed, cleanup) = heron_process::classify_cleanup(terminated, empty);
+    cleanup
 }
 
 pub(super) fn run(
@@ -325,4 +334,51 @@ pub(super) fn run(
         ));
     }
     verify_results(request.manifest, &request.output_dir, exit_code)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `JOB_OBJECT_QUERY` from `winnt.h`; windows-sys 0.61 does not export the
+    /// job-object access rights.
+    const JOB_OBJECT_QUERY: u32 = 0x0004;
+
+    /// Duplicate the job with query-only access so `TerminateJobObject` fails
+    /// with access denied while `QueryInformationJobObject` still works.
+    fn query_only(job: &OwnedHandle) -> OwnedHandle {
+        let mut target: HANDLE = std::ptr::null_mut();
+        // SAFETY: both process pseudo-handles are valid and target is writable.
+        let ok = unsafe {
+            DuplicateHandle(
+                GetCurrentProcess(),
+                job.as_raw_handle(),
+                GetCurrentProcess(),
+                &mut target,
+                JOB_OBJECT_QUERY,
+                0,
+                0,
+            )
+        };
+        assert_ne!(
+            ok,
+            0,
+            "duplicate the job handle: {}",
+            std::io::Error::last_os_error()
+        );
+        // SAFETY: DuplicateHandle returned a new owned handle.
+        unsafe { OwnedHandle::from_raw_handle(target) }
+    }
+
+    #[test]
+    fn cleanup_confirms_an_empty_job_even_when_terminate_fails() {
+        let job = heron_process::job::create().expect("create an empty job");
+        let query_only = query_only(&job);
+        assert!(
+            heron_process::job::terminate(&query_only).is_err(),
+            "the query-only duplicate must not allow termination"
+        );
+        assert_eq!(active_processes(&query_only).expect("query the job"), 0);
+        cleanup(&query_only).expect("an empty job is confirmed without a successful terminate");
+    }
 }

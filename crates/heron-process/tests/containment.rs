@@ -247,6 +247,58 @@ fn a_delivered_signal_is_never_repeated_on_the_group_id() {
     );
 }
 
+#[cfg(target_os = "linux")]
+fn wait_for_zombie(pid: u32) {
+    let path = format!("/proc/{pid}/stat");
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let stat = std::fs::read_to_string(&path).unwrap_or_default();
+        if let Some((_, rest)) = stat.rsplit_once(')') {
+            if rest.trim_start().starts_with('Z') {
+                return;
+            }
+        }
+        assert!(
+            Instant::now() < deadline,
+            "process {pid} did not become an unreaped zombie"
+        );
+        thread::sleep(Duration::from_millis(10));
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn attach_rejects_a_child_that_was_not_prepared_for_containment() {
+    let mut command = Command::new("sleep");
+    command.arg("60");
+    let child = ReapedChild(command.spawn().expect("spawn an unprepared child"));
+
+    let error = Containment::attach(child.id())
+        .err()
+        .expect("attach must fail closed for a child outside its own group");
+    let message = error.to_string();
+    assert!(message.contains("not its own process group"), "{message}");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn cleanup_after_exit_reaps_the_direct_child_before_judging_the_group() {
+    let mut command = Command::new("sh");
+    command.args(["-c", "exit 0"]);
+    let mut child = ContainedChild::spawn(&mut command).unwrap();
+    wait_for_zombie(child.id());
+
+    let started = Instant::now();
+    child
+        .cleanup_after_exit()
+        .expect("an exited direct child must be reaped before the group is judged empty");
+    assert!(
+        started.elapsed() < Duration::from_secs(2),
+        "cleanup waited on the unreaped zombie for {:?}",
+        started.elapsed()
+    );
+}
+
 #[test]
 fn terminates_a_descendant_reached_through_the_timeout_path() {
     let temp = tempfile::tempdir().unwrap();
