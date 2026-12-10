@@ -796,11 +796,31 @@ mod tests {
             .any(|(kind, value)| kind == "tool" && value.contains("HERON-RPC-OK")));
     }
 
+    fn wait_for_exit(
+        child: &mut std::process::Child,
+        timeout: Duration,
+    ) -> std::process::ExitStatus {
+        let deadline = Instant::now() + timeout;
+        loop {
+            if let Some(status) = child.try_wait().unwrap() {
+                return status;
+            }
+            if Instant::now() >= deadline {
+                let _ = child.kill();
+                let _ = child.wait();
+                panic!("child did not exit; the pipe was not drained");
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+    }
+
     #[test]
     fn stream_tail_drains_a_real_child_pipe() {
+        // 600,016 bytes is far more than a pipe buffer, so the child can only
+        // exit if the capture keeps reading to EOF.
         const FIXTURE: &str = r#"
 import sys
-sys.stderr.buffer.write(b"A" + "中".encode("utf-8") * 70000 + b"STREAM-TAIL-END")
+sys.stderr.buffer.write(b"A" + "中".encode("utf-8") * 200000 + b"STREAM-TAIL-END")
 "#;
         let temp = tempfile::tempdir().unwrap();
         let script = temp.path().join("stream_tail_fixture.py");
@@ -813,9 +833,7 @@ sys.stderr.buffer.write(b"A" + "中".encode("utf-8") * 70000 + b"STREAM-TAIL-END
             .unwrap();
         let stderr = child.stderr.take().unwrap();
         let tail = crate::read_stream_tail(stderr, crate::STREAM_TAIL_LIMIT);
-        // A helper that stopped reading early would leave the child blocked
-        // on a full pipe, so this wait also proves the capture drained it.
-        assert!(child.wait().unwrap().success());
+        assert!(wait_for_exit(&mut child, Duration::from_secs(30)).success());
         assert!(tail.len() <= crate::STREAM_TAIL_LIMIT);
         assert!(tail.contains("STREAM-TAIL-END"));
         assert!(!tail.contains('\u{FFFD}'));

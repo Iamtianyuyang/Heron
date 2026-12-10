@@ -44,22 +44,30 @@ pub use session::{
 /// documented single-CLI output contract.
 pub const STREAM_TAIL_LIMIT: usize = 200_000;
 
+/// Capture limit for a complete Agent output document, in bytes. Catalog
+/// output is parsed whole, so it must never be silently truncated.
+pub const STREAM_DATA_LIMIT: usize = 16 * 1024 * 1024;
+
+/// Append `chunk` to `tail`, keeping only its last `limit` bytes so the
+/// retention buffer never holds more than the capture bound.
+fn push_tail(tail: &mut Vec<u8>, chunk: &[u8], limit: usize) {
+    tail.extend_from_slice(chunk);
+    if tail.len() > limit {
+        let excess = tail.len() - limit;
+        tail.drain(..excess);
+    }
+}
+
 /// Read `reader` to end so the child never blocks on a full pipe, keeping
 /// only its last `limit` bytes. The returned string is a lossy UTF-8 tail
-/// that starts on a character boundary.
+/// that starts on a character boundary and is at most `limit` bytes.
 pub fn read_stream_tail(mut reader: impl std::io::Read, limit: usize) -> String {
     let mut tail = Vec::new();
     let mut chunk = [0u8; 8 * 1024];
     loop {
         match reader.read(&mut chunk) {
             Ok(0) => break,
-            Ok(read) => {
-                tail.extend_from_slice(&chunk[..read]);
-                if tail.len() > limit {
-                    let excess = tail.len() - limit;
-                    tail.drain(..excess);
-                }
-            }
+            Ok(read) => push_tail(&mut tail, &chunk[..read], limit),
             Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
             Err(_) => break,
         }
@@ -70,7 +78,49 @@ pub fn read_stream_tail(mut reader: impl std::io::Read, limit: usize) -> String 
         .iter()
         .position(|byte| byte & 0xC0 != 0x80)
         .unwrap_or(tail.len());
-    String::from_utf8_lossy(&tail[start..]).to_string()
+    let tail = String::from_utf8_lossy(&tail[start..]).to_string();
+    // Each invalid byte becomes a 3-byte replacement character, so re-check
+    // the decoded length before returning a byte-bounded payload.
+    if tail.len() > limit {
+        let mut start = tail.len() - limit;
+        while !tail.is_char_boundary(start) {
+            start += 1;
+        }
+        tail[start..].to_string()
+    } else {
+        tail
+    }
+}
+
+/// Read `reader` to end, returning its complete contents while they fit
+/// within `limit` bytes. An oversized stream is still drained, but its bytes
+/// are not kept; the result is an error naming the limit instead of a
+/// truncated document.
+pub fn read_stream_data(mut reader: impl std::io::Read, limit: usize) -> Result<Vec<u8>, String> {
+    let mut data = Vec::new();
+    let mut exceeded = false;
+    let mut chunk = [0u8; 8 * 1024];
+    loop {
+        match reader.read(&mut chunk) {
+            Ok(0) => break,
+            Ok(read) => {
+                if !exceeded {
+                    data.extend_from_slice(&chunk[..read]);
+                    if data.len() > limit {
+                        exceeded = true;
+                        data = Vec::new();
+                    }
+                }
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(_) => break,
+        }
+    }
+    if exceeded {
+        Err(format!("输出超过 {limit} 字节的数据上限"))
+    } else {
+        Ok(data)
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -1027,6 +1077,53 @@ mod tests {
             read_stream_tail(std::io::Cursor::new(stream.as_bytes()), 200_000),
             stream
         );
+    }
+
+    #[test]
+    fn stream_tail_retention_never_exceeds_the_limit() {
+        let mut tail = Vec::new();
+        let chunk = [b'x'; 8 * 1024];
+        for _ in 0..50 {
+            push_tail(&mut tail, &chunk, 200_000);
+            assert!(
+                tail.len() <= 200_000,
+                "retention buffer grew past the capture limit"
+            );
+        }
+        push_tail(&mut tail, &vec![b'y'; 250_000], 200_000);
+        assert_eq!(tail.len(), 200_000);
+        assert!(tail.iter().all(|byte| *byte == b'y'));
+    }
+
+    #[test]
+    fn stream_tail_caps_the_decoded_length() {
+        let tail = read_stream_tail(std::io::Cursor::new(vec![0xFF_u8; 1_000]), 1_000);
+        assert!(tail.len() <= 1_000);
+        assert!(!tail.is_empty());
+        assert!(tail.chars().all(|character| character == '\u{FFFD}'));
+    }
+
+    #[test]
+    fn data_capture_keeps_a_complete_stream() {
+        let data = vec![b'{'; 300_000];
+        assert_eq!(
+            read_stream_data(std::io::Cursor::new(data.clone()), 1_000_000).unwrap(),
+            data
+        );
+    }
+
+    #[test]
+    fn data_capture_rejects_an_oversized_stream_after_draining() {
+        let mut reader = CountingReader {
+            inner: std::io::Cursor::new(vec![b'{'; 2_000]),
+            consumed: 0,
+        };
+        let error = read_stream_data(&mut reader, 1_000).unwrap_err();
+        assert_eq!(
+            reader.consumed, 2_000,
+            "an oversized stream must still drain to EOF"
+        );
+        assert!(error.contains("1000"), "unexpected error: {error}");
     }
 
     fn wait_for_pid(path: &Path) -> u32 {
