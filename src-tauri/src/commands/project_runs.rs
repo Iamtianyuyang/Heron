@@ -365,7 +365,7 @@ pub async fn start(
                 Ok(()) => error.clone(),
                 Err(cleanup) => {
                     let combined = format!("{error}; 清理标记未解除: {cleanup}");
-                    let _ = state.db.finish(&run_id, "failed", None, Some(&combined));
+                    let _ = state.db.fail_queued_run(&run_id, &combined);
                     return Err(crate::commands::error::CommandError::from(combined));
                 }
             }
@@ -373,7 +373,7 @@ pub async fn start(
             error.clone()
         };
         if row_inserted {
-            let _ = state.db.finish(&run_id, "failed", None, Some(&message));
+            let _ = state.db.fail_queued_run(&run_id, &message);
         }
         state.finish_project_run(&run_id);
     }
