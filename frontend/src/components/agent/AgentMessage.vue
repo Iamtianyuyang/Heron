@@ -2,7 +2,7 @@
 import { computed, inject, ref } from "vue";
 import { BridgeKey } from "../../lib/bridge";
 import { errorMessage } from "../../lib/errors";
-import { externalHref, renderAgentMarkdown } from "../../lib/markdown";
+import { externalHref, isExternalHref, renderAgentMarkdown } from "../../lib/markdown";
 import type { AgentBlock, PartitionTask } from "../../composables/agentTranscript";
 import AgentTool from "./AgentTool.vue";
 import type { AgentChange, AppliedAgentChange } from "../../lib/types";
@@ -33,7 +33,6 @@ const streamingLabel = computed(() =>
 
 const bridge = inject(BridgeKey, null);
 const linkError = ref<string | null>(null);
-const EXTERNAL_HREF = /^(https?:|mailto:|\/\/)/i;
 
 async function onClick(event: MouseEvent) {
   const anchor = (event.target as Element | null)?.closest("a");
@@ -49,7 +48,7 @@ async function onClick(event: MouseEvent) {
     return;
   }
   const trimmed = href.trim();
-  if (!EXTERNAL_HREF.test(trimmed)) {
+  if (!isExternalHref(trimmed)) {
     return;
   }
   const open = bridge?.openExternalUrl;

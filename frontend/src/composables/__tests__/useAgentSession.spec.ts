@@ -89,8 +89,12 @@ function message(id: number, text = `message ${id}`): AgentMessage {
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
-  const promise = new Promise<T>(done => { resolve = done; });
-  return { promise, resolve };
+  let reject!: (error: unknown) => void;
+  const promise = new Promise<T>((done, fail) => {
+    resolve = done;
+    reject = fail;
+  });
+  return { promise, resolve, reject };
 }
 
 afterEach(() => {
@@ -479,6 +483,73 @@ describe("agent history persistence", () => {
       3, 4, 5, 6,
     ]);
   });
+});
+
+it("ignores a startup settings failure that a settings save superseded", async () => {
+  const startupSettings = await makeBridge().getSettings();
+  const startup = deferred<Awaited<ReturnType<Bridge["getSettings"]>>>();
+  const savedSettings = {
+    ...startupSettings,
+    agentProgram: "saved.exe",
+    agentRuntime: "codex",
+  };
+  const bridge = makeBridge();
+  bridge.getSettings = vi.fn()
+    .mockReturnValueOnce(startup.promise)
+    .mockResolvedValueOnce(savedSettings);
+  bridge.updateAgentSettings = vi.fn(async (runtime: string) => ({
+    runtime,
+    program: "saved.exe",
+    args: [],
+    model: null,
+    reasoning: null,
+    config: [],
+  }));
+  bridge.updateAgentRuntime = vi.fn(async () => savedSettings);
+  const session = useAgentSession(bridge, makeWorkspace());
+  await Promise.resolve();
+
+  // Saving bumps the settings request token; the startup read is now stale.
+  await session.saveSettings("saved.exe", [], "codex", "", null, []);
+  expect(session.state.error).toBeNull();
+
+  startup.reject(new Error("启动读取失败"));
+  await new Promise((resolve) => setTimeout(resolve, 0));
+
+  expect(session.state.error).toBeNull();
+  expect(session.state.settings).toEqual(savedSettings);
+  expect(session.state.settingsLoading).toBe(false);
+});
+
+it("persists a turn that finishes after dispose", async () => {
+  const storage = fakeStorage();
+  stubStorage(storage);
+  const pending = deferred<Awaited<ReturnType<Bridge["runProjectAgent"]>>>();
+  const bridge = makeBridge();
+  bridge.runProjectAgent = vi.fn(() => pending.promise);
+  bridge.cancelAgent = vi.fn(async () => {});
+  const session = useAgentSession(bridge, makeWorkspace());
+  await vi.waitFor(() => expect(session.configured.value).toBe(true));
+
+  session.state.prompt = "hello";
+  const sent = session.send();
+  session.dispose();
+
+  pending.resolve({
+    text: "final reply",
+    stopReason: "completed",
+    notices: [],
+    changes: [],
+  });
+  await sent;
+
+  const saved = JSON.parse(storage.map.get(STORAGE_KEY)!);
+  expect(saved.map((item: { role: string }) => item.role)).toEqual([
+    "user",
+    "agent",
+  ]);
+  expect(saved[1].text).toContain("final reply");
+  expect(session.state.live).toBeNull();
 });
 
 it("does not turn a workspace refresh error into a successful apply", async () => {

@@ -87,6 +87,16 @@ function onClick(event: MouseEvent) {
 }
 
 let selectionFrame = 0;
+const quoteTimers = new Set<number>();
+
+function flashQuoteTarget(element: Element) {
+  element.classList.add("is-quote-target");
+  const timer = window.setTimeout(() => {
+    quoteTimers.delete(timer);
+    element.classList.remove("is-quote-target");
+  }, 1600);
+  quoteTimers.add(timer);
+}
 
 function updateSelection() {
   selectionFrame = 0;
@@ -141,6 +151,10 @@ onBeforeUnmount(() => {
   if (selectionFrame) {
     window.cancelAnimationFrame(selectionFrame);
   }
+  for (const timer of quoteTimers) {
+    window.clearTimeout(timer);
+  }
+  quoteTimers.clear();
 });
 
 function scrollToAnchor(anchor: string): boolean {
@@ -173,8 +187,7 @@ function scrollToQuote(quote: TheoryQuoteAnchor): boolean {
     return false;
   }
   block.scrollIntoView({ block: "center", inline: "nearest" });
-  block.classList.add("is-quote-target");
-  window.setTimeout(() => block.classList.remove("is-quote-target"), 1600);
+  flashQuoteTarget(block);
   return true;
 }
 
