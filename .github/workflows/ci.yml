@@ -78,6 +78,7 @@ jobs:
       - run: cargo test --workspace
 
       - name: Verify generated TypeScript bindings
+        shell: bash
         run: |
           cargo run -p heron-desktop --bin export_bindings
           git diff --exit-code frontend/src/lib/bindings.ts
