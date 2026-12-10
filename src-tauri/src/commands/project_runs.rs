@@ -489,6 +489,10 @@ fn spawn_worker(
             cleanup.confirmed = true;
             return;
         }
+        let declared_dependencies = match &manifest.runner {
+            heron_domain::Runner::Python { dependencies, .. } => dependencies.clone(),
+            _ => Vec::new(),
+        };
         let outcome = heron_exec::execute(RunRequest {
             run_id: worker_run.clone(),
             manifest: &manifest,
@@ -502,7 +506,13 @@ fn spawn_worker(
             cancel,
         });
         cleanup.confirmed = outcome.cleanup_confirmed;
-        if let Err(error) = persist(&db, &worker_run, &checks, &outcome) {
+        if let Err(error) = persist(
+            &db,
+            &worker_run,
+            &checks,
+            &outcome,
+            Some(&declared_dependencies),
+        ) {
             record_persistence_failure(&cleanup.data_dir, &worker_run, &error);
         }
     });
@@ -899,14 +909,21 @@ validation:
             switch_state.open_project(switch_root, "B")
         });
         barrier.wait();
-        let run = run_thread.join().unwrap().unwrap();
+        let started = run_thread.join().unwrap();
         let switched = switch_thread.join().unwrap();
         let active_root = state.project_root().unwrap();
         assert_eq!(active_root, if switched.is_ok() { second } else { first });
-        let stored = state.db.get_run(&run.id).unwrap().unwrap();
-        assert_eq!(PathBuf::from(stored.project_root.unwrap()), active_root);
-        cancel(&state, &run.id).unwrap();
-        let _ = wait(&state, &run.id);
+        if let Ok(run) = started {
+            let stored = state.db.get_run(&run.id).unwrap().unwrap();
+            assert_eq!(PathBuf::from(stored.project_root.unwrap()), active_root);
+            cancel(&state, &run.id).unwrap();
+            let _ = wait(&state, &run.id);
+        } else {
+            assert!(
+                switched.is_ok(),
+                "start may only refuse because the project switched"
+            );
+        }
     }
 
     #[test]

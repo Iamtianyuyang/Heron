@@ -301,7 +301,12 @@ fn verify_results(
             metrics: result.metrics,
             artifacts: Vec::new(),
             cleanup_confirmed: true,
-            failure: None,
+            failure: Some(ExecFailure {
+                code: "validation_failed".into(),
+                message: "result checks failed".into(),
+                artifact: None,
+                missing_dependencies: Vec::new(),
+            }),
         });
     }
 
@@ -324,7 +329,12 @@ fn verify_results(
                 metrics: result.metrics,
                 artifacts: Vec::new(),
                 cleanup_confirmed: true,
-                failure: None,
+                failure: Some(ExecFailure {
+                    code: "artifact_missing".into(),
+                    message: format!("artifact `{}` is missing", reference.name),
+                    artifact: Some(reference.name.clone()),
+                    missing_dependencies: Vec::new(),
+                }),
             });
         }
         let metadata = fs::metadata(&canonical).map_err(|error| error.to_string())?;
@@ -842,6 +852,7 @@ fn classify_failure(message: &str) -> ExecFailure {
     } else if message.contains("ModuleNotFoundError") {
         if let Some(rest) = message.split("No module named").nth(1) {
             let name = rest
+                .trim_start()
                 .trim_start_matches(|c| c == char::from(39) || c == char::from(34))
                 .split(|c| c == char::from(39) || c == char::from(34))
                 .next()
@@ -2501,5 +2512,37 @@ case \"$2\" in show-environment) exit 0;; show) printf 'LoadState=not-found\nAct
             "heron-run-{}.scope",
             "x".repeat(201)
         )));
+    }
+}
+
+#[cfg(test)]
+mod failure_tests {
+    use super::*;
+
+    #[test]
+    fn classifies_stable_failure_codes() {
+        assert_eq!(classify_failure("run timed out").code, "timed_out");
+        assert_eq!(
+            classify_failure("cleanup unconfirmed").code,
+            "cleanup_unconfirmed"
+        );
+        assert_eq!(
+            classify_failure("cannot open result.json: missing").code,
+            "result_missing"
+        );
+        assert_eq!(
+            classify_failure("invalid result.json: bad").code,
+            "result_invalid"
+        );
+        let artifact = classify_failure("artifact `samples.png` is missing");
+        assert_eq!(artifact.code, "artifact_missing");
+        assert_eq!(artifact.artifact.as_deref(), Some("samples.png"));
+        assert_eq!(
+            classify_failure("runner exited with status Some(1)").code,
+            "runner_exit_nonzero"
+        );
+        let module = classify_failure("ModuleNotFoundError: No module named 'pkg.sub'");
+        assert_eq!(module.code, "dependency_missing");
+        assert_eq!(module.missing_dependencies, vec!["pkg"]);
     }
 }

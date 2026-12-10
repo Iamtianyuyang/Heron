@@ -134,6 +134,16 @@ const failureCopy = computed(() => {
   return null;
 });
 
+function openRunLog() {
+  const detail = document.querySelector(".exp-run-detail");
+  const details = detail?.querySelectorAll("details");
+  const logs = details?.[details.length - 1];
+  if (logs) {
+    logs.open = true;
+    logs.scrollIntoView({ block: "nearest" });
+  }
+}
+
 const latestProgress = computed(() => {
   for (let index = state.events.length - 1; index >= 0; index -= 1) {
     const event = state.events[index];
@@ -634,7 +644,11 @@ function inputValue(parameter: ExperimentParameter): string {
 
                 <div v-if="failureCopy" class="exp-run-error" role="alert">
                   <strong>{{ failureCopy.title }}</strong>
-                  <span>{{ failureCopy.detail }}</span>
+                  <span class="exp-run-error-detail">{{ failureCopy.detail }}</span>
+                  <span class="exp-run-error-actions">
+                    <button class="text-button" type="button" @click="checkEnvironment()">检查运行环境</button>
+                    <button class="text-button" type="button" @click="openRunLog">查看日志</button>
+                  </span>
                 </div>
 
                 <details class="exp-details">
@@ -1273,6 +1287,18 @@ function inputValue(parameter: ExperimentParameter): string {
   color: var(--danger);
   font-size: 10.5px;
   line-height: 1.5;
+}
+
+.exp-run-error-detail {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.exp-run-error-actions {
+  display: flex;
+  gap: 8px;
 }
 
 .exp-subsection {

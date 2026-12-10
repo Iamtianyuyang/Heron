@@ -227,48 +227,41 @@ pub fn evaluate_at(
         Runner::Python { dependencies, .. } => dependencies.clone(),
         _ => Vec::new(),
     };
-    let script = "import importlib.util,json,platform,sys\nr={'version':platform.python_version(),'implementation':platform.python_implementation(),'dependencies':{}}\nfor n in sys.argv[1:]:\n try:r['dependencies'][n]=importlib.util.find_spec(n) is not None\n except Exception:r['dependencies'][n]=False\nprint('HERON_PROBE_BEGIN');print(json.dumps(r));print('HERON_PROBE_END')";
     let args: Vec<&str> = dependencies.iter().map(String::as_str).collect();
     result.state = EnvironmentState::NotRunnable;
-    let _ = timeout;
-    let output = {
-        let mut command = Command::new(&python);
-        heron_exec::strip_appimage_python_env(&mut command);
-        command
-            .args(["-c", script])
-            .args(args)
-            .stdin(Stdio::null())
-            .output()
-            .map_err(|error| error.to_string())
-    };
-    let stdout = match output.map(|output| {
-        if output.status.success() {
-            String::from_utf8_lossy(&output.stdout).into_owned()
-        } else {
-            String::from_utf8_lossy(&output.stderr).into_owned()
-        }
-    }) {
+    let stdout = match bounded_probe(&python, &args, timeout) {
         Ok(stdout) => stdout,
-        Err(error) => {
-            let (state, code, hint) = if error.starts_with("Python 环境检查超时") {
-                (EnvironmentState::CheckFailed, "timeout", None)
-            } else if error.contains("os error 1920") {
-                (
-                    EnvironmentState::NotRunnable,
-                    "spawn_failed",
-                    Some("windows_app_alias".to_string()),
-                )
-            } else {
-                (EnvironmentState::NotRunnable, "spawn_failed", None)
-            };
-            result.state = state;
+        Err(ProbeError::Spawn(error)) => {
             result.failure = Some(EnvironmentFailureView {
-                code: code.into(),
+                code: "spawn_failed".into(),
                 message: error.chars().take(512).collect(),
-                hint,
+                hint: if error.contains("os error 1920") {
+                    Some("windows_app_alias".into())
+                } else {
+                    None
+                },
             });
             return Ok(result);
         }
+        Err(ProbeError::Timeout) => {
+            result.state = EnvironmentState::CheckFailed;
+            result.failure = Some(EnvironmentFailureView {
+                code: "timeout".into(),
+                message: "检查超时（10 秒）".into(),
+                hint: None,
+            });
+            return Ok(result);
+        }
+        Err(ProbeError::Cleanup(error)) => {
+            result.state = EnvironmentState::CheckFailed;
+            result.failure = Some(EnvironmentFailureView {
+                code: "internal".into(),
+                message: error.chars().take(512).collect(),
+                hint: None,
+            });
+            return Ok(result);
+        }
+        Err(ProbeError::InvalidOutput(error)) => error,
     };
     let report = match parse_report(&stdout) {
         Ok(report) => report,
@@ -321,4 +314,88 @@ pub fn evaluate_at(
 
 pub fn set_interpreter(state: &AppState, python: Option<String>) -> CommandResult<()> {
     state.set_python(python).map_err(CommandError::from)
+}
+
+enum ProbeError {
+    Spawn(String),
+    Timeout,
+    InvalidOutput(String),
+    Cleanup(String),
+}
+
+fn bounded_probe(python: &Path, args: &[&str], timeout: Duration) -> Result<String, ProbeError> {
+    use std::sync::mpsc;
+    use std::thread;
+    use std::time::Instant;
+
+    let mut command = Command::new(python);
+    heron_exec::strip_appimage_python_env(&mut command);
+    command
+        .args(["-c", "import importlib.util,json,platform,sys\nr={'version':platform.python_version(),'implementation':platform.python_implementation(),'dependencies':{}}\nfor n in sys.argv[1:]:\n try:r['dependencies'][n]=importlib.util.find_spec(n) is not None\n except Exception:r['dependencies'][n]=False\nprint('HERON_PROBE_BEGIN');print(json.dumps(r));print('HERON_PROBE_END')"])
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = heron_process::ContainedChild::spawn(&mut command)
+        .map_err(|error| ProbeError::Spawn(error.to_string()))?;
+    let (sender, receiver) = mpsc::channel();
+    let stdout = child.take_stdout().expect("stdout piped");
+    let stderr = child.take_stderr().expect("stderr piped");
+    let out_sender = sender.clone();
+    let out_thread = thread::spawn(move || {
+        let _ = out_sender.send((true, heron_agent::read_stream_tail(stdout, 8 * 1024)));
+    });
+    let err_thread = thread::spawn(move || {
+        let _ = sender.send((false, heron_agent::read_stream_tail(stderr, 8 * 1024)));
+    });
+
+    let deadline = Instant::now() + timeout;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) if Instant::now() < deadline => thread::sleep(Duration::from_millis(20)),
+            Ok(None) => {
+                let _ = child.terminate();
+                collect_probe_tails(&receiver, Duration::from_secs(2));
+                return Err(ProbeError::Timeout);
+            }
+            Err(error) => {
+                let _ = child.terminate();
+                collect_probe_tails(&receiver, Duration::from_secs(2));
+                return Err(ProbeError::Spawn(error.to_string()));
+            }
+        }
+    };
+    let (out, err) = collect_probe_tails(&receiver, Duration::from_secs(2));
+    if status.success() {
+        if let Err(error) = child.cleanup_after_exit() {
+            return Err(ProbeError::Cleanup(error));
+        }
+        let _ = out_thread.join();
+        let _ = err_thread.join();
+        return Ok(out.unwrap_or_default());
+    }
+    Err(ProbeError::InvalidOutput(err.or(out).unwrap_or_default()))
+}
+
+fn collect_probe_tails(
+    receiver: &std::sync::mpsc::Receiver<(bool, String)>,
+    grace: Duration,
+) -> (Option<String>, Option<String>) {
+    use std::sync::mpsc::RecvTimeoutError;
+    let mut out = None;
+    let mut err = None;
+    let deadline = std::time::Instant::now() + grace;
+    while out.is_none() || err.is_none() {
+        let left = deadline.saturating_duration_since(std::time::Instant::now());
+        if left.is_zero() {
+            break;
+        }
+        match receiver.recv_timeout(left) {
+            Ok((true, tail)) => out = Some(tail),
+            Ok((false, tail)) => err = Some(tail),
+            Err(RecvTimeoutError::Timeout | RecvTimeoutError::Disconnected) => break,
+        }
+    }
+    (out, err)
 }

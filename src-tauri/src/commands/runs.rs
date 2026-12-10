@@ -471,7 +471,7 @@ pub(crate) fn spawn_worker(
             cancel,
         });
         cleanup.confirmed = outcome.cleanup_confirmed;
-        if let Err(error) = persist(&db, &run_id, &manifest.validation.checks, &outcome) {
+        if let Err(error) = persist(&db, &run_id, &manifest.validation.checks, &outcome, None) {
             record_persistence_failure(&data_dir, &run_id, &error);
         }
     });
@@ -554,6 +554,7 @@ pub(crate) fn persist(
     run_id: &str,
     checks: &[heron_domain::manifest::CheckSpec],
     outcome: &RunOutcome,
+    declared_dependencies: Option<&[String]>,
 ) -> Result<(), String> {
     let (status, run_error) = match &outcome.status {
         RunStatus::Succeeded => ("succeeded", None),
@@ -590,20 +591,25 @@ pub(crate) fn persist(
     if let Err(error) = db.set_validation(run_id, validation) {
         failures.push(format!("validation status: {error}"));
     }
-    let failure_json = outcome.failure.as_ref().and_then(|failure| {
-        serde_json::to_string(&RunFailureView {
-            code: failure.code.clone(),
-            message: failure.message.clone(),
-            missing_dependencies: failure.missing_dependencies.clone(),
-            artifact: failure.artifact.clone(),
-            exit_code: outcome.exit_code,
-            hint: if failure.code == "dependency_missing" {
-                Some("undeclared_dependency".to_string())
-            } else {
-                None
-            },
+    let failure_json = declared_dependencies.and_then(|_| {
+        outcome.failure.as_ref().and_then(|failure| {
+            serde_json::to_string(&RunFailureView {
+                code: failure.code.clone(),
+                message: failure.message.clone(),
+                missing_dependencies: failure.missing_dependencies.clone(),
+                artifact: failure.artifact.clone(),
+                exit_code: outcome.exit_code,
+                hint: if failure.code == "dependency_missing"
+                    && failure.missing_dependencies.iter().any(|name| {
+                        !declared_dependencies.is_some_and(|declared| declared.contains(name))
+                    }) {
+                    Some("undeclared_dependency".to_string())
+                } else {
+                    None
+                },
+            })
+            .ok()
         })
-        .ok()
     });
     if let Err(error) = db.finish_with_failure(
         run_id,
@@ -941,16 +947,27 @@ pub(crate) fn environment_summary(
     state: &AppState,
     interpreter: Option<&crate::commands::experiment_env::InterpreterView>,
 ) -> String {
-    let _ = state;
-    serde_json::json!({
-        "os": std::env::consts::OS,
-        "arch": std::env::consts::ARCH,
-        "python": interpreter.map(|view| view.path.clone()),
-        "python_source": interpreter.map(|view| match view.source {
+    let setting = state.python_setting();
+    let path = interpreter
+        .map(|view| view.path.clone())
+        .or_else(|| setting.path.as_ref().map(|path| path.display().to_string()));
+    let source = interpreter
+        .map(|view| match view.source {
             crate::commands::experiment_env::InterpreterSource::Stored => "stored",
             crate::commands::experiment_env::InterpreterSource::Environment => "environment",
             crate::commands::experiment_env::InterpreterSource::Candidate => "candidate",
-        }),
+        })
+        .or_else(|| {
+            setting.source.map(|source| match source {
+                crate::state::PythonSource::Stored => "stored",
+                crate::state::PythonSource::Environment => "environment",
+            })
+        });
+    serde_json::json!({
+        "os": std::env::consts::OS,
+        "arch": std::env::consts::ARCH,
+        "python": path,
+        "python_source": source,
         "python_version": interpreter.and_then(|view| view.version.clone()),
     })
     .to_string()
@@ -1266,7 +1283,7 @@ validation:
             artifacts: Vec::new(),
             cleanup_confirmed: false,
         };
-        persist(&state.db, run_id, &[], &outcome).unwrap();
+        persist(&state.db, run_id, &[], &outcome, None).unwrap();
         let stored = get(&state, run_id).unwrap();
         assert_eq!(stored.status, "failed");
         assert!(stored
