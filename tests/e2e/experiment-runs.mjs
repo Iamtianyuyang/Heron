@@ -31,6 +31,11 @@ else:
                 time.sleep(0.3)
                 event(seq, f"A-extra seed=2 {index}")
                 seq += 1
+        if seed == 5:
+            for index in range(1, 121):
+                time.sleep(0.5)
+                event(seq, f"cancelable seed=5 {index}")
+                seq += 1
         event(seq, f"complete seed={seed}")
     for name in ("samples.png", "loss.png", "samples.npz"):
         (out / "artifacts" / name).write_text(f"{name} seed={seed}\n", encoding="utf-8")
@@ -131,6 +136,34 @@ export default async function run({ page, setViewport, shot }) {
   await waitOutputCount(23);
   await shot(`${shots}/experiment-crosstalk-a-1440.png`);
 
+  // Active-run controls while a historical run is selected.
+  const activeId = await waitRun(5);
+  await page.waitForFunction((id) => {
+    const row = [...document.querySelectorAll(".exp-history-row")].find((item) => item.textContent?.includes(id));
+    return row?.textContent?.includes("运行中");
+  }, activeId, { timeout: 30000 });
+  await rows.filter({ hasText: bId }).click();
+  await page.waitForFunction(({ id }) => {
+    const body = document.querySelector(".exp-run-detail")?.innerText ?? "";
+    return body.includes(id) && body.includes("complete seed=1");
+  }, { id: bId }, { timeout: 30000 });
+  assert.equal(await runButton.isDisabled(), true);
+  const activeReason = view.locator("#exp-run-reason");
+  await activeReason.waitFor({ timeout: 30000 });
+  assert.match(await activeReason.innerText(), new RegExp(activeId));
+  const cancelButton = view.getByRole("button", { name: "取消运行" });
+  await cancelButton.waitFor({ timeout: 30000 });
+  await shot(`${shots}/experiment-active-run-1440.png`);
+  await cancelButton.click();
+  await page.waitForFunction((id) => {
+    const row = [...document.querySelectorAll(".exp-history-row")].find((item) => item.textContent?.includes(id));
+    return row?.textContent?.includes("已取消");
+  }, activeId, { timeout: 30000 });
+  assert.equal((await detail.innerText()).includes(bId), true);
+  assert.equal((await detail.innerText()).includes("complete seed=1"), true);
+  await page.waitForFunction(() => !document.querySelector(".primary-button")?.hasAttribute("disabled"), null, { timeout: 30000 });
+  await shot(`${shots}/experiment-active-run-canceled-1440.png`);
+
   // Empty run: events, artifacts, metrics, and logs all fulfilled empty.
   const emptyId = await waitRun(3);
   await page.waitForFunction((id) => {
@@ -228,6 +261,33 @@ export default async function run({ page, setViewport, shot }) {
   await waitOutputCount(23);
   await shot(`${shots}/experiment-crosstalk-a-960.png`);
 
+  const active960Id = await waitRun(5);
+  await page.waitForFunction((id) => {
+    const row = [...document.querySelectorAll(".exp-history-row")].find((item) => item.textContent?.includes(id));
+    return row?.textContent?.includes("运行中");
+  }, active960Id, { timeout: 30000 });
+  await rows.filter({ hasText: bId }).click();
+  await page.waitForFunction(({ id }) => {
+    const body = document.querySelector(".exp-run-detail")?.innerText ?? "";
+    return body.includes(id) && body.includes("complete seed=1");
+  }, { id: bId }, { timeout: 30000 });
+  assert.equal(await runButton.isDisabled(), true);
+  const active960Reason = view.locator("#exp-run-reason");
+  await active960Reason.waitFor({ timeout: 30000 });
+  assert.match(await active960Reason.innerText(), new RegExp(active960Id));
+  const cancel960 = view.getByRole("button", { name: "取消运行" });
+  await cancel960.waitFor({ timeout: 30000 });
+  await shot(`${shots}/experiment-active-run-960.png`);
+  await cancel960.click();
+  await page.waitForFunction((id) => {
+    const row = [...document.querySelectorAll(".exp-history-row")].find((item) => item.textContent?.includes(id));
+    return row?.textContent?.includes("已取消");
+  }, active960Id, { timeout: 30000 });
+  assert.equal((await detail.innerText()).includes(bId), true);
+  assert.equal((await detail.innerText()).includes("complete seed=1"), true);
+  await page.waitForFunction(() => !document.querySelector(".primary-button")?.hasAttribute("disabled"), null, { timeout: 30000 });
+  await shot(`${shots}/experiment-active-run-canceled-960.png`);
+
   writeFileSync(path.join(shots, "experiment-runs.json"), JSON.stringify({
     run_sha: process.env.HERON_E2E_COMMIT ?? null,
     root,
@@ -247,6 +307,10 @@ export default async function run({ page, setViewport, shot }) {
       drawerCountsReflectEventsAndStdout: true,
       drawerDropsStaleEventsOnFailure: true,
       drawerRestoresEventsAfterRetry: true,
+      runDisabledWhileOtherRunActive: true,
+      cancelTargetsActiveRun: true,
+      selectedRunUnchangedByCancel: true,
+      runRecoversAfterCancel: true,
       artifactsStillVisible: true,
       retrySameRun: true,
       selectionConfigDraftUnchanged: true,

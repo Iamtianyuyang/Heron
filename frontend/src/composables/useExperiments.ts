@@ -76,6 +76,7 @@ export interface ExperimentsApi {
   state: ExperimentsState;
   parameters: ComputedRef<ExperimentParameter[]>;
   activeRun: ComputedRef<boolean>;
+  runningRun: ComputedRef<ExperimentRun | null>;
   runDisabledReason: ComputedRef<string | null>;
   canRun: ComputedRef<boolean>;
   interfaceMissing: ComputedRef<string[]>;
@@ -167,9 +168,12 @@ export function useExperiments(
   const parameters = computed<ExperimentParameter[]>(
     () => state.config?.parameters ?? [],
   );
-  const activeRun = computed(
-    () => state.run !== null && isActiveStatus(state.run.status),
-  );
+  const runningRun = computed<ExperimentRun | null>(() => {
+    const listed = state.runs.find((item) => isActiveStatus(item.status));
+    if (listed) return listed;
+    return state.run !== null && isActiveStatus(state.run.status) ? state.run : null;
+  });
+  const activeRun = computed(() => runningRun.value !== null);
   const runDisabledReason = computed<string | null>(() => {
     if (adapter.kind === "unavailable") {
       return adapter.reason ?? "项目实验执行器未接入";
@@ -189,8 +193,8 @@ export function useExperiments(
     if (state.submitting) {
       return "正在提交运行";
     }
-    if (activeRun.value) {
-      return "已有运行正在进行，请等待结束或取消";
+    if (runningRun.value) {
+      return `已有运行正在进行（${runningRun.value.id}），请等待结束或取消`;
     }
     if (!state.validation.valid) {
       return "请修正参数校验错误";
@@ -448,15 +452,15 @@ export function useExperiments(
   }
 
   async function cancel(): Promise<void> {
-    const run = state.run;
-    if (!run || !isActiveStatus(run.status)) {
+    const run = runningRun.value;
+    if (!run) {
       return;
     }
     state.canceling = true;
     state.error = null;
     try {
       await adapter.cancelRun(run.id);
-      schedulePoll();
+      schedulePoll(run.id);
     } catch (cause) {
       state.error = errorMessage(cause);
     } finally {
@@ -739,6 +743,7 @@ export function useExperiments(
     state,
     parameters,
     activeRun,
+    runningRun,
     runDisabledReason,
     canRun,
     interfaceMissing,

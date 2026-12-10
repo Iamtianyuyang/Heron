@@ -39,7 +39,7 @@ const experiments = useExperiments(workspace, adapter);
 const {
   state,
   parameters,
-  activeRun,
+  runningRun,
   runDisabledReason,
   canRun,
   interfaceMissing,
@@ -483,7 +483,7 @@ function inputValue(parameter: ExperimentParameter): string {
                 运行实验
               </button>
               <button
-                v-if="activeRun"
+                v-if="runningRun"
                 class="secondary-button"
                 type="button"
                 :disabled="state.canceling"
@@ -494,7 +494,7 @@ function inputValue(parameter: ExperimentParameter): string {
               <button
                 class="secondary-button"
                 type="button"
-                :disabled="state.submitting || activeRun || adapter.kind === 'unavailable'"
+                :disabled="state.submitting || runningRun !== null || adapter.kind === 'unavailable'"
                 @click="experiments.refresh"
               >
                 刷新
@@ -506,8 +506,11 @@ function inputValue(parameter: ExperimentParameter): string {
             </p>
             <p v-else class="exp-run-note">参数校验通过，可以运行。</p>
 
-            <p v-if="activeRun && latestProgress !== null" class="exp-run-note">
-              进度 {{ latestProgress }}% · 运行 ID {{ state.run?.id }}
+            <p v-if="runningRun && state.run?.id !== runningRun.id" class="exp-run-note">
+              运行 {{ runningRun.id }} 正在进行；当前查看历史运行 {{ state.run?.id }}。
+            </p>
+            <p v-else-if="runningRun && latestProgress !== null" class="exp-run-note">
+              进度 {{ latestProgress }}% · 运行 ID {{ runningRun.id }}
             </p>
             <p v-else-if="state.run" class="exp-run-note">
               运行 ID {{ state.run.id }} · {{ validationLabel(state.run.validationStatus) }}
