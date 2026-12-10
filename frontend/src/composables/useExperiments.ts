@@ -591,6 +591,7 @@ export function useExperiments(
         ? state.run
         : state.runs.find((item) => item.id === runId) ?? null;
     if (!tracked || !isActiveStatus(tracked.status)) {
+      liveEventBuffers.delete(runId);
       stopPolling();
       return;
     }
@@ -615,6 +616,8 @@ export function useExperiments(
           state.run = updated;
           publishFeedRun(updated);
           await loadDetails(updated);
+        } else {
+          liveEventBuffers.delete(runId);
         }
       }
     } catch (cause) {

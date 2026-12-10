@@ -602,3 +602,32 @@ test("publishes the merged event list so a retry keeps buffered live events in t
   );
   api.dispose();
 });
+
+test("prunes a terminal run buffer even while another run is selected", async () => {
+  const workspace = fakeWorkspace("C:/project-a");
+  const runA = run("running", "A");
+  const runB = run("succeeded", "B");
+  let emitA: ((event: { seq: number; ts: number | null; type: string; progress: number | null; message: string | null }) => void) | null = null;
+  let completed = false;
+  const start = deferred<ExperimentRun>();
+  const adapter = fakeAdapter({
+    listRuns: async () => [runB],
+    startRun: ({ onEvent }) => { emitA = onEvent; return start.promise; },
+    getRun: async () => run(completed ? "succeeded" : "running", "A"),
+    getEvents: async () => [],
+  });
+  const api = useExperiments(workspace, adapter, { pollIntervalMs: 5 });
+  api.start();
+  await settle();
+  const submitting = api.submit();
+  await settle();
+  emitA?.({ seq: 9, ts: 3, type: "progress", progress: 0.9, message: "live-only-unselected-A" });
+  start.resolve(runA);
+  await submitting;
+  await api.selectRun(runB);
+  completed = true;
+  await waitFor(() => api.state.runs.find((item) => item.id === "A")?.status === "succeeded");
+  await api.selectRun(run("succeeded", "A"));
+  assert.deepEqual(api.state.events, []);
+  api.dispose();
+});
