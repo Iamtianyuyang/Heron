@@ -7,6 +7,12 @@ import type { AlgorithmIndexState } from "./model";
 
 export interface AlgorithmIndexApi {
   state: AlgorithmIndexState;
+  /**
+   * Build the index if it was never built and no build is in flight. Surfaces
+   * call this when they first become visible so opening a project does not pay
+   * for an index nobody asked to see.
+   */
+  ensure(): Promise<void>;
   reload(): Promise<void>;
 }
 
@@ -30,8 +36,10 @@ export function useAlgorithmIndex(
     index: null,
   });
   let generation = 0;
+  let requested = false;
+  let pending: Promise<void> | null = null;
 
-  async function reload() {
+  async function build() {
     const tree = workspace.state.tree;
     if (!tree) {
       generation += 1;
@@ -67,13 +75,37 @@ export function useAlgorithmIndex(
     }
   }
 
+  function reload(): Promise<void> {
+    requested = true;
+    const tracked = build().finally(() => {
+      if (pending === tracked) {
+        pending = null;
+      }
+    });
+    pending = tracked;
+    return tracked;
+  }
+
+  function ensure(): Promise<void> {
+    if (pending) {
+      return pending;
+    }
+    if (requested && (state.index || state.error)) {
+      return Promise.resolve();
+    }
+    return reload();
+  }
+
   watch(
     () => [workspace.state.project?.root, workspace.state.tree],
     () => {
-      void reload();
+      // Once a surface has asked for the index, keep it current when the tree
+      // or project changes, as it did when the build started on mount.
+      if (requested) {
+        void reload();
+      }
     },
-    { immediate: true },
   );
 
-  return { state, reload };
+  return { state, reload, ensure };
 }

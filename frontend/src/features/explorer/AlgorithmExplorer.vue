@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, inject, ref } from "vue";
+import { computed, inject, onBeforeUnmount, onMounted, ref } from "vue";
 import { NavigationKey } from "../../composables/useNavigation";
 import { WorkspaceKey } from "../../composables/useWorkspace";
 import { BridgeKey } from "../../lib/bridge";
@@ -10,6 +10,38 @@ const workspace = inject(WorkspaceKey)!;
 const navigation = inject(NavigationKey)!;
 const bridge = inject(BridgeKey)!;
 const index = useSharedAlgorithmIndex(workspace, bridge);
+
+const root = ref<HTMLElement | null>(null);
+let visibility: IntersectionObserver | null = null;
+
+// Dockview mounts an inactive tab's component but keeps it out of the DOM, so
+// this panel builds the index only once its tab is actually shown. Without an
+// IntersectionObserver the visibility signal is unavailable and the panel
+// builds on mount as before.
+onMounted(() => {
+  if (typeof IntersectionObserver === "undefined") {
+    void index.ensure();
+    return;
+  }
+  const element = root.value;
+  if (!element) {
+    return;
+  }
+  visibility = new IntersectionObserver((entries) => {
+    if (!entries.some((entry) => entry.isIntersecting)) {
+      return;
+    }
+    visibility?.disconnect();
+    visibility = null;
+    void index.ensure();
+  });
+  visibility.observe(element);
+});
+
+onBeforeUnmount(() => {
+  visibility?.disconnect();
+  visibility = null;
+});
 
 const query = ref("");
 const state = workspace.state;
@@ -61,7 +93,7 @@ function interfaceCount(count: number): string {
 </script>
 
 <template>
-  <div class="panel algorithm-explorer">
+  <div ref="root" class="panel algorithm-explorer">
     <div class="algorithm-toolbar">
       <span class="algorithm-source">已识别模块</span>
       <span class="algorithm-count" title="从 code/ 与 docstring 派生的模块数量">

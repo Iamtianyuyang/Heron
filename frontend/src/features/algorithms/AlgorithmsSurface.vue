@@ -55,6 +55,7 @@ const unregisteredTotal = computed(
   () => props.state.index?.unregisteredTotal ?? 0,
 );
 const truncatedFiles = computed(() => props.state.index?.truncatedFiles ?? 0);
+const notices = computed(() => props.state.index?.notices ?? []);
 
 const publicInterfaces = computed(
   () => selected.value?.interfaces.filter((item) => item.isPublic) ?? [],
@@ -206,6 +207,15 @@ function parameterFlag(item: AlgorithmInterface["parameters"][number]): string {
           重新索引
         </button>
       </div>
+
+      <p
+        v-for="notice in notices"
+        :key="notice"
+        class="list-note reference-notice"
+        role="status"
+      >
+        {{ notice }}
+      </p>
 
       <div v-if="state.loading && !state.index" class="algorithm-state" role="status">
         正在索引 code/ 与理论引用…
@@ -742,6 +752,12 @@ function parameterFlag(item: AlgorithmInterface["parameters"][number]): string {
   color: var(--faint);
   font-size: 10px;
   line-height: 1.5;
+}
+
+.reference-notice {
+  flex: none;
+  margin: 10px 0 0;
+  color: var(--muted);
 }
 
 .unregistered {
