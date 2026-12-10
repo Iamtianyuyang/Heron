@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 const RUNNER = String.raw`import argparse, json, time
@@ -139,8 +139,9 @@ export default async function run({ page, setViewport, shot }) {
   await page.waitForFunction((id) => (document.querySelector(".exp-run-detail")?.innerText ?? "").includes(id), failId, { timeout: 30000 });
   const stdoutPath = path.join(process.env.HERON_DATA_DIR, "runs", failId, "stdout.log");
   assert.equal(existsSync(stdoutPath), true, `target ${stdoutPath}`);
-  rmSync(stdoutPath, { force: true });
-  assert.equal(existsSync(stdoutPath), false, `deleted ${stdoutPath}`);
+  renameSync(stdoutPath, `${stdoutPath}.hidden`);
+  mkdirSync(stdoutPath);
+  assert.equal(statSync(stdoutPath).isDirectory(), true, `fault at ${stdoutPath}`);
   const countBefore = await rows.count();
   const seedBefore = await view.getByLabel("seed").inputValue();
   await detail.getByText("stdout / stderr", { exact: true }).click();
