@@ -8,450 +8,166 @@
 //! small file and can freeze or exhaust the process that parses it.
 //!
 //! Heron's writers never emit anchors or aliases, and the documented schemas do
-//! not use them, so every untrusted document is scanned before deserialization
-//! and rejected when `&name` or `*name` appears where YAML would read it as an
-//! anchor or alias. The scan is lexical because `serde_norway` exposes no
-//! parser option to disable aliases. It tracks the constructs that decide
-//! whether those characters are indicators: quoted scalars, block scalars,
-//! comments, flow collections, line indentation, sequence entries, mapping
-//! values, explicit keys, tags, and multi-line plain scalars. A `&` or `*`
-//! inside scalar content stays content, so URLs, glob arguments, quoted
-//! strings, and values such as `a & b` still load.
+//! not use them, so every untrusted document is rejected when its parser event
+//! stream contains an anchor or an alias. The check walks the events of
+//! `unsafe-libyaml-norway`, the parser behind `serde_norway`, over the exact
+//! bytes that are then handed to `serde_norway`. A textual scan cannot model
+//! every spelling the parser accepts: line breaks (`\r`, NEL U+0085, LS
+//! U+2028, PS U+2029), a column-0 byte-order mark, and a `:` followed directly
+//! by `&` or `*` inside a flow collection all change where the parser sees a
+//! node begin. Rejecting at the event level covers those forms, and any future
+//! spelling, without maintaining a second tokenizer.
+//!
+//! If the parser cannot read the document, the scan returns `Ok`: the same
+//! parser behind `serde_norway` fails at the same point, so no alias can be
+//! expanded after the error.
 
-/// Where an anchor or alias indicator was found.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct AnchorOrAlias {
-    pub marker: char,
-    /// 1-based line number.
-    pub line: usize,
-    /// 1-based byte column.
-    pub column: usize,
-}
+use std::mem::MaybeUninit;
+
+use unsafe_libyaml_norway as unsafe_libyaml;
 
 /// Reject a document that uses YAML anchors or aliases, naming the file.
-pub(crate) fn reject_yaml_anchors(text: &str, file: &str) -> Result<(), String> {
-    match find_anchor_or_alias(text) {
-        None => Ok(()),
-        Some(found) => Err(format!(
-            "{file}: YAML anchors and aliases are not supported (found `{}` at line {}, column {})",
-            found.marker, found.line, found.column
+pub fn reject_yaml_anchors(text: &str, file: &str) -> Result<(), String> {
+    match scan_for_anchor_or_alias(text.as_bytes()) {
+        Scan::Found {
+            marker,
+            line,
+            column,
+        } => Err(format!(
+            "{file}: YAML anchors and aliases are not supported (found `{marker}` at line {line}, column {column})"
         )),
+        Scan::None | Scan::Unreadable => Ok(()),
     }
 }
 
-/// Find the first `&` or `*` the YAML parser would read as an anchor or alias.
-pub(crate) fn find_anchor_or_alias(text: &str) -> Option<AnchorOrAlias> {
-    Scanner::default().scan(text)
+enum Scan {
+    /// The document parsed and contains no anchor or alias.
+    None,
+    /// The document does not parse, so `serde_norway` rejects it too.
+    Unreadable,
+    /// The first anchor or alias the parser reads.
+    Found {
+        marker: char,
+        /// 1-based line number.
+        line: usize,
+        /// 1-based character column.
+        column: usize,
+    },
 }
 
-#[derive(Default)]
-struct Scanner {
-    /// Quote character of a quoted scalar that continues on the next line.
-    quote: Option<u8>,
-    /// Block scalar whose indented content lines are literal text.
-    block_scalar: Option<BlockScalar>,
-    /// Plain scalar that may continue on the next line.
-    plain: Option<PlainScalar>,
-    /// Unclosed `[` and `{` count.
-    flow_depth: usize,
-    /// Block indent that a plain scalar on the next line would continue at.
-    carry_block_indent: usize,
-}
-
-#[derive(Clone, Copy)]
-struct BlockScalar {
-    /// Content lines must be indented more than this block collection.
-    parent_indent: usize,
-}
-
-#[derive(Clone, Copy)]
-struct PlainScalar {
-    /// Continuation lines must be indented more than this block collection.
-    block_indent: usize,
-}
-
-impl Scanner {
-    fn scan(mut self, text: &str) -> Option<AnchorOrAlias> {
-        for (index, raw_line) in text.split('\n').enumerate() {
-            let line_number = index + 1;
-            let line = raw_line.strip_suffix('\r').unwrap_or(raw_line);
-            let bytes = line.as_bytes();
-            let indent = leading_spaces(bytes);
-            let blank = bytes[indent..]
-                .iter()
-                .all(|byte| matches!(byte, b' ' | b'\t'));
-
-            if let Some(quote) = self.quote {
-                // A quoted scalar that started on an earlier line continues.
-                if let Some(end) = quoted_end(bytes, 0, quote) {
-                    self.quote = None;
-                    let block_indent = self.carry_block_indent;
-                    if let Some(found) =
-                        self.scan_line(bytes, end, line_number, false, false, block_indent)
-                    {
-                        return Some(found);
-                    }
-                }
-                continue;
-            }
-            if let Some(block) = self.block_scalar {
-                if blank || indent > block.parent_indent {
-                    continue;
-                }
-                self.block_scalar = None;
-            }
-            if let Some(plain) = self.plain {
-                if blank {
-                    // A blank line is folded into the plain scalar; it ends
-                    // only at a following line that is not indented enough.
-                    continue;
-                }
-                let marker = indent == 0 && is_document_marker(bytes);
-                if !marker && indent > plain.block_indent {
-                    if let Some(found) =
-                        self.scan_line(bytes, indent, line_number, false, true, plain.block_indent)
-                    {
-                        return Some(found);
-                    }
-                    continue;
-                }
-                self.plain = None;
-            }
-
-            let mut start = 0;
-            let mut block_indent = self.carry_block_indent;
-            if indent == 0 && is_document_marker(bytes) {
-                self.flow_depth = 0;
-                if bytes.starts_with(b"...") {
-                    self.carry_block_indent = 0;
-                    continue;
-                }
-                // `---` starts a new document; a node may follow it.
-                start = 3;
-                block_indent = 0;
-            }
-
-            if let Some(found) =
-                self.scan_line(bytes, start, line_number, true, false, block_indent)
-            {
-                return Some(found);
-            }
+fn scan_for_anchor_or_alias(input: &[u8]) -> Scan {
+    let Some(mut parser) = Parser::new(input) else {
+        return Scan::Unreadable;
+    };
+    loop {
+        let mut event = MaybeUninit::<unsafe_libyaml::yaml_event_t>::uninit();
+        // SAFETY: `parser` was initialized by `Parser::new`, and `event` is a
+        // properly aligned, writable slot for one event.
+        if unsafe {
+            unsafe_libyaml::yaml_parser_parse(parser.as_mut_ptr(), event.as_mut_ptr()).fail
+        } {
+            return Scan::Unreadable;
         }
-        None
+        // SAFETY: a successful `yaml_parser_parse` initialized the event.
+        let mut event = unsafe { event.assume_init() };
+        let event_type = event.type_;
+        let found = anchor_or_alias(&event);
+        // SAFETY: the event was initialized above and is deleted exactly once.
+        unsafe { unsafe_libyaml::yaml_event_delete(&mut event) };
+        if let Some(found) = found {
+            return found;
+        }
+        if event_type == unsafe_libyaml::YAML_STREAM_END_EVENT {
+            return Scan::None;
+        }
     }
+}
 
-    /// Scan one line from `start`.
-    ///
-    /// `in_plain` means the line continues a plain scalar that started on an
-    /// earlier line; `node_start` means a node may begin at `start`.
-    fn scan_line(
-        &mut self,
-        bytes: &[u8],
-        start: usize,
-        line_number: usize,
-        mut node_start: bool,
-        mut in_plain: bool,
-        mut block_indent: usize,
-    ) -> Option<AnchorOrAlias> {
-        let mut position = start;
-        let mut token_column = start;
-        let mut token_on_this_line = false;
-        let mut sequence_indicator_allowed = !in_plain;
-        if in_plain {
-            self.plain = None;
-        }
-
-        while position < bytes.len() {
-            let byte = bytes[position];
-            if matches!(byte, b' ' | b'\t') {
-                position += 1;
-                continue;
+/// The anchor or alias carried by a node-start or alias event.
+fn anchor_or_alias(event: &unsafe_libyaml::yaml_event_t) -> Option<Scan> {
+    // SAFETY: `event` is an initialized event; reading the union member that
+    // matches its type is the parser's documented layout.
+    let marker = unsafe {
+        match event.type_ {
+            unsafe_libyaml::YAML_ALIAS_EVENT => Some('*'),
+            unsafe_libyaml::YAML_SCALAR_EVENT => {
+                (!event.data.scalar.anchor.is_null()).then_some('&')
             }
-            if byte == b'#' && (position == 0 || matches!(bytes[position - 1], b' ' | b'\t')) {
-                // A comment ends any plain scalar; it is not scalar content.
-                self.plain = None;
-                self.carry_block_indent = block_indent;
+            unsafe_libyaml::YAML_SEQUENCE_START_EVENT => {
+                (!event.data.sequence_start.anchor.is_null()).then_some('&')
+            }
+            unsafe_libyaml::YAML_MAPPING_START_EVENT => {
+                (!event.data.mapping_start.anchor.is_null()).then_some('&')
+            }
+            _ => None,
+        }
+    }?;
+    Some(Scan::Found {
+        marker,
+        line: event.start_mark.line as usize + 1,
+        column: event.start_mark.column as usize + 1,
+    })
+}
+
+struct Parser {
+    inner: Box<MaybeUninit<unsafe_libyaml::yaml_parser_t>>,
+}
+
+impl Parser {
+    fn new(input: &[u8]) -> Option<Self> {
+        let mut inner = Box::new(MaybeUninit::<unsafe_libyaml::yaml_parser_t>::uninit());
+        // SAFETY: `inner` is a writable, properly aligned allocation. On
+        // success the parser owns heap buffers that `Drop` releases exactly
+        // once; a failed initialization leaves nothing to release.
+        unsafe {
+            let parser = inner.as_mut_ptr();
+            if unsafe_libyaml::yaml_parser_initialize(parser).fail {
                 return None;
             }
-
-            if in_plain {
-                match plain_terminator(bytes, position, self.flow_depth) {
-                    None => {
-                        position += 1;
-                        continue;
-                    }
-                    Some(PlainEnd::Comment) => {
-                        self.plain = None;
-                        self.carry_block_indent = block_indent;
-                        return None;
-                    }
-                    Some(PlainEnd::Value) => {
-                        in_plain = false;
-                        if self.flow_depth == 0 && token_on_this_line {
-                            block_indent = token_column;
-                        }
-                        node_start = true;
-                        sequence_indicator_allowed = false;
-                        position += 1;
-                        continue;
-                    }
-                    Some(PlainEnd::Flow(marker)) => {
-                        in_plain = false;
-                        self.flow_marker(marker);
-                        node_start = plain_starts_node(marker);
-                        sequence_indicator_allowed = false;
-                        position += 1;
-                        continue;
-                    }
-                }
-            }
-
-            if self.flow_depth > 0 {
-                match byte {
-                    b',' => {
-                        node_start = true;
-                        sequence_indicator_allowed = false;
-                        position += 1;
-                        continue;
-                    }
-                    b']' | b'}' => {
-                        self.flow_depth -= 1;
-                        node_start = false;
-                        sequence_indicator_allowed = false;
-                        position += 1;
-                        continue;
-                    }
-                    _ => {}
-                }
-            }
-
-            if byte == b':' && boundary(bytes, position + 1) {
-                // A mapping value indicator. The value node starts after it.
-                if self.flow_depth == 0 && token_on_this_line {
-                    block_indent = token_column;
-                }
-                node_start = true;
-                sequence_indicator_allowed = false;
-                position += 1;
-                continue;
-            }
-
-            if node_start {
-                match byte {
-                    b'&' | b'*' => {
-                        return Some(AnchorOrAlias {
-                            marker: byte as char,
-                            line: line_number,
-                            column: position + 1,
-                        });
-                    }
-                    b'!' => {
-                        // A tag may be followed by an anchor for the same node,
-                        // so the node still starts after the tag token.
-                        token_column = position;
-                        token_on_this_line = true;
-                        position += 1;
-                        while position < bytes.len()
-                            && !matches!(bytes[position], b' ' | b'\t')
-                            && !is_flow_indicator(bytes[position])
-                        {
-                            position += 1;
-                        }
-                        continue;
-                    }
-                    b'|' | b'>' if self.flow_depth == 0 => {
-                        if block_scalar_header_end(bytes, position).is_some() {
-                            self.block_scalar = Some(BlockScalar {
-                                parent_indent: block_indent,
-                            });
-                            break;
-                        }
-                    }
-                    b'?' if boundary(bytes, position + 1) => {
-                        block_indent = position;
-                        token_column = position;
-                        token_on_this_line = true;
-                        sequence_indicator_allowed = true;
-                        node_start = true;
-                        position += 1;
-                        continue;
-                    }
-                    b'-' if sequence_indicator_allowed && boundary(bytes, position + 1) => {
-                        block_indent = position;
-                        token_column = position;
-                        token_on_this_line = true;
-                        node_start = true;
-                        position += 1;
-                        continue;
-                    }
-                    b'[' | b'{' => {
-                        self.flow_depth += 1;
-                        token_column = position;
-                        token_on_this_line = true;
-                        node_start = true;
-                        sequence_indicator_allowed = false;
-                        position += 1;
-                        continue;
-                    }
-                    b'\'' | b'"' => {
-                        token_column = position;
-                        token_on_this_line = true;
-                        match quoted_end(bytes, position + 1, byte) {
-                            Some(end) => {
-                                node_start = false;
-                                sequence_indicator_allowed = false;
-                                position = end;
-                                continue;
-                            }
-                            None => {
-                                self.quote = Some(byte);
-                                break;
-                            }
-                        }
-                    }
-                    _ => {
-                        // A plain scalar starts here. It consumes the rest of
-                        // the token, including `&` and `*` inside the value.
-                        token_column = position;
-                        token_on_this_line = true;
-                        node_start = false;
-                        sequence_indicator_allowed = false;
-                        in_plain = true;
-                        position += 1;
-                        continue;
-                    }
-                }
-            }
-
-            // A complete node (quoted scalar or flow collection) is followed
-            // by a character that cannot start a node; adjacent scalars are
-            // invalid YAML, so skip it.
-            position += 1;
+            unsafe_libyaml::yaml_parser_set_encoding(parser, unsafe_libyaml::YAML_UTF8_ENCODING);
+            unsafe_libyaml::yaml_parser_set_input_string(
+                parser,
+                input.as_ptr(),
+                input.len() as u64,
+            );
         }
-
-        if in_plain {
-            self.plain = Some(PlainScalar { block_indent });
-        } else {
-            self.plain = None;
-        }
-        self.carry_block_indent = block_indent;
-        None
+        Some(Self { inner })
     }
 
-    fn flow_marker(&mut self, marker: u8) {
-        match marker {
-            b'[' | b'{' => self.flow_depth += 1,
-            b']' | b'}' => self.flow_depth = self.flow_depth.saturating_sub(1),
-            _ => {}
-        }
+    fn as_mut_ptr(&mut self) -> *mut unsafe_libyaml::yaml_parser_t {
+        self.inner.as_mut_ptr()
     }
 }
 
-enum PlainEnd {
-    Comment,
-    Value,
-    Flow(u8),
-}
-
-fn plain_terminator(bytes: &[u8], position: usize, flow_depth: usize) -> Option<PlainEnd> {
-    let byte = bytes[position];
-    if byte == b'#' && position > 0 && matches!(bytes[position - 1], b' ' | b'\t') {
-        return Some(PlainEnd::Comment);
+impl Drop for Parser {
+    fn drop(&mut self) {
+        // SAFETY: `new` initialized the parser and `drop` runs once.
+        unsafe { unsafe_libyaml::yaml_parser_delete(self.inner.as_mut_ptr()) }
     }
-    if byte == b':' && boundary(bytes, position + 1) {
-        return Some(PlainEnd::Value);
-    }
-    if flow_depth > 0 && matches!(byte, b',' | b'[' | b']' | b'{' | b'}' | b'?') {
-        return Some(PlainEnd::Flow(byte));
-    }
-    None
-}
-
-fn plain_starts_node(marker: u8) -> bool {
-    matches!(marker, b',' | b'[' | b'{')
-}
-
-/// Whether the byte after `position` ends the token: end of line or whitespace.
-fn boundary(bytes: &[u8], position: usize) -> bool {
-    bytes
-        .get(position)
-        .is_none_or(|byte| matches!(byte, b' ' | b'\t'))
-}
-
-fn is_flow_indicator(byte: u8) -> bool {
-    matches!(byte, b',' | b'[' | b']' | b'{' | b'}')
-}
-
-fn leading_spaces(bytes: &[u8]) -> usize {
-    bytes.iter().take_while(|byte| **byte == b' ').count()
-}
-
-fn is_document_marker(bytes: &[u8]) -> bool {
-    (bytes.starts_with(b"---") || bytes.starts_with(b"..."))
-        && bytes.get(3).is_none_or(|byte| matches!(byte, b' ' | b'\t'))
-}
-
-/// End of a block scalar header (`|`, `>`, optional chomping and indentation
-/// indicators) when it is followed by whitespace or the end of the line.
-fn block_scalar_header_end(bytes: &[u8], position: usize) -> Option<usize> {
-    let mut end = position + 1;
-    let mut chomping = false;
-    let mut indentation = false;
-    while end < bytes.len() {
-        match bytes[end] {
-            b'+' | b'-' if !chomping => chomping = true,
-            b'1'..=b'9' if !indentation => indentation = true,
-            _ => break,
-        }
-        end += 1;
-    }
-    boundary(bytes, end).then_some(end)
-}
-
-/// Index one past the closing quote, or `None` when the scalar continues on the
-/// next line.
-fn quoted_end(bytes: &[u8], mut position: usize, quote: u8) -> Option<usize> {
-    while position < bytes.len() {
-        let byte = bytes[position];
-        if quote == b'"' && byte == b'\\' {
-            position += 2;
-            continue;
-        }
-        if byte == quote {
-            if quote == b'\'' && bytes.get(position + 1) == Some(&b'\'') {
-                // `''` is an escaped quote inside a single-quoted scalar.
-                position += 2;
-                continue;
-            }
-            return Some(position + 1);
-        }
-        position += 1;
-    }
-    None
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    fn rejects(text: &str, marker: char, line: usize) {
+        let error = match reject_yaml_anchors(text, "plugin.yaml") {
+            Ok(()) => panic!("guard accepted a document with an anchor or alias: {text:?}"),
+            Err(error) => error,
+        };
+        let expected = format!("found `{marker}` at line {line}");
+        assert!(error.contains(&expected), "{text:?}: {error}");
+    }
+
     fn accepts(text: &str) {
-        assert_eq!(
-            find_anchor_or_alias(text),
-            None,
+        assert!(
+            reject_yaml_anchors(text, "plugin.yaml").is_ok(),
             "false positive on {text:?}"
         );
         // The probe cases are ordinary YAML; prove the parser agrees.
         serde_norway::from_str::<serde_norway::Value>(text).unwrap_or_else(|error| {
             panic!("fixture is not valid YAML: {text:?}: {error}");
         });
-    }
-
-    fn rejects(text: &str, marker: char, line: usize) {
-        let found = find_anchor_or_alias(text).unwrap_or_else(|| {
-            panic!("missing anchor/alias in {text:?}");
-        });
-        assert_eq!(found.marker, marker, "{text:?}");
-        assert_eq!(found.line, line, "{text:?}");
     }
 
     #[test]
@@ -513,6 +229,69 @@ mod tests {
         assert!(reject_yaml_anchors("a: plain\n", "plugin.yaml").is_ok());
     }
 
+    /// A manifest-shaped document whose lines are joined by a libyaml line
+    /// break instead of `\n`. A scanner that only splits on `\n` reads the
+    /// whole document as one line and accepts it; the parser still sees the
+    /// anchor on the eighth line and the aliases after it.
+    fn break_separated_plugin_bomb(separator: &str) -> String {
+        let mut lines = vec![
+            "schema_version: \"0.1\"".to_string(),
+            "id: test.bomb".to_string(),
+            "name: Bomb".to_string(),
+            "version: \"0.0.1\"".to_string(),
+            "science:".to_string(),
+            "  theory: theory.md".to_string(),
+            "  assumptions:".to_string(),
+            format!("    - &a \"{}\"", "A".repeat(64)),
+        ];
+        lines.extend((0..200).map(|_| "    - *a".to_string()));
+        lines.push("runner:".to_string());
+        lines.push("  kind: python".to_string());
+        lines.push("  entry: runner.py".to_string());
+        let mut text = lines.join(separator);
+        text.push_str(separator);
+        text
+    }
+
+    #[test]
+    fn rejects_anchors_and_aliases_across_every_libyaml_line_break() {
+        for (name, separator) in [
+            ("CR", "\r"),
+            ("NEL", "\u{85}"),
+            ("LS", "\u{2028}"),
+            ("PS", "\u{2029}"),
+        ] {
+            let text = break_separated_plugin_bomb(separator);
+            // Premise: the parser behind serde_norway reads this document, so
+            // only the guard stands between it and the alias expansion.
+            serde_norway::from_str::<serde_norway::Value>(&text)
+                .unwrap_or_else(|error| panic!("{name} fixture must parse: {error}"));
+            let error = reject_yaml_anchors(&text, "plugin.yaml")
+                .expect_err("guard accepted a break-separated anchor bomb");
+            assert!(error.contains("found `&` at line 8"), "{name}: {error}");
+        }
+    }
+
+    #[test]
+    fn rejects_an_anchored_flow_root_after_a_byte_order_mark() {
+        let text = "\u{feff}&a {k: v, j: w}";
+        serde_norway::from_str::<serde_norway::Value>(text)
+            .expect("fixture must parse for the guard to matter");
+        let error = reject_yaml_anchors(text, "plugin.yaml")
+            .expect_err("guard accepted an anchored root hidden behind a BOM");
+        assert!(error.contains("found `&` at line 1"), "{error}");
+    }
+
+    #[test]
+    fn rejects_an_anchor_adjacent_to_a_flow_value_indicator() {
+        let text = "{\"a\":&x 1,\"b\":*x}";
+        serde_norway::from_str::<serde_norway::Value>(text)
+            .expect("fixture must parse for the guard to matter");
+        let error = reject_yaml_anchors(text, "plugin.yaml")
+            .expect_err("guard accepted a flow-context anchor after `:`");
+        assert!(error.contains("found `&` at line 1"), "{error}");
+    }
+
     #[test]
     fn accepts_every_registry_file_in_the_repository() {
         // Walk the checked-out repository so a new plugin or example that uses
@@ -535,7 +314,7 @@ mod tests {
                 if path.is_dir() {
                     if !matches!(
                         name.as_ref(),
-                        "target" | "node_modules" | ".git" | "dist" | "build"
+                        "target" | "node_modules" | ".git" | "dist" | "build" | "tmp"
                     ) {
                         pending.push(path);
                     }
@@ -548,12 +327,8 @@ mod tests {
                     continue;
                 }
                 let text = std::fs::read_to_string(&path).unwrap();
-                assert_eq!(
-                    find_anchor_or_alias(&text),
-                    None,
-                    "{} uses a YAML anchor or alias",
-                    path.display()
-                );
+                reject_yaml_anchors(&text, &path.to_string_lossy())
+                    .unwrap_or_else(|error| panic!("{}", error));
                 found += 1;
             }
         }

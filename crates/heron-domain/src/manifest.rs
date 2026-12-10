@@ -504,7 +504,15 @@ runner:
   entry: runner.py
   extra: 1
 "#;
-        assert!(serde_norway::from_str::<PluginManifest>(yaml).is_err());
+        // Pin the exact message so adding a `Runner` field updates this list
+        // instead of silently widening what a manifest may carry.
+        let error = serde_norway::from_str::<PluginManifest>(yaml)
+            .unwrap_err()
+            .to_string();
+        assert_eq!(
+            error.split(" at line").next().unwrap(),
+            "unknown field `extra`, expected one of `entry`, `dependencies`, `timeout_seconds`"
+        );
     }
 
     #[test]

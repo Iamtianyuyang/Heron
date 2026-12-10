@@ -1726,6 +1726,7 @@ dependencies = [
  "serde_norway",
  "specta",
  "tempfile",
+ "unsafe-libyaml-norway",
 ]
 
 [[package]]

@@ -7,7 +7,7 @@ pub mod paths;
 pub mod project;
 pub mod protocol;
 
-mod yaml_guard;
+pub mod yaml_guard;
 
 pub use discovery::{discover_plugins, DiscoveredPlugin, DiscoveryReport, PluginLoadError};
 pub use experiment::{project_manifest_id, ProjectExperimentManifest, EXPERIMENT_PATH};

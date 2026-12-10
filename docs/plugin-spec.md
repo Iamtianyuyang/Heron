@@ -1,6 +1,6 @@
 # Plugin protocol
 
-Plugins add external technologies to Heron. A plugin directory contains at least `plugin.yaml`, a theory document, and a Runner entry point. `plugin.yaml` is untrusted input: it is limited to 256 KiB, an oversized manifest is reported as a plugin load error, and YAML anchors and aliases are rejected before parsing. No plugins are bundled with the repository.
+Plugins add external technologies to Heron. A plugin directory contains at least `plugin.yaml`, a theory document, and a Runner entry point. `plugin.yaml` is untrusted input: it is limited to 256 KiB, an oversized manifest is reported as a plugin load error, and YAML anchors and aliases are rejected from the parser event stream before deserialization. No plugins are bundled with the repository.
 
 Manifest IDs use lowercase letters, digits, `.`, `_`, or `-`, starting with a letter or digit, and are at most 80 characters. `runner.timeout_seconds` must be greater than zero and at most 604800 (7 days); the desktop computes a deadline for it on every platform. Duplicate mapping keys keep the last value rather than failing the load; Heron's own writers never emit them, and rejecting them is deferred hardening.
 

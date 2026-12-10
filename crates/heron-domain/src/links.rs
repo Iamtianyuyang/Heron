@@ -1182,4 +1182,30 @@ links:
         assert!(parse_links_lenient("regions: [").is_err());
         assert!(parse_links_lenient(&YAML.replace("schema: 1", "schema: 4")).is_err());
     }
+
+    #[test]
+    fn lenient_load_rejects_an_alias_bomb_split_by_carriage_returns() {
+        // `\r` is a libyaml line break, so the parser sees an anchored
+        // sequence and an alias per record. A scanner that only splits on
+        // `\n` reads the whole file as one line, accepts it, and the lenient
+        // loader used to expand every alias before skipping the records.
+        let mut text = String::from("schema: 1\rregions:\r");
+        text.push_str("  - id: reg_0\r    note_extra:\r      &a [x, x, x, x, x, x, x, x]\r");
+        for index in 1..200 {
+            text.push_str(&format!("  - id: reg_{index}\r    note_extra:\r      *a\r"));
+        }
+        serde_norway::from_str::<serde_norway::Value>(&text)
+            .expect("fixture must parse for the guard to matter");
+        let error = match parse_links_lenient(&text) {
+            Ok((file, _, _)) => panic!(
+                "lenient loader accepted an alias bomb: {} regions",
+                file.regions.len()
+            ),
+            Err(error) => error,
+        };
+        assert!(
+            error.contains("YAML anchors and aliases are not supported"),
+            "{error}"
+        );
+    }
 }

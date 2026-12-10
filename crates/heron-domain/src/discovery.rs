@@ -345,6 +345,111 @@ parameters:
         }
     }
 
+    /// A valid manifest whose assumptions anchor one value and alias it many
+    /// times, with a libyaml line break (`\r`, NEL, LS, or PS) instead of
+    /// `\n`. A scanner that only splits on `\n` reads it as one line, accepts
+    /// the anchor, and discovery loads the expanded manifest.
+    fn break_separated_plugin_bomb(separator: &str) -> String {
+        let mut lines = vec![
+            "schema_version: \"0.1\"".to_string(),
+            "id: test.bomb".to_string(),
+            "name: Bomb".to_string(),
+            "version: \"0.0.1\"".to_string(),
+            "science:".to_string(),
+            "  theory: theory.md".to_string(),
+            "  assumptions:".to_string(),
+            format!("    - &a \"{}\"", "A".repeat(64)),
+        ];
+        lines.extend((0..200).map(|_| "    - *a".to_string()));
+        lines.push("runner:".to_string());
+        lines.push("  kind: python".to_string());
+        lines.push("  entry: runner.py".to_string());
+        let mut text = lines.join(separator);
+        text.push_str(separator);
+        text
+    }
+
+    #[test]
+    fn rejects_anchor_bombs_split_by_every_libyaml_line_break() {
+        for (name, separator) in [
+            ("CR", "\r"),
+            ("NEL", "\u{85}"),
+            ("LS", "\u{2028}"),
+            ("PS", "\u{2029}"),
+        ] {
+            let manifest = break_separated_plugin_bomb(separator);
+            // Premise: serde_norway reads this as a valid manifest, so only
+            // the guard stops discovery from loading the expanded aliases.
+            serde_norway::from_str::<crate::manifest::PluginManifest>(&manifest)
+                .unwrap_or_else(|error| panic!("{name} fixture must parse: {error}"));
+            let temp = tempfile::tempdir().unwrap();
+            write_plugin(temp.path(), "bomb", &manifest);
+            let report = discover_plugins(temp.path()).unwrap();
+            assert!(report.plugins.is_empty(), "{name}");
+            assert_eq!(report.errors.len(), 1, "{name}: {:?}", report.errors);
+            assert!(
+                report.errors[0]
+                    .message
+                    .contains("YAML anchors and aliases are not supported"),
+                "{name}: {}",
+                report.errors[0].message
+            );
+        }
+    }
+
+    #[test]
+    fn rejects_an_anchored_flow_root_hidden_behind_a_byte_order_mark() {
+        let manifest = "\u{feff}&root {schema_version: \"0.1\", id: test.bom, name: Bomb, \
+             version: \"0.0.1\", science: {theory: theory.md}, \
+             runner: {kind: python, entry: runner.py}}\n"
+            .to_string();
+        serde_norway::from_str::<crate::manifest::PluginManifest>(&manifest)
+            .expect("fixture must parse for the guard to matter");
+        let temp = tempfile::tempdir().unwrap();
+        write_plugin(temp.path(), "bomb", &manifest);
+        let report = discover_plugins(temp.path()).unwrap();
+        assert!(report.plugins.is_empty());
+        assert_eq!(report.errors.len(), 1, "{:?}", report.errors);
+        assert!(
+            report.errors[0]
+                .message
+                .contains("YAML anchors and aliases are not supported"),
+            "{}",
+            report.errors[0].message
+        );
+    }
+
+    #[test]
+    fn rejects_a_flow_parameters_bomb_with_colon_adjacent_anchors() {
+        let value = "A".repeat(2_048);
+        let mut parameters =
+            format!("{{\"p0\": {{\"type\": \"string\", \"default\":&a \"{value}\"}}");
+        for index in 1..=200 {
+            parameters.push_str(&format!(
+                ", \"p{index}\": {{\"type\": \"string\", \"default\":*a}}"
+            ));
+        }
+        parameters.push('}');
+        let manifest = format!(
+            "{}parameters: {parameters}\n",
+            MINIMAL.trim_start_matches('\n')
+        );
+        serde_norway::from_str::<crate::manifest::PluginManifest>(&manifest)
+            .expect("fixture must parse for the guard to matter");
+        let temp = tempfile::tempdir().unwrap();
+        write_plugin(temp.path(), "bomb", &manifest);
+        let report = discover_plugins(temp.path()).unwrap();
+        assert!(report.plugins.is_empty());
+        assert_eq!(report.errors.len(), 1, "{:?}", report.errors);
+        assert!(
+            report.errors[0]
+                .message
+                .contains("YAML anchors and aliases are not supported"),
+            "{}",
+            report.errors[0].message
+        );
+    }
+
     #[cfg(unix)]
     #[test]
     fn reports_a_linked_directory_that_cannot_be_followed() {
