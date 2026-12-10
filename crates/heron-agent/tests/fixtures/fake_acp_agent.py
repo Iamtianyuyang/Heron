@@ -23,6 +23,7 @@ def main():
         child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
         pathlib.Path(descendant_pid_file).write_text(str(child.pid), encoding="utf-8")
     session_id = "session-1"
+    project_root = None
     pending_id = None
     permission_id = None
     prompt = ""
@@ -125,6 +126,7 @@ def main():
                 "result": {"protocolVersion": 1, "agentCapabilities": {}},
             })
         elif method == "session/new":
+            project_root = message.get("params", {}).get("cwd") or os.getcwd()
             send({
                 "jsonrpc": "2.0",
                 "id": request_id,
@@ -172,6 +174,52 @@ def main():
                 for block in message.get("params", {}).get("prompt", [])
                 if block.get("type") == "text"
             )
+            if "create file absolute" in prompt:
+                send({
+                    "jsonrpc": "2.0",
+                    "method": "session/update",
+                    "params": {
+                        "sessionId": session_id,
+                        "update": {
+                            "sessionUpdate": "tool_call",
+                            "toolCallId": "tool-create-absolute",
+                            "title": "Create agent_created_absolute.py",
+                            "kind": "edit",
+                            "status": "in_progress",
+                            "content": [{
+                                "type": "diff",
+                                "path": os.path.join(project_root, "src", "agent_created_absolute.py"),
+                                "oldText": None,
+                                "newText": "# created from an absolute path\nVALUE = 13\n",
+                            }],
+                        },
+                    },
+                })
+                send({"jsonrpc": "2.0", "id": request_id, "result": {"stopReason": "end_turn"}})
+                continue
+            if "create refresh file" in prompt:
+                send({
+                    "jsonrpc": "2.0",
+                    "method": "session/update",
+                    "params": {
+                        "sessionId": session_id,
+                        "update": {
+                            "sessionUpdate": "tool_call",
+                            "toolCallId": "tool-refresh-create",
+                            "title": "Create agent_refresh.py",
+                            "kind": "edit",
+                            "status": "in_progress",
+                            "content": [{
+                                "type": "diff",
+                                "path": "src/agent_refresh.py",
+                                "oldText": None,
+                                "newText": "# refresh fault proposal\nVALUE = 11\n",
+                            }],
+                        },
+                    },
+                })
+                send({"jsonrpc": "2.0", "id": request_id, "result": {"stopReason": "end_turn"}})
+                continue
             if "create file" in prompt:
                 send({
                     "jsonrpc": "2.0",

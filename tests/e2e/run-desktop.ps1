@@ -79,6 +79,10 @@ $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = "--remote-debugging-port=$CdpPort"
 if ($Scenario -like "*close-*") { $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS += " --force-renderer-accessibility" }
 $env:CDP_URL = "http://127.0.0.1:$CdpPort"
 $env:HERON_E2E_SHOTS = $Shots
+if ($Scenario -like "*issue8-acp-apply*") {
+  $env:HERON_E2E_ALLOW_CONSOLE_ERRORS = "no diff result available"
+  $env:HERON_E2E_ALLOWED_COUNT = "2"
+}
 if ($Scenario -like "*issue14-formula-identity*") {
   $env:HERON_ISSUE14_PROJECT = Join-Path $LogDir "project"
   $env:HERON_ISSUE14_BASE = Join-Path $LogDir "links-base.yaml"

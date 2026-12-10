@@ -894,6 +894,52 @@ fn probe_failure(runtime: String, error: String) -> AgentProbeView {
     }
 }
 
+fn normalize_project_change_path(root: &Path, path: &str) -> String {
+    fn forward(value: &str) -> String {
+        value.replace('\\', "/")
+    }
+    fn strip_verbatim(value: &str) -> &str {
+        value
+            .strip_prefix("//?/")
+            .or_else(|| value.strip_prefix("//./"))
+            .unwrap_or(value)
+    }
+    fn windows_style(value: &str) -> bool {
+        let bytes = value.as_bytes();
+        (bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':')
+            || value.starts_with("//")
+    }
+
+    let raw = forward(path);
+    if !raw.starts_with('/')
+        && !(raw.len() >= 2 && raw.as_bytes()[0].is_ascii_alphabetic() && raw.as_bytes()[1] == b':')
+    {
+        return raw;
+    }
+    let path_clean = strip_verbatim(&raw).to_string();
+    let root_clean =
+        strip_verbatim(forward(&root.to_string_lossy()).trim_end_matches('/')).to_string();
+    let case_insensitive = windows_style(&root_clean) || windows_style(&path_clean);
+    let (root_cmp, path_cmp) = if case_insensitive {
+        (
+            root_clean.to_ascii_lowercase(),
+            path_clean.to_ascii_lowercase(),
+        )
+    } else {
+        (root_clean.clone(), path_clean.clone())
+    };
+    if path_cmp == root_cmp {
+        return String::new();
+    }
+    let prefix = format!("{root_cmp}/");
+    if path_cmp.starts_with(&prefix) {
+        return path_clean[prefix.len()..]
+            .trim_start_matches('/')
+            .to_string();
+    }
+    path_clean
+}
+
 async fn run_at(
     state: &AppState,
     runtime: Runtime,
@@ -940,6 +986,8 @@ async fn run_at_with(
     if !program.is_file() {
         return Err(format!("Agent 程序不存在: {}", program.display()));
     }
+    let event_root = cwd.clone();
+    let result_root = cwd.clone();
     let cancel = Arc::new(AtomicBool::new(false));
     {
         // Register under the project transition so a close attempt either
@@ -996,9 +1044,24 @@ async fn run_at_with(
         },
         std::sync::Arc::new(move |kind, value| {
             if let Some(channel) = &on_event {
+                let value = if kind == "diff" {
+                    match serde_json::from_str::<serde_json::Value>(value) {
+                        Ok(mut payload) => {
+                            if let Some(path) = payload.get("path").and_then(|item| item.as_str()) {
+                                payload["path"] = serde_json::Value::String(
+                                    normalize_project_change_path(&event_root, path),
+                                );
+                            }
+                            payload.to_string()
+                        }
+                        Err(_) => value.to_string(),
+                    }
+                } else {
+                    value.to_string()
+                };
                 let _ = channel.send(AgentEvent {
                     kind: kind.to_string(),
-                    value: value.to_string(),
+                    value,
                 });
             }
         }),
@@ -1018,7 +1081,7 @@ async fn run_at_with(
             .changes
             .into_iter()
             .map(|change| AgentChange {
-                path: change.path,
+                path: normalize_project_change_path(&result_root, &change.path),
                 old_text: change.old_text,
                 new_text: change.new_text,
                 applied: change.applied,
@@ -1167,6 +1230,52 @@ import sys
 prompt = sys.argv[1] if len(sys.argv) > 1 else ""
 print(f"echo:{prompt}")
 "#;
+
+    #[test]
+    fn normalizes_absolute_agent_paths_within_the_project() {
+        let root = Path::new(r"C:\work\proj");
+        assert_eq!(
+            normalize_project_change_path(root, r"C:\work\proj\src\a.py"),
+            "src/a.py"
+        );
+        assert_eq!(
+            normalize_project_change_path(Path::new(r"C:\work\proj\"), r"src\a.py"),
+            "src/a.py"
+        );
+        assert_eq!(
+            normalize_project_change_path(root, r"c:\WORK\PROJ\src\a.py"),
+            "src/a.py"
+        );
+        assert_eq!(
+            normalize_project_change_path(Path::new(r"\\?\C:\work\proj"), r"C:\work\proj\src\a.py"),
+            "src/a.py"
+        );
+        assert_eq!(
+            normalize_project_change_path(root, r"\\?\C:\work\proj\src\a.py"),
+            "src/a.py"
+        );
+        assert_eq!(
+            normalize_project_change_path(Path::new("/tmp/proj"), "/tmp/proj/src/a.py"),
+            "src/a.py"
+        );
+    }
+
+    #[test]
+    fn keeps_outside_and_sibling_paths_absolute_and_rejectable() {
+        let root = Path::new(r"C:\work\proj");
+        assert_eq!(
+            normalize_project_change_path(root, r"C:\work\proj-extra\a.py"),
+            "C:/work/proj-extra/a.py"
+        );
+        assert_eq!(
+            normalize_project_change_path(root, r"D:\other\a.py"),
+            "D:/other/a.py"
+        );
+        assert_eq!(
+            normalize_project_change_path(root, r"..\outside\a.py"),
+            "../outside/a.py"
+        );
+    }
 
     fn python() -> PathBuf {
         let output = Command::new("uv")

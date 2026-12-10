@@ -160,6 +160,7 @@ export interface AgentChange {
   oldText: string | null;
   newText: string;
   applied?: boolean;
+  created?: boolean;
   toolCallId?: string;
 }
 

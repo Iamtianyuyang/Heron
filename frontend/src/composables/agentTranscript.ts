@@ -96,12 +96,43 @@ function hasChange(turn: AgentTurn, change: AgentChange): boolean {
   );
 }
 
+function fnv1a64(value: string): string {
+  let hash = 0xcbf29ce484222325n;
+  for (let index = 0; index < value.length; index += 1) {
+    hash ^= BigInt(value.charCodeAt(index));
+    hash = (hash * 0x100000001b3n) & 0xffffffffffffffffn;
+  }
+  return hash.toString(16).padStart(16, "0");
+}
+
+/** Stable per-proposal identity for UI state and streaming replacement. */
+export function proposalKey(change: AgentChange, ordinal: number): string {
+  if (change.toolCallId) {
+    return `tool:${change.toolCallId}:${change.path}`;
+  }
+  return `legacy:${change.path}:${ordinal}:${fnv1a64(change.oldText ?? "\u0000null")}:${fnv1a64(change.newText)}`;
+}
+
 function attachChange(
   block: AgentToolBlock,
   change: AgentChange,
 ): void {
-  block.changes = block.changes.filter((item) => item.path !== change.path);
-  block.changes.push(change);
+  const existingIndex = change.toolCallId
+    ? block.changes.findIndex(
+        (item) => item.toolCallId === change.toolCallId && item.path === change.path,
+      )
+    : block.changes.findIndex(
+        (item) =>
+          !item.toolCallId &&
+          item.path === change.path &&
+          item.oldText === change.oldText &&
+          item.newText === change.newText,
+      );
+  if (existingIndex >= 0) {
+    block.changes[existingIndex] = change;
+  } else {
+    block.changes.push(change);
+  }
 }
 
 export function appendText(turn: AgentTurn, chunk: string): void {
@@ -390,6 +421,7 @@ export function parseChange(value: string): AgentChange | null {
       oldText?: unknown;
       newText?: unknown;
       applied?: unknown;
+      created?: unknown;
       tool_call_id?: unknown;
     };
     const newText =
@@ -412,6 +444,7 @@ export function parseChange(value: string): AgentChange | null {
       oldText,
       newText,
       ...(data.applied === true ? { applied: true } : {}),
+      ...(typeof data.created === "boolean" ? { created: data.created } : {}),
       ...(typeof data.tool_call_id === "string" ? { toolCallId: data.tool_call_id } : {}),
     };
   } catch {
@@ -546,6 +579,7 @@ function validChange(value: unknown): AgentChange | null {
     oldText: typeof value.oldText === "string" ? value.oldText : null,
     newText: value.newText,
     ...(value.applied === true ? { applied: true } : {}),
+    ...(typeof value.created === "boolean" ? { created: value.created } : {}),
     ...(typeof value.toolCallId === "string" ? { toolCallId: value.toolCallId } : {}),
   };
 }

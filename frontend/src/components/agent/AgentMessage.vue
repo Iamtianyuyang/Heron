@@ -13,7 +13,10 @@ const props = defineProps<{
   blocks: AgentBlock[];
   streaming?: boolean;
   task?: PartitionTask;
-  applyChange?: (change: AgentChange) => Promise<AppliedAgentChange>;
+  applyChange?: (
+    change: AgentChange,
+    options?: { refreshOnly?: boolean },
+  ) => Promise<AppliedAgentChange>;
   openFile?: (path: string) => void;
 }>();
 

@@ -6,7 +6,7 @@ import {
   type ComputedRef,
   type InjectionKey,
 } from "vue";
-import { errorMessage } from "../lib/errors";
+import { ApplyRefreshError, errorMessage, WorkspaceRefreshError } from "../lib/errors";
 import { basename } from "../lib/files";
 import type {
   AgentCatalog,
@@ -61,6 +61,7 @@ export interface AgentSessionState {
   permissionBusy: boolean;
   error: string | null;
   historyWarning: string | null;
+  historyWarningDetail: string | null;
   connected: boolean;
   sendFailed: boolean;
   settings: AppSettings | null;
@@ -107,7 +108,10 @@ export interface AgentSessionApi {
     config?: AgentConfigSelection[],
   ): Promise<void>;
   setPermission(permission: string): Promise<void>;
-  applyAgentFileChange(change: AgentChange): Promise<AppliedAgentChange>;
+  applyAgentFileChange(
+    change: AgentChange,
+    options?: { refreshOnly?: boolean },
+  ): Promise<AppliedAgentChange>;
   sessionRoot: string;
   refreshAgents(scan?: boolean): Promise<void>;
   refreshModels(runtime: string, program: string, args: string[]): Promise<void>;
@@ -163,6 +167,7 @@ export function useAgentSession(
     permissionBusy: false,
     error: null,
     historyWarning: null,
+    historyWarningDetail: null,
     connected: false,
     sendFailed: false,
     settings: null,
@@ -193,6 +198,7 @@ export function useAgentSession(
   const backupKey = `heron.agent.history.backup.v1:${sessionRoot || "project"}`;
   let historyWarningKind: "load" | "save" | "trim" | null = null;
   let historyWriteBlocked = false;
+  let historyBackedUp = false;
   let historyTrimWarned = false;
   let savedHistory = "[]";
   const historyRaw = shallowRef<string | null>(null);
@@ -257,12 +263,14 @@ export function useAgentSession(
   function reportUnreadableHistory(raw: string, reason: string) {
     const backedUp = backupUnreadableHistory(raw);
     historyWriteBlocked = !backedUp;
+    historyBackedUp = backedUp;
     historyRaw.value = backedUp ? null : raw;
+    state.historyWarningDetail = `${backupKey} · ${sessionRoot}`;
     setHistoryWarning(
       "load",
       backedUp
-        ? `${reason}。原始内容已备份到 ${backupKey}。`
-        : `${reason}。无法备份原始内容，历史保存已暂停。复制成功后关闭提示，即可恢复保存。`,
+        ? `本地 Agent 历史记录损坏：${reason}。原始内容已备份。`
+        : `本地 Agent 历史记录损坏：${reason}。无法备份原始内容，历史保存已暂停。复制成功后关闭提示，即可恢复保存。`,
     );
   }
 
@@ -290,22 +298,22 @@ export function useAgentSession(
     try {
       parsed = JSON.parse(raw);
     } catch {
-      reportUnreadableHistory(raw, "本地 Agent 历史记录不是有效的 JSON");
+      reportUnreadableHistory(raw, "不是有效的 JSON");
       return;
     }
     if (!Array.isArray(parsed)) {
-      reportUnreadableHistory(raw, "本地 Agent 历史记录不是消息列表");
+      reportUnreadableHistory(raw, "不是消息列表");
       return;
     }
     const messages = restoreMessages(parsed);
     if (parsed.length > 0 && messages.length === 0) {
-      reportUnreadableHistory(raw, "本地 Agent 历史记录中没有可恢复的消息");
+      reportUnreadableHistory(raw, "没有可恢复的消息");
       return;
     }
     restoreHistory(messages);
     savedHistory = raw;
     if (messages.length < parsed.length) {
-      reportUnreadableHistory(raw, `本地 Agent 历史记录有 ${parsed.length - messages.length} 条无法恢复，已跳过`);
+      reportUnreadableHistory(raw, `有 ${parsed.length - messages.length} 条无法恢复，已跳过`);
     }
   }
 
@@ -329,7 +337,15 @@ export function useAgentSession(
     return { text: `[${parts.join(",")}]`, kept: parts.length };
   }
 
-  function saveHistory() {
+  function historySaveFailure(cause: unknown): string {
+    const text = errorMessage(cause);
+    if (/quota/i.test(text)) {
+      return "本地存储空间不足（quota exceeded）";
+    }
+    return text.split(storageKey).join("当前项目历史记录").split(sessionRoot || "\u0000").join("当前项目");
+  }
+
+  function saveHistory(force = false) {
     if (historyWriteBlocked) {
       return;
     }
@@ -350,21 +366,22 @@ export function useAgentSession(
       );
       return;
     }
-    if (serialized.text !== savedHistory) {
+    if (force || serialized.text !== savedHistory) {
       try {
         window.localStorage.setItem(storageKey, serialized.text);
       } catch (cause) {
         setHistoryWarning(
           "save",
-          `Agent 历史记录保存失败：${errorMessage(cause)}。对话仍在当前窗口中继续，但重新打开项目后可能丢失。`,
+          `Agent 历史记录保存失败：${historySaveFailure(cause)}。对话仍在当前窗口中继续，但重新打开项目后可能丢失。`,
         );
         return;
       }
       savedHistory = serialized.text;
     }
-    if (historyWarningKind === "save") {
+    if (historyWarningKind === "save" || historyWarningKind === "load") {
       historyWarningKind = null;
       state.historyWarning = null;
+      state.historyWarningDetail = null;
     }
     const dropped = state.messages.length - serialized.kept;
     if (dropped > 0 && !historyTrimWarned) {
@@ -380,14 +397,21 @@ export function useAgentSession(
     if (historyReplacementRequired.value) {
       return;
     }
-    historyWarningKind = null;
-    state.historyWarning = null;
+    const recovering = historyBackedUp || historyRawCopied.value;
     if (historyRawCopied.value) {
       historyWriteBlocked = false;
       historyRaw.value = null;
       historyRawCopied.value = false;
-      if (state.messages.length > 0) {
-        saveHistory();
+    }
+    historyWarningKind = null;
+    state.historyWarning = null;
+    state.historyWarningDetail = null;
+    if (recovering) {
+      // The raw value is safe in the backup (or the clipboard), so replace the
+      // malformed primary with a valid value. The backup key is never touched.
+      saveHistory(true);
+      if (historyWarningKind === null) {
+        historyBackedUp = false;
       }
     }
   }
@@ -652,30 +676,81 @@ export function useAgentSession(
     }
   }
 
-  async function applyAgentFileChange(change: AgentChange): Promise<AppliedAgentChange> {
+  function applyRefreshFailure(
+    cause: unknown,
+    path: string,
+    created: boolean,
+    retryable = true,
+  ): ApplyRefreshError {
+    const phase = cause instanceof WorkspaceRefreshError ? cause.phase : "tree";
+    return new ApplyRefreshError(
+      errorMessage(cause),
+      { path, created, phase, retryable, cause },
+    );
+  }
+
+  async function refreshWrittenFile(path: string, created: boolean): Promise<void> {
     const root = sessionRoot;
-    if (!root || workspace.state.project?.root !== root) throw new Error("项目已切换，不能应用旧会话的修改");
+    const selected = workspace.state.selectedPath === path;
+    try {
+      await workspace.refresh({ throwOnError: true });
+    } catch (cause) {
+      throw applyRefreshFailure(cause, path, created);
+    }
+    if (workspace.state.project?.root !== root) {
+      throw new ApplyRefreshError(
+        "已写入原项目，但项目已切换，未刷新当前工作区",
+        { path, created, phase: "project", retryable: false },
+      );
+    }
+    try {
+      if (created) {
+        workspace.selectCode(path);
+        await workspace.reloadCode(path, { throwOnError: true });
+      } else if (selected) {
+        await workspace.reloadCode(path, { throwOnError: true });
+      }
+    } catch (cause) {
+      throw applyRefreshFailure(cause, path, created);
+    }
+  }
+
+  async function applyAgentFileChange(
+    change: AgentChange,
+    options?: { refreshOnly?: boolean },
+  ): Promise<AppliedAgentChange> {
+    const root = sessionRoot;
+    if (!root || workspace.state.project?.root !== root) {
+      throw new ApplyRefreshError("项目已切换，不能应用旧会话的修改", {
+        path: change.path,
+        created: change.created === true,
+        phase: "project",
+        retryable: false,
+      });
+    }
+    if (options?.refreshOnly) {
+      if (change.applied !== true) {
+        throw new Error("这条修改尚未写入，不能只重试刷新");
+      }
+      const created = change.created === true;
+      await refreshWrittenFile(change.path, created);
+      return { path: change.path, created };
+    }
     if (!bridge.applyAgentChange) throw new Error("当前环境不支持应用 Agent 修改");
     const result = await bridge.applyAgentChange(root, change.path, change.oldText, change.newText);
     change.applied = true;
-    // The applied flag is the one message-content mutation after a turn is
-    // stored, so persist it explicitly; the history watcher only follows
+    change.created = result.created;
+    // The applied/created flags are the only message-content changes after a
+    // turn is stored, so persist them explicitly; the history watcher follows
     // message count and ids.
     saveHistory();
     if (workspace.state.project?.root !== root) {
-      throw new Error("已写入原项目，但项目已切换，未刷新当前工作区");
+      throw new ApplyRefreshError(
+        "已写入原项目，但项目已切换，未刷新当前工作区",
+        { path: result.path, created: result.created, phase: "project", retryable: false },
+      );
     }
-    const selected = workspace.state.selectedPath === result.path;
-    await workspace.refresh();
-    if (workspace.state.project?.root !== root) {
-      throw new Error("已写入原项目，但项目已切换，未刷新当前工作区");
-    }
-    if (result.created) {
-      workspace.selectCode(result.path);
-      await workspace.reloadCode(result.path);
-    } else if (selected) {
-      await workspace.reloadCode(result.path);
-    }
+    await refreshWrittenFile(result.path, result.created);
     return result;
   }
 
@@ -787,7 +862,7 @@ export function useAgentSession(
       `${state.messages.length}:${state.messages[0]?.id ?? 0}:${
         state.messages[state.messages.length - 1]?.id ?? 0
       }`,
-    saveHistory,
+    () => saveHistory(),
   );
 
   return {
