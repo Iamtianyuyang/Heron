@@ -106,7 +106,13 @@ impl ContainedChild {
             Err(error) => {
                 let mut child = child;
                 let _ = child.kill();
-                let _ = child.wait();
+                if wait_with_timeout(&mut child, CLEANUP_TIMEOUT).is_none() {
+                    eprintln!(
+                        "heron-process: direct child {} did not exit within {:?} after a failed attach; abandoning the wait",
+                        child.id(),
+                        CLEANUP_TIMEOUT
+                    );
+                }
                 Err(error)
             }
         }
@@ -138,8 +144,22 @@ impl ContainedChild {
         self.child.try_wait()
     }
 
+    /// Wait up to `CLEANUP_TIMEOUT` for the direct child to exit.
+    ///
+    /// A containment must not block its owner forever on a child that refuses
+    /// to exit; callers that need a longer wait poll [`Self::try_wait`]. The
+    /// error is [`io::ErrorKind::TimedOut`] when the child is still running.
     pub fn wait(&mut self) -> io::Result<ExitStatus> {
-        self.child.wait()
+        wait_with_timeout(&mut self.child, CLEANUP_TIMEOUT).ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::TimedOut,
+                format!(
+                    "direct child {} did not exit within {:?}",
+                    self.child.id(),
+                    CLEANUP_TIMEOUT
+                ),
+            )
+        })
     }
 
     /// Wait up to `timeout` for the direct child to exit without terminating
@@ -255,7 +275,12 @@ impl Drop for ContainedChild {
     }
 }
 
-fn wait_with_timeout(child: &mut Child, timeout: Duration) -> Option<ExitStatus> {
+/// Wait up to `timeout` for a spawned child to exit without blocking.
+///
+/// Returns `None` when the child is still running at the deadline or the wait
+/// itself fails. Callers use this after a kill so a child that cannot be
+/// reaped never blocks the request, the shutdown, or `Drop`.
+pub fn wait_with_timeout(child: &mut Child, timeout: Duration) -> Option<ExitStatus> {
     let deadline = Instant::now() + timeout;
     loop {
         match child.try_wait() {

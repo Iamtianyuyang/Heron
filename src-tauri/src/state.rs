@@ -1008,7 +1008,13 @@ pub(crate) struct ActiveProjectRun {
     pub root: PathBuf,
 }
 
-const CLOSE_CLEANUP_TIMEOUT: Duration = Duration::from_secs(15);
+/// The close wait must outlast the slowest platform cleanup path. On Linux a
+/// cancellation can spend one full `systemctl` call before the worker observes
+/// it, then the scope cleanup budget; `heron_exec::CANCEL_CLEANUP_WORST_CASE`
+/// composes that bound so a busy manager is not reported as a close timeout
+/// while cleanup is still progressing. Windows job and containment cleanup
+/// stay within the previous 15 s.
+const CLOSE_CLEANUP_TIMEOUT: Duration = heron_exec::CANCEL_CLEANUP_WORST_CASE;
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ClosePhase {

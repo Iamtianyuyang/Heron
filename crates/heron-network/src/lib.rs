@@ -3,7 +3,7 @@ use std::path::Path;
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 use thiserror::Error;
@@ -12,6 +12,10 @@ const RESPONSE_TIMEOUT: Duration = Duration::from_secs(120);
 /// How long the client keeps waiting for the reader after the direct child
 /// was killed, before detaching the thread.
 const RESPONSE_GRACE: Duration = Duration::from_secs(2);
+/// Bound for reaping a killed direct child. A child that cannot be reaped (for
+/// example one stuck in uninterruptible sleep) must not block a timed-out
+/// request or `Drop` past this.
+const REAP_TIMEOUT: Duration = Duration::from_secs(2);
 const MAX_RESPONSE_BYTES: usize = 8 * 1024 * 1024;
 
 #[derive(Debug, Error)]
@@ -126,7 +130,7 @@ impl NetworkService {
                 // gone, so a reader that misses the grace is detached instead
                 // of joined; it exits when the pipe finally closes.
                 let _ = self.child.kill();
-                let _ = self.child.wait();
+                let _ = reap_bounded(&mut self.child);
                 if let Ok((output, _, _)) = result_rx.recv_timeout(RESPONSE_GRACE) {
                     let _ = reader.join();
                     self.output = Some(output);
@@ -156,7 +160,23 @@ impl NetworkService {
 impl Drop for NetworkService {
     fn drop(&mut self) {
         let _ = self.child.kill();
-        let _ = self.child.wait();
+        let _ = reap_bounded(&mut self.child);
+    }
+}
+
+/// Reap a direct child that was just killed without waiting indefinitely.
+fn reap_bounded(child: &mut Child) -> Option<std::process::ExitStatus> {
+    let deadline = Instant::now() + REAP_TIMEOUT;
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => return Some(status),
+            Ok(None) => {}
+            Err(_) => return None,
+        }
+        if Instant::now() >= deadline {
+            return None;
+        }
+        thread::sleep(Duration::from_millis(20));
     }
 }
 
@@ -284,6 +304,45 @@ mod tests {
         assert!(
             service.child.try_wait().unwrap().is_some(),
             "the timed-out child is still running"
+        );
+    }
+
+    #[test]
+    fn reaping_a_child_is_bounded() {
+        let mut command = {
+            #[cfg(windows)]
+            let mut command = {
+                let mut command = Command::new("cmd");
+                command.args(["/C", "ping", "-n", "30", "127.0.0.1"]);
+                command
+            };
+            #[cfg(unix)]
+            let mut command = {
+                let mut command = Command::new("sh");
+                command.args(["-c", "sleep 30"]);
+                command
+            };
+            command
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null());
+            command
+        };
+        let mut child = command.spawn().unwrap();
+        let started = Instant::now();
+        assert!(
+            reap_bounded(&mut child).is_none(),
+            "a running child must not be waited for"
+        );
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "the bounded reap blocked for {:?}",
+            started.elapsed()
+        );
+        let _ = child.kill();
+        assert!(
+            reap_bounded(&mut child).is_some(),
+            "a killed child must still be reaped"
         );
     }
 }

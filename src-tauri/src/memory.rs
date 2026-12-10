@@ -20,6 +20,10 @@ const STATUS_TIMEOUT: Duration = Duration::from_secs(10);
 const LIFECYCLE_TIMEOUT: Duration = Duration::from_secs(30);
 /// `engram setup pi` runs npm and may be slow.
 const SETUP_TIMEOUT: Duration = Duration::from_secs(120);
+/// Bound for reaping a child that was killed after its deadline or a wait
+/// error. A child stuck in uninterruptible sleep must not hold the status read
+/// or the lifecycle action past its own deadline.
+const CHILD_REAP_TIMEOUT: Duration = Duration::from_secs(2);
 /// Per-stream cap on captured stdout and stderr.
 ///
 /// `engram --version` and `engram ps` print a few KiB, `engram setup pi` npm
@@ -259,13 +263,13 @@ fn bounded_output(command: &mut Command, timeout: Duration) -> std::io::Result<O
             Ok(None) => {}
             Err(error) => {
                 let _ = child.kill();
-                let _ = child.wait();
+                let _ = heron_process::wait_with_timeout(&mut child, CHILD_REAP_TIMEOUT);
                 return Err(error);
             }
         }
         if Instant::now() >= deadline {
             let _ = child.kill();
-            let _ = child.wait();
+            let _ = heron_process::wait_with_timeout(&mut child, CHILD_REAP_TIMEOUT);
             return Err(std::io::Error::new(
                 std::io::ErrorKind::TimedOut,
                 format!("命令等待超时（{} 秒），已终止进程", timeout.as_secs_f64()),

@@ -11,6 +11,9 @@ const PYTHON_OUTPUT_TAIL: usize = 8 * 1024;
 /// over their tails. A descendant that inherited stdout/stderr can keep the
 /// pipes open after the child is gone, so the check must not wait past this.
 const PYTHON_READER_GRACE: Duration = Duration::from_secs(2);
+/// Bound for reaping a killed check process. A child stuck in uninterruptible
+/// sleep must not hold the settings call after the deadline already passed.
+const CHILD_REAP_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// The stream a reader thread drained, so the collector can place its tail.
 enum OutputStream {
@@ -242,7 +245,7 @@ fn run_python_with_timeout(
             Ok(None) if Instant::now() < deadline => thread::sleep(Duration::from_millis(20)),
             Ok(None) => {
                 let _ = child.kill();
-                let _ = child.wait();
+                let _ = heron_process::wait_with_timeout(&mut child, CHILD_REAP_TIMEOUT);
                 // Bounded: keep whatever tails arrived within the grace, then
                 // return the timeout error; a reader still blocked on an
                 // inherited pipe detaches when the pipe finally closes.
@@ -251,7 +254,7 @@ fn run_python_with_timeout(
             }
             Err(error) => {
                 let _ = child.kill();
-                let _ = child.wait();
+                let _ = heron_process::wait_with_timeout(&mut child, CHILD_REAP_TIMEOUT);
                 let _ = collect_tails(&receiver, PYTHON_READER_GRACE);
                 return Err(error.to_string());
             }
@@ -422,18 +425,18 @@ runner:
         write_plugin(&plugins, &["sys"]);
         let (fake, pid_path) = hanging_python(temp.path());
         let started = Instant::now();
-        let error = check_python_env_with_timeout(
-            Some(&fake),
-            &plugins,
-            "test.demo",
-            Duration::from_secs(1),
-        )
-        .unwrap_err();
+        // The deadline must outlast interpreter startup: the fixture has to
+        // boot the venv Python and write its pid before it can be killed, and
+        // a short deadline would race that startup and panic on the fixture
+        // precondition instead of testing the bounded wait.
+        let deadline = Duration::from_secs(10);
+        let error = check_python_env_with_timeout(Some(&fake), &plugins, "test.demo", deadline)
+            .unwrap_err();
         let elapsed = started.elapsed();
 
-        assert_eq!(error, "Python 环境检查超时（1 秒）");
+        assert_eq!(error, "Python 环境检查超时（10 秒）");
         assert!(
-            elapsed < Duration::from_secs(1) + PYTHON_READER_GRACE + Duration::from_secs(3),
+            elapsed < deadline + PYTHON_READER_GRACE + Duration::from_secs(3),
             "waited {elapsed:?} for a hanging interpreter"
         );
         let pid: u32 = std::fs::read_to_string(&pid_path)
@@ -655,16 +658,17 @@ runner:
         let pid_path = temp.path().join("grandchild.pid");
         // The parent hangs past the deadline after spawning a grandchild that
         // inherits stdout and stderr and sleeps far longer than the deadline,
-        // so the pipes stay open after the parent is killed.
-        let code = "import pathlib, subprocess, sys, time; child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(20)'], stdout=sys.stdout, stderr=sys.stderr); pathlib.Path(sys.argv[1]).write_text(str(child.pid)); time.sleep(20)";
+        // so the pipes stay open after the parent is killed. The deadline must
+        // also outlast Python startup: the fixture has to start, spawn the
+        // grandchild, and write its pid before the parent is killed, and a
+        // short deadline would race that startup and panic on the fixture
+        // precondition instead of testing the bounded wait.
+        let code = "import pathlib, subprocess, sys, time; child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'], stdout=sys.stdout, stderr=sys.stderr); pathlib.Path(sys.argv[1]).write_text(str(child.pid)); time.sleep(60)";
         let python = python();
+        let deadline = Duration::from_secs(10);
         let started = Instant::now();
-        let result = run_python_with_timeout(
-            &python,
-            code,
-            &[&pid_path.display().to_string()],
-            Duration::from_secs(1),
-        );
+        let result =
+            run_python_with_timeout(&python, code, &[&pid_path.display().to_string()], deadline);
         let elapsed = started.elapsed();
         let pid = std::fs::read_to_string(&pid_path)
             .expect("fixture did not report the grandchild pid")
@@ -675,7 +679,7 @@ runner:
         let error = result.unwrap_err();
         assert!(error.contains("超时"), "unexpected error: {error}");
         assert!(
-            elapsed < Duration::from_secs(1) + PYTHON_READER_GRACE + Duration::from_secs(2),
+            elapsed < deadline + PYTHON_READER_GRACE + Duration::from_secs(2),
             "waited {elapsed:?} for a piped descendant instead of returning after the deadline and grace"
         );
     }
