@@ -19,6 +19,8 @@ jobs:
   check:
     runs-on: windows-latest
     timeout-minutes: 60
+    env:
+      CARGO_AUDIT_VERSION: 0.23.0
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -80,11 +82,11 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cargo/bin/cargo-audit.exe
-          key: cargo-audit-0.23.0-${{ runner.os }}
+          key: cargo-audit-${{ env.CARGO_AUDIT_VERSION }}-${{ runner.os }}
 
       - name: Install cargo-audit
         if: steps.cargo-audit-cache.outputs.cache-hit != 'true'
-        run: cargo install cargo-audit --locked --version 0.23.0
+        run: cargo install cargo-audit --locked --version ${{ env.CARGO_AUDIT_VERSION }}
 
       - name: Rust advisory audit
         run: cargo audit --file Cargo.lock
