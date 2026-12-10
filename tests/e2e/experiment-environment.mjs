@@ -53,7 +53,7 @@ export default async function run({ page, setViewport, shot }) {
   execFileSync("uv", ["pip", "install", "--python", venv, "numpy", "matplotlib"], { stdio: "inherit" });
   await view.getByRole("button", { name: "重新检查" }).click();
   await view.getByText("就绪", { exact: true }).waitFor({ timeout: 45000 });
-  assert.match(await reason.innerText(), /Python 3\./);
+  assert.match(await view.locator(".exp-environment").innerText(), /Python 3./);
   assert.equal(await runButton.isEnabled(), true);
   await shot(`${shots}/environment-ready-1440.png`);
 
