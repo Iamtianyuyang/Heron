@@ -633,8 +633,11 @@ fn read_result_text(reader: impl Read, metadata_len: u64) -> Result<String, Stri
 /// Read stored events with an inclusive sequence lower bound.
 pub fn read_events(output_dir: &Path, from: u64) -> Result<Vec<EventLine>, String> {
     let path = output_dir.join("events.jsonl");
-    if !path.is_file() {
+    if !path.exists() {
         return Ok(Vec::new());
+    }
+    if !path.is_file() {
+        return Err("events.jsonl is not a file".to_string());
     }
     let metadata = fs::metadata(&path).map_err(|error| error.to_string())?;
     if metadata.len() > MAX_EVENTS_BYTES as u64 {
@@ -1818,6 +1821,16 @@ case \"$2\" in show-environment) exit 0;; show) printf 'LoadState=not-found\nAct
         let batch = tail.poll(output.path()).unwrap();
         assert!(batch.error.is_none());
         assert_eq!(seqs(&batch.events), vec![0, 1, 2]);
+    }
+
+    #[test]
+    fn read_events_distinguishes_missing_from_non_file() {
+        let missing = tempfile::tempdir().unwrap();
+        assert!(read_events(missing.path(), 0).unwrap().is_empty());
+        let non_file = tempfile::tempdir().unwrap();
+        fs::create_dir(non_file.path().join("events.jsonl")).unwrap();
+        let error = read_events(non_file.path(), 0).unwrap_err();
+        assert!(error.contains("not a file"), "{error}");
     }
 
     #[test]

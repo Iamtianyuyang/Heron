@@ -306,6 +306,7 @@ fn tail_error_event(seq: u32, message: String) -> EventView {
         event_type: "error".to_string(),
         progress: None,
         message: Some(format!("读取运行事件失败：{message}")),
+        synthetic: true,
     }
 }
 
@@ -322,6 +323,7 @@ pub(crate) fn event_view(event: heron_domain::protocol::EventLine) -> EventView 
         .to_string(),
         progress: event.progress,
         message: event.message,
+        synthetic: false,
     }
 }
 
@@ -630,6 +632,7 @@ pub struct EventView {
     pub event_type: String,
     pub progress: Option<f64>,
     pub message: Option<String>,
+    pub synthetic: bool,
 }
 
 pub fn events(state: &AppState, run_id: &str, from: u64) -> Result<Vec<EventView>, String> {

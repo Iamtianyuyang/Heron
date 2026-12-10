@@ -386,6 +386,7 @@ export type EventView_Deserialize = {
 	event_type: string,
 	progress?: number | null,
 	message?: string | null,
+	synthetic: boolean,
 };
 
 export type EventView_Serialize = {
@@ -394,6 +395,7 @@ export type EventView_Serialize = {
 	event_type: string,
 	progress: number | null,
 	message: string | null,
+	synthetic: boolean,
 };
 
 export type Evidence = Evidence_Serialize | Evidence_Deserialize;

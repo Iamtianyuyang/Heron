@@ -52,6 +52,7 @@ export interface ExperimentEvent {
   type: string;
   progress: number | null;
   message: string | null;
+  synthetic?: boolean;
 }
 
 export interface ExperimentMetric {
@@ -376,6 +377,7 @@ function toExperimentEvent(view: EventView_Serialize): ExperimentEvent {
     type: view.event_type,
     progress: view.progress,
     message: view.message,
+    synthetic: view.synthetic,
   };
 }
 

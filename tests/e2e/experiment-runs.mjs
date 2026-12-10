@@ -187,7 +187,10 @@ export default async function run({ page, setViewport, shot }) {
   await detail.getByText("没有读取到日志", { exact: false }).waitFor({ timeout: 30000 });
   await shot(`${shots}/experiment-empty-960.png`);
   await rows.filter({ hasText: bId }).click();
-  await page.waitForFunction(({ id }) => (document.querySelector(".exp-run-detail")?.innerText ?? "").includes(id), { id: bId }, { timeout: 30000 });
+  await page.waitForFunction(({ id }) => {
+    const body = document.querySelector(".exp-run-detail")?.innerText ?? "";
+    return body.includes(id) && body.includes("complete seed=1");
+  }, { id: bId }, { timeout: 30000 });
   assert.equal((await detail.innerText()).includes("seed=2"), false);
   await shot(`${shots}/experiment-crosstalk-b-960.png`);
   await rows.filter({ hasText: aId }).click();

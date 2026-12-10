@@ -105,6 +105,14 @@ export interface ExperimentOptions {
   pollIntervalMs?: number;
 }
 
+export function snapshotCoversBuffer(
+  snapshot: ExperimentEvent[],
+  buffer: ExperimentEvent[],
+): boolean {
+  const persisted = new Set(snapshot.map((event) => event.seq));
+  return buffer.every((event) => event.synthetic === true || persisted.has(event.seq));
+}
+
 const EMPTY_DETAIL_ERRORS = (): ExperimentDetailErrors => ({
   events: null,
   artifacts: null,
@@ -516,17 +524,18 @@ export function useExperiments(
     state.detailLoading = false;
     const errors = EMPTY_DETAIL_ERRORS();
     if (eventsResult.status === "fulfilled") {
+      const buffer = liveEventBuffers.get(runId) ?? [];
       const eventsBySequence = new Map(
         eventsResult.value.map((event) => [event.seq, event]),
       );
-      for (const event of liveEventBuffers.get(runId) ?? []) {
+      for (const event of buffer) {
         eventsBySequence.set(event.seq, event);
       }
       state.events = [...eventsBySequence.values()].sort(
         (left, right) => left.seq - right.seq,
       );
       publishFeedEvents(state.events);
-      if (!isActiveStatus(run.status)) {
+      if (!isActiveStatus(run.status) && snapshotCoversBuffer(eventsResult.value, buffer)) {
         snapshotComplete.add(runId);
         liveEventBuffers.delete(runId);
       }
@@ -592,8 +601,12 @@ export function useExperiments(
     }
     const root = state.projectRoot;
     try {
-      await adapter.getEvents(runId, 0);
+      const snapshot = await adapter.getEvents(runId, 0);
       if (disposed || root !== state.projectRoot || pollRunId !== runId) {
+        return;
+      }
+      const buffer = liveEventBuffers.get(runId) ?? [];
+      if (!snapshotCoversBuffer(snapshot, buffer)) {
         return;
       }
       snapshotComplete.add(runId);
