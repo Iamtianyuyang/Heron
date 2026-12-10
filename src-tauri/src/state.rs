@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use heron_process::Containment;
-use heron_store::Database;
+use heron_store::{Database, PROJECT_LOCK_FILE};
 use serde::{Deserialize, Serialize};
 
 const RECENT_PROJECT_LIMIT: usize = 10;
@@ -15,7 +15,6 @@ const MAX_AGENT_ARGS: usize = 64;
 const MAX_AGENT_ARG_CHARS: usize = 4096;
 const MAX_AGENT_CONFIG_SELECTIONS: usize = 32;
 const CONFIG_CORRUPT_PREFIX: &str = "config.json.corrupt-";
-const PROJECT_LOCK_FILE: &str = ".heron.lock";
 /// An advisory acquisition retries this many times when the opened handle no
 /// longer names the lock path (it was removed or replaced before locking).
 const LOCK_ACQUIRE_ATTEMPTS: usize = 20;
