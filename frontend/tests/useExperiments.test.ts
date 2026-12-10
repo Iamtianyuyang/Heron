@@ -933,3 +933,56 @@ test("a synthetic-only buffer difference still permits pruning", async () => {
   assert.deepEqual(api.state.events.map((event) => event.seq), [0]);
   api.dispose();
 });
+test("a terminal start loads details before any poll can prune the live buffer", async () => {
+  const workspace = fakeWorkspace("C:/project-a");
+  const detailEvents = deferred<Array<{ seq: number; ts: number; type: string; progress: number | null; message: string | null }>>();
+  let eventReads = 0;
+  const adapter = fakeAdapter({
+    startRun: async ({ onEvent }) => {
+      onEvent({ seq: 0, ts: 1, type: "progress", progress: 0, message: "live-start" });
+      return run("succeeded", "A");
+    },
+    getEvents: () => {
+      eventReads += 1;
+      return detailEvents.promise;
+    },
+  });
+  const api = useExperiments(workspace, adapter, { pollIntervalMs: 5 });
+  api.start();
+  await settle();
+  const submitting = api.submit();
+  await delay(30);
+  assert.equal(eventReads, 1, "no poll reads the snapshot before the detail merge");
+  detailEvents.resolve([
+    { seq: 0, ts: 1, type: "progress", progress: 0, message: "stored-start" },
+    { seq: 1, ts: 2, type: "progress", progress: 1, message: "stored-done" },
+  ]);
+  await submitting;
+  assert.deepEqual(api.state.events.map((event) => event.seq), [0, 1]);
+  assert.equal(api.state.events[0].message, "live-start");
+  api.dispose();
+});
+
+test("names an unselected run when its status poll fails", async () => {
+  const workspace = fakeWorkspace("C:/project-a");
+  const runB = run("succeeded", "B");
+  let failPoll = false;
+  const adapter = fakeAdapter({
+    listRuns: async () => [runB],
+    startRun: async () => run("running", "A"),
+    getRun: async (runId) => {
+      if (runId === "A" && failPoll) throw new Error("status unavailable");
+      return run("running", "A");
+    },
+  });
+  const api = useExperiments(workspace, adapter, { pollIntervalMs: 5 });
+  api.start();
+  await settle();
+  await api.submit();
+  await settle();
+  await api.selectRun(runB);
+  failPoll = true;
+  await waitFor(() => (api.state.error ?? "").includes("status unavailable"), 2000);
+  assert.match(api.state.error ?? "", /运行 A 状态读取失败/);
+  api.dispose();
+});

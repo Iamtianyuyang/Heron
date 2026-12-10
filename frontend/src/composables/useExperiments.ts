@@ -32,13 +32,7 @@ import { formatRunDuration, isActiveStatus, isPreviewableArtifact } from "../lib
 
 export type DetailResource = "events" | "artifacts" | "metrics" | "stdout" | "stderr";
 
-export interface ExperimentDetailErrors {
-  events: string | null;
-  artifacts: string | null;
-  metrics: string | null;
-  stdout: string | null;
-  stderr: string | null;
-}
+export type ExperimentDetailErrors = Record<DetailResource, string | null>;
 
 export type ConfigState =
   | "idle"
@@ -436,8 +430,9 @@ export function useExperiments(
       for (const event of pendingLive) {
         appendLiveEvent(run.id, event);
       }
-      schedulePoll(run.id);
-      if (!isActiveStatus(run.status)) {
+      if (isActiveStatus(run.status)) {
+        schedulePoll(run.id);
+      } else {
         await loadDetails(run);
       }
     } catch (cause) {
@@ -660,7 +655,9 @@ export function useExperiments(
       }
     } catch (cause) {
       if (root === state.projectRoot && pollRunId === runId) {
-        state.error = errorMessage(cause);
+        const reason = errorMessage(cause);
+        state.error =
+          state.run?.id === runId ? reason : `运行 ${runId} 状态读取失败：${reason}`;
       }
     }
   }
@@ -723,7 +720,6 @@ export function useExperiments(
     }
     appendFeedEvent(event);
   }
-
 
   function clearError(): void {
     state.error = null;

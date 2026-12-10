@@ -38,7 +38,7 @@ All commands are project-scoped to the currently open project. Names below are t
 | `get_project_run` | `(run_id: String) -> RunView` |
 | `list_project_runs` | `() -> Vec<RunView>` (project-scoped, newest first) |
 | `cancel_project_run` | `(run_id: String) -> ()` |
-| `get_project_run_events` | `(run_id: String, after: u32) -> Vec<EventView>` |
+| `get_project_run_events` | `(run_id: String, from: u32) -> Vec<EventView>` |
 | `list_project_run_artifacts` | `(run_id: String) -> Vec<ArtifactView>` |
 | `get_project_run_metrics` | `(run_id: String) -> Vec<MetricView>` |
 | `read_project_run_log` | `(run_id: String, stream: String) -> String` |
