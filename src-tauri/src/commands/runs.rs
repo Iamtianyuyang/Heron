@@ -216,25 +216,39 @@ pub fn start(
         experiment_id: None,
     };
     state.db.insert_run(&new_run)?;
-    let stored = state
-        .db
-        .get_run(&run_id)?
-        .ok_or_else(|| "run record missing".to_string())?;
-    fs::write(
-        run_dir.join("provenance.json"),
-        serde_json::to_vec_pretty(&provenance).map_err(|error| error.to_string())?,
-    )
-    .map_err(|error| error.to_string())?;
+    // The row is reserved as `queued`, and startup recovery resumes every
+    // queued plugin row. Every failure after this point must abandon the row
+    // so a start the user saw fail cannot run at the next launch.
+    let stored = match state.db.get_run(&run_id) {
+        Ok(Some(stored)) => stored,
+        Ok(None) => {
+            return Err(abandon_started_run(state, &run_id, "run record missing"));
+        }
+        Err(error) => {
+            return Err(abandon_started_run(state, &run_id, &error));
+        }
+    };
+    let provenance_write = serde_json::to_vec_pretty(&provenance)
+        .map_err(|error| error.to_string())
+        .and_then(|bytes| {
+            fs::write(run_dir.join("provenance.json"), bytes).map_err(|error| error.to_string())
+        });
+    if let Err(error) = provenance_write {
+        return Err(abandon_started_run(state, &run_id, &error));
+    }
 
     let relay_dir = run_dir.clone();
-    let worker = spawn_worker(
+    let worker = match spawn_worker(
         state,
         plugin.manifest.clone(),
         plugin.root.clone(),
-        run_id,
+        run_id.clone(),
         run_dir,
         &new_run.parameters,
-    )?;
+    ) {
+        Ok(worker) => worker,
+        Err(error) => return Err(abandon_started_run(state, &run_id, &error)),
+    };
     spawn_event_relay(worker, relay_dir, events);
 
     Ok(view(stored))
@@ -390,6 +404,24 @@ fn fail_unlaunched_run(db: &Database, data_dir: &Path, run_id: &str, message: &s
             &format!("{message}. Cannot record the failed status: {error}"),
         );
     }
+}
+
+/// Mark a run whose start failed after its row was reserved, and return the
+/// original error to report to the user.
+///
+/// The store update only applies while the row is still `queued`, so it cannot
+/// overwrite a status another path already recorded. The update is best
+/// effort: a failure to record it is logged, never returned in place of the
+/// start error that the user needs to see.
+fn abandon_started_run(state: &AppState, run_id: &str, error: &str) -> String {
+    if let Err(marking) = state.db.fail_queued_run(run_id, error) {
+        record_persistence_failure(
+            &state.data_dir,
+            run_id,
+            &format!("{error}. Cannot record the failed status: {marking}"),
+        );
+    }
+    error.to_string()
 }
 
 pub(crate) fn spawn_worker(
@@ -1641,6 +1673,93 @@ validation:
         let finished = wait_for(&state, "resume-old");
         assert_eq!(finished.status, "succeeded", "{:?}", finished.error);
         assert_eq!(finished.validation_status, "passed");
+    }
+
+    #[test]
+    fn a_failed_start_is_not_resumed_at_the_next_launch() {
+        let (plugins, data) = fixture();
+        let state = AppState::new(
+            data.path().to_path_buf(),
+            plugins.path().to_path_buf(),
+            Some(python()),
+        )
+        .unwrap();
+        let run_dir = data.path().join("runs/failed-start");
+        std::fs::create_dir_all(&run_dir).unwrap();
+        let parameters = serde_json::json!({"mode": "ok"}).to_string();
+        state
+            .db
+            .insert_run(&heron_store::NewRun {
+                id: "failed-start".to_string(),
+                plugin_id: "test.exec".to_string(),
+                plugin_version: "0.0.1".to_string(),
+                revision: "test".to_string(),
+                revision_kind: "content_hash".to_string(),
+                dirty: false,
+                parameters: parameters.clone(),
+                input_hash: heron_store::sha256_hex(parameters.as_bytes()),
+                environment: "{}".to_string(),
+                run_dir: run_dir.display().to_string(),
+                project_root: None,
+                experiment_id: None,
+            })
+            .unwrap();
+        assert_eq!(
+            state.db.get_run("failed-start").unwrap().unwrap().status,
+            "queued"
+        );
+        state
+            .db
+            .fail_queued_run("failed-start", "provenance.json could not be written")
+            .unwrap();
+
+        resume_queued(&state).unwrap();
+        wait_for_worker(&state);
+        let stored = state.db.get_run("failed-start").unwrap().unwrap();
+        assert_eq!(stored.status, "failed");
+        assert_eq!(
+            stored.error.as_deref(),
+            Some("provenance.json could not be written")
+        );
+        assert!(
+            !run_dir.join("run.json").exists(),
+            "a start that failed after reserving its row must not be resumed"
+        );
+    }
+
+    #[test]
+    fn abandon_started_run_marks_a_queued_row_failed() {
+        let (plugins, data) = fixture();
+        let state = AppState::new(
+            data.path().to_path_buf(),
+            plugins.path().to_path_buf(),
+            None,
+        )
+        .unwrap();
+        state
+            .db
+            .insert_run(&heron_store::NewRun {
+                id: "abandoned".to_string(),
+                plugin_id: "test.exec".to_string(),
+                plugin_version: "0.0.1".to_string(),
+                revision: "test".to_string(),
+                revision_kind: "content_hash".to_string(),
+                dirty: false,
+                parameters: "{}".to_string(),
+                input_hash: "hash".to_string(),
+                environment: "{}".to_string(),
+                run_dir: data.path().join("runs/abandoned").display().to_string(),
+                project_root: None,
+                experiment_id: None,
+            })
+            .unwrap();
+
+        let returned = abandon_started_run(&state, "abandoned", "run record missing");
+        assert_eq!(returned, "run record missing");
+        let stored = state.db.get_run("abandoned").unwrap().unwrap();
+        assert_eq!(stored.status, "failed");
+        assert_eq!(stored.error.as_deref(), Some("run record missing"));
+        assert!(stored.finished_at.is_some());
     }
 
     #[test]

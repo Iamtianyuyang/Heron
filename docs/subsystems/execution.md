@@ -55,6 +55,7 @@ Validate a plugin run, prepare its inputs and provenance, launch the Runner subp
 ## Failure behavior
 
 - Invalid or unknown parameters fail before a run record is created.
+- A plugin start that fails after its `queued` row is reserved (missing record, provenance write, or worker spawn) marks that row failed with the original error, so a start the user saw fail is not resumed at the next startup. The update applies only while the row is still `queued`, so it cannot overwrite a status another path already recorded; the project-run start path uses the same guarded update. The run directory and staged inputs stay in place.
 - A missing executable, spawn failure, non-zero exit, timeout, or cancellation produces a failed or canceled outcome with logs preserved. If process cleanup cannot be confirmed, the outcome reports failure and the run stays registered, so window close keeps waiting for it instead of treating the run as settled; a project run also leaves its project blocked, see [Workspace project](project.md) for recovery.
 - A reservation or `mark_running` failure prevents launch. The worker attempts to finish the row as `failed` with the cause. If the update also fails, the diagnostic goes to the application data log and stderr. If the log write fails, stderr includes both errors.
 - Missing or oversized `result.json`, an invalid result manifest, a missing or escaped artifact, or a hash failure fails the run even when the process exited zero.
