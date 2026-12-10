@@ -6,6 +6,8 @@
 /frontend/vitest.config.ts         @Iamtianyuyang
 /frontend/vite.config.ts           @Iamtianyuyang
 /frontend/vite.monacoSanitizer.ts  @Iamtianyuyang
+/frontend/tests/                   @Iamtianyuyang
+/frontend/tsconfig.json            @Iamtianyuyang
 /.cargo/audit.toml                 @Iamtianyuyang
 /tests/                            @Iamtianyuyang
 /Cargo.toml                        @Iamtianyuyang
