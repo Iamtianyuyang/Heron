@@ -4,6 +4,8 @@ use std::path::{Path, PathBuf};
 
 use crate::manifest::PluginManifest;
 
+pub const MAX_PLUGIN_MANIFEST_BYTES: u64 = 256 * 1024;
+
 #[derive(Debug, Clone)]
 pub struct DiscoveredPlugin {
     pub root: PathBuf,
@@ -99,6 +101,11 @@ fn load_manifest(dir: &Path) -> Result<PluginManifest, String> {
         .map_err(|error| format!("cannot resolve plugin.yaml: {error}"))?;
     if !manifest_path.starts_with(dir) {
         return Err("plugin.yaml escapes the plugin directory".to_string());
+    }
+    let metadata = fs::metadata(&manifest_path)
+        .map_err(|error| format!("cannot read plugin.yaml: {error}"))?;
+    if metadata.len() > MAX_PLUGIN_MANIFEST_BYTES {
+        return Err("plugin.yaml exceeds the 256 KiB limit".to_string());
     }
     let raw = fs::read_to_string(manifest_path)
         .map_err(|error| format!("cannot read plugin.yaml: {error}"))?;
@@ -205,6 +212,52 @@ parameters:
         assert_eq!(report.plugins.len(), 1);
         assert_eq!(report.plugins[0].manifest.id, "test.plugin");
         assert_eq!(report.plugins[0].manifest.runner.timeout_seconds(), 600);
+    }
+
+    fn manifest_padded_to(id: &str, bytes: usize) -> String {
+        let mut manifest = MINIMAL.replace("test.plugin", id);
+        assert!(manifest.len() < bytes);
+        let remaining = bytes - manifest.len();
+        assert!(remaining >= 2);
+        manifest.push('#');
+        manifest.push_str(&"x".repeat(remaining - 2));
+        manifest.push('\n');
+        assert_eq!(manifest.len(), bytes);
+        manifest
+    }
+
+    #[test]
+    fn reports_an_oversized_plugin_manifest() {
+        let temp = tempfile::tempdir().unwrap();
+        write_plugin(
+            temp.path(),
+            "valid",
+            &MINIMAL.replace("test.plugin", "test.valid"),
+        );
+        write_plugin(
+            temp.path(),
+            "oversized",
+            &manifest_padded_to("test.oversized", MAX_PLUGIN_MANIFEST_BYTES as usize + 1),
+        );
+        let report = discover_plugins(temp.path()).unwrap();
+        assert_eq!(report.plugins.len(), 1);
+        assert_eq!(report.plugins[0].manifest.id, "test.valid");
+        assert_eq!(report.errors.len(), 1, "{:?}", report.errors);
+        assert!(report.errors[0].message.contains("256 KiB limit"));
+    }
+
+    #[test]
+    fn accepts_a_plugin_manifest_at_the_limit() {
+        let temp = tempfile::tempdir().unwrap();
+        write_plugin(
+            temp.path(),
+            "at_limit",
+            &manifest_padded_to("test.atlimit", MAX_PLUGIN_MANIFEST_BYTES as usize),
+        );
+        let report = discover_plugins(temp.path()).unwrap();
+        assert!(report.errors.is_empty(), "{:?}", report.errors);
+        assert_eq!(report.plugins.len(), 1);
+        assert_eq!(report.plugins[0].manifest.id, "test.atlimit");
     }
 
     #[test]
