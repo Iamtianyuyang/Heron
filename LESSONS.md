@@ -257,7 +257,7 @@ This file records corrections that changed how work is done here. Read it before
 
 **Why:** The renderer can produce the expected `target`, `rel`, and `data-*` attributes while the click handler returns early or the parent drops the event. The markup test stays green and the user-facing action remains broken.
 
-**Evidence:** On 2026-12-04 the Markdown reader rendered external links with `data-doc-kind="external"`, `target="_blank"`, and `rel="noreferrer"`, and the renderer tests passed. `DocReader.vue` returned before `preventDefault()` for that kind, so the click never reached `open_external_url`; the behavior had been shipped since `09f98ed` on 2026-11-17. The fix adds a real click test plus a TheoryPanel routing test.
+**Evidence:** On 2026-12-04 the Markdown reader rendered external links with `data-doc-kind="external"`, `target="_blank"`, and `rel="noreferrer"`, and the renderer tests passed. `DocReader.vue` returned before `preventDefault()` for that kind, so the click never reached `open_external_url`; the behavior had been shipped since `09f98ed` on 2026-11-17. The fix adds a real click test plus a TheoryPanel routing test. On 2026-12-10 the same gap left every link in an agent reply dead. `renderAgentMarkdown` set `target="_blank"`, `AgentMessage.vue` had no click handler, Tauri registered no new-window handler, and wry's WebView2 `NewWindowRequested` handler calls `SetHandled(true)` when none is set, so the click was silently swallowed. `DocReader` worked because `TheoryPanel` routed clicks through `bridge.openExternalUrl`. PR #83 (merged `d27cee7`) added a delegated click handler plus a real click test.
 
 ## Read project Git state through libgit2, never the git CLI
 
@@ -330,3 +330,51 @@ This file records corrections that changed how work is done here. Read it before
 **Why:** `try_clone` duplicates the handle, not the cursor, so parent and child share one file position. On Windows `FileExt::seek_read` performs the read at the explicit offset but still moves the shared cursor to the end of that read, so a descendant that keeps writing corrupts the parent's capture even though the read itself was positional.
 
 **Evidence:** On 2026-12-10 a Windows probe with the file at position 8 and a 2-byte `seek_read` at offset 3 left both handles at position 5. Run against `e1f0a47`'s implementation, the cursor test failed with child cursor 10 vs 8; the test itself ships in `24e3767`, which fixed it with independent `reopen()` readers.
+
+## Classify a child stream before applying a shared capture bound
+
+**Rule:** When bounding a captured child stream, decide whether it is display text or protocol data. Display text (stderr diagnostics, logs) may keep only a tail. Protocol data (a JSON document, JSONL events) must be captured whole within an explicit data cap and fail with a clear over-limit error instead of being silently truncated. Share the retention helper, not the retention policy.
+
+**Why:** One "keep the last N bytes" helper applied to every pipe truncates parsed documents. The parser then fails for a reason unrelated to the real cause, and small fixtures in the tests keep the bound looking safe while the real document is larger than it.
+
+**Evidence:** PR #79 applied `read_stream_tail` (200,000 bytes) to Codex model-catalog stdout. The review measured the real `codex debug models` output at 3,518,140 bytes / 65 models, so `parse_codex_models` received invalid JSON; the author's tests used small fixtures and did not catch it, and the review found it. The fix added `read_stream_data` with a 16 MiB cap and an explicit over-limit error, plus a regression test that parses a synthetic catalog of 150 models and more than 200,000 bytes (about 330 KB).
+
+## When confining one reader of an untrusted field, check every other reader
+
+**Rule:** When a validator or one consumer confines an untrusted manifest path, search every other consumer of that same field and apply the same confinement (canonicalize, stay inside the root, regular file, size cap). Do not assume a confined sibling protects the others.
+
+**Why:** Fixing one reader leaves another path that resolves the same field with weaker rules, so the vulnerability class survives the patch even though the reviewed diff looks complete.
+
+**Evidence:** PR #77 confined `read_reference` in `heron-index`; `get_plugin` in `src-tauri/src/commands/plugins.rs` still read `science.theory` with an unconfined `fs::read_to_string` until PR #81 added a confined path and the 2 MiB limit. Discovery already rejected escaping required paths, which is why the link test pinned behavior instead of failing red.
+
+## Read the installed dependency's defaults before reporting one missing
+
+**Rule:** Before reporting that the code lacks a safety behavior around a dependency API (a timeout, a size limit, a validation), read the installed dependency source for its default. If the default already provides it, report the change as pinning/hardening with a regression test, never as a bug fix, and keep every commit message, PR sentence, and doc line consistent with that framing.
+
+**Why:** A finding that contradicts the dependency's real behavior produces a false bug claim in history and docs, and a "red" test that cannot fail. Users and later reviewers then trust a fix that changed only explicitness. The dependency's default can also change or be bypassed by another construction path, so the honest change is an explicit call plus a test that would catch a regression.
+
+**Evidence:** On 2026-12-10 the audit reported that `Database::connect` had no SQLite busy timeout and that competing writers failed immediately. `rusqlite-0.37.0/src/inner_connection.rs:119` already calls `sqlite3_busy_timeout(db, 5000)` on open, so the first regression test passed on unmodified code. PR #84 was re-framed as pinning the 5-second wait at the call site with a `BEGIN IMMEDIATE` competing-writer test; the commit message, PR body, and `docs/subsystems/storage.md` now say that.
+
+## A timeout that joins a pipe reader is not a timeout
+
+**Rule:** When bounding a subprocess read with a reader thread, the timeout path must collect the reader's result through a bounded channel and detach a reader that does not deliver. Never join the reader after killing the direct child: any descendant can inherit the pipe and keep the read blocked indefinitely.
+
+**Why:** `Child::kill` signals only the direct child. A shell that forks, a launcher, or any helper that inherited stdout keeps the pipe open, so `read_until` never returns and the join silently restores the unbounded wait the change was meant to remove. The same hole exists for a reader that never sees a newline even without descendants, which is why the collect must be bounded on every path, not only after a kill.
+
+**Evidence:** On 2026-12-10 PR #92 added a 120 s `recv_timeout` to `heron-network` but joined the reader after kill; Linux CI failed with `tests::times_out_when_the_child_never_answers` after exactly 120.00 s because `sh -c "sleep 120"` left a descendant holding stdout (577ef64:crates/heron-network/src/lib.rs:192). The same day PR #86's review measured a 300 ms timeout returning after 5.15 s with a 5 s piped grandchild, and PR #95 replaced the settings reader joins with a 2 s bounded collect plus a piped-grandchild regression test.
+
+## Prove a merge delta against the true merge-base, not the nominal review base
+
+**Rule:** Before merging, compute `git merge-base <current-main> <pr-head>` and compare `git diff <merge-base> <pr-head>` with `git diff <main-before-merge> <merge-commit>`. Do not use a "base" SHA named in the PR or an earlier review spec unless it equals the merge base. If the branch predates merges that landed later, a diff from that older base includes the branch's *absence* of those later changes and is not an equality proof.
+
+**Why:** A branch cut before other PRs merged carries an older tree. Diffing from the older base shows reverts of the later work, so the hash never matches the merged delta even though the merge is correct. The mistake hides in the safe direction, but it breaks the one mechanical check that proves the merged tree equals the reviewed tree; a real mismatch would look the same.
+
+**Evidence:** On 2026-12-10 PR #89's branch was cut at `b3c0939` (before #83/#84), while the PR named `ed79304` as its base. The review recorded `git diff ed79304...c110f48` (three-dot, so already from the merge base `b3c0939`) plus the `c110f48..50aba9b` follow-up. A two-dot `ed79304..50aba9b` comparison instead hashes `ca4008aa…`, while the merged delta `1b850bb..93b80e0` hashes `e960c952…`. Recomputing from the true merge base `b3c0939` produced `e960c952…` on both sides, and the merged delta was exactly the manifest cap plus two docs lines; the review had caught the real scope, and only a two-dot comparison from the nominal base would have broken the proof.
+
+## A metadata check is not a size bound
+
+**Rule:** When capping a file read, bound the read itself (open the file, `take(cap + 1)` / `read_at_most`, and error when the cap is crossed). A preceding `fs::metadata` check is a fast-path rejection, not the bound: the path can be a symlink to an endless source, and the file can grow between the check and the read.
+
+**Why:** Metadata and read are two separate opens of a name that can change or resolve differently. The check gives a false sense of a bound and the code then performs an unbounded read, which is exactly the failure the cap was added to prevent.
+
+**Evidence:** PR #97's review found `verify_results` checking `result.json` metadata and then calling `fs::read_to_string`; a symlink to `/dev/zero` or a file that grew after the check still exceeded the 1 MiB cap (the same PR's `read_events` already used a bounded `read_at_most`, which made the inconsistency visible). The project-commands audit on 2026-12-10 recorded the same metadata-then-read shape as NIT-2 in `read_file`/`read_binary_file` and `plugins.rs`'s theory read.
