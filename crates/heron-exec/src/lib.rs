@@ -630,7 +630,8 @@ fn read_result_text(reader: impl Read, metadata_len: u64) -> Result<String, Stri
     String::from_utf8(bytes).map_err(|error| format!("result.json is not valid UTF-8: {error}"))
 }
 
-pub fn read_events(output_dir: &Path, after: u64) -> Result<Vec<EventLine>, String> {
+/// Read stored events with an inclusive sequence lower bound.
+pub fn read_events(output_dir: &Path, from: u64) -> Result<Vec<EventLine>, String> {
     let path = output_dir.join("events.jsonl");
     if !path.is_file() {
         return Ok(Vec::new());
@@ -658,7 +659,7 @@ pub fn read_events(output_dir: &Path, after: u64) -> Result<Vec<EventLine>, Stri
     heron_domain::validate_event_sequence(&events)?;
     Ok(events
         .into_iter()
-        .filter(|event| event.seq > after)
+        .filter(|event| event.seq >= from)
         .collect())
 }
 
@@ -1810,8 +1811,8 @@ case \"$2\" in show-environment) exit 0;; show) printf 'LoadState=not-found\nAct
             format!("{}{}{}", event_line(0), event_line(1), event_line(2)),
         )
         .unwrap();
-        assert_eq!(seqs(&read_events(output.path(), 0).unwrap()), vec![1, 2]);
-        assert_eq!(seqs(&read_events(output.path(), 1).unwrap()), vec![2]);
+        assert_eq!(seqs(&read_events(output.path(), 0).unwrap()), vec![0, 1, 2]);
+        assert_eq!(seqs(&read_events(output.path(), 1).unwrap()), vec![1, 2]);
         let mut tail = EventTail::new();
         let batch = tail.poll(output.path()).unwrap();
         assert!(batch.error.is_none());

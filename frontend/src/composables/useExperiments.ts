@@ -618,7 +618,7 @@ export function useExperiments(
     }
     if (!isActiveStatus(tracked.status)) {
       await settleTerminalSnapshot(runId);
-      stopPolling();
+      if (pollRunId === runId) stopPolling();
       return;
     }
     const root = state.projectRoot;
@@ -643,7 +643,7 @@ export function useExperiments(
         await loadDetails(updated);
       } else {
         await settleTerminalSnapshot(runId);
-        stopPolling();
+        if (pollRunId === runId) stopPolling();
       }
     } catch (cause) {
       if (root === state.projectRoot && pollRunId === runId) {

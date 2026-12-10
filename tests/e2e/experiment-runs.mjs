@@ -116,6 +116,7 @@ export default async function run({ page, setViewport, shot }) {
   assert.equal((await detail.innerText()).includes("seed=2"), false, "B detail stays isolated after A completes");
   await shot(`${shots}/experiment-crosstalk-b-1440.png`);
   await rows.filter({ hasText: aId }).click();
+  await detail.getByText("start seed=2", { exact: false }).waitFor({ timeout: 30000 });
   await detail.getByText("A-extra seed=2 20", { exact: false }).waitFor({ timeout: 30000 });
   assert.equal((await detail.innerText()).includes("complete seed=2"), true);
   await shot(`${shots}/experiment-crosstalk-a-1440.png`);
@@ -190,6 +191,7 @@ export default async function run({ page, setViewport, shot }) {
   assert.equal((await detail.innerText()).includes("seed=2"), false);
   await shot(`${shots}/experiment-crosstalk-b-960.png`);
   await rows.filter({ hasText: aId }).click();
+  await detail.getByText("start seed=2", { exact: false }).waitFor({ timeout: 30000 });
   await detail.getByText("A-extra seed=2 20", { exact: false }).waitFor({ timeout: 30000 });
   assert.equal((await detail.innerText()).includes("complete seed=2"), true);
   await shot(`${shots}/experiment-crosstalk-a-960.png`);
@@ -209,6 +211,7 @@ export default async function run({ page, setViewport, shot }) {
       detailLoadingSeen: true,
       bOwnContent: true,
       checkedAt960: true,
+      startEventVisibleAfterPrune: true,
       artifactsStillVisible: true,
       retrySameRun: true,
       selectionConfigDraftUnchanged: true,

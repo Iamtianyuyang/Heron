@@ -499,9 +499,9 @@ pub fn cancel(state: &AppState, run_id: &str) -> Result<(), String> {
     }
 }
 
-pub fn events(state: &AppState, run_id: &str, after: u64) -> Result<Vec<EventView>, String> {
+pub fn events(state: &AppState, run_id: &str, from: u64) -> Result<Vec<EventView>, String> {
     let (run, _) = owned_run(state, run_id)?;
-    heron_exec::read_events(&PathBuf::from(run.run_dir), after)
+    heron_exec::read_events(&PathBuf::from(run.run_dir), from)
         .map(|events| events.into_iter().map(event_view).collect())
 }
 
