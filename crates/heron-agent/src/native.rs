@@ -1,5 +1,5 @@
 use std::collections::{HashMap, HashSet};
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -101,14 +101,11 @@ fn run_blocking(
         }
     });
 
-    let mut stderr_pipe = child
+    let stderr_pipe = child
         .take_stderr()
         .ok_or_else(|| SessionFailure::unconfirmed("无法读取 Agent 标准错误"))?;
-    let stderr_handle = thread::spawn(move || {
-        let mut bytes = Vec::new();
-        let _ = stderr_pipe.read_to_end(&mut bytes);
-        String::from_utf8_lossy(&bytes).to_string()
-    });
+    let stderr_handle =
+        thread::spawn(move || crate::read_stream_tail(stderr_pipe, crate::STREAM_TAIL_LIMIT));
 
     let deadline = Instant::now() + Duration::from_secs(request.timeout_secs.max(1));
     let mut cancelled = false;

@@ -40,6 +40,39 @@ pub use session::{
     SessionRequest,
 };
 
+/// Stream capture limit for Agent child streams, in bytes. Matches the
+/// documented single-CLI output contract.
+pub const STREAM_TAIL_LIMIT: usize = 200_000;
+
+/// Read `reader` to end so the child never blocks on a full pipe, keeping
+/// only its last `limit` bytes. The returned string is a lossy UTF-8 tail
+/// that starts on a character boundary.
+pub fn read_stream_tail(mut reader: impl std::io::Read, limit: usize) -> String {
+    let mut tail = Vec::new();
+    let mut chunk = [0u8; 8 * 1024];
+    loop {
+        match reader.read(&mut chunk) {
+            Ok(0) => break,
+            Ok(read) => {
+                tail.extend_from_slice(&chunk[..read]);
+                if tail.len() > limit {
+                    let excess = tail.len() - limit;
+                    tail.drain(..excess);
+                }
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(_) => break,
+        }
+    }
+    // A cut inside a multibyte character leaves continuation bytes at the
+    // front; start the lossy conversion at the next character.
+    let start = tail
+        .iter()
+        .position(|byte| byte & 0xC0 != 0x80)
+        .unwrap_or(tail.len());
+    String::from_utf8_lossy(&tail[start..]).to_string()
+}
+
 #[derive(Debug, Clone)]
 pub struct AcpRequest {
     pub program: PathBuf,
@@ -932,6 +965,7 @@ async fn terminate_after_failure(
 mod tests {
     use super::*;
     use agent_client_protocol::v1::schema::{NewSessionResponse, SessionConfigSelectOption};
+    use std::io::Read;
     use std::path::Path;
 
     const FAKE: &str = include_str!("../tests/fixtures/fake_acp_agent.py");
@@ -943,6 +977,56 @@ mod tests {
             .expect("uv is required for ACP tests");
         assert!(output.status.success());
         PathBuf::from(String::from_utf8(output.stdout).unwrap().trim())
+    }
+
+    struct CountingReader {
+        inner: std::io::Cursor<Vec<u8>>,
+        consumed: usize,
+    }
+
+    impl Read for CountingReader {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            let read = self.inner.read(buf)?;
+            self.consumed += read;
+            Ok(read)
+        }
+    }
+
+    #[test]
+    fn stream_tail_keeps_only_the_last_bytes() {
+        let mut bytes = vec![b'A'; 699_999];
+        bytes.push(b'Z');
+        let total = bytes.len();
+        let mut reader = CountingReader {
+            inner: std::io::Cursor::new(bytes),
+            consumed: 0,
+        };
+        let tail = read_stream_tail(&mut reader, 200_000);
+        assert_eq!(reader.consumed, total, "the helper must drain to EOF");
+        assert_eq!(tail.len(), 200_000);
+        assert!(tail.ends_with('Z'));
+        assert!(tail[..tail.len() - 1].bytes().all(|byte| byte == b'A'));
+    }
+
+    #[test]
+    fn stream_tail_cuts_on_a_utf8_boundary() {
+        let mut bytes = vec![b'A'];
+        for _ in 0..70_000 {
+            bytes.extend_from_slice("中".as_bytes());
+        }
+        let tail = read_stream_tail(std::io::Cursor::new(bytes), 200_000);
+        assert!(tail.len() <= 200_000);
+        assert!(!tail.contains('\u{FFFD}'));
+        assert!(tail.chars().all(|character| character == '中'));
+    }
+
+    #[test]
+    fn stream_tail_keeps_a_short_stream_intact() {
+        let stream = "short 中文 tail";
+        assert_eq!(
+            read_stream_tail(std::io::Cursor::new(stream.as_bytes()), 200_000),
+            stream
+        );
     }
 
     fn wait_for_pid(path: &Path) -> u32 {

@@ -591,12 +591,8 @@ fn run_capture_blocking(
             .stderr(Stdio::piped()),
     )
     .map_err(|error| heron_agent::SessionFailure::confirmed(format!("无法启动 Agent: {error}")))?;
-    let read_pipe = |mut pipe: Box<dyn Read + Send>| {
-        thread::spawn(move || {
-            let mut bytes = Vec::new();
-            let _ = pipe.read_to_end(&mut bytes);
-            String::from_utf8_lossy(&bytes).to_string()
-        })
+    let read_pipe = |pipe: Box<dyn Read + Send>| {
+        thread::spawn(move || heron_agent::read_stream_tail(pipe, heron_agent::STREAM_TAIL_LIMIT))
     };
     let stdout_handle = child.take_stdout().map(|pipe| read_pipe(Box::new(pipe)));
     let stderr_handle = child.take_stderr().map(|pipe| read_pipe(Box::new(pipe)));
@@ -1098,12 +1094,8 @@ fn run_with_timeout(
             .stderr(Stdio::piped()),
     )
     .map_err(|error| format!("无法启动 Agent: {error}"))?;
-    let read_pipe = |mut pipe: Box<dyn Read + Send>| {
-        thread::spawn(move || {
-            let mut bytes = Vec::new();
-            let _ = pipe.read_to_end(&mut bytes);
-            String::from_utf8_lossy(&bytes).to_string()
-        })
+    let read_pipe = |pipe: Box<dyn Read + Send>| {
+        thread::spawn(move || heron_agent::read_stream_tail(pipe, heron_agent::STREAM_TAIL_LIMIT))
     };
     let stdout_handle = child.take_stdout().map(|pipe| read_pipe(Box::new(pipe)));
     let stderr_handle = child.take_stderr().map(|pipe| read_pipe(Box::new(pipe)));
@@ -1130,7 +1122,7 @@ fn run_with_timeout(
         .and_then(|handle| handle.join().ok())
         .unwrap_or_default();
     let trim = |value: String| {
-        const LIMIT: usize = 200_000;
+        const LIMIT: usize = heron_agent::STREAM_TAIL_LIMIT;
         if value.len() > LIMIT {
             let mut start = value.len() - LIMIT;
             while !value.is_char_boundary(start) {
