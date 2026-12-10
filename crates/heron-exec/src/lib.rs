@@ -630,10 +630,14 @@ fn read_result_text(reader: impl Read, metadata_len: u64) -> Result<String, Stri
     String::from_utf8(bytes).map_err(|error| format!("result.json is not valid UTF-8: {error}"))
 }
 
-pub fn read_events(output_dir: &Path, after: u64) -> Result<Vec<EventLine>, String> {
+/// Read stored events with an inclusive sequence lower bound.
+pub fn read_events(output_dir: &Path, from: u64) -> Result<Vec<EventLine>, String> {
     let path = output_dir.join("events.jsonl");
-    if !path.is_file() {
+    if !path.exists() {
         return Ok(Vec::new());
+    }
+    if !path.is_file() {
+        return Err("events.jsonl is not a file".to_string());
     }
     let metadata = fs::metadata(&path).map_err(|error| error.to_string())?;
     if metadata.len() > MAX_EVENTS_BYTES as u64 {
@@ -658,7 +662,7 @@ pub fn read_events(output_dir: &Path, after: u64) -> Result<Vec<EventLine>, Stri
     heron_domain::validate_event_sequence(&events)?;
     Ok(events
         .into_iter()
-        .filter(|event| event.seq > after)
+        .filter(|event| event.seq >= from)
         .collect())
 }
 
@@ -1560,11 +1564,12 @@ case \"$2\" in show-environment) exit 0;; show) printf 'LoadState=not-found\nAct
         assert_eq!(outcome.artifacts[0].sha256.len(), 64);
         assert_eq!(read_events(output.path(), u64::MAX).unwrap().len(), 0);
         let events = read_events(output.path(), 1).unwrap();
-        assert_eq!(events.len(), 1);
-        assert_eq!(events[0].seq, 2);
+        assert_eq!(events.len(), 2);
+        assert_eq!(events[0].seq, 1);
+        assert_eq!(events[1].seq, 2);
         let all = read_events(output.path(), 0).unwrap();
-        assert_eq!(all.len(), 2);
-        assert_eq!(all[0].seq, 1);
+        assert_eq!(all.len(), 3);
+        assert_eq!(all[0].seq, 0);
     }
 
     #[test]
@@ -1810,12 +1815,22 @@ case \"$2\" in show-environment) exit 0;; show) printf 'LoadState=not-found\nAct
             format!("{}{}{}", event_line(0), event_line(1), event_line(2)),
         )
         .unwrap();
-        assert_eq!(seqs(&read_events(output.path(), 0).unwrap()), vec![1, 2]);
-        assert_eq!(seqs(&read_events(output.path(), 1).unwrap()), vec![2]);
+        assert_eq!(seqs(&read_events(output.path(), 0).unwrap()), vec![0, 1, 2]);
+        assert_eq!(seqs(&read_events(output.path(), 1).unwrap()), vec![1, 2]);
         let mut tail = EventTail::new();
         let batch = tail.poll(output.path()).unwrap();
         assert!(batch.error.is_none());
         assert_eq!(seqs(&batch.events), vec![0, 1, 2]);
+    }
+
+    #[test]
+    fn read_events_distinguishes_missing_from_non_file() {
+        let missing = tempfile::tempdir().unwrap();
+        assert!(read_events(missing.path(), 0).unwrap().is_empty());
+        let non_file = tempfile::tempdir().unwrap();
+        fs::create_dir(non_file.path().join("events.jsonl")).unwrap();
+        let error = read_events(non_file.path(), 0).unwrap_err();
+        assert!(error.contains("not a file"), "{error}");
     }
 
     #[test]

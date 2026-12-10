@@ -52,6 +52,7 @@ export interface ExperimentEvent {
   type: string;
   progress: number | null;
   message: string | null;
+  synthetic?: boolean;
 }
 
 export interface ExperimentMetric {
@@ -113,7 +114,7 @@ export interface ProjectRunAdapter {
   getRun(runId: string): Promise<ExperimentRun>;
   listRuns(): Promise<ExperimentRun[]>;
   cancelRun(runId: string): Promise<void>;
-  getEvents(runId: string, after: number): Promise<ExperimentEvent[]>;
+  getEvents(runId: string, from: number): Promise<ExperimentEvent[]>;
   listArtifacts(runId: string): Promise<ExperimentArtifact[]>;
   getMetrics(runId: string): Promise<ExperimentMetric[]>;
   readLog(runId: string, stream: "stdout" | "stderr"): Promise<string>;
@@ -218,7 +219,7 @@ export function createProjectRunAdapter(
   const cancelRun = registry.cancelProjectRun as (runId: string) => Promise<unknown>;
   const getEvents = registry.getProjectRunEvents as (
     runId: string,
-    after: number,
+    from: number,
   ) => Promise<EventView_Serialize[]>;
   const listArtifacts = registry.listProjectRunArtifacts as (
     runId: string,
@@ -272,8 +273,8 @@ export function createProjectRunAdapter(
     async cancelRun(runId) {
       await cancelRun(runId);
     },
-    async getEvents(runId, after) {
-      return (await getEvents(runId, after)).map(toExperimentEvent);
+    async getEvents(runId, from) {
+      return (await getEvents(runId, from)).map(toExperimentEvent);
     },
     async listArtifacts(runId) {
       return (await listArtifacts(runId)).map(toExperimentArtifact);
@@ -376,6 +377,7 @@ function toExperimentEvent(view: EventView_Serialize): ExperimentEvent {
     type: view.event_type,
     progress: view.progress,
     message: view.message,
+    synthetic: view.synthetic,
   };
 }
 

@@ -17,6 +17,7 @@ function feed(
     validationStatus: null,
     message: null,
     events: [],
+    eventsEpoch: 0,
     stdout: "",
     stderr: "",
     artifacts: [],
@@ -139,6 +140,99 @@ test("maps the backend cancel spelling and failure message", () => {
   assert.equal(store.state.run?.error, "用户取消");
   assert.ok(
     store.state.logs.some((entry) => entry.text === "用户取消"),
+  );
+});
+
+test("drops mirrored event logs when the feed clears its events", () => {
+  const store = makeStore();
+  const cursor = createExperimentFeedCursor();
+  const state = feed({
+    status: "running",
+    runId: "run-4",
+    events: [
+      {
+        seq: 1,
+        ts: 1_000,
+        type: "progress",
+        progress: 0.5,
+        message: "start",
+      },
+    ],
+    stdout: "out\n",
+    updatedAt: 1_200,
+  });
+
+  applyExperimentFeed(store, state, cursor);
+  store.flushNow();
+  assert.deepEqual(
+    store.state.logs.map((entry) => [entry.source, entry.text]),
+    [
+      ["实验 · progress", "start"],
+      ["stdout", "out"],
+    ],
+  );
+
+  state.events = [];
+  state.eventsEpoch = 1;
+  state.updatedAt = 1_300;
+  applyExperimentFeed(store, state, cursor);
+  store.flushNow();
+  assert.deepEqual(
+    store.state.logs.map((entry) => [entry.source, entry.text]),
+    [["stdout", "out"]],
+  );
+
+  // The same sequence may be published again after the clear.
+  state.events = [
+    {
+      seq: 1,
+      ts: 1_400,
+      type: "progress",
+      progress: 1,
+      message: "start again",
+    },
+  ];
+  state.updatedAt = 1_400;
+  applyExperimentFeed(store, state, cursor);
+  store.flushNow();
+  assert.deepEqual(
+    store.state.logs.map((entry) => [entry.source, entry.text]),
+    [
+      ["stdout", "out"],
+      ["实验 · progress", "start again"],
+    ],
+  );
+});
+
+test("drops queued event logs when the feed clears before the drawer flushes", () => {
+  const store = makeStore();
+  const cursor = createExperimentFeedCursor();
+  const state = feed({
+    status: "running",
+    runId: "run-5",
+    events: [
+      {
+        seq: 2,
+        ts: 1_000,
+        type: "progress",
+        progress: 0.5,
+        message: "queued-start",
+      },
+    ],
+    stdout: "out\n",
+    updatedAt: 1_200,
+  });
+
+  applyExperimentFeed(store, state, cursor);
+  state.events = [];
+  state.eventsEpoch = 1;
+  state.updatedAt = 1_300;
+  applyExperimentFeed(store, state, cursor);
+  store.flushNow();
+
+  assert.deepEqual(
+    store.state.logs.map((entry) => [entry.source, entry.text]),
+    [["stdout", "out"]],
   );
 });
 

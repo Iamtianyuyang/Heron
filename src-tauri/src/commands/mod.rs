@@ -225,9 +225,9 @@ pub fn cancel_run(state: tauri::State<'_, AppState>, run_id: String) -> CommandR
 pub fn get_run_events(
     state: tauri::State<'_, AppState>,
     run_id: String,
-    after: u32,
+    from: u32,
 ) -> CommandResult<Vec<EventView>> {
-    cmd(runs::events(&state, &run_id, after as u64))
+    cmd(runs::events(&state, &run_id, from as u64))
 }
 
 #[tauri::command]
@@ -351,9 +351,9 @@ pub fn cancel_project_run(state: tauri::State<'_, AppState>, run_id: String) -> 
 pub fn get_project_run_events(
     state: tauri::State<'_, AppState>,
     run_id: String,
-    after: u32,
+    from: u32,
 ) -> CommandResult<Vec<EventView>> {
-    cmd(project_runs::events(&state, &run_id, after as u64))
+    cmd(project_runs::events(&state, &run_id, from as u64))
 }
 
 #[tauri::command]

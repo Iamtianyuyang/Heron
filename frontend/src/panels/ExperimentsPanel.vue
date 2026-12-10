@@ -616,14 +616,41 @@ function inputValue(parameter: ExperimentParameter): string {
                   <pre class="exp-pre">{{ prettyJson(state.run.environmentJson) }}</pre>
                 </details>
 
-                <div v-if="state.metrics.length > 0" class="exp-subsection">
+                <div class="exp-detail-state">
+                  <p v-if="state.detailLoading" class="exp-muted" role="status">
+                    正在读取运行详情…
+                  </p>
+                  <button
+                    class="secondary-button is-small"
+                    type="button"
+                    :disabled="state.detailLoading"
+                    @click="experiments.retryDetails"
+                  >
+                    {{ state.detailLoading ? "读取中…" : "重新读取详情" }}
+                  </button>
+                </div>
+
+                <div class="exp-subsection">
                   <h3>指标</h3>
-                  <ExperimentMetrics :metrics="state.metrics" />
+                  <p v-if="state.detailLoading" class="exp-muted">正在读取指标…</p>
+                  <p v-else-if="state.detailErrors.metrics" class="panel-error" role="alert">
+                    指标读取失败：{{ state.detailErrors.metrics }}
+                  </p>
+                  <p v-else-if="state.metrics.length === 0" class="exp-muted">
+                    本次运行没有登记指标。
+                  </p>
+                  <ExperimentMetrics v-else :metrics="state.metrics" />
                 </div>
 
                 <div class="exp-subsection">
                   <h3>产物</h3>
-                  <p v-if="state.artifacts.length === 0" class="exp-muted">
+                  <p v-if="state.detailLoading && state.artifacts.length === 0" class="exp-muted">
+                    正在读取产物…
+                  </p>
+                  <p v-else-if="state.detailErrors.artifacts" class="panel-error" role="alert">
+                    产物读取失败：{{ state.detailErrors.artifacts }}
+                  </p>
+                  <p v-else-if="state.artifacts.length === 0" class="exp-muted">
                     本次运行没有登记产物。
                   </p>
                   <ul v-else class="exp-artifacts">
@@ -682,7 +709,13 @@ function inputValue(parameter: ExperimentParameter): string {
 
                 <div class="exp-subsection">
                   <h3>事件</h3>
-                  <p v-if="state.events.length === 0" class="exp-muted">
+                  <p v-if="state.detailLoading && state.events.length === 0" class="exp-muted">
+                    正在读取事件…
+                  </p>
+                  <p v-else-if="state.detailErrors.events" class="panel-error" role="alert">
+                    事件读取失败：{{ state.detailErrors.events }}
+                  </p>
+                  <p v-else-if="state.events.length === 0" class="exp-muted">
                     没有进度或消息事件。
                   </p>
                   <ul v-else class="exp-events">
@@ -701,9 +734,18 @@ function inputValue(parameter: ExperimentParameter): string {
 
                 <details class="exp-details">
                   <summary>stdout / stderr</summary>
+                  <p v-if="state.detailLoading && !state.stdout && !state.stderr" class="exp-muted">
+                    正在读取日志…
+                  </p>
+                  <p v-if="state.detailErrors.stdout" class="panel-error" role="alert">
+                    stdout 读取失败：{{ state.detailErrors.stdout }}
+                  </p>
                   <pre v-if="state.stdout" class="exp-pre">{{ state.stdout }}</pre>
+                  <p v-if="state.detailErrors.stderr" class="panel-error" role="alert">
+                    stderr 读取失败：{{ state.detailErrors.stderr }}
+                  </p>
                   <pre v-if="state.stderr" class="exp-pre is-stderr">{{ state.stderr }}</pre>
-                  <p v-if="!state.stdout && !state.stderr" class="exp-muted">
+                  <p v-if="!state.detailLoading && !state.detailErrors.stdout && !state.detailErrors.stderr && !state.stdout && !state.stderr" class="exp-muted">
                     没有读取到日志。
                   </p>
                 </details>
@@ -1126,6 +1168,18 @@ function inputValue(parameter: ExperimentParameter): string {
 .exp-history-meta {
   color: var(--muted);
   font-size: 10px;
+}
+
+.exp-detail-state {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 10px 0;
+}
+
+.exp-detail-state .exp-muted {
+  margin: 0;
+  flex: 1;
 }
 
 .exp-run-detail {

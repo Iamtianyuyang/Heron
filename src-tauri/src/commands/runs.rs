@@ -306,6 +306,7 @@ fn tail_error_event(seq: u32, message: String) -> EventView {
         event_type: "error".to_string(),
         progress: None,
         message: Some(format!("读取运行事件失败：{message}")),
+        synthetic: true,
     }
 }
 
@@ -322,6 +323,7 @@ pub(crate) fn event_view(event: heron_domain::protocol::EventLine) -> EventView 
         .to_string(),
         progress: event.progress,
         message: event.message,
+        synthetic: false,
     }
 }
 
@@ -630,11 +632,12 @@ pub struct EventView {
     pub event_type: String,
     pub progress: Option<f64>,
     pub message: Option<String>,
+    pub synthetic: bool,
 }
 
-pub fn events(state: &AppState, run_id: &str, after: u64) -> Result<Vec<EventView>, String> {
+pub fn events(state: &AppState, run_id: &str, from: u64) -> Result<Vec<EventView>, String> {
     let run = plugin_run(state, run_id)?;
-    heron_exec::read_events(&std::path::PathBuf::from(run.run_dir), after)
+    heron_exec::read_events(&std::path::PathBuf::from(run.run_dir), from)
         .map(|events| events.into_iter().map(event_view).collect())
 }
 
@@ -1372,7 +1375,7 @@ validation:
         let artifacts = artifacts(&state, &view.id).unwrap();
         assert_eq!(artifacts.len(), 1);
         assert_eq!(artifacts[0].sha256.len(), 64);
-        assert_eq!(events(&state, &view.id, 0).unwrap().len(), 2);
+        assert_eq!(events(&state, &view.id, 0).unwrap().len(), 3);
         let runs = list(&state, Some("test.exec")).unwrap();
         assert_eq!(runs.len(), 1);
         let provenance = std::fs::read_to_string(
