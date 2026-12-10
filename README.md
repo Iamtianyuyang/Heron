@@ -64,7 +64,7 @@ Heron 把这件事变成项目的一部分：
 
 ## 快速开始
 
-依赖：Rust 1.100.1+、Node.js 22+（已在 22.17.1 验证）、Python（带 NumPy/Matplotlib，实验用）、Go（构建网络 sidecar 时需要）。Windows 需要 WebView2 运行时；Linux 需要 WebKitGTK 4.1（`libwebkit2gtk-4.1-0`）与中文字体（如 `fonts-noto-cjk`），缺字体时界面的中文会显示成方框。Linux 的项目实验还要求可用的 `systemd --user` 会话（`systemctl --user`/`systemd-run`）；没有时实验会明确报错而不是假装启动。
+依赖：Rust 1.100.1+、Node.js 24+（CI 固定 24.22.3）、Python（带 NumPy/Matplotlib，实验用）、Go（构建网络 sidecar 时需要）。Windows 需要 WebView2 运行时；Linux 需要 WebKitGTK 4.1（`libwebkit2gtk-4.1-0`）与中文字体（如 `fonts-noto-cjk`），缺字体时界面的中文会显示成方框。Linux 的项目实验还要求可用的 `systemd --user` 会话（`systemctl --user`/`systemd-run`）；没有时实验会明确报错而不是假装启动。
 
 ```bash
 npm install
@@ -77,7 +77,7 @@ npm run tauri dev      # 启动桌面应用（Vite + Rust）
 
 ## 构建安装包
 
-需要先按要求装好 Rust 1.100.1、Node.js 22+ 和 Go。Windows 与 Linux 的安装包分别构建：
+需要先按要求装好 Rust 1.100.1、Node.js 24+ 和 Go。Windows 与 Linux 的安装包分别构建：
 
 ```bash
 npm ci
@@ -99,6 +99,8 @@ cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 ```
+
+真实窗口 E2E 是手动检查，不是 CI 任务：先以 WebView2 远程调试端口启动桌面应用，再设置 `CDP_URL` 运行 `npm run test:e2e`，步骤见 [tests/e2e/README.md](tests/e2e/README.md)。
 
 每个可见功能都要在真实桌面窗口里验证过才进入发布。0.0.64 的 Windows NSIS 已隔离安装并核对 `0.0.64` 版本与 `heron-network.exe`；机器上同时运行着其他 Heron 实例，安装目录程序会因单实例锁立即退出，因此界面验收使用同一提交、仅更改应用 identifier 的 release 构建：真实 ACP fixture 返回未应用的 Diff，点击「应用修改」后已有文件精确写入 `a = 2`，新文件出现在项目树和编辑器且没有继承上一张卡片的红线，外部改写 `a = 9` 后冲突保留磁盘内容，页面无异常。Linux 的 deb 与 AppImage 均已启动并显示中文界面；本次没有在 Linux 上完成 ACP 应用验收。0.0.63 的 Windows NSIS 已安装并核对 sidecar；独立构建中代码选区菜单可用，「复制代码与位置」写入 `code/ddpm.py:L8-L8`，DDPM 20 步实验成功（`project-1796158919785-7580`，验证通过、4 项产物）。Linux 上 deb 安装后 20 步实验成功（`project-1796159092659-2273`，验证通过、4 项产物），AppImage 解包后也完成了 20 步实验（`project-1796159170789-2718`，验证通过、4 项产物）。Windows MSI 已构建并核对内容，但未做提权安装；AppImage 未验证 FUSE 挂载路径。0.0.62 及更早版本的发布证据仍然保留。取消运行后的进程树清理由 Windows Job Object 与 Linux systemd scope 的自动化测试覆盖。
 
