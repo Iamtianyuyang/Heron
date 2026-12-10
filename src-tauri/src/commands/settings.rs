@@ -140,6 +140,15 @@ pub fn check_python_env(
     plugins_root: &std::path::Path,
     plugin_id: &str,
 ) -> Result<EnvCheck, String> {
+    check_python_env_with_timeout(python, plugins_root, plugin_id, PYTHON_CHECK_TIMEOUT)
+}
+
+fn check_python_env_with_timeout(
+    python: Option<&std::path::Path>,
+    plugins_root: &std::path::Path,
+    plugin_id: &str,
+    timeout: Duration,
+) -> Result<EnvCheck, String> {
     let python = python.ok_or_else(|| "请先在设置中配置 Python 解释器".to_string())?;
     let report = discover(plugins_root)?;
     let plugin = report
@@ -151,21 +160,31 @@ pub fn check_python_env(
         Runner::Python { dependencies, .. } => dependencies.clone(),
         Runner::Executable { .. } => Vec::new(),
     };
-    let python_version = run_python(python, "import sys; print(sys.version.split()[0])", &[])
-        .ok()
-        .map(|value| value.trim().to_string());
-    let missing = dependencies
-        .iter()
-        .filter(|dependency| {
-            run_python(
-                python,
-                "import importlib.util, sys; raise SystemExit(0 if importlib.util.find_spec(sys.argv[1]) else 1)",
-                &[dependency],
-            )
-            .is_err()
-        })
-        .cloned()
-        .collect();
+    let python_version = match run_python_with_timeout(
+        python,
+        "import sys; print(sys.version.split()[0])",
+        &[],
+        timeout,
+    ) {
+        Ok(value) => Some(value.trim().to_string()),
+        // A hanging interpreter must fail the check by name, not look like a
+        // missing version or a missing dependency.
+        Err(error) if is_python_timeout(&error) => return Err(error),
+        Err(_) => None,
+    };
+    let mut missing = Vec::new();
+    for dependency in &dependencies {
+        match run_python_with_timeout(
+            python,
+            "import importlib.util, sys; raise SystemExit(0 if importlib.util.find_spec(sys.argv[1]) else 1)",
+            &[dependency],
+            timeout,
+        ) {
+            Ok(_) => {}
+            Err(error) if is_python_timeout(&error) => return Err(error),
+            Err(_) => missing.push(dependency.clone()),
+        }
+    }
     Ok(EnvCheck {
         python: python.display().to_string(),
         python_version,
@@ -174,8 +193,14 @@ pub fn check_python_env(
     })
 }
 
-fn run_python(python: &std::path::Path, code: &str, args: &[&str]) -> Result<String, String> {
-    run_python_with_timeout(python, code, args, PYTHON_CHECK_TIMEOUT)
+const PYTHON_TIMEOUT_PREFIX: &str = "Python 环境检查超时（";
+
+fn python_timeout_message(timeout: Duration) -> String {
+    format!("{PYTHON_TIMEOUT_PREFIX}{} 秒）", timeout.as_secs().max(1))
+}
+
+fn is_python_timeout(error: &str) -> bool {
+    error.starts_with(PYTHON_TIMEOUT_PREFIX)
 }
 
 fn run_python_with_timeout(
@@ -222,7 +247,7 @@ fn run_python_with_timeout(
                 // return the timeout error; a reader still blocked on an
                 // inherited pipe detaches when the pipe finally closes.
                 let _ = collect_tails(&receiver, PYTHON_READER_GRACE);
-                return Err(format!("Python 环境检查超时（{} 秒）", timeout.as_secs()));
+                return Err(python_timeout_message(timeout));
             }
             Err(error) => {
                 let _ = child.kill();
@@ -290,6 +315,10 @@ mod tests {
     use std::path::{Path, PathBuf};
     use std::time::Instant;
 
+    fn run_python(python: &Path, code: &str, args: &[&str]) -> Result<String, String> {
+        run_python_with_timeout(python, code, args, PYTHON_CHECK_TIMEOUT)
+    }
+
     fn python() -> PathBuf {
         let output = Command::new("uv")
             .args(["python", "find"])
@@ -327,6 +356,115 @@ runner:
 
     fn write_plugin(root: &Path, dependencies: &[&str]) {
         write_plugin_named(root, "demo", "test.demo", dependencies);
+    }
+
+    #[cfg(windows)]
+    fn venv_python(venv: &Path) -> PathBuf {
+        venv.join("Scripts").join("python.exe")
+    }
+
+    #[cfg(unix)]
+    fn venv_python(venv: &Path) -> PathBuf {
+        venv.join("bin").join("python")
+    }
+
+    /// Build an interpreter that hangs at startup. A virtual environment gives
+    /// a real `python` executable whose `sitecustomize` sleeps far past any
+    /// probe deadline, so the direct child is the process under test.
+    fn hanging_python(root: &Path) -> (PathBuf, PathBuf) {
+        let venv = root.join("hanging-python");
+        let status = Command::new(python())
+            .args(["-m", "venv", "--without-pip"])
+            .arg(&venv)
+            .status()
+            .expect("failed to create the hanging interpreter");
+        assert!(status.success(), "python -m venv failed");
+        let fake = venv_python(&venv);
+        let site = Command::new(&fake)
+            .args([
+                "-c",
+                "import sys; print(next(p for p in sys.path if p.endswith('site-packages')))",
+            ])
+            .output()
+            .expect("failed to locate the fake interpreter's site-packages");
+        assert!(site.status.success());
+        let site = PathBuf::from(String::from_utf8(site.stdout).unwrap().trim());
+        std::fs::create_dir_all(&site).unwrap();
+        let pid_path = site.join("started.pid");
+        std::fs::write(
+            site.join("sitecustomize.py"),
+            "import os, pathlib, time\npathlib.Path(__file__).with_name('started.pid').write_text(str(os.getpid()))\ntime.sleep(60)\n",
+        )
+        .unwrap();
+        (fake, pid_path)
+    }
+
+    fn process_is_running(pid: u32) -> bool {
+        #[cfg(windows)]
+        {
+            let output = Command::new("tasklist")
+                .args(["/FI", &format!("PID eq {pid}"), "/NH", "/FO", "CSV"])
+                .output()
+                .expect("tasklist failed");
+            String::from_utf8_lossy(&output.stdout).contains(&format!("\"{pid}\""))
+        }
+        #[cfg(unix)]
+        {
+            let status = Command::new("kill").args(["-0", &pid.to_string()]).status();
+            status.map(|status| status.success()).unwrap_or(false)
+        }
+    }
+
+    #[test]
+    fn check_python_env_times_out_and_stops_the_interpreter() {
+        let temp = tempfile::tempdir().unwrap();
+        let plugins = temp.path().join("plugins");
+        write_plugin(&plugins, &["sys"]);
+        let (fake, pid_path) = hanging_python(temp.path());
+        let started = Instant::now();
+        let error = check_python_env_with_timeout(
+            Some(&fake),
+            &plugins,
+            "test.demo",
+            Duration::from_secs(1),
+        )
+        .unwrap_err();
+        let elapsed = started.elapsed();
+
+        assert_eq!(error, "Python 环境检查超时（1 秒）");
+        assert!(
+            elapsed < Duration::from_secs(1) + PYTHON_READER_GRACE + Duration::from_secs(3),
+            "waited {elapsed:?} for a hanging interpreter"
+        );
+        let pid: u32 = std::fs::read_to_string(&pid_path)
+            .expect("the fake interpreter did not start")
+            .trim()
+            .parse()
+            .expect("the fake interpreter reported an invalid pid");
+        assert!(
+            !process_is_running(pid),
+            "the timed-out interpreter {pid} is still running"
+        );
+    }
+
+    #[test]
+    fn check_python_env_rejects_an_over_long_dependency_list() {
+        let temp = tempfile::tempdir().unwrap();
+        let plugins = temp.path().join("plugins");
+        let dependencies: Vec<String> = (0..257).map(|index| format!("dep{index}")).collect();
+        let dependencies: Vec<&str> = dependencies.iter().map(String::as_str).collect();
+        write_plugin(&plugins, &dependencies);
+        let state = AppState::new(temp.path().join("data"), plugins, Some(python())).unwrap();
+
+        let error = check_python_env(
+            state.python_path().as_deref(),
+            &state.plugins_root,
+            "test.demo",
+        )
+        .unwrap_err();
+        assert_eq!(error, "plugin `test.demo` is not registered");
+        let report = discover(&state.plugins_root).unwrap();
+        assert!(report.errors[0].message.contains("at most 256 entries"));
     }
 
     #[test]
