@@ -11,6 +11,10 @@ use heron_store::Database;
 use serde::{Deserialize, Serialize};
 
 const RECENT_PROJECT_LIMIT: usize = 10;
+const MAX_AGENT_ARGS: usize = 64;
+const MAX_AGENT_ARG_CHARS: usize = 4096;
+const MAX_AGENT_CONFIG_SELECTIONS: usize = 32;
+const CONFIG_CORRUPT_PREFIX: &str = "config.json.corrupt-";
 const PROJECT_LOCK_FILE: &str = ".heron.lock";
 const RUN_MARKER_DIR: &str = "run-markers";
 
@@ -421,6 +425,101 @@ pub(crate) struct CatalogProbe {
     retained: Option<Containment>,
 }
 
+struct LoadedConfig {
+    config: StoredConfig,
+    warning: Option<String>,
+}
+
+/// Read `config.json` without treating a corrupt file as absent. A readable
+/// file that parses is returned as-is. A file that exists but does not parse
+/// is renamed to `config.json.corrupt-<unix-seconds>` (numbered if needed) and
+/// the caller starts from defaults with a warning. A failed rename leaves the
+/// corrupt file in place; it is never deleted without a backup.
+fn load_stored_config(path: &Path) -> LoadedConfig {
+    let text = match fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return LoadedConfig {
+                config: StoredConfig::default(),
+                warning: None,
+            };
+        }
+        Err(error) => {
+            return LoadedConfig {
+                config: StoredConfig::default(),
+                warning: Some(format!(
+                    "无法读取设置文件 {}: {error}；使用默认设置",
+                    display_path(path)
+                )),
+            };
+        }
+    };
+    match serde_json::from_str(&text) {
+        Ok(config) => LoadedConfig {
+            config,
+            warning: None,
+        },
+        Err(error) => {
+            let warning = match backup_corrupt_config(path) {
+                Ok(backup) => format!(
+                    "设置文件 {} 已损坏，已备份到 {}；使用默认设置: {error}",
+                    display_path(path),
+                    display_path(&backup)
+                ),
+                Err(backup_error) => format!(
+                    "设置文件 {} 已损坏且无法备份（{backup_error}）；使用默认设置: {error}",
+                    display_path(path)
+                ),
+            };
+            LoadedConfig {
+                config: StoredConfig::default(),
+                warning: Some(warning),
+            }
+        }
+    }
+}
+
+fn backup_corrupt_config(path: &Path) -> Result<PathBuf, String> {
+    let seconds = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_secs())
+        .unwrap_or(0);
+    for attempt in 0..1000u32 {
+        let name = if attempt == 0 {
+            format!("{CONFIG_CORRUPT_PREFIX}{seconds}")
+        } else {
+            format!("{CONFIG_CORRUPT_PREFIX}{seconds}-{attempt}")
+        };
+        let candidate = path.with_file_name(name);
+        if candidate.exists() {
+            continue;
+        }
+        return fs::rename(path, &candidate)
+            .map(|()| candidate)
+            .map_err(|error| error.to_string());
+    }
+    Err("无法选择备份文件名".to_string())
+}
+
+/// Replace `config.json` atomically: write the new contents to a temporary
+/// file in the same directory, flush it, then rename it over the old file. A
+/// failure at any step leaves the previous file untouched.
+fn persist_config(path: &Path, contents: &[u8]) -> Result<(), String> {
+    let parent = path
+        .parent()
+        .ok_or_else(|| "设置文件缺少数据目录".to_string())?;
+    let mut temp = tempfile::NamedTempFile::new_in(parent)
+        .map_err(|error| format!("无法创建设置临时文件: {error}"))?;
+    temp.write_all(contents)
+        .map_err(|error| format!("无法写入设置临时文件: {error}"))?;
+    temp.as_file()
+        .sync_all()
+        .map_err(|error| format!("无法同步设置临时文件: {error}"))?;
+    temp.persist(path)
+        .map_err(|error| format!("无法保存设置文件: {}", error.error))?;
+    Ok(())
+}
+
 pub struct AppState {
     pub data_dir: PathBuf,
     pub plugins_root: PathBuf,
@@ -456,10 +555,11 @@ impl AppState {
         std::fs::create_dir_all(&data_dir).map_err(|error| error.to_string())?;
         std::fs::create_dir_all(&plugins_root).map_err(|error| error.to_string())?;
         let config_path = data_dir.join("config.json");
-        let mut config = std::fs::read_to_string(&config_path)
-            .ok()
-            .and_then(|text| serde_json::from_str::<StoredConfig>(&text).ok())
-            .unwrap_or_default();
+        let loaded = load_stored_config(&config_path);
+        if let Some(warning) = loaded.warning {
+            eprintln!("{}", warning);
+        }
+        let mut config = loaded.config;
         config.python = match config.python.take() {
             Some(value) => Some(PathBuf::from(value)),
             None => python,
@@ -1105,6 +1205,17 @@ impl AppState {
             .map(|arg| arg.trim().to_string())
             .filter(|arg| !arg.is_empty())
             .collect();
+        if args.len() > MAX_AGENT_ARGS {
+            return Err(format!("Agent 启动参数最多 {MAX_AGENT_ARGS} 个"));
+        }
+        if args
+            .iter()
+            .any(|arg| arg.chars().count() > MAX_AGENT_ARG_CHARS)
+        {
+            return Err(format!(
+                "单个 Agent 启动参数最多 {MAX_AGENT_ARG_CHARS} 个字符"
+            ));
+        }
         let model = normalize_setting_value(model, 200, "Agent 模型名称无效")?;
         let reasoning = normalize_setting_value(reasoning, 64, "思考强度取值无效")?;
         if reasoning.is_some() {
@@ -1126,7 +1237,7 @@ impl AppState {
                 }
             }
         }
-        let mut configs = Vec::new();
+        let mut configs: Vec<heron_agent::SessionConfigSelection> = Vec::new();
         for selection in config {
             let option_id = selection.option_id.trim().to_string();
             let value = selection.value.trim().to_string();
@@ -1140,6 +1251,13 @@ impl AppState {
             }
             if definition.stream != heron_agent::StreamFormat::Acp {
                 return Err(format!("{} 不支持 ACP 会话配置项", definition.name));
+            }
+            if !configs
+                .iter()
+                .any(|existing| existing.option_id == option_id)
+                && configs.len() >= MAX_AGENT_CONFIG_SELECTIONS
+            {
+                return Err(format!("会话配置项最多 {MAX_AGENT_CONFIG_SELECTIONS} 个"));
             }
             configs.retain(|existing: &heron_agent::SessionConfigSelection| {
                 existing.option_id != option_id
@@ -1203,11 +1321,8 @@ impl AppState {
             .map_err(|_| "settings lock poisoned".to_string())?;
         let mut next = guard.clone();
         update(&mut next);
-        std::fs::write(
-            &self.config_path,
-            serde_json::to_vec_pretty(&next).map_err(|error| error.to_string())?,
-        )
-        .map_err(|error| error.to_string())?;
+        let contents = serde_json::to_vec_pretty(&next).map_err(|error| error.to_string())?;
+        persist_config(&self.config_path, &contents)?;
         *guard = next;
         Ok(())
     }
@@ -1233,6 +1348,21 @@ mod tests {
         let project = temp.join(name);
         fs::create_dir_all(&project).unwrap();
         project
+    }
+
+    fn entries_with_prefix(dir: &Path, prefix: &str) -> Vec<PathBuf> {
+        let mut entries: Vec<PathBuf> = fs::read_dir(dir)
+            .unwrap()
+            .filter_map(|entry| entry.ok())
+            .map(|entry| entry.path())
+            .filter(|path| {
+                path.file_name()
+                    .map(|name| name.to_string_lossy().starts_with(prefix))
+                    .unwrap_or(false)
+            })
+            .collect();
+        entries.sort();
+        entries
     }
 
     /// A portable child that stays alive until its containment is terminated.
@@ -1742,6 +1872,205 @@ mod tests {
         assert_eq!(state.agent_runtime(), "pi");
         assert_eq!(state.agent_model().as_deref(), Some("test-model"));
         assert_eq!(state.agent_permission(), "auto");
+    }
+
+    #[test]
+    fn corrupt_config_is_backed_up_and_the_app_starts_with_defaults() {
+        let temp = tempfile::tempdir().unwrap();
+        let data = temp.path().join("data");
+        fs::create_dir_all(&data).unwrap();
+        let config_path = data.join("config.json");
+        let corrupt = b"{ this is not json".to_vec();
+        fs::write(&config_path, &corrupt).unwrap();
+
+        let state = open_state(&data);
+        assert!(state.agent_settings("acp").args.is_empty());
+        assert_eq!(state.agent_permission(), "ask");
+        assert!(!config_path.exists());
+
+        let backups = entries_with_prefix(&data, CONFIG_CORRUPT_PREFIX);
+        assert_eq!(backups.len(), 1, "{backups:?}");
+        assert_eq!(fs::read(&backups[0]).unwrap(), corrupt);
+    }
+
+    #[test]
+    fn corrupt_config_load_returns_a_warning_naming_the_backup() {
+        let temp = tempfile::tempdir().unwrap();
+        let data = temp.path().join("data");
+        fs::create_dir_all(&data).unwrap();
+        let config_path = data.join("config.json");
+        fs::write(&config_path, b"not json").unwrap();
+
+        let loaded = load_stored_config(&config_path);
+        let warning = loaded
+            .warning
+            .expect("a corrupt config must produce a warning");
+        assert!(warning.contains(CONFIG_CORRUPT_PREFIX), "{warning}");
+        assert!(loaded.config.recent_projects.is_empty());
+        assert!(!config_path.exists());
+        assert_eq!(entries_with_prefix(&data, CONFIG_CORRUPT_PREFIX).len(), 1);
+    }
+
+    #[test]
+    fn config_save_is_atomic_and_round_trips() {
+        let temp = tempfile::tempdir().unwrap();
+        let data = temp.path().join("data");
+        let state = open_state(&data);
+        state.set_agent_permission("auto".to_string()).unwrap();
+        state
+            .set_agent_settings(
+                "acp".to_string(),
+                None,
+                vec!["--flag".to_string(), "value".to_string()],
+                Some("test-model".to_string()),
+                None,
+                vec![heron_agent::SessionConfigSelection {
+                    option_id: "thought_level".to_string(),
+                    value: "high".to_string(),
+                }],
+            )
+            .unwrap();
+        assert!(
+            entries_with_prefix(&data, ".tmp").is_empty(),
+            "a successful save must not leave a temporary file"
+        );
+
+        let state = open_state(&data);
+        assert_eq!(state.agent_permission(), "auto");
+        let settings = state.agent_settings("acp");
+        assert_eq!(
+            settings.args,
+            vec!["--flag".to_string(), "value".to_string()]
+        );
+        assert_eq!(settings.model.as_deref(), Some("test-model"));
+        assert_eq!(settings.config.len(), 1);
+        assert_eq!(settings.config[0].option_id, "thought_level");
+    }
+
+    #[test]
+    fn a_failed_config_write_leaves_the_previous_file_readable() {
+        let temp = tempfile::tempdir().unwrap();
+        let data = temp.path().join("data");
+        let mut state = open_state(&data);
+        state.set_agent_permission("readonly".to_string()).unwrap();
+        let config_path = state.config_path.clone();
+        let before = fs::read(&config_path).unwrap();
+
+        // The missing directory makes creating the temporary file fail before
+        // any rename; the real file must stay untouched and the in-memory
+        // state must not change.
+        state.config_path = temp.path().join("missing").join("config.json");
+        let error = state.set_agent_permission("auto".to_string()).unwrap_err();
+        assert!(!error.is_empty());
+        assert_eq!(state.agent_permission(), "readonly");
+        assert_eq!(fs::read(&config_path).unwrap(), before);
+        assert!(entries_with_prefix(&data, ".tmp").is_empty());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_failed_config_rename_leaves_the_previous_file_readable() {
+        use std::os::windows::fs::OpenOptionsExt;
+
+        const FILE_SHARE_READ: u32 = 0x0000_0001;
+        let temp = tempfile::tempdir().unwrap();
+        let data = temp.path().join("data");
+        let state = open_state(&data);
+        state.set_agent_permission("readonly".to_string()).unwrap();
+        let config_path = state.config_path.clone();
+        let before = fs::read(&config_path).unwrap();
+
+        // Deny delete sharing so the final rename cannot replace the file,
+        // while leaving it readable to this process.
+        let held = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(FILE_SHARE_READ)
+            .open(&config_path)
+            .unwrap();
+        let error = state.set_agent_permission("auto".to_string()).unwrap_err();
+        assert!(!error.is_empty());
+        assert_eq!(state.agent_permission(), "readonly");
+        drop(held);
+
+        assert_eq!(fs::read(&config_path).unwrap(), before);
+        let config: StoredConfig = serde_json::from_slice(&before).unwrap();
+        assert_eq!(config.agent_permission.as_deref(), Some("readonly"));
+        assert!(
+            entries_with_prefix(&data, ".tmp").is_empty(),
+            "a failed rename must clean up its temporary file"
+        );
+    }
+
+    #[test]
+    fn rejects_agent_settings_above_the_limits() {
+        let temp = tempfile::tempdir().unwrap();
+        let state = open_state(&temp.path().join("data"));
+
+        let args = vec!["--flag".to_string(); MAX_AGENT_ARGS + 1];
+        let error = state
+            .set_agent_settings("acp".to_string(), None, args, None, None, Vec::new())
+            .unwrap_err();
+        assert!(error.contains(&MAX_AGENT_ARGS.to_string()), "{error}");
+
+        let long_arg = "x".repeat(MAX_AGENT_ARG_CHARS + 1);
+        let error = state
+            .set_agent_settings(
+                "acp".to_string(),
+                None,
+                vec![long_arg],
+                None,
+                None,
+                Vec::new(),
+            )
+            .unwrap_err();
+        assert!(error.contains(&MAX_AGENT_ARG_CHARS.to_string()), "{error}");
+
+        let selections = (0..=MAX_AGENT_CONFIG_SELECTIONS)
+            .map(|index| heron_agent::SessionConfigSelection {
+                option_id: format!("option_{index}"),
+                value: "value".to_string(),
+            })
+            .collect();
+        let error = state
+            .set_agent_settings("acp".to_string(), None, Vec::new(), None, None, selections)
+            .unwrap_err();
+        assert!(
+            error.contains(&MAX_AGENT_CONFIG_SELECTIONS.to_string()),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn accepts_agent_settings_at_the_limits() {
+        let temp = tempfile::tempdir().unwrap();
+        let state = open_state(&temp.path().join("data"));
+        let args = (0..MAX_AGENT_ARGS)
+            .map(|index| format!("--arg-{index}"))
+            .collect();
+        let selections = (0..MAX_AGENT_CONFIG_SELECTIONS)
+            .map(|index| heron_agent::SessionConfigSelection {
+                option_id: format!("option_{index}"),
+                value: "value".to_string(),
+            })
+            .collect();
+        state
+            .set_agent_settings("acp".to_string(), None, args, None, None, selections)
+            .unwrap();
+        let settings = state.agent_settings("acp");
+        assert_eq!(settings.args.len(), MAX_AGENT_ARGS);
+        assert_eq!(settings.config.len(), MAX_AGENT_CONFIG_SELECTIONS);
+
+        let long_arg = "x".repeat(MAX_AGENT_ARG_CHARS);
+        state
+            .set_agent_settings(
+                "acp".to_string(),
+                None,
+                vec![long_arg],
+                None,
+                None,
+                Vec::new(),
+            )
+            .unwrap();
     }
 
     #[test]
