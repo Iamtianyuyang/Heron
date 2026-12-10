@@ -34,9 +34,10 @@ const CAPTURE_LIMIT: u64 = 8 * 1024 * 1024;
 /// otherwise force an unbounded allocation and a second copy during chunked
 /// decoding. 8 MiB matches `CAPTURE_LIMIT` and the network sidecar's body cap.
 const RESPONSE_LIMIT: u64 = 8 * 1024 * 1024;
-/// Longest diagnostic text Heron forwards from a capture. Longer text keeps
-/// only its tail, so a captured stream cannot push a multi-megabyte message
-/// through Tauri IPC into the settings dialog.
+/// Longest diagnostic text Heron forwards from a capture or an Engram HTTP
+/// error. Longer text keeps only a bounded piece, so neither a captured stream
+/// nor a server error body can push a multi-megabyte message through Tauri IPC
+/// into the settings dialog.
 const DISPLAY_TAIL: usize = 2000;
 const POLL_INTERVAL: Duration = Duration::from_millis(25);
 
@@ -329,6 +330,19 @@ fn clipped(text: &str, limit: usize) -> String {
     format!("…{tail}")
 }
 
+/// Clip display-only text to its first `limit` characters plus a trailing
+/// ellipsis. `clipped` keeps a capture's tail; an HTTP error body reads from
+/// the start, and clipping by `chars` keeps the cut on a UTF-8 boundary.
+fn clip_text(text: &str, limit: usize) -> String {
+    let text = text.trim();
+    if text.chars().count() <= limit {
+        return text.to_string();
+    }
+    let mut clipped: String = text.chars().take(limit).collect();
+    clipped.push('…');
+    clipped
+}
+
 fn command_text(mut command: Command, timeout: Duration) -> Result<String, String> {
     let output = bounded_output(&mut command, timeout).map_err(|error| error.to_string())?;
     if !output.status.success() {
@@ -525,7 +539,7 @@ fn http_json(port: u16, path: &str) -> Result<serde_json::Value, String> {
     if status != 200 {
         return Err(format!(
             "Engram 返回 HTTP {status}: {}",
-            String::from_utf8_lossy(&body).trim()
+            clip_text(&String::from_utf8_lossy(&body), DISPLAY_TAIL)
         ));
     }
     serde_json::from_slice(&body).map_err(|error| format!("Engram JSON 解析失败: {error}"))
@@ -551,11 +565,17 @@ fn decode_chunked(mut body: &[u8]) -> Result<Vec<u8>, String> {
         if size == 0 {
             break;
         }
-        if body.len() < size + 2 {
+        // A chunk-size line is remote input: `size + 2` can overflow and the
+        // following slice can go out of range. Compute the framed length once,
+        // with the overflow made an error.
+        let needed = size
+            .checked_add(2)
+            .ok_or_else(|| "chunked 响应长度无效".to_string())?;
+        if body.len() < needed {
             return Err("chunked 响应被截断".to_string());
         }
         output.extend_from_slice(&body[..size]);
-        body = &body[size + 2..];
+        body = &body[needed..];
     }
     Ok(output)
 }
@@ -860,6 +880,108 @@ mod tests {
             error.contains("8 MiB"),
             "the cap must cover the chunked path: {error}"
         );
+    }
+
+    #[test]
+    fn accepts_a_response_exactly_at_the_cap() {
+        // The cap covers the whole response, headers included, so the body is
+        // sized to make head plus body exactly `RESPONSE_LIMIT` bytes.
+        let fixed = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: ".len()
+            + "\r\nConnection: close\r\n\r\n".len();
+        let mut body_length = RESPONSE_LIMIT as usize - fixed;
+        loop {
+            let total = fixed + body_length.to_string().len() + body_length;
+            match total.cmp(&(RESPONSE_LIMIT as usize)) {
+                std::cmp::Ordering::Equal => break,
+                std::cmp::Ordering::Greater => body_length -= total - RESPONSE_LIMIT as usize,
+                std::cmp::Ordering::Less => body_length += RESPONSE_LIMIT as usize - total,
+            }
+        }
+        let mut body = Vec::with_capacity(body_length);
+        body.push(b'"');
+        body.resize(body_length - 1, b'a');
+        body.push(b'"');
+        let head = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            body.len()
+        );
+        assert_eq!(head.len() + body.len(), RESPONSE_LIMIT as usize);
+        let (port, server) = serve_once(move |stream| {
+            stream.write_all(head.as_bytes())?;
+            stream.write_all(&body)
+        });
+        let result = http_json(port, "/observations/recent?project=fixture&limit=1");
+        server.join().unwrap();
+        let value = result.expect("a response exactly at the cap must be accepted");
+        let text = value
+            .as_str()
+            .expect("the body must parse as a JSON string");
+        assert_eq!(text.len(), body_length - 2);
+    }
+
+    #[test]
+    fn rejects_an_overflowing_chunk_size() {
+        let (port, server) = serve_once(|stream| {
+            write_response_head(
+                stream,
+                &[
+                    ("Content-Type", "application/json"),
+                    ("Transfer-Encoding", "chunked"),
+                    ("Connection", "close"),
+                ],
+            )?;
+            stream.write_all(b"FFFFFFFFFFFFFFFF\r\nanything\r\n0\r\n\r\n")
+        });
+        let result = http_json(port, "/observations/recent?project=fixture&limit=1");
+        server.join().unwrap();
+        let error = match result {
+            Ok(_) => panic!("a chunk size that overflows must be rejected"),
+            Err(error) => error,
+        };
+        assert!(
+            error.contains("chunked"),
+            "the error must name the chunked decode: {error}"
+        );
+    }
+
+    #[test]
+    fn clips_a_large_error_body() {
+        let body = vec![b'x'; 200 * 1024];
+        let (port, server) = serve_once(move |stream| {
+            let head = format!(
+                "HTTP/1.1 500 Internal Server Error\r\nContent-Type: text/plain\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            );
+            stream.write_all(head.as_bytes())?;
+            stream.write_all(&body)
+        });
+        let result = http_json(port, "/observations/recent?project=fixture&limit=1");
+        server.join().unwrap();
+        let error = match result {
+            Ok(_) => panic!("an HTTP error must be returned"),
+            Err(error) => error,
+        };
+        assert!(
+            error.len() < 4 * 1024,
+            "the error body was not bounded: {} bytes",
+            error.len()
+        );
+        assert!(
+            error.contains('…'),
+            "the clipped error must be marked: {error}"
+        );
+    }
+
+    #[test]
+    fn decode_chunked_handles_malformed_and_multi_chunk_bodies() {
+        assert_eq!(
+            decode_chunked(b"3\r\nabc\r\n2;name=value\r\nde\r\n0\r\n\r\n").unwrap(),
+            b"abcde"
+        );
+        let error = decode_chunked(b"FFFFFFFFFFFFFFFF\r\nanything\r\n").unwrap_err();
+        assert!(error.contains("chunked"), "{error}");
+        let error = decode_chunked(b"5\r\nab\r\n").unwrap_err();
+        assert_eq!(error, "chunked 响应被截断");
     }
 
     #[test]
