@@ -607,9 +607,11 @@ pub fn file_identity(file: &File) -> Option<(u64, u64)> {
 /// The extra byte lets a caller detect content that grew past its metadata
 /// size between the length check and the read without ever allocating more
 /// than the cap allows.
-fn read_at_most(reader: impl Read, limit: usize) -> std::io::Result<Vec<u8>> {
+pub fn read_at_most(reader: impl Read, limit: usize) -> std::io::Result<Vec<u8>> {
     let mut bytes = Vec::new();
-    reader.take(limit as u64 + 1).read_to_end(&mut bytes)?;
+    reader
+        .take((limit as u64).saturating_add(1))
+        .read_to_end(&mut bytes)?;
     Ok(bytes)
 }
 
