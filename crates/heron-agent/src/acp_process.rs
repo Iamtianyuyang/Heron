@@ -1,10 +1,13 @@
+use std::io;
 use std::path::Path;
+use std::pin::Pin;
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
+use std::task::{Context, Poll};
 use std::time::Duration;
 
 use async_process::{Child, ChildStdin, ChildStdout};
-use futures::AsyncReadExt;
+use futures::{AsyncRead, AsyncReadExt};
 use heron_process::{classify_cleanup, Containment};
 
 use crate::session::SessionFailure;
@@ -12,6 +15,56 @@ use crate::session::SessionFailure;
 const CLEANUP_TIMEOUT: Duration = Duration::from_secs(5);
 const STDERR_WAIT_TIMEOUT: Duration = Duration::from_secs(1);
 const STDERR_TAIL_BYTES: usize = 64 * 1024;
+
+/// Async counterpart of [`crate::read_event_line`] for the ACP transport.
+///
+/// `ByteStreams` wraps its incoming reader in `BufReader::lines()`, which
+/// accumulates a whole line before yielding it. This adapter fails the stream
+/// as soon as one line exceeds `limit` content bytes, so an adapter that never
+/// emits a newline cannot grow the process without bound.
+pub(crate) struct BoundedLineReader<R> {
+    inner: R,
+    line_bytes: usize,
+    limit: usize,
+}
+
+impl<R> BoundedLineReader<R> {
+    pub(crate) fn new(inner: R, limit: usize) -> Self {
+        Self {
+            inner,
+            line_bytes: 0,
+            limit,
+        }
+    }
+}
+
+impl<R: AsyncRead + Unpin> AsyncRead for BoundedLineReader<R> {
+    fn poll_read(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &mut [u8],
+    ) -> Poll<io::Result<usize>> {
+        let this = self.get_mut();
+        let read = match Pin::new(&mut this.inner).poll_read(cx, buf) {
+            Poll::Ready(Ok(read)) => read,
+            other => return other,
+        };
+        for &byte in &buf[..read] {
+            if byte == b'\n' {
+                this.line_bytes = 0;
+            } else {
+                this.line_bytes += 1;
+                if this.line_bytes > this.limit {
+                    return Poll::Ready(Err(io::Error::other(format!(
+                        "ACP 适配器输出了超过 {} 字节的单行事件，会话已停止",
+                        this.limit
+                    ))));
+                }
+            }
+        }
+        Poll::Ready(Ok(read))
+    }
+}
 
 /// An ACP adapter process whose descendants remain in one containment
 /// boundary. The protocol transport is built from its piped stdio, so this
@@ -274,5 +327,35 @@ mod tests {
         containment
             .wait_for_empty(Duration::from_secs(5))
             .expect("retained tree is confirmed empty");
+    }
+
+    #[tokio::test]
+    async fn bounded_line_reader_accepts_a_line_exactly_at_the_limit() {
+        let mut reader = BoundedLineReader::new(futures::io::Cursor::new(vec![b'A'; 8]), 8);
+        let mut bytes = Vec::new();
+        reader.read_to_end(&mut bytes).await.unwrap();
+        assert_eq!(bytes, vec![b'A'; 8]);
+    }
+
+    #[tokio::test]
+    async fn bounded_line_reader_rejects_a_line_over_the_limit() {
+        let mut reader = BoundedLineReader::new(futures::io::Cursor::new(vec![b'A'; 9]), 8);
+        let mut bytes = Vec::new();
+        let error = reader.read_to_end(&mut bytes).await.unwrap_err();
+        assert!(
+            error.to_string().contains("8 字节"),
+            "the read error must name the limit: {error}"
+        );
+    }
+
+    #[tokio::test]
+    async fn bounded_line_reader_resets_the_count_at_each_newline() {
+        let mut content = vec![b'A'; 8];
+        content.push(b'\n');
+        content.extend_from_slice(&[b'B'; 8]);
+        let mut reader = BoundedLineReader::new(futures::io::Cursor::new(content.clone()), 8);
+        let mut bytes = Vec::new();
+        reader.read_to_end(&mut bytes).await.unwrap();
+        assert_eq!(bytes, content);
     }
 }
