@@ -57,7 +57,7 @@ export default async function run({ page, setViewport, shot }) {
   assert.equal(await runButton.isEnabled(), true);
   await shot(`${shots}/environment-ready-1440.png`);
 
-  const params = (name) => view.getByLabel(name);
+  const params = (name) => view.getByLabel(name, { exact: true });
   await params("steps").fill("300");
   await params("samples").fill("200");
   await runButton.click();
