@@ -251,12 +251,25 @@ impl Database {
 
     pub fn list_runs(&self, plugin_id: Option<&str>) -> Result<Vec<RunRecord>, String> {
         let connection = self.connect()?;
-        let mut statement = connection
-            .prepare("SELECT * FROM runs WHERE project_root IS NULL AND (?1 IS NULL OR plugin_id = ?1) ORDER BY created_at DESC LIMIT 100")
-            .map_err(|error| error.to_string())?;
-        let rows = statement
-            .query_map(params![plugin_id], map_run)
-            .map_err(|error| error.to_string())?;
+        // Two statements instead of one `(?1 IS NULL OR plugin_id = ?1)`: the
+        // OR keeps the filtered listing on `runs_by_project`, reading every
+        // plugin run in `created_at` order, while a separate equality lets
+        // SQLite seek `runs_by_plugin` directly. Both statements still
+        // return only plugin runs, newest first, capped at 100.
+        let mut statement = match plugin_id {
+            Some(_) => connection.prepare(
+                "SELECT * FROM runs WHERE project_root IS NULL AND plugin_id = ?1 ORDER BY created_at DESC LIMIT 100",
+            ),
+            None => connection.prepare(
+                "SELECT * FROM runs WHERE project_root IS NULL ORDER BY created_at DESC LIMIT 100",
+            ),
+        }
+        .map_err(|error| error.to_string())?;
+        let rows = match plugin_id {
+            Some(plugin_id) => statement.query_map(params![plugin_id], map_run),
+            None => statement.query_map([], map_run),
+        }
+        .map_err(|error| error.to_string())?;
         rows.collect::<Result<Vec<_>, _>>()
             .map_err(|error| error.to_string())
     }
@@ -328,16 +341,6 @@ impl Database {
             )
             .map_err(|error| error.to_string())?;
         Ok(())
-    }
-
-    pub fn interrupt_active_project_runs(&self) -> Result<usize, String> {
-        self.connect()?
-            .execute(
-                "UPDATE runs SET status = 'interrupted', error = 'application restarted', finished_at = ?1
-                 WHERE project_root IS NOT NULL AND status IN ('queued', 'running')",
-                params![now_ms()],
-            )
-            .map_err(|error| error.to_string())
     }
 
     pub fn add_artifact(&self, artifact: &ArtifactRecord) -> Result<(), String> {
@@ -547,7 +550,7 @@ mod tests {
         database.insert_run(&project_run).unwrap();
         database.insert_run(&other_run).unwrap();
         assert_eq!(database.list_project_runs("/work/a").unwrap().len(), 1);
-        assert_eq!(database.interrupt_active_project_runs().unwrap(), 2);
+        database.interrupt_project_run("project-1").unwrap();
         let stored = database.get_run("project-1").unwrap().unwrap();
         assert_eq!(stored.status, "interrupted");
         assert_eq!(stored.experiment_id.as_deref(), Some("demo"));
@@ -573,6 +576,52 @@ mod tests {
         let listed = database.list_runs(Some("test.plugin")).unwrap();
         assert_eq!(listed.len(), 2);
         assert_eq!(database.interrupt_active().unwrap(), 0);
+    }
+
+    #[test]
+    fn lists_plugin_runs_newest_first_without_project_rows() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("heron.db");
+        let database = Database::open(&path).unwrap();
+        let connection = Connection::open(&path).unwrap();
+        let insert = |id: &str, plugin_id: &str, project_root: Option<&str>, created_at: i64| {
+            connection
+                .execute(
+                    "INSERT INTO runs (id, plugin_id, plugin_version, revision, revision_kind, dirty, parameters, input_hash, environment, status, validation_status, run_dir, project_root, created_at)
+                     VALUES (?1, ?2, '0.0.1', 'abc', 'git', 0, '{}', 'hash', '{}', 'queued', 'not_run', ?3, ?4, ?5)",
+                    params![id, plugin_id, format!("runs/{id}"), project_root, created_at],
+                )
+                .unwrap();
+        };
+        for index in 0..105 {
+            insert(&format!("plugin-{index:03}"), "test.plugin", None, index);
+        }
+        insert("other-plugin", "other.plugin", None, 200);
+        insert("project-run", "test.plugin", Some("/work/a"), 300);
+
+        let unfiltered = database.list_runs(None).unwrap();
+        assert_eq!(unfiltered.len(), 100);
+        assert_eq!(unfiltered[0].id, "other-plugin");
+        assert_eq!(unfiltered[1].id, "plugin-104");
+        assert_eq!(unfiltered[99].id, "plugin-006");
+        assert!(unfiltered.iter().all(|run| run.project_root.is_none()));
+        assert!(unfiltered
+            .windows(2)
+            .all(|pair| pair[0].created_at >= pair[1].created_at));
+
+        let filtered = database.list_runs(Some("test.plugin")).unwrap();
+        assert_eq!(filtered.len(), 100);
+        assert_eq!(filtered[0].id, "plugin-104");
+        assert_eq!(filtered[99].id, "plugin-005");
+        assert!(filtered
+            .iter()
+            .all(|run| run.plugin_id == "test.plugin" && run.project_root.is_none()));
+
+        let other = database.list_runs(Some("other.plugin")).unwrap();
+        assert_eq!(
+            other.iter().map(|run| run.id.as_str()).collect::<Vec<_>>(),
+            vec!["other-plugin"]
+        );
     }
 
     #[test]
