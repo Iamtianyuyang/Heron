@@ -137,8 +137,7 @@ export default async function run({ page, setViewport, shot }) {
   }, failId, { timeout: 120000 });
   await rows.filter({ hasText: failId }).click();
   await page.waitForFunction((id) => (document.querySelector(".exp-run-detail")?.innerText ?? "").includes(id), failId, { timeout: 30000 });
-  const runDir = (await detail.locator(".exp-path").innerText()).trim();
-  const stdoutPath = `${runDir.replaceAll("\\", "/")}/stdout.log`;
+  const stdoutPath = path.join(process.env.HERON_DATA_DIR, "runs", failId, "stdout.log");
   assert.equal(existsSync(stdoutPath), true, `target ${stdoutPath}`);
   rmSync(stdoutPath, { force: true });
   assert.equal(existsSync(stdoutPath), false, `deleted ${stdoutPath}`);
