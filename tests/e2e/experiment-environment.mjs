@@ -90,6 +90,13 @@ export default async function run({ page, setViewport, shot }) {
   await view.waitFor({ timeout: 30000 });
   await view.getByText("运行环境", { exact: true }).waitFor({ timeout: 30000 });
   await view.getByText("就绪", { exact: true }).waitFor({ timeout: 30000 });
+  const ratio960 = await page.evaluate(() => {
+    const card = document.querySelector(".exp-run-error");
+    const viewport = document.querySelector('[data-testid="experiment-result-viewport"]');
+    return card && viewport ? card.getBoundingClientRect().height / viewport.clientHeight : 1;
+  });
+  assert.ok(ratio960 <= 1 / 3 + 0.01, `failure card ratio at 960: ${ratio960}`);
+  await shot(`${shots}/environment-failure-960.png`);
   await shot(`${shots}/environment-ready-960.png`);
 
   writeFileSync(path.join(shots, "environment.json"), JSON.stringify({
@@ -97,7 +104,7 @@ export default async function run({ page, setViewport, shot }) {
     heron_python_set: false,
     environment: { unconfigured: true, invalid_path: true, not_runnable: true, missing_dependencies: ["matplotlib", "numpy"], ready: true, saved_after_validation: true },
     run: { steps: 300, samples: 200, succeeded: true, metrics: true, artifacts },
-    failure_card: { main_has_traceback: false, log_has_traceback: true, height_ratio: heightRatio },
+    failure_card: { main_has_traceback: false, log_has_traceback: true, height_ratio: heightRatio, height_ratio_960: ratio960 },
     console_errors: 0,
   }, null, 2));
   console.log("experiment-environment: unconfigured/invalid/not-runnable/missing/ready/run passed");
