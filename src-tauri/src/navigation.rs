@@ -62,6 +62,12 @@ mod tests {
                 &url("https://tauri.localhost/index.html"),
                 dev
             ));
+            // WHATWG parsing lower-cases the host, so the upper-case spelling
+            // names the same origin and is deliberately allowed.
+            assert!(navigation_allowed_for(
+                &url("https://TAURI.LOCALHOST/"),
+                dev
+            ));
         }
     }
 
@@ -108,9 +114,33 @@ mod tests {
                 &url("http://tauri.localhost.evil.example/"),
                 dev
             ));
+            // Userinfo does not change the host: this URL's host is evil.com,
+            // not tauri.localhost.
+            assert!(!navigation_allowed_for(
+                &url("https://tauri.localhost@evil.com/"),
+                dev
+            ));
+            // A trailing dot keeps the host string distinct from
+            // tauri.localhost, so it must stay denied.
+            assert!(!navigation_allowed_for(
+                &url("https://tauri.localhost./"),
+                dev
+            ));
             assert!(!navigation_allowed_for(&url("file:///etc/passwd"), dev));
             assert!(!navigation_allowed_for(&url("javascript:alert(1)"), dev));
+            assert!(!navigation_allowed_for(
+                &url("data:text/html,<script>alert(1)</script>"),
+                dev
+            ));
             assert!(!navigation_allowed_for(&url("about:blank"), dev));
         }
+    }
+
+    #[test]
+    fn invalid_port_lookalike_does_not_parse() {
+        // `localhost:1477.evil.com` is an invalid port, so it never reaches the
+        // predicate; the host-suffix class is covered by
+        // `localhost.evil.example` above.
+        assert!(tauri::Url::parse("http://localhost:1477.evil.com/").is_err());
     }
 }

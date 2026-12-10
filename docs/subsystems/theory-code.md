@@ -734,9 +734,11 @@ removed because it let the WebView write outside any dialog choice.
 
 Verified in the real window: 导出摘要 opened a Save File dialog showing
 `ddpm·对齐摘要.md` and the Markdown filter; Enter wrote a 2505-byte file
-beginning `# 对齐摘要：theory/ddpm.md` and the drawer reported the path. A
-missing directory was rejected. Escape cancelled the dialog with
-`已取消导出。`.
+beginning `# 对齐摘要：theory/ddpm.md` and the drawer reported the path.
+Escape cancelled the dialog with `已取消导出。`. The unit test
+`writes_alignment_exports_and_rejects_missing_dirs`
+([`project.rs`](../../src-tauri/src/commands/project.rs)) covers a missing
+directory and the size cap.
 
 ## File format
 
