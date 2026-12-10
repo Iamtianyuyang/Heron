@@ -978,6 +978,11 @@ body .unified-workspace .unified-toolbar.is-constrained {
   display: none;
 }
 
+/* The hint also lives in the panel ⋯ menu, so the compact head keeps two actions. */
+.unified-toolbar.is-constrained .unified-tool-help {
+  display: none;
+}
+
 .unified-toolbar-label,
 .unified-toolbar-meta,
 .unified-toolbar-spacer {
