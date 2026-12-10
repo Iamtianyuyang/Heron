@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, HashMap};
-use std::fs::{self, OpenOptions};
-use std::io::Write;
+use std::fs::{self, File, OpenOptions, TryLockError};
+use std::io::{ErrorKind, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -16,6 +16,18 @@ const MAX_AGENT_ARG_CHARS: usize = 4096;
 const MAX_AGENT_CONFIG_SELECTIONS: usize = 32;
 const CONFIG_CORRUPT_PREFIX: &str = "config.json.corrupt-";
 const PROJECT_LOCK_FILE: &str = ".heron.lock";
+/// An advisory acquisition retries this many times when the opened handle no
+/// longer names the lock path (it was removed or replaced before locking).
+const LOCK_ACQUIRE_ATTEMPTS: usize = 20;
+/// A blocked opener retries reading the owner's record this many times, because
+/// the holder writes the record just after taking the lock.
+const LOCK_RECORD_READ_ATTEMPTS: usize = 20;
+const LOCK_RETRY_DELAY: Duration = Duration::from_millis(10);
+/// Distinguishes same-directory temporary files used to publish a legacy lock
+/// record.
+static LOCK_TEMP_SEQUENCE: AtomicU64 = AtomicU64::new(0);
+#[cfg(windows)]
+const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
 const RUN_MARKER_DIR: &str = "run-markers";
 
 // Run markers live under the application data directory, not the project, so
@@ -394,16 +406,31 @@ pub struct RecentProject {
     pub name: String,
 }
 
-#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct ProjectLockRecord {
     machine: String,
     pid: u32,
     started_at: u64,
 }
 
+#[derive(Debug)]
+enum ProjectLockGuard {
+    /// An OS advisory lock held on the open lock file for the session. The
+    /// lock is what makes ownership exclusive; the JSON record only describes
+    /// the owner for the refusal message.
+    Advisory(File),
+    /// A `create_new` marker checked by process liveness. Used only when the
+    /// filesystem does not support advisory locks; the check-then-unlink
+    /// takeover remains possible there.
+    Legacy,
+}
+
+#[derive(Debug)]
 struct ProjectLock {
     path: PathBuf,
     record: ProjectLockRecord,
+    guard: ProjectLockGuard,
+    released: bool,
 }
 
 impl ProjectLock {
@@ -414,33 +441,188 @@ impl ProjectLock {
             pid: std::process::id(),
             started_at: unix_now(),
         };
-        for attempt in 0..2 {
-            match OpenOptions::new().write(true).create_new(true).open(&path) {
-                Ok(mut file) => {
-                    let bytes = serde_json::to_vec_pretty(&record)
-                        .map_err(|error| format!("无法序列化项目锁: {error}"))?;
-                    if let Err(error) = file.write_all(&bytes) {
-                        let _ = fs::remove_file(&path);
-                        return Err(format!("无法写入项目锁: {error}"));
-                    }
-                    return Ok(Self { path, record });
+        match Self::acquire_advisory(&path, &record)? {
+            Some(lock) => Ok(lock),
+            None => Self::acquire_legacy(&path, &record),
+        }
+    }
+
+    /// Lock the lock file with an OS advisory lock, then write the record while
+    /// holding it. Returns `Ok(None)` when the filesystem does not support
+    /// advisory locks, so the caller can fall back to the legacy scheme.
+    fn acquire_advisory(path: &Path, record: &ProjectLockRecord) -> Result<Option<Self>, String> {
+        Self::acquire_advisory_with(path, record, || {})
+    }
+
+    fn acquire_advisory_with(
+        path: &Path,
+        record: &ProjectLockRecord,
+        before_verify: impl FnMut(),
+    ) -> Result<Option<Self>, String> {
+        Self::acquire_advisory_with_lock(path, record, before_verify, File::try_lock)
+    }
+
+    /// `try_lock` is a parameter so tests can exercise the branch for a
+    /// filesystem that reports advisory locks unsupported, which ordinary
+    /// test filesystems never do.
+    fn acquire_advisory_with_lock(
+        path: &Path,
+        record: &ProjectLockRecord,
+        mut before_verify: impl FnMut(),
+        mut try_lock: impl FnMut(&File) -> Result<(), TryLockError>,
+    ) -> Result<Option<Self>, String> {
+        if fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_symlink()) {
+            return Err(format!(
+                "项目锁 {} 是符号链接；确认没有其他 Heron 在使用该项目后删除它",
+                display_path(path)
+            ));
+        }
+        for _ in 0..LOCK_ACQUIRE_ATTEMPTS {
+            let (file, created) = match open_lock_file(path) {
+                Ok(opened) => opened,
+                // Another process removed the file between the exclusive
+                // create's `AlreadyExists` and the open; retry on the path.
+                Err(error) if error.kind() == ErrorKind::NotFound => {
+                    std::thread::sleep(LOCK_RETRY_DELAY);
+                    continue;
                 }
-                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
-                    let existing = read_lock(&path)?;
-                    let stale =
-                        existing.machine == record.machine && !process_is_running(existing.pid);
-                    if !stale {
+                Err(error) => return Err(format!("无法创建项目锁: {error}")),
+            };
+            require_regular_lock_file(&file, path)?;
+            match try_lock(&file) {
+                Ok(()) => {
+                    before_verify();
+                    // The path may have been removed or replaced between
+                    // `open` and `try_lock`. Then this handle locks an inode no
+                    // later opener will see, so retry on the path instead of
+                    // claiming a lock through a dead file.
+                    if !lock_handle_matches_path(&file, path) {
+                        let _ = file.unlock();
+                        std::thread::sleep(LOCK_RETRY_DELAY);
+                        continue;
+                    }
+                    // An untrusted project can contain a hard link named
+                    // `.heron.lock`; writing the record would overwrite the
+                    // other name. A real lock file has exactly one link.
+                    if heron_exec::file_link_count(&file) != Some(1) {
+                        let _ = file.unlock();
                         return Err(format!(
-                            "项目已被锁定：机器 {}，进程 {}，开始于 {}。确认没有其他 Heron 在写该项目后再处理 {}",
-                            existing.machine,
-                            existing.pid,
-                            existing.started_at,
-                            display_path(&path)
+                            "项目锁 {} 有多个硬链接；确认没有其他 Heron 在使用该项目后删除它",
+                            display_path(path)
                         ));
                     }
+                    let bytes = serde_json::to_vec_pretty(record)
+                        .map_err(|error| format!("无法序列化项目锁: {error}"))?;
+                    let written = (|| -> std::io::Result<()> {
+                        let mut handle = &file;
+                        handle.seek(SeekFrom::Start(0))?;
+                        file.set_len(0)?;
+                        handle.write_all(&bytes)?;
+                        file.sync_all()
+                    })();
+                    if let Err(error) = written {
+                        let _ = file.unlock();
+                        return Err(format!("无法写入项目锁: {error}"));
+                    }
+                    return Ok(Some(Self {
+                        path: path.to_path_buf(),
+                        record: record.clone(),
+                        guard: ProjectLockGuard::Advisory(file),
+                        released: false,
+                    }));
+                }
+                Err(TryLockError::WouldBlock) => {
+                    // Windows byte-range locks are mandatory, so a blocked
+                    // opener cannot read the holder's record; report the same
+                    // locked message with unknown owner details there.
+                    let message = read_lock_from(&file)
+                        .map(|existing| locked_message(&existing, path))
+                        .unwrap_or_else(|_| locked_message_unknown(path));
+                    return Err(message);
+                }
+                Err(TryLockError::Error(error)) if lock_unsupported(&error) => {
+                    // Remove only a file this call created. A file that already
+                    // existed may be another process's lock between its
+                    // exclusive create and its record write; removing it would
+                    // hand the project to both processes. Leaving it makes the
+                    // legacy path refuse the still empty record instead.
+                    if created {
+                        drop(file);
+                        let _ = fs::remove_file(path);
+                    }
+                    return Ok(None);
+                }
+                Err(TryLockError::Error(error)) => {
+                    return Err(format!("无法创建项目锁: {error}"));
+                }
+            }
+        }
+        Err("项目锁在获取过程中被其他进程占用".to_string())
+    }
+
+    /// Publish a legacy lock record without ever exposing a partially written
+    /// record at the lock path: write a temporary file in the same directory,
+    /// sync it, then hard-link it into place. `hard_link` fails when the name
+    /// already exists, so publication stays exclusive.
+    fn publish_legacy_record(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+        let temp = legacy_temp_path(path);
+        // The temp name is unpredictable, but a failed exclusive create means
+        // the name was not ours to remove, so the cleanup below must not touch
+        // it.
+        let mut file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temp)?;
+        let written = file.write_all(bytes).and_then(|_| file.sync_all());
+        drop(file);
+        let result = written.and_then(|_| match fs::hard_link(&temp, path) {
+            Ok(()) => Ok(()),
+            Err(error) if hard_link_unsupported(&error) => {
+                // A filesystem that also lacks hard links still gets an
+                // exclusive create. A crash before the write leaves an
+                // empty lock that later opens refuse rather than take over.
+                let mut fallback = OpenOptions::new().write(true).create_new(true).open(path)?;
+                fallback.write_all(bytes)?;
+                fallback.sync_all()
+            }
+            Err(error) => Err(error),
+        });
+        let _ = fs::remove_file(&temp);
+        result
+    }
+
+    fn acquire_legacy(path: &Path, record: &ProjectLockRecord) -> Result<Self, String> {
+        let bytes = serde_json::to_vec_pretty(record)
+            .map_err(|error| format!("无法序列化项目锁: {error}"))?;
+        for attempt in 0..2 {
+            match Self::publish_legacy_record(path, &bytes) {
+                Ok(()) => {
+                    return Ok(Self {
+                        path: path.to_path_buf(),
+                        record: record.clone(),
+                        guard: ProjectLockGuard::Legacy,
+                        released: false,
+                    });
+                }
+                Err(error) if error.kind() == ErrorKind::AlreadyExists => {
+                    let existing = read_lock(path)?;
+                    // Our own pid is adoptable: no other process can share it,
+                    // so a record left by this process is not a live owner.
+                    let stale = existing.machine == record.machine
+                        && (existing.pid == record.pid || !process_is_running(existing.pid));
+                    if !stale {
+                        return Err(locked_message(&existing, path));
+                    }
                     if attempt == 0 {
-                        fs::remove_file(&path)
-                            .map_err(|error| format!("无法清理失效的项目锁: {error}"))?;
+                        match fs::remove_file(path) {
+                            Ok(()) => {}
+                            // Another opener already removed the stale lock;
+                            // retrying the publication is still correct.
+                            Err(error) if error.kind() == ErrorKind::NotFound => {}
+                            Err(error) => {
+                                return Err(format!("无法清理失效的项目锁: {error}"));
+                            }
+                        }
                         continue;
                     }
                     return Err("项目锁在获取过程中被其他进程占用".to_string());
@@ -450,30 +632,265 @@ impl ProjectLock {
         }
         unreachable!()
     }
-}
 
-impl Drop for ProjectLock {
-    fn drop(&mut self) {
-        let Ok(bytes) = fs::read(&self.path) else {
-            return;
-        };
-        let Ok(existing) = serde_json::from_slice::<ProjectLockRecord>(&bytes) else {
-            return;
-        };
-        if existing == self.record {
-            let _ = fs::remove_file(&self.path);
+    /// Release the lock and remove its file. Removal runs while the advisory
+    /// lock is still held, so no other opener can be writing the same path; a
+    /// removal failure is returned instead of hidden.
+    fn release(mut self) -> Result<(), String> {
+        self.released = true;
+        let removal = self.remove_path();
+        self.unlock();
+        removal
+    }
+
+    fn unlock(&self) {
+        if let ProjectLockGuard::Advisory(file) = &self.guard {
+            let _ = file.unlock();
+        }
+    }
+
+    fn remove_path(&self) -> Result<(), String> {
+        match &self.guard {
+            ProjectLockGuard::Advisory(file) => {
+                if !lock_handle_matches_path(file, &self.path) {
+                    return Ok(());
+                }
+            }
+            ProjectLockGuard::Legacy => {
+                // Read through the same no-follow, non-blocking path used by
+                // acquisition; a special file must not wedge or be removed.
+                let Ok(file) = open_lock_for_read(&self.path) else {
+                    return Ok(());
+                };
+                if !file.metadata().is_ok_and(|meta| meta.is_file()) {
+                    return Ok(());
+                }
+                let mut bytes = Vec::new();
+                let mut handle = &file;
+                if handle.read_to_end(&mut bytes).is_err() {
+                    return Ok(());
+                }
+                let Ok(existing) = serde_json::from_slice::<ProjectLockRecord>(&bytes) else {
+                    return Ok(());
+                };
+                if existing != self.record {
+                    return Ok(());
+                }
+            }
+        }
+        match fs::remove_file(&self.path) {
+            Ok(()) => Ok(()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(format!(
+                "无法删除项目锁 {}: {error}",
+                display_path(&self.path)
+            )),
         }
     }
 }
 
-fn read_lock(path: &Path) -> Result<ProjectLockRecord, String> {
-    let bytes = fs::read(path).map_err(|error| format!("无法读取项目锁: {error}"))?;
-    serde_json::from_slice(&bytes).map_err(|_| {
-        format!(
-            "项目锁文件 {} 无法解析；确认没有其他 Heron 在使用该项目后删除它",
+impl Drop for ProjectLock {
+    fn drop(&mut self) {
+        if self.released {
+            return;
+        }
+        let _ = self.remove_path();
+        self.unlock();
+    }
+}
+
+/// Whether `file` still names the file at `path`. Comparing identities catches
+/// a path that was removed or replaced after `file` was opened, which would
+/// otherwise let the lock be written into an inode later openers never see.
+fn lock_handle_matches_path(file: &File, path: &Path) -> bool {
+    // The read must not follow a planted link or block on a FIFO; a path that
+    // is no longer an ordinary file can never match the lock handle.
+    let Ok(path_file) = open_lock_for_read(path) else {
+        return false;
+    };
+    if !path_file.metadata().is_ok_and(|meta| meta.is_file()) {
+        return false;
+    }
+    match (
+        heron_exec::file_identity(file),
+        heron_exec::file_identity(&path_file),
+    ) {
+        (Some(handle), Some(on_disk)) => handle == on_disk,
+        _ => false,
+    }
+}
+
+/// Open the lock file for locking and writing, reporting whether this call
+/// created it. The create is exclusive so the unsupported-filesystem branch can
+/// tell its own empty file from one another process just created.
+fn open_lock_file(path: &Path) -> std::io::Result<(File, bool)> {
+    let mut create = OpenOptions::new();
+    create.read(true).write(true).create_new(true);
+    apply_lock_open_flags(&mut create);
+    match create.open(path) {
+        Ok(file) => Ok((file, true)),
+        Err(error) if error.kind() == ErrorKind::AlreadyExists => {
+            let mut existing = OpenOptions::new();
+            existing.read(true).write(true);
+            apply_lock_open_flags(&mut existing);
+            existing.open(path).map(|file| (file, false))
+        }
+        Err(error) => Err(error),
+    }
+}
+
+/// Open the lock file read-only for identity and record reads.
+fn open_lock_for_read(path: &Path) -> std::io::Result<File> {
+    let mut options = OpenOptions::new();
+    options.read(true);
+    apply_lock_open_flags(&mut options);
+    options.open(path)
+}
+
+/// Open a lock path without following a link planted in an untrusted project
+/// folder and without blocking on a special file. On Unix a symlink fails with
+/// `ELOOP` and `O_NONBLOCK` makes a FIFO open return instead of waiting for a
+/// writer; on Windows the handle refers to the reparse point itself, so the
+/// identity check rejects it.
+fn apply_lock_open_flags(options: &mut OpenOptions) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = options;
+    }
+}
+
+/// A lock path must be an ordinary file. A FIFO, socket, or device planted in
+/// an untrusted project could otherwise block the open or receive the record
+/// write.
+fn require_regular_lock_file(file: &File, path: &Path) -> Result<(), String> {
+    match file.metadata() {
+        Ok(metadata) if metadata.is_file() => Ok(()),
+        Ok(_) => Err(format!(
+            "项目锁 {} 不是普通文件；确认没有其他 Heron 在使用该项目后删除它",
             display_path(path)
-        )
-    })
+        )),
+        Err(error) => Err(format!("无法读取项目锁 {}: {error}", display_path(path))),
+    }
+}
+
+/// A same-directory name for publishing a legacy record; the process id and a
+/// sequence keep concurrent attempts and leftover files from colliding.
+fn legacy_temp_path(path: &Path) -> PathBuf {
+    let sequence = LOCK_TEMP_SEQUENCE.fetch_add(1, Ordering::Relaxed);
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_nanos())
+        .unwrap_or(0);
+    let name = path
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "heron.lock".to_string());
+    path.with_file_name(format!(
+        "{name}.{}.{nanos}.{sequence}.tmp",
+        std::process::id()
+    ))
+}
+
+/// Whether a failed `hard_link` means the filesystem cannot publish links, so
+/// the legacy record needs the exclusive create-and-write fallback.
+#[cfg(unix)]
+fn hard_link_unsupported(error: &std::io::Error) -> bool {
+    // FAT-style mounts refuse hard links with `EPERM`.
+    lock_unsupported(error) || error.raw_os_error() == Some(libc::EPERM)
+}
+
+#[cfg(windows)]
+fn hard_link_unsupported(error: &std::io::Error) -> bool {
+    lock_unsupported(error)
+}
+
+#[cfg(not(any(unix, windows)))]
+fn hard_link_unsupported(_error: &std::io::Error) -> bool {
+    false
+}
+
+fn locked_message(existing: &ProjectLockRecord, path: &Path) -> String {
+    format!(
+        "项目已被锁定：机器 {}，进程 {}，开始于 {}。确认没有其他 Heron 在写该项目后再处理 {}",
+        existing.machine,
+        existing.pid,
+        existing.started_at,
+        display_path(path)
+    )
+}
+
+fn locked_message_unknown(path: &Path) -> String {
+    format!(
+        "项目已被锁定：机器未知，进程未知，开始于未知。确认没有其他 Heron 在写该项目后再处理 {}",
+        display_path(path)
+    )
+}
+
+/// Read the record from a handle that already holds the lock. The holder
+/// writes the record after locking, so a fresh lock file can be empty for a
+/// moment; retry briefly before giving up.
+fn read_lock_from(file: &File) -> Result<ProjectLockRecord, String> {
+    let mut handle = file;
+    for _ in 0..LOCK_RECORD_READ_ATTEMPTS {
+        let mut bytes = Vec::new();
+        // A read error is not transient: on Windows the holder's mandatory
+        // lock hides the record from every other handle.
+        handle
+            .seek(SeekFrom::Start(0))
+            .and_then(|_| handle.read_to_end(&mut bytes))
+            .map_err(|error| format!("无法读取项目锁: {error}"))?;
+        if let Ok(record) = serde_json::from_slice(&bytes) {
+            return Ok(record);
+        }
+        std::thread::sleep(LOCK_RETRY_DELAY);
+    }
+    Err("项目锁记录尚不可读".to_string())
+}
+
+/// Whether a failed `try_lock` means the filesystem does not support advisory
+/// locks, rather than a real error.
+#[cfg(unix)]
+fn lock_unsupported(error: &std::io::Error) -> bool {
+    let code = error.raw_os_error();
+    error.kind() == std::io::ErrorKind::Unsupported
+        || code == Some(libc::ENOTSUP)
+        || code == Some(libc::EOPNOTSUPP)
+}
+
+/// `ERROR_INVALID_FUNCTION` (1) and `ERROR_NOT_SUPPORTED` (50) are what
+/// Windows returns for a lock request on a filesystem without lock support.
+#[cfg(windows)]
+fn lock_unsupported(error: &std::io::Error) -> bool {
+    matches!(error.raw_os_error(), Some(1) | Some(50))
+}
+
+#[cfg(not(any(unix, windows)))]
+fn lock_unsupported(_error: &std::io::Error) -> bool {
+    false
+}
+
+fn read_lock(path: &Path) -> Result<ProjectLockRecord, String> {
+    let file = open_lock_for_read(path).map_err(|error| format!("无法读取项目锁: {error}"))?;
+    require_regular_lock_file(&file, path)?;
+    let mut bytes = Vec::new();
+    let mut handle = &file;
+    handle
+        .read_to_end(&mut bytes)
+        .map_err(|error| format!("无法读取项目锁: {error}"))?;
+    // An empty or unparseable record is refused, never removed: it may be
+    // another process's lock between its exclusive create and its record
+    // write, and deleting it could hand the project to two owners.
+    serde_json::from_slice(&bytes).map_err(|_| locked_message_unknown(path))
 }
 
 fn machine_name() -> String {
@@ -504,10 +921,20 @@ fn process_is_running(pid: u32) -> bool {
     if !output.status.success() {
         return true;
     }
+    // A reused pid belongs to another program, so compare the image name with
+    // this process's executable name, as the Linux branch compares `comm`.
+    let Some(own_name) = std::env::current_exe().ok().and_then(|path| {
+        path.file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+    }) else {
+        return true;
+    };
     let pid = pid.to_string();
-    String::from_utf8_lossy(&output.stdout)
-        .lines()
-        .any(|line| line.split(',').any(|field| field.trim_matches('"') == pid))
+    String::from_utf8_lossy(&output.stdout).lines().any(|line| {
+        let mut fields = line.split(',').map(|field| field.trim_matches('"'));
+        let image = fields.next().unwrap_or_default();
+        image.eq_ignore_ascii_case(&own_name) && fields.any(|field| field == pid)
+    })
 }
 
 #[cfg(target_os = "linux")]
@@ -527,7 +954,24 @@ fn process_is_running(pid: u32) -> bool {
     }
 }
 
-#[cfg(all(not(windows), not(target_os = "linux")))]
+#[cfg(all(unix, not(target_os = "linux")))]
+fn process_is_running(pid: u32) -> bool {
+    // Signal 0 checks existence without delivering a signal: EPERM means a
+    // live process this user may not signal, ESRCH means there is none.
+    if pid == 0 {
+        return false;
+    }
+    // SAFETY: `kill` with signal 0 only performs an existence check.
+    if unsafe { libc::kill(pid as libc::pid_t, 0) } == 0 {
+        return true;
+    }
+    match std::io::Error::last_os_error().raw_os_error() {
+        Some(libc::ESRCH) => false,
+        Some(_) | None => true,
+    }
+}
+
+#[cfg(all(not(unix), not(windows)))]
 fn process_is_running(_pid: u32) -> bool {
     true
 }
@@ -543,7 +987,7 @@ pub(crate) fn display_path(path: &Path) -> String {
 
 struct ProjectSession {
     root: PathBuf,
-    _lock: ProjectLock,
+    lock: ProjectLock,
 }
 
 #[derive(Debug, Clone)]
@@ -1189,24 +1633,44 @@ impl AppState {
         {
             return Err("项目实验正在运行，完成或取消后才能切换项目".to_string());
         }
+        {
+            let guard = self
+                .project
+                .lock()
+                .map_err(|_| "project lock poisoned".to_string())?;
+            if guard.as_ref().is_some_and(|session| session.root == root) {
+                drop(guard);
+                self.record_recent_or_warn(&root, name);
+                return Ok(());
+            }
+        }
+        // Resolve the run marker and take the project lock before holding the
+        // `project` mutex: both touch the filesystem and the database, and the
+        // legacy fallback may probe another process. Holding the transition
+        // lock throughout means no other open or close can install a session
+        // while this one is acquired.
+        self.resolve_project_run_marker(&root)?;
+        let lock = ProjectLock::acquire(&root)?;
         let mut guard = self
             .project
             .lock()
             .map_err(|_| "project lock poisoned".to_string())?;
+        // Re-check under the mutex in case a session for this root appeared
+        // while the lock was taken. Only the transition lock serializes opens
+        // today, so this guards future callers that bypass it.
         if guard.as_ref().is_some_and(|session| session.root == root) {
             drop(guard);
-            let _ = self.record_recent(&root, name);
+            lock.release()?;
+            self.record_recent_or_warn(&root, name);
             return Ok(());
         }
-        self.resolve_project_run_marker(&root)?;
-        let lock = ProjectLock::acquire(&root)?;
         let previous = guard.replace(ProjectSession {
             root: root.clone(),
-            _lock: lock,
+            lock,
         });
         drop(guard);
         drop(previous);
-        let _ = self.record_recent(&root, name);
+        self.record_recent_or_warn(&root, name);
         Ok(())
     }
 
@@ -1233,8 +1697,10 @@ impl AppState {
             .lock()
             .map_err(|_| "project lock poisoned".to_string())?
             .take();
-        drop(session);
-        Ok(())
+        match session {
+            Some(session) => session.lock.release(),
+            None => Ok(()),
+        }
     }
 
     pub fn recent_projects(&self) -> Vec<RecentProject> {
@@ -1258,6 +1724,16 @@ impl AppState {
             );
             config.recent_projects.truncate(RECENT_PROJECT_LIMIT);
         })
+    }
+
+    /// Record a recent project without failing the open when persistence does
+    /// not work. Returns the bounded warning that was logged, if any.
+    fn record_recent_or_warn(&self, root: &Path, name: &str) -> Option<String> {
+        let error = self.record_recent(root, name).err()?;
+        let detail: String = error.chars().take(200).collect();
+        let warning = format!("无法保存最近项目 {}: {detail}", display_path(root));
+        eprintln!("{warning}");
+        Some(warning)
     }
 
     pub fn python_path(&self) -> Option<PathBuf> {
@@ -1933,11 +2409,18 @@ mod tests {
         let lock_path = project.join(PROJECT_LOCK_FILE);
         let first = open_state(&temp.path().join("data"));
         first.open_project(project.clone(), "Demo").unwrap();
-        let record: ProjectLockRecord =
-            serde_json::from_slice(&fs::read(&lock_path).unwrap()).unwrap();
-        assert_eq!(record.machine, machine_name());
-        assert_eq!(record.pid, std::process::id());
-        assert!(record.started_at > 0);
+        // Windows mandatory locks hide the record while the session holds it,
+        // so the content can only be read back on Unix. The record itself is
+        // covered by the ProjectLock tests, which inspect the lock's copy.
+        #[cfg(unix)]
+        {
+            let record: ProjectLockRecord =
+                serde_json::from_slice(&fs::read(&lock_path).unwrap()).unwrap();
+            assert_eq!(record.machine, machine_name());
+            assert_eq!(record.pid, std::process::id());
+            assert!(record.started_at > 0);
+        }
+        assert!(lock_path.exists());
 
         let second = open_state(&temp.path().join("other-data"));
         assert!(second.open_project(project.clone(), "Demo").is_err());
@@ -1963,22 +2446,470 @@ mod tests {
     }
 
     #[test]
-    fn refuses_foreign_and_malformed_locks() {
+    fn second_acquisition_fails_while_the_lock_is_held() {
         let temp = tempfile::tempdir().unwrap();
         let project = project_dir(temp.path(), "project");
         let lock_path = project.join(PROJECT_LOCK_FILE);
+        let first = ProjectLock::acquire(&project).unwrap();
+        let error = ProjectLock::acquire(&project).unwrap_err();
+        assert!(error.contains("项目已被锁定"), "{error}");
+        // Windows mandatory locks hide the record from a blocked opener;
+        // flock on Unix leaves it readable.
+        #[cfg(unix)]
+        assert!(error.contains(&std::process::id().to_string()), "{error}");
+        drop(first);
+        assert!(!lock_path.exists());
+    }
+
+    #[test]
+    fn lock_is_reacquirable_after_close_and_the_file_is_removed() {
+        let temp = tempfile::tempdir().unwrap();
+        let project = project_dir(temp.path(), "project");
+        let lock_path = project.join(PROJECT_LOCK_FILE);
+        drop(ProjectLock::acquire(&project).unwrap());
+        assert!(!lock_path.exists());
+        drop(ProjectLock::acquire(&project).unwrap());
+        assert!(!lock_path.exists());
+    }
+
+    /// Make the lock file undeletable until the returned closure restores
+    /// access. Windows denies delete sharing on a held handle; Unix needs a
+    /// project directory this user cannot write.
+    fn protect_lock_from_removal(project: &Path, lock_path: &Path) -> Box<dyn FnOnce()> {
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+
+            let _ = project;
+            const FILE_SHARE_READ: u32 = 0x0000_0001;
+            const FILE_SHARE_WRITE: u32 = 0x0000_0002;
+            // Request no access and share only read/write: this open succeeds
+            // beside the lock handle, while a delete that needs delete sharing
+            // is refused.
+            let held = fs::OpenOptions::new()
+                .access_mode(0)
+                .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
+                .open(lock_path)
+                .unwrap();
+            Box::new(move || drop(held))
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+
+            let _ = lock_path;
+            let original = fs::metadata(project).unwrap().permissions();
+            fs::set_permissions(project, fs::Permissions::from_mode(0o555)).unwrap();
+            let project = project.to_path_buf();
+            Box::new(move || {
+                let _ = fs::set_permissions(&project, original);
+            })
+        }
+        #[cfg(not(any(unix, windows)))]
+        {
+            let _ = (project, lock_path);
+            Box::new(|| {})
+        }
+    }
+
+    #[test]
+    fn reopening_a_project_after_a_failed_lock_removal_is_not_blocked() {
+        let temp = tempfile::tempdir().unwrap();
+        let project = project_dir(temp.path(), "project");
+        let lock_path = project.join(PROJECT_LOCK_FILE);
+        let state = open_state(&temp.path().join("data"));
+        state.open_project(project.clone(), "Demo").unwrap();
+
+        let release_protection = protect_lock_from_removal(&project, &lock_path);
+        let result = state.close_project();
+        release_protection();
+        let error = match result {
+            Err(error) => error,
+            // Root or an unusual filesystem can delete the file anyway, so the
+            // failure path cannot be exercised here.
+            Ok(()) => return,
+        };
+        assert!(error.contains("无法删除项目锁"), "{error}");
+        // The failed close still ended the session and released the OS lock.
+        assert_eq!(state.project_root(), None);
+        assert!(lock_path.exists());
+
+        let reopened = open_state(&temp.path().join("other-data"));
+        reopened.open_project(project, "Demo").unwrap();
+        drop(reopened);
+        assert!(!lock_path.exists());
+    }
+
+    #[test]
+    fn a_dead_pid_record_without_an_os_lock_is_acquired() {
+        let temp = tempfile::tempdir().unwrap();
+        let project = project_dir(temp.path(), "project");
+        let lock_path = project.join(PROJECT_LOCK_FILE);
+        // pid 0 never names a live user process; the advisory path must not
+        // consult liveness at all.
+        let stale = ProjectLockRecord {
+            machine: machine_name(),
+            pid: 0,
+            started_at: 1,
+        };
+        fs::write(&lock_path, serde_json::to_vec(&stale).unwrap()).unwrap();
+        let lock = ProjectLock::acquire(&project).unwrap();
+        assert_eq!(lock.record.pid, std::process::id());
+        assert!(lock.record.started_at > stale.started_at);
+        drop(lock);
+        assert!(!lock_path.exists());
+    }
+
+    #[test]
+    fn acquires_a_record_left_by_this_process() {
+        let temp = tempfile::tempdir().unwrap();
+        let project = project_dir(temp.path(), "project");
+        let lock_path = project.join(PROJECT_LOCK_FILE);
+        let leftover = ProjectLockRecord {
+            machine: machine_name(),
+            pid: std::process::id(),
+            started_at: 1,
+        };
+        fs::write(&lock_path, serde_json::to_vec(&leftover).unwrap()).unwrap();
+        let lock = ProjectLock::acquire(&project).unwrap();
+        assert!(lock.record.started_at > leftover.started_at);
+        drop(lock);
+    }
+
+    #[test]
+    fn identity_mismatch_is_detected_and_retried() {
+        let temp = tempfile::tempdir().unwrap();
+        let project = project_dir(temp.path(), "project");
+        let lock_path = project.join(PROJECT_LOCK_FILE);
+        fs::write(&lock_path, b"old").unwrap();
+        let record = ProjectLockRecord {
+            machine: machine_name(),
+            pid: std::process::id(),
+            started_at: unix_now(),
+        };
+        let mut replaced = false;
+        let lock = ProjectLock::acquire_advisory_with(&lock_path, &record, || {
+            if replaced {
+                return;
+            }
+            replaced = true;
+            // Simulate another process removing and recreating the lock
+            // between `open` and `try_lock`.
+            fs::remove_file(&lock_path).unwrap();
+            fs::write(&lock_path, b"new").unwrap();
+        })
+        .unwrap();
+        let Some(lock) = lock else {
+            // The filesystem has no advisory locks; the legacy fallback is
+            // covered by its own tests.
+            return;
+        };
+        assert!(replaced, "the acquire loop did not retry after replacement");
+        assert_eq!(lock.record.pid, std::process::id());
+        drop(lock);
+    }
+
+    #[test]
+    fn lock_handle_identity_rejects_a_replaced_or_unlinked_path() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("lock");
+        fs::write(&path, b"a").unwrap();
+        let handle = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&path)
+            .unwrap();
+        assert!(lock_handle_matches_path(&handle, &path));
+        // Rewriting through the same inode keeps the identity.
+        fs::write(&path, b"b").unwrap();
+        assert!(lock_handle_matches_path(&handle, &path));
+        let replacement = temp.path().join("replacement");
+        fs::write(&replacement, b"c").unwrap();
+        fs::remove_file(&path).unwrap();
+        fs::rename(&replacement, &path).unwrap();
+        assert!(!lock_handle_matches_path(&handle, &path));
+        fs::remove_file(&path).unwrap();
+        assert!(!lock_handle_matches_path(&handle, &path));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn refuses_a_symlinked_lock_file() {
+        let temp = tempfile::tempdir().unwrap();
+        let project = project_dir(temp.path(), "project");
+        let target = project.join("keep.txt");
+        fs::write(&target, b"keep").unwrap();
+        std::os::unix::fs::symlink(&target, project.join(PROJECT_LOCK_FILE)).unwrap();
+        let error = ProjectLock::acquire(&project).unwrap_err();
+        assert!(error.contains("符号链接"), "{error}");
+        assert_eq!(fs::read(&target).unwrap(), b"keep");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn refuses_a_symlinked_lock_file() {
+        let temp = tempfile::tempdir().unwrap();
+        let project = project_dir(temp.path(), "project");
+        let target = project.join("keep.txt");
+        fs::write(&target, b"keep").unwrap();
+        if std::os::windows::fs::symlink_file(&target, project.join(PROJECT_LOCK_FILE)).is_err() {
+            // Creating a symlink needs Developer Mode or elevation.
+            return;
+        }
+        let error = ProjectLock::acquire(&project).unwrap_err();
+        assert!(error.contains("符号链接"), "{error}");
+        assert_eq!(fs::read(&target).unwrap(), b"keep");
+    }
+
+    #[test]
+    fn refuses_a_lock_file_with_another_hard_link() {
+        let temp = tempfile::tempdir().unwrap();
+        let project = project_dir(temp.path(), "project");
+        let target = project.join("keep.txt");
+        fs::write(&target, b"keep").unwrap();
+        fs::hard_link(&target, project.join(PROJECT_LOCK_FILE)).unwrap();
+        let error = ProjectLock::acquire(&project).unwrap_err();
+        assert!(error.contains("硬链接"), "{error}");
+        assert_eq!(fs::read(&target).unwrap(), b"keep");
+    }
+
+    #[test]
+    fn lock_unsupported_recognizes_platform_errors() {
+        #[cfg(unix)]
+        {
+            assert!(lock_unsupported(&std::io::Error::from_raw_os_error(
+                libc::ENOTSUP
+            )));
+            assert!(lock_unsupported(&std::io::Error::from_raw_os_error(
+                libc::EOPNOTSUPP
+            )));
+            assert!(!lock_unsupported(&std::io::Error::from_raw_os_error(
+                libc::EACCES
+            )));
+        }
+        #[cfg(windows)]
+        {
+            assert!(lock_unsupported(&std::io::Error::from_raw_os_error(1)));
+            assert!(lock_unsupported(&std::io::Error::from_raw_os_error(50)));
+            assert!(!lock_unsupported(&std::io::Error::from_raw_os_error(5)));
+        }
+    }
+
+    #[test]
+    fn refuses_a_lock_held_by_another_handle() {
+        let temp = tempfile::tempdir().unwrap();
+        let project = project_dir(temp.path(), "project");
+        let lock_path = project.join(PROJECT_LOCK_FILE);
+        let holder = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .open(&lock_path)
+            .unwrap();
+        let foreign = ProjectLockRecord {
+            machine: format!("{}-other", machine_name()),
+            pid: 1,
+            started_at: 1,
+        };
+        (&holder)
+            .write_all(&serde_json::to_vec(&foreign).unwrap())
+            .unwrap();
+        holder.sync_all().unwrap();
+        holder.try_lock().unwrap();
+
+        let error = ProjectLock::acquire(&project).unwrap_err();
+        assert!(error.contains("项目已被锁定"), "{error}");
+        // Windows mandatory locks hide the record from a blocked opener.
+        #[cfg(unix)]
+        assert!(error.contains(&foreign.machine), "{error}");
+
+        holder.unlock().unwrap();
+        drop(holder);
+        // Without a live OS lock the record is not a refusal: the advisory
+        // lock, not the JSON, is the authority.
+        drop(ProjectLock::acquire(&project).unwrap());
+    }
+
+    #[test]
+    fn legacy_lock_refuses_a_foreign_machine_and_a_malformed_file() {
+        let temp = tempfile::tempdir().unwrap();
+        let project = project_dir(temp.path(), "project");
+        let lock_path = project.join(PROJECT_LOCK_FILE);
+        let record = ProjectLockRecord {
+            machine: machine_name(),
+            pid: std::process::id(),
+            started_at: unix_now(),
+        };
         let foreign = ProjectLockRecord {
             machine: format!("{}-other", machine_name()),
             pid: 1,
             started_at: 1,
         };
         fs::write(&lock_path, serde_json::to_vec(&foreign).unwrap()).unwrap();
-        let state = open_state(&temp.path().join("data"));
-        let error = state.open_project(project.clone(), "Demo").unwrap_err();
-        assert!(error.contains("项目已被锁定"));
+        let error = ProjectLock::acquire_legacy(&lock_path, &record).unwrap_err();
+        assert!(error.contains("项目已被锁定"), "{error}");
+        assert!(error.contains(&foreign.machine), "{error}");
 
-        fs::write(&lock_path, "{").unwrap();
-        assert!(state.open_project(project, "Demo").is_err());
+        // An empty or malformed record is refused and left in place: it may be
+        // another process's lock between its exclusive create and its write.
+        let unreadable: [&[u8]; 2] = [b"{", b""];
+        for contents in unreadable {
+            fs::write(&lock_path, contents).unwrap();
+            let error = ProjectLock::acquire_legacy(&lock_path, &record).unwrap_err();
+            assert!(error.contains("项目已被锁定"), "{error}");
+            assert!(error.contains("未知"), "{error}");
+            assert_eq!(fs::read(&lock_path).unwrap(), contents);
+        }
+        let _ = fs::remove_file(&lock_path);
+    }
+
+    #[test]
+    fn legacy_lock_adopts_a_record_from_this_process() {
+        let temp = tempfile::tempdir().unwrap();
+        let project = project_dir(temp.path(), "project");
+        let lock_path = project.join(PROJECT_LOCK_FILE);
+        let leftover = ProjectLockRecord {
+            machine: machine_name(),
+            pid: std::process::id(),
+            started_at: 1,
+        };
+        fs::write(&lock_path, serde_json::to_vec(&leftover).unwrap()).unwrap();
+        let record = ProjectLockRecord {
+            machine: machine_name(),
+            pid: std::process::id(),
+            started_at: unix_now(),
+        };
+        let lock = ProjectLock::acquire_legacy(&lock_path, &record).unwrap();
+        let stored: ProjectLockRecord =
+            serde_json::from_slice(&fs::read(&lock_path).unwrap()).unwrap();
+        assert_eq!(stored, record);
+        drop(lock);
+        assert!(!lock_path.exists());
+    }
+
+    fn unsupported_lock_error() -> std::io::Error {
+        #[cfg(unix)]
+        let error = std::io::Error::from_raw_os_error(libc::ENOTSUP);
+        #[cfg(windows)]
+        let error = std::io::Error::from_raw_os_error(50);
+        #[cfg(not(any(unix, windows)))]
+        let error = std::io::Error::new(std::io::ErrorKind::Unsupported, "no advisory locks");
+        error
+    }
+
+    /// A filesystem without advisory locks can still see a lock file another
+    /// process created but has not written yet. The advisory attempt must leave
+    /// it in place; the legacy path then refuses the unreadable record.
+    #[test]
+    fn unsupported_lock_never_removes_another_process_in_progress_lock() {
+        let temp = tempfile::tempdir().unwrap();
+        let project = project_dir(temp.path(), "project");
+        let lock_path = project.join(PROJECT_LOCK_FILE);
+        fs::write(&lock_path, b"").unwrap();
+        let record = ProjectLockRecord {
+            machine: machine_name(),
+            pid: std::process::id(),
+            started_at: unix_now(),
+        };
+        let outcome = ProjectLock::acquire_advisory_with_lock(
+            &lock_path,
+            &record,
+            || {},
+            |_| Err(TryLockError::Error(unsupported_lock_error())),
+        )
+        .unwrap();
+        assert!(outcome.is_none());
+        assert_eq!(
+            fs::read(&lock_path).unwrap(),
+            b"",
+            "the advisory attempt removed another process's empty lock"
+        );
+
+        let error = ProjectLock::acquire_legacy(&lock_path, &record).unwrap_err();
+        assert!(error.contains("项目已被锁定"), "{error}");
+        assert!(error.contains("未知"), "{error}");
+        assert_eq!(fs::read(&lock_path).unwrap(), b"");
+    }
+
+    #[test]
+    fn unsupported_lock_removes_only_a_file_it_created() {
+        let temp = tempfile::tempdir().unwrap();
+        let project = project_dir(temp.path(), "project");
+        let lock_path = project.join(PROJECT_LOCK_FILE);
+        let record = ProjectLockRecord {
+            machine: machine_name(),
+            pid: std::process::id(),
+            started_at: unix_now(),
+        };
+        let outcome = ProjectLock::acquire_advisory_with_lock(
+            &lock_path,
+            &record,
+            || {},
+            |_| Err(TryLockError::Error(unsupported_lock_error())),
+        )
+        .unwrap();
+        assert!(outcome.is_none());
+        assert!(
+            !lock_path.exists(),
+            "the attempt must clean up the file it created"
+        );
+
+        // With its own empty file gone, the legacy path can publish.
+        let lock = ProjectLock::acquire_legacy(&lock_path, &record).unwrap();
+        drop(lock);
+        assert!(!lock_path.exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn refuses_a_non_regular_lock_file_without_blocking() {
+        use std::ffi::CString;
+        use std::os::unix::ffi::OsStrExt;
+
+        let temp = tempfile::tempdir().unwrap();
+        let project = project_dir(temp.path(), "project");
+        let lock_path = project.join(PROJECT_LOCK_FILE);
+        let raw = CString::new(lock_path.as_os_str().as_bytes()).unwrap();
+        // SAFETY: `mkfifo` only creates a named pipe at the given path.
+        let created = unsafe { libc::mkfifo(raw.as_ptr(), 0o600) };
+        assert_eq!(
+            created,
+            0,
+            "mkfifo failed: {}",
+            std::io::Error::last_os_error()
+        );
+
+        let started = std::time::Instant::now();
+        let error = ProjectLock::acquire(&project).unwrap_err();
+        assert!(error.contains("不是普通文件"), "{error}");
+        let record = ProjectLockRecord {
+            machine: machine_name(),
+            pid: std::process::id(),
+            started_at: unix_now(),
+        };
+        let error = ProjectLock::acquire_legacy(&lock_path, &record).unwrap_err();
+        assert!(error.contains("不是普通文件"), "{error}");
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(5),
+            "a FIFO lock file must not block the open"
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_live_pid_with_a_different_image_name_is_not_a_live_owner() {
+        let Ok(mut child) = std::process::Command::new("powershell")
+            .args(["-NoProfile", "-Command", "Start-Sleep -Seconds 60"])
+            .spawn()
+        else {
+            return;
+        };
+        let pid = child.id();
+        assert!(!process_is_running(pid));
+        assert!(process_is_running(std::process::id()));
+        let _ = child.kill();
+        let _ = child.wait();
     }
 
     #[cfg(windows)]
@@ -2000,11 +2931,11 @@ mod tests {
         };
         fs::write(&lock_path, serde_json::to_vec(&stale).unwrap()).unwrap();
         let state = open_state(&temp.path().join("data"));
-        state.open_project(project, "Demo").unwrap();
-        let record: ProjectLockRecord =
-            serde_json::from_slice(&fs::read(&lock_path).unwrap()).unwrap();
-        assert_eq!(record.pid, std::process::id());
-        assert!(record.started_at > stale.started_at);
+        state.open_project(project.clone(), "Demo").unwrap();
+        // Windows mandatory locks hide the record while the session holds it;
+        // the takeover itself is the behavior under test.
+        assert!(lock_path.exists());
+        assert_eq!(state.project_root(), Some(project));
     }
 
     #[cfg(target_os = "linux")]
@@ -2335,6 +3266,29 @@ mod tests {
         assert_eq!(state.agent_permission(), "readonly");
         assert_eq!(fs::read(&config_path).unwrap(), before);
         assert!(entries_with_prefix(&data, ".tmp").is_empty());
+    }
+
+    #[test]
+    fn open_project_reports_a_failed_recent_write() {
+        let temp = tempfile::tempdir().unwrap();
+        let project = project_dir(temp.path(), "project");
+        let mut state = open_state(&temp.path().join("data"));
+        // The missing directory makes the config save fail before any rename;
+        // opening the project must still succeed.
+        state.config_path = temp.path().join("missing").join("config.json");
+        state.open_project(project.clone(), "Demo").unwrap();
+        assert_eq!(state.project_root(), Some(project.clone()));
+        assert!(project.join(PROJECT_LOCK_FILE).exists());
+        assert!(state.recent_projects().is_empty());
+
+        let warning = state
+            .record_recent_or_warn(&project, "Demo")
+            .expect("a failed recent write must surface a warning");
+        assert!(warning.contains("无法保存最近项目"), "{warning}");
+        assert!(warning.contains(&display_path(&project)), "{warning}");
+        let path_chars = display_path(&project).chars().count();
+        let bound = "无法保存最近项目 : ".chars().count() + path_chars + 200;
+        assert!(warning.chars().count() <= bound, "{warning}");
     }
 
     #[cfg(windows)]
