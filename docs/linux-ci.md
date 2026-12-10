@@ -23,6 +23,16 @@ npm run tauri build -- --bundles deb,appimage
 
 Download them from the **Artifacts** section of the workflow run. The workflow does not create tags or releases and does not publish installers outside Actions artifacts. There is no package signing step, and the `.deb` and AppImage are not installed or launched by this job.
 
+## CI-only checks
+
+Some checks run only in this workflow and are not covered by local verification:
+
+- The production dependency audit (`npm audit --omit=dev --audit-level=high`) runs only in the Windows `check` job. Because it passes `--omit=dev`, advisories in dev dependencies (Vite, Vitest, Playwright, and similar) are not audited and do not fail CI.
+- The Rust advisory audit (`cargo audit --file Cargo.lock`, with `cargo-audit` 0.23.0 installed by the same job) runs only in the Windows `check` job.
+- The systemd user manager prerequisite (`Start systemd user manager` and `Check systemd user scope`) exists only in the `linux` job.
+
+The real-window Playwright E2E is a manual check against an already-running desktop app, not a CI job; see [tests/e2e/README.md](../tests/e2e/README.md).
+
 ## Coverage boundaries
 
 This workflow verifies Linux compilation, tests and package creation. It does not exercise a desktop window, install the generated packages, or replace the real-window acceptance described in the [README](../README.md). Branch pushes and pull requests run the check jobs but do not build packages. Linux packaging and real-window acceptance still require separate verification.

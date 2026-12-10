@@ -1,0 +1,13 @@
+# Takes effect only when branch protection requires code-owner review; this file does not enforce anything by itself.
+
+/.github/                          @Iamtianyuyang
+/package.json                      @Iamtianyuyang
+/frontend/package.json             @Iamtianyuyang
+/frontend/vitest.config.ts         @Iamtianyuyang
+/frontend/vite.config.ts           @Iamtianyuyang
+/frontend/vite.monacoSanitizer.ts  @Iamtianyuyang
+/.cargo/audit.toml                 @Iamtianyuyang
+/tests/                            @Iamtianyuyang
+/Cargo.toml                        @Iamtianyuyang
+/Cargo.lock                        @Iamtianyuyang
+/rust-toolchain.toml               @Iamtianyuyang
