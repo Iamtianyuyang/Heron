@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmdirSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 const RUNNER = String.raw`import argparse, json, time
@@ -153,6 +153,23 @@ export default async function run({ page, setViewport, shot }) {
   }, failId, { timeout: 120000 });
   await rows.filter({ hasText: failId }).click();
   await page.waitForFunction((id) => (document.querySelector(".exp-run-detail")?.innerText ?? "").includes(id), failId, { timeout: 30000 });
+  await detail.getByText("complete seed=4", { exact: false }).waitFor({ timeout: 30000 });
+  await waitOutputCount(3);
+  // A failed events read must drop the event logs mirrored in the drawer and
+  // keep the stdout line; restoring the file and retrying adds them back.
+  const eventsPath = path.join(process.env.HERON_DATA_DIR, "runs", failId, "events.jsonl");
+  assert.equal(existsSync(eventsPath), true, `target ${eventsPath}`);
+  renameSync(eventsPath, `${eventsPath}.hidden`);
+  mkdirSync(eventsPath);
+  assert.equal(statSync(eventsPath).isDirectory(), true, `fault at ${eventsPath}`);
+  await detail.getByRole("button", { name: "重新读取详情" }).click();
+  await detail.getByText("事件读取失败", { exact: false }).waitFor({ timeout: 30000 });
+  await waitOutputCount(1);
+  await shot(`${shots}/experiment-events-failure-1440.png`);
+  rmdirSync(eventsPath);
+  renameSync(`${eventsPath}.hidden`, eventsPath);
+  await detail.getByRole("button", { name: "重新读取详情" }).click();
+  await waitOutputCount(3);
   const stdoutPath = path.join(process.env.HERON_DATA_DIR, "runs", failId, "stdout.log");
   assert.equal(existsSync(stdoutPath), true, `target ${stdoutPath}`);
   renameSync(stdoutPath, `${stdoutPath}.hidden`);
@@ -228,6 +245,8 @@ export default async function run({ page, setViewport, shot }) {
       checkedAt960: true,
       startEventVisibleAfterPrune: true,
       drawerCountsReflectEventsAndStdout: true,
+      drawerDropsStaleEventsOnFailure: true,
+      drawerRestoresEventsAfterRetry: true,
       artifactsStillVisible: true,
       retrySameRun: true,
       selectionConfigDraftUnchanged: true,

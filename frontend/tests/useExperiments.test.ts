@@ -1,9 +1,17 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { nextTick, reactive } from "vue";
+import { nextTick, reactive, watch } from "vue";
 import type { WorkspaceApi } from "../src/composables/useWorkspace.ts";
 import { useExperiments } from "../src/composables/useExperiments.ts";
-import { experimentFeed } from "../src/composables/experimentFeed.ts";
+import {
+  experimentFeed,
+  resetExperimentFeed,
+} from "../src/composables/experimentFeed.ts";
+import {
+  applyExperimentFeed,
+  createExperimentFeedCursor,
+} from "../src/composables/experimentFeedBridge.ts";
+import { createOutputStore } from "../src/composables/useOutput.ts";
 import {
   createUnavailableProjectRunAdapter,
   type ExperimentArtifact,
@@ -733,7 +741,7 @@ test("ignores late live events after a terminal snapshot read", async () => {
   api.dispose();
 });
 
-test("clears stale feed events when the events read fails", async () => {
+test("clears stale feed events and the drawer mirror when the events read fails", async () => {
   const workspace = fakeWorkspace("C:/project-a");
   let fail = false;
   const adapter = fakeAdapter({
@@ -742,16 +750,63 @@ test("clears stale feed events when the events read fails", async () => {
       if (fail) throw new Error("events unavailable");
       return [{ seq: 0, ts: 1, type: "progress", progress: 1, message: "visible" }];
     },
+    readLog: async (_runId, stream) => (stream === "stdout" ? "stdout line\n" : ""),
   });
+  // Mirror the output panel's watch target list so the drawer store sees the
+  // same feed transitions the real component applies.
+  resetExperimentFeed("C:/project-a", "idle", null);
+  const store = createOutputStore("C:/project-a", "Project A", {
+    storage: null,
+    now: () => 1_000,
+  });
+  const cursor = createExperimentFeedCursor();
+  const stop = watch(
+    () => [
+      experimentFeed.projectRoot,
+      experimentFeed.runId,
+      experimentFeed.status,
+      experimentFeed.updatedAt,
+      experimentFeed.events.length,
+      experimentFeed.eventsEpoch,
+      experimentFeed.stdout.length,
+      experimentFeed.stderr.length,
+      experimentFeed.artifacts.length,
+      experimentFeed.message,
+    ],
+    () => applyExperimentFeed(store, experimentFeed, cursor),
+    { immediate: true },
+  );
+  const drawerLogs = () =>
+    store.state.logs.map((entry) => [entry.source, entry.text]);
+
   const api = useExperiments(workspace, adapter, { pollIntervalMs: 10000 });
   api.start();
   await settle();
+  store.flushNow();
   assert.deepEqual(experimentFeed.events.map((event) => event.message), ["visible"]);
+  assert.deepEqual(drawerLogs(), [
+    ["实验 · progress", "visible"],
+    ["stdout", "stdout line"],
+  ]);
+
   fail = true;
   await api.retryDetails();
+  await settle();
+  store.flushNow();
   assert.match(api.state.detailErrors.events ?? "", /unavailable/);
   assert.deepEqual(api.state.events, []);
   assert.deepEqual(experimentFeed.events, []);
+  assert.deepEqual(drawerLogs(), [["stdout", "stdout line"]]);
+
+  fail = false;
+  await api.retryDetails();
+  await settle();
+  store.flushNow();
+  assert.deepEqual(drawerLogs(), [
+    ["stdout", "stdout line"],
+    ["实验 · progress", "visible"],
+  ]);
+  stop();
   api.dispose();
 });
 

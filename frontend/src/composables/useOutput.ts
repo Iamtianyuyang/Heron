@@ -122,6 +122,7 @@ export interface OutputStore {
   }): void;
   appendStream(stream: OutputStream, chunk: string, time?: number): void;
   appendSystem(text: string, level?: OutputLevel, source?: string): void;
+  removeLogs(predicate: (entry: OutputLogEntry) => boolean): void;
   flushNow(): void;
   finishRun(input: FinishRunInput): void;
   setArtifacts(items: readonly ArtifactInput[]): void;
@@ -497,6 +498,12 @@ export function createOutputStore(
     },
     appendSystem(text, level = "info", source = "执行器") {
       enqueueText(level, source, text, now());
+    },
+    // Drops rendered and still-queued entries that match; stream buffers keep
+    // any partial line they have not turned into an entry yet.
+    removeLogs(predicate) {
+      state.logs = state.logs.filter((entry) => !predicate(entry));
+      queued = queued.filter((entry) => !predicate(entry));
     },
     flushNow,
     finishRun(input) {

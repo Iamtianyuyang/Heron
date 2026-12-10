@@ -6,6 +6,13 @@ import {
   getOutputStore,
   resetOutputStoreRegistry,
 } from "../../composables/useOutput";
+import {
+  appendFeedEvent,
+  clearFeedEvents,
+  publishFeedLogs,
+  publishFeedRun,
+  resetExperimentFeed,
+} from "../../composables/experimentFeed";
 import type { Bridge } from "../../lib/types";
 
 const ROOT = "C:/work/demo";
@@ -49,6 +56,7 @@ function stubClipboard(writeText: (text: string) => Promise<void>) {
 beforeEach(() => {
   window.localStorage.clear();
   resetOutputStoreRegistry();
+  resetExperimentFeed(ROOT, "idle", null);
 });
 
 afterEach(() => {
@@ -136,5 +144,56 @@ describe("output panel copy actions", () => {
 
     expect(copyText).toHaveBeenCalledWith(ARTIFACT_PATH);
     expect(writeText).not.toHaveBeenCalled();
+  });
+});
+
+describe("output panel experiment feed", () => {
+  it("drops event logs from the drawer when a failed read clears the feed events", async () => {
+    resetExperimentFeed(ROOT, "running", null);
+    publishFeedRun({
+      id: "run-clear",
+      status: "running",
+      validationStatus: "not_run",
+      parametersJson: "{}",
+      environmentJson: "{}",
+      runDir: "C:/work/demo/runs/run-clear",
+      revision: "abcdef",
+      revisionKind: "content_hash",
+      dirty: false,
+      exitCode: null,
+      error: null,
+      createdAt: 1,
+      startedAt: 1,
+      finishedAt: null,
+    });
+    appendFeedEvent({
+      seq: 0,
+      ts: 1_000,
+      type: "progress",
+      progress: 0.1,
+      message: "start",
+    });
+    publishFeedLogs("out\n", "", { stdout: null, stderr: null });
+
+    const store = getOutputStore(ROOT, "Demo");
+    store.setCollapsed(false);
+    const wrapper = mountPanel({});
+    await flushPromises();
+    store.flushNow();
+    await flushPromises();
+
+    const lineTexts = () =>
+      wrapper.findAll(".out-line .out-text").map((node) => node.text());
+    expect(lineTexts()).toEqual(["start", "out"]);
+    expect(wrapper.get(".out-hint").text()).toBe("2 条输出");
+
+    clearFeedEvents();
+    await flushPromises();
+    store.flushNow();
+    await flushPromises();
+
+    expect(lineTexts()).toEqual(["out"]);
+    expect(wrapper.get(".out-hint").text()).toBe("1 条输出");
+    wrapper.unmount();
   });
 });

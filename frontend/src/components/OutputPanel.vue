@@ -56,6 +56,7 @@ watch(
     experimentFeed.status,
     experimentFeed.updatedAt,
     experimentFeed.events.length,
+    experimentFeed.eventsEpoch,
     experimentFeed.stdout.length,
     experimentFeed.stderr.length,
     experimentFeed.artifacts.length,

@@ -2,11 +2,14 @@ import type { DeepReadonly } from "vue";
 import type { ExperimentFeedState, FeedStatus } from "./experimentFeed";
 import type { OutputLevel, OutputStore } from "./useOutput";
 
+const EVENT_LOG_SOURCE_PREFIX = "实验 · ";
+
 export interface ExperimentFeedCursor {
   runId: string | null;
   stdout: number;
   stderr: number;
   seen: Set<number>;
+  eventsEpoch: number;
   status: FeedStatus;
   finished: boolean;
 }
@@ -17,6 +20,7 @@ export function createExperimentFeedCursor(): ExperimentFeedCursor {
     stdout: 0,
     stderr: 0,
     seen: new Set(),
+    eventsEpoch: 0,
     status: "idle",
     finished: false,
   };
@@ -106,6 +110,14 @@ export function applyExperimentFeed(
     store.setRunStatus(feed.status);
   }
 
+  // A cleared event list means the previous events are no longer valid, so
+  // drop the event logs mirrored earlier and let the next events append again.
+  if (feed.eventsEpoch !== cursor.eventsEpoch) {
+    store.removeLogs((entry) => entry.source.startsWith(EVENT_LOG_SOURCE_PREFIX));
+    cursor.seen.clear();
+    cursor.eventsEpoch = feed.eventsEpoch;
+  }
+
   const stamp = feed.updatedAt ?? Date.now();
   for (const event of feed.events) {
     if (cursor.seen.has(event.seq)) {
@@ -114,7 +126,7 @@ export function applyExperimentFeed(
     cursor.seen.add(event.seq);
     store.append({
       level: eventLevel(event.type),
-      source: `实验 · ${event.type}`,
+      source: `${EVENT_LOG_SOURCE_PREFIX}${event.type}`,
       text: event.message ?? event.type,
       time: event.ts ?? stamp,
     });

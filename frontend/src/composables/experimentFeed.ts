@@ -15,6 +15,9 @@ export interface ExperimentFeedState {
   validationStatus: string | null;
   message: string | null;
   events: ExperimentEvent[];
+  // Increments whenever the event list is dropped without a run change, so
+  // mirroring consumers can drop the event logs they already rendered.
+  eventsEpoch: number;
   stdout: string;
   stderr: string;
   stdoutError: string | null;
@@ -71,6 +74,7 @@ export function appendFeedEvent(event: ExperimentEvent): void {
 
 export function clearFeedEvents(): void {
   state.events = [];
+  state.eventsEpoch += 1;
   state.updatedAt = Date.now();
 }
 
@@ -108,6 +112,7 @@ function emptyFeed(projectRoot: string | null): ExperimentFeedState {
     validationStatus: null,
     message: null,
     events: [],
+    eventsEpoch: 0,
     stdout: "",
     stderr: "",
     stdoutError: null,
