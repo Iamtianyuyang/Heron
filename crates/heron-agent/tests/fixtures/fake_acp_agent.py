@@ -23,6 +23,7 @@ def main():
         child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
         pathlib.Path(descendant_pid_file).write_text(str(child.pid), encoding="utf-8")
     session_id = "session-1"
+    project_root = None
     pending_id = None
     permission_id = None
     prompt = ""
@@ -125,6 +126,7 @@ def main():
                 "result": {"protocolVersion": 1, "agentCapabilities": {}},
             })
         elif method == "session/new":
+            project_root = message.get("params", {}).get("cwd") or os.getcwd()
             send({
                 "jsonrpc": "2.0",
                 "id": request_id,
@@ -186,7 +188,7 @@ def main():
                             "status": "in_progress",
                             "content": [{
                                 "type": "diff",
-                                "path": os.path.join(os.getcwd(), "src", "agent_created_absolute.py"),
+                                "path": os.path.join(project_root, "src", "agent_created_absolute.py"),
                                 "oldText": None,
                                 "newText": "# created from an absolute path\nVALUE = 13\n",
                             }],

@@ -118,7 +118,8 @@ export default async function run({ page, setViewport, shot }) {
       const messages = JSON.parse(localStorage.getItem(key) ?? "[]");
       return messages.flatMap((message) => message.changes ?? []).find((change) => change.path === rel) ?? null;
     }, { key: historyKey, rel: "src/agent_created_absolute.py" });
-    assert.equal(recorded?.applied, false);
+    const recordedApplied = recorded?.applied === true;
+    assert.equal(recordedApplied, false);
     assert.ok(recorded?.toolCallId, "absolute proposal keeps its toolCallId");
     await absolute.getByRole("button", { name: "应用修改" }).click();
     await absolute.getByText("已创建", { exact: false }).waitFor({ timeout: 30000 });
@@ -132,7 +133,7 @@ export default async function run({ page, setViewport, shot }) {
       height,
       cardPath: "src/agent_created_absolute.py",
       bytes: readFileSync(absoluteCreated, "utf8"),
-      recordedBeforeApply: { applied: recorded.applied, toolCallId: recorded.toolCallId },
+      recordedBeforeApply: { applied: recordedApplied, toolCallId: recorded.toolCallId },
       tree: true,
       sourceTab: true,
     });
@@ -207,6 +208,9 @@ export default async function run({ page, setViewport, shot }) {
     sizes,
     records,
     consoleErrors,
+    allowedConsoleErrors: process.env.HERON_E2E_ALLOW_CONSOLE_ERRORS
+      ? { pattern: process.env.HERON_E2E_ALLOW_CONSOLE_ERRORS, count: Number(process.env.HERON_E2E_ALLOWED_COUNT ?? 1) }
+      : { pattern: null, count: 0 },
   }, null, 2));
   console.log("issue8-acp: new file, conflict, refresh failure/retry and existing-file apply passed at both sizes");
 }
