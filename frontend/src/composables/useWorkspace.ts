@@ -179,20 +179,20 @@ export function useWorkspace(bridge: Bridge): WorkspaceApi {
 
   // Project transitions are serialized by an epoch: enterProject and
   // closeProject bump it, and every post-await assignment must still belong to
-  // the newest transition. A separate token makes the newest transition own
-  // the busy flag so a superseded action cannot clear it while a newer one is
-  // still running.
+  // the newest transition. The busy flag counts every transition still in
+  // flight, so a refresh that finishes while a close is still waiting on the
+  // backend cannot re-enable the project switcher mid-close.
   let workspaceEpoch = 0;
-  let transitionToken = 0;
+  let transitionsInFlight = 0;
 
-  function beginTransition(): number {
-    const token = ++transitionToken;
+  function beginTransition() {
+    transitionsInFlight += 1;
     state.busy = true;
-    return token;
   }
 
-  function endTransition(token: number) {
-    if (token === transitionToken) {
+  function endTransition() {
+    transitionsInFlight = Math.max(0, transitionsInFlight - 1);
+    if (transitionsInFlight === 0) {
       state.busy = false;
     }
   }
@@ -358,7 +358,7 @@ export function useWorkspace(bridge: Bridge): WorkspaceApi {
       const defaultTheory =
         rememberedTheory && theory.includes(rememberedTheory)
           ? rememberedTheory
-          : theory[0] ?? null;
+          : shallowestFile(theory);
       const defaultExperiment = shallowestFile(experiments);
       const restored = restoreEditorTabs(project.root, tree, defaultCode);
 
@@ -416,7 +416,7 @@ export function useWorkspace(bridge: Bridge): WorkspaceApi {
   }
 
   async function openDialog() {
-    const token = beginTransition();
+    beginTransition();
     state.error = null;
     try {
       const project = await bridge.openProject();
@@ -427,12 +427,12 @@ export function useWorkspace(bridge: Bridge): WorkspaceApi {
     } catch (cause) {
       state.error = errorMessage(cause);
     } finally {
-      endTransition(token);
+      endTransition();
     }
   }
 
   async function openRecent(root: string) {
-    const token = beginTransition();
+    beginTransition();
     state.error = null;
     try {
       await enterProject(await bridge.openProjectAt(root));
@@ -440,12 +440,12 @@ export function useWorkspace(bridge: Bridge): WorkspaceApi {
     } catch (cause) {
       state.error = errorMessage(cause);
     } finally {
-      endTransition(token);
+      endTransition();
     }
   }
 
   async function createProject(name: string) {
-    const token = beginTransition();
+    beginTransition();
     state.error = null;
     try {
       const project = await bridge.createProject(name);
@@ -456,12 +456,12 @@ export function useWorkspace(bridge: Bridge): WorkspaceApi {
     } catch (cause) {
       state.error = errorMessage(cause);
     } finally {
-      endTransition(token);
+      endTransition();
     }
   }
 
   async function createProjectAt(parent: string, name: string) {
-    const token = beginTransition();
+    beginTransition();
     state.error = null;
     try {
       await enterProject(await bridge.createProjectAt(parent, name));
@@ -469,12 +469,12 @@ export function useWorkspace(bridge: Bridge): WorkspaceApi {
     } catch (cause) {
       state.error = errorMessage(cause);
     } finally {
-      endTransition(token);
+      endTransition();
     }
   }
 
   async function importProject() {
-    const token = beginTransition();
+    beginTransition();
     state.error = null;
     try {
       const project = await bridge.importProject();
@@ -485,12 +485,12 @@ export function useWorkspace(bridge: Bridge): WorkspaceApi {
     } catch (cause) {
       state.error = errorMessage(cause);
     } finally {
-      endTransition(token);
+      endTransition();
     }
   }
 
   async function importProjectAt(root: string) {
-    const token = beginTransition();
+    beginTransition();
     state.error = null;
     try {
       await enterProject(await bridge.importProjectAt(root));
@@ -498,7 +498,7 @@ export function useWorkspace(bridge: Bridge): WorkspaceApi {
     } catch (cause) {
       state.error = errorMessage(cause);
     } finally {
-      endTransition(token);
+      endTransition();
     }
   }
 
@@ -507,7 +507,7 @@ export function useWorkspace(bridge: Bridge): WorkspaceApi {
     // Hold busy for the whole transition and invalidate any in-flight enterProject
     // or refresh so their late results cannot repopulate the closed workspace.
     const epoch = ++workspaceEpoch;
-    const token = beginTransition();
+    beginTransition();
     try {
       await bridge.closeProject();
       if (epoch !== workspaceEpoch) {
@@ -536,7 +536,7 @@ export function useWorkspace(bridge: Bridge): WorkspaceApi {
         state.error = errorMessage(cause);
       }
     } finally {
-      endTransition(token);
+      endTransition();
     }
   }
 
@@ -547,7 +547,7 @@ export function useWorkspace(bridge: Bridge): WorkspaceApi {
     }
     const root = project.root;
     const epoch = workspaceEpoch;
-    const token = beginTransition();
+    beginTransition();
     const isCurrent = () =>
       epoch === workspaceEpoch && state.project?.root === root;
     try {
@@ -614,7 +614,7 @@ export function useWorkspace(bridge: Bridge): WorkspaceApi {
       }
       throw cause;
     } finally {
-      endTransition(token);
+      endTransition();
     }
   }
 

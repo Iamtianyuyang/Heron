@@ -93,6 +93,7 @@ describe("project entry defaults", () => {
       entries: [
         { path: "code/tests/test_main.py", kind: "file", size: 1 },
         { path: "code/main.py", kind: "file", size: 1 },
+        { path: "theory/appendix/details.md", kind: "file", size: 1 },
         { path: "theory/notes.md", kind: "file", size: 1 },
         { path: "experiments/trials/run_trial.py", kind: "file", size: 1 },
         { path: "experiments/run.py", kind: "file", size: 1 },
@@ -102,9 +103,10 @@ describe("project entry defaults", () => {
     await workspace.boot();
     await tick();
 
-    // The tree lists the nested test first; the group root file must win.
+    // The tree lists the nested files first; each group root file must win.
     expect(workspace.state.selectedPath).toBe("code/main.py");
     expect(workspace.state.openPaths).toEqual(["code/main.py"]);
+    expect(workspace.state.theoryPath).toBe("theory/notes.md");
     expect(workspace.state.experimentPath).toBe("experiments/run.py");
   });
 

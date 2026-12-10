@@ -103,13 +103,14 @@ test("a close during an in-flight enter leaves no tree behind", async () => {
   assert.equal(workspace.state.project?.root, "/work/a");
   assert.equal(workspace.state.busy, true);
 
-  // The close owns the workspace while the tree read is still pending, and
-  // busy stays raised until the backend close (which can take seconds) ends.
+  // The close owns the workspace while the tree read is still pending. The
+  // backend close has finished, but the superseded enter is still in flight,
+  // so busy stays raised until every transition ends.
   const closing = workspace.closeProject();
   await closing;
   assert.equal(workspace.state.project, null);
   assert.equal(workspace.state.tree, null);
-  assert.equal(workspace.state.busy, false);
+  assert.equal(workspace.state.busy, true);
 
   treeA.resolve(treeFor("a"));
   await opening;
@@ -157,4 +158,47 @@ test("a refresh that completes after a close does not repopulate the tree", asyn
   assert.equal(workspace.state.tree, null);
   assert.deepEqual(workspace.state.openPaths, []);
   assert.equal(workspace.state.busy, false);
+});
+
+test("a refresh that finishes during a close keeps busy raised until the close ends", async () => {
+  const closeGate = deferred<void>();
+  const refreshOpen = deferred<ProjectInfo>();
+  let openCalls = 0;
+  const bridge = {
+    mode: "unavailable",
+    getOpenProject: () => {
+      openCalls += 1;
+      return openCalls === 1
+        ? Promise.resolve(project("/work/a"))
+        : refreshOpen.promise;
+    },
+    listRecentProjects: async () => [],
+    getProjectTree: async () => treeFor("a"),
+    closeProject: () => closeGate.promise,
+    readProjectFile: async (path: string) => ({ path, content: path }),
+  } as unknown as Bridge;
+  const workspace = useWorkspace(bridge);
+  await workspace.boot();
+  await tick();
+
+  // The close owns the backend and holds busy; a refresh starts during it and
+  // resolves first. It must not re-enable the project switcher mid-close.
+  const closing = workspace.closeProject();
+  await tick();
+  const refreshing = workspace.refresh();
+  await tick();
+  assert.equal(workspace.state.busy, true);
+
+  refreshOpen.resolve(project("/work/a"));
+  await refreshing;
+  await tick();
+  assert.equal(workspace.state.busy, true, "busy must stay raised while the close is in flight");
+  assert.equal(workspace.state.project?.root, "/work/a");
+
+  closeGate.resolve();
+  await closing;
+  await tick();
+  assert.equal(workspace.state.busy, false);
+  assert.equal(workspace.state.project, null);
+  assert.equal(workspace.state.tree, null);
 });
