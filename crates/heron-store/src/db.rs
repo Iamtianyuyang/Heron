@@ -560,19 +560,21 @@ mod tests {
 
         let hold = Duration::from_millis(250);
         let (entered_tx, entered_rx) = std::sync::mpsc::channel();
-        let started = Instant::now();
+        let (result_tx, result_rx) = std::sync::mpsc::channel();
         let writer = {
             let database = database.clone();
             std::thread::spawn(move || {
                 entered_tx.send(()).unwrap();
-                database.insert_run(&run("waited"))
+                let started = Instant::now();
+                let result = database.insert_run(&run("waited"));
+                result_tx.send((result, started.elapsed())).unwrap();
             })
         };
         entered_rx.recv().unwrap();
         std::thread::sleep(hold);
         holder.execute_batch("COMMIT").unwrap();
-        let result = writer.join().unwrap();
-        let elapsed = started.elapsed();
+        let (result, elapsed) = result_rx.recv().unwrap();
+        writer.join().unwrap();
 
         assert!(result.is_ok(), "second writer failed: {result:?}");
         assert!(
