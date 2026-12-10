@@ -88,6 +88,11 @@ export default async function run({ page, setViewport, shot }) {
     }, previous, { timeout: 30000 });
     return (await rows.first().locator(".exp-history-id").innerText()).trim();
   };
+  const waitOutputCount = (count) =>
+    page.waitForFunction((expected) => {
+      const hint = (document.querySelector(".out-hint")?.textContent ?? "").trim();
+      return hint.split("·")[0].trim() === `${expected} 条输出`;
+    }, count, { timeout: 30000 });
 
   // B: fast historical run.
   const bId = await waitRun(1);
@@ -97,6 +102,8 @@ export default async function run({ page, setViewport, shot }) {
   }, bId, { timeout: 120000 });
   await detail.getByText("complete seed=1", { exact: false }).waitFor({ timeout: 30000 });
   assert.match(await detail.innerText(), new RegExp(bId));
+  // B stores two events (start, complete) and one stdout line.
+  await waitOutputCount(3);
 
   // A: long live run; select B while A emits events.
   await setSeed(2);
@@ -114,11 +121,15 @@ export default async function run({ page, setViewport, shot }) {
     return row && (row.textContent?.includes("已成功") || row.textContent?.includes("失败") || row.textContent?.includes("已取消") || row.textContent?.includes("已中断"));
   }, aId, { timeout: 180000 });
   assert.equal((await detail.innerText()).includes("seed=2"), false, "B detail stays isolated after A completes");
+  // A's terminal events must not leak into the drawer while B is selected.
+  await waitOutputCount(3);
   await shot(`${shots}/experiment-crosstalk-b-1440.png`);
   await rows.filter({ hasText: aId }).click();
   await detail.getByText("start seed=2", { exact: false }).waitFor({ timeout: 30000 });
   await detail.getByText("A-extra seed=2 20", { exact: false }).waitFor({ timeout: 30000 });
   assert.equal((await detail.innerText()).includes("complete seed=2"), true);
+  // A stores 22 events including sequence 0, plus one stdout line.
+  await waitOutputCount(23);
   await shot(`${shots}/experiment-crosstalk-a-1440.png`);
 
   // Empty run: events, artifacts, metrics, and logs all fulfilled empty.
@@ -189,11 +200,13 @@ export default async function run({ page, setViewport, shot }) {
   await rows.filter({ hasText: bId }).click();
   await page.waitForFunction(({ id }) => (document.querySelector(".exp-run-detail")?.innerText ?? "").includes(id), { id: bId }, { timeout: 30000 });
   assert.equal((await detail.innerText()).includes("seed=2"), false);
+  await waitOutputCount(3);
   await shot(`${shots}/experiment-crosstalk-b-960.png`);
   await rows.filter({ hasText: aId }).click();
   await detail.getByText("start seed=2", { exact: false }).waitFor({ timeout: 30000 });
   await detail.getByText("A-extra seed=2 20", { exact: false }).waitFor({ timeout: 30000 });
   assert.equal((await detail.innerText()).includes("complete seed=2"), true);
+  await waitOutputCount(23);
   await shot(`${shots}/experiment-crosstalk-a-960.png`);
 
   writeFileSync(path.join(shots, "experiment-runs.json"), JSON.stringify({
@@ -212,6 +225,7 @@ export default async function run({ page, setViewport, shot }) {
       bOwnContent: true,
       checkedAt960: true,
       startEventVisibleAfterPrune: true,
+      drawerCountsReflectEventsAndStdout: true,
       artifactsStillVisible: true,
       retrySameRun: true,
       selectionConfigDraftUnchanged: true,
