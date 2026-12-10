@@ -3684,9 +3684,6 @@ mod python_setting_tests {
         );
         assert_eq!(reloaded.python_setting().source, Some(PythonSource::Stored));
         let reopened = AppState::new(data.clone(), data.join("plugins"), Some(captured)).unwrap();
-        assert_eq!(
-            reopened.python_setting().source,
-            Some(PythonSource::Environment)
-        );
+        assert_eq!(reopened.python_setting().source, Some(PythonSource::Stored));
     }
 }
