@@ -362,16 +362,26 @@ export type CodeAnchor_Serialize = {
 
 export type CommandError = CommandError_Serialize | CommandError_Deserialize;
 
+export type CommandErrorDetails = CommandErrorDetails_Serialize | CommandErrorDetails_Deserialize;
+
+export type CommandErrorDetails_Deserialize = {
+	environment: ExperimentEnvironmentView_Deserialize,
+};
+
+export type CommandErrorDetails_Serialize = {
+	environment: ExperimentEnvironmentView_Serialize,
+};
+
 export type CommandError_Deserialize = {
 	code: string,
 	message: string,
-	details?: string | null,
+	details?: CommandErrorDetails_Deserialize | null,
 };
 
 export type CommandError_Serialize = {
 	code: string,
 	message: string,
-	details?: string,
+	details?: CommandErrorDetails_Serialize,
 };
 
 export type DependencyStatusView = DependencyStatusView_Serialize | DependencyStatusView_Deserialize;

@@ -424,7 +424,7 @@ function toExperimentEvent(view: EventView_Serialize): ExperimentEvent {
   };
 }
 
-function toExperimentEnvironment(view: ExperimentEnvironmentView_Serialize): ExperimentEnvironment {
+export function toExperimentEnvironment(view: ExperimentEnvironmentView_Serialize): ExperimentEnvironment {
   return {
     experimentId: view.experiment_id,
     runnerKind: view.runner_kind,

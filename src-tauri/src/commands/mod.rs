@@ -359,12 +359,12 @@ pub async fn select_project_run_input(
 
 #[tauri::command]
 #[specta::specta]
-pub fn start_project_run(
+pub async fn start_project_run(
     state: tauri::State<'_, AppState>,
     parameters: BTreeMap<String, ParamValue>,
     on_event: tauri::ipc::Channel<EventView>,
 ) -> CommandResult<RunView> {
-    project_runs::start(&state, parameters, Some(on_event))
+    project_runs::start(&state, parameters, Some(on_event)).await
 }
 
 #[tauri::command]

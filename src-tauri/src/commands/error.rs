@@ -1,10 +1,14 @@
 #[derive(Debug, Clone, serde::Serialize, specta::Type)]
+pub struct CommandErrorDetails {
+    pub environment: crate::commands::experiment_env::ExperimentEnvironmentView,
+}
+
+#[derive(Debug, Clone, serde::Serialize, specta::Type)]
 pub struct CommandError {
     pub code: String,
     pub message: String,
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[specta(type = Option<String>)]
-    pub details: Option<serde_json::Value>,
+    pub details: Option<CommandErrorDetails>,
 }
 
 impl CommandError {
@@ -16,7 +20,7 @@ impl CommandError {
         }
     }
 
-    pub fn with_details(mut self, details: serde_json::Value) -> Self {
+    pub fn with_details(mut self, details: CommandErrorDetails) -> Self {
         self.details = Some(details);
         self
     }

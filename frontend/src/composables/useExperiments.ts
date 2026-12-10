@@ -20,6 +20,7 @@ import {
   type ParameterDraft,
   type ParameterDraftValue,
 } from "../lib/experimentParameters";
+import { toExperimentEnvironment } from "../lib/projectRun";
 import { environmentReason } from "../lib/experimentEnvironment";
 import type {
   ExperimentArtifact,
@@ -485,6 +486,11 @@ export function useExperiments(
       }
     } catch (cause) {
       if (root === state.projectRoot) {
+        const failure = cause as { code?: unknown; message?: unknown; details?: { environment?: unknown } };
+        if (failure?.code === "experiment_environment_not_ready" && failure.details?.environment) {
+          state.environment = toExperimentEnvironment(failure.details.environment as never);
+          state.environmentPhase = "checked";
+        }
         state.error = errorMessage(cause);
         publishFeedMessage(state.error);
       }

@@ -1,4 +1,5 @@
 use std::fs;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -168,7 +169,16 @@ pub fn evaluate_at(
     timeout: Duration,
 ) -> Result<ExperimentEnvironmentView, String> {
     let path = root.join("experiments/experiment.yaml");
-    let text = fs::read_to_string(&path).map_err(|error| error.to_string())?;
+    let file = fs::File::open(&path).map_err(|error| error.to_string())?;
+    let mut bytes = Vec::new();
+    file.take(2 * 1024 * 1024 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|error| error.to_string())?;
+    if bytes.len() > 2 * 1024 * 1024 {
+        return Err("experiments/experiment.yaml exceeds 2 MiB".to_string());
+    }
+    let text = String::from_utf8(bytes)
+        .map_err(|_| "experiments/experiment.yaml is not valid UTF-8".to_string())?;
     let experiment = heron_domain::experiment::ProjectExperimentManifest::parse(&text)?;
     let manifest = experiment.as_plugin_manifest();
     let (source, selected) = match candidate {

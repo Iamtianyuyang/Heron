@@ -203,41 +203,48 @@ pub async fn select_input(
     }))
 }
 
-pub fn start(
+pub async fn start(
     state: &AppState,
     parameters: BTreeMap<String, ParamValue>,
     events: Option<tauri::ipc::Channel<EventView>>,
 ) -> crate::commands::error::CommandResult<RunView> {
+    state.ensure_open_for_work()?;
+    let loaded = load_experiment(state)?
+        .ok_or_else(|| "项目没有 experiments/experiment.yaml 运行配置".to_string())?;
+    let probe_root = loaded.root.clone();
+    let probe_setting = state.python_setting();
+    let preflight = tauri::async_runtime::spawn_blocking(move || {
+        crate::commands::experiment_env::evaluate_at(
+            &probe_root,
+            &probe_setting,
+            None,
+            std::time::Duration::from_secs(10),
+        )
+    })
+    .await
+    .map_err(|error| crate::commands::error::CommandError::new("internal", error.to_string()))??;
     let _transition = state
         .project_transition
         .lock()
         .map_err(|_| "project transition lock poisoned".to_string())?;
-    state.ensure_open_for_work()?;
-    let loaded = load_experiment(state)?
-        .ok_or_else(|| "项目没有 experiments/experiment.yaml 运行配置".to_string())?;
-    let preflight = crate::commands::experiment_env::evaluate_at(
-        &loaded.root,
-        &state.python_setting(),
-        None,
-        std::time::Duration::from_secs(10),
-    )?;
+    if state.project_root().as_deref() != Some(loaded.root.as_path()) {
+        return Err(crate::commands::error::CommandError::new(
+            "project_switched",
+            "项目已切换，运行未启动",
+        ));
+    }
     if !matches!(
         preflight.state,
         crate::commands::experiment_env::EnvironmentState::Ready
             | crate::commands::experiment_env::EnvironmentState::NotApplicable
     ) {
-        let mut payload = serde_json::Map::new();
-        payload.insert(
-            "environment".to_string(),
-            serde_json::to_value(&preflight).map_err(|error| {
-                crate::commands::error::CommandError::new("internal", error.to_string())
-            })?,
-        );
         return Err(crate::commands::error::CommandError::new(
             "experiment_environment_not_ready",
             "运行环境未就绪，无法启动实验",
         )
-        .with_details(serde_json::Value::Object(payload)));
+        .with_details(crate::commands::error::CommandErrorDetails {
+            environment: preflight,
+        }));
     }
     let parameters = parameters
         .into_iter()
@@ -423,6 +430,9 @@ fn spawn_worker(
     run_dir: PathBuf,
     parameters_json: &str,
 ) -> Result<Receiver<()>, String> {
+    if matches!(manifest.runner, heron_domain::Runner::Python { .. }) && python.is_none() {
+        return Err("未配置可用的 Python 解释器".to_string());
+    }
     let (relay_lifetime, worker) = mpsc::channel();
     let cancel = Arc::new(AtomicBool::new(false));
     state
@@ -689,6 +699,14 @@ pub fn export_to(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn start_sync(
+        state: &AppState,
+        parameters: BTreeMap<String, ParamValue>,
+        events: Option<tauri::ipc::Channel<EventView>>,
+    ) -> crate::commands::error::CommandResult<RunView> {
+        tauri::async_runtime::block_on(start(state, parameters, events))
+    }
     use heron_store::NewRun;
 
     const FAKE: &str = include_str!("../../../crates/heron-exec/tests/fixtures/fake_runner.py");
@@ -790,7 +808,7 @@ validation:
             .unwrap();
         let config = config(&state).unwrap().unwrap();
         assert_eq!(config.experiment_id, "test-project");
-        let run = start(&state, BTreeMap::new(), None).unwrap();
+        let run = start_sync(&state, BTreeMap::new(), None).unwrap();
         assert_eq!(run.status, "queued");
         let finished = wait(&state, &run.id);
         assert_eq!(finished.status, "succeeded", "{:?}", finished.error);
@@ -816,13 +834,13 @@ validation:
         state
             .open_project(project_a.canonicalize().unwrap(), "A")
             .unwrap();
-        let run = start(
+        let run = start_sync(
             &state,
             BTreeMap::from([("mode".to_string(), ParamValue::Text("sleep".into()))]),
             None,
         )
         .unwrap();
-        assert!(start(&state, BTreeMap::new(), None).is_err());
+        assert!(start_sync(&state, BTreeMap::new(), None).is_err());
         let project_b = projects.path().join("other");
         fs::create_dir_all(project_b.join("experiments")).unwrap();
         fs::write(project_b.join(EXPERIMENT_PATH), MANIFEST).unwrap();
@@ -867,7 +885,7 @@ validation:
         let run_barrier = barrier.clone();
         let run_thread = std::thread::spawn(move || {
             run_barrier.wait();
-            start(
+            start_sync(
                 &run_state,
                 BTreeMap::from([("mode".into(), ParamValue::Text("sleep".into()))]),
                 None,
@@ -902,7 +920,7 @@ validation:
             )
             .unwrap();
         let gate = state.gate.lock().unwrap();
-        let run = start(&state, BTreeMap::new(), None).unwrap();
+        let run = start_sync(&state, BTreeMap::new(), None).unwrap();
         cancel(&state, &run.id).unwrap();
         drop(gate);
         let finished = wait(&state, &run.id);
@@ -925,7 +943,7 @@ validation:
         }));
         assert!(poisoned.is_err());
 
-        let run = start(&state, BTreeMap::new(), None).unwrap();
+        let run = start_sync(&state, BTreeMap::new(), None).unwrap();
         let finished = wait(&state, &run.id);
         assert_eq!(finished.status, "failed");
         assert!(
@@ -1131,7 +1149,7 @@ validation:
         let state = make_state(&projects, &data);
         state.open_project(root.clone(), "Project").unwrap();
         fs::set_permissions(&root, fs::Permissions::from_mode(0o555)).unwrap();
-        let run = start(&state, BTreeMap::new(), None).unwrap();
+        let run = start_sync(&state, BTreeMap::new(), None).unwrap();
         let finished = wait(&state, &run.id);
         fs::set_permissions(&root, fs::Permissions::from_mode(0o755)).unwrap();
         assert_eq!(finished.status, "succeeded", "{:?}", finished.error);
