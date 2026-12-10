@@ -88,7 +88,7 @@ export default async function run({ page, setViewport, shot }) {
   const bId = await waitRun(1);
   await page.waitForFunction((id) => {
     const row = [...document.querySelectorAll(".exp-history-row")].find((item) => item.textContent?.includes(id));
-    return row && !row.textContent?.includes("运行中");
+    return row && (row.textContent?.includes("已成功") || row.textContent?.includes("失败") || row.textContent?.includes("已取消") || row.textContent?.includes("已中断"));
   }, bId, { timeout: 120000 });
   await detail.getByText("complete seed=1", { exact: false }).waitFor({ timeout: 30000 });
   assert.match(await detail.innerText(), new RegExp(bId));
@@ -106,7 +106,7 @@ export default async function run({ page, setViewport, shot }) {
   assert.equal((await detail.innerText()).includes("seed=2"), false, "B detail has no A events while A runs");
   await page.waitForFunction((id) => {
     const row = [...document.querySelectorAll(".exp-history-row")].find((item) => item.textContent?.includes(id));
-    return row && !row.textContent?.includes("运行中");
+    return row && (row.textContent?.includes("已成功") || row.textContent?.includes("失败") || row.textContent?.includes("已取消") || row.textContent?.includes("已中断"));
   }, aId, { timeout: 180000 });
   assert.equal((await detail.innerText()).includes("seed=2"), false, "B detail stays isolated after A completes");
   await shot(`${shots}/experiment-crosstalk-b-1440.png`);
@@ -119,7 +119,7 @@ export default async function run({ page, setViewport, shot }) {
   const emptyId = await waitRun(3);
   await page.waitForFunction((id) => {
     const row = [...document.querySelectorAll(".exp-history-row")].find((item) => item.textContent?.includes(id));
-    return row && !row.textContent?.includes("运行中");
+    return row && (row.textContent?.includes("已成功") || row.textContent?.includes("失败") || row.textContent?.includes("已取消") || row.textContent?.includes("已中断"));
   }, emptyId, { timeout: 120000 });
   await rows.filter({ hasText: emptyId }).click();
   await detail.getByText("没有登记指标", { exact: false }).waitFor({ timeout: 30000 });
@@ -133,7 +133,7 @@ export default async function run({ page, setViewport, shot }) {
   const failId = await waitRun(4);
   await page.waitForFunction((id) => {
     const row = [...document.querySelectorAll(".exp-history-row")].find((item) => item.textContent?.includes(id));
-    return row && !row.textContent?.includes("运行中");
+    return row && (row.textContent?.includes("已成功") || row.textContent?.includes("失败") || row.textContent?.includes("已取消") || row.textContent?.includes("已中断"));
   }, failId, { timeout: 120000 });
   await rows.filter({ hasText: failId }).click();
   await page.waitForFunction((id) => (document.querySelector(".exp-run-detail")?.innerText ?? "").includes(id), failId, { timeout: 30000 });
