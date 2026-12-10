@@ -29,12 +29,12 @@ Persist run records and artifact metadata in SQLite, migrate older schemas, esta
 - `runs` stores the run ID, plugin ID and version, revision and revision kind, dirty flag, parameters JSON, input hash, environment summary, execution status, validation status, exit code, error, run directory, and created/started/finished timestamps.
 - `artifacts` stores run ID, artifact name, relative path, byte size, and SHA-256. The pair `(run_id, name)` is unique.
 - SQLite runs in WAL mode with foreign keys enabled. Every connection waits up to 5 seconds for a competing writer through SQLite's busy handler, pinned explicitly in `Database::connect`.
-- `interrupt_active` changes `running` rows to `interrupted` on application start. `queued` runs are resumed by the command layer.
+- `interrupt_active` changes `running` rows without a project root (plugin runs) to `interrupted` on application start. `queued` runs are resumed by the command layer.
 - Listing runs is limited to the most recent 100 records and can be filtered by plugin ID. Startup recovery reads queued plugin rows through a separate query with no listing cap, oldest first, so an old queued run is still resumed.
 
 ## Migrations and compatibility
 
-- The plugin rename migrated `module_id` and `module_version` columns to `plugin_id` and `plugin_version`, dropped the old `runs_by_module` index, and creates `runs_by_plugin`. The rename runs in one transaction, and a database left half-renamed by an older build is repaired when opened.
+- The plugin rename migrated `module_id` and `module_version` columns to `plugin_id` and `plugin_version`, dropped the old `runs_by_module` index, and creates `runs_by_plugin`. The column introspection and every rename, drop, and add run inside one `BEGIN IMMEDIATE` transaction, so a second process opening the same data directory waits for the first opener to commit and then decides from the committed schema. A database left half-renamed by an older build is repaired when opened, and rows that existed before the rename keep their values.
 - `Database::open` runs the migration before creating the current schema. A test opens a legacy schema and inserts a run through the current API.
 - Changing a schema again requires a forward migration and a test starting from the previous schema; do not rewrite historical run directories.
 
@@ -55,7 +55,7 @@ Persist run records and artifact metadata in SQLite, migrate older schemas, esta
 
 ## Verification
 
-- `cargo test -p heron-store` covers run lifecycle storage, artifact storage, Git/content revisions, and the legacy column migration.
+- `cargo test -p heron-store` covers run lifecycle storage, artifact storage, Git/content revisions, the legacy column migration (including row preservation), and a concurrent second opener that must read the first opener's committed schema.
 - `cargo test -p heron-desktop` covers run persistence and artifact verification through the command layer.
 
 ## Related
