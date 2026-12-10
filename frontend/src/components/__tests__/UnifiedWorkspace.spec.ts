@@ -88,23 +88,23 @@ it("uses a single readable pane and its switch when the measured center is too n
   await wrapper.get('.unified-view-switch button:nth-child(1)').trigger("click");
   expect(wrapper.get("#unified-theory-pane").isVisible()).toBe(true);
 
-  notify([{ target: panes, contentRect: { width: 895 } }]);
+  notify([{ target: panes, contentRect: { width: 1023 } }]);
   await nextTick();
   expect(wrapper.find(".unified-rail").exists()).toBe(false);
-  notify([{ target: panes, contentRect: { width: 896 } }]);
+  notify([{ target: panes, contentRect: { width: 1024 } }]);
   await nextTick();
   expect(wrapper.find(".unified-rail").exists()).toBe(true);
   const railSplit = (panes as HTMLElement).style.gridTemplateColumns;
-  expect(Number(railSplit.match(/([\d.]+)fr/)?.[1])).toBeCloseTo(392 / 872);
+  expect(Number(railSplit.match(/([\d.]+)fr/)?.[1])).toBeCloseTo(0.5);
   expect(wrapper.get("#unified-code-pane").isVisible()).toBe(true);
   expect(localStorage.getItem("heron.split:fixture:theory")).toBeNull();
 
-  notify([{ target: panes, contentRect: { width: 960 } }]);
+  notify([{ target: panes, contentRect: { width: 1100 } }]);
   await nextTick();
   expect(wrapper.find(".unified-view-switch").exists()).toBe(false);
   expect(wrapper.get("#unified-theory-pane").isVisible()).toBe(true);
   expect(wrapper.get("#unified-code-pane").isVisible()).toBe(true);
-  expect(wrapper.get('[role="separator"]').attributes("aria-valuenow")).toBe("49");
+  expect(wrapper.get('[role="separator"]').attributes("aria-valuenow")).toBe("50");
 });
 
 it("keeps keyboard focus on a visible pane control when the center becomes constrained", async () => {
@@ -122,17 +122,17 @@ it("keeps keyboard focus on a visible pane control when the center becomes const
   );
   const wrapper = mountWorkspace();
   const panes = wrapper.get(".unified-panes").element;
-  Object.defineProperty(panes, "clientWidth", { value: 960, configurable: true });
-  notify([{ target: panes, contentRect: { width: 960 } }]);
+  Object.defineProperty(panes, "clientWidth", { value: 1100, configurable: true });
+  notify([{ target: panes, contentRect: { width: 1100 } }]);
   await nextTick();
   (wrapper.get('[role="separator"]').element as HTMLElement).focus();
-  notify([{ target: panes, contentRect: { width: 888 } }]);
+  notify([{ target: panes, contentRect: { width: 1000 } }]);
   await nextTick();
   await nextTick();
   expect(document.activeElement).toBe(
     wrapper.get('.unified-view-switch button:nth-child(1)').element,
   );
-  notify([{ target: panes, contentRect: { width: 960 } }]);
+  notify([{ target: panes, contentRect: { width: 1100 } }]);
   await nextTick();
   await nextTick();
   expect(document.activeElement).toBe(wrapper.get('[role="separator"]').element);
@@ -140,7 +140,7 @@ it("keeps keyboard focus on a visible pane control when the center becomes const
   const focusedCode = document.createElement("button");
   wrapper.get("#unified-code-pane").element.appendChild(focusedCode);
   focusedCode.focus();
-  notify([{ target: panes, contentRect: { width: 888 } }]);
+  notify([{ target: panes, contentRect: { width: 1000 } }]);
   await nextTick();
   expect(wrapper.get("#unified-code-pane").isVisible()).toBe(true);
   expect(document.activeElement).toBe(focusedCode);

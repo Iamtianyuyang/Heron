@@ -46,6 +46,90 @@ monaco.editor.defineTheme("heron-light", {
   },
 });
 
-monaco.editor.setTheme("heron-light");
+monaco.editor.defineTheme("heron-paper", {
+  base: "vs",
+  inherit: true,
+  rules: [
+    { token: "comment", foreground: "a09a8d", fontStyle: "italic" },
+    { token: "string", foreground: "5f7350" },
+    { token: "keyword", foreground: "35506e" },
+    { token: "number", foreground: "8a6a2f" },
+    { token: "type.identifier", foreground: "4e6a62" },
+    { token: "identifier", foreground: "2a2823" },
+    { token: "delimiter", foreground: "6b6659" },
+    { token: "operator", foreground: "6b6659" },
+    { token: "tag", foreground: "35506e" },
+    { token: "attribute.name", foreground: "4e6a62" },
+    { token: "attribute.value", foreground: "5f7350" },
+  ],
+  colors: {
+    "editor.background": "#fbfaf7",
+    "editor.foreground": "#2a2823",
+    "editor.lineHighlightBackground": "#f5f2ea",
+    "editor.lineHighlightBorder": "#00000000",
+    "editor.selectionBackground": "#ead9d1",
+    "editor.inactiveSelectionBackground": "#f1e8e3",
+    "editorCursor.foreground": "#a6452f",
+    "editorLineNumber.foreground": "#b6ae9f",
+    "editorLineNumber.activeForeground": "#6b6659",
+    "editorGutter.background": "#fbfaf7",
+    "editorWidget.background": "#ffffff",
+    "editorWidget.border": "#e8e4da",
+    "editorIndentGuide.background1": "#efebe2",
+    "editorIndentGuide.activeBackground1": "#dcd6c9",
+    "scrollbarSlider.background": "#d3cec180",
+    "scrollbarSlider.hoverBackground": "#c4bdae",
+    "scrollbarSlider.activeBackground": "#b3ab9a",
+  },
+});
+
+monaco.editor.defineTheme("heron-console", {
+  base: "vs",
+  inherit: true,
+  rules: [
+    { token: "comment", foreground: "9aa0aa", fontStyle: "italic" },
+    { token: "string", foreground: "4e7a62" },
+    { token: "keyword", foreground: "3157d5" },
+    { token: "number", foreground: "8a6a2f" },
+    { token: "type.identifier", foreground: "3f6e78" },
+    { token: "identifier", foreground: "1b1e24" },
+    { token: "delimiter", foreground: "5c626c" },
+    { token: "operator", foreground: "5c626c" },
+    { token: "tag", foreground: "3157d5" },
+    { token: "attribute.name", foreground: "3f6e78" },
+    { token: "attribute.value", foreground: "4e7a62" },
+  ],
+  colors: {
+    "editor.background": "#fbfbfc",
+    "editor.foreground": "#1b1e24",
+    "editor.lineHighlightBackground": "#f2f4f8",
+    "editor.lineHighlightBorder": "#00000000",
+    "editor.selectionBackground": "#dce4fa",
+    "editor.inactiveSelectionBackground": "#e9eefb",
+    "editorCursor.foreground": "#3157d5",
+    "editorLineNumber.foreground": "#a8adb6",
+    "editorLineNumber.activeForeground": "#5c626c",
+    "editorGutter.background": "#fbfbfc",
+    "editorWidget.background": "#ffffff",
+    "editorWidget.border": "#e6e7eb",
+    "editorIndentGuide.background1": "#eef0f3",
+    "editorIndentGuide.activeBackground1": "#d9dce2",
+    "scrollbarSlider.background": "#c9ced480",
+    "scrollbarSlider.hoverBackground": "#b4bac2",
+    "scrollbarSlider.activeBackground": "#9aa1aa",
+  },
+});
+
+export function monacoThemeName(): "heron-paper" | "heron-console" {
+  return document.documentElement.dataset.theme === "console"
+    ? "heron-console"
+    : "heron-paper";
+}
+
+export function applyMonacoTheme() {
+  monaco.editor.setTheme(monacoThemeName());
+}
+
+monaco.editor.setTheme("heron-paper");
 
 export { monaco };

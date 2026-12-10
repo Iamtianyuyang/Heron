@@ -15,6 +15,12 @@ import {
 } from "../lib/editorLayout";
 import { monaco } from "../lib/monaco";
 
+function monacoThemeName(): "heron-paper" | "heron-console" {
+  return document.documentElement.dataset.theme === "console"
+    ? "heron-console"
+    : "heron-paper";
+}
+
 export interface CodeMark {
   id: string;
   path: string;
@@ -351,7 +357,7 @@ function createEditor() {
   currentPath = props.path;
   editor = monaco.editor.create(host.value, {
     model: initial,
-    theme: "heron-light",
+    theme: monacoThemeName(),
     readOnly: true,
     domReadOnly: true,
     ariaLabel: `只读代码：${props.path}`,
@@ -371,9 +377,9 @@ function createEditor() {
     smoothScrolling: false,
     contextmenu: true,
     fontFamily:
-      '"JetBrains Mono", Consolas, "SFMono-Regular", "Cascadia Mono", "Courier New", monospace',
-    fontSize: 13,
-    lineHeight: 22,
+      '"Heron Mono", "JetBrains Mono", Consolas, "Cascadia Mono", monospace',
+    fontSize: 12.5,
+    lineHeight: 21,
     padding: { top: 10, bottom: 24 },
     scrollbar: {
       verticalScrollbarSize: 10,
@@ -568,10 +574,15 @@ function revealRequestedLine() {
   editor.revealLineInCenter(position.lineNumber);
 }
 
+function syncMonacoTheme() {
+  monaco.editor.setTheme(monacoThemeName());
+}
+
 onMounted(() => {
   createEditor();
   revealRequestedLine();
   window.addEventListener("beforeunload", saveCurrentView);
+  window.addEventListener("heron-theme-change", syncMonacoTheme);
 });
 
 watch(
@@ -617,6 +628,7 @@ watch(
 onBeforeUnmount(() => {
   copyGeneration++;
   window.removeEventListener("beforeunload", saveCurrentView);
+  window.removeEventListener("heron-theme-change", syncMonacoTheme);
   destroyEditor();
 });
 

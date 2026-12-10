@@ -18,8 +18,10 @@ function rule(source, selector) {
   return matches.map((match) => match[1]).join("\n");
 }
 
-test("the footer stays 32px and its buttons use 28px hit targets", () => {
-  assert.match(rule(theoryPanel, ".doc-footer"), /height:\s*32px/);
+test("the legacy footer leaves the reading flow and keeps its hit targets", () => {
+  const footer = rule(theoryPanel, ".doc-footer");
+  assert.match(footer, /height:\s*0/);
+  assert.match(footer, /display:\s*none/);
   assert.match(rule(theoryPanel, ".doc-footer-count"), /height:\s*28px/);
   assert.match(rule(theoryPanel, ".doc-footer-count"), /font:\s*12px/);
   assert.match(rule(theoryPanel, ".doc-footer-context"), /font-size:\s*12px/);

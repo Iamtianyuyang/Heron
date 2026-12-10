@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref } from "vue";
-import logo from "../../../assets/brand/icons/logo-128.png";
 import type { RecentProject } from "../lib/types";
+import { recentOpenedLabel } from "../lib/recentTimes";
 
 defineProps<{
   available: boolean;
@@ -20,6 +20,7 @@ const emit = defineEmits<{
 
 const creating = ref(false);
 const projectName = ref("");
+const menuOpen = ref(false);
 
 function submitCreate() {
   const name = projectName.value.trim();
@@ -27,45 +28,99 @@ function submitCreate() {
     emit("create", name);
   }
 }
+
+function startCreate() {
+  menuOpen.value = false;
+  creating.value = true;
+}
+
+function startImport() {
+  menuOpen.value = false;
+  emit("import");
+}
 </script>
 
 <template>
   <main class="start-screen">
-    <section class="start-main">
-      <div class="start-brand">
-        <img :src="logo" alt="" />
-        <span>Heron</span>
-      </div>
-      <h1>打开研究项目</h1>
-      <p class="start-lead">源码、数学原理和实验证据，在工作区里并排展开。</p>
-      <p class="start-body">
-        Heron 读取一个本地项目文件夹，把算法模块、理论文档和实验脚本放在同一个可拖动的工作区里。
-        项目文件留在本机，阅读不依赖云端。
-      </p>
+    <header class="start-top">
       <div class="start-actions">
         <button class="primary-button" type="button" :disabled="busy || !available" @click="emit('open')">
           打开项目
         </button>
+        <div class="start-menu-wrap">
+          <button
+            class="icon-button start-menu-button"
+            type="button"
+            title="新建或导入项目"
+            aria-label="新建或导入项目"
+            :aria-expanded="menuOpen"
+            aria-haspopup="menu"
+            @click="menuOpen = !menuOpen"
+          >
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+              <circle cx="6" cy="12" r="1" fill="currentColor" stroke="none" />
+              <circle cx="12" cy="12" r="1" fill="currentColor" stroke="none" />
+              <circle cx="18" cy="12" r="1" fill="currentColor" stroke="none" />
+            </svg>
+          </button>
+          <div v-show="menuOpen" class="start-menu" role="menu" aria-label="新建或导入项目">
+            <button class="secondary-button" type="button" role="menuitem" :disabled="busy || !available" @click="startCreate">
+              新建项目
+            </button>
+            <button class="secondary-button start-import" type="button" role="menuitem" :disabled="busy || !available" @click="startImport">
+              导入文件夹
+            </button>
+            <p class="start-menu-note">导入已有仓库只补一个 project.yaml，不移动任何文件。</p>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <button
+      class="start-open-field"
+      type="button"
+      :disabled="busy || !available"
+      @click="emit('open')"
+    >
+      <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M4.5 6.5A1.5 1.5 0 0 1 6 5h4l1.6 2H18a1.5 1.5 0 0 1 1.5 1.5v8A1.5 1.5 0 0 1 18 18H6a1.5 1.5 0 0 1-1.5-1.5z" />
+      </svg>
+      <span>打开项目文件夹</span>
+    </button>
+
+    <section class="start-recent" aria-labelledby="recent-title">
+      <div class="start-recent-head">
+        <h1 id="recent-title">最近项目</h1>
+        <span v-if="recent.length" class="start-recent-count">{{ recent.length }}</span>
+      </div>
+      <p v-if="error" class="inline-error" role="alert">{{ error }}</p>
+      <p v-if="recentLoading" class="start-recent-empty">正在读取最近项目…</p>
+      <div v-else-if="recent.length === 0" class="start-recent-empty">
+        <p>还没有最近项目。</p>
+        <p class="start-recent-hint">打开一个本地项目文件夹，Heron 会把理论、代码和实验并排放在同一个工作区。</p>
+      </div>
+      <div v-else class="start-recent-list">
         <button
-          class="secondary-button"
+          v-for="item in recent"
+          :key="item.root"
+          class="recent-row"
           type="button"
-          :disabled="busy || !available"
-          @click="creating = !creating"
+          :disabled="busy || !item.available"
+          @click="$emit('open-recent', item.root)"
         >
-          新建项目
-        </button>
-        <button
-          class="secondary-button start-import"
-          type="button"
-          :disabled="busy || !available"
-          @click="emit('import')"
-        >
-          导入文件夹
+          <span class="recent-copy">
+            <span class="recent-name">{{ item.name }}</span>
+            <span class="recent-path" :title="item.root">{{ item.root }}</span>
+          </span>
+          <span class="recent-time" :class="{ 'is-missing': !item.available }">
+            {{ item.available ? recentOpenedLabel(item.root) : "不可用" }}
+          </span>
+          <svg class="recent-arrow" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M5 12h13M13 7l5 5-5 5" />
+          </svg>
         </button>
       </div>
-      <p class="start-import-hint">
-        导入已有的代码仓库：在原地补一个 project.yaml 就能打开，不移动、不复制任何文件。
-      </p>
+
       <form v-if="creating" class="start-create" @submit.prevent="submitCreate">
         <label class="start-create-field">
           <span>项目名称</span>
@@ -86,48 +141,14 @@ function submitCreate() {
           <button class="secondary-button" type="button" @click="creating = false">取消</button>
         </div>
       </form>
-      <p v-if="error" class="inline-error" role="alert">{{ error }}</p>
-      <section class="recent-section" aria-labelledby="recent-title">
-        <div class="section-head">
-          <h2 id="recent-title">最近项目</h2>
-          <span v-if="recent.length" class="section-count">{{ recent.length }}</span>
-        </div>
-        <p v-if="recentLoading" class="muted-line">正在读取最近项目…</p>
-        <p v-else-if="recent.length === 0" class="muted-line">还没有最近项目。</p>
-        <button
-          v-for="item in recent"
-          :key="item.root"
-          class="recent-row"
-          type="button"
-          :disabled="busy || !item.available"
-          @click="$emit('open-recent', item.root)"
-        >
-          <span class="recent-name">{{ item.name }}</span>
-          <span class="recent-path" :title="item.root">{{ item.root }}</span>
-          <span class="recent-state" :class="{ 'is-missing': !item.available }">
-            {{ item.available ? "打开" : "不可用" }}
-          </span>
-        </button>
-      </section>
+
+      <div class="start-aux">
+        <button class="start-aux-link" type="button" :disabled="busy || !available" @click="startCreate">新建项目</button>
+        <span aria-hidden="true">·</span>
+        <button class="start-aux-link" type="button" :disabled="busy || !available" @click="startImport">导入现有文件夹</button>
+      </div>
+
       <p class="start-note">源码目前以只读方式打开；实验运行记录保存在应用数据目录；理论关联保存在项目的 theory/links.yaml。</p>
     </section>
-    <aside class="start-map" aria-label="工作区区域">
-      <p class="map-title">工作区</p>
-      <ul>
-        <li>
-          <span class="map-name">算法模块</span>
-          <span class="map-copy">code/ 下的实现单元，点击进入源码。</span>
-        </li>
-        <li>
-          <span class="map-name">源码与数学原理</span>
-          <span class="map-copy">代码与 theory/ 文档并排阅读。</span>
-        </li>
-        <li>
-          <span class="map-name">科研实验</span>
-          <span class="map-copy">experiments/ 中的脚本与实验说明。</span>
-        </li>
-      </ul>
-      <p class="map-note">面板可拖动、调整大小；布局按项目保存在本机。</p>
-    </aside>
   </main>
 </template>

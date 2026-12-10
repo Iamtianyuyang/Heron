@@ -109,6 +109,17 @@ const agent = inject(AgentSessionKey, null);
 const workMode = inject(WorkModeKey, null);
 const bridge = inject(BridgeKey)!;
 
+const props = withDefaults(defineProps<{
+  framesEnabled?: boolean;
+  framesAvailable?: boolean;
+  workspaceTools?: ContextMenuAction[];
+}>(), {
+  framesEnabled: true,
+  framesAvailable: false,
+  workspaceTools: () => [],
+});
+const emit = defineEmits<{ "toggle-frames": [] }>();
+
 const scrollEl = ref<HTMLDivElement | null>(null);
 const reader = ref<
   InstanceType<typeof DocReader> | InstanceType<typeof PdfReader> | null
@@ -131,7 +142,6 @@ const overviewOpen = ref(false);
 const regionPickOpen = ref(false);
 const contextMenu = ref<ContextMenuState | null>(null);
 const contextMenuLinkId = ref<string | null>(null);
-const regionMenuTrigger = ref<HTMLButtonElement | null>(null);
 
 async function splitSelectedRegion() {
   const view = linksView.value;
@@ -319,18 +329,6 @@ async function redoLastChange() {
   }
 }
 
-function regionMenuButtons(): HTMLButtonElement[] {
-  const menu = document.getElementById("doc-region-menu");
-  return menu
-    ? Array.from(menu.querySelectorAll<HTMLButtonElement>(".doc-region-menu-item"))
-    : [];
-}
-
-function openRegionMenuAndFocus() {
-  regionMenuOpen.value = true;
-  void nextTick(() => regionMenuButtons()[0]?.focus());
-}
-
 function onRegionMenuKeydown(event: KeyboardEvent) {
   const menu = event.currentTarget as HTMLElement;
   const buttons = Array.from(menu.querySelectorAll<HTMLButtonElement>(".doc-region-menu-item, .doc-region"));
@@ -349,7 +347,7 @@ function onRegionMenuKeydown(event: KeyboardEvent) {
     next = buttons.length - 1;
   } else if (event.key === "Escape" && menu.id === "doc-region-menu") {
     regionMenuOpen.value = false;
-    regionMenuTrigger.value?.focus();
+    moreButton.value?.focus();
     return;
   } else {
     return;
@@ -1129,12 +1127,6 @@ const proposalsBusy = ref(false);
 const unboundRegions = computed(() =>
   currentRegions.value.filter((region) => regionLinks(region).length === 0),
 );
-
-const regionSummaryTitle = computed(() => {
-  const total = currentRegions.value.length;
-  const unbound = unboundRegions.value.length;
-  return `区域 ${total} · 已绑定 ${total - unbound} · 未绑定 ${unbound}`;
-});
 
 function nextUnbound() {
   const list = unboundRegions.value;
@@ -2272,6 +2264,46 @@ function moreMenuItems(): ContextMenuEntry[] {
       select: redoLastChange,
     });
   }
+  items.push(
+    { kind: "separator", id: "toolbar:overview-separator" },
+    {
+      id: "toolbar:overview",
+      label: "总览",
+      title: "所有理论文档的分区与关联覆盖，点击区域可跳转",
+      select: () => { overviewOpen.value = true; },
+    },
+    {
+      id: "toolbar:regions",
+      label: `原理区域 ${currentRegions.value.length}`,
+      title: "打开当前文档的原理区域列表",
+      select: () => {
+        const button = moreButton.value;
+        if (button) openFooterDisclosure("regions", button);
+      },
+    },
+    {
+      id: "toolbar:links",
+      label: `关联代码 ${linkCount.value}`,
+      title: "打开当前文档的关联代码列表",
+      select: () => {
+        const button = moreButton.value;
+        if (button) openFooterDisclosure("links", button);
+      },
+    },
+  );
+  if (registryLinks.value.length || reviewLinks.value.length || currentRegions.value.length) {
+    items.push({
+      id: "toolbar:review",
+      label: "复核关联",
+      title: attentionLinks.value.length
+        ? `${attentionLinks.value.length} 条关联需要复核`
+        : "复核或管理当前文档的关联",
+      select: openLinkReview,
+    });
+  }
+  if (props.workspaceTools.length) {
+    items.push({ kind: "separator", id: "toolbar:workspace-separator" }, ...props.workspaceTools);
+  }
   return items;
 }
 
@@ -2771,20 +2803,6 @@ function releaseOutputCap() {
   readingFrame.value?.closest(".center-workspace")?.classList.remove("is-disclosure-open");
 }
 const linkCount = computed(() => registryLinks.value.length + associations.value.length);
-const footerContext = computed(() => {
-  if (selectedRegion.value) {
-    return selectedRegion.value.label;
-  }
-  const link = registryLinks.value[0];
-  if (link) {
-    return `${link.code.path} · ${codeLocation(link)}`;
-  }
-  const association = associations.value[0];
-  if (association) {
-    return `${association.path}${lineRangeLabel(association) ? ` · ${lineRangeLabel(association)}` : ""}`;
-  }
-  return "尚未建立关联";
-});
 
 function closeFooterDisclosure(returnFocus = true, restoreScroll = true) {
   if (!footerDisclosure.value) {
@@ -3990,7 +4008,7 @@ onBeforeUnmount(() => {
   "
 >
     <div
-      v-if="workspace.state.theoryPaths.length"
+      v-if="workspace.state.theoryPaths.length > 1"
       class="file-tabs"
       role="tablist"
       aria-label="理论文档"
@@ -4011,7 +4029,7 @@ onBeforeUnmount(() => {
     </div>
 
     <div v-if="workspace.state.theoryPath" class="doc-header">
-      <div class="source-path-row doc-path-row">
+      <div class="source-path-row doc-path-row panel-head">
         <span class="source-path-text" :title="workspace.state.theoryPath">
           {{ workspace.state.theoryPath }}
         </span>
@@ -4022,34 +4040,20 @@ onBeforeUnmount(() => {
         >
           {{ pdfPage.page }} / {{ pdfPage.count }}
         </span>
+        <span class="panel-head-spacer" />
         <button
-          v-if="workspace.state.theoryPaths.length"
-          class="doc-tool"
+          v-if="framesAvailable"
+          class="doc-tool panel-action"
+          :class="{ 'is-active': framesEnabled }"
           type="button"
-          title="所有理论文档的分区与关联覆盖，点击区域可跳转"
-          @click="overviewOpen = true"
+          :aria-pressed="framesEnabled"
+          :title="framesEnabled ? '隐藏区域框与拖动手柄' : '显示区域框与拖动手柄'"
+          @click="emit('toggle-frames')"
         >
-          总览
+          区域框
         </button>
         <button
-          v-if="currentRegions.length"
-          ref="regionMenuTrigger"
-          class="doc-tool"
-          :class="{ 'is-active': regionMenuOpen }"
-          type="button"
-          aria-haspopup="true"
-          :aria-expanded="regionMenuOpen"
-          aria-controls="doc-region-menu"
-          :title="regionSummaryTitle"
-          @click="regionMenuOpen ? (regionMenuOpen = false) : openRegionMenuAndFocus()"
-          @keydown.down.prevent="openRegionMenuAndFocus"
-          @keydown.up.prevent="openRegionMenuAndFocus"
-        >
-          区域
-          <span class="doc-tool-count">{{ currentRegions.length }}</span>
-        </button>
-        <button
-          class="doc-tool"
+          class="doc-tool panel-action"
           type="button"
           :disabled="!canLinkCode"
           :title="
@@ -4063,23 +4067,11 @@ onBeforeUnmount(() => {
           "
           @click="createLink"
         >
-          关联代码
-        </button>
-        <button
-          v-if="registryLinks.length || reviewLinks.length || currentRegions.length"
-          class="doc-tool"
-          :class="{ 'is-warning': attentionLinks.length }"
-          type="button"
-          title="复核或管理当前文档的关联"
-          ref="reviewTrigger"
-          @mousedown.prevent
-          @click="openLinkReview"
-        >
-          复核 <span v-if="attentionLinks.length">{{ attentionLinks.length }}</span>
+          关联
         </button>
         <button
           ref="moreButton"
-          class="doc-tool"
+          class="doc-tool panel-more"
           type="button"
           title="更多文档操作"
           aria-haspopup="menu"
@@ -4088,7 +4080,7 @@ onBeforeUnmount(() => {
           @keydown.down.prevent="openMoreMenu"
           @keydown.up.prevent="openMoreMenu"
         >
-          更多
+          <span class="panel-more-label">更多</span>
         </button>
       </div>
       <div v-if="tocOpen" class="doc-toc-backdrop" @click="closeToc" />
@@ -4318,21 +4310,12 @@ onBeforeUnmount(() => {
         :aria-label="`关联代码 ${linkCount} 条，打开列表`"
         @click="toggleFooterDisclosure('links', $event)"
       >关联代码 <span>{{ linkCount }}</span></button>
-      <span class="doc-footer-context" :title="footerContext">{{ footerContext }}</span>
+      <span class="doc-footer-context">{{ workspace.state.theoryPath }}</span>
       <button
         v-if="currentRegions.length"
         class="doc-region-link"
         type="button"
         :disabled="!canLinkCode"
-        :title="
-          selectedRegion
-            ? workspace.state.codeSelection
-              ? '把当前代码选区关联到选中区域'
-              : '先在源码中选择一段代码'
-            : workspace.state.codeSelection
-              ? '把当前代码选区关联到任一原理区域'
-              : '先在源码中选择一段代码'
-        "
         @click="createLink"
       >关联代码</button>
     </footer>
@@ -5886,8 +5869,8 @@ onBeforeUnmount(() => {
 
 .doc-footer {
   flex: none;
-  height: 32px;
-  display: flex;
+  height: 0;
+  display: none;
   align-items: center;
   gap: 10px;
   padding: 0 10px;

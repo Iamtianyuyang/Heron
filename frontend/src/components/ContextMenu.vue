@@ -630,15 +630,15 @@ onBeforeUnmount(() => {
 .context-menu {
   position: fixed;
   z-index: 80;
-  min-width: 188px;
-  max-width: min(288px, calc(100vw - 16px));
+  min-width: 196px;
+  max-width: min(300px, calc(100vw - 16px));
   max-height: calc(100vh - 16px);
   overflow-y: auto;
-  padding: 4px 0;
-  border: 1px solid var(--line-strong);
-  border-radius: 8px;
-  background: var(--canvas);
-  box-shadow: 0 8px 24px rgb(0 0 0 / 12%);
+  padding: 5px 0;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface, var(--canvas));
+  box-shadow: var(--shadow-popover, 0 10px 28px rgb(0 0 0 / 12%));
   color: var(--ink);
   outline: none;
 }
@@ -655,7 +655,7 @@ onBeforeUnmount(() => {
 
 .context-menu-item {
   width: calc(100% - 8px);
-  min-height: 28px;
+  min-height: 30px;
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
@@ -668,7 +668,7 @@ onBeforeUnmount(() => {
   background: transparent;
   color: var(--ink);
   font: inherit;
-  font-size: 12.5px;
+  font-size: 13px;
   text-align: left;
   cursor: default;
 }
@@ -677,7 +677,7 @@ onBeforeUnmount(() => {
 .context-menu-item:focus-visible,
 .context-menu-item.is-expanded {
   background: var(--accent-soft);
-  color: var(--accent);
+  color: var(--accent-strong, var(--accent));
   outline: none;
 }
 
@@ -717,14 +717,14 @@ onBeforeUnmount(() => {
 
 .context-menu-shortcut {
   color: var(--faint);
-  font: 10px var(--mono);
+  font: 12px var(--mono);
   white-space: nowrap;
 }
 
 .context-menu-reason {
   grid-column: 1 / -1;
   color: var(--danger);
-  font-size: 10.5px;
+  font-size: 12px;
   line-height: 1.35;
 }
 
@@ -734,7 +734,7 @@ onBeforeUnmount(() => {
 
 .context-menu-separator {
   height: 1px;
-  margin: 4px 8px;
+  margin: 5px 8px;
   background: var(--line);
 }
 </style>

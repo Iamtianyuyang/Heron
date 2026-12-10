@@ -313,7 +313,7 @@ onBeforeUnmount(() => {
   <section
     ref="rootEl"
     class="output-panel"
-    :class="{ 'is-open': !state.collapsed }"
+    :class="{ 'is-open': !state.collapsed, 'is-empty': state.collapsed && !state.run }"
     :style="panelStyle"
     aria-label="实验输出"
   >

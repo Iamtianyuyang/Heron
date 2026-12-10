@@ -1,27 +1,166 @@
-:root {
+/* Bundled offline type. Subsets cover GB2312 plus Latin, Greek, and math. */
+@font-face {
+  font-family: "Heron UI";
+  src: url("/fonts/misans-ui.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Heron Serif";
+  src: url("/fonts/serif-400.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Heron Serif";
+  src: url("/fonts/serif-500.woff2") format("woff2");
+  font-weight: 500;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Heron Sans";
+  src: url("/fonts/sans-400.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Heron Sans";
+  src: url("/fonts/sans-600.woff2") format("woff2");
+  font-weight: 600;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Heron Inter";
+  src: url("/fonts/inter-var.woff2") format("woff2");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Heron Mono";
+  src: url("/fonts/jetbrains-mono-400.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+/*
+ * Two skins share one structure. Paper is the default; every colour, type
+ * family, and region tone is a token so a skin changes no component markup.
+ */
+:root,
+:root[data-theme="paper"] {
   color-scheme: light;
-  --canvas: #ffffff;
-  --shell: #f6f8f8;
-  --shell-strong: #eef3f4;
-  --ink: #132a31;
-  --ink-strong: #0c1f25;
-  --body: #3b5259;
-  --muted: #6b8085;
-  --faint: #92a4a8;
+  --canvas: #fbfaf7;
+  --surface: #ffffff;
+  --app-bg: #fbfaf7;
+  --shell: #f5f3ee;
+  --shell-strong: #edeae2;
+  --rail: #f5f3ee;
+  --rail-ink: #1d1b17;
+  --ink: #1d1b17;
+  --ink-strong: #14120f;
+  --body: #3d3933;
+  --muted: #6b6659;
+  --faint: #a29b8c;
+  --line: #e8e4da;
+  --line-strong: #dad4c6;
+  --accent: #a6452f;
+  --accent-strong: #8c3927;
+  --accent-soft: #f7ece8;
+  --accent-line: #e2c2b7;
+  --danger: #9c3a2c;
+  --danger-soft: #f8eeeb;
+  --code-scroll-thumb: #d3cec1;
+  --code-scroll-thumb-active: #bdb6a6;
+  --region-0: #b4694c;
+  --region-0-soft: #f4e9e3;
+  --region-1: #6f8464;
+  --region-1-soft: #ecf1e8;
+  --region-2: #5b6d93;
+  --region-2-soft: #eaedf3;
+  --region-3: #ae8746;
+  --region-3-soft: #f5efe3;
+  --region-4: #8a6480;
+  --region-4-soft: #f2eaef;
+  --region-5: #5e7f7a;
+  --region-5-soft: #e8f0ef;
+  --region-6: #8b6b4f;
+  --region-6-soft: #f1eae2;
+  --region-7: #6b7280;
+  --region-7-soft: #eceef0;
+  --shadow-popover: 0 14px 36px rgb(29 27 23 / 9%), 0 2px 6px rgb(29 27 23 / 4%);
+  --shadow-float: 0 4px 14px rgb(29 27 23 / 7%);
+  --ease-out: cubic-bezier(0.2, 0, 0.1, 1);
+  --motion-hover: 160ms;
+  --motion-expand: 200ms;
+  --mono: "Heron Mono", "JetBrains Mono", Consolas, "Cascadia Mono", monospace;
+  --sans: "Heron UI", "MiSans", "PingFang SC", "Microsoft YaHei", "Heron Sans", sans-serif;
+  --prose: "Heron Serif", "Noto Serif SC", "Songti SC", "SimSun", serif;
+  --ui-size: 13px;
+  --prose-size: 16px;
+  --prose-leading: 1.85;
   /* Above Dockview's sash layer (99); modals render from body. */
   --layer-modal: 100;
-  --line: #e3ebec;
-  --line-strong: #cdd9db;
-  --accent: #08466d;
-  --accent-strong: #063650;
-  --accent-soft: #edf4f8;
-  --accent-line: #c4dbe7;
-  --danger: #9b4138;
-  --danger-soft: #f8efed;
-  --mono: "JetBrains Mono", Consolas, "SFMono-Regular", "Cascadia Mono", "Courier New", monospace;
-  --sans:
-    "MiSans", "Segoe UI", "PingFang SC", "Microsoft YaHei", "Noto Sans SC",
-    -apple-system, BlinkMacSystemFont, sans-serif;
+}
+
+:root[data-theme="console"] {
+  color-scheme: light;
+  --canvas: #fbfbfc;
+  --surface: #ffffff;
+  --app-bg: #fbfbfc;
+  --shell: #f2f3f6;
+  --shell-strong: #e8eaf0;
+  --rail: #171a21;
+  --rail-ink: #e7e9ee;
+  --ink: #14161a;
+  --ink-strong: #0c0e12;
+  --body: #33373f;
+  --muted: #5c626c;
+  --faint: #9aa0aa;
+  --line: #e6e7eb;
+  --line-strong: #d4d6dc;
+  --accent: #3157d5;
+  --accent-strong: #2746b0;
+  --accent-soft: #ebeffb;
+  --accent-line: #c7d3f4;
+  --danger: #a33b33;
+  --danger-soft: #fbf1ef;
+  --code-scroll-thumb: #c9ced4;
+  --code-scroll-thumb-active: #aab1b9;
+  --region-0: #5b7a9e;
+  --region-0-soft: #e9eef4;
+  --region-1: #4e8c82;
+  --region-1-soft: #e6f0ee;
+  --region-2: #7a6fa8;
+  --region-2-soft: #eceaf4;
+  --region-3: #a88343;
+  --region-3-soft: #f3ede1;
+  --region-4: #a8657a;
+  --region-4-soft: #f4e8ec;
+  --region-5: #6b7f96;
+  --region-5-soft: #e9edf1;
+  --region-6: #4f7a66;
+  --region-6-soft: #e5efea;
+  --region-7: #8a7080;
+  --region-7-soft: #f1e9ed;
+  --shadow-popover: 0 14px 36px rgb(18 22 30 / 10%), 0 2px 6px rgb(18 22 30 / 5%);
+  --shadow-float: 0 4px 14px rgb(18 22 30 / 8%);
+  --ease-out: cubic-bezier(0.2, 0, 0.1, 1);
+  --motion-hover: 160ms;
+  --motion-expand: 200ms;
+  --mono: "Heron Mono", "JetBrains Mono", Consolas, "Cascadia Mono", monospace;
+  --sans: "Heron Inter", "Inter", "Heron Sans", "PingFang SC", "Microsoft YaHei", sans-serif;
+  --prose: "Heron Inter", "Inter", "Heron Sans", "PingFang SC", "Microsoft YaHei", sans-serif;
+  --ui-size: 13px;
+  --prose-size: 15.5px;
+  --prose-leading: 1.75;
+  --layer-modal: 100;
 }
 
 /* Theory region identity colors: used by both document highlights and code lines. */

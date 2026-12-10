@@ -10,6 +10,7 @@ import {
   watch,
 } from "vue";
 import { WorkModeKey, type WorkMode } from "../composables/useWorkMode";
+import type { ContextMenuAction } from "./ContextMenu.vue";
 import { NavigationKey } from "../composables/useNavigation";
 import { WorkspaceKey } from "../composables/useWorkspace";
 import { BridgeKey } from "../lib/bridge";
@@ -614,6 +615,19 @@ interface CodeFrameView {
 
 const theoryFrames = ref<TheoryFrameView[]>([]);
 const codeFrames = ref<CodeFrameView[]>([]);
+// In the compact single-pane layout only the visible pane's frames are drawn;
+// the hidden pane's Monaco is not measurable and its frames would float over
+// the wrong document.
+const shownTheoryFrames = computed(() =>
+  constrained.value
+    ? visiblePane.value === "theory" ? theoryFrames.value : []
+    : hiddenSide.value === null ? theoryFrames.value : [],
+);
+const shownCodeFrames = computed(() =>
+  constrained.value
+    ? visiblePane.value === "code" ? codeFrames.value : []
+    : hiddenSide.value === null ? codeFrames.value : [],
+);
 const activeRegionIds = computed(() => {
   const ids = new Set(hoveredRegionIds.value);
   for (const id of hoveredCodeRegionIds.value) ids.add(id);
@@ -1219,7 +1233,6 @@ function updateConnectors() {
   const source = sourcePane.value;
   if (
     !pane || !theory || !code || !source ||
-    hiddenSide.value ||
     framePairs.value.length === 0
   ) {
     clearConnectors();
@@ -1240,7 +1253,18 @@ function updateConnectors() {
   );
   const railLeft = theoryRect.right;
   const railRight = codeRect.left;
-  if (railRight <= railLeft || viewport.height <= 0) {
+  const splitVisible = !hiddenSide.value && railRight > railLeft;
+  const theoryVisible = constrained.value
+    ? visiblePane.value === "theory"
+    : hiddenSide.value !== "left";
+  const codeVisible = constrained.value
+    ? visiblePane.value === "code"
+    : hiddenSide.value !== "right";
+  if (!theoryVisible && !codeVisible) {
+    clearConnectors();
+    return;
+  }
+  if (theoryVisible && viewport.height <= 0) {
     clearConnectors();
     return;
   }
@@ -1284,7 +1308,7 @@ function updateConnectors() {
     }
   }
 
-  if (showFrames) {
+  if (showFrames && theoryVisible) {
     for (const [regionId, pairs] of pairsByRegion) {
       const block = unionRects(fragmentMap.get(regionId) ?? []);
       if (!block) {
@@ -1326,7 +1350,7 @@ function updateConnectors() {
     const line = typeof source.getLineAnchor === "function"
       ? source.getLineAnchor(pair.start)
       : null;
-    if (showFrames) {
+    if (showFrames && codeVisible) {
       const range = typeof source.getRangeAnchor === "function"
         ? source.getRangeAnchor(pair.start, pair.end)
         : null;
@@ -1344,14 +1368,19 @@ function updateConnectors() {
           active: false,
           labelBelow: local.top < 24,
         });
-        codeAnchors.set(pair.link.id, {
-          x: local.left,
-          y: (local.top + local.bottom) / 2,
-          visible: true,
-          side: null,
-        });
+        if (splitVisible) {
+          codeAnchors.set(pair.link.id, {
+            x: local.left,
+            y: (local.top + local.bottom) / 2,
+            visible: true,
+            side: null,
+          });
+        }
         continue;
       }
+    }
+    if (!splitVisible) {
+      continue;
     }
     if (!line) {
       codeAnchors.set(pair.link.id, null);
@@ -1365,51 +1394,57 @@ function updateConnectors() {
     codeAnchors.set(pair.link.id, { ...anchor, y: anchor.y - panesRect.top });
   }
 
-  const regionAnchors = new Map<string, AnchorPoint | null>();
-  for (const region of currentRegions.value) {
-    regionAnchors.set(
-      region.id,
-      pickRegionAnchor(fragmentMap.get(region.id) ?? [], viewport, railLeft - 2),
-    );
-  }
-
-  // One anchor per link along the theory frame's right edge so several pairs
-  // sharing a region stay distinguishable and their curves do not cross.
-  const theoryAnchors = new Map<string, AnchorPoint | null>();
-  if (showFrames) {
-    for (const [regionId, pairs] of pairsByRegion) {
-      const frame = theoryFrameRects.get(regionId);
-      if (!frame) {
-        continue;
-      }
-      const ordered = pairs
-        .filter((pair) => pair.status !== "stale")
-        .map((pair) => ({ pair, anchor: codeAnchors.get(pair.link.id) }))
-        .filter((entry) => entry.anchor) as Array<{ pair: FramePair; anchor: AnchorPoint }>;
-      ordered.sort((a, b) => a.anchor.y - b.anchor.y);
-      const ys = distributeAnchorYs(frame.top, frame.bottom, ordered.length);
-      ordered.forEach((entry, index) => {
-        theoryAnchors.set(entry.pair.link.id, {
-          x: frame.right,
-          y: ys[index],
-          visible: true,
-          side: null,
-        });
-      });
+  if (splitVisible) {
+    const regionAnchors = new Map<string, AnchorPoint | null>();
+    for (const region of currentRegions.value) {
+      regionAnchors.set(
+        region.id,
+        pickRegionAnchor(fragmentMap.get(region.id) ?? [], viewport, railLeft - 2),
+      );
     }
-  }
 
-  const plan = planConnectors(
-    connectorLinks.value,
-    regionAnchors,
-    codeAnchors,
-    railLeft,
-    railRight,
-    theoryAnchors,
-  );
-  connectorPaths.value = plan.paths;
-  connectorTheoryHints.value = plan.theoryHints;
-  connectorCodeHints.value = plan.codeHints;
+    // One anchor per link along the theory frame's right edge so several pairs
+    // sharing a region stay distinguishable and their curves do not cross.
+    const theoryAnchors = new Map<string, AnchorPoint | null>();
+    if (showFrames) {
+      for (const [regionId, pairs] of pairsByRegion) {
+        const frame = theoryFrameRects.get(regionId);
+        if (!frame) {
+          continue;
+        }
+        const ordered = pairs
+          .filter((pair) => pair.status !== "stale")
+          .map((pair) => ({ pair, anchor: codeAnchors.get(pair.link.id) }))
+          .filter((entry) => entry.anchor) as Array<{ pair: FramePair; anchor: AnchorPoint }>;
+        ordered.sort((a, b) => a.anchor.y - b.anchor.y);
+        const ys = distributeAnchorYs(frame.top, frame.bottom, ordered.length);
+        ordered.forEach((entry, index) => {
+          theoryAnchors.set(entry.pair.link.id, {
+            x: frame.right,
+            y: ys[index],
+            visible: true,
+            side: null,
+          });
+        });
+      }
+    }
+
+    const plan = planConnectors(
+      connectorLinks.value,
+      regionAnchors,
+      codeAnchors,
+      railLeft,
+      railRight,
+      theoryAnchors,
+    );
+    connectorPaths.value = plan.paths;
+    connectorTheoryHints.value = plan.theoryHints;
+    connectorCodeHints.value = plan.codeHints;
+  } else {
+    connectorPaths.value = [];
+    connectorTheoryHints.value = [];
+    connectorCodeHints.value = [];
+  }
   theoryFrames.value = nextTheoryFrames;
   codeFrames.value = nextCodeFrames;
 }
@@ -1444,6 +1479,42 @@ function toggleFirstUseHint() {
     openFirstUseHint();
   }
 }
+
+const workspaceTools = computed<ContextMenuAction[]>(() => {
+  const items: ContextMenuAction[] = [
+    {
+      id: "workspace:frames",
+      label: framesEnabled.value ? "隐藏区域框" : "显示区域框",
+      select: toggleFrames,
+    },
+  ];
+  if (collapsedSide.value) {
+    items.push({
+      id: "workspace:restore",
+      label: `展开${collapsedSide.value === "left" ? "理论" : "代码"}`,
+      select: restorePane,
+    });
+  } else {
+    items.push(
+      {
+        id: "workspace:collapse-left",
+        label: "收起理论",
+        select: () => togglePane("left"),
+      },
+      {
+        id: "workspace:collapse-right",
+        label: "收起代码",
+        select: () => togglePane("right"),
+      },
+    );
+  }
+  items.push({
+    id: "workspace:hint",
+    label: showFirstUseHint.value ? "隐藏分栏提示" : "分栏使用提示",
+    select: toggleFirstUseHint,
+  });
+  return items;
+});
 
 watch(connectorLinks, scheduleConnectors, { flush: "post" });
 watch(
@@ -1557,7 +1628,12 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="unified-workspace">
-    <header class="unified-toolbar" role="toolbar" aria-label="理论/代码分栏">
+    <header
+      class="unified-toolbar"
+      :class="{ 'is-constrained': constrained }"
+      role="toolbar"
+      aria-label="理论/代码分栏"
+    >
       <span class="unified-toolbar-label">理论 / 代码</span>
       <span
         v-if="linkSummary"
@@ -1596,26 +1672,6 @@ onBeforeUnmount(() => {
         :title="framesEnabled ? '隐藏区域框与拖动手柄' : '显示区域框与拖动手柄'"
         @click="toggleFrames"
       >区域框</button>
-      <button
-        v-if="!constrained"
-        type="button"
-        class="unified-tool-button"
-        :aria-expanded="collapsedSide !== 'left'"
-        aria-controls="unified-theory-pane"
-        :aria-label="collapsedSide === 'left' ? '在分栏工具栏展开理论窗格' : '收起理论窗格'"
-        :title="collapsedSide === 'left' ? '在分栏工具栏展开理论窗格' : '收起理论窗格'"
-        @click="togglePane('left')"
-      >{{ collapsedSide === "left" ? "展开理论" : "收起理论" }}</button>
-      <button
-        v-if="!constrained"
-        type="button"
-        class="unified-tool-button"
-        :aria-expanded="collapsedSide !== 'right'"
-        aria-controls="unified-code-pane"
-        :aria-label="collapsedSide === 'right' ? '在分栏工具栏展开代码窗格' : '收起代码窗格'"
-        :title="collapsedSide === 'right' ? '在分栏工具栏展开代码窗格' : '收起代码窗格'"
-        @click="togglePane('right')"
-      >{{ collapsedSide === "right" ? "展开代码" : "收起代码" }}</button>
       <button
         type="button"
         class="unified-tool-button unified-tool-help"
@@ -1661,7 +1717,12 @@ onBeforeUnmount(() => {
             已暂停 · 恢复跟随
           </button>
         </div>
-        <TheoryPanel />
+        <TheoryPanel
+          :frames-enabled="framesEnabled"
+          :frames-available="!constrained"
+          :workspace-tools="workspaceTools"
+          @toggle-frames="toggleFrames"
+        />
       </section>
       <div v-if="!constrained && collapsedSide" class="unified-collapsed">
         <button
@@ -1788,12 +1849,12 @@ onBeforeUnmount(() => {
         />
       </section>
       <div
-        v-if="framesEnabled && !hiddenSide && (theoryFrames.length || codeFrames.length)"
+        v-if="framesEnabled && (shownTheoryFrames.length || shownCodeFrames.length)"
         class="unified-frames"
         @pointerleave="onFrameOverlayLeave"
       >
         <div
-          v-for="frame in theoryFrames"
+          v-for="frame in shownTheoryFrames"
           :key="frame.key"
           class="region-frame is-theory"
           :class="{
@@ -1806,7 +1867,6 @@ onBeforeUnmount(() => {
           :data-region-id="frame.regionId"
         >
           <button
-            v-show="isTheoryFrameActive(frame)"
             type="button"
             class="region-frame-tab"
             :class="{ 'is-below': frame.labelBelow }"
@@ -1838,7 +1898,7 @@ onBeforeUnmount(() => {
           />
         </div>
         <div
-          v-for="frame in codeFrames"
+          v-for="frame in shownCodeFrames"
           :key="frame.key"
           class="region-frame is-code"
           :class="{
@@ -1852,7 +1912,6 @@ onBeforeUnmount(() => {
           :data-link-id="frame.linkId"
         >
           <button
-            v-show="isCodeFrameActive(frame)"
             type="button"
             class="region-frame-tab is-code"
             :class="{ 'is-below': frame.labelBelow }"
@@ -2219,11 +2278,11 @@ onBeforeUnmount(() => {
 
 .region-frame {
   position: absolute;
-  border: 1px solid color-mix(in srgb, var(--frame-tone) 48%, transparent);
+  border: 1px solid color-mix(in srgb, var(--frame-tone) 35%, transparent);
   border-radius: 10px;
-  background: color-mix(in srgb, var(--frame-tone) 4%, transparent);
+  background: color-mix(in srgb, var(--frame-tone) 7%, transparent);
   pointer-events: none;
-  transition: background-color 160ms ease, border-color 160ms ease;
+  transition: background-color var(--motion-hover, 160ms) var(--ease-out, ease), border-color var(--motion-hover, 160ms) var(--ease-out, ease);
 }
 
 .region-frame.is-dashed {
@@ -2231,7 +2290,7 @@ onBeforeUnmount(() => {
 }
 
 .region-frame.is-active {
-  border-color: var(--frame-tone);
+  border-color: color-mix(in srgb, var(--frame-tone) 80%, transparent);
   background: color-mix(in srgb, var(--frame-tone) 9%, transparent);
 }
 
@@ -2241,97 +2300,113 @@ onBeforeUnmount(() => {
   border-right-color: transparent;
 }
 
-.region-frame::after {
-  content: "";
-  position: absolute;
-  right: 4px;
-  bottom: 4px;
-  width: 5px;
-  height: 5px;
-  border-radius: 50%;
-  background: color-mix(in srgb, var(--frame-tone) 45%, transparent);
-}
-
-.region-frame.is-active::after {
-  opacity: 0;
-}
-
 .region-frame-tab {
   position: absolute;
-  left: -1px;
-  top: -23px;
+  left: 50%;
+  top: -7px;
   z-index: 1;
-  max-width: 190px;
-  height: 20px;
+  width: 16px;
+  height: 14px;
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 5px;
-  padding: 0 8px;
+  padding: 0;
   overflow: hidden;
-  border: 1px solid color-mix(in srgb, var(--frame-tone) 55%, var(--line));
-  border-radius: 6px;
-  background: var(--canvas);
-  color: color-mix(in srgb, var(--frame-tone) 78%, var(--ink));
-  font-size: 10.5px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: color-mix(in srgb, var(--frame-tone) 82%, var(--ink));
+  font-size: 12px;
+  font-weight: 500;
   line-height: 1;
   white-space: nowrap;
   cursor: pointer;
   pointer-events: auto;
-  box-shadow: 0 2px 6px rgb(24 32 36 / 8%);
+  box-shadow: none;
+  opacity: 0.85;
+  transform: translateX(-50%);
 }
 
-.region-frame-tab.is-code {
-  right: -1px;
+/* At rest a frame shows only its colour dot. The label appears as a fieldset
+   legend on the border when the frame is active or hovered, so overlapping
+   regions never stack text over the prose. */
+.region-frame.is-active .region-frame-tab,
+.region-frame:hover .region-frame-tab {
+  left: 8px;
+  width: auto;
+  max-width: 190px;
+  justify-content: flex-start;
+  padding: 0 4px;
+  background: var(--canvas);
+  opacity: 1;
+  transform: none;
+}
+
+.region-frame-tab.is-code,
+.region-frame.is-active .region-frame-tab.is-code,
+.region-frame:hover .region-frame-tab.is-code {
   left: auto;
+  right: 4px;
+  transform: none;
 }
 
 .region-frame-tab.is-below {
   top: auto;
-  bottom: -23px;
+  bottom: -7px;
 }
 
 .region-frame-tab:hover,
 .region-frame-tab:focus-visible {
-  border-color: var(--frame-tone);
-  background: color-mix(in srgb, var(--frame-tone) 8%, var(--canvas));
+  color: var(--frame-tone);
+  text-decoration: underline;
+  text-underline-offset: 2px;
 }
 
 .region-frame-dot {
   flex: none;
-  width: 6px;
-  height: 6px;
+  width: 5px;
+  height: 5px;
   border-radius: 50%;
   background: var(--frame-tone);
 }
 
 .region-frame-label {
+  display: none;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
+.region-frame.is-active .region-frame-label,
+.region-frame:hover .region-frame-label {
+  display: inline;
+}
+
 .region-frame-handle {
   position: absolute;
-  width: 12px;
-  height: 12px;
+  width: 6px;
+  height: 6px;
   padding: 0;
-  border: 1.5px solid var(--frame-tone);
-  border-radius: 3px;
-  background: var(--canvas);
+  border: 0;
+  border-radius: 50%;
+  background: var(--frame-tone);
   opacity: 0;
   pointer-events: none;
   z-index: 1;
+  transition: opacity var(--motion-hover, 160ms) var(--ease-out, ease);
 }
 
-.region-frame.is-active .region-frame-handle {
+.region-frame.is-active .region-frame-handle,
+.region-frame:hover .region-frame-handle {
   opacity: 1;
   pointer-events: auto;
 }
 
-.region-frame-handle.is-nw { left: -6px; top: -6px; cursor: nwse-resize; }
-.region-frame-handle.is-ne { right: -6px; top: -6px; cursor: nesw-resize; }
-.region-frame-handle.is-sw { left: -6px; bottom: -6px; cursor: nesw-resize; }
-.region-frame-handle.is-se { right: -6px; bottom: -6px; cursor: nwse-resize; }
+.region-frame-handle.is-nw { left: -3px; top: -3px; cursor: nwse-resize; }
+.region-frame-handle.is-ne { right: -3px; top: -3px; cursor: nesw-resize; }
+.region-frame-handle.is-sw { left: -3px; bottom: -3px; cursor: nesw-resize; }
+.region-frame-handle.is-se { right: -3px; bottom: -3px; cursor: nwse-resize; }
 
 .region-frame-handle:focus-visible {
   outline: 2px solid var(--accent);
@@ -2347,13 +2422,13 @@ onBeforeUnmount(() => {
 
 .unified-connectors path {
   fill: none;
-  stroke-width: 1.25;
-  opacity: 0.5;
+  stroke-width: 1.5;
+  opacity: 0.35;
   vector-effect: non-scaling-stroke;
 }
 
 .unified-connectors path.is-active {
-  stroke-width: 2;
+  stroke-width: 1.5;
   opacity: 1;
 }
 

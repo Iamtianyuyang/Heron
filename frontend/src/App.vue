@@ -6,6 +6,7 @@ import {
   onMounted,
   provide,
   ref,
+  watch,
 } from "vue";
 import logo from "../../assets/brand/icons/logo-128.png";
 import AppBar from "./components/AppBar.vue";
@@ -16,6 +17,7 @@ import { NavigationKey, createNavigation } from "./composables/useNavigation";
 import { WorkModeKey, useWorkMode } from "./composables/useWorkMode";
 import { WorkspaceKey, useWorkspace } from "./composables/useWorkspace";
 import { BridgeKey, createBridge } from "./lib/bridge";
+import { recordRecentOpen } from "./lib/recentTimes";
 
 const WorkspaceView = defineAsyncComponent(
   () => import("./components/WorkspaceView.vue"),
@@ -38,6 +40,16 @@ const workspaceView = ref<{
 } | null>(null);
 const searchOpen = ref(false);
 const available = computed(() => workspace.mode === "tauri");
+
+watch(
+  () => workspace.state.project?.root,
+  (root) => {
+    if (root) {
+      recordRecentOpen(root);
+    }
+  },
+  { immediate: true },
+);
 
 onMounted(() => {
   window.addEventListener("keydown", onKeyDown);
@@ -77,7 +89,7 @@ function onKeyDown(event: KeyboardEvent) {
 </script>
 
 <template>
-  <div class="app">
+  <div class="app" :class="{ 'is-start': !workspace.state.project }">
     <AppBar
       @toggle-nav="toggleNav"
       @toggle-agent="toggleAgent"

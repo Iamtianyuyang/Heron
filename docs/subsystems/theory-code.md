@@ -189,13 +189,13 @@ The displayed ratio is clamped while the saved per-mode ratio stays intact.
 With the Agent open, a standalone project navigation column yields if its space
 would make the split fit, then returns at its previous width when there is room.
 Fresh and reset layouts use 220px for that column; a saved width of 232px can
-still yield at 1440 because it does not leave the 896px reading budget.
+still yield at 1440 because it does not leave the 1024px reading budget.
 If the user explicitly opens navigation while it was yielded, navigation stays
 visible and the reading area falls back to one pane until the split fits again,
 the Agent closes, or navigation is explicitly closed. A sash drag preserves
 the pin; closing through the toggle or a dockview tab clears it, and each
 project stores its own pin so switching projects cannot inherit a stale one.
-The toggle reports the true state through `aria-pressed` and `aria-expanded`. Below 896px of available centre width, the workspace shows one pane with an
+The toggle reports the true state through `aria-pressed` and `aria-expanded`. Below 1024px of available centre width, the workspace shows one pane with an
 accessible **理论 / 代码** switch, and it moves focus to
 that switch if the splitter was focused. Opening a code link or a region from the
 visible pane selects the other pane in fallback without changing the saved work

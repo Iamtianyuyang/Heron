@@ -568,13 +568,24 @@ it("keeps primary toolbar actions visible and moves secondary actions into More"
   const toolbarLabels = f.wrapper
     .findAll(".doc-path-row button")
     .map((button) => button.text().trim());
-  expect(toolbarLabels).toEqual(["总览", "区域 1", "关联代码", "复核", "更多"]);
+  expect(toolbarLabels).toEqual(["关联", "更多"]);
 
   const more = f.wrapper.findAll(".doc-path-row button")
     .find((button) => button.text().trim() === "更多")!;
   await more.trigger("click");
   await settle();
-  expect(labels()).toEqual(["目录", "查找", "AI 分区", "建区域", "撤销", "重做"]);
+  expect(labels()).toEqual([
+    "目录",
+    "查找",
+    "AI 分区",
+    "建区域",
+    "撤销",
+    "重做",
+    "总览",
+    "原理区域 1",
+    "关联代码 0",
+    "复核关联",
+  ]);
 
   const directory = itemByLabel("目录");
   expect(directory.getAttribute("aria-disabled")).toBe("true");

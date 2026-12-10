@@ -30,6 +30,10 @@ import type { CodeAnchor, CodeSelection, TheoryLinksView } from "../lib/types";
 import { basename, languageLabel } from "../lib/files";
 import TheoryPanel from "./TheoryPanel.vue";
 import CodeContextMenu from "../components/CodeContextMenu.vue";
+import ContextMenu, {
+  type ContextMenuEntry,
+  type ContextMenuState,
+} from "../components/ContextMenu.vue";
 
 const SourceEditor = defineAsyncComponent(
   () => import("../components/SourceEditor.vue"),
@@ -53,6 +57,8 @@ const narrowView = ref<"code" | "theory">("code");
 const dragging = ref(false);
 const bodyEl = ref<HTMLDivElement | null>(null);
 const codeContextMenu = ref<{ open: (position: { x: number; y: number }) => void } | null>(null);
+const headMenu = ref<ContextMenuState | null>(null);
+const headMore = ref<HTMLButtonElement | null>(null);
 const bodyWidth = ref(0);
 const editorRef = ref<{
   relayout: () => void;
@@ -252,6 +258,82 @@ function toggleSplit() {
   persistView();
 }
 
+function openHeadMenu() {
+  const button = headMore.value;
+  const path = workspace.state.selectedPath;
+  if (!button || !path) {
+    return;
+  }
+  const rect = button.getBoundingClientRect();
+  const items: ContextMenuEntry[] = [
+    {
+      id: "source:readonly",
+      label: "只读文件",
+      title: "编辑与保存尚未接入",
+      disabledReason: "编辑与保存尚未接入",
+    },
+    {
+      id: "source:language",
+      label: languageLabel(path),
+      disabledReason: "当前文件语言",
+    },
+    {
+      id: "source:line",
+      label: `第 ${workspace.state.activeLine} 行`,
+      disabledReason: "当前光标位置",
+    },
+  ];
+  if (selectionLabel.value) {
+    items.push({
+      id: "source:selection",
+      label: selectionTitle.value,
+      disabledReason: "当前选区",
+    });
+  }
+  if (codeMarks.value.length) {
+    items.push({
+      id: "source:associations",
+      label: `关联代码 ${codeMarks.value.length} 段`,
+      disabledReason: "当前文件中的原理关联",
+    });
+  }
+  if (lineRegions.value.length) {
+    items.push({ kind: "separator", id: "source:regions-separator" });
+    for (const region of lineRegions.value.slice(0, 5)) {
+      items.push({
+        id: `source:region:${region.id}`,
+        label: `定位原文：${region.label}`,
+        select: () => focusRegion(region),
+      });
+    }
+  }
+  items.push(
+    { kind: "separator", id: "source:actions-separator" },
+    {
+      id: "source:copy-path",
+      label: "复制文件路径",
+      select: async () => {
+        await bridge.copyText?.(path);
+      },
+    },
+  );
+  if (!props.embedded) {
+    items.push({
+      id: "source:split",
+      label: splitRequested.value ? "关闭分栏" : "与数学原理分栏",
+      title: splitTitle.value,
+      disabledReason: hasTheory.value ? undefined : splitTitle.value,
+      select: toggleSplit,
+    });
+  }
+  headMenu.value = {
+    anchor: { x: Math.max(8, rect.right - 220), y: rect.bottom + 4 },
+    items,
+    returnFocus: button,
+    ariaLabel: "文件信息与操作",
+  };
+}
+
 function showNarrow(view: "code" | "theory") {
   narrowView.value = view;
   if (view === "code") {
@@ -338,7 +420,7 @@ onBeforeUnmount(() => {
 <template>
   <div class="panel source-panel">
     <div
-      v-if="workspace.state.openPaths.length"
+      v-if="workspace.state.openPaths.length > 1"
       class="file-tabs"
       role="tablist"
       aria-label="打开的源码文件"
@@ -373,47 +455,14 @@ onBeforeUnmount(() => {
       </div>
     </div>
 
-    <div v-if="workspace.state.selectedPath" class="source-path-row">
+    <div v-if="workspace.state.selectedPath" class="source-path-row panel-head">
       <span class="source-path-text" :title="workspace.state.selectedPath">
         {{ workspace.state.selectedPath }}
       </span>
-      <span
-        class="source-chip is-readonly"
-        title="项目文件以只读方式打开；编辑与保存尚未接入"
-      >
-        <svg viewBox="0 0 24 24" width="10" height="10" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true">
-          <rect x="5" y="10" width="14" height="9" rx="1.5" />
-          <path d="M8 10V7a4 4 0 0 1 8 0v3" />
-        </svg>
-        只读
-      </span>
-      <span class="source-chip is-soft">{{ languageLabel(workspace.state.selectedPath) }}</span>
-      <span v-if="codeMarks.length" class="source-chip is-selection" title="当前文件有原理关联">{{ codeMarks.length }} 段关联</span>
-      <button
-        v-for="region in lineRegions.slice(0, 3)"
-        :key="region.id"
-        class="source-chip is-region"
-        type="button"
-        :title="`跳到原文区域：${region.label}`"
-        @click="focusRegion(region)"
-      >
-        <span
-          class="doc-region-tone"
-          :class="`tone-${region.tone}`"
-        />
-        {{ region.label }}
-      </button>
-      <span class="source-chip">L{{ workspace.state.activeLine }}</span>
-      <span
-        v-if="selectionLabel"
-        class="source-chip is-selection"
-        :title="selectionTitle"
-      >
-        {{ selectionLabel }}
-      </span>
+      <span class="panel-head-spacer" />
       <button
         v-if="!props.embedded"
-        class="split-toggle"
+        class="split-toggle panel-action"
         :class="{ 'is-active': splitRequested }"
         type="button"
         :aria-pressed="splitRequested"
@@ -421,11 +470,18 @@ onBeforeUnmount(() => {
         :title="splitTitle"
         @click="toggleSplit"
       >
-        <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <rect x="4.5" y="5" width="15" height="14" rx="1.5" />
-          <path d="M12 5v14" />
-        </svg>
         分栏
+      </button>
+      <button
+        ref="headMore"
+        class="doc-tool panel-more"
+        type="button"
+        title="文件信息与操作"
+        aria-haspopup="menu"
+        :aria-expanded="Boolean(headMenu)"
+        @click="openHeadMenu"
+      >
+        <span class="panel-more-label">更多</span>
       </button>
     </div>
 
@@ -565,6 +621,7 @@ onBeforeUnmount(() => {
         <TheoryPanel />
       </div>
     </div>
+    <ContextMenu v-if="headMenu" :state="headMenu" @close="headMenu = null" />
   </div>
 </template>
 

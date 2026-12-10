@@ -2,6 +2,12 @@
 import { onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { monaco } from "../lib/monaco";
 
+function monacoThemeName(): "heron-paper" | "heron-console" {
+  return document.documentElement.dataset.theme === "console"
+    ? "heron-console"
+    : "heron-paper";
+}
+
 const props = defineProps<{
   path: string;
   original: string;
@@ -17,7 +23,7 @@ let modifiedModel: monaco.editor.ITextModel | null = null;
 let renderedAddedOnly: boolean | null = null;
 
 const editorOptions = {
-  theme: "heron-light",
+  theme: monacoThemeName(),
   readOnly: true,
   automaticLayout: true,
   minimap: { enabled: false },
@@ -29,7 +35,7 @@ const editorOptions = {
   hideCursorInOverviewRuler: true,
   renderOverviewRuler: false,
   fontFamily:
-    '"JetBrains Mono", Consolas, "SFMono-Regular", "Cascadia Mono", "Courier New", monospace',
+    '"Heron Mono", "JetBrains Mono", Consolas, "Cascadia Mono", monospace',
   fontSize: 12.5,
   lineHeight: 20,
   padding: { top: 8, bottom: 12 },
@@ -122,9 +128,19 @@ function createDiff() {
   ensureEditor();
 }
 
-onMounted(createDiff);
+function syncMonacoTheme() {
+  monaco.editor.setTheme(monacoThemeName());
+}
+
+onMounted(() => {
+  createDiff();
+  window.addEventListener("heron-theme-change", syncMonacoTheme);
+});
 watch(() => [props.path, props.original, props.modified, props.newFile], applyContent);
-onBeforeUnmount(destroyDiff);
+onBeforeUnmount(() => {
+  window.removeEventListener("heron-theme-change", syncMonacoTheme);
+  destroyDiff();
+});
 </script>
 
 <template>

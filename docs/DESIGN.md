@@ -101,7 +101,7 @@ contrast; menus, dialogs, and floating chips use `--shadow-popover` or
   reading budget. An explicit navigation open always wins: the column stays
   visible and the reading area falls back to one pane until the split fits,
   Agent closes, or navigation is closed again.
-- If the remaining centre is below 896px, it shows one pane with an accessible
+- If the remaining centre is below 1024px, it shows one pane with an accessible
   **理论 / 代码** switch. The per-mode ratio, manual collapse, file selection,
   and scroll are retained for when the split returns.
 - The theory path row keeps **总览**, **区域**, **关联代码**, **复核**, and
