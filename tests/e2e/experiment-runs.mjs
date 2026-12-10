@@ -103,6 +103,7 @@ export default async function run({ page, setViewport, shot }) {
   await runButton.click();
   await page.waitForFunction(() => [...document.querySelectorAll(".exp-history-row")].some((row) => row.textContent?.includes("运行中")), null, { timeout: 30000 });
   const aId = (await rows.first().locator(".exp-history-id").innerText()).trim();
+  await page.waitForFunction((id) => (document.querySelector(".exp-run-detail")?.innerText ?? "").includes(id), aId, { timeout: 30000 });
   await rows.filter({ hasText: bId }).click();
   await page.waitForFunction(({ id }) => {
     const body = document.querySelector(".exp-run-detail")?.innerText ?? "";
