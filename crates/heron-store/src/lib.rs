@@ -267,10 +267,14 @@ fn content_hash_with(plugin_root: &Path, limits: Limits) -> Result<String, Strin
     collect_files(&root, &limits, &mut files)?;
     files.sort_by(|left, right| left.relative.cmp(&right.relative));
     let mut hasher = Sha256::new();
-    let mut total_bytes = 0_u64;
+    // Every byte actually read counts here, including the chunk that crosses
+    // the per-file cap and the prefix of a file that then fails: otherwise a
+    // tree of over-cap files would be charged nothing and could read far past
+    // the total budget.
+    let mut inspected_bytes = 0_u64;
     for file in files {
         let mut content = Sha256::new();
-        let mut content_bytes = 0_u64;
+        let mut file_bytes = 0_u64;
         let mut tag = FILE_UNREADABLE;
         if file.resolvable {
             if let Ok(mut handle) = fs::File::open(&file.path) {
@@ -280,18 +284,19 @@ fn content_hash_with(plugin_root: &Path, limits: Limits) -> Result<String, Strin
                     match handle.read(&mut buffer) {
                         Ok(0) => break,
                         Ok(read) => {
-                            content_bytes += read as u64;
-                            if content_bytes > limits.max_file_bytes {
-                                tag = FILE_TOO_LARGE;
-                                break;
-                            }
-                            if total_bytes + content_bytes > limits.max_total_bytes {
+                            file_bytes += read as u64;
+                            inspected_bytes += read as u64;
+                            if inspected_bytes > limits.max_total_bytes {
                                 return Err(format!(
                                     "{} `{}` exceeds the {} total content limit",
                                     limits.noun,
                                     root.display(),
                                     limit_label(limits.max_total_bytes)
                                 ));
+                            }
+                            if file_bytes > limits.max_file_bytes {
+                                tag = FILE_TOO_LARGE;
+                                break;
                             }
                             content.update(&buffer[..read]);
                         }
@@ -302,9 +307,6 @@ fn content_hash_with(plugin_root: &Path, limits: Limits) -> Result<String, Strin
                     }
                 }
             }
-        }
-        if tag == FILE_HASHED {
-            total_bytes += content_bytes;
         }
         hasher.update(file.relative.as_bytes());
         hasher.update([0]);
@@ -796,6 +798,44 @@ mod tests {
         .unwrap_err();
         assert!(
             error.contains("20 bytes total content limit"),
+            "unexpected error: {error}"
+        );
+    }
+
+    #[test]
+    fn errors_when_over_cap_files_exceed_the_total_budget() {
+        let temp = tempfile::tempdir().unwrap();
+        for name in ["a.bin", "b.bin", "c.bin"] {
+            fs::write(temp.path().join(name), vec![b'x'; 11]).unwrap();
+        }
+        let error = content_hash_with(
+            temp.path(),
+            Limits {
+                max_file_bytes: 10,
+                max_total_bytes: 25,
+                ..Limits::plugins()
+            },
+        )
+        .unwrap_err();
+        assert!(
+            error.contains("25 bytes total content limit"),
+            "unexpected error: {error}"
+        );
+    }
+
+    #[test]
+    fn errors_when_over_cap_files_exceed_the_plugin_total_budget() {
+        // The review probe: 40 files one byte over the 2 MiB per-file cap sum
+        // to 83,886,120 bytes, above the 64 MiB plugin total.
+        const FILE_BYTES: u64 = 2 * 1024 * 1024 + 1;
+        let temp = tempfile::tempdir().unwrap();
+        for index in 0..40 {
+            let file = fs::File::create(temp.path().join(format!("f{index:02}.bin"))).unwrap();
+            file.set_len(FILE_BYTES).unwrap();
+        }
+        let error = content_hash(temp.path()).unwrap_err();
+        assert!(
+            error.contains("64 MiB total content limit"),
             "unexpected error: {error}"
         );
     }
