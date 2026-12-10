@@ -46,7 +46,7 @@ jobs:
 
       - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6
         with:
-          version: "0.8.22"
+          version: "0.13.13"
 
       - run: uv python install ${{ env.PYTHON_VERSION }}
 
@@ -123,7 +123,7 @@ jobs:
 
       - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6
         with:
-          version: "0.8.22"
+          version: "0.13.13"
 
       - run: uv python install ${{ env.PYTHON_VERSION }}
 
