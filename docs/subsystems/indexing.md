@@ -22,8 +22,8 @@ Turn plugin source into symbols that the desktop shell can browse, and resolve t
 
 1. `index_plugin` canonicalizes the plugin root, walks Python files while excluding `tests/`, `__pycache__/`, and `.git/`, parses each file, and collects functions and methods. Nested class names are prefixed as `Class.method`.
 2. For each function, the first docstring expression is parsed for lines beginning with `Theory:` and `Validation:`. Multiple references are comma-separated.
-3. A theory reference is split into path and optional `#anchor`. The file must stay inside the plugin root and exist; an anchor must match a heading slug or the literal anchor.
-4. A validation reference is split into path and optional `::function`. The test file must stay inside the plugin root and exist; when a function is named, it must appear as a function definition in that file.
+3. A theory reference is split into path and optional `#anchor`. The file is resolved canonically, must stay inside the plugin root (symlink targets included), be at most 2 MiB, and exist; an anchor must match a heading slug or the literal anchor.
+4. A validation reference is split into path and optional `::function`. The test file is resolved canonically, must stay inside the plugin root (symlink targets included), be at most 2 MiB, and exist; when a function is named, it must appear as a function definition in that file.
 5. `commands::plugins::symbols` caches the result by plugin root and revision, and builds `stable_id` as `plugin_id::relative_path::qualified_name::revision`.
 
 ## State and contracts
@@ -37,7 +37,7 @@ Turn plugin source into symbols that the desktop shell can browse, and resolve t
 ## Failure behavior
 
 - A file-system or parser error fails `index_plugin` for that plugin.
-- A missing or unsafe theory/test path, missing anchor, or missing named test becomes `unlinked` with a reason; the symbol remains visible.
+- A missing or unsafe theory/test path, a reference that escapes the plugin root through a link, one over 2 MiB, a missing anchor, or a missing named test becomes `unlinked` with a reason; the symbol remains visible.
 - An empty docstring or absent `Theory:`/`Validation:` lines produces no links.
 
 ## Verification

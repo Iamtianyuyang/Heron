@@ -6,6 +6,7 @@ use tree_sitter::{Node, Parser, Tree};
 use crate::slug::{heading_slugs, slugify};
 
 const EXCLUDED_DIRS: [&str; 3] = ["tests", "__pycache__", ".git"];
+const REFERENCE_LIMIT: u64 = 2 * 1024 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LinkStatus {
@@ -236,6 +237,23 @@ fn split_references(value: &str) -> Vec<String> {
         .collect()
 }
 
+fn read_reference(root: &Path, path: &str, kind: &str) -> Result<String, String> {
+    let canonical = root
+        .join(path)
+        .canonicalize()
+        .map_err(|_| format!("{kind} `{path}` not found"))?;
+    if !canonical.starts_with(root) {
+        return Err(format!("{kind} `{path}` escapes the plugin directory"));
+    }
+    let length = fs::metadata(&canonical)
+        .map_err(|_| format!("{kind} `{path}` not found"))?
+        .len();
+    if length > REFERENCE_LIMIT {
+        return Err(format!("{kind} `{path}` exceeds the 2 MiB limit"));
+    }
+    fs::read_to_string(&canonical).map_err(|_| format!("{kind} `{path}` is not readable as text"))
+}
+
 fn resolve_theory(root: &Path, reference: String) -> TheoryLink {
     let (path, anchor) = match reference.split_once('#') {
         Some((path, anchor)) if !anchor.is_empty() => (path.to_string(), Some(anchor.to_string())),
@@ -245,16 +263,18 @@ fn resolve_theory(root: &Path, reference: String) -> TheoryLink {
     let status = if !heron_domain::is_safe_relative(&path) {
         LinkStatus::Unlinked("theory path must be safe and relative".to_string())
     } else {
-        match fs::read_to_string(root.join(&path)) {
-            Err(_) => LinkStatus::Unlinked(format!("theory file `{path}` not found")),
+        match read_reference(root, &path, "theory file") {
+            Err(reason) => LinkStatus::Unlinked(reason),
             Ok(markdown) => match &anchor {
-                Some(anchor)
-                    if !heading_slugs(&markdown).contains(&slugify(anchor))
-                        && !heading_slugs(&markdown).contains(anchor) =>
-                {
-                    LinkStatus::Unlinked(format!("anchor `#{anchor}` not found"))
+                Some(anchor) => {
+                    let slugs = heading_slugs(&markdown);
+                    if !slugs.contains(&slugify(anchor)) && !slugs.contains(anchor) {
+                        LinkStatus::Unlinked(format!("anchor `#{anchor}` not found"))
+                    } else {
+                        LinkStatus::Linked
+                    }
                 }
-                _ => LinkStatus::Linked,
+                None => LinkStatus::Linked,
             },
         }
     };
@@ -277,8 +297,8 @@ fn resolve_validation(root: &Path, reference: String) -> ValidationLink {
     let status = if !heron_domain::is_safe_relative(&path) {
         LinkStatus::Unlinked("test path must be safe and relative".to_string())
     } else {
-        match fs::read_to_string(root.join(&path)) {
-            Err(_) => LinkStatus::Unlinked(format!("test file `{path}` not found")),
+        match read_reference(root, &path, "test file") {
+            Err(reason) => LinkStatus::Unlinked(reason),
             Ok(source) => match &function {
                 Some(function) if !collect_function_names(&source).contains(function) => {
                     LinkStatus::Unlinked(format!("test `{function}` not found"))
@@ -394,5 +414,92 @@ mod tests {
         assert!(symbols
             .iter()
             .all(|symbol| !symbol.relative_path.starts_with("tests/")));
+    }
+
+    fn create_file_link(target: &Path, link: &Path) -> std::io::Result<()> {
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(target, link)
+        }
+        #[cfg(windows)]
+        {
+            std::os::windows::fs::symlink_file(target, link)
+        }
+    }
+
+    fn link_is_not_permitted(error: &std::io::Error) -> bool {
+        if error.kind() == std::io::ErrorKind::PermissionDenied {
+            return true;
+        }
+        #[cfg(windows)]
+        {
+            // ERROR_PRIVILEGE_NOT_HELD: the process may not create symbolic links.
+            error.raw_os_error() == Some(1314)
+        }
+        #[cfg(not(windows))]
+        {
+            false
+        }
+    }
+
+    #[test]
+    fn rejects_a_reference_over_the_size_limit() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        fs::write(
+            root.join("big.md"),
+            vec![b'a'; (REFERENCE_LIMIT + 1) as usize],
+        )
+        .unwrap();
+        fs::write(
+            root.join("mod.py"),
+            "def f():\n    \"\"\"Doc.\n\n    Theory: big.md\n    \"\"\"\n",
+        )
+        .unwrap();
+        let symbols = index_plugin(root).unwrap();
+        match &symbols[0].theory[0].status {
+            LinkStatus::Unlinked(reason) => {
+                assert!(reason.contains("2 MiB"), "unexpected reason: {reason}")
+            }
+            LinkStatus::Linked => panic!("an oversized reference must not be linked"),
+        }
+    }
+
+    #[test]
+    fn rejects_a_reference_that_escapes_through_a_link() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let outside = tempfile::tempdir().unwrap();
+        fs::write(outside.path().join("theory.md"), "# Outside\n").unwrap();
+        if let Err(error) =
+            create_file_link(&outside.path().join("theory.md"), &root.join("linked.md"))
+        {
+            assert!(
+                link_is_not_permitted(&error),
+                "failed to create the test link: {error}"
+            );
+            println!(
+                "skipping rejects_a_reference_that_escapes_through_a_link: \
+                 this process cannot create symbolic links ({error})"
+            );
+            return;
+        }
+        fs::write(root.join("inside.md"), "# Inside\n").unwrap();
+        fs::write(
+            root.join("mod.py"),
+            "def f():\n    \"\"\"Doc.\n\n    Theory: linked.md, inside.md\n    \"\"\"\n",
+        )
+        .unwrap();
+        let symbols = index_plugin(root).unwrap();
+        match &symbols[0].theory[0].status {
+            LinkStatus::Unlinked(reason) => assert!(
+                reason.contains("escapes the plugin directory"),
+                "unexpected reason: {reason}"
+            ),
+            LinkStatus::Linked => {
+                panic!("a reference that escapes through a link must not be linked")
+            }
+        }
+        assert!(matches!(symbols[0].theory[1].status, LinkStatus::Linked));
     }
 }
