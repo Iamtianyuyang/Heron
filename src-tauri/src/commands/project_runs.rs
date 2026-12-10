@@ -207,7 +207,7 @@ pub fn start(
     state: &AppState,
     parameters: BTreeMap<String, ParamValue>,
     events: Option<tauri::ipc::Channel<EventView>>,
-) -> Result<RunView, String> {
+) -> crate::commands::error::CommandResult<RunView> {
     let _transition = state
         .project_transition
         .lock()
@@ -215,18 +215,29 @@ pub fn start(
     state.ensure_open_for_work()?;
     let loaded = load_experiment(state)?
         .ok_or_else(|| "项目没有 experiments/experiment.yaml 运行配置".to_string())?;
-    let environment = crate::commands::experiment_env::evaluate_at(
+    let preflight = crate::commands::experiment_env::evaluate_at(
         &loaded.root,
         &state.python_setting(),
         None,
         std::time::Duration::from_secs(10),
     )?;
     if !matches!(
-        environment.state,
+        preflight.state,
         crate::commands::experiment_env::EnvironmentState::Ready
             | crate::commands::experiment_env::EnvironmentState::NotApplicable
     ) {
-        return Err("运行环境未就绪，无法启动实验".to_string());
+        let mut payload = serde_json::Map::new();
+        payload.insert(
+            "environment".to_string(),
+            serde_json::to_value(&preflight).map_err(|error| {
+                crate::commands::error::CommandError::new("internal", error.to_string())
+            })?,
+        );
+        return Err(crate::commands::error::CommandError::new(
+            "experiment_environment_not_ready",
+            "运行环境未就绪，无法启动实验",
+        )
+        .with_details(serde_json::Value::Object(payload)));
     }
     let parameters = parameters
         .into_iter()
@@ -329,6 +340,10 @@ pub fn start(
         let worker = spawn_worker(
             state,
             loaded.plugin.clone(),
+            preflight
+                .interpreter
+                .as_ref()
+                .map(|view| PathBuf::from(&view.path)),
             loaded.root.clone(),
             run_id.clone(),
             run_dir,
@@ -344,7 +359,7 @@ pub fn start(
                 Err(cleanup) => {
                     let combined = format!("{error}; 清理标记未解除: {cleanup}");
                     let _ = state.db.finish(&run_id, "failed", None, Some(&combined));
-                    return Err(combined);
+                    return Err(crate::commands::error::CommandError::from(combined));
                 }
             }
         } else {
@@ -355,7 +370,7 @@ pub fn start(
         }
         state.finish_project_run(&run_id);
     }
-    result
+    result.map_err(crate::commands::error::CommandError::from)
 }
 
 struct WorkerCleanup {
@@ -402,6 +417,7 @@ impl Drop for WorkerCleanup {
 fn spawn_worker(
     state: &AppState,
     manifest: PluginManifest,
+    python: Option<PathBuf>,
     root: PathBuf,
     run_id: String,
     run_dir: PathBuf,
@@ -418,7 +434,6 @@ fn spawn_worker(
     let db = state.db.clone();
     let registry = state.cancel.clone();
     let active = state.project_run.clone();
-    let python = state.python_path();
     let data_dir = state.data_dir.clone();
     let checks = manifest.validation.checks.clone();
     let parameters: serde_json::Map<String, serde_json::Value> =

@@ -300,11 +300,34 @@ pub async fn export_artifact(
 
 #[tauri::command]
 #[specta::specta]
+pub async fn select_python_interpreter(app: tauri::AppHandle) -> CommandResult<Option<String>> {
+    use tauri_plugin_dialog::DialogExt;
+    let selection = app.dialog().file().blocking_pick_file();
+    Ok(selection.map(|path| path.to_string()))
+}
+
+#[tauri::command]
+#[specta::specta]
 pub async fn check_experiment_environment(
     state: tauri::State<'_, AppState>,
     candidate: Option<String>,
 ) -> CommandResult<experiment_env::ExperimentEnvironmentView> {
-    experiment_env::check(&state, candidate)
+    let root = state
+        .project_root()
+        .ok_or_else(|| CommandError::new("no_project", "没有打开的项目"))?;
+    let setting = state.python_setting();
+    let candidate = candidate.map(std::path::PathBuf::from);
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::commands::experiment_env::evaluate_at(
+            &root,
+            &setting,
+            candidate.as_deref(),
+            std::time::Duration::from_secs(10),
+        )
+    })
+    .await
+    .map_err(|error| CommandError::new("internal", error.to_string()))?
+    .map_err(CommandError::from)
 }
 
 #[tauri::command]
@@ -341,7 +364,7 @@ pub fn start_project_run(
     parameters: BTreeMap<String, ParamValue>,
     on_event: tauri::ipc::Channel<EventView>,
 ) -> CommandResult<RunView> {
-    cmd(project_runs::start(&state, parameters, Some(on_event)))
+    project_runs::start(&state, parameters, Some(on_event))
 }
 
 #[tauri::command]

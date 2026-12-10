@@ -87,6 +87,7 @@ function fullRegistry(overrides: Partial<CommandRegistry> = {}): CommandRegistry
       required_dependencies: [], missing_dependencies: [], minimum_python: "3.9", checked_at: 1, fingerprint: "x", failure: null,
     }),
     setPythonInterpreter: async () => undefined,
+    selectPythonInterpreter: async () => null,
   };
   return { ...registry, ...overrides };
 }

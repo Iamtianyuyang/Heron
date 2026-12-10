@@ -87,6 +87,7 @@ export interface ExperimentsApi {
   checkEnvironment(candidate?: string | null): Promise<void>;
   configureInterpreter(path: string): Promise<void>;
   markInterpreterDraft(path: string): void;
+  pickInterpreter(): Promise<string | null>;
   runDisabledReason: ComputedRef<string | null>;
   canRun: ComputedRef<boolean>;
   interfaceMissing: ComputedRef<string[]>;
@@ -658,6 +659,16 @@ export function useExperiments(
     }
   }
 
+  async function pickInterpreter(): Promise<string | null> {
+    if (adapter.kind === "unavailable") return null;
+    try {
+      return await adapter.pickInterpreter();
+    } catch (cause) {
+      state.environmentError = errorMessage(cause);
+      return null;
+    }
+  }
+
   function markInterpreterDraft(path: string): void {
     const saved = state.environment?.interpreter?.path ?? "";
     state.environmentDirty = path.trim() !== saved;
@@ -843,6 +854,7 @@ export function useExperiments(
     checkEnvironment,
     configureInterpreter,
     markInterpreterDraft,
+    pickInterpreter,
     runDisabledReason,
     canRun,
     interfaceMissing,

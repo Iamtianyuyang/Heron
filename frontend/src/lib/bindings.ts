@@ -84,6 +84,7 @@ export const commands = {
 	getProjectRunConfig: (options?: InvokeOptions) => __TAURI_INVOKE<ProjectRunConfigView_Serialize | null>("get_project_run_config", undefined, options),
 	checkExperimentEnvironment: (candidate: string | null, options?: InvokeOptions) => __TAURI_INVOKE<ExperimentEnvironmentView_Serialize>("check_experiment_environment", { candidate }, options),
 	setPythonInterpreter: (python: string | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_python_interpreter", { python }, options),
+	selectPythonInterpreter: (options?: InvokeOptions) => __TAURI_INVOKE<string | null>("select_python_interpreter", undefined, options),
 	selectProjectRunInput: (parameter: string, options?: InvokeOptions) => __TAURI_INVOKE<InputSelectionView | null>("select_project_run_input", { parameter }, options),
 	startProjectRun: (parameters: { [key in string]: ParamValue }, onEvent: Channel<EventView_Deserialize>, options?: InvokeOptions) => __TAURI_INVOKE<RunView_Serialize>("start_project_run", { parameters, onEvent }, options),
 	getProjectRun: (runId: string, options?: InvokeOptions) => __TAURI_INVOKE<RunView_Serialize>("get_project_run", { runId }, options),
@@ -359,9 +360,18 @@ export type CodeAnchor_Serialize = {
 	hash: string,
 };
 
-export type CommandError = {
+export type CommandError = CommandError_Serialize | CommandError_Deserialize;
+
+export type CommandError_Deserialize = {
 	code: string,
 	message: string,
+	details?: string | null,
+};
+
+export type CommandError_Serialize = {
+	code: string,
+	message: string,
+	details?: string,
 };
 
 export type DependencyStatusView = DependencyStatusView_Serialize | DependencyStatusView_Deserialize;

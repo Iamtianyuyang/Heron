@@ -12,6 +12,7 @@ const props = defineProps<{
   check(): Promise<void>;
   configure(path: string): Promise<void>;
   markDraft(path: string): void;
+  pick(): Promise<string | null>;
 }>();
 
 const path = ref("");
@@ -50,6 +51,7 @@ function input(value: string) {
       />
     </label>
     <div class="exp-environment-actions">
+      <button class="secondary-button is-small" type="button" :disabled="phase === 'checking'" @click="pick().then((value) => value && input(value))">选择解释器…</button>
       <button class="secondary-button is-small" type="button" :disabled="phase === 'checking' || !path.trim()" @click="configure(path.trim())">验证并保存</button>
       <button class="secondary-button is-small" type="button" :disabled="phase === 'checking'" @click="check()">重新检查</button>
       <button v-if="view?.interpreter" class="text-button" type="button" @click="configure('')">清除配置</button>

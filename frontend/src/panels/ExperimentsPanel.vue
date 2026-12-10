@@ -44,6 +44,7 @@ const {
   checkEnvironment,
   configureInterpreter,
   markInterpreterDraft,
+  pickInterpreter,
   runDisabledReason,
   canRun,
   interfaceMissing,
@@ -477,6 +478,7 @@ function inputValue(parameter: ExperimentParameter): string {
             :check="() => checkEnvironment()"
             :configure="configureInterpreter"
             :mark-draft="markInterpreterDraft"
+            :pick="pickInterpreter"
           />
 
           <section class="exp-section" aria-labelledby="exp-run-title">

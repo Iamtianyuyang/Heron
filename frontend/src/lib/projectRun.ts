@@ -140,6 +140,7 @@ export interface ProjectRunAdapter {
   exportArtifact(runId: string, name: string): Promise<string | null>;
   checkEnvironment(candidate?: string | null): Promise<ExperimentEnvironment>;
   setInterpreter(path: string | null): Promise<void>;
+  pickInterpreter(): Promise<string | null>;
 }
 
 export type CommandRegistry = Record<string, unknown>;
@@ -159,6 +160,7 @@ export const PROJECT_RUN_COMMANDS = [
   "exportProjectRunArtifact",
   "checkExperimentEnvironment",
   "setPythonInterpreter",
+  "selectPythonInterpreter",
 ] as const;
 
 export interface ProjectRunInterfaceProbe {
@@ -267,6 +269,7 @@ export function createProjectRunAdapter(
   const setInterpreter = registry.setPythonInterpreter as (
     python: string | null,
   ) => Promise<unknown>;
+  const pickInterpreter = registry.selectPythonInterpreter as () => Promise<string | null>;
 
   return {
     kind: "tauri",
@@ -328,6 +331,9 @@ export function createProjectRunAdapter(
     async setInterpreter(path) {
       await setInterpreter(path);
     },
+    pickInterpreter() {
+      return pickInterpreter();
+    },
   };
 }
 
@@ -355,6 +361,7 @@ export function createUnavailableProjectRunAdapter(
     exportArtifact: reject,
     checkEnvironment: reject,
     setInterpreter: reject,
+    pickInterpreter: reject,
   };
 }
 
