@@ -14,7 +14,7 @@ export default async function run({ page, setViewport, shot }) {
   assert.ok(config.python == null, "E2E config must start without python");
   const venv = process.env.HERON_E2E_PYTHON;
   assert.ok(venv && venv.endsWith("python.exe"), "HERON_E2E_PYTHON must point at the clean venv python.exe");
-  const fake = path.join(path.dirname(venv), "fake-python.exe");
+  const fake = path.join(path.dirname(venv), "fake-python.bat");
   writeFileSync(fake, "not an interpreter\n");
 
   await setViewport(1440, 900);
