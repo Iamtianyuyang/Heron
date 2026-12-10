@@ -121,6 +121,8 @@ export default async function run({ page, setViewport, shot }) {
   await view.waitFor({ timeout: 30000 });
   await view.getByText("运行环境", { exact: true }).waitFor({ timeout: 30000 });
   await view.locator(".exp-environment-chip").getByText("就绪", { exact: true }).waitFor({ timeout: 30000 });
+  await rows.filter({ hasText: "已成功" }).first().click();
+  await page.waitForFunction(() => !document.querySelector(".exp-run-error"), null, { timeout: 30000 });
   await shot(`${shots}/environment-ready-960.png`);
   await rows.filter({ hasText: failedId }).click();
   const ratio960 = await page.evaluate(() => {
