@@ -343,6 +343,23 @@ impl Database {
         Ok(())
     }
 
+    /// Mark a run that never launched as failed with the start error.
+    ///
+    /// The `status = 'queued'` guard is the contract: startup recovery resumes
+    /// every queued plugin row, so a row whose start failed must be failed
+    /// here, but another path (a worker or recovery) may already have advanced
+    /// the row and that status must not be overwritten. An unknown id and a
+    /// row in any other status are no-ops.
+    pub fn fail_queued_run(&self, id: &str, message: &str) -> Result<(), String> {
+        self.connect()?
+            .execute(
+                "UPDATE runs SET status = 'failed', error = ?2, finished_at = ?3 WHERE id = ?1 AND status = 'queued'",
+                params![id, message, now_ms()],
+            )
+            .map_err(|error| error.to_string())?;
+        Ok(())
+    }
+
     pub fn add_artifact(&self, artifact: &ArtifactRecord) -> Result<(), String> {
         self.connect()?
             .execute(
@@ -655,6 +672,36 @@ mod tests {
             .unwrap()
             .iter()
             .all(|run| run.id != "old-queued"));
+    }
+
+    #[test]
+    fn fail_queued_run_only_fails_a_row_still_queued() {
+        let temp = tempfile::tempdir().unwrap();
+        let database = Database::open(temp.path().join("heron.db")).unwrap();
+        database.insert_run(&run("never-launched")).unwrap();
+        database
+            .fail_queued_run("never-launched", "cannot write provenance.json")
+            .unwrap();
+        let stored = database.get_run("never-launched").unwrap().unwrap();
+        assert_eq!(stored.status, "failed");
+        assert_eq!(
+            stored.error.as_deref(),
+            Some("cannot write provenance.json")
+        );
+        assert!(stored.finished_at.is_some());
+
+        database.insert_run(&run("already-running")).unwrap();
+        database.mark_running("already-running").unwrap();
+        database
+            .fail_queued_run("already-running", "must not apply")
+            .unwrap();
+        let stored = database.get_run("already-running").unwrap().unwrap();
+        assert_eq!(stored.status, "running");
+        assert_eq!(stored.error, None);
+        assert_eq!(stored.finished_at, None);
+
+        database.fail_queued_run("unknown", "ignored").unwrap();
+        assert!(database.get_run("unknown").unwrap().is_none());
     }
 
     #[test]
