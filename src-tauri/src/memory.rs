@@ -27,6 +27,13 @@ const SETUP_TIMEOUT: Duration = Duration::from_secs(120);
 /// cap. The bound stops a runaway child, or a descendant that keeps writing
 /// the capture file, from forcing an unbounded allocation.
 const CAPTURE_LIMIT: u64 = 8 * 1024 * 1024;
+/// Cap on one Engram HTTP response, headers and body together.
+///
+/// The read timeout bounds how long a loopback response may take, but not how
+/// many bytes it may send; anything answering on the configured port could
+/// otherwise force an unbounded allocation and a second copy during chunked
+/// decoding. 8 MiB matches `CAPTURE_LIMIT` and the network sidecar's body cap.
+const RESPONSE_LIMIT: u64 = 8 * 1024 * 1024;
 /// Longest diagnostic text Heron forwards from a capture. Longer text keeps
 /// only its tail, so a captured stream cannot push a multi-megabyte message
 /// through Tauri IPC into the settings dialog.
@@ -481,9 +488,20 @@ fn http_json(port: u16, path: &str) -> Result<serde_json::Value, String> {
         .write_all(request.as_bytes())
         .map_err(|error| format!("无法请求 Engram 服务: {error}"))?;
     let mut response = Vec::new();
+    // Read through `take` so a server on the configured port cannot force an
+    // allocation larger than the cap; the extra byte distinguishes exactly
+    // `RESPONSE_LIMIT` from anything longer without needing the response to
+    // end first.
     stream
+        .take(RESPONSE_LIMIT + 1)
         .read_to_end(&mut response)
         .map_err(|error| format!("无法读取 Engram 响应: {error}"))?;
+    if response.len() as u64 > RESPONSE_LIMIT {
+        return Err(format!(
+            "Engram 响应超过 {} MiB 限制",
+            RESPONSE_LIMIT / (1024 * 1024)
+        ));
+    }
     let split = response
         .windows(4)
         .position(|window| window == b"\r\n\r\n")
@@ -677,6 +695,171 @@ mod tests {
         );
         std::fs::write(&settings, r#"{"packages":["npm:other"]}"#).unwrap();
         assert_eq!(find_pi_package_in(&settings), None);
+    }
+
+    /// Bind a loopback listener and serve exactly one connection on a
+    /// background thread.
+    ///
+    /// The listener is polled with a deadline, so a client that never connects
+    /// cannot hang the join. `respond` runs after the request head is read.
+    /// Its write errors are ignored: a capped client deliberately stops
+    /// reading, so the rest of an oversized response may surface as a broken
+    /// pipe or connection reset even though the server behaved correctly.
+    fn serve_once<F>(respond: F) -> (u16, std::thread::JoinHandle<()>)
+    where
+        F: FnOnce(&mut TcpStream) -> std::io::Result<()> + Send + 'static,
+    {
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        listener.set_nonblocking(true).unwrap();
+        let handle = std::thread::spawn(move || {
+            let deadline = Instant::now() + Duration::from_secs(10);
+            let mut stream = loop {
+                match listener.accept() {
+                    Ok((stream, _)) => break stream,
+                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                        assert!(Instant::now() < deadline, "the test client never connected");
+                        std::thread::sleep(Duration::from_millis(10));
+                    }
+                    Err(error) => panic!("accept failed: {error}"),
+                }
+            };
+            stream.set_nonblocking(false).unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(10)))
+                .unwrap();
+            stream
+                .set_write_timeout(Some(Duration::from_secs(10)))
+                .unwrap();
+            read_request_head(&mut stream).expect("the test client must send a request");
+            let _ = respond(&mut stream);
+        });
+        (port, handle)
+    }
+
+    /// Read the request head, stopping at the blank line so the read never
+    /// waits for the client to close its write half.
+    fn read_request_head(stream: &mut TcpStream) -> std::io::Result<Vec<u8>> {
+        let mut request = Vec::new();
+        let mut buffer = [0u8; 512];
+        while !request.windows(4).any(|window| window == b"\r\n\r\n") {
+            let count = stream.read(&mut buffer)?;
+            if count == 0 {
+                break;
+            }
+            request.extend_from_slice(&buffer[..count]);
+        }
+        Ok(request)
+    }
+
+    fn write_response_head(
+        stream: &mut TcpStream,
+        headers: &[(&str, &str)],
+    ) -> std::io::Result<()> {
+        let mut head = String::from("HTTP/1.1 200 OK\r\n");
+        for (name, value) in headers {
+            head.push_str(name);
+            head.push_str(": ");
+            head.push_str(value);
+            head.push_str("\r\n");
+        }
+        head.push_str("\r\n");
+        stream.write_all(head.as_bytes())
+    }
+
+    /// A body of `RESPONSE_LIMIT + 1` bytes that is one valid JSON string, so
+    /// the uncapped implementation parses it successfully instead of failing
+    /// for an unrelated reason.
+    fn oversized_json_body() -> Vec<u8> {
+        let length = (RESPONSE_LIMIT + 1) as usize;
+        let mut body = Vec::with_capacity(length);
+        body.push(b'"');
+        body.resize(length - 1, b'a');
+        body.push(b'"');
+        body
+    }
+
+    #[test]
+    fn accepts_a_small_response() {
+        let body = br#"[{"id":7,"title":"fixture"}]"#;
+        let (port, server) = serve_once(move |stream| {
+            let length = body.len().to_string();
+            write_response_head(
+                stream,
+                &[
+                    ("Content-Type", "application/json"),
+                    ("Content-Length", &length),
+                    ("Connection", "close"),
+                ],
+            )?;
+            stream.write_all(body)
+        });
+        let result = http_json(port, "/observations/recent?project=fixture&limit=1");
+        server.join().unwrap();
+        let value = result.unwrap();
+        assert_eq!(value[0]["id"], 7);
+        assert_eq!(value[0]["title"], "fixture");
+    }
+
+    #[test]
+    fn rejects_an_oversized_response() {
+        let body = oversized_json_body();
+        let (port, server) = serve_once(move |stream| {
+            let length = body.len().to_string();
+            write_response_head(
+                stream,
+                &[
+                    ("Content-Type", "application/json"),
+                    ("Content-Length", &length),
+                    ("Connection", "close"),
+                ],
+            )?;
+            for chunk in body.chunks(64 * 1024) {
+                stream.write_all(chunk)?;
+            }
+            Ok(())
+        });
+        let result = http_json(port, "/observations/recent?project=fixture&limit=1");
+        server.join().unwrap();
+        let error = match result {
+            Ok(_) => panic!("a response over 8 MiB must be rejected"),
+            Err(error) => error,
+        };
+        assert!(
+            error.contains("8 MiB"),
+            "the error must name the response limit: {error}"
+        );
+    }
+
+    #[test]
+    fn rejects_an_oversized_chunked_response() {
+        let body = oversized_json_body();
+        let (port, server) = serve_once(move |stream| {
+            write_response_head(
+                stream,
+                &[
+                    ("Content-Type", "application/json"),
+                    ("Transfer-Encoding", "chunked"),
+                    ("Connection", "close"),
+                ],
+            )?;
+            for chunk in body.chunks(64 * 1024) {
+                write!(stream, "{:x}\r\n", chunk.len())?;
+                stream.write_all(chunk)?;
+                stream.write_all(b"\r\n")?;
+            }
+            stream.write_all(b"0\r\n\r\n")
+        });
+        let result = http_json(port, "/observations/recent?project=fixture&limit=1");
+        server.join().unwrap();
+        let error = match result {
+            Ok(_) => panic!("an encoded response over 8 MiB must be rejected"),
+            Err(error) => error,
+        };
+        assert!(
+            error.contains("8 MiB"),
+            "the cap must cover the chunked path: {error}"
+        );
     }
 
     #[test]
