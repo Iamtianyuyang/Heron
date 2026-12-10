@@ -3633,6 +3633,34 @@ mod tests {
 mod python_setting_tests {
     use super::*;
 
+    #[cfg(unix)]
+    #[test]
+    fn python_rejects_non_executable_files_and_stores_symlinks_unresolved() {
+        use std::os::unix::fs::{symlink, PermissionsExt};
+        let temp = tempfile::tempdir().unwrap();
+        let data = temp.path().join("data");
+        let plain = temp.path().join("python");
+        fs::write(
+            &plain,
+            "#!/bin/sh
+",
+        )
+        .unwrap();
+        fs::set_permissions(&plain, fs::Permissions::from_mode(0o644)).unwrap();
+        let state = AppState::new(data.clone(), data.join("plugins"), None).unwrap();
+        assert!(state.set_python(Some(plain.display().to_string())).is_err());
+        fs::set_permissions(&plain, fs::Permissions::from_mode(0o755)).unwrap();
+        let link = temp.path().join("python-link");
+        symlink(&plain, &link).unwrap();
+        state.set_python(Some(link.display().to_string())).unwrap();
+        assert_eq!(state.python_setting().path.as_deref(), Some(link.as_path()));
+        let reopened = AppState::new(data, temp.path().join("plugins"), None).unwrap();
+        assert_eq!(
+            reopened.python_setting().path.as_deref(),
+            Some(link.as_path())
+        );
+    }
+
     #[test]
     fn python_setting_precedence_clearing_and_stale_paths() {
         let temp = tempfile::tempdir().unwrap();

@@ -702,20 +702,31 @@ pub fn read_events(output_dir: &Path, from: u64) -> Result<Vec<EventLine>, Strin
 }
 
 pub fn strip_appimage_python_env(command: &mut Command) {
-    let Some(appdir) = std::env::var_os("APPDIR").map(PathBuf::from) else {
+    let appdir = std::env::var_os("APPDIR").map(PathBuf::from);
+    let home = std::env::var_os("PYTHONHOME");
+    let path = std::env::var_os("PYTHONPATH");
+    strip_appimage_python_env_for(command, appdir.as_deref(), home.as_deref(), path.as_deref());
+}
+
+fn strip_appimage_python_env_for(
+    command: &mut Command,
+    appdir: Option<&Path>,
+    home: Option<&OsStr>,
+    path: Option<&OsStr>,
+) {
+    let Some(appdir) = appdir else {
         return;
     };
-    if std::env::var_os("PYTHONHOME").is_some_and(|home| Path::new(&home).starts_with(&appdir)) {
+    if home.is_some_and(|home| Path::new(home).starts_with(appdir)) {
         command.env_remove("PYTHONHOME");
     }
-    if let Some(path) = std::env::var_os("PYTHONPATH") {
-        match python_path_without_appdir(&path, &appdir) {
+    if let Some(path) = path {
+        match python_path_without_appdir(path, appdir) {
             None => command.env_remove("PYTHONPATH"),
             Some(cleaned) => command.env("PYTHONPATH", cleaned),
         };
     }
 }
-
 fn python_path_without_appdir(value: &OsStr, appdir: &Path) -> Option<OsString> {
     let entries: Vec<_> = std::env::split_paths(value).collect();
     let kept: Vec<_> = entries

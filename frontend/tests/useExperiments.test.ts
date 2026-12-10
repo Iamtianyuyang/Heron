@@ -1287,3 +1287,48 @@ function readyView(state: "ready" | "dependencies_missing" | "path_invalid" = "r
     minimumPython: "3.9", checkedAt: 1, fingerprint: "x", failure: null,
   };
 }
+
+test("a stale project check does not apply to the new project", async () => {
+  const workspace = fakeWorkspace("C:/project-a");
+  const first = deferred<ReturnType<typeof readyView>>();
+  const second = deferred<ReturnType<typeof readyView>>();
+  let calls = 0;
+  const adapter = fakeAdapter({
+    getConfig: async () => ({ ...config("demo"), experimentName: `demo-${calls}` }),
+    checkEnvironment: async () => (++calls === 1 ? first.promise : second.promise),
+  });
+  const api = useExperiments(workspace, adapter, { pollIntervalMs: 1000 });
+  api.start(); await settle();
+  (workspace.state as unknown as { project: { root: string } }).project = { root: "C:/project-b" };
+  await nextTick(); await settle();
+  first.resolve(readyView());
+  await settle();
+  assert.notEqual(api.state.environment?.state, "ready");
+  second.resolve(readyView());
+  await settle();
+  api.dispose();
+});
+
+test("a stale candidate check cannot overwrite the newer candidate", async () => {
+  const workspace = fakeWorkspace("C:/project-a");
+  const first = deferred<ReturnType<typeof readyView>>();
+  const second = deferred<ReturnType<typeof readyView>>();
+  let calls = 0;
+  const adapter = fakeAdapter({
+    checkEnvironment: async (path) => {
+      calls += 1;
+      return path === "C:/first.exe" ? first.promise : second.promise;
+    },
+  });
+  const api = useExperiments(workspace, adapter, { pollIntervalMs: 1000 });
+  api.start(); await settle();
+  const configureFirst = api.configureInterpreter("C:/first.exe");
+  await settle();
+  const configureSecond = api.configureInterpreter("C:/second.exe");
+  second.resolve(readyView());
+  await configureSecond;
+  first.resolve(readyView("path_invalid"));
+  await configureFirst;
+  assert.notEqual(api.state.environment?.state, "path_invalid");
+  api.dispose();
+});

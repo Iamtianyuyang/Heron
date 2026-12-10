@@ -56,7 +56,7 @@ function input(value: string) {
       <button class="secondary-button is-small" type="button" :disabled="phase === 'checking'" @click="pick().then((value) => value && input(value))">选择解释器…</button>
       <button class="secondary-button is-small" type="button" :disabled="phase === 'checking' || !path.trim()" @click="configure(path.trim())">验证并保存</button>
       <button class="secondary-button is-small" type="button" :disabled="phase === 'checking'" @click="check()">重新检查</button>
-      <button v-if="view?.interpreter" class="text-button" type="button" @click="configure('')">清除配置</button>
+      <button v-if="view?.interpreter" class="text-button" type="button" :disabled="phase === 'checking'" @click="configure('')">清除配置</button>
     </div>
     </template>
     <p v-if="view?.interpreter" class="exp-environment-meta">

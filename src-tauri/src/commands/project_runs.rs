@@ -229,12 +229,7 @@ pub async fn start(
         .project_transition
         .lock()
         .map_err(|_| "project transition lock poisoned".to_string())?;
-    if state.project_root().as_deref() != Some(loaded.root.as_path()) {
-        return Err(crate::commands::error::CommandError::new(
-            "project_switched",
-            "项目已切换，运行未启动",
-        ));
-    }
+    ensure_current_project(state.project_root().as_deref(), &loaded.root)?;
     if !matches!(
         preflight.state,
         crate::commands::experiment_env::EnvironmentState::Ready
@@ -349,10 +344,7 @@ pub async fn start(
         let worker = spawn_worker(
             state,
             loaded.plugin.clone(),
-            preflight
-                .interpreter
-                .as_ref()
-                .map(|view| PathBuf::from(&view.path)),
+            preflight_python(&preflight),
             loaded.root.clone(),
             run_id.clone(),
             run_dir,
@@ -380,6 +372,27 @@ pub async fn start(
         state.finish_project_run(&run_id);
     }
     result.map_err(crate::commands::error::CommandError::from)
+}
+
+fn ensure_current_project(
+    current: Option<&Path>,
+    loaded: &Path,
+) -> Result<(), crate::commands::error::CommandError> {
+    if current != Some(loaded) {
+        return Err(crate::commands::error::CommandError::new(
+            "project_switched",
+            "项目已切换，运行未启动",
+        ));
+    }
+    Ok(())
+}
+
+fn preflight_python(
+    view: &crate::commands::experiment_env::ExperimentEnvironmentView,
+) -> Option<PathBuf> {
+    view.interpreter
+        .as_ref()
+        .map(|view| PathBuf::from(&view.path))
 }
 
 struct WorkerCleanup {
@@ -915,6 +928,68 @@ validation:
         let error = start_sync(&state, BTreeMap::new(), None).unwrap_err();
         assert_eq!(error.code, "experiment_environment_not_ready");
         assert!(error.details.is_some());
+    }
+
+    #[test]
+    fn no_stored_python_refuses_before_any_run_row_or_directory() {
+        let (projects, data) = fixture();
+        let project = projects.path().join("project");
+        let state = AppState::new(
+            data.path().to_path_buf(),
+            projects.path().join("plugins"),
+            None,
+        )
+        .unwrap();
+        state
+            .open_project(project.canonicalize().unwrap(), "Project")
+            .unwrap();
+        assert_eq!(state.python_setting().path, None);
+        let error = start_sync(&state, BTreeMap::new(), None).unwrap_err();
+        assert_eq!(error.code, "experiment_environment_not_ready");
+        assert!(matches!(
+            error.details.unwrap().environment.state,
+            crate::commands::experiment_env::EnvironmentState::NotConfigured
+        ));
+        assert!(state.db.list_runs(None).unwrap().is_empty());
+        assert!(!data
+            .path()
+            .join("runs")
+            .read_dir()
+            .map(|mut entries| entries.next().is_some())
+            .unwrap_or(false));
+    }
+
+    #[test]
+    fn empty_dependency_list_is_ready_and_the_evaluated_path_is_the_spawn_path() {
+        let (projects, data) = fixture();
+        let project = projects.path().join("project");
+        let state = make_state(&projects, &data);
+        state
+            .open_project(project.canonicalize().unwrap(), "Project")
+            .unwrap();
+        let view = crate::commands::experiment_env::evaluate_at(
+            &state.project_root().unwrap(),
+            &state.python_setting(),
+            Some(&python()),
+            std::time::Duration::from_secs(10),
+        )
+        .unwrap();
+        assert!(matches!(
+            view.state,
+            crate::commands::experiment_env::EnvironmentState::Ready
+        ));
+        assert!(view.required_dependencies.is_empty());
+        assert_eq!(preflight_python(&view), Some(python()));
+    }
+
+    #[test]
+    fn stale_loaded_root_is_not_applied() {
+        let temp = tempfile::tempdir().unwrap();
+        let loaded = temp.path().join("a");
+        let current = temp.path().join("b");
+        let error = ensure_current_project(Some(&current), &loaded).unwrap_err();
+        assert_eq!(error.code, "project_switched");
+        ensure_current_project(Some(&loaded), &loaded).unwrap();
     }
 
     #[test]

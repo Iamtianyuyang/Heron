@@ -250,11 +250,7 @@ pub fn evaluate_at(
         }
         Err(ProbeError::Cleanup(error)) => {
             result.state = EnvironmentState::CheckFailed;
-            result.failure = Some(EnvironmentFailureView {
-                code: "internal".into(),
-                message: error.chars().take(512).collect(),
-                hint: None,
-            });
+            result.failure = Some(cleanup_failure(error));
             return Ok(result);
         }
         Err(ProbeError::InvalidOutput(error)) => error,
@@ -312,11 +308,20 @@ pub fn set_interpreter(state: &AppState, python: Option<String>) -> CommandResul
     state.set_python(python).map_err(CommandError::from)
 }
 
+#[derive(Debug)]
 enum ProbeError {
     Spawn(String),
     Timeout,
     InvalidOutput(String),
     Cleanup(String),
+}
+
+fn cleanup_failure(error: String) -> EnvironmentFailureView {
+    EnvironmentFailureView {
+        code: "internal".into(),
+        message: error.chars().take(512).collect(),
+        hint: None,
+    }
 }
 
 fn spawn_failure_hint(error: &str) -> Option<String> {
@@ -327,19 +332,32 @@ fn spawn_failure_hint(error: &str) -> Option<String> {
     }
 }
 
-fn bounded_probe(python: &Path, args: &[&str], timeout: Duration) -> Result<String, ProbeError> {
-    use std::sync::mpsc;
-    use std::thread;
-    use std::time::Instant;
-
+fn probe_command(python: &Path, args: &[&str]) -> Command {
     let mut command = Command::new(python);
     heron_exec::strip_appimage_python_env(&mut command);
     command
-        .args(["-c", "import importlib.util,json,platform,sys\nr={'version':platform.python_version(),'implementation':platform.python_implementation(),'dependencies':{}}\nfor n in sys.argv[1:]:\n try:r['dependencies'][n]=importlib.util.find_spec(n) is not None\n except Exception:r['dependencies'][n]=False\nprint('HERON_PROBE_BEGIN');print(json.dumps(r));print('HERON_PROBE_END')"])
+        .args(["-c", "import importlib.util,json,platform,sys
+r={'version':platform.python_version(),'implementation':platform.python_implementation(),'dependencies':{}}
+for n in sys.argv[1:]:
+ try:r['dependencies'][n]=importlib.util.find_spec(n) is not None
+ except Exception:r['dependencies'][n]=False
+print('HERON_PROBE_BEGIN');print(json.dumps(r));print('HERON_PROBE_END')"])
         .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    command
+}
+
+fn bounded_probe(python: &Path, args: &[&str], timeout: Duration) -> Result<String, ProbeError> {
+    run_bounded_probe(probe_command(python, args), timeout)
+}
+
+fn run_bounded_probe(mut command: Command, timeout: Duration) -> Result<String, ProbeError> {
+    use std::sync::mpsc;
+    use std::thread;
+    use std::time::Instant;
+
     let mut child = heron_process::ContainedChild::spawn(&mut command)
         .map_err(|error| ProbeError::Spawn(error.to_string()))?;
     let (sender, receiver) = mpsc::channel();
@@ -375,6 +393,8 @@ fn bounded_probe(python: &Path, args: &[&str], timeout: Duration) -> Result<Stri
         if let Err(error) = child.cleanup_after_exit() {
             return Err(ProbeError::Cleanup(error));
         }
+        let (later_out, _) = collect_probe_tails(&receiver, Duration::from_secs(1));
+        let out = later_out.or(out);
         let _ = out_thread.join();
         let _ = err_thread.join();
         return Ok(out.unwrap_or_default());
@@ -432,6 +452,213 @@ post noise";
         assert!(version_supported("3.9.0"));
         assert!(!version_supported("3.8.9"));
         assert!(!version_supported("bad"));
+    }
+
+    fn python() -> PathBuf {
+        if let Some(path) = std::env::var_os("HERON_TEST_PYTHON") {
+            return PathBuf::from(path);
+        }
+        let output = Command::new("uv")
+            .args(["python", "find"])
+            .output()
+            .expect("uv is required for probe tests");
+        assert!(output.status.success());
+        PathBuf::from(String::from_utf8(output.stdout).unwrap().trim())
+    }
+
+    fn sitecustomize(dir: &Path, body: &str) -> Command {
+        fs::write(dir.join("sitecustomize.py"), body).unwrap();
+        let mut command = probe_command(&python(), &[]);
+        command.env("PYTHONPATH", dir);
+        command
+    }
+
+    #[test]
+    fn probe_keeps_markers_in_the_bounded_tail_after_large_output() {
+        let dir = tempfile::tempdir().unwrap();
+        let command = sitecustomize(
+            dir.path(),
+            "print('x' * 9000)
+",
+        );
+        let stdout = run_bounded_probe(command, Duration::from_secs(10)).unwrap();
+        assert!(stdout.len() <= 8 * 1024);
+        assert_eq!(parse_report(&stdout).unwrap().version.split('.').count(), 3);
+    }
+
+    #[test]
+    fn timeout_terminates_a_sleeping_sitecustomize_child() {
+        let dir = tempfile::tempdir().unwrap();
+        let pidfile = dir.path().join("pid");
+        let command = sitecustomize(
+            dir.path(),
+            &format!(
+                "import os,time
+open({:?},'w').write(str(os.getpid()))
+time.sleep(60)
+",
+                pidfile
+            ),
+        );
+        let started = std::time::Instant::now();
+        assert!(matches!(
+            run_bounded_probe(command, Duration::from_millis(400)),
+            Err(ProbeError::Timeout)
+        ));
+        assert!(started.elapsed() < Duration::from_secs(5));
+        let pid = fs::read_to_string(pidfile).unwrap();
+        std::thread::sleep(Duration::from_millis(300));
+        #[cfg(windows)]
+        {
+            let output = Command::new("tasklist")
+                .args(["/FI", &format!("PID eq {pid}")])
+                .output()
+                .unwrap();
+            assert!(
+                !String::from_utf8_lossy(&output.stdout).contains(&pid),
+                "probe child {pid} survived"
+            );
+        }
+        #[cfg(unix)]
+        {
+            let status = Command::new("kill").args(["-0", &pid]).status().unwrap();
+            assert!(!status.success(), "probe child {pid} survived");
+        }
+    }
+
+    #[test]
+    fn normal_exit_with_a_pipe_holding_descendant_returns_without_joining_readers() {
+        let dir = tempfile::tempdir().unwrap();
+        let pidfile = dir.path().join("pid");
+        let command = sitecustomize(
+            dir.path(),
+            &format!(
+                "import subprocess,sys
+p=subprocess.Popen([sys.executable,'-c','import time;time.sleep(60)'])
+open({:?},'w').write(str(p.pid))
+",
+                pidfile
+            ),
+        );
+        let started = std::time::Instant::now();
+        let stdout = run_bounded_probe(command, Duration::from_secs(10)).unwrap();
+        assert!(stdout.contains("HERON_PROBE_BEGIN"));
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "reader join hung"
+        );
+        let pid = fs::read_to_string(pidfile).unwrap();
+        #[cfg(windows)]
+        {
+            let output = Command::new("tasklist")
+                .args(["/FI", &format!("PID eq {pid}")])
+                .output()
+                .unwrap();
+            assert!(
+                !String::from_utf8_lossy(&output.stdout).contains(&pid),
+                "descendant {pid} survived"
+            );
+        }
+    }
+
+    #[test]
+    fn candidate_checks_never_persist_and_reject_relative_or_directory_paths() {
+        let project = tempfile::tempdir().unwrap();
+        fs::create_dir_all(project.path().join("experiments")).unwrap();
+        fs::write(
+            project.path().join("experiments/experiment.yaml"),
+            "schema_version: \"0.1\"
+id: demo
+name: Demo
+version: \"0.1.0\"
+runner:
+  kind: python
+  entry: experiments/runner.py
+  timeout_seconds: 30
+parameters: {}
+outputs: []
+validation:
+  checks: []
+",
+        )
+        .unwrap();
+        let data = tempfile::tempdir().unwrap();
+        let state =
+            AppState::new(data.path().to_path_buf(), data.path().join("plugins"), None).unwrap();
+        let relative = evaluate_at(
+            project.path(),
+            &state.python_setting(),
+            Some(Path::new("python.exe")),
+            Duration::from_secs(1),
+        )
+        .unwrap();
+        assert!(matches!(relative.state, EnvironmentState::PathInvalid));
+        assert_eq!(relative.failure.unwrap().code, "path_not_absolute");
+        let directory = evaluate_at(
+            project.path(),
+            &state.python_setting(),
+            Some(project.path()),
+            Duration::from_secs(1),
+        )
+        .unwrap();
+        assert_eq!(directory.failure.unwrap().code, "path_not_file");
+        assert_eq!(state.python_setting().path, None);
+    }
+
+    #[test]
+    fn dependency_names_arrive_as_single_argv_elements() {
+        let command = probe_command(&python(), &["my-package", "_module2"]);
+        let args: Vec<_> = command
+            .get_args()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(&args[args.len() - 2..], ["my-package", "_module2"]);
+    }
+
+    #[test]
+    fn non_executable_candidate_reports_spawn_failed_without_the_alias_hint() {
+        let project = tempfile::tempdir().unwrap();
+        fs::create_dir_all(project.path().join("experiments")).unwrap();
+        fs::write(
+            project.path().join("experiments/experiment.yaml"),
+            "schema_version: \"0.1\"
+id: demo
+name: Demo
+version: \"0.1.0\"
+runner:
+  kind: python
+  entry: experiments/runner.py
+  timeout_seconds: 30
+parameters: {}
+outputs: []
+validation:
+  checks: []
+",
+        )
+        .unwrap();
+        let candidate = project.path().join("not-runnable.bat");
+        fs::write(&candidate, "not a program").unwrap();
+        let data = tempfile::tempdir().unwrap();
+        let state =
+            AppState::new(data.path().to_path_buf(), data.path().join("plugins"), None).unwrap();
+        let result = evaluate_at(
+            project.path(),
+            &state.python_setting(),
+            Some(&candidate),
+            Duration::from_secs(2),
+        )
+        .unwrap();
+        assert!(matches!(result.state, EnvironmentState::NotRunnable));
+        let failure = result.failure.unwrap();
+        assert_eq!(failure.code, "spawn_failed");
+        assert_eq!(failure.hint, None);
+    }
+
+    #[test]
+    fn cleanup_failure_maps_to_check_failed() {
+        let failure = cleanup_failure("cleanup unconfirmed".into());
+        assert_eq!(failure.code, "internal");
+        assert_eq!(failure.message, "cleanup unconfirmed");
     }
 
     #[test]

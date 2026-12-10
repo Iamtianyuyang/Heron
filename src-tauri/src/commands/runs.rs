@@ -2375,3 +2375,37 @@ validation:
         );
     }
 }
+
+#[cfg(test)]
+mod legacy_run_view_tests {
+    use super::*;
+
+    #[test]
+    fn legacy_rows_without_failure_json_serialize_null_failure() {
+        let run = heron_store::RunRecord {
+            id: "old".into(),
+            plugin_id: "demo".into(),
+            plugin_version: "0.1.0".into(),
+            revision: "r".into(),
+            revision_kind: "content_hash".into(),
+            dirty: false,
+            parameters: "{}".into(),
+            input_hash: "h".into(),
+            environment: "{}".into(),
+            status: "success".into(),
+            validation_status: "ok".into(),
+            exit_code: Some(0),
+            error: None,
+            failure_json: None,
+            run_dir: "run".into(),
+            project_root: None,
+            experiment_id: None,
+            created_at: 1,
+            started_at: Some(2),
+            finished_at: Some(3),
+        };
+        let value = serde_json::to_value(view(run)).unwrap();
+        assert!(value["failure"].is_null());
+        assert_eq!(value["status"], "success");
+    }
+}
