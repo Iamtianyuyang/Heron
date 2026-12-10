@@ -173,12 +173,12 @@ fn verify_results(
     exit_code: Option<i32>,
 ) -> Result<RunOutcome, String> {
     let result_path = output_dir.join("result.json");
-    let metadata = fs::metadata(&result_path).map_err(|_| "result.json is missing".to_string())?;
-    if metadata.len() > MAX_RESULT_BYTES as u64 {
-        return Err("result.json 超过 1 MiB 限制".to_string());
-    }
-    let result_text =
-        fs::read_to_string(&result_path).map_err(|_| "result.json is missing".to_string())?;
+    let file = File::open(&result_path).map_err(|_| "result.json is missing".to_string())?;
+    let metadata_len = file
+        .metadata()
+        .map_err(|_| "result.json is missing".to_string())?
+        .len();
+    let result_text = read_result_text(file, metadata_len)?;
     let result: ResultManifest = serde_json::from_str(&result_text)
         .map_err(|error| format!("invalid result.json: {error}"))?;
     let issues = result.validate_outputs(&manifest.outputs);
@@ -458,6 +458,23 @@ fn read_at_most(reader: impl Read, limit: usize) -> std::io::Result<Vec<u8>> {
     Ok(bytes)
 }
 
+/// Read and decode `result.json` under the result size cap.
+///
+/// `metadata_len` is the size observed before reading. The content is read
+/// under the same cap, so a file that grows between the metadata check and the
+/// read is rejected instead of being loaded whole.
+fn read_result_text(reader: impl Read, metadata_len: u64) -> Result<String, String> {
+    if metadata_len > MAX_RESULT_BYTES as u64 {
+        return Err("result.json 超过 1 MiB 限制".to_string());
+    }
+    let bytes =
+        read_at_most(reader, MAX_RESULT_BYTES).map_err(|_| "result.json is missing".to_string())?;
+    if bytes.len() > MAX_RESULT_BYTES {
+        return Err("result.json 超过 1 MiB 限制".to_string());
+    }
+    String::from_utf8(bytes).map_err(|_| "result.json is missing".to_string())
+}
+
 pub fn read_events(output_dir: &Path, after: u64) -> Result<Vec<EventLine>, String> {
     let path = output_dir.join("events.jsonl");
     if !path.is_file() {
@@ -636,7 +653,7 @@ fn empty_outcome() -> RunOutcome {
 mod tests {
     use super::*;
     use std::io::{Cursor, Read, Seek, SeekFrom, Write};
-    use std::sync::atomic::AtomicBool;
+    use std::sync::atomic::{AtomicBool, AtomicUsize};
 
     const FAKE: &str = include_str!("../tests/fixtures/fake_runner.py");
 
@@ -1131,6 +1148,65 @@ case \"$2\" in show-environment) exit 0;; show) printf 'LoadState=not-found\nAct
         assert!(error.contains("1 MiB"), "{error}");
     }
 
+    struct EndlessReader {
+        consumed: Arc<AtomicUsize>,
+    }
+
+    impl Read for EndlessReader {
+        fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+            buffer.fill(b'x');
+            self.consumed.fetch_add(buffer.len(), Ordering::Relaxed);
+            Ok(buffer.len())
+        }
+    }
+
+    #[test]
+    fn result_json_that_grows_after_the_metadata_check_is_rejected() {
+        // The metadata check saw an empty file; the content is one byte over.
+        let error = match read_result_text(Cursor::new(vec![b'x'; MAX_RESULT_BYTES + 1]), 0) {
+            Err(error) => error,
+            Ok(text) => panic!("expected the cap error, got {} bytes", text.len()),
+        };
+        assert!(error.contains("1 MiB"), "{error}");
+    }
+
+    #[test]
+    fn result_json_from_an_endless_reader_stops_at_the_cap() {
+        let consumed = Arc::new(AtomicUsize::new(0));
+        let reader = EndlessReader {
+            consumed: consumed.clone(),
+        };
+        let error = match read_result_text(reader, 0) {
+            Err(error) => error,
+            Ok(text) => panic!("expected the cap error, got {} bytes", text.len()),
+        };
+        assert!(error.contains("1 MiB"), "{error}");
+        assert_eq!(
+            consumed.load(Ordering::Relaxed),
+            MAX_RESULT_BYTES + 1,
+            "the read must stop one byte past the cap"
+        );
+    }
+
+    // Windows has no /dev/zero-style endless file reachable through a path, so
+    // the endless-reader test above covers the same cap there.
+    #[cfg(unix)]
+    #[test]
+    fn result_json_symlink_to_dev_zero_is_bounded() {
+        let output = tempfile::tempdir().unwrap();
+        let path = output.path().join("result.json");
+        std::os::unix::fs::symlink("/dev/zero", &path).unwrap();
+        let mut manifest = manifest(30);
+        manifest.outputs.clear();
+        let started = Instant::now();
+        let error = match verify_results(&manifest, output.path(), Some(0)) {
+            Err(error) => error,
+            Ok(outcome) => panic!("expected the cap error, got status {:?}", outcome.status),
+        };
+        assert!(error.contains("1 MiB"), "{error}");
+        assert!(started.elapsed() < Duration::from_secs(10));
+    }
+
     #[test]
     fn oversized_result_json_fails_the_run() {
         let root = fixture_root();
@@ -1337,6 +1413,18 @@ case \"$2\" in show-environment) exit 0;; show) printf 'LoadState=not-found\nAct
         assert!(batch.events.is_empty());
         assert!(batch.error.is_none());
         append_text(&path, &line[split..]);
+        let error = tail.poll(output.path()).unwrap_err();
+        assert!(error.contains("8 MiB"), "{error}");
+    }
+
+    #[test]
+    fn event_tail_rejects_an_oversized_line_after_a_complete_line() {
+        let output = tempfile::tempdir().unwrap();
+        let path = output.path().join("events.jsonl");
+        let mut text = event_line(0);
+        text.push_str(&event_json_of_size(1, EVENT_LINE_LIMIT + 1));
+        fs::write(&path, &text).unwrap();
+        let mut tail = EventTail::new();
         let error = tail.poll(output.path()).unwrap_err();
         assert!(error.contains("8 MiB"), "{error}");
     }
