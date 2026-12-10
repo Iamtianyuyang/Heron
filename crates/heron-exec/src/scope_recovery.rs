@@ -1,15 +1,16 @@
-use std::io::Read;
 use std::process::{Command, Stdio};
-use std::sync::mpsc::{self, Receiver};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use super::POLL_INTERVAL;
+use super::scope_io::{collect, spawn_reader, wait_bounded, READER_TIMEOUT};
+use super::{POLL_INTERVAL, SYSTEMCTL_OUTPUT_LIMIT};
 
 /// Bound for stopping a scope left by a previous Heron process.
 ///
 /// Must outlast the scope's `TimeoutStopSec=5s`, exactly like the in-process
-/// confirmation, so a slow stop is not reported as an unconfirmed lock.
+/// confirmation, so a slow stop is not reported as an unconfirmed lock. The
+/// same window is used to watch for a `systemd-run` registration that was
+/// already queued when the previous process died.
 pub const SCOPE_RECOVERY_TIMEOUT: Duration = Duration::from_secs(12);
 
 /// Bound for one `systemctl` invocation inside the recovery deadline. It
@@ -20,9 +21,8 @@ const SYSTEMCTL_TIMEOUT: Duration = Duration::from_secs(5);
 /// consumed the whole budget; it must still be bounded.
 const FINAL_STATE_TIMEOUT: Duration = Duration::from_millis(200);
 
-/// Bound for collecting one captured stream after the process exited. A
-/// descendant that inherited the pipe must not be able to hold the recovery.
-const READER_TIMEOUT: Duration = Duration::from_millis(200);
+/// A stop request is repeated at most this often while a unit stays active.
+const STOP_RETRY_INTERVAL: Duration = Duration::from_millis(500);
 
 struct ScopeState {
     inactive_or_absent: bool,
@@ -37,6 +37,12 @@ struct ScopeState {
 /// classifies the run. A unit that is already gone counts as stopped. Only a
 /// settled final state (`inactive`/`not-found` with an empty control group)
 /// confirms cleanup; a stop request that fails is not evidence by itself.
+///
+/// `systemd-run` registers its unit asynchronously, and the previous process
+/// may have died with a registration request still queued. An absent unit is
+/// therefore watched for the whole recovery window: a unit that appears is
+/// stopped again, mirroring the live path, and only a unit that stays absent
+/// or inactive for that window is accepted as already gone.
 pub fn stop_previous_scope(unit: &str) -> Result<(), String> {
     stop_previous_scope_with_timeout(unit, SCOPE_RECOVERY_TIMEOUT)
 }
@@ -48,15 +54,21 @@ pub fn stop_previous_scope_with_timeout(unit: &str, timeout: Duration) -> Result
         return Err(format!("refusing to recover non-Heron scope unit `{unit}`"));
     }
     let deadline = Instant::now() + timeout;
-    // A stop failure is not evidence by itself: the unit may already be gone.
-    // The settled state below decides, and each systemctl call is bounded so
-    // a wedged manager cannot hold recovery past the deadline.
     let stop_timeout = deadline
         .saturating_duration_since(Instant::now())
         .min(SYSTEMCTL_TIMEOUT);
+    let mut observed = false;
+    let mut last_stop = Instant::now();
     if !stop_timeout.is_zero() {
-        let _ = systemctl(&["stop", unit], stop_timeout);
+        // A successful stop proves the unit existed, so a later inactive state
+        // is evidence of its cleanup. A failed stop may mean the unit never
+        // registered, or that a registration request is still queued.
+        observed = systemctl(&["stop", unit], stop_timeout).is_ok();
+        last_stop = Instant::now();
     }
+    // Whether the most recent observation saw an inactive or absent unit; it
+    // is assigned on every branch below.
+    let mut settled;
     let mut last_error = None;
     loop {
         let remaining = deadline.saturating_duration_since(Instant::now());
@@ -66,11 +78,46 @@ pub fn stop_previous_scope_with_timeout(unit: &str, timeout: Duration) -> Result
             remaining.min(SYSTEMCTL_TIMEOUT)
         };
         match scope_state(unit, state_timeout) {
-            Ok(state) if state.inactive_or_absent && !state.populated => return Ok(()),
-            Ok(_) => {}
-            Err(error) => last_error = Some(error),
+            Ok(state) if state.inactive_or_absent && !state.populated => {
+                if observed {
+                    return Ok(());
+                }
+                // An unobserved clean state can be a queued registration that
+                // has not landed yet. Keep watching instead of releasing the
+                // marker before the recovery window proves the unit absent.
+                settled = true;
+                last_error = None;
+            }
+            Ok(state) => {
+                observed = true;
+                settled = false;
+                let now = Instant::now();
+                let remaining = deadline.saturating_duration_since(now);
+                if last_stop.elapsed() >= STOP_RETRY_INTERVAL && !remaining.is_zero() {
+                    // Mirror the live path: a unit that appears while polling
+                    // is stopped again instead of being waited out.
+                    let _ = systemctl(&["stop", unit], remaining.min(SYSTEMCTL_TIMEOUT));
+                    last_stop = Instant::now();
+                    continue;
+                }
+                if now >= deadline {
+                    return Err(format!(
+                        "scope {unit} still active after stop (active={}, populated={})",
+                        !state.inactive_or_absent, state.populated
+                    ));
+                }
+            }
+            Err(error) => {
+                settled = false;
+                last_error = Some(error);
+            }
         }
         if Instant::now() >= deadline {
+            if settled {
+                // The unit stayed absent or inactive for the whole recovery
+                // window, so an already-gone unit still counts as stopped.
+                return Ok(());
+            }
             let detail = last_error
                 .map(|error| format!(": {error}"))
                 .unwrap_or_default();
@@ -133,8 +180,14 @@ fn systemctl(args: &[&str], timeout: Duration) -> Result<String, String> {
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|error| format!("cannot contact systemd user manager: {error}"))?;
-    let stdout = child.stdout.take().map(read_pipe);
-    let stderr = child.stderr.take().map(read_pipe);
+    let stdout = child
+        .stdout
+        .take()
+        .map(|pipe| spawn_reader(pipe, SYSTEMCTL_OUTPUT_LIMIT));
+    let stderr = child
+        .stderr
+        .take()
+        .map(|pipe| spawn_reader(pipe, SYSTEMCTL_OUTPUT_LIMIT));
     let deadline = Instant::now() + timeout;
     let status = loop {
         match child.try_wait() {
@@ -142,14 +195,24 @@ fn systemctl(args: &[&str], timeout: Duration) -> Result<String, String> {
             Ok(None) => {}
             Err(error) => {
                 let _ = child.kill();
-                let _ = child.wait();
+                if !wait_bounded(&mut child, Duration::from_secs(2)) {
+                    eprintln!(
+                        "heron-exec: systemctl {} did not exit after kill; abandoning the wait",
+                        args.join(" ")
+                    );
+                }
                 return Err(format!("cannot wait for systemctl: {error}"));
             }
         }
         let remaining = deadline.saturating_duration_since(Instant::now());
         if remaining.is_zero() {
             let _ = child.kill();
-            let _ = child.wait();
+            if !wait_bounded(&mut child, Duration::from_secs(2)) {
+                eprintln!(
+                    "heron-exec: systemctl {} did not exit after kill; abandoning the wait",
+                    args.join(" ")
+                );
+            }
             return Err(format!(
                 "systemctl {} timed out after {} ms",
                 args.join(" "),
@@ -158,8 +221,10 @@ fn systemctl(args: &[&str], timeout: Duration) -> Result<String, String> {
         }
         thread::sleep(remaining.min(Duration::from_millis(10)));
     };
-    let stdout = collect(stdout);
-    let stderr = collect(stderr);
+    // The direct child exited, but a descendant can still hold the pipes open.
+    // The readers are collected under a bound and never joined.
+    let stdout = collect(stdout, READER_TIMEOUT);
+    let stderr = collect(stderr, READER_TIMEOUT);
     if !status.success() {
         let detail = String::from_utf8_lossy(&stderr).trim().to_string();
         return Err(if detail.is_empty() {
@@ -172,31 +237,13 @@ fn systemctl(args: &[&str], timeout: Duration) -> Result<String, String> {
         .map_err(|error| format!("systemctl returned non-UTF-8 output: {error}"))
 }
 
-/// Read a captured stream on its own thread and deliver it through a bounded
-/// channel, so a descendant that inherited the pipe cannot block recovery and
-/// is not joined after the direct child is killed.
-fn read_pipe<R: Read + Send + 'static>(mut pipe: R) -> Receiver<Vec<u8>> {
-    let (sender, receiver) = mpsc::channel();
-    thread::spawn(move || {
-        let mut bytes = Vec::new();
-        let _ = pipe.read_to_end(&mut bytes);
-        let _ = sender.send(bytes);
-    });
-    receiver
-}
-
-fn collect(receiver: Option<Receiver<Vec<u8>>>) -> Vec<u8> {
-    receiver
-        .and_then(|receiver| receiver.recv_timeout(READER_TIMEOUT).ok())
-        .unwrap_or_default()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::fs;
     use std::os::unix::fs::PermissionsExt;
     use std::path::{Path, PathBuf};
+    use std::time::SystemTime;
 
     const CASE: &str = "HERON_SCOPE_RECOVERY_CASE";
     const FIXTURE: &str = "HERON_SCOPE_RECOVERY_FIXTURE";
@@ -217,6 +264,16 @@ if [ "$verb" = "show" ]; then
         printf 'LoadState=loaded\nActiveState=active\nControlGroup=/fixture\n'
       fi ;;
     stuck) printf 'LoadState=loaded\nActiveState=active\nControlGroup=/fixture\n' ;;
+    late-registration)
+      if [ -f "$fixture/registered" ]; then
+        if [ -f "$fixture/stopped" ]; then
+          printf 'LoadState=loaded\nActiveState=inactive\nControlGroup=\n'
+        else
+          printf 'LoadState=loaded\nActiveState=active\nControlGroup=/fixture\n'
+        fi
+      else
+        printf 'LoadState=not-found\nActiveState=inactive\nControlGroup=\n'
+      fi ;;
     hung) exec /bin/sleep 30 ;;
     unreadable) exit 1 ;;
     *) exit 1 ;;
@@ -227,6 +284,13 @@ elif [ "$verb" = "stop" ]; then
     gone) echo "Unit $unit not loaded." >&2; exit 5 ;;
     stops) : > "$fixture/stopped"; exit 0 ;;
     stuck) exit 0 ;;
+    late-registration)
+      if [ ! -f "$fixture/registered" ]; then
+        echo "Unit $unit not loaded." >&2
+        exit 5
+      fi
+      : > "$fixture/stopped"
+      exit 0 ;;
     hung) exec /bin/sleep 30 ;;
     unreadable) exit 1 ;;
     *) exit 1 ;;
@@ -255,6 +319,7 @@ exit 1
             "gone",
             "stops",
             "stuck",
+            "late-registration",
             "hung",
             "unreadable",
             "foreign-unit",
@@ -300,7 +365,21 @@ exit 1
             assert!(error.contains("non-Heron"), "{error}");
             return;
         }
-        let result = stop_previous_scope_with_timeout(&unit, Duration::from_millis(600));
+        if case == "late-registration" {
+            // The unit's registration is queued while recovery starts and
+            // lands only after the first state observations.
+            let path = fixture.clone();
+            thread::spawn(move || {
+                thread::sleep(Duration::from_millis(150));
+                fs::write(path.join("registered"), "").unwrap();
+            });
+        }
+        let timeout = if case == "late-registration" {
+            Duration::from_millis(1200)
+        } else {
+            Duration::from_millis(600)
+        };
+        let result = stop_previous_scope_with_timeout(&unit, timeout);
         let recorded = calls(&fixture);
         match case.as_str() {
             "gone" => {
@@ -322,11 +401,151 @@ exit 1
                     "{recorded}"
                 );
             }
+            "late-registration" => {
+                assert!(result.is_ok(), "{result:?}");
+                // Let a broken implementation confirm early and release the
+                // marker while the late registration lands.
+                thread::sleep(Duration::from_millis(300));
+                assert!(fixture.join("registered").exists());
+                assert!(
+                    fixture.join("stopped").exists(),
+                    "recovery confirmed before re-stopping the late unit"
+                );
+                assert!(
+                    recorded.matches(&format!("stop {unit}")).count() >= 2,
+                    "the appearing unit was not stopped again: {recorded}"
+                );
+            }
             "hung" | "unreadable" => {
                 let error = result.unwrap_err();
                 assert!(error.contains(&unit), "{error}");
             }
             other => panic!("unknown case {other}"),
         }
+    }
+
+    // Shared with the live-path tests: one probe, one explicit skip message.
+    use crate::linux_scope::probe_user_manager;
+
+    fn process_alive(pid: i32) -> bool {
+        // SAFETY: signal 0 only performs existence and permission checks.
+        unsafe { libc::kill(pid, 0) == 0 }
+    }
+
+    /// Removes the real scope and its launcher even when an assertion fails.
+    struct RealScope {
+        unit: String,
+        launcher: Option<std::process::Child>,
+    }
+
+    impl Drop for RealScope {
+        fn drop(&mut self) {
+            let _ = Command::new("systemctl")
+                .args(["--user", "stop", &self.unit])
+                .status();
+            if let Some(mut launcher) = self.launcher.take() {
+                let _ = launcher.kill();
+                let _ = launcher.wait();
+            }
+        }
+    }
+
+    #[test]
+    fn stops_a_real_transient_scope_and_its_child() {
+        if let Err(reason) = probe_user_manager() {
+            println!("skipping real transient scope test: {reason}");
+            return;
+        }
+        let directory = tempfile::tempdir().unwrap();
+        let pid_file = directory.path().join("child.pid");
+        let unit = super::super::scope_unit_for_run(&format!(
+            "real-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(SystemTime::UNIX_EPOCH)
+                .map(|duration| duration.as_millis())
+                .unwrap_or_default()
+        ));
+        let launcher = Command::new("systemd-run")
+            .args([
+                "--user",
+                "--scope",
+                "--quiet",
+                "--unit",
+                &unit,
+                "--property=KillMode=control-group",
+                "--property=TimeoutStopSec=5s",
+                "--",
+                "/bin/sh",
+                "-c",
+                "sleep 60 & echo $! > \"$HERON_REAL_SCOPE_PID\"; wait",
+            ])
+            .env("HERON_REAL_SCOPE_PID", &pid_file)
+            .spawn()
+            .expect("start a real transient scope");
+        let scope = RealScope {
+            unit: unit.clone(),
+            launcher: Some(launcher),
+        };
+        let deadline = Instant::now() + Duration::from_secs(15);
+        while !pid_file.is_file() {
+            assert!(
+                Instant::now() < deadline,
+                "the real scope did not start its child"
+            );
+            thread::sleep(Duration::from_millis(20));
+        }
+        let child_pid: i32 = fs::read_to_string(&pid_file)
+            .unwrap()
+            .trim()
+            .parse()
+            .expect("child pid");
+        assert!(
+            process_alive(child_pid),
+            "the scope child must be running before the stop"
+        );
+
+        let started = Instant::now();
+        stop_previous_scope(&unit).expect("the real scope must be stopped and verified");
+        let elapsed = started.elapsed();
+        assert!(
+            elapsed < SCOPE_RECOVERY_TIMEOUT + Duration::from_secs(5),
+            "real scope recovery took {elapsed:?}"
+        );
+
+        let output = Command::new("systemctl")
+            .args([
+                "--user",
+                "show",
+                &unit,
+                "-p",
+                "LoadState",
+                "-p",
+                "ActiveState",
+                "-p",
+                "ControlGroup",
+            ])
+            .output()
+            .expect("read the settled unit state");
+        let text = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            text.contains("ActiveState=inactive")
+                || text.contains("ActiveState=failed")
+                || text.contains("LoadState=not-found"),
+            "unit still active after confirmed cleanup: {text}"
+        );
+        assert!(
+            text.lines().any(|line| line == "ControlGroup="),
+            "control group still populated after confirmed cleanup: {text}"
+        );
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while process_alive(child_pid) && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(20));
+        }
+        assert!(
+            !process_alive(child_pid),
+            "scope child {child_pid} survived confirmed cleanup"
+        );
+        drop(scope);
     }
 }

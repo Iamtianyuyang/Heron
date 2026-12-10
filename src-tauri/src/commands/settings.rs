@@ -11,6 +11,9 @@ const PYTHON_OUTPUT_TAIL: usize = 8 * 1024;
 /// over their tails. A descendant that inherited stdout/stderr can keep the
 /// pipes open after the child is gone, so the check must not wait past this.
 const PYTHON_READER_GRACE: Duration = Duration::from_secs(2);
+/// Bound for reaping a killed check process. A child stuck in uninterruptible
+/// sleep must not hold the settings call after the deadline already passed.
+const CHILD_REAP_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// The stream a reader thread drained, so the collector can place its tail.
 enum OutputStream {
@@ -242,7 +245,7 @@ fn run_python_with_timeout(
             Ok(None) if Instant::now() < deadline => thread::sleep(Duration::from_millis(20)),
             Ok(None) => {
                 let _ = child.kill();
-                let _ = child.wait();
+                let _ = heron_process::wait_with_timeout(&mut child, CHILD_REAP_TIMEOUT);
                 // Bounded: keep whatever tails arrived within the grace, then
                 // return the timeout error; a reader still blocked on an
                 // inherited pipe detaches when the pipe finally closes.
@@ -251,7 +254,7 @@ fn run_python_with_timeout(
             }
             Err(error) => {
                 let _ = child.kill();
-                let _ = child.wait();
+                let _ = heron_process::wait_with_timeout(&mut child, CHILD_REAP_TIMEOUT);
                 let _ = collect_tails(&receiver, PYTHON_READER_GRACE);
                 return Err(error.to_string());
             }

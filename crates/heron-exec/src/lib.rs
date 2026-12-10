@@ -14,6 +14,8 @@ use sha2::{Digest, Sha256};
 #[cfg(target_os = "linux")]
 mod linux_scope;
 #[cfg(target_os = "linux")]
+mod scope_io;
+#[cfg(target_os = "linux")]
 mod scope_recovery;
 #[cfg(windows)]
 mod windows_job;
@@ -81,6 +83,27 @@ pub const EVENT_LINE_LIMIT: usize = 8 * 1024 * 1024;
 /// stays proportional to the budget rather than the file size.
 pub const EVENT_POLL_BYTES: usize = 256 * 1024;
 
+/// Maximum captured bytes of one `systemctl` stream.
+///
+/// The Linux live and recovery paths both read `systemctl` output through
+/// bounded readers; the extra byte returned by `read_at_most` is discarded.
+#[cfg(target_os = "linux")]
+pub(crate) const SYSTEMCTL_OUTPUT_LIMIT: usize = 64 * 1024;
+
+/// Worst-case wall time between a cancellation request and a finished
+/// process cleanup on this platform.
+///
+/// The desktop close wait is derived from this value: a shorter wait reports
+/// a cleanup timeout while cleanup is still progressing. Linux composes one
+/// in-flight `systemctl` call (10 s), the abort cleanup budget (20 s, see
+/// `linux_scope::CANCEL_CLEANUP_BUDGET`), and 5 s of scheduling and
+/// reader-collection margin. Windows job cleanup is bounded by the
+/// containment waits and the previous 15 s close wait already covers it.
+#[cfg(target_os = "linux")]
+pub const CANCEL_CLEANUP_WORST_CASE: Duration = Duration::from_secs(35);
+#[cfg(not(target_os = "linux"))]
+pub const CANCEL_CLEANUP_WORST_CASE: Duration = Duration::from_secs(15);
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RunStatus {
     Queued,
@@ -141,8 +164,9 @@ pub fn create_run_dir(path: &Path) -> Result<(), String> {
 
 /// Create a capture file that cannot be pre-planted or redirected.
 ///
-/// `create_new` refuses every existing path, including a dangling symlink, and
-/// Linux opens with `O_NOFOLLOW` as well; the file is owner-only on Unix.
+/// `create_new` refuses every existing path, including a dangling symlink.
+/// Linux opens with `O_NOFOLLOW` and Windows opens the reparse point itself
+/// instead of following it; the file is owner-only on Unix.
 fn create_capture_file(path: &Path) -> Result<File, String> {
     let mut options = fs::OpenOptions::new();
     options.write(true).create_new(true);
@@ -152,6 +176,13 @@ fn create_capture_file(path: &Path) -> Result<File, String> {
         options.mode(0o600);
         #[cfg(target_os = "linux")]
         options.custom_flags(libc::O_NOFOLLOW);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        // Open a reparse point instead of following it, so a link planted
+        // between the name check and the open cannot redirect creation.
+        options.custom_flags(windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT);
     }
     options
         .open(path)
@@ -344,6 +375,11 @@ impl EventTail {
     /// Parse the buffered final line after the writer has stopped.
     pub fn finish(&mut self) -> Result<Option<EventLine>, String> {
         let line = std::mem::take(&mut self.pending);
+        // The invariant is enforced here as well as in `poll`, so a caller
+        // cannot get an over-limit line parsed just because `poll` was skipped.
+        if line.len() > EVENT_LINE_LIMIT {
+            return Err("events.jsonl 单行超过 8 MiB 限制".to_string());
+        }
         self.parse_line(&line)
     }
 
@@ -1050,17 +1086,36 @@ outputs:
     #[cfg(target_os = "linux")]
     #[test]
     fn a_cancel_after_the_runner_starts_confirms_cleanup() {
+        // Without a user manager the run fails before any runner starts.
+        // Passing here would assert only that "no runner" cleanup is
+        // confirmed, so the environment is skipped explicitly instead.
+        if let Err(reason) = linux_scope::probe_user_manager() {
+            println!("skipping cancel-after-start test: {reason}");
+            return;
+        }
         let root = fixture_root();
         let output = tempfile::tempdir().unwrap();
         let cancel = Arc::new(AtomicBool::new(false));
         let flag = cancel.clone();
         let ready = output.path().join("events.jsonl");
+        // The runner writes its first event as soon as it reaches its main
+        // loop. Cancel only after that line is visible, and report whether it
+        // ever was, so a missing runner cannot satisfy the test.
         let watcher = std::thread::spawn(move || {
             let deadline = Instant::now() + Duration::from_secs(10);
-            while !ready.exists() && Instant::now() < deadline {
+            let mut started = false;
+            while Instant::now() < deadline {
+                if fs::read_to_string(&ready)
+                    .map(|text| text.contains('\n'))
+                    .unwrap_or(false)
+                {
+                    started = true;
+                    break;
+                }
                 sleep(Duration::from_millis(2));
             }
             flag.store(true, Ordering::Relaxed);
+            started
         });
         let result = execute(request(
             &manifest(30),
@@ -1069,7 +1124,15 @@ outputs:
             "sleep",
             cancel,
         ));
-        watcher.join().unwrap();
+        let started = watcher.join().unwrap();
+        assert!(
+            started,
+            "the runner never wrote an event; a cancel without a started runner proves nothing: {result:?}"
+        );
+        assert!(
+            matches!(result.status, RunStatus::Canceled),
+            "a cancel after the runner started must be reported as canceled: {result:?}"
+        );
         assert!(
             result.cleanup_confirmed,
             "cleanup must be confirmed for a cancel after the runner started: {result:?}"
@@ -1145,17 +1208,38 @@ outputs:
             let output = tempfile::tempdir().unwrap();
             let cancel = Arc::new(AtomicBool::new(false));
             let ready = std::env::var_os("HERON_SCOPE_READY").map(PathBuf::from);
-            if mode == "stop" || mode == "pre-registration-cancel" {
+            if matches!(
+                mode.as_str(),
+                "stop" | "pre-registration-cancel" | "wedged" | "pipe-held"
+            ) {
                 let flag = cancel.clone();
                 let ready = ready.clone().expect("ready path");
+                let fixture = std::env::var_os("HERON_SCOPE_FIXTURE").map(PathBuf::from);
+                let wedged = mode == "wedged";
                 std::thread::spawn(move || {
                     let deadline = Instant::now() + Duration::from_secs(5);
                     while !ready.exists() && Instant::now() < deadline {
                         sleep(Duration::from_millis(10));
                     }
+                    if wedged {
+                        // Let the run loop observe the active scope before the
+                        // manager wedges, so the cancel is handled without an
+                        // in-flight query and the cleanup budget decides.
+                        let shows = fixture.as_ref().map(|path| path.join("shows"));
+                        while let Some(shows) = shows.as_ref() {
+                            if shows.exists() || Instant::now() >= deadline {
+                                break;
+                            }
+                            sleep(Duration::from_millis(10));
+                        }
+                        if let Some(path) = fixture.as_ref() {
+                            let _ = fs::write(path.join("wedged"), "");
+                        }
+                    }
                     flag.store(true, Ordering::Relaxed);
                 });
             }
+            let started = Instant::now();
             let result = execute(request(
                 &manifest(30),
                 root.path(),
@@ -1163,6 +1247,7 @@ outputs:
                 "ok",
                 cancel,
             ));
+            let elapsed = started.elapsed();
             match mode.as_str() {
                 "unavailable" | "no-systemctl" => {
                     assert!(matches!(result.status, RunStatus::Failed(_)), "{result:?}");
@@ -1219,6 +1304,33 @@ outputs:
                     let message = format!("{:?}", result.status);
                     assert!(message.contains("timed out"), "{message}");
                 }
+                "wedged" => {
+                    assert!(matches!(result.status, RunStatus::Failed(_)), "{result:?}");
+                    assert!(
+                        !result.cleanup_confirmed,
+                        "a wedged manager must never be reported as confirmed: {result:?}"
+                    );
+                    let message = format!("{:?}", result.status);
+                    assert!(message.contains("cleanup unconfirmed"), "{message}");
+                    // One abort budget bounds every remaining step, so a wedged
+                    // manager cannot keep cleanup running past the desktop close
+                    // wait derived from CANCEL_CLEANUP_WORST_CASE. The fake wedges
+                    // each systemctl for 10 s; an unbounded per-call timeout ran
+                    // for about 30 s (stop + two full confirmation queries).
+                    assert!(
+                        elapsed < Duration::from_secs(25),
+                        "abort cleanup took {elapsed:?}, outside the cancel budget: {result:?}"
+                    );
+                }
+                "pipe-held" => {
+                    assert!(matches!(result.status, RunStatus::Failed(_)), "{result:?}");
+                    assert!(
+                        !result.cleanup_confirmed,
+                        "a pipe-holding descendant must never confirm cleanup: {result:?}"
+                    );
+                    let message = format!("{:?}", result.status);
+                    assert!(message.contains("cleanup unconfirmed"), "{message}");
+                }
                 other => panic!("unknown mode {other}"),
             }
             return;
@@ -1231,6 +1343,8 @@ outputs:
             "launch-failure",
             "pre-registration-cancel",
             "systemctl-hang",
+            "wedged",
+            "pipe-held",
         ] {
             let fixture = tempfile::tempdir().unwrap();
             let ready = fixture.path().join("launched");
@@ -1299,6 +1413,37 @@ exit 3
 case \"$2\" in show-environment) exec /bin/sleep 30;; show) printf 'LoadState=not-found\nActiveState=inactive\nControlGroup=\n';; stop) exit 0;; esac
 "),
                 ),
+                "wedged" => (
+                    "#!/bin/sh
+: > \"$HERON_SCOPE_READY\"
+exec /bin/sleep 30
+",
+                    Some("#!/bin/sh
+case \"$2\" in
+  show-environment) exit 0;;
+  show) if [ -f \"$HERON_SCOPE_FIXTURE/wedged\" ]; then exec /bin/sleep 60; fi
+        : > \"$HERON_SCOPE_FIXTURE/shows\"
+        printf 'LoadState=loaded\nActiveState=active\nControlGroup=/fixture\n';;
+  stop) if [ -f \"$HERON_SCOPE_FIXTURE/wedged\" ]; then exec /bin/sleep 60; fi;;
+esac
+"),
+                ),
+                "pipe-held" => (
+                    "#!/bin/sh
+: > \"$HERON_SCOPE_READY\"
+exec /bin/sleep 30
+",
+                    Some("#!/bin/sh
+/bin/sleep 60 &
+echo $! >> \"$HERON_SCOPE_FIXTURE/holders\"
+case \"$2\" in
+  show-environment) exit 0;;
+  show) printf 'LoadState=loaded\nActiveState=inactive\nControlGroup=\n'; exit 0;;
+  stop) exit 0;;
+esac
+exit 1
+"),
+                ),
                 _ => (
                     "#!/bin/sh
 echo 'Failed to connect to bus' >&2
@@ -1340,6 +1485,22 @@ case \"$2\" in show-environment) exit 0;; show) printf 'LoadState=not-found\nAct
                 elapsed < Duration::from_secs(25),
                 "{mode} took {elapsed:?}; a hanging systemctl must be bounded"
             );
+            if mode == "pipe-held" {
+                // The fake systemctl leaves a descendant holding each pipe; the
+                // fixture recorded its pid so the test can end it.
+                let holders =
+                    fs::read_to_string(fixture.path().join("holders")).unwrap_or_default();
+                for pid in holders
+                    .split_whitespace()
+                    .filter_map(|pid| pid.parse::<i32>().ok())
+                {
+                    // SAFETY: the pid was recorded by this fixture's own fake
+                    // systemctl, so it addresses the holder it created.
+                    unsafe {
+                        libc::kill(pid, libc::SIGKILL);
+                    }
+                }
+            }
         }
     }
 
@@ -1493,6 +1654,54 @@ case \"$2\" in show-environment) exit 0;; show) printf 'LoadState=not-found\nAct
         assert_eq!(fs::read_to_string(&victim).unwrap(), "keep");
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn a_planted_run_json_symlink_is_not_followed() {
+        let root = fixture_root();
+        let output = tempfile::tempdir().unwrap();
+        let victim = output.path().join("victim.txt");
+        fs::write(&victim, "keep").unwrap();
+        let link = output.path().join("run.json");
+        match std::os::windows::fs::symlink_file(&victim, &link) {
+            Ok(()) => {
+                let outcome = execute(request(
+                    &manifest(30),
+                    root.path(),
+                    output.path(),
+                    "ok",
+                    Arc::new(AtomicBool::new(false)),
+                ));
+                match &outcome.status {
+                    RunStatus::Failed(error) => assert!(error.contains("run.json"), "{error}"),
+                    other => panic!("a planted symlink must fail the run, got {other:?}"),
+                }
+                assert_eq!(fs::read_to_string(&victim).unwrap(), "keep");
+            }
+            Err(error) => {
+                // Creating a symlink needs SeCreateSymbolicLinkPrivilege or
+                // Developer Mode. Without it this host cannot plant the link,
+                // so FILE_FLAG_OPEN_REPARSE_POINT is not exercised here; the
+                // existing-name refusal still covers a pre-planted file.
+                fs::write(&link, "planted").unwrap();
+                let outcome = execute(request(
+                    &manifest(30),
+                    root.path(),
+                    output.path(),
+                    "ok",
+                    Arc::new(AtomicBool::new(false)),
+                ));
+                match &outcome.status {
+                    RunStatus::Failed(error) => assert!(error.contains("run.json"), "{error}"),
+                    other => panic!("an existing run.json must fail the run, got {other:?}"),
+                }
+                assert_eq!(fs::read_to_string(&link).unwrap(), "planted");
+                println!(
+                    "symlink creation unavailable ({error}); asserted the existing-name refusal"
+                );
+            }
+        }
+    }
+
     #[cfg(unix)]
     #[test]
     fn a_new_run_directory_is_private() {
@@ -1604,6 +1813,23 @@ case \"$2\" in show-environment) exit 0;; show) printf 'LoadState=not-found\nAct
         assert_eq!(exact.unwrap().len(), MAX_EVENTS_BYTES);
     }
 
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn systemctl_output_reads_stop_one_byte_past_the_cap() {
+        let exact = read_at_most(
+            Cursor::new(vec![b'x'; SYSTEMCTL_OUTPUT_LIMIT]),
+            SYSTEMCTL_OUTPUT_LIMIT,
+        )
+        .unwrap();
+        assert_eq!(exact.len(), SYSTEMCTL_OUTPUT_LIMIT);
+        let over = read_at_most(
+            Cursor::new(vec![b'x'; SYSTEMCTL_OUTPUT_LIMIT + 1]),
+            SYSTEMCTL_OUTPUT_LIMIT,
+        )
+        .unwrap();
+        assert_eq!(over.len(), SYSTEMCTL_OUTPUT_LIMIT + 1);
+    }
+
     #[test]
     fn file_link_count_tracks_hard_links() {
         let output = tempfile::tempdir().unwrap();
@@ -1687,7 +1913,7 @@ case \"$2\" in show-environment) exit 0;; show) printf 'LoadState=not-found\nAct
             initial_bytes += reader.bytes_read as u64;
             initial_polls += 1;
             assert!(
-                reader.bytes_read <= 256 * 1024,
+                reader.bytes_read <= EVENT_POLL_BYTES,
                 "poll read {} bytes",
                 reader.bytes_read
             );
@@ -1831,7 +2057,7 @@ case \"$2\" in show-environment) exit 0;; show) printf 'LoadState=not-found\nAct
         fs::write(&path, &text).unwrap();
         let file_len = fs::metadata(&path).unwrap().len();
         assert!(
-            file_len > 2 * 1024 * 1024,
+            file_len > 2 * EVENT_POLL_BYTES as u64,
             "the burst must span multiple polls"
         );
         let file = File::open(&path).unwrap();
@@ -1849,7 +2075,7 @@ case \"$2\" in show-environment) exit 0;; show) printf 'LoadState=not-found\nAct
             let batch = tail.read_from(&mut reader, file_len, identity).unwrap();
             assert!(batch.error.is_none(), "{:?}", batch.error);
             assert!(
-                reader.bytes_read <= 256 * 1024,
+                reader.bytes_read <= EVENT_POLL_BYTES,
                 "poll read {} bytes",
                 reader.bytes_read
             );
@@ -1886,7 +2112,7 @@ case \"$2\" in show-environment) exit 0;; show) printf 'LoadState=not-found\nAct
             assert!(batch.error.is_none(), "{:?}", batch.error);
             assert!(batch.events.is_empty());
             assert!(
-                reader.bytes_read <= 256 * 1024,
+                reader.bytes_read <= EVENT_POLL_BYTES,
                 "poll read {} bytes",
                 reader.bytes_read
             );
@@ -1915,6 +2141,14 @@ case \"$2\" in show-environment) exit 0;; show) printf 'LoadState=not-found\nAct
         let message = events[0].message.as_deref().unwrap();
         assert!(!message.is_empty());
         assert!(message.ends_with('x'));
+    }
+
+    #[test]
+    fn event_tail_finish_rejects_a_buffered_line_over_the_limit() {
+        let mut tail = EventTail::new();
+        tail.pending = event_json_of_size(0, EVENT_LINE_LIMIT + 1).into_bytes();
+        let error = tail.finish().unwrap_err();
+        assert!(error.contains("8 MiB"), "{error}");
     }
 
     #[cfg(any(unix, windows))]
