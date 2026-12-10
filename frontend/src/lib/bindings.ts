@@ -35,12 +35,20 @@ export const commands = {
 	openProject: (options?: InvokeOptions) => __TAURI_INVOKE<ProjectView_Serialize | null>("open_project", undefined, options),
 	openProjectAt: (root: string, options?: InvokeOptions) => __TAURI_INVOKE<ProjectView_Serialize>("open_project_at", { root }, options),
 	importProject: (options?: InvokeOptions) => __TAURI_INVOKE<ProjectView_Serialize | null>("import_project", undefined, options),
+	/**
+	 *  Development-only command used by the E2E harness. It mutates an arbitrary
+	 *  folder by creating `project.yaml`, so release builds do not compile or
+	 *  register it.
+	 */
 	importProjectAt: (root: string, options?: InvokeOptions) => __TAURI_INVOKE<ProjectView_Serialize>("import_project_at", { root }, options),
 	createProject: (name: string, options?: InvokeOptions) => __TAURI_INVOKE<ProjectView_Serialize | null>("create_project", { name }, options),
+	/**
+	 *  Development-only command. It creates a project skeleton under any folder,
+	 *  so release builds do not compile or register it.
+	 */
 	createProjectAt: (parent: string, name: string, options?: InvokeOptions) => __TAURI_INVOKE<ProjectView_Serialize>("create_project_at", { parent, name }, options),
 	copyText: (text: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("copy_text", { text }, options),
 	exportAlignment: (defaultName: string, contents: string, options?: InvokeOptions) => __TAURI_INVOKE<string | null>("export_alignment", { defaultName, contents }, options),
-	exportAlignmentAt: (path: string, contents: string, options?: InvokeOptions) => __TAURI_INVOKE<string>("export_alignment_at", { path, contents }, options),
 	openExternalUrl: (url: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("open_external_url", { url }, options),
 	searchProject: (query: string, limit: number | null, options?: InvokeOptions) => __TAURI_INVOKE<SearchHit[]>("search_project", { query, limit }, options),
 	openExampleProject: (options?: InvokeOptions) => __TAURI_INVOKE<ProjectView_Serialize>("open_example_project", undefined, options),

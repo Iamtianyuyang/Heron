@@ -1,6 +1,7 @@
 mod commands;
 mod links;
 mod memory;
+mod navigation;
 mod sidecar;
 mod state;
 
@@ -115,6 +116,13 @@ fn request_window_close(app: &tauri::AppHandle) {
     }
 }
 
+/// Export the TypeScript bindings consumed by the frontend.
+///
+/// The command list includes development-only commands (`import_project_at`,
+/// `create_project_at`), which are compiled only in debug builds, so this
+/// export exists only there as well. Run it with
+/// `cargo run -p heron-desktop --bin export_bindings`.
+#[cfg(debug_assertions)]
 pub fn export_bindings() {
     tauri_specta::Builder::<tauri::Wry>::new()
         .commands(tauri_specta::collect_commands![
@@ -153,7 +161,6 @@ pub fn export_bindings() {
             commands::create_project_at,
             commands::copy_text,
             commands::export_alignment,
-            commands::export_alignment_at,
             commands::open_external_url,
             commands::search_project,
             commands::open_example_project,
@@ -211,6 +218,7 @@ pub fn export_bindings() {
 
 pub fn run() {
     tauri::Builder::default()
+        .plugin(navigation::guard())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
@@ -268,12 +276,13 @@ pub fn run() {
             commands::open_project,
             commands::open_project_at,
             commands::import_project,
+            #[cfg(debug_assertions)]
             commands::import_project_at,
             commands::create_project,
+            #[cfg(debug_assertions)]
             commands::create_project_at,
             commands::copy_text,
             commands::export_alignment,
-            commands::export_alignment_at,
             commands::open_external_url,
             commands::search_project,
             commands::open_example_project,

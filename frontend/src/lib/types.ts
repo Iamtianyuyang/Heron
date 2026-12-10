@@ -334,9 +334,7 @@ export interface Bridge {
   openProject(): Promise<ProjectInfo | null>;
   openProjectAt(root: string): Promise<ProjectInfo>;
   createProject(name: string): Promise<ProjectInfo | null>;
-  createProjectAt(parent: string, name: string): Promise<ProjectInfo>;
   importProject(): Promise<ProjectInfo | null>;
-  importProjectAt(root: string): Promise<ProjectInfo>;
   copyText?(text: string): Promise<void>;
   applyAgentChange?(
     projectRoot: string,

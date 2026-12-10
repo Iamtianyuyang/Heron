@@ -6,6 +6,7 @@ Run the user's locally configured coding agent from the desktop shell through on
 
 ## Boundaries
 
+- The agent-program setting is a local code-execution boundary. `probe_agent`, `list_agent_models`, and `list_agent_catalog` accept any existing program path and argument vector from the WebView, and `update_agent_settings` persists that pair for `run_agent*` to execute. Any script that runs in the main window can therefore execute local code through these commands, so renderer XSS must be treated as critical. See [Desktop shell](desktop-shell.md).
 - Agent output is assistance, not proof of correctness. Heron must not present it as a verified scientific result.
 - Heron does not install, log in to, or configure the agent beyond the saved program and argument template.
 - Detection is best effort. It reports a known command found on disk; it does not verify the vendor's package, run the program, or treat a config folder alone as an installation.
