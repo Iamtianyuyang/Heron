@@ -25,6 +25,7 @@ export default async function run({ page, setViewport, shot }) {
   const view = page.locator(".experiments-view");
   await view.waitFor({ timeout: 30000 });
   const runButton = view.getByRole("button", { name: "运行实验" });
+  const rows = view.locator(".exp-history-row");
   const reason = view.locator("#exp-run-reason");
   const pathInput = view.getByLabel("Python 解释器路径");
   const check = view.getByRole("button", { name: "验证并保存" });
@@ -69,11 +70,14 @@ export default async function run({ page, setViewport, shot }) {
   await shot(`${shots}/environment-success-1440.png`);
 
   writeFileSync(path.join(root, "experiments", "runner.py"), "import heron_e2e_missing_dependency" + String.fromCharCode(10));
+  await page.waitForFunction(() => !document.querySelector(".primary-button")?.hasAttribute("disabled"), null, { timeout: 30000 });
+  await runButton.click();
   const errorCard = view.locator(".exp-run-error");
   await errorCard.waitFor({ timeout: 180000 });
   const cardText = await errorCard.innerText();
   assert.match(cardText, /heron_e2e_missing_dependency/);
   assert.equal(cardText.includes("Traceback"), false);
+  const failedId = (await rows.first().locator(".exp-history-id").innerText()).trim();
   await view.getByText("stdout / stderr", { exact: true }).click();
   const logText = await view.locator(".exp-run-detail details", { hasText: "stdout / stderr" }).innerText();
   assert.match(logText, /ModuleNotFoundError/);
@@ -90,6 +94,7 @@ export default async function run({ page, setViewport, shot }) {
   await view.waitFor({ timeout: 30000 });
   await view.getByText("运行环境", { exact: true }).waitFor({ timeout: 30000 });
   await view.getByText("就绪", { exact: true }).waitFor({ timeout: 30000 });
+  await rows.filter({ hasText: failedId }).click();
   const ratio960 = await page.evaluate(() => {
     const card = document.querySelector(".exp-run-error");
     const viewport = document.querySelector('[data-testid="experiment-result-viewport"]');
@@ -105,7 +110,6 @@ export default async function run({ page, setViewport, shot }) {
     environment: { unconfigured: true, invalid_path: true, not_runnable: true, missing_dependencies: ["matplotlib", "numpy"], ready: true, saved_after_validation: true },
     run: { steps: 300, samples: 200, succeeded: true, metrics: true, artifacts },
     failure_card: { main_has_traceback: false, log_has_traceback: true, height_ratio: heightRatio, height_ratio_960: ratio960 },
-    console_errors: 0,
   }, null, 2));
   console.log("experiment-environment: unconfigured/invalid/not-runnable/missing/ready/run passed");
 }
