@@ -28,7 +28,7 @@ Persist run records and artifact metadata in SQLite, migrate older schemas, esta
 
 - `runs` stores the run ID, plugin ID and version, revision and revision kind, dirty flag, parameters JSON, input hash, environment summary, execution status, validation status, exit code, error, run directory, and created/started/finished timestamps.
 - `artifacts` stores run ID, artifact name, relative path, byte size, and SHA-256. The pair `(run_id, name)` is unique.
-- SQLite runs in WAL mode with foreign keys enabled.
+- SQLite runs in WAL mode with foreign keys enabled. Every connection waits up to 5 seconds for a competing writer through SQLite's busy handler, pinned explicitly in `Database::connect`.
 - `interrupt_active` changes `running` rows to `interrupted` on application start. `queued` runs are resumed by the command layer.
 - Listing runs is limited to the most recent 100 records and can be filtered by plugin ID.
 
