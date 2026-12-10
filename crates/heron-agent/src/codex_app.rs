@@ -71,7 +71,7 @@ fn run_blocking(
     let stdout = child
         .take_stdout()
         .ok_or_else(|| SessionFailure::unconfirmed("无法读取 Codex app-server 标准输出"))?;
-    let mut stderr_pipe = child
+    let stderr_pipe = child
         .take_stderr()
         .ok_or_else(|| SessionFailure::unconfirmed("无法读取 Codex app-server 标准错误"))?;
 
@@ -84,11 +84,8 @@ fn run_blocking(
     let reader = thread::spawn(move || {
         read_loop(stdout, reader_pending, reader_state, reader_events, done_tx);
     });
-    let stderr_handle = thread::spawn(move || {
-        let mut bytes = Vec::new();
-        let _ = stderr_pipe.read_to_end(&mut bytes);
-        String::from_utf8_lossy(&bytes).to_string()
-    });
+    let stderr_handle =
+        thread::spawn(move || crate::read_stream_tail(stderr_pipe, crate::STREAM_TAIL_LIMIT));
 
     let deadline = Instant::now() + Duration::from_secs(request.timeout_secs.max(1));
     let result = (|| -> Result<SessionOutcome, WaitError> {

@@ -591,15 +591,15 @@ fn run_capture_blocking(
             .stderr(Stdio::piped()),
     )
     .map_err(|error| heron_agent::SessionFailure::confirmed(format!("无法启动 Agent: {error}")))?;
-    let read_pipe = |mut pipe: Box<dyn Read + Send>| {
-        thread::spawn(move || {
-            let mut bytes = Vec::new();
-            let _ = pipe.read_to_end(&mut bytes);
-            String::from_utf8_lossy(&bytes).to_string()
-        })
-    };
-    let stdout_handle = child.take_stdout().map(|pipe| read_pipe(Box::new(pipe)));
-    let stderr_handle = child.take_stderr().map(|pipe| read_pipe(Box::new(pipe)));
+    // Catalog stdout is a complete document that is parsed whole, so it uses
+    // the data cap and fails clearly instead of being truncated. Stderr is
+    // only a display tail.
+    let stdout_handle = child.take_stdout().map(|pipe| {
+        thread::spawn(move || heron_agent::read_stream_data(pipe, heron_agent::STREAM_DATA_LIMIT))
+    });
+    let stderr_handle = child.take_stderr().map(|pipe| {
+        thread::spawn(move || heron_agent::read_stream_tail(pipe, heron_agent::STREAM_TAIL_LIMIT))
+    });
     let deadline = Instant::now() + Duration::from_secs(timeout_secs.max(1));
     let mut cancelled = false;
     let (status, cleanup_error) = loop {
@@ -620,9 +620,7 @@ fn run_capture_blocking(
     if cleanup_error.is_some() {
         drop(child);
     }
-    let stdout = stdout_handle
-        .and_then(|handle| handle.join().ok())
-        .unwrap_or_default();
+    let stdout = stdout_handle.and_then(|handle| handle.join().ok());
     let stderr = stderr_handle
         .and_then(|handle| handle.join().ok())
         .unwrap_or_default();
@@ -648,7 +646,13 @@ fn run_capture_blocking(
     }
     let status = status.expect("timeout returned above");
     if status.success() {
-        Ok(stdout)
+        match stdout {
+            Some(Ok(bytes)) => Ok(String::from_utf8_lossy(&bytes).to_string()),
+            Some(Err(error)) => Err(heron_agent::SessionFailure::confirmed(format!(
+                "读取模型列表失败: {error}"
+            ))),
+            None => Ok(String::new()),
+        }
     } else {
         Err(heron_agent::SessionFailure::confirmed(format!(
             "读取模型列表失败: {}",
@@ -1098,12 +1102,8 @@ fn run_with_timeout(
             .stderr(Stdio::piped()),
     )
     .map_err(|error| format!("无法启动 Agent: {error}"))?;
-    let read_pipe = |mut pipe: Box<dyn Read + Send>| {
-        thread::spawn(move || {
-            let mut bytes = Vec::new();
-            let _ = pipe.read_to_end(&mut bytes);
-            String::from_utf8_lossy(&bytes).to_string()
-        })
+    let read_pipe = |pipe: Box<dyn Read + Send>| {
+        thread::spawn(move || heron_agent::read_stream_tail(pipe, heron_agent::STREAM_TAIL_LIMIT))
     };
     let stdout_handle = child.take_stdout().map(|pipe| read_pipe(Box::new(pipe)));
     let stderr_handle = child.take_stderr().map(|pipe| read_pipe(Box::new(pipe)));
@@ -1130,7 +1130,7 @@ fn run_with_timeout(
         .and_then(|handle| handle.join().ok())
         .unwrap_or_default();
     let trim = |value: String| {
-        const LIMIT: usize = 200_000;
+        const LIMIT: usize = heron_agent::STREAM_TAIL_LIMIT;
         if value.len() > LIMIT {
             let mut start = value.len() - LIMIT;
             while !value.is_char_boundary(start) {
@@ -1348,6 +1348,67 @@ sys.stdout.buffer.write(b"A" + "中".encode("utf-8") * 70000)
         assert!(!result.stdout.contains('\u{FFFD}'));
         assert!(result.stdout.starts_with('中'));
         assert!(result.stdout.chars().all(|character| character == '中'));
+    }
+
+    #[test]
+    fn keeps_a_large_model_catalog_whole() {
+        const FAKE: &str = r#"
+import json, sys
+models = [
+    {
+        "slug": f"model-{index}",
+        "display_name": f"Model {index} " + "x" * 2000,
+        "visibility": "list",
+        "default_reasoning_level": "medium",
+        "supported_reasoning_levels": [{"effort": "medium", "description": "balanced"}],
+    }
+    for index in range(150)
+]
+json.dump({"models": models}, sys.stdout)
+"#;
+        let temp = tempfile::tempdir().unwrap();
+        let script = temp.path().join("fake_large_catalog.py");
+        std::fs::write(&script, FAKE).unwrap();
+        let cancel = AtomicBool::new(false);
+        let output = run_capture_blocking(
+            &python(),
+            &[script.display().to_string()],
+            temp.path(),
+            30,
+            &cancel,
+        )
+        .unwrap();
+        assert!(output.len() > 200_000, "fixture is not over the tail bound");
+        let models = parse_codex_models(&output).unwrap();
+        assert_eq!(models.len(), 150);
+        assert_eq!(models[0].id, "model-0");
+    }
+
+    #[test]
+    fn rejects_a_model_catalog_over_the_data_cap() {
+        const FAKE: &str = r#"
+import sys
+sys.stdout.write("x" * (17 * 1024 * 1024))
+"#;
+        let temp = tempfile::tempdir().unwrap();
+        let script = temp.path().join("fake_oversized_catalog.py");
+        std::fs::write(&script, FAKE).unwrap();
+        let cancel = AtomicBool::new(false);
+        let error = run_capture_blocking(
+            &python(),
+            &[script.display().to_string()],
+            temp.path(),
+            30,
+            &cancel,
+        )
+        .unwrap_err();
+        let limit = heron_agent::STREAM_DATA_LIMIT.to_string();
+        assert!(
+            error.message.contains("数据上限") && error.message.contains(&limit),
+            "unexpected error: {}",
+            error.message
+        );
+        assert!(error.cleanup_confirmed, "{}", error.message);
     }
 
     #[test]

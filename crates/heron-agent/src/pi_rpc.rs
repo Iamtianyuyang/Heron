@@ -1,4 +1,4 @@
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{BufRead, BufReader, Write};
 use std::path::Path;
 use std::process::{ChildStdin, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -157,14 +157,11 @@ fn run_blocking(
         }
     });
 
-    let mut stderr_pipe = child
+    let stderr_pipe = child
         .take_stderr()
         .ok_or_else(|| SessionFailure::unconfirmed("无法读取 Pi 标准错误"))?;
-    let stderr_handle = thread::spawn(move || {
-        let mut bytes = Vec::new();
-        let _ = stderr_pipe.read_to_end(&mut bytes);
-        String::from_utf8_lossy(&bytes).to_string()
-    });
+    let stderr_handle =
+        thread::spawn(move || crate::read_stream_tail(stderr_pipe, crate::STREAM_TAIL_LIMIT));
 
     let deadline = Instant::now() + Duration::from_secs(request.timeout_secs.max(1));
     let mut cancelled = false;
@@ -618,6 +615,15 @@ mod tests {
         assert_eq!(tail("ok", 4), "ok");
     }
 
+    fn python() -> PathBuf {
+        let output = std::process::Command::new("uv")
+            .args(["python", "find"])
+            .output()
+            .expect("uv is required for Agent process tests");
+        assert!(output.status.success());
+        PathBuf::from(String::from_utf8(output.stdout).unwrap().trim())
+    }
+
     fn callback() -> (EventCallback, RecordedEvents) {
         let events = Arc::new(Mutex::new(Vec::new()));
         let sink = events.clone();
@@ -788,6 +794,49 @@ mod tests {
         assert!(events
             .iter()
             .any(|(kind, value)| kind == "tool" && value.contains("HERON-RPC-OK")));
+    }
+
+    fn wait_for_exit(
+        child: &mut std::process::Child,
+        timeout: Duration,
+    ) -> std::process::ExitStatus {
+        let deadline = Instant::now() + timeout;
+        loop {
+            if let Some(status) = child.try_wait().unwrap() {
+                return status;
+            }
+            if Instant::now() >= deadline {
+                let _ = child.kill();
+                let _ = child.wait();
+                panic!("child did not exit; the pipe was not drained");
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    #[test]
+    fn stream_tail_drains_a_real_child_pipe() {
+        // 600,016 bytes is far more than a pipe buffer, so the child can only
+        // exit if the capture keeps reading to EOF.
+        const FIXTURE: &str = r#"
+import sys
+sys.stderr.buffer.write(b"A" + "中".encode("utf-8") * 200000 + b"STREAM-TAIL-END")
+"#;
+        let temp = tempfile::tempdir().unwrap();
+        let script = temp.path().join("stream_tail_fixture.py");
+        std::fs::write(&script, FIXTURE).unwrap();
+        let mut child = std::process::Command::new(python())
+            .arg(&script)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let stderr = child.stderr.take().unwrap();
+        let tail = crate::read_stream_tail(stderr, crate::STREAM_TAIL_LIMIT);
+        assert!(wait_for_exit(&mut child, Duration::from_secs(30)).success());
+        assert!(tail.len() <= crate::STREAM_TAIL_LIMIT);
+        assert!(tail.contains("STREAM-TAIL-END"));
+        assert!(!tail.contains('\u{FFFD}'));
     }
 
     #[test]
