@@ -1,6 +1,6 @@
 # Plugin protocol
 
-Plugins add external technologies to Heron. A plugin directory contains at least `plugin.yaml`, a theory document, and a Runner entry point. No plugins are bundled with the repository.
+Plugins add external technologies to Heron. A plugin directory contains at least `plugin.yaml`, a theory document, and a Runner entry point. `plugin.yaml` is limited to 256 KiB and an oversized manifest is reported as a plugin load error. No plugins are bundled with the repository.
 
 ```yaml
 schema_version: "0.1"
