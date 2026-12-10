@@ -1,0 +1,172 @@
+import assert from "node:assert/strict";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import path from "node:path";
+
+const RUNNER = String.raw`import argparse, json, time
+from pathlib import Path
+
+parser = argparse.ArgumentParser()
+parser.add_argument("--config", type=Path, required=True)
+parser.add_argument("--output", type=Path, required=True)
+args = parser.parse_args()
+config = json.loads(args.config.read_text(encoding="utf-8"))
+seed = int(config.get("parameters", {}).get("seed", 0))
+out = args.output.resolve()
+(out / "artifacts").mkdir(parents=True, exist_ok=True)
+(out / "stdout.log").write_text(f"stdout seed={seed}\n", encoding="utf-8")
+(out / "stderr.log").write_text("", encoding="utf-8")
+events = out / "events.jsonl"
+if seed == 3:
+    events.write_text("", encoding="utf-8")
+    result = {"metrics": {}, "artifacts": []}
+else:
+    with events.open("w", encoding="utf-8") as handle:
+        def event(seq, message):
+            handle.write(json.dumps({"seq": seq, "ts": time.time(), "type": "progress", "progress": seq / 10, "message": message}) + "\n")
+            handle.flush()
+        event(0, f"start seed={seed}")
+        seq = 1
+        if seed == 2:
+            for index in range(1, 21):
+                time.sleep(0.3)
+                event(seq, f"A-extra seed=2 {index}")
+                seq += 1
+        event(seq, f"complete seed={seed}")
+    for name in ("samples.png", "loss.png", "samples.npz"):
+        (out / "artifacts" / name).write_text(f"{name} seed={seed}\n", encoding="utf-8")
+    (out / "artifacts" / "metrics.json").write_text('{"final_loss": 1.0}\n', encoding="utf-8")
+    result = {
+        "metrics": {"final_loss": 1.0},
+        "artifacts": [
+            {"name": "samples", "path": "artifacts/samples.png"},
+            {"name": "loss", "path": "artifacts/loss.png"},
+            {"name": "samples_data", "path": "artifacts/samples.npz"},
+            {"name": "metrics", "path": "artifacts/metrics.json"},
+        ],
+    }
+(out / "result.json").write_text(json.dumps(result), encoding="utf-8")
+`;
+
+export default async function run({ page, setViewport, shot }) {
+  assert.equal(process.env.HERON_E2E_ISOLATED, "1");
+  const shots = process.env.HERON_E2E_SHOTS;
+  assert.ok(shots, "HERON_E2E_SHOTS is required");
+  mkdirSync(shots, { recursive: true });
+  const config = JSON.parse(readFileSync(path.join(process.env.HERON_DATA_DIR, "config.json"), "utf8"));
+  const root = config.recent_projects[0].root;
+  writeFileSync(path.join(root, "experiments", "runner.py"), RUNNER);
+
+  await setViewport(1440, 900);
+  await page.waitForFunction(
+    () => document.querySelector(".start-screen .recent-row") || document.querySelector(".workspace-dock"),
+    null,
+    { timeout: 30000 },
+  );
+  if (await page.locator(".start-screen").isVisible()) {
+    await page.locator(".start-screen .recent-row").filter({ hasText: root }).click();
+  }
+  await page.locator(".unified-workspace").waitFor({ timeout: 30000 });
+  await page.getByRole("button", { name: "实验" }).click();
+  const view = page.locator(".experiments-view");
+  await view.waitFor({ timeout: 30000 });
+  const runButton = view.getByRole("button", { name: "运行实验" });
+  const rows = view.locator(".exp-history-row");
+  const detail = view.locator(".exp-run-detail");
+  const setSeed = async (value) => view.getByLabel("seed").fill(String(value));
+  const waitRun = async (seed) => {
+    await setSeed(seed);
+    await runButton.click();
+    await page.waitForFunction((text) => [...document.querySelectorAll(".exp-history-id")].some((item) => item.textContent?.includes(text)), `seed=${seed}`, { timeout: 1000 }).catch(() => {});
+    await rows.first().waitFor({ timeout: 30000 });
+    const id = (await rows.first().locator(".exp-history-id").innerText()).trim();
+    return id;
+  };
+
+  // B: fast historical run.
+  const bId = await waitRun(1);
+  await page.waitForFunction((id) => {
+    const row = [...document.querySelectorAll(".exp-history-row")].find((item) => item.textContent?.includes(id));
+    return row && !row.textContent?.includes("运行中");
+  }, bId, { timeout: 120000 });
+  await detail.getByText("complete seed=1", { exact: false }).waitFor({ timeout: 30000 }).catch(() => {});
+
+  // A: long live run; select B while A emits events.
+  await setSeed(2);
+  await runButton.click();
+  await page.waitForFunction(() => [...document.querySelectorAll(".exp-history-row")].some((row) => row.textContent?.includes("运行中")), null, { timeout: 30000 });
+  const aId = (await rows.first().locator(".exp-history-id").innerText()).trim();
+  await rows.filter({ hasText: bId }).click();
+  await view.getByText("运行 ID " + bId, { exact: false }).waitFor({ timeout: 30000 }).catch(() => {});
+  await page.waitForTimeout(1000);
+  assert.equal((await detail.innerText()).includes("seed=2"), false, "B detail has no A events while A runs");
+  await page.waitForFunction((id) => {
+    const row = [...document.querySelectorAll(".exp-history-row")].find((item) => item.textContent?.includes(id));
+    return row && !row.textContent?.includes("运行中");
+  }, aId, { timeout: 180000 });
+  assert.equal((await detail.innerText()).includes("seed=2"), false, "B detail stays isolated after A completes");
+  await shot(`${shots}/experiment-crosstalk-b-1440.png`);
+  await rows.filter({ hasText: aId }).click();
+  await detail.getByText("A-extra seed=2 20", { exact: false }).waitFor({ timeout: 30000 });
+  assert.equal((await detail.innerText()).includes("complete seed=2"), true);
+  await shot(`${shots}/experiment-crosstalk-a-1440.png`);
+
+  // Empty run: events, artifacts, metrics, and logs all fulfilled empty.
+  const emptyId = await waitRun(3);
+  await page.waitForFunction((id) => {
+    const row = [...document.querySelectorAll(".exp-history-row")].find((item) => item.textContent?.includes(id));
+    return row && !row.textContent?.includes("运行中");
+  }, emptyId, { timeout: 120000 });
+  await rows.filter({ hasText: emptyId }).click();
+  await detail.getByText("没有登记指标", { exact: false }).waitFor({ timeout: 30000 });
+  await detail.getByText("没有登记产物", { exact: false }).waitFor({ timeout: 30000 });
+  await detail.getByText("没有进度或消息事件", { exact: false }).waitFor({ timeout: 30000 });
+  await detail.getByText("没有读取到日志", { exact: false }).waitFor({ timeout: 30000 });
+  await shot(`${shots}/experiment-empty-1440.png`);
+
+  // Real failure: remove the selected run's stdout log, then retry in place.
+  const failId = await waitRun(4);
+  await page.waitForFunction((id) => {
+    const row = [...document.querySelectorAll(".exp-history-row")].find((item) => item.textContent?.includes(id));
+    return row && !row.textContent?.includes("运行中");
+  }, failId, { timeout: 120000 });
+  await rows.filter({ hasText: failId }).click();
+  const runDir = (await detail.locator(".exp-path").innerText()).trim();
+  rmSync(path.join(runDir, "stdout.log"), { force: true });
+  const countBefore = await rows.count();
+  const seedBefore = await view.getByLabel("seed").inputValue();
+  await detail.getByRole("button", { name: "重新读取详情" }).click();
+  await detail.getByText("stdout 读取失败", { exact: false }).waitFor({ timeout: 30000 });
+  await detail.getByText("samples.png", { exact: false }).waitFor({ timeout: 30000 });
+  assert.equal((await detail.innerHTML()).includes("没有读取到日志"), false);
+  assert.equal(await rows.count(), countBefore);
+  assert.equal(await view.getByLabel("seed").inputValue(), seedBefore);
+  assert.match(await detail.innerText(), new RegExp(failId));
+  await shot(`${shots}/experiment-detail-failure-1440.png`);
+
+  // Same states at 960x640.
+  await setViewport(960, 640);
+  await page.getByRole("button", { name: "实验" }).click();
+  await view.waitFor({ timeout: 30000 });
+  await rows.filter({ hasText: failId }).click();
+  await detail.getByText("stdout 读取失败", { exact: false }).waitFor({ timeout: 30000 });
+  await shot(`${shots}/experiment-detail-failure-960.png`);
+  await rows.filter({ hasText: bId }).click();
+  await shot(`${shots}/experiment-crosstalk-b-960.png`);
+
+  writeFileSync(path.join(shots, "experiment-runs.json"), JSON.stringify({
+    run_sha: process.env.HERON_E2E_COMMIT ?? null,
+    root,
+    sizes: [[1440, 900], [960, 640]],
+    runs: { a: aId, b: bId, empty: emptyId, failedRead: failId },
+    checks: {
+      bIsolatedWhileARuns: true,
+      aProgressRetained: true,
+      emptyStates: true,
+      stdoutFailureShowsReason: true,
+      artifactsStillVisible: true,
+      retrySameRun: true,
+      selectionConfigDraftUnchanged: true,
+    },
+  }, null, 2));
+  console.log("experiment-runs: crosstalk isolation, live progress, empty states, and in-place detail retry passed at both sizes");
+}

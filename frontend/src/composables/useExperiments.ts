@@ -29,6 +29,16 @@ import type {
 } from "../lib/projectRun";
 import { formatRunDuration, isActiveStatus, isPreviewableArtifact } from "../lib/projectRun";
 
+export type DetailResource = "events" | "artifacts" | "metrics" | "stdout" | "stderr";
+
+export interface ExperimentDetailErrors {
+  events: string | null;
+  artifacts: string | null;
+  metrics: string | null;
+  stdout: string | null;
+  stderr: string | null;
+}
+
 export type ConfigState =
   | "idle"
   | "loading"
@@ -54,6 +64,8 @@ export interface ExperimentsState {
   run: ExperimentRun | null;
   runs: ExperimentRun[];
   historyLoading: boolean;
+  detailLoading: boolean;
+  detailErrors: ExperimentDetailErrors;
   events: ExperimentEvent[];
   artifacts: ExperimentArtifact[];
   metrics: ExperimentMetric[];
@@ -79,6 +91,7 @@ export interface ExperimentsApi {
   submit(): Promise<void>;
   cancel(): Promise<void>;
   selectRun(run: ExperimentRun): Promise<void>;
+  retryDetails(): Promise<void>;
   refresh(): Promise<void>;
   previewArtifact(artifact: ExperimentArtifact): Promise<void>;
   closePreview(): void;
@@ -90,6 +103,14 @@ export interface ExperimentsApi {
 export interface ExperimentOptions {
   pollIntervalMs?: number;
 }
+
+const EMPTY_DETAIL_ERRORS = (): ExperimentDetailErrors => ({
+  events: null,
+  artifacts: null,
+  metrics: null,
+  stdout: null,
+  stderr: null,
+});
 
 const EMPTY_VALIDATION: DraftValidation = {
   valid: false,
@@ -118,6 +139,8 @@ export function useExperiments(
     run: null,
     runs: [],
     historyLoading: false,
+    detailLoading: false,
+    detailErrors: EMPTY_DETAIL_ERRORS(),
     events: [],
     artifacts: [],
     metrics: [],
@@ -131,6 +154,9 @@ export function useExperiments(
 
   let loadToken = 0;
   let detailToken = 0;
+  let liveStartToken = 0;
+  let pollRunId: string | null = null;
+  const liveEventBuffers = new Map<string, ExperimentEvent[]>();
   let pollTimer: ReturnType<typeof setTimeout> | undefined;
   let disposed = false;
 
@@ -196,6 +222,8 @@ export function useExperiments(
     state.selectingInput = null;
     state.validation = EMPTY_VALIDATION;
     state.historyLoading = true;
+    state.detailLoading = false;
+    state.detailErrors = EMPTY_DETAIL_ERRORS();
     state.run = null;
     state.events = [];
     state.artifacts = [];
@@ -262,6 +290,8 @@ export function useExperiments(
     loadToken += 1;
     detailToken += 1;
     stopPolling();
+    liveEventBuffers.clear();
+    liveStartToken += 1;
     state.projectRoot = root;
     state.tab = "run";
     state.configState = "idle";
@@ -276,6 +306,8 @@ export function useExperiments(
     state.run = null;
     state.runs = [];
     state.historyLoading = false;
+    state.detailLoading = false;
+    state.detailErrors = EMPTY_DETAIL_ERRORS();
     state.events = [];
     state.artifacts = [];
     state.metrics = [];
@@ -354,6 +386,8 @@ export function useExperiments(
     state.submitting = true;
     state.error = null;
     state.run = null;
+    state.detailLoading = false;
+    state.detailErrors = EMPTY_DETAIL_ERRORS();
     state.events = [];
     state.artifacts = [];
     state.metrics = [];
@@ -364,24 +398,34 @@ export function useExperiments(
     state.exportedPath = null;
     resetExperimentFeed(root, "idle", "正在提交运行…");
 
+    const startToken = ++liveStartToken;
+    let liveRunId: string | null = null;
+    const pendingLive: ExperimentEvent[] = [];
     try {
       const run = await adapter.startRun({
         parameters: validation.payload,
         onEvent: (event) => {
-          if (root !== state.projectRoot) {
+          if (root !== state.projectRoot || startToken !== liveStartToken) {
             return;
           }
-          appendEvent(event);
-          appendFeedEvent(event);
+          if (liveRunId === null) {
+            pendingLive.push(event);
+          } else {
+            appendLiveEvent(liveRunId, event);
+          }
         },
       });
-      if (disposed || root !== state.projectRoot) {
+      if (disposed || root !== state.projectRoot || startToken !== liveStartToken) {
         return;
       }
+      liveRunId = run.id;
       state.run = run;
       state.runs = [run, ...state.runs.filter((item) => item.id !== run.id)];
       publishFeedRun(run);
-      schedulePoll();
+      for (const event of pendingLive) {
+        appendLiveEvent(run.id, event);
+      }
+      schedulePoll(run.id);
       if (!isActiveStatus(run.status)) {
         await loadDetails(run);
       }
@@ -422,6 +466,7 @@ export function useExperiments(
       return;
     }
     state.run = run;
+    state.detailErrors = EMPTY_DETAIL_ERRORS();
     state.events = [];
     state.artifacts = [];
     state.metrics = [];
@@ -434,9 +479,7 @@ export function useExperiments(
     publishFeedRun(run);
     await loadDetails(run);
     if (isActiveStatus(run.status)) {
-      schedulePoll();
-    } else {
-      stopPolling();
+      schedulePoll(run.id);
     }
   }
 
@@ -448,6 +491,8 @@ export function useExperiments(
     const token = ++detailToken;
     const root = state.projectRoot;
     const runId = run.id;
+    state.detailLoading = true;
+    state.detailErrors = EMPTY_DETAIL_ERRORS();
     const [eventsResult, artifactsResult, metricsResult, stdoutResult, stderrResult] =
       await Promise.allSettled([
         adapter.getEvents(runId, 0),
@@ -465,32 +510,61 @@ export function useExperiments(
       return;
     }
 
+    state.detailLoading = false;
+    const errors = EMPTY_DETAIL_ERRORS();
     if (eventsResult.status === "fulfilled") {
       const eventsBySequence = new Map(
         eventsResult.value.map((event) => [event.seq, event]),
       );
-      for (const event of state.events) {
+      for (const event of liveEventBuffers.get(runId) ?? []) {
         eventsBySequence.set(event.seq, event);
       }
       state.events = [...eventsBySequence.values()].sort(
         (left, right) => left.seq - right.seq,
       );
       publishFeedEvents(eventsResult.value);
+    } else {
+      errors.events = errorMessage(eventsResult.reason);
+      state.events = [];
     }
     if (artifactsResult.status === "fulfilled") {
       state.artifacts = artifactsResult.value;
       publishFeedArtifacts(artifactsResult.value);
+    } else {
+      errors.artifacts = errorMessage(artifactsResult.reason);
+      state.artifacts = [];
     }
     if (metricsResult.status === "fulfilled") {
       state.metrics = metricsResult.value;
+    } else {
+      errors.metrics = errorMessage(metricsResult.reason);
+      state.metrics = [];
     }
     state.stdout = stdoutResult.status === "fulfilled" ? stdoutResult.value : "";
     state.stderr = stderrResult.status === "fulfilled" ? stderrResult.value : "";
-    publishFeedLogs(state.stdout, state.stderr);
+    errors.stdout = stdoutResult.status === "rejected" ? errorMessage(stdoutResult.reason) : null;
+    errors.stderr = stderrResult.status === "rejected" ? errorMessage(stderrResult.reason) : null;
+    state.detailErrors = errors;
+    publishFeedLogs(state.stdout, state.stderr, {
+      stdout: errors.stdout,
+      stderr: errors.stderr,
+    });
   }
 
-  function schedulePoll(): void {
+  async function retryDetails(): Promise<void> {
+    const run = state.run;
+    if (!run || state.detailLoading) {
+      return;
+    }
+    await loadDetails(run);
+  }
+
+  function schedulePoll(runId: string | null = state.run?.id ?? null): void {
     stopPolling();
+    if (!runId) {
+      return;
+    }
+    pollRunId = runId;
     pollTimer = setTimeout(() => {
       void poll();
     }, pollIntervalMs);
@@ -501,31 +575,47 @@ export function useExperiments(
       clearTimeout(pollTimer);
       pollTimer = undefined;
     }
+    pollRunId = null;
   }
 
   async function poll(): Promise<void> {
-    const run = state.run;
-    if (!run || !isActiveStatus(run.status)) {
+    const runId = pollRunId;
+    if (!runId) {
+      return;
+    }
+    const tracked =
+      state.run?.id === runId
+        ? state.run
+        : state.runs.find((item) => item.id === runId) ?? null;
+    if (!tracked || !isActiveStatus(tracked.status)) {
+      stopPolling();
       return;
     }
     const root = state.projectRoot;
     try {
-      const updated = await adapter.getRun(run.id);
-      if (disposed || root !== state.projectRoot || state.run?.id !== run.id) {
+      const updated = await adapter.getRun(runId);
+      if (disposed || root !== state.projectRoot || pollRunId !== runId) {
         return;
       }
-      state.run = updated;
       state.runs = state.runs.map((item) =>
         item.id === updated.id ? updated : item,
       );
-      publishFeedRun(updated);
       if (isActiveStatus(updated.status)) {
-        schedulePoll();
+        if (state.run?.id === runId) {
+          state.run = updated;
+          publishFeedRun(updated);
+        }
+        schedulePoll(runId);
       } else {
-        await loadDetails(updated);
+        stopPolling();
+        if (state.run?.id === runId) {
+          state.run = updated;
+          publishFeedRun(updated);
+          await loadDetails(updated);
+        }
       }
     } catch (cause) {
-      if (root === state.projectRoot) {
+      if (root === state.projectRoot && pollRunId === runId) {
         state.error = errorMessage(cause);
       }
     }
@@ -570,14 +660,24 @@ export function useExperiments(
     }
   }
 
-  function appendEvent(event: ExperimentEvent): void {
-    if (state.events.some((existing) => existing.seq === event.seq)) {
+  function appendLiveEvent(runId: string, event: ExperimentEvent): void {
+    const buffer = liveEventBuffers.get(runId) ?? [];
+    if (buffer.some((existing) => existing.seq === event.seq)) {
       return;
     }
-    state.events = [...state.events, event].sort(
-      (left, right) => left.seq - right.seq,
-    );
+    const next = [...buffer, event].sort((left, right) => left.seq - right.seq);
+    liveEventBuffers.set(runId, next);
+    if (state.run?.id !== runId) {
+      return;
+    }
+    if (!state.events.some((existing) => existing.seq === event.seq)) {
+      state.events = [...state.events, event].sort(
+        (left, right) => left.seq - right.seq,
+      );
+    }
+    appendFeedEvent(event);
   }
+
 
   function clearError(): void {
     state.error = null;
@@ -588,6 +688,8 @@ export function useExperiments(
     loadToken += 1;
     detailToken += 1;
     stopPolling();
+    liveEventBuffers.clear();
+    liveStartToken += 1;
   }
 
   return {
@@ -604,6 +706,7 @@ export function useExperiments(
     submit,
     cancel,
     selectRun,
+    retryDetails,
     refresh,
     previewArtifact,
     closePreview,

@@ -17,6 +17,8 @@ export interface ExperimentFeedState {
   events: ExperimentEvent[];
   stdout: string;
   stderr: string;
+  stdoutError: string | null;
+  stderrError: string | null;
   artifacts: ExperimentArtifact[];
   parametersJson: string | null;
   environmentJson: string | null;
@@ -73,9 +75,18 @@ export function publishFeedEvents(events: ExperimentEvent[]): void {
   }
 }
 
-export function publishFeedLogs(stdout: string, stderr: string): void {
+export function publishFeedLogs(
+  stdout: string,
+  stderr: string,
+  errors: { stdout: string | null; stderr: string | null } = {
+    stdout: null,
+    stderr: null,
+  },
+): void {
   state.stdout = stdout;
   state.stderr = stderr;
+  state.stdoutError = errors.stdout;
+  state.stderrError = errors.stderr;
   state.updatedAt = Date.now();
 }
 
@@ -94,6 +105,8 @@ function emptyFeed(projectRoot: string | null): ExperimentFeedState {
     events: [],
     stdout: "",
     stderr: "",
+    stdoutError: null,
+    stderrError: null,
     artifacts: [],
     parametersJson: null,
     environmentJson: null,

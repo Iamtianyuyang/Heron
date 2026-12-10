@@ -335,3 +335,206 @@ test("switching projects clears runs, drafts and the info tab", async () => {
   assert.equal(experimentFeed.projectRoot, "C:/project-b");
   api.dispose();
 });
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((done, fail) => {
+    resolve = done;
+    reject = fail;
+  });
+  return { promise, resolve, reject };
+}
+
+test("routes live events by run id and keeps historical detail buffers isolated", async () => {
+  const workspace = fakeWorkspace("C:/project-a");
+  const runA = run("running", "A");
+  const runB = run("succeeded", "B");
+  let emitA: ((event: { seq: number; ts: number | null; type: string; progress: number | null; message: string | null }) => void) | null = null;
+  const start = deferred<ExperimentRun>();
+  let bDetails = false;
+  const pendingB = deferred<Array<{ seq: number; ts: number; type: string; progress: number | null; message: string | null }>>();
+  const adapter = fakeAdapter({
+    listRuns: async () => [runB],
+    startRun: ({ onEvent }) => {
+      emitA = onEvent;
+      return start.promise;
+    },
+    getEvents: async (runId) => {
+      if (runId === "B" && bDetails) return pendingB.promise;
+      if (runId === "B") return [{ seq: 0, ts: 1, type: "progress", progress: 1, message: "B-detail" }];
+      return [];
+    },
+  });
+  const api = useExperiments(workspace, adapter, { pollIntervalMs: 10000 });
+  api.start();
+  await settle();
+
+  const submitting = api.submit();
+  await settle();
+  emitA?.({ seq: 0, ts: 1, type: "progress", progress: 0.1, message: "A-before-B" });
+  start.resolve(runA);
+  await submitting;
+  await settle();
+  assert.deepEqual(api.state.events.map((event) => event.message), ["A-before-B"]);
+
+  bDetails = true;
+  const selectingB = api.selectRun(runB);
+  await settle();
+  emitA?.({ seq: 1, ts: 2, type: "progress", progress: 0.2, message: "A-while-B-pending" });
+  pendingB.resolve([{ seq: 0, ts: 3, type: "progress", progress: 1, message: "B-detail" }]);
+  await selectingB;
+  await settle();
+
+  assert.equal(api.state.run?.id, "B");
+  assert.deepEqual(api.state.events.map((event) => event.message), ["B-detail"]);
+
+  emitA?.({ seq: 2, ts: 4, type: "progress", progress: 0.3, message: "A-while-B-shown" });
+  assert.deepEqual(api.state.events.map((event) => event.message), ["B-detail"]);
+  assert.equal(experimentFeed.events.some((event) => event.message?.startsWith("A-")), false);
+
+  bDetails = false;
+  await api.selectRun(runA);
+  await settle();
+  assert.equal(api.state.run?.id, "A");
+  assert.deepEqual(
+    api.state.events.map((event) => event.message),
+    ["A-before-B", "A-while-B-pending", "A-while-B-shown"],
+  );
+  api.dispose();
+});
+
+test("shows loading before details settle and distinguishes empty results", async () => {
+  const workspace = fakeWorkspace("C:/project-a");
+  const events = deferred<[]>();
+  const adapter = fakeAdapter({
+    listRuns: async () => [run("succeeded")],
+    getEvents: () => events.promise,
+    listArtifacts: async () => [],
+    getMetrics: async () => [],
+    readLog: async () => "",
+  });
+  const api = useExperiments(workspace, adapter, { pollIntervalMs: 10000 });
+  api.start();
+  await settle();
+  await settle();
+  assert.equal(api.state.detailLoading, true);
+  assert.equal(api.state.events.length, 0);
+  events.resolve([]);
+  await settle();
+  await settle();
+  assert.equal(api.state.detailLoading, false);
+  assert.equal(api.state.detailErrors.events, null);
+  assert.deepEqual(api.state.events, []);
+  api.dispose();
+});
+
+test("each detail resource failure is isolated and leaves other sections usable", async () => {
+  const resources = ["events", "artifacts", "metrics", "stdout", "stderr"] as const;
+  for (const resource of resources) {
+    const workspace = fakeWorkspace(`C:/project-${resource}`);
+    const adapter = fakeAdapter({
+      listRuns: async () => [run("succeeded")],
+      getEvents: resource === "events" ? async () => { throw new Error("events unavailable"); } : async () => [{ seq: 0, ts: 1, type: "progress", progress: 1, message: "event-ok" }],
+      listArtifacts: resource === "artifacts" ? async () => { throw new Error("artifacts unavailable"); } : async () => [ARTIFACT],
+      getMetrics: resource === "metrics" ? async () => { throw new Error("metrics unavailable"); } : async () => [{ name: "loss", value: "0.1" }],
+      readLog: resource === "stdout" || resource === "stderr"
+        ? async (_runId, stream) => {
+            if (stream === resource) throw new Error(`${resource} unavailable`);
+            return `${stream} ok`;
+          }
+        : async (_runId, stream) => `${stream} ok`,
+    });
+    const api = useExperiments(workspace, adapter, { pollIntervalMs: 10000 });
+    api.start();
+    await settle();
+    await settle();
+    assert.equal(api.state.detailLoading, false, resource);
+    assert.match(api.state.detailErrors[resource] ?? "", /unavailable/, resource);
+    const others = resources.filter((item) => item !== resource);
+    for (const other of others) assert.equal(api.state.detailErrors[other], null, `${resource}/${other}`);
+    if (resource !== "events") assert.equal(api.state.events.length, 1, resource);
+    if (resource !== "artifacts") assert.equal(api.state.artifacts.length, 1, resource);
+    if (resource !== "metrics") assert.equal(api.state.metrics.length, 1, resource);
+    if (resource === "stdout") {
+      assert.equal(experimentFeed.stdoutError, "stdout unavailable");
+      assert.equal(experimentFeed.stderr, "stderr ok");
+    } else if (resource === "stderr") {
+      assert.equal(experimentFeed.stderrError, "stderr unavailable");
+      assert.equal(experimentFeed.stdout, "stdout ok");
+    }
+    api.dispose();
+  }
+});
+
+test("retries the selected historical run in place without restarting or resetting drafts", async () => {
+  const workspace = fakeWorkspace("C:/project-a");
+  const latest = run("succeeded", "latest");
+  const historical = run("succeeded", "historical");
+  let eventsFail = true;
+  let startCalls = 0;
+  const retryEvents = deferred<Array<{ seq: number; ts: number; type: string; progress: number | null; message: string | null }>>();
+  const adapter = fakeAdapter({
+    listRuns: async () => [latest, historical],
+    startRun: async () => { startCalls += 1; return run("running", "new"); },
+    getEvents: async (runId) => {
+      if (runId !== "historical") return [];
+      if (eventsFail) return retryEvents.promise;
+      return [{ seq: 0, ts: 1, type: "progress", progress: 1, message: "retried" }];
+    },
+  });
+  const api = useExperiments(workspace, adapter, { pollIntervalMs: 10000 });
+  api.start();
+  await settle();
+  api.updateDraft("samples", "2000");
+  const draftBefore = { ...api.state.draft };
+
+  const selecting = api.selectRun(historical);
+  await settle();
+  assert.equal(api.state.detailLoading, true);
+  eventsFail = false;
+  retryEvents.reject(new Error("first read failed"));
+  await selecting;
+  assert.match(api.state.detailErrors.events ?? "", /first read failed/);
+
+  const retry = api.retryDetails();
+  const duplicate = api.retryDetails();
+  await settle();
+  await retry;
+  await duplicate;
+  assert.equal(api.state.run?.id, "historical");
+  assert.deepEqual(api.state.draft, draftBefore);
+  assert.equal(startCalls, 0);
+  assert.equal(api.state.detailErrors.events, null);
+  assert.deepEqual(api.state.events.map((event) => event.message), ["retried"]);
+  api.dispose();
+});
+
+test("ignores stale detail responses after switching run", async () => {
+  const workspace = fakeWorkspace("C:/project-a");
+  const latest = run("succeeded", "latest");
+  const historical = run("succeeded", "historical");
+  const slow = deferred<Array<{ seq: number; ts: number; type: string; progress: number | null; message: string | null }>>();
+  const adapter = fakeAdapter({
+    listRuns: async () => [latest, historical],
+    getEvents: (runId) => runId === "historical"
+      ? slow.promise
+      : Promise.resolve([{ seq: 0, ts: 1, type: "progress", progress: 1, message: "latest-event" }]),
+  });
+  const api = useExperiments(workspace, adapter, { pollIntervalMs: 10000 });
+  api.start();
+  await settle();
+
+  const selectingHistorical = api.selectRun(historical);
+  await settle();
+  const selectingLatest = api.selectRun(latest);
+  await settle();
+  slow.resolve([{ seq: 0, ts: 2, type: "progress", progress: 1, message: "stale-historical" }]);
+  await selectingHistorical;
+  await selectingLatest;
+  await settle();
+
+  assert.equal(api.state.run?.id, "latest");
+  assert.deepEqual(api.state.events.map((event) => event.message), ["latest-event"]);
+  api.dispose();
+});
