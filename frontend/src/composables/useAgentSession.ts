@@ -342,7 +342,7 @@ export function useAgentSession(
     if (/quota/i.test(text)) {
       return "本地存储空间不足（quota exceeded）";
     }
-    return text.split(storageKey).join("当前项目历史记录").split(sessionRoot).join("当前项目");
+    return text.split(storageKey).join("当前项目历史记录").split(sessionRoot || "\u0000").join("当前项目");
   }
 
   function saveHistory(force = false) {
