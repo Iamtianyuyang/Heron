@@ -12,6 +12,7 @@ export default async function run({ page, setViewport, shot }) {
   const root = config.recent_projects[0].root;
   assert.equal(config.agent_runtime, "acp");
   const created = path.join(root, "src", "agent_created.py");
+  const absoluteCreated = path.join(root, "src", "agent_created_absolute.py");
   const refreshed = path.join(root, "src", "agent_refresh.py");
   const numerics = path.join(root, "src", "numerics.py");
   const marker = path.join(dataDir, "e2e-fail-get-project-tree-once");
@@ -42,6 +43,7 @@ export default async function run({ page, setViewport, shot }) {
 
   for (const [width, height] of sizes) {
     rmSync(created, { force: true });
+    rmSync(absoluteCreated, { force: true });
     rmSync(refreshed, { force: true });
     rmSync(marker, { force: true });
     writeFileSync(numerics, "a = 1\n");
@@ -98,7 +100,44 @@ export default async function run({ page, setViewport, shot }) {
     records.push({ step: "new-file", width, height, bytes: readFileSync(created, "utf8"), tree: true, sourceTab: true });
 
     step = "conflict";
-    // 2. Conflict against the existing target.
+    // 2. Absolute ACP path is normalized before it reaches the card/apply.
+    step = "absolute-path";
+    const absolute = await send("create file absolute", "src/agent_created_absolute.py");
+    const absoluteText = await absolute.innerText();
+    assert.ok(absoluteText.includes("src/agent_created_absolute.py"));
+    assert.ok(!absoluteText.includes(root), "card does not expose the project root");
+    assert.ok(!/[A-Za-z]:[\/]/.test(absoluteText), "card does not expose a drive-letter path");
+    const historyKey = `heron.agent.history.v1:${root}`;
+    await page.waitForFunction(({ key, rel }) => {
+      try {
+        return (JSON.parse(localStorage.getItem(key) ?? "[]")).some((message) =>
+          (message.changes ?? []).some((change) => change.path === rel));
+      } catch { return false; }
+    }, { key: historyKey, rel: "src/agent_created_absolute.py" }, { timeout: 30000 });
+    const recorded = await page.evaluate(({ key, rel }) => {
+      const messages = JSON.parse(localStorage.getItem(key) ?? "[]");
+      return messages.flatMap((message) => message.changes ?? []).find((change) => change.path === rel) ?? null;
+    }, { key: historyKey, rel: "src/agent_created_absolute.py" });
+    assert.equal(recorded?.applied, false);
+    assert.ok(recorded?.toolCallId, "absolute proposal keeps its toolCallId");
+    await absolute.getByRole("button", { name: "应用修改" }).click();
+    await absolute.getByText("已创建", { exact: false }).waitFor({ timeout: 30000 });
+    assert.equal(readFileSync(absoluteCreated, "utf8"), "# created from an absolute path\nVALUE = 13\n");
+    await ensureTreeFile("src/agent_created_absolute.py");
+    await assertFileTab("src/agent_created_absolute.py");
+    await shot(`${shots}/issue8-acp-absolute-${width}.png`);
+    records.push({
+      step: "absolute-path",
+      width,
+      height,
+      cardPath: "src/agent_created_absolute.py",
+      bytes: readFileSync(absoluteCreated, "utf8"),
+      recordedBeforeApply: { applied: recorded.applied, toolCallId: recorded.toolCallId },
+      tree: true,
+      sourceTab: true,
+    });
+
+    // 3. Conflict against the existing target.
     writeFileSync(created, "# manual conflict\n");
     const conflict = await send("create file", "src/agent_created.py");
     await conflict.getByRole("button", { name: "应用修改" }).click();
@@ -109,7 +148,7 @@ export default async function run({ page, setViewport, shot }) {
     records.push({ step: "conflict", width, height, bytes: readFileSync(created, "utf8"), diffVisible: await conflict.locator(".agent-tool-diff").isVisible() });
 
     step = "refresh-failure";
-    // 3. New file + one-shot tree failure, then refresh-only retry.
+    // 4. New file + one-shot tree failure, then refresh-only retry.
     writeFileSync(marker, "once\n");
     const faulted = await send("create refresh file", "src/agent_refresh.py");
     await faulted.getByRole("button", { name: "应用修改" }).click();
@@ -148,7 +187,7 @@ export default async function run({ page, setViewport, shot }) {
     });
 
     step = "existing-file";
-    // 4. Existing-file apply, with the file selected first so the source reload is observable.
+    // 5. Existing-file apply, with the file selected first so the source reload is observable.
     await treeFile("src/numerics.py").click();
     await assertFileTab("src/numerics.py");
     const edit = await send("ask permission", "src/numerics.py");

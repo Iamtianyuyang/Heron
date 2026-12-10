@@ -172,6 +172,29 @@ def main():
                 for block in message.get("params", {}).get("prompt", [])
                 if block.get("type") == "text"
             )
+            if "create file absolute" in prompt:
+                send({
+                    "jsonrpc": "2.0",
+                    "method": "session/update",
+                    "params": {
+                        "sessionId": session_id,
+                        "update": {
+                            "sessionUpdate": "tool_call",
+                            "toolCallId": "tool-create-absolute",
+                            "title": "Create agent_created_absolute.py",
+                            "kind": "edit",
+                            "status": "in_progress",
+                            "content": [{
+                                "type": "diff",
+                                "path": os.path.join(os.getcwd(), "src", "agent_created_absolute.py"),
+                                "oldText": None,
+                                "newText": "# created from an absolute path\nVALUE = 13\n",
+                            }],
+                        },
+                    },
+                })
+                send({"jsonrpc": "2.0", "id": request_id, "result": {"stopReason": "end_turn"}})
+                continue
             if "create refresh file" in prompt:
                 send({
                     "jsonrpc": "2.0",
