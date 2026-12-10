@@ -726,15 +726,25 @@ validation:
     }
 
     // The terminal run status is persisted before the worker's cleanup drop
-    // releases the project marker, so a test that observes the status must wait
-    // for the marker instead of asserting on it immediately.
-    #[cfg(unix)]
-    fn wait_for_marker_removal(data: &Path, root: &Path) {
+    // releases the project, and the drop clears the pending marker before it
+    // clears the active-run slot. Wait for both observables within one
+    // deadline so a loaded machine cannot expose the gap between them.
+    fn wait_for_run_release(state: &AppState, data: &Path, root: &Path) {
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
-        while pending_marker(data, root).exists() {
+        loop {
+            let marker_gone = !pending_marker(data, root).exists();
+            let active_cleared = state.project_run.lock().unwrap().is_none();
+            if marker_gone && active_cleared {
+                return;
+            }
             assert!(
                 std::time::Instant::now() < deadline,
-                "pending run marker was not removed"
+                "the finished run kept {}",
+                match (marker_gone, active_cleared) {
+                    (false, false) => "the project marker and the project active",
+                    (false, true) => "the project marker",
+                    _ => "the project active",
+                }
             );
             std::thread::sleep(std::time::Duration::from_millis(25));
         }
@@ -900,14 +910,7 @@ validation:
             !Path::new(&finished.run_dir).join("run.json").exists(),
             "a run rejected by the poisoned gate must not start the runner"
         );
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
-        while pending_marker(data.path(), &root).exists() {
-            assert!(
-                std::time::Instant::now() < deadline,
-                "the failed run kept the project marker"
-            );
-            std::thread::sleep(std::time::Duration::from_millis(25));
-        }
+        wait_for_run_release(&state, data.path(), &root);
         assert!(
             state.project_run.lock().unwrap().is_none(),
             "the failed run kept the project active"
@@ -1102,7 +1105,7 @@ validation:
         let finished = wait(&state, &run.id);
         fs::set_permissions(&root, fs::Permissions::from_mode(0o755)).unwrap();
         assert_eq!(finished.status, "succeeded", "{:?}", finished.error);
-        wait_for_marker_removal(data.path(), &root);
+        wait_for_run_release(&state, data.path(), &root);
         state.close_project().unwrap();
     }
 
