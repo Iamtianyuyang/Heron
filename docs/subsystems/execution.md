@@ -42,17 +42,17 @@ Validate a plugin run, prepare its inputs and provenance, launch the Runner subp
 - Validation status is `not_run` unless execution succeeded; `passed`/`failed` reflect the declared metric checks only.
 - Startup recovery differs by run kind. For plugin runs, `running` rows become `interrupted`. A `queued` row resumes only if recovery can verify that its launch reservation is absent; a remaining reservation means the launch never reached `running`, so recovery fails the queued row instead of retrying it, and skips execution even when that update fails. Project runs are never resumed: both `queued` and `running` project rows become `interrupted` after their recovery evidence is established, and an unresolved project row stays active and blocks that project (see [Workspace project](project.md)). The [desktop shell](desktop-shell.md) prompts before canceling active runs on window close.
 - The Runner receives `--config <run.json> --output <run_dir>` for Python. Executable runners receive only the declared placeholders. The working directory is the plugin root.
-- `result.json` paths must be relative to the run directory. Artifacts are registered with size and SHA-256; later reads verify both.
+- `result.json` is required and limited to 1 MiB (`MAX_RESULT_BYTES`); a larger file fails the run with `result.json 超过 1 MiB 限制`. Its paths must be relative to the run directory. Artifacts are registered with size and SHA-256; later reads verify both.
 - Inline artifact reads are limited to 20 MiB; exports are verified before being written.
 - Inline run-log reads return at most the last 64 KiB of a stream. The tail starts at a UTF-8 character boundary and is decoded lossily, so a multibyte or binary log cannot panic the reader; because lossy decoding can expand the result, the decoded tail is trimmed again to the same byte budget on a character boundary.
-- Event delivery has no event-count or file-size cap. Replacement detection uses platform file identity where available. An in-place rewrite that fills the previous offset before the next poll can evade the length check.
+- Event snapshot reads are limited to 32 MiB (`MAX_EVENTS_BYTES`); a larger `events.jsonl` fails with `events.jsonl 超过 32 MiB 快照限制` instead of being read. The live cursor reads only appended bytes and buffers one partial trailing line, bounded at 8 MiB (`EVENT_LINE_LIMIT`, the same bound the agent runtimes use); a longer pending line stops the relay with `events.jsonl 单行超过 8 MiB 限制`. Delivery has no event-count cap. Replacement detection uses platform file identity where available. An in-place rewrite that fills the previous offset before the next poll can evade the length check.
 
 ## Failure behavior
 
 - Invalid or unknown parameters fail before a run record is created.
 - A missing executable, spawn failure, non-zero exit, timeout, or cancellation produces a failed or canceled outcome with logs preserved. If process cleanup cannot be confirmed, the outcome reports failure and the run stays registered, so window close keeps waiting for it instead of treating the run as settled; a project run also leaves its project blocked, see [Workspace project](project.md) for recovery.
 - A reservation or `mark_running` failure prevents launch. The worker attempts to finish the row as `failed` with the cause. If the update also fails, the diagnostic goes to the application data log and stderr. If the log write fails, stderr includes both errors.
-- Missing `result.json`, an invalid result manifest, a missing or escaped artifact, or a hash failure fails the run even when the process exited zero.
+- Missing or oversized `result.json`, an invalid result manifest, a missing or escaped artifact, or a hash failure fails the run even when the process exited zero.
 - A failed or canceled run records `validation_status = not_run`; validation is never inferred from execution alone.
 
 ## Verification

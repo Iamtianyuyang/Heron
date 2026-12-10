@@ -19,6 +19,21 @@ mod windows_job;
 
 const POLL_INTERVAL: Duration = Duration::from_millis(50);
 
+/// Maximum accepted size of a run's `result.json`.
+///
+/// Shared with the desktop command layer, which applies the same bound when it
+/// reads metrics.
+pub const MAX_RESULT_BYTES: usize = 1024 * 1024;
+
+/// Maximum size of an `events.jsonl` snapshot read.
+pub const MAX_EVENTS_BYTES: usize = 32 * 1024 * 1024;
+
+/// Maximum size of a single event line buffered while it is still incomplete.
+///
+/// Mirrors `heron_agent::EVENT_LINE_LIMIT`, the per-line bound used by the
+/// native agent stream readers; keep the two values in step.
+pub const EVENT_LINE_LIMIT: usize = 8 * 1024 * 1024;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RunStatus {
     Queued,
@@ -157,8 +172,13 @@ fn verify_results(
     output_dir: &Path,
     exit_code: Option<i32>,
 ) -> Result<RunOutcome, String> {
-    let result_text = fs::read_to_string(output_dir.join("result.json"))
-        .map_err(|_| "result.json is missing".to_string())?;
+    let result_path = output_dir.join("result.json");
+    let file = File::open(&result_path).map_err(|_| "result.json is missing".to_string())?;
+    let metadata_len = file
+        .metadata()
+        .map_err(|_| "result.json is missing".to_string())?
+        .len();
+    let result_text = read_result_text(file, metadata_len)?;
     let result: ResultManifest = serde_json::from_str(&result_text)
         .map_err(|error| format!("invalid result.json: {error}"))?;
     let issues = result.validate_outputs(&manifest.outputs);
@@ -309,6 +329,9 @@ impl EventTail {
             .rposition(|byte| *byte == b'\n')
             .map(|index| index + appended_start)
         else {
+            if bytes.len() > EVENT_LINE_LIMIT {
+                return Err("events.jsonl 单行超过 8 MiB 限制".to_string());
+            }
             self.offset = len;
             self.pending = bytes;
             return Ok(self.empty_batch());
@@ -332,8 +355,12 @@ impl EventTail {
             self.line_count += 1;
         }
 
+        let pending = bytes.split_off(last_newline + 1);
+        if pending.len() > EVENT_LINE_LIMIT {
+            return Err("events.jsonl 单行超过 8 MiB 限制".to_string());
+        }
         self.offset = len;
-        self.pending = bytes.split_off(last_newline + 1);
+        self.pending = pending;
         Ok(EventBatch {
             events,
             offset: len,
@@ -420,12 +447,50 @@ fn file_identity(file: &File) -> Option<(u64, u64)> {
     Some((elapsed.as_secs(), u64::from(elapsed.subsec_nanos())))
 }
 
+/// Read at most `limit + 1` bytes.
+///
+/// The extra byte lets a caller detect content that grew past its metadata
+/// size between the length check and the read without ever allocating more
+/// than the cap allows.
+fn read_at_most(reader: impl Read, limit: usize) -> std::io::Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    reader.take(limit as u64 + 1).read_to_end(&mut bytes)?;
+    Ok(bytes)
+}
+
+/// Read and decode `result.json` under the result size cap.
+///
+/// `metadata_len` is the size observed before reading. The content is read
+/// under the same cap, so a file that grows between the metadata check and the
+/// read is rejected instead of being loaded whole.
+fn read_result_text(reader: impl Read, metadata_len: u64) -> Result<String, String> {
+    if metadata_len > MAX_RESULT_BYTES as u64 {
+        return Err("result.json 超过 1 MiB 限制".to_string());
+    }
+    let bytes =
+        read_at_most(reader, MAX_RESULT_BYTES).map_err(|_| "result.json is missing".to_string())?;
+    if bytes.len() > MAX_RESULT_BYTES {
+        return Err("result.json 超过 1 MiB 限制".to_string());
+    }
+    String::from_utf8(bytes).map_err(|_| "result.json is missing".to_string())
+}
+
 pub fn read_events(output_dir: &Path, after: u64) -> Result<Vec<EventLine>, String> {
     let path = output_dir.join("events.jsonl");
     if !path.is_file() {
         return Ok(Vec::new());
     }
-    let text = fs::read_to_string(path).map_err(|error| error.to_string())?;
+    let metadata = fs::metadata(&path).map_err(|error| error.to_string())?;
+    if metadata.len() > MAX_EVENTS_BYTES as u64 {
+        return Err("events.jsonl 超过 32 MiB 快照限制".to_string());
+    }
+    let file = File::open(&path).map_err(|error| error.to_string())?;
+    let bytes = read_at_most(file, MAX_EVENTS_BYTES).map_err(|error| error.to_string())?;
+    if bytes.len() > MAX_EVENTS_BYTES {
+        return Err("events.jsonl 超过 32 MiB 快照限制".to_string());
+    }
+    let text =
+        String::from_utf8(bytes).map_err(|_| "events.jsonl is not valid UTF-8".to_string())?;
     let mut events = Vec::new();
     for (index, line) in text.lines().enumerate() {
         if line.trim().is_empty() {
@@ -588,7 +653,7 @@ fn empty_outcome() -> RunOutcome {
 mod tests {
     use super::*;
     use std::io::{Cursor, Read, Seek, SeekFrom, Write};
-    use std::sync::atomic::AtomicBool;
+    use std::sync::atomic::{AtomicBool, AtomicUsize};
 
     const FAKE: &str = include_str!("../tests/fixtures/fake_runner.py");
 
@@ -604,6 +669,24 @@ mod tests {
 
     fn event_line(seq: u64) -> String {
         format!("{}\n", event_json(seq))
+    }
+
+    const RESULT_JSON_PREFIX: &str = r#"{"metrics":{"pad":""#;
+    const RESULT_JSON_SUFFIX: &str = r#""},"artifacts":[]}"#;
+
+    fn result_json_of_size(size: usize) -> String {
+        let padding = size - RESULT_JSON_PREFIX.len() - RESULT_JSON_SUFFIX.len();
+        format!(
+            "{RESULT_JSON_PREFIX}{}{RESULT_JSON_SUFFIX}",
+            "x".repeat(padding)
+        )
+    }
+
+    fn event_json_of_size(seq: u64, size: usize) -> String {
+        let prefix = format!(r#"{{"seq":{seq},"ts":1.0,"type":"message","message":""#);
+        let suffix = r#""}"#;
+        let padding = size - prefix.len() - suffix.len();
+        format!("{prefix}{}{suffix}", "x".repeat(padding))
     }
 
     fn append_text(path: &Path, text: &str) {
@@ -1037,6 +1120,152 @@ case \"$2\" in show-environment) exit 0;; show) printf 'LoadState=not-found\nAct
     }
 
     #[test]
+    fn result_json_at_the_cap_is_accepted() {
+        let output = tempfile::tempdir().unwrap();
+        let mut manifest = manifest(30);
+        manifest.outputs.clear();
+        let text = result_json_of_size(MAX_RESULT_BYTES);
+        assert_eq!(text.len(), MAX_RESULT_BYTES);
+        fs::write(output.path().join("result.json"), &text).unwrap();
+        let outcome = verify_results(&manifest, output.path(), Some(0)).unwrap();
+        assert_eq!(outcome.status, RunStatus::Succeeded, "{:?}", outcome);
+        let padding = MAX_RESULT_BYTES - RESULT_JSON_PREFIX.len() - RESULT_JSON_SUFFIX.len();
+        assert_eq!(outcome.metrics["pad"].as_str().unwrap().len(), padding);
+    }
+
+    #[test]
+    fn result_json_over_the_cap_is_rejected() {
+        let output = tempfile::tempdir().unwrap();
+        let mut manifest = manifest(30);
+        manifest.outputs.clear();
+        let text = result_json_of_size(MAX_RESULT_BYTES + 1);
+        assert_eq!(text.len(), MAX_RESULT_BYTES + 1);
+        fs::write(output.path().join("result.json"), &text).unwrap();
+        let error = match verify_results(&manifest, output.path(), Some(0)) {
+            Err(error) => error,
+            Ok(outcome) => panic!("expected the cap error, got status {:?}", outcome.status),
+        };
+        assert!(error.contains("1 MiB"), "{error}");
+    }
+
+    struct EndlessReader {
+        consumed: Arc<AtomicUsize>,
+    }
+
+    impl Read for EndlessReader {
+        fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+            buffer.fill(b'x');
+            self.consumed.fetch_add(buffer.len(), Ordering::Relaxed);
+            Ok(buffer.len())
+        }
+    }
+
+    #[test]
+    fn result_json_that_grows_after_the_metadata_check_is_rejected() {
+        // The metadata check saw an empty file; the content is one byte over.
+        let error = match read_result_text(Cursor::new(vec![b'x'; MAX_RESULT_BYTES + 1]), 0) {
+            Err(error) => error,
+            Ok(text) => panic!("expected the cap error, got {} bytes", text.len()),
+        };
+        assert!(error.contains("1 MiB"), "{error}");
+    }
+
+    #[test]
+    fn result_json_from_an_endless_reader_stops_at_the_cap() {
+        let consumed = Arc::new(AtomicUsize::new(0));
+        let reader = EndlessReader {
+            consumed: consumed.clone(),
+        };
+        let error = match read_result_text(reader, 0) {
+            Err(error) => error,
+            Ok(text) => panic!("expected the cap error, got {} bytes", text.len()),
+        };
+        assert!(error.contains("1 MiB"), "{error}");
+        assert_eq!(
+            consumed.load(Ordering::Relaxed),
+            MAX_RESULT_BYTES + 1,
+            "the read must stop one byte past the cap"
+        );
+    }
+
+    // Windows has no /dev/zero-style endless file reachable through a path, so
+    // the endless-reader test above covers the same cap there.
+    #[cfg(unix)]
+    #[test]
+    fn result_json_symlink_to_dev_zero_is_bounded() {
+        let output = tempfile::tempdir().unwrap();
+        let path = output.path().join("result.json");
+        std::os::unix::fs::symlink("/dev/zero", &path).unwrap();
+        let mut manifest = manifest(30);
+        manifest.outputs.clear();
+        let started = Instant::now();
+        let error = match verify_results(&manifest, output.path(), Some(0)) {
+            Err(error) => error,
+            Ok(outcome) => panic!("expected the cap error, got status {:?}", outcome.status),
+        };
+        assert!(error.contains("1 MiB"), "{error}");
+        assert!(started.elapsed() < Duration::from_secs(10));
+    }
+
+    #[test]
+    fn oversized_result_json_fails_the_run() {
+        let root = fixture_root();
+        let output = tempfile::tempdir().unwrap();
+        let outcome = execute(request(
+            &manifest(30),
+            root.path(),
+            output.path(),
+            "oversized-result",
+            Arc::new(AtomicBool::new(false)),
+        ));
+        match &outcome.status {
+            RunStatus::Failed(error) => assert!(error.contains("1 MiB"), "{error}"),
+            other => panic!("expected a failed run, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn read_events_still_parses_a_small_snapshot() {
+        let output = tempfile::tempdir().unwrap();
+        let path = output.path().join("events.jsonl");
+        fs::write(
+            &path,
+            format!("{}{}{}", event_line(0), event_line(1), event_line(2)),
+        )
+        .unwrap();
+        assert_eq!(seqs(&read_events(output.path(), 0).unwrap()), vec![1, 2]);
+        assert_eq!(seqs(&read_events(output.path(), 1).unwrap()), vec![2]);
+        let mut tail = EventTail::new();
+        let batch = tail.poll(output.path()).unwrap();
+        assert!(batch.error.is_none());
+        assert_eq!(seqs(&batch.events), vec![0, 1, 2]);
+    }
+
+    #[test]
+    fn read_events_rejects_a_snapshot_over_the_cap() {
+        let output = tempfile::tempdir().unwrap();
+        let path = output.path().join("events.jsonl");
+        File::create(&path)
+            .unwrap()
+            .set_len(MAX_EVENTS_BYTES as u64 + 1)
+            .unwrap();
+        let error = read_events(output.path(), 0).unwrap_err();
+        assert!(error.contains("32 MiB"), "{error}");
+    }
+
+    #[test]
+    fn bounded_read_stops_one_byte_past_the_cap() {
+        let over = read_at_most(
+            Cursor::new(vec![b'x'; MAX_EVENTS_BYTES + 1]),
+            MAX_EVENTS_BYTES,
+        )
+        .unwrap();
+        assert_eq!(over.len(), MAX_EVENTS_BYTES + 1);
+        let exact = read_at_most(Cursor::new(vec![b'x'; MAX_EVENTS_BYTES]), MAX_EVENTS_BYTES);
+        assert_eq!(exact.unwrap().len(), MAX_EVENTS_BYTES);
+    }
+
+    #[test]
     fn incremental_tail_reads_only_appended_bytes() {
         let output = tempfile::tempdir().unwrap();
         let path = output.path().join("events.jsonl");
@@ -1169,6 +1398,55 @@ case \"$2\" in show-environment) exit 0;; show) printf 'LoadState=not-found\nAct
         assert_eq!(seqs(&batch.events), vec![1, 2]);
         assert_eq!(batch.offset, fs::metadata(&path).unwrap().len());
         assert_eq!(tail.finish().unwrap().unwrap().seq, 3);
+    }
+
+    #[test]
+    fn event_tail_rejects_an_oversized_pending_line() {
+        let output = tempfile::tempdir().unwrap();
+        let path = output.path().join("events.jsonl");
+        let line = event_json_of_size(0, EVENT_LINE_LIMIT + 1);
+        assert_eq!(line.len(), EVENT_LINE_LIMIT + 1);
+        let split = EVENT_LINE_LIMIT / 2;
+        fs::write(&path, &line[..split]).unwrap();
+        let mut tail = EventTail::new();
+        let batch = tail.poll(output.path()).unwrap();
+        assert!(batch.events.is_empty());
+        assert!(batch.error.is_none());
+        append_text(&path, &line[split..]);
+        let error = tail.poll(output.path()).unwrap_err();
+        assert!(error.contains("8 MiB"), "{error}");
+    }
+
+    #[test]
+    fn event_tail_rejects_an_oversized_line_after_a_complete_line() {
+        let output = tempfile::tempdir().unwrap();
+        let path = output.path().join("events.jsonl");
+        let mut text = event_line(0);
+        text.push_str(&event_json_of_size(1, EVENT_LINE_LIMIT + 1));
+        fs::write(&path, &text).unwrap();
+        let mut tail = EventTail::new();
+        let error = tail.poll(output.path()).unwrap_err();
+        assert!(error.contains("8 MiB"), "{error}");
+    }
+
+    #[test]
+    fn event_tail_accepts_a_pending_line_exactly_at_the_limit() {
+        let output = tempfile::tempdir().unwrap();
+        let path = output.path().join("events.jsonl");
+        let line = event_json_of_size(0, EVENT_LINE_LIMIT);
+        assert_eq!(line.len(), EVENT_LINE_LIMIT);
+        fs::write(&path, &line).unwrap();
+        let mut tail = EventTail::new();
+        let batch = tail.poll(output.path()).unwrap();
+        assert!(batch.events.is_empty());
+        assert!(batch.error.is_none());
+        append_text(&path, "\n");
+        let batch = tail.poll(output.path()).unwrap();
+        assert!(batch.error.is_none(), "{:?}", batch.error);
+        assert_eq!(seqs(&batch.events), vec![0]);
+        let message = batch.events[0].message.as_deref().unwrap();
+        assert!(!message.is_empty());
+        assert!(message.ends_with('x'));
     }
 
     #[cfg(any(unix, windows))]

@@ -41,7 +41,7 @@ Turn an experiment declared inside a project into a reproducible run: read `expe
 - `runs` rows carry nullable `project_root` and `experiment_id`; plugin runs leave both null. Project lists are filtered by the canonical project root. Cross-project reads and writes are treated as not found.
 - Startup never resumes a project run. A run that still has a pending marker is kept `running` (or blocked) until cleanup evidence exists; a queued row, missing row, or matching `.cleaned` receipt is resolved. An unresolved project root stays blocked rather than being opened with a possibly live process.
 - Run markers are keyed by a SHA-256 of the stored canonical root string, so recovery from a deleted project root does not require filesystem access. See [Workspace project](project.md) for the marker and recovery procedure.
-- `result.json` is limited to 1 MiB; inline logs and artifacts are bounded; artifact reads verify size and SHA-256. Exports use a save dialog and never write outside the chosen destination.
+- `result.json` is limited to 1 MiB and is rejected at verification when larger; an `events.jsonl` snapshot read is limited to 32 MiB with an 8 MiB single-line bound; inline logs and artifacts are bounded; artifact reads verify size and SHA-256. Exports use a save dialog and never write outside the chosen destination.
 - The frontend does not invent runs or parameters. When the manifest is absent, invalid, or the backend returns a blocker, the Experiments surface displays the real error.
 - The Experiments surface keeps events received on the live channel when it loads the run's stored event snapshot, merging by sequence number.
 
