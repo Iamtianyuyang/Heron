@@ -1125,17 +1125,6 @@ validation:
         Path::new("/proc").join(pid.to_string()).exists()
     }
 
-    fn wait_for_pid_gone(pid: u32, label: &str) {
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        while pid_alive(pid) {
-            assert!(
-                std::time::Instant::now() < deadline,
-                "{label} {pid} survived cleanup"
-            );
-            std::thread::sleep(std::time::Duration::from_millis(20));
-        }
-    }
-
     #[test]
     fn failed_launch_reservation_is_not_retried_on_startup() {
         let (plugins, data) = fixture();
@@ -1675,9 +1664,17 @@ validation:
         cancel(&state, &view.id).unwrap();
         let finished = wait_for(&state, &view.id);
         assert_eq!(finished.status, "canceled", "{:?}", finished.error);
+        assert!(
+            finished.error.is_none(),
+            "canceled run reported a cleanup warning: {:?}",
+            finished.error
+        );
         wait_for_worker(&state);
-        wait_for_pid_gone(runner_pid, "runner");
-        wait_for_pid_gone(descendant_pid, "descendant");
+        // Do not poll the recorded PIDs here: Windows reuses PIDs, and under a
+        // parallel suite an unrelated process can take a descendant's PID
+        // before this check runs. The reported outcome, the released cleanup
+        // registration, the heartbeat stability below, and the release marker
+        // prove the processes stopped without assuming PID identity.
         let stopped_runner = fs::read_to_string(run_dir.join("runner-heartbeat")).unwrap();
         let stopped_descendant = fs::read_to_string(run_dir.join("descendant-heartbeat")).unwrap();
         assert_heartbeat_stable(
@@ -1701,11 +1698,9 @@ validation:
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
         println!(
-            "PLUGIN_CLEANUP after run_id={} status={} runner_pid={runner_pid} descendant_pid={descendant_pid} runner_gone={} descendant_gone={} runner_heartbeat_stopped={} descendant_heartbeat_stopped={}",
+            "PLUGIN_CLEANUP after run_id={} status={} runner_pid={runner_pid} descendant_pid={descendant_pid} runner_heartbeat_stopped={} descendant_heartbeat_stopped={}",
             view.id,
             finished.status,
-            !pid_alive(runner_pid),
-            !pid_alive(descendant_pid),
             stopped_runner == fs::read_to_string(run_dir.join("runner-heartbeat")).unwrap(),
             stopped_descendant
                 == fs::read_to_string(run_dir.join("descendant-heartbeat")).unwrap()
