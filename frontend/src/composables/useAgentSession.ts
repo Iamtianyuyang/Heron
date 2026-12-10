@@ -189,6 +189,13 @@ export function useAgentSession(
   });
   let modelRequest = 0;
   let activeRuntimeSettingsRequest = 0;
+  // The read that currently owns settingsLoading. A save can advance
+  // activeRuntimeSettingsRequest without starting another settings read, so
+  // the loading flag follows its own owner instead of the error token.
+  let settingsLoadingRequest = 0;
+  // Set by dispose(). A reply can settle after the owning view unmounted and
+  // its history watcher stopped, so the continuation persists explicitly.
+  let disposed = false;
 
   let nextId = 1;
   // Capture the project at session creation: a project switch swaps workspace
@@ -436,6 +443,7 @@ export function useAgentSession(
 
   async function loadSettings() {
     const request = ++activeRuntimeSettingsRequest;
+    settingsLoadingRequest = request;
     state.settingsLoading = true;
     try {
       const settings = await bridge.getSettings();
@@ -449,9 +457,14 @@ export function useAgentSession(
         });
       }
     } catch (cause) {
+      // A save or a newer load superseded this read; its failure must not
+      // surface over the settings that replaced it.
+      if (request !== activeRuntimeSettingsRequest) return;
       state.error = errorMessage(cause);
     } finally {
-      state.settingsLoading = false;
+      if (settingsLoadingRequest === request) {
+        state.settingsLoading = false;
+      }
     }
   }
 
@@ -628,6 +641,9 @@ export function useAgentSession(
         state.messages.push(messageFromTurn(nextId++, live));
         state.live = null;
         state.connected = !cancelled;
+        if (disposed) {
+          saveHistory();
+        }
       } else {
         state.connected = true;
       }
@@ -641,6 +657,9 @@ export function useAgentSession(
         appendNotice(live, `会话失败：${message}`, true);
         if (live.task) live.task = { kind: "partition", status: "failed" };
         state.messages.push(messageFromTurn(nextId++, live));
+        if (disposed) {
+          saveHistory();
+        }
       }
       state.live = null;
     } finally {
@@ -893,14 +912,18 @@ export function useAgentSession(
     loadCapabilities,
     clearModels,
     dispose() {
+      disposed = true;
       if (state.running) {
         void bridge.cancelAgent().catch(() => undefined);
         const live = state.live;
         if (live && live.blocks.length > 0) {
           appendNotice(live, "项目已关闭，会话被取消。");
           state.messages.push(messageFromTurn(nextId++, live));
+          state.live = null;
         }
-        state.live = null;
+        // With no visible blocks yet, leave the turn to the send continuation:
+        // it merges the final result and persists it below, because the
+        // component's history watcher stops when the view unmounts.
       }
       saveHistory();
     },

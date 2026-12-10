@@ -54,6 +54,14 @@ interface DocEnv extends Env {
 
 const SAFE_PROTOCOL = /^(https?|mailto):/i;
 const SCHEME = /^[a-z][a-z0-9+.-]*:/i;
+// The schemes both renderers may hand to the desktop opener. Protocol-relative
+// URLs are opened as https by externalHref.
+const EXTERNAL_HREF = /^(https?:|mailto:|\/\/)/i;
+
+/** Whether a link may leave the app through the system opener. */
+export function isExternalHref(href: string): boolean {
+  return EXTERNAL_HREF.test(href.trim());
+}
 
 function safeDecode(value: string): string {
   try {
@@ -210,7 +218,7 @@ export function classifyLink(
       missing: false,
     };
   }
-  if (/^(https?:|mailto:|ftp:|\/\/)/i.test(raw)) {
+  if (isExternalHref(raw)) {
     return {
       href,
       kind: "external",

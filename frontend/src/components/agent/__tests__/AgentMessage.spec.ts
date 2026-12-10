@@ -90,6 +90,17 @@ it("ignores a non-external scheme even when an anchor carries one", async () => 
   expect(open).not.toHaveBeenCalled();
 });
 
+it("ignores an ftp anchor like the document renderer does", async () => {
+  const { wrapper, open } = mountMessage("plain text");
+  // Both renderers share isExternalHref; ftp: is not an openable scheme.
+  wrapper.get(".agent-markdown").element.innerHTML =
+    '<a href="ftp://example.com/data">data</a>';
+  const event = clickAnchor(wrapper.get(".agent-markdown a").element);
+  await flushPromises();
+  expect(event.defaultPrevented).toBe(true);
+  expect(open).not.toHaveBeenCalled();
+});
+
 it("reports a failed open and clears the notice after a successful open", async () => {
   let fail = true;
   const { wrapper } = mountMessage("[docs](https://example.com/a)", () =>

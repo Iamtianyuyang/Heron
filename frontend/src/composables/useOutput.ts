@@ -572,10 +572,18 @@ export function createOutputStore(
 
 const stores = new Map<string, OutputStore>();
 
+function outputStoreKey(projectRoot: string): string {
+  const normalized = (projectRoot || ":unbound").replace(/\\/g, "/");
+  // Windows paths are case-insensitive, so two case variants of the same
+  // directory must reach one store. A drive-letter path identifies Windows;
+  // POSIX paths stay case-sensitive.
+  return /^[a-z]:\//i.test(normalized) ? normalized.toLowerCase() : normalized;
+}
+
 export function getOutputStore(projectRoot: string, projectName = ""): OutputStore {
   // Producers may pass a native Windows path while the workspace uses another
   // form; normalize the registry key so both reach the same project store.
-  const key = (projectRoot || ":unbound").replace(/\\/g, "/");
+  const key = outputStoreKey(projectRoot);
   let store = stores.get(key);
   if (!store) {
     store = createOutputStore(projectRoot, projectName);
