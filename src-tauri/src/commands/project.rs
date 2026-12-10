@@ -94,6 +94,30 @@ pub fn open_at(state: &AppState, root: &Path) -> Result<ProjectView, String> {
     Ok(view)
 }
 
+/// Open a root that the IPC caller supplied only when the app already knows it
+/// from the recent-project list.
+///
+/// `open_project_at` takes an absolute path from the WebView, so without this
+/// check any directory containing a `project.yaml` could be opened and then
+/// read through the project commands. The dialog-based commands (`open_project`,
+/// `import_project`, `create_project`) remain the way to open a new root.
+/// Both sides are canonicalized, so a case or separator variant of a recent
+/// root is accepted on platforms whose path handling normalizes it.
+pub fn open_recent_at(state: &AppState, root: &Path) -> Result<ProjectView, String> {
+    let canonical = root
+        .canonicalize()
+        .map_err(|_| format!("项目目录不可用: {}", root.display()))?;
+    let known = state.recent_projects().into_iter().any(|entry| {
+        Path::new(&entry.root)
+            .canonicalize()
+            .is_ok_and(|known| known == canonical)
+    });
+    if !known {
+        return Err("只能打开最近项目列表中的项目".to_string());
+    }
+    open_at(state, &canonical)
+}
+
 pub fn create_at(state: &AppState, parent: &Path, name: &str) -> Result<ProjectView, String> {
     let name = name.trim();
     if name.is_empty() {
@@ -933,6 +957,53 @@ mod tests {
                 .unwrap()
                 .available
         );
+    }
+
+    #[test]
+    fn opens_only_roots_that_are_in_the_recent_list() {
+        let temp = tempfile::tempdir().unwrap();
+        let project = temp.path().join("demo");
+        write_project(&project);
+        let other = temp.path().join("other");
+        write_project(&other);
+        let state = open_state(temp.path());
+        open_at(&state, &project).unwrap();
+
+        // The recent root opens again.
+        let view = open_recent_at(&state, &project).unwrap();
+        assert_eq!(view.name, "Demo Project");
+
+        // A trailing separator is a path variant that canonicalization
+        // normalizes.
+        let trailing = PathBuf::from(format!(
+            "{}{}",
+            project.display(),
+            std::path::MAIN_SEPARATOR
+        ));
+        assert!(open_recent_at(&state, &trailing).is_ok());
+
+        // A different valid project that the app has never opened is refused,
+        // and the current project stays open.
+        let error = open_recent_at(&state, &other).unwrap_err();
+        assert!(error.contains("最近项目"), "{error}");
+        assert_eq!(
+            state.project_root().unwrap(),
+            project.canonicalize().unwrap()
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn accepts_a_case_variant_of_a_recent_root() {
+        let temp = tempfile::tempdir().unwrap();
+        let project = temp.path().join("CaseDemo");
+        write_project(&project);
+        let state = open_state(temp.path());
+        open_at(&state, &project).unwrap();
+        let upper = PathBuf::from(project.display().to_string().to_uppercase());
+        assert_ne!(upper, project.canonicalize().unwrap());
+        let view = open_recent_at(&state, &upper).unwrap();
+        assert_eq!(view.name, "Demo Project");
     }
 
     #[test]

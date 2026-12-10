@@ -42,6 +42,9 @@ References: [Cargo](https://github.com/rust-lang/cargo) and [Rust API Guidelines
 - Read a project's Git metadata through libgit2 (`heron_store::project_git_state`) rather than spawning `git` in the project directory. Repository configuration such as `core.fsmonitor` can execute a program when `git status` runs.
 - Never slice a `String` at an arbitrary byte count. When keeping a byte-bounded tail, move the start to `is_char_boundary`; when reading only a file tail, seek and read a bounded window instead of loading the whole file. Lossy UTF-8 decoding expands each invalid byte to a 3-byte replacement character, so re-check the decoded length and trim again before returning a byte-bounded payload.
 - Never interpolate an external name (dependency, plugin field, or command argument) into interpreter or shell source. Pass it as a separate argument and validate it at the manifest boundary.
+- Parse untrusted YAML (`plugin.yaml`, `theory/links.yaml`, `project.yaml`, `experiments/experiment.yaml`) only after `heron_domain::yaml_guard` has rejected anchors and aliases. The guard walks the parser event stream of the same parser over the same bytes, so the check cannot disagree with the parse about line breaks, a byte-order mark, or a flow-context `:` the way a hand-written lexical scan can. Alias expansion multiplies work by more than the file size, so the byte cap alone does not bound parsing.
+- `is_safe_relative` rejects absolute and escaping paths. Windows-ambiguous names (`CON`, `...`, a `:` stream, trailing dots or spaces) are contained by canonicalize plus `starts_with` at every current consumer; rejecting them inside the helper is deferred hardening, so a new consumer must keep the containment check.
+- Bound a file read by the read itself (`take(cap + 1)` through one open handle), not by a preceding metadata check; a file can grow or be a symlink to an endless source between the two opens.
 
 ## Go
 

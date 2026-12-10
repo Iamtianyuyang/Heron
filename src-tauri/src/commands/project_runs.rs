@@ -419,7 +419,20 @@ fn spawn_worker(
             data_dir,
             confirmed: false,
         };
-        let _guard = gate.lock().expect("run gate poisoned");
+        let (_guard, poisoned) = crate::state::lock_run_gate(&gate);
+        if poisoned {
+            // A previous worker panicked while holding the gate. No process
+            // was launched here, so the failed status and a confirmed cleanup
+            // release this run's marker instead of locking the project.
+            let _ = db.finish(
+                &worker_run,
+                "failed",
+                None,
+                Some("cannot start run: the run gate is poisoned by a previous run, restart the application"),
+            );
+            cleanup.confirmed = true;
+            return;
+        }
         if cancel.load(Ordering::Relaxed) {
             let _ = db.finish(&worker_run, "canceled", None, None);
             cleanup.confirmed = true;
@@ -624,12 +637,7 @@ pub fn artifact(state: &AppState, run_id: &str, name: &str) -> Result<String, St
         return Err("artifact exceeds the 20 MiB inline limit".to_string());
     }
     let bytes = fs::read(&path).map_err(|error| error.to_string())?;
-    let mime = match path.extension().and_then(|value| value.to_str()) {
-        Some("png") => "image/png",
-        Some("gif") => "image/gif",
-        Some("json") => "application/json",
-        _ => "application/octet-stream",
-    };
+    let mime = crate::commands::runs::artifact_mime(&path);
     Ok(format!(
         "data:{mime};base64,{}",
         base64::engine::general_purpose::STANDARD.encode(bytes)
@@ -862,6 +870,47 @@ validation:
         assert!(
             !Path::new(&finished.run_dir).join("run.json").exists(),
             "canceled queued runner was started"
+        );
+    }
+
+    #[test]
+    fn a_poisoned_gate_fails_the_project_run_and_releases_the_marker() {
+        let (projects, data) = fixture();
+        let state = make_state(&projects, &data);
+        let root = projects.path().join("project").canonicalize().unwrap();
+        state.open_project(root.clone(), "Project").unwrap();
+        let poisoned = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _guard = state.gate.lock().unwrap();
+            panic!("poison the run gate");
+        }));
+        assert!(poisoned.is_err());
+
+        let run = start(&state, BTreeMap::new(), None).unwrap();
+        let finished = wait(&state, &run.id);
+        assert_eq!(finished.status, "failed");
+        assert!(
+            finished
+                .error
+                .as_deref()
+                .is_some_and(|error| error.contains("run gate is poisoned")),
+            "{:?}",
+            finished.error
+        );
+        assert!(
+            !Path::new(&finished.run_dir).join("run.json").exists(),
+            "a run rejected by the poisoned gate must not start the runner"
+        );
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while pending_marker(data.path(), &root).exists() {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the failed run kept the project marker"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(25));
+        }
+        assert!(
+            state.project_run.lock().unwrap().is_none(),
+            "the failed run kept the project active"
         );
     }
 

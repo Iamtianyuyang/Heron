@@ -174,6 +174,60 @@ def main():
                 for block in message.get("params", {}).get("prompt", [])
                 if block.get("type") == "text"
             )
+            if "repeat edit one path" in prompt:
+                for new_text in (
+                    "# first streaming edit\nVALUE = 1\n",
+                    "# final streaming edit\nVALUE = 2\n",
+                ):
+                    send({
+                        "jsonrpc": "2.0",
+                        "method": "session/update",
+                        "params": {
+                            "sessionId": session_id,
+                            "update": {
+                                "sessionUpdate": "tool_call",
+                                "toolCallId": "tool-edit-repeat",
+                                "title": "Edit repeated.py",
+                                "kind": "edit",
+                                "status": "in_progress",
+                                "content": [{
+                                    "type": "diff",
+                                    "path": "src/repeated.py",
+                                    "oldText": None,
+                                    "newText": new_text,
+                                }],
+                            },
+                        },
+                    })
+                send({"jsonrpc": "2.0", "id": request_id, "result": {"stopReason": "end_turn"}})
+                continue
+            if "two edits one path" in prompt:
+                for tool_call_id, new_text in (
+                    ("tool-edit-one", "# first edit\nVALUE = 1\n"),
+                    ("tool-edit-two", "# second edit\nVALUE = 2\n"),
+                ):
+                    send({
+                        "jsonrpc": "2.0",
+                        "method": "session/update",
+                        "params": {
+                            "sessionId": session_id,
+                            "update": {
+                                "sessionUpdate": "tool_call",
+                                "toolCallId": tool_call_id,
+                                "title": "Edit shared.py",
+                                "kind": "edit",
+                                "status": "in_progress",
+                                "content": [{
+                                    "type": "diff",
+                                    "path": "src/shared.py",
+                                    "oldText": None,
+                                    "newText": new_text,
+                                }],
+                            },
+                        },
+                    })
+                send({"jsonrpc": "2.0", "id": request_id, "result": {"stopReason": "end_turn"}})
+                continue
             if "create file absolute" in prompt:
                 send({
                     "jsonrpc": "2.0",

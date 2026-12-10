@@ -9,7 +9,7 @@ pub mod settings;
 
 use crate::commands::agent::{
     AgentAcpView, AgentCatalogView, AgentConfigSelectionView, AgentEvent, AgentModelView,
-    AgentProbeView, AgentRunView, AgentRuntimeSettingsView, AgentRuntimeView, LocalAgentView,
+    AgentProbeView, AgentRuntimeSettingsView, AgentRuntimeView, LocalAgentView,
 };
 use crate::commands::error::{CommandError, CommandResult};
 use crate::commands::plugins::{PluginDetail, PluginList, SourceFile, SymbolIndex};
@@ -461,7 +461,7 @@ pub fn open_project_at(
     state: tauri::State<'_, AppState>,
     root: String,
 ) -> CommandResult<ProjectView> {
-    cmd(project::open_at(&state, std::path::Path::new(&root)))
+    cmd(project::open_recent_at(&state, std::path::Path::new(&root)))
 }
 
 #[tauri::command]
@@ -490,6 +490,10 @@ pub async fn import_project(
     Ok(Some(project::import_at(&state, &root)?))
 }
 
+/// Development-only command used by the E2E harness. It mutates an arbitrary
+/// folder by creating `project.yaml`, so release builds do not compile or
+/// register it.
+#[cfg(debug_assertions)]
 #[tauri::command]
 #[specta::specta]
 pub fn import_project_at(
@@ -526,6 +530,9 @@ pub async fn create_project(
     Ok(Some(project::create_at(&state, &parent, &name)?))
 }
 
+/// Development-only command. It creates a project skeleton under any folder,
+/// so release builds do not compile or register it.
+#[cfg(debug_assertions)]
 #[tauri::command]
 #[specta::specta]
 pub fn create_project_at(
@@ -583,14 +590,6 @@ pub fn open_external_url(url: String) -> CommandResult<()> {
     spawned
         .map(|_| ())
         .map_err(|error| CommandError::from(error.to_string()))
-}
-
-#[tauri::command]
-#[specta::specta]
-pub fn export_alignment_at(path: String, contents: String) -> CommandResult<String> {
-    let destination = std::path::PathBuf::from(path);
-    project::write_export(&destination, &contents).map_err(CommandError::from)?;
-    Ok(destination.display().to_string())
 }
 
 #[tauri::command]
@@ -816,16 +815,6 @@ pub async fn probe_agent(
     model: Option<String>,
 ) -> CommandResult<AgentProbeView> {
     Ok(agent::probe(&state, runtime, program, args, model).await)
-}
-
-#[tauri::command]
-#[specta::specta]
-pub fn run_agent(
-    state: tauri::State<'_, AppState>,
-    plugin_id: Option<String>,
-    prompt: String,
-) -> CommandResult<AgentRunView> {
-    cmd(agent::run(&state, plugin_id.as_deref(), &prompt))
 }
 
 #[tauri::command]

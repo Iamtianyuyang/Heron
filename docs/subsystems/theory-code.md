@@ -76,7 +76,9 @@ validation instead of being repaired.
   Chinese warning that names the file and field, and the remaining readable
   records still load. Regions in a parent cycle and descendants of invalid,
   missing, or cyclic parents are skipped along with dependent links and evidence.
-  Unparseable YAML or an unsupported schema can still fail the whole load.
+  Parent-chain validation memoizes resolved chains, so a long region hierarchy
+  stays linear. Unparseable YAML, a YAML anchor or alias, or an unsupported
+  schema can still fail the whole load.
   The reader reports retained and skipped record counts and opens diagnostics on
   demand. A failed reread shows only the read error and `重新读取`, not the prior
   summary or warning list as current state; a successful reread restores them.
@@ -728,14 +730,17 @@ native save dialog with a default name of `<document>·对齐摘要.md` and a
 Markdown filter. The chosen path is written atomically (temporary file plus
 rename, at most 5 MiB) and reported as `已导出对齐摘要：<path>`; cancelling
 reports `已取消导出。`. The write path lives in
-[`write_export`](../../src-tauri/src/commands/project.rs) and is also exposed as
-`export_alignment_at` for tests and future scripted exports.
+[`write_export`](../../src-tauri/src/commands/project.rs) and is reached only
+through that dialog; the path-taking `export_alignment_at` IPC command was
+removed because it let the WebView write outside any dialog choice.
 
 Verified in the real window: 导出摘要 opened a Save File dialog showing
 `ddpm·对齐摘要.md` and the Markdown filter; Enter wrote a 2505-byte file
 beginning `# 对齐摘要：theory/ddpm.md` and the drawer reported the path.
-`export_alignment_at` wrote the same content to a temporary path, and a missing
-directory was rejected. Escape cancelled the dialog with `已取消导出。`.
+Escape cancelled the dialog with `已取消导出。`. The unit test
+`writes_alignment_exports_and_rejects_missing_dirs`
+([`project.rs`](../../src-tauri/src/commands/project.rs)) covers a missing
+directory and the size cap.
 
 ## File format
 

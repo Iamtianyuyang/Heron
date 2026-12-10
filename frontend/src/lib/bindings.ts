@@ -35,12 +35,20 @@ export const commands = {
 	openProject: (options?: InvokeOptions) => __TAURI_INVOKE<ProjectView_Serialize | null>("open_project", undefined, options),
 	openProjectAt: (root: string, options?: InvokeOptions) => __TAURI_INVOKE<ProjectView_Serialize>("open_project_at", { root }, options),
 	importProject: (options?: InvokeOptions) => __TAURI_INVOKE<ProjectView_Serialize | null>("import_project", undefined, options),
+	/**
+	 *  Development-only command used by the E2E harness. It mutates an arbitrary
+	 *  folder by creating `project.yaml`, so release builds do not compile or
+	 *  register it.
+	 */
 	importProjectAt: (root: string, options?: InvokeOptions) => __TAURI_INVOKE<ProjectView_Serialize>("import_project_at", { root }, options),
 	createProject: (name: string, options?: InvokeOptions) => __TAURI_INVOKE<ProjectView_Serialize | null>("create_project", { name }, options),
+	/**
+	 *  Development-only command. It creates a project skeleton under any folder,
+	 *  so release builds do not compile or register it.
+	 */
 	createProjectAt: (parent: string, name: string, options?: InvokeOptions) => __TAURI_INVOKE<ProjectView_Serialize>("create_project_at", { parent, name }, options),
 	copyText: (text: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("copy_text", { text }, options),
 	exportAlignment: (defaultName: string, contents: string, options?: InvokeOptions) => __TAURI_INVOKE<string | null>("export_alignment", { defaultName, contents }, options),
-	exportAlignmentAt: (path: string, contents: string, options?: InvokeOptions) => __TAURI_INVOKE<string>("export_alignment_at", { path, contents }, options),
 	openExternalUrl: (url: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("open_external_url", { url }, options),
 	searchProject: (query: string, limit: number | null, options?: InvokeOptions) => __TAURI_INVOKE<SearchHit[]>("search_project", { query, limit }, options),
 	openExampleProject: (options?: InvokeOptions) => __TAURI_INVOKE<ProjectView_Serialize>("open_example_project", undefined, options),
@@ -58,7 +66,6 @@ export const commands = {
 	getAgentSettings: (runtime: string, options?: InvokeOptions) => __TAURI_INVOKE<AgentRuntimeSettingsView_Serialize>("get_agent_settings", { runtime }, options),
 	updateAgentSettings: (runtime: string, program: string | null, args: string[], model: string | null, reasoning: string | null, config: AgentConfigSelectionView[], options?: InvokeOptions) => __TAURI_INVOKE<AgentRuntimeSettingsView_Serialize>("update_agent_settings", { runtime, program, args, model, reasoning, config }, options),
 	probeAgent: (runtime: string, program: string | null, args: string[], model: string | null, options?: InvokeOptions) => __TAURI_INVOKE<AgentProbeView_Serialize>("probe_agent", { runtime, program, args, model }, options),
-	runAgent: (pluginId: string | null, prompt: string, options?: InvokeOptions) => __TAURI_INVOKE<AgentRunView_Serialize>("run_agent", { pluginId, prompt }, options),
 	runAgentAcp: (pluginId: string | null, prompt: string, onEvent: Channel<AgentEvent>, options?: InvokeOptions) => __TAURI_INVOKE<AgentAcpView_Serialize>("run_agent_acp", { pluginId, prompt, onEvent }, options),
 	runProjectAgentAcp: (prompt: string, onEvent: Channel<AgentEvent>, options?: InvokeOptions) => __TAURI_INVOKE<AgentAcpView_Serialize>("run_project_agent_acp", { prompt, onEvent }, options),
 	runProjectAgent: (prompt: string, onEvent: Channel<AgentEvent>, options?: InvokeOptions) => __TAURI_INVOKE<AgentAcpView_Serialize>("run_project_agent", { prompt, onEvent }, options),
@@ -235,22 +242,6 @@ export type AgentReasoningView_Serialize = {
 	values: AgentReasoningValueView[],
 	default: string | null,
 	detail: string,
-};
-
-export type AgentRunView = AgentRunView_Serialize | AgentRunView_Deserialize;
-
-export type AgentRunView_Deserialize = {
-	exit_code?: number | null,
-	stdout: string,
-	stderr: string,
-	timed_out: boolean,
-};
-
-export type AgentRunView_Serialize = {
-	exit_code: number | null,
-	stdout: string,
-	stderr: string,
-	timed_out: boolean,
 };
 
 export type AgentRuntimeSettingsView = AgentRuntimeSettingsView_Serialize | AgentRuntimeSettingsView_Deserialize;

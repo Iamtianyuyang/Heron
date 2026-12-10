@@ -8,6 +8,11 @@ serde.workspace = true
 serde_json.workspace = true
 serde_norway = "0.9"
 specta = { version = "=2.0.0-rc.28", features = ["derive"] }
+# The parser behind `serde_norway`; `yaml_guard` walks its events so the scan
+# and the parse read the same bytes with the same parser. The compatible range
+# lets cargo resolve one shared copy with `serde_norway`, which requires
+# `^0.2.13`, so the guard cannot end up on a different parser build.
+unsafe-libyaml-norway = "0.2.15"
 
 [dev-dependencies]
 tempfile = "3"

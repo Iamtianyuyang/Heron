@@ -7,6 +7,8 @@ pub mod paths;
 pub mod project;
 pub mod protocol;
 
+pub mod yaml_guard;
+
 pub use discovery::{discover_plugins, DiscoveredPlugin, DiscoveryReport, PluginLoadError};
 pub use experiment::{project_manifest_id, ProjectExperimentManifest, EXPERIMENT_PATH};
 pub use links::{
@@ -15,7 +17,8 @@ pub use links::{
 };
 pub use manifest::{
     CheckOp, CheckSpec, OutputSpec, PluginManifest, Runner, Science, ValidationIssue,
-    ValidationSpec, DEFAULT_TIMEOUT_SECONDS, SUPPORTED_SCHEMA_VERSION,
+    ValidationSpec, DEFAULT_TIMEOUT_SECONDS, MAX_PLUGIN_ID_CHARS, MAX_TIMEOUT_SECONDS,
+    SUPPORTED_SCHEMA_VERSION,
 };
 pub use parameters::{BooleanSpec, EnumSpec, FileSpec, NumericSpec, ParameterSpec, StringSpec};
 pub use paths::is_safe_relative;

@@ -50,9 +50,7 @@ export interface WorkspaceApi {
   openDialog(): Promise<void>;
   openRecent(root: string): Promise<void>;
   createProject(name: string): Promise<void>;
-  createProjectAt(parent: string, name: string): Promise<void>;
   importProject(): Promise<void>;
-  importProjectAt(root: string): Promise<void>;
   closeProject(): Promise<void>;
   refresh(options?: { throwOnError?: boolean }): Promise<void>;
   selectCode(path: string): void;
@@ -460,19 +458,6 @@ export function useWorkspace(bridge: Bridge): WorkspaceApi {
     }
   }
 
-  async function createProjectAt(parent: string, name: string) {
-    beginTransition();
-    state.error = null;
-    try {
-      await enterProject(await bridge.createProjectAt(parent, name));
-      await loadRecent();
-    } catch (cause) {
-      state.error = errorMessage(cause);
-    } finally {
-      endTransition();
-    }
-  }
-
   async function importProject() {
     beginTransition();
     state.error = null;
@@ -482,19 +467,6 @@ export function useWorkspace(bridge: Bridge): WorkspaceApi {
         await enterProject(project);
         await loadRecent();
       }
-    } catch (cause) {
-      state.error = errorMessage(cause);
-    } finally {
-      endTransition();
-    }
-  }
-
-  async function importProjectAt(root: string) {
-    beginTransition();
-    state.error = null;
-    try {
-      await enterProject(await bridge.importProjectAt(root));
-      await loadRecent();
     } catch (cause) {
       state.error = errorMessage(cause);
     } finally {
@@ -675,9 +647,7 @@ export function useWorkspace(bridge: Bridge): WorkspaceApi {
     openDialog,
     openRecent,
     createProject,
-    createProjectAt,
     importProject,
-    importProjectAt,
     closeProject,
     refresh,
     selectCode,
