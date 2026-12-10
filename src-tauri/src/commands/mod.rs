@@ -26,6 +26,8 @@ use crate::memory::{MemoryObservationView, MemoryStatusView};
 use crate::state::AppState;
 use heron_domain::LinksFile;
 use std::collections::BTreeMap;
+use std::fs;
+use std::path::Path;
 
 fn cmd<T>(result: Result<T, String>) -> CommandResult<T> {
     result.map_err(CommandError::from)
@@ -666,7 +668,20 @@ pub fn close_project(state: tauri::State<'_, AppState>) -> CommandResult<()> {
 #[tauri::command]
 #[specta::specta]
 pub fn get_project_tree(state: tauri::State<'_, AppState>) -> CommandResult<ProjectTree> {
+    let isolated = std::env::var("HERON_E2E_ISOLATED").as_deref() == Ok("1");
+    if take_project_tree_fault(&state.data_dir, cfg!(feature = "e2e-faults"), isolated) {
+        return cmd(Err("E2E injected project-tree failure".to_string()));
+    }
     cmd(project::tree(&state))
+}
+
+const TREE_FAULT_MARKER: &str = "e2e-fail-get-project-tree-once";
+
+pub(crate) fn take_project_tree_fault(data_dir: &Path, enabled: bool, isolated: bool) -> bool {
+    if !enabled || !isolated {
+        return false;
+    }
+    fs::remove_file(data_dir.join(TREE_FAULT_MARKER)).is_ok()
 }
 
 #[tauri::command]
@@ -1005,12 +1020,26 @@ pub fn read_plugin_source(
 
 #[cfg(test)]
 mod project_root_tests {
-    use super::ensure_same_project;
+    use super::{ensure_same_project, take_project_tree_fault};
+    use std::fs;
 
     #[test]
     fn accepts_display_root_for_a_canonical_windows_project() {
         let root = std::path::Path::new(r"\\?\C:\projects\demo");
         assert!(ensure_same_project(root, r"C:\projects\demo").is_ok());
         assert!(ensure_same_project(root, r"C:\projects\other").is_err());
+    }
+
+    #[test]
+    fn tree_fault_requires_feature_isolation_and_a_consumable_marker() {
+        let temp = tempfile::tempdir().unwrap();
+        let marker = temp.path().join("e2e-fail-get-project-tree-once");
+        assert!(!take_project_tree_fault(temp.path(), false, true));
+        assert!(!take_project_tree_fault(temp.path(), true, false));
+        assert!(!take_project_tree_fault(temp.path(), true, true));
+        fs::write(&marker, "once").unwrap();
+        assert!(take_project_tree_fault(temp.path(), true, true));
+        assert!(!marker.exists());
+        assert!(!take_project_tree_fault(temp.path(), true, true));
     }
 }

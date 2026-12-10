@@ -43,7 +43,10 @@ export default async function run({ page, setViewport, shot }) {
   await write.getByText("新增文件", { exact: true }).waitFor();
   await write.locator(".agent-tool-diff .monaco-editor").getByText(before, { exact: true }).first().waitFor();
   const preview = await write.locator(".agent-tool-diff .diff-viewer").boundingBox();
-  assert.ok(preview && preview.height < 190, `new-file preview is compact: ${preview?.height}`);
+  assert.ok(preview && preview.height <= 90, `new-file preview is compact: ${preview?.height}`);
+  const editor = write.locator(".agent-tool-diff .monaco-editor");
+  await editor.locator(".diff-added-line").first().waitFor();
+  await editor.locator(".diff-added-gutter").first().waitFor();
   const shots = process.env.HERON_E2E_SHOTS;
   if (shots) {
     for (const [width, height] of [[1440, 900], [960, 640]]) {

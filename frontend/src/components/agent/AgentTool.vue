@@ -516,6 +516,10 @@ watch(
   min-height: 140px;
 }
 
+.agent-tool-diff :deep(.diff-viewer.is-added-only) {
+  min-height: 0;
+}
+
 .agent-tool-loading {
   margin: 0;
   padding: 12px 8px;

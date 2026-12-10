@@ -16,6 +16,7 @@ let originalModel: monaco.editor.ITextModel | null = null;
 let modifiedModel: monaco.editor.ITextModel | null = null;
 let renderedAddedOnly: boolean | null = null;
 let decorationIds: string[] = [];
+let decorationCollection: monaco.editor.IEditorDecorationsCollection | null = null;
 
 const editorOptions = {
   theme: "heron-light",
@@ -49,6 +50,8 @@ function languageFor(path: string): string {
 }
 
 function disposeEditors() {
+  decorationCollection?.clear();
+  decorationCollection = null;
   diffEditor?.dispose();
   plainEditor?.dispose();
   diffEditor = null;
@@ -72,7 +75,7 @@ function decorateAddedLines() {
   ).Range;
   if (!Range || typeof plainEditor.deltaDecorations !== "function") return;
   const lines = plainEditor.getModel()?.getLineCount() ?? 1;
-  decorationIds = plainEditor.deltaDecorations(decorationIds, [
+  const decorations = [
     {
       range: new Range(1, 1, lines, 1),
       options: {
@@ -81,7 +84,13 @@ function decorateAddedLines() {
         linesDecorationsClassName: "diff-added-gutter",
       },
     },
-  ]);
+  ];
+  if (typeof plainEditor.createDecorationsCollection === "function") {
+    decorationCollection?.clear();
+    decorationCollection = plainEditor.createDecorationsCollection(decorations);
+    return;
+  }
+  decorationIds = plainEditor.deltaDecorations(decorationIds, decorations);
 }
 
 function destroyDiff() {
@@ -128,7 +137,8 @@ function applyContent() {
   const addedOnly = props.newFile === true || props.original === "";
   if (renderedAddedOnly !== addedOnly) {
     disposeEditors();
-  }  const language = languageFor(props.path);
+  }
+  const language = languageFor(props.path);
   monaco.editor.setModelLanguage(originalModel, language);
   monaco.editor.setModelLanguage(modifiedModel, language);
   if (originalModel.getValue() !== props.original) {
