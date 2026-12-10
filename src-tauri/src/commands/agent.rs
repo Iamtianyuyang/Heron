@@ -1243,6 +1243,10 @@ print(f"echo:{prompt}")
             "src/a.py"
         );
         assert_eq!(
+            normalize_project_change_path(Path::new(r"C:\work\proj\"), r"C:\work\proj\src\a.py"),
+            "src/a.py"
+        );
+        assert_eq!(
             normalize_project_change_path(root, r"c:\WORK\PROJ\src\a.py"),
             "src/a.py"
         );

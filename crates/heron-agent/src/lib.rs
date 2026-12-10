@@ -1124,6 +1124,7 @@ mod tests {
         Diff, NewSessionResponse, SessionConfigSelectOption, ToolCall, ToolCallContent,
         ToolCallUpdate, ToolCallUpdateFields,
     };
+    use std::io::BufRead;
     use std::io::Read;
     use std::path::Path;
 
@@ -1281,6 +1282,53 @@ mod tests {
         );
     }
 
+    /// A reader that hands out one queued chunk per fill, so a test can place
+    /// a fill boundary exactly where a terminator may be split.
+    struct ChunkedReader {
+        chunks: std::collections::VecDeque<Vec<u8>>,
+        current: Vec<u8>,
+        position: usize,
+    }
+
+    impl ChunkedReader {
+        fn new(chunks: &[&[u8]]) -> Self {
+            Self {
+                chunks: chunks.iter().map(|chunk| chunk.to_vec()).collect(),
+                current: Vec::new(),
+                position: 0,
+            }
+        }
+    }
+
+    impl Read for ChunkedReader {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            let available = self.fill_buf()?;
+            let take = available.len().min(buf.len());
+            buf[..take].copy_from_slice(&available[..take]);
+            self.consume(take);
+            Ok(take)
+        }
+    }
+
+    impl std::io::BufRead for ChunkedReader {
+        fn fill_buf(&mut self) -> std::io::Result<&[u8]> {
+            while self.position >= self.current.len() {
+                match self.chunks.pop_front() {
+                    Some(chunk) => {
+                        self.current = chunk;
+                        self.position = 0;
+                    }
+                    None => return Ok(&[]),
+                }
+            }
+            Ok(&self.current[self.position..])
+        }
+
+        fn consume(&mut self, amount: usize) {
+            self.position += amount;
+        }
+    }
+
     #[test]
     fn event_line_reads_short_lines() {
         let mut reader = std::io::Cursor::new(b"hello\nworld\n".to_vec());
@@ -1324,6 +1372,68 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn event_line_keeps_a_pending_cr_until_the_next_fill_decides() {
+        // The `\r` may arrive in its own fill after a line already at the
+        // limit; it stays pending so an `\n` in the next fill completes the
+        // CRLF terminator instead of counting against the bound.
+        for chunks in [
+            &[&b"abcd"[..], &b"\r"[..], &b"\nnext\n"[..]][..],
+            &[&b"abcd"[..], &b"\r\n"[..], &b"next\n"[..]][..],
+            &[&b"abcd\r"[..], &b"\nnext\n"[..]][..],
+        ] {
+            let mut reader = ChunkedReader::new(chunks);
+            let EventLine::Line(line) = read_event_line(&mut reader, 4) else {
+                panic!("expected a complete LIMIT-byte line for {chunks:?}");
+            };
+            assert_eq!(line, b"abcd", "unexpected content for {chunks:?}");
+            let EventLine::Line(line) = read_event_line(&mut reader, 4) else {
+                panic!("expected the following line for {chunks:?}");
+            };
+            assert_eq!(line, b"next", "unexpected following line for {chunks:?}");
+            assert!(matches!(read_event_line(&mut reader, 4), EventLine::Eof));
+        }
+
+        // When the next fill does not begin with `\n`, the pending `\r` was
+        // content and the line is over the limit.
+        let mut reader = ChunkedReader::new(&[&b"abcd"[..], &b"\r"[..], &b"x\n"[..]]);
+        assert!(matches!(
+            read_event_line(&mut reader, 4),
+            EventLine::Oversized
+        ));
+    }
+
+    #[test]
+    fn event_line_keeps_a_lone_cr_as_content() {
+        // A `\r` that never gets its `\n` is content: it is retained at EOF
+        // and it makes a line at the limit oversized instead of terminating.
+        let mut at_eof = std::io::Cursor::new(b"abc\r".to_vec());
+        let EventLine::Line(line) = read_event_line(&mut at_eof, 4) else {
+            panic!("expected an unterminated line with its trailing CR");
+        };
+        assert_eq!(line, b"abc\r");
+
+        let mut over = std::io::Cursor::new(b"abcd\r".to_vec());
+        assert!(matches!(
+            read_event_line(&mut over, 4),
+            EventLine::Oversized
+        ));
+    }
+
+    #[test]
+    fn event_line_reports_a_lone_cr_over_the_eight_mib_limit_without_growing() {
+        // The real limit still fires when the only byte past it is a `\r`
+        // with no following `\n`; the reader stops after that pending byte.
+        let mut source = vec![b'A'; EVENT_LINE_LIMIT];
+        source.push(b'\r');
+        let mut reader = std::io::Cursor::new(source);
+        assert!(matches!(
+            read_event_line(&mut reader, EVENT_LINE_LIMIT),
+            EventLine::Oversized
+        ));
+        assert_eq!(reader.position() as usize, EVENT_LINE_LIMIT + 1);
     }
 
     #[test]
