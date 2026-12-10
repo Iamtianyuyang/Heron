@@ -72,9 +72,7 @@ jobs:
       - run: cargo test --workspace
 
       - name: Install cargo-audit
-        uses: taiki-e/install-action@ddbdb3c12fbe943b2930a6348dda5ca57d70454f # v2
-        with:
-          tool: cargo-audit
+        run: cargo install cargo-audit --locked --version 0.23.0
 
       - name: Rust advisory audit
         run: cargo audit --file Cargo.lock
