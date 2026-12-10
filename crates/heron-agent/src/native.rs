@@ -1,5 +1,5 @@
 use std::collections::{HashMap, HashSet};
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -79,13 +79,47 @@ fn run_blocking(
     let reader_events = on_event.clone();
     let runtime = request.runtime;
     let stream = runtime.def().stream;
+    let runtime_name = runtime.def().name;
+    let reader_failed = Arc::new(AtomicBool::new(false));
+    let reader_failed_flag = reader_failed.clone();
     let stdout = child
         .take_stdout()
         .ok_or_else(|| SessionFailure::unconfirmed("无法读取 Agent 标准输出"))?;
     let reader = thread::spawn(move || {
-        let reader = BufReader::new(stdout);
-        for line in reader.lines() {
-            let Ok(line) = line else {
+        let mut reader = BufReader::new(stdout);
+        loop {
+            let bytes = match crate::read_event_line(&mut reader, crate::EVENT_LINE_LIMIT) {
+                crate::EventLine::Line(line) => line,
+                crate::EventLine::Eof => break,
+                crate::EventLine::Oversized => {
+                    stop_reader(
+                        &reader_state,
+                        &reader_events,
+                        &reader_failed_flag,
+                        runtime_name,
+                        "事件行超过上限",
+                    );
+                    break;
+                }
+                crate::EventLine::Failed(error) => {
+                    stop_reader(
+                        &reader_state,
+                        &reader_events,
+                        &reader_failed_flag,
+                        runtime_name,
+                        &format!("读取失败: {error}"),
+                    );
+                    break;
+                }
+            };
+            let Ok(line) = String::from_utf8(bytes) else {
+                stop_reader(
+                    &reader_state,
+                    &reader_events,
+                    &reader_failed_flag,
+                    runtime_name,
+                    "事件行不是有效的 UTF-8",
+                );
                 break;
             };
             if line.trim().is_empty() {
@@ -113,6 +147,11 @@ fn run_blocking(
     let (exit_code, cleanup_error) = loop {
         if cancel.load(Ordering::Relaxed) {
             cancelled = true;
+            break (None, child.terminate().err());
+        }
+        if reader_failed.load(Ordering::Acquire) {
+            // The reader stopped at an oversized or unreadable line; end the
+            // session now instead of waiting for the timeout.
             break (None, child.terminate().err());
         }
         if let Some(status) = child
@@ -194,6 +233,24 @@ fn run_blocking(
         }));
     }
     Ok(outcome(state))
+}
+
+/// Stop the stdout event reader with one visible notice and signal the main
+/// loop so the child is terminated instead of waiting for the timeout.
+fn stop_reader(
+    state: &Arc<Mutex<CodexState>>,
+    on_event: &EventCallback,
+    failed: &AtomicBool,
+    runtime: &str,
+    detail: &str,
+) {
+    let notice = crate::event_line_notice(runtime, crate::EVENT_LINE_LIMIT, detail);
+    on_event("notice", &notice);
+    if let Ok(mut state) = state.lock() {
+        state.notices.push(notice.clone());
+        state.failure.get_or_insert(notice);
+    }
+    failed.store(true, Ordering::Release);
 }
 
 pub(crate) fn codex_plan(request: &SessionRequest) -> Result<LaunchPlan, String> {

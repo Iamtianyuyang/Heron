@@ -95,10 +95,12 @@ pub fn read_stream_tail(mut reader: impl std::io::Read, limit: usize) -> String 
 /// Read `reader` to end, returning its complete contents while they fit
 /// within `limit` bytes. An oversized stream is still drained, but its bytes
 /// are not kept; the result is an error naming the limit instead of a
-/// truncated document.
+/// truncated document. A read failure returns an error instead of a partial
+/// document.
 pub fn read_stream_data(mut reader: impl std::io::Read, limit: usize) -> Result<Vec<u8>, String> {
     let mut data = Vec::new();
     let mut exceeded = false;
+    let mut failure = None;
     let mut chunk = [0u8; 8 * 1024];
     loop {
         match reader.read(&mut chunk) {
@@ -113,14 +115,100 @@ pub fn read_stream_data(mut reader: impl std::io::Read, limit: usize) -> Result<
                 }
             }
             Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
-            Err(_) => break,
+            Err(error) => {
+                failure = Some(error);
+                break;
+            }
         }
+    }
+    if let Some(error) = failure {
+        return Err(format!("读取输出失败: {error}"));
     }
     if exceeded {
         Err(format!("输出超过 {limit} 字节的数据上限"))
     } else {
         Ok(data)
     }
+}
+
+/// Maximum bytes kept for one Agent stdout event line, excluding the line
+/// terminator. A longer line ends that reader with a visible notice instead
+/// of buffering the whole line without bound.
+pub const EVENT_LINE_LIMIT: usize = 8 * 1024 * 1024;
+
+/// Outcome of reading one bounded stdout event line.
+#[derive(Debug)]
+pub enum EventLine {
+    /// One complete line, without its `\n` or `\r\n` terminator.
+    Line(Vec<u8>),
+    /// The stream ended cleanly before the next line began.
+    Eof,
+    /// The next line is longer than the limit. The reader must stop; the
+    /// stream is not resynchronized to any following line.
+    Oversized,
+    /// The stream returned an error.
+    Failed(std::io::Error),
+}
+
+/// Read one line with a hard bound on buffered content. Normal input matches
+/// `BufRead::lines`: the terminator is stripped, a blank line yields an empty
+/// line, and an unterminated final line is returned at EOF. At most `limit`
+/// content bytes plus the terminator are kept, so an endless line cannot grow
+/// memory; it yields [`EventLine::Oversized`] instead.
+pub fn read_event_line(reader: &mut impl std::io::BufRead, limit: usize) -> EventLine {
+    let mut line = Vec::new();
+    loop {
+        let available = match reader.fill_buf() {
+            Ok(available) => available,
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(error) => return EventLine::Failed(error),
+        };
+        if available.is_empty() {
+            return if line.is_empty() {
+                EventLine::Eof
+            } else {
+                EventLine::Line(strip_line_ending(line))
+            };
+        }
+        if let Some(index) = available.iter().position(|byte| *byte == b'\n') {
+            if line.len() + index > limit {
+                return EventLine::Oversized;
+            }
+            line.reserve_exact(index + 1);
+            line.extend_from_slice(&available[..=index]);
+            reader.consume(index + 1);
+            return EventLine::Line(strip_line_ending(line));
+        }
+        let room = limit - line.len();
+        if room == 0 {
+            return EventLine::Oversized;
+        }
+        let take = available.len().min(room);
+        line.reserve_exact(take);
+        line.extend_from_slice(&available[..take]);
+        let continued = take < available.len();
+        reader.consume(take);
+        if continued {
+            return EventLine::Oversized;
+        }
+    }
+}
+
+fn strip_line_ending(mut line: Vec<u8>) -> Vec<u8> {
+    if line.last() == Some(&b'\n') {
+        line.pop();
+        if line.last() == Some(&b'\r') {
+            line.pop();
+        }
+    }
+    line
+}
+
+/// The one notice emitted when a stdout event reader stops on an oversized or
+/// unreadable line. It names the runtime and the line limit so the cause is
+/// visible in the session transcript.
+pub fn event_line_notice(runtime: &str, limit: usize, detail: &str) -> String {
+    format!("{runtime} 事件读取已停止（单行上限 {limit} 字节）：{detail}")
 }
 
 #[derive(Debug, Clone)]
@@ -1124,6 +1212,116 @@ mod tests {
             "an oversized stream must still drain to EOF"
         );
         assert!(error.contains("1000"), "unexpected error: {error}");
+    }
+
+    struct FailingReader {
+        reads: usize,
+    }
+
+    impl Read for FailingReader {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            self.reads += 1;
+            if self.reads == 1 {
+                buf[..3].copy_from_slice(b"abc");
+                Ok(3)
+            } else {
+                Err(std::io::Error::other("fixture read failure"))
+            }
+        }
+    }
+
+    #[test]
+    fn data_capture_reports_a_read_failure_instead_of_a_partial_document() {
+        let error = read_stream_data(FailingReader { reads: 0 }, 1_000_000).unwrap_err();
+        assert!(
+            error.contains("读取输出失败") && error.contains("fixture read failure"),
+            "unexpected error: {error}"
+        );
+    }
+
+    #[test]
+    fn event_line_reads_short_lines() {
+        let mut reader = std::io::Cursor::new(b"hello\nworld\n".to_vec());
+        assert!(
+            matches!(read_event_line(&mut reader, 16), EventLine::Line(line) if line == b"hello")
+        );
+        assert!(
+            matches!(read_event_line(&mut reader, 16), EventLine::Line(line) if line == b"world")
+        );
+        assert!(matches!(read_event_line(&mut reader, 16), EventLine::Eof));
+    }
+
+    #[test]
+    fn event_line_accepts_a_line_exactly_at_the_limit() {
+        let mut reader = std::io::Cursor::new(b"abcd\nnext\n".to_vec());
+        assert!(
+            matches!(read_event_line(&mut reader, 4), EventLine::Line(line) if line == b"abcd")
+        );
+        assert!(
+            matches!(read_event_line(&mut reader, 4), EventLine::Line(line) if line == b"next")
+        );
+    }
+
+    #[test]
+    fn event_line_rejects_a_line_over_the_limit_without_a_newline() {
+        let mut reader = std::io::Cursor::new(b"abcde".to_vec());
+        assert!(matches!(
+            read_event_line(&mut reader, 4),
+            EventLine::Oversized
+        ));
+    }
+
+    #[test]
+    fn event_line_stops_an_endless_line_at_the_limit() {
+        // An infinite stream proves the helper stops at the bound instead of
+        // waiting for a line terminator that never arrives.
+        let mut reader = std::io::BufReader::new(std::io::repeat(b'A'));
+        assert!(matches!(
+            read_event_line(&mut reader, 1_024),
+            EventLine::Oversized
+        ));
+    }
+
+    #[test]
+    fn event_line_keeps_multibyte_characters_whole_across_chunks() {
+        let mut source = Vec::new();
+        source.extend_from_slice("中文".as_bytes());
+        source.push(b'\n');
+        // A two-byte buffer splits every 3-byte character across fills.
+        let mut reader = std::io::BufReader::with_capacity(2, std::io::Cursor::new(source));
+        let EventLine::Line(line) = read_event_line(&mut reader, 6) else {
+            panic!("expected a complete line");
+        };
+        assert_eq!(String::from_utf8(line).unwrap(), "中文");
+    }
+
+    #[test]
+    fn an_oversized_line_ends_the_reader_before_the_next_line() {
+        // Chosen policy: an oversized line stops the reader; later lines are
+        // not resynchronized or delivered.
+        fn collect(reader: &mut impl std::io::BufRead, limit: usize) -> (Vec<String>, bool) {
+            let mut lines = Vec::new();
+            loop {
+                match read_event_line(reader, limit) {
+                    EventLine::Line(line) => lines.push(String::from_utf8(line).unwrap()),
+                    EventLine::Eof => return (lines, false),
+                    EventLine::Oversized => return (lines, true),
+                    EventLine::Failed(error) => panic!("unexpected read failure: {error}"),
+                }
+            }
+        }
+        let mut reader = std::io::Cursor::new(b"12345\nok\n".to_vec());
+        let (lines, stopped) = collect(&mut reader, 4);
+        assert!(stopped);
+        assert!(
+            lines.is_empty(),
+            "the valid line after an oversized line must not be delivered: {lines:?}"
+        );
+        // The same stream under the limit delivers both lines.
+        let mut reader = std::io::Cursor::new(b"12345\nok\n".to_vec());
+        let (lines, stopped) = collect(&mut reader, 5);
+        assert!(!stopped);
+        assert_eq!(lines, vec!["12345".to_string(), "ok".to_string()]);
     }
 
     fn wait_for_pid(path: &Path) -> u32 {

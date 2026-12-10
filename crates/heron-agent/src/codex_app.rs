@@ -1,5 +1,5 @@
 use std::collections::{HashMap, HashSet};
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{BufReader, Read, Write};
 use std::process::{ChildStdin, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
@@ -266,9 +266,28 @@ fn read_loop(
     on_event: EventCallback,
     done: Sender<()>,
 ) {
-    let reader = BufReader::new(stdout);
-    for line in reader.lines() {
-        let Ok(line) = line else {
+    let mut reader = BufReader::new(stdout);
+    loop {
+        let bytes = match crate::read_event_line(&mut reader, crate::EVENT_LINE_LIMIT) {
+            crate::EventLine::Line(line) => line,
+            crate::EventLine::Eof => break,
+            crate::EventLine::Oversized => {
+                fail_reader(&pending, &state, &on_event, &done, "事件行超过上限");
+                break;
+            }
+            crate::EventLine::Failed(error) => {
+                fail_reader(
+                    &pending,
+                    &state,
+                    &on_event,
+                    &done,
+                    &format!("读取失败: {error}"),
+                );
+                break;
+            }
+        };
+        let Ok(line) = String::from_utf8(bytes) else {
+            fail_reader(&pending, &state, &on_event, &done, "事件行不是有效的 UTF-8");
             break;
         };
         if line.trim().is_empty() {
@@ -308,6 +327,31 @@ fn read_loop(
             &done,
         );
     }
+}
+
+/// Stop the reader with one visible notice. In-flight RPC requests receive
+/// the notice as their response and the done channel is woken, so the session
+/// reports the failure and terminates the child instead of waiting for a
+/// response or turn completion that cannot arrive.
+fn fail_reader(
+    pending: &Pending,
+    state: &Arc<Mutex<AppServerState>>,
+    on_event: &EventCallback,
+    done: &Sender<()>,
+    detail: &str,
+) {
+    let notice = crate::event_line_notice("Codex app-server", crate::EVENT_LINE_LIMIT, detail);
+    on_event("notice", &notice);
+    if let Ok(mut state) = state.lock() {
+        state.notices.push(notice.clone());
+        state.failure.get_or_insert(notice.clone());
+    }
+    if let Ok(mut pending) = pending.lock() {
+        for (_, sender) in pending.drain() {
+            let _ = sender.send(Err(notice.clone()));
+        }
+    }
+    let _ = done.send(());
 }
 
 fn handle_notification(
@@ -665,5 +709,72 @@ mod tests {
         );
         assert!(state.lock().unwrap().notices.is_empty());
         assert!(events.lock().unwrap().is_empty());
+    }
+
+    /// Generates `remaining` bytes without allocating them, then serves the
+    /// tail. Used to exercise the real event-line bound in a unit test.
+    struct OversizedThenTail {
+        remaining: usize,
+        tail: std::io::Cursor<Vec<u8>>,
+    }
+
+    impl Read for OversizedThenTail {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            if self.remaining > 0 {
+                let take = buf.len().min(self.remaining);
+                buf[..take].fill(b'A');
+                self.remaining -= take;
+                return Ok(take);
+            }
+            self.tail.read(buf)
+        }
+    }
+
+    #[test]
+    fn read_loop_stops_at_an_oversized_line_and_reports_the_limit() {
+        let tail = std::io::Cursor::new(
+            b"\n{\"method\":\"turn/completed\",\"params\":{\"turn\":{\"status\":\"completed\"}}}\n"
+                .to_vec(),
+        );
+        let source = OversizedThenTail {
+            remaining: crate::EVENT_LINE_LIMIT + 1,
+            tail,
+        };
+        let state = Arc::new(Mutex::new(AppServerState::default()));
+        let events = Arc::new(Mutex::new(Vec::<String>::new()));
+        let sink = events.clone();
+        let callback: EventCallback = Arc::new(move |kind, value| {
+            sink.lock().unwrap().push(format!("{kind}:{value}"));
+        });
+        let (done, receiver) = mpsc::channel();
+        let pending: Pending = Arc::new(Mutex::new(HashMap::new()));
+        let (request_tx, request_rx) = mpsc::channel();
+        pending.lock().unwrap().insert(7, request_tx);
+        read_loop(source, pending, state.clone(), callback, done);
+        assert!(
+            receiver.try_recv().is_ok(),
+            "the oversized line must wake the session"
+        );
+        let limit = crate::EVENT_LINE_LIMIT.to_string();
+        let response = request_rx
+            .recv_timeout(Duration::from_secs(1))
+            .expect("an in-flight RPC request must be woken");
+        assert!(response.unwrap_err().contains(&limit));
+        let state = state.lock().unwrap();
+        assert_eq!(
+            state.stop_reason, None,
+            "the valid line after the oversized line must not be processed"
+        );
+        assert!(state
+            .failure
+            .as_deref()
+            .unwrap_or_default()
+            .contains(&limit));
+        assert!(state.notices.iter().any(|notice| notice.contains(&limit)));
+        assert!(events
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|event| event.starts_with("notice:") && event.contains(&limit)));
     }
 }
