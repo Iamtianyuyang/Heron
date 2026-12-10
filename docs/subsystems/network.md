@@ -35,6 +35,7 @@ Search the Skills and MCP markets and manage a local skill library through a Go 
 - `mcp.search` queries the MCP registry.
 - `library.list` reads the local library record.
 - `library.installSkill` installs a GitHub skill at a full 40-character commit.
+- A request line is limited to 1 MiB of content. An over-limit line gets one `invalid request: line exceeds 1048576 bytes` response and the sidecar keeps serving later lines instead of exiting.
 
 ## Library state
 
@@ -42,7 +43,7 @@ Search the Skills and MCP markets and manage a local skill library through a Go 
 - A skill directory is the SHA-256 of repository, skill path, and commit joined by NUL bytes, so each repository/path/commit combination is separate.
 - Installation fetches a GitHub archive at the requested commit, validates the repository and safe skill path, checks traversal and entry types, enforces archive limits (64 MiB compressed response, 128 MiB decompressed stream, 32 MiB selected files, 10,000 entries), stages extraction, and renames it into place.
 - A duplicate installation returns the existing record. If saving the library record fails, the installed directory is moved back to staging; a failed rollback reports the remaining directory.
-- `library.json` is written to a temporary file and renamed into place.
+- `library.json` is written to a temporary file and renamed into place. It is read through a 4 MiB cap; an over-limit record fails with a `library state is too large` error instead of being allocated whole.
 
 ## Failure behavior
 
