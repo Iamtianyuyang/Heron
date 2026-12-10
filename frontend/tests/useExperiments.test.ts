@@ -539,13 +539,13 @@ test("ignores stale detail responses after switching run", async () => {
   api.dispose();
 });
 
-test("prunes a completed run buffer once its persisted events load", async () => {
+test("prunes a completed selected run only after its stored snapshot loads", async () => {
   const workspace = fakeWorkspace("C:/project-a");
   const runA = run("running", "A");
   const runB = run("succeeded", "B");
   let emitA: ((event: { seq: number; ts: number | null; type: string; progress: number | null; message: string | null }) => void) | null = null;
   let completed = false;
-  let aEvents = [{ seq: 0, ts: 1, type: "progress" as const, progress: 1, message: "persisted-A" }];
+  let aEvents = [{ seq: 0, ts: 1, type: "progress" as const, progress: 0.5, message: "live-only-A" }];
   const start = deferred<ExperimentRun>();
   const adapter = fakeAdapter({
     listRuns: async () => [runB],
@@ -558,12 +558,12 @@ test("prunes a completed run buffer once its persisted events load", async () =>
   await settle();
   const submitting = api.submit();
   await settle();
-  emitA?.({ seq: 4, ts: 2, type: "progress", progress: 0.5, message: "live-only-A" });
+  emitA?.({ seq: 0, ts: 2, type: "progress", progress: 0.5, message: "live-only-A" });
   start.resolve(runA);
   await submitting;
   completed = true;
   await waitFor(() => api.state.run?.id === "A" && api.state.run.status === "succeeded" && !api.state.detailLoading);
-  assert.deepEqual(api.state.events.map((event) => event.message), ["persisted-A", "live-only-A"]);
+  assert.deepEqual(api.state.events.map((event) => event.message), ["live-only-A"]);
 
   await api.selectRun(runB);
   aEvents = [];
@@ -603,18 +603,20 @@ test("publishes the merged event list so a retry keeps buffered live events in t
   api.dispose();
 });
 
-test("prunes a terminal run buffer even while another run is selected", async () => {
+
+test("prunes an unselected terminal run only after its stored snapshot loads", async () => {
   const workspace = fakeWorkspace("C:/project-a");
   const runA = run("running", "A");
   const runB = run("succeeded", "B");
   let emitA: ((event: { seq: number; ts: number | null; type: string; progress: number | null; message: string | null }) => void) | null = null;
   let completed = false;
+  let aEvents = [{ seq: 9, ts: 3, type: "progress" as const, progress: 0.9, message: "live-only-unselected-A" }];
   const start = deferred<ExperimentRun>();
   const adapter = fakeAdapter({
     listRuns: async () => [runB],
     startRun: ({ onEvent }) => { emitA = onEvent; return start.promise; },
     getRun: async () => run(completed ? "succeeded" : "running", "A"),
-    getEvents: async () => [],
+    getEvents: async (runId) => runId === "A" ? aEvents : [],
   });
   const api = useExperiments(workspace, adapter, { pollIntervalMs: 5 });
   api.start();
@@ -628,6 +630,110 @@ test("prunes a terminal run buffer even while another run is selected", async ()
   completed = true;
   await waitFor(() => api.state.runs.find((item) => item.id === "A")?.status === "succeeded");
   await api.selectRun(run("succeeded", "A"));
+  assert.deepEqual(api.state.events.map((event) => event.message), ["live-only-unselected-A"]);
+  await api.selectRun(runB);
+  aEvents = [];
+  await api.selectRun(run("succeeded", "A"));
   assert.deepEqual(api.state.events, []);
+  api.dispose();
+});
+
+test("keeps the live buffer when the terminal stored-events read fails", async () => {
+  const workspace = fakeWorkspace("C:/project-a");
+  const runA = run("running", "A");
+  const runB = run("succeeded", "B");
+  let emitA: ((event: { seq: number; ts: number | null; type: string; progress: number | null; message: string | null }) => void) | null = null;
+  let completed = false;
+  let aEvents = [{ seq: 4, ts: 2, type: "progress" as const, progress: 0.4, message: "live-only-A" }];
+  const start = deferred<ExperimentRun>();
+  const adapter = fakeAdapter({
+    listRuns: async () => [runB],
+    startRun: ({ onEvent }) => { emitA = onEvent; return start.promise; },
+    getRun: async () => run(completed ? "succeeded" : "running", "A"),
+    getEvents: async (runId) => {
+      if (runId !== "A") return [];
+      if (completed && aEvents[0]?.message === "reject") throw new Error("malformed final line");
+      return aEvents;
+    },
+  });
+  const api = useExperiments(workspace, adapter, { pollIntervalMs: 5 });
+  api.start();
+  await settle();
+  const submitting = api.submit();
+  await settle();
+  emitA?.({ seq: 4, ts: 2, type: "progress", progress: 0.4, message: "live-only-A" });
+  start.resolve(runA);
+  await submitting;
+  await api.selectRun(runB);
+  aEvents = [{ seq: 99, ts: 9, type: "progress", progress: 1, message: "reject" }];
+  completed = true;
+  await waitFor(() => api.state.runs.find((item) => item.id === "A")?.status === "succeeded");
+  await delay(20);
+  aEvents = [];
+  await api.selectRun(run("succeeded", "A"));
+  assert.deepEqual(api.state.events.map((event) => event.message), ["live-only-A"]);
+
+  aEvents = [{ seq: 4, ts: 2, type: "progress", progress: 0.4, message: "live-only-A" }];
+  await api.retryDetails();
+  assert.deepEqual(api.state.events.map((event) => event.message), ["live-only-A"]);
+  await api.selectRun(runB);
+  aEvents = [];
+  await api.selectRun(run("succeeded", "A"));
+  assert.deepEqual(api.state.events, []);
+  api.dispose();
+});
+
+test("ignores late live events after a terminal snapshot read", async () => {
+  const workspace = fakeWorkspace("C:/project-a");
+  const runA = run("running", "A");
+  const runB = run("succeeded", "B");
+  let emitA: ((event: { seq: number; ts: number | null; type: string; progress: number | null; message: string | null }) => void) | null = null;
+  let completed = false;
+  let aEvents = [{ seq: 0, ts: 1, type: "progress" as const, progress: 1, message: "snapshot-A" }];
+  const start = deferred<ExperimentRun>();
+  const adapter = fakeAdapter({
+    listRuns: async () => [runB],
+    startRun: ({ onEvent }) => { emitA = onEvent; return start.promise; },
+    getRun: async () => run(completed ? "succeeded" : "running", "A"),
+    getEvents: async (runId) => runId === "A" ? aEvents : [],
+  });
+  const api = useExperiments(workspace, adapter, { pollIntervalMs: 5 });
+  api.start();
+  await settle();
+  const submitting = api.submit();
+  await settle();
+  start.resolve(runA);
+  await submitting;
+  completed = true;
+  await waitFor(() => api.state.run?.id === "A" && api.state.run.status === "succeeded" && !api.state.detailLoading);
+  emitA?.({ seq: 7, ts: 7, type: "progress", progress: 1, message: "late-only" });
+  emitA?.({ seq: 0, ts: 1, type: "progress", progress: 1, message: "snapshot-A" });
+  assert.deepEqual(api.state.events.map((event) => event.seq), [0, 7]);
+  await api.selectRun(runB);
+  await api.selectRun(run("succeeded", "A"));
+  assert.deepEqual(api.state.events.map((event) => event.seq), [0]);
+  assert.equal(api.state.events.filter((event) => event.seq === 0).length, 1);
+  api.dispose();
+});
+
+test("clears stale feed events when the events read fails", async () => {
+  const workspace = fakeWorkspace("C:/project-a");
+  let fail = false;
+  const adapter = fakeAdapter({
+    listRuns: async () => [run("succeeded", "A")],
+    getEvents: async () => {
+      if (fail) throw new Error("events unavailable");
+      return [{ seq: 0, ts: 1, type: "progress", progress: 1, message: "visible" }];
+    },
+  });
+  const api = useExperiments(workspace, adapter, { pollIntervalMs: 10000 });
+  api.start();
+  await settle();
+  assert.deepEqual(experimentFeed.events.map((event) => event.message), ["visible"]);
+  fail = true;
+  await api.retryDetails();
+  assert.match(api.state.detailErrors.events ?? "", /unavailable/);
+  assert.deepEqual(api.state.events, []);
+  assert.deepEqual(experimentFeed.events, []);
   api.dispose();
 });

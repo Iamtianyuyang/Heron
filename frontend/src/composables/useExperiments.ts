@@ -2,6 +2,7 @@ import { computed, reactive, watch, type ComputedRef } from "vue";
 import type { WorkspaceApi } from "./useWorkspace";
 import {
   appendFeedEvent,
+  clearFeedEvents,
   publishFeedArtifacts,
   publishFeedEvents,
   publishFeedLogs,
@@ -157,6 +158,7 @@ export function useExperiments(
   let liveStartToken = 0;
   let pollRunId: string | null = null;
   const liveEventBuffers = new Map<string, ExperimentEvent[]>();
+  const snapshotComplete = new Set<string>();
   let pollTimer: ReturnType<typeof setTimeout> | undefined;
   let disposed = false;
 
@@ -291,6 +293,7 @@ export function useExperiments(
     detailToken += 1;
     stopPolling();
     liveEventBuffers.clear();
+    snapshotComplete.clear();
     liveStartToken += 1;
     state.projectRoot = root;
     state.tab = "run";
@@ -524,11 +527,13 @@ export function useExperiments(
       );
       publishFeedEvents(state.events);
       if (!isActiveStatus(run.status)) {
+        snapshotComplete.add(runId);
         liveEventBuffers.delete(runId);
       }
     } else {
       errors.events = errorMessage(eventsResult.reason);
       state.events = [];
+      clearFeedEvents();
     }
     if (artifactsResult.status === "fulfilled") {
       state.artifacts = artifactsResult.value;
@@ -581,6 +586,23 @@ export function useExperiments(
     pollRunId = null;
   }
 
+  async function settleTerminalSnapshot(runId: string): Promise<void> {
+    if (!liveEventBuffers.has(runId) || snapshotComplete.has(runId)) {
+      return;
+    }
+    const root = state.projectRoot;
+    try {
+      await adapter.getEvents(runId, 0);
+      if (disposed || root !== state.projectRoot || pollRunId !== runId) {
+        return;
+      }
+      snapshotComplete.add(runId);
+      liveEventBuffers.delete(runId);
+    } catch {
+      // The live buffer is the only complete copy; keep it for a later retry.
+    }
+  }
+
   async function poll(): Promise<void> {
     const runId = pollRunId;
     if (!runId) {
@@ -590,8 +612,12 @@ export function useExperiments(
       state.run?.id === runId
         ? state.run
         : state.runs.find((item) => item.id === runId) ?? null;
-    if (!tracked || !isActiveStatus(tracked.status)) {
-      liveEventBuffers.delete(runId);
+    if (!tracked) {
+      stopPolling();
+      return;
+    }
+    if (!isActiveStatus(tracked.status)) {
+      await settleTerminalSnapshot(runId);
       stopPolling();
       return;
     }
@@ -610,15 +636,14 @@ export function useExperiments(
           publishFeedRun(updated);
         }
         schedulePoll(runId);
-      } else {
+      } else if (state.run?.id === runId) {
         stopPolling();
-        if (state.run?.id === runId) {
-          state.run = updated;
-          publishFeedRun(updated);
-          await loadDetails(updated);
-        } else {
-          liveEventBuffers.delete(runId);
-        }
+        state.run = updated;
+        publishFeedRun(updated);
+        await loadDetails(updated);
+      } else {
+        await settleTerminalSnapshot(runId);
+        stopPolling();
       }
     } catch (cause) {
       if (root === state.projectRoot && pollRunId === runId) {
@@ -667,12 +692,14 @@ export function useExperiments(
   }
 
   function appendLiveEvent(runId: string, event: ExperimentEvent): void {
-    const buffer = liveEventBuffers.get(runId) ?? [];
-    if (buffer.some((existing) => existing.seq === event.seq)) {
-      return;
+    if (!snapshotComplete.has(runId)) {
+      const buffer = liveEventBuffers.get(runId) ?? [];
+      if (buffer.some((existing) => existing.seq === event.seq)) {
+        return;
+      }
+      const next = [...buffer, event].sort((left, right) => left.seq - right.seq);
+      liveEventBuffers.set(runId, next);
     }
-    const next = [...buffer, event].sort((left, right) => left.seq - right.seq);
-    liveEventBuffers.set(runId, next);
     if (state.run?.id !== runId) {
       return;
     }
@@ -695,6 +722,7 @@ export function useExperiments(
     detailToken += 1;
     stopPolling();
     liveEventBuffers.clear();
+    snapshotComplete.clear();
     liveStartToken += 1;
   }
 

@@ -74,12 +74,14 @@ export default async function run({ page, setViewport, shot }) {
   const detail = view.locator(".exp-run-detail");
   const setSeed = async (value) => view.getByLabel("seed").fill(String(value));
   const waitRun = async (seed) => {
+    const previous = (await rows.count()) ? (await rows.first().locator(".exp-history-id").innerText()).trim() : "";
     await setSeed(seed);
     await runButton.click();
-    await page.waitForFunction((text) => [...document.querySelectorAll(".exp-history-id")].some((item) => item.textContent?.includes(text)), `seed=${seed}`, { timeout: 1000 }).catch(() => {});
-    await rows.first().waitFor({ timeout: 30000 });
-    const id = (await rows.first().locator(".exp-history-id").innerText()).trim();
-    return id;
+    await page.waitForFunction((oldId) => {
+      const first = document.querySelector(".exp-history-id")?.textContent?.trim() ?? "";
+      return first !== "" && first !== oldId;
+    }, previous, { timeout: 30000 });
+    return (await rows.first().locator(".exp-history-id").innerText()).trim();
   };
 
   // B: fast historical run.
@@ -88,7 +90,8 @@ export default async function run({ page, setViewport, shot }) {
     const row = [...document.querySelectorAll(".exp-history-row")].find((item) => item.textContent?.includes(id));
     return row && !row.textContent?.includes("运行中");
   }, bId, { timeout: 120000 });
-  await detail.getByText("complete seed=1", { exact: false }).waitFor({ timeout: 30000 }).catch(() => {});
+  await detail.getByText("complete seed=1", { exact: false }).waitFor({ timeout: 30000 });
+  assert.match(await detail.innerText(), new RegExp(bId));
 
   // A: long live run; select B while A emits events.
   await setSeed(2);
@@ -96,8 +99,10 @@ export default async function run({ page, setViewport, shot }) {
   await page.waitForFunction(() => [...document.querySelectorAll(".exp-history-row")].some((row) => row.textContent?.includes("运行中")), null, { timeout: 30000 });
   const aId = (await rows.first().locator(".exp-history-id").innerText()).trim();
   await rows.filter({ hasText: bId }).click();
-  await view.getByText("运行 ID " + bId, { exact: false }).waitFor({ timeout: 30000 }).catch(() => {});
-  await page.waitForTimeout(1000);
+  await page.waitForFunction(({ id }) => {
+    const body = document.querySelector(".exp-run-detail")?.innerText ?? "";
+    return body.includes(id) && body.includes("complete seed=1");
+  }, { id: bId }, { timeout: 30000 });
   assert.equal((await detail.innerText()).includes("seed=2"), false, "B detail has no A events while A runs");
   await page.waitForFunction((id) => {
     const row = [...document.querySelectorAll(".exp-history-row")].find((item) => item.textContent?.includes(id));
@@ -162,8 +167,20 @@ export default async function run({ page, setViewport, shot }) {
   await rows.filter({ hasText: failId }).click();
   await detail.getByText("stdout 读取失败", { exact: false }).waitFor({ timeout: 30000 });
   await shot(`${shots}/experiment-detail-failure-960.png`);
+  await rows.filter({ hasText: emptyId }).click();
+  await detail.getByText("没有登记指标", { exact: false }).waitFor({ timeout: 30000 });
+  await detail.getByText("没有登记产物", { exact: false }).waitFor({ timeout: 30000 });
+  await detail.getByText("stdout / stderr", { exact: true }).click();
+  await detail.getByText("没有读取到日志", { exact: false }).waitFor({ timeout: 30000 });
+  await shot(`${shots}/experiment-empty-960.png`);
   await rows.filter({ hasText: bId }).click();
+  await page.waitForFunction(({ id }) => (document.querySelector(".exp-run-detail")?.innerText ?? "").includes(id), { id: bId }, { timeout: 30000 });
+  assert.equal((await detail.innerText()).includes("seed=2"), false);
   await shot(`${shots}/experiment-crosstalk-b-960.png`);
+  await rows.filter({ hasText: aId }).click();
+  await detail.getByText("A-extra seed=2 20", { exact: false }).waitFor({ timeout: 30000 });
+  assert.equal((await detail.innerText()).includes("complete seed=2"), true);
+  await shot(`${shots}/experiment-crosstalk-a-960.png`);
 
   writeFileSync(path.join(shots, "experiment-runs.json"), JSON.stringify({
     run_sha: process.env.HERON_E2E_COMMIT ?? null,
@@ -178,6 +195,8 @@ export default async function run({ page, setViewport, shot }) {
       emptyStates: true,
       stdoutFailureShowsReason: true,
       detailLoadingSeen: true,
+      bOwnContent: true,
+      checkedAt960: true,
       artifactsStillVisible: true,
       retrySameRun: true,
       selectionConfigDraftUnchanged: true,

@@ -69,6 +69,11 @@ export function appendFeedEvent(event: ExperimentEvent): void {
   state.updatedAt = Date.now();
 }
 
+export function clearFeedEvents(): void {
+  state.events = [];
+  state.updatedAt = Date.now();
+}
+
 export function publishFeedEvents(events: ExperimentEvent[]): void {
   for (const event of events) {
     appendFeedEvent(event);
