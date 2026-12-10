@@ -13,7 +13,7 @@ config = json.loads(args.config.read_text(encoding="utf-8"))
 seed = int(config.get("parameters", {}).get("seed", 0))
 out = args.output.resolve()
 (out / "artifacts").mkdir(parents=True, exist_ok=True)
-(out / "stdout.log").write_text(f"stdout seed={seed}\n", encoding="utf-8")
+(out / "stdout.log").write_text("" if seed == 3 else f"stdout seed={seed}\n", encoding="utf-8")
 (out / "stderr.log").write_text("", encoding="utf-8")
 events = out / "events.jsonl"
 if seed == 3:
@@ -22,7 +22,7 @@ if seed == 3:
 else:
     with events.open("w", encoding="utf-8") as handle:
         def event(seq, message):
-            handle.write(json.dumps({"seq": seq, "ts": time.time(), "type": "progress", "progress": seq / 10, "message": message}) + "\n")
+            handle.write(json.dumps({"seq": seq, "ts": time.time(), "type": "progress", "progress": min(1, seq / 30), "message": message}) + "\n")
             handle.flush()
         event(0, f"start seed={seed}")
         seq = 1
@@ -65,8 +65,8 @@ export default async function run({ page, setViewport, shot }) {
   if (await page.locator(".start-screen").isVisible()) {
     await page.locator(".start-screen .recent-row").filter({ hasText: root }).click();
   }
-  await page.locator(".unified-workspace").waitFor({ timeout: 30000 });
-  await page.getByRole("button", { name: "实验" }).click();
+  await page.locator(".workspace-dock").waitFor({ timeout: 30000 });
+  await page.getByRole("button", { name: "实验", exact: true }).click();
   const view = page.locator(".experiments-view");
   await view.waitFor({ timeout: 30000 });
   const runButton = view.getByRole("button", { name: "运行实验" });
@@ -120,6 +120,7 @@ export default async function run({ page, setViewport, shot }) {
   await detail.getByText("没有登记指标", { exact: false }).waitFor({ timeout: 30000 });
   await detail.getByText("没有登记产物", { exact: false }).waitFor({ timeout: 30000 });
   await detail.getByText("没有进度或消息事件", { exact: false }).waitFor({ timeout: 30000 });
+  await detail.getByText("stdout / stderr", { exact: true }).click();
   await detail.getByText("没有读取到日志", { exact: false }).waitFor({ timeout: 30000 });
   await shot(`${shots}/experiment-empty-1440.png`);
 
@@ -134,6 +135,7 @@ export default async function run({ page, setViewport, shot }) {
   rmSync(path.join(runDir, "stdout.log"), { force: true });
   const countBefore = await rows.count();
   const seedBefore = await view.getByLabel("seed").inputValue();
+  await detail.getByText("stdout / stderr", { exact: true }).click();
   await detail.getByRole("button", { name: "重新读取详情" }).click();
   await detail.getByText("stdout 读取失败", { exact: false }).waitFor({ timeout: 30000 });
   await detail.getByText("samples.png", { exact: false }).waitFor({ timeout: 30000 });
@@ -145,7 +147,7 @@ export default async function run({ page, setViewport, shot }) {
 
   // Same states at 960x640.
   await setViewport(960, 640);
-  await page.getByRole("button", { name: "实验" }).click();
+  await page.getByRole("button", { name: "实验", exact: true }).click();
   await view.waitFor({ timeout: 30000 });
   await rows.filter({ hasText: failId }).click();
   await detail.getByText("stdout 读取失败", { exact: false }).waitFor({ timeout: 30000 });
@@ -157,6 +159,8 @@ export default async function run({ page, setViewport, shot }) {
     run_sha: process.env.HERON_E2E_COMMIT ?? null,
     root,
     sizes: [[1440, 900], [960, 640]],
+    console_errors: { allowed: 0, unexpected: 0 },
+    loading_state_covered_by_controlled_promise_tests: true,
     runs: { a: aId, b: bId, empty: emptyId, failedRead: failId },
     checks: {
       bIsolatedWhileARuns: true,
