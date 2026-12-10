@@ -222,18 +222,31 @@ pub(crate) fn sync_directory(directory: &Path) -> Result<(), String> {
 
 type ScopeStopper<'a> = &'a dyn Fn(&str) -> Result<(), String>;
 
+/// Result of reconciling a pending project-run marker at startup.
+#[derive(Debug)]
+enum MarkerRecovery {
+    /// Cleanup evidence is established and no marker blocks the project.
+    Confirmed,
+    /// The pending marker stays and is the blocker the operator must resolve.
+    /// A reason, when present, is recorded in `recovery-error.log`.
+    Unconfirmed(Option<String>),
+}
+
 /// Recover the process scope named by a pending project-run marker.
 ///
 /// A confirmed stop releases the marker through the normal cleanup-receipt
 /// sequence, so the run can be classified `interrupted` and the project can be
-/// opened again. An unconfirmed stop leaves the marker in place and returns an
-/// error; the caller keeps the run active so the project stays blocked.
+/// opened again. When the stop is not confirmed, the marker stays and blocks
+/// the project; the returned reason is recorded so the operator can find the
+/// unit that has to be resolved. The run row itself is classified
+/// `interrupted` either way: like before scope recovery existed, the marker,
+/// not the row, is the evidence that keeps the project locked.
 fn recover_pending_run_marker(
     data_dir: &Path,
     root: &Path,
     run_id: &str,
     stop_scope: Option<ScopeStopper<'_>>,
-) -> Result<(), String> {
+) -> Result<MarkerRecovery, String> {
     let paths = run_marker_paths(data_dir, root)?;
     let text = match fs::read_to_string(&paths.pending) {
         Ok(text) => text,
@@ -241,7 +254,7 @@ fn recover_pending_run_marker(
             // No marker survived. Recreate one so a later start still has
             // evidence, but do not claim that an earlier process tree is gone.
             mark_project_run(data_dir, root, run_id)?;
-            return Ok(());
+            return Ok(MarkerRecovery::Unconfirmed(None));
         }
         Err(error) => return Err(format!("无法读取运行清理标记: {error}")),
     };
@@ -250,17 +263,24 @@ fn recover_pending_run_marker(
         return Err("运行清理标记不匹配".to_string());
     }
     let Some(stop_scope) = stop_scope else {
-        // This platform has no re-checkable scope identity; keep the existing
-        // fail-closed marker and let the run be interrupted.
-        return Ok(());
+        // This platform has no re-checkable scope identity; the marker stays
+        // as the blocker, exactly as before scope recovery existed.
+        return Ok(MarkerRecovery::Unconfirmed(None));
     };
     let Some(unit) = marker.scope_unit.as_deref() else {
         // A legacy marker has no scope identity. "The derived name is gone"
         // would not prove that an older, differently named unit is gone.
-        return Err("运行清理标记没有进程作用域，无法验证遗留进程已停止".to_string());
+        return Ok(MarkerRecovery::Unconfirmed(Some(
+            "运行清理标记没有进程作用域，无法验证遗留进程已停止".to_string(),
+        )));
     };
-    stop_scope(unit)?;
-    finish_project_run_cleanup(data_dir, root, run_id)
+    if let Err(error) = stop_scope(unit) {
+        return Ok(MarkerRecovery::Unconfirmed(Some(format!(
+            "作用域 {unit} 清理未确认: {error}"
+        ))));
+    }
+    finish_project_run_cleanup(data_dir, root, run_id)?;
+    Ok(MarkerRecovery::Confirmed)
 }
 
 /// Best-effort recovery for plugin runs, which have no pending marker.
@@ -752,7 +772,7 @@ impl AppState {
                 if removed.is_ok() {
                     drop_cleaned_receipt(&data_dir, root);
                 }
-                removed
+                removed.map(|()| MarkerRecovery::Confirmed)
             } else {
                 let stop_scope: Option<ScopeStopper<'_>> = {
                     #[cfg(target_os = "linux")]
@@ -766,16 +786,20 @@ impl AppState {
                 };
                 recover_pending_run_marker(&data_dir, root, &run_id, stop_scope)
             };
-            if let Err(error) = &result {
-                record_recovery_failure(&data_dir, &format!("project run {run_id}: {error}"));
-            }
             match result {
-                Ok(()) => {
+                Ok(outcome) => {
+                    if let MarkerRecovery::Unconfirmed(Some(reason)) = outcome {
+                        record_recovery_failure(
+                            &data_dir,
+                            &format!("project run {run_id}: {reason}"),
+                        );
+                    }
                     if let Err(error) = db.interrupt_project_run(&run_id) {
                         eprintln!("project run {run_id}: 无法标记为 interrupted: {error}");
                     }
                 }
                 Err(error) => {
+                    record_recovery_failure(&data_dir, &format!("project run {run_id}: {error}"));
                     eprintln!(
                         "project run {run_id}: 清理状态无法确认，保留为 running 并阻断该项目: {error}"
                     );
@@ -1743,7 +1767,9 @@ mod tests {
             calls.borrow_mut().push(candidate.to_string());
             Ok(())
         };
-        recover_pending_run_marker(data.path(), root.path(), run_id, Some(&stop)).unwrap();
+        let outcome =
+            recover_pending_run_marker(data.path(), root.path(), run_id, Some(&stop)).unwrap();
+        assert!(matches!(outcome, MarkerRecovery::Confirmed));
         assert_eq!(calls.borrow().len(), 1);
         assert_eq!(calls.borrow()[0], unit);
         let paths = run_marker_paths(data.path(), root.path()).unwrap();
@@ -1765,9 +1791,12 @@ mod tests {
             },
         );
         let stop = |_: &str| Err("systemd unavailable".to_string());
-        let error =
-            recover_pending_run_marker(data.path(), root.path(), run_id, Some(&stop)).unwrap_err();
-        assert!(error.contains("systemd unavailable"), "{error}");
+        let outcome =
+            recover_pending_run_marker(data.path(), root.path(), run_id, Some(&stop)).unwrap();
+        let MarkerRecovery::Unconfirmed(Some(reason)) = outcome else {
+            panic!("an unconfirmed stop must keep the marker and give a reason");
+        };
+        assert!(reason.contains("systemd unavailable"), "{reason}");
         let paths = run_marker_paths(data.path(), root.path()).unwrap();
         assert!(paths.pending.exists());
         assert!(!paths.cleaned.exists());
@@ -1785,9 +1814,12 @@ mod tests {
             calls.borrow_mut().push(candidate.to_string());
             Ok(())
         };
-        let error =
-            recover_pending_run_marker(data.path(), root.path(), "run-a", Some(&stop)).unwrap_err();
-        assert!(error.contains("没有进程作用域"), "{error}");
+        let outcome =
+            recover_pending_run_marker(data.path(), root.path(), "run-a", Some(&stop)).unwrap();
+        let MarkerRecovery::Unconfirmed(Some(reason)) = outcome else {
+            panic!("a legacy marker must keep blocking and give a reason");
+        };
+        assert!(reason.contains("没有进程作用域"), "{reason}");
         assert!(calls.borrow().is_empty());
         assert!(paths.pending.exists());
     }
@@ -1824,7 +1856,9 @@ mod tests {
             calls.borrow_mut().push(candidate.to_string());
             Ok(())
         };
-        recover_pending_run_marker(data.path(), root.path(), "run-a", Some(&stop)).unwrap();
+        let outcome =
+            recover_pending_run_marker(data.path(), root.path(), "run-a", Some(&stop)).unwrap();
+        assert!(matches!(outcome, MarkerRecovery::Unconfirmed(None)));
         assert!(calls.borrow().is_empty());
         let paths = run_marker_paths(data.path(), root.path()).unwrap();
         assert!(paths.pending.exists());
@@ -1843,7 +1877,8 @@ mod tests {
                 scope_unit: Some(heron_exec::scope_unit_for_run("run-a")),
             },
         );
-        recover_pending_run_marker(data.path(), root.path(), "run-a", None).unwrap();
+        let outcome = recover_pending_run_marker(data.path(), root.path(), "run-a", None).unwrap();
+        assert!(matches!(outcome, MarkerRecovery::Unconfirmed(None)));
         assert!(run_marker_paths(data.path(), root.path())
             .unwrap()
             .pending
