@@ -1,6 +1,11 @@
-use std::process::Command;
+use std::process::{Command, Stdio};
+use std::thread;
+use std::time::{Duration, Instant};
 
 use heron_domain::manifest::Runner;
+
+const PYTHON_CHECK_TIMEOUT: Duration = Duration::from_secs(10);
+const PYTHON_OUTPUT_TAIL: usize = 8 * 1024;
 
 use crate::commands::agent::{AgentConfigSelectionView, AgentRuntimeSettingsView};
 use crate::commands::plugins::discover;
@@ -159,15 +164,58 @@ pub fn check_python_env(
 }
 
 fn run_python(python: &std::path::Path, code: &str, args: &[&str]) -> Result<String, String> {
-    let output = Command::new(python)
+    run_python_with_timeout(python, code, args, PYTHON_CHECK_TIMEOUT)
+}
+
+fn run_python_with_timeout(
+    python: &std::path::Path,
+    code: &str,
+    args: &[&str],
+    timeout: Duration,
+) -> Result<String, String> {
+    let mut child = Command::new(python)
         .args(["-c", code])
         .args(args)
-        .output()
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
         .map_err(|error| error.to_string())?;
-    if output.status.success() {
-        Ok(String::from_utf8_lossy(&output.stdout).to_string())
+    // Drain both pipes on their own threads so the child can never block on a
+    // full pipe; only the tail is retained. A reader keeps draining until EOF,
+    // including after the child is killed below.
+    let stdout = child.stdout.take().expect("stdout is piped");
+    let stderr = child.stderr.take().expect("stderr is piped");
+    let stdout_reader =
+        thread::spawn(move || heron_agent::read_stream_tail(stdout, PYTHON_OUTPUT_TAIL));
+    let stderr_reader =
+        thread::spawn(move || heron_agent::read_stream_tail(stderr, PYTHON_OUTPUT_TAIL));
+    let deadline = Instant::now() + timeout;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) if Instant::now() < deadline => thread::sleep(Duration::from_millis(20)),
+            Ok(None) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                let _ = stdout_reader.join();
+                let _ = stderr_reader.join();
+                return Err(format!("Python 环境检查超时（{} 秒）", timeout.as_secs()));
+            }
+            Err(error) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                let _ = stdout_reader.join();
+                let _ = stderr_reader.join();
+                return Err(error.to_string());
+            }
+        }
+    };
+    let stdout_tail = stdout_reader.join().unwrap_or_default();
+    let stderr_tail = stderr_reader.join().unwrap_or_default();
+    if status.success() {
+        Ok(stdout_tail)
     } else {
-        Err(String::from_utf8_lossy(&output.stderr).to_string())
+        Err(stderr_tail)
     }
 }
 
@@ -175,6 +223,7 @@ fn run_python(python: &std::path::Path, code: &str, args: &[&str]) -> Result<Str
 mod tests {
     use super::*;
     use std::path::{Path, PathBuf};
+    use std::time::Instant;
 
     fn python() -> PathBuf {
         let output = Command::new("uv")
@@ -365,6 +414,55 @@ runner:
             .unwrap_err(),
             "plugin `test.demo` is not registered"
         );
+    }
+
+    #[test]
+    fn run_python_times_out() {
+        let started = Instant::now();
+        let error = run_python_with_timeout(
+            &python(),
+            "import time; time.sleep(30)",
+            &[],
+            Duration::from_millis(300),
+        )
+        .unwrap_err();
+        assert!(error.contains("超时"), "unexpected error: {error}");
+        assert!(
+            started.elapsed() < Duration::from_secs(10),
+            "timeout took {:?}",
+            started.elapsed()
+        );
+        // The killed child left nothing behind: a normal invocation still works.
+        let output = run_python(&python(), "print('ok')", &[]).unwrap();
+        assert_eq!(output.trim(), "ok");
+    }
+
+    #[test]
+    fn run_python_keeps_only_an_output_tail() {
+        let output = run_python(
+            &python(),
+            "import sys; sys.stdout.write('x' * 1048576 + 'END')",
+            &[],
+        )
+        .unwrap();
+        assert!(
+            output.len() <= PYTHON_OUTPUT_TAIL,
+            "kept {} bytes",
+            output.len()
+        );
+        assert!(output.ends_with("END"));
+        assert!(std::str::from_utf8(output.as_bytes()).is_ok());
+    }
+
+    #[test]
+    fn run_python_reports_a_nonzero_exit() {
+        let error = run_python(
+            &python(),
+            "import sys; sys.stderr.write('boom'); raise SystemExit(1)",
+            &[],
+        )
+        .unwrap_err();
+        assert!(error.contains("boom"), "unexpected error: {error}");
     }
 
     #[test]
