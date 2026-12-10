@@ -17,6 +17,11 @@ export default async function run({ page, setViewport, shot }) {
   const marker = path.join(dataDir, "e2e-fail-get-project-tree-once");
   const sizes = [[1440, 900], [960, 640]];
   const records = [];
+  const consoleErrors = [];
+  let step = "boot";
+  page.on("console", (message) => {
+    if (message.type() === "error") consoleErrors.push({ step, text: message.text(), location: message.location() });
+  });
 
   async function openWorkspace() {
     await page.waitForFunction(
@@ -81,6 +86,7 @@ export default async function run({ page, setViewport, shot }) {
       await treeFile(name).waitFor({ timeout: 30000 });
     }
 
+    step = "new-file";
     // 1. New-file success.
     const create = await send("create file", "src/agent_created.py");
     await create.getByRole("button", { name: "应用修改" }).click();
@@ -91,6 +97,7 @@ export default async function run({ page, setViewport, shot }) {
     await shot(`${shots}/issue8-acp-new-${width}.png`);
     records.push({ step: "new-file", width, height, bytes: readFileSync(created, "utf8"), tree: true, sourceTab: true });
 
+    step = "conflict";
     // 2. Conflict against the existing target.
     writeFileSync(created, "# manual conflict\n");
     const conflict = await send("create file", "src/agent_created.py");
@@ -101,6 +108,7 @@ export default async function run({ page, setViewport, shot }) {
     await shot(`${shots}/issue8-acp-conflict-${width}.png`);
     records.push({ step: "conflict", width, height, bytes: readFileSync(created, "utf8"), diffVisible: await conflict.locator(".agent-tool-diff").isVisible() });
 
+    step = "refresh-failure";
     // 3. New file + one-shot tree failure, then refresh-only retry.
     writeFileSync(marker, "once\n");
     const faulted = await send("create refresh file", "src/agent_refresh.py");
@@ -116,6 +124,7 @@ export default async function run({ page, setViewport, shot }) {
     const beforeRetry = statSync(refreshed);
     await shot(`${shots}/issue8-acp-refresh-failed-${width}.png`);
 
+    step = "refresh-retry";
     await retry.click();
     await faulted.locator(".agent-tool-change-foot").getByText(/已刷新/).waitFor({ timeout: 30000 });
     await ensureTreeFile("src/agent_refresh.py");
@@ -138,6 +147,7 @@ export default async function run({ page, setViewport, shot }) {
       retryEnabled: true,
     });
 
+    step = "existing-file";
     // 4. Existing-file apply, with the file selected first so the source reload is observable.
     await treeFile("src/numerics.py").click();
     await assertFileTab("src/numerics.py");
@@ -157,6 +167,7 @@ export default async function run({ page, setViewport, shot }) {
     fixture: config.agent_args[0],
     sizes,
     records,
+    consoleErrors,
   }, null, 2));
   console.log("issue8-acp: new file, conflict, refresh failure/retry and existing-file apply passed at both sizes");
 }
