@@ -62,6 +62,7 @@ export default async function run({ page, setViewport, shot }) {
   await params("samples").fill("200");
   await runButton.click();
   await page.waitForFunction(() => (document.querySelector(".exp-run-detail")?.innerText ?? "").includes("已成功"), null, { timeout: 180000 });
+  await page.waitForFunction(() => document.querySelectorAll(".exp-artifact-name").length === 4, null, { timeout: 60000 });
   const artifacts = await view.locator(".exp-artifact-name").allInnerTexts();
   assert.deepEqual(artifacts.sort(), ["loss", "metrics", "samples", "samples_data"]);
   assert.ok(await view.locator(".exp-subsection").filter({ hasText: "指标" }).innerText());
