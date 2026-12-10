@@ -269,3 +269,63 @@ fn terminates_a_descendant_reached_through_the_timeout_path() {
     child.terminate().unwrap();
     assert_process_gone(pid);
 }
+
+#[cfg(windows)]
+const KILL_ON_CLOSE_PID_FILE: &str = "HERON_KILL_ON_CLOSE_PID_FILE";
+
+/// Owner half of the kill-on-close test: creates a job, starts a child in it,
+/// records the child pid, and exits without running any cleanup.
+#[cfg(windows)]
+#[test]
+fn kill_on_close_owner_fixture() {
+    let Some(pid_file) = std::env::var_os(KILL_ON_CLOSE_PID_FILE) else {
+        return;
+    };
+    let mut command = Command::new(std::env::var_os("ComSpec").unwrap_or_else(|| "cmd.exe".into()));
+    command
+        .args(["/d", "/s", "/c", "ping -n 60 127.0.0.1 > NUL"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    let mut child = ContainedChild::spawn(&mut command).expect("contained child");
+    // Prove the contained process was alive before the owner exits; otherwise
+    // "the pid is gone" could pass because the child never started.
+    thread::sleep(Duration::from_millis(300));
+    assert!(
+        child.try_wait().expect("poll contained child").is_none(),
+        "contained child exited before the owner"
+    );
+    std::fs::write(PathBuf::from(pid_file), child.id().to_string()).expect("write child pid");
+    // Skip every destructor: the operating system closes the job handle exactly
+    // as it does after a crash, a panic abort, or a force-kill of Heron.
+    std::process::exit(0);
+}
+
+/// Kill-on-close proof: the job handle belongs to the owner process, so the
+/// kernel must terminate the contained child when that process exits.
+#[cfg(windows)]
+#[test]
+fn kill_on_close_tears_down_the_job_when_the_owner_exits() {
+    let temp = tempfile::tempdir().unwrap();
+    let pid_file = temp.path().join("child.pid");
+    let mut owner = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "kill_on_close_owner_fixture", "--nocapture"])
+        .env(KILL_ON_CLOSE_PID_FILE, &pid_file)
+        .stdin(Stdio::null())
+        .spawn()
+        .expect("spawn owner fixture");
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        if let Some(status) = owner.try_wait().expect("poll owner fixture") {
+            assert!(status.success(), "owner fixture exited with {status}");
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "owner fixture did not exit, so it never released the job handle"
+        );
+        thread::sleep(Duration::from_millis(20));
+    }
+    let pid = descendant_pid(&pid_file);
+    assert_process_gone(pid);
+}

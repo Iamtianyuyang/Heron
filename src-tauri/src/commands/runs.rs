@@ -426,6 +426,7 @@ pub(crate) fn spawn_worker(
         }
         release_launch(&data_dir, &run_id);
         let outcome = heron_exec::execute(RunRequest {
+            run_id: run_id.clone(),
             manifest: &manifest,
             config: RunConfig {
                 schema_version: PROTOCOL_SCHEMA_VERSION.to_string(),

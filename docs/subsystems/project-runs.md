@@ -39,7 +39,7 @@ Turn an experiment declared inside a project into a reproducible run: read `expe
 - `experiments/experiment.yaml` uses `schema_version`, `id`, `name`, `version`, `runner`, `parameters`, `outputs`, and optional `validation`/timeout fields. The manifest is limited to 256 KiB; IDs are lowercase and safe; runner entries and artifact paths must stay inside their allowed roots.
 - A project may have at most one active project run. Starting a second one, switching projects, or closing the project while it is active is refused. Opening the same project again is allowed.
 - `runs` rows carry nullable `project_root` and `experiment_id`; plugin runs leave both null. Project lists are filtered by the canonical project root. Cross-project reads and writes are treated as not found.
-- Startup never resumes a project run. A run that still has a pending marker is kept `running` (or blocked) until cleanup evidence exists; a queued row, missing row, or matching `.cleaned` receipt is resolved. An unresolved project root stays blocked rather than being opened with a possibly live process.
+- Startup never resumes a project run. A run that still has a pending marker is kept `running` (or blocked) until cleanup evidence exists; a queued row, missing row, or matching `.cleaned` receipt is resolved. On Linux, recovery reads the scope unit persisted in the marker, stops it, and verifies that the final unit state is inactive or absent with an empty control group. A confirmed stop is cleanup evidence: the marker is released, the run is marked `interrupted`, and the project can be opened again. An unconfirmed stop keeps the run active, leaves the marker in place, records the reason in `recovery-error.log`, and blocks the project. A marker from an older version has no scope unit, so it cannot be verified and stays blocking. An unresolved project root stays blocked rather than being opened with a possibly live process.
 - Run markers are keyed by a SHA-256 of the stored canonical root string, so recovery from a deleted project root does not require filesystem access. See [Workspace project](project.md) for the marker and recovery procedure.
 - `result.json` is limited to 1 MiB and is rejected at verification when larger; an `events.jsonl` snapshot read is limited to 32 MiB with an 8 MiB single-line bound; inline logs and artifacts are bounded; artifact reads verify size and SHA-256. Exports use a save dialog and never write outside the chosen destination.
 - The frontend does not invent runs or parameters. When the manifest is absent, invalid, or the backend returns a blocker, the Experiments surface displays the real error.
@@ -49,13 +49,13 @@ Turn an experiment declared inside a project into a reproducible run: read `expe
 
 - Missing or invalid `experiment.yaml`, unknown parameters, a parameter without a default, or an escaping runner/artifact path fails before execution.
 - Missing executable, spawn failure, non-zero exit, timeout, cancellation, invalid `result.json`, missing artifact, or hash mismatch produces a failed or canceled run with logs preserved.
-- If process cleanup cannot be confirmed, the run is failed and the project stays blocked; the error names the run and recovery path. Do not delete a marker while its process may still be running.
+- If process cleanup cannot be confirmed, the run is failed and the project stays blocked; the error names the run and recovery path. Do not delete a marker while its process may still be running. The same rule applies at startup: if the persisted Linux scope cannot be stopped and verified, the run stays `running`, the marker stays, and the project stays blocked; `recovery-error.log` names the unit and the failure.
 - Linux requires an accessible `systemctl --user` manager; absence is reported as a launch failure, not as a successful run. Windows uses a Job Object. Neither is a sandbox for processes started outside Heron's containment.
 
 ## Verification
 
 - `cargo test -p heron-domain -p heron-store` covers manifest parsing, path rejection, identity, migration, and project-run queries.
-- `cargo test -p heron-exec` covers fake runners, result/artifact validation, cancellation, timeout, descendant cleanup, the incremental event tail, and the Linux scope lifecycle.
+- `cargo test -p heron-exec` covers fake runners, result/artifact validation, cancellation, timeout, descendant cleanup, the incremental event tail, the Linux scope lifecycle, and persisted-scope recovery.
 - `cargo test -p heron-desktop` covers project ownership, start/validation/artifact behavior, one-active-run, startup recovery, and marker handling.
 - `cargo test --workspace` is the full backend check; use `cargo +1.100.1` because tauri-specta needs Rust 1.100.1.
 - Real Windows and Linux desktop checks use the DDPM example with an external Python environment. The Experiments panel must show a real run ID, terminal status, validation, and artifact path before the feature is accepted.

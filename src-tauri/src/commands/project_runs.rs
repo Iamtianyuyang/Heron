@@ -437,6 +437,7 @@ fn spawn_worker(
             return;
         }
         let outcome = heron_exec::execute(RunRequest {
+            run_id: worker_run.clone(),
             manifest: &manifest,
             config: RunConfig {
                 schema_version: PROTOCOL_SCHEMA_VERSION.to_string(),
@@ -909,6 +910,13 @@ validation:
             .unwrap();
         insert_run(&state, &root, "unconfirmed", true);
         crate::state::mark_project_run(data.path(), &root, "unconfirmed").unwrap();
+        #[cfg(target_os = "linux")]
+        {
+            // No live scope exists in this fixture. Write a legacy marker
+            // without a unit so startup keeps the run blocked rather than
+            // asking the real user manager about a unit that never existed.
+            fs::write(pending_marker(data.path(), &root), "unconfirmed").unwrap();
+        }
         drop(WorkerCleanup {
             registry: state.cancel.clone(),
             active: state.project_run.clone(),

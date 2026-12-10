@@ -14,10 +14,51 @@ use sha2::{Digest, Sha256};
 
 #[cfg(target_os = "linux")]
 mod linux_scope;
+#[cfg(target_os = "linux")]
+mod scope_recovery;
 #[cfg(windows)]
 mod windows_job;
 
+#[cfg(target_os = "linux")]
+pub use scope_recovery::{
+    stop_previous_scope, stop_previous_scope_with_timeout, SCOPE_RECOVERY_TIMEOUT,
+};
+
 const POLL_INTERVAL: Duration = Duration::from_millis(50);
+
+/// Prefix of the transient systemd user scope that holds one Runner.
+pub const SCOPE_UNIT_PREFIX: &str = "heron-run-";
+
+/// Scope unit name for a run.
+///
+/// The name is derived from the run id, so a name persisted by an earlier
+/// process can only address the scope Heron created for that same run; it
+/// cannot match an unrelated systemd unit. Startup recovery relies on this
+/// property when it stops a scope left behind by a crash.
+pub fn scope_unit_for_run(run_id: &str) -> String {
+    format!("{SCOPE_UNIT_PREFIX}{run_id}.scope")
+}
+
+/// Whether `unit` is a scope name Heron could have generated.
+///
+/// Recovery reads the name from a file in the user's data directory, so it
+/// validates the shape before passing it to `systemctl`: a name must stay in
+/// Heron's `heron-run-*.scope` namespace and contain only characters Heron
+/// uses in run ids. The leading `-` that would make `systemctl` treat the
+/// value as an option is not in that set.
+pub fn is_scope_unit(unit: &str) -> bool {
+    let Some(rest) = unit.strip_prefix(SCOPE_UNIT_PREFIX) else {
+        return false;
+    };
+    let Some(name) = rest.strip_suffix(".scope") else {
+        return false;
+    };
+    !name.is_empty()
+        && name.len() <= 200
+        && name
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
+}
 
 /// Maximum accepted size of a run's `result.json`.
 ///
@@ -63,6 +104,9 @@ pub struct RunOutcome {
 }
 
 pub struct RunRequest<'a> {
+    /// Identifier of the run this request executes. The Linux scope unit is
+    /// derived from it so startup recovery can name a scope left by a crash.
+    pub run_id: String,
     pub manifest: &'a PluginManifest,
     pub config: RunConfig,
     pub plugin_root: PathBuf,
@@ -655,6 +699,8 @@ mod tests {
     use std::io::{Cursor, Read, Seek, SeekFrom, Write};
     use std::sync::atomic::{AtomicBool, AtomicUsize};
 
+    static NEXT_TEST_RUN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
     const FAKE: &str = include_str!("../tests/fixtures/fake_runner.py");
 
     fn event_json(seq: u64) -> String {
@@ -829,6 +875,13 @@ outputs:
         cancel: Arc<AtomicBool>,
     ) -> RunRequest<'a> {
         RunRequest {
+            // A unique id per request keeps parallel scope tests from sharing
+            // a systemd unit name.
+            run_id: format!(
+                "test-{}-{}",
+                std::process::id(),
+                NEXT_TEST_RUN.fetch_add(1, Ordering::Relaxed)
+            ),
             manifest,
             config: serde_json::from_value(serde_json::json!({
                 "schema_version": "0.1",
@@ -1640,5 +1693,27 @@ case \"$2\" in show-environment) exit 0;; show) printf 'LoadState=not-found\nAct
         ));
         assert!(matches!(outcome.status, RunStatus::Failed(_)));
         assert!(started.elapsed() < Duration::from_secs(8));
+    }
+
+    #[test]
+    fn scope_units_are_derived_from_the_run_id() {
+        let unit = scope_unit_for_run("1750000000000-1234");
+        assert_eq!(unit, "heron-run-1750000000000-1234.scope");
+        assert!(is_scope_unit(&unit));
+        assert!(is_scope_unit(&scope_unit_for_run(
+            "project-1750000000000-1234"
+        )));
+
+        // Recovery reads the name from a file, so option-like and foreign
+        // names must never reach systemctl as a unit argument.
+        assert!(!is_scope_unit("--all"));
+        assert!(!is_scope_unit("-H"));
+        assert!(!is_scope_unit("heron-run-.scope"));
+        assert!(!is_scope_unit("other.scope"));
+        assert!(!is_scope_unit("heron-run-abc.service"));
+        assert!(!is_scope_unit(&format!(
+            "heron-run-{}.scope",
+            "x".repeat(201)
+        )));
     }
 }
