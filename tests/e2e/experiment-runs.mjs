@@ -73,6 +73,11 @@ export default async function run({ page, setViewport, shot }) {
   const rows = view.locator(".exp-history-row");
   const detail = view.locator(".exp-run-detail");
   const setSeed = async (value) => view.getByLabel("seed").fill(String(value));
+  const openLogs = async () => {
+    const summary = detail.getByText("stdout / stderr", { exact: true });
+    await summary.waitFor();
+    await summary.evaluate((element) => { const details = element.closest("details"); if (details) details.open = true; });
+  };
   const waitRun = async (seed) => {
     const previous = (await rows.count()) ? (await rows.first().locator(".exp-history-id").innerText()).trim() : "";
     await setSeed(seed);
@@ -125,7 +130,7 @@ export default async function run({ page, setViewport, shot }) {
   await detail.getByText("没有登记指标", { exact: false }).waitFor({ timeout: 30000 });
   await detail.getByText("没有登记产物", { exact: false }).waitFor({ timeout: 30000 });
   await detail.getByText("没有进度或消息事件", { exact: false }).waitFor({ timeout: 30000 });
-  await detail.getByText("stdout / stderr", { exact: true }).click();
+  await openLogs();
   await detail.getByText("没有读取到日志", { exact: false }).waitFor({ timeout: 30000 });
   await shot(`${shots}/experiment-empty-1440.png`);
 
@@ -144,7 +149,7 @@ export default async function run({ page, setViewport, shot }) {
   assert.equal(statSync(stdoutPath).isDirectory(), true, `fault at ${stdoutPath}`);
   const countBefore = await rows.count();
   const seedBefore = await view.getByLabel("seed").inputValue();
-  await detail.getByText("stdout / stderr", { exact: true }).click();
+  await openLogs();
   await page.evaluate(() => {
     window.__detailLoadingSeen = false;
     const observer = new MutationObserver(() => {
@@ -177,7 +182,7 @@ export default async function run({ page, setViewport, shot }) {
   await rows.filter({ hasText: emptyId }).click();
   await detail.getByText("没有登记指标", { exact: false }).waitFor({ timeout: 30000 });
   await detail.getByText("没有登记产物", { exact: false }).waitFor({ timeout: 30000 });
-  await detail.getByText("stdout / stderr", { exact: true }).click();
+  await openLogs();
   await detail.getByText("没有读取到日志", { exact: false }).waitFor({ timeout: 30000 });
   await shot(`${shots}/experiment-empty-960.png`);
   await rows.filter({ hasText: bId }).click();
