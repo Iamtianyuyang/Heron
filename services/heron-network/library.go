@@ -39,6 +39,8 @@ type libraryState struct {
 	Extra  map[string]json.RawMessage `json:"-"`
 }
 
+const maxLibraryBytes = 4 << 20
+
 var commitPattern = regexp.MustCompile(`^[0-9a-f]{40}$`)
 var directoryPattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
 var repoPartPattern = regexp.MustCompile(`^[A-Za-z0-9_-][A-Za-z0-9_.-]*$`)
@@ -50,12 +52,20 @@ func validRepository(repo string) bool {
 
 func loadLibrary(root string) (libraryState, error) {
 	var state libraryState
-	b, err := os.ReadFile(filepath.Join(root, "library.json"))
+	file, err := os.Open(filepath.Join(root, "library.json"))
 	if errors.Is(err, os.ErrNotExist) {
 		return libraryState{Skills: []installedSkill{}}, nil
 	}
 	if err != nil {
 		return state, err
+	}
+	defer file.Close()
+	b, err := io.ReadAll(io.LimitReader(file, maxLibraryBytes+1))
+	if err != nil {
+		return state, err
+	}
+	if len(b) > maxLibraryBytes {
+		return state, fmt.Errorf("library state is too large (limit %d bytes)", maxLibraryBytes)
 	}
 	if err := json.Unmarshal(b, &state); err != nil {
 		return state, err
