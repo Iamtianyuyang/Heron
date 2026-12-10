@@ -27,7 +27,7 @@ mod native;
 mod pi_rpc;
 mod runtime_defs;
 mod session;
-use acp_process::AcpProcess;
+use acp_process::{AcpProcess, BoundedLineReader};
 pub use detect::{detect_local_agents, LocalAgent};
 pub use launch::{agent_command, is_batch_program, resolve_acp_program, resolve_node_shim};
 pub use runtime_defs::{
@@ -404,7 +404,7 @@ pub async fn run_prompt(
             return Err(terminate_after_failure(&mut process, error, retained).await);
         }
     };
-    let transport = ByteStreams::new(stdin, stdout);
+    let transport = ByteStreams::new(stdin, BoundedLineReader::new(stdout, EVENT_LINE_LIMIT));
     let text = Arc::new(Mutex::new(String::new()));
     let notices = Arc::new(Mutex::new(Vec::new()));
     let changes = Arc::new(Mutex::new(Vec::<AcpChange>::new()));
@@ -1036,7 +1036,7 @@ pub async fn list_catalog_with_retention(
             return Err(terminate_after_failure(&mut process, error, retained).await);
         }
     };
-    let transport = ByteStreams::new(stdin, stdout);
+    let transport = ByteStreams::new(stdin, BoundedLineReader::new(stdout, EVENT_LINE_LIMIT));
     let cwd = request.cwd.clone();
     let catalog = Arc::new(Mutex::new(AcpCatalog::default()));
     let sink = catalog.clone();
@@ -1157,6 +1157,29 @@ mod tests {
             .expect("uv is required for ACP tests");
         assert!(output.status.success());
         PathBuf::from(String::from_utf8(output.stdout).unwrap().trim())
+    }
+
+    /// Write an ACP adapter that emits one line over the event limit and then
+    /// stays alive, so a bounded transport must fail instead of waiting for
+    /// its session timeout.
+    fn oversized_adapter_script(dir: &Path) -> PathBuf {
+        let script = dir.join("noisy_adapter.py");
+        std::fs::write(
+            &script,
+            format!(
+                r#"
+import sys
+import time
+
+sys.stdout.buffer.write(b"A" * ({limit} + 1))
+sys.stdout.buffer.flush()
+time.sleep(60)
+"#,
+                limit = EVENT_LINE_LIMIT
+            ),
+        )
+        .unwrap();
+        script
     }
 
     struct CountingReader {
@@ -1982,6 +2005,82 @@ runpy.run_path(sys.argv[0], run_name="__main__")
             error.message.contains("该 Agent 不支持配置项：nope"),
             "{error}"
         );
+    }
+
+    #[tokio::test]
+    async fn oversized_adapter_line_ends_the_acp_session_with_the_limit() {
+        let temp = tempfile::tempdir().unwrap();
+        let script = oversized_adapter_script(temp.path());
+        let started = std::time::Instant::now();
+        let result = run_prompt(
+            AcpRequest {
+                program: python(),
+                args: vec![script.display().to_string()],
+                cwd: temp.path().to_path_buf(),
+                prompt: "hello".to_string(),
+                timeout_secs: 20,
+                model: None,
+                reasoning: None,
+                config: Vec::new(),
+                permission: PermissionPolicy::Ask,
+            },
+            Arc::new(|_, _| {}),
+            Arc::new(AtomicBool::new(false)),
+            PermissionBroker::default(),
+            &mut None,
+        )
+        .await;
+        let failure = result.unwrap_err();
+        assert!(
+            failure.message.contains(&EVENT_LINE_LIMIT.to_string()),
+            "the failure must name the {EVENT_LINE_LIMIT}-byte line limit: {}",
+            failure.message
+        );
+        assert!(
+            started.elapsed() < Duration::from_secs(10),
+            "the session must end promptly instead of waiting for its timeout: {:?}",
+            started.elapsed()
+        );
+        assert!(failure.cleanup_confirmed, "{}", failure.message);
+    }
+
+    #[tokio::test]
+    async fn oversized_adapter_line_ends_the_catalog_probe_with_the_limit() {
+        let temp = tempfile::tempdir().unwrap();
+        let script = oversized_adapter_script(temp.path());
+        let started = std::time::Instant::now();
+        let result = list_catalog(
+            AcpRequest {
+                program: python(),
+                args: vec![script.display().to_string()],
+                cwd: temp.path().to_path_buf(),
+                prompt: String::new(),
+                timeout_secs: 20,
+                model: None,
+                reasoning: None,
+                config: Vec::new(),
+                permission: PermissionPolicy::Ask,
+            },
+            Arc::new(AtomicBool::new(false)),
+        )
+        .await;
+        let failure = result.unwrap_err();
+        assert!(
+            failure.message.contains("ACP 模型列表失败"),
+            "the catalog probe must keep its own failure prefix: {}",
+            failure.message
+        );
+        assert!(
+            failure.message.contains(&EVENT_LINE_LIMIT.to_string()),
+            "the failure must name the {EVENT_LINE_LIMIT}-byte line limit: {}",
+            failure.message
+        );
+        assert!(
+            started.elapsed() < Duration::from_secs(10),
+            "the probe must end promptly instead of waiting for its timeout: {:?}",
+            started.elapsed()
+        );
+        assert!(failure.cleanup_confirmed, "{}", failure.message);
     }
 
     #[tokio::test]
