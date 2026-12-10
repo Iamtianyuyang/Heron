@@ -154,7 +154,8 @@ pub enum EventLine {
 /// `BufRead::lines`: the terminator is stripped, a blank line yields an empty
 /// line, and an unterminated final line is returned at EOF. At most `limit`
 /// content bytes plus the terminator are kept, so an endless line cannot grow
-/// memory; it yields [`EventLine::Oversized`] instead.
+/// memory; it yields [`EventLine::Oversized`] instead. A `\r` that may be the
+/// first half of a `\r\n` terminator is retained until the next fill decides.
 pub fn read_event_line(reader: &mut impl std::io::BufRead, limit: usize) -> EventLine {
     let mut line = Vec::new();
     loop {
@@ -164,14 +165,25 @@ pub fn read_event_line(reader: &mut impl std::io::BufRead, limit: usize) -> Even
             Err(error) => return EventLine::Failed(error),
         };
         if available.is_empty() {
-            return if line.is_empty() {
+            // Without a `\n`, a trailing `\r` is content, not a terminator.
+            return if line.len() > limit {
+                EventLine::Oversized
+            } else if line.is_empty() {
                 EventLine::Eof
             } else {
                 EventLine::Line(strip_line_ending(line))
             };
         }
         if let Some(index) = available.iter().position(|byte| *byte == b'\n') {
-            if line.len() + index > limit {
+            // The `\r` of a `\r\n` terminator is not content, even when a
+            // fill boundary left it at the end of `line`.
+            let has_cr = if index > 0 {
+                available[index - 1] == b'\r'
+            } else {
+                line.last() == Some(&b'\r')
+            };
+            let content_len = line.len() + index - usize::from(has_cr);
+            if content_len > limit {
                 return EventLine::Oversized;
             }
             line.reserve_exact(index + 1);
@@ -179,7 +191,10 @@ pub fn read_event_line(reader: &mut impl std::io::BufRead, limit: usize) -> Even
             reader.consume(index + 1);
             return EventLine::Line(strip_line_ending(line));
         }
-        let room = limit - line.len();
+        // No terminator in this fill. The content may fill the bound exactly,
+        // and one extra buffered byte is allowed only because it may be the
+        // `\r` of a `\r\n` terminator whose `\n` is still in the stream.
+        let room = limit.saturating_add(1) - line.len();
         if room == 0 {
             return EventLine::Oversized;
         }
@@ -188,7 +203,7 @@ pub fn read_event_line(reader: &mut impl std::io::BufRead, limit: usize) -> Even
         line.extend_from_slice(&available[..take]);
         let continued = take < available.len();
         reader.consume(take);
-        if continued {
+        if continued || (line.len() > limit && line.last() != Some(&b'\r')) {
             return EventLine::Oversized;
         }
     }
