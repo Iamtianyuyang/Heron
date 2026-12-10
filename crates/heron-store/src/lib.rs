@@ -196,6 +196,12 @@ fn collect_files(root: &Path, directory: &Path, files: &mut Vec<PathBuf>) -> Res
                 collect_files(root, &path, files)?;
             }
         } else if file_type.is_file() {
+            // The project lock is runtime state, not project content: it
+            // changes every session, and on Windows its mandatory byte-range
+            // lock makes it unreadable while the project is open.
+            if entry.file_name().to_str() == Some(".heron.lock") {
+                continue;
+            }
             let canonical = path.canonicalize().map_err(|error| error.to_string())?;
             if canonical.starts_with(root) {
                 files.push(canonical);
@@ -236,6 +242,17 @@ mod tests {
         let revision = revision(temp.path()).unwrap();
         assert_eq!(revision.kind, RevisionKind::ContentHash);
         assert_eq!(revision.id.len(), 64);
+    }
+
+    #[test]
+    fn content_hash_ignores_the_project_lock_file() {
+        let temp = tempfile::tempdir().unwrap();
+        fs::write(temp.path().join("a.txt"), "one").unwrap();
+        let before = content_hash(temp.path()).unwrap();
+        fs::write(temp.path().join(".heron.lock"), "first").unwrap();
+        assert_eq!(content_hash(temp.path()).unwrap(), before);
+        fs::write(temp.path().join(".heron.lock"), "second").unwrap();
+        assert_eq!(content_hash(temp.path()).unwrap(), before);
     }
 
     fn git(root: &Path, args: &[&str]) -> String {

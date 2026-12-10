@@ -36,6 +36,10 @@ tauri-plugin-dialog = "2"
 tauri-plugin-clipboard-manager = "2"
 tempfile = "3"
 
+[target.'cfg(unix)'.dependencies]
+# `kill(pid, 0)` checks whether a lock record's process still exists on macOS.
+libc = "0.2"
+
 [target.'cfg(unix)'.dev-dependencies]
 libc = "0.2"
 
