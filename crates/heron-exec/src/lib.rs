@@ -1077,6 +1077,74 @@ case \"$2\" in show-environment) exit 0;; show) printf 'LoadState=not-found\nAct
     }
 
     #[test]
+    fn event_tail_100k_scale_reads_only_appended_bytes() {
+        const INITIAL: u64 = 100_000;
+        const POLLS: u64 = 100;
+        const BATCH: u64 = 100;
+        let output = tempfile::tempdir().unwrap();
+        let path = output.path().join("events.jsonl");
+        let mut text = String::new();
+        for seq in 0..INITIAL {
+            text.push_str(&event_line(seq));
+        }
+        fs::write(&path, &text).unwrap();
+        let full_len = fs::metadata(&path).unwrap().len();
+        let file = File::open(&path).unwrap();
+        let identity = file_identity(&file);
+        let mut reader = CountingFile {
+            file,
+            bytes_read: 0,
+        };
+        let mut tail = EventTail::new();
+        let started = Instant::now();
+        let batch = tail.read_from(&mut reader, full_len, identity).unwrap();
+        assert!(batch.error.is_none());
+        assert_eq!(batch.events.len(), INITIAL as usize);
+        assert_eq!(reader.bytes_read as u64, full_len);
+
+        let mut appended_total = 0u64;
+        let mut tail_bytes = reader.bytes_read as u64;
+        let mut seq = INITIAL;
+        for poll in 0..POLLS {
+            let mut appended = String::new();
+            for _ in 0..BATCH {
+                appended.push_str(&event_line(seq));
+                seq += 1;
+            }
+            append_text(&path, &appended);
+            appended_total += appended.len() as u64;
+            let len = fs::metadata(&path).unwrap().len();
+            let identity = file_identity(&reader.file);
+            reader.bytes_read = 0;
+            let batch = tail.read_from(&mut reader, len, identity).unwrap();
+            assert!(batch.error.is_none(), "{:?}", batch.error);
+            assert_eq!(batch.events.len(), BATCH as usize);
+            assert_eq!(
+                reader.bytes_read as u64,
+                appended.len() as u64,
+                "poll {poll} reread bytes from the full file"
+            );
+            tail_bytes += reader.bytes_read as u64;
+        }
+        let final_len = fs::metadata(&path).unwrap().len();
+        let elapsed = started.elapsed();
+        let legacy_full_read_bytes = final_len * (POLLS + 1);
+        assert_eq!(final_len, full_len + appended_total);
+        assert_eq!(tail_bytes, final_len);
+        assert!(tail_bytes < legacy_full_read_bytes);
+        println!(
+            "EVENT_TAIL_SCALE lines={} full_bytes={} appended_bytes={} polls={} tail_bytes={} legacy_full_read_bytes={} elapsed_ms={}",
+            INITIAL + POLLS * BATCH,
+            full_len,
+            appended_total,
+            POLLS,
+            tail_bytes,
+            legacy_full_read_bytes,
+            elapsed.as_millis()
+        );
+    }
+
+    #[test]
     fn incremental_tail_keeps_partial_lines_until_complete() {
         let output = tempfile::tempdir().unwrap();
         let path = output.path().join("events.jsonl");

@@ -341,25 +341,50 @@ browser, not the WebView, to make the request. The launcher sets
 `HERON_SEED_EXTERNAL_LINK=1` for that scenario; other scenarios seed the same
 project without the extra link.
 
-To verify that closing the window cancels active work, the launcher also accepts
+To verify the in-app close flow, the launcher also accepts
 `tests/e2e/close-active-run.mjs`. It seeds a minimal project whose Python runner
 sleeps for two minutes, resolves a real interpreter (an explicit
 `HERON_E2E_PYTHON`, then `uv python find`, then `python3`/`python` outside
 `WindowsApps`), and passes the app PID to the scenario. The scenario starts the
-run through the Experiments UI, posts `WM_CLOSE`, requires the native
-"退出 Heron？" confirmation with the unsettled-run message, confirms through
-UIA or the native TaskDialog button message, and then requires the app process
-to exit, no `runner.py` process for that project to remain, the run row to be
-persisted as `canceled`, and both the project lock and pending project-run marker
-to be released. The scenario renders the native dialog by its window handle,
-not from the screen, and writes `HERON_E2E_SHOTS/close-dialog.png`. Every run
-that reaches the harness also writes `HERON_E2E_SHOTS/close-dialog.json` with
-the result, the commit under test, and any failure reason — including an abort
-after the dialog appears, where it records `captureFailed: true` and the
-error, keeps `exited`/`runnerAfter` when they were already known, and names the
-PNG in `shot` if one was written. A capture failure alone writes no screenshot
-and stays separate from the close assertions.
+run through the Experiments UI, posts a real `WM_CLOSE`, and drives the modal in
+the Tauri window. At the selected size it checks initial focus on 「继续运行」
+through both the DOM and UIAutomation (`ControlType.Button`), background `inert`,
+Tab/Shift+Tab wrapping through the DOM, the CDP accessibility tree contains the
+modal buttons but not 「运行实验」, Escape dismissal with focus restoration, a
+second X that dismisses the modal, the `取消并退出` progress state and
+animation-frame ticks, and the final exit, canceled run row, released
+lock/marker, and database integrity. The `delay-settle-2000` fault keeps the
+progress state visible for two seconds before cleanup succeeds. Run it once per
+size:
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File tests/e2e/run-desktop.ps1 -Scenario tests/e2e/close-active-run.mjs
+$env:HERON_E2E_CLOSE_SIZE = '1440x900'
+powershell -NoProfile -ExecutionPolicy Bypass -File tests/e2e/run-desktop.ps1 -Scenario tests/e2e/close-active-run.mjs -FaultMode delay-settle-2000
+$env:HERON_E2E_CLOSE_SIZE = '960x640'
+powershell -NoProfile -ExecutionPolicy Bypass -File tests/e2e/run-desktop.ps1 -Scenario tests/e2e/close-active-run.mjs -FaultMode delay-settle-2000
 ```
+
+To verify the real 15-second cleanup timeout, run
+`tests/e2e/close-cleanup-timeout.mjs` with `retain-unsettled`. The scenario
+waits for the actual timeout, then requires the in-app `role=alert` text
+「清理尚未确认」/「保留项目锁」, no progress or `aria-busy`, no native dialog,
+the app still alive, the project lock and pending marker still present, the run
+row `canceled`, `PRAGMA integrity_check` `ok`, and focus restoration. It dismisses
+the error and reopens the modal without exiting, then leaves the process for the
+launcher to stop. Run it once per size because the retained synthetic entry keeps
+the app unsettled:
+
+```powershell
+$env:HERON_E2E_CLOSE_SIZE = '1440x900'
+powershell -NoProfile -ExecutionPolicy Bypass -File tests/e2e/run-desktop.ps1 -Scenario tests/e2e/close-cleanup-timeout.mjs -FaultMode retain-unsettled
+$env:HERON_E2E_CLOSE_SIZE = '960x640'
+powershell -NoProfile -ExecutionPolicy Bypass -File tests/e2e/run-desktop.ps1 -Scenario tests/e2e/close-cleanup-timeout.mjs -FaultMode retain-unsettled
+```
+
+`-FaultMode` adds `--features e2e-faults`; the feature is debug-only and inert
+without `HERON_E2E_ISOLATED=1`. Use `-Config`, `-VitePort`, and `-CdpPort` when
+another instance owns the default Vite 1477/CDP 9224 ports. Run at DPR 1; on a
+scaled host launch the app DPI-unaware (`__COMPAT_LAYER=DPIUNAWARE`) so the
+reported client size is the CSS size. Linux has no real-window close run in this
+suite; the shared Rust state machine is covered by unit tests, and no Linux
+real-window result is claimed.

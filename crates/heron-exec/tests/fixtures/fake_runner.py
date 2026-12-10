@@ -1,4 +1,5 @@
 import json
+import os
 import subprocess
 import sys
 import time
@@ -12,17 +13,20 @@ mode = config.get("parameters", {}).get("mode", "ok")
 
 if mode.startswith("tree-"):
     child_code = '''
-import sys, time
+import os, sys, time
 from pathlib import Path
 out = Path(sys.argv[1])
+(out / "descendant-pid").write_text(str(os.getpid()))
 (out / "descendant-ready").write_text("ready")
-deadline = time.monotonic() + 10
+deadline = time.monotonic() + 30
 while time.monotonic() < deadline:
+    (out / "descendant-heartbeat").write_text(str(time.time()))
     if (out / "release-descendant").exists():
         (out / "descendant-wrote").write_text("alive")
         break
     time.sleep(0.02)
 '''
+    (output / "runner-pid").write_text(str(os.getpid()))
     subprocess.Popen(
         [sys.executable, "-c", child_code, str(output)],
         start_new_session=mode == "tree-escape",
@@ -33,7 +37,10 @@ while time.monotonic() < deadline:
             raise RuntimeError("descendant did not start")
         time.sleep(0.02)
     if mode not in ("tree-exit", "tree-escape"):
-        time.sleep(30)
+        deadline = time.monotonic() + 30
+        while time.monotonic() < deadline:
+            (output / "runner-heartbeat").write_text(str(time.time()))
+            time.sleep(0.1)
 
 with (output / "events.jsonl").open("w", encoding="utf-8") as events:
     for index in range(3):

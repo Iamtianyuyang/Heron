@@ -322,6 +322,12 @@ export interface MemoryObservation {
   createdAt: string;
 }
 
+export interface CloseStateInfo {
+  pending: boolean;
+  phase: "confirm" | "canceling" | null;
+  message: string | null;
+}
+
 export interface Bridge {
   mode: "tauri" | "unavailable";
   openProject(): Promise<ProjectInfo | null>;
@@ -385,6 +391,12 @@ export interface Bridge {
   ): Promise<AgentResult>;
   cancelAgent(): Promise<void>;
   respondPermission(id: string, optionId: string): Promise<void>;
+  getCloseState(): Promise<CloseStateInfo>;
+  confirmClose(): Promise<CloseStateInfo>;
+  cancelClose(): Promise<void>;
+  onCloseRequested(handler: (state: CloseStateInfo) => void): Promise<() => void>;
+  onCloseCancelled(handler: () => void): Promise<() => void>;
+  onCloseFailed(handler: (message: string) => void): Promise<() => void>;
   resetAgentSession?(): Promise<boolean>;
   memoryStatus?(): Promise<MemoryStatus>;
   memoryStart?(): Promise<MemoryStatus>;
