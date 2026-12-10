@@ -279,11 +279,8 @@ pub fn start(
             "input_hash": input_hash,
             "environment": environment,
         });
-        fs::write(
-            run_dir.join("provenance.json"),
-            serde_json::to_vec_pretty(&provenance).map_err(|error| error.to_string())?,
-        )
-        .map_err(|error| error.to_string())?;
+        // Reserve the row before provenance is written: a duplicate id must
+        // fail here instead of overwriting another run's provenance file.
         let new_run = heron_store::NewRun {
             id: run_id.clone(),
             plugin_id: project_manifest_id(&loaded.experiment.id),
@@ -304,12 +301,17 @@ pub fn start(
         };
         state.db.insert_run(&new_run)?;
         row_inserted = true;
-        crate::state::mark_project_run(&state.data_dir, &loaded.root, &run_id)?;
-        marker_created = true;
         let stored = state
             .db
             .get_run(&run_id)?
             .ok_or_else(|| "run record missing".to_string())?;
+        fs::write(
+            run_dir.join("provenance.json"),
+            serde_json::to_vec_pretty(&provenance).map_err(|error| error.to_string())?,
+        )
+        .map_err(|error| error.to_string())?;
+        crate::state::mark_project_run(&state.data_dir, &loaded.root, &run_id)?;
+        marker_created = true;
         let relay_dir = run_dir.clone();
         let worker = spawn_worker(
             state,

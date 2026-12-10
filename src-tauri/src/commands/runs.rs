@@ -1,7 +1,7 @@
 use std::fs;
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -199,12 +199,8 @@ pub fn start(
         "input_hash": input_hash,
         "environment": environment,
     });
-    fs::write(
-        run_dir.join("provenance.json"),
-        serde_json::to_vec_pretty(&provenance).map_err(|error| error.to_string())?,
-    )
-    .map_err(|error| error.to_string())?;
-
+    // Reserve the row before provenance is written: a duplicate id must fail
+    // here instead of overwriting another run's provenance file.
     let new_run = heron_store::NewRun {
         id: run_id.clone(),
         plugin_id: plugin.manifest.id.clone(),
@@ -224,6 +220,11 @@ pub fn start(
         .db
         .get_run(&run_id)?
         .ok_or_else(|| "run record missing".to_string())?;
+    fs::write(
+        run_dir.join("provenance.json"),
+        serde_json::to_vec_pretty(&provenance).map_err(|error| error.to_string())?,
+    )
+    .map_err(|error| error.to_string())?;
 
     let relay_dir = run_dir.clone();
     let worker = spawn_worker(
@@ -909,12 +910,26 @@ pub(crate) fn environment_summary(state: &AppState) -> String {
     .to_string()
 }
 
+/// Process-wide sequence that keeps run ids unique within one millisecond.
+///
+/// The timestamp alone repeats when two starts land in the same millisecond,
+/// so the second run would reuse the first run's directory and provenance.
+static RUN_SEQUENCE: AtomicU64 = AtomicU64::new(0);
+
+fn run_id_at(millis: u128, pid: u32, seq: u64) -> String {
+    format!("{millis}-{:04}-{seq}", pid % 10000)
+}
+
 pub(crate) fn next_run_id() -> String {
     let millis = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|duration| duration.as_millis())
         .unwrap_or_default();
-    format!("{millis}-{:04}", std::process::id() % 10000)
+    run_id_at(
+        millis,
+        std::process::id(),
+        RUN_SEQUENCE.fetch_add(1, Ordering::Relaxed),
+    )
 }
 
 #[cfg(test)]
@@ -954,6 +969,72 @@ validation:
             .expect("uv is required for run integration tests");
         assert!(output.status.success());
         PathBuf::from(String::from_utf8(output.stdout).unwrap().trim())
+    }
+
+    #[test]
+    fn run_ids_are_unique_within_one_millisecond() {
+        let mut seen = std::collections::HashMap::new();
+        for iteration in 0..10_000 {
+            let id = next_run_id();
+            if let Some(first) = seen.insert(id.clone(), iteration) {
+                panic!("duplicate run id {id} at iterations {first} and {iteration}");
+            }
+        }
+    }
+
+    #[test]
+    fn run_id_at_keeps_two_starts_in_one_millisecond_distinct() {
+        assert_ne!(run_id_at(1234, 7, 0), run_id_at(1234, 7, 1));
+        assert_eq!(run_id_at(1234, 7, 0), "1234-0007-0");
+    }
+
+    #[test]
+    fn duplicate_run_id_is_rejected_before_provenance_is_replaced() {
+        let (plugins, data) = fixture();
+        let state = AppState::new(
+            data.path().to_path_buf(),
+            plugins.path().to_path_buf(),
+            None,
+        )
+        .unwrap();
+        let run_id = "duplicate-run";
+        let run_dir = data.path().join("runs").join(run_id);
+        heron_exec::create_run_dir(&run_dir).unwrap();
+        let original = heron_store::NewRun {
+            id: run_id.into(),
+            plugin_id: "test.exec".into(),
+            plugin_version: "0.0.1".into(),
+            revision: "test".into(),
+            revision_kind: "content_hash".into(),
+            dirty: false,
+            parameters: r#"{"mode":"ok"}"#.into(),
+            input_hash: "hash-before".into(),
+            environment: "{}".into(),
+            run_dir: run_dir.display().to_string(),
+            project_root: None,
+            experiment_id: None,
+        };
+        state.db.insert_run(&original).unwrap();
+        let provenance = br#"{"run_id":"duplicate-run","marker":"first-run"}"#;
+        fs::write(run_dir.join("provenance.json"), provenance).unwrap();
+        let stored_before = state.db.get_run(run_id).unwrap().unwrap();
+
+        let duplicate = heron_store::NewRun {
+            plugin_version: "9.9.9".into(),
+            input_hash: "hash-after".into(),
+            ..original.clone()
+        };
+        let error = state.db.insert_run(&duplicate).unwrap_err();
+        assert!(
+            error.contains("UNIQUE constraint failed: runs.id"),
+            "unexpected insert error: {error}"
+        );
+
+        assert_eq!(state.db.get_run(run_id).unwrap().unwrap(), stored_before);
+        assert_eq!(
+            &fs::read(run_dir.join("provenance.json")).unwrap()[..],
+            &provenance[..]
+        );
     }
 
     #[test]
