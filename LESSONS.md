@@ -371,6 +371,13 @@ This file records corrections that changed how work is done here. Read it before
 
 **Evidence:** On 2026-12-10 PR #89's branch was cut at `b3c0939` (before #83/#84), while the PR named `ed79304` as its base. The review recorded `git diff ed79304...c110f48` (three-dot, so already from the merge base `b3c0939`) plus the `c110f48..50aba9b` follow-up. A two-dot `ed79304..50aba9b` comparison instead hashes `ca4008aa…`, while the merged delta `1b850bb..93b80e0` hashes `e960c952…`. Recomputing from the true merge base `b3c0939` produced `e960c952…` on both sides, and the merged delta was exactly the manifest cap plus two docs lines; the review had caught the real scope, and only a two-dot comparison from the nominal base would have broken the proof.
 
+A reviewed patch can also fail the same comparison when `main` advanced in a file the PR also touches after the review: the reviewed patch's hunk context and `index` lines no longer match the merged delta, so the blob-hash comparison fails even though the merge is correct. The general proof is context-insensitive and survives arbitrary main drift:
+
+- `git diff <merge-base> <pr-head> > reviewed.patch`, check it out on a scratch tree at the pre-merge `main`, `git apply --3way reviewed.patch`, then `git add -A && git write-tree` must equal the merge commit's tree.
+- Stripping `^index ` lines only helps when the changed-line set is identical and hunk line numbers did not shift; treat an equal stripped hash as corroboration, not the primary proof.
+
+**Evidence:** #114, #118, #130 merges on 2026-12-10.
+
 ## A metadata check is not a size bound
 
 **Rule:** When capping a file read, bound the read itself (open the file, `take(cap + 1)` / `read_at_most`, and error when the cap is crossed). A preceding `fs::metadata` check is a fast-path rejection, not the bound: the path can be a symlink to an endless source, and the file can grow between the check and the read.
