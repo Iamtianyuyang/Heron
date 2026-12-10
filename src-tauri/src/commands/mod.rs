@@ -147,19 +147,33 @@ pub async fn install_library_skill(
     .await
 }
 
+// Listing plugins walks the plugins root, loads every manifest, and hashes
+// each plugin tree for its revision, so it must stay off the desktop main
+// thread.
 #[tauri::command]
 #[specta::specta]
-pub fn list_plugins(state: tauri::State<'_, AppState>) -> CommandResult<PluginList> {
-    cmd(plugins::list(&state.plugins_root))
+pub async fn list_plugins(state: tauri::State<'_, AppState>) -> CommandResult<PluginList> {
+    let plugins_root = state.plugins_root.clone();
+    let result = tauri::async_runtime::spawn_blocking(move || plugins::list(&plugins_root))
+        .await
+        .map_err(|error| CommandError::from(format!("加载插件列表失败：{error}")))?;
+    cmd(result)
 }
 
+// Reading a plugin detail runs the same discovery walk as listing and then
+// reads its theory file, so it must stay off the desktop main thread.
 #[tauri::command]
 #[specta::specta]
-pub fn get_plugin(
+pub async fn get_plugin(
     state: tauri::State<'_, AppState>,
     plugin_id: String,
 ) -> CommandResult<PluginDetail> {
-    cmd(plugins::detail(&state.plugins_root, &plugin_id))
+    let plugins_root = state.plugins_root.clone();
+    let result =
+        tauri::async_runtime::spawn_blocking(move || plugins::detail(&plugins_root, &plugin_id))
+            .await
+            .map_err(|error| CommandError::from(format!("读取插件详情失败：{error}")))?;
+    cmd(result)
 }
 
 // Symbol indexing walks the plugin tree and parses every Python file, so it
@@ -188,15 +202,29 @@ pub async fn select_run_input(
     cmd(runs::select_input(&app, &state, &plugin_id, &parameter).await)
 }
 
+// Discovery, revision hashing, input staging, provenance, and the run-row
+// insert all happen before the run worker exists, so they must stay off the
+// desktop main thread.
 #[tauri::command]
 #[specta::specta]
-pub fn start_run(
-    state: tauri::State<'_, AppState>,
+pub async fn start_run(
+    app: tauri::AppHandle,
     plugin_id: String,
     parameters: BTreeMap<String, ParamValue>,
     on_event: tauri::ipc::Channel<EventView>,
 ) -> CommandResult<RunView> {
-    cmd(runs::start(&state, &plugin_id, parameters, Some(on_event)))
+    use tauri::Manager;
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        runs::start(
+            &app.state::<AppState>(),
+            &plugin_id,
+            parameters,
+            Some(on_event),
+        )
+    })
+    .await
+    .map_err(|error| CommandError::from(format!("启动运行失败：{error}")))?;
+    cmd(result)
 }
 
 #[tauri::command]
@@ -315,14 +343,23 @@ pub async fn select_project_run_input(
     cmd(project_runs::select_input(&app, &state, &parameter).await)
 }
 
+// Experiment loading, revision hashing, input staging, provenance, and the
+// run-row insert all happen before the run worker exists, so they must stay
+// off the desktop main thread.
 #[tauri::command]
 #[specta::specta]
-pub fn start_project_run(
-    state: tauri::State<'_, AppState>,
+pub async fn start_project_run(
+    app: tauri::AppHandle,
     parameters: BTreeMap<String, ParamValue>,
     on_event: tauri::ipc::Channel<EventView>,
 ) -> CommandResult<RunView> {
-    cmd(project_runs::start(&state, parameters, Some(on_event)))
+    use tauri::Manager;
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        project_runs::start(&app.state::<AppState>(), parameters, Some(on_event))
+    })
+    .await
+    .map_err(|error| CommandError::from(format!("启动运行失败：{error}")))?;
+    cmd(result)
 }
 
 #[tauri::command]
@@ -989,22 +1026,30 @@ pub async fn check_python_env(
     cmd(result.map_err(|error| error.to_string())?)
 }
 
+// Reading a plugin source file also runs the plugin discovery walk, so it
+// must stay off the desktop main thread.
 #[tauri::command]
 #[specta::specta]
-pub fn read_plugin_source(
+pub async fn read_plugin_source(
     state: tauri::State<'_, AppState>,
     plugin_id: String,
     relative_path: String,
     start_line: Option<u32>,
     end_line: Option<u32>,
 ) -> CommandResult<SourceFile> {
-    cmd(plugins::source(
-        &state.plugins_root,
-        &plugin_id,
-        &relative_path,
-        start_line,
-        end_line,
-    ))
+    let plugins_root = state.plugins_root.clone();
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        plugins::source(
+            &plugins_root,
+            &plugin_id,
+            &relative_path,
+            start_line,
+            end_line,
+        )
+    })
+    .await
+    .map_err(|error| CommandError::from(format!("读取插件源码失败：{error}")))?;
+    cmd(result)
 }
 
 #[cfg(test)]
