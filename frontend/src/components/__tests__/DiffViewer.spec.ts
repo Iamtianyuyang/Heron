@@ -56,6 +56,8 @@ it("renders a new file as added content without a deleted original pane", () => 
   expect(fake.create.mock.calls[0][1].model).toBe(fake.modified);
   expect(fake.modified.getValue()).toBe("# new\n");
   expect(fake.original.getValue()).toBe("");
+  expect(wrapper.get(".diff-new-file-badge").text()).toBe("新增文件");
+  expect((wrapper.get(".diff-viewer").element as HTMLElement).style.height).toBe("64px");
   wrapper.unmount();
 });
 
@@ -65,6 +67,7 @@ it("renders an existing empty file as added-only without calling it a new file",
   expect(fake.createDiffEditor).not.toHaveBeenCalled();
   expect(fake.original.getValue()).toBe("");
   expect(fake.create.mock.calls[0][1]).toMatchObject({ readOnly: true, domReadOnly: true, ariaLabel: "新增内容预览" });
+  expect(wrapper.find(".diff-new-file-badge").exists()).toBe(false);
   wrapper.unmount();
 });
 

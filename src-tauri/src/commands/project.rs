@@ -1203,7 +1203,7 @@ pub fn apply_agent_change(
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
         Err(error) => return Err(format!("无法检查目标文件: {error}")),
     };
-    if existing.as_deref() == Some(new_text.as_str()) {
+    if old_text.is_some() && existing.as_deref() == Some(new_text.as_str()) {
         return Ok(AppliedAgentChange {
             path: relative_path.replace('\\', "/"),
             created: false,
@@ -1211,6 +1211,9 @@ pub fn apply_agent_change(
     }
     match (&existing, &old_text) {
         (Some(current), Some(expected)) if current == expected => {}
+        (Some(_), None) => {
+            return Err("目标文件已存在，不能按新建文件应用".to_string());
+        }
         (Some(_), _) => return Err("文件内容已变化，未应用；请重新读取并核对".to_string()),
         (None, Some(_)) => return Err("目标文件不存在，无法按旧文本应用".to_string()),
         (None, None) => {}

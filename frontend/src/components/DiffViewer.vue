@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { monaco } from "../lib/monaco";
 
 const props = defineProps<{
@@ -9,12 +9,13 @@ const props = defineProps<{
   newFile?: boolean;
 }>();
 
-const host = ref<HTMLDivElement | null>(null);
+const editorHost = ref<HTMLDivElement | null>(null);
 let diffEditor: monaco.editor.IStandaloneDiffEditor | null = null;
 let plainEditor: monaco.editor.IStandaloneCodeEditor | null = null;
 let originalModel: monaco.editor.ITextModel | null = null;
 let modifiedModel: monaco.editor.ITextModel | null = null;
 let renderedAddedOnly: boolean | null = null;
+let decorationIds: string[] = [];
 
 const editorOptions = {
   theme: "heron-light",
@@ -53,6 +54,34 @@ function disposeEditors() {
   diffEditor = null;
   plainEditor = null;
   renderedAddedOnly = null;
+  decorationIds = [];
+}
+
+const addedOnly = computed(() => props.newFile === true || props.original === "");
+const compactHeight = computed(() => {
+  const lines = props.modified.replace(/\r?\n$/, "").split(/\r?\n/).length;
+  return Math.min(190, Math.max(64, lines * 20 + 16));
+});
+
+function decorateAddedLines() {
+  if (!plainEditor || !addedOnly.value) return;
+  const Range = (
+    monaco as unknown as {
+      Range?: new (startLineNumber: number, startColumn: number, endLineNumber: number, endColumn: number) => monaco.Range;
+    }
+  ).Range;
+  if (!Range || typeof plainEditor.deltaDecorations !== "function") return;
+  const lines = plainEditor.getModel()?.getLineCount() ?? 1;
+  decorationIds = plainEditor.deltaDecorations(decorationIds, [
+    {
+      range: new Range(1, 1, lines, 1),
+      options: {
+        isWholeLine: true,
+        inlineClassName: "diff-added-line",
+        linesDecorationsClassName: "diff-added-gutter",
+      },
+    },
+  ]);
 }
 
 function destroyDiff() {
@@ -64,25 +93,26 @@ function destroyDiff() {
 }
 
 function ensureEditor() {
-  const addedOnly = props.newFile === true || props.original === "";
-  if (renderedAddedOnly === addedOnly && (diffEditor || plainEditor)) {
+  if (renderedAddedOnly === addedOnly.value && (diffEditor || plainEditor)) {
+    decorateAddedLines();
     return;
   }
   disposeEditors();
-  if (!host.value || !originalModel || !modifiedModel) {
+  if (!editorHost.value || !originalModel || !modifiedModel) {
     return;
   }
-  renderedAddedOnly = addedOnly;
-  if (addedOnly) {
-    plainEditor = monaco.editor.create(host.value, {
+  renderedAddedOnly = addedOnly.value;
+  if (addedOnly.value) {
+    plainEditor = monaco.editor.create(editorHost.value, {
       ...editorOptions,
       model: modifiedModel,
       domReadOnly: true,
       ariaLabel: "新增内容预览",
     });
+    decorateAddedLines();
     return;
   }
-  diffEditor = monaco.editor.createDiffEditor(host.value, {
+  diffEditor = monaco.editor.createDiffEditor(editorHost.value, {
     ...editorOptions,
     originalEditable: false,
     renderSideBySide: false,
@@ -98,8 +128,7 @@ function applyContent() {
   const addedOnly = props.newFile === true || props.original === "";
   if (renderedAddedOnly !== addedOnly) {
     disposeEditors();
-  }
-  const language = languageFor(props.path);
+  }  const language = languageFor(props.path);
   monaco.editor.setModelLanguage(originalModel, language);
   monaco.editor.setModelLanguage(modifiedModel, language);
   if (originalModel.getValue() !== props.original) {
@@ -108,12 +137,13 @@ function applyContent() {
   if (modifiedModel.getValue() !== props.modified) {
     modifiedModel.setValue(props.modified);
   }
+  decorateAddedLines();
   ensureEditor();
 }
 
 function createDiff() {
   destroyDiff();
-  if (!host.value) {
+  if (!editorHost.value) {
     return;
   }
   const language = languageFor(props.path);
@@ -128,5 +158,47 @@ onBeforeUnmount(destroyDiff);
 </script>
 
 <template>
-  <div ref="host" class="diff-viewer" />
+  <div
+    ref="host"
+    class="diff-viewer"
+    :class="{ 'is-added-only': addedOnly }"
+    :style="addedOnly ? { height: `${compactHeight}px` } : undefined"
+  >
+    <span v-if="newFile === true" class="diff-new-file-badge">新增文件</span>
+    <div ref="editorHost" class="diff-editor-host" />
+  </div>
 </template>
+
+<style scoped>
+.diff-viewer {
+  position: relative;
+  overflow: hidden;
+}
+
+.diff-editor-host {
+  position: absolute;
+  inset: 0;
+}
+
+.diff-new-file-badge {
+  position: absolute;
+  z-index: 2;
+  top: 6px;
+  right: 8px;
+  padding: 2px 6px;
+  border: 1px solid var(--success-border, color-mix(in srgb, var(--success, #2f7d4f) 35%, transparent));
+  border-radius: 999px;
+  background: var(--success-soft, color-mix(in srgb, var(--success, #2f7d4f) 10%, transparent));
+  color: var(--success, #2f7d4f);
+  font: 9px var(--mono);
+  pointer-events: none;
+}
+
+:deep(.diff-added-line) {
+  background: color-mix(in srgb, var(--success, #2f7d4f) 9%, transparent);
+}
+
+:deep(.diff-added-gutter) {
+  border-left: 2px solid var(--success, #2f7d4f);
+}
+</style>

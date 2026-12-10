@@ -6,6 +6,7 @@ import {
   AGENT_HISTORY_CHAR_BUDGET,
   useAgentSession,
 } from "../useAgentSession";
+import { ApplyRefreshError, WorkspaceRefreshError } from "../../lib/errors";
 import type { AgentChange, Bridge } from "../../lib/types";
 import type { WorkspaceApi } from "../useWorkspace";
 
@@ -427,6 +428,30 @@ describe("agent history persistence", () => {
     expect(saved[1].blocks[0].changes[0].applied).toBe(true);
   });
 
+  it("recovers a backed-up corrupt history on dismiss and does not warn again", () => {
+    const raw = '{"broken":';
+    const storage = fakeStorage({ [STORAGE_KEY]: raw });
+    stubStorage(storage);
+    const session = useAgentSession(makeBridge(), makeWorkspace());
+
+    expect(session.state.historyWarning).toBe("本地 Agent 历史记录损坏：不是有效的 JSON。原始内容已备份。");
+    expect(session.state.historyWarning).not.toContain(BACKUP_KEY);
+    expect(session.state.historyWarning).not.toContain(ROOT);
+    expect(session.state.historyWarningDetail).toContain(BACKUP_KEY);
+    session.dismissHistoryWarning();
+
+    expect(storage.map.get(STORAGE_KEY)).toBe("[]");
+    expect(storage.map.get(BACKUP_KEY)).toBe(raw);
+    expect(session.state.historyWarning).toBeNull();
+    session.dispose();
+
+    const reopened = useAgentSession(makeBridge(), makeWorkspace());
+    expect(reopened.state.historyWarning).toBeNull();
+    expect(reopened.state.messages).toEqual([]);
+    expect(storage.map.get(BACKUP_KEY)).toBe(raw);
+    reopened.dispose();
+  });
+
   it("loads an existing valid history and continues its message ids", async () => {
     const stored = [
       message(3, "earlier question"),
@@ -458,15 +483,16 @@ describe("agent history persistence", () => {
 
 it("does not turn a workspace refresh error into a successful apply", async () => {
   const bridge = makeBridge();
-  bridge.applyAgentChange = async (_root, path) => ({ path, created: false });
+  bridge.applyAgentChange = vi.fn(async (_root, path) => ({ path, created: false }));
   const workspace = makeWorkspace();
   workspace.state.file = { path: "code/demo.py", content: "old\n" } as never;
   workspace.state.selectedPath = "code/demo.py";
   workspace.selectCode = vi.fn();
   workspace.reloadCode = vi.fn(async () => {});
-  workspace.refresh = vi.fn(async () => {
-    (workspace.state as unknown as { error: string }).error = "项目树读取失败";
-  });
+  const refresh = vi.fn()
+    .mockRejectedValueOnce(new WorkspaceRefreshError("项目树读取失败", "tree"))
+    .mockResolvedValue(undefined);
+  workspace.refresh = refresh;
   const session = useAgentSession(bridge, workspace);
   await nextTick();
   const change: AgentChange = {
@@ -477,6 +503,14 @@ it("does not turn a workspace refresh error into a successful apply", async () =
     toolCallId: "call-refresh",
   };
 
-  await expect(session.applyAgentFileChange(change)).rejects.toThrow(/刷新|项目树/);
+  await expect(session.applyAgentFileChange(change)).rejects.toBeInstanceOf(ApplyRefreshError);
+  expect(change.applied).toBe(true);
+  expect(bridge.applyAgentChange).toHaveBeenCalledOnce();
+  await expect(session.applyAgentFileChange(change, { refreshOnly: true })).resolves.toEqual({
+    path: "code/demo.py",
+    created: false,
+  });
+  expect(refresh).toHaveBeenCalledTimes(2);
+  expect(bridge.applyAgentChange).toHaveBeenCalledOnce();
   session.dispose();
 });

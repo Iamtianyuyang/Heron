@@ -1,7 +1,7 @@
 import { reactive, type InjectionKey } from "vue";
 import { isCodePath } from "../lib/codeRoots";
 import { readEditorTabs, writeEditorTabs } from "../lib/editorSession";
-import { errorMessage } from "../lib/errors";
+import { errorMessage, WorkspaceRefreshError } from "../lib/errors";
 import { readTheoryPath, rememberTheoryPath } from "../lib/theorySession";
 import { isTextPath } from "../lib/files";
 import type {
@@ -54,9 +54,9 @@ export interface WorkspaceApi {
   importProject(): Promise<void>;
   importProjectAt(root: string): Promise<void>;
   closeProject(): Promise<void>;
-  refresh(): Promise<void>;
+  refresh(options?: { throwOnError?: boolean }): Promise<void>;
   selectCode(path: string): void;
-  reloadCode(path: string): Promise<void>;
+  reloadCode(path: string, options?: { throwOnError?: boolean }): Promise<void>;
   closeCode(path: string): void;
   selectTheory(path: string): void;
   selectExperiment(path: string): void;
@@ -207,7 +207,7 @@ export function useWorkspace(bridge: Bridge): WorkspaceApi {
     state.experimentError = null;
   }
 
-  async function loadCode(path: string) {
+  async function loadCode(path: string, options?: { throwOnError?: boolean }) {
     const request = ++codeRequest;
     const root = state.project?.root;
     const sameFile = state.selectedPath === path;
@@ -225,11 +225,16 @@ export function useWorkspace(bridge: Bridge): WorkspaceApi {
       }
       state.file = file;
     } catch (cause) {
+      // A newer request or a project switch owns the result now; this caller
+      // must not report the superseded read as its own refresh failure.
       if (request !== codeRequest || root !== state.project?.root) {
         return;
       }
       state.file = null;
       state.fileError = errorMessage(cause);
+      if (options?.throwOnError) {
+        throw new WorkspaceRefreshError(errorMessage(cause), "file", cause);
+      }
     } finally {
       if (request === codeRequest && root === state.project?.root) {
         state.fileLoading = false;
@@ -480,13 +485,19 @@ export function useWorkspace(bridge: Bridge): WorkspaceApi {
     await loadRecent();
   }
 
-  async function refresh() {
+  async function refresh(options?: { throwOnError?: boolean }) {
     if (!state.project) {
       return;
     }
     state.busy = true;
     try {
-      const updated = await bridge.getOpenProject();
+      let updated: ProjectInfo | null;
+      try {
+        updated = await bridge.getOpenProject();
+      } catch (cause) {
+        state.error = errorMessage(cause);
+        throw new WorkspaceRefreshError(state.error, "project", cause);
+      }
       if (updated && updated.root !== state.project?.root) {
         await enterProject(updated);
         await loadRecent();
@@ -495,7 +506,13 @@ export function useWorkspace(bridge: Bridge): WorkspaceApi {
       if (updated) {
         state.project = updated;
       }
-      const tree = await bridge.getProjectTree();
+      let tree: ProjectTree;
+      try {
+        tree = await bridge.getProjectTree();
+      } catch (cause) {
+        state.error = errorMessage(cause);
+        throw new WorkspaceRefreshError(state.error, "tree", cause);
+      }
       state.tree = tree;
       const available = new Set(
         tree.entries.filter((entry) => entry.kind === "file").map((entry) => entry.path),
@@ -504,7 +521,7 @@ export function useWorkspace(bridge: Bridge): WorkspaceApi {
       state.theoryPaths = theoryFiles(tree);
       state.experimentPaths = experimentFiles(tree);
       if (state.selectedPath && available.has(state.selectedPath)) {
-        void loadCode(state.selectedPath);
+        await loadCode(state.selectedPath, { throwOnError: options?.throwOnError });
       } else {
         codeRequest++;
         state.selectedPath = null;
@@ -519,16 +536,24 @@ export function useWorkspace(bridge: Bridge): WorkspaceApi {
         void loadExperiment(state.experimentPath);
       }
       persistEditorTabs();
+      // Recent lists are auxiliary; loadRecent swallows its own failures and
+      // is deliberately outside the checked refresh result.
       await loadRecent();
     } catch (cause) {
-      state.error = errorMessage(cause);
+      if (!options?.throwOnError) {
+        if (!(cause instanceof WorkspaceRefreshError)) {
+          state.error = errorMessage(cause);
+        }
+        return;
+      }
+      throw cause;
     } finally {
       state.busy = false;
     }
   }
 
-  async function reloadCode(path: string) {
-    await loadCode(path);
+  async function reloadCode(path: string, options?: { throwOnError?: boolean }) {
+    await loadCode(path, options);
   }
 
   function selectCode(path: string) {

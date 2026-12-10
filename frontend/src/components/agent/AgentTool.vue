@@ -1,14 +1,18 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, ref, watch } from "vue";
 import type { AgentToolBlock } from "../../composables/agentTranscript";
+import { proposalKey } from "../../composables/agentTranscript";
 import type { AgentChange, AppliedAgentChange } from "../../lib/types";
-import { errorMessage } from "../../lib/errors";
+import { ApplyRefreshError, errorMessage } from "../../lib/errors";
 
 const DiffViewer = defineAsyncComponent(() => import("../DiffViewer.vue"));
 
 const props = defineProps<{
   block: AgentToolBlock;
-  applyChange?: (change: AgentChange) => Promise<AppliedAgentChange>;
+  applyChange?: (
+    change: AgentChange,
+    options?: { refreshOnly?: boolean },
+  ) => Promise<AppliedAgentChange>;
   openFile?: (path: string) => void;
 }>();
 
@@ -19,35 +23,91 @@ const open = ref(
     props.block.changes.length > 0,
 );
 const selectedChange = ref(0);
-const applyingPaths = ref<string[]>([]);
+const applyingKeys = ref<string[]>([]);
 const applyMessages = ref<Record<string, string>>({});
 const applyFailures = ref<Record<string, boolean>>({});
-const appliedPaths = ref<string[]>([]);
+const appliedKeys = ref<string[]>([]);
+const refreshFailedKeys = ref<string[]>([]);
+const retryBlockedKeys = ref<string[]>([]);
+const refreshedKeys = ref<string[]>([]);
 
-function applying(path: string) { return applyingPaths.value.includes(path); }
-function messageFor(path: string) { return applyMessages.value[path] ?? ""; }
-function failedFor(path: string) { return applyFailures.value[path] === true; }
+const proposalKeys = computed(() =>
+  props.block.changes.map((item, index) => proposalKey(item, index)),
+);
+
+function keyFor(index: number): string {
+  const target = props.block.changes[index];
+  return target ? proposalKey(target, index) : "";
+}
+function applying(key: string) { return applyingKeys.value.includes(key); }
+function messageFor(key: string) { return applyMessages.value[key] ?? ""; }
+function failedFor(key: string) { return applyFailures.value[key] === true; }
+function applied(key: string) { return appliedKeys.value.includes(key); }
+function refreshFailed(key: string) { return refreshFailedKeys.value.includes(key); }
+function refreshed(key: string) { return refreshedKeys.value.includes(key); }
+
+function addKey(list: typeof applyingKeys, key: string) {
+  if (!list.value.includes(key)) list.value = [...list.value, key];
+}
+function removeKey(list: typeof applyingKeys, key: string) {
+  list.value = list.value.filter((item) => item !== key);
+}
 
 async function applySelected() {
+  const index = selectedChange.value;
   const target = change.value;
-  if (!target || !props.applyChange || target.applied || applying(target.path)) return;
-  applyingPaths.value = [...applyingPaths.value, target.path];
-  applyMessages.value = { ...applyMessages.value, [target.path]: "" };
-  applyFailures.value = { ...applyFailures.value, [target.path]: false };
+  const key = keyFor(index);
+  if (!target || !props.applyChange || target.applied || applied(key) || applying(key)) return;
+  addKey(applyingKeys, key);
+  applyMessages.value = { ...applyMessages.value, [key]: "" };
+  applyFailures.value = { ...applyFailures.value, [key]: false };
   try {
     const result = await props.applyChange(target);
-    if (!appliedPaths.value.includes(target.path)) appliedPaths.value = [...appliedPaths.value, target.path];
-    applyMessages.value = { ...applyMessages.value, [target.path]: result.created ? `已创建 ${target.path}` : `已应用 ${target.path}` };
+    addKey(appliedKeys, key);
+    removeKey(refreshFailedKeys, key);
+    applyMessages.value = {
+      ...applyMessages.value,
+      [key]: result.created ? `已创建 ${target.path}` : `已应用 ${target.path}`,
+    };
   } catch (cause) {
-    if (target.applied) {
-      applyFailures.value = { ...applyFailures.value, [target.path]: false };
-      applyMessages.value = { ...applyMessages.value, [target.path]: `已写入，但刷新失败：${errorMessage(cause)}` };
+    if (target.applied || cause instanceof ApplyRefreshError) {
+      applyFailures.value = { ...applyFailures.value, [key]: false };
+      addKey(refreshFailedKeys, key);
+      if (cause instanceof ApplyRefreshError && cause.retryable) {
+        removeKey(retryBlockedKeys, key);
+      } else {
+        addKey(retryBlockedKeys, key);
+      }
+      applyMessages.value = {
+        ...applyMessages.value,
+        [key]: `已写入，但刷新失败：${errorMessage(cause)}`,
+      };
     } else {
-      applyFailures.value = { ...applyFailures.value, [target.path]: true };
-      applyMessages.value = { ...applyMessages.value, [target.path]: `应用失败：${errorMessage(cause)}` };
+      applyFailures.value = { ...applyFailures.value, [key]: true };
+      applyMessages.value = { ...applyMessages.value, [key]: `应用失败：${errorMessage(cause)}` };
     }
   } finally {
-    applyingPaths.value = applyingPaths.value.filter((path) => path !== target.path);
+    removeKey(applyingKeys, key);
+  }
+}
+
+async function retryRefresh() {
+  const index = selectedChange.value;
+  const target = change.value;
+  const key = keyFor(index);
+  if (!target || !props.applyChange || applying(key)) return;
+  addKey(applyingKeys, key);
+  try {
+    await props.applyChange(target, { refreshOnly: true });
+    removeKey(refreshFailedKeys, key);
+    removeKey(retryBlockedKeys, key);
+    addKey(appliedKeys, key);
+    addKey(refreshedKeys, key);
+    applyMessages.value = { ...applyMessages.value, [key]: `已刷新 ${target.path}` };
+  } catch (cause) {
+    applyMessages.value = { ...applyMessages.value, [key]: `刷新失败：${errorMessage(cause)}` };
+  } finally {
+    removeKey(applyingKeys, key);
   }
 }
 
@@ -78,13 +138,20 @@ const status = computed(() => {
 const change = computed(
   () => props.block.changes[selectedChange.value] ?? null,
 );
+const changeKey = computed(() => keyFor(selectedChange.value));
+const changeIsApplied = computed(
+  () => Boolean(change.value?.applied) || applied(changeKey.value),
+);
+const changeNeedsApply = computed(
+  () => Boolean(change.value) && !changeIsApplied.value && !applied(changeKey.value),
+);
 
 const missingDetail = computed(
   () => props.block.input === null && props.block.output === null,
 );
 
 watch(
-  () => props.block.changes.map((item) => item.path).join("\n"),
+  () => proposalKeys.value.join("\n"),
   () => {
     selectedChange.value = 0;
   },
@@ -184,7 +251,7 @@ watch(
         <div class="agent-tool-tabs" role="tablist" aria-label="修改的文件">
           <button
             v-for="(item, index) in block.changes"
-            :key="item.path"
+            :key="proposalKeys[index]"
             class="agent-tool-tab"
             :class="{ 'is-active': index === selectedChange }"
             type="button"
@@ -209,23 +276,36 @@ watch(
             </template>
           </Suspense>
         </div>
-        <div v-if="change && !change.applied && !appliedPaths.includes(change.path)" class="agent-tool-change-foot">
+        <div v-if="change && refreshFailed(changeKey)" class="agent-tool-change-foot">
+          <span>已写入，但刷新失败</span>
+          <button
+            v-if="change.applied && applyChange && !retryBlockedKeys.includes(changeKey)"
+            class="secondary-button is-small"
+            type="button"
+            :disabled="applying(changeKey)"
+            @click="retryRefresh"
+          >
+            {{ applying(changeKey) ? "刷新中…" : "重试刷新" }}
+          </button>
+          <button v-if="openFile" class="secondary-button is-small" type="button" @click="openFile(change.path)">打开文件</button>
+        </div>
+        <div v-else-if="change && changeNeedsApply" class="agent-tool-change-foot">
           <span>提议修改 · 未应用</span>
           <button
             class="secondary-button is-small"
             type="button"
-            :disabled="applying(change.path) || !applyChange"
+            :disabled="applying(changeKey) || !applyChange"
             :title="applyChange ? '把当前提议写入项目文件' : '当前环境不支持应用修改'"
             @click="applySelected"
           >
-            {{ applying(change.path) ? "应用中…" : "应用修改" }}
+            {{ applying(changeKey) ? "应用中…" : "应用修改" }}
           </button>
         </div>
-        <div v-if="change && (change.applied || appliedPaths.includes(change.path))" class="agent-tool-change-foot">
-          <span>已写入 · 只读</span>
+        <div v-else-if="change && changeIsApplied" class="agent-tool-change-foot">
+          <span>{{ refreshed(changeKey) ? "已刷新" : "已写入" }} · 只读</span>
           <button v-if="openFile" class="secondary-button is-small" type="button" @click="openFile(change.path)">打开文件</button>
         </div>
-        <p v-if="change && messageFor(change.path)" :class="{ 'is-error': failedFor(change.path) }" class="agent-tool-apply-result" role="status">{{ messageFor(change.path) }}</p>
+        <p v-if="change && messageFor(changeKey)" :class="{ 'is-error': failedFor(changeKey) }" class="agent-tool-apply-result" role="status">{{ messageFor(changeKey) }}</p>
       </template>
     </div>
   </section>

@@ -646,12 +646,15 @@ pub async fn run_prompt(
 
 fn tool_changes(update: &SessionUpdate) -> Vec<AcpChange> {
     use agent_client_protocol::v1::schema::ToolCallContent;
-    let content = match update {
-        SessionUpdate::ToolCall(call) => &call.content,
-        SessionUpdate::ToolCallUpdate(update) => match &update.fields.content {
-            Some(content) => content,
-            None => return Vec::new(),
-        },
+    let (tool_call_id, content) = match update {
+        SessionUpdate::ToolCall(call) => (Some(call.tool_call_id.to_string()), &call.content),
+        SessionUpdate::ToolCallUpdate(update) => {
+            let tool_call_id = Some(update.tool_call_id.to_string());
+            match &update.fields.content {
+                Some(content) => (tool_call_id, content),
+                None => return Vec::new(),
+            }
+        }
         _ => return Vec::new(),
     };
     content
@@ -662,7 +665,7 @@ fn tool_changes(update: &SessionUpdate) -> Vec<AcpChange> {
                 old_text: diff.old_text.clone(),
                 new_text: diff.new_text.clone(),
                 applied: false,
-                tool_call_id: None,
+                tool_call_id: tool_call_id.clone(),
             }),
             _ => None,
         })
@@ -1102,11 +1105,35 @@ async fn terminate_after_failure(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use agent_client_protocol::v1::schema::{NewSessionResponse, SessionConfigSelectOption};
+    use agent_client_protocol::v1::schema::{
+        Diff, NewSessionResponse, SessionConfigSelectOption, ToolCall, ToolCallContent,
+        ToolCallUpdate, ToolCallUpdateFields,
+    };
     use std::io::Read;
     use std::path::Path;
 
     const FAKE: &str = include_str!("../tests/fixtures/fake_acp_agent.py");
+
+    #[test]
+    fn tool_changes_keep_tool_call_ids() {
+        let call =
+            ToolCall::new("call-create", "create file").content(vec![ToolCallContent::Diff(
+                Diff::new("src/agent_created.py", "print('new')\n"),
+            )]);
+        let changes = tool_changes(&SessionUpdate::ToolCall(call));
+        assert_eq!(changes.len(), 1);
+        assert_eq!(changes[0].tool_call_id.as_deref(), Some("call-create"));
+
+        let update = ToolCallUpdate::new(
+            "call-edit",
+            ToolCallUpdateFields::new().content(vec![ToolCallContent::Diff(
+                Diff::new("src/numerics.py", "a = 2\n").old_text("a = 1\n".to_string()),
+            )]),
+        );
+        let changes = tool_changes(&SessionUpdate::ToolCallUpdate(update));
+        assert_eq!(changes.len(), 1);
+        assert_eq!(changes[0].tool_call_id.as_deref(), Some("call-edit"));
+    }
 
     fn python() -> PathBuf {
         let output = std::process::Command::new("uv")
