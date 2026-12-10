@@ -38,7 +38,8 @@ export function environmentReason(view: ExperimentEnvironment | null): string {
     case "dependencies_missing":
       return `缺少依赖：${missing}。请在所选环境中安装后重新检查。`;
     case "check_failed":
-      return `运行环境检查失败：${view.failure?.message ?? "内部错误"}。`;
+      const detail = (view.failure?.message ?? "内部错误").split(String.fromCharCode(10))[0].slice(0, 256);
+      return `运行环境检查失败：${detail}。`;
   }
 }
 

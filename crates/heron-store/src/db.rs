@@ -560,6 +560,30 @@ mod tests {
     }
 
     #[test]
+    fn failure_json_round_trips_and_old_rows_are_nullable() {
+        let temp = tempfile::tempdir().unwrap();
+        let database = Database::open(temp.path().join("heron.db")).unwrap();
+        database.insert_run(&run("old-run")).unwrap();
+        let old = database.get_run("old-run").unwrap().unwrap();
+        assert_eq!(old.failure_json, None);
+        database.insert_run(&run("failure-run")).unwrap();
+        database
+            .finish_with_failure(
+                "failure-run",
+                "failed",
+                Some(1),
+                Some("ModuleNotFoundError"),
+                Some("{\"code\":\"dependency_missing\"}"),
+            )
+            .unwrap();
+        let failed = database.get_run("failure-run").unwrap().unwrap();
+        assert_eq!(
+            failed.failure_json.as_deref(),
+            Some("{\"code\":\"dependency_missing\"}")
+        );
+    }
+
+    #[test]
     fn migrates_project_run_columns_and_scopes_history() {
         let temp = tempfile::tempdir().unwrap();
         let path = temp.path().join("heron.db");

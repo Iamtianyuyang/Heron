@@ -646,6 +646,16 @@ export function useExperiments(
     state.environmentPhase = "checking";
     state.environmentError = null;
     try {
+      if (!path.trim()) {
+        await adapter.setInterpreter(null);
+        if (disposed || token !== environmentToken || root !== state.projectRoot) return;
+        state.environment = await adapter.checkEnvironment(null);
+        if (disposed || token !== environmentToken || root !== state.projectRoot) return;
+        state.candidateEnvironment = null;
+        state.environmentDirty = false;
+        state.environmentPhase = "checked";
+        return;
+      }
       const candidate = await adapter.checkEnvironment(path);
       if (disposed || token !== environmentToken || root !== state.projectRoot) return;
       state.candidateEnvironment = candidate;
@@ -660,7 +670,8 @@ export function useExperiments(
       state.environmentDirty = false;
       state.environmentPhase = "checked";
     } catch (cause) {
-      if (root === state.projectRoot) state.environmentError = errorMessage(cause);
+      if (disposed || token !== environmentToken || root !== state.projectRoot) return;
+      state.environmentError = errorMessage(cause);
       state.environmentPhase = "checked";
     }
   }

@@ -10,7 +10,7 @@ import {
 import { WorkspaceKey } from "../composables/useWorkspace";
 import ExperimentMetrics from "../components/ExperimentMetrics.vue";
 import ExperimentEnvironment from "../components/ExperimentEnvironment.vue";
-import { runFailureCopy } from "../lib/experimentEnvironment";
+import { environmentLabel, runFailureCopy } from "../lib/experimentEnvironment";
 import {
   experimentDurationLabel,
   useExperiments,
@@ -72,12 +72,18 @@ const infoError = computed(() =>
     : null,
 );
 
+const environmentSummaryLabel = computed(() =>
+  state.environmentPhase === "checking" ? "检查中" : environmentLabel(state.environment),
+);
+
 const capabilityLabel = computed(() => {
   if (adapter.kind === "unavailable") {
     return "执行器未接入";
   }
   if (state.configState === "ready") {
-    return "执行器已接入";
+    return state.config?.runnerKind === "python"
+      ? `运行环境 ${environmentSummaryLabel.value}`
+      : "可执行文件运行器";
   }
   if (state.configState === "loading") {
     return "读取配置中";
@@ -349,7 +355,9 @@ function inputValue(parameter: ExperimentParameter): string {
           <span>实验文件 <strong>{{ experimentPaths.length }}</strong></span>
           <span>参数 <strong>{{ parameters.length }}</strong></span>
           <span>运行配置 <strong>{{ configLabel }}</strong></span>
-          <span>执行器 <strong>{{ adapter.kind === "tauri" ? "已接入" : "未接入" }}</strong></span>
+          <span v-if="adapter.kind !== 'tauri'">执行器 <strong>未接入</strong></span>
+          <span v-else-if="state.config?.runnerKind === 'python'">运行环境 <strong>{{ environmentSummaryLabel }}</strong></span>
+          <span v-else>运行方式 <strong>可执行文件运行器</strong></span>
         </div>
 
         <div class="exp-operation">

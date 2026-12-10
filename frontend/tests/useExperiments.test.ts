@@ -1174,3 +1174,27 @@ test("a missing dependency blocks submit before startRun", async () => {
   assert.equal(starts, 0);
   api.dispose();
 });
+
+test("clearing the interpreter persists null and re-checks", async () => {
+  const workspace = fakeWorkspace("C:/project-a");
+  let setCalls = 0;
+  const setInterpreter = async () => { setCalls += 1; };
+  let cleared = false;
+  const adapter = fakeAdapter({
+    setInterpreter,
+    checkEnvironment: async () => ({
+      experimentId: "demo", runnerKind: "python",
+      state: cleared ? "not_configured" as const : "ready" as const,
+      interpreter: cleared ? null : { path: "C:/python.exe", source: "stored" as const, version: "3.12.0", implementation: "CPython" },
+      requiredDependencies: [], missingDependencies: [], minimumPython: "3.9", checkedAt: 1, fingerprint: "x", failure: null,
+    }),
+  });
+  const api = useExperiments(workspace, adapter, { pollIntervalMs: 1000 });
+  api.start();
+  await settle();
+  cleared = true;
+  await api.configureInterpreter("");
+  assert.equal(setCalls, 1);
+  assert.equal(api.state.environment?.state, "not_configured");
+  api.dispose();
+});

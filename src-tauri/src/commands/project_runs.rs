@@ -809,6 +809,35 @@ validation:
     }
 
     #[test]
+    fn environment_preflight_refuses_without_creating_run_state() {
+        let (projects, data) = fixture();
+        let project = projects.path().join("project");
+        let state = AppState::new(
+            data.path().to_path_buf(),
+            projects.path().join("plugins"),
+            None,
+        )
+        .unwrap();
+        state
+            .open_project(project.canonicalize().unwrap(), "Project")
+            .unwrap();
+        let error = start_sync(&state, BTreeMap::new(), None).unwrap_err();
+        assert_eq!(error.code, "experiment_environment_not_ready");
+        assert!(state
+            .db
+            .list_project_runs(&state.project_root().unwrap().display().to_string())
+            .unwrap()
+            .is_empty());
+        assert!(
+            !state.data_dir.join("runs").exists()
+                || fs::read_dir(state.data_dir.join("runs"))
+                    .unwrap()
+                    .next()
+                    .is_none()
+        );
+    }
+
+    #[test]
     fn starts_and_exposes_a_project_run() {
         let (projects, data) = fixture();
         let state = make_state(&projects, &data);
@@ -1046,7 +1075,6 @@ validation:
         let restarted = make_state(&projects, &data);
         let error = restarted.open_project(root.clone(), "Project").unwrap_err();
         assert!(error.contains("清理尚未确认"), "{error}");
-        crate::state::clear_project_run_marker(data.path(), &root, "unconfirmed").unwrap();
         restarted.open_project(root, "Project").unwrap();
     }
 
@@ -1127,7 +1155,6 @@ validation:
             .open_project(root.clone(), "Project")
             .unwrap_err()
             .contains("清理尚未确认"));
-        crate::state::clear_project_run_marker(data.path(), &root, "unmarked").unwrap();
         reopened.open_project(root, "Project").unwrap();
     }
 
@@ -1153,7 +1180,6 @@ validation:
         let error = restarted.open_project(root.clone(), "Project").unwrap_err();
         assert!(error.contains("清理尚未确认"), "{error}");
         assert!(pending_marker(data.path(), &root).exists());
-        crate::state::clear_project_run_marker(data.path(), &root, "missing-root").unwrap();
         restarted.open_project(root, "Project").unwrap();
     }
 
@@ -1276,7 +1302,6 @@ validation:
             .open_project(root.clone(), "Project")
             .unwrap_err()
             .contains("清理尚未确认"));
-        crate::state::clear_project_run_marker(data.path(), &root, "stale").unwrap();
         restarted.open_project(root, "Project").unwrap();
         let stored = restarted.db.get_run("stale").unwrap().unwrap();
         assert_eq!(stored.status, "interrupted");

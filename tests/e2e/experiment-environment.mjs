@@ -33,11 +33,35 @@ export default async function run({ page, setViewport, shot }) {
   await view.getByText("未配置", { exact: true }).waitFor({ timeout: 30000 });
   assert.equal(await runButton.isDisabled(), true);
   assert.match(await reason.innerText(), /尚未配置 Python/);
+  const checks = { unconfigured: false, invalid_path: false, not_runnable: false, missing_dependencies: false, ready: false, saved_after_validation: false };
+  assert.equal((await view.innerText()).includes("执行器 已接入"), false);
+  checks.unconfigured = true;
   await shot(`${shots}/environment-unconfigured-1440.png`);
+
+  await setViewport(960, 640);
+  await page.getByRole("button", { name: "实验", exact: true }).click();
+  await view.waitFor({ timeout: 30000 });
+  await view.getByText("未配置", { exact: true }).waitFor({ timeout: 30000 });
+  assert.equal(await runButton.isDisabled(), true);
+  assert.match(await reason.innerText(), /尚未配置 Python/);
+  assert.equal((await view.innerText()).includes("执行器 已接入"), false);
+  await view.locator(".exp-environment").scrollIntoViewIfNeeded();
+  await shot(`${shots}/environment-unconfigured-960.png`);
+  await pathInput.fill("C:/does/not/exist/python.exe");
+  await check.click();
+  await view.getByText("路径无效", { exact: true }).waitFor({ timeout: 30000 });
+  await pathInput.fill(fake);
+  await check.click();
+  await view.getByText("无法运行", { exact: true }).waitFor({ timeout: 30000 });
+  checks.not_runnable = true;
+  await setViewport(1440, 900);
+  await page.getByRole("button", { name: "实验", exact: true }).click();
+  await view.waitFor({ timeout: 30000 });
 
   await pathInput.fill("C:/does/not/exist/python.exe");
   await check.click();
   await view.getByText("路径无效", { exact: true }).waitFor({ timeout: 30000 });
+  checks.invalid_path = true;
   assert.ok(JSON.parse(readFileSync(configPath, "utf8")).python == null);
 
   await pathInput.fill(fake);
@@ -47,13 +71,16 @@ export default async function run({ page, setViewport, shot }) {
   await pathInput.fill(venv);
   await check.click();
   await view.getByText("依赖缺失", { exact: true }).waitFor({ timeout: 45000 });
+  checks.missing_dependencies = true;
   assert.match(await reason.innerText(), /matplotlib、numpy/);
   assert.equal(JSON.parse(readFileSync(configPath, "utf8")).python, venv);
+  checks.saved_after_validation = true;
   await shot(`${shots}/environment-missing-deps-1440.png`);
 
   execFileSync("uv", ["pip", "install", "--python", venv, "numpy", "matplotlib"], { stdio: "inherit" });
   await view.getByRole("button", { name: "重新检查" }).click();
   await view.getByText("就绪", { exact: true }).waitFor({ timeout: 45000 });
+  checks.ready = true;
   assert.match(await view.locator(".exp-environment").innerText(), /Python 3./);
   assert.equal(await runButton.isEnabled(), true);
   await shot(`${shots}/environment-ready-1440.png`);
@@ -94,6 +121,7 @@ export default async function run({ page, setViewport, shot }) {
   await view.waitFor({ timeout: 30000 });
   await view.getByText("运行环境", { exact: true }).waitFor({ timeout: 30000 });
   await view.getByText("就绪", { exact: true }).waitFor({ timeout: 30000 });
+  await shot(`${shots}/environment-ready-960.png`);
   await rows.filter({ hasText: failedId }).click();
   const ratio960 = await page.evaluate(() => {
     const card = document.querySelector(".exp-run-error");
@@ -102,12 +130,12 @@ export default async function run({ page, setViewport, shot }) {
   });
   assert.ok(ratio960 <= 1 / 3 + 0.01, `failure card ratio at 960: ${ratio960}`);
   await shot(`${shots}/environment-failure-960.png`);
-  await shot(`${shots}/environment-ready-960.png`);
 
   writeFileSync(path.join(shots, "environment.json"), JSON.stringify({
     run_sha: process.env.HERON_E2E_COMMIT ?? null,
     heron_python_set: false,
-    environment: { unconfigured: true, invalid_path: true, not_runnable: true, missing_dependencies: ["matplotlib", "numpy"], ready: true, saved_after_validation: true },
+    environment: checks,
+    failure_case: "undeclared_module_on_ddpm",
     run: { steps: 300, samples: 200, succeeded: true, metrics: true, artifacts },
     failure_card: { main_has_traceback: false, log_has_traceback: true, height_ratio: heightRatio, height_ratio_960: ratio960 },
   }, null, 2));

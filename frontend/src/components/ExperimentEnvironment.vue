@@ -39,23 +39,26 @@ function input(value: string) {
       <span class="exp-environment-chip" :class="{ 'is-ready': shown?.state === 'ready' || shown?.state === 'not_applicable' }">{{ label }}</span>
     </div>
     <p class="exp-environment-reason" :id="'exp-environment-reason'">{{ error ?? reason }}</p>
+    <template v-if="shown?.state !== 'not_applicable'">
     <label class="exp-environment-path">
       <span>Python 解释器路径</span>
       <input
         :value="path"
         type="text"
         aria-label="Python 解释器路径"
+        aria-describedby="exp-environment-reason"
         :title="path"
         spellcheck="false"
         @input="input(($event.target as HTMLInputElement).value)"
       />
     </label>
-    <div class="exp-environment-actions">
+    <div class="exp-environment-actions" aria-describedby="exp-environment-reason">
       <button class="secondary-button is-small" type="button" :disabled="phase === 'checking'" @click="pick().then((value) => value && input(value))">选择解释器…</button>
       <button class="secondary-button is-small" type="button" :disabled="phase === 'checking' || !path.trim()" @click="configure(path.trim())">验证并保存</button>
       <button class="secondary-button is-small" type="button" :disabled="phase === 'checking'" @click="check()">重新检查</button>
       <button v-if="view?.interpreter" class="text-button" type="button" @click="configure('')">清除配置</button>
     </div>
+    </template>
     <p v-if="view?.interpreter" class="exp-environment-meta">
       来源：{{ view.interpreter.source === "environment" ? "HERON_PYTHON" : "设置" }}<template v-if="view.interpreter.version"> · Python {{ view.interpreter.version }}</template>
     </p>

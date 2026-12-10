@@ -30,3 +30,27 @@ test("failure copy uses structured hint and bounded legacy first line", () => {
   assert.match(runFailureCopy(null).title, /运行失败/);
   assert.match(runFailureCopy({ ...dependency, code: "unknown", message: "Traceback line 2" }).title, /运行失败/);
 });
+
+test("check_failed copy is bounded and alias hint is conditional", () => {
+  const long = environmentReason(view("check_failed", {
+    failure: { code: "probe_failed", message: `${"x".repeat(400)}\nTraceback`, hint: null },
+  }));
+  assert.ok(long.length < 350);
+  assert.equal(long.includes("Traceback"), false);
+  const alias = environmentReason(view("not_runnable", {
+    failure: { code: "spawn_failed", message: "alias", hint: "windows_app_alias" },
+  }));
+  assert.match(alias, /Microsoft Store/);
+  const plain = environmentReason(view("not_runnable", {
+    failure: { code: "spawn_failed", message: "bad", hint: null },
+  }));
+  assert.equal(plain.includes("Microsoft Store"), false);
+});
+
+test("runFailureCopy covers all stable codes", () => {
+  const codes = ["interpreter_unavailable", "interpreter_spawn_failed", "dependency_missing", "runner_exit_nonzero", "result_missing", "result_invalid", "artifact_missing", "timed_out", "validation_failed", "cleanup_unconfirmed", "unknown"];
+  for (const code of codes) {
+    const copy = runFailureCopy({ code, message: "x", missingDependencies: ["pkg"], artifact: "samples.png", exitCode: 2, hint: null });
+    assert.ok(copy.title.length > 0 && copy.detail.length > 0, code);
+  }
+});

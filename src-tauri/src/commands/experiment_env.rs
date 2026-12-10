@@ -235,11 +235,7 @@ pub fn evaluate_at(
             result.failure = Some(EnvironmentFailureView {
                 code: "spawn_failed".into(),
                 message: error.chars().take(512).collect(),
-                hint: if error.contains("os error 1920") {
-                    Some("windows_app_alias".into())
-                } else {
-                    None
-                },
+                hint: spawn_failure_hint(&error),
             });
             return Ok(result);
         }
@@ -323,6 +319,14 @@ enum ProbeError {
     Cleanup(String),
 }
 
+fn spawn_failure_hint(error: &str) -> Option<String> {
+    if error.contains("os error 1920") {
+        Some("windows_app_alias".to_string())
+    } else {
+        None
+    }
+}
+
 fn bounded_probe(python: &Path, args: &[&str], timeout: Duration) -> Result<String, ProbeError> {
     use std::sync::mpsc;
     use std::thread;
@@ -398,4 +402,44 @@ fn collect_probe_tails(
         }
     }
     (out, err)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn marker_parser_ignores_site_noise_and_preserves_dependency_order() {
+        let stdout = "site noise
+HERON_PROBE_BEGIN
+{\"version\":\"3.12.7\",\"implementation\":\"CPython\",\"dependencies\":{\"matplotlib\":false,\"numpy\":true}}
+HERON_PROBE_END
+post noise";
+        let report = parse_report(stdout).unwrap();
+        assert_eq!(report.version, "3.12.7");
+        assert_eq!(
+            report.dependencies,
+            vec![
+                ("matplotlib".to_string(), false),
+                ("numpy".to_string(), true)
+            ]
+        );
+    }
+
+    #[test]
+    fn marker_parser_rejects_missing_markers_and_supports_versions() {
+        assert!(parse_report("no markers").is_err());
+        assert!(version_supported("3.9.0"));
+        assert!(!version_supported("3.8.9"));
+        assert!(!version_supported("bad"));
+    }
+
+    #[test]
+    fn alias_hint_is_structured() {
+        assert_eq!(
+            spawn_failure_hint("cannot start: os error 1920").as_deref(),
+            Some("windows_app_alias")
+        );
+        assert_eq!(spawn_failure_hint("os error 216"), None);
+    }
 }

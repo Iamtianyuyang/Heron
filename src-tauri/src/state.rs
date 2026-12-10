@@ -3628,3 +3628,46 @@ mod tests {
         assert_eq!(state.close_readiness(), CloseReadiness::Quiescent);
     }
 }
+
+#[cfg(test)]
+mod python_setting_tests {
+    use super::*;
+
+    #[test]
+    fn python_setting_precedence_clearing_and_stale_paths() {
+        let temp = tempfile::tempdir().unwrap();
+        let data = temp.path().join("data");
+        let captured = temp.path().join("captured.exe");
+        let stored = temp.path().join("stored.exe");
+        fs::write(&captured, "x").unwrap();
+        fs::write(&stored, "x").unwrap();
+        let state =
+            AppState::new(data.clone(), data.join("plugins"), Some(captured.clone())).unwrap();
+        let initial = state.python_setting();
+        assert_eq!(initial.path.as_deref(), Some(captured.as_path()));
+        assert_eq!(initial.source, Some(PythonSource::Environment));
+        state
+            .set_python(Some(stored.display().to_string()))
+            .unwrap();
+        let saved = state.python_setting();
+        assert_eq!(saved.path.as_deref(), Some(stored.as_path()));
+        assert_eq!(saved.source, Some(PythonSource::Stored));
+        fs::remove_file(&stored).unwrap();
+        let stale = state.python_setting();
+        assert_eq!(stale.path.as_deref(), Some(stored.as_path()));
+        assert_eq!(state.python_path(), None);
+        state.set_python(None).unwrap();
+        let fallback = state.python_setting();
+        assert_eq!(fallback.path.as_deref(), Some(captured.as_path()));
+        assert_eq!(fallback.source, Some(PythonSource::Environment));
+        assert!(state.set_python(Some("python".into())).is_err());
+        assert!(state
+            .set_python(Some(temp.path().join("missing.exe").display().to_string()))
+            .is_err());
+        let reopened = AppState::new(data.clone(), data.join("plugins"), Some(captured)).unwrap();
+        assert_eq!(
+            reopened.python_setting().source,
+            Some(PythonSource::Environment)
+        );
+    }
+}
