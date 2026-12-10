@@ -1,5 +1,5 @@
 use std::fs;
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
 use heron_domain::{links_yaml, parse_links, parse_links_lenient, LinksFile, LINKS_PATH};
@@ -41,10 +41,21 @@ pub fn load(root: &Path) -> Result<LinksView, String> {
         });
     }
     let metadata = fs::metadata(&path).map_err(|error| error.to_string())?;
+    if !metadata.is_file() {
+        return Err("theory/links.yaml is not a regular file".to_string());
+    }
     if metadata.len() > MAX_LINKS_BYTES {
         return Err("theory/links.yaml is larger than 1 MiB".to_string());
     }
-    let bytes = fs::read(&path).map_err(|error| error.to_string())?;
+    let registry = fs::File::open(&path).map_err(|error| error.to_string())?;
+    let mut bytes = Vec::new();
+    registry
+        .take(MAX_LINKS_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|error| error.to_string())?;
+    if bytes.len() as u64 > MAX_LINKS_BYTES {
+        return Err("theory/links.yaml is larger than 1 MiB".to_string());
+    }
     let text = String::from_utf8(bytes.clone())
         .map_err(|_| "theory/links.yaml is not valid UTF-8".to_string())?;
     let (file, warnings, skipped) = parse_links_lenient(&text)?;
@@ -117,6 +128,12 @@ pub fn save(
         }
     }
     let text = links_yaml(&file)?;
+    if text.len() as u64 > MAX_LINKS_BYTES {
+        return Err(format!(
+            "关联文件超过 1 MiB 上限（当前 {} 字节），未保存；请减少笔记或代码片段后重试。",
+            text.len()
+        ));
+    }
     let parent = path
         .parent()
         .ok_or_else(|| "theory/links.yaml has no parent directory".to_string())?;
@@ -207,6 +224,21 @@ mod tests {
                 updated_at: String::new(),
             }],
         }
+    }
+
+    fn oversized_file() -> LinksFile {
+        let mut file = file();
+        let base = file.links[0].clone();
+        file.links = (0..200)
+            .map(|index| {
+                let mut link = base.clone();
+                link.id = format!("lnk_{index}");
+                link.code.hash = format!("sha256:{index:04x}");
+                link.theory.quote.text = "x".repeat(8192);
+                link
+            })
+            .collect();
+        file
     }
 
     #[test]
@@ -350,6 +382,52 @@ mod tests {
             "{error}"
         );
         assert_eq!(fs::read(links_path(root.path())).unwrap(), original);
+    }
+
+    #[test]
+    fn refuses_to_save_a_registry_over_the_limit() {
+        let root = tempdir().unwrap();
+        let path = links_path(root.path());
+        let error = save(root.path(), oversized_file(), None).unwrap_err();
+        assert!(error.contains("1 MiB"), "{error}");
+        assert!(
+            !path.exists(),
+            "the oversized registry was written to disk after: {error}"
+        );
+    }
+
+    #[test]
+    fn rejects_a_registry_that_grows_past_the_limit_before_reading() {
+        let root = tempdir().unwrap();
+        let theory = root.path().join("theory");
+        fs::create_dir_all(&theory).unwrap();
+        let path = links_path(root.path());
+        fs::write(&path, "schema: 3\nlinks: []\n").unwrap();
+        fs::write(&path, vec![b'x'; (MAX_LINKS_BYTES + 1) as usize]).unwrap();
+        let error = load(root.path()).unwrap_err();
+        assert!(error.contains("larger than 1 MiB"), "{error}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rejects_a_non_regular_registry_file() {
+        use std::ffi::CString;
+        use std::os::unix::ffi::OsStrExt;
+
+        let root = tempdir().unwrap();
+        let theory = root.path().join("theory");
+        fs::create_dir_all(&theory).unwrap();
+        let path = links_path(root.path());
+        let c_path = CString::new(path.as_os_str().as_bytes()).unwrap();
+        let created = unsafe { libc::mkfifo(c_path.as_ptr(), 0o600) };
+        assert_eq!(
+            created,
+            0,
+            "mkfifo failed: {}",
+            std::io::Error::last_os_error()
+        );
+        let error = load(root.path()).unwrap_err();
+        assert!(error.contains("not a regular file"), "{error}");
     }
 
     #[cfg(unix)]
