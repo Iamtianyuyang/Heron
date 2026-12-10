@@ -153,6 +153,7 @@ export default async function run({ page, setViewport, shot }) {
   assert.match(await activeReason.innerText(), new RegExp(activeId));
   const cancelButton = view.getByRole("button", { name: "取消运行" });
   await cancelButton.waitFor({ timeout: 30000 });
+  await shot(`${shots}/experiment-active-run-1440.png`);
   await cancelButton.click();
   await page.waitForFunction((id) => {
     const row = [...document.querySelectorAll(".exp-history-row")].find((item) => item.textContent?.includes(id));
@@ -276,6 +277,7 @@ export default async function run({ page, setViewport, shot }) {
   assert.match(await active960Reason.innerText(), new RegExp(active960Id));
   const cancel960 = view.getByRole("button", { name: "取消运行" });
   await cancel960.waitFor({ timeout: 30000 });
+  await shot(`${shots}/experiment-active-run-960.png`);
   await cancel960.click();
   await page.waitForFunction((id) => {
     const row = [...document.querySelectorAll(".exp-history-row")].find((item) => item.textContent?.includes(id));
