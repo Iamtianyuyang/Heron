@@ -8,13 +8,13 @@ Persist run records and artifact metadata in SQLite, migrate older schemas, esta
 
 - `heron-store` does not execute plugins or decide validation outcomes. It stores what the command layer records.
 - The database is an index, not the only copy of evidence. Run directories retain `provenance.json`, logs, events, results, and artifacts.
-- Revisions describe the plugin content. A dirty working tree is recorded explicitly; it must not be presented as a clean revision.
+- Revisions describe plugin or project content. A dirty working tree is recorded explicitly; it must not be presented as a clean revision.
 - Runtime data under `data/` is local state and is not committed.
 
 ## Source of truth
 
 - SQLite schema, migrations, and run records: [`Database`](../../crates/heron-store/src/db.rs).
-- Git revision, dirty detection, content hashing, and SHA-256: [`revision`](../../crates/heron-store/src/lib.rs).
+- Git revision, dirty detection, plugin and project content hashing, and SHA-256: [`revision`, `project_revision`](../../crates/heron-store/src/lib.rs).
 - Run persistence and artifact verification: [`commands/runs.rs`](../../src-tauri/src/commands/runs.rs).
 - Data directory resolution: [`default_paths`](../../src-tauri/src/lib.rs).
 
@@ -41,7 +41,8 @@ Persist run records and artifact metadata in SQLite, migrate older schemas, esta
 ## Revisions and hashes
 
 - With a Git repository, the revision is the current HEAD commit. The dirty flag is scoped to the plugin directory: any Git status entry under it marks the revision dirty.
-- Without a usable Git commit, the revision is a SHA-256 over sorted file paths and file bytes. `.git`, `__pycache__`, and `target` are excluded.
+- Without a usable Git commit, the revision is a SHA-256 over the tree. The walk excludes `.git`, `__pycache__`, `target`, `node_modules`, `.venv`, `venv`, and the runtime `.heron.lock`, and bounds directory depth (64), discovered files, discovered directories, per-file bytes, and total readable bytes. Plugin revisions use the strict plugin budget: 8,192 files, 8,192 directories, 2 MiB per file, 64 MiB total. Project revisions used as run provenance use a larger budget: 65,536 files, 65,536 directories, 256 MiB per file, 2 GiB total, because a project can hold datasets and build output. Each file is framed as its relative path, a tag, and its own digest, so a file that is present but unreadable or over the per-file cap keeps its path with a skip tag and does not hash like an absent file. Bytes read from such a file still count toward the total budget, so over-cap or unreadable files cannot bypass it; a project whose large files sum past 2 GiB fails `project_revision` and cannot start a run. A tree beyond a bound fails with one error naming the limit; a partial tree is never recorded as a complete revision.
+- `project_runs::start` records `project_revision` for the project root; plugin commands and plugin runs use `revision`.
 - Artifacts receive a SHA-256 at registration. Reads re-check both size and hash before display or export; a mismatch is an error.
 - Inline artifact responses are limited to 20 MiB. Export paths use the same verification before writing.
 

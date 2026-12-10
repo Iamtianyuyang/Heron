@@ -12,7 +12,7 @@ export const commands = {
 	installLibrarySkill: (repository: string, skillPath: string, commit: string, options?: InvokeOptions) => __TAURI_INVOKE<string>("install_library_skill", { repository, skillPath, commit }, options),
 	listPlugins: (options?: InvokeOptions) => __TAURI_INVOKE<PluginList>("list_plugins", undefined, options),
 	getPlugin: (pluginId: string, options?: InvokeOptions) => __TAURI_INVOKE<PluginDetail_Serialize>("get_plugin", { pluginId }, options),
-	getPluginSymbols: (pluginId: string, options?: InvokeOptions) => __TAURI_INVOKE<SymbolSummary_Serialize[]>("get_plugin_symbols", { pluginId }, options),
+	getPluginSymbols: (pluginId: string, options?: InvokeOptions) => __TAURI_INVOKE<SymbolIndex_Serialize>("get_plugin_symbols", { pluginId }, options),
 	readPluginSource: (pluginId: string, relativePath: string, startLine: number | null, endLine: number | null, options?: InvokeOptions) => __TAURI_INVOKE<SourceFile_Serialize>("read_plugin_source", { pluginId, relativePath, startLine, endLine }, options),
 	selectRunInput: (pluginId: string, parameter: string, options?: InvokeOptions) => __TAURI_INVOKE<InputSelectionView | null>("select_run_input", { pluginId, parameter }, options),
 	startRun: (pluginId: string, parameters: { [key in string]: ParamValue }, onEvent: Channel<EventView_Deserialize>, options?: InvokeOptions) => __TAURI_INVOKE<RunView_Serialize>("start_run", { pluginId, parameters, onEvent }, options),
@@ -857,6 +857,23 @@ export type SourceFile_Serialize = {
 	content: string,
 	start_line: number | null,
 	end_line: number | null,
+};
+
+export type SymbolDiagnostic = {
+	path: string,
+	reason: string,
+};
+
+export type SymbolIndex = SymbolIndex_Serialize | SymbolIndex_Deserialize;
+
+export type SymbolIndex_Deserialize = {
+	symbols: SymbolSummary_Deserialize[],
+	diagnostics: SymbolDiagnostic[],
+};
+
+export type SymbolIndex_Serialize = {
+	symbols: SymbolSummary_Serialize[],
+	diagnostics: SymbolDiagnostic[],
 };
 
 export type SymbolLink = SymbolLink_Serialize | SymbolLink_Deserialize;

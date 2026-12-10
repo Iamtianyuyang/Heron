@@ -8,7 +8,16 @@ use std::path::{Path, PathBuf};
 
 use sha2::{Digest, Sha256};
 
-const EXCLUDED_DIRS: [&str; 3] = [".git", "__pycache__", "target"];
+// Directory names that hold runtime or build state rather than project
+// content, so a revision ignores them.
+const EXCLUDED_DIRS: [&str; 6] = [
+    ".git",
+    "__pycache__",
+    "target",
+    "node_modules",
+    ".venv",
+    "venv",
+];
 
 pub fn discover_repo(path: &Path) -> Option<git2::Repository> {
     git2::Repository::discover(path).ok()
@@ -111,10 +120,27 @@ pub struct Revision {
     pub dirty: bool,
 }
 
+/// Revision of a plugin root, used by plugin commands and plugin runs.
+///
+/// Non-Git plugins use the strict plugin content budget.
 pub fn revision(plugin_root: &Path) -> Result<Revision, String> {
-    if let Some(repo) = discover_repo(plugin_root) {
+    revision_with(plugin_root, Limits::plugins())
+}
+
+/// Revision of a project root, used as run provenance.
+///
+/// Heron-created projects are usually not Git repositories, and they can
+/// legitimately hold datasets and build output. The project budget is larger
+/// than the plugin budget so an ordinary project does not fail to start; a
+/// tree beyond it is still an explicit bounded error.
+pub fn project_revision(root: &Path) -> Result<Revision, String> {
+    revision_with(root, Limits::projects())
+}
+
+fn revision_with(root: &Path, limits: Limits) -> Result<Revision, String> {
+    if let Some(repo) = discover_repo(root) {
         if let Some(commit) = repo.head().ok().and_then(|head| head.target()) {
-            let dirty = plugin_is_dirty(&repo, plugin_root)?;
+            let dirty = plugin_is_dirty(&repo, root)?;
             return Ok(Revision {
                 id: commit.to_string(),
                 kind: RevisionKind::Git,
@@ -123,7 +149,7 @@ pub fn revision(plugin_root: &Path) -> Result<Revision, String> {
         }
     }
     Ok(Revision {
-        id: content_hash(plugin_root)?,
+        id: content_hash_with(root, limits)?,
         kind: RevisionKind::ContentHash,
         dirty: false,
     })
@@ -154,57 +180,219 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
     format!("{:x}", hasher.finalize())
 }
 
+/// Hash the content of a plugin tree with the strict plugin budget.
+///
+/// The walk is bounded to 64 directory levels, 8,192 discovered files, and
+/// 8,192 discovered directories, so an untrusted tree cannot exhaust the
+/// thread stack or hold an unbounded worklist. Each file is hashed into its
+/// own SHA-256 and the tree hash records the relative path, a frame tag, and
+/// that digest, so different trees keep different revisions. A file that
+/// cannot be resolved or read, or that is larger than 2 MiB, contributes its
+/// path and a skip tag instead of failing the whole tree; exceeding the
+/// 64 MiB total content cap fails with one error naming the limit.
 pub fn content_hash(plugin_root: &Path) -> Result<String, String> {
+    content_hash_with(plugin_root, Limits::plugins())
+}
+
+#[derive(Debug, Clone, Copy)]
+struct Limits {
+    noun: &'static str,
+    max_directory_depth: usize,
+    max_discovered_files: usize,
+    max_discovered_directories: usize,
+    max_file_bytes: u64,
+    max_total_bytes: u64,
+}
+
+impl Limits {
+    /// Plugin revisions key the symbol cache, so their budget stays strict.
+    fn plugins() -> Self {
+        Self {
+            noun: "plugin",
+            max_directory_depth: 64,
+            max_discovered_files: 8_192,
+            max_discovered_directories: 8_192,
+            max_file_bytes: 2 * 1024 * 1024,
+            max_total_bytes: 64 * 1024 * 1024,
+        }
+    }
+
+    /// Project roots can hold datasets and build output; the budget is larger
+    /// but still bounds the walk and the bytes read before a run starts.
+    fn projects() -> Self {
+        Self {
+            noun: "project",
+            max_directory_depth: 64,
+            max_discovered_files: 65_536,
+            max_discovered_directories: 65_536,
+            max_file_bytes: 256 * 1024 * 1024,
+            max_total_bytes: 2 * 1024 * 1024 * 1024,
+        }
+    }
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Self::plugins()
+    }
+}
+
+fn limit_label(limit: u64) -> String {
+    if limit.is_multiple_of(1024 * 1024) {
+        format!("{} MiB", limit / (1024 * 1024))
+    } else if limit.is_multiple_of(1024) {
+        format!("{} KiB", limit / 1024)
+    } else {
+        format!("{limit} bytes")
+    }
+}
+
+// Frame tags keep a readable file, an unreadable file, and a file over the
+// per-file cap distinct, so "present but skipped" never hashes like "absent".
+const FILE_HASHED: u8 = 1;
+const FILE_UNREADABLE: u8 = 2;
+const FILE_TOO_LARGE: u8 = 3;
+
+struct HashFile {
+    path: PathBuf,
+    relative: String,
+    resolvable: bool,
+}
+
+fn content_hash_with(plugin_root: &Path, limits: Limits) -> Result<String, String> {
     let root = plugin_root
         .canonicalize()
         .map_err(|error| error.to_string())?;
     let mut files = Vec::new();
-    collect_files(&root, &root, &mut files)?;
-    files.sort();
+    collect_files(&root, &limits, &mut files)?;
+    files.sort_by(|left, right| left.relative.cmp(&right.relative));
     let mut hasher = Sha256::new();
+    // Every byte actually read counts here, including the chunk that crosses
+    // the per-file cap and the prefix of a file that then fails: otherwise a
+    // tree of over-cap files would be charged nothing and could read far past
+    // the total budget.
+    let mut inspected_bytes = 0_u64;
     for file in files {
-        let relative = file
-            .strip_prefix(&root)
-            .map_err(|error| error.to_string())?
-            .to_string_lossy()
-            .replace('\\', "/");
-        hasher.update(relative.as_bytes());
-        hasher.update([0]);
-        let mut handle = fs::File::open(&file).map_err(|error| error.to_string())?;
-        let mut buffer = [0_u8; 64 * 1024];
-        loop {
-            let read = handle
-                .read(&mut buffer)
-                .map_err(|error| error.to_string())?;
-            if read == 0 {
-                break;
+        let mut content = Sha256::new();
+        let mut file_bytes = 0_u64;
+        let mut tag = FILE_UNREADABLE;
+        if file.resolvable {
+            if let Ok(mut handle) = fs::File::open(&file.path) {
+                tag = FILE_HASHED;
+                let mut buffer = [0_u8; 64 * 1024];
+                loop {
+                    match handle.read(&mut buffer) {
+                        Ok(0) => break,
+                        Ok(read) => {
+                            file_bytes += read as u64;
+                            inspected_bytes += read as u64;
+                            if inspected_bytes > limits.max_total_bytes {
+                                return Err(format!(
+                                    "{} `{}` exceeds the {} total content limit",
+                                    limits.noun,
+                                    root.display(),
+                                    limit_label(limits.max_total_bytes)
+                                ));
+                            }
+                            if file_bytes > limits.max_file_bytes {
+                                tag = FILE_TOO_LARGE;
+                                break;
+                            }
+                            content.update(&buffer[..read]);
+                        }
+                        Err(_) => {
+                            tag = FILE_UNREADABLE;
+                            break;
+                        }
+                    }
+                }
             }
-            hasher.update(&buffer[..read]);
+        }
+        hasher.update(file.relative.as_bytes());
+        hasher.update([0]);
+        hasher.update([tag]);
+        if tag == FILE_HASHED {
+            hasher.update(content.finalize());
         }
     }
     Ok(format!("{:x}", hasher.finalize()))
 }
 
-fn collect_files(root: &Path, directory: &Path, files: &mut Vec<PathBuf>) -> Result<(), String> {
-    for entry in fs::read_dir(directory).map_err(|error| error.to_string())? {
-        let entry = entry.map_err(|error| error.to_string())?;
-        let path = entry.path();
-        let file_type = entry.file_type().map_err(|error| error.to_string())?;
-        if file_type.is_dir() {
-            let name = entry.file_name().to_string_lossy().to_string();
-            if !EXCLUDED_DIRS.contains(&name.as_str()) {
-                collect_files(root, &path, files)?;
-            }
-        } else if file_type.is_file() {
-            // The project lock is runtime state, not project content: it
-            // changes every session, and on Windows its mandatory byte-range
-            // lock makes it unreadable while the project is open.
-            if entry.file_name().to_str() == Some(".heron.lock") {
-                continue;
-            }
-            let canonical = path.canonicalize().map_err(|error| error.to_string())?;
-            if canonical.starts_with(root) {
-                files.push(canonical);
+fn collect_files(root: &Path, limits: &Limits, files: &mut Vec<HashFile>) -> Result<(), String> {
+    let mut stack = vec![(root.to_path_buf(), 0_usize)];
+    let mut discovered_files = 0_usize;
+    let mut discovered_directories = 0_usize;
+    while let Some((directory, depth)) = stack.pop() {
+        let entries = fs::read_dir(&directory)
+            .map_err(|error| format!("cannot read `{}`: {error}", directory.display()))?;
+        for entry in entries {
+            let entry = entry.map_err(|error| {
+                format!("cannot read an entry of `{}`: {error}", directory.display())
+            })?;
+            let path = entry.path();
+            let file_type = entry
+                .file_type()
+                .map_err(|error| format!("cannot inspect `{}`: {error}", path.display()))?;
+            if file_type.is_dir() {
+                let name = entry.file_name().to_string_lossy().to_string();
+                if EXCLUDED_DIRS.contains(&name.as_str()) {
+                    continue;
+                }
+                if depth + 1 > limits.max_directory_depth {
+                    return Err(format!(
+                        "{} `{}` exceeds the {} directory depth limit",
+                        limits.noun,
+                        root.display(),
+                        limits.max_directory_depth
+                    ));
+                }
+                discovered_directories += 1;
+                if discovered_directories > limits.max_discovered_directories {
+                    return Err(format!(
+                        "{} `{}` exceeds the {} discovered-directory limit",
+                        limits.noun,
+                        root.display(),
+                        limits.max_discovered_directories
+                    ));
+                }
+                stack.push((path, depth + 1));
+            } else if file_type.is_file() {
+                // The project lock is runtime state, not project content: it
+                // changes every session, and on Windows its mandatory byte-range
+                // lock makes it unreadable while the project is open.
+                if entry.file_name().to_str() == Some(".heron.lock") {
+                    continue;
+                }
+                discovered_files += 1;
+                if discovered_files > limits.max_discovered_files {
+                    return Err(format!(
+                        "{} `{}` exceeds the {} discovered-file limit",
+                        limits.noun,
+                        root.display(),
+                        limits.max_discovered_files
+                    ));
+                }
+                let relative = path
+                    .strip_prefix(root)
+                    .unwrap_or(&path)
+                    .to_string_lossy()
+                    .replace('\\', "/");
+                // A file that cannot be resolved (deleted, locked, or a
+                // dangling link) still contributes its path and a skip tag so
+                // the revision stays sensitive to the file set.
+                match path.canonicalize() {
+                    Ok(canonical) if canonical.starts_with(root) => files.push(HashFile {
+                        path: canonical,
+                        relative,
+                        resolvable: true,
+                    }),
+                    Ok(_) => {}
+                    Err(_) => files.push(HashFile {
+                        path,
+                        relative,
+                        resolvable: false,
+                    }),
+                }
             }
         }
     }
@@ -439,5 +627,235 @@ mod tests {
         git(temp.path(), &["init", "-q", "--bare", "bare.git"]);
         assert!(project_git_state(&temp.path().join("bare.git")).is_none());
         assert!(project_git_state(&temp.path().join("missing")).is_none());
+    }
+
+    #[test]
+    fn bounds_the_directory_depth_before_hashing() {
+        let temp = tempfile::tempdir().unwrap();
+        let mut directory = temp.path().to_path_buf();
+        for _ in 0..10 {
+            directory = directory.join("d");
+            fs::create_dir(&directory).unwrap();
+        }
+
+        let error = content_hash_with(
+            temp.path(),
+            Limits {
+                max_directory_depth: 4,
+                ..Limits::default()
+            },
+        )
+        .unwrap_err();
+        assert!(error.contains("4 directory depth limit"), "{error}");
+    }
+
+    #[test]
+    fn walks_a_deep_tree_without_recursing_on_the_thread_stack() {
+        // Recursion over this tree overflows a small stack and aborts the
+        // test process; the bounded worklist instead returns the depth error.
+        const DEPTH: usize = 1_500;
+        let temp = tempfile::tempdir().unwrap();
+        let mut directory = temp.path().to_path_buf();
+        let mut created = Vec::with_capacity(DEPTH);
+        for _ in 0..DEPTH {
+            directory = directory.join("d");
+            fs::create_dir(&directory).unwrap();
+            created.push(directory.clone());
+        }
+
+        let root = temp.path().to_path_buf();
+        let result = std::thread::Builder::new()
+            .stack_size(128 * 1024)
+            .spawn(move || content_hash(&root))
+            .unwrap()
+            .join();
+
+        for path in created.iter().rev() {
+            fs::remove_dir(path).unwrap();
+        }
+
+        let error = result
+            .expect("the directory walk must not overflow its thread stack")
+            .unwrap_err();
+        assert!(error.contains("64 directory depth limit"), "{error}");
+    }
+
+    #[test]
+    fn keeps_the_revision_sensitive_to_an_unreadable_file() {
+        let temp = tempfile::tempdir().unwrap();
+        fs::write(temp.path().join("readable.py"), "print('hi')\n").unwrap();
+        let unreadable = temp.path().join("secret.py");
+        fs::write(&unreadable, "print('secret')\n").unwrap();
+
+        // On Unix the mode bits make the open fail. On Windows an exclusive
+        // handle also makes canonicalize fail, so the file is reported as
+        // unreadable instead of being opened. Both paths must keep its path
+        // in the hash.
+        #[cfg(windows)]
+        let lock = {
+            use std::os::windows::fs::OpenOptionsExt;
+            let lock = fs::OpenOptions::new()
+                .read(true)
+                .share_mode(0)
+                .open(&unreadable)
+                .unwrap();
+            assert!(
+                fs::File::open(&unreadable).is_err(),
+                "the exclusive handle must block reads of the fixture"
+            );
+            lock
+        };
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&unreadable, fs::Permissions::from_mode(0o000)).unwrap();
+            assert!(
+                fs::File::open(&unreadable).is_err(),
+                "the fixture must make the file unreadable"
+            );
+        }
+
+        let with_unreadable = content_hash(temp.path()).unwrap();
+        assert_eq!(
+            content_hash(temp.path()).unwrap(),
+            with_unreadable,
+            "the same tree must hash deterministically"
+        );
+
+        #[cfg(windows)]
+        drop(lock);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&unreadable, fs::Permissions::from_mode(0o600)).unwrap();
+        }
+        fs::remove_file(&unreadable).unwrap();
+        let without = content_hash(temp.path()).unwrap();
+        assert_ne!(
+            with_unreadable, without,
+            "a file that is present but unreadable must not hash like an absent file"
+        );
+    }
+
+    #[test]
+    fn bounds_the_directory_count() {
+        let temp = tempfile::tempdir().unwrap();
+        let mut directory = temp.path().to_path_buf();
+        for _ in 0..10 {
+            directory = directory.join("d");
+            fs::create_dir(&directory).unwrap();
+        }
+
+        let error = content_hash_with(
+            temp.path(),
+            Limits {
+                max_discovered_directories: 4,
+                ..Limits::plugins()
+            },
+        )
+        .unwrap_err();
+        assert!(error.contains("4 discovered-directory limit"), "{error}");
+    }
+
+    #[test]
+    fn marks_a_file_over_the_per_file_byte_limit() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("big.bin");
+        fs::write(&path, vec![b'a'; 64]).unwrap();
+        let limits = Limits {
+            max_file_bytes: 32,
+            ..Limits::plugins()
+        };
+
+        let with_file = content_hash_with(temp.path(), limits).unwrap();
+        fs::write(&path, vec![b'b'; 64]).unwrap();
+        assert_eq!(
+            content_hash_with(temp.path(), limits).unwrap(),
+            with_file,
+            "content beyond the per-file cap is not hashed"
+        );
+
+        fs::remove_file(&path).unwrap();
+        assert_ne!(
+            content_hash_with(temp.path(), limits).unwrap(),
+            with_file,
+            "a file over the cap must still keep its path in the hash"
+        );
+    }
+
+    #[test]
+    fn errors_when_total_content_bytes_exceed_the_limit() {
+        let temp = tempfile::tempdir().unwrap();
+        fs::write(temp.path().join("one.bin"), vec![b'a'; 16]).unwrap();
+        fs::write(temp.path().join("two.bin"), vec![b'b'; 16]).unwrap();
+        let error = content_hash_with(
+            temp.path(),
+            Limits {
+                max_total_bytes: 20,
+                ..Limits::plugins()
+            },
+        )
+        .unwrap_err();
+        assert!(
+            error.contains("20 bytes total content limit"),
+            "unexpected error: {error}"
+        );
+    }
+
+    #[test]
+    fn errors_when_over_cap_files_exceed_the_total_budget() {
+        let temp = tempfile::tempdir().unwrap();
+        for name in ["a.bin", "b.bin", "c.bin"] {
+            fs::write(temp.path().join(name), vec![b'x'; 11]).unwrap();
+        }
+        let error = content_hash_with(
+            temp.path(),
+            Limits {
+                max_file_bytes: 10,
+                max_total_bytes: 25,
+                ..Limits::plugins()
+            },
+        )
+        .unwrap_err();
+        assert!(
+            error.contains("25 bytes total content limit"),
+            "unexpected error: {error}"
+        );
+    }
+
+    #[test]
+    fn errors_when_over_cap_files_exceed_the_plugin_total_budget() {
+        // The review probe: 40 files one byte over the 2 MiB per-file cap sum
+        // to 83,886,120 bytes, above the 64 MiB plugin total.
+        const FILE_BYTES: u64 = 2 * 1024 * 1024 + 1;
+        let temp = tempfile::tempdir().unwrap();
+        for index in 0..40 {
+            let file = fs::File::create(temp.path().join(format!("f{index:02}.bin"))).unwrap();
+            file.set_len(FILE_BYTES).unwrap();
+        }
+        let error = content_hash(temp.path()).unwrap_err();
+        assert!(
+            error.contains("64 MiB total content limit"),
+            "unexpected error: {error}"
+        );
+    }
+
+    #[test]
+    fn project_revision_allows_more_files_than_the_plugin_limit() {
+        let temp = tempfile::tempdir().unwrap();
+        for index in 0..8_200 {
+            fs::write(temp.path().join(format!("f{index}.txt")), "").unwrap();
+        }
+
+        let error = revision(temp.path()).unwrap_err();
+        assert!(
+            error.contains("8192 discovered-file limit"),
+            "unexpected plugin error: {error}"
+        );
+
+        let project = project_revision(temp.path()).unwrap();
+        assert_eq!(project.kind, RevisionKind::ContentHash);
+        assert_eq!(project.id.len(), 64);
+        assert!(!project.dirty);
     }
 }
