@@ -358,10 +358,12 @@ fn claude_supports_partial(program: &Path) -> bool {
 /// open. A timeout, spawn failure, or read error is cached as "unsupported".
 #[cfg(not(test))]
 const CLAUDE_PROBE_TIMEOUT: Duration = Duration::from_secs(10);
-// The unit tests would otherwise wait the full production deadline. The
-// end-to-end probe test still exercises the same timeout path.
+// The unit tests would otherwise wait the full production deadline. It stays
+// well above a cold `cmd.exe` + Python start (measured up to ~1 s under load)
+// so tests that need a normal probe answer are not racing process startup,
+// while the timeout tests run their own explicit short deadline.
 #[cfg(test)]
-const CLAUDE_PROBE_TIMEOUT: Duration = Duration::from_millis(300);
+const CLAUDE_PROBE_TIMEOUT: Duration = Duration::from_secs(3);
 
 /// How long the probe waits for its reader threads after the process is gone.
 /// A descendant that inherited stdout or stderr can keep the pipes open, and
@@ -1250,8 +1252,52 @@ mod tests {
         }
     }
 
+    /// Like [`forwarding_launcher`], but the launcher appends its own argv to
+    /// `invocations.txt` before starting Python. A cold Python start can pass
+    /// a short probe deadline under a fully parallel suite, so tests that only
+    /// need to know which invocations happened must not depend on it.
+    fn logging_launcher(temp: &std::path::Path, name: &str, script: &std::path::Path) -> PathBuf {
+        #[cfg(windows)]
+        {
+            let launcher = temp.join(format!("{name}.cmd"));
+            std::fs::write(
+                &launcher,
+                format!(
+                    "@echo off\r\n>>\"%~dp0invocations.txt\" echo %*\r\n\"{}\" \"{}\" %*\r\n",
+                    python().display(),
+                    script.display()
+                ),
+            )
+            .unwrap();
+            launcher
+        }
+        #[cfg(not(windows))]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let launcher = temp.join(name);
+            std::fs::write(
+                &launcher,
+                format!(
+                    "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$(dirname \"$0\")/invocations.txt\"\nexec \"{}\" \"{}\" \"$@\"\n",
+                    python().display(),
+                    script.display()
+                ),
+            )
+            .unwrap();
+            let mut permissions = std::fs::metadata(&launcher).unwrap().permissions();
+            permissions.set_mode(0o755);
+            std::fs::set_permissions(&launcher, permissions).unwrap();
+            launcher
+        }
+    }
+
     #[test]
     fn claude_probe_detects_partial_support() {
+        // This test needs the probe to observe a normal exit, so its deadline
+        // must never race a cold launcher start under a fully parallel suite.
+        // The probe returns as soon as the child exits, so the generous bound
+        // costs nothing; the timeout path is covered by the two tests below.
+        const DETECTION_TIMEOUT: Duration = Duration::from_secs(30);
         let temp = tempfile::tempdir().unwrap();
         let supported_script = temp.path().join("supports.py");
         std::fs::write(
@@ -1260,46 +1306,83 @@ mod tests {
         )
         .unwrap();
         let supported = forwarding_launcher(temp.path(), "claude-supported", &supported_script);
-        assert!(probe_claude_partial(&supported, CLAUDE_PROBE_TIMEOUT));
+        assert!(probe_claude_partial(&supported, DETECTION_TIMEOUT));
 
         let plain_script = temp.path().join("plain.py");
         std::fs::write(&plain_script, "print(' -p  print mode')\n").unwrap();
         let plain = forwarding_launcher(temp.path(), "claude-plain", &plain_script);
-        assert!(!probe_claude_partial(&plain, CLAUDE_PROBE_TIMEOUT));
+        assert!(!probe_claude_partial(&plain, DETECTION_TIMEOUT));
     }
 
     #[test]
     fn claude_probe_times_out_as_unsupported() {
         let temp = tempfile::tempdir().unwrap();
         let script = temp.path().join("slow.py");
-        // The program would eventually answer that it supports the flag. A
-        // probe that exceeds its deadline must treat that as unsupported and
-        // return promptly instead of waiting for the answer.
+        // The program would eventually answer that it supports the flag, but
+        // only after a minute. A probe that exceeds its deadline must treat
+        // that as unsupported instead of waiting for the answer. The bound
+        // covers the deadline plus containment cleanup, not the answer.
         std::fs::write(
             &script,
-            "import time\ntime.sleep(5)\nprint('  --include-partial-messages  stream events')\n",
+            "import time\ntime.sleep(60)\nprint('  --include-partial-messages  stream events')\n",
         )
         .unwrap();
         let program = forwarding_launcher(temp.path(), "claude-slow", &script);
         let started = Instant::now();
         assert!(!probe_claude_partial(&program, Duration::from_millis(300)));
         assert!(
-            started.elapsed() < Duration::from_secs(4),
-            "the probe overran its deadline: {:?}",
+            started.elapsed() < Duration::from_secs(20),
+            "the probe waited for the answer instead of honoring its deadline: {:?}",
+            started.elapsed()
+        );
+    }
+
+    #[test]
+    fn claude_probe_detaches_from_a_descendant_that_holds_the_pipes() {
+        // The fixture exits at once but leaves a sleeping grandchild holding
+        // stdout and stderr. The probe's direct child is gone, so the capture
+        // threads cannot finish; the probe must return within the reader grace
+        // instead of waiting for that descendant's pipe to close. The bounds
+        // are generous enough for a cold launcher under a parallel suite while
+        // staying far below the descendant's lifetime.
+        const FIXTURE: &str = r#"
+import pathlib
+import subprocess
+import sys
+
+here = pathlib.Path(__file__).resolve().parent
+subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+(here / "descendant.txt").write_text("started", encoding="utf-8")
+"#;
+        let temp = tempfile::tempdir().unwrap();
+        let script = temp.path().join("probe_descendant.py");
+        std::fs::write(&script, FIXTURE).unwrap();
+        let program = forwarding_launcher(temp.path(), "claude-descendant", &script);
+        let started = Instant::now();
+        assert!(!probe_claude_partial(&program, Duration::from_secs(60)));
+        assert!(
+            temp.path().join("descendant.txt").exists(),
+            "the fixture must have spawned the pipe-holding descendant"
+        );
+        assert!(
+            started.elapsed() < Duration::from_secs(30),
+            "the probe must return after the reader grace, not after the descendant: {:?}",
             started.elapsed()
         );
     }
 
     #[tokio::test]
     async fn claude_turn_proceeds_when_the_capability_probe_times_out() {
+        // The invocation log is written by the launcher, not by the Python
+        // fixture: under a fully parallel suite a cold Python start can pass
+        // the probe deadline, and the test is about the turn proceeding, not
+        // about how fast the fixture boots.
         const FIXTURE: &str = r#"
 import pathlib
 import sys
 import time
 
 here = pathlib.Path(__file__).resolve().parent
-with open(here / "invocations.txt", "a", encoding="utf-8") as log:
-    log.write(" ".join(sys.argv[1:]) + "\n")
 if "--help" in sys.argv:
     time.sleep(60)
 else:
@@ -1314,7 +1397,7 @@ else:
         .unwrap();
         let script = temp.path().join("probe_then_turn.py");
         std::fs::write(&script, FIXTURE).unwrap();
-        let program = forwarding_launcher(temp.path(), "claude-probe-turn", &script);
+        let program = logging_launcher(temp.path(), "claude-probe-turn", &script);
         let started = Instant::now();
         let outcome = run(
             SessionRequest {
@@ -1337,7 +1420,7 @@ else:
         assert_eq!(outcome.text, "OK");
         assert_eq!(outcome.stop_reason.as_deref(), Some("completed"));
         assert!(
-            started.elapsed() < Duration::from_secs(15),
+            started.elapsed() < Duration::from_secs(30),
             "the turn must proceed after the bounded probe: {:?}",
             started.elapsed()
         );

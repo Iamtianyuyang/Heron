@@ -1044,7 +1044,9 @@ time.sleep(60)
             trigger,
         ));
         let ready = temp.path().join("ready.txt");
-        let deadline = Instant::now() + Duration::from_secs(10);
+        // A cold launcher plus Python start can pass ten seconds under a fully
+        // parallel suite; the readiness gate is not the behavior under test.
+        let deadline = Instant::now() + Duration::from_secs(30);
         while !ready.exists() {
             assert!(
                 Instant::now() < deadline,
@@ -1054,7 +1056,7 @@ time.sleep(60)
         }
         let started = Instant::now();
         cancel.store(true, Ordering::Relaxed);
-        let outcome = tokio::time::timeout(Duration::from_secs(20), task)
+        let outcome = tokio::time::timeout(Duration::from_secs(30), task)
             .await
             .expect("cancel must return promptly instead of waiting for the prompt write")
             .unwrap()

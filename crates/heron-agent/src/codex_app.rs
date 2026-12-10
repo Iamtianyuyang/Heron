@@ -41,6 +41,7 @@ type Closed = Arc<Mutex<Option<String>>>;
 /// helpers stay readable as cleanup state grows.
 struct RpcContext<'a> {
     writer: &'a Sender<Vec<u8>>,
+    writer_done: &'a Receiver<Option<String>>,
     pending: &'a Pending,
     closed: &'a Closed,
 }
@@ -121,6 +122,7 @@ fn run_blocking(
     let deadline = Instant::now() + Duration::from_secs(request.timeout_secs.max(1));
     let rpc = RpcContext {
         writer: &writer,
+        writer_done: &writer_done,
         pending: &pending,
         closed: &closed,
     };
@@ -173,7 +175,7 @@ fn run_blocking(
             &cancel,
             deadline,
         )?;
-        wait_done(&done_rx, &cancel, deadline)?;
+        wait_done(&done_rx, &writer_done, &cancel, deadline)?;
         let snapshot = state
             .lock()
             .map_err(|_| WaitError::Failed("状态锁已损坏".to_string()))?
@@ -622,6 +624,17 @@ fn rpc_request(
         return Err(error);
     }
     loop {
+        if let Some(error) = take_writer_failure(rpc.writer_done) {
+            // The app-server stopped reading stdin (or the pipe broke) while
+            // this request was queued. Report the write failure now instead of
+            // waiting out the session deadline.
+            if let Ok(mut pending) = rpc.pending.lock() {
+                pending.remove(&id);
+            }
+            return Err(WaitError::Failed(format!(
+                "无法写入 Codex app-server: {error}"
+            )));
+        }
         if cancel.load(Ordering::Relaxed) {
             return Err(WaitError::Cancelled);
         }
@@ -646,12 +659,26 @@ fn closed_message(closed: &Closed) -> Option<String> {
     closed.lock().ok().and_then(|slot| slot.clone())
 }
 
+/// Take a write failure reported by the stdin writer, if one has arrived. The
+/// writer reports at most once; a disconnected channel means the writer
+/// already ended cleanly (or its failure was consumed), so both quiet states
+/// are `None`.
+fn take_writer_failure(writer_done: &Receiver<Option<String>>) -> Option<String> {
+    writer_done.try_recv().unwrap_or_default()
+}
+
 fn wait_done(
     receiver: &Receiver<()>,
+    writer_done: &Receiver<Option<String>>,
     cancel: &AtomicBool,
     deadline: Instant,
 ) -> Result<(), WaitError> {
     loop {
+        if let Some(error) = take_writer_failure(writer_done) {
+            return Err(WaitError::Failed(format!(
+                "无法写入 Codex app-server: {error}"
+            )));
+        }
         if cancel.load(Ordering::Relaxed) {
             return Err(WaitError::Cancelled);
         }
@@ -1044,11 +1071,13 @@ mod tests {
     #[test]
     fn rpc_request_fails_immediately_when_the_reader_has_closed() {
         let (writer, _writer_rx) = mpsc::channel();
+        let (_writer_done_tx, writer_done) = mpsc::channel::<Option<String>>();
         let pending: Pending = Arc::new(Mutex::new(HashMap::new()));
         let closed: Closed = Arc::new(Mutex::new(Some("Codex app-server 已退出".to_string())));
         let started = Instant::now();
         let rpc = RpcContext {
             writer: &writer,
+            writer_done: &writer_done,
             pending: &pending,
             closed: &closed,
         };
@@ -1228,7 +1257,9 @@ while True:
             trigger,
         ));
         let ready = temp.path().join("thread_started.txt");
-        let deadline = Instant::now() + Duration::from_secs(15);
+        // A cold launcher plus Python start can pass ten seconds under a fully
+        // parallel suite; the readiness gate is not the behavior under test.
+        let deadline = Instant::now() + Duration::from_secs(30);
         while !ready.exists() {
             assert!(
                 Instant::now() < deadline,
@@ -1238,7 +1269,7 @@ while True:
         }
         let started = Instant::now();
         cancel.store(true, Ordering::Relaxed);
-        let outcome = tokio::time::timeout(Duration::from_secs(20), task)
+        let outcome = tokio::time::timeout(Duration::from_secs(30), task)
             .await
             .expect("cancel must return promptly instead of waiting for the prompt write")
             .unwrap()
@@ -1247,6 +1278,95 @@ while True:
         assert!(
             started.elapsed() < Duration::from_secs(15),
             "cancel took too long: {:?}",
+            started.elapsed()
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_lost_write_fails_the_request_instead_of_waiting_for_the_deadline() {
+        // The fake answers thread/start, then stops reading stdin and exits
+        // while a descendant keeps stdout open, so the reader never sees EOF.
+        // The queued turn/start write fails with a broken pipe; that failure
+        // must end the request promptly instead of leaving it to the 300 s
+        // session deadline.
+        const FIXTURE: &str = r#"
+import json
+import subprocess
+import sys
+import time
+
+
+def read_message():
+    line = sys.stdin.readline()
+    if not line:
+        return None
+    return json.loads(line)
+
+
+def send(payload):
+    sys.stdout.write(json.dumps(payload) + "\n")
+    sys.stdout.flush()
+
+
+while True:
+    message = read_message()
+    if message is None:
+        break
+    method = message.get("method")
+    if method == "initialize":
+        send({"jsonrpc": "2.0", "id": message["id"], "result": {}})
+    elif method == "thread/start":
+        send({
+            "jsonrpc": "2.0",
+            "id": message["id"],
+            "result": {"thread": {"id": "thread-1"}},
+        })
+        subprocess.Popen(
+            [sys.executable, "-c", "import time; time.sleep(60)"],
+            stdin=subprocess.DEVNULL,
+        )
+        time.sleep(0.2)
+        break
+"#;
+        let temp = tempfile::tempdir().unwrap();
+        let script = temp.path().join("broken_pipe_app_server.py");
+        std::fs::write(&script, FIXTURE).unwrap();
+        let program = launcher(temp.path(), &script);
+        let started = Instant::now();
+        let task = tokio::spawn(run(
+            SessionRequest {
+                runtime: crate::Runtime::CodexAppServer,
+                program,
+                args: Vec::new(),
+                cwd: temp.path().to_path_buf(),
+                prompt: "x".repeat(1024 * 1024),
+                timeout_secs: 300,
+                model: None,
+                reasoning: None,
+                config: Vec::new(),
+                permission: crate::PermissionPolicy::Ask,
+            },
+            Arc::new(|_, _| {}),
+            Arc::new(AtomicBool::new(false)),
+        ));
+        let error = tokio::time::timeout(Duration::from_secs(60), task)
+            .await
+            .expect("a lost write must fail the request promptly, not wait for the deadline")
+            .unwrap()
+            .unwrap_err();
+        assert!(
+            error.message.contains("无法写入 Codex app-server"),
+            "the error must name the write failure: {}",
+            error.message
+        );
+        assert!(
+            !error.message.contains("超过"),
+            "the error must not report the session timeout: {}",
+            error.message
+        );
+        assert!(
+            started.elapsed() < Duration::from_secs(20),
+            "the write failure must arrive promptly: {:?}",
             started.elapsed()
         );
     }

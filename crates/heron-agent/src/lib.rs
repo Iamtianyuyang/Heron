@@ -1659,6 +1659,47 @@ time.sleep(60)
     }
 
     #[tokio::test]
+    async fn collapses_repeated_streaming_updates_for_one_tool_call() {
+        let temp = tempfile::tempdir().unwrap();
+        let script = temp.path().join("fake_acp_agent.py");
+        std::fs::write(&script, FAKE).unwrap();
+        let outcome = run_prompt(
+            AcpRequest {
+                program: python(),
+                args: vec![script.display().to_string()],
+                cwd: temp.path().to_path_buf(),
+                prompt: "repeat edit one path".to_string(),
+                timeout_secs: 15,
+                model: None,
+                reasoning: None,
+                config: Vec::new(),
+                permission: PermissionPolicy::Ask,
+            },
+            Arc::new(|_, _| {}),
+            Arc::new(AtomicBool::new(false)),
+            PermissionBroker::default(),
+            &mut None,
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            outcome.changes.len(),
+            1,
+            "a repeated streaming update for one tool call must collapse: {:?}",
+            outcome.changes
+        );
+        assert_eq!(outcome.changes[0].path, "src/repeated.py");
+        assert_eq!(
+            outcome.changes[0].new_text, "# final streaming edit\nVALUE = 2\n",
+            "the surviving change must be the latest update"
+        );
+        assert_eq!(
+            outcome.changes[0].tool_call_id.as_deref(),
+            Some("tool-edit-repeat")
+        );
+    }
+
+    #[tokio::test]
     async fn cancels_active_session_with_protocol_notification() {
         let temp = tempfile::tempdir().unwrap();
         let script = temp.path().join("fake_acp_agent.py");
