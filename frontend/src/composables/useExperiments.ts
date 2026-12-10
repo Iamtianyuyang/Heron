@@ -522,7 +522,10 @@ export function useExperiments(
       state.events = [...eventsBySequence.values()].sort(
         (left, right) => left.seq - right.seq,
       );
-      publishFeedEvents(eventsResult.value);
+      publishFeedEvents(state.events);
+      if (!isActiveStatus(run.status)) {
+        liveEventBuffers.delete(runId);
+      }
     } else {
       errors.events = errorMessage(eventsResult.reason);
       state.events = [];
