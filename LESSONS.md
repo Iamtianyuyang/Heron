@@ -371,6 +371,13 @@ This file records corrections that changed how work is done here. Read it before
 
 **Evidence:** On 2026-12-10 PR #89's branch was cut at `b3c0939` (before #83/#84), while the PR named `ed79304` as its base. The review recorded `git diff ed79304...c110f48` (three-dot, so already from the merge base `b3c0939`) plus the `c110f48..50aba9b` follow-up. A two-dot `ed79304..50aba9b` comparison instead hashes `ca4008aa…`, while the merged delta `1b850bb..93b80e0` hashes `e960c952…`. Recomputing from the true merge base `b3c0939` produced `e960c952…` on both sides, and the merged delta was exactly the manifest cap plus two docs lines; the review had caught the real scope, and only a two-dot comparison from the nominal base would have broken the proof.
 
+A reviewed patch can also fail the same comparison when `main` advanced in a file the PR also touches after the review: the reviewed patch's hunk context and `index` lines no longer match the merged delta, so the blob-hash comparison fails even though the merge is correct. The general proof is context-insensitive and survives arbitrary main drift:
+
+- `git diff <merge-base> <pr-head> > reviewed.patch`, apply the reviewed patch to a scratch checkout of the pre-merge `main` with `git apply --3way reviewed.patch`, then `git add -A && git write-tree` must equal the merge commit's tree.
+- Stripping `^index ` lines only helps when the changed-line set is identical and hunk line numbers did not shift; treat an equal stripped hash as corroboration, not the primary proof.
+
+**Evidence:** #114, #118, #130 merges on 2026-12-10.
+
 ## A metadata check is not a size bound
 
 **Rule:** When capping a file read, bound the read itself (open the file, `take(cap + 1)` / `read_at_most`, and error when the cap is crossed). A preceding `fs::metadata` check is a fast-path rejection, not the bound: the path can be a symlink to an endless source, and the file can grow between the check and the read.
@@ -394,3 +401,11 @@ This file records corrections that changed how work is done here. Read it before
 **Why:** A full or exhausted host produces errors that point at the compiler or the worker rather than the cause. Re-running the same gate on the same revision after freeing regenerable build caches proves whether the change is involved; treating the first failure as a code regression sends agents to rework sound code, and every retry writes more build output into the exhausted host.
 
 **Evidence:** On 2026-12-10 six Orca workers host-faulted repeatedly while drive C: had 23 MB free of 1.9 TB. The canonical gate at `a015188b` failed only on `cargo test --workspace` with `rustc-LLVM ERROR: IO failure on output stream: no space on device`; the same revision passed 10/10 after deleting regenerable `target/` and `node_modules/` in inactive workspaces (worktrees, evidence, user data, and release artifacts untouched), and the failed record was discarded as environmental.
+
+## An orphaned test runner can hang the gate
+
+**Rule:** When a gate step times out with empty output and exit `null`, check for orphaned runner processes (`node --test`, pool workers, `cargo test` binaries) left by an earlier killed run before blaming the change; kill only your own gate's orphans, free the host, and re-run.
+
+**Why:** The harness timeout kills the gate process but not its grandchildren, which keep running and holding the console/output pipe. The next gate run then waits on the same resource or the record shows an empty step.
+
+**Evidence:** On 2026-12-10 the #114 gate at 55eb557 timed out after 1200 s with an empty frontend-test step while an orphaned `node:test` runner (pid 94032) and pool worker (pid 17608) were still alive; the standalone frontend suite passed in 14.7 s and the full gate passed 10/10 after killing the orphans.

@@ -126,5 +126,6 @@ Run the checks for the changed code, together with the testing rules above:
 - Go: from `services/heron-network`, run `gofmt -l .` (it must print nothing), `go vet ./...`, and `go test ./...`; add `go test -race ./...` for concurrency changes.
 - Python: run the tests for the affected package or example. For `examples/ddpm-2d`, use `python -m unittest discover -s code/tests`.
 - Frontend: run `npm run typecheck` and `npm run build`; start an isolated desktop instance and run `CDP_URL=<endpoint> npm run test:e2e` with Playwright; inspect the real rendered workspace at 1440 and 960 CSS pixels.
+- Before merging, prove the merged delta from the true merge base and diagnose a gate failure that looks environmental before treating it as a code regression; see the LESSONS rules [Prove a merge delta against the true merge-base, not the nominal review base](../LESSONS.md#prove-a-merge-delta-against-the-true-merge-base-not-the-nominal-review-base) and [A failed gate can be the environment, not the change](../LESSONS.md#a-failed-gate-can-be-the-environment-not-the-change).
 
 Report exactly what ran, at which revision, and which checks could not run. Do not present a skipped or unrun check as passed.
