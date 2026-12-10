@@ -3157,7 +3157,7 @@ body {
     0 18px 44px rgb(24 28 32 / 13%),
     0 2px 8px rgb(24 28 32 / 6%);
   --shadow-float: 0 6px 18px rgb(24 28 32 / 10%);
-  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-out: cubic-bezier(0.2, 0, 0.1, 1);
 }
 
 body {
