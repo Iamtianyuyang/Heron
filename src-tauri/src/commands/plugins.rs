@@ -705,14 +705,29 @@ runner:
         write_plugin(temp.path());
         let root = temp.path();
         let mut directory = root.join("demo/src");
-        for _ in 0..70 {
+        let mut created = Vec::new();
+        for _ in 0..1_500 {
             directory = directory.join("d");
+            std::fs::create_dir(&directory).unwrap();
+            created.push(directory.clone());
         }
-        std::fs::create_dir_all(&directory).unwrap();
 
-        // The content hash runs before the indexer, so its walk must return
-        // the bounded error instead of recursing into the deep tree.
-        let error = symbols(root, "test.demo").unwrap_err();
+        // The content hash runs before the indexer and must not recurse into
+        // the deep tree. A small thread stack makes the pre-fix recursion
+        // abort instead of passing on the indexer's depth bound.
+        let project = root.to_path_buf();
+        let result = std::thread::Builder::new()
+            .stack_size(128 * 1024)
+            .spawn(move || symbols(&project, "test.demo"))
+            .unwrap()
+            .join();
+        for path in created.iter().rev() {
+            std::fs::remove_dir(path).unwrap();
+        }
+
+        let error = result
+            .expect("the content-hash walk must not overflow its thread stack")
+            .unwrap_err();
         assert!(error.contains("directory depth limit"), "{error}");
     }
 
