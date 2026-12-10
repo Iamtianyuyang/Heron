@@ -253,7 +253,7 @@ pub fn start(
         )?;
         let parameters_json =
             serde_json::to_string(&validated.parameters).map_err(|error| error.to_string())?;
-        let revision = heron_store::revision(&loaded.root)?;
+        let revision = heron_store::project_revision(&loaded.root)?;
         let revision_kind = match revision.kind {
             heron_store::RevisionKind::Git => "git",
             heron_store::RevisionKind::ContentHash => "content_hash",

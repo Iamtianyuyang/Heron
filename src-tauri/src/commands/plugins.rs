@@ -236,7 +236,11 @@ pub fn symbols(root: &Path, plugin_id: &str) -> Result<SymbolIndex, String> {
     let plugin = find(&report, plugin_id)?;
     let revision = heron_store::revision(&plugin.root)?;
     // A dirty tree keeps the same commit id while its files change, so the
-    // cache key must use the content hash until the edit is committed.
+    // cache key must use the content hash until the edit is committed. The
+    // hash is paid only for dirty trees; a clean tree reuses the commit id.
+    // `plugin_is_dirty` currently treats ignored files as dirty (store audit
+    // S-1), so an ignored-only change still pays for one hash here until that
+    // separate fix lands.
     let key = if revision.dirty {
         format!(
             "{}|dirty|{}",
