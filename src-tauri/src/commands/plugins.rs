@@ -1,13 +1,14 @@
 use std::collections::HashMap;
 use std::fs;
+use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Mutex, MutexGuard, OnceLock};
 
 use heron_domain::manifest::PluginManifest;
 
 use heron_domain::{discover_plugins, DiscoveryReport};
 
-static SYMBOL_CACHE: OnceLock<Mutex<HashMap<String, Vec<SymbolSummary>>>> = OnceLock::new();
+static SYMBOL_CACHE: OnceLock<Mutex<HashMap<String, SymbolIndex>>> = OnceLock::new();
 
 pub const PLUGIN_SOURCE_LIMIT: u64 = 2 * 1024 * 1024;
 const TEXT_EXTENSIONS: [&str; 8] = ["py", "md", "txt", "toml", "yaml", "yml", "json", "cfg"];
@@ -98,15 +99,7 @@ pub fn detail(root: &Path, plugin_id: &str) -> Result<PluginDetail, String> {
     let plugin = find(&report, plugin_id)?;
     let theory_path = confined_path(&plugin.root, &plugin.manifest.science.theory)
         .map_err(|error| format!("cannot read theory: {error}"))?;
-    if fs::metadata(&theory_path)
-        .map_err(|error| format!("cannot read theory: {error}"))?
-        .len()
-        > PLUGIN_SOURCE_LIMIT
-    {
-        return Err("theory file exceeds the 2 MiB limit".to_string());
-    }
-    let theory =
-        fs::read_to_string(&theory_path).map_err(|error| format!("cannot read theory: {error}"))?;
+    let theory = read_text_bounded(&theory_path, "theory file")?;
     let missing_paths = plugin
         .manifest
         .validation
@@ -226,40 +219,72 @@ pub struct SymbolSummary {
     pub validation: Vec<SymbolLink>,
 }
 
-pub fn symbols(root: &Path, plugin_id: &str) -> Result<Vec<SymbolSummary>, String> {
+#[derive(Debug, Clone, serde::Serialize, specta::Type)]
+pub struct SymbolDiagnostic {
+    pub path: String,
+    pub reason: String,
+}
+
+#[derive(Debug, Clone, serde::Serialize, specta::Type)]
+pub struct SymbolIndex {
+    pub symbols: Vec<SymbolSummary>,
+    pub diagnostics: Vec<SymbolDiagnostic>,
+}
+
+pub fn symbols(root: &Path, plugin_id: &str) -> Result<SymbolIndex, String> {
     let report = discover(root)?;
     let plugin = find(&report, plugin_id)?;
     let revision = heron_store::revision(&plugin.root)?;
-    let key = format!("{}|{}", plugin.root.display(), revision.id);
-    let cache = SYMBOL_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
-    if let Some(cached) = cache
-        .lock()
-        .map_err(|_| "symbol cache is poisoned".to_string())?
-        .get(&key)
-    {
+    // A dirty tree keeps the same commit id while its files change, so the
+    // cache key must use the content hash until the edit is committed.
+    let key = if revision.dirty {
+        format!(
+            "{}|dirty|{}",
+            plugin.root.display(),
+            heron_store::content_hash(&plugin.root)?
+        )
+    } else {
+        format!("{}|clean|{}", plugin.root.display(), revision.id)
+    };
+    if let Some(cached) = symbol_cache().get(&key) {
         return Ok(cached.clone());
     }
     let indexed = heron_index::index_plugin(&plugin.root)?;
-    let summaries: Vec<SymbolSummary> = indexed
-        .into_iter()
-        .map(|symbol| SymbolSummary {
-            stable_id: format!(
-                "{}::{}::{}::{}",
-                plugin.manifest.id, symbol.relative_path, symbol.qualified_name, revision.id
-            ),
-            relative_path: symbol.relative_path,
-            qualified_name: symbol.qualified_name,
-            start_line: symbol.start_line,
-            end_line: symbol.end_line,
-            theory: symbol.theory.into_iter().map(link).collect(),
-            validation: symbol.validation.into_iter().map(link).collect(),
-        })
-        .collect();
+    let index = SymbolIndex {
+        symbols: indexed
+            .symbols
+            .into_iter()
+            .map(|symbol| SymbolSummary {
+                stable_id: format!(
+                    "{}::{}::{}::{}",
+                    plugin.manifest.id, symbol.relative_path, symbol.qualified_name, revision.id
+                ),
+                relative_path: symbol.relative_path,
+                qualified_name: symbol.qualified_name,
+                start_line: symbol.start_line,
+                end_line: symbol.end_line,
+                theory: symbol.theory.into_iter().map(link).collect(),
+                validation: symbol.validation.into_iter().map(link).collect(),
+            })
+            .collect(),
+        diagnostics: indexed
+            .diagnostics
+            .into_iter()
+            .map(|diagnostic| SymbolDiagnostic {
+                path: diagnostic.path,
+                reason: diagnostic.reason,
+            })
+            .collect(),
+    };
+    symbol_cache().insert(key, index.clone());
+    Ok(index)
+}
+
+fn symbol_cache() -> MutexGuard<'static, HashMap<String, SymbolIndex>> {
+    let cache = SYMBOL_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
     cache
         .lock()
-        .map_err(|_| "symbol cache is poisoned".to_string())?
-        .insert(key, summaries.clone());
-    Ok(summaries)
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 fn link<T>(link: T) -> SymbolLink
@@ -326,15 +351,7 @@ pub fn source(
     if !TEXT_EXTENSIONS.contains(&extension) {
         return Err(format!("file type `{extension}` is not readable as text"));
     }
-    if fs::metadata(&path)
-        .map_err(|error| error.to_string())?
-        .len()
-        > PLUGIN_SOURCE_LIMIT
-    {
-        return Err("source file exceeds the 2 MiB limit".to_string());
-    }
-    let content =
-        fs::read_to_string(&path).map_err(|error| format!("cannot read source: {error}"))?;
+    let content = read_text_bounded(&path, "source file")?;
     let content = slice_lines(content, start_line, end_line)?;
     Ok(SourceFile {
         path: relative_path.to_string(),
@@ -342,6 +359,42 @@ pub fn source(
         start_line,
         end_line,
     })
+}
+
+/// Read a plugin text file through one handle, rejecting by bytes read rather
+/// than by a prior metadata check, so a file that grows after discovery cannot
+/// exceed the limit.
+fn read_text_bounded(path: &Path, what: &str) -> Result<String, String> {
+    let metadata = fs::metadata(path).map_err(|error| format!("cannot read {what}: {error}"))?;
+    if !metadata.is_file() {
+        return Err(format!("{what} is not a regular file"));
+    }
+    let file = fs::File::open(path).map_err(|error| format!("cannot read {what}: {error}"))?;
+    read_text_bounded_from(file, what, PLUGIN_SOURCE_LIMIT)
+}
+
+fn read_text_bounded_from(file: fs::File, what: &str, cap: u64) -> Result<String, String> {
+    let mut bytes = Vec::new();
+    file.take(cap + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|error| format!("cannot read {what}: {error}"))?;
+    if bytes.len() as u64 > cap {
+        return Err(format!(
+            "{what} exceeds the {} limit",
+            bytes_limit_label(cap)
+        ));
+    }
+    String::from_utf8(bytes).map_err(|_| format!("{what} is not readable as text"))
+}
+
+fn bytes_limit_label(limit: u64) -> String {
+    if limit.is_multiple_of(1024 * 1024) {
+        format!("{} MiB", limit / (1024 * 1024))
+    } else if limit.is_multiple_of(1024) {
+        format!("{} KiB", limit / 1024)
+    } else {
+        format!("{limit} bytes")
+    }
 }
 
 fn find<'a>(
@@ -459,7 +512,9 @@ runner:
             .unwrap();
         assert!(!summary.revision.is_empty());
         let indexed = symbols(root, "test.demo").unwrap();
+        assert!(indexed.diagnostics.is_empty(), "{:?}", indexed.diagnostics);
         let symbol = indexed
+            .symbols
             .iter()
             .find(|symbol| symbol.qualified_name == "solve")
             .unwrap();
@@ -480,60 +535,140 @@ runner:
         assert!(source(root, "missing.plugin", "theory.md", None, None).is_err());
     }
 
-    fn create_file_link(target: &Path, link: &Path) -> std::io::Result<()> {
+    fn create_directory_link(target: &Path, link: &Path) -> std::io::Result<()> {
         #[cfg(unix)]
         {
             std::os::unix::fs::symlink(target, link)
         }
         #[cfg(windows)]
         {
-            std::os::windows::fs::symlink_file(target, link)
-        }
-    }
-
-    fn link_is_not_permitted(error: &std::io::Error) -> bool {
-        if error.kind() == std::io::ErrorKind::PermissionDenied {
-            return true;
-        }
-        #[cfg(windows)]
-        {
-            // ERROR_PRIVILEGE_NOT_HELD: the process may not create symbolic links.
-            error.raw_os_error() == Some(1314)
-        }
-        #[cfg(not(windows))]
-        {
-            false
+            // A directory junction needs no privilege, unlike a file symlink.
+            let status = std::process::Command::new("cmd")
+                .arg("/C")
+                .arg("mklink")
+                .arg("/J")
+                .arg(link)
+                .arg(target)
+                .status()?;
+            if status.success() {
+                Ok(())
+            } else {
+                Err(std::io::Error::other(format!(
+                    "mklink /J exited with {status}"
+                )))
+            }
         }
     }
 
     #[test]
-    fn rejects_a_theory_that_escapes_through_a_link() {
+    fn rejects_a_theory_that_escapes_through_a_directory_link() {
         // Discovery already canonicalizes `science.theory` and rejects a target
-        // outside the plugin directory, so this pins that `get_plugin` never
-        // serves outside content; the confined read keeps that boundary even if
-        // discovery changes or the file is replaced between discovery and read.
+        // outside the plugin directory; the confined read keeps that boundary
+        // even if discovery changes or a link is created after discovery.
         let temp = tempfile::tempdir().unwrap();
         write_plugin(temp.path());
         let root = temp.path();
         let dir = root.join("demo");
-        let outside = root.join("outside.md");
-        std::fs::write(&outside, "# Outside\n").unwrap();
-        std::fs::remove_file(dir.join("theory.md")).unwrap();
-        if let Err(error) = create_file_link(&outside, &dir.join("theory.md")) {
-            assert!(
-                link_is_not_permitted(&error),
-                "failed to create the test link: {error}"
-            );
-            println!(
-                "skipping rejects_a_theory_that_escapes_through_a_link: \
-                 this process cannot create symbolic links ({error})"
-            );
-            std::fs::write(dir.join("theory.md"), "# Demo\n").unwrap();
-            let detail = detail(root, "test.demo").unwrap();
-            assert!(detail.theory.starts_with("# Demo"));
-            return;
+        let outside = tempfile::tempdir().unwrap();
+        std::fs::write(outside.path().join("theory.md"), "# Outside\n").unwrap();
+        create_directory_link(outside.path(), &dir.join("escape"))
+            .expect("failed to create the test directory link");
+        let error = confined_path(&dir, "escape/theory.md").unwrap_err();
+        assert!(
+            error.contains("escapes the plugin directory"),
+            "unexpected error: {error}"
+        );
+        assert!(source(root, "test.demo", "escape/theory.md", None, None).is_err());
+    }
+
+    #[test]
+    fn rejects_a_source_that_grows_past_the_cap_after_open() {
+        use std::io::Write;
+
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("grow.md");
+        std::fs::write(&path, vec![b'a'; 16]).unwrap();
+        let opened = std::fs::File::open(&path).unwrap();
+        let mut append = std::fs::OpenOptions::new()
+            .append(true)
+            .open(&path)
+            .unwrap();
+        append.write_all(&[b'b'; 16]).unwrap();
+        drop(append);
+        match read_text_bounded_from(opened, "theory file", 16) {
+            Err(error) => {
+                assert!(error.contains("16 bytes"), "unexpected error: {error}")
+            }
+            Ok(_) => panic!("a file that grew past the cap must be rejected"),
         }
-        assert!(detail(root, "test.demo").is_err());
+    }
+
+    #[test]
+    fn recovers_a_poisoned_symbol_cache() {
+        let temp = tempfile::tempdir().unwrap();
+        write_plugin(temp.path());
+        let cache = SYMBOL_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+        let _ = std::thread::spawn(move || {
+            let _guard = cache.lock().unwrap();
+            panic!("poison the symbol cache on purpose");
+        })
+        .join();
+        let index = symbols(temp.path(), "test.demo").unwrap();
+        assert!(index
+            .symbols
+            .iter()
+            .any(|symbol| symbol.qualified_name == "solve"));
+    }
+
+    fn commit_all(root: &Path, message: &str) {
+        let repo = git2::Repository::open(root).unwrap();
+        let mut index = repo.index().unwrap();
+        index
+            .add_all(["*"].iter(), git2::IndexAddOption::DEFAULT, None)
+            .unwrap();
+        index.write().unwrap();
+        let tree_id = index.write_tree().unwrap();
+        let tree = repo.find_tree(tree_id).unwrap();
+        let signature = git2::Signature::now("Heron Test", "test@example.com").unwrap();
+        let parent = repo.head().ok().and_then(|head| head.peel_to_commit().ok());
+        let parents: Vec<&git2::Commit> = parent.iter().collect();
+        repo.commit(
+            Some("HEAD"),
+            &signature,
+            &signature,
+            message,
+            &tree,
+            &parents,
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn refreshes_symbols_after_an_uncommitted_edit() {
+        let temp = tempfile::tempdir().unwrap();
+        write_plugin(temp.path());
+        git2::Repository::init(temp.path()).unwrap();
+        commit_all(temp.path(), "initial");
+        let root = temp.path();
+        let before = symbols(root, "test.demo").unwrap();
+        assert!(before
+            .symbols
+            .iter()
+            .any(|symbol| symbol.qualified_name == "solve"));
+        assert!(!before
+            .symbols
+            .iter()
+            .any(|symbol| symbol.qualified_name == "added"));
+        std::fs::write(
+            root.join("demo/src/demo.py"),
+            "def solve():\n    return 1\n\ndef added():\n    return 2\n",
+        )
+        .unwrap();
+        let after = symbols(root, "test.demo").unwrap();
+        assert!(after
+            .symbols
+            .iter()
+            .any(|symbol| symbol.qualified_name == "added"));
     }
 
     #[test]

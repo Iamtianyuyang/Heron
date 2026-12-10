@@ -1,6 +1,19 @@
 pub mod c_family;
 pub mod slug;
 pub mod symbols;
+mod walk;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IndexDiagnostic {
+    pub path: String,
+    pub reason: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct IndexResult<T> {
+    pub symbols: Vec<T>,
+    pub diagnostics: Vec<IndexDiagnostic>,
+}
 
 pub use c_family::{index_c_family, CSymbol};
 pub use slug::{heading_slugs, slugify};

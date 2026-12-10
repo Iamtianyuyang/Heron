@@ -12,3 +12,7 @@ heron-domain = { path = "../heron-domain" }
 
 [dev-dependencies]
 tempfile = "3"
+
+# `std` has no API to create the FIFO fixture used by the bounded-wait tests.
+[target.'cfg(unix)'.dev-dependencies]
+libc = "0.2"

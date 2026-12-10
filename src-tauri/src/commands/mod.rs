@@ -12,7 +12,7 @@ use crate::commands::agent::{
     AgentProbeView, AgentRunView, AgentRuntimeSettingsView, AgentRuntimeView, LocalAgentView,
 };
 use crate::commands::error::{CommandError, CommandResult};
-use crate::commands::plugins::{PluginDetail, PluginList, SourceFile, SymbolSummary};
+use crate::commands::plugins::{PluginDetail, PluginList, SourceFile, SymbolIndex};
 use crate::commands::project::{
     AppliedAgentChange, ProjectBinaryFile, ProjectFile, ProjectTree, ProjectView, RecentProjectView,
 };
@@ -169,7 +169,7 @@ pub fn get_plugin(
 pub async fn get_plugin_symbols(
     state: tauri::State<'_, AppState>,
     plugin_id: String,
-) -> CommandResult<Vec<SymbolSummary>> {
+) -> CommandResult<SymbolIndex> {
     let plugins_root = state.plugins_root.clone();
     let result =
         tauri::async_runtime::spawn_blocking(move || plugins::symbols(&plugins_root, &plugin_id))

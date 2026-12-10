@@ -40,6 +40,12 @@ tempfile = "3"
 # `kill(pid, 0)` checks whether a lock record's process still exists on macOS.
 libc = "0.2"
 
+# Test fixtures create a real repository for the dirty-cache regression. `git2`
+# is already in the dependency tree through `heron-store`; a direct dev-dependency
+# avoids shelling out to `git` in tests.
+[dev-dependencies]
+git2 = "0.20"
+
 [target.'cfg(unix)'.dev-dependencies]
 libc = "0.2"
 
