@@ -1146,13 +1146,23 @@ outputs:
         let ready = output.path().join("descendant-ready");
         let flag = cancel.clone();
         let cancel_mode = mode == "tree-cancel";
+        // The watcher runs until the descendant proves it started or the run
+        // has finished, so a slow Python start under machine load cannot make
+        // the observation window expire before the run's own deadline. The
+        // timeout case gets a wide margin for that startup: with a short
+        // deadline the run could be killed before the descendant exists, and
+        // the test would assert on a scenario it never established.
+        let stop = Arc::new(AtomicBool::new(false));
+        let stop_flag = stop.clone();
         let watcher = std::thread::spawn(move || {
-            let deadline = Instant::now() + Duration::from_secs(8);
-            while !ready.exists() && Instant::now() < deadline {
+            while !stop_flag.load(Ordering::Relaxed) {
+                if ready.exists() {
+                    if cancel_mode {
+                        flag.store(true, Ordering::Relaxed);
+                    }
+                    return true;
+                }
                 sleep(Duration::from_millis(20));
-            }
-            if cancel_mode && ready.exists() {
-                flag.store(true, Ordering::Relaxed);
             }
             ready.exists()
         });
@@ -1163,6 +1173,7 @@ outputs:
             mode,
             cancel,
         ));
+        stop.store(true, Ordering::Relaxed);
         assert!(watcher.join().unwrap(), "descendant did not start");
         match mode {
             "tree-cancel" => assert_eq!(result.status, RunStatus::Canceled),
@@ -1190,7 +1201,10 @@ outputs:
     }
     #[test]
     fn descendants_stop_after_timeout() {
-        tree_case("tree-timeout", 2);
+        // Wide enough that starting Python and the descendant under machine
+        // load is not racing the deadline; the fixture proves the descendant
+        // started before this timeout can kill it.
+        tree_case("tree-timeout", 10);
     }
     #[cfg(target_os = "linux")]
     #[test]
