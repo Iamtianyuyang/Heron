@@ -237,9 +237,10 @@ mod tests {
     #[test]
     fn waits_for_a_prompt_response() {
         let mut service = NetworkService::spawn(fake_child(ANSWER_SCRIPT)).unwrap();
-        let result = service
-            .request_with_timeout(json!({ "method": "test" }), Duration::from_secs(30))
-            .unwrap();
+        // Use the production timeout. A loaded Windows runner can take longer
+        // than 30 s to start PowerShell and answer; the tight timeout behavior
+        // is covered by the dedicated timeout test below.
+        let result = service.request(json!({ "method": "test" })).unwrap();
         assert_eq!(result, json!({ "ok": true }));
     }
 
