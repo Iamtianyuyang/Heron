@@ -119,11 +119,13 @@ pub fn update_agent_settings(
     agent_settings(state, runtime)
 }
 
-pub fn check_python_env(state: &AppState, plugin_id: &str) -> Result<EnvCheck, String> {
-    let python = state
-        .python_path()
-        .ok_or_else(|| "请先在设置中配置 Python 解释器".to_string())?;
-    let report = discover(&state.plugins_root)?;
+pub fn check_python_env(
+    python: Option<&std::path::Path>,
+    plugins_root: &std::path::Path,
+    plugin_id: &str,
+) -> Result<EnvCheck, String> {
+    let python = python.ok_or_else(|| "请先在设置中配置 Python 解释器".to_string())?;
+    let report = discover(plugins_root)?;
     let plugin = report
         .plugins
         .iter()
@@ -133,14 +135,14 @@ pub fn check_python_env(state: &AppState, plugin_id: &str) -> Result<EnvCheck, S
         Runner::Python { dependencies, .. } => dependencies.clone(),
         Runner::Executable { .. } => Vec::new(),
     };
-    let python_version = run_python(&python, "import sys; print(sys.version.split()[0])", &[])
+    let python_version = run_python(python, "import sys; print(sys.version.split()[0])", &[])
         .ok()
         .map(|value| value.trim().to_string());
     let missing = dependencies
         .iter()
         .filter(|dependency| {
             run_python(
-                &python,
+                python,
                 "import importlib.util, sys; raise SystemExit(0 if importlib.util.find_spec(sys.argv[1]) else 1)",
                 &[dependency],
             )
@@ -287,7 +289,12 @@ runner:
         let state = AppState::new(temp.path().join("data"), plugins, Some(python())).unwrap();
 
         for index in 0..payloads.len() {
-            let error = check_python_env(&state, &format!("test.payload{index}")).unwrap_err();
+            let error = check_python_env(
+                state.python_path().as_deref(),
+                &state.plugins_root,
+                &format!("test.payload{index}"),
+            )
+            .unwrap_err();
             assert_eq!(
                 error,
                 format!("plugin `test.payload{index}` is not registered")
@@ -301,7 +308,12 @@ runner:
             .iter()
             .all(|issue| issue.message.starts_with("runner.dependencies[")));
 
-        let check = check_python_env(&state, "test.legit").unwrap();
+        let check = check_python_env(
+            state.python_path().as_deref(),
+            &state.plugins_root,
+            "test.legit",
+        )
+        .unwrap();
         assert_eq!(check.missing, vec![MISSING]);
     }
 
@@ -318,13 +330,41 @@ runner:
         write_plugin(&plugins, &[payload.as_str()]);
         let state = AppState::new(temp.path().join("data"), plugins, Some(python())).unwrap();
 
-        let error = check_python_env(&state, "test.demo").unwrap_err();
+        let error = check_python_env(
+            state.python_path().as_deref(),
+            &state.plugins_root,
+            "test.demo",
+        )
+        .unwrap_err();
         assert!(!temp.path().join("payload-executed").exists());
         assert_eq!(error, "plugin `test.demo` is not registered");
         let report = discover(&state.plugins_root).unwrap();
         assert!(report.errors[0]
             .message
             .starts_with("runner.dependencies[0]:"));
+    }
+
+    #[test]
+    fn check_python_env_requires_an_interpreter_and_a_registered_plugin() {
+        let temp = tempfile::tempdir().unwrap();
+        let plugins = temp.path().join("plugins");
+        let state = AppState::new(temp.path().join("data"), plugins, None).unwrap();
+
+        assert_eq!(
+            check_python_env(None, &state.plugins_root, "test.demo").unwrap_err(),
+            "请先在设置中配置 Python 解释器"
+        );
+        // An unregistered id is rejected before any interpreter runs, so the
+        // placeholder path proves the command does not need a real Python.
+        assert_eq!(
+            check_python_env(
+                Some(std::path::Path::new("unused-python")),
+                &state.plugins_root,
+                "test.demo",
+            )
+            .unwrap_err(),
+            "plugin `test.demo` is not registered"
+        );
     }
 
     #[test]
@@ -346,7 +386,12 @@ runner:
             .status
             .success();
         let state = AppState::new(temp.path().join("data"), plugins, Some(python.clone())).unwrap();
-        let check = check_python_env(&state, "test.demo").unwrap();
+        let check = check_python_env(
+            state.python_path().as_deref(),
+            &state.plugins_root,
+            "test.demo",
+        )
+        .unwrap();
 
         assert_eq!(check.python, python.display().to_string());
         assert!(check

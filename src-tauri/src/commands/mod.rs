@@ -160,13 +160,19 @@ pub fn get_plugin(
     cmd(plugins::detail(&state.plugins_root, &plugin_id))
 }
 
+// Symbol indexing walks the plugin tree and parses every Python file, so it
+// must stay off the desktop main thread.
 #[tauri::command]
 #[specta::specta]
-pub fn get_plugin_symbols(
+pub async fn get_plugin_symbols(
     state: tauri::State<'_, AppState>,
     plugin_id: String,
 ) -> CommandResult<Vec<SymbolSummary>> {
-    cmd(plugins::symbols(&state.plugins_root, &plugin_id))
+    let plugins_root = state.plugins_root.clone();
+    let result =
+        tauri::async_runtime::spawn_blocking(move || plugins::symbols(&plugins_root, &plugin_id))
+            .await;
+    cmd(result.map_err(|error| error.to_string())?)
 }
 
 #[tauri::command]
@@ -723,10 +729,12 @@ pub fn update_agent_permission(
     cmd(settings::update_agent_permission(&state, permission))
 }
 
+// Scanning PATH and user directories must stay off the desktop main thread.
 #[tauri::command]
 #[specta::specta]
-pub fn list_local_agents(scan: bool) -> Vec<LocalAgentView> {
-    agent::list_local_agents(scan)
+pub async fn list_local_agents(scan: bool) -> CommandResult<Vec<LocalAgentView>> {
+    let result = tauri::async_runtime::spawn_blocking(move || agent::list_local_agents(scan)).await;
+    cmd(result.map_err(|error| error.to_string()))
 }
 
 #[tauri::command]
@@ -960,13 +968,21 @@ pub fn cancel_agent_acp(state: tauri::State<'_, AppState>) -> CommandResult<()> 
     cmd(agent::cancel_acp(&state))
 }
 
+// Each dependency check spawns a bounded Python subprocess, so the whole
+// environment probe must stay off the desktop main thread.
 #[tauri::command]
 #[specta::specta]
-pub fn check_python_env(
+pub async fn check_python_env(
     state: tauri::State<'_, AppState>,
     plugin_id: String,
 ) -> CommandResult<EnvCheck> {
-    cmd(settings::check_python_env(&state, &plugin_id))
+    let python = state.python_path();
+    let plugins_root = state.plugins_root.clone();
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        settings::check_python_env(python.as_deref(), &plugins_root, &plugin_id)
+    })
+    .await;
+    cmd(result.map_err(|error| error.to_string())?)
 }
 
 #[tauri::command]
