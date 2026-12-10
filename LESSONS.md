@@ -373,7 +373,7 @@ This file records corrections that changed how work is done here. Read it before
 
 A reviewed patch can also fail the same comparison when `main` advanced in a file the PR also touches after the review: the reviewed patch's hunk context and `index` lines no longer match the merged delta, so the blob-hash comparison fails even though the merge is correct. The general proof is context-insensitive and survives arbitrary main drift:
 
-- `git diff <merge-base> <pr-head> > reviewed.patch`, check it out on a scratch tree at the pre-merge `main`, `git apply --3way reviewed.patch`, then `git add -A && git write-tree` must equal the merge commit's tree.
+- `git diff <merge-base> <pr-head> > reviewed.patch`, apply the reviewed patch to a scratch checkout of the pre-merge `main` with `git apply --3way reviewed.patch`, then `git add -A && git write-tree` must equal the merge commit's tree.
 - Stripping `^index ` lines only helps when the changed-line set is identical and hunk line numbers did not shift; treat an equal stripped hash as corroboration, not the primary proof.
 
 **Evidence:** #114, #118, #130 merges on 2026-12-10.
