@@ -136,9 +136,19 @@ export default async function run({ page, setViewport, shot }) {
   const countBefore = await rows.count();
   const seedBefore = await view.getByLabel("seed").inputValue();
   await detail.getByText("stdout / stderr", { exact: true }).click();
+  await page.evaluate(() => {
+    window.__detailLoadingSeen = false;
+    const observer = new MutationObserver(() => {
+      if (document.body.innerText.includes("正在读取运行详情…")) window.__detailLoadingSeen = true;
+    });
+    observer.observe(document.body, { subtree: true, childList: true, characterData: true });
+    window.__detailLoadingObserver = observer;
+  });
   await detail.getByRole("button", { name: "重新读取详情" }).click();
   await detail.getByText("stdout 读取失败", { exact: false }).waitFor({ timeout: 30000 });
   await detail.getByText("samples.png", { exact: false }).waitFor({ timeout: 30000 });
+  const loadingSeen = await page.evaluate(() => { window.__detailLoadingObserver?.disconnect(); return window.__detailLoadingSeen === true; });
+  assert.equal(loadingSeen, true, "detail loading state is rendered before settle");
   assert.equal((await detail.innerHTML()).includes("没有读取到日志"), false);
   assert.equal(await rows.count(), countBefore);
   assert.equal(await view.getByLabel("seed").inputValue(), seedBefore);
@@ -167,6 +177,7 @@ export default async function run({ page, setViewport, shot }) {
       aProgressRetained: true,
       emptyStates: true,
       stdoutFailureShowsReason: true,
+      detailLoadingSeen: true,
       artifactsStillVisible: true,
       retrySameRun: true,
       selectionConfigDraftUnchanged: true,
