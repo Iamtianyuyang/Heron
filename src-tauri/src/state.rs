@@ -1212,6 +1212,19 @@ impl AppState {
             );
         }
         config.agent_runtime = Some(legacy_runtime);
+        // A stored runtime program is only usable while the file exists. Each
+        // runtime is filtered like the legacy global program above, so the UI
+        // never offers a program that cannot be launched and the documented
+        // "filtered at load" contract holds for every runtime, not only the
+        // migrated one.
+        for settings in config.agent_runtimes.values_mut() {
+            settings.program = settings
+                .program
+                .take()
+                .map(PathBuf::from)
+                .filter(|path| path.is_file())
+                .map(|path| path.display().to_string());
+        }
         let db = Database::open(data_dir.join("heron.db"))?;
         // Run markers live under the data directory, so recovery never depends
         // on project write access. A queued row never launched a process, and a
@@ -3025,6 +3038,48 @@ mod tests {
         assert!(claude.program.is_none());
         assert!(claude.args.is_empty());
         assert!(claude.model.is_none());
+    }
+
+    #[test]
+    fn drops_missing_runtime_programs_like_the_legacy_program() {
+        let temp = tempfile::tempdir().unwrap();
+        let data = temp.path().join("data");
+        fs::create_dir_all(&data).unwrap();
+        let present = temp.path().join("present-agent.exe");
+        fs::write(&present, b"stub").unwrap();
+        let missing = temp.path().join("missing-agent.exe");
+        let stored = serde_json::json!({
+            "agent_runtimes": {
+                "codex": {
+                    "program": present.display().to_string(),
+                    "args": ["--full-auto"]
+                },
+                "claude": {
+                    "program": missing.display().to_string(),
+                    "args": []
+                }
+            }
+        });
+        fs::write(
+            data.join("config.json"),
+            serde_json::to_vec_pretty(&stored).unwrap(),
+        )
+        .unwrap();
+
+        let state = open_state(&data);
+        assert_eq!(
+            state.agent_settings("codex").program.as_deref(),
+            Some(present.display().to_string().as_str())
+        );
+        assert!(
+            state.agent_settings("claude").program.is_none(),
+            "a runtime program that no longer exists must not be offered"
+        );
+        assert_eq!(
+            state.agent_settings("codex").args,
+            vec!["--full-auto".to_string()],
+            "filtering the program must keep the rest of the runtime settings"
+        );
     }
 
     #[test]

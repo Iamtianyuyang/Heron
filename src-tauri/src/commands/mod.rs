@@ -9,7 +9,7 @@ pub mod settings;
 
 use crate::commands::agent::{
     AgentAcpView, AgentCatalogView, AgentConfigSelectionView, AgentEvent, AgentModelView,
-    AgentProbeView, AgentRunView, AgentRuntimeSettingsView, AgentRuntimeView, LocalAgentView,
+    AgentProbeView, AgentRuntimeSettingsView, AgentRuntimeView, LocalAgentView,
 };
 use crate::commands::error::{CommandError, CommandResult};
 use crate::commands::plugins::{PluginDetail, PluginList, SourceFile, SymbolIndex};
@@ -816,16 +816,6 @@ pub async fn probe_agent(
     model: Option<String>,
 ) -> CommandResult<AgentProbeView> {
     Ok(agent::probe(&state, runtime, program, args, model).await)
-}
-
-#[tauri::command]
-#[specta::specta]
-pub fn run_agent(
-    state: tauri::State<'_, AppState>,
-    plugin_id: Option<String>,
-    prompt: String,
-) -> CommandResult<AgentRunView> {
-    cmd(agent::run(&state, plugin_id.as_deref(), &prompt))
 }
 
 #[tauri::command]

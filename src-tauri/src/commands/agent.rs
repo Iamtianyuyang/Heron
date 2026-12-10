@@ -1,5 +1,4 @@
 use std::collections::HashSet;
-use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -12,14 +11,6 @@ use heron_process::ContainedChild;
 
 use crate::commands::plugins::discover;
 use crate::state::AppState;
-
-#[derive(Debug, Clone, serde::Serialize, specta::Type)]
-pub struct AgentRunView {
-    pub exit_code: Option<i32>,
-    pub stdout: String,
-    pub stderr: String,
-    pub timed_out: bool,
-}
 
 #[derive(Debug, Clone, serde::Serialize, specta::Type)]
 pub struct AgentAcpView {
@@ -439,7 +430,8 @@ async fn load_catalog_inner(
                 cancel.clone(),
             )
             .await?;
-            catalog.models = parse_pi_models(&output);
+            catalog.models =
+                parse_pi_models(&output).map_err(heron_agent::SessionFailure::confirmed)?;
         }
         ModelSource::None => {}
     }
@@ -531,9 +523,9 @@ fn parse_codex_models(output: &str) -> Result<Vec<AgentModelView>, String> {
         .collect())
 }
 
-fn parse_pi_models(output: &str) -> Vec<AgentModelView> {
+fn parse_pi_models(output: &str) -> Result<Vec<AgentModelView>, String> {
     let mut seen = HashSet::new();
-    output
+    let models: Vec<AgentModelView> = output
         .lines()
         .filter_map(|line| {
             let mut parts = line.split_whitespace();
@@ -554,7 +546,14 @@ fn parse_pi_models(output: &str) -> Vec<AgentModelView> {
                 reasoning_levels: Vec::new(),
             })
         })
-        .collect()
+        .collect();
+    // A successful capture that printed something this parser cannot read is
+    // a discovery failure, not an empty catalog: the settings panel would
+    // otherwise show "no models" for a format change.
+    if models.is_empty() && !output.trim().is_empty() {
+        return Err("无法解析 Pi 模型列表".to_string());
+    }
+    Ok(models)
 }
 
 async fn run_capture(
@@ -587,6 +586,7 @@ fn run_capture_blocking(
     let mut child = ContainedChild::spawn(
         command
             .current_dir(cwd)
+            .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped()),
     )
@@ -1118,118 +1118,11 @@ fn clear_pi_session(root: &Path) -> Result<bool, String> {
     Ok(true)
 }
 
-pub fn run(
-    state: &AppState,
-    plugin_id: Option<&str>,
-    prompt: &str,
-) -> Result<AgentRunView, String> {
-    run_with_timeout(state, plugin_id, prompt, 180)
-}
-
-fn run_with_timeout(
-    state: &AppState,
-    plugin_id: Option<&str>,
-    prompt: &str,
-    timeout_secs: u64,
-) -> Result<AgentRunView, String> {
-    if prompt.trim().is_empty() {
-        return Err("提示词不能为空".to_string());
-    }
-    let (program, templates) = state.agent_config();
-    let program = program.ok_or_else(|| "请先在设置中配置 Agent 程序与参数".to_string())?;
-    let cwd = match plugin_id {
-        Some(plugin_id) => {
-            let report = discover(&state.plugins_root)?;
-            report
-                .plugins
-                .iter()
-                .find(|plugin| plugin.manifest.id == plugin_id)
-                .map(|plugin| plugin.root.clone())
-                .ok_or_else(|| format!("plugin `{plugin_id}` is not registered"))?
-        }
-        None => state.data_dir.clone(),
-    };
-    let mut replaced = false;
-    let mut args: Vec<String> = templates
-        .iter()
-        .map(|arg| {
-            if arg.contains("{prompt}") {
-                replaced = true;
-                arg.replace("{prompt}", prompt)
-            } else {
-                arg.clone()
-            }
-        })
-        .collect();
-    if !replaced {
-        args.push(prompt.to_string());
-    }
-    let mut command = agent_command(&program, &args)?;
-    let mut child = ContainedChild::spawn(
-        command
-            .current_dir(cwd)
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped()),
-    )
-    .map_err(|error| format!("无法启动 Agent: {error}"))?;
-    let read_pipe = |pipe: Box<dyn Read + Send>| {
-        thread::spawn(move || heron_agent::read_stream_tail(pipe, heron_agent::STREAM_TAIL_LIMIT))
-    };
-    let stdout_handle = child.take_stdout().map(|pipe| read_pipe(Box::new(pipe)));
-    let stderr_handle = child.take_stderr().map(|pipe| read_pipe(Box::new(pipe)));
-    let deadline = Instant::now() + Duration::from_secs(timeout_secs.max(1));
-    let (exit_code, timed_out, cleanup_error) = loop {
-        if let Some(status) = child.try_wait().map_err(|error| error.to_string())? {
-            break (status.code(), false, child.cleanup_after_exit().err());
-        }
-        if Instant::now() >= deadline {
-            break (None, true, child.terminate().err());
-        }
-        thread::sleep(Duration::from_millis(100));
-    };
-    if cleanup_error.is_some() {
-        drop(child);
-    }
-    let stdout = stdout_handle
-        .and_then(|handle| handle.join().ok())
-        .unwrap_or_default();
-    if let Some(error) = cleanup_error {
-        return Err(format!("Agent 进程树清理未确认: {error}"));
-    }
-    let stderr = stderr_handle
-        .and_then(|handle| handle.join().ok())
-        .unwrap_or_default();
-    let trim = |value: String| {
-        const LIMIT: usize = heron_agent::STREAM_TAIL_LIMIT;
-        if value.len() > LIMIT {
-            let mut start = value.len() - LIMIT;
-            while !value.is_char_boundary(start) {
-                start += 1;
-            }
-            value[start..].to_string()
-        } else {
-            value
-        }
-    };
-    Ok(AgentRunView {
-        exit_code,
-        stdout: trim(stdout),
-        stderr: trim(stderr),
-        timed_out,
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::path::PathBuf;
     use std::process::Command;
-
-    const FAKE: &str = r#"
-import sys
-prompt = sys.argv[1] if len(sys.argv) > 1 else ""
-print(f"echo:{prompt}")
-"#;
 
     #[test]
     fn normalizes_absolute_agent_paths_within_the_project() {
@@ -1425,52 +1318,6 @@ print(f"echo:{prompt}")
     }
 
     #[test]
-    fn runs_configured_program_with_prompt() {
-        let temp = tempfile::tempdir().unwrap();
-        let script = temp.path().join("fake_agent.py");
-        std::fs::write(&script, FAKE).unwrap();
-        let state =
-            AppState::new(temp.path().to_path_buf(), temp.path().to_path_buf(), None).unwrap();
-        state
-            .set_agent(
-                Some(python().display().to_string()),
-                vec![script.display().to_string(), "{prompt}".to_string()],
-                None,
-            )
-            .unwrap();
-        let result = run(&state, None, "explain this code").unwrap();
-        assert_eq!(result.exit_code, Some(0));
-        assert!(result.stdout.contains("explain this code"));
-        assert!(run(&state, None, "   ").is_err());
-    }
-
-    #[test]
-    fn trims_agent_output_at_a_utf8_boundary() {
-        const FAKE: &str = r#"
-import sys
-sys.stdout.buffer.write(b"A" + "中".encode("utf-8") * 70000)
-"#;
-        let temp = tempfile::tempdir().unwrap();
-        let script = temp.path().join("fake_large_agent.py");
-        std::fs::write(&script, FAKE).unwrap();
-        let state =
-            AppState::new(temp.path().to_path_buf(), temp.path().to_path_buf(), None).unwrap();
-        state
-            .set_agent(
-                Some(python().display().to_string()),
-                vec![script.display().to_string()],
-                None,
-            )
-            .unwrap();
-        let result = run(&state, None, "large").unwrap();
-        assert!(result.stdout.len() <= 200_000);
-        // Lossy decoding would introduce U+FFFD if the pipe bytes were not UTF-8.
-        assert!(!result.stdout.contains('\u{FFFD}'));
-        assert!(result.stdout.starts_with('中'));
-        assert!(result.stdout.chars().all(|character| character == '中'));
-    }
-
-    #[test]
     fn keeps_a_large_model_catalog_whole() {
         const FAKE: &str = r#"
 import json, sys
@@ -1576,22 +1423,23 @@ sys.stdout.write("x" * (17 * 1024 * 1024))
     }
 
     #[test]
-    fn legacy_agent_timeout_kills_the_launcher_child_tree() {
+    fn model_probe_does_not_inherit_standard_input() {
+        // The probe must give its child an empty stdin. A child that inherits
+        // an open pipe blocks in `read` until the probe times out instead of
+        // finishing, which is the failure this guards against.
         let temp = tempfile::tempdir().unwrap();
-        let pid_file = temp.path().join("descendant.pid");
-        let (program, args) = descendant_launcher(temp.path(), &pid_file);
-        let state =
-            AppState::new(temp.path().to_path_buf(), temp.path().to_path_buf(), None).unwrap();
-        state
-            .set_agent(Some(program.display().to_string()), args, None)
-            .unwrap();
-        // As in the model-probe timeout above, match wait_for_pid's
-        // 30-second cold-start bound so the descendant exists before the
-        // timeout fires. It runs for the full timeout, in parallel with the
-        // model-probe timeout test.
-        let result = run_with_timeout(&state, None, "wait", 30).unwrap();
-        assert!(result.timed_out);
-        assert_process_gone(wait_for_pid(&pid_file));
+        let script =
+            "import sys\ndata = sys.stdin.buffer.read()\nprint(f\"stdin-bytes:{len(data)}\")\n";
+        let cancel = Arc::new(AtomicBool::new(false));
+        let output = run_capture_blocking(
+            &python(),
+            &["-c".to_string(), script.to_string()],
+            temp.path(),
+            10,
+            &cancel,
+        )
+        .unwrap();
+        assert_eq!(output.trim(), "stdin-bytes:0");
     }
 
     #[test]
@@ -1953,18 +1801,15 @@ sys.stdout.write("x" * (17 * 1024 * 1024))
         std::fs::create_dir_all(&bin).unwrap();
         let script = bin.join("fake-agent.cmd");
         std::fs::write(&script, "@echo off\r\nexit /b 7\r\n").unwrap();
-        let state =
-            AppState::new(temp.path().join("data"), temp.path().join("plugins"), None).unwrap();
-        state
-            .set_agent(
-                Some(script.display().to_string()),
-                vec!["{prompt}".to_string()],
-                None,
-            )
-            .unwrap();
         let prompt = format!("hello & echo hacked > \"{}\"", marker.display());
-        let result = run(&state, None, &prompt).unwrap();
-        assert_eq!(result.exit_code, Some(7));
+        let status = agent_command(&script, &[prompt])
+            .unwrap()
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .status()
+            .unwrap();
+        assert_eq!(status.code(), Some(7));
         assert!(!marker.exists());
     }
 
@@ -2028,9 +1873,24 @@ sys.stdout.write("x" * (17 * 1024 * 1024))
     fn parses_pi_model_table() {
         let models = parse_pi_models(
             "provider     model          context\nclip  gpt-5.5   272K\nclip  gpt-5.6  272K\n",
-        );
+        )
+        .unwrap();
         assert_eq!(models.len(), 2);
         assert_eq!(models[0].id, "clip/gpt-5.5");
         assert_eq!(models[1].name, "gpt-5.6");
+    }
+
+    #[test]
+    fn pi_model_parse_failure_is_a_discovery_error() {
+        let error = parse_pi_models("provider     model          context\n").unwrap_err();
+        assert_eq!(error, "无法解析 Pi 模型列表");
+        assert!(
+            parse_pi_models("").unwrap().is_empty(),
+            "an empty capture is an empty catalog, not a parse failure"
+        );
+        assert!(
+            parse_pi_models(" \n").unwrap().is_empty(),
+            "a blank capture is an empty catalog, not a parse failure"
+        );
     }
 }
