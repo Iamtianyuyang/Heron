@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use heron_domain::manifest::{PluginManifest, Runner};
 use heron_domain::protocol::{EventLine, ResultManifest, RunConfig};
@@ -158,6 +158,13 @@ fn create_capture_file(path: &Path) -> Result<File, String> {
         .map_err(|error| format!("cannot create {}: {error}", path.display()))
 }
 
+/// Deadline for a runner timeout, or a run error when the platform clock
+/// cannot represent it.
+fn run_deadline(timeout_seconds: u64, now: Instant) -> Result<Instant, String> {
+    now.checked_add(Duration::from_secs(timeout_seconds))
+        .ok_or_else(|| "timeout is too large for this platform".to_string())
+}
+
 pub fn execute(request: RunRequest<'_>) -> RunOutcome {
     match run(request) {
         Ok(outcome) => outcome,
@@ -174,6 +181,11 @@ pub fn execute(request: RunRequest<'_>) -> RunOutcome {
 }
 
 fn run(request: RunRequest<'_>) -> Result<RunOutcome, String> {
+    // Compute the deadline before anything is created or spawned. `Instant`
+    // arithmetic saturates on some platforms but panics with "overflow when
+    // adding duration to instant" on others, so an extreme manifest value must
+    // fail as a run error instead of unwinding inside a worker thread.
+    let deadline = run_deadline(request.manifest.runner.timeout_seconds(), Instant::now())?;
     create_run_dir(&request.output_dir)?;
     let config_path = request.output_dir.join("run.json");
     let config_bytes =
@@ -193,11 +205,11 @@ fn run(request: RunRequest<'_>) -> Result<RunOutcome, String> {
     let stderr = create_capture_file(&request.output_dir.join("stderr.log"))?;
     #[cfg(target_os = "linux")]
     {
-        linux_scope::run(command, request, stdout, stderr)
+        linux_scope::run(command, request, deadline, stdout, stderr)
     }
     #[cfg(windows)]
     {
-        windows_job::run(command, request, stdout, stderr)
+        windows_job::run(command, request, deadline, stdout, stderr)
     }
     #[cfg(not(any(target_os = "linux", windows)))]
     {
@@ -938,6 +950,48 @@ mod tests {
         assert!(python_path_without_appdir(&only_bundled, appdir).is_none());
     }
 
+    #[test]
+    fn rejects_a_timeout_that_the_clock_cannot_represent() {
+        assert!(run_deadline(0, Instant::now()).is_ok());
+        let error = run_deadline(u64::MAX, Instant::now()).unwrap_err();
+        assert!(
+            error.contains("timeout is too large for this platform"),
+            "{error}"
+        );
+
+        let manifest = manifest(u64::MAX);
+        let root = fixture_root();
+        let output = tempfile::tempdir().unwrap();
+        // Build the request directly: a rejected timeout must not need a
+        // Python interpreter or any other execution fixture.
+        let outcome = execute(RunRequest {
+            run_id: "timeout-overflow".to_string(),
+            manifest: &manifest,
+            config: RunConfig {
+                schema_version: heron_domain::protocol::PROTOCOL_SCHEMA_VERSION.to_string(),
+                parameters: serde_json::Map::new(),
+            },
+            plugin_root: root.path().to_path_buf(),
+            output_dir: output.path().to_path_buf(),
+            python: None,
+            cancel: Arc::new(AtomicBool::new(false)),
+        });
+        assert!(
+            matches!(
+                outcome.status,
+                RunStatus::Failed(ref message)
+                    if message.contains("timeout is too large for this platform")
+            ),
+            "{:?}",
+            outcome.status
+        );
+        assert!(outcome.cleanup_confirmed);
+        assert!(
+            !output.path().join("run.json").exists(),
+            "a rejected timeout must not leave run artifacts"
+        );
+    }
+
     fn manifest(timeout_seconds: u64) -> PluginManifest {
         serde_norway::from_str(&format!(
             r#"
@@ -1515,6 +1569,15 @@ case \"$2\" in show-environment) exit 0;; show) printf 'LoadState=not-found\nAct
         let batch = tail.poll(output.path()).unwrap();
         assert!(batch.error.is_none());
         assert_eq!(seqs(&batch.events), vec![0, 1, 2]);
+    }
+
+    #[test]
+    fn read_events_rejects_a_snapshot_that_does_not_start_at_zero() {
+        let output = tempfile::tempdir().unwrap();
+        let path = output.path().join("events.jsonl");
+        fs::write(&path, format!("{}{}", event_line(3), event_line(4))).unwrap();
+        let error = read_events(output.path(), 0).unwrap_err();
+        assert!(error.contains("start at sequence number 0"), "{error}");
     }
 
     #[test]

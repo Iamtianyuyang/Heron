@@ -418,7 +418,20 @@ pub(crate) fn spawn_worker(
             run_id: &run_id,
             confirmed: false,
         };
-        let _guard = gate.lock().expect("run gate poisoned");
+        let (_guard, poisoned) = crate::state::lock_run_gate(&gate);
+        if poisoned {
+            // A previous worker panicked while holding the gate. Its process
+            // tree may still be alive, so this run must not launch on top of
+            // it; record the failure and release this run's registration.
+            fail_unlaunched_run(
+                &db,
+                &data_dir,
+                &run_id,
+                "cannot start run: the run gate is poisoned by a previous run, restart the application",
+            );
+            cleanup.confirmed = true;
+            return;
+        }
         if let Err(error) = reserve_launch(&data_dir, &run_id) {
             fail_unlaunched_run(&db, &data_dir, &run_id, &error);
             cleanup.confirmed = true;
@@ -722,18 +735,28 @@ pub(crate) fn verified_artifact(
     Ok((path, bytes))
 }
 
+/// Inline media type for an artifact, matched without case sensitivity.
+pub(crate) fn artifact_mime(path: &std::path::Path) -> &'static str {
+    match path
+        .extension()
+        .and_then(|value| value.to_str())
+        .map(str::to_ascii_lowercase)
+        .as_deref()
+    {
+        Some("png") => "image/png",
+        Some("gif") => "image/gif",
+        Some("json") => "application/json",
+        _ => "application/octet-stream",
+    }
+}
+
 pub fn artifact(state: &AppState, run_id: &str, name: &str) -> Result<String, String> {
     use base64::Engine;
     let (path, bytes) = verified_artifact(state, run_id, name)?;
     if bytes.len() > 20 * 1024 * 1024 {
         return Err("artifact exceeds the 20 MiB inline limit".to_string());
     }
-    let mime = match path.extension().and_then(|value| value.to_str()) {
-        Some("png") => "image/png",
-        Some("gif") => "image/gif",
-        Some("json") => "application/json",
-        _ => "application/octet-stream",
-    };
+    let mime = artifact_mime(&path);
     let encoded = base64::engine::general_purpose::STANDARD.encode(bytes);
     Ok(format!("data:{mime};base64,{encoded}"))
 }
@@ -932,6 +955,22 @@ validation:
     }
 
     #[test]
+    fn artifact_mime_matches_extensions_without_case() {
+        use std::path::Path;
+        assert_eq!(artifact_mime(Path::new("Figure.PNG")), "image/png");
+        assert_eq!(artifact_mime(Path::new("loop.Gif")), "image/gif");
+        assert_eq!(artifact_mime(Path::new("DATA.JSON")), "application/json");
+        assert_eq!(
+            artifact_mime(Path::new("notes.txt")),
+            "application/octet-stream"
+        );
+        assert_eq!(
+            artifact_mime(Path::new("no-extension")),
+            "application/octet-stream"
+        );
+    }
+
+    #[test]
     fn keeps_a_run_registered_when_cleanup_is_unconfirmed() {
         let registry = Arc::new(std::sync::Mutex::new(std::collections::HashMap::new()));
         registry
@@ -1009,6 +1048,54 @@ validation:
         );
         let seqs = seen.lock().unwrap().clone();
         assert_eq!(seqs, (0..=20_000u32).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn a_poisoned_gate_fails_the_run_instead_of_panicking() {
+        let (plugins, data) = fixture();
+        let state = AppState::new(
+            data.path().to_path_buf(),
+            plugins.path().to_path_buf(),
+            Some(python()),
+        )
+        .unwrap();
+        let poisoned = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _guard = state.gate.lock().unwrap();
+            panic!("poison the run gate");
+        }));
+        assert!(poisoned.is_err());
+
+        let view = start(
+            &state,
+            "test.exec",
+            BTreeMap::from([("mode".to_string(), ParamValue::Text("ok".to_string()))]),
+            None,
+        )
+        .unwrap();
+        let finished = wait_for(&state, &view.id);
+        assert_eq!(finished.status, "failed");
+        assert!(
+            finished
+                .error
+                .as_deref()
+                .is_some_and(|error| error.contains("run gate is poisoned")),
+            "{:?}",
+            finished.error
+        );
+        assert!(
+            !state.cancel.lock().unwrap().contains_key(&view.id),
+            "a run rejected by the poisoned gate must be unregistered"
+        );
+        assert!(
+            !launch_reservation_path(data.path(), &view.id).exists(),
+            "a run rejected by the poisoned gate must not reserve a launch"
+        );
+        assert!(
+            !std::path::PathBuf::from(&finished.run_dir)
+                .join("run.json")
+                .exists(),
+            "a run rejected by the poisoned gate must not write run.json"
+        );
     }
 
     #[test]

@@ -76,7 +76,9 @@ validation instead of being repaired.
   Chinese warning that names the file and field, and the remaining readable
   records still load. Regions in a parent cycle and descendants of invalid,
   missing, or cyclic parents are skipped along with dependent links and evidence.
-  Unparseable YAML or an unsupported schema can still fail the whole load.
+  Parent-chain validation memoizes resolved chains, so a long region hierarchy
+  stays linear. Unparseable YAML, a YAML anchor or alias, or an unsupported
+  schema can still fail the whole load.
   The reader reports retained and skipped record counts and opens diagnostics on
   demand. A failed reread shows only the read error and `重新读取`, not the prior
   summary or warning list as current state; a successful reread restores them.

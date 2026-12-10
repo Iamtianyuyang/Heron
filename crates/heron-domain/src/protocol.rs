@@ -67,10 +67,10 @@ impl ResultManifest {
                     message: "required output is missing".to_string(),
                 }),
                 Some(artifact)
-                    if std::path::Path::new(&artifact.path)
+                    if !std::path::Path::new(&artifact.path)
                         .extension()
                         .and_then(|ext| ext.to_str())
-                        != Some(output.format.as_str()) =>
+                        .is_some_and(|ext| ext.eq_ignore_ascii_case(&output.format)) =>
                 {
                     issues.push(ValidationIssue {
                         field: format!("artifacts.{}", output.name),
@@ -118,6 +118,11 @@ impl ResultManifest {
 }
 
 pub fn validate_event_sequence(events: &[EventLine]) -> Result<(), String> {
+    if let Some(first) = events.first() {
+        if first.seq != 0 {
+            return Err("event 0 must start at sequence number 0".to_string());
+        }
+    }
     for (index, event) in events.iter().enumerate() {
         if !event.is_valid() {
             return Err(format!("event {index} has invalid fields"));
@@ -165,18 +170,43 @@ mod tests {
     }
 
     #[test]
+    fn matches_artifact_extensions_without_case() {
+        let expected = vec![crate::manifest::OutputSpec {
+            name: "figure".into(),
+            format: "png".into(),
+        }];
+        let result = ResultManifest {
+            metrics: Default::default(),
+            artifacts: vec![ArtifactRef {
+                name: "figure".into(),
+                path: "artifacts/Figure.PNG".into(),
+            }],
+        };
+        assert!(result.validate_outputs(&expected).is_empty());
+        let result = ResultManifest {
+            artifacts: vec![ArtifactRef {
+                name: "figure".into(),
+                path: "artifacts/Figure.gif".into(),
+            }],
+            ..result
+        };
+        assert_eq!(result.validate_outputs(&expected).len(), 1);
+    }
+
+    #[test]
     fn rejects_invalid_progress_and_sequence_gaps() {
         let mut event = EventLine {
-            seq: 3,
+            seq: 0,
             ts: 1.0,
             event_type: EventType::Progress,
             progress: Some(0.5),
             message: None,
         };
+        assert!(validate_event_sequence(&[]).is_ok());
         assert!(validate_event_sequence(&[
             event.clone(),
             EventLine {
-                seq: 4,
+                seq: 1,
                 ..event.clone()
             }
         ])
@@ -184,11 +214,19 @@ mod tests {
         assert!(validate_event_sequence(&[
             event.clone(),
             EventLine {
-                seq: 5,
+                seq: 2,
                 ..event.clone()
             }
         ])
         .is_err());
+        assert!(
+            validate_event_sequence(&[EventLine {
+                seq: 3,
+                ..event.clone()
+            }])
+            .is_err(),
+            "a non-empty events file must start at sequence number 0"
+        );
         event.progress = Some(1.1);
         assert!(validate_event_sequence(&[event]).is_err());
     }

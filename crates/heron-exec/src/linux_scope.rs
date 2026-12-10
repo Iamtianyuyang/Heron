@@ -198,6 +198,7 @@ fn confirm_stopped(
 pub(super) fn run(
     command: Command,
     request: RunRequest<'_>,
+    deadline: Instant,
     stdout: File,
     stderr: File,
 ) -> Result<RunOutcome, String> {
@@ -232,7 +233,6 @@ pub(super) fn run(
         .spawn()
         .map_err(|e| format!("cannot start systemd scope: {e}"))?;
     let timeout = Duration::from_secs(request.manifest.runner.timeout_seconds());
-    let deadline = Instant::now() + timeout;
     let mut cancelled = false;
     let mut timed_out = false;
     let mut observed = false;

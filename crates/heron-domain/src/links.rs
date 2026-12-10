@@ -265,6 +265,16 @@ impl LinksFile {
                 return Err(format!("duplicate region id `{}`", region.id));
             }
         }
+        // Parent chains are walked with a memo of ids already proven to end
+        // without a cycle, so validating a deep chain stays linear instead of
+        // rescanning every parent for every region.
+        let parents: HashMap<&str, Option<&str>> = self
+            .regions
+            .iter()
+            .map(|region| (region.id.as_str(), region.parent_id.as_deref()))
+            .collect();
+        let mut resolved: HashSet<&str> = HashSet::new();
+        let mut on_path: HashSet<&str> = HashSet::new();
         for region in &self.regions {
             if let Some(parent) = &region.parent_id {
                 if parent == &region.id {
@@ -277,18 +287,20 @@ impl LinksFile {
                     ));
                 }
             }
-            let mut seen = HashSet::new();
+            on_path.clear();
+            let mut path: Vec<&str> = Vec::new();
             let mut current = region.parent_id.as_deref();
             while let Some(id) = current {
-                if !seen.insert(id) {
+                if resolved.contains(id) {
+                    break;
+                }
+                if !on_path.insert(id) {
                     return Err(format!("region `{}` has a parent cycle", region.id));
                 }
-                current = self
-                    .regions
-                    .iter()
-                    .find(|candidate| candidate.id == id)
-                    .and_then(|candidate| candidate.parent_id.as_deref());
+                path.push(id);
+                current = parents.get(id).copied().flatten();
             }
+            resolved.extend(path);
         }
 
         let mut link_ids = HashSet::new();
@@ -346,6 +358,7 @@ impl LinksFile {
 }
 
 pub fn parse_links(text: &str) -> Result<LinksFile, String> {
+    crate::yaml_guard::reject_yaml_anchors(text, "theory/links.yaml")?;
     let mut file: LinksFile = serde_norway::from_str(text)
         .map_err(|error| format!("invalid theory/links.yaml: {error}"))?;
     file.validate()?;
@@ -358,6 +371,8 @@ pub fn parse_links(text: &str) -> Result<LinksFile, String> {
 /// names the file and field. Structural problems that cannot be repaired still
 /// fail the whole load.
 pub fn parse_links_lenient(text: &str) -> Result<(LinksFile, Vec<String>, usize), String> {
+    crate::yaml_guard::reject_yaml_anchors(text, "theory/links.yaml")?;
+
     #[derive(Deserialize)]
     #[serde(deny_unknown_fields)]
     struct RegistryRecords {
@@ -849,6 +864,81 @@ links:
         parent.parent_id = Some("reg_one".to_string());
         file.regions.push(parent);
         assert!(file.validate().is_err());
+    }
+
+    fn chained_regions_yaml(count: usize) -> String {
+        let mut yaml = String::from("schema: 3\nregions:\n");
+        for index in 0..count {
+            yaml.push_str(&format!(
+                "  - id: reg_{index}\n\
+                 \x20   theory:\n\
+                 \x20     path: theory/ddpm.md\n\
+                 \x20     start:\n\
+                 \x20       text: start\n\
+                 \x20       hash: sha256:aaaa\n\
+                 \x20     end:\n\
+                 \x20       text: end\n\
+                 \x20       hash: sha256:bbbb\n\
+                 \x20   kind: objective\n\
+                 \x20   label: Loss\n\
+                 \x20   summary: Noise prediction\n\
+                 \x20   source: user\n\
+                 \x20   review: confirmed\n"
+            ));
+            if index > 0 {
+                yaml.push_str(&format!("    parent_id: reg_{}\n", index - 1));
+            }
+        }
+        yaml
+    }
+
+    #[test]
+    fn validates_a_long_parent_chain_in_linear_time() {
+        let yaml = chained_regions_yaml(5_000);
+        let started = std::time::Instant::now();
+        let file = parse_links(&yaml).unwrap();
+        assert_eq!(file.regions.len(), 5_000);
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(5),
+            "strict validation took {:?}",
+            started.elapsed()
+        );
+
+        let started = std::time::Instant::now();
+        let (file, warnings, skipped) = parse_links_lenient(&yaml).unwrap();
+        assert_eq!(file.regions.len(), 5_000);
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert_eq!(skipped, 0);
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(5),
+            "lenient validation took {:?}",
+            started.elapsed()
+        );
+    }
+
+    #[test]
+    fn rejects_anchors_and_aliases_in_both_loaders() {
+        let aliased = YAML
+            .replace("label: \"Loss\"", "label: &loss \"Loss\"")
+            .replace("summary: \"Noise prediction\"", "summary: *loss");
+        let bomb = YAML.replace(
+            "summary: \"Noise prediction\"",
+            "summary: &a [x, x, x]\n    note_extra: [*a, *a, *a]",
+        );
+        for text in [&aliased, &bomb] {
+            let strict = parse_links(text).unwrap_err();
+            assert!(
+                strict.contains("theory/links.yaml")
+                    && strict.contains("anchors and aliases are not supported"),
+                "{strict}"
+            );
+            let lenient = parse_links_lenient(text).unwrap_err();
+            assert!(
+                lenient.contains("theory/links.yaml")
+                    && lenient.contains("anchors and aliases are not supported"),
+                "{lenient}"
+            );
+        }
     }
 
     #[test]

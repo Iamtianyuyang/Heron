@@ -1,6 +1,9 @@
 # Plugin protocol
 
-Plugins add external technologies to Heron. A plugin directory contains at least `plugin.yaml`, a theory document, and a Runner entry point. `plugin.yaml` is limited to 256 KiB and an oversized manifest is reported as a plugin load error. No plugins are bundled with the repository.
+Plugins add external technologies to Heron. A plugin directory contains at least `plugin.yaml`, a theory document, and a Runner entry point. `plugin.yaml` is untrusted input: it is limited to 256 KiB, an oversized manifest is reported as a plugin load error, and YAML anchors and aliases are rejected before parsing. No plugins are bundled with the repository.
+
+Manifest IDs use lowercase letters, digits, `.`, `_`, or `-`, starting with a letter or digit, and are at most 80 characters. `runner.timeout_seconds` must be greater than zero and at most 604800 (7 days); the desktop computes a deadline for it on every platform. Duplicate mapping keys keep the last value rather than failing the load; Heron's own writers never emit them, and rejecting them is deferred hardening.
+
 
 ```yaml
 schema_version: "0.1"
@@ -41,7 +44,7 @@ python src/runner.py --config run.json --output <run_dir>
 - `runner.dependencies` lists top-level Python import names such as `numpy`. Each name must match `[A-Za-z_][A-Za-z0-9_]*`. Dotted submodules and pip distribution names that differ from their import names are outside this contract. The environment check looks for each module without importing it. A manifest may declare at most 256 dependencies; discovery rejects a longer list.
 - An `executable` uses placeholders in `args`; only `{config}`, `{output}`, and `{plugin_root}` are allowed. The platform spawns it directly, without a shell.
 - `run.json`: `{ "schema_version": "0.1", "parameters": {...} }`. The platform validates parameters against the manifest and fills in defaults.
-- `events.jsonl`: one `{seq, ts, type, progress?, message?}` object per line. `type` is `progress|message|warning|error`, and `seq` increases consecutively from 0.
+- `events.jsonl`: one `{seq, ts, type, progress?, message?}` object per line. `type` is `progress|message|warning|error`, and `seq` increases consecutively from 0: a non-empty file starts at `seq: 0`, and the snapshot reader rejects any other start. The live tail keeps its own continuity across file truncation, where earlier events may already be gone.
 - `result.json`: `{ "metrics": {...}, "artifacts": [{"name","path"}] }`. Paths must be relative to the run directory.
 - Exit code 0 only indicates that the process ended normally. The platform validates `result.json` and artifact existence, format, and hashes; a failed check marks execution as failed.
 - Cancellation or interruption preserves logs and events, but neither events nor artifacts are registered as available results; validation status is `not_run`.
