@@ -465,12 +465,18 @@ exit 1
 
     impl Drop for RealScope {
         fn drop(&mut self) {
+            // The unit may already be gone after a successful stop; keep the
+            // expected "Unit ... not loaded." failure out of passing output.
             let _ = Command::new("systemctl")
                 .args(["--user", "stop", &self.unit])
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
                 .status();
             if let Some(mut launcher) = self.launcher.take() {
                 let _ = launcher.kill();
-                let _ = launcher.wait();
+                // A killed launcher can still refuse to exit; never leave the
+                // test run blocked on it. Bounded like every other wait.
+                let _ = wait_bounded(&mut launcher, Duration::from_secs(5));
             }
         }
     }

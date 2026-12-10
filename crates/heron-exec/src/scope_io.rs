@@ -20,15 +20,18 @@ pub(super) const READER_TIMEOUT: Duration = Duration::from_millis(200);
 /// Read a captured stream on its own thread and deliver it through a channel.
 ///
 /// The read stops one byte past `limit`, so a stream that never ends cannot
-/// grow the buffer without bound. A reader that has not delivered within
-/// [`READER_TIMEOUT`] is abandoned by the collector instead of joined.
+/// grow the buffer without bound; that probe byte only detects a longer
+/// stream and is discarded before delivery, so a delivered stream is at most
+/// `limit` bytes. A reader that has not delivered within [`READER_TIMEOUT`] is
+/// abandoned by the collector instead of joined.
 pub(super) fn spawn_reader<R: Read + Send + 'static>(
     mut pipe: R,
     limit: usize,
 ) -> Receiver<Vec<u8>> {
     let (sender, receiver) = mpsc::channel();
     thread::spawn(move || {
-        let bytes = super::read_at_most(&mut pipe, limit).unwrap_or_default();
+        let mut bytes = super::read_at_most(&mut pipe, limit).unwrap_or_default();
+        bytes.truncate(limit);
         let _ = sender.send(bytes);
     });
     receiver

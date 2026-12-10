@@ -86,7 +86,9 @@ pub const EVENT_POLL_BYTES: usize = 256 * 1024;
 /// Maximum captured bytes of one `systemctl` stream.
 ///
 /// The Linux live and recovery paths both read `systemctl` output through
-/// bounded readers; the extra byte returned by `read_at_most` is discarded.
+/// bounded readers; a reader probes one byte past the cap to detect a stream
+/// that is still growing and discards that probe byte, so a delivered stream
+/// is at most this many bytes.
 #[cfg(target_os = "linux")]
 pub(crate) const SYSTEMCTL_OUTPUT_LIMIT: usize = 64 * 1024;
 
@@ -95,10 +97,11 @@ pub(crate) const SYSTEMCTL_OUTPUT_LIMIT: usize = 64 * 1024;
 ///
 /// The desktop close wait is derived from this value: a shorter wait reports
 /// a cleanup timeout while cleanup is still progressing. Linux composes one
-/// in-flight `systemctl` call (10 s), the abort cleanup budget (20 s, see
-/// `linux_scope::CANCEL_CLEANUP_BUDGET`), and 5 s of scheduling and
-/// reader-collection margin. Windows job cleanup is bounded by the
-/// containment waits and the previous 15 s close wait already covers it.
+/// `systemctl` call that was already in flight when the abort was decided
+/// (10 s), the abort cleanup budget (20 s, which includes the cancel-time
+/// re-observation, see `linux_scope::CANCEL_CLEANUP_BUDGET`), and 5 s of
+/// scheduling and reader-collection margin. Windows job cleanup is bounded by
+/// the containment waits and the previous 15 s close wait already covers it.
 #[cfg(target_os = "linux")]
 pub const CANCEL_CLEANUP_WORST_CASE: Duration = Duration::from_secs(35);
 #[cfg(not(target_os = "linux"))]
@@ -1221,35 +1224,26 @@ outputs:
             let root = fixture_root();
             let output = tempfile::tempdir().unwrap();
             let cancel = Arc::new(AtomicBool::new(false));
+            let cancel_at: Arc<std::sync::Mutex<Option<Instant>>> =
+                Arc::new(std::sync::Mutex::new(None));
             let ready = std::env::var_os("HERON_SCOPE_READY").map(PathBuf::from);
             if matches!(
                 mode.as_str(),
                 "stop" | "pre-registration-cancel" | "wedged" | "pipe-held"
             ) {
                 let flag = cancel.clone();
+                let cancel_at = cancel_at.clone();
                 let ready = ready.clone().expect("ready path");
-                let fixture = std::env::var_os("HERON_SCOPE_FIXTURE").map(PathBuf::from);
-                let wedged = mode == "wedged";
                 std::thread::spawn(move || {
+                    // The wedged fixture hangs every show/stop from its first
+                    // call, so the cancel below is requested while a state
+                    // query can already be in flight; the recorded instant
+                    // measures the cleanup bound from the cancel request.
                     let deadline = Instant::now() + Duration::from_secs(5);
                     while !ready.exists() && Instant::now() < deadline {
                         sleep(Duration::from_millis(10));
                     }
-                    if wedged {
-                        // Let the run loop observe the active scope before the
-                        // manager wedges, so the cancel is handled without an
-                        // in-flight query and the cleanup budget decides.
-                        let shows = fixture.as_ref().map(|path| path.join("shows"));
-                        while let Some(shows) = shows.as_ref() {
-                            if shows.exists() || Instant::now() >= deadline {
-                                break;
-                            }
-                            sleep(Duration::from_millis(10));
-                        }
-                        if let Some(path) = fixture.as_ref() {
-                            let _ = fs::write(path.join("wedged"), "");
-                        }
-                    }
+                    *cancel_at.lock().unwrap() = Some(Instant::now());
                     flag.store(true, Ordering::Relaxed);
                 });
             }
@@ -1326,14 +1320,29 @@ outputs:
                     );
                     let message = format!("{:?}", result.status);
                     assert!(message.contains("cleanup unconfirmed"), "{message}");
-                    // One abort budget bounds every remaining step, so a wedged
-                    // manager cannot keep cleanup running past the desktop close
-                    // wait derived from CANCEL_CLEANUP_WORST_CASE. The fake wedges
-                    // each systemctl for 10 s; an unbounded per-call timeout ran
-                    // for about 30 s (stop + two full confirmation queries).
+                    // The fake manager wedges every show/stop from its first
+                    // call, so this covers a cancel that arrives while a state
+                    // query is already in flight. One in-flight query plus the
+                    // abort budget plus the margin must stay inside
+                    // CANCEL_CLEANUP_WORST_CASE, which the desktop close wait
+                    // uses; the old code re-observed outside the budget and
+                    // took about 40 s in this scenario.
+                    let cancel_elapsed = cancel_at
+                        .lock()
+                        .unwrap()
+                        .as_ref()
+                        .map(|at| at.elapsed())
+                        .expect("the fixture requested the cancel");
+                    // Measured value for the evidence log; the parent test
+                    // echoes this child's output under --nocapture.
+                    println!("wedged cleanup took {cancel_elapsed:?} from the cancel request");
                     assert!(
-                        elapsed < Duration::from_secs(25),
-                        "abort cleanup took {elapsed:?}, outside the cancel budget: {result:?}"
+                        cancel_elapsed < crate::CANCEL_CLEANUP_WORST_CASE,
+                        "abort cleanup took {cancel_elapsed:?} from the cancel request, outside CANCEL_CLEANUP_WORST_CASE: {result:?}"
+                    );
+                    assert!(
+                        elapsed < crate::CANCEL_CLEANUP_WORST_CASE,
+                        "the whole wedged path took {elapsed:?}, outside CANCEL_CLEANUP_WORST_CASE: {result:?}"
                     );
                 }
                 "pipe-held" => {
@@ -1432,13 +1441,14 @@ case \"$2\" in show-environment) exec /bin/sleep 30;; show) printf 'LoadState=no
 : > \"$HERON_SCOPE_READY\"
 exec /bin/sleep 30
 ",
+                    // Every state query and stop request hangs from the very
+                    // first call, so a cancel can arrive while a query is
+                    // already in flight; that is the worst case the abort
+                    // budget bounds.
                     Some("#!/bin/sh
 case \"$2\" in
   show-environment) exit 0;;
-  show) if [ -f \"$HERON_SCOPE_FIXTURE/wedged\" ]; then exec /bin/sleep 60; fi
-        : > \"$HERON_SCOPE_FIXTURE/shows\"
-        printf 'LoadState=loaded\nActiveState=active\nControlGroup=/fixture\n';;
-  stop) if [ -f \"$HERON_SCOPE_FIXTURE/wedged\" ]; then exec /bin/sleep 60; fi;;
+  show|stop) exec /bin/sleep 60;;
 esac
 "),
                 ),
@@ -1495,10 +1505,24 @@ case \"$2\" in show-environment) exit 0;; show) printf 'LoadState=not-found\nAct
                 String::from_utf8_lossy(&child.stdout),
                 String::from_utf8_lossy(&child.stderr)
             );
+            // The wedged scenario covers one in-flight query plus the whole
+            // abort budget, so its bound is the same constant the desktop
+            // close wait uses; its inner process asserts the bound from the
+            // cancel request as well.
+            let bound = if mode == "wedged" {
+                crate::CANCEL_CLEANUP_WORST_CASE
+            } else {
+                Duration::from_secs(25)
+            };
             assert!(
-                elapsed < Duration::from_secs(25),
+                elapsed < bound,
                 "{mode} took {elapsed:?}; a hanging systemctl must be bounded"
             );
+            if mode == "wedged" {
+                // Echo the inner scenario's measured cleanup time so the
+                // --nocapture evidence log records the actual bound.
+                print!("{}", String::from_utf8_lossy(&child.stdout));
+            }
             if mode == "pipe-held" {
                 // The fake systemctl leaves a descendant holding each pipe; the
                 // fixture recorded its pid so the test can end it.
@@ -1842,6 +1866,14 @@ case \"$2\" in show-environment) exit 0;; show) printf 'LoadState=not-found\nAct
         )
         .unwrap();
         assert_eq!(over.len(), SYSTEMCTL_OUTPUT_LIMIT + 1);
+        // The captured reader probes one byte past the cap and then discards
+        // it, so the stream a caller receives never exceeds the documented cap.
+        let receiver = crate::scope_io::spawn_reader(
+            Cursor::new(vec![b'x'; SYSTEMCTL_OUTPUT_LIMIT + 1]),
+            SYSTEMCTL_OUTPUT_LIMIT,
+        );
+        let captured = crate::scope_io::collect(Some(receiver), std::time::Duration::from_secs(1));
+        assert_eq!(captured.len(), SYSTEMCTL_OUTPUT_LIMIT);
     }
 
     #[test]

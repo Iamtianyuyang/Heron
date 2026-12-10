@@ -25,7 +25,9 @@ const STOP_RETRY_INTERVAL: Duration = Duration::from_millis(500);
 // Total budget for stopping and verifying the scope after an abort decision
 // (cancel, timeout, or launcher wait error). It must outlast TimeoutStopSec=5s
 // and leave room for a bounded stop request plus confirmation polls. The
-// desktop close wait is derived from this value plus one in-flight systemctl
+// cancel-time re-observation is part of this budget: the deadline is created
+// when the abort decision is made, before that observation runs. The desktop
+// close wait is derived from this value plus one already in-flight systemctl
 // call through `CANCEL_CLEANUP_WORST_CASE`; the two must stay coherent, or a
 // wedged manager is reported as a close timeout while cleanup is progressing.
 const CANCEL_CLEANUP_BUDGET: Duration = Duration::from_secs(20);
@@ -302,18 +304,27 @@ pub(super) fn run(
     let mut observed = false;
     let mut launcher_status = None;
     let mut launch_error = None;
+    // Created at the abort decision itself, not after the loop: the
+    // cancel-time re-observation below is part of the same budget, so a cancel
+    // that arrives during an in-flight query cannot add a second uncapped call
+    // before the budget starts.
+    let mut abort_deadline = None;
     loop {
         // Check cancellation before the query so a cancel request is not
         // delayed by a full state read; the re-observation below still covers
         // a unit that registered while an earlier query was in flight.
         if request.cancel.load(Ordering::Relaxed) {
             cancelled = true;
+            let abort_at = Instant::now() + CANCEL_CLEANUP_BUDGET;
+            abort_deadline = Some(abort_at);
             // A cancel can arrive while the previous observation query was in
             // flight. Observe again before the stop request so a unit that
             // registered during that window is not mistaken for an aborted,
-            // never-observed scope, which is never confirmed.
+            // never-observed scope, which is never confirmed. The observation
+            // runs inside the abort budget.
             if !observed {
-                observed = observe_scope(&unit, SYSTEMCTL_TIMEOUT);
+                let remaining = abort_at.saturating_duration_since(Instant::now());
+                observed = observe_scope(&unit, observation_timeout(remaining));
             }
             break;
         }
@@ -322,6 +333,7 @@ pub(super) fn run(
         }
         if Instant::now() >= deadline {
             timed_out = true;
+            abort_deadline = Some(Instant::now() + CANCEL_CLEANUP_BUDGET);
             break;
         }
         match child.try_wait() {
@@ -332,6 +344,7 @@ pub(super) fn run(
             Ok(None) => {}
             Err(error) => {
                 launch_error = Some(format!("cannot wait for scope launcher: {error}"));
+                abort_deadline = Some(Instant::now() + CANCEL_CLEANUP_BUDGET);
                 break;
             }
         }
@@ -347,7 +360,10 @@ pub(super) fn run(
     // One deadline bounds every remaining step of an abort cleanup, so the
     // desktop close wait (derived from CANCEL_CLEANUP_WORST_CASE) outlasts the
     // whole path instead of reporting a timeout while cleanup is progressing.
-    let abort_deadline = aborted.then(|| Instant::now() + CANCEL_CLEANUP_BUDGET);
+    // Every abort decision above records it; the fallback keeps a future
+    // decision bounded even if it does not.
+    let abort_deadline =
+        abort_deadline.or_else(|| aborted.then(|| Instant::now() + CANCEL_CLEANUP_BUDGET));
     let stop_timeout = abort_deadline
         .map(|deadline| {
             deadline
@@ -442,16 +458,18 @@ mod tests {
     }
 
     /// The desktop close wait is derived from `CANCEL_CLEANUP_WORST_CASE`, so
-    /// that constant must cover one in-flight `systemctl` call, the abort
-    /// budget, and a margin. If either side of the derivation changes alone, a
-    /// wedged manager would be reported as a close timeout while cleanup is
-    /// still progressing.
+    /// that constant must equal the real serial composition: one `systemctl`
+    /// call already in flight when the cancel is observed, the abort budget
+    /// (which now includes the cancel-time re-observation), and a margin. If
+    /// either side of the derivation changes alone, a wedged manager would be
+    /// reported as a close timeout while cleanup is still progressing, or the
+    /// close dialog would wait after cleanup already finished.
     #[test]
     fn the_worst_case_close_wait_covers_the_abort_budget() {
-        assert!(
-            crate::CANCEL_CLEANUP_WORST_CASE
-                >= CANCEL_CLEANUP_BUDGET + SYSTEMCTL_TIMEOUT + std::time::Duration::from_secs(5),
-            "CANCEL_CLEANUP_WORST_CASE must cover one in-flight call plus the abort budget"
+        assert_eq!(
+            crate::CANCEL_CLEANUP_WORST_CASE,
+            CANCEL_CLEANUP_BUDGET + SYSTEMCTL_TIMEOUT + std::time::Duration::from_secs(5),
+            "CANCEL_CLEANUP_WORST_CASE must be one in-flight call plus the abort budget plus the margin"
         );
     }
 }
