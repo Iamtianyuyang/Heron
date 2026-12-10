@@ -798,14 +798,34 @@ pub(crate) fn verified_artifact(
     if !heron_domain::is_safe_relative(&artifact.path) {
         return Err("artifact path is not safe".to_string());
     }
-    let path = std::path::Path::new(&run.run_dir).join(&artifact.path);
-    let bytes = fs::read(&path).map_err(|_| format!("artifact `{name}` is missing"))?;
+    let run_root = std::path::Path::new(&run.run_dir)
+        .canonicalize()
+        .map_err(|error| error.to_string())?;
+    let path = std::path::Path::new(&run.run_dir)
+        .join(&artifact.path)
+        .canonicalize()
+        .map_err(|_| format!("artifact `{name}` is missing"))?;
+    if !path.starts_with(&run_root) || !path.is_file() {
+        return Err("artifact path escapes the run directory".to_string());
+    }
+    let file = fs::File::open(&path).map_err(|_| format!("artifact `{name}` is missing"))?;
+    let bytes = read_artifact_bytes(file, artifact.size)
+        .map_err(|error| format!("artifact `{name}` cannot be read: {error}"))?;
     if bytes.len() as u64 != artifact.size || heron_store::sha256_hex(&bytes) != artifact.sha256 {
         return Err(format!(
             "artifact `{name}` does not match the recorded hash"
         ));
     }
     Ok((path, bytes))
+}
+
+/// Read an artifact without trusting its recorded size as a fact.
+///
+/// The read stops one byte past the recorded size, so a file that grew after
+/// it was registered, or a link to an endless source, cannot be read whole.
+fn read_artifact_bytes(reader: impl Read, size: u64) -> Result<Vec<u8>, String> {
+    let limit = usize::try_from(size).map_err(|_| "recorded size is out of range".to_string())?;
+    heron_exec::read_at_most(reader, limit).map_err(|error| error.to_string())
 }
 
 /// Inline media type for an artifact, matched without case sensitivity.
@@ -1064,6 +1084,80 @@ validation:
             .expect("uv is required for run integration tests");
         assert!(output.status.success());
         PathBuf::from(String::from_utf8(output.stdout).unwrap().trim())
+    }
+
+    fn insert_plugin_run(state: &AppState, id: &str, run_dir: &Path) {
+        state
+            .db
+            .insert_run(&heron_store::NewRun {
+                id: id.to_string(),
+                plugin_id: "test.exec".to_string(),
+                plugin_version: "0.0.1".to_string(),
+                revision: "test".to_string(),
+                revision_kind: "content_hash".to_string(),
+                dirty: false,
+                parameters: "{}".to_string(),
+                input_hash: "hash".to_string(),
+                environment: "{}".to_string(),
+                run_dir: run_dir.display().to_string(),
+                project_root: None,
+                experiment_id: None,
+            })
+            .unwrap();
+    }
+
+    /// Link `run_dir` to something outside it and return the relative artifact
+    /// path plus the link kind that ran. Windows falls back to a directory
+    /// junction because a file symlink needs SeCreateSymbolicLinkPrivilege.
+    fn link_outside(
+        run_dir: &Path,
+        outside: &Path,
+        target_file: &Path,
+    ) -> Result<(String, &'static str), String> {
+        #[cfg(unix)]
+        {
+            // The Unix variant links the file directly; only the Windows
+            // junction fallback needs the containing directory.
+            let _ = outside;
+            std::os::unix::fs::symlink(target_file, run_dir.join("preview.json"))
+                .map(|()| ("preview.json".to_string(), "symlink"))
+                .map_err(|error| format!("symlink: {error}"))
+        }
+        #[cfg(windows)]
+        {
+            let symlink_error =
+                match std::os::windows::fs::symlink_file(target_file, run_dir.join("preview.json"))
+                {
+                    Ok(()) => return Ok(("preview.json".to_string(), "symlink")),
+                    Err(error) => error.to_string(),
+                };
+            let junction = run_dir.join("escape");
+            let output = std::process::Command::new("cmd")
+                .arg("/C")
+                .arg("mklink")
+                .arg("/J")
+                .arg(&junction)
+                .arg(outside)
+                .output()
+                .map_err(|error| format!("symlink: {symlink_error}; mklink spawn: {error}"))?;
+            if output.status.success() {
+                Ok(("escape/secret.json".to_string(), "junction"))
+            } else {
+                Err(format!(
+                    "symlink: {symlink_error}; mklink /J {} {} -> {}: {}{}",
+                    junction.display(),
+                    outside.display(),
+                    output.status,
+                    String::from_utf8_lossy(&output.stdout).trim(),
+                    String::from_utf8_lossy(&output.stderr).trim()
+                ))
+            }
+        }
+        #[cfg(not(any(unix, windows)))]
+        {
+            let _ = (run_dir, outside, target_file);
+            Err("no link primitive on this platform".to_string())
+        }
     }
 
     #[test]
@@ -1647,6 +1741,123 @@ validation:
         let artifact_path = std::path::Path::new(&finished.run_dir).join("artifacts/data.json");
         std::fs::write(artifact_path, "corrupted").unwrap();
         assert!(export_to(&state, &view.id, "preview", &data.path().join("bad.json")).is_err());
+    }
+
+    #[test]
+    fn plugin_artifact_through_a_link_outside_the_run_directory_is_rejected() {
+        let (plugins, data) = fixture();
+        let state = AppState::new(
+            data.path().to_path_buf(),
+            plugins.path().to_path_buf(),
+            None,
+        )
+        .unwrap();
+        let run_dir = data.path().join("runs").join("linked");
+        fs::create_dir_all(&run_dir).unwrap();
+        insert_plugin_run(&state, "linked", &run_dir);
+        let outside = tempfile::tempdir().unwrap();
+        let secret = outside.path().join("secret.json");
+        fs::write(&secret, "{}").unwrap();
+        let (relative, variant) =
+            link_outside(&run_dir, outside.path(), &secret).unwrap_or_else(|error| {
+                panic!("cannot create a link outside the run directory: {error}")
+            });
+        let bytes = fs::read(&secret).unwrap();
+        state
+            .db
+            .add_artifact(&heron_store::ArtifactRecord {
+                run_id: "linked".to_string(),
+                name: "preview".to_string(),
+                path: relative,
+                size: bytes.len() as u64,
+                sha256: heron_store::sha256_hex(&bytes),
+            })
+            .unwrap();
+        assert_eq!(
+            artifact(&state, "linked", "preview").unwrap_err(),
+            "artifact path escapes the run directory"
+        );
+        assert_eq!(
+            export_to(
+                &state,
+                "linked",
+                "preview",
+                &data.path().join("export.json")
+            )
+            .unwrap_err(),
+            "artifact path escapes the run directory"
+        );
+        println!("PLUGIN_ARTIFACT_LINK_VARIANT={variant}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn plugin_artifact_symlink_to_an_endless_source_is_rejected_before_reading() {
+        let (plugins, data) = fixture();
+        let state = AppState::new(
+            data.path().to_path_buf(),
+            plugins.path().to_path_buf(),
+            None,
+        )
+        .unwrap();
+        let run_dir = data.path().join("runs").join("endless");
+        fs::create_dir_all(&run_dir).unwrap();
+        insert_plugin_run(&state, "endless", &run_dir);
+        std::os::unix::fs::symlink("/dev/zero", run_dir.join("preview.json")).unwrap();
+        state
+            .db
+            .add_artifact(&heron_store::ArtifactRecord {
+                run_id: "endless".to_string(),
+                name: "preview".to_string(),
+                path: "preview.json".to_string(),
+                size: 0,
+                sha256: heron_store::sha256_hex(b""),
+            })
+            .unwrap();
+        assert_eq!(
+            artifact(&state, "endless", "preview").unwrap_err(),
+            "artifact path escapes the run directory"
+        );
+    }
+
+    #[test]
+    fn plugin_artifact_larger_than_its_recorded_size_is_rejected() {
+        let (plugins, data) = fixture();
+        let state = AppState::new(
+            data.path().to_path_buf(),
+            plugins.path().to_path_buf(),
+            None,
+        )
+        .unwrap();
+        let run_dir = data.path().join("runs").join("grown");
+        fs::create_dir_all(&run_dir).unwrap();
+        insert_plugin_run(&state, "grown", &run_dir);
+        fs::write(run_dir.join("preview.json"), b"0123456789").unwrap();
+        state
+            .db
+            .add_artifact(&heron_store::ArtifactRecord {
+                run_id: "grown".to_string(),
+                name: "preview".to_string(),
+                path: "preview.json".to_string(),
+                size: 4,
+                sha256: heron_store::sha256_hex(b"0123"),
+            })
+            .unwrap();
+        assert_eq!(
+            artifact(&state, "grown", "preview").unwrap_err(),
+            "artifact `preview` does not match the recorded hash"
+        );
+    }
+
+    #[test]
+    fn artifact_read_stops_at_the_recorded_size() {
+        let mut reader = CountingReader {
+            inner: std::io::Cursor::new(vec![b'x'; 64 * 1024]),
+            consumed: 0,
+        };
+        let bytes = read_artifact_bytes(&mut reader, 16).unwrap();
+        assert_eq!(bytes.len(), 17);
+        assert_eq!(reader.consumed, 17);
     }
 
     #[test]

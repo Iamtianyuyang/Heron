@@ -90,11 +90,13 @@ fn load_experiment(state: &AppState) -> Result<Option<LoadedExperiment>, String>
     if !canonical.starts_with(&root) {
         return Err("experiments/experiment.yaml escapes the project root".to_string());
     }
-    let metadata = fs::metadata(&canonical).map_err(|error| error.to_string())?;
-    if metadata.len() > MAX_EXPERIMENT_BYTES {
+    let file = fs::File::open(&canonical).map_err(|error| error.to_string())?;
+    let bytes = heron_exec::read_at_most(file, MAX_EXPERIMENT_BYTES as usize)
+        .map_err(|error| error.to_string())?;
+    if bytes.len() as u64 > MAX_EXPERIMENT_BYTES {
         return Err("experiments/experiment.yaml exceeds 256 KiB".to_string());
     }
-    let text = fs::read_to_string(&canonical).map_err(|error| error.to_string())?;
+    let text = String::from_utf8(bytes).map_err(|error| error.to_string())?;
     let manifest_sha256 = heron_store::sha256_hex(text.as_bytes());
     let experiment = ProjectExperimentManifest::parse(&text)?;
     let plugin = experiment.as_plugin_manifest();
@@ -573,13 +575,17 @@ pub fn artifacts(state: &AppState, run_id: &str) -> Result<Vec<ArtifactView>, St
 pub fn metrics(state: &AppState, run_id: &str) -> Result<Vec<MetricView>, String> {
     let (run, _) = owned_run(state, run_id)?;
     let path = Path::new(&run.run_dir).join("result.json");
-    let Ok(metadata) = fs::metadata(&path) else {
-        return Ok(Vec::new());
+    let file = match fs::File::open(&path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(error.to_string()),
     };
-    if metadata.len() > MAX_RESULT_BYTES {
+    let bytes = heron_exec::read_at_most(file, MAX_RESULT_BYTES as usize)
+        .map_err(|error| error.to_string())?;
+    if bytes.len() as u64 > MAX_RESULT_BYTES {
         return Err("result.json exceeds 1 MiB".to_string());
     }
-    let text = fs::read_to_string(path).map_err(|error| error.to_string())?;
+    let text = String::from_utf8(bytes).map_err(|error| error.to_string())?;
     let result: heron_domain::ResultManifest =
         serde_json::from_str(&text).map_err(|error| format!("invalid result.json: {error}"))?;
     let mut metrics: Vec<MetricView> = result
@@ -863,6 +869,51 @@ validation:
         let provenance = fs::read_to_string(run_dir.join("provenance.json")).unwrap();
         assert!(provenance.contains("manifest_sha256"));
         assert!(provenance.contains("runner_entry"));
+    }
+
+    #[test]
+    fn rejects_an_experiment_manifest_over_the_size_cap() {
+        let (projects, data) = fixture();
+        let state = make_state(&projects, &data);
+        let root = projects.path().join("project").canonicalize().unwrap();
+        state.open_project(root.clone(), "Project").unwrap();
+        let manifest_path = root.join(EXPERIMENT_PATH);
+        let mut text = fs::read_to_string(&manifest_path).unwrap();
+        text.push_str(&"#".repeat(MAX_EXPERIMENT_BYTES as usize));
+        fs::write(&manifest_path, text).unwrap();
+        assert_eq!(
+            config(&state).unwrap_err(),
+            "experiments/experiment.yaml exceeds 256 KiB"
+        );
+    }
+
+    #[test]
+    fn metrics_reads_result_json_under_the_size_cap() {
+        let (projects, data) = fixture();
+        let state = make_state(&projects, &data);
+        let root = projects.path().join("project").canonicalize().unwrap();
+        state.open_project(root.clone(), "Project").unwrap();
+        insert_run(&state, &root, "metrics-bounds", false);
+        let run_dir = state.data_dir.join("runs").join("metrics-bounds");
+
+        assert!(metrics(&state, "metrics-bounds").unwrap().is_empty());
+
+        fs::create_dir_all(&run_dir).unwrap();
+        let mut text = String::from("{\"metrics\":{\"ok\":1}}");
+        text.push_str(&" ".repeat(MAX_RESULT_BYTES as usize - text.len()));
+        assert_eq!(text.len() as u64, MAX_RESULT_BYTES);
+        fs::write(run_dir.join("result.json"), &text).unwrap();
+        let at_limit = metrics(&state, "metrics-bounds").unwrap();
+        assert_eq!(at_limit.len(), 1);
+        assert_eq!(at_limit[0].name, "ok");
+        assert_eq!(at_limit[0].value, "1");
+
+        text.push(' ');
+        fs::write(run_dir.join("result.json"), &text).unwrap();
+        assert_eq!(
+            metrics(&state, "metrics-bounds").unwrap_err(),
+            "result.json exceeds 1 MiB"
+        );
     }
 
     #[test]

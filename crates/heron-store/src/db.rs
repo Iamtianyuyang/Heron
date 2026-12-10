@@ -88,54 +88,54 @@ pub struct ArtifactRecord {
     pub sha256: String,
 }
 
+/// Bring an existing `runs` table up to the current schema.
+///
+/// The transaction starts before the first introspection, so two processes
+/// opening the same data directory cannot both decide from the same stale
+/// column list. A second opener waits at `BEGIN IMMEDIATE` until the first
+/// opener commits, then reads the committed schema and either no-ops or
+/// repairs it. Intra-transaction DDL and `PRAGMA table_info` are both valid
+/// in SQLite, so the whole migration is atomic.
 fn migrate(connection: &Connection) -> Result<(), String> {
-    let mut statement = connection
-        .prepare("PRAGMA table_info(runs)")
+    connection
+        .execute_batch("BEGIN IMMEDIATE")
         .map_err(|error| error.to_string())?;
-    let columns: Vec<String> = statement
-        .query_map([], |row| row.get::<_, String>(1))
-        .map_err(|error| error.to_string())?
-        .collect::<Result<_, _>>()
-        .map_err(|error| error.to_string())?;
-    if !columns.is_empty() {
-        let has = |name: &str| columns.iter().any(|column| column == name);
-        let mut statements = Vec::new();
-        if has("module_id") && !has("plugin_id") {
-            statements.push("ALTER TABLE runs RENAME COLUMN module_id TO plugin_id;");
-        }
-        if has("module_version") && !has("plugin_version") {
-            statements.push("ALTER TABLE runs RENAME COLUMN module_version TO plugin_version;");
-        }
-        statements.push("DROP INDEX IF EXISTS runs_by_module;");
-        let mut batch = String::from("BEGIN IMMEDIATE;");
-        for statement in statements {
-            batch.push('\n');
-            batch.push_str(statement);
-        }
-        batch.push_str("\nCOMMIT;");
-        connection
-            .execute_batch(&batch)
-            .map_err(|error| error.to_string())?;
+    if let Err(error) = migrate_locked(connection) {
+        // A failed statement can already have rolled the transaction back;
+        // a rollback failure must not replace the original error.
+        let _ = connection.execute_batch("ROLLBACK");
+        return Err(error);
     }
-    let mut statement = connection
-        .prepare("PRAGMA table_info(runs)")
-        .map_err(|error| error.to_string())?;
-    let columns: Vec<String> = statement
-        .query_map([], |row| row.get::<_, String>(1))
-        .map_err(|error| error.to_string())?
-        .collect::<Result<_, _>>()
-        .map_err(|error| error.to_string())?;
+    if let Err(error) = connection.execute_batch("COMMIT") {
+        let _ = connection.execute_batch("ROLLBACK");
+        return Err(error.to_string());
+    }
+    Ok(())
+}
+
+fn migrate_locked(connection: &Connection) -> Result<(), String> {
+    let columns = run_columns(connection)?;
     if columns.is_empty() {
         return Ok(());
     }
-    if !columns.iter().any(|name| name == "project_root") {
-        connection
-            .execute_batch("ALTER TABLE runs ADD COLUMN project_root TEXT;")
-            .map_err(|error| error.to_string())?;
+    let has = |name: &str| columns.iter().any(|column| column == name);
+    let mut statements = Vec::new();
+    if has("module_id") && !has("plugin_id") {
+        statements.push("ALTER TABLE runs RENAME COLUMN module_id TO plugin_id;");
     }
-    if !columns.iter().any(|name| name == "experiment_id") {
+    if has("module_version") && !has("plugin_version") {
+        statements.push("ALTER TABLE runs RENAME COLUMN module_version TO plugin_version;");
+    }
+    statements.push("DROP INDEX IF EXISTS runs_by_module;");
+    if !has("project_root") {
+        statements.push("ALTER TABLE runs ADD COLUMN project_root TEXT;");
+    }
+    if !has("experiment_id") {
+        statements.push("ALTER TABLE runs ADD COLUMN experiment_id TEXT;");
+    }
+    for statement in statements {
         connection
-            .execute_batch("ALTER TABLE runs ADD COLUMN experiment_id TEXT;")
+            .execute_batch(statement)
             .map_err(|error| error.to_string())?;
     }
     if !columns.iter().any(|name| name == "failure_json") {
@@ -144,6 +144,18 @@ fn migrate(connection: &Connection) -> Result<(), String> {
             .map_err(|error| error.to_string())?;
     }
     Ok(())
+}
+
+fn run_columns(connection: &Connection) -> Result<Vec<String>, String> {
+    let mut statement = connection
+        .prepare("PRAGMA table_info(runs)")
+        .map_err(|error| error.to_string())?;
+    let columns: Vec<String> = statement
+        .query_map([], |row| row.get::<_, String>(1))
+        .map_err(|error| error.to_string())?
+        .collect::<Result<_, _>>()
+        .map_err(|error| error.to_string())?;
+    Ok(columns)
 }
 
 #[derive(Clone)]
@@ -462,11 +474,9 @@ mod tests {
         }
     }
 
-    #[test]
-    fn migrates_legacy_plugin_columns() {
-        let temp = tempfile::tempdir().unwrap();
-        let path = temp.path().join("heron.db");
-        let legacy = Connection::open(&path).unwrap();
+    /// Create the schema the pre-plugin-rename build wrote, with a row in it.
+    fn legacy_module_database(path: &Path, row_id: &str) -> Connection {
+        let legacy = Connection::open(path).unwrap();
         legacy
             .execute_batch(
                 "CREATE TABLE runs (
@@ -491,12 +501,89 @@ mod tests {
                 CREATE INDEX runs_by_module ON runs (module_id, created_at DESC);",
             )
             .unwrap();
-        drop(legacy);
+        legacy
+            .execute(
+                "INSERT INTO runs (id, module_id, module_version, revision, revision_kind, dirty, parameters, input_hash, environment, status, validation_status, run_dir, created_at)
+                 VALUES (?1, 'legacy.plugin', '1.2.3', 'abc', 'git', 0, '{}', 'hash', '{}', 'succeeded', 'passed', ?2, 0)",
+                params![row_id, format!("runs/{row_id}")],
+            )
+            .unwrap();
+        legacy
+    }
+
+    #[test]
+    fn migrates_legacy_plugin_columns() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("heron.db");
+        drop(legacy_module_database(&path, "legacy-run"));
         let database = Database::open(&path).unwrap();
+        let preserved = database.get_run("legacy-run").unwrap().unwrap();
+        assert_eq!(preserved.plugin_id, "legacy.plugin");
+        assert_eq!(preserved.plugin_version, "1.2.3");
+        assert_eq!(preserved.status, "succeeded");
         database.insert_run(&run("run-1")).unwrap();
         let listed = database.list_runs(Some("test.plugin")).unwrap();
         assert_eq!(listed.len(), 1);
         assert_eq!(listed[0].plugin_id, "test.plugin");
+    }
+
+    #[test]
+    fn a_concurrent_opener_reads_the_committed_migration() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("heron.db");
+        drop(legacy_module_database(&path, "legacy-run"));
+
+        let (renamed_tx, renamed_rx) = std::sync::mpsc::channel();
+        let (committed_tx, committed_rx) = std::sync::mpsc::channel();
+        let first_opener = {
+            let path = path.clone();
+            std::thread::spawn(move || {
+                let connection = Connection::open(&path).unwrap();
+                // Put the file in WAL mode before taking the write lock, so
+                // the second opener's own WAL pragma is a no-op instead of a
+                // lock failure.
+                connection.execute_batch("PRAGMA journal_mode=WAL").unwrap();
+                connection.execute_batch("BEGIN IMMEDIATE").unwrap();
+                connection
+                    .execute_batch(
+                        "ALTER TABLE runs RENAME COLUMN module_id TO plugin_id;
+                         ALTER TABLE runs RENAME COLUMN module_version TO plugin_version;",
+                    )
+                    .unwrap();
+                renamed_tx.send(()).unwrap();
+                // Hold the write lock while the second opener starts, so it
+                // decides from a schema that is about to be replaced.
+                std::thread::sleep(Duration::from_millis(300));
+                connection.execute_batch("COMMIT").unwrap();
+                committed_tx.send(()).unwrap();
+            })
+        };
+
+        renamed_rx.recv().unwrap();
+        let opened = Database::open(&path);
+        committed_rx.recv().unwrap();
+        first_opener.join().unwrap();
+
+        let database = opened.expect("a second opener must read the committed schema");
+        database.insert_run(&run("after-race")).unwrap();
+        let stored = database.get_run("after-race").unwrap().unwrap();
+        assert_eq!(stored.plugin_id, "test.plugin");
+        let connection = Connection::open(&path).unwrap();
+        let columns: Vec<String> = connection
+            .prepare("PRAGMA table_info(runs)")
+            .unwrap()
+            .query_map([], |row| row.get::<_, String>(1))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert!(columns.iter().any(|name| name == "plugin_id"));
+        assert!(columns.iter().any(|name| name == "plugin_version"));
+        assert!(!columns.iter().any(|name| name == "module_id"));
+        assert!(!columns.iter().any(|name| name == "module_version"));
+        assert_eq!(
+            database.get_run("legacy-run").unwrap().unwrap().plugin_id,
+            "legacy.plugin"
+        );
     }
 
     #[test]
@@ -528,8 +615,18 @@ mod tests {
                 CREATE INDEX runs_by_module ON runs (plugin_id, created_at DESC);",
             )
             .unwrap();
+        partial
+            .execute(
+                "INSERT INTO runs (id, plugin_id, module_version, revision, revision_kind, dirty, parameters, input_hash, environment, status, validation_status, run_dir, created_at)
+                 VALUES ('partial-run', 'partial.plugin', '2.3.4', 'abc', 'git', 0, '{}', 'hash', '{}', 'succeeded', 'passed', 'runs/partial-run', 0)",
+                [],
+            )
+            .unwrap();
         drop(partial);
         let database = Database::open(&path).unwrap();
+        let preserved = database.get_run("partial-run").unwrap().unwrap();
+        assert_eq!(preserved.plugin_id, "partial.plugin");
+        assert_eq!(preserved.plugin_version, "2.3.4");
         database.insert_run(&run("run-1")).unwrap();
         let listed = database.list_runs(Some("test.plugin")).unwrap();
         assert_eq!(listed.len(), 1);
@@ -636,6 +733,44 @@ mod tests {
         let listed = database.list_runs(Some("test.plugin")).unwrap();
         assert_eq!(listed.len(), 2);
         assert_eq!(database.interrupt_active().unwrap(), 0);
+    }
+
+    #[test]
+    fn interrupt_active_marks_only_active_plugin_rows() {
+        let temp = tempfile::tempdir().unwrap();
+        let database = Database::open(temp.path().join("heron.db")).unwrap();
+        database.insert_run(&run("running-plugin")).unwrap();
+        database.mark_running("running-plugin").unwrap();
+        database.insert_run(&run("queued-plugin")).unwrap();
+        database.insert_run(&run("succeeded-plugin")).unwrap();
+        database
+            .finish("succeeded-plugin", "succeeded", Some(0), None)
+            .unwrap();
+        let mut project_run = run("running-project");
+        project_run.project_root = Some("/work/a".to_string());
+        database.insert_run(&project_run).unwrap();
+        database.mark_running("running-project").unwrap();
+
+        assert_eq!(database.interrupt_active().unwrap(), 1);
+
+        let interrupted = database.get_run("running-plugin").unwrap().unwrap();
+        assert_eq!(interrupted.status, "interrupted");
+        assert_eq!(interrupted.error.as_deref(), Some("application restarted"));
+        assert!(interrupted.finished_at.is_some());
+
+        let queued = database.get_run("queued-plugin").unwrap().unwrap();
+        assert_eq!(queued.status, "queued");
+        assert_eq!(queued.error, None);
+        assert_eq!(queued.finished_at, None);
+
+        let succeeded = database.get_run("succeeded-plugin").unwrap().unwrap();
+        assert_eq!(succeeded.status, "succeeded");
+        assert_eq!(succeeded.error, None);
+
+        let project = database.get_run("running-project").unwrap().unwrap();
+        assert_eq!(project.status, "running");
+        assert_eq!(project.error, None);
+        assert_eq!(project.finished_at, None);
     }
 
     #[test]
