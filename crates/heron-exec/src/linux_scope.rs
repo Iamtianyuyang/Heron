@@ -1,12 +1,11 @@
 use std::fs::File;
 use std::os::unix::process::CommandExt;
 use std::process::{Child, Command, Stdio};
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::sync::atomic::Ordering;
+use std::time::{Duration, Instant};
 
 use super::{outcome, verify_results, RunOutcome, RunRequest, RunStatus, POLL_INTERVAL};
 
-static NEXT_SCOPE: AtomicU64 = AtomicU64::new(0);
 // Must outlast TimeoutStopSec=5s, otherwise a slow stop is reported as a lock
 // even though systemd is still terminating the scope.
 const CLEANUP_CONFIRM_TIMEOUT: Duration = Duration::from_secs(12);
@@ -142,15 +141,7 @@ pub(super) fn run(
     if request.cancel.load(Ordering::Relaxed) {
         return Ok(outcome(RunStatus::Canceled, None));
     }
-    let nonce = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_err(|e| e.to_string())?
-        .as_nanos();
-    let unit = format!(
-        "heron-run-{}-{nonce}-{}.scope",
-        std::process::id(),
-        NEXT_SCOPE.fetch_add(1, Ordering::Relaxed)
-    );
+    let unit = super::scope_unit_for_run(&request.run_id);
     let mut launcher = Command::new("systemd-run");
     launcher
         .args([

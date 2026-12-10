@@ -28,6 +28,57 @@ struct RunMarkerPaths {
     cleaned: PathBuf,
 }
 
+/// Content of a pending run marker.
+///
+/// Markers written before scope persistence stored the bare run id; a marker
+/// that starts with `{` is the JSON form, anything else is read as that legacy
+/// form. The scope unit is persisted at launch so startup recovery can stop a
+/// scope left behind by a crash even if the naming scheme changes later.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct StoredRunMarker {
+    run_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    scope_unit: Option<String>,
+}
+
+fn parse_run_marker(text: &str) -> Result<StoredRunMarker, String> {
+    let text = text.trim();
+    if text.is_empty() {
+        return Err("运行清理标记为空".to_string());
+    }
+    if text.starts_with('{') {
+        let marker: StoredRunMarker =
+            serde_json::from_str(text).map_err(|error| format!("运行清理标记无法解析: {error}"))?;
+        if marker.run_id.trim().is_empty() {
+            return Err("运行清理标记缺少运行 ID".to_string());
+        }
+        if marker
+            .scope_unit
+            .as_deref()
+            .is_some_and(|unit| !heron_exec::is_scope_unit(unit))
+        {
+            return Err("运行清理标记中的作用域单元无效".to_string());
+        }
+        Ok(marker)
+    } else {
+        Ok(StoredRunMarker {
+            run_id: text.to_string(),
+            scope_unit: None,
+        })
+    }
+}
+
+/// Scope unit a run started on this platform will use, if it has one.
+#[cfg(target_os = "linux")]
+fn current_scope_unit(run_id: &str) -> Option<String> {
+    Some(heron_exec::scope_unit_for_run(run_id))
+}
+
+#[cfg(not(target_os = "linux"))]
+fn current_scope_unit(_run_id: &str) -> Option<String> {
+    None
+}
+
 fn run_marker_paths(data_dir: &Path, root: &Path) -> Result<RunMarkerPaths, String> {
     let key = heron_store::sha256_hex(root.to_string_lossy().as_bytes());
     let dir = data_dir.join(RUN_MARKER_DIR);
@@ -39,9 +90,13 @@ fn run_marker_paths(data_dir: &Path, root: &Path) -> Result<RunMarkerPaths, Stri
 }
 
 pub(crate) fn mark_project_run(data_dir: &Path, root: &Path, run_id: &str) -> Result<(), String> {
-    mark_project_run_with(data_dir, root, run_id, |file| {
-        file.write_all(run_id.as_bytes())
-            .and_then(|_| file.sync_all())
+    let marker = StoredRunMarker {
+        run_id: run_id.to_string(),
+        scope_unit: current_scope_unit(run_id),
+    };
+    let bytes = serde_json::to_vec(&marker).map_err(|error| error.to_string())?;
+    mark_project_run_with(data_dir, root, run_id, move |file| {
+        file.write_all(&bytes).and_then(|_| file.sync_all())
     })
 }
 
@@ -124,7 +179,7 @@ pub(crate) fn clear_project_run_marker(
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
         Err(error) => return Err(format!("无法读取运行清理标记: {error}")),
     };
-    if stored != run_id {
+    if parse_run_marker(&stored)?.run_id != run_id {
         return Err("运行清理标记不匹配".into());
     }
     fs::remove_file(&paths.pending).map_err(|error| format!("无法删除运行清理标记: {error}"))?;
@@ -163,6 +218,112 @@ pub(crate) fn sync_directory(directory: &Path) -> Result<(), String> {
     #[cfg(not(unix))]
     let _ = directory;
     Ok(())
+}
+
+type ScopeStopper<'a> = &'a dyn Fn(&str) -> Result<(), String>;
+
+/// Result of reconciling a pending project-run marker at startup.
+#[derive(Debug)]
+enum MarkerRecovery {
+    /// Cleanup evidence is established and no marker blocks the project.
+    Confirmed,
+    /// The pending marker stays and is the blocker the operator must resolve.
+    /// A reason, when present, is recorded in `recovery-error.log`.
+    Unconfirmed(Option<String>),
+}
+
+/// Recover the process scope named by a pending project-run marker.
+///
+/// A confirmed stop releases the marker through the normal cleanup-receipt
+/// sequence, so the run can be classified `interrupted` and the project can be
+/// opened again. When the stop is not confirmed, the marker stays and blocks
+/// the project; the returned reason is recorded so the operator can find the
+/// unit that has to be resolved. The run row itself is classified
+/// `interrupted` either way: like before scope recovery existed, the marker,
+/// not the row, is the evidence that keeps the project locked.
+fn recover_pending_run_marker(
+    data_dir: &Path,
+    root: &Path,
+    run_id: &str,
+    stop_scope: Option<ScopeStopper<'_>>,
+) -> Result<MarkerRecovery, String> {
+    let paths = run_marker_paths(data_dir, root)?;
+    let text = match fs::read_to_string(&paths.pending) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            // No marker survived. Recreate one so a later start still has
+            // evidence, but do not claim that an earlier process tree is gone.
+            mark_project_run(data_dir, root, run_id)?;
+            return Ok(MarkerRecovery::Unconfirmed(None));
+        }
+        Err(error) => return Err(format!("无法读取运行清理标记: {error}")),
+    };
+    let marker = parse_run_marker(&text)?;
+    if marker.run_id != run_id {
+        return Err("运行清理标记不匹配".to_string());
+    }
+    let Some(stop_scope) = stop_scope else {
+        // This platform has no re-checkable scope identity; the marker stays
+        // as the blocker, exactly as before scope recovery existed.
+        return Ok(MarkerRecovery::Unconfirmed(None));
+    };
+    let Some(unit) = marker.scope_unit.as_deref() else {
+        // A legacy marker has no scope identity. "The derived name is gone"
+        // would not prove that an older, differently named unit is gone.
+        return Ok(MarkerRecovery::Unconfirmed(Some(
+            "运行清理标记没有进程作用域，无法验证遗留进程已停止".to_string(),
+        )));
+    };
+    if let Err(error) = stop_scope(unit) {
+        return Ok(MarkerRecovery::Unconfirmed(Some(format!(
+            "作用域 {unit} 清理未确认: {error}"
+        ))));
+    }
+    finish_project_run_cleanup(data_dir, root, run_id)?;
+    Ok(MarkerRecovery::Confirmed)
+}
+
+/// Best-effort recovery for plugin runs, which have no pending marker.
+///
+/// Their scope name follows the run id, so recovery can address it directly.
+/// A failed stop is recorded but does not keep anything blocked: a plugin run
+/// owns no project lock.
+#[cfg(any(target_os = "linux", test))]
+fn recover_plugin_scopes(
+    db: &Database,
+    data_dir: &Path,
+    stop_scope: impl Fn(&str) -> Result<(), String>,
+) -> Result<(), String> {
+    for run_id in db.active_plugin_runs()? {
+        let unit = heron_exec::scope_unit_for_run(&run_id);
+        if let Err(error) = stop_scope(&unit) {
+            let message = format!("plugin run {run_id}: scope {unit} cleanup unconfirmed: {error}");
+            record_recovery_failure(data_dir, &message);
+            eprintln!("{message}");
+        }
+    }
+    Ok(())
+}
+
+fn record_recovery_failure(data_dir: &Path, message: &str) {
+    let path = data_dir.join("recovery-error.log");
+    let line = format!("{} {message}\n", heron_store::db::now_ms());
+    let result = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&path)
+        .and_then(|mut file| {
+            file.write_all(line.as_bytes())?;
+            file.sync_all()
+        });
+    if let Err(error) = result {
+        eprintln!("cannot record recovery failure: {error}");
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn stop_persisted_scope(unit: &str) -> Result<(), String> {
+    heron_exec::stop_previous_scope(unit)
 }
 
 #[derive(Debug, Clone, Default)]
@@ -611,28 +772,42 @@ impl AppState {
                 if removed.is_ok() {
                     drop_cleaned_receipt(&data_dir, root);
                 }
-                removed
-            } else if run_marker_paths(&data_dir, root)
-                .map(|paths| paths.pending.is_file())
-                .unwrap_or(false)
-            {
-                Ok(())
+                removed.map(|()| MarkerRecovery::Confirmed)
             } else {
-                mark_project_run(&data_dir, root, &run_id)
+                let stop_scope: Option<ScopeStopper<'_>> = {
+                    #[cfg(target_os = "linux")]
+                    {
+                        Some(&stop_persisted_scope)
+                    }
+                    #[cfg(not(target_os = "linux"))]
+                    {
+                        None
+                    }
+                };
+                recover_pending_run_marker(&data_dir, root, &run_id, stop_scope)
             };
             match result {
-                Ok(()) => {
+                Ok(outcome) => {
+                    if let MarkerRecovery::Unconfirmed(Some(reason)) = outcome {
+                        record_recovery_failure(
+                            &data_dir,
+                            &format!("project run {run_id}: {reason}"),
+                        );
+                    }
                     if let Err(error) = db.interrupt_project_run(&run_id) {
                         eprintln!("project run {run_id}: 无法标记为 interrupted: {error}");
                     }
                 }
                 Err(error) => {
+                    record_recovery_failure(&data_dir, &format!("project run {run_id}: {error}"));
                     eprintln!(
                         "project run {run_id}: 清理状态无法确认，保留为 running 并阻断该项目: {error}"
                     );
                 }
             }
         }
+        #[cfg(target_os = "linux")]
+        recover_plugin_scopes(&db, &data_dir, stop_persisted_scope)?;
         db.interrupt_active()?;
         Ok(Self {
             data_dir,
@@ -986,14 +1161,8 @@ impl AppState {
             }
             Err(error) => return Err(format!("无法读取运行清理标记: {error}")),
         };
-        let run_id = text.trim();
-        if run_id.is_empty() {
-            return Err(format!(
-                "运行清理标记 {} 无法解析",
-                display_path(&paths.pending)
-            ));
-        }
-        let receipt = cleaned_receipt(&self.data_dir, root).as_deref() == Some(run_id);
+        let run_id = parse_run_marker(&text)?.run_id;
+        let receipt = cleaned_receipt(&self.data_dir, root).as_deref() == Some(run_id.as_str());
         if receipt {
             remove_pending_marker(&self.data_dir, root)?;
             drop_cleaned_receipt(&self.data_dir, root);
@@ -1554,6 +1723,207 @@ mod tests {
         let markers = data.path().join(RUN_MARKER_DIR);
         assert_eq!(fs::read_dir(markers).map(|d| d.count()).unwrap_or(0), 0);
         assert!(ProjectLock::acquire(root.path()).is_ok());
+    }
+
+    fn write_marker(data: &Path, root: &Path, marker: &StoredRunMarker) {
+        let paths = run_marker_paths(data, root).unwrap();
+        fs::create_dir_all(&paths.dir).unwrap();
+        fs::write(&paths.pending, serde_json::to_vec(marker).unwrap()).unwrap();
+    }
+
+    #[test]
+    fn project_marker_persists_the_derived_scope_unit() {
+        let data = tempfile::tempdir().unwrap();
+        let root = tempfile::tempdir().unwrap();
+        mark_project_run(data.path(), root.path(), "run-a").unwrap();
+        let paths = run_marker_paths(data.path(), root.path()).unwrap();
+        let marker = parse_run_marker(&fs::read_to_string(&paths.pending).unwrap()).unwrap();
+        assert_eq!(marker.run_id, "run-a");
+        #[cfg(target_os = "linux")]
+        {
+            let unit = heron_exec::scope_unit_for_run("run-a");
+            assert_eq!(marker.scope_unit.as_deref(), Some(unit.as_str()));
+        }
+        #[cfg(not(target_os = "linux"))]
+        assert!(marker.scope_unit.is_none());
+    }
+
+    #[test]
+    fn recovery_stops_the_persisted_scope_and_releases_the_marker() {
+        let data = tempfile::tempdir().unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let run_id = "run-a";
+        let unit = heron_exec::scope_unit_for_run(run_id);
+        write_marker(
+            data.path(),
+            root.path(),
+            &StoredRunMarker {
+                run_id: run_id.to_string(),
+                scope_unit: Some(unit.clone()),
+            },
+        );
+        let calls = std::cell::RefCell::new(Vec::new());
+        let stop = |candidate: &str| {
+            calls.borrow_mut().push(candidate.to_string());
+            Ok(())
+        };
+        let outcome =
+            recover_pending_run_marker(data.path(), root.path(), run_id, Some(&stop)).unwrap();
+        assert!(matches!(outcome, MarkerRecovery::Confirmed));
+        assert_eq!(calls.borrow().len(), 1);
+        assert_eq!(calls.borrow()[0], unit);
+        let paths = run_marker_paths(data.path(), root.path()).unwrap();
+        assert!(!paths.pending.exists());
+        assert!(!paths.cleaned.exists());
+    }
+
+    #[test]
+    fn recovery_keeps_the_marker_when_the_scope_stop_is_unconfirmed() {
+        let data = tempfile::tempdir().unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let run_id = "run-a";
+        write_marker(
+            data.path(),
+            root.path(),
+            &StoredRunMarker {
+                run_id: run_id.to_string(),
+                scope_unit: Some(heron_exec::scope_unit_for_run(run_id)),
+            },
+        );
+        let stop = |_: &str| Err("systemd unavailable".to_string());
+        let outcome =
+            recover_pending_run_marker(data.path(), root.path(), run_id, Some(&stop)).unwrap();
+        let MarkerRecovery::Unconfirmed(Some(reason)) = outcome else {
+            panic!("an unconfirmed stop must keep the marker and give a reason");
+        };
+        assert!(reason.contains("systemd unavailable"), "{reason}");
+        let paths = run_marker_paths(data.path(), root.path()).unwrap();
+        assert!(paths.pending.exists());
+        assert!(!paths.cleaned.exists());
+    }
+
+    #[test]
+    fn recovery_keeps_a_legacy_marker_blocking() {
+        let data = tempfile::tempdir().unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let paths = run_marker_paths(data.path(), root.path()).unwrap();
+        fs::create_dir_all(&paths.dir).unwrap();
+        fs::write(&paths.pending, "run-a").unwrap();
+        let calls = std::cell::RefCell::new(Vec::new());
+        let stop = |candidate: &str| {
+            calls.borrow_mut().push(candidate.to_string());
+            Ok(())
+        };
+        let outcome =
+            recover_pending_run_marker(data.path(), root.path(), "run-a", Some(&stop)).unwrap();
+        let MarkerRecovery::Unconfirmed(Some(reason)) = outcome else {
+            panic!("a legacy marker must keep blocking and give a reason");
+        };
+        assert!(reason.contains("没有进程作用域"), "{reason}");
+        assert!(calls.borrow().is_empty());
+        assert!(paths.pending.exists());
+    }
+
+    #[test]
+    fn recovery_rejects_a_marker_for_another_run() {
+        let data = tempfile::tempdir().unwrap();
+        let root = tempfile::tempdir().unwrap();
+        write_marker(
+            data.path(),
+            root.path(),
+            &StoredRunMarker {
+                run_id: "run-b".to_string(),
+                scope_unit: Some(heron_exec::scope_unit_for_run("run-b")),
+            },
+        );
+        let calls = std::cell::RefCell::new(Vec::new());
+        let stop = |candidate: &str| {
+            calls.borrow_mut().push(candidate.to_string());
+            Ok(())
+        };
+        let error =
+            recover_pending_run_marker(data.path(), root.path(), "run-a", Some(&stop)).unwrap_err();
+        assert!(error.contains("不匹配"), "{error}");
+        assert!(calls.borrow().is_empty());
+    }
+
+    #[test]
+    fn recovery_recreates_a_missing_marker_without_claiming_cleanup() {
+        let data = tempfile::tempdir().unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let calls = std::cell::RefCell::new(Vec::new());
+        let stop = |candidate: &str| {
+            calls.borrow_mut().push(candidate.to_string());
+            Ok(())
+        };
+        let outcome =
+            recover_pending_run_marker(data.path(), root.path(), "run-a", Some(&stop)).unwrap();
+        assert!(matches!(outcome, MarkerRecovery::Unconfirmed(None)));
+        assert!(calls.borrow().is_empty());
+        let paths = run_marker_paths(data.path(), root.path()).unwrap();
+        assert!(paths.pending.exists());
+        assert!(!paths.cleaned.exists());
+    }
+
+    #[test]
+    fn recovery_without_a_stopper_keeps_the_marker() {
+        let data = tempfile::tempdir().unwrap();
+        let root = tempfile::tempdir().unwrap();
+        write_marker(
+            data.path(),
+            root.path(),
+            &StoredRunMarker {
+                run_id: "run-a".to_string(),
+                scope_unit: Some(heron_exec::scope_unit_for_run("run-a")),
+            },
+        );
+        let outcome = recover_pending_run_marker(data.path(), root.path(), "run-a", None).unwrap();
+        assert!(matches!(outcome, MarkerRecovery::Unconfirmed(None)));
+        assert!(run_marker_paths(data.path(), root.path())
+            .unwrap()
+            .pending
+            .exists());
+    }
+
+    #[test]
+    fn plugin_recovery_stops_running_rows_and_records_an_unconfirmed_stop() {
+        let temp = tempfile::tempdir().unwrap();
+        let data = temp.path().join("data");
+        fs::create_dir_all(&data).unwrap();
+        let db = Database::open(data.join("heron.db")).unwrap();
+        db.insert_run(&heron_store::NewRun {
+            id: "plugin-run".to_string(),
+            plugin_id: "plugin-test".to_string(),
+            plugin_version: "0.1.0".to_string(),
+            revision: "test".to_string(),
+            revision_kind: "content_hash".to_string(),
+            dirty: false,
+            parameters: "{}".to_string(),
+            input_hash: "hash".to_string(),
+            environment: "{}".to_string(),
+            run_dir: data.join("runs/plugin-run").display().to_string(),
+            project_root: None,
+            experiment_id: None,
+        })
+        .unwrap();
+        db.mark_running("plugin-run").unwrap();
+
+        let calls = std::cell::RefCell::new(Vec::new());
+        recover_plugin_scopes(&db, &data, |unit| {
+            calls.borrow_mut().push(unit.to_string());
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(calls.borrow().len(), 1);
+        assert_eq!(
+            calls.borrow()[0],
+            heron_exec::scope_unit_for_run("plugin-run")
+        );
+
+        recover_plugin_scopes(&db, &data, |_| Err("wedged manager".to_string())).unwrap();
+        let recorded = fs::read_to_string(data.join("recovery-error.log")).unwrap();
+        assert!(recorded.contains("plugin-run"), "{recorded}");
+        assert!(recorded.contains("wedged manager"), "{recorded}");
     }
 
     #[test]

@@ -287,6 +287,23 @@ impl Database {
             .map_err(|error| error.to_string())
     }
 
+    /// Plugin runs that may still own an operating-system process.
+    ///
+    /// A queued plugin run never launched, so only `running` rows are
+    /// returned. Startup recovery uses this to stop scopes left behind by a
+    /// previous Heron process before it marks the rows interrupted.
+    pub fn active_plugin_runs(&self) -> Result<Vec<String>, String> {
+        let connection = self.connect()?;
+        let mut statement = connection
+            .prepare("SELECT id FROM runs WHERE project_root IS NULL AND status = 'running'")
+            .map_err(|error| error.to_string())?;
+        let rows = statement
+            .query_map([], |row| row.get(0))
+            .map_err(|error| error.to_string())?;
+        rows.collect::<Result<Vec<_>, _>>()
+            .map_err(|error| error.to_string())
+    }
+
     pub fn interrupt_project_run(&self, id: &str) -> Result<(), String> {
         self.connect()?
             .execute(
