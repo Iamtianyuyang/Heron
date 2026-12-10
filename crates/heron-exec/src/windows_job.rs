@@ -256,6 +256,7 @@ fn cleanup(job: &OwnedHandle) -> Result<(), String> {
 pub(super) fn run(
     command: Command,
     request: RunRequest<'_>,
+    deadline: Instant,
     stdout: File,
     stderr: File,
 ) -> Result<RunOutcome, String> {
@@ -282,7 +283,6 @@ pub(super) fn run(
             return Ok(result);
         }
     };
-    let deadline = Instant::now() + Duration::from_secs(request.manifest.runner.timeout_seconds());
     let decision = loop {
         if request.cancel.load(Ordering::Relaxed) {
             break Ok((None, Some(RunStatus::Canceled)));

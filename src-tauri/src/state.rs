@@ -231,6 +231,19 @@ pub(crate) fn sync_directory(directory: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// Lock the single-run gate, recovering the guard if a previous worker panicked.
+///
+/// Recovering keeps one panic from aborting every later worker before it can
+/// clean up. The flag reports the poison so the caller can fail this run
+/// instead of starting a Runner that may overlap a process tree whose cleanup
+/// the panicking worker never confirmed.
+pub(crate) fn lock_run_gate(gate: &Mutex<()>) -> (MutexGuard<'_, ()>, bool) {
+    match gate.lock() {
+        Ok(guard) => (guard, false),
+        Err(poisoned) => (poisoned.into_inner(), true),
+    }
+}
+
 type ScopeStopper<'a> = &'a dyn Fn(&str) -> Result<(), String>;
 
 /// Result of reconciling a pending project-run marker at startup.
@@ -1986,6 +1999,22 @@ mod tests {
 
     fn open_state(data: &Path) -> AppState {
         AppState::new(data.to_path_buf(), data.join("plugins"), None).unwrap()
+    }
+
+    #[test]
+    fn recovers_a_poisoned_run_gate() {
+        let gate = Mutex::new(());
+        let poisoned = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _guard = gate.lock().unwrap();
+            panic!("poison the run gate");
+        }));
+        assert!(poisoned.is_err());
+        let (_guard, was_poisoned) = lock_run_gate(&gate);
+        assert!(was_poisoned, "a poisoned gate must be reported");
+
+        let gate = Mutex::new(());
+        let (_guard, was_poisoned) = lock_run_gate(&gate);
+        assert!(!was_poisoned, "a fresh gate must not be reported");
     }
 
     fn project_dir(temp: &Path, name: &str) -> PathBuf {

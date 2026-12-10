@@ -31,6 +31,7 @@ pub struct ProjectExperimentManifest {
 
 impl ProjectExperimentManifest {
     pub fn parse(text: &str) -> Result<Self, String> {
+        crate::yaml_guard::reject_yaml_anchors(text, "experiments/experiment.yaml")?;
         let manifest: Self = serde_norway::from_str(text)
             .map_err(|error| format!("invalid experiments/experiment.yaml: {error}"))?;
         let issues = manifest.validate();
@@ -165,6 +166,30 @@ outputs:
         assert!(ProjectExperimentManifest::parse(&escaped).is_err());
         let bad_id = MANIFEST.replace("id: ddpm-demo", "id: ../demo");
         assert!(ProjectExperimentManifest::parse(&bad_id).is_err());
+    }
+
+    #[test]
+    fn rejects_anchors_and_aliases() {
+        let bomb = MANIFEST.replace(
+            "  timeout_seconds: 120",
+            "  timeout_seconds: 120\n  x: &a [1, 2, 3]",
+        );
+        let error = ProjectExperimentManifest::parse(&bomb).unwrap_err();
+        assert!(
+            error.contains("experiments/experiment.yaml")
+                && error.contains("anchors and aliases are not supported"),
+            "{error}"
+        );
+
+        let alias = MANIFEST.replace(
+            "outputs:\n  - { name: metrics, format: json }",
+            "outputs: &o [{ name: metrics, format: json }]\nvalidation: *o",
+        );
+        let error = ProjectExperimentManifest::parse(&alias).unwrap_err();
+        assert!(
+            error.contains("anchors and aliases are not supported"),
+            "{error}"
+        );
     }
 
     #[test]

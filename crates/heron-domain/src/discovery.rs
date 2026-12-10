@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::fs;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use crate::manifest::PluginManifest;
@@ -30,11 +31,47 @@ pub fn discover_plugins(root: &Path) -> std::io::Result<DiscoveryReport> {
     let mut ids: HashMap<String, Vec<DiscoveredPlugin>> = HashMap::new();
 
     for entry in fs::read_dir(&root)? {
-        let entry = entry?;
-        if !entry.file_type()?.is_dir() {
-            continue;
-        }
+        // One unreadable entry must not hide every other plugin; report it
+        // and keep scanning, as `docs/subsystems/plugins.md` promises.
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(error) => {
+                report.errors.push(PluginLoadError {
+                    path: root.clone(),
+                    message: format!("cannot read directory entry: {error}"),
+                });
+                continue;
+            }
+        };
         let dir = entry.path();
+        let file_type = match entry.file_type() {
+            Ok(file_type) => file_type,
+            Err(error) => {
+                report.errors.push(PluginLoadError {
+                    path: dir,
+                    message: format!("cannot inspect directory entry: {error}"),
+                });
+                continue;
+            }
+        };
+        if !file_type.is_dir() {
+            // Follow a symlink or junction so a linked plugin directory is
+            // visible instead of silently skipped. `DirEntry::metadata` does
+            // not traverse links, so ask `fs::metadata` for the target. The
+            // containment check below still rejects a target outside the
+            // plugins root.
+            match fs::metadata(&dir) {
+                Ok(metadata) if metadata.is_dir() => {}
+                Ok(_) => continue,
+                Err(error) => {
+                    report.errors.push(PluginLoadError {
+                        path: dir,
+                        message: format!("cannot follow linked directory: {error}"),
+                    });
+                    continue;
+                }
+            }
+        }
         if !dir.join("plugin.yaml").is_file() {
             continue;
         }
@@ -102,13 +139,10 @@ fn load_manifest(dir: &Path) -> Result<PluginManifest, String> {
     if !manifest_path.starts_with(dir) {
         return Err("plugin.yaml escapes the plugin directory".to_string());
     }
-    let metadata = fs::metadata(&manifest_path)
+    let file = fs::File::open(&manifest_path)
         .map_err(|error| format!("cannot read plugin.yaml: {error}"))?;
-    if metadata.len() > MAX_PLUGIN_MANIFEST_BYTES {
-        return Err("plugin.yaml exceeds the 256 KiB limit".to_string());
-    }
-    let raw = fs::read_to_string(manifest_path)
-        .map_err(|error| format!("cannot read plugin.yaml: {error}"))?;
+    let raw = read_manifest_text(file)?;
+    crate::yaml_guard::reject_yaml_anchors(&raw, "plugin.yaml")?;
     let manifest: PluginManifest =
         serde_norway::from_str(&raw).map_err(|error| format!("invalid plugin.yaml: {error}"))?;
 
@@ -137,6 +171,24 @@ fn load_manifest(dir: &Path) -> Result<PluginManifest, String> {
     }
 
     Ok(manifest)
+}
+
+/// Read a plugin manifest under the size cap through the already-open handle.
+///
+/// The read is bounded by `take(MAX + 1)` rather than by a preceding metadata
+/// check, so a file that grows or is replaced after the name is opened cannot
+/// exceed the cap.
+fn read_manifest_text(reader: impl Read) -> Result<String, String> {
+    let mut bytes = Vec::new();
+    reader
+        .take(MAX_PLUGIN_MANIFEST_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|error| format!("cannot read plugin.yaml: {error}"))?;
+    if bytes.len() as u64 > MAX_PLUGIN_MANIFEST_BYTES {
+        return Err("plugin.yaml exceeds the 256 KiB limit".to_string());
+    }
+    String::from_utf8(bytes)
+        .map_err(|_| "cannot read plugin.yaml: stream did not contain valid UTF-8".to_string())
 }
 
 #[cfg(test)]
@@ -258,6 +310,285 @@ parameters:
         assert!(report.errors.is_empty(), "{:?}", report.errors);
         assert_eq!(report.plugins.len(), 1);
         assert_eq!(report.plugins[0].manifest.id, "test.atlimit");
+    }
+
+    #[test]
+    fn rejects_anchors_and_aliases_before_deserializing() {
+        // `runner.x` is a field serde would ignore and `assumptions` would
+        // expand; both must be refused by the guard before the parser runs.
+        let runner_bomb = MINIMAL.replace(
+            "runner:\n  kind: python\n  entry: runner.py",
+            "runner:\n  kind: python\n  entry: runner.py\n  x: &a [1, 2, 3]",
+        );
+        let assumptions_bomb = MINIMAL.replace(
+            "science:\n  theory: theory.md",
+            "science:\n  theory: theory.md\n  assumptions: [&a assumption, *a]",
+        );
+        for (directory, manifest) in [("runner", runner_bomb), ("assumptions", assumptions_bomb)] {
+            let temp = tempfile::tempdir().unwrap();
+            write_plugin(temp.path(), directory, &manifest);
+            let report = discover_plugins(temp.path()).unwrap();
+            assert!(report.plugins.is_empty(), "{directory}");
+            assert_eq!(report.errors.len(), 1, "{directory}: {:?}", report.errors);
+            assert!(
+                report.errors[0]
+                    .message
+                    .contains("YAML anchors and aliases are not supported"),
+                "{directory}: {}",
+                report.errors[0].message
+            );
+            assert!(
+                report.errors[0].message.contains("plugin.yaml"),
+                "{directory}: {}",
+                report.errors[0].message
+            );
+        }
+    }
+
+    /// A valid manifest whose assumptions anchor one value and alias it many
+    /// times, with a libyaml line break (`\r`, NEL, LS, or PS) instead of
+    /// `\n`. A scanner that only splits on `\n` reads it as one line, accepts
+    /// the anchor, and discovery loads the expanded manifest.
+    fn break_separated_plugin_bomb(separator: &str) -> String {
+        let mut lines = vec![
+            "schema_version: \"0.1\"".to_string(),
+            "id: test.bomb".to_string(),
+            "name: Bomb".to_string(),
+            "version: \"0.0.1\"".to_string(),
+            "science:".to_string(),
+            "  theory: theory.md".to_string(),
+            "  assumptions:".to_string(),
+            format!("    - &a \"{}\"", "A".repeat(64)),
+        ];
+        lines.extend((0..200).map(|_| "    - *a".to_string()));
+        lines.push("runner:".to_string());
+        lines.push("  kind: python".to_string());
+        lines.push("  entry: runner.py".to_string());
+        let mut text = lines.join(separator);
+        text.push_str(separator);
+        text
+    }
+
+    #[test]
+    fn rejects_anchor_bombs_split_by_every_libyaml_line_break() {
+        for (name, separator) in [
+            ("CR", "\r"),
+            ("NEL", "\u{85}"),
+            ("LS", "\u{2028}"),
+            ("PS", "\u{2029}"),
+        ] {
+            let manifest = break_separated_plugin_bomb(separator);
+            // Premise: serde_norway reads this as a valid manifest, so only
+            // the guard stops discovery from loading the expanded aliases.
+            serde_norway::from_str::<crate::manifest::PluginManifest>(&manifest)
+                .unwrap_or_else(|error| panic!("{name} fixture must parse: {error}"));
+            let temp = tempfile::tempdir().unwrap();
+            write_plugin(temp.path(), "bomb", &manifest);
+            let report = discover_plugins(temp.path()).unwrap();
+            assert!(report.plugins.is_empty(), "{name}");
+            assert_eq!(report.errors.len(), 1, "{name}: {:?}", report.errors);
+            assert!(
+                report.errors[0]
+                    .message
+                    .contains("YAML anchors and aliases are not supported"),
+                "{name}: {}",
+                report.errors[0].message
+            );
+        }
+    }
+
+    #[test]
+    fn rejects_an_anchored_flow_root_hidden_behind_a_byte_order_mark() {
+        let manifest = "\u{feff}&root {schema_version: \"0.1\", id: test.bom, name: Bomb, \
+             version: \"0.0.1\", science: {theory: theory.md}, \
+             runner: {kind: python, entry: runner.py}}\n"
+            .to_string();
+        serde_norway::from_str::<crate::manifest::PluginManifest>(&manifest)
+            .expect("fixture must parse for the guard to matter");
+        let temp = tempfile::tempdir().unwrap();
+        write_plugin(temp.path(), "bomb", &manifest);
+        let report = discover_plugins(temp.path()).unwrap();
+        assert!(report.plugins.is_empty());
+        assert_eq!(report.errors.len(), 1, "{:?}", report.errors);
+        assert!(
+            report.errors[0]
+                .message
+                .contains("YAML anchors and aliases are not supported"),
+            "{}",
+            report.errors[0].message
+        );
+    }
+
+    #[test]
+    fn rejects_a_flow_parameters_bomb_with_colon_adjacent_anchors() {
+        let value = "A".repeat(2_048);
+        let mut parameters =
+            format!("{{\"p0\": {{\"type\": \"string\", \"default\":&a \"{value}\"}}");
+        for index in 1..=200 {
+            parameters.push_str(&format!(
+                ", \"p{index}\": {{\"type\": \"string\", \"default\":*a}}"
+            ));
+        }
+        parameters.push('}');
+        let manifest = format!(
+            "{}parameters: {parameters}\n",
+            MINIMAL.trim_start_matches('\n')
+        );
+        serde_norway::from_str::<crate::manifest::PluginManifest>(&manifest)
+            .expect("fixture must parse for the guard to matter");
+        let temp = tempfile::tempdir().unwrap();
+        write_plugin(temp.path(), "bomb", &manifest);
+        let report = discover_plugins(temp.path()).unwrap();
+        assert!(report.plugins.is_empty());
+        assert_eq!(report.errors.len(), 1, "{:?}", report.errors);
+        assert!(
+            report.errors[0]
+                .message
+                .contains("YAML anchors and aliases are not supported"),
+            "{}",
+            report.errors[0].message
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn reports_a_linked_directory_that_cannot_be_followed() {
+        use std::os::unix::fs::symlink;
+        let temp = tempfile::tempdir().unwrap();
+        write_plugin(
+            temp.path(),
+            "valid",
+            &MINIMAL.replace("test.plugin", "test.valid"),
+        );
+        symlink(
+            temp.path().join("missing-target"),
+            temp.path().join("dangling"),
+        )
+        .unwrap();
+        let report = discover_plugins(temp.path()).unwrap();
+        assert_eq!(report.plugins.len(), 1);
+        assert_eq!(report.errors.len(), 1, "{:?}", report.errors);
+        assert!(
+            report.errors[0]
+                .message
+                .contains("cannot follow linked directory"),
+            "{}",
+            report.errors[0].message
+        );
+        assert!(report.errors[0].path.ends_with("dangling"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn follows_a_symlinked_plugin_inside_the_root_and_rejects_one_outside() {
+        use std::os::unix::fs::symlink;
+        let temp = tempfile::tempdir().unwrap();
+        // Two levels deep so the target itself is not a scanned root entry.
+        write_plugin(temp.path(), "storage/actual", MINIMAL);
+        symlink(
+            temp.path().join("storage/actual"),
+            temp.path().join("inside"),
+        )
+        .unwrap();
+
+        let outside = tempfile::tempdir().unwrap();
+        write_plugin(
+            outside.path(),
+            "external",
+            &MINIMAL.replace("test.plugin", "test.external"),
+        );
+        symlink(outside.path().join("external"), temp.path().join("outside")).unwrap();
+
+        let report = discover_plugins(temp.path()).unwrap();
+        assert_eq!(report.plugins.len(), 1, "{:?}", report.errors);
+        assert_eq!(report.plugins[0].manifest.id, "test.plugin");
+        assert!(report.plugins[0].root.ends_with("storage/actual"));
+        assert_eq!(report.errors.len(), 1, "{:?}", report.errors);
+        assert!(
+            report.errors[0]
+                .message
+                .contains("plugin directory escapes the plugins root"),
+            "{}",
+            report.errors[0].message
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn reports_a_junction_that_escapes_the_plugins_root() {
+        let temp = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        write_plugin(outside.path(), "external", MINIMAL);
+        let link = temp.path().join("junction");
+        let status = std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .arg(&link)
+            .arg(outside.path().join("external"))
+            .status()
+            .unwrap();
+        assert!(status.success(), "mklink /J failed");
+        let report = discover_plugins(temp.path()).unwrap();
+        assert!(report.plugins.is_empty(), "{:?}", report.errors);
+        assert!(
+            report.errors.iter().any(|error| error
+                .message
+                .contains("plugin directory escapes the plugins root")),
+            "{:?}",
+            report.errors
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rejects_a_required_file_symlink_outside_the_plugin() {
+        use std::os::unix::fs::symlink;
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path().join("plugin");
+        fs::create_dir(&dir).unwrap();
+        fs::write(dir.join("plugin.yaml"), MINIMAL).unwrap();
+        fs::write(dir.join("runner.py"), "").unwrap();
+        fs::write(temp.path().join("external-theory.md"), "# Theory").unwrap();
+        symlink(
+            temp.path().join("external-theory.md"),
+            dir.join("theory.md"),
+        )
+        .unwrap();
+        let report = discover_plugins(temp.path()).unwrap();
+        assert!(report.plugins.is_empty());
+        assert!(
+            report.errors[0]
+                .message
+                .contains("escapes the plugin directory"),
+            "{}",
+            report.errors[0].message
+        );
+    }
+
+    #[test]
+    fn bounds_the_manifest_read_at_the_cap() {
+        // A source far larger than the cap stands in for a file that grows
+        // after it is opened; the read must stop at the cap instead of
+        // trusting the size observed before the read.
+        struct Growing {
+            remaining: usize,
+        }
+        impl Read for Growing {
+            fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+                let written = buffer.len().min(self.remaining);
+                buffer[..written].fill(b'x');
+                self.remaining -= written;
+                Ok(written)
+            }
+        }
+        let error = read_manifest_text(Growing {
+            remaining: 8 * 1024 * 1024,
+        })
+        .unwrap_err();
+        assert!(error.contains("256 KiB limit"), "{error}");
+
+        let at_limit =
+            read_manifest_text(std::io::repeat(b'x').take(MAX_PLUGIN_MANIFEST_BYTES)).unwrap();
+        assert_eq!(at_limit.len() as u64, MAX_PLUGIN_MANIFEST_BYTES);
     }
 
     #[test]

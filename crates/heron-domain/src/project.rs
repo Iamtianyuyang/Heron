@@ -53,9 +53,10 @@ pub fn validate_code_roots(roots: &[String]) -> Result<(), String> {
 }
 
 pub fn parse_project_manifest(text: &str) -> Result<ProjectManifest, String> {
+    crate::yaml_guard::reject_yaml_anchors(text, "project.yaml")?;
     let manifest: ProjectManifest =
         serde_norway::from_str(text).map_err(|error| format!("invalid project.yaml: {error}"))?;
-    if manifest.schema_version.trim() != PROJECT_SCHEMA_VERSION {
+    if manifest.schema_version != PROJECT_SCHEMA_VERSION {
         return Err(format!(
             "project.yaml: unsupported schema_version `{}`, expected `{PROJECT_SCHEMA_VERSION}`",
             manifest.schema_version
@@ -112,5 +113,27 @@ mod tests {
         assert!(parse_project_manifest("schema_version: \"0.2\"\nname: Demo\n").is_err());
         assert!(parse_project_manifest("schema_version: \"0.1\"\nname: Demo\nextra: 1\n").is_err());
         assert!(parse_project_manifest("schema_version: [\n").is_err());
+    }
+
+    #[test]
+    fn rejects_anchors_and_padded_schema_versions() {
+        let anchored = "schema_version: &v \"0.1\"\nname: Demo\n";
+        let error = parse_project_manifest(anchored).unwrap_err();
+        assert!(
+            error.contains("project.yaml")
+                && error.contains("anchors and aliases are not supported"),
+            "{error}"
+        );
+
+        let aliased = "schema_version: \"0.1\"\nname: &n Demo\ndescription: *n\n";
+        let error = parse_project_manifest(aliased).unwrap_err();
+        assert!(
+            error.contains("anchors and aliases are not supported"),
+            "{error}"
+        );
+
+        let padded = "schema_version: \" 0.1 \"\nname: Demo\n";
+        let error = parse_project_manifest(padded).unwrap_err();
+        assert!(error.contains("unsupported schema_version"), "{error}");
     }
 }

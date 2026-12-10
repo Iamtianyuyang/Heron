@@ -18,7 +18,8 @@ Validate a plugin run, prepare its inputs and provenance, launch the Runner subp
 - Other platforms refuse runs until their process cleanup is implemented. There is no code path that launches a Runner outside containment, so a plugin run's descendant lifecycle is guaranteed on the same platforms and by the same means as a project run's.
 - Containment cleanup after a normal child exit reaps the direct child first; a direct child that is still running is refused instead of being treated as a leftover descendant. Runner processes inherit the desktop environment, except for bundled-AppImage Python variables that are removed before launch; narrowing that inheritance to an allowlist is planned.
 - Validation checks compare declared metrics; passing them does not prove the method is correct.
-- One worker holds the global run gate, so runs execute sequentially even when several are queued.
+- One worker holds the global run gate, so runs execute sequentially even when several are queued. If a previous worker panicked while holding the gate, the gate is poisoned: a waiting run is failed with a message instead of panicking, its run registration and launch reservation are released, and a project run also releases its marker; runs stay refused until the application restarts, because the panicking worker never confirmed its process tree.
+- The timeout deadline is computed once, before any file or process is created, with checked arithmetic. A timeout the platform clock cannot represent fails the run with `timeout is too large for this platform`; validated manifests cannot exceed the documented 7-day cap.
 
 ## Source of truth
 
