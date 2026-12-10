@@ -10,7 +10,6 @@ use crate::commands::settings::run_python_with_timeout;
 use crate::state::{AppState, PythonSetting, PythonSource};
 
 pub const MINIMUM_PYTHON: &str = "3.9";
-const PROBE_TIMEOUT: Duration = Duration::from_secs(10);
 
 #[derive(Debug, Clone, Serialize, specta::Type)]
 #[serde(rename_all = "snake_case")]
@@ -291,24 +290,6 @@ pub fn evaluate_at(
         result.state = EnvironmentState::Ready;
     }
     Ok(result)
-}
-
-pub fn evaluate(
-    state: &AppState,
-    candidate: Option<&Path>,
-) -> Result<ExperimentEnvironmentView, String> {
-    let root = state
-        .project_root()
-        .ok_or_else(|| "没有打开的项目".to_string())?;
-    evaluate_at(&root, &state.python_setting(), candidate, PROBE_TIMEOUT)
-}
-
-pub fn check(
-    state: &AppState,
-    candidate: Option<String>,
-) -> CommandResult<ExperimentEnvironmentView> {
-    let candidate = candidate.map(PathBuf::from);
-    evaluate(state, candidate.as_deref()).map_err(CommandError::from)
 }
 
 pub fn set_interpreter(state: &AppState, python: Option<String>) -> CommandResult<()> {
