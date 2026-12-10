@@ -1015,6 +1015,19 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
+    fn does_not_index_a_source_that_escapes_through_a_file_link() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let outside = tempfile::tempdir().unwrap();
+        fs::write(outside.path().join("evil.py"), "def evil():\n    pass\n").unwrap();
+        create_file_link(&outside.path().join("evil.py"), &root.join("alias.py"))
+            .expect("failed to create the test file link");
+        let result = index_plugin(root).unwrap();
+        assert!(result.symbols.is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn deduplicates_a_file_reached_through_two_names() {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path();
