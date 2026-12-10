@@ -856,6 +856,26 @@ export type Review = "draft" | "confirmed";
 
 export type Role = "implements" | "assumes" | "validates" | "caveat" | "reference";
 
+export type RunFailureView = RunFailureView_Serialize | RunFailureView_Deserialize;
+
+export type RunFailureView_Deserialize = {
+	code: string,
+	message: string,
+	missing_dependencies: string[],
+	artifact?: string | null,
+	exit_code?: number | null,
+	hint?: string | null,
+};
+
+export type RunFailureView_Serialize = {
+	code: string,
+	message: string,
+	missing_dependencies: string[],
+	artifact: string | null,
+	exit_code: number | null,
+	hint: string | null,
+};
+
 export type RunView = RunView_Serialize | RunView_Deserialize;
 
 export type RunView_Deserialize = {
@@ -872,6 +892,7 @@ export type RunView_Deserialize = {
 	validation_status: string,
 	exit_code?: number | null,
 	error?: string | null,
+	failure?: RunFailureView_Deserialize | null,
 	run_dir: string,
 	created_at: number | null,
 	started_at?: number | null,
@@ -892,6 +913,7 @@ export type RunView_Serialize = {
 	validation_status: string,
 	exit_code: number | null,
 	error: string | null,
+	failure: RunFailureView_Serialize | null,
 	run_dir: string,
 	created_at: number | null,
 	started_at: number | null,

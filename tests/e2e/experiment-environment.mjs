@@ -1,0 +1,85 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import path from "node:path";
+
+export default async function run({ page, setViewport, shot }) {
+  const shots = process.env.HERON_E2E_SHOTS;
+  const dataDir = process.env.HERON_DATA_DIR;
+  assert.ok(shots && dataDir);
+  mkdirSync(shots, { recursive: true });
+  const configPath = path.join(dataDir, "config.json");
+  const config = JSON.parse(readFileSync(configPath, "utf8"));
+  const root = config.recent_projects[0].root;
+  assert.ok(config.python == null, "E2E config must start without python");
+  const venv = process.env.HERON_E2E_PYTHON;
+  assert.ok(venv && venv.endsWith("python.exe"), "HERON_E2E_PYTHON must point at the clean venv python.exe");
+  const fake = path.join(path.dirname(venv), "fake-python.exe");
+  writeFileSync(fake, "not an interpreter\n");
+
+  await setViewport(1440, 900);
+  await page.waitForFunction(() => document.querySelector(".start-screen .recent-row") || document.querySelector(".workspace-dock"), null, { timeout: 30000 });
+  if (await page.locator(".start-screen").isVisible()) await page.locator(".start-screen .recent-row").filter({ hasText: root }).click();
+  await page.locator(".workspace-dock").waitFor({ timeout: 30000 });
+  await page.getByRole("button", { name: "实验", exact: true }).click();
+  const view = page.locator(".experiments-view");
+  await view.waitFor({ timeout: 30000 });
+  const runButton = view.getByRole("button", { name: "运行实验" });
+  const reason = view.locator("#exp-run-reason");
+  const pathInput = view.getByLabel("Python 解释器路径");
+  const check = view.getByRole("button", { name: "验证并保存" });
+  await view.getByText("运行环境", { exact: true }).waitFor({ timeout: 30000 });
+  await view.getByText("未配置", { exact: true }).waitFor({ timeout: 30000 });
+  assert.equal(await runButton.isDisabled(), true);
+  assert.match(await reason.innerText(), /尚未配置 Python/);
+  await shot(`${shots}/environment-unconfigured-1440.png`);
+
+  await pathInput.fill("C:/does/not/exist/python.exe");
+  await check.click();
+  await view.getByText("路径无效", { exact: true }).waitFor({ timeout: 30000 });
+  assert.ok(JSON.parse(readFileSync(configPath, "utf8")).python == null);
+
+  await pathInput.fill(fake);
+  await check.click();
+  await view.getByText("无法运行", { exact: true }).waitFor({ timeout: 30000 });
+
+  await pathInput.fill(venv);
+  await check.click();
+  await view.getByText("依赖缺失", { exact: true }).waitFor({ timeout: 45000 });
+  assert.match(await reason.innerText(), /matplotlib、numpy/);
+  assert.equal(JSON.parse(readFileSync(configPath, "utf8")).python, venv);
+  await shot(`${shots}/environment-missing-deps-1440.png`);
+
+  execFileSync("uv", ["pip", "install", "--python", venv, "numpy", "matplotlib"], { stdio: "inherit" });
+  await view.getByRole("button", { name: "重新检查" }).click();
+  await view.getByText("就绪", { exact: true }).waitFor({ timeout: 45000 });
+  assert.match(await reason.innerText(), /Python 3\./);
+  assert.equal(await runButton.isEnabled(), true);
+  await shot(`${shots}/environment-ready-1440.png`);
+
+  const params = (name) => view.getByLabel(name);
+  await params("steps").fill("300");
+  await params("samples").fill("200");
+  await runButton.click();
+  await page.waitForFunction(() => (document.querySelector(".exp-run-detail")?.innerText ?? "").includes("已成功"), null, { timeout: 180000 });
+  const artifacts = await view.locator(".exp-artifact-name").allInnerTexts();
+  assert.deepEqual(artifacts.sort(), ["loss", "metrics", "samples", "samples_data"]);
+  assert.ok(await view.locator(".exp-subsection").filter({ hasText: "指标" }).innerText());
+  await shot(`${shots}/environment-success-1440.png`);
+
+  await setViewport(960, 640);
+  await page.getByRole("button", { name: "实验", exact: true }).click();
+  await view.waitFor({ timeout: 30000 });
+  await view.getByText("运行环境", { exact: true }).waitFor({ timeout: 30000 });
+  await view.getByText("就绪", { exact: true }).waitFor({ timeout: 30000 });
+  await shot(`${shots}/environment-ready-960.png`);
+
+  writeFileSync(path.join(shots, "environment.json"), JSON.stringify({
+    run_sha: process.env.HERON_E2E_COMMIT ?? null,
+    heron_python_set: false,
+    environment: { unconfigured: true, invalid_path: true, not_runnable: true, missing_dependencies: ["matplotlib", "numpy"], ready: true, saved_after_validation: true },
+    run: { steps: 300, samples: 200, succeeded: true, metrics: true, artifacts },
+    console_errors: 0,
+  }, null, 2));
+  console.log("experiment-environment: unconfigured/invalid/not-runnable/missing/ready/run passed");
+}

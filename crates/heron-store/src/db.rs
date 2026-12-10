@@ -69,6 +69,7 @@ pub struct RunRecord {
     pub validation_status: String,
     pub exit_code: Option<i32>,
     pub error: Option<String>,
+    pub failure_json: Option<String>,
     pub run_dir: String,
     pub project_root: Option<String>,
     pub experiment_id: Option<String>,
@@ -134,6 +135,11 @@ fn migrate(connection: &Connection) -> Result<(), String> {
     if !columns.iter().any(|name| name == "experiment_id") {
         connection
             .execute_batch("ALTER TABLE runs ADD COLUMN experiment_id TEXT;")
+            .map_err(|error| error.to_string())?;
+    }
+    if !columns.iter().any(|name| name == "failure_json") {
+        connection
+            .execute_batch("ALTER TABLE runs ADD COLUMN failure_json TEXT;")
             .map_err(|error| error.to_string())?;
     }
     Ok(())
@@ -214,10 +220,21 @@ impl Database {
         exit_code: Option<i32>,
         error: Option<&str>,
     ) -> Result<(), String> {
+        self.finish_with_failure(id, status, exit_code, error, None)
+    }
+
+    pub fn finish_with_failure(
+        &self,
+        id: &str,
+        status: &str,
+        exit_code: Option<i32>,
+        error: Option<&str>,
+        failure_json: Option<&str>,
+    ) -> Result<(), String> {
         self.connect()?
             .execute(
-                "UPDATE runs SET status = ?2, exit_code = ?3, error = ?4, finished_at = ?5 WHERE id = ?1",
-                params![id, status, exit_code, error, now_ms()],
+                "UPDATE runs SET status = ?2, exit_code = ?3, error = ?4, failure_json = ?5, finished_at = ?6 WHERE id = ?1",
+                params![id, status, exit_code, error, failure_json, now_ms()],
             )
             .map_err(|error| error.to_string())?;
         Ok(())
@@ -389,6 +406,7 @@ fn map_run(row: &rusqlite::Row<'_>) -> rusqlite::Result<RunRecord> {
         validation_status: row.get("validation_status")?,
         exit_code: row.get("exit_code")?,
         error: row.get("error")?,
+        failure_json: row.get("failure_json")?,
         run_dir: row.get("run_dir")?,
         project_root: row.get("project_root")?,
         experiment_id: row.get("experiment_id")?,

@@ -15,6 +15,16 @@ use crate::state::AppState;
 
 const LOG_TAIL_LIMIT: usize = 64 * 1024;
 
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+pub struct RunFailureView {
+    pub code: String,
+    pub message: String,
+    pub missing_dependencies: Vec<String>,
+    pub artifact: Option<String>,
+    pub exit_code: Option<i32>,
+    pub hint: Option<String>,
+}
+
 #[derive(Debug, Clone, serde::Serialize, specta::Type)]
 pub struct RunView {
     pub id: String,
@@ -30,6 +40,7 @@ pub struct RunView {
     pub validation_status: String,
     pub exit_code: Option<i32>,
     pub error: Option<String>,
+    pub failure: Option<RunFailureView>,
     pub run_dir: String,
     pub created_at: f64,
     pub started_at: Option<f64>,
@@ -85,7 +96,7 @@ pub async fn select_input(
     let extension = spec
         .format
         .trim()
-        .trim_start_matches('.')
+        .trim_start_matches(|c| c == char::from(39) || c == char::from(34))
         .to_ascii_lowercase();
     let (sender, receiver) = std::sync::mpsc::channel();
     app.dialog()
@@ -538,6 +549,53 @@ pub(crate) fn record_persistence_failure(data_dir: &Path, run_id: &str, message:
     }
 }
 
+fn failure_json_for(message: &str, exit_code: Option<i32>) -> Option<String> {
+    let code = if message.contains("timed out") {
+        "timed_out"
+    } else if message.contains("cleanup unconfirmed") {
+        "cleanup_unconfirmed"
+    } else if message.contains("ModuleNotFoundError") {
+        "dependency_missing"
+    } else if message.contains("result.json") {
+        "result_invalid"
+    } else if message.contains("artifact") {
+        "artifact_missing"
+    } else if message.contains("validation") {
+        "validation_failed"
+    } else {
+        "runner_exit_nonzero"
+    };
+    let mut missing = Vec::new();
+    if let Some(rest) = message.split("No module named").nth(1) {
+        let name = rest
+            .trim_start_matches(|c| c == char::from(39) || c == char::from(34))
+            .split(|c| c == char::from(39) || c == char::from(34))
+            .next()
+            .unwrap_or("")
+            .split('.')
+            .next()
+            .unwrap_or("");
+        if !name.is_empty() {
+            missing.push(name.to_string());
+        }
+    }
+    serde_json::to_string(&RunFailureView {
+        code: code.to_string(),
+        message: message
+            .lines()
+            .next()
+            .unwrap_or(message)
+            .chars()
+            .take(1024)
+            .collect(),
+        missing_dependencies: missing,
+        artifact: None,
+        exit_code,
+        hint: None,
+    })
+    .ok()
+}
+
 pub(crate) fn persist(
     db: &Database,
     run_id: &str,
@@ -579,7 +637,16 @@ pub(crate) fn persist(
     if let Err(error) = db.set_validation(run_id, validation) {
         failures.push(format!("validation status: {error}"));
     }
-    if let Err(error) = db.finish(run_id, status, outcome.exit_code, run_error.as_deref()) {
+    let failure_json = run_error
+        .as_deref()
+        .and_then(|message| failure_json_for(message, outcome.exit_code));
+    if let Err(error) = db.finish_with_failure(
+        run_id,
+        status,
+        outcome.exit_code,
+        run_error.as_deref(),
+        failure_json.as_deref(),
+    ) {
         failures.push(format!("run status: {error}"));
     }
     if failures.is_empty() {
@@ -804,6 +871,10 @@ pub(crate) fn view(run: heron_store::RunRecord) -> RunView {
         validation_status: run.validation_status,
         exit_code: run.exit_code,
         error: run.error,
+        failure: run
+            .failure_json
+            .as_deref()
+            .and_then(|text| serde_json::from_str(text).ok()),
         run_dir: run.run_dir,
         created_at: run.created_at as f64,
         started_at: run.started_at.map(|value| value as f64),
@@ -902,10 +973,12 @@ pub(crate) fn parameter_json(
 }
 
 pub(crate) fn environment_summary(state: &AppState) -> String {
+    let setting = state.python_setting();
     serde_json::json!({
         "os": std::env::consts::OS,
         "arch": std::env::consts::ARCH,
-        "python": state.python_path().map(|path| path.display().to_string()),
+        "python": setting.path.as_ref().map(|path| path.display().to_string()),
+        "python_source": setting.source.map(|source| format!("{source:?}").to_lowercase()),
     })
     .to_string()
 }

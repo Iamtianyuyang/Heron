@@ -396,6 +396,7 @@ function toExperimentRun(view: RunView_Serialize): ExperimentRun {
     createdAt: view.created_at,
     startedAt: view.started_at,
     finishedAt: view.finished_at,
+    failure: view.failure ? { code: view.failure.code, message: view.failure.message, missingDependencies: view.failure.missing_dependencies, artifact: view.failure.artifact ?? null, exitCode: view.failure.exit_code ?? null, hint: view.failure.hint ?? null } : null,
   };
 }
 

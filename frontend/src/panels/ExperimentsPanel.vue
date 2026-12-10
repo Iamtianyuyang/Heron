@@ -10,6 +10,7 @@ import {
 import { WorkspaceKey } from "../composables/useWorkspace";
 import ExperimentMetrics from "../components/ExperimentMetrics.vue";
 import ExperimentEnvironment from "../components/ExperimentEnvironment.vue";
+import { runFailureCopy } from "../lib/experimentEnvironment";
 import {
   experimentDurationLabel,
   useExperiments,
@@ -123,6 +124,14 @@ const resultsEmptyNote = computed(() => {
     return "项目没有注册运行配置，运行入口保持不可用。";
   }
   return "运行实验后，这里会显示真实状态、运行 ID、参数快照、执行环境与产物。";
+});
+
+const failureCopy = computed(() => {
+  const run = state.run;
+  if (!run) return null;
+  if (run.failure) return runFailureCopy(run.failure, state.config?.parameters.map((item) => item.name) ?? []);
+  if (run.error) return { title: run.error.split(String.fromCharCode(10))[0], detail: "展开下方 stdout / stderr 查看详情。" };
+  return null;
 });
 
 const latestProgress = computed(() => {
@@ -583,7 +592,7 @@ function inputValue(parameter: ExperimentParameter): string {
                 </button>
               </div>
 
-              <div v-if="state.run" class="exp-run-detail">
+              <div v-if="state.run" class="exp-run-detail" data-testid="experiment-result-viewport">
                 <div class="exp-run-head">
                   <span class="exp-chip" :class="statusClass(state.run.status)">
                     {{ statusLabel(state.run.status) }}
@@ -623,9 +632,10 @@ function inputValue(parameter: ExperimentParameter): string {
                   </div>
                 </dl>
 
-                <p v-if="state.run.error" class="exp-run-error" role="alert">
-                  {{ state.run.error }}
-                </p>
+                <div v-if="failureCopy" class="exp-run-error" role="alert">
+                  <strong>{{ failureCopy.title }}</strong>
+                  <span>{{ failureCopy.detail }}</span>
+                </div>
 
                 <details class="exp-details">
                   <summary>参数快照</summary>
@@ -1251,6 +1261,10 @@ function inputValue(parameter: ExperimentParameter): string {
 }
 
 .exp-run-error {
+  display: grid;
+  gap: 2px;
+  max-height: 96px;
+  overflow: hidden;
   margin: 9px 0 0;
   padding: 6px 8px;
   border: 1px solid #ecd7d2;
