@@ -99,10 +99,8 @@ export default async function run({ page, setViewport, shot }) {
   assert.match(await detail.innerText(), new RegExp(bId));
 
   // A: long live run; select B while A emits events.
-  await setSeed(2);
-  await runButton.click();
+  const aId = await waitRun(2);
   await page.waitForFunction(() => [...document.querySelectorAll(".exp-history-row")].some((row) => row.textContent?.includes("运行中")), null, { timeout: 30000 });
-  const aId = (await rows.first().locator(".exp-history-id").innerText()).trim();
   await page.waitForFunction((id) => (document.querySelector(".exp-run-detail")?.innerText ?? "").includes(id), aId, { timeout: 30000 });
   await rows.filter({ hasText: bId }).click();
   await page.waitForFunction(({ id }) => {
