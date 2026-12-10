@@ -473,12 +473,14 @@ test("retries the selected historical run in place without restarting or resetti
   const historical = run("succeeded", "historical");
   let eventsFail = true;
   let startCalls = 0;
+  let historicalEventReads = 0;
   const retryEvents = deferred<Array<{ seq: number; ts: number; type: string; progress: number | null; message: string | null }>>();
   const adapter = fakeAdapter({
     listRuns: async () => [latest, historical],
     startRun: async () => { startCalls += 1; return run("running", "new"); },
     getEvents: async (runId) => {
       if (runId !== "historical") return [];
+      historicalEventReads += 1;
       if (eventsFail) return retryEvents.promise;
       return [{ seq: 0, ts: 1, type: "progress", progress: 1, message: "retried" }];
     },
@@ -496,12 +498,14 @@ test("retries the selected historical run in place without restarting or resetti
   retryEvents.reject(new Error("first read failed"));
   await selecting;
   assert.match(api.state.detailErrors.events ?? "", /first read failed/);
+  assert.equal(historicalEventReads, 1);
 
   const retry = api.retryDetails();
   const duplicate = api.retryDetails();
   await settle();
   await retry;
   await duplicate;
+  assert.equal(historicalEventReads, 2, "the duplicate retry starts no second read");
   assert.equal(api.state.run?.id, "historical");
   assert.deepEqual(api.state.draft, draftBefore);
   assert.equal(startCalls, 0);
@@ -613,27 +617,37 @@ test("prunes an unselected terminal run only after its stored snapshot loads", a
   const runB = run("succeeded", "B");
   let emitA: ((event: { seq: number; ts: number | null; type: string; progress: number | null; message: string | null }) => void) | null = null;
   let completed = false;
-  let aEvents = [{ seq: 9, ts: 3, type: "progress" as const, progress: 0.9, message: "live-only-unselected-A" }];
+  let aEvents = [
+    { seq: 0, ts: 1, type: "progress" as const, progress: 0, message: "start-A" },
+    { seq: 1, ts: 3, type: "progress" as const, progress: 1, message: "complete-A" },
+  ];
   const start = deferred<ExperimentRun>();
   const adapter = fakeAdapter({
     listRuns: async () => [runB],
     startRun: ({ onEvent }) => { emitA = onEvent; return start.promise; },
     getRun: async () => run(completed ? "succeeded" : "running", "A"),
-    getEvents: async (runId) => runId === "A" ? aEvents : [],
+    getEvents: async (runId, from) => runId === "A" ? aEvents.filter((event) => event.seq >= from) : [],
   });
   const api = useExperiments(workspace, adapter, { pollIntervalMs: 5 });
   api.start();
   await settle();
   const submitting = api.submit();
   await settle();
-  emitA?.({ seq: 9, ts: 3, type: "progress", progress: 0.9, message: "live-only-unselected-A" });
+  emitA?.({ seq: 0, ts: 1, type: "progress", progress: 0, message: "start-A" });
   start.resolve(runA);
   await submitting;
   await api.selectRun(runB);
   completed = true;
   await waitFor(() => api.state.runs.find((item) => item.id === "A")?.status === "succeeded");
   await api.selectRun(run("succeeded", "A"));
-  assert.deepEqual(api.state.events.map((event) => event.message), ["live-only-unselected-A"]);
+  assert.deepEqual(
+    api.state.events.map((event) => event.seq),
+    [0, 1],
+  );
+  assert.deepEqual(
+    api.state.events.map((event) => event.message),
+    ["start-A", "complete-A"],
+  );
   await api.selectRun(runB);
   aEvents = [];
   await api.selectRun(run("succeeded", "A"));
@@ -984,5 +998,34 @@ test("names an unselected run when its status poll fails", async () => {
   failPoll = true;
   await waitFor(() => (api.state.error ?? "").includes("status unavailable"), 2000);
   assert.match(api.state.error ?? "", /运行 A 状态读取失败/);
+  api.dispose();
+});
+
+test("keeps an unselected terminal live buffer when the stored read fulfills empty", async () => {
+  const workspace = fakeWorkspace("C:/project-a");
+  const runA = run("running", "A");
+  const runB = run("succeeded", "B");
+  let emitA: ((event: { seq: number; ts: number | null; type: string; progress: number | null; message: string | null }) => void) | null = null;
+  let completed = false;
+  const start = deferred<ExperimentRun>();
+  const adapter = fakeAdapter({
+    listRuns: async () => [runB],
+    startRun: ({ onEvent }) => { emitA = onEvent; return start.promise; },
+    getRun: async () => run(completed ? "succeeded" : "running", "A"),
+    getEvents: async () => [],
+  });
+  const api = useExperiments(workspace, adapter, { pollIntervalMs: 5 });
+  api.start();
+  await settle();
+  const submitting = api.submit();
+  await settle();
+  emitA?.({ seq: 0, ts: 1, type: "progress", progress: 0.1, message: "unselected-live-start" });
+  start.resolve(runA);
+  await submitting;
+  await api.selectRun(runB);
+  completed = true;
+  await waitFor(() => api.state.runs.find((item) => item.id === "A")?.status === "succeeded");
+  await api.selectRun(run("succeeded", "A"));
+  assert.deepEqual(api.state.events.map((event) => event.message), ["unselected-live-start"]);
   api.dispose();
 });
