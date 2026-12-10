@@ -42,7 +42,7 @@ Turn plugin source into symbols that the desktop shell can browse, and resolve t
 
 ## Verification
 
-- `cargo test -p heron-index` covers heading slugs, linked symbols, missing anchors and tests, excluded test directories, and C-family parsing.
+- `cargo test -p heron-index` covers heading slugs, linked symbols, missing anchors and tests, excluded test directories, C-family parsing, confined reference resolution, and the 2 MiB reference limit.
 - `cargo test -p heron-desktop` covers command-facing symbol summaries and stable IDs through a temporary plugin fixture.
 
 ## Related

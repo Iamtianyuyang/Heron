@@ -96,8 +96,17 @@ pub fn list(root: &Path) -> Result<PluginList, String> {
 pub fn detail(root: &Path, plugin_id: &str) -> Result<PluginDetail, String> {
     let report = discover(root)?;
     let plugin = find(&report, plugin_id)?;
-    let theory = fs::read_to_string(plugin.root.join(&plugin.manifest.science.theory))
+    let theory_path = confined_path(&plugin.root, &plugin.manifest.science.theory)
         .map_err(|error| format!("cannot read theory: {error}"))?;
+    if fs::metadata(&theory_path)
+        .map_err(|error| format!("cannot read theory: {error}"))?
+        .len()
+        > PLUGIN_SOURCE_LIMIT
+    {
+        return Err("theory file exceeds the 2 MiB limit".to_string());
+    }
+    let theory =
+        fs::read_to_string(&theory_path).map_err(|error| format!("cannot read theory: {error}"))?;
     let missing_paths = plugin
         .manifest
         .validation
@@ -469,5 +478,89 @@ runner:
         assert!(source(root, "test.demo", "../Cargo.toml", None, None).is_err());
         assert!(source(root, "test.demo", "theory.md", Some(3), Some(1)).is_err());
         assert!(source(root, "missing.plugin", "theory.md", None, None).is_err());
+    }
+
+    fn create_file_link(target: &Path, link: &Path) -> std::io::Result<()> {
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(target, link)
+        }
+        #[cfg(windows)]
+        {
+            std::os::windows::fs::symlink_file(target, link)
+        }
+    }
+
+    fn link_is_not_permitted(error: &std::io::Error) -> bool {
+        if error.kind() == std::io::ErrorKind::PermissionDenied {
+            return true;
+        }
+        #[cfg(windows)]
+        {
+            // ERROR_PRIVILEGE_NOT_HELD: the process may not create symbolic links.
+            error.raw_os_error() == Some(1314)
+        }
+        #[cfg(not(windows))]
+        {
+            false
+        }
+    }
+
+    #[test]
+    fn rejects_a_theory_that_escapes_through_a_link() {
+        // Discovery already canonicalizes `science.theory` and rejects a target
+        // outside the plugin directory, so this pins that `get_plugin` never
+        // serves outside content; the confined read keeps that boundary even if
+        // discovery changes or the file is replaced between discovery and read.
+        let temp = tempfile::tempdir().unwrap();
+        write_plugin(temp.path());
+        let root = temp.path();
+        let dir = root.join("demo");
+        let outside = root.join("outside.md");
+        std::fs::write(&outside, "# Outside\n").unwrap();
+        std::fs::remove_file(dir.join("theory.md")).unwrap();
+        if let Err(error) = create_file_link(&outside, &dir.join("theory.md")) {
+            assert!(
+                link_is_not_permitted(&error),
+                "failed to create the test link: {error}"
+            );
+            println!(
+                "skipping rejects_a_theory_that_escapes_through_a_link: \
+                 this process cannot create symbolic links ({error})"
+            );
+            std::fs::write(dir.join("theory.md"), "# Demo\n").unwrap();
+            let detail = detail(root, "test.demo").unwrap();
+            assert!(detail.theory.starts_with("# Demo"));
+            return;
+        }
+        assert!(detail(root, "test.demo").is_err());
+    }
+
+    #[test]
+    fn rejects_an_oversized_theory() {
+        let temp = tempfile::tempdir().unwrap();
+        write_plugin(temp.path());
+        let root = temp.path();
+        std::fs::write(
+            root.join("demo/theory.md"),
+            vec![b'a'; (PLUGIN_SOURCE_LIMIT + 1) as usize],
+        )
+        .unwrap();
+        let error = detail(root, "test.demo").unwrap_err();
+        assert!(error.contains("2 MiB"), "unexpected error: {error}");
+    }
+
+    #[test]
+    fn accepts_a_theory_at_the_size_limit() {
+        let temp = tempfile::tempdir().unwrap();
+        write_plugin(temp.path());
+        let root = temp.path();
+        std::fs::write(
+            root.join("demo/theory.md"),
+            vec![b'a'; PLUGIN_SOURCE_LIMIT as usize],
+        )
+        .unwrap();
+        let detail = detail(root, "test.demo").unwrap();
+        assert_eq!(detail.theory.len(), PLUGIN_SOURCE_LIMIT as usize);
     }
 }
