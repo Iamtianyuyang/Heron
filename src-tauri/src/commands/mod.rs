@@ -727,22 +727,40 @@ pub(crate) fn take_project_tree_fault(data_dir: &Path, enabled: bool, isolated: 
     fs::remove_file(data_dir.join(TREE_FAULT_MARKER)).is_ok()
 }
 
+// A bounded read still touches the disk, and a large binary is base64
+// encoded after the read, so both readers run on a blocking worker rather
+// than on the desktop main thread.
 #[tauri::command]
 #[specta::specta]
-pub fn read_project_file(
+pub async fn read_project_file(
     state: tauri::State<'_, AppState>,
     relative_path: String,
 ) -> CommandResult<ProjectFile> {
-    cmd(project::read_file(&state, &relative_path))
+    let root = state
+        .project_root()
+        .ok_or_else(|| CommandError::from("请先打开一个项目".to_string()))?;
+    let result =
+        tauri::async_runtime::spawn_blocking(move || project::read_file(&root, &relative_path))
+            .await
+            .map_err(|error| CommandError::from(format!("读取项目文件失败：{error}")))?;
+    cmd(result)
 }
 
 #[tauri::command]
 #[specta::specta]
-pub fn read_project_binary_file(
+pub async fn read_project_binary_file(
     state: tauri::State<'_, AppState>,
     relative_path: String,
 ) -> CommandResult<ProjectBinaryFile> {
-    cmd(project::read_binary_file(&state, &relative_path))
+    let root = state
+        .project_root()
+        .ok_or_else(|| CommandError::from("请先打开一个项目".to_string()))?;
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        project::read_binary_file(&root, &relative_path)
+    })
+    .await
+    .map_err(|error| CommandError::from(format!("读取项目文件失败：{error}")))?;
+    cmd(result)
 }
 
 #[tauri::command]
