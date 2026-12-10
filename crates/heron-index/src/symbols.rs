@@ -1023,7 +1023,15 @@ mod tests {
         create_file_link(&outside.path().join("evil.py"), &root.join("alias.py"))
             .expect("failed to create the test file link");
         let result = index_plugin(root).unwrap();
-        assert!(result.symbols.is_empty());
+        assert!(
+            result.symbols.is_empty(),
+            "escaped source was indexed: {:?}",
+            result
+                .symbols
+                .iter()
+                .map(|symbol| (&symbol.relative_path, &symbol.qualified_name))
+                .collect::<Vec<_>>()
+        );
     }
 
     #[cfg(unix)]
