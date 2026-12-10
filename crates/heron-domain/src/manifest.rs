@@ -4,6 +4,7 @@ use crate::paths::is_safe_relative;
 
 pub const SUPPORTED_SCHEMA_VERSION: &str = "0.1";
 pub const DEFAULT_TIMEOUT_SECONDS: u64 = 600;
+const MAX_RUNNER_DEPENDENCIES: usize = 256;
 const PLACEHOLDERS: [&str; 3] = ["{config}", "{output}", "{plugin_root}"];
 const OUTPUT_FORMATS: [&str; 4] = ["npz", "png", "gif", "json"];
 
@@ -194,6 +195,12 @@ impl PluginManifest {
                     issues.push(ValidationIssue::new(
                         "runner.entry",
                         "must be a safe relative Python path",
+                    ));
+                }
+                if dependencies.len() > MAX_RUNNER_DEPENDENCIES {
+                    issues.push(ValidationIssue::new(
+                        "runner.dependencies",
+                        format!("supports at most {MAX_RUNNER_DEPENDENCIES} entries"),
                     ));
                 }
                 for (index, dependency) in dependencies.iter().enumerate() {
@@ -421,6 +428,50 @@ runner:
             .map(|index| format!("runner.dependencies[{index}]"))
             .collect();
         assert_eq!(fields, expected);
+    }
+
+    fn manifest_with_dependencies(count: usize) -> PluginManifest {
+        PluginManifest {
+            schema_version: SUPPORTED_SCHEMA_VERSION.to_string(),
+            id: "test.dependencies".to_string(),
+            name: "Dependency plugin".to_string(),
+            version: "0.0.1".to_string(),
+            science: Science {
+                theory: "theory.md".to_string(),
+                assumptions: Vec::new(),
+            },
+            runner: Runner::Python {
+                entry: "runner.py".to_string(),
+                dependencies: (0..count)
+                    .map(|index| format!("dependency_{index}"))
+                    .collect(),
+                timeout_seconds: DEFAULT_TIMEOUT_SECONDS,
+            },
+            parameters: std::collections::BTreeMap::new(),
+            outputs: Vec::new(),
+            validation: ValidationSpec::default(),
+        }
+    }
+
+    #[test]
+    fn rejects_a_manifest_with_too_many_runner_dependencies() {
+        let manifest = manifest_with_dependencies(MAX_RUNNER_DEPENDENCIES + 1);
+        let issues = manifest.validate();
+        assert_eq!(issues.len(), 1);
+        assert_eq!(issues[0].field, "runner.dependencies");
+        assert!(
+            issues[0]
+                .message
+                .contains(&format!("at most {MAX_RUNNER_DEPENDENCIES} entries")),
+            "unexpected message: {}",
+            issues[0].message
+        );
+    }
+
+    #[test]
+    fn accepts_exactly_the_dependency_cap() {
+        let manifest = manifest_with_dependencies(MAX_RUNNER_DEPENDENCIES);
+        assert!(manifest.validate().is_empty());
     }
 
     #[test]

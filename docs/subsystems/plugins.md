@@ -29,7 +29,7 @@ Discover on-disk plugins, validate their manifests and required files, and expos
 ## State and contracts
 
 - A manifest uses schema version `0.1`; its ID uses lowercase letters, digits, `.`, `_`, or `-`, starting with a letter or digit. The theory path must be a safe relative Markdown path.
-- The Runner is `python` or `executable`. Python entries must be safe relative `.py` paths. Python dependencies are top-level import names matching `[A-Za-z_][A-Za-z0-9_]*`. Discovery reports invalid names at `runner.dependencies[i]`. The environment check passes each name as a process argument and looks up the module without importing it.
+- The Runner is `python` or `executable`. Python entries must be safe relative `.py` paths. Python dependencies are top-level import names matching `[A-Za-z_][A-Za-z0-9_]*`; at most 256 entries are allowed. Discovery reports invalid names at `runner.dependencies[i]`. The environment check passes each name as a process argument and looks up the module without importing it.
 - Executable arguments may use only `{config}`, `{output}`, and `{plugin_root}`. Heron spawns processes directly without a shell.
 - Outputs accept `npz`, `png`, `gif`, and `json`. Validation checks compare named metrics using `lte`, `gte`, `lt`, `gt`, or `eq`; ordered comparisons require numbers, and equality also accepts booleans.
 - Plugin IDs are the stable identity used by runs, revisions, and symbol IDs. Renaming an ID creates a different plugin from the store and run history's perspective.
