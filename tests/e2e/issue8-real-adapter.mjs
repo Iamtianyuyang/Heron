@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 export default async function run({ page, setViewport, shot }) {
@@ -40,10 +40,14 @@ export default async function run({ page, setViewport, shot }) {
     result.cardText = (await card.innerText()).slice(-500);
     result.applyButton = await card.getByRole("button", { name: "应用修改" }).count();
     if (result.applyButton) {
+      const beforeApply = statSync(file);
       await card.getByRole("button", { name: "应用修改" }).click();
       await card.locator(".agent-tool-apply-result").waitFor({ timeout: 30000 });
       result.applyResult = (await card.locator(".agent-tool-apply-result").innerText()).trim();
       result.appliedByHeron = result.applyResult.includes("已应用") || result.applyResult.includes("已创建");
+      result.applyMtimeBefore = beforeApply.mtimeMs;
+      result.applyMtimeAfter = statSync(file).mtimeMs;
+      result.applyMtimeUnchanged = result.applyMtimeBefore === result.applyMtimeAfter;
     }
     await page.waitForTimeout(500);
     result.disk = readFileSync(file, "utf8");
