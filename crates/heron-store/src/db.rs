@@ -1,5 +1,5 @@
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use rusqlite::{params, Connection, OptionalExtension};
 
@@ -161,6 +161,11 @@ impl Database {
 
     fn connect(&self) -> Result<Connection, String> {
         let connection = Connection::open(&self.path).map_err(|error| error.to_string())?;
+        // Pin the wait at this connection instead of relying on rusqlite's own
+        // default, so every operation tolerates a competing writer for 5 s.
+        connection
+            .busy_timeout(Duration::from_secs(5))
+            .map_err(|error| error.to_string())?;
         connection
             .execute_batch("PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;")
             .map_err(|error| error.to_string())?;
@@ -535,6 +540,49 @@ mod tests {
         let listed = database.list_runs(Some("test.plugin")).unwrap();
         assert_eq!(listed.len(), 2);
         assert_eq!(database.interrupt_active().unwrap(), 0);
+    }
+
+    #[test]
+    fn a_write_waits_for_a_competing_writer() {
+        use std::time::{Duration, Instant};
+
+        let temp = tempfile::tempdir().unwrap();
+        let database = Database::open(temp.path().join("heron.db")).unwrap();
+        let holder = database.connect().unwrap();
+        holder.execute_batch("BEGIN IMMEDIATE").unwrap();
+        holder
+            .execute(
+                "INSERT INTO runs (id, plugin_id, plugin_version, revision, revision_kind, dirty, parameters, input_hash, environment, status, validation_status, run_dir, created_at)
+                 VALUES ('holder', 'test.plugin', '0.0.1', 'abc', 'git', 0, '{}', 'hash', '{}', 'queued', 'not_run', 'runs/holder', 0)",
+                [],
+            )
+            .unwrap();
+
+        let hold = Duration::from_millis(250);
+        let (entered_tx, entered_rx) = std::sync::mpsc::channel();
+        let started = Instant::now();
+        let writer = {
+            let database = database.clone();
+            std::thread::spawn(move || {
+                entered_tx.send(()).unwrap();
+                database.insert_run(&run("waited"))
+            })
+        };
+        entered_rx.recv().unwrap();
+        std::thread::sleep(hold);
+        holder.execute_batch("COMMIT").unwrap();
+        let result = writer.join().unwrap();
+        let elapsed = started.elapsed();
+
+        assert!(result.is_ok(), "second writer failed: {result:?}");
+        assert!(
+            elapsed >= hold - Duration::from_millis(50),
+            "second writer did not wait for the lock: {elapsed:?}"
+        );
+        assert_eq!(
+            database.get_run("waited").unwrap().unwrap().status,
+            "queued"
+        );
     }
 
     #[test]
