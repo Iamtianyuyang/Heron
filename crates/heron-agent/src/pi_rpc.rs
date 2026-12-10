@@ -1,4 +1,4 @@
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufReader, Write};
 use std::path::Path;
 use std::process::{ChildStdin, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -138,9 +138,37 @@ fn run_blocking(
     let reader_writer = writer.clone();
     let reader_done = done.clone();
     let reader = thread::spawn(move || {
-        let reader = BufReader::new(stdout);
-        for line in reader.lines() {
-            let Ok(line) = line else {
+        let mut reader = BufReader::new(stdout);
+        loop {
+            let bytes = match crate::read_event_line(&mut reader, crate::EVENT_LINE_LIMIT) {
+                crate::EventLine::Line(line) => line,
+                crate::EventLine::Eof => break,
+                crate::EventLine::Oversized => {
+                    stop_reader(
+                        &reader_state,
+                        &reader_events,
+                        &reader_done,
+                        "事件行超过上限",
+                    );
+                    break;
+                }
+                crate::EventLine::Failed(error) => {
+                    stop_reader(
+                        &reader_state,
+                        &reader_events,
+                        &reader_done,
+                        &format!("读取失败: {error}"),
+                    );
+                    break;
+                }
+            };
+            let Ok(line) = String::from_utf8(bytes) else {
+                stop_reader(
+                    &reader_state,
+                    &reader_events,
+                    &reader_done,
+                    "事件行不是有效的 UTF-8",
+                );
                 break;
             };
             if line.trim().is_empty() {
@@ -285,6 +313,23 @@ fn run_blocking(
         changes: state.changes,
         cleanup_confirmed: true,
     })
+}
+
+/// Stop the RPC reader with one visible notice and settle the session so the
+/// main loop does not wait for a record the reader will never deliver.
+fn stop_reader(
+    state: &Arc<Mutex<RpcState>>,
+    on_event: &EventCallback,
+    done: &AtomicBool,
+    detail: &str,
+) {
+    let notice = crate::event_line_notice("Pi", crate::EVENT_LINE_LIMIT, detail);
+    on_event("notice", &notice);
+    if let Ok(mut state) = state.lock() {
+        state.notices.push(notice.clone());
+        state.failure.get_or_insert(notice);
+    }
+    done.store(true, Ordering::Release);
 }
 
 fn write_command(writer: &Arc<Mutex<ChildStdin>>, value: &serde_json::Value) -> Result<(), String> {
@@ -837,6 +882,113 @@ sys.stderr.buffer.write(b"A" + "中".encode("utf-8") * 200000 + b"STREAM-TAIL-EN
         assert!(tail.len() <= crate::STREAM_TAIL_LIMIT);
         assert!(tail.contains("STREAM-TAIL-END"));
         assert!(!tail.contains('\u{FFFD}'));
+    }
+
+    /// A launcher that ignores the arguments Pi's plan appends, so the
+    /// fixture can be a plain Python script on every platform.
+    fn launcher(temp: &std::path::Path, script: &std::path::Path) -> PathBuf {
+        #[cfg(windows)]
+        {
+            let launcher = temp.join("fake-pi.cmd");
+            std::fs::write(
+                &launcher,
+                format!(
+                    "@echo off\r\n\"{}\" \"{}\"\r\n",
+                    python().display(),
+                    script.display()
+                ),
+            )
+            .unwrap();
+            launcher
+        }
+        #[cfg(not(windows))]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let launcher = temp.join("fake-pi");
+            std::fs::write(
+                &launcher,
+                format!(
+                    "#!/bin/sh\nexec \"{}\" \"{}\"\n",
+                    python().display(),
+                    script.display()
+                ),
+            )
+            .unwrap();
+            let mut permissions = std::fs::metadata(&launcher).unwrap().permissions();
+            permissions.set_mode(0o755);
+            std::fs::set_permissions(&launcher, permissions).unwrap();
+            launcher
+        }
+    }
+
+    #[tokio::test]
+    async fn an_oversized_event_line_ends_the_pi_session_with_a_visible_notice() {
+        // The fixture writes one line past the event-line bound and then a
+        // valid settling event. The reader must stop at the oversized line,
+        // report the limit, and never deliver the following valid line.
+        const FIXTURE: &str = r#"
+import sys
+limit = __LIMIT__
+sys.stdout.buffer.write(b"A" * (limit + 1))
+sys.stdout.buffer.write(b"\n")
+sys.stdout.buffer.write(b'{"type":"agent_settled","aborted":false}\n')
+sys.stdout.buffer.flush()
+"#;
+        let temp = tempfile::tempdir().unwrap();
+        let script = temp.path().join("oversized_event_fixture.py");
+        std::fs::write(
+            &script,
+            FIXTURE.replace("__LIMIT__", &crate::EVENT_LINE_LIMIT.to_string()),
+        )
+        .unwrap();
+        let program = launcher(temp.path(), &script);
+        let (callback, events) = callback();
+        let started = Instant::now();
+        let result = run(
+            SessionRequest {
+                runtime: crate::Runtime::Pi,
+                program,
+                args: Vec::new(),
+                cwd: temp.path().to_path_buf(),
+                prompt: "hello".to_string(),
+                timeout_secs: 30,
+                model: None,
+                reasoning: None,
+                config: Vec::new(),
+                permission: PermissionPolicy::Ask,
+            },
+            callback,
+            Arc::new(AtomicBool::new(false)),
+        )
+        .await;
+        let limit = crate::EVENT_LINE_LIMIT.to_string();
+        let failure = result.unwrap_err();
+        assert!(
+            failure.message.contains(&limit),
+            "the failure must name the line limit: {}",
+            failure.message
+        );
+        assert!(
+            started.elapsed() < Duration::from_secs(30),
+            "the session must end before its timeout"
+        );
+        let notices: Vec<String> = events
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(kind, _)| kind == "notice")
+            .map(|(_, value)| value.clone())
+            .collect();
+        assert!(
+            notices.iter().any(|notice| notice.contains(&limit)),
+            "the session must emit one visible notice naming the limit: {notices:?}"
+        );
+        assert!(
+            !notices
+                .iter()
+                .any(|notice| notice.contains("agent_settled")),
+            "the valid line after the oversized line must not be processed"
+        );
     }
 
     #[test]

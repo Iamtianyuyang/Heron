@@ -620,7 +620,11 @@ fn run_capture_blocking(
     if cleanup_error.is_some() {
         drop(child);
     }
-    let stdout = stdout_handle.and_then(|handle| handle.join().ok());
+    // Keep the three reader outcomes distinct: a completed capture, a
+    // capture that reported an internal error, and a reader thread that
+    // panicked. The last two must fail the catalog instead of surfacing as
+    // an empty model list.
+    let stdout = stdout_handle.map(|handle| handle.join());
     let stderr = stderr_handle
         .and_then(|handle| handle.join().ok())
         .unwrap_or_default();
@@ -647,9 +651,12 @@ fn run_capture_blocking(
     let status = status.expect("timeout returned above");
     if status.success() {
         match stdout {
-            Some(Ok(bytes)) => Ok(String::from_utf8_lossy(&bytes).to_string()),
-            Some(Err(error)) => Err(heron_agent::SessionFailure::confirmed(format!(
+            Some(Ok(Ok(bytes))) => Ok(String::from_utf8_lossy(&bytes).to_string()),
+            Some(Ok(Err(error))) => Err(heron_agent::SessionFailure::confirmed(format!(
                 "读取模型列表失败: {error}"
+            ))),
+            Some(Err(join_error)) => Err(heron_agent::SessionFailure::confirmed(format!(
+                "读取模型列表失败: {join_error:?}"
             ))),
             None => Ok(String::new()),
         }
