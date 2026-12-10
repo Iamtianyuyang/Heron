@@ -83,7 +83,9 @@ validation instead of being repaired.
   A failed write keeps its message in the one-line status and details
   after the list closes; rereading a repaired file clears it and restores write
   readiness. Saving checks for an external change first and rejects writes to a
-  partially readable registry until it is repaired and reloaded.
+  partially readable registry until it is repaired and reloaded. Saving refuses
+  before writing when the serialized registry exceeds 1 MiB, and loading reads at
+  most 1 MiB + 1 byte from a regular file.
 
 `linked`, `stale`, and `missing` are computed on open, not stored. The file stores
   user intent (`draft`/`confirmed`, `muted`) and anchors. Heron never silently
