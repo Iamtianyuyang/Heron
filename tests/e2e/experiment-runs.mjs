@@ -136,6 +136,7 @@ export default async function run({ page, setViewport, shot }) {
     return row && !row.textContent?.includes("运行中");
   }, failId, { timeout: 120000 });
   await rows.filter({ hasText: failId }).click();
+  await page.waitForFunction((id) => (document.querySelector(".exp-run-detail")?.innerText ?? "").includes(id), failId, { timeout: 30000 });
   const runDir = (await detail.locator(".exp-path").innerText()).trim();
   rmSync(path.join(runDir, "stdout.log"), { force: true });
   const countBefore = await rows.count();
