@@ -27,7 +27,7 @@ Turn plugin source into symbols that the desktop shell can browse, and resolve t
 4. For each function, the first docstring expression is parsed for lines beginning with `Theory:` and `Validation:`. Multiple references are comma-separated. At most 32 references per symbol are resolved; the surplus is reported once per symbol.
 5. A theory reference is split into path and optional `#anchor`. The file is canonicalized, must stay inside the plugin root (link targets included), must be a regular file, and is read with a 2 MiB byte cap. An anchor must match a heading slug or the literal anchor. Reads and slug sets are memoized by canonical path for one `index_plugin` call.
 6. A validation reference is split into path and optional `::function`. The test file is resolved canonically, must stay inside the plugin root (link targets included), must be a regular file, and is read with a 2 MiB byte cap. When a function is named, it must appear as a function definition in that file. Reads and parsed function-name sets are memoized by canonical path.
-7. `commands::plugins::symbols` caches the result by plugin root plus revision. A clean Git tree uses the commit id; a dirty tree uses the content hash, so an uncommitted edit produces a fresh index. `stable_id` is `plugin_id::relative_path::qualified_name::revision`.
+7. `commands::plugins::symbols` caches the result by plugin root plus revision. A clean Git tree uses the commit id; a dirty tree uses the content hash, so an uncommitted edit produces a fresh index. The content hash walks the plugin with the same 64 directory-level and 8,192 discovered-file bounds and skips files it cannot resolve or read; the indexer reports those files as diagnostics. `stable_id` is `plugin_id::relative_path::qualified_name::revision`.
 
 ## State and contracts
 
@@ -37,6 +37,7 @@ Turn plugin source into symbols that the desktop shell can browse, and resolve t
 - A link is `linked` or `unlinked` with a reason. Unsafe paths, missing files, non-regular files, and missing anchors or test functions produce `unlinked`; they do not fail the whole plugin.
 - `stable_id` changes when the plugin ID, source path, qualified name, or revision changes. A moved function keeps its line-based display range but not its identity.
 - The symbol cache is in-process. It is keyed by root plus revision when clean and root plus content hash when dirty; a poisoned mutex is recovered rather than failing the command.
+- The content hash that keys a dirty tree is computed by `heron_store::content_hash`, which bounds its walk to 64 directory levels and 8,192 discovered files, skips unreadable files, and hashes the readable set deterministically.
 - Default bounds are 2 MiB per source or reference file, 8,192 discovered files, 64 MiB of total source per index, 32 references per symbol, 64 directory levels, 1,024 AST levels, and 4,000,000 AST nodes. Values live in `Limits` in `walk.rs`.
 - C-family indexing recognizes function definitions in `.c`, `.h`, `.cpp`, `.cc`, `.cxx`, `.hpp`, `.cu`, and `.cuh` files using C or C++ grammar. CUDA uses the C++ grammar approximation.
 
@@ -49,5 +50,11 @@ Turn plugin source into symbols that the desktop shell can browse, and resolve t
 
 ## Verification
 
-- `cargo test -p heron-index` covers heading slugs, linked symbols, missing anchors and tests, excluded test directories, class methods, C-family parsing, confined reference resolution, the 2 MiB reference limit, per-file skip diagnostics, file-count/total-byte/depth/AST bounds, reference caps and memoization, non-UTF-8 names, deduplication, directory-link confinement, and FIFO reads under a bounded wait on Unix.
-- `cargo test -p heron-desktop` covers command-facing symbol summaries and stable IDs, diagnostics, bounded reads that reject growth after open, dirty-cache refresh, poisoned-cache recovery, and link confinement through a directory junction.
+- `cargo test -p heron-index` covers heading slugs, linked symbols, missing anchors and tests, excluded test directories, class methods, C-family parsing, confined reference resolution, the 2 MiB reference limit, per-file skip diagnostics, file-count/total-byte/depth/AST bounds, reference caps and memoization, percent-encoded names, deduplication, directory-link confinement, and FIFO reads under a bounded wait on Unix.
+- `cargo test -p heron-store` covers the command-layer content hash: the 64-level directory bound returns a bounded error instead of overflowing a small thread stack, and an unreadable file does not change the hash of the readable set.
+- `cargo test -p heron-desktop` covers command-facing symbol summaries and stable IDs, diagnostics, bounded reads that reject growth after open, dirty-cache refresh, poisoned-cache recovery, link confinement through a directory junction, the depth bound before indexing, and symbols surviving an unreadable source file.
+
+## Related
+
+- [Plugins](plugins.md)
+- [Plugin protocol](../plugin-spec.md)

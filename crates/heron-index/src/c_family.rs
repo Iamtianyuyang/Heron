@@ -265,6 +265,22 @@ mod tests {
     }
 
     #[test]
+    fn errors_when_total_source_bytes_exceed_the_limit() {
+        let temp = tempfile::tempdir().unwrap();
+        std::fs::write(temp.path().join("one.c"), "int one(void) {}\n").unwrap();
+        std::fs::write(temp.path().join("two.c"), "int two(void) {}\n").unwrap();
+        let limits = Limits {
+            max_total_source_bytes: 20,
+            ..Limits::default()
+        };
+        let error = index_c_family_with(temp.path(), limits).unwrap_err();
+        assert!(
+            error.contains("20 bytes total source limit"),
+            "unexpected error: {error}"
+        );
+    }
+
+    #[test]
     fn skips_an_undecodable_source_file() {
         let temp = tempfile::tempdir().unwrap();
         std::fs::write(temp.path().join("bad.c"), [0xFF_u8, 0xFE, 0x00]).unwrap();

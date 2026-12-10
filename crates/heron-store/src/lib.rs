@@ -154,12 +154,37 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
     format!("{:x}", hasher.finalize())
 }
 
+/// Hash the readable files under `plugin_root`.
+///
+/// The walk is bounded to 64 directory levels and 8,192 discovered files so
+/// an untrusted plugin tree cannot exhaust the thread stack. Files that
+/// cannot be resolved or read are excluded from the hash instead of failing
+/// the whole plugin; the indexer reports them as per-file diagnostics.
 pub fn content_hash(plugin_root: &Path) -> Result<String, String> {
+    content_hash_with(plugin_root, Limits::default())
+}
+
+#[derive(Debug, Clone, Copy)]
+struct Limits {
+    max_directory_depth: usize,
+    max_discovered_files: usize,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Self {
+            max_directory_depth: 64,
+            max_discovered_files: 8_192,
+        }
+    }
+}
+
+fn content_hash_with(plugin_root: &Path, limits: Limits) -> Result<String, String> {
     let root = plugin_root
         .canonicalize()
         .map_err(|error| error.to_string())?;
     let mut files = Vec::new();
-    collect_files(&root, &root, &mut files)?;
+    collect_files(&root, &limits, &mut files)?;
     files.sort();
     let mut hasher = Sha256::new();
     for file in files {
@@ -168,43 +193,85 @@ pub fn content_hash(plugin_root: &Path) -> Result<String, String> {
             .map_err(|error| error.to_string())?
             .to_string_lossy()
             .replace('\\', "/");
-        hasher.update(relative.as_bytes());
-        hasher.update([0]);
-        let mut handle = fs::File::open(&file).map_err(|error| error.to_string())?;
+        // Hash each file into a clone so a read error can drop the file
+        // without leaving partial bytes in the plugin hash. A file that
+        // cannot be read cannot contribute symbols; the indexer reports it.
+        let mut candidate = hasher.clone();
+        candidate.update(relative.as_bytes());
+        candidate.update([0]);
+        let Ok(mut handle) = fs::File::open(&file) else {
+            continue;
+        };
         let mut buffer = [0_u8; 64 * 1024];
+        let mut readable = true;
         loop {
-            let read = handle
-                .read(&mut buffer)
-                .map_err(|error| error.to_string())?;
-            if read == 0 {
-                break;
+            match handle.read(&mut buffer) {
+                Ok(0) => break,
+                Ok(read) => candidate.update(&buffer[..read]),
+                Err(_) => {
+                    readable = false;
+                    break;
+                }
             }
-            hasher.update(&buffer[..read]);
+        }
+        if readable {
+            hasher = candidate;
         }
     }
     Ok(format!("{:x}", hasher.finalize()))
 }
 
-fn collect_files(root: &Path, directory: &Path, files: &mut Vec<PathBuf>) -> Result<(), String> {
-    for entry in fs::read_dir(directory).map_err(|error| error.to_string())? {
-        let entry = entry.map_err(|error| error.to_string())?;
-        let path = entry.path();
-        let file_type = entry.file_type().map_err(|error| error.to_string())?;
-        if file_type.is_dir() {
-            let name = entry.file_name().to_string_lossy().to_string();
-            if !EXCLUDED_DIRS.contains(&name.as_str()) {
-                collect_files(root, &path, files)?;
-            }
-        } else if file_type.is_file() {
-            // The project lock is runtime state, not project content: it
-            // changes every session, and on Windows its mandatory byte-range
-            // lock makes it unreadable while the project is open.
-            if entry.file_name().to_str() == Some(".heron.lock") {
-                continue;
-            }
-            let canonical = path.canonicalize().map_err(|error| error.to_string())?;
-            if canonical.starts_with(root) {
-                files.push(canonical);
+fn collect_files(root: &Path, limits: &Limits, files: &mut Vec<PathBuf>) -> Result<(), String> {
+    let mut stack = vec![(root.to_path_buf(), 0_usize)];
+    let mut discovered = 0_usize;
+    while let Some((directory, depth)) = stack.pop() {
+        let entries = fs::read_dir(&directory)
+            .map_err(|error| format!("cannot read `{}`: {error}", directory.display()))?;
+        for entry in entries {
+            let entry = entry.map_err(|error| {
+                format!("cannot read an entry of `{}`: {error}", directory.display())
+            })?;
+            let path = entry.path();
+            let file_type = entry
+                .file_type()
+                .map_err(|error| format!("cannot inspect `{}`: {error}", path.display()))?;
+            if file_type.is_dir() {
+                let name = entry.file_name().to_string_lossy().to_string();
+                if EXCLUDED_DIRS.contains(&name.as_str()) {
+                    continue;
+                }
+                if depth + 1 > limits.max_directory_depth {
+                    return Err(format!(
+                        "plugin `{}` exceeds the {} directory depth limit",
+                        root.display(),
+                        limits.max_directory_depth
+                    ));
+                }
+                stack.push((path, depth + 1));
+            } else if file_type.is_file() {
+                // The project lock is runtime state, not project content: it
+                // changes every session, and on Windows its mandatory byte-range
+                // lock makes it unreadable while the project is open.
+                if entry.file_name().to_str() == Some(".heron.lock") {
+                    continue;
+                }
+                discovered += 1;
+                if discovered > limits.max_discovered_files {
+                    return Err(format!(
+                        "plugin `{}` exceeds the {} discovered-file limit",
+                        root.display(),
+                        limits.max_discovered_files
+                    ));
+                }
+                // A file that cannot be resolved (deleted, locked, or a
+                // dangling link) cannot be read either; skip it so the hash
+                // covers the readable set instead of failing the whole plugin.
+                let Ok(canonical) = path.canonicalize() else {
+                    continue;
+                };
+                if canonical.starts_with(root) {
+                    files.push(canonical);
+                }
             }
         }
     }
@@ -439,5 +506,104 @@ mod tests {
         git(temp.path(), &["init", "-q", "--bare", "bare.git"]);
         assert!(project_git_state(&temp.path().join("bare.git")).is_none());
         assert!(project_git_state(&temp.path().join("missing")).is_none());
+    }
+
+    #[test]
+    fn bounds_the_directory_depth_before_hashing() {
+        let temp = tempfile::tempdir().unwrap();
+        let mut directory = temp.path().to_path_buf();
+        for _ in 0..10 {
+            directory = directory.join("d");
+            fs::create_dir(&directory).unwrap();
+        }
+
+        let error = content_hash_with(
+            temp.path(),
+            Limits {
+                max_directory_depth: 4,
+                ..Limits::default()
+            },
+        )
+        .unwrap_err();
+        assert!(error.contains("4 directory depth limit"), "{error}");
+    }
+
+    #[test]
+    fn walks_a_deep_tree_without_recursing_on_the_thread_stack() {
+        // Recursion over this tree overflows a small stack and aborts the
+        // test process; the bounded worklist instead returns the depth error.
+        const DEPTH: usize = 1_500;
+        let temp = tempfile::tempdir().unwrap();
+        let mut directory = temp.path().to_path_buf();
+        let mut created = Vec::with_capacity(DEPTH);
+        for _ in 0..DEPTH {
+            directory = directory.join("d");
+            fs::create_dir(&directory).unwrap();
+            created.push(directory.clone());
+        }
+
+        let root = temp.path().to_path_buf();
+        let result = std::thread::Builder::new()
+            .stack_size(128 * 1024)
+            .spawn(move || content_hash(&root))
+            .unwrap()
+            .join();
+
+        for path in created.iter().rev() {
+            fs::remove_dir(path).unwrap();
+        }
+
+        let error = result
+            .expect("the directory walk must not overflow its thread stack")
+            .unwrap_err();
+        assert!(error.contains("64 directory depth limit"), "{error}");
+    }
+
+    #[test]
+    fn hashes_the_readable_files_when_one_file_cannot_be_read() {
+        let temp = tempfile::tempdir().unwrap();
+        fs::write(temp.path().join("readable.py"), "print('hi')\n").unwrap();
+        let unreadable = temp.path().join("secret.py");
+        fs::write(&unreadable, "print('secret')\n").unwrap();
+
+        #[cfg(windows)]
+        let lock = {
+            use std::os::windows::fs::OpenOptionsExt;
+            let lock = fs::OpenOptions::new()
+                .read(true)
+                .share_mode(0)
+                .open(&unreadable)
+                .unwrap();
+            assert!(
+                fs::File::open(&unreadable).is_err(),
+                "the exclusive handle must block reads of the fixture"
+            );
+            lock
+        };
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&unreadable, fs::Permissions::from_mode(0o000)).unwrap();
+            assert!(
+                fs::File::open(&unreadable).is_err(),
+                "the fixture must make the file unreadable"
+            );
+        }
+
+        let with_unreadable = content_hash(temp.path()).unwrap();
+
+        #[cfg(windows)]
+        drop(lock);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&unreadable, fs::Permissions::from_mode(0o600)).unwrap();
+        }
+        fs::remove_file(&unreadable).unwrap();
+        let without = content_hash(temp.path()).unwrap();
+        assert_eq!(
+            with_unreadable, without,
+            "a file that cannot be read must not change the hash"
+        );
     }
 }

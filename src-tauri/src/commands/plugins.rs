@@ -698,4 +698,80 @@ runner:
         let detail = detail(root, "test.demo").unwrap();
         assert_eq!(detail.theory.len(), PLUGIN_SOURCE_LIMIT as usize);
     }
+
+    #[test]
+    fn rejects_a_plugin_tree_deeper_than_the_directory_limit() {
+        let temp = tempfile::tempdir().unwrap();
+        write_plugin(temp.path());
+        let root = temp.path();
+        let mut directory = root.join("demo/src");
+        for _ in 0..70 {
+            directory = directory.join("d");
+        }
+        std::fs::create_dir_all(&directory).unwrap();
+
+        // The content hash runs before the indexer, so its walk must return
+        // the bounded error instead of recursing into the deep tree.
+        let error = symbols(root, "test.demo").unwrap_err();
+        assert!(error.contains("directory depth limit"), "{error}");
+    }
+
+    #[test]
+    fn returns_the_readable_symbols_when_one_source_cannot_be_read() {
+        let temp = tempfile::tempdir().unwrap();
+        write_plugin(temp.path());
+        let root = temp.path();
+        let unreadable = root.join("demo/src/runner.py");
+
+        #[cfg(windows)]
+        let lock = {
+            use std::os::windows::fs::OpenOptionsExt;
+            let lock = std::fs::OpenOptions::new()
+                .read(true)
+                .share_mode(0)
+                .open(&unreadable)
+                .unwrap();
+            assert!(
+                std::fs::File::open(&unreadable).is_err(),
+                "the exclusive handle must block reads of the fixture"
+            );
+            lock
+        };
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&unreadable, std::fs::Permissions::from_mode(0o000)).unwrap();
+            assert!(
+                std::fs::File::open(&unreadable).is_err(),
+                "the fixture must make the file unreadable"
+            );
+        }
+
+        let index = symbols(root, "test.demo").unwrap();
+
+        #[cfg(windows)]
+        drop(lock);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&unreadable, std::fs::Permissions::from_mode(0o600)).unwrap();
+        }
+
+        assert!(
+            index
+                .symbols
+                .iter()
+                .any(|symbol| symbol.qualified_name == "solve"),
+            "readable symbols must survive an unreadable file: {:?}",
+            index.symbols
+        );
+        assert!(
+            index
+                .diagnostics
+                .iter()
+                .any(|diagnostic| diagnostic.path == "src/runner.py"),
+            "the unreadable file must be reported: {:?}",
+            index.diagnostics
+        );
+    }
 }

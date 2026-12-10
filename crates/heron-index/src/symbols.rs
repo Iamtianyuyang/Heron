@@ -1065,6 +1065,9 @@ mod tests {
             "def second():\n    pass\n",
         )
         .unwrap();
+        // A literal `%FE` name must stay distinct from byte 0xFE, so `%` is
+        // encoded as `%25` in reported paths.
+        fs::write(root.join("name%FE.py"), "def third():\n    pass\n").unwrap();
         let result = index_plugin(root).unwrap();
         let mut paths: Vec<&str> = result
             .symbols
@@ -1072,6 +1075,6 @@ mod tests {
             .map(|symbol| symbol.relative_path.as_str())
             .collect();
         paths.sort_unstable();
-        assert_eq!(paths, vec!["name%FE.py", "name%FF.py"]);
+        assert_eq!(paths, vec!["name%25FE.py", "name%FE.py", "name%FF.py"]);
     }
 }
