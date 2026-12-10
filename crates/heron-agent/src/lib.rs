@@ -1117,6 +1117,29 @@ mod tests {
         PathBuf::from(String::from_utf8(output.stdout).unwrap().trim())
     }
 
+    /// Write an ACP adapter that emits one line over the event limit and then
+    /// stays alive, so a bounded transport must fail instead of waiting for
+    /// its session timeout.
+    fn oversized_adapter_script(dir: &Path) -> PathBuf {
+        let script = dir.join("noisy_adapter.py");
+        std::fs::write(
+            &script,
+            format!(
+                r#"
+import sys
+import time
+
+sys.stdout.buffer.write(b"A" * ({limit} + 1))
+sys.stdout.buffer.flush()
+time.sleep(60)
+"#,
+                limit = EVENT_LINE_LIMIT
+            ),
+        )
+        .unwrap();
+        script
+    }
+
     struct CountingReader {
         inner: std::io::Cursor<Vec<u8>>,
         consumed: usize,
@@ -1907,22 +1930,7 @@ runpy.run_path(sys.argv[0], run_name="__main__")
     #[tokio::test]
     async fn oversized_adapter_line_ends_the_acp_session_with_the_limit() {
         let temp = tempfile::tempdir().unwrap();
-        let script = temp.path().join("noisy_adapter.py");
-        std::fs::write(
-            &script,
-            format!(
-                r#"
-import sys
-import time
-
-sys.stdout.buffer.write(b"A" * ({limit} + 1))
-sys.stdout.buffer.flush()
-time.sleep(60)
-"#,
-                limit = EVENT_LINE_LIMIT
-            ),
-        )
-        .unwrap();
+        let script = oversized_adapter_script(temp.path());
         let started = std::time::Instant::now();
         let result = run_prompt(
             AcpRequest {
@@ -1951,6 +1959,45 @@ time.sleep(60)
         assert!(
             started.elapsed() < Duration::from_secs(10),
             "the session must end promptly instead of waiting for its timeout: {:?}",
+            started.elapsed()
+        );
+        assert!(failure.cleanup_confirmed, "{}", failure.message);
+    }
+
+    #[tokio::test]
+    async fn oversized_adapter_line_ends_the_catalog_probe_with_the_limit() {
+        let temp = tempfile::tempdir().unwrap();
+        let script = oversized_adapter_script(temp.path());
+        let started = std::time::Instant::now();
+        let result = list_catalog(
+            AcpRequest {
+                program: python(),
+                args: vec![script.display().to_string()],
+                cwd: temp.path().to_path_buf(),
+                prompt: String::new(),
+                timeout_secs: 20,
+                model: None,
+                reasoning: None,
+                config: Vec::new(),
+                permission: PermissionPolicy::Ask,
+            },
+            Arc::new(AtomicBool::new(false)),
+        )
+        .await;
+        let failure = result.unwrap_err();
+        assert!(
+            failure.message.contains("ACP 模型列表失败"),
+            "the catalog probe must keep its own failure prefix: {}",
+            failure.message
+        );
+        assert!(
+            failure.message.contains(&EVENT_LINE_LIMIT.to_string()),
+            "the failure must name the {EVENT_LINE_LIMIT}-byte line limit: {}",
+            failure.message
+        );
+        assert!(
+            started.elapsed() < Duration::from_secs(10),
+            "the probe must end promptly instead of waiting for its timeout: {:?}",
             started.elapsed()
         );
         assert!(failure.cleanup_confirmed, "{}", failure.message);
