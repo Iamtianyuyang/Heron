@@ -23,7 +23,7 @@ Discover on-disk plugins, validate their manifests and required files, and expos
 1. `default_paths` chooses the plugins root: `plugins/` in a debug build, `<application data>/plugins/` in a release build, or the path in `HERON_PLUGINS_DIR`. `AppState::new` creates the directory.
 2. [`discover_plugins`](../../crates/heron-domain/src/discovery.rs) canonicalizes the root, scans immediate child directories containing `plugin.yaml`, validates each manifest and its required relative files, rejects paths outside the root, and groups results by plugin ID.
 3. A duplicate ID is reported as an error and none of the duplicates are listed. Bad manifests become per-plugin errors while valid plugins remain available.
-4. `list_plugins` merges discovery errors with summaries. `get_plugin` returns theory, assumptions, parameter views, and validation test paths that are missing from disk.
+4. `list_plugins` merges discovery errors with summaries. `get_plugin` returns theory, assumptions, parameter views, and validation test paths that are missing from disk. It reads the theory through a confined path and rejects a theory file over 2 MiB.
 5. `get_plugin_symbols` delegates to the indexer and attaches the current plugin revision. `read_plugin_source` returns a text file range after a confined-path check, a text-extension check, and the 2 MiB source limit.
 
 ## State and contracts
@@ -39,7 +39,7 @@ Discover on-disk plugins, validate their manifests and required files, and expos
 
 - An unreadable root fails the list command. An unreadable or invalid plugin becomes an entry in `errors`; other plugins still load.
 - A missing required file, unsafe relative path, duplicate ID, or path escaping the root is rejected during discovery.
-- A missing theory file makes `get_plugin` fail; missing validation test files are returned in `missing_paths` rather than making discovery fail.
+- A missing, escaping, or oversized theory file makes `get_plugin` fail; missing validation test files are returned in `missing_paths` rather than making discovery fail.
 - Source reads reject escapes, unsupported file types, reversed ranges, and files over 2 MiB.
 
 ## Verification
