@@ -1,3 +1,5 @@
+use std::cmp::Ordering;
+use std::collections::BinaryHeap;
 use std::fs;
 use std::io::Write;
 use std::path::{Component, Path, PathBuf};
@@ -219,12 +221,12 @@ pub fn recent(state: &AppState) -> Vec<RecentProjectView> {
         .collect()
 }
 
-pub fn tree(state: &AppState) -> Result<ProjectTree, String> {
-    let root = require_root(state)?;
+pub fn tree_at(root: &Path) -> ProjectTree {
+    let root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
     let mut entries = Vec::new();
     let mut truncated = false;
-    walk(&root, &root, 0, &mut entries, &mut truncated);
-    Ok(ProjectTree { entries, truncated })
+    walk(&root, &mut entries, &mut truncated);
+    ProjectTree { entries, truncated }
 }
 
 const MAX_SEARCH_LINE: usize = 300;
@@ -274,6 +276,12 @@ pub fn write_export(destination: &Path, contents: &str) -> Result<(), String> {
 
 /// Case-insensitive text search over project text files, capped by file count
 /// and hit count so a large checkout cannot stall the caller.
+///
+/// Directories are streamed one at a time: files are inspected as they are
+/// enumerated and subdirectories are queued, so a wide directory is never
+/// materialized. Every inspected text file counts against the scan budget
+/// before its bytes are read or decoded. Entries are canonicalized and must
+/// stay inside the project root before they are read or descended into.
 pub fn search_root(
     root: &Path,
     query: &str,
@@ -287,9 +295,13 @@ pub fn search_root(
         return Err("搜索词过长".to_string());
     }
     let limit = limit.unwrap_or(60).clamp(1, 200);
+    let root = match root.canonicalize() {
+        Ok(root) => root,
+        Err(_) => return Ok(Vec::new()),
+    };
     let mut hits = Vec::new();
     let mut scanned = 0usize;
-    let mut stack = vec![(root.to_path_buf(), 0usize)];
+    let mut stack = vec![(root.clone(), 0usize)];
     while let Some((dir, depth)) = stack.pop() {
         if hits.len() >= limit || scanned >= MAX_SEARCH_FILES {
             break;
@@ -297,12 +309,13 @@ pub fn search_root(
         let Ok(read) = fs::read_dir(&dir) else {
             continue;
         };
-        let mut children: Vec<_> = read.filter_map(|entry| entry.ok()).collect();
-        children.sort_by_key(|entry| entry.file_name());
-        for entry in children {
+        for entry in read {
             if hits.len() >= limit || scanned >= MAX_SEARCH_FILES {
-                break;
+                return Ok(hits);
             }
+            let Ok(entry) = entry else {
+                continue;
+            };
             let name = entry.file_name().to_string_lossy().to_string();
             if name.starts_with('.') {
                 continue;
@@ -318,7 +331,13 @@ pub fn search_root(
                 if depth >= MAX_DEPTH || SKIP_DIRS.contains(&name.as_str()) {
                     continue;
                 }
-                stack.push((path, depth + 1));
+                // Check containment before descending, in case the directory
+                // was replaced by a link after it was enumerated.
+                if let Ok(canonical) = path.canonicalize() {
+                    if canonical.starts_with(&root) {
+                        stack.push((canonical, depth + 1));
+                    }
+                }
                 continue;
             }
             if !kind.is_file() {
@@ -332,24 +351,33 @@ pub fn search_root(
             if !TEXT_EXTENSIONS.contains(&extension.as_str()) {
                 continue;
             }
-            let Ok(metadata) = entry.metadata() else {
-                continue;
-            };
-            if metadata.len() > MAX_FILE_BYTES {
-                continue;
-            }
-            let relative_path = relative(root, &path);
+            let relative_path = relative(&root, &path);
             // Registry metadata repeats theory text and is not search content.
             if relative_path == "theory/links.yaml" {
                 continue;
             }
-            let Ok(bytes) = fs::read(&path) else {
+            // Every inspected text file uses the budget, including files whose
+            // bytes turn out not to be UTF-8.
+            if scanned >= MAX_SEARCH_FILES {
+                return Ok(hits);
+            }
+            scanned += 1;
+            let canonical = match path.canonicalize() {
+                Ok(canonical) if canonical.starts_with(&root) => canonical,
+                _ => continue,
+            };
+            let Ok(metadata) = fs::metadata(&canonical) else {
+                continue;
+            };
+            if !metadata.is_file() || metadata.len() > MAX_FILE_BYTES {
+                continue;
+            }
+            let Ok(bytes) = fs::read(&canonical) else {
                 continue;
             };
             let Ok(content) = String::from_utf8(bytes) else {
                 continue;
             };
-            scanned += 1;
             for (index, line) in content.lines().enumerate() {
                 if !line.to_lowercase().contains(&needle) {
                     continue;
@@ -597,32 +625,131 @@ fn contains_source_file(dir: &Path, depth: usize) -> bool {
     false
 }
 
-fn walk(
-    root: &Path,
-    dir: &Path,
-    depth: usize,
-    entries: &mut Vec<ProjectEntry>,
-    truncated: &mut bool,
-) {
+/// A listable child retained while a directory is enumerated.
+///
+/// Ordering is the tree's display order: directories first, then a
+/// case-insensitive name compare with the original name as a case-sensitive
+/// tiebreaker, so sibling order never depends on the order the filesystem
+/// returns entries in.
+struct TreeChild {
+    path: PathBuf,
+    name: String,
+    is_dir: bool,
+}
+
+impl Ord for TreeChild {
+    fn cmp(&self, other: &Self) -> Ordering {
+        child_order(self.is_dir, &self.name, other)
+    }
+}
+
+impl PartialOrd for TreeChild {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl PartialEq for TreeChild {
+    fn eq(&self, other: &Self) -> bool {
+        self.cmp(other) == Ordering::Equal
+    }
+}
+
+impl Eq for TreeChild {}
+
+fn compare_names(left: &str, right: &str) -> Ordering {
+    left.chars()
+        .flat_map(char::to_lowercase)
+        .cmp(right.chars().flat_map(char::to_lowercase))
+        .then_with(|| left.cmp(right))
+}
+
+/// Display order of a candidate described by its kind and name against a
+/// retained child.
+fn child_order(is_dir: bool, name: &str, other: &TreeChild) -> Ordering {
+    match (is_dir, other.is_dir) {
+        (true, false) => Ordering::Less,
+        (false, true) => Ordering::Greater,
+        _ => compare_names(name, &other.name),
+    }
+}
+
+/// Enumerate one directory and keep only the first `budget` listable children
+/// in display order, so a wide directory never becomes a wide allocation.
+///
+/// The whole directory is scanned (the filesystem cannot enumerate in name
+/// order), but the max-heap holds at most `budget` candidates and the rest are
+/// compared by name and discarded before any path resolution. A candidate that
+/// would be retained is canonicalized before it is listed or descended into, so
+/// a link that resolves outside the project root is skipped. A directory that
+/// cannot be read is reported through `truncated` because its contents are
+/// missing from the result.
+fn select_children(root: &Path, dir: &Path, budget: usize, truncated: &mut bool) -> Vec<TreeChild> {
+    if budget == 0 {
+        return Vec::new();
+    }
     let Ok(read) = fs::read_dir(dir) else {
-        return;
+        *truncated = true;
+        return Vec::new();
     };
-    let mut children: Vec<_> = read.filter_map(|entry| entry.ok()).collect();
-    children.sort_by(|left, right| {
-        let left_dir = left.file_type().map(|kind| kind.is_dir()).unwrap_or(false);
-        let right_dir = right.file_type().map(|kind| kind.is_dir()).unwrap_or(false);
-        right_dir.cmp(&left_dir).then_with(|| {
-            left.file_name()
-                .to_string_lossy()
-                .to_lowercase()
-                .cmp(&right.file_name().to_string_lossy().to_lowercase())
-        })
-    });
-    for entry in children {
-        if entries.len() >= MAX_ENTRIES {
+    let mut selected: BinaryHeap<TreeChild> = BinaryHeap::new();
+    for entry in read {
+        let Ok(entry) = entry else {
             *truncated = true;
-            return;
+            continue;
+        };
+        let name = entry.file_name().to_string_lossy().to_string();
+        if name.starts_with('.') {
+            continue;
         }
+        let Ok(kind) = entry.file_type() else {
+            *truncated = true;
+            continue;
+        };
+        if kind.is_symlink() {
+            continue;
+        }
+        let is_dir = kind.is_dir();
+        if !is_dir && !kind.is_file() {
+            continue;
+        }
+        if is_dir && SKIP_DIRS.contains(&name.as_str()) {
+            continue;
+        }
+        let retained = selected.len() < budget
+            || selected
+                .peek()
+                .is_some_and(|last| child_order(is_dir, &name, last).is_lt());
+        if !retained {
+            *truncated = true;
+            continue;
+        }
+        let path = match entry.path().canonicalize() {
+            Ok(path) if path.starts_with(root) => path,
+            Ok(_) => continue, // resolves outside the project root
+            Err(_) => {
+                *truncated = true;
+                continue;
+            }
+        };
+        let child = TreeChild { path, name, is_dir };
+        if selected.len() < budget {
+            selected.push(child);
+        } else {
+            selected.pop();
+            selected.push(child);
+            *truncated = true;
+        }
+    }
+    selected.into_sorted_vec()
+}
+
+/// Whether the tree would list anything inside `dir`. A directory at the depth
+/// limit or after the entry budget is reported as truncation only when it
+/// actually hides listable entries. `None` means the directory is unreadable.
+fn has_visible_child(dir: &Path) -> Option<bool> {
+    let read = fs::read_dir(dir).ok()?;
+    for entry in read.flatten() {
         let name = entry.file_name().to_string_lossy().to_string();
         if name.starts_with('.') {
             continue;
@@ -633,26 +760,64 @@ fn walk(
         if kind.is_symlink() {
             continue;
         }
-        let path = entry.path();
-        if kind.is_dir() {
-            if SKIP_DIRS.contains(&name.as_str()) {
-                continue;
-            }
+        if kind.is_dir() && SKIP_DIRS.contains(&name.as_str()) {
+            continue;
+        }
+        if kind.is_dir() || kind.is_file() {
+            return Some(true);
+        }
+    }
+    Some(false)
+}
+
+fn walk(root: &Path, entries: &mut Vec<ProjectEntry>, truncated: &mut bool) {
+    struct Frame {
+        depth: usize,
+        children: std::vec::IntoIter<TreeChild>,
+    }
+    let mut stack = vec![Frame {
+        depth: 0,
+        children: select_children(root, root, MAX_ENTRIES, truncated).into_iter(),
+    }];
+    while let Some(frame) = stack.last_mut() {
+        let Some(child) = frame.children.next() else {
+            stack.pop();
+            continue;
+        };
+        if entries.len() >= MAX_ENTRIES {
+            // A listable sibling is dropped because the budget is full.
+            *truncated = true;
+            return;
+        }
+        let depth = frame.depth;
+        if child.is_dir {
             entries.push(ProjectEntry {
-                path: relative(root, &path),
+                path: relative(root, &child.path),
                 kind: "dir".to_string(),
                 size: None,
             });
-            if depth + 1 >= MAX_DEPTH {
-                *truncated = true;
+            if depth + 1 >= MAX_DEPTH || entries.len() >= MAX_ENTRIES {
+                // Children are not walked, so report truncation only when the
+                // directory actually contains something the tree would list.
+                if !matches!(has_visible_child(&child.path), Some(false)) {
+                    *truncated = true;
+                }
             } else {
-                walk(root, &path, depth + 1, entries, truncated);
+                let children =
+                    select_children(root, &child.path, MAX_ENTRIES - entries.len(), truncated);
+                stack.push(Frame {
+                    depth: depth + 1,
+                    children: children.into_iter(),
+                });
             }
-        } else if kind.is_file() {
+        } else {
+            let size = fs::symlink_metadata(&child.path)
+                .ok()
+                .map(|meta| meta.len() as f64);
             entries.push(ProjectEntry {
-                path: relative(root, &path),
+                path: relative(root, &child.path),
                 kind: "file".to_string(),
-                size: entry.metadata().ok().map(|meta| meta.len() as f64),
+                size,
             });
         }
     }
@@ -721,6 +886,13 @@ mod tests {
 
     fn open_state(data: &Path) -> AppState {
         AppState::new(data.join(".data"), data.join(".plugins"), None).unwrap()
+    }
+
+    fn tree(state: &AppState) -> Result<ProjectTree, String> {
+        let root = state
+            .project_root()
+            .ok_or_else(|| "请先打开一个项目".to_string())?;
+        Ok(tree_at(&root))
     }
 
     fn canonical_text(root: &Path) -> String {
@@ -1078,6 +1250,229 @@ mod tests {
         fs::create_dir_all(temp.path().join("taken")).unwrap();
         assert!(create_at(&state, temp.path(), "taken").is_err());
         assert!(create_at(&state, &temp.path().join("missing"), "x").is_err());
+    }
+
+    fn wide_project(count: usize) -> (tempfile::TempDir, AppState) {
+        let temp = tempfile::tempdir().unwrap();
+        fs::write(
+            temp.path().join("project.yaml"),
+            "schema_version: \"0.1\"\nname: Wide\n",
+        )
+        .unwrap();
+        for index in 0..count {
+            fs::write(temp.path().join(format!("f{index:05}.py")), "x").unwrap();
+        }
+        let state = open_state(temp.path());
+        open_at(&state, temp.path()).unwrap();
+        (temp, state)
+    }
+
+    fn tree_paths(tree: &ProjectTree) -> Vec<String> {
+        tree.entries
+            .iter()
+            .map(|entry| entry.path.clone())
+            .collect()
+    }
+
+    // The walk must stop enumerating once the entry budget is full, so a wide
+    // directory costs the budget, not the directory. The first entries in
+    // case-insensitive order are the ones kept.
+    #[test]
+    fn stops_the_tree_at_the_entry_budget_while_enumerating() {
+        let (_temp, state) = wide_project(5000);
+        let first = tree(&state).unwrap();
+        assert_eq!(first.entries.len(), MAX_ENTRIES);
+        assert!(first.truncated);
+        assert_eq!(first.entries[0].path, "f00000.py");
+        assert_eq!(first.entries[MAX_ENTRIES - 1].path, "f03999.py");
+
+        let (_temp, state) = wide_project(MAX_ENTRIES + 1);
+        let second = tree(&state).unwrap();
+        assert_eq!(second.entries.len(), MAX_ENTRIES);
+        assert!(second.truncated);
+    }
+
+    // A tree that exactly fills the budget is complete, not truncated.
+    #[test]
+    fn does_not_report_truncation_at_the_exact_budget() {
+        let (_temp, state) = wide_project(MAX_ENTRIES - 1);
+        let complete = tree(&state).unwrap();
+        assert_eq!(complete.entries.len(), MAX_ENTRIES);
+        assert!(!complete.truncated);
+    }
+
+    #[test]
+    fn bounded_selection_keeps_the_first_children_in_display_order() {
+        let dir = tempfile::tempdir().unwrap();
+        for name in ["c.py", "a.py", "b.py", "D.py"] {
+            fs::write(dir.path().join(name), "x").unwrap();
+        }
+        let root = dir.path().canonicalize().unwrap();
+        let mut truncated = false;
+        let children = select_children(&root, &root, 3, &mut truncated);
+        let names: Vec<_> = children.iter().map(|child| child.name.as_str()).collect();
+        assert_eq!(names, ["a.py", "b.py", "c.py"]);
+        assert!(truncated);
+
+        let mut truncated = false;
+        let children = select_children(&root, &root, 4, &mut truncated);
+        assert_eq!(children.len(), 4);
+        assert!(!truncated);
+    }
+
+    #[test]
+    fn compares_names_case_insensitively_with_a_case_tiebreaker() {
+        assert!(compare_names("alpha.py", "Beta.py").is_lt());
+        assert!(compare_names("Alpha.py", "alpha.py").is_lt());
+        assert_eq!(compare_names("same.py", "same.py"), Ordering::Equal);
+    }
+
+    // A depth-limited directory with nothing to list hides nothing, so it must
+    // not report truncation.
+    #[test]
+    fn does_not_report_truncation_for_an_empty_depth_limit_directory() {
+        let temp = tempfile::tempdir().unwrap();
+        fs::write(
+            temp.path().join("project.yaml"),
+            "schema_version: \"0.1\"\nname: Deep\n",
+        )
+        .unwrap();
+        let mut dir = temp.path().to_path_buf();
+        for level in 0..MAX_DEPTH {
+            dir = dir.join(format!("d{level}"));
+            fs::create_dir(&dir).unwrap();
+        }
+        let state = open_state(temp.path());
+        open_at(&state, temp.path()).unwrap();
+        let tree = tree(&state).unwrap();
+        assert!(tree_paths(&tree).contains(&"d0/d1/d2/d3/d4/d5/d6/d7".to_string()));
+        assert!(!tree.truncated);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn reports_an_unreadable_directory_as_truncated() {
+        use std::os::unix::fs::PermissionsExt;
+        let temp = tempfile::tempdir().unwrap();
+        fs::write(
+            temp.path().join("project.yaml"),
+            "schema_version: \"0.1\"\nname: Locked\n",
+        )
+        .unwrap();
+        let locked = temp.path().join("locked");
+        fs::create_dir(&locked).unwrap();
+        fs::write(locked.join("hidden.py"), "x").unwrap();
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).unwrap();
+        if fs::read_dir(&locked).is_ok() {
+            // A privileged user can read the directory, so the fixture cannot
+            // express the unreadable case on this host.
+            fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).unwrap();
+            return;
+        }
+        let state = open_state(temp.path());
+        open_at(&state, temp.path()).unwrap();
+        let tree = tree(&state);
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(tree.unwrap().truncated);
+    }
+
+    #[cfg(any(unix, windows))]
+    #[test]
+    fn skips_a_linked_directory_that_leaves_the_project() {
+        let temp = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        fs::write(outside.path().join("secret.py"), "const needle = 1;\n").unwrap();
+        fs::write(
+            temp.path().join("project.yaml"),
+            "schema_version: \"0.1\"\nname: Linked\n",
+        )
+        .unwrap();
+        fs::create_dir(temp.path().join("code")).unwrap();
+        fs::write(temp.path().join("code/inside.py"), "const needle = 2;\n").unwrap();
+        let link = temp.path().join("linked");
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(outside.path(), &link).unwrap();
+        #[cfg(windows)]
+        {
+            // Junction creation does not need administrator rights, unlike a
+            // directory symlink. Fall back to a symlink where junctions are
+            // unavailable, and skip only when neither can be created.
+            let junction = std::process::Command::new("cmd")
+                .args(["/C", "mklink", "/J"])
+                .arg(&link)
+                .arg(outside.path())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .status();
+            if !matches!(junction, Ok(status) if status.success()) {
+                if let Err(error) = std::os::windows::fs::symlink_dir(outside.path(), &link) {
+                    if error.raw_os_error() == Some(1314) {
+                        return; // No junction and no symlink privilege.
+                    }
+                    panic!("could not create test directory link: {error}");
+                }
+            }
+        }
+        let state = open_state(temp.path());
+        open_at(&state, temp.path()).unwrap();
+        let tree = tree(&state).unwrap();
+        assert!(!tree
+            .entries
+            .iter()
+            .any(|entry| entry.path.starts_with("linked")));
+        let hits = search_root(&state.project_root().unwrap(), "needle", None).unwrap();
+        assert_eq!(hits.len(), 1, "{hits:?}");
+        assert_eq!(hits[0].path, "code/inside.py");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn orders_case_only_siblings_deterministically() {
+        let temp = tempfile::tempdir().unwrap();
+        fs::write(
+            temp.path().join("project.yaml"),
+            "schema_version: \"0.1\"\nname: Case\n",
+        )
+        .unwrap();
+        for name in ["Alpha.py", "alpha.py", "Beta.py"] {
+            fs::write(temp.path().join(name), "x").unwrap();
+        }
+        let state = open_state(temp.path());
+        open_at(&state, temp.path()).unwrap();
+        let first = tree(&state).unwrap();
+        let second = tree(&state).unwrap();
+        assert_eq!(tree_paths(&first), tree_paths(&second));
+        let position = |target: &str| {
+            first
+                .entries
+                .iter()
+                .position(|entry| entry.path == target)
+                .unwrap()
+        };
+        // Case-insensitive first, then the original name breaks the tie.
+        assert!(position("alpha.py") < position("Beta.py"));
+        assert!(position("Alpha.py") < position("alpha.py"));
+    }
+
+    // Every inspected text file counts against the scan budget before its bytes
+    // are decoded, so a tree of undecodable files still stops at the budget.
+    #[test]
+    fn search_counts_inspected_files_before_decoding() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        for index in 0..MAX_SEARCH_FILES {
+            fs::write(root.join(format!("bad{index:05}.py")), [0xFF, 0xFE, 0xFD]).unwrap();
+        }
+        fs::create_dir(root.join("zzz")).unwrap();
+        fs::write(root.join("zzz/hit.py"), "const needle = 1;\n").unwrap();
+        let hits = search_root(root, "needle", None).unwrap();
+        assert!(hits.is_empty(), "{hits:?}");
+
+        // One inspected file below the budget still reaches the subdirectory.
+        fs::remove_file(root.join(format!("bad{:05}.py", MAX_SEARCH_FILES - 1))).unwrap();
+        let hits = search_root(root, "needle", None).unwrap();
+        assert_eq!(hits.len(), 1, "{hits:?}");
+        assert_eq!(hits[0].path, "zzz/hit.py");
     }
 }
 
