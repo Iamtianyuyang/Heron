@@ -34,7 +34,7 @@ Persist run records and artifact metadata in SQLite, migrate older schemas, esta
 
 ## Migrations and compatibility
 
-- The plugin rename migrated `module_id` and `module_version` columns to `plugin_id` and `plugin_version`, dropped the old `runs_by_module` index, and creates `runs_by_plugin`.
+- The plugin rename migrated `module_id` and `module_version` columns to `plugin_id` and `plugin_version`, dropped the old `runs_by_module` index, and creates `runs_by_plugin`. The rename runs in one transaction, and a database left half-renamed by an older build is repaired when opened.
 - `Database::open` runs the migration before creating the current schema. A test opens a legacy schema and inserts a run through the current API.
 - Changing a schema again requires a forward migration and a test starting from the previous schema; do not rewrite historical run directories.
 

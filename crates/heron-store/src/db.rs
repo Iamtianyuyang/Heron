@@ -95,13 +95,24 @@ fn migrate(connection: &Connection) -> Result<(), String> {
         .map_err(|error| error.to_string())?
         .collect::<Result<_, _>>()
         .map_err(|error| error.to_string())?;
-    if columns.iter().any(|name| name == "module_id") {
+    if !columns.is_empty() {
+        let has = |name: &str| columns.iter().any(|column| column == name);
+        let mut statements = Vec::new();
+        if has("module_id") && !has("plugin_id") {
+            statements.push("ALTER TABLE runs RENAME COLUMN module_id TO plugin_id;");
+        }
+        if has("module_version") && !has("plugin_version") {
+            statements.push("ALTER TABLE runs RENAME COLUMN module_version TO plugin_version;");
+        }
+        statements.push("DROP INDEX IF EXISTS runs_by_module;");
+        let mut batch = String::from("BEGIN IMMEDIATE;");
+        for statement in statements {
+            batch.push('\n');
+            batch.push_str(statement);
+        }
+        batch.push_str("\nCOMMIT;");
         connection
-            .execute_batch(
-                "ALTER TABLE runs RENAME COLUMN module_id TO plugin_id;
-                 ALTER TABLE runs RENAME COLUMN module_version TO plugin_version;
-                 DROP INDEX IF EXISTS runs_by_module;",
-            )
+            .execute_batch(&batch)
             .map_err(|error| error.to_string())?;
     }
     let mut statement = connection
@@ -409,6 +420,66 @@ mod tests {
         let listed = database.list_runs(Some("test.plugin")).unwrap();
         assert_eq!(listed.len(), 1);
         assert_eq!(listed[0].plugin_id, "test.plugin");
+    }
+
+    #[test]
+    fn repairs_a_partial_legacy_rename() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("heron.db");
+        let partial = Connection::open(&path).unwrap();
+        partial
+            .execute_batch(
+                "CREATE TABLE runs (
+                    id TEXT PRIMARY KEY,
+                    plugin_id TEXT NOT NULL,
+                    module_version TEXT NOT NULL,
+                    revision TEXT NOT NULL,
+                    revision_kind TEXT NOT NULL,
+                    dirty INTEGER NOT NULL,
+                    parameters TEXT NOT NULL,
+                    input_hash TEXT NOT NULL,
+                    environment TEXT NOT NULL,
+                    status TEXT NOT NULL,
+                    validation_status TEXT NOT NULL,
+                    exit_code INTEGER,
+                    error TEXT,
+                    run_dir TEXT NOT NULL,
+                    created_at INTEGER NOT NULL,
+                    started_at INTEGER,
+                    finished_at INTEGER
+                );
+                CREATE INDEX runs_by_module ON runs (plugin_id, created_at DESC);",
+            )
+            .unwrap();
+        drop(partial);
+        let database = Database::open(&path).unwrap();
+        database.insert_run(&run("run-1")).unwrap();
+        let listed = database.list_runs(Some("test.plugin")).unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].plugin_id, "test.plugin");
+        assert_eq!(listed[0].plugin_version, "0.0.1");
+
+        let connection = Connection::open(&path).unwrap();
+        let columns: Vec<String> = connection
+            .prepare("PRAGMA table_info(runs)")
+            .unwrap()
+            .query_map([], |row| row.get::<_, String>(1))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert!(columns.iter().any(|name| name == "plugin_id"));
+        assert!(columns.iter().any(|name| name == "plugin_version"));
+        assert!(!columns.iter().any(|name| name == "module_id"));
+        assert!(!columns.iter().any(|name| name == "module_version"));
+        let legacy_index: Option<String> = connection
+            .query_row(
+                "SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'runs_by_module'",
+                [],
+                |row| row.get(0),
+            )
+            .optional()
+            .unwrap();
+        assert!(legacy_index.is_none());
     }
 
     #[test]
