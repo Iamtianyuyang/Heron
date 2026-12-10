@@ -153,6 +153,15 @@ fn observe_scope(unit: &str, timeout: Duration) -> bool {
         .unwrap_or(false)
 }
 
+/// Timeout for one scope-state observation inside a deadline.
+///
+/// The remaining budget caps the call, but never below
+/// [`FINAL_STATE_TIMEOUT`]: a call started with only a few milliseconds left
+/// would always time out and turn a settled state into a verification error.
+fn observation_timeout(remaining: Duration) -> Duration {
+    remaining.min(SYSTEMCTL_TIMEOUT).max(FINAL_STATE_TIMEOUT)
+}
+
 /// Confirm that the scope is gone.
 ///
 /// `abort_deadline` bounds the whole abort cleanup. Every remaining call is
@@ -172,11 +181,7 @@ fn confirm_stopped(
     let mut last_stop = Instant::now();
     loop {
         let remaining = confirm_deadline.saturating_duration_since(Instant::now());
-        let state_timeout = if remaining.is_zero() {
-            FINAL_STATE_TIMEOUT
-        } else {
-            remaining.min(SYSTEMCTL_TIMEOUT)
-        };
+        let state_timeout = observation_timeout(remaining);
         match scope_state(unit, state_timeout) {
             Ok(state) if state.inactive_or_absent && !state.populated => {
                 if observed || (!aborted && launcher_reaped) {
@@ -216,7 +221,10 @@ fn confirm_stopped(
             }
             Err(error) => {
                 if Instant::now() >= confirm_deadline {
-                    return Err(format!("cannot verify scope cleanup: {error}"));
+                    // Keep the unit in the message: the project run stays
+                    // blocked on this scope, and the operator needs its name
+                    // even when the last call itself failed.
+                    return Err(format!("scope {unit}: cannot verify cleanup: {error}"));
                 }
             }
         }
@@ -406,7 +414,32 @@ pub(super) fn run(
 
 #[cfg(test)]
 mod tests {
-    use super::{CANCEL_CLEANUP_BUDGET, SYSTEMCTL_TIMEOUT};
+    use super::{
+        observation_timeout, CANCEL_CLEANUP_BUDGET, FINAL_STATE_TIMEOUT, SYSTEMCTL_TIMEOUT,
+    };
+
+    /// A deadline that has almost expired must not shrink the final state
+    /// observation to a few milliseconds: that call would always time out and
+    /// report a verification error instead of the settled state.
+    #[test]
+    fn a_short_final_budget_still_gets_a_full_observation() {
+        assert_eq!(
+            observation_timeout(std::time::Duration::ZERO),
+            FINAL_STATE_TIMEOUT
+        );
+        assert_eq!(
+            observation_timeout(std::time::Duration::from_millis(4)),
+            FINAL_STATE_TIMEOUT
+        );
+        assert_eq!(
+            observation_timeout(std::time::Duration::from_secs(2)),
+            std::time::Duration::from_secs(2)
+        );
+        assert_eq!(
+            observation_timeout(std::time::Duration::from_secs(60)),
+            SYSTEMCTL_TIMEOUT
+        );
+    }
 
     /// The desktop close wait is derived from `CANCEL_CLEANUP_WORST_CASE`, so
     /// that constant must cover one in-flight `systemctl` call, the abort

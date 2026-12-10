@@ -47,6 +47,15 @@ pub fn stop_previous_scope(unit: &str) -> Result<(), String> {
     stop_previous_scope_with_timeout(unit, SCOPE_RECOVERY_TIMEOUT)
 }
 
+/// Timeout for one scope-state observation inside a deadline.
+///
+/// The remaining budget caps the call, but never below
+/// [`FINAL_STATE_TIMEOUT`]: a call started with only a few milliseconds left
+/// would always time out and turn a settled state into a verification error.
+fn observation_timeout(remaining: Duration) -> Duration {
+    remaining.min(SYSTEMCTL_TIMEOUT).max(FINAL_STATE_TIMEOUT)
+}
+
 /// [`stop_previous_scope`] with an explicit deadline, used by startup
 /// recovery and by tests that must not wait for the production bound.
 pub fn stop_previous_scope_with_timeout(unit: &str, timeout: Duration) -> Result<(), String> {
@@ -72,11 +81,7 @@ pub fn stop_previous_scope_with_timeout(unit: &str, timeout: Duration) -> Result
     let mut last_error = None;
     loop {
         let remaining = deadline.saturating_duration_since(Instant::now());
-        let state_timeout = if remaining.is_zero() {
-            FINAL_STATE_TIMEOUT
-        } else {
-            remaining.min(SYSTEMCTL_TIMEOUT)
-        };
+        let state_timeout = observation_timeout(remaining);
         match scope_state(unit, state_timeout) {
             Ok(state) if state.inactive_or_absent && !state.populated => {
                 if observed {
@@ -247,6 +252,26 @@ mod tests {
 
     const CASE: &str = "HERON_SCOPE_RECOVERY_CASE";
     const FIXTURE: &str = "HERON_SCOPE_RECOVERY_FIXTURE";
+
+    /// A deadline that has almost expired must not shrink the final state
+    /// observation to a few milliseconds: that call would always time out and
+    /// report a verification error instead of the settled state.
+    #[test]
+    fn a_short_final_budget_still_gets_a_full_observation() {
+        assert_eq!(observation_timeout(Duration::ZERO), FINAL_STATE_TIMEOUT);
+        assert_eq!(
+            observation_timeout(Duration::from_millis(4)),
+            FINAL_STATE_TIMEOUT
+        );
+        assert_eq!(
+            observation_timeout(Duration::from_secs(2)),
+            Duration::from_secs(2)
+        );
+        assert_eq!(
+            observation_timeout(Duration::from_secs(60)),
+            SYSTEMCTL_TIMEOUT
+        );
+    }
 
     const FAKE_SYSTEMCTL: &str = r#"#!/bin/sh
 fixture="$HERON_SCOPE_RECOVERY_FIXTURE"
