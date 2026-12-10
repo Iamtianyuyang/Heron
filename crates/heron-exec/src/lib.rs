@@ -1,12 +1,11 @@
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, File};
-use std::io::{Read, Seek, SeekFrom};
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::process::Command;
+use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
-use std::thread::sleep;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use heron_domain::manifest::{PluginManifest, Runner};
 use heron_domain::protocol::{EventLine, ResultManifest, RunConfig};
@@ -69,11 +68,18 @@ pub const MAX_RESULT_BYTES: usize = 1024 * 1024;
 /// Maximum size of an `events.jsonl` snapshot read.
 pub const MAX_EVENTS_BYTES: usize = 32 * 1024 * 1024;
 
-/// Maximum size of a single event line buffered while it is still incomplete.
+/// Maximum size of a single event line, excluding its newline.
 ///
 /// Mirrors `heron_agent::EVENT_LINE_LIMIT`, the per-line bound used by the
 /// native agent stream readers; keep the two values in step.
 pub const EVENT_LINE_LIMIT: usize = 8 * 1024 * 1024;
+
+/// Maximum number of appended bytes a single `EventTail` poll reads.
+///
+/// A poll returns at most one budget, so a burst of events reaches the relay
+/// in bounded slices instead of one unbounded read, and a single poll's work
+/// stays proportional to the budget rather than the file size.
+pub const EVENT_POLL_BYTES: usize = 256 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RunStatus {
@@ -113,13 +119,50 @@ pub struct RunRequest<'a> {
     pub output_dir: PathBuf,
     pub python: Option<PathBuf>,
     pub cancel: Arc<AtomicBool>,
-    /// Project runs require an isolated, verifiably stopped process scope.
-    pub require_cleanup: bool,
+}
+
+/// Create a run directory only its owner can read or replace.
+///
+/// Runs can be started in a shared data directory, so the directory is created
+/// with mode 0700 on Unix (masked by the process umask). Existing directories
+/// keep their mode.
+pub fn create_run_dir(path: &Path) -> Result<(), String> {
+    let mut builder = fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        builder.mode(0o700);
+    }
+    builder
+        .create(path)
+        .map_err(|error| format!("cannot create run directory {}: {error}", path.display()))
+}
+
+/// Create a capture file that cannot be pre-planted or redirected.
+///
+/// `create_new` refuses every existing path, including a dangling symlink, and
+/// Linux opens with `O_NOFOLLOW` as well; the file is owner-only on Unix.
+fn create_capture_file(path: &Path) -> Result<File, String> {
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+        #[cfg(target_os = "linux")]
+        options.custom_flags(libc::O_NOFOLLOW);
+    }
+    options
+        .open(path)
+        .map_err(|error| format!("cannot create {}: {error}", path.display()))
 }
 
 pub fn execute(request: RunRequest<'_>) -> RunOutcome {
     match run(request) {
         Ok(outcome) => outcome,
+        // `run` only returns an error before any Runner process exists, so
+        // there is never a process tree to clean up on this path.
         Err(error) => RunOutcome {
             status: RunStatus::Failed(error),
             exit_code: None,
@@ -131,84 +174,36 @@ pub fn execute(request: RunRequest<'_>) -> RunOutcome {
 }
 
 fn run(request: RunRequest<'_>) -> Result<RunOutcome, String> {
-    fs::create_dir_all(&request.output_dir).map_err(|error| error.to_string())?;
+    create_run_dir(&request.output_dir)?;
     let config_path = request.output_dir.join("run.json");
-    fs::write(
-        &config_path,
-        serde_json::to_vec_pretty(&request.config).map_err(|error| error.to_string())?,
-    )
-    .map_err(|error| error.to_string())?;
+    let config_bytes =
+        serde_json::to_vec_pretty(&request.config).map_err(|error| error.to_string())?;
+    create_capture_file(&config_path)?
+        .write_all(&config_bytes)
+        .map_err(|error| format!("cannot write run.json: {error}"))?;
 
-    let (mut command, _cwd) = runner_command(
+    let (command, _cwd) = runner_command(
         &request.manifest.runner,
         &request.plugin_root,
         &config_path,
         &request.output_dir,
         request.python.as_deref(),
     )?;
-    let stdout = File::create(request.output_dir.join("stdout.log")).map_err(|e| e.to_string())?;
-    let stderr = File::create(request.output_dir.join("stderr.log")).map_err(|e| e.to_string())?;
-    if request.require_cleanup {
-        #[cfg(target_os = "linux")]
-        {
-            return linux_scope::run(command, request, stdout, stderr);
-        }
-        #[cfg(windows)]
-        {
-            return windows_job::run(command, request, stdout, stderr);
-        }
-        #[cfg(not(any(target_os = "linux", windows)))]
-        {
-            return Err("verified project process cleanup is unavailable on this platform".into());
-        }
+    let stdout = create_capture_file(&request.output_dir.join("stdout.log"))?;
+    let stderr = create_capture_file(&request.output_dir.join("stderr.log"))?;
+    #[cfg(target_os = "linux")]
+    {
+        linux_scope::run(command, request, stdout, stderr)
     }
-
-    command
-        .current_dir(&request.plugin_root)
-        .stdout(Stdio::from(stdout))
-        .stderr(Stdio::from(stderr));
-    let mut child = command
-        .spawn()
-        .map_err(|error| format!("cannot start runner: {error}"))?;
-    let timeout = Duration::from_secs(request.manifest.runner.timeout_seconds());
-    let deadline = Instant::now() + timeout;
-
-    let status = loop {
-        if request.cancel.load(Ordering::Relaxed) {
-            let _ = child.kill();
-            let _ = child.wait();
-            return Ok(outcome(RunStatus::Canceled, None));
-        }
-        if let Some(status) = child.try_wait().map_err(|error| error.to_string())? {
-            break status;
-        }
-        if Instant::now() >= deadline {
-            let _ = child.kill();
-            let _ = child.wait();
-            return Ok(outcome(
-                RunStatus::Failed(format!("timed out after {} seconds", timeout.as_secs())),
-                None,
-            ));
-        }
-        sleep(POLL_INTERVAL);
-    };
-
-    let exit_code = status.code();
-    if !status.success() {
-        let stderr = read_tail(&request.output_dir.join("stderr.log"), 2000);
-        let message = if stderr.is_empty() {
-            format!("runner exited with status {exit_code:?}")
-        } else {
-            format!("runner exited with status {exit_code:?}: {stderr}")
-        };
-        return Ok(RunOutcome {
-            status: RunStatus::Failed(message),
-            exit_code,
-            ..empty_outcome()
-        });
+    #[cfg(windows)]
+    {
+        windows_job::run(command, request, stdout, stderr)
     }
-
-    verify_results(request.manifest, &request.output_dir, exit_code)
+    #[cfg(not(any(target_os = "linux", windows)))]
+    {
+        let _ = (command, stdout, stderr);
+        Err("verified Runner process cleanup is unavailable on this platform".into())
+    }
 }
 
 fn verify_results(
@@ -217,10 +212,11 @@ fn verify_results(
     exit_code: Option<i32>,
 ) -> Result<RunOutcome, String> {
     let result_path = output_dir.join("result.json");
-    let file = File::open(&result_path).map_err(|_| "result.json is missing".to_string())?;
+    let file =
+        File::open(&result_path).map_err(|error| format!("cannot open result.json: {error}"))?;
     let metadata_len = file
         .metadata()
-        .map_err(|_| "result.json is missing".to_string())?
+        .map_err(|error| format!("cannot inspect result.json: {error}"))?
         .len();
     let result_text = read_result_text(file, metadata_len)?;
     let result: ResultManifest = serde_json::from_str(&result_text)
@@ -301,6 +297,8 @@ pub struct EventBatch {
     pub events: Vec<EventLine>,
     pub offset: u64,
     pub error: Option<String>,
+    /// True when the file holds bytes this poll did not read; poll again.
+    pub more: bool,
 }
 
 impl EventTail {
@@ -352,20 +350,24 @@ impl EventTail {
         }
 
         let start = self.offset;
+        // Read at most one budget of appended bytes; a later poll continues
+        // where this one stopped.
+        let end = len.min(start + EVENT_POLL_BYTES as u64);
         reader
             .seek(SeekFrom::Start(start))
             .map_err(|error| format!("cannot seek events.jsonl: {error}"))?;
         let mut bytes = std::mem::take(&mut self.pending);
         let appended_start = bytes.len();
-        if let Err(error) = reader.take(len - start).read_to_end(&mut bytes) {
+        if let Err(error) = reader.take(end - start).read_to_end(&mut bytes) {
             bytes.truncate(appended_start);
             self.pending = bytes;
             return Err(format!("cannot read events.jsonl: {error}"));
         }
-        if (bytes.len() - appended_start) as u64 != len - start {
+        if (bytes.len() - appended_start) as u64 != end - start {
             self.reset_file();
             return Ok(self.empty_batch());
         }
+        let more = end < len;
 
         let mut consumed = start - appended_start as u64;
         let Some(last_newline) = bytes[appended_start..]
@@ -376,13 +378,23 @@ impl EventTail {
             if bytes.len() > EVENT_LINE_LIMIT {
                 return Err("events.jsonl 单行超过 8 MiB 限制".to_string());
             }
-            self.offset = len;
+            self.offset = end;
             self.pending = bytes;
-            return Ok(self.empty_batch());
+            return Ok(EventBatch {
+                events: Vec::new(),
+                offset: end,
+                error: None,
+                more,
+            });
         };
 
         let mut events = Vec::new();
         for line in bytes[..=last_newline].split_inclusive(|byte| *byte == b'\n') {
+            // A complete line that grew past the limit while it was buffered
+            // is rejected the same way as an over-limit pending line.
+            if line.len() - 1 > EVENT_LINE_LIMIT {
+                return Err("events.jsonl 单行超过 8 MiB 限制".to_string());
+            }
             match self.parse_line(line) {
                 Ok(Some(event)) => events.push(event),
                 Ok(None) => {}
@@ -392,6 +404,7 @@ impl EventTail {
                         events,
                         offset: consumed,
                         error: Some(error),
+                        more,
                     });
                 }
             }
@@ -403,12 +416,13 @@ impl EventTail {
         if pending.len() > EVENT_LINE_LIMIT {
             return Err("events.jsonl 单行超过 8 MiB 限制".to_string());
         }
-        self.offset = len;
+        self.offset = end;
         self.pending = pending;
         Ok(EventBatch {
             events,
-            offset: len,
+            offset: end,
             error: None,
+            more,
         })
     }
 
@@ -454,6 +468,7 @@ impl EventTail {
             events: Vec::new(),
             offset: self.offset,
             error: None,
+            more: false,
         }
     }
 }
@@ -556,12 +571,12 @@ fn read_result_text(reader: impl Read, metadata_len: u64) -> Result<String, Stri
     if metadata_len > MAX_RESULT_BYTES as u64 {
         return Err("result.json 超过 1 MiB 限制".to_string());
     }
-    let bytes =
-        read_at_most(reader, MAX_RESULT_BYTES).map_err(|_| "result.json is missing".to_string())?;
+    let bytes = read_at_most(reader, MAX_RESULT_BYTES)
+        .map_err(|error| format!("cannot read result.json: {error}"))?;
     if bytes.len() > MAX_RESULT_BYTES {
         return Err("result.json 超过 1 MiB 限制".to_string());
     }
-    String::from_utf8(bytes).map_err(|_| "result.json is missing".to_string())
+    String::from_utf8(bytes).map_err(|error| format!("result.json is not valid UTF-8: {error}"))
 }
 
 pub fn read_events(output_dir: &Path, after: u64) -> Result<Vec<EventLine>, String> {
@@ -742,7 +757,10 @@ fn empty_outcome() -> RunOutcome {
 mod tests {
     use super::*;
     use std::io::{Cursor, Read, Seek, SeekFrom, Write};
+    use std::sync::atomic::Ordering;
     use std::sync::atomic::{AtomicBool, AtomicUsize};
+    use std::thread::sleep;
+    use std::time::Instant;
 
     static NEXT_TEST_RUN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
@@ -783,6 +801,35 @@ mod tests {
     fn append_text(path: &Path, text: &str) {
         let mut file = fs::OpenOptions::new().append(true).open(path).unwrap();
         file.write_all(text.as_bytes()).unwrap();
+    }
+
+    /// Poll until the tail reports the given file length.
+    fn poll_to_offset(tail: &mut EventTail, directory: &Path, target: u64) -> Vec<EventLine> {
+        let mut events = Vec::new();
+        let deadline = Instant::now() + Duration::from_secs(60);
+        while tail.offset < target {
+            let batch = tail.poll(directory).unwrap();
+            assert!(batch.error.is_none(), "{:?}", batch.error);
+            events.extend(batch.events);
+            assert!(
+                Instant::now() < deadline,
+                "tail did not reach offset {target}"
+            );
+        }
+        events
+    }
+
+    /// Poll until the tail rejects a line, and return that error.
+    fn poll_to_error(tail: &mut EventTail, directory: &Path) -> String {
+        for _ in 0..500 {
+            match tail.poll(directory) {
+                Ok(batch) => {
+                    assert!(batch.error.is_none(), "{:?}", batch.error);
+                }
+                Err(error) => return error,
+            }
+        }
+        panic!("tail did not report an error");
     }
 
     fn seqs(events: &[EventLine]) -> Vec<u64> {
@@ -937,7 +984,6 @@ outputs:
             output_dir: output.to_path_buf(),
             python: Some(python()),
             cancel,
-            require_cleanup: true,
         }
     }
 
@@ -945,6 +991,35 @@ outputs:
         let directory = tempfile::tempdir().unwrap();
         fs::write(directory.path().join("fake_runner.py"), FAKE).unwrap();
         directory
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_cancel_after_the_runner_starts_confirms_cleanup() {
+        let root = fixture_root();
+        let output = tempfile::tempdir().unwrap();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let flag = cancel.clone();
+        let ready = output.path().join("events.jsonl");
+        let watcher = std::thread::spawn(move || {
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while !ready.exists() && Instant::now() < deadline {
+                sleep(Duration::from_millis(2));
+            }
+            flag.store(true, Ordering::Relaxed);
+        });
+        let result = execute(request(
+            &manifest(30),
+            root.path(),
+            output.path(),
+            "sleep",
+            cancel,
+        ));
+        watcher.join().unwrap();
+        assert!(
+            result.cleanup_confirmed,
+            "cleanup must be confirmed for a cancel after the runner started: {result:?}"
+        );
     }
 
     fn tree_case(mode: &str, timeout: u64) {
@@ -1084,6 +1159,12 @@ outputs:
                     let message = format!("{:?}", result.status);
                     assert!(message.contains("systemd-run exited"), "{message}");
                 }
+                "systemctl-hang" => {
+                    assert!(matches!(result.status, RunStatus::Failed(_)), "{result:?}");
+                    assert!(result.cleanup_confirmed, "no unit was launched: {result:?}");
+                    let message = format!("{:?}", result.status);
+                    assert!(message.contains("timed out"), "{message}");
+                }
                 other => panic!("unknown mode {other}"),
             }
             return;
@@ -1095,6 +1176,7 @@ outputs:
             "unobserved",
             "launch-failure",
             "pre-registration-cancel",
+            "systemctl-hang",
         ] {
             let fixture = tempfile::tempdir().unwrap();
             let ready = fixture.path().join("launched");
@@ -1154,6 +1236,15 @@ case \"$2\" in
 esac
 "),
                 ),
+                "systemctl-hang" => (
+                    "#!/bin/sh
+echo 'launcher must not run while systemctl hangs' >&2
+exit 3
+",
+                    Some("#!/bin/sh
+case \"$2\" in show-environment) exec /bin/sleep 30;; show) printf 'LoadState=not-found\nActiveState=inactive\nControlGroup=\n';; stop) exit 0;; esac
+"),
+                ),
                 _ => (
                     "#!/bin/sh
 echo 'Failed to connect to bus' >&2
@@ -1170,6 +1261,7 @@ case \"$2\" in show-environment) exit 0;; show) printf 'LoadState=not-found\nAct
             }
             fs::write(&launcher, launcher_script).unwrap();
             fs::set_permissions(&launcher, fs::Permissions::from_mode(0o755)).unwrap();
+            let started = Instant::now();
             let child = Command::new(std::env::current_exe().unwrap())
                 .args([
                     "--exact",
@@ -1183,11 +1275,16 @@ case \"$2\" in show-environment) exit 0;; show) printf 'LoadState=not-found\nAct
                 .env("HERON_SCOPE_FIXTURE", fixture.path())
                 .output()
                 .unwrap();
+            let elapsed = started.elapsed();
             assert!(
                 child.status.success(),
                 "{mode}: {}{}",
                 String::from_utf8_lossy(&child.stdout),
                 String::from_utf8_lossy(&child.stderr)
+            );
+            assert!(
+                elapsed < Duration::from_secs(25),
+                "{mode} took {elapsed:?}; a hanging systemctl must be bounded"
             );
         }
     }
@@ -1303,6 +1400,87 @@ case \"$2\" in show-environment) exit 0;; show) printf 'LoadState=not-found\nAct
         };
         assert!(error.contains("1 MiB"), "{error}");
         assert!(started.elapsed() < Duration::from_secs(10));
+    }
+
+    #[test]
+    fn result_json_with_invalid_utf8_reports_a_utf8_error() {
+        let output = tempfile::tempdir().unwrap();
+        let path = output.path().join("result.json");
+        fs::write(&path, [b'{', 0xff, 0xfe, b'}']).unwrap();
+        let mut manifest = manifest(30);
+        manifest.outputs.clear();
+        let error = match verify_results(&manifest, output.path(), Some(0)) {
+            Err(error) => error,
+            Ok(outcome) => panic!("expected a UTF-8 error, got {:?}", outcome.status),
+        };
+        assert!(error.contains("UTF-8"), "{error}");
+        assert!(!error.contains("missing"), "{error}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_planted_run_json_symlink_is_not_followed() {
+        let root = fixture_root();
+        let output = tempfile::tempdir().unwrap();
+        let victim = output.path().join("victim.txt");
+        fs::write(&victim, "keep").unwrap();
+        std::os::unix::fs::symlink(&victim, output.path().join("run.json")).unwrap();
+        let outcome = execute(request(
+            &manifest(30),
+            root.path(),
+            output.path(),
+            "ok",
+            Arc::new(AtomicBool::new(false)),
+        ));
+        match &outcome.status {
+            RunStatus::Failed(error) => assert!(error.contains("run.json"), "{error}"),
+            other => panic!("a planted symlink must fail the run, got {other:?}"),
+        }
+        assert_eq!(fs::read_to_string(&victim).unwrap(), "keep");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_new_run_directory_is_private() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = fixture_root();
+        let output = tempfile::tempdir().unwrap();
+        let run_dir = output.path().join("run");
+        let outcome = execute(request(
+            &manifest(30),
+            root.path(),
+            &run_dir,
+            "ok",
+            Arc::new(AtomicBool::new(false)),
+        ));
+        assert_eq!(outcome.status, RunStatus::Succeeded, "{outcome:?}");
+        let mode = fs::metadata(&run_dir).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o700, "run directory mode {mode:o}");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn failed_spawn_reports_confirmed_cleanup_for_an_empty_job() {
+        let root = fixture_root();
+        let output = tempfile::tempdir().unwrap();
+        let manifest = manifest(30);
+        let mut run_request = request(
+            &manifest,
+            root.path(),
+            output.path(),
+            "ok",
+            Arc::new(AtomicBool::new(false)),
+        );
+        run_request.python = Some(PathBuf::from("heron-missing-python-for-test.exe"));
+        let outcome = execute(run_request);
+        assert!(
+            matches!(outcome.status, RunStatus::Failed(_)),
+            "{outcome:?}"
+        );
+        assert!(
+            outcome.cleanup_confirmed,
+            "no process was created, so cleanup must be confirmed: {outcome:?}"
+        );
     }
 
     #[test]
@@ -1435,13 +1613,35 @@ case \"$2\" in show-environment) exit 0;; show) printf 'LoadState=not-found\nAct
         };
         let mut tail = EventTail::new();
         let started = Instant::now();
-        let batch = tail.read_from(&mut reader, full_len, identity).unwrap();
-        assert!(batch.error.is_none());
-        assert_eq!(batch.events.len(), INITIAL as usize);
-        assert_eq!(reader.bytes_read as u64, full_len);
+        let mut initial_events = Vec::new();
+        let mut initial_bytes = 0u64;
+        let mut initial_polls = 0u64;
+        loop {
+            reader.bytes_read = 0;
+            let batch = tail.read_from(&mut reader, full_len, identity).unwrap();
+            assert!(batch.error.is_none());
+            initial_events.extend(batch.events);
+            initial_bytes += reader.bytes_read as u64;
+            initial_polls += 1;
+            assert!(
+                reader.bytes_read <= 256 * 1024,
+                "poll read {} bytes",
+                reader.bytes_read
+            );
+            if batch.offset == full_len {
+                break;
+            }
+            assert!(initial_polls < 1_000, "tail did not reach the end");
+        }
+        assert_eq!(initial_events.len(), INITIAL as usize);
+        assert_eq!(initial_bytes, full_len);
+        assert!(
+            initial_polls > 1,
+            "a {full_len}-byte append must take more than one bounded poll"
+        );
 
         let mut appended_total = 0u64;
-        let mut tail_bytes = reader.bytes_read as u64;
+        let mut tail_bytes = initial_bytes;
         let mut seq = INITIAL;
         for poll in 0..POLLS {
             let mut appended = String::new();
@@ -1518,11 +1718,16 @@ case \"$2\" in show-environment) exit 0;; show) printf 'LoadState=not-found\nAct
         let split = EVENT_LINE_LIMIT / 2;
         fs::write(&path, &line[..split]).unwrap();
         let mut tail = EventTail::new();
+        let file_len = fs::metadata(&path).unwrap().len();
         let batch = tail.poll(output.path()).unwrap();
         assert!(batch.events.is_empty());
         assert!(batch.error.is_none());
         append_text(&path, &line[split..]);
-        let error = tail.poll(output.path()).unwrap_err();
+        assert!(
+            file_len < fs::metadata(&path).unwrap().len(),
+            "the appended half must extend the file"
+        );
+        let error = poll_to_error(&mut tail, output.path());
         assert!(error.contains("8 MiB"), "{error}");
     }
 
@@ -1534,8 +1739,101 @@ case \"$2\" in show-environment) exit 0;; show) printf 'LoadState=not-found\nAct
         text.push_str(&event_json_of_size(1, EVENT_LINE_LIMIT + 1));
         fs::write(&path, &text).unwrap();
         let mut tail = EventTail::new();
-        let error = tail.poll(output.path()).unwrap_err();
+        let error = poll_to_error(&mut tail, output.path());
         assert!(error.contains("8 MiB"), "{error}");
+    }
+
+    #[test]
+    fn event_tail_rejects_a_complete_line_over_the_limit() {
+        let output = tempfile::tempdir().unwrap();
+        let path = output.path().join("events.jsonl");
+        let mut text = event_line(0);
+        text.push_str(&event_json_of_size(1, EVENT_LINE_LIMIT + 1));
+        text.push('\n');
+        fs::write(&path, &text).unwrap();
+        let mut tail = EventTail::new();
+        let error = poll_to_error(&mut tail, output.path());
+        assert!(error.contains("8 MiB"), "{error}");
+    }
+
+    #[test]
+    fn event_tail_bounds_a_burst_to_one_poll_budget() {
+        const COUNT: u64 = 40_000;
+        let output = tempfile::tempdir().unwrap();
+        let path = output.path().join("events.jsonl");
+        let mut text = String::new();
+        for seq in 0..COUNT {
+            text.push_str(&event_line(seq));
+        }
+        fs::write(&path, &text).unwrap();
+        let file_len = fs::metadata(&path).unwrap().len();
+        assert!(
+            file_len > 2 * 1024 * 1024,
+            "the burst must span multiple polls"
+        );
+        let file = File::open(&path).unwrap();
+        let identity = file_identity(&file);
+        let mut reader = CountingFile {
+            file,
+            bytes_read: 0,
+        };
+        let mut tail = EventTail::new();
+        let mut events = Vec::new();
+        let mut polls = 0;
+        let mut total = 0u64;
+        loop {
+            reader.bytes_read = 0;
+            let batch = tail.read_from(&mut reader, file_len, identity).unwrap();
+            assert!(batch.error.is_none(), "{:?}", batch.error);
+            assert!(
+                reader.bytes_read <= 256 * 1024,
+                "poll read {} bytes",
+                reader.bytes_read
+            );
+            total += reader.bytes_read as u64;
+            events.extend(batch.events);
+            polls += 1;
+            assert!(polls < 1_000, "tail did not reach the end");
+            if batch.offset == file_len {
+                break;
+            }
+        }
+        assert_eq!(seqs(&events), (0..COUNT).collect::<Vec<_>>());
+        assert_eq!(total, file_len);
+        assert!(polls > 1, "the burst must take more than one poll");
+    }
+
+    #[test]
+    fn event_tail_bounds_whitespace_lines_per_poll() {
+        let output = tempfile::tempdir().unwrap();
+        let path = output.path().join("events.jsonl");
+        fs::write(&path, vec![b'\n'; 1024 * 1024]).unwrap();
+        let file_len = fs::metadata(&path).unwrap().len();
+        let file = File::open(&path).unwrap();
+        let identity = file_identity(&file);
+        let mut reader = CountingFile {
+            file,
+            bytes_read: 0,
+        };
+        let mut tail = EventTail::new();
+        let mut polls = 0;
+        loop {
+            reader.bytes_read = 0;
+            let batch = tail.read_from(&mut reader, file_len, identity).unwrap();
+            assert!(batch.error.is_none(), "{:?}", batch.error);
+            assert!(batch.events.is_empty());
+            assert!(
+                reader.bytes_read <= 256 * 1024,
+                "poll read {} bytes",
+                reader.bytes_read
+            );
+            polls += 1;
+            assert!(polls < 1_000, "tail did not reach the end");
+            if batch.offset == file_len {
+                break;
+            }
+        }
+        assert!(polls > 1, "the stream must take more than one poll");
     }
 
     #[test]
@@ -1546,14 +1844,12 @@ case \"$2\" in show-environment) exit 0;; show) printf 'LoadState=not-found\nAct
         assert_eq!(line.len(), EVENT_LINE_LIMIT);
         fs::write(&path, &line).unwrap();
         let mut tail = EventTail::new();
-        let batch = tail.poll(output.path()).unwrap();
-        assert!(batch.events.is_empty());
-        assert!(batch.error.is_none());
+        let file_len = fs::metadata(&path).unwrap().len();
+        assert!(poll_to_offset(&mut tail, output.path(), file_len).is_empty());
         append_text(&path, "\n");
-        let batch = tail.poll(output.path()).unwrap();
-        assert!(batch.error.is_none(), "{:?}", batch.error);
-        assert_eq!(seqs(&batch.events), vec![0]);
-        let message = batch.events[0].message.as_deref().unwrap();
+        let events = poll_to_offset(&mut tail, output.path(), file_len + 1);
+        assert_eq!(seqs(&events), vec![0]);
+        let message = events[0].message.as_deref().unwrap();
         assert!(!message.is_empty());
         assert!(message.ends_with('x'));
     }

@@ -9,21 +9,79 @@ use super::{outcome, verify_results, RunOutcome, RunRequest, RunStatus, POLL_INT
 // Must outlast TimeoutStopSec=5s, otherwise a slow stop is reported as a lock
 // even though systemd is still terminating the scope.
 const CLEANUP_CONFIRM_TIMEOUT: Duration = Duration::from_secs(12);
+// SYSTEMD_BUS_TIMEOUT bounds sd-bus method calls, not a wedged systemctl or a
+// stop that waits for the job to finish; the outer deadline is what keeps a
+// hung user manager from blocking the run worker forever.
+const SYSTEMCTL_TIMEOUT: Duration = Duration::from_secs(10);
+const SYSTEMCTL_OUTPUT_LIMIT: usize = 64 * 1024;
+
+fn wait_bounded(child: &mut Child, timeout: Duration) -> bool {
+    let deadline = Instant::now() + timeout;
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => return true,
+            Ok(None) => {}
+            Err(_) => return false,
+        }
+        if Instant::now() >= deadline {
+            return false;
+        }
+        std::thread::sleep(POLL_INTERVAL);
+    }
+}
 
 fn systemctl(args: &[&str]) -> Result<String, String> {
-    let output = Command::new("systemctl")
+    let mut child = Command::new("systemctl")
         .env("SYSTEMD_BUS_TIMEOUT", "5s")
         .arg("--user")
         .args(args)
-        .output()
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
         .map_err(|e| format!("cannot contact systemd user manager: {e}"))?;
-    if !output.status.success() {
+    let deadline = Instant::now() + SYSTEMCTL_TIMEOUT;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) => {}
+            Err(error) => return Err(format!("cannot wait for systemctl: {error}")),
+        }
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            if !wait_bounded(&mut child, Duration::from_secs(2)) {
+                eprintln!(
+                    "heron-exec: systemctl {} did not exit after kill; abandoning the wait",
+                    args.join(" ")
+                );
+            }
+            return Err(format!(
+                "systemctl {} timed out after {}s",
+                args.join(" "),
+                SYSTEMCTL_TIMEOUT.as_secs()
+            ));
+        }
+        std::thread::sleep(POLL_INTERVAL);
+    };
+    // The child has exited, so its pipe write ends are closed; the reads below
+    // cannot join a blocked reader while the process is still alive.
+    let stdout = match child.stdout.take() {
+        Some(pipe) => super::read_at_most(pipe, SYSTEMCTL_OUTPUT_LIMIT)
+            .map_err(|error| format!("cannot read systemctl output: {error}"))?,
+        None => Vec::new(),
+    };
+    let stderr = match child.stderr.take() {
+        Some(pipe) => super::read_at_most(pipe, SYSTEMCTL_OUTPUT_LIMIT)
+            .map_err(|error| format!("cannot read systemctl error output: {error}"))?,
+        None => Vec::new(),
+    };
+    if !status.success() {
         return Err(format!(
             "systemctl failed: {}",
-            String::from_utf8_lossy(&output.stderr).trim()
+            String::from_utf8_lossy(&stderr).trim()
         ));
     }
-    String::from_utf8(output.stdout).map_err(|e| e.to_string())
+    String::from_utf8(stdout).map_err(|e| e.to_string())
 }
 
 /// The final scope state is authoritative for cleanup, but an inactive unit
@@ -74,6 +132,14 @@ fn kill_launcher(child: &mut Child) {
         libc::kill(-(child.id() as i32), libc::SIGKILL);
     }
     let _ = child.kill();
+}
+
+/// True once the unit exists in any state, including a populated or active
+/// one. An absent, inactive unit is not evidence that a scope ever existed.
+fn observe_scope(unit: &str) -> bool {
+    scope_state(unit)
+        .map(|state| state.populated || !state.inactive_or_absent)
+        .unwrap_or(false)
 }
 
 fn confirm_stopped(
@@ -174,12 +240,17 @@ pub(super) fn run(
     let mut launch_error = None;
     loop {
         if !observed {
-            if let Ok(state) = scope_state(&unit) {
-                observed |= state.populated || !state.inactive_or_absent;
-            }
+            observed = observe_scope(&unit);
         }
         if request.cancel.load(Ordering::Relaxed) {
             cancelled = true;
+            // A cancel can arrive while the previous observation query was in
+            // flight. Observe again before the stop request so a unit that
+            // registered during that window is not mistaken for an aborted,
+            // never-observed scope, which is never confirmed.
+            if !observed {
+                observed = observe_scope(&unit);
+            }
             break;
         }
         if Instant::now() >= deadline {
@@ -209,7 +280,12 @@ pub(super) fn run(
     // the stop request was in flight. The settled final state decides.
     let stop = systemctl(&["stop", &unit]);
     let aborted = cancelled || timed_out || launch_error.is_some();
-    let launcher_reaped = child.wait().is_ok();
+    let launcher_reaped = wait_bounded(&mut child, Duration::from_secs(5));
+    if !launcher_reaped {
+        eprintln!(
+            "heron-exec: scope launcher for {unit} did not exit within 5s; abandoning the wait"
+        );
+    }
     let cleanup = confirm_stopped(&unit, observed, launcher_reaped, aborted);
 
     if let Err(error) = cleanup {

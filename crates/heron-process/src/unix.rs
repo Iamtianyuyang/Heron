@@ -14,8 +14,25 @@ pub(crate) fn prepare(command: &mut Command) {
 
 impl Containment {
     pub(crate) fn attach(pid: u32) -> io::Result<Self> {
+        // A pid that is not its own process group leader was not started from
+        // a prepared command. Recording `pgid = pid` anyway would make
+        // `is_empty` report ESRCH for a group that never existed and falsely
+        // confirm cleanup while the real child keeps running.
+        // SAFETY: getpgid only queries the process group of an existing pid.
+        let pgid = unsafe { libc::getpgid(pid as i32) };
+        if pgid == -1 {
+            return Err(io::Error::last_os_error());
+        }
+        if pgid != pid as i32 {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!(
+                    "process {pid} is not its own process group leader (pgid {pgid}); attach refuses to contain it"
+                ),
+            ));
+        }
         Ok(Self {
-            pgid: pid as i32,
+            pgid,
             terminated: AtomicBool::new(false),
         })
     }
