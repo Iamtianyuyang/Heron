@@ -1084,3 +1084,70 @@ test("keeps an unselected terminal live buffer when the stored read fulfills emp
   assert.deepEqual(api.state.events.map((event) => event.message), ["unselected-live-start"]);
   api.dispose();
 });
+
+test("run controls follow the active run while a historical run is selected", async () => {
+  const workspace = fakeWorkspace("C:/project-a");
+  const runB = run("succeeded", "B");
+  let canceled = false;
+  const cancelCalls: string[] = [];
+  const adapter = fakeAdapter({
+    listRuns: async () => [runB],
+    startRun: async () => run("running", "A"),
+    getRun: async (runId) => run(runId === "A" && canceled ? "canceled" : "running", runId),
+    cancelRun: async (runId) => {
+      cancelCalls.push(runId);
+      canceled = true;
+    },
+    getEvents: async (runId) => runId === "B"
+      ? [{ seq: 0, ts: 1, type: "progress", progress: 1, message: "B-detail" }]
+      : [],
+  });
+  const api = useExperiments(workspace, adapter, { pollIntervalMs: 5 });
+  api.start();
+  await settle();
+  await api.submit();
+  await settle();
+  await api.selectRun(runB);
+  await settle();
+
+  assert.equal(api.state.run?.id, "B");
+  assert.equal(api.runningRun.value?.id, "A");
+  assert.equal(api.activeRun.value, true);
+  assert.equal(api.canRun.value, false);
+  assert.match(api.runDisabledReason.value ?? "", /A/);
+  assert.deepEqual(api.state.events.map((event) => event.message), ["B-detail"]);
+
+  await api.cancel();
+  assert.deepEqual(cancelCalls, ["A"]);
+  await waitFor(() => api.state.runs.find((item) => item.id === "A")?.status === "canceled");
+  assert.equal(api.state.run?.id, "B");
+  assert.equal(api.runningRun.value, null);
+  assert.equal(api.canRun.value, true);
+  assert.deepEqual(api.state.events.map((event) => event.message), ["B-detail"]);
+  api.dispose();
+});
+
+test("a cancel rejection keeps the active run and clears the busy flag", async () => {
+  const workspace = fakeWorkspace("C:/project-a");
+  const runB = run("succeeded", "B");
+  const adapter = fakeAdapter({
+    listRuns: async () => [runB],
+    startRun: async () => run("running", "A"),
+    getRun: async (runId) => run("running", runId),
+    cancelRun: async () => { throw new Error("cancel denied"); },
+  });
+  const api = useExperiments(workspace, adapter, { pollIntervalMs: 100 });
+  api.start();
+  await settle();
+  await api.submit();
+  await settle();
+  await api.selectRun(runB);
+  await api.cancel();
+
+  assert.equal(api.state.run?.id, "B");
+  assert.equal(api.state.canceling, false);
+  assert.match(api.state.error ?? "", /cancel denied/);
+  assert.equal(api.runningRun.value?.id, "A");
+  assert.equal(api.canRun.value, false);
+  api.dispose();
+});
