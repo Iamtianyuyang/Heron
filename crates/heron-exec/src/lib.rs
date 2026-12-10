@@ -705,10 +705,15 @@ pub fn strip_appimage_python_env(command: &mut Command) {
     let appdir = std::env::var_os("APPDIR").map(PathBuf::from);
     let home = std::env::var_os("PYTHONHOME");
     let path = std::env::var_os("PYTHONPATH");
-    strip_appimage_python_env_for(command, appdir.as_deref(), home.as_deref(), path.as_deref());
+    strip_appimage_python_env_for_command(
+        command,
+        appdir.as_deref(),
+        home.as_deref(),
+        path.as_deref(),
+    );
 }
 
-fn strip_appimage_python_env_for(
+pub fn strip_appimage_python_env_for_command(
     command: &mut Command,
     appdir: Option<&Path>,
     home: Option<&OsStr>,
@@ -1076,6 +1081,72 @@ mod tests {
             .expect("uv is required to run execution tests");
         assert!(output.status.success(), "uv python find failed");
         PathBuf::from(String::from_utf8(output.stdout).unwrap().trim())
+    }
+
+    #[test]
+    fn appimage_environment_strips_only_bundled_entries_and_probe_uses_it() {
+        let appdir = Path::new("/opt/heron.AppDir");
+        let bundled = appdir.join("usr/lib/python3");
+        let kept: Vec<_> = ["/usr/local/lib", "/usr/lib"]
+            .into_iter()
+            .map(PathBuf::from)
+            .collect();
+        let path = std::env::join_paths(
+            [bundled.as_path()]
+                .into_iter()
+                .chain(kept.iter().map(PathBuf::as_path)),
+        )
+        .unwrap();
+        let mut command = Command::new("python");
+        command
+            .env("PYTHONHOME", appdir.join("usr"))
+            .env("PYTHONPATH", &path)
+            .env("UNRELATED", "kept");
+        strip_appimage_python_env_for_command(
+            &mut command,
+            Some(appdir),
+            Some(appdir.join("usr").as_os_str()),
+            Some(&path),
+        );
+        let envs: Vec<_> = command.get_envs().collect();
+        assert!(envs
+            .iter()
+            .any(|(key, value)| *key == "PYTHONHOME" && value.is_none()));
+        let cleaned = command
+            .get_envs()
+            .find(|(key, _)| *key == "PYTHONPATH")
+            .and_then(|(_, value)| value)
+            .unwrap();
+        assert_eq!(std::env::split_paths(cleaned).collect::<Vec<_>>(), kept);
+        assert!(envs
+            .iter()
+            .any(|(key, value)| *key == "UNRELATED" && *value == Some(OsStr::new("kept"))));
+
+        let mut untouched = Command::new("python");
+        untouched
+            .env("PYTHONHOME", "/usr")
+            .env("PYTHONPATH", "/usr/lib");
+        strip_appimage_python_env_for_command(
+            &mut untouched,
+            Some(appdir),
+            Some(OsStr::new("/usr")),
+            Some(OsStr::new("/usr/lib")),
+        );
+        assert_eq!(
+            untouched
+                .get_envs()
+                .find(|(key, _)| *key == "PYTHONHOME")
+                .and_then(|(_, value)| value),
+            Some(OsStr::new("/usr"))
+        );
+        let mut absent = Command::new("python");
+        strip_appimage_python_env_for_command(
+            &mut absent,
+            None,
+            Some(appdir.as_os_str()),
+            Some(Path::new("/usr/lib").as_os_str()),
+        );
+        assert_eq!(absent.get_envs().count(), 0);
     }
 
     #[test]

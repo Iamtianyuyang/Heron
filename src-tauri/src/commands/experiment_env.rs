@@ -333,8 +333,24 @@ fn spawn_failure_hint(error: &str) -> Option<String> {
 }
 
 fn probe_command(python: &Path, args: &[&str]) -> Command {
+    probe_command_for(
+        python,
+        args,
+        std::env::var_os("APPDIR").map(PathBuf::from).as_deref(),
+        std::env::var_os("PYTHONHOME").as_deref(),
+        std::env::var_os("PYTHONPATH").as_deref(),
+    )
+}
+
+fn probe_command_for(
+    python: &Path,
+    args: &[&str],
+    appdir: Option<&Path>,
+    home: Option<&std::ffi::OsStr>,
+    python_path: Option<&std::ffi::OsStr>,
+) -> Command {
     let mut command = Command::new(python);
-    heron_exec::strip_appimage_python_env(&mut command);
+    heron_exec::strip_appimage_python_env_for_command(&mut command, appdir, home, python_path);
     command
         .args(["-c", "import importlib.util,json,platform,sys
 r={'version':platform.python_version(),'implementation':platform.python_implementation(),'dependencies':{}}
@@ -527,6 +543,50 @@ time.sleep(60)
     }
 
     #[test]
+    fn timeout_with_a_pipe_holding_descendant_returns_and_kills_the_tree() {
+        let dir = tempfile::tempdir().unwrap();
+        let pidfile = dir.path().join("descendant-pid");
+        let command = sitecustomize(
+            dir.path(),
+            &format!(
+                "import subprocess,sys,time
+p=subprocess.Popen([sys.executable,'-c','import time;time.sleep(60)'])
+open({:?},'w').write(str(p.pid))
+time.sleep(60)
+",
+                pidfile
+            ),
+        );
+        let started = std::time::Instant::now();
+        assert!(matches!(
+            run_bounded_probe(command, Duration::from_millis(600)),
+            Err(ProbeError::Timeout)
+        ));
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "timeout joined the descendant readers"
+        );
+        let pid = fs::read_to_string(pidfile).unwrap();
+        std::thread::sleep(Duration::from_millis(300));
+        #[cfg(windows)]
+        {
+            let output = Command::new("tasklist")
+                .args(["/FI", &format!("PID eq {pid}")])
+                .output()
+                .unwrap();
+            assert!(
+                !String::from_utf8_lossy(&output.stdout).contains(&pid),
+                "descendant {pid} survived timeout"
+            );
+        }
+        #[cfg(unix)]
+        {
+            let status = Command::new("kill").args(["-0", &pid]).status().unwrap();
+            assert!(!status.success(), "descendant {pid} survived timeout");
+        }
+    }
+
+    #[test]
     fn normal_exit_with_a_pipe_holding_descendant_returns_without_joining_readers() {
         let dir = tempfile::tempdir().unwrap();
         let pidfile = dir.path().join("pid");
@@ -603,6 +663,33 @@ validation:
         .unwrap();
         assert_eq!(directory.failure.unwrap().code, "path_not_file");
         assert_eq!(state.python_setting().path, None);
+    }
+
+    #[test]
+    fn probe_command_uses_the_appimage_environment_seam() {
+        let appdir = Path::new("/opt/heron.AppDir");
+        let kept = Path::new("/usr/lib");
+        let path = std::env::join_paths([appdir.join("usr/lib"), kept.to_path_buf()]).unwrap();
+        let command = probe_command_for(
+            &python(),
+            &[],
+            Some(appdir),
+            Some(appdir.join("usr").as_os_str()),
+            Some(&path),
+        );
+        let envs: Vec<_> = command.get_envs().collect();
+        assert!(envs
+            .iter()
+            .any(|(key, value)| *key == "PYTHONHOME" && value.is_none()));
+        let cleaned = command
+            .get_envs()
+            .find(|(key, _)| *key == "PYTHONPATH")
+            .and_then(|(_, value)| value)
+            .unwrap();
+        assert_eq!(
+            std::env::split_paths(cleaned).collect::<Vec<_>>(),
+            vec![kept.to_path_buf()]
+        );
     }
 
     #[test]
