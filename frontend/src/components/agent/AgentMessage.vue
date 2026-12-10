@@ -1,6 +1,8 @@
 <script setup lang="ts">
-import { computed } from "vue";
-import { renderAgentMarkdown } from "../../lib/markdown";
+import { computed, inject, ref } from "vue";
+import { BridgeKey } from "../../lib/bridge";
+import { errorMessage } from "../../lib/errors";
+import { externalHref, renderAgentMarkdown } from "../../lib/markdown";
 import type { AgentBlock, PartitionTask } from "../../composables/agentTranscript";
 import AgentTool from "./AgentTool.vue";
 import type { AgentChange, AppliedAgentChange } from "../../lib/types";
@@ -25,10 +27,46 @@ const renderedBlocks = computed(() =>
 const streamingLabel = computed(() =>
   props.blocks.length === 0 ? "正在等待 Agent 输出…" : "Agent 正在回复…",
 );
+
+const bridge = inject(BridgeKey, null);
+const linkError = ref<string | null>(null);
+const EXTERNAL_HREF = /^(https?:|mailto:|\/\/)/i;
+
+async function onClick(event: MouseEvent) {
+  const anchor = (event.target as Element | null)?.closest("a");
+  if (!anchor) {
+    return;
+  }
+  const href = anchor.getAttribute("href");
+  if (!href) {
+    return;
+  }
+  // The renderer sets target="_blank"; the webview must never navigate or
+  // attempt a new window, so every anchor click stays here.
+  event.preventDefault();
+  const trimmed = href.trim();
+  if (!EXTERNAL_HREF.test(trimmed)) {
+    return;
+  }
+  const open = bridge?.openExternalUrl;
+  if (!open) {
+    return;
+  }
+  try {
+    await open(externalHref(trimmed));
+    linkError.value = null;
+  } catch (cause) {
+    linkError.value = errorMessage(cause);
+  }
+}
 </script>
 
 <template>
-  <div class="agent-message" :class="role === 'user' ? 'is-user' : 'is-agent'">
+  <div
+    class="agent-message"
+    :class="role === 'user' ? 'is-user' : 'is-agent'"
+    @click="onClick"
+  >
     <template v-if="task?.kind === 'partition'">
       <p class="partition-summary" role="status">
         <template v-if="role === 'user'">AI 分区请求</template>
@@ -69,6 +107,13 @@ const streamingLabel = computed(() =>
           :open-file="openFile"
         />
       </template>
+      <div v-if="linkError" class="agent-notice is-error" role="status">
+        <svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+          <circle cx="12" cy="12" r="8.5" />
+          <path d="M12 8v4.5M12 15.6h.01" />
+        </svg>
+        <span>无法打开链接：{{ linkError }}</span>
+      </div>
       <p v-if="!blocks.length && !streaming && text" class="message-text">{{ text }}</p>
       <p v-if="streaming" class="agent-streaming" role="status">
         {{ streamingLabel }}<span class="stream-caret" aria-hidden="true" />
