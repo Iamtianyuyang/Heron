@@ -47,7 +47,7 @@ Assemble backend state, register Tauri commands, resolve data and plugin directo
 ## Failure behavior
 
 - Invalid Python or agent paths fail settings updates; an empty value clears the setting.
-- A `.cmd`/`.bat` agent program is accepted for the single CLI, Codex-native, and Claude-native modes but rejected for ACP sessions; use `node.exe` and an entry script for ACP.
+- A `.cmd`/`.bat` agent program is accepted for the Codex-native, Codex app-server, Claude-native, and Pi-native modes but rejected for ACP sessions; use `node.exe` and an entry script for ACP.
 - An invalid project folder, manifest, or lock prevents opening the project and leaves any previously open project unchanged.
 - A database open failure prevents startup; a network service failure is returned to the calling command and resets the handle.
 - If cleanup times out, the in-app modal replaces progress with an error alert. Heron stays running, the project lock and pending marker remain held, and the user can dismiss the alert and retry. The error names the affected work and the recovery: confirm that no leftover process remains, then end the Heron process and reopen. A probe or session with no re-checkable boundary cannot clear on retry.

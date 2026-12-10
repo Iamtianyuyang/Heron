@@ -2,6 +2,7 @@ use std::io::{BufReader, Write};
 use std::path::Path;
 use std::process::{ChildStdin, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, TryRecvError};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -16,6 +17,11 @@ use crate::EventCallback;
 
 const SESSION_DIR: &str = ".heron/agent/pi";
 const SESSION_ID: &str = "heron";
+
+/// Grace for a stdin writer that may still be blocked on a full pipe after the
+/// process tree was terminated. The writer detaches when the pipe stays open
+/// through a descendant instead of turning the join into an unbounded wait.
+const WRITER_GRACE: Duration = Duration::from_secs(1);
 
 /// Pi's RPC transport keeps the conversation in a project-owned session file.
 /// Each prompt runs in a fresh process that resumes that file; the process
@@ -117,16 +123,28 @@ fn run_blocking(
     let stdin = child
         .take_stdin()
         .ok_or_else(|| SessionFailure::unconfirmed("无法写入 Pi 标准输入"))?;
-    let writer = Arc::new(Mutex::new(stdin));
-    write_command(
+    // The prompt is queued, not written inline: a prompt larger than the pipe
+    // buffer sent to a child that never drains stdin must not block the
+    // cancel and deadline checks below.
+    let (writer, writer_done, writer_handle) = spawn_writer(stdin);
+    if let Err(error) = write_command(
         &writer,
         &serde_json::json!({
             "id": "prompt-1",
             "type": "prompt",
             "message": request.prompt,
         }),
-    )
-    .map_err(SessionFailure::unconfirmed)?;
+    ) {
+        let cleanup = child.terminate().err();
+        let _ = writer_handle.join();
+        let message = format!("无法写入 Pi 标准输入: {error}");
+        return Err(match cleanup {
+            Some(error) => {
+                SessionFailure::unconfirmed(format!("{message}；进程树清理未确认: {error}"))
+            }
+            None => SessionFailure::confirmed(message),
+        });
+    }
 
     let state = Arc::new(Mutex::new(RpcState::default()));
     let done = Arc::new(AtomicBool::new(false));
@@ -194,11 +212,26 @@ fn run_blocking(
     let deadline = Instant::now() + Duration::from_secs(request.timeout_secs.max(1));
     let mut cancelled = false;
     let mut timed_out = false;
+    let mut writer_failure = None;
     let mut cleanup_error = None;
     let mut exit_code = None;
     loop {
         if done.load(Ordering::Relaxed) {
             break;
+        }
+        if writer_failure.is_none() {
+            match writer_done.try_recv() {
+                Ok(Some(error)) => {
+                    // The child closed stdin or the pipe failed; the run cannot
+                    // continue, and the watchdog must not wait for it.
+                    writer_failure = Some(error);
+                    cleanup_error = child.terminate().err();
+                    break;
+                }
+                Ok(None) => {}
+                Err(TryRecvError::Empty) => {}
+                Err(TryRecvError::Disconnected) => {}
+            }
         }
         if cancel.load(Ordering::Relaxed) {
             cancelled = true;
@@ -233,8 +266,16 @@ fn run_blocking(
         thread::sleep(Duration::from_millis(50));
     }
 
-    // Closing stdin asks Pi to shut down after the current turn.
+    // Ending the command queue closes Pi's stdin, which asks it to shut down
+    // after the current turn.
     drop(writer);
+    let writer_failure = match writer_failure {
+        Some(error) => {
+            let _ = writer_handle.join();
+            Some(error)
+        }
+        None => finish_writer(writer_done, writer_handle, WRITER_GRACE),
+    };
     if !timed_out && cleanup_error.is_none() {
         match child.wait_for_exit(Duration::from_secs(5)) {
             Ok(Some(_)) => {
@@ -295,6 +336,11 @@ fn run_blocking(
             "Pi 进程树清理未确认: {error}"
         )));
     }
+    if let Some(error) = writer_failure {
+        return Err(SessionFailure::confirmed(format!(
+            "无法写入 Pi 标准输入: {error}"
+        )));
+    }
     if let Some(failure) = state.failure {
         return Err(SessionFailure::confirmed(format!("Pi 会话失败: {failure}")));
     }
@@ -332,13 +378,54 @@ fn stop_reader(
     done.store(true, Ordering::Release);
 }
 
-fn write_command(writer: &Arc<Mutex<ChildStdin>>, value: &serde_json::Value) -> Result<(), String> {
-    let mut stdin = writer
-        .lock()
-        .map_err(|_| "无法写入 Pi 标准输入".to_string())?;
+/// Start the stdin writer. Every command is queued and written by this thread,
+/// so no caller can block on a full pipe; the cancel path only enqueues its
+/// abort record. The writer reports a write failure once and then exits.
+fn spawn_writer(
+    mut stdin: ChildStdin,
+) -> (
+    Sender<Vec<u8>>,
+    Receiver<Option<String>>,
+    thread::JoinHandle<()>,
+) {
+    let (commands, receiver) = mpsc::channel::<Vec<u8>>();
+    let (finished, done) = mpsc::channel::<Option<String>>();
+    let handle = thread::spawn(move || {
+        let mut failure = None;
+        while let Ok(line) = receiver.recv() {
+            if let Err(error) = stdin.write_all(&line).and_then(|()| stdin.flush()) {
+                failure = Some(error.to_string());
+                break;
+            }
+        }
+        let _ = finished.send(failure);
+    });
+    (commands, done, handle)
+}
+
+/// Wait a bounded time for the writer to finish, then detach it when it is
+/// still blocked on a pipe that a descendant kept open. A detached writer
+/// exits once that pipe closes; the session does not wait for it.
+fn finish_writer(
+    done: Receiver<Option<String>>,
+    handle: thread::JoinHandle<()>,
+    grace: Duration,
+) -> Option<String> {
+    match done.recv_timeout(grace) {
+        Ok(result) => {
+            let _ = handle.join();
+            result
+        }
+        Err(RecvTimeoutError::Timeout | RecvTimeoutError::Disconnected) => None,
+    }
+}
+
+fn write_command(writer: &Sender<Vec<u8>>, value: &serde_json::Value) -> Result<(), String> {
     let mut line = serde_json::to_vec(value).map_err(|error| error.to_string())?;
     line.push(b'\n');
-    stdin.write_all(&line).map_err(|error| error.to_string())
+    writer
+        .send(line)
+        .map_err(|_| "无法写入 Pi 标准输入".to_string())
 }
 
 /// Handle one RPC record. Returns true when the turn is settled.
@@ -346,7 +433,7 @@ fn handle_event(
     value: &serde_json::Value,
     state: &Arc<Mutex<RpcState>>,
     on_event: &EventCallback,
-    writer: Option<&Arc<Mutex<ChildStdin>>>,
+    writer: Option<&Sender<Vec<u8>>>,
 ) -> bool {
     match value.get("type").and_then(|value| value.as_str()) {
         Some("message_update") => {
@@ -919,6 +1006,65 @@ sys.stderr.buffer.write(b"A" + "中".encode("utf-8") * 200000 + b"STREAM-TAIL-EN
             std::fs::set_permissions(&launcher, permissions).unwrap();
             launcher
         }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn cancel_returns_when_the_child_never_drains_a_large_prompt() {
+        // The fixture never reads stdin. A prompt larger than the pipe buffer
+        // must not block the cancel check: the writer now owns the blocking
+        // write, and cancel terminates the process tree.
+        const FIXTURE: &str = r#"
+import pathlib
+import time
+
+here = pathlib.Path(__file__).resolve().parent
+(here / "ready.txt").write_text("ready", encoding="utf-8")
+time.sleep(60)
+"#;
+        let temp = tempfile::tempdir().unwrap();
+        let script = temp.path().join("no_stdin_reader.py");
+        std::fs::write(&script, FIXTURE).unwrap();
+        let program = launcher(temp.path(), &script);
+        let cancel = Arc::new(AtomicBool::new(false));
+        let trigger = cancel.clone();
+        let task = tokio::spawn(run(
+            SessionRequest {
+                runtime: crate::Runtime::Pi,
+                program,
+                args: Vec::new(),
+                cwd: temp.path().to_path_buf(),
+                prompt: "x".repeat(1024 * 1024),
+                timeout_secs: 30,
+                model: None,
+                reasoning: None,
+                config: Vec::new(),
+                permission: PermissionPolicy::Ask,
+            },
+            Arc::new(|_, _| {}),
+            trigger,
+        ));
+        let ready = temp.path().join("ready.txt");
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !ready.exists() {
+            assert!(
+                Instant::now() < deadline,
+                "the fake Pi never started; the prompt write blocked before it"
+            );
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        let started = Instant::now();
+        cancel.store(true, Ordering::Relaxed);
+        let outcome = tokio::time::timeout(Duration::from_secs(20), task)
+            .await
+            .expect("cancel must return promptly instead of waiting for the prompt write")
+            .unwrap()
+            .unwrap();
+        assert_eq!(outcome.stop_reason.as_deref(), Some("Cancelled"));
+        assert!(
+            started.elapsed() < Duration::from_secs(15),
+            "cancel took too long: {:?}",
+            started.elapsed()
+        );
     }
 
     #[tokio::test]

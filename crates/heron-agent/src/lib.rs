@@ -390,7 +390,8 @@ pub async fn run_prompt(
     if request.prompt.trim().is_empty() {
         return Err(SessionFailure::confirmed("提示词不能为空"));
     }
-    let mut process = AcpProcess::spawn(&request.program, &request.args, retained).await?;
+    let mut process =
+        AcpProcess::spawn(&request.program, &request.args, &request.cwd, retained).await?;
     let stdin = match process.take_stdin() {
         Ok(stdin) => stdin,
         Err(error) => {
@@ -452,7 +453,13 @@ pub async fn run_prompt(
                             notify_event("diff", &payload);
                         }
                         if let Ok(mut buffer) = changes_notify.lock() {
-                            buffer.retain(|existing| existing.path != change.path);
+                            // A later update from the same tool call replaces
+                            // its earlier diff. Two different tool calls that
+                            // touch one path are separate changes.
+                            buffer.retain(|existing| {
+                                !(existing.path == change.path
+                                    && existing.tool_call_id == change.tool_call_id)
+                            });
                             buffer.push(change);
                         }
                     }
@@ -1022,7 +1029,8 @@ pub async fn list_catalog_with_retention(
     if cancel.load(Ordering::Relaxed) {
         return Err(SessionFailure::confirmed("模型列表读取已取消"));
     }
-    let mut process = AcpProcess::spawn(&request.program, &request.args, retained).await?;
+    let mut process =
+        AcpProcess::spawn(&request.program, &request.args, &request.cwd, retained).await?;
     let stdin = match process.take_stdin() {
         Ok(stdin) => stdin,
         Err(error) => {
@@ -1605,6 +1613,49 @@ time.sleep(60)
     fn process_alive(pid: u32) -> bool {
         // SAFETY: signal 0 only checks existence and permission.
         unsafe { libc::kill(pid as i32, 0) == 0 }
+    }
+
+    #[tokio::test]
+    async fn keeps_one_change_per_tool_call_on_a_shared_path() {
+        let temp = tempfile::tempdir().unwrap();
+        let script = temp.path().join("fake_acp_agent.py");
+        std::fs::write(&script, FAKE).unwrap();
+        let outcome = run_prompt(
+            AcpRequest {
+                program: python(),
+                args: vec![script.display().to_string()],
+                cwd: temp.path().to_path_buf(),
+                prompt: "two edits one path".to_string(),
+                timeout_secs: 15,
+                model: None,
+                reasoning: None,
+                config: Vec::new(),
+                permission: PermissionPolicy::Ask,
+            },
+            Arc::new(|_, _| {}),
+            Arc::new(AtomicBool::new(false)),
+            PermissionBroker::default(),
+            &mut None,
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            outcome.changes.len(),
+            2,
+            "two tool calls on one path must both keep their change: {:?}",
+            outcome.changes
+        );
+        assert!(outcome
+            .changes
+            .iter()
+            .all(|change| change.path == "src/shared.py"));
+        let ids: Vec<_> = outcome
+            .changes
+            .iter()
+            .filter_map(|change| change.tool_call_id.as_deref())
+            .collect();
+        assert!(ids.contains(&"tool-edit-one"), "{ids:?}");
+        assert!(ids.contains(&"tool-edit-two"), "{ids:?}");
     }
 
     #[tokio::test]

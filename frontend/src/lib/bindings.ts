@@ -58,7 +58,6 @@ export const commands = {
 	getAgentSettings: (runtime: string, options?: InvokeOptions) => __TAURI_INVOKE<AgentRuntimeSettingsView_Serialize>("get_agent_settings", { runtime }, options),
 	updateAgentSettings: (runtime: string, program: string | null, args: string[], model: string | null, reasoning: string | null, config: AgentConfigSelectionView[], options?: InvokeOptions) => __TAURI_INVOKE<AgentRuntimeSettingsView_Serialize>("update_agent_settings", { runtime, program, args, model, reasoning, config }, options),
 	probeAgent: (runtime: string, program: string | null, args: string[], model: string | null, options?: InvokeOptions) => __TAURI_INVOKE<AgentProbeView_Serialize>("probe_agent", { runtime, program, args, model }, options),
-	runAgent: (pluginId: string | null, prompt: string, options?: InvokeOptions) => __TAURI_INVOKE<AgentRunView_Serialize>("run_agent", { pluginId, prompt }, options),
 	runAgentAcp: (pluginId: string | null, prompt: string, onEvent: Channel<AgentEvent>, options?: InvokeOptions) => __TAURI_INVOKE<AgentAcpView_Serialize>("run_agent_acp", { pluginId, prompt, onEvent }, options),
 	runProjectAgentAcp: (prompt: string, onEvent: Channel<AgentEvent>, options?: InvokeOptions) => __TAURI_INVOKE<AgentAcpView_Serialize>("run_project_agent_acp", { prompt, onEvent }, options),
 	runProjectAgent: (prompt: string, onEvent: Channel<AgentEvent>, options?: InvokeOptions) => __TAURI_INVOKE<AgentAcpView_Serialize>("run_project_agent", { prompt, onEvent }, options),
@@ -235,22 +234,6 @@ export type AgentReasoningView_Serialize = {
 	values: AgentReasoningValueView[],
 	default: string | null,
 	detail: string,
-};
-
-export type AgentRunView = AgentRunView_Serialize | AgentRunView_Deserialize;
-
-export type AgentRunView_Deserialize = {
-	exit_code?: number | null,
-	stdout: string,
-	stderr: string,
-	timed_out: boolean,
-};
-
-export type AgentRunView_Serialize = {
-	exit_code: number | null,
-	stdout: string,
-	stderr: string,
-	timed_out: boolean,
 };
 
 export type AgentRuntimeSettingsView = AgentRuntimeSettingsView_Serialize | AgentRuntimeSettingsView_Deserialize;

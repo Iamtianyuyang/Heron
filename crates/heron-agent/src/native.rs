@@ -3,6 +3,7 @@ use std::io::{BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -285,18 +286,39 @@ fn claude_args(request: &SessionRequest, claude_partial: bool) -> Vec<String> {
             args.push(model.to_string());
         }
     }
-    match request.permission {
-        crate::PermissionPolicy::Auto => {
-            args.push("--permission-mode".into());
-            args.push("acceptEdits".into());
-        }
-        crate::PermissionPolicy::ReadOnly => {
-            args.push("--permission-mode".into());
-            args.push("plan".into());
-        }
-        crate::PermissionPolicy::Ask => {}
+    if request.permission != crate::PermissionPolicy::Ask {
+        // The permission policy is Heron's guarantee, so an operator-provided
+        // `--permission-mode` must not override it with an earlier value.
+        remove_flag(&mut args, "--permission-mode");
+        let mode = match request.permission {
+            crate::PermissionPolicy::Auto => "acceptEdits",
+            crate::PermissionPolicy::ReadOnly => "plan",
+            crate::PermissionPolicy::Ask => unreachable!("handled above"),
+        };
+        args.push("--permission-mode".into());
+        args.push(mode.to_string());
     }
     args
+}
+
+/// Remove `flag` and, when it is written as a separate token, the value that
+/// follows it. `--flag=value` is removed as one token. Used to make Heron's
+/// permission policy the only value on the final command line.
+fn remove_flag(args: &mut Vec<String>, flag: &str) {
+    let with_value = format!("{flag}=");
+    let mut index = 0;
+    while index < args.len() {
+        if args[index] == flag {
+            args.remove(index);
+            if index < args.len() && !args[index].starts_with('-') {
+                args.remove(index);
+            }
+        } else if args[index].starts_with(&with_value) {
+            args.remove(index);
+        } else {
+            index += 1;
+        }
+    }
 }
 
 /// True when the operator already passed `flag`, either alone or as
@@ -323,19 +345,123 @@ fn claude_supports_partial(program: &Path) -> bool {
     {
         return supported;
     }
-    let supported = agent_command(program, &["-p".to_string(), "--help".to_string()])
-        .ok()
-        .and_then(|mut command| command.output().ok())
-        .is_some_and(|output| {
-            let stdout = String::from_utf8_lossy(&output.stdout);
-            let stderr = String::from_utf8_lossy(&output.stderr);
-            stdout.contains("--include-partial-messages")
-                || stderr.contains("--include-partial-messages")
-        });
+    let supported = probe_claude_partial(program, CLAUDE_PROBE_TIMEOUT);
     if let Ok(mut cache) = cache.lock() {
         cache.insert(program.to_path_buf(), supported);
     }
     supported
+}
+
+/// Deadline for the Claude capability probe. The probe runs the operator's
+/// configured program, which can be a wrapper that waits on a lock, a license
+/// service, or a network update check; it must never hold the session path
+/// open. A timeout, spawn failure, or read error is cached as "unsupported".
+#[cfg(not(test))]
+const CLAUDE_PROBE_TIMEOUT: Duration = Duration::from_secs(10);
+// The unit tests would otherwise wait the full production deadline. The
+// end-to-end probe test still exercises the same timeout path.
+#[cfg(test)]
+const CLAUDE_PROBE_TIMEOUT: Duration = Duration::from_millis(300);
+
+/// How long the probe waits for its reader threads after the process is gone.
+/// A descendant that inherited stdout or stderr can keep the pipes open, and
+/// the probe must not wait for it.
+const PROBE_READER_GRACE: Duration = Duration::from_millis(500);
+
+enum ProbeStream {
+    Stdout,
+    Stderr,
+}
+
+type ProbeCapture = Result<Vec<u8>, String>;
+
+/// Run `program -p --help` under containment with a short deadline and a
+/// bounded capture. The program never starts outside a containment boundary,
+/// cancellation is not involved, and a wrapper that hangs or floods output is
+/// reported as unsupported instead of blocking the session.
+fn probe_claude_partial(program: &Path, timeout: Duration) -> bool {
+    let Ok(mut command) = agent_command(program, &["-p".to_string(), "--help".to_string()]) else {
+        return false;
+    };
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let Ok(mut child) = ContainedChild::spawn(&mut command) else {
+        return false;
+    };
+    let (Some(stdout), Some(stderr)) = (child.take_stdout(), child.take_stderr()) else {
+        let _ = child.terminate();
+        return false;
+    };
+    let (sender, receiver) = mpsc::channel();
+    let stdout_sender = sender.clone();
+    thread::spawn(move || {
+        let capture = crate::read_stream_data(stdout, crate::STREAM_TAIL_LIMIT);
+        let _ = stdout_sender.send((ProbeStream::Stdout, capture));
+    });
+    let stderr_sender = sender.clone();
+    thread::spawn(move || {
+        let capture = crate::read_stream_data(stderr, crate::STREAM_TAIL_LIMIT);
+        let _ = stderr_sender.send((ProbeStream::Stderr, capture));
+    });
+    drop(sender);
+
+    let deadline = Instant::now() + timeout;
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => break,
+            Ok(None) if Instant::now() < deadline => thread::sleep(Duration::from_millis(20)),
+            // Timeout or wait failure: stop the tree and treat the probe as
+            // unsupported. The capture threads detach if a descendant keeps a
+            // pipe open past the grace.
+            _ => {
+                let _ = child.terminate();
+                let _ = collect_probe_capture(&receiver, PROBE_READER_GRACE);
+                return false;
+            }
+        }
+    }
+    let (stdout, stderr) = collect_probe_capture(&receiver, PROBE_READER_GRACE);
+    // The direct child exited, but a wrapper may have left descendants; the
+    // session will not own this tree, so settle it here.
+    let _ = child.cleanup_after_exit();
+    let supports = |capture: Option<ProbeCapture>| {
+        capture.and_then(Result::ok).is_some_and(|bytes| {
+            String::from_utf8_lossy(&bytes).contains("--include-partial-messages")
+        })
+    };
+    supports(stdout) || supports(stderr)
+}
+
+/// Collect the bounded probe captures with a grace, so a pipe that a
+/// descendant keeps open cannot block the probe behind a join.
+fn collect_probe_capture(
+    receiver: &Receiver<(ProbeStream, ProbeCapture)>,
+    grace: Duration,
+) -> (Option<ProbeCapture>, Option<ProbeCapture>) {
+    let mut stdout = None;
+    let mut stderr = None;
+    let mut received = 0;
+    let deadline = Instant::now() + grace;
+    while received < 2 {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            break;
+        }
+        match receiver.recv_timeout(remaining) {
+            Ok((ProbeStream::Stdout, capture)) => {
+                stdout = Some(capture);
+                received += 1;
+            }
+            Ok((ProbeStream::Stderr, capture)) => {
+                stderr = Some(capture);
+                received += 1;
+            }
+            Err(RecvTimeoutError::Timeout | RecvTimeoutError::Disconnected) => break,
+        }
+    }
+    (stdout, stderr)
 }
 
 fn codex_args(request: &SessionRequest) -> Vec<String> {
@@ -343,12 +469,16 @@ fn codex_args(request: &SessionRequest) -> Vec<String> {
         "exec".to_string(),
         "--json".to_string(),
         "--skip-git-repo-check".to_string(),
-        "--sandbox".to_string(),
-        request.permission.sandbox().to_string(),
         "-C".to_string(),
         request.cwd.display().to_string(),
     ];
     args.extend(request.args.iter().cloned());
+    // The settings permission policy is Heron's guarantee. Drop an
+    // operator-saved `--sandbox` and append the policy value, so the same
+    // selector has the same precedence on every runtime.
+    remove_flag(&mut args, "--sandbox");
+    args.push("--sandbox".to_string());
+    args.push(request.permission.sandbox().to_string());
     if let Some(model) = request.model.as_deref() {
         if !has_flag(&args, "--model") {
             args.push("--model".to_string());
@@ -823,12 +953,12 @@ mod tests {
                 "exec",
                 "--json",
                 "--skip-git-repo-check",
-                "--sandbox",
-                "workspace-write",
                 "-C",
                 r"C:\project",
                 "--model",
                 "test",
+                "--sandbox",
+                "workspace-write",
                 "-",
             ]
         );
@@ -1017,6 +1147,208 @@ mod tests {
         assert!(args
             .windows(2)
             .any(|pair| pair == ["--permission-mode", "acceptEdits"]));
+    }
+
+    #[test]
+    fn the_permission_policy_wins_over_operator_arguments() {
+        let codex = SessionRequest {
+            runtime: crate::Runtime::Codex,
+            program: PathBuf::from("codex.exe"),
+            args: vec![
+                "--sandbox".to_string(),
+                "danger-full-access".to_string(),
+                "--sandbox=workspace-write".to_string(),
+            ],
+            cwd: PathBuf::from(r"C:\project"),
+            prompt: "hello".to_string(),
+            timeout_secs: 30,
+            model: None,
+            reasoning: None,
+            config: Vec::new(),
+            permission: crate::PermissionPolicy::ReadOnly,
+        };
+        let args = codex_args(&codex);
+        assert_eq!(
+            args.iter().filter(|arg| *arg == "--sandbox").count(),
+            1,
+            "the policy flag must appear once: {args:?}"
+        );
+        assert!(!args.iter().any(|arg| arg == "danger-full-access"));
+        assert!(!args.iter().any(|arg| arg == "--sandbox=workspace-write"));
+        let sandbox = args.iter().position(|arg| arg == "--sandbox").unwrap();
+        assert_eq!(args[sandbox + 1], "read-only");
+
+        let claude = SessionRequest {
+            runtime: crate::Runtime::Claude,
+            program: PathBuf::from("claude.exe"),
+            args: vec![
+                "--permission-mode".to_string(),
+                "bypassPermissions".to_string(),
+            ],
+            cwd: PathBuf::from(r"C:\project"),
+            prompt: "hello".to_string(),
+            timeout_secs: 30,
+            model: None,
+            reasoning: None,
+            config: Vec::new(),
+            permission: crate::PermissionPolicy::Auto,
+        };
+        let args = claude_args(&claude, false);
+        assert_eq!(
+            args.iter()
+                .filter(|arg| *arg == "--permission-mode")
+                .count(),
+            1,
+            "the policy flag must appear once: {args:?}"
+        );
+        assert!(!args.iter().any(|arg| arg == "bypassPermissions"));
+        let mode = args
+            .iter()
+            .position(|arg| arg == "--permission-mode")
+            .unwrap();
+        assert_eq!(args[mode + 1], "acceptEdits");
+    }
+
+    /// A launcher that forwards its arguments to a Python fixture, so one
+    /// program can answer the capability probe and the session differently.
+    fn forwarding_launcher(
+        temp: &std::path::Path,
+        name: &str,
+        script: &std::path::Path,
+    ) -> PathBuf {
+        #[cfg(windows)]
+        {
+            let launcher = temp.join(format!("{name}.cmd"));
+            std::fs::write(
+                &launcher,
+                format!(
+                    "@echo off\r\n\"{}\" \"{}\" %*\r\n",
+                    python().display(),
+                    script.display()
+                ),
+            )
+            .unwrap();
+            launcher
+        }
+        #[cfg(not(windows))]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let launcher = temp.join(name);
+            std::fs::write(
+                &launcher,
+                format!(
+                    "#!/bin/sh\nexec \"{}\" \"{}\" \"$@\"\n",
+                    python().display(),
+                    script.display()
+                ),
+            )
+            .unwrap();
+            let mut permissions = std::fs::metadata(&launcher).unwrap().permissions();
+            permissions.set_mode(0o755);
+            std::fs::set_permissions(&launcher, permissions).unwrap();
+            launcher
+        }
+    }
+
+    #[test]
+    fn claude_probe_detects_partial_support() {
+        let temp = tempfile::tempdir().unwrap();
+        let supported_script = temp.path().join("supports.py");
+        std::fs::write(
+            &supported_script,
+            "print('  --include-partial-messages  stream events')\n",
+        )
+        .unwrap();
+        let supported = forwarding_launcher(temp.path(), "claude-supported", &supported_script);
+        assert!(probe_claude_partial(&supported, CLAUDE_PROBE_TIMEOUT));
+
+        let plain_script = temp.path().join("plain.py");
+        std::fs::write(&plain_script, "print(' -p  print mode')\n").unwrap();
+        let plain = forwarding_launcher(temp.path(), "claude-plain", &plain_script);
+        assert!(!probe_claude_partial(&plain, CLAUDE_PROBE_TIMEOUT));
+    }
+
+    #[test]
+    fn claude_probe_times_out_as_unsupported() {
+        let temp = tempfile::tempdir().unwrap();
+        let script = temp.path().join("slow.py");
+        // The program would eventually answer that it supports the flag. A
+        // probe that exceeds its deadline must treat that as unsupported and
+        // return promptly instead of waiting for the answer.
+        std::fs::write(
+            &script,
+            "import time\ntime.sleep(5)\nprint('  --include-partial-messages  stream events')\n",
+        )
+        .unwrap();
+        let program = forwarding_launcher(temp.path(), "claude-slow", &script);
+        let started = Instant::now();
+        assert!(!probe_claude_partial(&program, Duration::from_millis(300)));
+        assert!(
+            started.elapsed() < Duration::from_secs(4),
+            "the probe overran its deadline: {:?}",
+            started.elapsed()
+        );
+    }
+
+    #[tokio::test]
+    async fn claude_turn_proceeds_when_the_capability_probe_times_out() {
+        const FIXTURE: &str = r#"
+import pathlib
+import sys
+import time
+
+here = pathlib.Path(__file__).resolve().parent
+with open(here / "invocations.txt", "a", encoding="utf-8") as log:
+    log.write(" ".join(sys.argv[1:]) + "\n")
+if "--help" in sys.argv:
+    time.sleep(60)
+else:
+    sys.stdout.buffer.write((here / "events.jsonl").read_bytes())
+    sys.stdout.buffer.flush()
+"#;
+        let temp = tempfile::tempdir().unwrap();
+        std::fs::write(
+            temp.path().join("events.jsonl"),
+            include_str!("../tests/fixtures/claude_events.jsonl"),
+        )
+        .unwrap();
+        let script = temp.path().join("probe_then_turn.py");
+        std::fs::write(&script, FIXTURE).unwrap();
+        let program = forwarding_launcher(temp.path(), "claude-probe-turn", &script);
+        let started = Instant::now();
+        let outcome = run(
+            SessionRequest {
+                runtime: crate::Runtime::Claude,
+                program,
+                args: Vec::new(),
+                cwd: temp.path().to_path_buf(),
+                prompt: "hello".to_string(),
+                timeout_secs: 30,
+                model: None,
+                reasoning: None,
+                config: Vec::new(),
+                permission: crate::PermissionPolicy::Ask,
+            },
+            Arc::new(|_, _| {}),
+            Arc::new(AtomicBool::new(false)),
+        )
+        .await
+        .unwrap();
+        assert_eq!(outcome.text, "OK");
+        assert_eq!(outcome.stop_reason.as_deref(), Some("completed"));
+        assert!(
+            started.elapsed() < Duration::from_secs(15),
+            "the turn must proceed after the bounded probe: {:?}",
+            started.elapsed()
+        );
+        let invocations = std::fs::read_to_string(temp.path().join("invocations.txt")).unwrap();
+        let invocations: Vec<&str> = invocations.lines().collect();
+        assert_eq!(invocations.len(), 2, "{invocations:?}");
+        assert!(invocations[0].contains("--help"));
+        assert!(
+            !invocations[1].contains("--include-partial-messages"),
+            "a timed-out probe must report unsupported: {invocations:?}"
+        );
     }
 
     #[cfg(windows)]
