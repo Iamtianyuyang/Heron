@@ -37,13 +37,14 @@ async function onClick(event: MouseEvent) {
   if (!anchor) {
     return;
   }
+  // The renderer sets target="_blank"; the webview must never navigate or
+  // attempt a new window, so every anchor click stays here, including an
+  // anchor whose href is missing or empty.
+  event.preventDefault();
   const href = anchor.getAttribute("href");
   if (!href) {
     return;
   }
-  // The renderer sets target="_blank"; the webview must never navigate or
-  // attempt a new window, so every anchor click stays here.
-  event.preventDefault();
   const trimmed = href.trim();
   if (!EXTERNAL_HREF.test(trimmed)) {
     return;
@@ -107,7 +108,7 @@ async function onClick(event: MouseEvent) {
           :open-file="openFile"
         />
       </template>
-      <div v-if="linkError" class="agent-notice is-error" role="status">
+      <div v-if="linkError" class="agent-notice is-error" role="alert">
         <svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
           <circle cx="12" cy="12" r="8.5" />
           <path d="M12 8v4.5M12 15.6h.01" />
