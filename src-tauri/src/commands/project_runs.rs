@@ -289,7 +289,7 @@ pub async fn start(
             heron_store::RevisionKind::Git => "git",
             heron_store::RevisionKind::ContentHash => "content_hash",
         };
-        let environment = environment_summary(state);
+        let environment = environment_summary(state, preflight.interpreter.as_ref());
         let input_hash = heron_store::sha256_hex(
             serde_json::json!({ "parameters": &validated.parameters, "files": &input_files })
                 .to_string()

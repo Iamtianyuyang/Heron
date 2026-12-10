@@ -67,6 +67,23 @@ export default async function run({ page, setViewport, shot }) {
   assert.ok(await view.locator(".exp-subsection").filter({ hasText: "指标" }).innerText());
   await shot(`${shots}/environment-success-1440.png`);
 
+  writeFileSync(path.join(root, "experiments", "runner.py"), "import heron_e2e_missing_dependency" + String.fromCharCode(10));
+  const errorCard = view.locator(".exp-run-error");
+  await errorCard.waitFor({ timeout: 180000 });
+  const cardText = await errorCard.innerText();
+  assert.match(cardText, /heron_e2e_missing_dependency/);
+  assert.equal(cardText.includes("Traceback"), false);
+  await view.getByText("stdout / stderr", { exact: true }).click();
+  const logText = await view.locator(".exp-run-detail details", { hasText: "stdout / stderr" }).innerText();
+  assert.match(logText, /ModuleNotFoundError/);
+  const heightRatio = await page.evaluate(() => {
+    const card = document.querySelector(".exp-run-error");
+    const viewport = document.querySelector('[data-testid="experiment-result-viewport"]');
+    return card && viewport ? card.getBoundingClientRect().height / viewport.clientHeight : 1;
+  });
+  assert.ok(heightRatio <= 1 / 3 + 0.01, `failure card ratio ${heightRatio}`);
+  await shot(`${shots}/environment-failure-1440.png`);
+
   await setViewport(960, 640);
   await page.getByRole("button", { name: "实验", exact: true }).click();
   await view.waitFor({ timeout: 30000 });
@@ -79,6 +96,7 @@ export default async function run({ page, setViewport, shot }) {
     heron_python_set: false,
     environment: { unconfigured: true, invalid_path: true, not_runnable: true, missing_dependencies: ["matplotlib", "numpy"], ready: true, saved_after_validation: true },
     run: { steps: 300, samples: 200, succeeded: true, metrics: true, artifacts },
+    failure_card: { main_has_traceback: false, log_has_traceback: true, height_ratio: heightRatio },
     console_errors: 0,
   }, null, 2));
   console.log("experiment-environment: unconfigured/invalid/not-runnable/missing/ready/run passed");

@@ -126,6 +126,14 @@ pub struct ArtifactInfo {
 }
 
 #[derive(Debug, Clone)]
+pub struct ExecFailure {
+    pub code: String,
+    pub message: String,
+    pub artifact: Option<String>,
+    pub missing_dependencies: Vec<String>,
+}
+
+#[derive(Debug, Clone)]
 pub struct RunOutcome {
     pub status: RunStatus,
     pub exit_code: Option<i32>,
@@ -133,6 +141,7 @@ pub struct RunOutcome {
     pub artifacts: Vec<ArtifactInfo>,
     /// False means the caller must retain ownership until cleanup is confirmed.
     pub cleanup_confirmed: bool,
+    pub failure: Option<ExecFailure>,
 }
 
 pub struct RunRequest<'a> {
@@ -201,16 +210,27 @@ fn run_deadline(timeout_seconds: u64, now: Instant) -> Result<Instant, String> {
 
 pub fn execute(request: RunRequest<'_>) -> RunOutcome {
     match run(request) {
-        Ok(outcome) => outcome,
+        Ok(mut outcome) => {
+            if matches!(outcome.status, RunStatus::Failed(_)) && outcome.failure.is_none() {
+                if let RunStatus::Failed(message) = &outcome.status {
+                    outcome.failure = Some(classify_failure(message));
+                }
+            }
+            outcome
+        }
         // `run` only returns an error before any Runner process exists, so
         // there is never a process tree to clean up on this path.
-        Err(error) => RunOutcome {
-            status: RunStatus::Failed(error),
-            exit_code: None,
-            metrics: Default::default(),
-            artifacts: Vec::new(),
-            cleanup_confirmed: true,
-        },
+        Err(error) => {
+            let failure = classify_failure(&error);
+            RunOutcome {
+                status: RunStatus::Failed(error),
+                exit_code: None,
+                metrics: Default::default(),
+                artifacts: Vec::new(),
+                cleanup_confirmed: true,
+                failure: Some(failure),
+            }
+        }
     }
 }
 
@@ -281,6 +301,7 @@ fn verify_results(
             metrics: result.metrics,
             artifacts: Vec::new(),
             cleanup_confirmed: true,
+            failure: None,
         });
     }
 
@@ -303,6 +324,7 @@ fn verify_results(
                 metrics: result.metrics,
                 artifacts: Vec::new(),
                 cleanup_confirmed: true,
+                failure: None,
             });
         }
         let metadata = fs::metadata(&canonical).map_err(|error| error.to_string())?;
@@ -319,6 +341,7 @@ fn verify_results(
         metrics: result.metrics,
         artifacts,
         cleanup_confirmed: true,
+        failure: None,
     })
 }
 
@@ -805,6 +828,59 @@ fn empty_outcome() -> RunOutcome {
         metrics: Default::default(),
         artifacts: Vec::new(),
         cleanup_confirmed: true,
+        failure: None,
+    }
+}
+
+fn classify_failure(message: &str) -> ExecFailure {
+    let mut artifact = None;
+    let mut missing_dependencies = Vec::new();
+    let code = if message.contains("timed out") {
+        "timed_out"
+    } else if message.contains("cleanup unconfirmed") {
+        "cleanup_unconfirmed"
+    } else if message.contains("ModuleNotFoundError") {
+        if let Some(rest) = message.split("No module named").nth(1) {
+            let name = rest
+                .trim_start_matches(|c| c == char::from(39) || c == char::from(34))
+                .split(|c| c == char::from(39) || c == char::from(34))
+                .next()
+                .unwrap_or("")
+                .split('.')
+                .next()
+                .unwrap_or("");
+            if !name.is_empty() {
+                missing_dependencies.push(name.to_string());
+            }
+        }
+        "dependency_missing"
+    } else if message.contains("cannot open result.json") {
+        "result_missing"
+    } else if message.contains("result.json") {
+        "result_invalid"
+    } else if message.contains("artifact") {
+        artifact = message
+            .split("artifact `")
+            .nth(1)
+            .and_then(|rest| rest.split('`').next())
+            .map(str::to_string);
+        "artifact_missing"
+    } else if message.contains("validation") {
+        "validation_failed"
+    } else {
+        "runner_exit_nonzero"
+    };
+    ExecFailure {
+        code: code.to_string(),
+        message: message
+            .lines()
+            .next()
+            .unwrap_or(message)
+            .chars()
+            .take(1024)
+            .collect(),
+        artifact,
+        missing_dependencies,
     }
 }
 

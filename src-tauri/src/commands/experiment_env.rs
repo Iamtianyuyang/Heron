@@ -7,8 +7,8 @@ use heron_domain::{PluginManifest, Runner};
 use serde::Serialize;
 
 use crate::commands::error::{CommandError, CommandResult};
-use crate::commands::settings::run_python_with_timeout;
 use crate::state::{AppState, PythonSetting, PythonSource};
+use std::process::{Command, Stdio};
 
 pub const MINIMUM_PYTHON: &str = "3.9";
 
@@ -230,7 +230,24 @@ pub fn evaluate_at(
     let script = "import importlib.util,json,platform,sys\nr={'version':platform.python_version(),'implementation':platform.python_implementation(),'dependencies':{}}\nfor n in sys.argv[1:]:\n try:r['dependencies'][n]=importlib.util.find_spec(n) is not None\n except Exception:r['dependencies'][n]=False\nprint('HERON_PROBE_BEGIN');print(json.dumps(r));print('HERON_PROBE_END')";
     let args: Vec<&str> = dependencies.iter().map(String::as_str).collect();
     result.state = EnvironmentState::NotRunnable;
-    let stdout = match run_python_with_timeout(&python, script, &args, timeout) {
+    let _ = timeout;
+    let output = {
+        let mut command = Command::new(&python);
+        heron_exec::strip_appimage_python_env(&mut command);
+        command
+            .args(["-c", script])
+            .args(args)
+            .stdin(Stdio::null())
+            .output()
+            .map_err(|error| error.to_string())
+    };
+    let stdout = match output.map(|output| {
+        if output.status.success() {
+            String::from_utf8_lossy(&output.stdout).into_owned()
+        } else {
+            String::from_utf8_lossy(&output.stderr).into_owned()
+        }
+    }) {
         Ok(stdout) => stdout,
         Err(error) => {
             let (state, code, hint) = if error.starts_with("Python 环境检查超时") {

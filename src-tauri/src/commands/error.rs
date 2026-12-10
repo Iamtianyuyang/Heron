@@ -8,7 +8,7 @@ pub struct CommandError {
     pub code: String,
     pub message: String,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub details: Option<CommandErrorDetails>,
+    pub details: Option<Box<CommandErrorDetails>>,
 }
 
 impl CommandError {
@@ -21,7 +21,7 @@ impl CommandError {
     }
 
     pub fn with_details(mut self, details: CommandErrorDetails) -> Self {
-        self.details = Some(details);
+        self.details = Some(Box::new(details));
         self
     }
 }

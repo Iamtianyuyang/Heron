@@ -96,7 +96,7 @@ pub async fn select_input(
     let extension = spec
         .format
         .trim()
-        .trim_start_matches(|c| c == char::from(39) || c == char::from(34))
+        .trim_start_matches('.')
         .to_ascii_lowercase();
     let (sender, receiver) = std::sync::mpsc::channel();
     app.dialog()
@@ -192,7 +192,7 @@ pub fn start(
         heron_store::RevisionKind::Git => "git",
         heron_store::RevisionKind::ContentHash => "content_hash",
     };
-    let environment = environment_summary(state);
+    let environment = environment_summary(state, None);
     let input_hash = heron_store::sha256_hex(
         serde_json::json!({ "parameters": &validated.parameters, "files": &input_files })
             .to_string()
@@ -549,53 +549,6 @@ pub(crate) fn record_persistence_failure(data_dir: &Path, run_id: &str, message:
     }
 }
 
-fn failure_json_for(message: &str, exit_code: Option<i32>) -> Option<String> {
-    let code = if message.contains("timed out") {
-        "timed_out"
-    } else if message.contains("cleanup unconfirmed") {
-        "cleanup_unconfirmed"
-    } else if message.contains("ModuleNotFoundError") {
-        "dependency_missing"
-    } else if message.contains("result.json") {
-        "result_invalid"
-    } else if message.contains("artifact") {
-        "artifact_missing"
-    } else if message.contains("validation") {
-        "validation_failed"
-    } else {
-        "runner_exit_nonzero"
-    };
-    let mut missing = Vec::new();
-    if let Some(rest) = message.split("No module named").nth(1) {
-        let name = rest
-            .trim_start_matches(|c| c == char::from(39) || c == char::from(34))
-            .split(|c| c == char::from(39) || c == char::from(34))
-            .next()
-            .unwrap_or("")
-            .split('.')
-            .next()
-            .unwrap_or("");
-        if !name.is_empty() {
-            missing.push(name.to_string());
-        }
-    }
-    serde_json::to_string(&RunFailureView {
-        code: code.to_string(),
-        message: message
-            .lines()
-            .next()
-            .unwrap_or(message)
-            .chars()
-            .take(1024)
-            .collect(),
-        missing_dependencies: missing,
-        artifact: None,
-        exit_code,
-        hint: None,
-    })
-    .ok()
-}
-
 pub(crate) fn persist(
     db: &Database,
     run_id: &str,
@@ -637,9 +590,21 @@ pub(crate) fn persist(
     if let Err(error) = db.set_validation(run_id, validation) {
         failures.push(format!("validation status: {error}"));
     }
-    let failure_json = run_error
-        .as_deref()
-        .and_then(|message| failure_json_for(message, outcome.exit_code));
+    let failure_json = outcome.failure.as_ref().and_then(|failure| {
+        serde_json::to_string(&RunFailureView {
+            code: failure.code.clone(),
+            message: failure.message.clone(),
+            missing_dependencies: failure.missing_dependencies.clone(),
+            artifact: failure.artifact.clone(),
+            exit_code: outcome.exit_code,
+            hint: if failure.code == "dependency_missing" {
+                Some("undeclared_dependency".to_string())
+            } else {
+                None
+            },
+        })
+        .ok()
+    });
     if let Err(error) = db.finish_with_failure(
         run_id,
         status,
@@ -972,13 +937,21 @@ pub(crate) fn parameter_json(
     }
 }
 
-pub(crate) fn environment_summary(state: &AppState) -> String {
-    let setting = state.python_setting();
+pub(crate) fn environment_summary(
+    state: &AppState,
+    interpreter: Option<&crate::commands::experiment_env::InterpreterView>,
+) -> String {
+    let _ = state;
     serde_json::json!({
         "os": std::env::consts::OS,
         "arch": std::env::consts::ARCH,
-        "python": setting.path.as_ref().map(|path| path.display().to_string()),
-        "python_source": setting.source.map(|source| format!("{source:?}").to_lowercase()),
+        "python": interpreter.map(|view| view.path.clone()),
+        "python_source": interpreter.map(|view| match view.source {
+            crate::commands::experiment_env::InterpreterSource::Stored => "stored",
+            crate::commands::experiment_env::InterpreterSource::Environment => "environment",
+            crate::commands::experiment_env::InterpreterSource::Candidate => "candidate",
+        }),
+        "python_version": interpreter.and_then(|view| view.version.clone()),
     })
     .to_string()
 }
@@ -1286,6 +1259,7 @@ validation:
             })
             .unwrap();
         let outcome = RunOutcome {
+            failure: None,
             status: RunStatus::Failed("job cleanup unconfirmed: access denied".into()),
             exit_code: None,
             metrics: Default::default(),
