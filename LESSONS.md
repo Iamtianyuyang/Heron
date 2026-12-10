@@ -378,3 +378,19 @@ This file records corrections that changed how work is done here. Read it before
 **Why:** Metadata and read are two separate opens of a name that can change or resolve differently. The check gives a false sense of a bound and the code then performs an unbounded read, which is exactly the failure the cap was added to prevent.
 
 **Evidence:** PR #97's review found `verify_results` checking `result.json` metadata and then calling `fs::read_to_string`; a symlink to `/dev/zero` or a file that grew after the check still exceeded the 1 MiB cap (the same PR's `read_events` already used a bounded `read_at_most`, which made the inconsistency visible). The project-commands audit on 2026-12-10 recorded the same metadata-then-read shape as NIT-2 in `read_file`/`read_binary_file` and `plugins.rs`'s theory read.
+
+## Search the workspaces before declaring a change unreviewed
+
+**Rule:** Before recording that a change on `main` bypassed review or the canonical gate, search every Orca workspace and task record for a `verify.mjs` record and a review report at that exact head. A worker that has not reported `worker_done` may still have opened its PR and had it reviewed, gated, and merged; check the PR and the workspaces instead of waiting silently. Treat the coordinator ledger as a dispatch log, not the only evidence store.
+
+**Why:** Gate records and review reports are written into per-worker workspaces, which another coordinator session may not hold. Declaring a change unreviewed from ledger silence produces a false record, a false lesson, and duplicate retro work, even when the change was reviewed and gated before merge.
+
+**Evidence:** On 2026-12-10 PR #82 (head `e61d50e`) was merged as `7ce1b25` at 02:23:54Z while its implementation worker had not yet reported `worker_done` (it reported at 06:24Z). The audit ledger recorded the merge as having no independent review and no `verify.mjs` record, and a retro gate and retro review were run at 06:29-06:38Z. A later search of the other workspaces found a canonical gate record at `e61d50e` (`ok:true`, `dirty:false`, 10/10, finished 02:10:09Z) and an independent APPROVE review written at 02:23:01Z, 53 seconds before the merge. The ledger claim was corrected; the pre-merge review and gate are the evidence of record and the retro work was duplicate.
+
+## A failed gate can be the environment, not the change
+
+**Rule:** When a gate step fails with a tool-level error (rustc/LLVM IO, linker, out-of-memory) or several unrelated workers fail at once, diagnose the host before the code: check free disk, memory, and leftover processes. Do not keep a gate record produced under such a failure as evidence against the change, and do not report the change as failing.
+
+**Why:** A full or exhausted host produces errors that point at the compiler or the worker rather than the cause. Re-running the same gate on the same revision after freeing regenerable build caches proves whether the change is involved; treating the first failure as a code regression sends agents to rework sound code, and every retry writes more build output into the exhausted host.
+
+**Evidence:** On 2026-12-10 six Orca workers host-faulted repeatedly while drive C: had 23 MB free of 1.9 TB. The canonical gate at `a015188b` failed only on `cargo test --workspace` with `rustc-LLVM ERROR: IO failure on output stream: no space on device`; the same revision passed 10/10 after deleting regenerable `target/` and `node_modules/` in inactive workspaces (worktrees, evidence, user data, and release artifacts untouched), and the failed record was discarded as environmental.
