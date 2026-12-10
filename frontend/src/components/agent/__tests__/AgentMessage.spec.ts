@@ -66,6 +66,18 @@ it("prevents a relative link without passing it to the bridge", async () => {
   expect(open).not.toHaveBeenCalled();
 });
 
+it("prevents an anchor with an empty href without calling the bridge", async () => {
+  // markdown-it renders [text]() as <a href="">; the click must not fall
+  // through to the webview even though there is nothing to open.
+  const { wrapper, open } = mountMessage("[empty]()");
+  const anchor = wrapper.get(".agent-markdown a").element;
+  expect(anchor.getAttribute("href")).toBe("");
+  const event = clickAnchor(anchor);
+  await flushPromises();
+  expect(event.defaultPrevented).toBe(true);
+  expect(open).not.toHaveBeenCalled();
+});
+
 it("ignores a non-external scheme even when an anchor carries one", async () => {
   const { wrapper, open } = mountMessage("plain text");
   // markdown-it refuses to render a javascript: link, so place the anchor

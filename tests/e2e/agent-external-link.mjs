@@ -67,6 +67,7 @@ export default async function run({ page, setViewport, shot }) {
       });
     }, endpoint);
     const before = page.url();
+    const pagesBefore = page.context().pages().length;
     assert.equal(requested, false, "fixture received a request before the click");
     await link.click();
     const deadline = Date.now() + 15000;
@@ -80,8 +81,9 @@ export default async function run({ page, setViewport, shot }) {
     if (process.env.HERON_E2E_SHOTS) {
       await shot(path.join(process.env.HERON_E2E_SHOTS, "agent-external-link.png"));
     }
+    assert.equal(page.context().pages().length, pagesBefore, "agent link opened a new WebView page");
     assert.equal(requested, true, "the fixture did not receive a request from the system browser");
-    console.log("agent-external-link: the system browser requested the fixture and Heron stayed in the workspace");
+    console.log("agent-external-link: the system browser requested the fixture, Heron stayed in the workspace, and no new WebView page opened");
   } finally {
     // The system browser may keep its page connection alive; close those
     // sockets so server.close() resolves instead of hanging the scenario.
