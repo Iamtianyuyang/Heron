@@ -162,7 +162,6 @@ export default async function run({ page, setViewport, shot }) {
   assert.equal((await detail.innerText()).includes("complete seed=1"), true);
   await page.waitForFunction(() => !document.querySelector(".primary-button")?.hasAttribute("disabled"), null, { timeout: 30000 });
   await shot(`${shots}/experiment-active-run-1440.png`);
-  records.push({ step: "active-run-controls", width: 1440, height: 900, activeId, selectedId: bId, canceled: true });
 
   // Empty run: events, artifacts, metrics, and logs all fulfilled empty.
   const emptyId = await waitRun(3);
@@ -286,7 +285,6 @@ export default async function run({ page, setViewport, shot }) {
   assert.equal((await detail.innerText()).includes("complete seed=1"), true);
   await page.waitForFunction(() => !document.querySelector(".primary-button")?.hasAttribute("disabled"), null, { timeout: 30000 });
   await shot(`${shots}/experiment-active-run-960.png`);
-  records.push({ step: "active-run-controls", width: 960, height: 640, activeId: active960Id, selectedId: bId, canceled: true });
 
   writeFileSync(path.join(shots, "experiment-runs.json"), JSON.stringify({
     run_sha: process.env.HERON_E2E_COMMIT ?? null,
