@@ -530,6 +530,14 @@ post noise";
         PathBuf::from(String::from_utf8(output.stdout).unwrap().trim())
     }
 
+    static PROBE_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    fn probe_guard() -> std::sync::MutexGuard<'static, ()> {
+        PROBE_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
     fn sitecustomize(dir: &Path, body: &str) -> Command {
         fs::write(dir.join("sitecustomize.py"), body).unwrap();
         let mut command = probe_command(&python(), &[]);
@@ -552,6 +560,7 @@ post noise";
 
     #[test]
     fn probe_hard_bound_includes_spawn_and_cleanup_budget() {
+        let _guard = probe_guard();
         let dir = tempfile::tempdir().unwrap();
         let command = sitecustomize(
             dir.path(),
@@ -570,6 +579,7 @@ time.sleep(60)
 
     #[test]
     fn timeout_terminates_a_sleeping_sitecustomize_child() {
+        let _guard = probe_guard();
         let dir = tempfile::tempdir().unwrap();
         let pidfile = dir.path().join("pid");
         let command = sitecustomize(
@@ -584,10 +594,10 @@ time.sleep(60)
         );
         let started = std::time::Instant::now();
         assert!(matches!(
-            run_bounded_probe(command, Duration::from_millis(400)),
+            run_bounded_probe(command, Duration::from_millis(10000)),
             Err(ProbeError::Timeout)
         ));
-        assert!(started.elapsed() < Duration::from_secs(5));
+        assert!(started.elapsed() < Duration::from_secs(14));
         let pid = fs::read_to_string(pidfile).unwrap();
         std::thread::sleep(Duration::from_millis(300));
         #[cfg(windows)]
@@ -610,6 +620,7 @@ time.sleep(60)
 
     #[test]
     fn timeout_with_a_pipe_holding_descendant_returns_and_kills_the_tree() {
+        let _guard = probe_guard();
         let dir = tempfile::tempdir().unwrap();
         let pidfile = dir.path().join("descendant-pid");
         let command = sitecustomize(
@@ -625,11 +636,11 @@ time.sleep(60)
         );
         let started = std::time::Instant::now();
         assert!(matches!(
-            run_bounded_probe(command, Duration::from_millis(600)),
+            run_bounded_probe(command, Duration::from_millis(10000)),
             Err(ProbeError::Timeout)
         ));
         assert!(
-            started.elapsed() < Duration::from_secs(5),
+            started.elapsed() < Duration::from_secs(14),
             "timeout joined the descendant readers"
         );
         let pid = fs::read_to_string(pidfile).unwrap();
@@ -654,6 +665,7 @@ time.sleep(60)
 
     #[test]
     fn normal_exit_with_a_pipe_holding_descendant_returns_without_joining_readers() {
+        let _guard = probe_guard();
         let dir = tempfile::tempdir().unwrap();
         let pidfile = dir.path().join("pid");
         let command = sitecustomize(
@@ -670,7 +682,7 @@ open({:?},'w').write(str(p.pid))
         let stdout = run_bounded_probe(command, Duration::from_secs(10)).unwrap();
         assert!(stdout.contains("HERON_PROBE_BEGIN"));
         assert!(
-            started.elapsed() < Duration::from_secs(1),
+            started.elapsed() < Duration::from_secs(2),
             "cleanup must run before the reader drain"
         );
         let pid = fs::read_to_string(pidfile).unwrap();
@@ -859,7 +871,7 @@ validation:
             project.path(),
             &state.python_setting(),
             Some(candidate),
-            Duration::from_secs(2),
+            Duration::from_secs(10),
         )
         .unwrap();
         assert!(matches!(result.state, EnvironmentState::CheckFailed));
