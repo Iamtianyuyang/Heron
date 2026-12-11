@@ -181,6 +181,7 @@ export function useExperiments(
   const liveEventBuffers = new Map<string, ExperimentEvent[]>();
   const snapshotComplete = new Set<string>();
   let pollTimer: ReturnType<typeof setTimeout> | undefined;
+  let pollFailures = 0;
   let disposed = false;
 
   const parameters = computed<ExperimentParameter[]>(
@@ -544,7 +545,12 @@ export function useExperiments(
   }
 
   async function refresh(): Promise<void> {
+    stopPolling();
     await load();
+    const active = state.runs.find((item) => isActiveStatus(item.status));
+    if (active) {
+      schedulePoll(active.id);
+    }
   }
 
   async function loadDetails(run: ExperimentRun): Promise<void> {
@@ -707,7 +713,7 @@ export function useExperiments(
     pollRunId = runId;
     pollTimer = setTimeout(() => {
       void poll();
-    }, pollIntervalMs);
+    }, pollIntervalMs * (pollFailures > 0 ? Math.min(2 ** pollFailures, 16) : 1));
   }
 
   function stopPolling(): void {
@@ -716,6 +722,7 @@ export function useExperiments(
       pollTimer = undefined;
     }
     pollRunId = null;
+    pollFailures = 0;
   }
 
   async function settleTerminalSnapshot(runId: string): Promise<void> {
@@ -763,6 +770,7 @@ export function useExperiments(
       if (disposed || root !== state.projectRoot || pollRunId !== runId) {
         return;
       }
+      pollFailures = 0;
       state.runs = state.runs.map((item) =>
         item.id === updated.id ? updated : item,
       );
@@ -782,10 +790,18 @@ export function useExperiments(
         if (pollRunId === runId) stopPolling();
       }
     } catch (cause) {
-      if (root === state.projectRoot && pollRunId === runId) {
-        const reason = errorMessage(cause);
-        state.error =
-          state.run?.id === runId ? reason : `运行 ${runId} 状态读取失败：${reason}`;
+      if (disposed || root !== state.projectRoot || pollRunId !== runId) {
+        return;
+      }
+      const reason = errorMessage(cause);
+      state.error =
+        state.run?.id === runId ? reason : `运行 ${runId} 状态读取失败：${reason}`;
+      pollFailures += 1;
+      // A transient read failure must not leave the run stuck active forever.
+      // Retry with bounded exponential backoff; refresh() remains available
+      // as an explicit recovery path even after retries are exhausted.
+      if (pollFailures <= 6) {
+        schedulePoll(runId);
       }
     }
   }

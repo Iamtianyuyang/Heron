@@ -70,3 +70,7 @@ Turn an experiment declared inside a project into a reproducible run: read `expe
 - [Storage](storage.md)
 - [Plugin protocol](../plugin-spec.md)
 
+
+- Execution controls in the Experiments panel are a sticky bar: 运行实验/取消运行/刷新 and the single status note stay visible while history and detail scroll, including at 960×640. The status note combines the active-run id, the selected historical run (when different), and the disabled reason; the Runner guidance is a tooltip. Cancel still targets the active run and leaves the selected row and detail unchanged.
+- A running (`queued`/`running`) run's detail says metrics/artifacts are produced when the run finishes, not that they are unregistered; the true empty copy is reserved for terminal runs. `重新读取详情` appears only when a detail read failed.
+- Status polling treats read failures as recoverable: it keeps the visible error, retries with bounded exponential backoff, and 刷新 re-reads `listRuns` so a stale active entry is cleared once the backend reaches a terminal state. This prevents one transient failure from locking 运行实验/取消运行/刷新.

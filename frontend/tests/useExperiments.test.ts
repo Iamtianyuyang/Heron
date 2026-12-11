@@ -1332,3 +1332,26 @@ test("a stale candidate check cannot overwrite the newer candidate", async () =>
   assert.notEqual(api.state.environment?.state, "path_invalid");
   api.dispose();
 });
+
+test("a failed status poll retries and recovers a terminal run", async () => {
+  const workspace = fakeWorkspace("C:/project-a");
+  let getRunCalls = 0;
+  const adapter = fakeAdapter({
+    listRuns: async () => [run("running", "stale")],
+    getRun: async () => {
+      getRunCalls += 1;
+      if (getRunCalls === 1) throw new Error("transient read failure");
+      return run("succeeded", "stale");
+    },
+  });
+  const api = useExperiments(workspace, adapter, { pollIntervalMs: 5 });
+  api.start();
+  await settle();
+  api.state.run = run("running", "stale");
+  api.state.runs = [run("running", "stale")];
+  api.refresh();
+  await settle();
+  await waitFor(() => getRunCalls >= 2 && api.state.runs[0]?.status === "succeeded");
+  assert.equal(api.state.run?.status, "succeeded");
+  api.dispose();
+});
