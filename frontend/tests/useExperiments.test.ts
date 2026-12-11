@@ -1453,3 +1453,36 @@ test("bounds the live event buffer and surfaces truncation while the run settles
   await waitFor(() => api.state.run?.status === "succeeded" && !api.state.detailLoading);
   api.dispose();
 });
+
+test("truncation notice resets when a later run or project starts", async () => {
+  const workspace = fakeWorkspace("C:/project-a");
+  let emit: ((event: { seq: number; ts: number | null; type: string; progress: number | null; message: string | null }) => void) | null = null;
+  const start = deferred<ExperimentRun>();
+  const adapter = fakeAdapter({
+    listRuns: async () => [run("succeeded", "B")],
+    startRun: ({ onEvent }) => { emit = onEvent; return start.promise; },
+    getRun: async () => run("succeeded", "A"),
+    getEvents: async () => [],
+  });
+  const api = useExperiments(workspace, adapter, { pollIntervalMs: 5 });
+  api.start();
+  await settle();
+  const submitting = api.submit();
+  await settle();
+  start.resolve(run("running", "A"));
+  await submitting;
+  await settle();
+  const message = "x".repeat(60_000);
+  for (let seq = 0; seq < 300; seq += 1) {
+    emit?.({ seq, ts: 1000 + seq, type: "message", progress: null, message: `${seq}:${message}` });
+  }
+  await settle();
+  assert.equal(api.state.eventsTruncated, true);
+  assert.ok(api.state.eventsDropped > 0);
+  // Selecting another run resets the notice.
+  await api.selectRun(run("succeeded", "B"));
+  await settle();
+  assert.equal(api.state.eventsTruncated, false);
+  assert.equal(api.state.eventsDropped, 0);
+  api.dispose();
+});

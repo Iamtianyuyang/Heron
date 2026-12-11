@@ -72,7 +72,17 @@ export default async function run({ page, setViewport, shot, getEvents }) {
     return { y: box.y, panelTop: viewport.top, panelBottom: viewport.bottom, visible: box.y >= viewport.top && box.bottom <= viewport.bottom };
   });
 
-  const evidence = { cancelVisible: {}, runningCopy: false, retryHidden: false, recovered: false };
+  const evidence = {
+    cancelVisible: {}, runningCopy: false, retryHidden: false, recovered: false,
+    detailDuration: null, drawerDuration: null,
+  };
+  const drawerDuration = async () => page.evaluate(async () => {
+    const toggle = [...document.querySelectorAll("button")].find((b) => b.textContent?.includes("输出"));
+    toggle?.click();
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    const text = document.body.innerText;
+    return text.match(/耗时 ([^\n]+)/)?.[1] ?? null;
+  });
 
   // #162: start a slow run and check running-state copy.
   await view.getByLabel("seed", { exact: true }).fill("9");
@@ -111,6 +121,14 @@ export default async function run({ page, setViewport, shot, getEvents }) {
   evidence.recovered = await view.getByRole("button", { name: "运行实验" }).isEnabled();
   assert.equal(evidence.recovered, true);
   await shot(`${shots}/exp-recovered-960.png`);
+  {
+    const detailText = await view.locator(".exp-run-detail").innerText();
+    evidence.detailDuration = detailText.match(/耗时 ([^\n]+)/)?.[1] ?? null;
+    evidence.drawerDuration = await drawerDuration();
+    assert.ok(evidence.detailDuration, "detail duration missing after recovery");
+    assert.equal(evidence.drawerDuration, evidence.detailDuration);
+    await shot(`${shots}/exp-duration-960.png`);
+  }
 
   // 1440 regression: run a fast run and measure after selecting history.
   await setViewport(1440, 900);

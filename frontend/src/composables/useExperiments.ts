@@ -273,6 +273,8 @@ export function useExperiments(
     state.detailErrors = EMPTY_DETAIL_ERRORS();
     state.run = null;
     state.events = [];
+    state.eventsTruncated = false;
+    state.eventsDropped = 0;
     state.artifacts = [];
     state.metrics = [];
     state.stdout = "";
@@ -361,6 +363,8 @@ export function useExperiments(
     state.detailLoading = false;
     state.detailErrors = EMPTY_DETAIL_ERRORS();
     state.events = [];
+    state.eventsTruncated = false;
+    state.eventsDropped = 0;
     state.artifacts = [];
     state.metrics = [];
     state.stdout = "";
@@ -450,6 +454,8 @@ export function useExperiments(
     state.detailLoading = false;
     state.detailErrors = EMPTY_DETAIL_ERRORS();
     state.events = [];
+    state.eventsTruncated = false;
+    state.eventsDropped = 0;
     state.artifacts = [];
     state.metrics = [];
     state.stdout = "";
@@ -535,6 +541,8 @@ export function useExperiments(
     state.run = run;
     state.detailErrors = EMPTY_DETAIL_ERRORS();
     state.events = [];
+    state.eventsTruncated = false;
+    state.eventsDropped = 0;
     state.artifacts = [];
     state.metrics = [];
     state.stdout = "";
