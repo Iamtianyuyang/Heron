@@ -1,3 +1,4 @@
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::thread;
@@ -12,22 +13,51 @@ const PID_FILE: &str = "HERON_PROCESS_PID_FILE";
 const RELEASE_FILE: &str = "HERON_PROCESS_RELEASE_FILE";
 const MARKER_FILE: &str = "HERON_PROCESS_MARKER_FILE";
 
-fn wait_for_file(path: &Path) {
+// Only the pid file is parsed, so only it needs an atomic publish. The
+// release and marker files are checked solely for existence (`is_file` /
+// `exists`), never read, so an empty file means the same thing as a written
+// one.
+
+/// Publish `contents` at `path` atomically: write a sibling temporary file,
+/// flush it to disk, then rename it onto the final name, so a reader never
+/// observes a created-but-empty file.
+fn publish_atomically(path: &Path, contents: &str) {
+    let mut temporary = path.as_os_str().to_owned();
+    temporary.push(".tmp");
+    let temporary = PathBuf::from(temporary);
+    let mut file = std::fs::File::create(&temporary).expect("create the pid temporary");
+    file.write_all(contents.as_bytes())
+        .expect("write the pid temporary");
+    file.sync_all().expect("flush the pid temporary");
+    drop(file);
+    std::fs::rename(&temporary, path).expect("publish the pid file");
+}
+
+/// Read the pid published at `path`, retrying within the same 10 s deadline
+/// the rest of the fixture uses.
+///
+/// The writer publishes the file atomically, but the reader also validates
+/// every read on its own: a created-but-empty or partially written file from
+/// any other writer must produce a retry, not a parse panic, while the
+/// deadline has not expired.
+fn descendant_pid(path: &Path) -> u32 {
     let deadline = Instant::now() + Duration::from_secs(10);
-    while !path.is_file() {
+    let mut last_observation;
+    loop {
+        match std::fs::read_to_string(path) {
+            Ok(text) => match text.trim().parse() {
+                Ok(pid) => return pid,
+                Err(_) => last_observation = format!("{text:?}"),
+            },
+            Err(error) => last_observation = format!("read error: {error}"),
+        }
         assert!(
             Instant::now() < deadline,
-            "timed out waiting for {}",
+            "timed out waiting for a pid in {}; last observation: {last_observation}",
             path.display()
         );
         thread::sleep(Duration::from_millis(20));
     }
-}
-
-fn descendant_pid(path: &Path) -> u32 {
-    wait_for_file(path);
-    let text = std::fs::read_to_string(path).unwrap();
-    text.trim().parse().unwrap()
 }
 
 fn assert_process_gone(pid: u32) {
@@ -88,7 +118,7 @@ fn fixture_host() {
         .stderr(Stdio::null())
         .spawn()
         .expect("spawn descendant");
-    std::fs::write(pid_file, child.id().to_string()).expect("write descendant pid");
+    publish_atomically(&pid_file, &child.id().to_string());
     thread::sleep(Duration::from_secs(60));
 }
 
@@ -247,6 +277,58 @@ fn a_delivered_signal_is_never_repeated_on_the_group_id() {
     );
 }
 
+#[cfg(target_os = "linux")]
+fn wait_for_zombie(pid: u32) {
+    let path = format!("/proc/{pid}/stat");
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let stat = std::fs::read_to_string(&path).unwrap_or_default();
+        if let Some((_, rest)) = stat.rsplit_once(')') {
+            if rest.trim_start().starts_with('Z') {
+                return;
+            }
+        }
+        assert!(
+            Instant::now() < deadline,
+            "process {pid} did not become an unreaped zombie"
+        );
+        thread::sleep(Duration::from_millis(10));
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn attach_rejects_a_child_that_was_not_prepared_for_containment() {
+    let mut command = Command::new("sleep");
+    command.arg("60");
+    let child = ReapedChild(command.spawn().expect("spawn an unprepared child"));
+
+    let error = Containment::attach(child.id())
+        .err()
+        .expect("attach must fail closed for a child outside its own group");
+    let message = error.to_string();
+    assert!(message.contains("not its own process group"), "{message}");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn cleanup_after_exit_reaps_the_direct_child_before_judging_the_group() {
+    let mut command = Command::new("sh");
+    command.args(["-c", "exit 0"]);
+    let mut child = ContainedChild::spawn(&mut command).unwrap();
+    wait_for_zombie(child.id());
+
+    let started = Instant::now();
+    child
+        .cleanup_after_exit()
+        .expect("an exited direct child must be reaped before the group is judged empty");
+    assert!(
+        started.elapsed() < Duration::from_secs(2),
+        "cleanup waited on the unreaped zombie for {:?}",
+        started.elapsed()
+    );
+}
+
 #[test]
 fn terminates_a_descendant_reached_through_the_timeout_path() {
     let temp = tempfile::tempdir().unwrap();
@@ -267,5 +349,65 @@ fn terminates_a_descendant_reached_through_the_timeout_path() {
         thread::sleep(Duration::from_millis(20));
     }
     child.terminate().unwrap();
+    assert_process_gone(pid);
+}
+
+#[cfg(windows)]
+const KILL_ON_CLOSE_PID_FILE: &str = "HERON_KILL_ON_CLOSE_PID_FILE";
+
+/// Owner half of the kill-on-close test: creates a job, starts a child in it,
+/// records the child pid, and exits without running any cleanup.
+#[cfg(windows)]
+#[test]
+fn kill_on_close_owner_fixture() {
+    let Some(pid_file) = std::env::var_os(KILL_ON_CLOSE_PID_FILE) else {
+        return;
+    };
+    let mut command = Command::new(std::env::var_os("ComSpec").unwrap_or_else(|| "cmd.exe".into()));
+    command
+        .args(["/d", "/s", "/c", "ping -n 60 127.0.0.1 > NUL"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    let mut child = ContainedChild::spawn(&mut command).expect("contained child");
+    // Prove the contained process was alive before the owner exits; otherwise
+    // "the pid is gone" could pass because the child never started.
+    thread::sleep(Duration::from_millis(300));
+    assert!(
+        child.try_wait().expect("poll contained child").is_none(),
+        "contained child exited before the owner"
+    );
+    std::fs::write(PathBuf::from(pid_file), child.id().to_string()).expect("write child pid");
+    // Skip every destructor: the operating system closes the job handle exactly
+    // as it does after a crash, a panic abort, or a force-kill of Heron.
+    std::process::exit(0);
+}
+
+/// Kill-on-close proof: the job handle belongs to the owner process, so the
+/// kernel must terminate the contained child when that process exits.
+#[cfg(windows)]
+#[test]
+fn kill_on_close_tears_down_the_job_when_the_owner_exits() {
+    let temp = tempfile::tempdir().unwrap();
+    let pid_file = temp.path().join("child.pid");
+    let mut owner = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "kill_on_close_owner_fixture", "--nocapture"])
+        .env(KILL_ON_CLOSE_PID_FILE, &pid_file)
+        .stdin(Stdio::null())
+        .spawn()
+        .expect("spawn owner fixture");
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        if let Some(status) = owner.try_wait().expect("poll owner fixture") {
+            assert!(status.success(), "owner fixture exited with {status}");
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "owner fixture did not exit, so it never released the job handle"
+        );
+        thread::sleep(Duration::from_millis(20));
+    }
+    let pid = descendant_pid(&pid_file);
     assert_process_gone(pid);
 }

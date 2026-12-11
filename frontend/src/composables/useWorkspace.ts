@@ -1,7 +1,7 @@
 import { reactive, type InjectionKey } from "vue";
 import { isCodePath } from "../lib/codeRoots";
 import { readEditorTabs, writeEditorTabs } from "../lib/editorSession";
-import { errorMessage } from "../lib/errors";
+import { errorMessage, WorkspaceRefreshError } from "../lib/errors";
 import { readTheoryPath, rememberTheoryPath } from "../lib/theorySession";
 import { isTextPath } from "../lib/files";
 import type {
@@ -50,13 +50,11 @@ export interface WorkspaceApi {
   openDialog(): Promise<void>;
   openRecent(root: string): Promise<void>;
   createProject(name: string): Promise<void>;
-  createProjectAt(parent: string, name: string): Promise<void>;
   importProject(): Promise<void>;
-  importProjectAt(root: string): Promise<void>;
   closeProject(): Promise<void>;
-  refresh(): Promise<void>;
+  refresh(options?: { throwOnError?: boolean }): Promise<void>;
   selectCode(path: string): void;
-  reloadCode(path: string): Promise<void>;
+  reloadCode(path: string, options?: { throwOnError?: boolean }): Promise<void>;
   closeCode(path: string): void;
   selectTheory(path: string): void;
   selectExperiment(path: string): void;
@@ -66,10 +64,6 @@ export interface WorkspaceApi {
 }
 
 export const WorkspaceKey: InjectionKey<WorkspaceApi> = Symbol("workspace");
-
-function chooseDefault(paths: string[], preferred: string): string | null {
-  return paths.find((path) => path === preferred) ?? paths[0] ?? null;
-}
 
 function codeFiles(tree: ProjectTree, roots?: string[]): string[] {
   return tree.entries
@@ -106,6 +100,22 @@ function experimentFiles(tree: ProjectTree): string[] {
         isTextPath(entry.path),
     )
     .map((entry) => entry.path);
+}
+
+// The tree lists directories before their files, so the first code file can be
+// a nested test or helper. Prefer the shallowest file (the one directly under
+// the group root) and keep tree order for ties.
+function shallowestFile(paths: string[]): string | null {
+  let best: string | null = null;
+  let bestDepth = Number.POSITIVE_INFINITY;
+  for (const path of paths) {
+    const depth = path.split("/").length;
+    if (depth < bestDepth) {
+      best = path;
+      bestDepth = depth;
+    }
+  }
+  return best;
 }
 
 function restoreEditorTabs(
@@ -165,9 +175,29 @@ export function useWorkspace(bridge: Bridge): WorkspaceApi {
     experimentError: null,
   });
 
-  function persistEditorTabs() {
+  // Project transitions are serialized by an epoch: enterProject and
+  // closeProject bump it, and every post-await assignment must still belong to
+  // the newest transition. The busy flag counts every transition still in
+  // flight, so a refresh that finishes while a close is still waiting on the
+  // backend cannot re-enable the project switcher mid-close.
+  let workspaceEpoch = 0;
+  let transitionsInFlight = 0;
+
+  function beginTransition() {
+    transitionsInFlight += 1;
+    state.busy = true;
+  }
+
+  function endTransition() {
+    transitionsInFlight = Math.max(0, transitionsInFlight - 1);
+    if (transitionsInFlight === 0) {
+      state.busy = false;
+    }
+  }
+
+  function persistEditorTabs(expectedRoot?: string) {
     const root = state.project?.root;
-    if (!root) {
+    if (!root || (expectedRoot !== undefined && root !== expectedRoot)) {
       return;
     }
     writeEditorTabs(root, {
@@ -207,7 +237,7 @@ export function useWorkspace(bridge: Bridge): WorkspaceApi {
     state.experimentError = null;
   }
 
-  async function loadCode(path: string) {
+  async function loadCode(path: string, options?: { throwOnError?: boolean }) {
     const request = ++codeRequest;
     const root = state.project?.root;
     const sameFile = state.selectedPath === path;
@@ -225,11 +255,16 @@ export function useWorkspace(bridge: Bridge): WorkspaceApi {
       }
       state.file = file;
     } catch (cause) {
+      // A newer request or a project switch owns the result now; this caller
+      // must not report the superseded read as its own refresh failure.
       if (request !== codeRequest || root !== state.project?.root) {
         return;
       }
       state.file = null;
       state.fileError = errorMessage(cause);
+      if (options?.throwOnError) {
+        throw new WorkspaceRefreshError(errorMessage(cause), "file", cause);
+      }
     } finally {
       if (request === codeRequest && root === state.project?.root) {
         state.fileLoading = false;
@@ -290,6 +325,10 @@ export function useWorkspace(bridge: Bridge): WorkspaceApi {
   }
 
   async function enterProject(project: ProjectInfo) {
+    const epoch = ++workspaceEpoch;
+    const root = project.root;
+    const isCurrent = () =>
+      epoch === workspaceEpoch && state.project?.root === root;
     if (state.project?.root !== project.root) {
       codeRequest++;
       resetDocumentReads();
@@ -303,21 +342,25 @@ export function useWorkspace(bridge: Bridge): WorkspaceApi {
     state.treeLoading = true;
     try {
       const tree = await bridge.getProjectTree();
-      state.tree = tree;
+      // A close or a newer open owns the workspace now; this tree belongs to
+      // a project that is no longer current.
+      if (!isCurrent()) return;
       const code = codeFiles(tree, project.codeRoots);
       const theory = theoryFiles(tree);
       const experiments = experimentFiles(tree);
-      const defaultCode = chooseDefault(code, "code/ddpm.py");
-      const defaultTheory = chooseDefault(
-        theory,
-        readTheoryPath(project.root) ?? "theory/ddpm.md",
-      );
-      const defaultExperiment = chooseDefault(
-        experiments,
-        "experiments/README.md",
-      );
+      // Prefer the remembered document, then the shallowest available file
+      // (a nested test or helper must not become the first impression). Do not
+      // prefer a research-example filename.
+      const rememberedTheory = readTheoryPath(project.root);
+      const defaultCode = shallowestFile(code);
+      const defaultTheory =
+        rememberedTheory && theory.includes(rememberedTheory)
+          ? rememberedTheory
+          : shallowestFile(theory);
+      const defaultExperiment = shallowestFile(experiments);
       const restored = restoreEditorTabs(project.root, tree, defaultCode);
 
+      state.tree = tree;
       state.theoryPaths = theory;
       state.experimentPaths = experiments;
       state.openPaths = restored.openPaths;
@@ -346,10 +389,13 @@ export function useWorkspace(bridge: Bridge): WorkspaceApi {
         state.experimentPath = null;
       }
     } catch (cause) {
+      if (!isCurrent()) return;
       state.tree = null;
       state.error = errorMessage(cause);
     } finally {
-      state.treeLoading = false;
+      if (isCurrent()) {
+        state.treeLoading = false;
+      }
     }
   }
 
@@ -368,7 +414,7 @@ export function useWorkspace(bridge: Bridge): WorkspaceApi {
   }
 
   async function openDialog() {
-    state.busy = true;
+    beginTransition();
     state.error = null;
     try {
       const project = await bridge.openProject();
@@ -379,12 +425,12 @@ export function useWorkspace(bridge: Bridge): WorkspaceApi {
     } catch (cause) {
       state.error = errorMessage(cause);
     } finally {
-      state.busy = false;
+      endTransition();
     }
   }
 
   async function openRecent(root: string) {
-    state.busy = true;
+    beginTransition();
     state.error = null;
     try {
       await enterProject(await bridge.openProjectAt(root));
@@ -392,12 +438,12 @@ export function useWorkspace(bridge: Bridge): WorkspaceApi {
     } catch (cause) {
       state.error = errorMessage(cause);
     } finally {
-      state.busy = false;
+      endTransition();
     }
   }
 
   async function createProject(name: string) {
-    state.busy = true;
+    beginTransition();
     state.error = null;
     try {
       const project = await bridge.createProject(name);
@@ -408,25 +454,12 @@ export function useWorkspace(bridge: Bridge): WorkspaceApi {
     } catch (cause) {
       state.error = errorMessage(cause);
     } finally {
-      state.busy = false;
-    }
-  }
-
-  async function createProjectAt(parent: string, name: string) {
-    state.busy = true;
-    state.error = null;
-    try {
-      await enterProject(await bridge.createProjectAt(parent, name));
-      await loadRecent();
-    } catch (cause) {
-      state.error = errorMessage(cause);
-    } finally {
-      state.busy = false;
+      endTransition();
     }
   }
 
   async function importProject() {
-    state.busy = true;
+    beginTransition();
     state.error = null;
     try {
       const project = await bridge.importProject();
@@ -437,57 +470,69 @@ export function useWorkspace(bridge: Bridge): WorkspaceApi {
     } catch (cause) {
       state.error = errorMessage(cause);
     } finally {
-      state.busy = false;
-    }
-  }
-
-  async function importProjectAt(root: string) {
-    state.busy = true;
-    state.error = null;
-    try {
-      await enterProject(await bridge.importProjectAt(root));
-      await loadRecent();
-    } catch (cause) {
-      state.error = errorMessage(cause);
-    } finally {
-      state.busy = false;
+      endTransition();
     }
   }
 
   async function closeProject() {
+    // The backend close can take seconds while it cancels an agent or a run.
+    // Hold busy for the whole transition and invalidate any in-flight enterProject
+    // or refresh so their late results cannot repopulate the closed workspace.
+    const epoch = ++workspaceEpoch;
+    beginTransition();
     try {
       await bridge.closeProject();
+      if (epoch !== workspaceEpoch) {
+        return;
+      }
+      codeRequest++;
+      state.project = null;
+      state.tree = null;
+      state.treeLoading = false;
+      state.selectedPath = null;
+      state.openPaths = [];
+      state.file = null;
+      state.fileLoading = false;
+      state.fileError = null;
+      state.activeLine = 1;
+      state.codeSelection = null;
+      state.theoryPaths = [];
+      state.theoryPath = null;
+      state.experimentPaths = [];
+      state.experimentPath = null;
+      resetDocumentReads();
+      state.error = null;
+      await loadRecent();
     } catch (cause) {
-      state.error = errorMessage(cause);
-      return;
+      if (epoch === workspaceEpoch) {
+        state.error = errorMessage(cause);
+      }
+    } finally {
+      endTransition();
     }
-    codeRequest++;
-    state.project = null;
-    state.tree = null;
-    state.selectedPath = null;
-    state.openPaths = [];
-    state.file = null;
-    state.fileLoading = false;
-    state.fileError = null;
-    state.activeLine = 1;
-    state.codeSelection = null;
-    state.theoryPaths = [];
-    state.theoryPath = null;
-    state.experimentPaths = [];
-    state.experimentPath = null;
-    resetDocumentReads();
-    state.error = null;
-    await loadRecent();
   }
 
-  async function refresh() {
-    if (!state.project) {
+  async function refresh(options?: { throwOnError?: boolean }) {
+    const project = state.project;
+    if (!project) {
       return;
     }
-    state.busy = true;
+    const root = project.root;
+    const epoch = workspaceEpoch;
+    beginTransition();
+    const isCurrent = () =>
+      epoch === workspaceEpoch && state.project?.root === root;
     try {
-      const updated = await bridge.getOpenProject();
-      if (updated && updated.root !== state.project?.root) {
+      let updated: ProjectInfo | null;
+      try {
+        updated = await bridge.getOpenProject();
+      } catch (cause) {
+        if (!isCurrent()) return;
+        state.error = errorMessage(cause);
+        throw new WorkspaceRefreshError(state.error, "project", cause);
+      }
+      if (!isCurrent()) return;
+      if (updated && updated.root !== root) {
         await enterProject(updated);
         await loadRecent();
         return;
@@ -495,7 +540,15 @@ export function useWorkspace(bridge: Bridge): WorkspaceApi {
       if (updated) {
         state.project = updated;
       }
-      const tree = await bridge.getProjectTree();
+      let tree: ProjectTree;
+      try {
+        tree = await bridge.getProjectTree();
+      } catch (cause) {
+        if (!isCurrent()) return;
+        state.error = errorMessage(cause);
+        throw new WorkspaceRefreshError(state.error, "tree", cause);
+      }
+      if (!isCurrent()) return;
       state.tree = tree;
       const available = new Set(
         tree.entries.filter((entry) => entry.kind === "file").map((entry) => entry.path),
@@ -504,7 +557,7 @@ export function useWorkspace(bridge: Bridge): WorkspaceApi {
       state.theoryPaths = theoryFiles(tree);
       state.experimentPaths = experimentFiles(tree);
       if (state.selectedPath && available.has(state.selectedPath)) {
-        void loadCode(state.selectedPath);
+        await loadCode(state.selectedPath, { throwOnError: options?.throwOnError });
       } else {
         codeRequest++;
         state.selectedPath = null;
@@ -512,23 +565,33 @@ export function useWorkspace(bridge: Bridge): WorkspaceApi {
         state.fileLoading = false;
         state.codeSelection = null;
       }
+      if (!isCurrent()) return;
       if (state.theoryPath && available.has(state.theoryPath)) {
         void loadTheory(state.theoryPath);
       }
       if (state.experimentPath && available.has(state.experimentPath)) {
         void loadExperiment(state.experimentPath);
       }
-      persistEditorTabs();
+      persistEditorTabs(root);
+      // Recent lists are auxiliary; loadRecent swallows its own failures and
+      // is deliberately outside the checked refresh result.
       await loadRecent();
     } catch (cause) {
-      state.error = errorMessage(cause);
+      if (!isCurrent()) return;
+      if (!options?.throwOnError) {
+        if (!(cause instanceof WorkspaceRefreshError)) {
+          state.error = errorMessage(cause);
+        }
+        return;
+      }
+      throw cause;
     } finally {
-      state.busy = false;
+      endTransition();
     }
   }
 
-  async function reloadCode(path: string) {
-    await loadCode(path);
+  async function reloadCode(path: string, options?: { throwOnError?: boolean }) {
+    await loadCode(path, options);
   }
 
   function selectCode(path: string) {
@@ -584,9 +647,7 @@ export function useWorkspace(bridge: Bridge): WorkspaceApi {
     openDialog,
     openRecent,
     createProject,
-    createProjectAt,
     importProject,
-    importProjectAt,
     closeProject,
     refresh,
     selectCode,

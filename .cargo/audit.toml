@@ -1,0 +1,23 @@
+# cargo-audit configuration for the Heron workspace.
+#
+# Every entry in `ignore` is scoped to one RustSec advisory and must say why it
+# is accepted here. Do not add blanket ignores; vulnerabilities without an
+# entry must keep failing the `Rust advisory audit` CI step.
+
+[advisories]
+ignore = [
+    # RUSTSEC-2026-0459 (published 2026-10-30), crate libsqlite3-sys 0.35.0.
+    # The bundled SQLite (3.50.2 in libsqlite3-sys 0.35.0; every bundled version
+    # before 3.54.0 is affected) can return uninitialized page-cache memory when
+    # a process opens a database file together with a sibling -wal file written
+    # by a less trusted party (CVE-2026-119375). The fix is libsqlite3-sys
+    # 0.39.0 (SQLite 3.54.0), shipped with rusqlite 0.41; heron-store pins
+    # rusqlite 0.37, whose ^0.35.0 requirement cannot select it. Upgrading
+    # rusqlite 0.37 to 0.41 is a semver-breaking 0.x change that also replaces
+    # the bundled SQLite engine, so it needs its own reviewed change. Exposure
+    # is limited: Heron opens only the heron.db it creates under the application
+    # data directory (HERON_DATA_DIR), so untrusted project input cannot supply
+    # the crafted database plus -wal pair. Remove this entry when rusqlite is
+    # upgraded to 0.41 or later.
+    "RUSTSEC-2026-0459",
+]

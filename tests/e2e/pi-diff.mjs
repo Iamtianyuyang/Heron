@@ -5,7 +5,10 @@ export default async function run({ page, setViewport, shot }) {
   const recent = page.locator(".start-screen .recent-row").first();
   const workspace = page.locator(".workspace-dock");
   await recent.or(workspace).waitFor({ timeout: 30000 });
-  if (await recent.isVisible()) await recent.click();
+  if (await recent.isVisible()) {
+    await recent.click();
+    await workspace.waitFor({ timeout: 30000 });
+  }
   const panel = page.locator(".agent-panel");
   if (!(await panel.isVisible())) {
     await page.getByRole("button", { name: "显示或隐藏 Coding Agent" }).click();
@@ -30,17 +33,39 @@ export default async function run({ page, setViewport, shot }) {
   }
 
   const write = await send(`Use Pi's write tool to create ${path} with one line: ${before}.`, "write");
-  await write.locator(".agent-tool-diff .monaco-diff-editor").waitFor();
+  await write.locator(".agent-tool-diff .monaco-editor").waitFor();
+  assert.equal(
+    await write.locator(".agent-tool-diff .monaco-diff-editor").count(),
+    0,
+    "new files use the plain read-only preview",
+  );
   assert.equal(await write.getByRole("button", { name: "应用修改" }).count(), 0);
+  await write.getByText("新增文件", { exact: true }).waitFor();
+  await write.locator(".agent-tool-diff .monaco-editor").getByText(before, { exact: true }).first().waitFor();
+  const preview = await write.locator(".agent-tool-diff .diff-viewer").boundingBox();
+  assert.ok(preview && preview.height <= 90, `new-file preview is compact: ${preview?.height}`);
+  const editor = write.locator(".agent-tool-diff .monaco-editor");
+  await editor.locator(".diff-added-line").first().waitFor();
+  await editor.locator(".diff-added-gutter").first().waitFor();
+  const shots = process.env.HERON_E2E_SHOTS;
+  if (shots) {
+    for (const [width, height] of [[1440, 900], [960, 640]]) {
+      await setViewport(width, height);
+      if (!(await panel.isVisible())) {
+        await page.getByRole("button", { name: "显示或隐藏 Coding Agent" }).click();
+      }
+      await write.scrollIntoViewIfNeeded();
+      await shot(`${shots}/pi-newfile-${width}.png`);
+    }
+  }
   const edit = await send(`Use Pi's edit tool to replace ${before} with ${after} in ${path}.`, "edit");
   const diff = edit.locator(".agent-tool-diff");
   await diff.getByText(after, { exact: true }).first().waitFor();
   await diff.getByText(before, { exact: true }).first().waitFor();
 
-  const shots = process.env.HERON_E2E_SHOTS;
   if (shots) {
-    for (const width of [1440, 960]) {
-      await setViewport(width, 900);
+    for (const [width, height] of [[1440, 900], [960, 640]]) {
+      await setViewport(width, height);
       if (!(await panel.isVisible())) {
         await page.getByRole("button", { name: "显示或隐藏 Coding Agent" }).click();
       }

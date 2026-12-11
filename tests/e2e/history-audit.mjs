@@ -85,7 +85,7 @@ export default async function run({ page, setViewport, shot }) {
   await warning.waitFor({ state: "hidden" });
   assert.deepEqual(
     await page.evaluate((keys) => keys.map((key) => localStorage.getItem(key)), [primary, backup, sibling]),
-    stored,
+    ["[]", corrupt, siblingHistory],
   );
 
   // Close and reopen the project so history loads again, then make only the
@@ -129,7 +129,7 @@ export default async function run({ page, setViewport, shot }) {
   }
   await warning.getByRole("button", { name: "关闭", exact: true }).click();
   await warning.waitFor({ state: "hidden" });
-  assert.equal(await page.evaluate((key) => localStorage.getItem(key), primary), corrupt);
-  console.log("agent-history: warning visible and dismissible, corrupt value backed up, sibling history preserved");
+  assert.equal(await page.evaluate((key) => localStorage.getItem(key), primary), "[]");
+  console.log("agent-history: warning visible, copied, and dismissal writes a valid primary");
   console.log("agent-history: backup failure keeps Close hidden until the raw value is copied to the clipboard");
 }

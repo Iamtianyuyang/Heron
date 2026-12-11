@@ -86,7 +86,9 @@ impl Containment {
 /// A direct child whose descendants remain attached to it.
 pub struct ContainedChild {
     child: Child,
-    containment: Containment,
+    /// `None` once `Drop` has closed the boundary; dropping it is what makes
+    /// the Windows job's kill-on-close take effect before the final wait.
+    containment: Option<Containment>,
     cleaned: bool,
 }
 
@@ -98,16 +100,28 @@ impl ContainedChild {
         match Containment::attach(child.id()) {
             Ok(containment) => Ok(Self {
                 child,
-                containment,
+                containment: Some(containment),
                 cleaned: false,
             }),
             Err(error) => {
                 let mut child = child;
                 let _ = child.kill();
-                let _ = child.wait();
+                if wait_with_timeout(&mut child, CLEANUP_TIMEOUT).is_none() {
+                    eprintln!(
+                        "heron-process: direct child {} did not exit within {:?} after a failed attach; abandoning the wait",
+                        child.id(),
+                        CLEANUP_TIMEOUT
+                    );
+                }
                 Err(error)
             }
         }
+    }
+
+    fn boundary(&self) -> &Containment {
+        self.containment
+            .as_ref()
+            .expect("the containment boundary is present until drop")
     }
 
     pub fn id(&self) -> u32 {
@@ -130,8 +144,22 @@ impl ContainedChild {
         self.child.try_wait()
     }
 
+    /// Wait up to `CLEANUP_TIMEOUT` for the direct child to exit.
+    ///
+    /// A containment must not block its owner forever on a child that refuses
+    /// to exit; callers that need a longer wait poll [`Self::try_wait`]. The
+    /// error is [`io::ErrorKind::TimedOut`] when the child is still running.
     pub fn wait(&mut self) -> io::Result<ExitStatus> {
-        self.child.wait()
+        wait_with_timeout(&mut self.child, CLEANUP_TIMEOUT).ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::TimedOut,
+                format!(
+                    "direct child {} did not exit within {:?}",
+                    self.child.id(),
+                    CLEANUP_TIMEOUT
+                ),
+            )
+        })
     }
 
     /// Wait up to `timeout` for the direct child to exit without terminating
@@ -158,14 +186,21 @@ impl ContainedChild {
         if self.cleaned {
             return Ok(None);
         }
-        let terminated = self.containment.terminate();
+        let terminated = self.boundary().terminate();
         let mut status = wait_with_timeout(&mut self.child, CLEANUP_TIMEOUT);
         if status.is_none() {
             let _ = self.child.kill();
-            status = self.child.wait().ok();
+            status = wait_with_timeout(&mut self.child, CLEANUP_TIMEOUT);
+            if status.is_none() {
+                eprintln!(
+                    "heron-process: direct child {} did not exit within {:?}; abandoning the wait",
+                    self.child.id(),
+                    CLEANUP_TIMEOUT
+                );
+            }
         }
         let empty = self
-            .containment
+            .boundary()
             .wait_for_empty(CLEANUP_TIMEOUT)
             .map_err(|error| error.to_string());
         // An empty containment is the confirmation that matters. A failed
@@ -179,12 +214,24 @@ impl ContainedChild {
     }
 
     /// Clean up descendants after the direct child exited normally.
+    ///
+    /// The direct child is reaped first (through `try_wait`) so its zombie no
+    /// longer counts as a populated group. A child that is still running is
+    /// misuse of this helper: the caller must terminate it instead.
     pub fn cleanup_after_exit(&mut self) -> Result<(), String> {
         if self.cleaned {
             return Ok(());
         }
+        match self.child.try_wait() {
+            Ok(Some(_)) => {}
+            Ok(None) => return Err(
+                "the direct child has not exited; terminate it instead of cleaning up after exit"
+                    .into(),
+            ),
+            Err(error) => return Err(format!("cannot reap the direct child: {error}")),
+        }
         if self
-            .containment
+            .boundary()
             .is_empty()
             .map_err(|error| error.to_string())?
         {
@@ -194,11 +241,11 @@ impl ContainedChild {
         // Empty is the goal; a failed terminate against an already-empty
         // tree must not be reported as unconfirmed cleanup.
         let terminated = self
-            .containment
+            .boundary()
             .terminate()
             .map_err(|error| error.to_string());
         let empty = self
-            .containment
+            .boundary()
             .wait_for_empty(CLEANUP_TIMEOUT)
             .map_err(|error| error.to_string());
         let (confirmed, cleanup) = classify_cleanup(terminated, empty);
@@ -210,13 +257,30 @@ impl ContainedChild {
 impl Drop for ContainedChild {
     fn drop(&mut self) {
         if !self.cleaned {
-            let _ = self.containment.terminate();
-            let _ = self.child.wait();
+            if let Some(containment) = self.containment.as_ref() {
+                let _ = containment.terminate();
+            }
+            // Close the containment before waiting: on Windows the job handle
+            // carries kill-on-close, so it must not stay open while the direct
+            // child refuses to exit.
+            drop(self.containment.take());
+            if wait_with_timeout(&mut self.child, CLEANUP_TIMEOUT).is_none() {
+                eprintln!(
+                    "heron-process: direct child {} did not exit within {:?} during drop; abandoning the wait",
+                    self.child.id(),
+                    CLEANUP_TIMEOUT
+                );
+            }
         }
     }
 }
 
-fn wait_with_timeout(child: &mut Child, timeout: Duration) -> Option<ExitStatus> {
+/// Wait up to `timeout` for a spawned child to exit without blocking.
+///
+/// Returns `None` when the child is still running at the deadline or the wait
+/// itself fails. Callers use this after a kill so a child that cannot be
+/// reaped never blocks the request, the shutdown, or `Drop`.
+pub fn wait_with_timeout(child: &mut Child, timeout: Duration) -> Option<ExitStatus> {
     let deadline = Instant::now() + timeout;
     loop {
         match child.try_wait() {
@@ -253,7 +317,69 @@ pub fn classify_cleanup(
 
 #[cfg(test)]
 mod tests {
-    use super::classify_cleanup;
+    use super::{classify_cleanup, wait_with_timeout};
+    use std::process::{Command, Stdio};
+    use std::time::{Duration, Instant};
+
+    fn long_running() -> Command {
+        #[cfg(windows)]
+        let mut command = {
+            let mut command = Command::new("cmd");
+            command.args(["/c", "ping", "-n", "30", "127.0.0.1"]);
+            command
+        };
+        #[cfg(unix)]
+        let mut command = {
+            let mut command = Command::new("sh");
+            command.args(["-c", "sleep 30"]);
+            command
+        };
+        command
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        command
+    }
+
+    fn quick_exit() -> Command {
+        #[cfg(windows)]
+        let mut command = {
+            let mut command = Command::new("cmd");
+            command.args(["/c", "exit", "0"]);
+            command
+        };
+        #[cfg(unix)]
+        let mut command = {
+            let mut command = Command::new("sh");
+            command.args(["-c", "exit 0"]);
+            command
+        };
+        command
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        command
+    }
+
+    #[test]
+    fn a_wait_with_timeout_abandons_a_running_child() {
+        let mut child = long_running().spawn().unwrap();
+        let started = Instant::now();
+        assert!(wait_with_timeout(&mut child, Duration::from_millis(100)).is_none());
+        assert!(
+            started.elapsed() < Duration::from_secs(2),
+            "the bounded wait blocked for {:?}",
+            started.elapsed()
+        );
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+
+    #[test]
+    fn a_wait_with_timeout_observes_an_exit() {
+        let mut child = quick_exit().spawn().unwrap();
+        assert!(wait_with_timeout(&mut child, Duration::from_secs(10)).is_some());
+    }
 
     #[test]
     fn an_empty_boundary_confirms_cleanup_even_when_terminate_fails() {

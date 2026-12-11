@@ -1,5 +1,7 @@
+use std::cmp::Ordering;
+use std::collections::BinaryHeap;
 use std::fs;
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::{Component, Path, PathBuf};
 
 use base64::Engine;
@@ -92,6 +94,30 @@ pub fn open_at(state: &AppState, root: &Path) -> Result<ProjectView, String> {
     let view = view_for(&canonical)?;
     state.open_project(canonical, &view.name)?;
     Ok(view)
+}
+
+/// Open a root that the IPC caller supplied only when the app already knows it
+/// from the recent-project list.
+///
+/// `open_project_at` takes an absolute path from the WebView, so without this
+/// check any directory containing a `project.yaml` could be opened and then
+/// read through the project commands. The dialog-based commands (`open_project`,
+/// `import_project`, `create_project`) remain the way to open a new root.
+/// Both sides are canonicalized, so a case or separator variant of a recent
+/// root is accepted on platforms whose path handling normalizes it.
+pub fn open_recent_at(state: &AppState, root: &Path) -> Result<ProjectView, String> {
+    let canonical = root
+        .canonicalize()
+        .map_err(|_| format!("项目目录不可用: {}", root.display()))?;
+    let known = state.recent_projects().into_iter().any(|entry| {
+        Path::new(&entry.root)
+            .canonicalize()
+            .is_ok_and(|known| known == canonical)
+    });
+    if !known {
+        return Err("只能打开最近项目列表中的项目".to_string());
+    }
+    open_at(state, &canonical)
 }
 
 pub fn create_at(state: &AppState, parent: &Path, name: &str) -> Result<ProjectView, String> {
@@ -195,12 +221,12 @@ pub fn recent(state: &AppState) -> Vec<RecentProjectView> {
         .collect()
 }
 
-pub fn tree(state: &AppState) -> Result<ProjectTree, String> {
-    let root = require_root(state)?;
+pub fn tree_at(root: &Path) -> ProjectTree {
+    let root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
     let mut entries = Vec::new();
     let mut truncated = false;
-    walk(&root, &root, 0, &mut entries, &mut truncated);
-    Ok(ProjectTree { entries, truncated })
+    walk(&root, &mut entries, &mut truncated);
+    ProjectTree { entries, truncated }
 }
 
 const MAX_SEARCH_LINE: usize = 300;
@@ -248,8 +274,76 @@ pub fn write_export(destination: &Path, contents: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Outcome of a read that must stay within a byte cap.
+enum CappedRead {
+    Content(Vec<u8>),
+    NotRegular,
+    TooLarge,
+}
+
+/// Open `path` for reading without waiting for a writer on a special file.
+///
+/// Callers pass a path they already canonicalized, so links are resolved
+/// before this open. On Unix `O_NONBLOCK` makes an open of a FIFO that
+/// replaced the checked path return immediately instead of blocking until a
+/// writer appears; the opened handle is then rejected as non-regular. On
+/// Windows a named pipe is not a filesystem path, so the default open is used.
+fn open_for_read(path: &Path) -> std::io::Result<fs::File> {
+    let mut options = fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NONBLOCK);
+    }
+    options.open(path)
+}
+
+/// Read an opened handle under `cap`, rejecting content that crossed it.
+///
+/// The read itself is bounded (`take(cap + 1)`), so content that appears after
+/// an earlier size check is rejected rather than read to its new end. Exactly
+/// `cap` bytes are accepted.
+fn read_capped(reader: impl Read, cap: u64) -> std::io::Result<CappedRead> {
+    let bytes = heron_exec::read_at_most(reader, cap as usize)?;
+    if bytes.len() as u64 > cap {
+        return Ok(CappedRead::TooLarge);
+    }
+    Ok(CappedRead::Content(bytes))
+}
+
+/// Inspect an opened handle and read it under `cap`.
+///
+/// The size check describes the opened file, not the path, and is only a fast
+/// path: the bound is the read in [`read_capped`], so a file that grows after
+/// the check cannot be read past the cap. A parent directory swapped between
+/// canonicalization and this open can still redirect the read; the cap and the
+/// regular-file check still apply to whatever was opened.
+fn inspect_capped(file: fs::File, cap: u64) -> std::io::Result<CappedRead> {
+    let metadata = file.metadata()?;
+    if !metadata.is_file() {
+        return Ok(CappedRead::NotRegular);
+    }
+    if metadata.len() > cap {
+        return Ok(CappedRead::TooLarge);
+    }
+    read_capped(file, cap)
+}
+
+/// Open `path` once and read it under `cap`; see [`inspect_capped`].
+fn open_capped(path: &Path, cap: u64) -> std::io::Result<CappedRead> {
+    inspect_capped(open_for_read(path)?, cap)
+}
+
 /// Case-insensitive text search over project text files, capped by file count
 /// and hit count so a large checkout cannot stall the caller.
+///
+/// Directories are streamed one at a time: files are inspected as they are
+/// enumerated and subdirectories are queued, so a wide directory is never
+/// materialized. Every inspected text file other than the skipped registry
+/// metadata counts against the scan budget before its bytes are read or
+/// decoded. Entries are canonicalized and must stay inside the project root
+/// before they are read or descended into.
 pub fn search_root(
     root: &Path,
     query: &str,
@@ -263,9 +357,13 @@ pub fn search_root(
         return Err("搜索词过长".to_string());
     }
     let limit = limit.unwrap_or(60).clamp(1, 200);
+    let root = match root.canonicalize() {
+        Ok(root) => root,
+        Err(_) => return Ok(Vec::new()),
+    };
     let mut hits = Vec::new();
     let mut scanned = 0usize;
-    let mut stack = vec![(root.to_path_buf(), 0usize)];
+    let mut stack = vec![(root.clone(), 0usize)];
     while let Some((dir, depth)) = stack.pop() {
         if hits.len() >= limit || scanned >= MAX_SEARCH_FILES {
             break;
@@ -273,12 +371,13 @@ pub fn search_root(
         let Ok(read) = fs::read_dir(&dir) else {
             continue;
         };
-        let mut children: Vec<_> = read.filter_map(|entry| entry.ok()).collect();
-        children.sort_by_key(|entry| entry.file_name());
-        for entry in children {
+        for entry in read {
             if hits.len() >= limit || scanned >= MAX_SEARCH_FILES {
-                break;
+                return Ok(hits);
             }
+            let Ok(entry) = entry else {
+                continue;
+            };
             let name = entry.file_name().to_string_lossy().to_string();
             if name.starts_with('.') {
                 continue;
@@ -294,7 +393,13 @@ pub fn search_root(
                 if depth >= MAX_DEPTH || SKIP_DIRS.contains(&name.as_str()) {
                     continue;
                 }
-                stack.push((path, depth + 1));
+                // Check containment before descending, in case the directory
+                // was replaced by a link after it was enumerated.
+                if let Ok(canonical) = path.canonicalize() {
+                    if canonical.starts_with(&root) {
+                        stack.push((canonical, depth + 1));
+                    }
+                }
                 continue;
             }
             if !kind.is_file() {
@@ -308,24 +413,37 @@ pub fn search_root(
             if !TEXT_EXTENSIONS.contains(&extension.as_str()) {
                 continue;
             }
-            let Ok(metadata) = entry.metadata() else {
-                continue;
-            };
-            if metadata.len() > MAX_FILE_BYTES {
-                continue;
-            }
-            let relative_path = relative(root, &path);
+            let relative_path = relative(&root, &path);
             // Registry metadata repeats theory text and is not search content.
             if relative_path == "theory/links.yaml" {
                 continue;
             }
-            let Ok(bytes) = fs::read(&path) else {
+            // Every inspected text file other than the skipped registry
+            // metadata uses the budget, including files whose bytes turn out
+            // not to be UTF-8.
+            if scanned >= MAX_SEARCH_FILES {
+                return Ok(hits);
+            }
+            scanned += 1;
+            let canonical = match path.canonicalize() {
+                Ok(canonical) if canonical.starts_with(&root) => canonical,
+                _ => continue,
+            };
+            let Ok(metadata) = fs::metadata(&canonical) else {
+                continue;
+            };
+            if !metadata.is_file() || metadata.len() > MAX_FILE_BYTES {
+                continue;
+            }
+            // The metadata check above is a fast path; the read is what
+            // enforces the cap, so a file that grows after the check is
+            // skipped instead of being read whole.
+            let Ok(CappedRead::Content(bytes)) = open_capped(&canonical, MAX_FILE_BYTES) else {
                 continue;
             };
             let Ok(content) = String::from_utf8(bytes) else {
                 continue;
             };
-            scanned += 1;
             for (index, line) in content.lines().enumerate() {
                 if !line.to_lowercase().contains(&needle) {
                     continue;
@@ -345,8 +463,12 @@ pub fn search_root(
     Ok(hits)
 }
 
-pub fn read_file(state: &AppState, relative_path: &str) -> Result<ProjectFile, String> {
-    let root = require_root(state)?;
+/// Read one project text file under the 2 MiB cap.
+///
+/// The metadata checks are the same fast path as before; the read itself is
+/// bounded through one opened handle, so a file that grows after the check is
+/// rejected rather than read to its new end.
+pub fn read_file(root: &Path, relative_path: &str) -> Result<ProjectFile, String> {
     if !heron_domain::is_safe_relative(relative_path) {
         return Err("文件路径必须是项目内的相对路径".to_string());
     }
@@ -354,7 +476,7 @@ pub fn read_file(state: &AppState, relative_path: &str) -> Result<ProjectFile, S
         .join(relative_path)
         .canonicalize()
         .map_err(|_| format!("文件不存在: {relative_path}"))?;
-    if !path.starts_with(&root) {
+    if !path.starts_with(root) {
         return Err("文件路径越出了项目目录".to_string());
     }
     let metadata = fs::metadata(&path).map_err(|error| error.to_string())?;
@@ -371,22 +493,30 @@ pub fn read_file(state: &AppState, relative_path: &str) -> Result<ProjectFile, S
         .to_ascii_lowercase();
     if !TEXT_EXTENSIONS.contains(&extension.as_str()) {
         return Err(format!(
-            "`.{extension}` 文件暂不支持文本预览；PDF 与数据文件阅读尚未接入"
+            "`.{extension}` 文件不支持文本预览；PDF 与 png/jpg/webp 图片请使用对应的阅读器打开"
         ));
     }
-    let content =
-        fs::read_to_string(&path).map_err(|_| "文件不是 UTF-8 文本，暂不支持预览".to_string())?;
+    let content = match open_capped(&path, MAX_FILE_BYTES).map_err(|error| error.to_string())? {
+        CappedRead::Content(bytes) => {
+            String::from_utf8(bytes).map_err(|_| "文件不是 UTF-8 文本，暂不支持预览".to_string())?
+        }
+        CappedRead::NotRegular => return Err("只能读取文件".to_string()),
+        CappedRead::TooLarge => {
+            return Err("文件超过 2 MiB，暂不在阅读器中打开".to_string());
+        }
+    };
     Ok(ProjectFile {
         path: relative_path.to_string(),
         content,
     })
 }
 
-pub fn read_binary_file(
-    state: &AppState,
-    relative_path: &str,
-) -> Result<ProjectBinaryFile, String> {
-    let root = require_root(state)?;
+/// Read one project PDF or image file through one opened handle.
+///
+/// The base64 encoding runs on the caller's blocking worker, and the read is
+/// bounded by the per-format cap, so a file that grows after the metadata
+/// check is rejected instead of being encoded at its new size.
+pub fn read_binary_file(root: &Path, relative_path: &str) -> Result<ProjectBinaryFile, String> {
     if !heron_domain::is_safe_relative(relative_path) {
         return Err("文件路径必须是项目内的相对路径".to_string());
     }
@@ -394,7 +524,7 @@ pub fn read_binary_file(
         .join(relative_path)
         .canonicalize()
         .map_err(|_| format!("文件不存在: {relative_path}"))?;
-    if !path.starts_with(&root) {
+    if !path.starts_with(root) {
         return Err("文件路径越出了项目目录".to_string());
     }
     let metadata = fs::metadata(&path).map_err(|error| error.to_string())?;
@@ -415,13 +545,16 @@ pub fn read_binary_file(
             ))
         }
     };
-    if metadata.len() > limit {
-        return Err(format!(
-            "{label} 超过 {} MiB，暂不打开",
-            limit / (1024 * 1024)
-        ));
-    }
-    let bytes = fs::read(&path).map_err(|error| error.to_string())?;
+    let bytes = match open_capped(&path, limit).map_err(|error| error.to_string())? {
+        CappedRead::Content(bytes) => bytes,
+        CappedRead::NotRegular => return Err("只能读取文件".to_string()),
+        CappedRead::TooLarge => {
+            return Err(format!(
+                "{label} 超过 {} MiB，暂不打开",
+                limit / (1024 * 1024)
+            ));
+        }
+    };
     Ok(ProjectBinaryFile {
         path: relative_path.to_string(),
         base64: base64::engine::general_purpose::STANDARD.encode(bytes),
@@ -436,13 +569,20 @@ fn require_root(state: &AppState) -> Result<PathBuf, String> {
 
 fn view_for(root: &Path) -> Result<ProjectView, String> {
     let manifest_path = root.join("project.yaml");
-    let metadata = fs::metadata(&manifest_path)
-        .map_err(|_| "所选文件夹缺少 project.yaml，不是 Heron 项目".to_string())?;
-    if metadata.len() > MAX_MANIFEST_BYTES {
-        return Err("project.yaml 超过 64 KiB".to_string());
-    }
-    let text = fs::read_to_string(&manifest_path)
-        .map_err(|error| format!("无法读取 project.yaml: {error}"))?;
+    let file = match open_for_read(&manifest_path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Err("所选文件夹缺少 project.yaml，不是 Heron 项目".to_string())
+        }
+        Err(error) => return Err(format!("无法读取 project.yaml: {error}")),
+    };
+    let text = match inspect_capped(file, MAX_MANIFEST_BYTES) {
+        Ok(CappedRead::Content(bytes)) => String::from_utf8(bytes)
+            .map_err(|_| "无法读取 project.yaml: 内容不是 UTF-8 文本".to_string())?,
+        Ok(CappedRead::TooLarge) => return Err("project.yaml 超过 64 KiB".to_string()),
+        Ok(CappedRead::NotRegular) => return Err("无法读取 project.yaml: 不是普通文件".to_string()),
+        Err(error) => return Err(format!("无法读取 project.yaml: {error}")),
+    };
     let manifest = parse_project_manifest(&text)?;
     let code_roots = if manifest.code_roots.is_empty() {
         vec!["code".to_string()]
@@ -573,32 +713,131 @@ fn contains_source_file(dir: &Path, depth: usize) -> bool {
     false
 }
 
-fn walk(
-    root: &Path,
-    dir: &Path,
-    depth: usize,
-    entries: &mut Vec<ProjectEntry>,
-    truncated: &mut bool,
-) {
+/// A listable child retained while a directory is enumerated.
+///
+/// Ordering is the tree's display order: directories first, then a
+/// case-insensitive name compare with the original name as a case-sensitive
+/// tiebreaker, so sibling order never depends on the order the filesystem
+/// returns entries in.
+struct TreeChild {
+    path: PathBuf,
+    name: String,
+    is_dir: bool,
+}
+
+impl Ord for TreeChild {
+    fn cmp(&self, other: &Self) -> Ordering {
+        child_order(self.is_dir, &self.name, other)
+    }
+}
+
+impl PartialOrd for TreeChild {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl PartialEq for TreeChild {
+    fn eq(&self, other: &Self) -> bool {
+        self.cmp(other) == Ordering::Equal
+    }
+}
+
+impl Eq for TreeChild {}
+
+fn compare_names(left: &str, right: &str) -> Ordering {
+    left.chars()
+        .flat_map(char::to_lowercase)
+        .cmp(right.chars().flat_map(char::to_lowercase))
+        .then_with(|| left.cmp(right))
+}
+
+/// Display order of a candidate described by its kind and name against a
+/// retained child.
+fn child_order(is_dir: bool, name: &str, other: &TreeChild) -> Ordering {
+    match (is_dir, other.is_dir) {
+        (true, false) => Ordering::Less,
+        (false, true) => Ordering::Greater,
+        _ => compare_names(name, &other.name),
+    }
+}
+
+/// Enumerate one directory and keep only the first `budget` listable children
+/// in display order, so a wide directory never becomes a wide allocation.
+///
+/// The whole directory is scanned (the filesystem cannot enumerate in name
+/// order), but the max-heap holds at most `budget` candidates and the rest are
+/// compared by name and discarded before any path resolution. A candidate that
+/// would be retained is canonicalized before it is listed or descended into, so
+/// a link that resolves outside the project root is skipped. A directory that
+/// cannot be read is reported through `truncated` because its contents are
+/// missing from the result.
+fn select_children(root: &Path, dir: &Path, budget: usize, truncated: &mut bool) -> Vec<TreeChild> {
+    if budget == 0 {
+        return Vec::new();
+    }
     let Ok(read) = fs::read_dir(dir) else {
-        return;
+        *truncated = true;
+        return Vec::new();
     };
-    let mut children: Vec<_> = read.filter_map(|entry| entry.ok()).collect();
-    children.sort_by(|left, right| {
-        let left_dir = left.file_type().map(|kind| kind.is_dir()).unwrap_or(false);
-        let right_dir = right.file_type().map(|kind| kind.is_dir()).unwrap_or(false);
-        right_dir.cmp(&left_dir).then_with(|| {
-            left.file_name()
-                .to_string_lossy()
-                .to_lowercase()
-                .cmp(&right.file_name().to_string_lossy().to_lowercase())
-        })
-    });
-    for entry in children {
-        if entries.len() >= MAX_ENTRIES {
+    let mut selected: BinaryHeap<TreeChild> = BinaryHeap::new();
+    for entry in read {
+        let Ok(entry) = entry else {
             *truncated = true;
-            return;
+            continue;
+        };
+        let name = entry.file_name().to_string_lossy().to_string();
+        if name.starts_with('.') {
+            continue;
         }
+        let Ok(kind) = entry.file_type() else {
+            *truncated = true;
+            continue;
+        };
+        if kind.is_symlink() {
+            continue;
+        }
+        let is_dir = kind.is_dir();
+        if !is_dir && !kind.is_file() {
+            continue;
+        }
+        if is_dir && SKIP_DIRS.contains(&name.as_str()) {
+            continue;
+        }
+        let retained = selected.len() < budget
+            || selected
+                .peek()
+                .is_some_and(|last| child_order(is_dir, &name, last).is_lt());
+        if !retained {
+            *truncated = true;
+            continue;
+        }
+        let path = match entry.path().canonicalize() {
+            Ok(path) if path.starts_with(root) => path,
+            Ok(_) => continue, // resolves outside the project root
+            Err(_) => {
+                *truncated = true;
+                continue;
+            }
+        };
+        let child = TreeChild { path, name, is_dir };
+        if selected.len() < budget {
+            selected.push(child);
+        } else {
+            selected.pop();
+            selected.push(child);
+            *truncated = true;
+        }
+    }
+    selected.into_sorted_vec()
+}
+
+/// Whether the tree would list anything inside `dir`. A directory at the depth
+/// limit or after the entry budget is reported as truncation only when it
+/// actually hides listable entries. `None` means the directory is unreadable.
+fn has_visible_child(dir: &Path) -> Option<bool> {
+    let read = fs::read_dir(dir).ok()?;
+    for entry in read.flatten() {
         let name = entry.file_name().to_string_lossy().to_string();
         if name.starts_with('.') {
             continue;
@@ -609,26 +848,64 @@ fn walk(
         if kind.is_symlink() {
             continue;
         }
-        let path = entry.path();
-        if kind.is_dir() {
-            if SKIP_DIRS.contains(&name.as_str()) {
-                continue;
-            }
+        if kind.is_dir() && SKIP_DIRS.contains(&name.as_str()) {
+            continue;
+        }
+        if kind.is_dir() || kind.is_file() {
+            return Some(true);
+        }
+    }
+    Some(false)
+}
+
+fn walk(root: &Path, entries: &mut Vec<ProjectEntry>, truncated: &mut bool) {
+    struct Frame {
+        depth: usize,
+        children: std::vec::IntoIter<TreeChild>,
+    }
+    let mut stack = vec![Frame {
+        depth: 0,
+        children: select_children(root, root, MAX_ENTRIES, truncated).into_iter(),
+    }];
+    while let Some(frame) = stack.last_mut() {
+        let Some(child) = frame.children.next() else {
+            stack.pop();
+            continue;
+        };
+        if entries.len() >= MAX_ENTRIES {
+            // A listable sibling is dropped because the budget is full.
+            *truncated = true;
+            return;
+        }
+        let depth = frame.depth;
+        if child.is_dir {
             entries.push(ProjectEntry {
-                path: relative(root, &path),
+                path: relative(root, &child.path),
                 kind: "dir".to_string(),
                 size: None,
             });
-            if depth + 1 >= MAX_DEPTH {
-                *truncated = true;
+            if depth + 1 >= MAX_DEPTH || entries.len() >= MAX_ENTRIES {
+                // Children are not walked, so report truncation only when the
+                // directory actually contains something the tree would list.
+                if !matches!(has_visible_child(&child.path), Some(false)) {
+                    *truncated = true;
+                }
             } else {
-                walk(root, &path, depth + 1, entries, truncated);
+                let children =
+                    select_children(root, &child.path, MAX_ENTRIES - entries.len(), truncated);
+                stack.push(Frame {
+                    depth: depth + 1,
+                    children: children.into_iter(),
+                });
             }
-        } else if kind.is_file() {
+        } else {
+            let size = fs::symlink_metadata(&child.path)
+                .ok()
+                .map(|meta| meta.len() as f64);
             entries.push(ProjectEntry {
-                path: relative(root, &path),
+                path: relative(root, &child.path),
                 kind: "file".to_string(),
-                size: entry.metadata().ok().map(|meta| meta.len() as f64),
+                size,
             });
         }
     }
@@ -699,6 +976,13 @@ mod tests {
         AppState::new(data.join(".data"), data.join(".plugins"), None).unwrap()
     }
 
+    fn tree(state: &AppState) -> Result<ProjectTree, String> {
+        let root = state
+            .project_root()
+            .ok_or_else(|| "请先打开一个项目".to_string())?;
+        Ok(tree_at(&root))
+    }
+
     fn canonical_text(root: &Path) -> String {
         display_path(&root.canonicalize().unwrap())
     }
@@ -742,21 +1026,199 @@ mod tests {
             .entries
             .iter()
             .any(|entry| entry.path == "code/tests/test_demo.py"));
-        let file = read_file(&state, "code/demo.py").unwrap();
+        let root = state.project_root().unwrap();
+        let file = read_file(&root, "code/demo.py").unwrap();
         assert!(file.content.contains("def solve"));
-        assert!(read_file(&state, "paper.pdf").is_err());
-        assert!(read_file(&state, "../Cargo.toml").is_err());
-        assert!(read_file(&state, "code/missing.py").is_err());
-        let binary = read_binary_file(&state, "paper.pdf").unwrap();
+        assert!(read_file(&root, "paper.pdf").is_err());
+        assert!(read_file(&root, "../Cargo.toml").is_err());
+        assert!(read_file(&root, "code/missing.py").is_err());
+        let binary = read_binary_file(&root, "paper.pdf").unwrap();
         assert_eq!(binary.path, "paper.pdf");
         // "%PDF" in base64.
         assert!(binary.base64.starts_with("JVBERi0"));
-        assert!(read_binary_file(&state, "code/demo.py").is_err());
-        let image = read_binary_file(&state, "code/plot.png").unwrap();
+        assert!(read_binary_file(&root, "code/demo.py").is_err());
+        let image = read_binary_file(&root, "code/plot.png").unwrap();
         assert!(image.base64.starts_with("iVBORw"));
-        assert!(read_binary_file(&state, "../Cargo.toml").is_err());
-        assert!(read_binary_file(&state, "code/missing.pdf").is_err());
-        assert!(read_binary_file(&state, "code/plot.txt").is_err());
+        assert!(read_binary_file(&root, "../Cargo.toml").is_err());
+        assert!(read_binary_file(&root, "code/missing.pdf").is_err());
+        assert!(read_binary_file(&root, "code/plot.txt").is_err());
+    }
+
+    fn sparse_file(path: &Path, len: u64) {
+        let file = fs::File::create(path).unwrap();
+        file.set_len(len).unwrap();
+    }
+
+    #[test]
+    fn text_reads_accept_the_cap_and_reject_cap_plus_one() {
+        let temp = tempfile::tempdir().unwrap();
+        write_project(temp.path());
+        let state = open_state(temp.path());
+        open_at(&state, temp.path()).unwrap();
+        let root = state.project_root().unwrap();
+
+        sparse_file(&temp.path().join("code/exact.py"), MAX_FILE_BYTES);
+        let exact = read_file(&root, "code/exact.py").unwrap();
+        assert_eq!(exact.content.len() as u64, MAX_FILE_BYTES);
+
+        sparse_file(&temp.path().join("code/over.py"), MAX_FILE_BYTES + 1);
+        let error = read_file(&root, "code/over.py").unwrap_err();
+        assert_eq!(error, "文件超过 2 MiB，暂不在阅读器中打开");
+    }
+
+    #[test]
+    fn binary_reads_accept_the_cap_and_reject_cap_plus_one() {
+        let temp = tempfile::tempdir().unwrap();
+        write_project(temp.path());
+        let state = open_state(temp.path());
+        open_at(&state, temp.path()).unwrap();
+        let root = state.project_root().unwrap();
+
+        sparse_file(&temp.path().join("code/exact.png"), MAX_IMAGE_BYTES);
+        let exact = read_binary_file(&root, "code/exact.png").unwrap();
+        let expected = MAX_IMAGE_BYTES.div_ceil(3) * 4;
+        assert_eq!(exact.base64.len() as u64, expected);
+
+        sparse_file(&temp.path().join("code/over.png"), MAX_IMAGE_BYTES + 1);
+        let error = read_binary_file(&root, "code/over.png").unwrap_err();
+        assert_eq!(error, "图片 超过 20 MiB，暂不打开");
+
+        sparse_file(&temp.path().join("paper-over.pdf"), MAX_PDF_BYTES + 1);
+        let error = read_binary_file(&root, "paper-over.pdf").unwrap_err();
+        assert_eq!(error, "PDF 超过 64 MiB，暂不打开");
+    }
+
+    struct CountingReader<R> {
+        inner: R,
+        served: usize,
+    }
+
+    impl<R: Read> Read for CountingReader<R> {
+        fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+            let read = self.inner.read(buffer)?;
+            self.served += read;
+            Ok(read)
+        }
+    }
+
+    // A file can grow after the size check that precedes the read. The bound
+    // is the read itself, so content past the cap is rejected instead of read
+    // to the file's new end. The fixture opens and checks the file while it is
+    // small, then appends past the cap before the read starts, which makes the
+    // growth deterministic without a timing race.
+    #[test]
+    fn the_read_itself_rejects_growth_past_the_cap() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("grow.py");
+        let mut writer = fs::File::create(&path).unwrap();
+        writer.write_all(b"x").unwrap();
+        writer.flush().unwrap();
+        let file = fs::File::open(&path).unwrap();
+        assert_eq!(file.metadata().unwrap().len(), 1);
+        writer
+            .write_all(&vec![b'x'; (MAX_FILE_BYTES * 2) as usize])
+            .unwrap();
+        writer.flush().unwrap();
+
+        let mut reader = CountingReader {
+            inner: file,
+            served: 0,
+        };
+        let outcome = read_capped(&mut reader, MAX_FILE_BYTES).unwrap();
+        assert!(matches!(outcome, CappedRead::TooLarge));
+        // The read stopped at cap + 1 even though the file holds more.
+        assert_eq!(reader.served as u64, MAX_FILE_BYTES + 1);
+    }
+
+    #[test]
+    fn manifest_reads_accept_the_cap_and_reject_cap_plus_one() {
+        let temp = tempfile::tempdir().unwrap();
+        let prefix = "schema_version: \"0.1\"\nname: \"Manifest\"\n#";
+        let padding = MAX_MANIFEST_BYTES as usize - prefix.len();
+        let exact = format!("{prefix}{}", "#".repeat(padding));
+        assert_eq!(exact.len() as u64, MAX_MANIFEST_BYTES);
+        fs::write(temp.path().join("project.yaml"), exact).unwrap();
+        let state = open_state(temp.path());
+        let view = open_at(&state, temp.path()).unwrap();
+        assert_eq!(view.name, "Manifest");
+
+        let over = format!("{prefix}{}", "#".repeat(padding + 1));
+        fs::write(temp.path().join("project.yaml"), over).unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        assert_eq!(view_for(&root).unwrap_err(), "project.yaml 超过 64 KiB");
+        // The read alone rejects the over-cap manifest; the metadata check is
+        // only a fast path.
+        let file = open_for_read(&root.join("project.yaml")).unwrap();
+        assert!(matches!(
+            read_capped(file, MAX_MANIFEST_BYTES).unwrap(),
+            CappedRead::TooLarge
+        ));
+    }
+
+    #[test]
+    fn search_skips_an_over_cap_file_instead_of_reading_it_whole() {
+        let temp = tempfile::tempdir().unwrap();
+        write_project(temp.path());
+        let path = temp.path().join("code/huge.py");
+        let mut file = fs::File::create(&path).unwrap();
+        file.write_all(b"const needle = 1;\n").unwrap();
+        file.set_len(MAX_FILE_BYTES * 2).unwrap();
+        file.flush().unwrap();
+        let state = open_state(temp.path());
+        open_at(&state, temp.path()).unwrap();
+        let hits = search_root(&state.project_root().unwrap(), "needle", None).unwrap();
+        assert!(
+            !hits.iter().any(|hit| hit.path == "code/huge.py"),
+            "{hits:?}"
+        );
+    }
+
+    #[test]
+    fn unsupported_text_extension_message_does_not_deny_pdf_reading() {
+        let temp = tempfile::tempdir().unwrap();
+        write_project(temp.path());
+        let state = open_state(temp.path());
+        open_at(&state, temp.path()).unwrap();
+        let root = state.project_root().unwrap();
+        let error = read_file(&root, "paper.pdf").unwrap_err();
+        assert_eq!(
+            error,
+            "`.pdf` 文件不支持文本预览；PDF 与 png/jpg/webp 图片请使用对应的阅读器打开"
+        );
+        assert!(!error.contains("尚未接入"));
+        // The binary command reads the same PDF.
+        assert!(read_binary_file(&root, "paper.pdf").is_ok());
+    }
+
+    // A FIFO swapped in after the regular-file check must not block the open
+    // or the read; the opened handle is rejected as non-regular.
+    #[cfg(unix)]
+    #[test]
+    fn opening_a_fifo_does_not_block() {
+        use std::ffi::CString;
+        use std::os::unix::ffi::OsStrExt;
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("pipe.py");
+        let raw = CString::new(path.as_os_str().as_bytes()).unwrap();
+        // SAFETY: creates a named pipe at a path inside the test's temp dir.
+        let created = unsafe { libc::mkfifo(raw.as_ptr(), 0o600) };
+        assert_eq!(
+            created,
+            0,
+            "mkfifo failed: {}",
+            std::io::Error::last_os_error()
+        );
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let probe = path.clone();
+        std::thread::spawn(move || {
+            let outcome = open_capped(&probe, MAX_FILE_BYTES)
+                .map(|read| matches!(read, CappedRead::NotRegular));
+            let _ = sender.send(outcome);
+        });
+        let outcome = receiver
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .expect("opening a FIFO blocked; it must not wait for a writer");
+        assert!(outcome.unwrap());
     }
 
     #[test]
@@ -936,6 +1398,53 @@ mod tests {
     }
 
     #[test]
+    fn opens_only_roots_that_are_in_the_recent_list() {
+        let temp = tempfile::tempdir().unwrap();
+        let project = temp.path().join("demo");
+        write_project(&project);
+        let other = temp.path().join("other");
+        write_project(&other);
+        let state = open_state(temp.path());
+        open_at(&state, &project).unwrap();
+
+        // The recent root opens again.
+        let view = open_recent_at(&state, &project).unwrap();
+        assert_eq!(view.name, "Demo Project");
+
+        // A trailing separator is a path variant that canonicalization
+        // normalizes.
+        let trailing = PathBuf::from(format!(
+            "{}{}",
+            project.display(),
+            std::path::MAIN_SEPARATOR
+        ));
+        assert!(open_recent_at(&state, &trailing).is_ok());
+
+        // A different valid project that the app has never opened is refused,
+        // and the current project stays open.
+        let error = open_recent_at(&state, &other).unwrap_err();
+        assert!(error.contains("最近项目"), "{error}");
+        assert_eq!(
+            state.project_root().unwrap(),
+            project.canonicalize().unwrap()
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn accepts_a_case_variant_of_a_recent_root() {
+        let temp = tempfile::tempdir().unwrap();
+        let project = temp.path().join("CaseDemo");
+        write_project(&project);
+        let state = open_state(temp.path());
+        open_at(&state, &project).unwrap();
+        let upper = PathBuf::from(project.display().to_string().to_uppercase());
+        assert_ne!(upper, project.canonicalize().unwrap());
+        let view = open_recent_at(&state, &upper).unwrap();
+        assert_eq!(view.name, "Demo Project");
+    }
+
+    #[test]
     fn creates_a_project_with_the_default_layout() {
         let temp = tempfile::tempdir().unwrap();
         let state = open_state(temp.path());
@@ -1007,6 +1516,229 @@ mod tests {
         fs::create_dir_all(temp.path().join("taken")).unwrap();
         assert!(create_at(&state, temp.path(), "taken").is_err());
         assert!(create_at(&state, &temp.path().join("missing"), "x").is_err());
+    }
+
+    fn wide_project(count: usize) -> (tempfile::TempDir, AppState) {
+        let temp = tempfile::tempdir().unwrap();
+        fs::write(
+            temp.path().join("project.yaml"),
+            "schema_version: \"0.1\"\nname: Wide\n",
+        )
+        .unwrap();
+        for index in 0..count {
+            fs::write(temp.path().join(format!("f{index:05}.py")), "x").unwrap();
+        }
+        let state = open_state(temp.path());
+        open_at(&state, temp.path()).unwrap();
+        (temp, state)
+    }
+
+    fn tree_paths(tree: &ProjectTree) -> Vec<String> {
+        tree.entries
+            .iter()
+            .map(|entry| entry.path.clone())
+            .collect()
+    }
+
+    // The walk must stop enumerating once the entry budget is full, so a wide
+    // directory costs the budget, not the directory. The first entries in
+    // case-insensitive order are the ones kept.
+    #[test]
+    fn stops_the_tree_at_the_entry_budget_while_enumerating() {
+        let (_temp, state) = wide_project(5000);
+        let first = tree(&state).unwrap();
+        assert_eq!(first.entries.len(), MAX_ENTRIES);
+        assert!(first.truncated);
+        assert_eq!(first.entries[0].path, "f00000.py");
+        assert_eq!(first.entries[MAX_ENTRIES - 1].path, "f03999.py");
+
+        let (_temp, state) = wide_project(MAX_ENTRIES + 1);
+        let second = tree(&state).unwrap();
+        assert_eq!(second.entries.len(), MAX_ENTRIES);
+        assert!(second.truncated);
+    }
+
+    // A tree that exactly fills the budget is complete, not truncated.
+    #[test]
+    fn does_not_report_truncation_at_the_exact_budget() {
+        let (_temp, state) = wide_project(MAX_ENTRIES - 1);
+        let complete = tree(&state).unwrap();
+        assert_eq!(complete.entries.len(), MAX_ENTRIES);
+        assert!(!complete.truncated);
+    }
+
+    #[test]
+    fn bounded_selection_keeps_the_first_children_in_display_order() {
+        let dir = tempfile::tempdir().unwrap();
+        for name in ["c.py", "a.py", "b.py", "D.py"] {
+            fs::write(dir.path().join(name), "x").unwrap();
+        }
+        let root = dir.path().canonicalize().unwrap();
+        let mut truncated = false;
+        let children = select_children(&root, &root, 3, &mut truncated);
+        let names: Vec<_> = children.iter().map(|child| child.name.as_str()).collect();
+        assert_eq!(names, ["a.py", "b.py", "c.py"]);
+        assert!(truncated);
+
+        let mut truncated = false;
+        let children = select_children(&root, &root, 4, &mut truncated);
+        assert_eq!(children.len(), 4);
+        assert!(!truncated);
+    }
+
+    #[test]
+    fn compares_names_case_insensitively_with_a_case_tiebreaker() {
+        assert!(compare_names("alpha.py", "Beta.py").is_lt());
+        assert!(compare_names("Alpha.py", "alpha.py").is_lt());
+        assert_eq!(compare_names("same.py", "same.py"), Ordering::Equal);
+    }
+
+    // A depth-limited directory with nothing to list hides nothing, so it must
+    // not report truncation.
+    #[test]
+    fn does_not_report_truncation_for_an_empty_depth_limit_directory() {
+        let temp = tempfile::tempdir().unwrap();
+        fs::write(
+            temp.path().join("project.yaml"),
+            "schema_version: \"0.1\"\nname: Deep\n",
+        )
+        .unwrap();
+        let mut dir = temp.path().to_path_buf();
+        for level in 0..MAX_DEPTH {
+            dir = dir.join(format!("d{level}"));
+            fs::create_dir(&dir).unwrap();
+        }
+        let state = open_state(temp.path());
+        open_at(&state, temp.path()).unwrap();
+        let tree = tree(&state).unwrap();
+        assert!(tree_paths(&tree).contains(&"d0/d1/d2/d3/d4/d5/d6/d7".to_string()));
+        assert!(!tree.truncated);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn reports_an_unreadable_directory_as_truncated() {
+        use std::os::unix::fs::PermissionsExt;
+        let temp = tempfile::tempdir().unwrap();
+        fs::write(
+            temp.path().join("project.yaml"),
+            "schema_version: \"0.1\"\nname: Locked\n",
+        )
+        .unwrap();
+        let locked = temp.path().join("locked");
+        fs::create_dir(&locked).unwrap();
+        fs::write(locked.join("hidden.py"), "x").unwrap();
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).unwrap();
+        if fs::read_dir(&locked).is_ok() {
+            // A privileged user can read the directory, so the fixture cannot
+            // express the unreadable case on this host.
+            fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).unwrap();
+            return;
+        }
+        let state = open_state(temp.path());
+        open_at(&state, temp.path()).unwrap();
+        let tree = tree(&state);
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(tree.unwrap().truncated);
+    }
+
+    #[cfg(any(unix, windows))]
+    #[test]
+    fn skips_a_linked_directory_that_leaves_the_project() {
+        let temp = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        fs::write(outside.path().join("secret.py"), "const needle = 1;\n").unwrap();
+        fs::write(
+            temp.path().join("project.yaml"),
+            "schema_version: \"0.1\"\nname: Linked\n",
+        )
+        .unwrap();
+        fs::create_dir(temp.path().join("code")).unwrap();
+        fs::write(temp.path().join("code/inside.py"), "const needle = 2;\n").unwrap();
+        let link = temp.path().join("linked");
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(outside.path(), &link).unwrap();
+        #[cfg(windows)]
+        {
+            // Junction creation does not need administrator rights, unlike a
+            // directory symlink. Fall back to a symlink where junctions are
+            // unavailable, and skip only when neither can be created.
+            let junction = std::process::Command::new("cmd")
+                .args(["/C", "mklink", "/J"])
+                .arg(&link)
+                .arg(outside.path())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .status();
+            if !matches!(junction, Ok(status) if status.success()) {
+                if let Err(error) = std::os::windows::fs::symlink_dir(outside.path(), &link) {
+                    if error.raw_os_error() == Some(1314) {
+                        return; // No junction and no symlink privilege.
+                    }
+                    panic!("could not create test directory link: {error}");
+                }
+            }
+        }
+        let state = open_state(temp.path());
+        open_at(&state, temp.path()).unwrap();
+        let tree = tree(&state).unwrap();
+        assert!(!tree
+            .entries
+            .iter()
+            .any(|entry| entry.path.starts_with("linked")));
+        let hits = search_root(&state.project_root().unwrap(), "needle", None).unwrap();
+        assert_eq!(hits.len(), 1, "{hits:?}");
+        assert_eq!(hits[0].path, "code/inside.py");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn orders_case_only_siblings_deterministically() {
+        let temp = tempfile::tempdir().unwrap();
+        fs::write(
+            temp.path().join("project.yaml"),
+            "schema_version: \"0.1\"\nname: Case\n",
+        )
+        .unwrap();
+        for name in ["Alpha.py", "alpha.py", "Beta.py"] {
+            fs::write(temp.path().join(name), "x").unwrap();
+        }
+        let state = open_state(temp.path());
+        open_at(&state, temp.path()).unwrap();
+        let first = tree(&state).unwrap();
+        let second = tree(&state).unwrap();
+        assert_eq!(tree_paths(&first), tree_paths(&second));
+        let position = |target: &str| {
+            first
+                .entries
+                .iter()
+                .position(|entry| entry.path == target)
+                .unwrap()
+        };
+        // Case-insensitive first, then the original name breaks the tie.
+        assert!(position("alpha.py") < position("Beta.py"));
+        assert!(position("Alpha.py") < position("alpha.py"));
+    }
+
+    // Every inspected text file counts against the scan budget before its bytes
+    // are decoded, so a tree of undecodable files still stops at the budget.
+    #[test]
+    fn search_counts_inspected_files_before_decoding() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        for index in 0..MAX_SEARCH_FILES {
+            fs::write(root.join(format!("bad{index:05}.py")), [0xFF, 0xFE, 0xFD]).unwrap();
+        }
+        fs::create_dir(root.join("zzz")).unwrap();
+        fs::write(root.join("zzz/hit.py"), "const needle = 1;\n").unwrap();
+        let hits = search_root(root, "needle", None).unwrap();
+        assert!(hits.is_empty(), "{hits:?}");
+
+        // One inspected file below the budget still reaches the subdirectory.
+        fs::remove_file(root.join(format!("bad{:05}.py", MAX_SEARCH_FILES - 1))).unwrap();
+        let hits = search_root(root, "needle", None).unwrap();
+        assert_eq!(hits.len(), 1, "{hits:?}");
+        assert_eq!(hits[0].path, "zzz/hit.py");
     }
 }
 
@@ -1203,7 +1935,7 @@ pub fn apply_agent_change(
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
         Err(error) => return Err(format!("无法检查目标文件: {error}")),
     };
-    if existing.as_deref() == Some(new_text.as_str()) {
+    if old_text.is_some() && existing.as_deref() == Some(new_text.as_str()) {
         return Ok(AppliedAgentChange {
             path: relative_path.replace('\\', "/"),
             created: false,
@@ -1211,6 +1943,9 @@ pub fn apply_agent_change(
     }
     match (&existing, &old_text) {
         (Some(current), Some(expected)) if current == expected => {}
+        (Some(_), None) => {
+            return Err("目标文件已存在，不能按新建文件应用".to_string());
+        }
         (Some(_), _) => return Err("文件内容已变化，未应用；请重新读取并核对".to_string()),
         (None, Some(_)) => return Err("目标文件不存在，无法按旧文本应用".to_string()),
         (None, None) => {}
@@ -1416,6 +2151,25 @@ mod apply_agent_change_tests {
             fs::read_to_string(_root.path().join("code/demo.py")).unwrap(),
             "old\n"
         );
+    }
+
+    #[test]
+    fn rejects_new_file_proposal_when_existing_content_matches_new_text() {
+        let (root, _data, state) = fixture();
+        let before = fs::read(root.path().join("code/demo.py")).unwrap();
+        let error = apply_agent_change(
+            &state,
+            &display(&state),
+            "code/demo.py",
+            None,
+            "old\n".into(),
+        )
+        .unwrap_err();
+        assert!(
+            error.contains("已存在") || error.contains("已变化"),
+            "{error}"
+        );
+        assert_eq!(fs::read(root.path().join("code/demo.py")).unwrap(), before);
     }
 
     #[test]

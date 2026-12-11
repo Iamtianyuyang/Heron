@@ -39,6 +39,8 @@ type skill struct {
 
 var repoRe = regexp.MustCompile(`^[\w.-]+/[\w.-]+$`)
 
+const maxRequestLine = 1 << 20
+
 // Adapted from Magpie internal/library/market.go at fb711ae0fde792fce96f39035fe4cf98d69103ab; see LICENSE.magpie.
 func searchSkills(client *http.Client, baseURL, query string) ([]skill, error) {
 	u := baseURL + "/api/search?" + url.Values{"q": {query}, "limit": {"200"}}.Encode()
@@ -120,14 +122,84 @@ func searchServers(client *http.Client, registryURL, query string) ([]json.RawMe
 	return items, nil
 }
 
+// readRequestLine reads one newline-terminated request line and strips the
+// trailing newline, plus a carriage return when present, like bufio.ScanLines.
+// A line whose content exceeds limit bytes is reported as oversize after the
+// rest of that line is consumed, so the caller can answer once and keep
+// reading. A genuine read error is returned; io.EOF means the input ended.
+func readRequestLine(reader *bufio.Reader, limit int) ([]byte, bool, error) {
+	line := make([]byte, 0, 4096)
+	for {
+		fragment, err := reader.ReadSlice('\n')
+		terminated := err == nil
+		content := fragment
+		if terminated {
+			content = fragment[:len(fragment)-1]
+		}
+		if len(line)+len(content) > limit {
+			if !terminated {
+				if discardErr := discardRequestLine(reader); discardErr != nil {
+					return nil, true, discardErr
+				}
+			}
+			return nil, true, nil
+		}
+		line = append(line, content...)
+		switch {
+		case terminated:
+			return trimLineEnding(line), false, nil
+		case errors.Is(err, bufio.ErrBufferFull):
+			continue
+		case errors.Is(err, io.EOF):
+			if len(line) == 0 {
+				return nil, false, io.EOF
+			}
+			return trimLineEnding(line), false, nil
+		default:
+			return nil, false, err
+		}
+	}
+}
+
+func trimLineEnding(line []byte) []byte {
+	if len(line) > 0 && line[len(line)-1] == '\r' {
+		return line[:len(line)-1]
+	}
+	return line
+}
+
+// discardRequestLine consumes the remainder of an over-limit line.
+func discardRequestLine(reader *bufio.Reader) error {
+	for {
+		_, err := reader.ReadSlice('\n')
+		switch {
+		case err == nil, errors.Is(err, io.EOF):
+			return nil
+		case errors.Is(err, bufio.ErrBufferFull):
+			continue
+		default:
+			return err
+		}
+	}
+}
+
 func serve(in io.Reader, out io.Writer, client *http.Client, baseURL string, registryURL string, libraryRoot string) error {
-	scanner := bufio.NewScanner(in)
-	scanner.Buffer(make([]byte, 4096), 1<<20)
+	reader := bufio.NewReader(in)
 	encoder := json.NewEncoder(out)
-	for scanner.Scan() {
+	for {
+		line, oversize, err := readRequestLine(reader, maxRequestLine)
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
 		var req request
 		result := response{}
-		if err := json.Unmarshal(scanner.Bytes(), &req); err != nil {
+		if oversize {
+			result.ID = json.RawMessage("null")
+			result.Error = fmt.Sprintf("invalid request: line exceeds %d bytes", maxRequestLine)
+		} else if err := json.Unmarshal(line, &req); err != nil {
 			result.ID = json.RawMessage("null")
 			result.Error = "invalid request"
 		} else {
@@ -176,7 +248,6 @@ func serve(in io.Reader, out io.Writer, client *http.Client, baseURL string, reg
 			return err
 		}
 	}
-	return scanner.Err()
 }
 
 func main() {

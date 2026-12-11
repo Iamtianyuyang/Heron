@@ -56,6 +56,12 @@ if mode == "fail":
     sys.exit(2)
 if mode == "sleep":
     time.sleep(10)
+if mode == "oversized-result":
+    (output / "result.json").write_text(
+        '{"metrics":{"pad":"' + "x" * (1024 * 1024) + '"}}',
+        encoding="utf-8",
+    )
+    sys.exit(0)
 
 (output / "artifacts").mkdir(exist_ok=True)
 if mode != "missing":

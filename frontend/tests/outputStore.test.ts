@@ -63,6 +63,19 @@ test("height clamps to supported bounds", () => {
   assert.equal(clampOutputHeight(241.6), 242);
 });
 
+test("Windows path casing and separators reach one output store", () => {
+  resetOutputStoreRegistry();
+  const upper = getOutputStore("C:\\Work\\Demo", "Demo");
+  const lower = getOutputStore("c:/work/demo", "Demo");
+  assert.equal(lower, upper);
+
+  // POSIX paths stay case-sensitive: two spellings are different projects.
+  const posixUpper = getOutputStore("/Work/Demo", "Demo");
+  const posixLower = getOutputStore("/work/demo", "Demo");
+  assert.notEqual(posixUpper, posixLower);
+  resetOutputStoreRegistry();
+});
+
 test("stdout and stderr chunks keep line boundaries, level, source, and time", () => {
   const store = makeStore();
   store.beginRun({ id: "run-a", startedAt: 900 });

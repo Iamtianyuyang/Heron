@@ -90,11 +90,13 @@ fn load_experiment(state: &AppState) -> Result<Option<LoadedExperiment>, String>
     if !canonical.starts_with(&root) {
         return Err("experiments/experiment.yaml escapes the project root".to_string());
     }
-    let metadata = fs::metadata(&canonical).map_err(|error| error.to_string())?;
-    if metadata.len() > MAX_EXPERIMENT_BYTES {
+    let file = fs::File::open(&canonical).map_err(|error| error.to_string())?;
+    let bytes = heron_exec::read_at_most(file, MAX_EXPERIMENT_BYTES as usize)
+        .map_err(|error| error.to_string())?;
+    if bytes.len() as u64 > MAX_EXPERIMENT_BYTES {
         return Err("experiments/experiment.yaml exceeds 256 KiB".to_string());
     }
-    let text = fs::read_to_string(&canonical).map_err(|error| error.to_string())?;
+    let text = String::from_utf8(bytes).map_err(|error| error.to_string())?;
     let manifest_sha256 = heron_store::sha256_hex(text.as_bytes());
     let experiment = ProjectExperimentManifest::parse(&text)?;
     let plugin = experiment.as_plugin_manifest();
@@ -242,7 +244,7 @@ pub fn start(
     let mut marker_created = false;
     let result: Result<RunView, String> = (|| {
         let run_dir = state.data_dir.join("runs").join(&run_id);
-        fs::create_dir_all(&run_dir).map_err(|error| error.to_string())?;
+        heron_exec::create_run_dir(&run_dir)?;
         fs::copy(&loaded.manifest_source, run_dir.join("experiment.yaml"))
             .map_err(|error| error.to_string())?;
         let input_files = stage_file_parameters(
@@ -253,7 +255,7 @@ pub fn start(
         )?;
         let parameters_json =
             serde_json::to_string(&validated.parameters).map_err(|error| error.to_string())?;
-        let revision = heron_store::revision(&loaded.root)?;
+        let revision = heron_store::project_revision(&loaded.root)?;
         let revision_kind = match revision.kind {
             heron_store::RevisionKind::Git => "git",
             heron_store::RevisionKind::ContentHash => "content_hash",
@@ -279,11 +281,8 @@ pub fn start(
             "input_hash": input_hash,
             "environment": environment,
         });
-        fs::write(
-            run_dir.join("provenance.json"),
-            serde_json::to_vec_pretty(&provenance).map_err(|error| error.to_string())?,
-        )
-        .map_err(|error| error.to_string())?;
+        // Reserve the row before provenance is written: a duplicate id must
+        // fail here instead of overwriting another run's provenance file.
         let new_run = heron_store::NewRun {
             id: run_id.clone(),
             plugin_id: project_manifest_id(&loaded.experiment.id),
@@ -304,12 +303,17 @@ pub fn start(
         };
         state.db.insert_run(&new_run)?;
         row_inserted = true;
-        crate::state::mark_project_run(&state.data_dir, &loaded.root, &run_id)?;
-        marker_created = true;
         let stored = state
             .db
             .get_run(&run_id)?
             .ok_or_else(|| "run record missing".to_string())?;
+        fs::write(
+            run_dir.join("provenance.json"),
+            serde_json::to_vec_pretty(&provenance).map_err(|error| error.to_string())?,
+        )
+        .map_err(|error| error.to_string())?;
+        crate::state::mark_project_run(&state.data_dir, &loaded.root, &run_id)?;
+        marker_created = true;
         let relay_dir = run_dir.clone();
         let worker = spawn_worker(
             state,
@@ -328,7 +332,7 @@ pub fn start(
                 Ok(()) => error.clone(),
                 Err(cleanup) => {
                     let combined = format!("{error}; 清理标记未解除: {cleanup}");
-                    let _ = state.db.finish(&run_id, "failed", None, Some(&combined));
+                    let _ = state.db.fail_queued_run(&run_id, &combined);
                     return Err(combined);
                 }
             }
@@ -336,7 +340,7 @@ pub fn start(
             error.clone()
         };
         if row_inserted {
-            let _ = state.db.finish(&run_id, "failed", None, Some(&message));
+            let _ = state.db.fail_queued_run(&run_id, &message);
         }
         state.finish_project_run(&run_id);
     }
@@ -419,7 +423,20 @@ fn spawn_worker(
             data_dir,
             confirmed: false,
         };
-        let _guard = gate.lock().expect("run gate poisoned");
+        let (_guard, poisoned) = crate::state::lock_run_gate(&gate);
+        if poisoned {
+            // A previous worker panicked while holding the gate. No process
+            // was launched here, so the failed status and a confirmed cleanup
+            // release this run's marker instead of locking the project.
+            let _ = db.finish(
+                &worker_run,
+                "failed",
+                None,
+                Some("cannot start run: the run gate is poisoned by a previous run, restart the application"),
+            );
+            cleanup.confirmed = true;
+            return;
+        }
         if cancel.load(Ordering::Relaxed) {
             let _ = db.finish(&worker_run, "canceled", None, None);
             cleanup.confirmed = true;
@@ -437,6 +454,7 @@ fn spawn_worker(
             return;
         }
         let outcome = heron_exec::execute(RunRequest {
+            run_id: worker_run.clone(),
             manifest: &manifest,
             config: RunConfig {
                 schema_version: PROTOCOL_SCHEMA_VERSION.to_string(),
@@ -446,7 +464,6 @@ fn spawn_worker(
             output_dir: run_dir,
             python,
             cancel,
-            require_cleanup: true,
         });
         cleanup.confirmed = outcome.cleanup_confirmed;
         if let Err(error) = persist(&db, &worker_run, &checks, &outcome) {
@@ -486,9 +503,9 @@ pub fn cancel(state: &AppState, run_id: &str) -> Result<(), String> {
     }
 }
 
-pub fn events(state: &AppState, run_id: &str, after: u64) -> Result<Vec<EventView>, String> {
+pub fn events(state: &AppState, run_id: &str, from: u64) -> Result<Vec<EventView>, String> {
     let (run, _) = owned_run(state, run_id)?;
-    heron_exec::read_events(&PathBuf::from(run.run_dir), after)
+    heron_exec::read_events(&PathBuf::from(run.run_dir), from)
         .map(|events| events.into_iter().map(event_view).collect())
 }
 
@@ -510,13 +527,17 @@ pub fn artifacts(state: &AppState, run_id: &str) -> Result<Vec<ArtifactView>, St
 pub fn metrics(state: &AppState, run_id: &str) -> Result<Vec<MetricView>, String> {
     let (run, _) = owned_run(state, run_id)?;
     let path = Path::new(&run.run_dir).join("result.json");
-    let Ok(metadata) = fs::metadata(&path) else {
-        return Ok(Vec::new());
+    let file = match fs::File::open(&path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(error.to_string()),
     };
-    if metadata.len() > MAX_RESULT_BYTES {
+    let bytes = heron_exec::read_at_most(file, MAX_RESULT_BYTES as usize)
+        .map_err(|error| error.to_string())?;
+    if bytes.len() as u64 > MAX_RESULT_BYTES {
         return Err("result.json exceeds 1 MiB".to_string());
     }
-    let text = fs::read_to_string(path).map_err(|error| error.to_string())?;
+    let text = String::from_utf8(bytes).map_err(|error| error.to_string())?;
     let result: heron_domain::ResultManifest =
         serde_json::from_str(&text).map_err(|error| format!("invalid result.json: {error}"))?;
     let mut metrics: Vec<MetricView> = result
@@ -624,12 +645,7 @@ pub fn artifact(state: &AppState, run_id: &str, name: &str) -> Result<String, St
         return Err("artifact exceeds the 20 MiB inline limit".to_string());
     }
     let bytes = fs::read(&path).map_err(|error| error.to_string())?;
-    let mime = match path.extension().and_then(|value| value.to_str()) {
-        Some("png") => "image/png",
-        Some("gif") => "image/gif",
-        Some("json") => "application/json",
-        _ => "application/octet-stream",
-    };
+    let mime = crate::commands::runs::artifact_mime(&path);
     Ok(format!(
         "data:{mime};base64,{}",
         base64::engine::general_purpose::STANDARD.encode(bytes)
@@ -718,15 +734,25 @@ validation:
     }
 
     // The terminal run status is persisted before the worker's cleanup drop
-    // releases the project marker, so a test that observes the status must wait
-    // for the marker instead of asserting on it immediately.
-    #[cfg(unix)]
-    fn wait_for_marker_removal(data: &Path, root: &Path) {
+    // releases the project, and the drop clears the pending marker before it
+    // clears the active-run slot. Wait for both observables within one
+    // deadline so a loaded machine cannot expose the gap between them.
+    fn wait_for_run_release(state: &AppState, data: &Path, root: &Path) {
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
-        while pending_marker(data, root).exists() {
+        loop {
+            let marker_gone = !pending_marker(data, root).exists();
+            let active_cleared = state.project_run.lock().unwrap().is_none();
+            if marker_gone && active_cleared {
+                return;
+            }
             assert!(
                 std::time::Instant::now() < deadline,
-                "pending run marker was not removed"
+                "the finished run kept {}",
+                match (marker_gone, active_cleared) {
+                    (false, false) => "the project marker and the project active",
+                    (false, true) => "the project marker",
+                    _ => "the project active",
+                }
             );
             std::thread::sleep(std::time::Duration::from_millis(25));
         }
@@ -758,6 +784,51 @@ validation:
         let provenance = fs::read_to_string(run_dir.join("provenance.json")).unwrap();
         assert!(provenance.contains("manifest_sha256"));
         assert!(provenance.contains("runner_entry"));
+    }
+
+    #[test]
+    fn rejects_an_experiment_manifest_over_the_size_cap() {
+        let (projects, data) = fixture();
+        let state = make_state(&projects, &data);
+        let root = projects.path().join("project").canonicalize().unwrap();
+        state.open_project(root.clone(), "Project").unwrap();
+        let manifest_path = root.join(EXPERIMENT_PATH);
+        let mut text = fs::read_to_string(&manifest_path).unwrap();
+        text.push_str(&"#".repeat(MAX_EXPERIMENT_BYTES as usize));
+        fs::write(&manifest_path, text).unwrap();
+        assert_eq!(
+            config(&state).unwrap_err(),
+            "experiments/experiment.yaml exceeds 256 KiB"
+        );
+    }
+
+    #[test]
+    fn metrics_reads_result_json_under_the_size_cap() {
+        let (projects, data) = fixture();
+        let state = make_state(&projects, &data);
+        let root = projects.path().join("project").canonicalize().unwrap();
+        state.open_project(root.clone(), "Project").unwrap();
+        insert_run(&state, &root, "metrics-bounds", false);
+        let run_dir = state.data_dir.join("runs").join("metrics-bounds");
+
+        assert!(metrics(&state, "metrics-bounds").unwrap().is_empty());
+
+        fs::create_dir_all(&run_dir).unwrap();
+        let mut text = String::from("{\"metrics\":{\"ok\":1}}");
+        text.push_str(&" ".repeat(MAX_RESULT_BYTES as usize - text.len()));
+        assert_eq!(text.len() as u64, MAX_RESULT_BYTES);
+        fs::write(run_dir.join("result.json"), &text).unwrap();
+        let at_limit = metrics(&state, "metrics-bounds").unwrap();
+        assert_eq!(at_limit.len(), 1);
+        assert_eq!(at_limit[0].name, "ok");
+        assert_eq!(at_limit[0].value, "1");
+
+        text.push(' ');
+        fs::write(run_dir.join("result.json"), &text).unwrap();
+        assert_eq!(
+            metrics(&state, "metrics-bounds").unwrap_err(),
+            "result.json exceeds 1 MiB"
+        );
     }
 
     #[test]
@@ -865,6 +936,40 @@ validation:
         );
     }
 
+    #[test]
+    fn a_poisoned_gate_fails_the_project_run_and_releases_the_marker() {
+        let (projects, data) = fixture();
+        let state = make_state(&projects, &data);
+        let root = projects.path().join("project").canonicalize().unwrap();
+        state.open_project(root.clone(), "Project").unwrap();
+        let poisoned = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _guard = state.gate.lock().unwrap();
+            panic!("poison the run gate");
+        }));
+        assert!(poisoned.is_err());
+
+        let run = start(&state, BTreeMap::new(), None).unwrap();
+        let finished = wait(&state, &run.id);
+        assert_eq!(finished.status, "failed");
+        assert!(
+            finished
+                .error
+                .as_deref()
+                .is_some_and(|error| error.contains("run gate is poisoned")),
+            "{:?}",
+            finished.error
+        );
+        assert!(
+            !Path::new(&finished.run_dir).join("run.json").exists(),
+            "a run rejected by the poisoned gate must not start the runner"
+        );
+        wait_for_run_release(&state, data.path(), &root);
+        assert!(
+            state.project_run.lock().unwrap().is_none(),
+            "the failed run kept the project active"
+        );
+    }
+
     fn insert_run(state: &AppState, root: &Path, id: &str, running: bool) {
         state
             .db
@@ -909,6 +1014,13 @@ validation:
             .unwrap();
         insert_run(&state, &root, "unconfirmed", true);
         crate::state::mark_project_run(data.path(), &root, "unconfirmed").unwrap();
+        #[cfg(target_os = "linux")]
+        {
+            // No live scope exists in this fixture. Write a legacy marker
+            // without a unit so startup keeps the run blocked rather than
+            // asking the real user manager about a unit that never existed.
+            fs::write(pending_marker(data.path(), &root), "unconfirmed").unwrap();
+        }
         drop(WorkerCleanup {
             registry: state.cancel.clone(),
             active: state.project_run.clone(),
@@ -1046,7 +1158,7 @@ validation:
         let finished = wait(&state, &run.id);
         fs::set_permissions(&root, fs::Permissions::from_mode(0o755)).unwrap();
         assert_eq!(finished.status, "succeeded", "{:?}", finished.error);
-        wait_for_marker_removal(data.path(), &root);
+        wait_for_run_release(&state, data.path(), &root);
         state.close_project().unwrap();
     }
 

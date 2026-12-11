@@ -5,6 +5,7 @@ import path from "node:path";
 import {
   classifyLink,
   codeAssociations,
+  isExternalHref,
   lineRangeLabel,
   parseLineAnchor,
   renderDocument,
@@ -131,6 +132,19 @@ test("links resolve to docs, code, project files, and missing targets", () => {
   );
   assert.equal(javascript.kind, "missing");
   assert.equal(javascript.missing, true);
+
+  const ftp = classifyLink("ftp://example.com/data", "theory/demo.md", knownSet);
+  assert.equal(ftp.kind, "missing");
+  assert.equal(ftp.missing, true);
+});
+
+test("the agent and document renderers share the external-scheme rule", () => {
+  assert.equal(isExternalHref("https://example.com/a"), true);
+  assert.equal(isExternalHref(" mailto:dev@example.com "), true);
+  assert.equal(isExternalHref("//example.com/a"), true);
+  assert.equal(isExternalHref("ftp://example.com/data"), false);
+  assert.equal(isExternalHref("javascript:alert(1)"), false);
+  assert.equal(isExternalHref("docs/x.md"), false);
 });
 
 test("code associations deduplicate ranges and keep missing targets", () => {

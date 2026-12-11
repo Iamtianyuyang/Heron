@@ -122,6 +122,7 @@ export interface OutputStore {
   }): void;
   appendStream(stream: OutputStream, chunk: string, time?: number): void;
   appendSystem(text: string, level?: OutputLevel, source?: string): void;
+  removeLogs(predicate: (entry: OutputLogEntry) => boolean): void;
   flushNow(): void;
   finishRun(input: FinishRunInput): void;
   setArtifacts(items: readonly ArtifactInput[]): void;
@@ -498,6 +499,12 @@ export function createOutputStore(
     appendSystem(text, level = "info", source = "执行器") {
       enqueueText(level, source, text, now());
     },
+    // Drops rendered and still-queued entries that match; stream buffers keep
+    // any partial line they have not turned into an entry yet.
+    removeLogs(predicate) {
+      state.logs = state.logs.filter((entry) => !predicate(entry));
+      queued = queued.filter((entry) => !predicate(entry));
+    },
     flushNow,
     finishRun(input) {
       const stamp = input.finishedAt ?? now();
@@ -572,10 +579,18 @@ export function createOutputStore(
 
 const stores = new Map<string, OutputStore>();
 
+function outputStoreKey(projectRoot: string): string {
+  const normalized = (projectRoot || ":unbound").replace(/\\/g, "/");
+  // Windows paths are case-insensitive, so two case variants of the same
+  // directory must reach one store. A drive-letter path identifies Windows;
+  // POSIX paths stay case-sensitive.
+  return /^[a-z]:\//i.test(normalized) ? normalized.toLowerCase() : normalized;
+}
+
 export function getOutputStore(projectRoot: string, projectName = ""): OutputStore {
   // Producers may pass a native Windows path while the workspace uses another
   // form; normalize the registry key so both reach the same project store.
-  const key = (projectRoot || ":unbound").replace(/\\/g, "/");
+  const key = outputStoreKey(projectRoot);
   let store = stores.get(key);
   if (!store) {
     store = createOutputStore(projectRoot, projectName);

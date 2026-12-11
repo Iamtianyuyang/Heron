@@ -446,6 +446,16 @@ async function documentText(): Promise<string> {
 
 let currentPage = 1;
 let pageFrame = 0;
+const quoteTimers = new Set<number>();
+
+function flashQuoteTarget(element: Element) {
+  element.classList.add("is-quote-target");
+  const timer = window.setTimeout(() => {
+    quoteTimers.delete(timer);
+    element.classList.remove("is-quote-target");
+  }, 1600);
+  quoteTimers.add(timer);
+}
 
 function emitCurrentPage() {
   if (!pdf || !scrollEl.value) return;
@@ -479,8 +489,7 @@ function scrollToPageOf(quote: TheoryQuoteAnchor): boolean {
     return false;
   }
   wrapper.scrollIntoView({ block: "center", inline: "nearest" });
-  wrapper.classList.add("is-quote-target");
-  window.setTimeout(() => wrapper.classList.remove("is-quote-target"), 1600);
+  flashQuoteTarget(wrapper);
   return true;
 }
 
@@ -504,8 +513,7 @@ function scrollToPageNumber(pageNumber: number, topOffset = 0): boolean {
     container.scrollTop + page.getBoundingClientRect().top - container.getBoundingClientRect().top;
   const max = Math.max(0, container.scrollHeight - container.clientHeight);
   container.scrollTo({ top: Math.min(max, Math.max(0, pageTop + topOffset)) });
-  page.classList.add("is-quote-target");
-  window.setTimeout(() => page.classList.remove("is-quote-target"), 1600);
+  flashQuoteTarget(page);
   return true;
 }
 
@@ -561,6 +569,10 @@ onBeforeUnmount(() => {
     pageFrame = 0;
   }
   window.clearTimeout(zoomTimer);
+  for (const timer of quoteTimers) {
+    window.clearTimeout(timer);
+  }
+  quoteTimers.clear();
   observer?.disconnect();
   observer = null;
   if (pagesEl.value) {

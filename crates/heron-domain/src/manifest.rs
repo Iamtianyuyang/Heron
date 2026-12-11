@@ -4,6 +4,12 @@ use crate::paths::is_safe_relative;
 
 pub const SUPPORTED_SCHEMA_VERSION: &str = "0.1";
 pub const DEFAULT_TIMEOUT_SECONDS: u64 = 600;
+/// Seven days: the longest timeout a runner may request. Anything longer is
+/// almost certainly a typo, and the desktop must be able to compute a deadline
+/// for it on every platform.
+pub const MAX_TIMEOUT_SECONDS: u64 = 7 * 24 * 60 * 60;
+pub const MAX_PLUGIN_ID_CHARS: usize = 80;
+const MAX_RUNNER_DEPENDENCIES: usize = 256;
 const PLACEHOLDERS: [&str; 3] = ["{config}", "{output}", "{plugin_root}"];
 const OUTPUT_FORMATS: [&str; 4] = ["npz", "png", "gif", "json"];
 
@@ -33,7 +39,7 @@ pub struct Science {
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
-#[serde(tag = "kind", rename_all = "lowercase")]
+#[serde(tag = "kind", rename_all = "lowercase", deny_unknown_fields)]
 pub enum Runner {
     Python {
         entry: String,
@@ -165,6 +171,12 @@ impl PluginManifest {
                 "use lowercase letters, digits, `.`, `_` or `-`, starting with a letter or digit",
             ));
         }
+        if self.id.chars().count() > MAX_PLUGIN_ID_CHARS {
+            issues.push(ValidationIssue::new(
+                "id",
+                format!("must be at most {MAX_PLUGIN_ID_CHARS} characters"),
+            ));
+        }
         if self.name.trim().is_empty() {
             issues.push(ValidationIssue::new("name", "must not be empty"));
         }
@@ -178,10 +190,16 @@ impl PluginManifest {
             ));
         }
 
-        if self.runner.timeout_seconds() == 0 {
+        let timeout = self.runner.timeout_seconds();
+        if timeout == 0 {
             issues.push(ValidationIssue::new(
                 "runner.timeout_seconds",
                 "must be greater than zero",
+            ));
+        } else if timeout > MAX_TIMEOUT_SECONDS {
+            issues.push(ValidationIssue::new(
+                "runner.timeout_seconds",
+                format!("must not exceed {MAX_TIMEOUT_SECONDS} seconds (7 days)"),
             ));
         }
         match &self.runner {
@@ -194,6 +212,12 @@ impl PluginManifest {
                     issues.push(ValidationIssue::new(
                         "runner.entry",
                         "must be a safe relative Python path",
+                    ));
+                }
+                if dependencies.len() > MAX_RUNNER_DEPENDENCIES {
+                    issues.push(ValidationIssue::new(
+                        "runner.dependencies",
+                        format!("supports at most {MAX_RUNNER_DEPENDENCIES} entries"),
                     ));
                 }
                 for (index, dependency) in dependencies.iter().enumerate() {
@@ -250,7 +274,7 @@ impl PluginManifest {
                     "duplicate output name",
                 ));
             }
-            if !OUTPUT_FORMATS.contains(&output.format.as_str()) || output.format.contains('.') {
+            if !OUTPUT_FORMATS.contains(&output.format.as_str()) {
                 issues.push(ValidationIssue::new(
                     format!("outputs[{index}].format"),
                     format!("unsupported format `{}`", output.format),
@@ -421,6 +445,104 @@ runner:
             .map(|index| format!("runner.dependencies[{index}]"))
             .collect();
         assert_eq!(fields, expected);
+    }
+
+    fn manifest_with_dependencies(count: usize) -> PluginManifest {
+        PluginManifest {
+            schema_version: SUPPORTED_SCHEMA_VERSION.to_string(),
+            id: "test.dependencies".to_string(),
+            name: "Dependency plugin".to_string(),
+            version: "0.0.1".to_string(),
+            science: Science {
+                theory: "theory.md".to_string(),
+                assumptions: Vec::new(),
+            },
+            runner: Runner::Python {
+                entry: "runner.py".to_string(),
+                dependencies: (0..count)
+                    .map(|index| format!("dependency_{index}"))
+                    .collect(),
+                timeout_seconds: DEFAULT_TIMEOUT_SECONDS,
+            },
+            parameters: std::collections::BTreeMap::new(),
+            outputs: Vec::new(),
+            validation: ValidationSpec::default(),
+        }
+    }
+
+    #[test]
+    fn rejects_a_manifest_with_too_many_runner_dependencies() {
+        let manifest = manifest_with_dependencies(MAX_RUNNER_DEPENDENCIES + 1);
+        let issues = manifest.validate();
+        assert_eq!(issues.len(), 1);
+        assert_eq!(issues[0].field, "runner.dependencies");
+        assert!(
+            issues[0]
+                .message
+                .contains(&format!("at most {MAX_RUNNER_DEPENDENCIES} entries")),
+            "unexpected message: {}",
+            issues[0].message
+        );
+    }
+
+    #[test]
+    fn accepts_exactly_the_dependency_cap() {
+        let manifest = manifest_with_dependencies(MAX_RUNNER_DEPENDENCIES);
+        assert!(manifest.validate().is_empty());
+    }
+
+    #[test]
+    fn rejects_unknown_runner_fields() {
+        let yaml = r#"
+schema_version: "0.1"
+id: test.runner
+name: Runner plugin
+version: "0.0.1"
+science: { theory: theory.md }
+runner:
+  kind: python
+  entry: runner.py
+  extra: 1
+"#;
+        // Pin the exact message so adding a `Runner` field updates this list
+        // instead of silently widening what a manifest may carry.
+        let error = serde_norway::from_str::<PluginManifest>(yaml)
+            .unwrap_err()
+            .to_string();
+        assert_eq!(
+            error.split(" at line").next().unwrap(),
+            "unknown field `extra`, expected one of `entry`, `dependencies`, `timeout_seconds`"
+        );
+    }
+
+    #[test]
+    fn bounds_runner_timeouts_and_plugin_ids() {
+        let mut manifest = manifest_with_dependencies(0);
+        if let Runner::Python {
+            timeout_seconds, ..
+        } = &mut manifest.runner
+        {
+            *timeout_seconds = MAX_TIMEOUT_SECONDS;
+        }
+        assert!(manifest.validate().is_empty());
+
+        if let Runner::Python {
+            timeout_seconds, ..
+        } = &mut manifest.runner
+        {
+            *timeout_seconds = MAX_TIMEOUT_SECONDS + 1;
+        }
+        let issues = manifest.validate();
+        assert_eq!(issues.len(), 1, "{issues:?}");
+        assert_eq!(issues[0].field, "runner.timeout_seconds");
+        assert!(issues[0].message.contains("604800"), "{issues:?}");
+
+        let mut manifest = manifest_with_dependencies(0);
+        manifest.id = format!("test.{}", "a".repeat(10_000));
+        let issues = manifest.validate();
+        assert_eq!(issues.len(), 1, "{issues:?}");
+        assert_eq!(issues[0].field, "id");
+        assert!(issues[0].message.contains("80"), "{issues:?}");
     }
 
     #[test]

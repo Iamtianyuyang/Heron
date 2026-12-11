@@ -5,6 +5,34 @@ import GlobalSearch from "../GlobalSearch.vue";
 import { NavigationKey } from "../../composables/useNavigation";
 import { WorkspaceKey } from "../../composables/useWorkspace";
 import { BridgeKey } from "../../lib/bridge";
+import type { Bridge, TheoryLinksView } from "../../lib/types";
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((done) => { resolve = done; });
+  return { promise, resolve };
+}
+
+function links(label: string): TheoryLinksView {
+  return {
+    path: "theory/links.yaml",
+    exists: true,
+    hash: "sha256:0",
+    warnings: [],
+    file: {
+      regions: [
+        {
+          id: `reg_${label}`,
+          theory: { path: "theory/ddpm.md", start: { text: label } },
+          label,
+          summary: label,
+          muted: false,
+        },
+      ],
+      links: [],
+    },
+  } as unknown as TheoryLinksView;
+}
 
 enableAutoUnmount(afterEach);
 
@@ -126,5 +154,56 @@ describe("GlobalSearch paper PDFs", () => {
 
     await dialog.trigger("keydown", { key: "Enter" });
     expect(navigation.openCode).toHaveBeenCalledWith("code/ddpm.py", 3);
+  });
+
+  it("discards a region load that resolves after the project switched", async () => {
+    const navigation = {
+      openTheory: vi.fn(),
+      openExperiment: vi.fn(),
+      openCode: vi.fn(),
+    };
+    const workspace = reactive({
+      state: {
+        project: { root: "/work/a" },
+        tree: { truncated: false, entries: [] },
+      },
+    });
+    const first = deferred<TheoryLinksView>();
+    const second = deferred<TheoryLinksView>();
+    const loads = [first.promise, second.promise];
+    const loadTheoryLinks = vi.fn(() => loads.shift()!);
+    const bridge = {
+      loadTheoryLinks,
+      searchProject: vi.fn(async () => []),
+    } as unknown as Bridge;
+    const wrapper = mount(GlobalSearch, {
+      props: { open: true },
+      global: {
+        provide: {
+          [WorkspaceKey]: workspace,
+          [NavigationKey]: navigation,
+          [BridgeKey]: bridge,
+        },
+      },
+    });
+    await flushPromises();
+    expect(loadTheoryLinks).toHaveBeenCalledTimes(1);
+
+    // The dialog stays mounted at the app root; switching projects starts a
+    // second registry read while the first one is still pending.
+    workspace.state.project = { root: "/work/b" };
+    await flushPromises();
+    expect(loadTheoryLinks).toHaveBeenCalledTimes(2);
+
+    second.resolve(links("B region"));
+    await flushPromises();
+    await wrapper.get("input").setValue("region");
+    expect(wrapper.findAll(".search-result")[0].text()).toContain("B region");
+
+    // The old project's read resolves last and must not replace B's regions.
+    first.resolve(links("A region"));
+    await flushPromises();
+    expect(wrapper.findAll(".search-result")[0].text()).toContain("B region");
+    expect(wrapper.text()).not.toContain("A region");
   });
 });

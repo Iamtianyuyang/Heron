@@ -1031,24 +1031,32 @@ watch(
   },
 );
 
-function findCandidates() {
+async function findCandidates() {
   const region = selectedRegion.value;
   if (!region) {
     return;
   }
-  if (candidateFiles.value.length === 0) {
-    setLinkNotice("算法索引尚未就绪，稍后再试。", "info");
-    return;
-  }
   candidatesLoading.value = true;
-  candidates.value = suggestCodeCandidates(
-    region.theory.start.text,
-    candidateFiles.value,
-    5,
-  );
-  candidatesLoading.value = false;
-  if (candidates.value.length === 0) {
-    setLinkNotice("没有找到候选实现；可在代码区手动选择区间后关联。", "info");
+  try {
+    // The algorithm index is built lazily; a first click here is an explicit
+    // request, so wait for it instead of reporting the index as unavailable.
+    if (candidateFiles.value.length === 0) {
+      await algorithmIndex?.ensure();
+    }
+    if (candidateFiles.value.length === 0) {
+      setLinkNotice("算法索引尚未就绪，稍后再试。", "info");
+      return;
+    }
+    candidates.value = suggestCodeCandidates(
+      region.theory.start.text,
+      candidateFiles.value,
+      5,
+    );
+    if (candidates.value.length === 0) {
+      setLinkNotice("没有找到候选实现；可在代码区手动选择区间后关联。", "info");
+    }
+  } finally {
+    candidatesLoading.value = false;
   }
 }
 
@@ -1138,33 +1146,41 @@ function nextUnbound() {
   openRegion(list[(index + 1) % list.length]);
 }
 
-function suggestAllLinks() {
-  if (candidateFiles.value.length === 0) {
-    setLinkNotice("算法索引尚未就绪，稍后再试。", "info");
-    return;
-  }
-  const proposals: LinkProposal[] = [];
-  let empty = 0;
-  for (const region of unboundRegions.value) {
-    const [top] = suggestCodeCandidates(
-      region.theory.start.text,
-      candidateFiles.value,
-      1,
-    );
-    if (top) {
-      proposals.push({ region, candidate: top });
-    } else {
-      empty += 1;
+async function suggestAllLinks() {
+  proposalsBusy.value = true;
+  try {
+    if (candidateFiles.value.length === 0) {
+      await algorithmIndex?.ensure();
     }
+    if (candidateFiles.value.length === 0) {
+      setLinkNotice("算法索引尚未就绪，稍后再试。", "info");
+      return;
+    }
+    const proposals: LinkProposal[] = [];
+    let empty = 0;
+    for (const region of unboundRegions.value) {
+      const [top] = suggestCodeCandidates(
+        region.theory.start.text,
+        candidateFiles.value,
+        1,
+      );
+      if (top) {
+        proposals.push({ region, candidate: top });
+      } else {
+        empty += 1;
+      }
+    }
+    linkProposals.value = proposals.length ? proposals : null;
+    if (proposals.length === 0) {
+      setLinkNotice("没有找到可用的候选实现；可在代码区手动选择区间后关联。", "info");
+      return;
+    }
+    setLinkNotice(`为 ${proposals.length} 个未绑定区域找到候选实现，请逐条确认${
+      empty ? `；${empty} 个区域没有候选` : ""
+    }。`, "info");
+  } finally {
+    proposalsBusy.value = false;
   }
-  linkProposals.value = proposals.length ? proposals : null;
-  if (proposals.length === 0) {
-    setLinkNotice("没有找到可用的候选实现；可在代码区手动选择区间后关联。", "info");
-    return;
-  }
-  setLinkNotice(`为 ${proposals.length} 个未绑定区域找到候选实现，请逐条确认${
-    empty ? `；${empty} 个区域没有候选` : ""
-  }。`, "info");
 }
 
 function dismissProposal(proposal: LinkProposal) {
@@ -4463,10 +4479,10 @@ onBeforeUnmount(() => {
         v-if="unboundRegions.length"
         class="doc-region-link"
         type="button"
-        :disabled="proposalsBusy || candidateFiles.length === 0"
+        :disabled="proposalsBusy"
         :title="
           candidateFiles.length === 0
-            ? '算法索引尚未就绪'
+            ? '先建立算法索引，再为未绑定区域各找一条候选实现'
             : `为 ${unboundRegions.length} 个未绑定区域各找一条候选实现，逐条确认后才写入`
         "
         @click="suggestAllLinks"
@@ -4505,8 +4521,12 @@ onBeforeUnmount(() => {
         v-if="selectedRegion"
         class="doc-region-link"
         type="button"
-        :disabled="candidatesLoading || candidateFiles.length === 0"
-        title="用本地候选检索找到这段原理最可能的实现"
+        :disabled="candidatesLoading"
+        :title="
+          candidateFiles.length === 0
+            ? '先建立算法索引，再检索这段原理最可能的实现'
+            : '用本地候选检索找到这段原理最可能的实现'
+        "
         @click="findCandidates"
       >
         找实现

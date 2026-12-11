@@ -104,6 +104,15 @@ memory engine instead of a purpose-built layer or a heavier framework.
 
 - Missing binary, stopped server, or missing Pi package disables memory for the
   session with an actionable status; it does not block the Agent panel or a turn.
+- An Engram HTTP response is capped at 8 MiB (`RESPONSE_LIMIT`), headers and body
+  together, and read through a `take` of the cap plus one byte before any parsing.
+  A longer response fails with `Engram 响应超过 8 MiB 限制`. The read timeout bounds
+  how long a loopback response may take; this byte cap bounds how much memory it may
+  force, and because it applies to the encoded stream of a chunked response, chunked
+  decoding cannot amplify it. A non-200 response is shown as
+  `Engram 返回 HTTP <status>: <text>`, with the body text clipped to its first 2,000
+  characters plus `…`, and malformed chunk framing fails with an error instead of
+  aborting the command.
 - A background capture failure is reported by the Pi package as a warning and does not
   interrupt the agent. Heron must not present a failed capture as saved memory.
 - Heron does not auto-restart a shared Engram server: one daemon can serve other

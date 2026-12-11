@@ -5,6 +5,9 @@
   "workspaces": [
     "frontend"
   ],
+  "engines": {
+    "node": "^24.15.0 || >=26.0.0"
+  },
   "scripts": {
     "dev": "npm run dev --workspace frontend",
     "build": "npm run build --workspace frontend",
@@ -16,6 +19,6 @@
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2.12.4",
-    "playwright-core": "^1.65.1"
+    "playwright-core": "^1.65.2"
   }
 }

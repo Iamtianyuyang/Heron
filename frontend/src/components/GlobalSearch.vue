@@ -18,6 +18,14 @@ const input = ref<HTMLInputElement | null>(null);
 const linksView = ref<TheoryLinksView | null>(null);
 const hits = ref<ProjectSearchHit[]>([]);
 let searchTimer = 0;
+// The dialog lives at the app root and survives project switches, so a
+// registry read must prove it still belongs to the same project and the same
+// request before it may publish regions.
+let linksGeneration = 0;
+
+function projectRoot(): string | null {
+  return workspace.state.project?.root ?? null;
+}
 
 const entries = computed(() => {
   const all = workspace.state.tree?.entries ?? [];
@@ -131,10 +139,18 @@ async function loadLinks() {
   if (!load) {
     return;
   }
+  const generation = ++linksGeneration;
+  const root = projectRoot();
   try {
-    linksView.value = await load();
+    const view = await load();
+    if (generation !== linksGeneration || root !== projectRoot()) {
+      return;
+    }
+    linksView.value = view;
   } catch {
-    linksView.value = null;
+    if (generation === linksGeneration && root === projectRoot()) {
+      linksView.value = null;
+    }
   }
 }
 
@@ -149,6 +165,16 @@ watch(
     }
   },
 );
+
+// Drop the previous project's regions as soon as the workspace switches, even
+// if the dialog is closed and no new read starts until it opens again.
+watch(projectRoot, () => {
+  linksGeneration++;
+  linksView.value = null;
+  if (props.open) {
+    void loadLinks();
+  }
+});
 
 watch(results, () => {
   selected.value = 0;

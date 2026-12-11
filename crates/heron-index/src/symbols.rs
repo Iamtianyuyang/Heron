@@ -1,9 +1,15 @@
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use tree_sitter::{Node, Parser, Tree};
 
 use crate::slug::{heading_slugs, slugify};
+use crate::walk::{
+    collect_files, limit_label, read_bounded_path, relative_path, BoundedReadError, Limits,
+};
+use crate::{IndexDiagnostic, IndexResult};
 
 const EXCLUDED_DIRS: [&str; 3] = ["tests", "__pycache__", ".git"];
 
@@ -40,26 +46,77 @@ pub struct Symbol {
     pub validation: Vec<ValidationLink>,
 }
 
-pub fn index_plugin(root: &Path) -> Result<Vec<Symbol>, String> {
-    let root = root.canonicalize().map_err(|error| error.to_string())?;
-    let mut files = Vec::new();
-    collect_python_files(&root, &root, &mut files)?;
-    files.sort();
+pub fn index_plugin(root: &Path) -> Result<IndexResult<Symbol>, String> {
+    Ok(index_plugin_with(root, Limits::default())?.result)
+}
+
+#[derive(Debug)]
+struct IndexRun {
+    result: IndexResult<Symbol>,
+    #[cfg(test)]
+    reference_reads: usize,
+}
+
+fn index_plugin_with(root: &Path, limits: Limits) -> Result<IndexRun, String> {
+    let root = root
+        .canonicalize()
+        .map_err(|error| format!("cannot resolve plugin root `{}`: {error}", root.display()))?;
+    let mut diagnostics = Vec::new();
+    let files = collect_files(
+        &root,
+        &limits,
+        &EXCLUDED_DIRS,
+        &is_python_source,
+        &mut diagnostics,
+    )?;
+    let mut state = IndexState::new(&root, limits, diagnostics);
     let mut symbols = Vec::new();
     for file in files {
-        let relative = file
-            .strip_prefix(&root)
-            .map_err(|error| error.to_string())?
-            .to_string_lossy()
-            .replace('\\', "/");
-        let source = fs::read_to_string(&file).map_err(|error| error.to_string())?;
-        let tree = parse(&source)?;
-        collect_from_node(
+        let relative = relative_path(&root, &file);
+        let bytes = match read_bounded_path(&file, limits.source_file_bytes) {
+            Ok(bytes) => bytes,
+            Err(BoundedReadError::TooLarge) => {
+                state.diagnostic(
+                    relative,
+                    format!(
+                        "exceeds the {} source file limit",
+                        limit_label(limits.source_file_bytes)
+                    ),
+                );
+                continue;
+            }
+            Err(BoundedReadError::Io(error)) => {
+                state.diagnostic(relative, format!("cannot read: {error}"));
+                continue;
+            }
+        };
+        state.total_source_bytes += bytes.len() as u64;
+        if state.total_source_bytes > limits.max_total_source_bytes {
+            return Err(format!(
+                "plugin `{}` exceeds the {} total source limit",
+                root.display(),
+                limit_label(limits.max_total_source_bytes)
+            ));
+        }
+        let source = match String::from_utf8(bytes) {
+            Ok(source) => source,
+            Err(_) => {
+                state.diagnostic(relative, "not valid UTF-8".to_string());
+                continue;
+            }
+        };
+        let tree = match parse(&source) {
+            Ok(tree) => tree,
+            Err(error) => {
+                state.diagnostic(relative, format!("parse failed: {error}"));
+                continue;
+            }
+        };
+        collect_symbols(
             tree.root_node(),
             source.as_bytes(),
             &relative,
-            "",
-            &root,
+            &mut state,
             &mut symbols,
         )?;
     }
@@ -68,7 +125,23 @@ pub fn index_plugin(root: &Path) -> Result<Vec<Symbol>, String> {
             .cmp(&right.relative_path)
             .then(left.start_line.cmp(&right.start_line))
     });
-    Ok(symbols)
+    #[cfg(test)]
+    let reference_reads = state.reference_reads;
+    let diagnostics = state.diagnostics;
+    Ok(IndexRun {
+        result: IndexResult {
+            symbols,
+            diagnostics,
+        },
+        #[cfg(test)]
+        reference_reads,
+    })
+}
+
+fn is_python_source(path: &Path) -> bool {
+    path.extension()
+        .and_then(|value| value.to_str())
+        .is_some_and(|value| value.eq_ignore_ascii_case("py"))
 }
 
 fn parse(source: &str) -> Result<Tree, String> {
@@ -81,123 +154,230 @@ fn parse(source: &str) -> Result<Tree, String> {
         .ok_or_else(|| "parse returned no tree".to_string())
 }
 
-fn collect_python_files(
-    root: &Path,
-    directory: &Path,
-    files: &mut Vec<PathBuf>,
+struct IndexState<'a> {
+    root: &'a Path,
+    limits: Limits,
+    diagnostics: Vec<IndexDiagnostic>,
+    theory_cache: HashMap<PathBuf, Result<Arc<HashSet<String>>, String>>,
+    validation_cache: HashMap<PathBuf, Result<Arc<HashSet<String>>, String>>,
+    total_source_bytes: u64,
+    ast_nodes: usize,
+    #[cfg(test)]
+    reference_reads: usize,
+}
+
+impl<'a> IndexState<'a> {
+    fn new(root: &'a Path, limits: Limits, diagnostics: Vec<IndexDiagnostic>) -> Self {
+        Self {
+            root,
+            limits,
+            diagnostics,
+            theory_cache: HashMap::new(),
+            validation_cache: HashMap::new(),
+            total_source_bytes: 0,
+            ast_nodes: 0,
+            #[cfg(test)]
+            reference_reads: 0,
+        }
+    }
+
+    fn diagnostic(&mut self, path: impl Into<String>, reason: impl Into<String>) {
+        self.diagnostics.push(IndexDiagnostic {
+            path: path.into(),
+            reason: reason.into(),
+        });
+    }
+
+    fn note_ast_node(&mut self, relative_path: &str) -> Result<(), String> {
+        self.ast_nodes += 1;
+        if self.ast_nodes > self.limits.max_ast_nodes {
+            return Err(format!(
+                "`{relative_path}` exceeds the {} AST node limit",
+                self.limits.max_ast_nodes
+            ));
+        }
+        Ok(())
+    }
+
+    fn confine(&self, path: &str, kind: &str) -> Result<PathBuf, String> {
+        let canonical = self
+            .root
+            .join(path)
+            .canonicalize()
+            .map_err(|_| format!("{kind} `{path}` not found"))?;
+        if !canonical.starts_with(self.root) {
+            return Err(format!("{kind} `{path}` escapes the plugin directory"));
+        }
+        Ok(canonical)
+    }
+
+    fn theory_slugs(&mut self, path: &str) -> Result<Arc<HashSet<String>>, String> {
+        let canonical = self.confine(path, "theory file")?;
+        if let Some(cached) = self.theory_cache.get(&canonical) {
+            return cached.clone();
+        }
+        let result = self
+            .read_reference(&canonical, path, "theory file")
+            .map(|text| Arc::new(heading_slugs(&text)));
+        self.theory_cache.insert(canonical, result.clone());
+        result
+    }
+
+    fn validation_functions(&mut self, path: &str) -> Result<Arc<HashSet<String>>, String> {
+        let canonical = self.confine(path, "test file")?;
+        if let Some(cached) = self.validation_cache.get(&canonical) {
+            return cached.clone();
+        }
+        let result = self
+            .read_reference(&canonical, path, "test file")
+            .map(|text| Arc::new(collect_function_names(&text)));
+        self.validation_cache.insert(canonical, result.clone());
+        result
+    }
+
+    fn read_reference(
+        &mut self,
+        canonical: &Path,
+        reference: &str,
+        kind: &str,
+    ) -> Result<String, String> {
+        let metadata =
+            fs::metadata(canonical).map_err(|_| format!("{kind} `{reference}` not found"))?;
+        if !metadata.is_file() {
+            return Err(format!("{kind} `{reference}` is not a regular file"));
+        }
+        #[cfg(test)]
+        {
+            self.reference_reads += 1;
+        }
+        let bytes =
+            read_bounded_path(canonical, self.limits.reference_file_bytes).map_err(|error| {
+                match error {
+                    BoundedReadError::TooLarge => format!(
+                        "{kind} `{reference}` exceeds the {} limit",
+                        limit_label(self.limits.reference_file_bytes)
+                    ),
+                    BoundedReadError::Io(_) => {
+                        format!("{kind} `{reference}` is not readable as text")
+                    }
+                }
+            })?;
+        String::from_utf8(bytes)
+            .map_err(|_| format!("{kind} `{reference}` is not readable as text"))
+    }
+}
+
+fn collect_symbols(
+    root: Node<'_>,
+    source: &[u8],
+    relative_path: &str,
+    state: &mut IndexState<'_>,
+    out: &mut Vec<Symbol>,
 ) -> Result<(), String> {
-    for entry in fs::read_dir(directory).map_err(|error| error.to_string())? {
-        let entry = entry.map_err(|error| error.to_string())?;
-        let path = entry.path();
-        let file_type = entry.file_type().map_err(|error| error.to_string())?;
-        if file_type.is_dir() {
-            let name = entry.file_name().to_string_lossy().to_string();
-            if !EXCLUDED_DIRS.contains(&name.as_str()) {
-                collect_python_files(root, &path, files)?;
-            }
-        } else if path.extension().and_then(|value| value.to_str()) == Some("py") {
-            let canonical = path.canonicalize().map_err(|error| error.to_string())?;
-            if canonical.starts_with(root) {
-                files.push(canonical);
+    let mut stack = vec![(root, String::new(), 0_usize)];
+    while let Some((node, prefix, depth)) = stack.pop() {
+        if depth > state.limits.max_ast_depth {
+            return Err(format!(
+                "`{relative_path}` exceeds the {} AST nesting limit",
+                state.limits.max_ast_depth
+            ));
+        }
+        for index in 0..node.named_child_count() {
+            let Some(child) = node.named_child(index) else {
+                continue;
+            };
+            state.note_ast_node(relative_path)?;
+            match child.kind() {
+                "function_definition" => {
+                    out.push(build_symbol(child, source, relative_path, &prefix, state));
+                }
+                "class_definition" => {
+                    let name = node_name(child, source);
+                    if let Some(body) = child.child_by_field_name("body") {
+                        stack.push((body, format!("{prefix}{name}."), depth + 1));
+                    }
+                }
+                "decorated_definition" => {
+                    for inner_index in 0..child.named_child_count() {
+                        let Some(inner) = child.named_child(inner_index) else {
+                            continue;
+                        };
+                        match inner.kind() {
+                            "function_definition" => {
+                                out.push(build_symbol(
+                                    inner,
+                                    source,
+                                    relative_path,
+                                    &prefix,
+                                    state,
+                                ));
+                            }
+                            "class_definition" => {
+                                let name = node_name(inner, source);
+                                if let Some(body) = inner.child_by_field_name("body") {
+                                    stack.push((body, format!("{prefix}{name}."), depth + 1));
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+                _ => {}
             }
         }
     }
     Ok(())
 }
 
-fn collect_from_node(
-    node: Node,
-    source: &[u8],
-    relative_path: &str,
-    prefix: &str,
-    root: &Path,
-    out: &mut Vec<Symbol>,
-) -> Result<(), String> {
-    for index in 0..node.named_child_count() {
-        let Some(child) = node.named_child(index) else {
-            continue;
-        };
-        match child.kind() {
-            "function_definition" => {
-                out.push(build_symbol(child, source, relative_path, prefix, root)?)
-            }
-            "class_definition" => {
-                let name = child
-                    .child_by_field_name("name")
-                    .map(|node| node.utf8_text(source).unwrap_or_default().to_string())
-                    .unwrap_or_default();
-                collect_from_node(
-                    child,
-                    source,
-                    relative_path,
-                    &format!("{prefix}{name}."),
-                    root,
-                    out,
-                )?;
-            }
-            "decorated_definition" => {
-                for index in 0..child.named_child_count() {
-                    let Some(inner) = child.named_child(index) else {
-                        continue;
-                    };
-                    if inner.kind() == "function_definition" {
-                        out.push(build_symbol(inner, source, relative_path, prefix, root)?);
-                    } else if inner.kind() == "class_definition" {
-                        let name = inner
-                            .child_by_field_name("name")
-                            .map(|node| node.utf8_text(source).unwrap_or_default().to_string())
-                            .unwrap_or_default();
-                        collect_from_node(
-                            inner,
-                            source,
-                            relative_path,
-                            &format!("{prefix}{name}."),
-                            root,
-                            out,
-                        )?;
-                    }
-                }
-            }
-            _ => {}
-        }
-    }
-    Ok(())
+fn node_name(node: Node<'_>, source: &[u8]) -> String {
+    node.child_by_field_name("name")
+        .map(|name| name.utf8_text(source).unwrap_or_default().to_string())
+        .unwrap_or_default()
 }
 
 fn build_symbol(
-    node: Node,
+    node: Node<'_>,
     source: &[u8],
     relative_path: &str,
     prefix: &str,
-    root: &Path,
-) -> Result<Symbol, String> {
-    let name = node
-        .child_by_field_name("name")
-        .map(|node| node.utf8_text(source).unwrap_or_default().to_string())
-        .unwrap_or_default();
+    state: &mut IndexState<'_>,
+) -> Symbol {
+    let name = node_name(node, source);
     let docstring = docstring(node, source);
-    let (theory_refs, validation_refs) = docstring
+    let (mut theory_refs, mut validation_refs) = docstring
         .as_deref()
         .map(parse_references)
         .unwrap_or_default();
-    Ok(Symbol {
+    let cap = state.limits.max_references_per_symbol;
+    let total = theory_refs.len() + validation_refs.len();
+    if total > cap {
+        theory_refs.truncate(cap);
+        validation_refs.truncate(cap - theory_refs.len());
+        state.diagnostic(
+            relative_path,
+            format!(
+                "symbol `{prefix}{name}` has {total} references; only the first {cap} were indexed"
+            ),
+        );
+    }
+    Symbol {
         relative_path: relative_path.to_string(),
         qualified_name: format!("{prefix}{name}"),
         start_line: node.start_position().row as u32 + 1,
         end_line: node.end_position().row as u32 + 1,
         theory: theory_refs
             .into_iter()
-            .map(|reference| resolve_theory(root, reference))
+            .map(|reference| resolve_theory(state, reference))
             .collect(),
         validation: validation_refs
             .into_iter()
-            .map(|reference| resolve_validation(root, reference))
+            .map(|reference| resolve_validation(state, reference))
             .collect(),
         docstring,
-    })
+    }
 }
 
-fn docstring(node: Node, source: &[u8]) -> Option<String> {
+fn docstring(node: Node<'_>, source: &[u8]) -> Option<String> {
     let body = node.child_by_field_name("body")?;
     let first = body.named_child(0)?;
     if first.kind() != "expression_statement" {
@@ -236,7 +416,7 @@ fn split_references(value: &str) -> Vec<String> {
         .collect()
 }
 
-fn resolve_theory(root: &Path, reference: String) -> TheoryLink {
+fn resolve_theory(state: &mut IndexState<'_>, reference: String) -> TheoryLink {
     let (path, anchor) = match reference.split_once('#') {
         Some((path, anchor)) if !anchor.is_empty() => (path.to_string(), Some(anchor.to_string())),
         Some((path, _)) => (path.to_string(), None),
@@ -245,16 +425,17 @@ fn resolve_theory(root: &Path, reference: String) -> TheoryLink {
     let status = if !heron_domain::is_safe_relative(&path) {
         LinkStatus::Unlinked("theory path must be safe and relative".to_string())
     } else {
-        match fs::read_to_string(root.join(&path)) {
-            Err(_) => LinkStatus::Unlinked(format!("theory file `{path}` not found")),
-            Ok(markdown) => match &anchor {
-                Some(anchor)
-                    if !heading_slugs(&markdown).contains(&slugify(anchor))
-                        && !heading_slugs(&markdown).contains(anchor) =>
-                {
-                    LinkStatus::Unlinked(format!("anchor `#{anchor}` not found"))
+        match state.theory_slugs(&path) {
+            Err(reason) => LinkStatus::Unlinked(reason),
+            Ok(slugs) => match &anchor {
+                Some(anchor) => {
+                    if !slugs.contains(&slugify(anchor)) && !slugs.contains(anchor) {
+                        LinkStatus::Unlinked(format!("anchor `#{anchor}` not found"))
+                    } else {
+                        LinkStatus::Linked
+                    }
                 }
-                _ => LinkStatus::Linked,
+                None => LinkStatus::Linked,
             },
         }
     };
@@ -266,7 +447,7 @@ fn resolve_theory(root: &Path, reference: String) -> TheoryLink {
     }
 }
 
-fn resolve_validation(root: &Path, reference: String) -> ValidationLink {
+fn resolve_validation(state: &mut IndexState<'_>, reference: String) -> ValidationLink {
     let (path, function) = match reference.split_once("::") {
         Some((path, function)) if !function.is_empty() => {
             (path.to_string(), Some(function.to_string()))
@@ -277,10 +458,10 @@ fn resolve_validation(root: &Path, reference: String) -> ValidationLink {
     let status = if !heron_domain::is_safe_relative(&path) {
         LinkStatus::Unlinked("test path must be safe and relative".to_string())
     } else {
-        match fs::read_to_string(root.join(&path)) {
-            Err(_) => LinkStatus::Unlinked(format!("test file `{path}` not found")),
-            Ok(source) => match &function {
-                Some(function) if !collect_function_names(&source).contains(function) => {
+        match state.validation_functions(&path) {
+            Err(reason) => LinkStatus::Unlinked(reason),
+            Ok(names) => match &function {
+                Some(function) if !names.contains(function) => {
                     LinkStatus::Unlinked(format!("test `{function}` not found"))
                 }
                 _ => LinkStatus::Linked,
@@ -295,8 +476,8 @@ fn resolve_validation(root: &Path, reference: String) -> ValidationLink {
     }
 }
 
-fn collect_function_names(source: &str) -> std::collections::HashSet<String> {
-    let mut names = std::collections::HashSet::new();
+fn collect_function_names(source: &str) -> HashSet<String> {
+    let mut names = HashSet::new();
     let Ok(tree) = parse(source) else {
         return names;
     };
@@ -325,31 +506,96 @@ fn collect_function_names(source: &str) -> std::collections::HashSet<String> {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(unix)]
+    use std::time::Duration;
+
     use super::*;
+
+    fn write(root: &Path, relative: &str, source: &str) {
+        let path = root.join(relative);
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent).unwrap();
+        }
+        fs::write(path, source).unwrap();
+    }
+
+    #[cfg(unix)]
+    fn index_with_timeout(root: PathBuf) -> Result<IndexResult<Symbol>, String> {
+        let (sender, receiver) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = sender.send(index_plugin(&root));
+        });
+        receiver
+            .recv_timeout(Duration::from_secs(10))
+            .unwrap_or_else(|_| {
+                panic!("indexing did not finish; a special file must never be opened")
+            })
+    }
+
+    #[cfg(unix)]
+    fn create_file_link(target: &Path, link: &Path) -> std::io::Result<()> {
+        std::os::unix::fs::symlink(target, link)
+    }
+
+    fn create_directory_link(target: &Path, link: &Path) -> std::io::Result<()> {
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(target, link)
+        }
+        #[cfg(windows)]
+        {
+            // A directory junction needs no privilege, unlike a file symlink.
+            let status = std::process::Command::new("cmd")
+                .arg("/C")
+                .arg("mklink")
+                .arg("/J")
+                .arg(link)
+                .arg(target)
+                .status()?;
+            if status.success() {
+                Ok(())
+            } else {
+                Err(std::io::Error::other(format!(
+                    "mklink /J exited with {status}"
+                )))
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    fn create_fifo(path: &Path) -> std::io::Result<()> {
+        use std::os::unix::ffi::OsStrExt;
+        let path = std::ffi::CString::new(path.as_os_str().as_bytes()).unwrap();
+        let result = unsafe { libc::mkfifo(path.as_ptr(), 0o600) };
+        if result == 0 {
+            Ok(())
+        } else {
+            Err(std::io::Error::last_os_error())
+        }
+    }
 
     #[test]
     fn indexes_links_when_anchor_and_test_exist() {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path();
-        fs::create_dir_all(root.join("tests")).unwrap();
-        fs::write(root.join("theory.md"), "# Demo\n\n## Training Objective\n").unwrap();
-        fs::write(
-            root.join("tests/test_x.py"),
-            "def test_present():\n    pass\n",
-        )
-        .unwrap();
-        fs::write(
-            root.join("mod.py"),
+        write(root, "theory.md", "# Demo\n\n## Training Objective\n");
+        write(root, "tests/test_x.py", "def test_present():\n    pass\n");
+        write(
+            root,
+            "mod.py",
             "def train():\n    \"\"\"Doc.\n\n    Theory: theory.md#training-objective\n    Validation: tests/test_x.py::test_present\n    \"\"\"\n    return 1\n",
-        )
-        .unwrap();
-        let symbols = index_plugin(root).unwrap();
-        assert_eq!(symbols.len(), 1);
-        assert_eq!(symbols[0].qualified_name, "train");
-        assert_eq!(symbols[0].relative_path, "mod.py");
-        assert!(matches!(symbols[0].theory[0].status, LinkStatus::Linked));
+        );
+        let result = index_plugin(root).unwrap();
+        assert!(result.diagnostics.is_empty(), "{:?}", result.diagnostics);
+        assert_eq!(result.symbols.len(), 1);
+        assert_eq!(result.symbols[0].qualified_name, "train");
+        assert_eq!(result.symbols[0].relative_path, "mod.py");
         assert!(matches!(
-            symbols[0].validation[0].status,
+            result.symbols[0].theory[0].status,
+            LinkStatus::Linked
+        ));
+        assert!(matches!(
+            result.symbols[0].validation[0].status,
             LinkStatus::Linked
         ));
     }
@@ -358,26 +604,21 @@ mod tests {
     fn reports_missing_anchor_and_test() {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path();
-        fs::create_dir_all(root.join("tests")).unwrap();
-        fs::write(root.join("theory.md"), "# Only Heading\n").unwrap();
-        fs::write(
-            root.join("tests/test_x.py"),
-            "def test_present():\n    pass\n",
-        )
-        .unwrap();
-        fs::write(
-            root.join("mod.py"),
+        write(root, "theory.md", "# Only Heading\n");
+        write(root, "tests/test_x.py", "def test_present():\n    pass\n");
+        write(
+            root,
+            "mod.py",
             "def f():\n    \"\"\"Doc.\n\n    Theory: theory.md#missing\n    Validation: tests/test_x.py::test_absent\n    \"\"\"\n",
-        )
-        .unwrap();
-        let symbols = index_plugin(root).unwrap();
-        assert_eq!(symbols.len(), 1);
+        );
+        let result = index_plugin(root).unwrap();
+        assert_eq!(result.symbols.len(), 1);
         assert!(matches!(
-            symbols[0].theory[0].status,
+            result.symbols[0].theory[0].status,
             LinkStatus::Unlinked(_)
         ));
         assert!(matches!(
-            symbols[0].validation[0].status,
+            result.symbols[0].validation[0].status,
             LinkStatus::Unlinked(_)
         ));
     }
@@ -386,13 +627,454 @@ mod tests {
     fn ignores_tests_directory() {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path();
-        fs::create_dir_all(root.join("tests")).unwrap();
-        fs::write(root.join("mod.py"), "def f():\n    pass\n").unwrap();
-        fs::write(root.join("tests/test_mod.py"), "def test_f():\n    pass\n").unwrap();
-        let symbols = index_plugin(root).unwrap();
-        assert!(symbols.iter().any(|symbol| symbol.qualified_name == "f"));
-        assert!(symbols
+        write(root, "mod.py", "def f():\n    pass\n");
+        write(root, "tests/test_mod.py", "def test_f():\n    pass\n");
+        let result = index_plugin(root).unwrap();
+        assert!(result
+            .symbols
+            .iter()
+            .any(|symbol| symbol.qualified_name == "f"));
+        assert!(result
+            .symbols
             .iter()
             .all(|symbol| !symbol.relative_path.starts_with("tests/")));
+    }
+
+    #[test]
+    fn indexes_class_methods_and_nested_classes() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        write(
+            root,
+            "mod.py",
+            "class Outer:\n    def method(self):\n        pass\n\n    class Inner:\n        def nested(self):\n            pass\n",
+        );
+        let result = index_plugin(root).unwrap();
+        let names: Vec<&str> = result
+            .symbols
+            .iter()
+            .map(|symbol| symbol.qualified_name.as_str())
+            .collect();
+        assert_eq!(names, vec!["Outer.method", "Outer.Inner.nested"]);
+    }
+
+    #[test]
+    fn matches_uppercase_python_extension() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        write(root, "MOD.PY", "def upper():\n    pass\n");
+        let result = index_plugin(root).unwrap();
+        assert_eq!(result.symbols.len(), 1);
+        assert_eq!(result.symbols[0].qualified_name, "upper");
+    }
+
+    #[test]
+    fn rejects_an_oversized_reference() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        write(
+            root,
+            "big.md",
+            &"a".repeat((Limits::default().reference_file_bytes + 1) as usize),
+        );
+        write(
+            root,
+            "mod.py",
+            "def f():\n    \"\"\"Doc.\n\n    Theory: big.md\n    \"\"\"\n",
+        );
+        let result = index_plugin(root).unwrap();
+        match &result.symbols[0].theory[0].status {
+            LinkStatus::Unlinked(reason) => {
+                assert!(reason.contains("2 MiB"), "unexpected reason: {reason}")
+            }
+            LinkStatus::Linked => panic!("an oversized reference must not be linked"),
+        }
+    }
+
+    #[test]
+    fn skips_an_undecodable_source_file() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        fs::write(root.join("bad.py"), [0xFF_u8, 0xFE, 0x00]).unwrap();
+        write(root, "good.py", "def good():\n    pass\n");
+        let result = index_plugin(root).unwrap();
+        assert_eq!(result.symbols.len(), 1);
+        assert_eq!(result.symbols[0].qualified_name, "good");
+        assert_eq!(result.diagnostics.len(), 1);
+        assert_eq!(result.diagnostics[0].path, "bad.py");
+        assert!(
+            result.diagnostics[0].reason.contains("not valid UTF-8"),
+            "unexpected reason: {}",
+            result.diagnostics[0].reason
+        );
+    }
+
+    #[test]
+    fn skips_an_oversized_source_file() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        write(root, "big.py", &"a".repeat(64));
+        write(root, "good.py", "def good():\n    pass\n");
+        let limits = Limits {
+            source_file_bytes: 32,
+            ..Limits::default()
+        };
+        let run = index_plugin_with(root, limits).unwrap();
+        assert_eq!(run.result.symbols.len(), 1);
+        assert_eq!(run.result.symbols[0].qualified_name, "good");
+        assert_eq!(run.result.diagnostics.len(), 1);
+        assert_eq!(run.result.diagnostics[0].path, "big.py");
+        assert!(
+            run.result.diagnostics[0]
+                .reason
+                .contains("exceeds the 32 bytes source file limit"),
+            "unexpected reason: {}",
+            run.result.diagnostics[0].reason
+        );
+    }
+
+    #[test]
+    fn errors_when_discovered_files_exceed_the_limit() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        for index in 0..3 {
+            write(root, &format!("file{index}.py"), "def f():\n    pass\n");
+        }
+        let limits = Limits {
+            max_discovered_files: 2,
+            ..Limits::default()
+        };
+        let error = index_plugin_with(root, limits).unwrap_err();
+        assert!(
+            error.contains("discovered-file limit"),
+            "unexpected error: {error}"
+        );
+    }
+
+    #[test]
+    fn errors_when_total_source_bytes_exceed_the_limit() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        write(root, "one.py", "def one():\n    pass\n");
+        write(root, "two.py", "def two():\n    pass\n");
+        let limits = Limits {
+            max_total_source_bytes: 20,
+            ..Limits::default()
+        };
+        let error = index_plugin_with(root, limits).unwrap_err();
+        assert!(
+            error.contains("20 bytes total source limit"),
+            "unexpected error: {error}"
+        );
+    }
+
+    #[test]
+    fn errors_when_directory_depth_exceeds_the_limit() {
+        let temp = tempfile::tempdir().unwrap();
+        let mut directory = temp.path().to_path_buf();
+        for level in 0..10 {
+            directory = directory.join(format!("d{level}"));
+            fs::create_dir(&directory).unwrap();
+        }
+        write(&directory, "mod.py", "def f():\n    pass\n");
+        let limits = Limits {
+            max_directory_depth: 3,
+            ..Limits::default()
+        };
+        let error = index_plugin_with(temp.path(), limits).unwrap_err();
+        assert!(
+            error.contains("directory depth limit"),
+            "unexpected error: {error}"
+        );
+    }
+
+    #[test]
+    fn errors_when_python_nesting_exceeds_the_limit() {
+        let temp = tempfile::tempdir().unwrap();
+        let mut source = String::new();
+        for level in 0..40 {
+            source.push_str(&"    ".repeat(level));
+            source.push_str(&format!("class C{level}:\n"));
+        }
+        source.push_str(&"    ".repeat(40));
+        source.push_str("pass\n");
+        write(temp.path(), "deep.py", &source);
+        let limits = Limits {
+            max_ast_depth: 8,
+            ..Limits::default()
+        };
+        let error = index_plugin_with(temp.path(), limits).unwrap_err();
+        assert!(
+            error.contains("AST nesting limit"),
+            "unexpected error: {error}"
+        );
+        assert!(
+            error.contains("deep.py"),
+            "error must name the path: {error}"
+        );
+    }
+
+    #[test]
+    fn errors_when_ast_nodes_exceed_the_limit() {
+        let temp = tempfile::tempdir().unwrap();
+        let mut source = String::new();
+        for index in 0..10 {
+            source.push_str(&format!("def f{index}():\n    pass\n"));
+        }
+        write(temp.path(), "wide.py", &source);
+        let limits = Limits {
+            max_ast_nodes: 5,
+            ..Limits::default()
+        };
+        let error = index_plugin_with(temp.path(), limits).unwrap_err();
+        assert!(
+            error.contains("AST node limit"),
+            "unexpected error: {error}"
+        );
+    }
+
+    #[test]
+    fn caps_references_per_symbol_and_reads_each_file_once() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        write(root, "theory.md", "# Heading\n");
+        let mut source = String::from("def f():\n    \"\"\"Doc.\n\n    Theory: ");
+        for _ in 0..40 {
+            source.push_str("theory.md, ");
+        }
+        source.push_str("\"\"\"\n");
+        write(root, "mod.py", &source);
+        let run = index_plugin_with(root, Limits::default()).unwrap();
+        assert_eq!(run.result.symbols.len(), 1);
+        assert_eq!(run.result.symbols[0].theory.len(), 32);
+        assert_eq!(run.result.diagnostics.len(), 1);
+        assert!(
+            run.result.diagnostics[0].reason.contains("40 references")
+                && run.result.diagnostics[0].reason.contains("first 32"),
+            "unexpected reason: {}",
+            run.result.diagnostics[0].reason
+        );
+        assert_eq!(
+            run.reference_reads, 1,
+            "a memoized reference must be read once per index"
+        );
+    }
+
+    #[test]
+    fn reads_each_referenced_validation_file_once() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        write(root, "tests/test_x.py", "def test_present():\n    pass\n");
+        write(
+            root,
+            "mod.py",
+            "def g():\n    \"\"\"Validation: tests/test_x.py::test_present\"\"\"\n\ndef h():\n    \"\"\"Validation: tests/test_x.py::test_present\"\"\"\n",
+        );
+        let run = index_plugin_with(root, Limits::default()).unwrap();
+        assert_eq!(run.result.symbols.len(), 2);
+        assert_eq!(
+            run.reference_reads, 1,
+            "one referenced file must be read once per index"
+        );
+    }
+
+    #[test]
+    fn rejects_a_reference_that_escapes_through_a_directory_link() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let outside = tempfile::tempdir().unwrap();
+        fs::write(outside.path().join("theory.md"), "# Outside\n").unwrap();
+        create_directory_link(outside.path(), &root.join("escape"))
+            .expect("failed to create the test directory link");
+        write(root, "inside.md", "# Inside\n");
+        write(
+            root,
+            "mod.py",
+            "def f():\n    \"\"\"Doc.\n\n    Theory: escape/theory.md, inside.md\n    \"\"\"\n",
+        );
+        let result = index_plugin(root).unwrap();
+        match &result.symbols[0].theory[0].status {
+            LinkStatus::Unlinked(reason) => assert!(
+                reason.contains("escapes the plugin directory"),
+                "unexpected reason: {reason}"
+            ),
+            LinkStatus::Linked => {
+                panic!("a reference that escapes through a link must not be linked")
+            }
+        }
+        assert!(matches!(
+            result.symbols[0].theory[1].status,
+            LinkStatus::Linked
+        ));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rejects_a_reference_that_escapes_through_a_file_link() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let outside = tempfile::tempdir().unwrap();
+        fs::write(outside.path().join("theory.md"), "# Outside\n").unwrap();
+        create_file_link(&outside.path().join("theory.md"), &root.join("linked.md"))
+            .expect("failed to create the test file link");
+        write(root, "inside.md", "# Inside\n");
+        write(
+            root,
+            "mod.py",
+            "def f():\n    \"\"\"Doc.\n\n    Theory: linked.md, inside.md\n    \"\"\"\n",
+        );
+        let result = index_plugin(root).unwrap();
+        match &result.symbols[0].theory[0].status {
+            LinkStatus::Unlinked(reason) => assert!(
+                reason.contains("escapes the plugin directory"),
+                "unexpected reason: {reason}"
+            ),
+            LinkStatus::Linked => {
+                panic!("a reference that escapes through a link must not be linked")
+            }
+        }
+        assert!(matches!(
+            result.symbols[0].theory[1].status,
+            LinkStatus::Linked
+        ));
+    }
+
+    #[test]
+    fn skips_a_directory_link_named_like_a_source() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        fs::create_dir(root.join("target.py")).unwrap();
+        create_directory_link(&root.join("target.py"), &root.join("linked.py"))
+            .expect("failed to create the test directory link");
+        write(root, "good.py", "def good():\n    pass\n");
+        let result = index_plugin(root).unwrap();
+        assert_eq!(result.symbols.len(), 1);
+        assert_eq!(result.symbols[0].qualified_name, "good");
+        assert_eq!(result.diagnostics.len(), 1);
+        assert_eq!(result.diagnostics[0].path, "linked.py");
+        assert!(
+            result.diagnostics[0].reason.contains("not a regular file"),
+            "unexpected reason: {}",
+            result.diagnostics[0].reason
+        );
+    }
+
+    #[test]
+    fn does_not_walk_a_directory_link_inside_the_root() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        write(root, "real/source.py", "def f():\n    pass\n");
+        create_directory_link(&root.join("real"), &root.join("alias"))
+            .expect("failed to create the test directory link");
+        let result = index_plugin(root).unwrap();
+        assert_eq!(result.symbols.len(), 1);
+        assert_eq!(result.symbols[0].relative_path, "real/source.py");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn skips_a_fifo_named_like_a_source() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        create_fifo(&root.join("x.py")).expect("failed to create the test FIFO");
+        write(root, "good.py", "def good():\n    pass\n");
+        let result = index_with_timeout(root.to_path_buf()).expect("indexing a FIFO must not fail");
+        assert_eq!(result.symbols.len(), 1);
+        assert_eq!(result.symbols[0].qualified_name, "good");
+        assert_eq!(result.diagnostics.len(), 1);
+        assert_eq!(result.diagnostics[0].path, "x.py");
+        assert!(
+            result.diagnostics[0].reason.contains("not a regular file"),
+            "unexpected reason: {}",
+            result.diagnostics[0].reason
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rejects_a_theory_reference_to_a_fifo() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        create_fifo(&root.join("pipe.md")).expect("failed to create the test FIFO");
+        write(
+            root,
+            "mod.py",
+            "def f():\n    \"\"\"Doc.\n\n    Theory: pipe.md\n    \"\"\"\n",
+        );
+        let result = index_with_timeout(root.to_path_buf())
+            .expect("indexing a FIFO reference must not fail");
+        assert_eq!(result.symbols.len(), 1);
+        match &result.symbols[0].theory[0].status {
+            LinkStatus::Unlinked(reason) => assert!(
+                reason.contains("not a regular file"),
+                "unexpected reason: {reason}"
+            ),
+            LinkStatus::Linked => panic!("a FIFO reference must not be linked"),
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn does_not_index_a_source_that_escapes_through_a_file_link() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let outside = tempfile::tempdir().unwrap();
+        fs::write(outside.path().join("evil.py"), "def evil():\n    pass\n").unwrap();
+        create_file_link(&outside.path().join("evil.py"), &root.join("alias.py"))
+            .expect("failed to create the test file link");
+        let result = index_plugin(root).unwrap();
+        assert!(
+            result.symbols.is_empty(),
+            "escaped source was indexed: {:?}",
+            result
+                .symbols
+                .iter()
+                .map(|symbol| (&symbol.relative_path, &symbol.qualified_name))
+                .collect::<Vec<_>>()
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn deduplicates_a_file_reached_through_two_names() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        write(root, "source.py", "def once():\n    pass\n");
+        create_file_link(&root.join("source.py"), &root.join("alias.py"))
+            .expect("failed to create the test file link");
+        let result = index_plugin(root).unwrap();
+        assert_eq!(result.symbols.len(), 1);
+        assert_eq!(result.symbols[0].qualified_name, "once");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn keeps_distinct_non_utf8_names_distinct() {
+        use std::ffi::OsString;
+        use std::os::unix::ffi::OsStringExt;
+
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        fs::write(
+            root.join(OsString::from_vec(b"name\xFF.py".to_vec())),
+            "def first():\n    pass\n",
+        )
+        .unwrap();
+        fs::write(
+            root.join(OsString::from_vec(b"name\xFE.py".to_vec())),
+            "def second():\n    pass\n",
+        )
+        .unwrap();
+        // A literal `%FE` name must stay distinct from byte 0xFE, so `%` is
+        // encoded as `%25` in reported paths.
+        fs::write(root.join("name%FE.py"), "def third():\n    pass\n").unwrap();
+        let result = index_plugin(root).unwrap();
+        let mut paths: Vec<&str> = result
+            .symbols
+            .iter()
+            .map(|symbol| symbol.relative_path.as_str())
+            .collect();
+        paths.sort_unstable();
+        assert_eq!(paths, vec!["name%25FE.py", "name%FE.py", "name%FF.py"]);
     }
 }

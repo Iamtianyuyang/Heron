@@ -4,9 +4,11 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
-git2 = "0.20"
+# This crate only reads local repository state; the default `ssh`/`https`
+# features would pull `openssl-sys` and `libssh2-sys` for nothing.
+git2 = { version = "0.20", default-features = false }
 sha2 = "0.10"
-rusqlite = { version = "0.37", features = ["bundled"] }
+rusqlite = { version = "0.43", features = ["bundled"] }
 
 [dev-dependencies]
 tempfile = "3"

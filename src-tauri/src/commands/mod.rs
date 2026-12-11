@@ -9,10 +9,10 @@ pub mod settings;
 
 use crate::commands::agent::{
     AgentAcpView, AgentCatalogView, AgentConfigSelectionView, AgentEvent, AgentModelView,
-    AgentProbeView, AgentRunView, AgentRuntimeSettingsView, AgentRuntimeView, LocalAgentView,
+    AgentProbeView, AgentRuntimeSettingsView, AgentRuntimeView, LocalAgentView,
 };
 use crate::commands::error::{CommandError, CommandResult};
-use crate::commands::plugins::{PluginDetail, PluginList, SourceFile, SymbolSummary};
+use crate::commands::plugins::{PluginDetail, PluginList, SourceFile, SymbolIndex};
 use crate::commands::project::{
     AppliedAgentChange, ProjectBinaryFile, ProjectFile, ProjectTree, ProjectView, RecentProjectView,
 };
@@ -26,6 +26,8 @@ use crate::memory::{MemoryObservationView, MemoryStatusView};
 use crate::state::AppState;
 use heron_domain::LinksFile;
 use std::collections::BTreeMap;
+use std::fs;
+use std::path::Path;
 
 fn cmd<T>(result: Result<T, String>) -> CommandResult<T> {
     result.map_err(CommandError::from)
@@ -145,28 +147,48 @@ pub async fn install_library_skill(
     .await
 }
 
+// Listing plugins walks the plugins root, loads every manifest, and hashes
+// each plugin tree for its revision, so it must stay off the desktop main
+// thread.
 #[tauri::command]
 #[specta::specta]
-pub fn list_plugins(state: tauri::State<'_, AppState>) -> CommandResult<PluginList> {
-    cmd(plugins::list(&state.plugins_root))
+pub async fn list_plugins(state: tauri::State<'_, AppState>) -> CommandResult<PluginList> {
+    let plugins_root = state.plugins_root.clone();
+    let result = tauri::async_runtime::spawn_blocking(move || plugins::list(&plugins_root))
+        .await
+        .map_err(|error| CommandError::from(format!("加载插件列表失败：{error}")))?;
+    cmd(result)
 }
 
+// Reading a plugin detail runs the same discovery walk as listing and then
+// reads its theory file, so it must stay off the desktop main thread.
 #[tauri::command]
 #[specta::specta]
-pub fn get_plugin(
+pub async fn get_plugin(
     state: tauri::State<'_, AppState>,
     plugin_id: String,
 ) -> CommandResult<PluginDetail> {
-    cmd(plugins::detail(&state.plugins_root, &plugin_id))
+    let plugins_root = state.plugins_root.clone();
+    let result =
+        tauri::async_runtime::spawn_blocking(move || plugins::detail(&plugins_root, &plugin_id))
+            .await
+            .map_err(|error| CommandError::from(format!("读取插件详情失败：{error}")))?;
+    cmd(result)
 }
 
+// Symbol indexing walks the plugin tree and parses every Python file, so it
+// must stay off the desktop main thread.
 #[tauri::command]
 #[specta::specta]
-pub fn get_plugin_symbols(
+pub async fn get_plugin_symbols(
     state: tauri::State<'_, AppState>,
     plugin_id: String,
-) -> CommandResult<Vec<SymbolSummary>> {
-    cmd(plugins::symbols(&state.plugins_root, &plugin_id))
+) -> CommandResult<SymbolIndex> {
+    let plugins_root = state.plugins_root.clone();
+    let result =
+        tauri::async_runtime::spawn_blocking(move || plugins::symbols(&plugins_root, &plugin_id))
+            .await;
+    cmd(result.map_err(|error| error.to_string())?)
 }
 
 #[tauri::command]
@@ -180,15 +202,29 @@ pub async fn select_run_input(
     cmd(runs::select_input(&app, &state, &plugin_id, &parameter).await)
 }
 
+// Discovery, revision hashing, input staging, provenance, and the run-row
+// insert all happen before the run worker exists, so they must stay off the
+// desktop main thread.
 #[tauri::command]
 #[specta::specta]
-pub fn start_run(
-    state: tauri::State<'_, AppState>,
+pub async fn start_run(
+    app: tauri::AppHandle,
     plugin_id: String,
     parameters: BTreeMap<String, ParamValue>,
     on_event: tauri::ipc::Channel<EventView>,
 ) -> CommandResult<RunView> {
-    cmd(runs::start(&state, &plugin_id, parameters, Some(on_event)))
+    use tauri::Manager;
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        runs::start(
+            &app.state::<AppState>(),
+            &plugin_id,
+            parameters,
+            Some(on_event),
+        )
+    })
+    .await
+    .map_err(|error| CommandError::from(format!("启动运行失败：{error}")))?;
+    cmd(result)
 }
 
 #[tauri::command]
@@ -217,9 +253,9 @@ pub fn cancel_run(state: tauri::State<'_, AppState>, run_id: String) -> CommandR
 pub fn get_run_events(
     state: tauri::State<'_, AppState>,
     run_id: String,
-    after: u32,
+    from: u32,
 ) -> CommandResult<Vec<EventView>> {
-    cmd(runs::events(&state, &run_id, after as u64))
+    cmd(runs::events(&state, &run_id, from as u64))
 }
 
 #[tauri::command]
@@ -307,14 +343,23 @@ pub async fn select_project_run_input(
     cmd(project_runs::select_input(&app, &state, &parameter).await)
 }
 
+// Experiment loading, revision hashing, input staging, provenance, and the
+// run-row insert all happen before the run worker exists, so they must stay
+// off the desktop main thread.
 #[tauri::command]
 #[specta::specta]
-pub fn start_project_run(
-    state: tauri::State<'_, AppState>,
+pub async fn start_project_run(
+    app: tauri::AppHandle,
     parameters: BTreeMap<String, ParamValue>,
     on_event: tauri::ipc::Channel<EventView>,
 ) -> CommandResult<RunView> {
-    cmd(project_runs::start(&state, parameters, Some(on_event)))
+    use tauri::Manager;
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        project_runs::start(&app.state::<AppState>(), parameters, Some(on_event))
+    })
+    .await
+    .map_err(|error| CommandError::from(format!("启动运行失败：{error}")))?;
+    cmd(result)
 }
 
 #[tauri::command]
@@ -343,9 +388,9 @@ pub fn cancel_project_run(state: tauri::State<'_, AppState>, run_id: String) -> 
 pub fn get_project_run_events(
     state: tauri::State<'_, AppState>,
     run_id: String,
-    after: u32,
+    from: u32,
 ) -> CommandResult<Vec<EventView>> {
-    cmd(project_runs::events(&state, &run_id, after as u64))
+    cmd(project_runs::events(&state, &run_id, from as u64))
 }
 
 #[tauri::command]
@@ -453,7 +498,7 @@ pub fn open_project_at(
     state: tauri::State<'_, AppState>,
     root: String,
 ) -> CommandResult<ProjectView> {
-    cmd(project::open_at(&state, std::path::Path::new(&root)))
+    cmd(project::open_recent_at(&state, std::path::Path::new(&root)))
 }
 
 #[tauri::command]
@@ -482,6 +527,10 @@ pub async fn import_project(
     Ok(Some(project::import_at(&state, &root)?))
 }
 
+/// Development-only command used by the E2E harness. It mutates an arbitrary
+/// folder by creating `project.yaml`, so release builds do not compile or
+/// register it.
+#[cfg(debug_assertions)]
 #[tauri::command]
 #[specta::specta]
 pub fn import_project_at(
@@ -518,6 +567,9 @@ pub async fn create_project(
     Ok(Some(project::create_at(&state, &parent, &name)?))
 }
 
+/// Development-only command. It creates a project skeleton under any folder,
+/// so release builds do not compile or register it.
+#[cfg(debug_assertions)]
 #[tauri::command]
 #[specta::specta]
 pub fn create_project_at(
@@ -575,14 +627,6 @@ pub fn open_external_url(url: String) -> CommandResult<()> {
     spawned
         .map(|_| ())
         .map_err(|error| CommandError::from(error.to_string()))
-}
-
-#[tauri::command]
-#[specta::specta]
-pub fn export_alignment_at(path: String, contents: String) -> CommandResult<String> {
-    let destination = std::path::PathBuf::from(path);
-    project::write_export(&destination, &contents).map_err(CommandError::from)?;
-    Ok(destination.display().to_string())
 }
 
 #[tauri::command]
@@ -657,28 +701,66 @@ pub fn close_project(state: tauri::State<'_, AppState>) -> CommandResult<()> {
     cmd(state.close_project())
 }
 
+// The tree walk enumerates project directories and can block on a wide or
+// slow folder, so it must stay off the desktop main thread.
 #[tauri::command]
 #[specta::specta]
-pub fn get_project_tree(state: tauri::State<'_, AppState>) -> CommandResult<ProjectTree> {
-    cmd(project::tree(&state))
+pub async fn get_project_tree(state: tauri::State<'_, AppState>) -> CommandResult<ProjectTree> {
+    let isolated = std::env::var("HERON_E2E_ISOLATED").as_deref() == Ok("1");
+    if take_project_tree_fault(&state.data_dir, cfg!(feature = "e2e-faults"), isolated) {
+        return cmd(Err("E2E injected project-tree failure".to_string()));
+    }
+    let root = state
+        .project_root()
+        .ok_or_else(|| CommandError::from("请先打开一个项目".to_string()))?;
+    tauri::async_runtime::spawn_blocking(move || project::tree_at(&root))
+        .await
+        .map_err(|error| CommandError::from(format!("读取项目树失败：{error}")))
 }
 
+const TREE_FAULT_MARKER: &str = "e2e-fail-get-project-tree-once";
+
+pub(crate) fn take_project_tree_fault(data_dir: &Path, enabled: bool, isolated: bool) -> bool {
+    if !enabled || !isolated {
+        return false;
+    }
+    fs::remove_file(data_dir.join(TREE_FAULT_MARKER)).is_ok()
+}
+
+// A bounded read still touches the disk, and a large binary is base64
+// encoded after the read, so both readers run on a blocking worker rather
+// than on the desktop main thread.
 #[tauri::command]
 #[specta::specta]
-pub fn read_project_file(
+pub async fn read_project_file(
     state: tauri::State<'_, AppState>,
     relative_path: String,
 ) -> CommandResult<ProjectFile> {
-    cmd(project::read_file(&state, &relative_path))
+    let root = state
+        .project_root()
+        .ok_or_else(|| CommandError::from("请先打开一个项目".to_string()))?;
+    let result =
+        tauri::async_runtime::spawn_blocking(move || project::read_file(&root, &relative_path))
+            .await
+            .map_err(|error| CommandError::from(format!("读取项目文件失败：{error}")))?;
+    cmd(result)
 }
 
 #[tauri::command]
 #[specta::specta]
-pub fn read_project_binary_file(
+pub async fn read_project_binary_file(
     state: tauri::State<'_, AppState>,
     relative_path: String,
 ) -> CommandResult<ProjectBinaryFile> {
-    cmd(project::read_binary_file(&state, &relative_path))
+    let root = state
+        .project_root()
+        .ok_or_else(|| CommandError::from("请先打开一个项目".to_string()))?;
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        project::read_binary_file(&root, &relative_path)
+    })
+    .await
+    .map_err(|error| CommandError::from(format!("读取项目文件失败：{error}")))?;
+    cmd(result)
 }
 
 #[tauri::command]
@@ -723,10 +805,12 @@ pub fn update_agent_permission(
     cmd(settings::update_agent_permission(&state, permission))
 }
 
+// Scanning PATH and user directories must stay off the desktop main thread.
 #[tauri::command]
 #[specta::specta]
-pub fn list_local_agents(scan: bool) -> Vec<LocalAgentView> {
-    agent::list_local_agents(scan)
+pub async fn list_local_agents(scan: bool) -> CommandResult<Vec<LocalAgentView>> {
+    let result = tauri::async_runtime::spawn_blocking(move || agent::list_local_agents(scan)).await;
+    cmd(result.map_err(|error| error.to_string()))
 }
 
 #[tauri::command]
@@ -793,16 +877,6 @@ pub async fn probe_agent(
     model: Option<String>,
 ) -> CommandResult<AgentProbeView> {
     Ok(agent::probe(&state, runtime, program, args, model).await)
-}
-
-#[tauri::command]
-#[specta::specta]
-pub fn run_agent(
-    state: tauri::State<'_, AppState>,
-    plugin_id: Option<String>,
-    prompt: String,
-) -> CommandResult<AgentRunView> {
-    cmd(agent::run(&state, plugin_id.as_deref(), &prompt))
 }
 
 #[tauri::command]
@@ -960,41 +1034,71 @@ pub fn cancel_agent_acp(state: tauri::State<'_, AppState>) -> CommandResult<()> 
     cmd(agent::cancel_acp(&state))
 }
 
+// Each dependency check spawns a bounded Python subprocess, so the whole
+// environment probe must stay off the desktop main thread.
 #[tauri::command]
 #[specta::specta]
-pub fn check_python_env(
+pub async fn check_python_env(
     state: tauri::State<'_, AppState>,
     plugin_id: String,
 ) -> CommandResult<EnvCheck> {
-    cmd(settings::check_python_env(&state, &plugin_id))
+    let python = state.python_path();
+    let plugins_root = state.plugins_root.clone();
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        settings::check_python_env(python.as_deref(), &plugins_root, &plugin_id)
+    })
+    .await;
+    cmd(result.map_err(|error| error.to_string())?)
 }
 
+// Reading a plugin source file also runs the plugin discovery walk, so it
+// must stay off the desktop main thread.
 #[tauri::command]
 #[specta::specta]
-pub fn read_plugin_source(
+pub async fn read_plugin_source(
     state: tauri::State<'_, AppState>,
     plugin_id: String,
     relative_path: String,
     start_line: Option<u32>,
     end_line: Option<u32>,
 ) -> CommandResult<SourceFile> {
-    cmd(plugins::source(
-        &state.plugins_root,
-        &plugin_id,
-        &relative_path,
-        start_line,
-        end_line,
-    ))
+    let plugins_root = state.plugins_root.clone();
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        plugins::source(
+            &plugins_root,
+            &plugin_id,
+            &relative_path,
+            start_line,
+            end_line,
+        )
+    })
+    .await
+    .map_err(|error| CommandError::from(format!("读取插件源码失败：{error}")))?;
+    cmd(result)
 }
 
 #[cfg(test)]
 mod project_root_tests {
-    use super::ensure_same_project;
+    use super::{ensure_same_project, take_project_tree_fault};
+    use std::fs;
 
     #[test]
     fn accepts_display_root_for_a_canonical_windows_project() {
         let root = std::path::Path::new(r"\\?\C:\projects\demo");
         assert!(ensure_same_project(root, r"C:\projects\demo").is_ok());
         assert!(ensure_same_project(root, r"C:\projects\other").is_err());
+    }
+
+    #[test]
+    fn tree_fault_requires_feature_isolation_and_a_consumable_marker() {
+        let temp = tempfile::tempdir().unwrap();
+        let marker = temp.path().join("e2e-fail-get-project-tree-once");
+        assert!(!take_project_tree_fault(temp.path(), false, true));
+        assert!(!take_project_tree_fault(temp.path(), true, false));
+        assert!(!take_project_tree_fault(temp.path(), true, true));
+        fs::write(&marker, "once").unwrap();
+        assert!(take_project_tree_fault(temp.path(), true, true));
+        assert!(!marker.exists());
+        assert!(!take_project_tree_fault(temp.path(), true, true));
     }
 }

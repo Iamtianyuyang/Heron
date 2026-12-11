@@ -12,14 +12,14 @@ export const commands = {
 	installLibrarySkill: (repository: string, skillPath: string, commit: string, options?: InvokeOptions) => __TAURI_INVOKE<string>("install_library_skill", { repository, skillPath, commit }, options),
 	listPlugins: (options?: InvokeOptions) => __TAURI_INVOKE<PluginList>("list_plugins", undefined, options),
 	getPlugin: (pluginId: string, options?: InvokeOptions) => __TAURI_INVOKE<PluginDetail_Serialize>("get_plugin", { pluginId }, options),
-	getPluginSymbols: (pluginId: string, options?: InvokeOptions) => __TAURI_INVOKE<SymbolSummary_Serialize[]>("get_plugin_symbols", { pluginId }, options),
+	getPluginSymbols: (pluginId: string, options?: InvokeOptions) => __TAURI_INVOKE<SymbolIndex_Serialize>("get_plugin_symbols", { pluginId }, options),
 	readPluginSource: (pluginId: string, relativePath: string, startLine: number | null, endLine: number | null, options?: InvokeOptions) => __TAURI_INVOKE<SourceFile_Serialize>("read_plugin_source", { pluginId, relativePath, startLine, endLine }, options),
 	selectRunInput: (pluginId: string, parameter: string, options?: InvokeOptions) => __TAURI_INVOKE<InputSelectionView | null>("select_run_input", { pluginId, parameter }, options),
 	startRun: (pluginId: string, parameters: { [key in string]: ParamValue }, onEvent: Channel<EventView_Deserialize>, options?: InvokeOptions) => __TAURI_INVOKE<RunView_Serialize>("start_run", { pluginId, parameters, onEvent }, options),
 	getRun: (runId: string, options?: InvokeOptions) => __TAURI_INVOKE<RunView_Serialize>("get_run", { runId }, options),
 	listRuns: (pluginId: string | null, options?: InvokeOptions) => __TAURI_INVOKE<RunView_Serialize[]>("list_runs", { pluginId }, options),
 	cancelRun: (runId: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("cancel_run", { runId }, options),
-	getRunEvents: (runId: string, after: number, options?: InvokeOptions) => __TAURI_INVOKE<EventView_Serialize[]>("get_run_events", { runId, after }, options),
+	getRunEvents: (runId: string, from: number, options?: InvokeOptions) => __TAURI_INVOKE<EventView_Serialize[]>("get_run_events", { runId, from }, options),
 	listRunArtifacts: (runId: string, options?: InvokeOptions) => __TAURI_INVOKE<ArtifactView[]>("list_run_artifacts", { runId }, options),
 	getRunMetrics: (runId: string, options?: InvokeOptions) => __TAURI_INVOKE<MetricView[]>("get_run_metrics", { runId }, options),
 	readRunLog: (runId: string, stream: string, options?: InvokeOptions) => __TAURI_INVOKE<string>("read_run_log", { runId, stream }, options),
@@ -35,12 +35,20 @@ export const commands = {
 	openProject: (options?: InvokeOptions) => __TAURI_INVOKE<ProjectView_Serialize | null>("open_project", undefined, options),
 	openProjectAt: (root: string, options?: InvokeOptions) => __TAURI_INVOKE<ProjectView_Serialize>("open_project_at", { root }, options),
 	importProject: (options?: InvokeOptions) => __TAURI_INVOKE<ProjectView_Serialize | null>("import_project", undefined, options),
+	/**
+	 *  Development-only command used by the E2E harness. It mutates an arbitrary
+	 *  folder by creating `project.yaml`, so release builds do not compile or
+	 *  register it.
+	 */
 	importProjectAt: (root: string, options?: InvokeOptions) => __TAURI_INVOKE<ProjectView_Serialize>("import_project_at", { root }, options),
 	createProject: (name: string, options?: InvokeOptions) => __TAURI_INVOKE<ProjectView_Serialize | null>("create_project", { name }, options),
+	/**
+	 *  Development-only command. It creates a project skeleton under any folder,
+	 *  so release builds do not compile or register it.
+	 */
 	createProjectAt: (parent: string, name: string, options?: InvokeOptions) => __TAURI_INVOKE<ProjectView_Serialize>("create_project_at", { parent, name }, options),
 	copyText: (text: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("copy_text", { text }, options),
 	exportAlignment: (defaultName: string, contents: string, options?: InvokeOptions) => __TAURI_INVOKE<string | null>("export_alignment", { defaultName, contents }, options),
-	exportAlignmentAt: (path: string, contents: string, options?: InvokeOptions) => __TAURI_INVOKE<string>("export_alignment_at", { path, contents }, options),
 	openExternalUrl: (url: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("open_external_url", { url }, options),
 	searchProject: (query: string, limit: number | null, options?: InvokeOptions) => __TAURI_INVOKE<SearchHit[]>("search_project", { query, limit }, options),
 	openExampleProject: (options?: InvokeOptions) => __TAURI_INVOKE<ProjectView_Serialize>("open_example_project", undefined, options),
@@ -58,7 +66,6 @@ export const commands = {
 	getAgentSettings: (runtime: string, options?: InvokeOptions) => __TAURI_INVOKE<AgentRuntimeSettingsView_Serialize>("get_agent_settings", { runtime }, options),
 	updateAgentSettings: (runtime: string, program: string | null, args: string[], model: string | null, reasoning: string | null, config: AgentConfigSelectionView[], options?: InvokeOptions) => __TAURI_INVOKE<AgentRuntimeSettingsView_Serialize>("update_agent_settings", { runtime, program, args, model, reasoning, config }, options),
 	probeAgent: (runtime: string, program: string | null, args: string[], model: string | null, options?: InvokeOptions) => __TAURI_INVOKE<AgentProbeView_Serialize>("probe_agent", { runtime, program, args, model }, options),
-	runAgent: (pluginId: string | null, prompt: string, options?: InvokeOptions) => __TAURI_INVOKE<AgentRunView_Serialize>("run_agent", { pluginId, prompt }, options),
 	runAgentAcp: (pluginId: string | null, prompt: string, onEvent: Channel<AgentEvent>, options?: InvokeOptions) => __TAURI_INVOKE<AgentAcpView_Serialize>("run_agent_acp", { pluginId, prompt, onEvent }, options),
 	runProjectAgentAcp: (prompt: string, onEvent: Channel<AgentEvent>, options?: InvokeOptions) => __TAURI_INVOKE<AgentAcpView_Serialize>("run_project_agent_acp", { prompt, onEvent }, options),
 	runProjectAgent: (prompt: string, onEvent: Channel<AgentEvent>, options?: InvokeOptions) => __TAURI_INVOKE<AgentAcpView_Serialize>("run_project_agent", { prompt, onEvent }, options),
@@ -80,7 +87,7 @@ export const commands = {
 	getProjectRun: (runId: string, options?: InvokeOptions) => __TAURI_INVOKE<RunView_Serialize>("get_project_run", { runId }, options),
 	listProjectRuns: (options?: InvokeOptions) => __TAURI_INVOKE<RunView_Serialize[]>("list_project_runs", undefined, options),
 	cancelProjectRun: (runId: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("cancel_project_run", { runId }, options),
-	getProjectRunEvents: (runId: string, after: number, options?: InvokeOptions) => __TAURI_INVOKE<EventView_Serialize[]>("get_project_run_events", { runId, after }, options),
+	getProjectRunEvents: (runId: string, from: number, options?: InvokeOptions) => __TAURI_INVOKE<EventView_Serialize[]>("get_project_run_events", { runId, from }, options),
 	listProjectRunArtifacts: (runId: string, options?: InvokeOptions) => __TAURI_INVOKE<ArtifactView[]>("list_project_run_artifacts", { runId }, options),
 	getProjectRunMetrics: (runId: string, options?: InvokeOptions) => __TAURI_INVOKE<MetricView[]>("get_project_run_metrics", { runId }, options),
 	readProjectRunLog: (runId: string, stream: string, options?: InvokeOptions) => __TAURI_INVOKE<string>("read_project_run_log", { runId, stream }, options),
@@ -237,22 +244,6 @@ export type AgentReasoningView_Serialize = {
 	detail: string,
 };
 
-export type AgentRunView = AgentRunView_Serialize | AgentRunView_Deserialize;
-
-export type AgentRunView_Deserialize = {
-	exit_code?: number | null,
-	stdout: string,
-	stderr: string,
-	timed_out: boolean,
-};
-
-export type AgentRunView_Serialize = {
-	exit_code: number | null,
-	stdout: string,
-	stderr: string,
-	timed_out: boolean,
-};
-
 export type AgentRuntimeSettingsView = AgentRuntimeSettingsView_Serialize | AgentRuntimeSettingsView_Deserialize;
 
 export type AgentRuntimeSettingsView_Deserialize = {
@@ -395,6 +386,7 @@ export type EventView_Deserialize = {
 	event_type: string,
 	progress?: number | null,
 	message?: string | null,
+	synthetic: boolean,
 };
 
 export type EventView_Serialize = {
@@ -403,6 +395,7 @@ export type EventView_Serialize = {
 	event_type: string,
 	progress: number | null,
 	message: string | null,
+	synthetic: boolean,
 };
 
 export type Evidence = Evidence_Serialize | Evidence_Deserialize;
@@ -857,6 +850,23 @@ export type SourceFile_Serialize = {
 	content: string,
 	start_line: number | null,
 	end_line: number | null,
+};
+
+export type SymbolDiagnostic = {
+	path: string,
+	reason: string,
+};
+
+export type SymbolIndex = SymbolIndex_Serialize | SymbolIndex_Deserialize;
+
+export type SymbolIndex_Deserialize = {
+	symbols: SymbolSummary_Deserialize[],
+	diagnostics: SymbolDiagnostic[],
+};
+
+export type SymbolIndex_Serialize = {
+	symbols: SymbolSummary_Serialize[],
+	diagnostics: SymbolDiagnostic[],
 };
 
 export type SymbolLink = SymbolLink_Serialize | SymbolLink_Deserialize;

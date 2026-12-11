@@ -21,15 +21,16 @@ Discover on-disk plugins, validate their manifests and required files, and expos
 ## Runtime path
 
 1. `default_paths` chooses the plugins root: `plugins/` in a debug build, `<application data>/plugins/` in a release build, or the path in `HERON_PLUGINS_DIR`. `AppState::new` creates the directory.
-2. [`discover_plugins`](../../crates/heron-domain/src/discovery.rs) canonicalizes the root, scans immediate child directories containing `plugin.yaml`, validates each manifest and its required relative files, rejects paths outside the root, and groups results by plugin ID.
-3. A duplicate ID is reported as an error and none of the duplicates are listed. Bad manifests become per-plugin errors while valid plugins remain available.
-4. `list_plugins` merges discovery errors with summaries. `get_plugin` returns theory, assumptions, parameter views, and validation test paths that are missing from disk.
-5. `get_plugin_symbols` delegates to the indexer and attaches the current plugin revision. `read_plugin_source` returns a text file range after a confined-path check, a text-extension check, and the 2 MiB source limit.
+2. [`discover_plugins`](../../crates/heron-domain/src/discovery.rs) canonicalizes the root, scans immediate child directories containing `plugin.yaml`, validates each manifest and its required relative files, rejects paths outside the root, and groups results by plugin ID. A symlinked or junctioned child directory is followed; its canonical target must still be inside the plugins root. The manifest is read once through a bounded handle (256 KiB), its parser event stream is walked to reject YAML anchors and aliases, and only then is it deserialized.
+3. A duplicate ID is reported as an error and none of the duplicates are listed. Bad manifests become per-plugin errors while valid plugins remain available. A directory entry that cannot be read, inspected, or followed becomes one error entry and scanning continues.
+4. `list_plugins` merges discovery errors with summaries. `get_plugin` returns theory, assumptions, parameter views, and validation test paths that are missing from disk. It reads the theory through a confined path, requires a regular file, and reads at most 2 MiB through one opened handle.
+5. `get_plugin_symbols` delegates to the indexer and attaches the current plugin revision. It returns the symbol summaries plus the indexer's diagnostics. The symbol cache is keyed by the revision when the tree is clean and by the content hash when it is dirty, so an uncommitted edit is re-indexed. The content hash walks the plugin with the same 64 directory-level bound and with 8,192 discovered-file and 8,192 discovered-directory bounds, and returns one error naming the limit when any is exceeded. Each file is hashed as its relative path, a frame tag, and its own digest, so a file that is present but unreadable or over the 2 MiB per-file cap keeps its path with a skip tag instead of hashing like an absent file; the indexer reports those files as per-file diagnostics, so one unreadable file does not fail the command. Exceeding the 64 MiB total content cap fails the command with one error naming the limit. `read_plugin_source` returns a text file range after a confined-path check, a text-extension check, a regular-file check, and a 2 MiB bounded read.
 
 ## State and contracts
 
-- A manifest uses schema version `0.1`; its ID uses lowercase letters, digits, `.`, `_`, or `-`, starting with a letter or digit. The theory path must be a safe relative Markdown path.
-- The Runner is `python` or `executable`. Python entries must be safe relative `.py` paths. Python dependencies are top-level import names matching `[A-Za-z_][A-Za-z0-9_]*`. Discovery reports invalid names at `runner.dependencies[i]`. The environment check passes each name as a process argument and looks up the module without importing it.
+- A manifest uses schema version `0.1`; its ID uses lowercase letters, digits, `.`, `_`, or `-`, starting with a letter or digit, and is at most 80 characters. The theory path must be a safe relative Markdown path.
+- YAML anchors and aliases are not supported in `plugin.yaml`; a document that uses them is rejected with the file, marker, line, and column from the parser event stream, before serde sees it.
+- The Runner is `python` or `executable`. Python entries must be safe relative `.py` paths. Python dependencies are top-level import names matching `[A-Za-z_][A-Za-z0-9_]*`; at most 256 entries are allowed. Discovery reports invalid names at `runner.dependencies[i]`. The environment check passes each name as a process argument and looks up the module without importing it. Every probe is bounded to 10 s; a probe that exceeds the deadline stops the interpreter and fails the check with `Python 环境检查超时（10 秒）`. `runner.timeout_seconds` must be at most 604800 (7 days); a larger value is a validation error.
 - Executable arguments may use only `{config}`, `{output}`, and `{plugin_root}`. Heron spawns processes directly without a shell.
 - Outputs accept `npz`, `png`, `gif`, and `json`. Validation checks compare named metrics using `lte`, `gte`, `lt`, `gt`, or `eq`; ordered comparisons require numbers, and equality also accepts booleans.
 - Plugin IDs are the stable identity used by runs, revisions, and symbol IDs. Renaming an ID creates a different plugin from the store and run history's perspective.
@@ -37,14 +38,15 @@ Discover on-disk plugins, validate their manifests and required files, and expos
 
 ## Failure behavior
 
-- An unreadable root fails the list command. An unreadable or invalid plugin becomes an entry in `errors`; other plugins still load.
-- A missing required file, unsafe relative path, duplicate ID, or path escaping the root is rejected during discovery.
-- A missing theory file makes `get_plugin` fail; missing validation test files are returned in `missing_paths` rather than making discovery fail.
-- Source reads reject escapes, unsupported file types, reversed ranges, and files over 2 MiB.
+- An unreadable root fails the list command. An unreadable or invalid plugin, including one whose linked directory cannot be followed, becomes an entry in `errors`; other plugins still load.
+- A missing required file, unsafe relative path, duplicate ID, path escaping the root, or a YAML anchor/alias is rejected during discovery.
+- A missing, escaping, oversized, or non-regular theory file makes `get_plugin` fail; missing validation test files are returned in `missing_paths` rather than making discovery fail.
+- Source reads reject escapes, unsupported file types, non-regular files, reversed ranges, and files whose bytes read exceed 2 MiB.
+- A plugin tree deeper than 64 directory levels or wider than 8,192 discovered files or 8,192 discovered directories fails the revision hash with one error naming the limit, because the revision hash runs before the indexer. A source file that cannot be resolved or read, or that is over the 2 MiB per-file cap, contributes its path and a skip tag to the revision and is reported by the indexer; the remaining symbols are still returned. A plugin whose readable files exceed the 64 MiB total content cap fails the revision with one error naming the limit.
 
 ## Verification
 
-- `cargo test -p heron-domain -p heron-desktop` covers manifest validation, discovery, duplicate IDs, path confinement, and plugin commands.
+- `cargo test -p heron-domain -p heron-desktop` covers manifest validation, discovery, duplicate IDs, path confinement, plugin commands, bounded reads that reject growth after open, dirty-cache refresh, link confinement through a directory junction, the directory-depth bound before indexing, and symbols surviving an unreadable source file. `cargo test -p heron-store` covers the revision bounds, including the discovered-directory, per-file byte, and total-byte limits, and that a file which is present but unreadable hashes differently from an absent one.
 - Plugin command tests build temporary plugin directories instead of depending on a repository example.
 
 ## Related

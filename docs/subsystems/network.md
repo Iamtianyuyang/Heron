@@ -26,7 +26,7 @@ Search the Skills and MCP markets and manage a local skill library through a Go 
 3. Sidecar names and paths come from `src-tauri/src/sidecar.rs`, which is unit-tested for Windows, Linux, and macOS naming. Do not hardcode `heron-network.exe` outside that module and the platform configs.
 4. A bundle for another platform must be built on that platform (Windows installers on Windows, deb/AppImage in Linux such as WSL), so `.tools/heron-network` holds a Linux executable. The Go sources themselves are platform-independent.
 5. The first network command starts `NetworkService` lazily with `HERON_LIBRARY_ROOT` set to `<data>/library`. The process is kept in `AppState` behind a mutex and killed and waited for on drop.
-6. Rust sends one JSON object per line with an `id` and receives one JSON response with the same `id`, either a `result` or an `error`. Responses are limited to 8 MiB per line.
+6. Rust sends one JSON object per line with an `id` and receives one JSON response with the same `id`, either a `result` or an `error`. Responses are limited to 8 MiB per line, and the client waits at most 120 s for one response before killing the sidecar and reporting a timeout; a reader still blocked on a pipe held by a descendant process is abandoned after a 2 s grace.
 7. A protocol or service error drops the service handle so the next command starts a fresh sidecar.
 
 ## Protocol
@@ -35,6 +35,7 @@ Search the Skills and MCP markets and manage a local skill library through a Go 
 - `mcp.search` queries the MCP registry.
 - `library.list` reads the local library record.
 - `library.installSkill` installs a GitHub skill at a full 40-character commit.
+- A request line is limited to 1 MiB of content. An over-limit line gets one `invalid request: line exceeds 1048576 bytes` response and the sidecar keeps serving later lines instead of exiting.
 
 ## Library state
 
@@ -42,7 +43,7 @@ Search the Skills and MCP markets and manage a local skill library through a Go 
 - A skill directory is the SHA-256 of repository, skill path, and commit joined by NUL bytes, so each repository/path/commit combination is separate.
 - Installation fetches a GitHub archive at the requested commit, validates the repository and safe skill path, checks traversal and entry types, enforces archive limits (64 MiB compressed response, 128 MiB decompressed stream, 32 MiB selected files, 10,000 entries), stages extraction, and renames it into place.
 - A duplicate installation returns the existing record. If saving the library record fails, the installed directory is moved back to staging; a failed rollback reports the remaining directory.
-- `library.json` is written to a temporary file and renamed into place.
+- `library.json` is written to a temporary file and renamed into place. It is read through a 4 MiB cap; an over-limit record fails with a `library state is too large` error instead of being allocated whole.
 
 ## Failure behavior
 
@@ -54,7 +55,7 @@ Search the Skills and MCP markets and manage a local skill library through a Go 
 
 - From `services/heron-network`: `gofmt -l .`, `go vet ./...`, and `go test ./...`; use `go test -race ./...` for concurrency changes.
 - Go tests use local archives and test servers; they do not contact GitHub or public markets.
-- The Rust bridge has no live-network test; behavior is checked through protocol construction and workspace compilation.
+- The Rust bridge has no live-network test; it is checked through protocol construction, fake-child response and timeout tests, and workspace compilation.
 
 ## Related
 

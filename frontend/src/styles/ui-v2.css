@@ -1279,6 +1279,12 @@ body .app .output-panel.is-empty {
   --accent-soft: #232a3d;
   --accent-line: #39456b;
   --danger: #e08a80;
+  /* Dockview resolves these on the light theme root, so a dark group must
+     restate them or the tab text inherits the light ink (#14161a). */
+  --dv-activegroup-visiblepanel-tab-color: #f3f5f9;
+  --dv-activegroup-hiddenpanel-tab-color: #b9c0cc;
+  --dv-inactivegroup-visiblepanel-tab-color: #b9c0cc;
+  --dv-inactivegroup-hiddenpanel-tab-color: #9aa2b0;
   background: var(--rail);
 }
 

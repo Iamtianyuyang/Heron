@@ -257,7 +257,7 @@ This file records corrections that changed how work is done here. Read it before
 
 **Why:** The renderer can produce the expected `target`, `rel`, and `data-*` attributes while the click handler returns early or the parent drops the event. The markup test stays green and the user-facing action remains broken.
 
-**Evidence:** On 2026-12-04 the Markdown reader rendered external links with `data-doc-kind="external"`, `target="_blank"`, and `rel="noreferrer"`, and the renderer tests passed. `DocReader.vue` returned before `preventDefault()` for that kind, so the click never reached `open_external_url`; the behavior had been shipped since `09f98ed` on 2026-11-17. The fix adds a real click test plus a TheoryPanel routing test.
+**Evidence:** On 2026-12-04 the Markdown reader rendered external links with `data-doc-kind="external"`, `target="_blank"`, and `rel="noreferrer"`, and the renderer tests passed. `DocReader.vue` returned before `preventDefault()` for that kind, so the click never reached `open_external_url`; the behavior had been shipped since `09f98ed` on 2026-11-17. The fix adds a real click test plus a TheoryPanel routing test. On 2026-12-10 the same gap left every link in an agent reply dead. `renderAgentMarkdown` set `target="_blank"`, `AgentMessage.vue` had no click handler, Tauri registered no new-window handler, and wry's WebView2 `NewWindowRequested` handler calls `SetHandled(true)` when none is set, so the click was silently swallowed. `DocReader` worked because `TheoryPanel` routed clicks through `bridge.openExternalUrl`. PR #83 (merged `d27cee7`) added a delegated click handler plus a real click test.
 
 ## Read project Git state through libgit2, never the git CLI
 
@@ -330,3 +330,114 @@ This file records corrections that changed how work is done here. Read it before
 **Why:** `try_clone` duplicates the handle, not the cursor, so parent and child share one file position. On Windows `FileExt::seek_read` performs the read at the explicit offset but still moves the shared cursor to the end of that read, so a descendant that keeps writing corrupts the parent's capture even though the read itself was positional.
 
 **Evidence:** On 2026-12-10 a Windows probe with the file at position 8 and a 2-byte `seek_read` at offset 3 left both handles at position 5. Run against `e1f0a47`'s implementation, the cursor test failed with child cursor 10 vs 8; the test itself ships in `24e3767`, which fixed it with independent `reopen()` readers.
+
+## Classify a child stream before applying a shared capture bound
+
+**Rule:** When bounding a captured child stream, decide whether it is display text or protocol data. Display text (stderr diagnostics, logs) may keep only a tail. Protocol data (a JSON document, JSONL events) must be captured whole within an explicit data cap and fail with a clear over-limit error instead of being silently truncated. Share the retention helper, not the retention policy.
+
+**Why:** One "keep the last N bytes" helper applied to every pipe truncates parsed documents. The parser then fails for a reason unrelated to the real cause, and small fixtures in the tests keep the bound looking safe while the real document is larger than it.
+
+**Evidence:** PR #79 applied `read_stream_tail` (200,000 bytes) to Codex model-catalog stdout. The review measured the real `codex debug models` output at 3,518,140 bytes / 65 models, so `parse_codex_models` received invalid JSON; the author's tests used small fixtures and did not catch it, and the review found it. The fix added `read_stream_data` with a 16 MiB cap and an explicit over-limit error, plus a regression test that parses a synthetic catalog of 150 models and more than 200,000 bytes (about 330 KB).
+
+## When confining one reader of an untrusted field, check every other reader
+
+**Rule:** When a validator or one consumer confines an untrusted manifest path, search every other consumer of that same field and apply the same confinement (canonicalize, stay inside the root, regular file, size cap). Do not assume a confined sibling protects the others.
+
+**Why:** Fixing one reader leaves another path that resolves the same field with weaker rules, so the vulnerability class survives the patch even though the reviewed diff looks complete.
+
+**Evidence:** PR #77 confined `read_reference` in `heron-index`; `get_plugin` in `src-tauri/src/commands/plugins.rs` still read `science.theory` with an unconfined `fs::read_to_string` until PR #81 added a confined path and the 2 MiB limit. Discovery already rejected escaping required paths, which is why the link test pinned behavior instead of failing red.
+
+## Read the installed dependency's defaults before reporting one missing
+
+**Rule:** Before reporting that the code lacks a safety behavior around a dependency API (a timeout, a size limit, a validation), read the installed dependency source for its default. If the default already provides it, report the change as pinning/hardening with a regression test, never as a bug fix, and keep every commit message, PR sentence, and doc line consistent with that framing.
+
+**Why:** A finding that contradicts the dependency's real behavior produces a false bug claim in history and docs, and a "red" test that cannot fail. Users and later reviewers then trust a fix that changed only explicitness. The dependency's default can also change or be bypassed by another construction path, so the honest change is an explicit call plus a test that would catch a regression.
+
+**Evidence:** On 2026-12-10 the audit reported that `Database::connect` had no SQLite busy timeout and that competing writers failed immediately. `rusqlite-0.37.0/src/inner_connection.rs:119` already calls `sqlite3_busy_timeout(db, 5000)` on open, so the first regression test passed on unmodified code. PR #84 was re-framed as pinning the 5-second wait at the call site with a `BEGIN IMMEDIATE` competing-writer test; the commit message, PR body, and `docs/subsystems/storage.md` now say that.
+
+## A timeout that joins a pipe reader is not a timeout
+
+**Rule:** When bounding a subprocess read with a reader thread, the timeout path must collect the reader's result through a bounded channel and detach a reader that does not deliver. Never join the reader after killing the direct child: any descendant can inherit the pipe and keep the read blocked indefinitely.
+
+**Why:** `Child::kill` signals only the direct child. A shell that forks, a launcher, or any helper that inherited stdout keeps the pipe open, so `read_until` never returns and the join silently restores the unbounded wait the change was meant to remove. The same hole exists for a reader that never sees a newline even without descendants, which is why the collect must be bounded on every path, not only after a kill.
+
+**Evidence:** On 2026-12-10 PR #92 added a 120 s `recv_timeout` to `heron-network` but joined the reader after kill; Linux CI failed with `tests::times_out_when_the_child_never_answers` after exactly 120.00 s because `sh -c "sleep 120"` left a descendant holding stdout (577ef64:crates/heron-network/src/lib.rs:192). The same day PR #86's review measured a 300 ms timeout returning after 5.15 s with a 5 s piped grandchild, and PR #95 replaced the settings reader joins with a 2 s bounded collect plus a piped-grandchild regression test.
+
+## Prove a merge delta against the true merge-base, not the nominal review base
+
+**Rule:** Before merging, compute `git merge-base <current-main> <pr-head>` and compare `git diff <merge-base> <pr-head>` with `git diff <main-before-merge> <merge-commit>`. Do not use a "base" SHA named in the PR or an earlier review spec unless it equals the merge base. If the branch predates merges that landed later, a diff from that older base includes the branch's *absence* of those later changes and is not an equality proof.
+
+**Why:** A branch cut before other PRs merged carries an older tree. Diffing from the older base shows reverts of the later work, so the hash never matches the merged delta even though the merge is correct. The mistake hides in the safe direction, but it breaks the one mechanical check that proves the merged tree equals the reviewed tree; a real mismatch would look the same.
+
+**Evidence:** On 2026-12-10 PR #89's branch was cut at `b3c0939` (before #83/#84), while the PR named `ed79304` as its base. The review recorded `git diff ed79304...c110f48` (three-dot, so already from the merge base `b3c0939`) plus the `c110f48..50aba9b` follow-up. A two-dot `ed79304..50aba9b` comparison instead hashes `ca4008aa…`, while the merged delta `1b850bb..93b80e0` hashes `e960c952…`. Recomputing from the true merge base `b3c0939` produced `e960c952…` on both sides, and the merged delta was exactly the manifest cap plus two docs lines; the review had caught the real scope, and only a two-dot comparison from the nominal base would have broken the proof.
+
+A reviewed patch can also fail the same comparison when `main` advanced in a file the PR also touches after the review: the reviewed patch's hunk context and `index` lines no longer match the merged delta, so the blob-hash comparison fails even though the merge is correct. The general proof is context-insensitive and survives arbitrary main drift:
+
+- `git diff <merge-base> <pr-head> > reviewed.patch`, apply the reviewed patch to a scratch checkout of the pre-merge `main` with `git apply --3way reviewed.patch`, then `git add -A && git write-tree` must equal the merge commit's tree.
+- Stripping `^index ` lines only helps when the changed-line set is identical and hunk line numbers did not shift; treat an equal stripped hash as corroboration, not the primary proof.
+
+**Evidence:** #114, #118, #130 merges on 2026-12-10.
+
+## A metadata check is not a size bound
+
+**Rule:** When capping a file read, bound the read itself (open the file, `take(cap + 1)` / `read_at_most`, and error when the cap is crossed). A preceding `fs::metadata` check is a fast-path rejection, not the bound: the path can be a symlink to an endless source, and the file can grow between the check and the read.
+
+**Why:** Metadata and read are two separate opens of a name that can change or resolve differently. The check gives a false sense of a bound and the code then performs an unbounded read, which is exactly the failure the cap was added to prevent.
+
+**Evidence:** PR #97's review found `verify_results` checking `result.json` metadata and then calling `fs::read_to_string`; a symlink to `/dev/zero` or a file that grew after the check still exceeded the 1 MiB cap (the same PR's `read_events` already used a bounded `read_at_most`, which made the inconsistency visible). The project-commands audit on 2026-12-10 recorded the same metadata-then-read shape as NIT-2 in `read_file`/`read_binary_file` and `plugins.rs`'s theory read.
+
+## Search the workspaces before declaring a change unreviewed
+
+**Rule:** Before recording that a change on `main` bypassed review or the canonical gate, search every Orca workspace and task record for a `verify.mjs` record and a review report at that exact head. A worker that has not reported `worker_done` may still have opened its PR and had it reviewed, gated, and merged; check the PR and the workspaces instead of waiting silently. Treat the coordinator ledger as a dispatch log, not the only evidence store.
+
+**Why:** Gate records and review reports are written into per-worker workspaces, which another coordinator session may not hold. Declaring a change unreviewed from ledger silence produces a false record, a false lesson, and duplicate retro work, even when the change was reviewed and gated before merge.
+
+**Evidence:** On 2026-12-10 PR #82 (head `e61d50e`) was merged as `7ce1b25` at 02:23:54Z while its implementation worker had not yet reported `worker_done` (it reported at 06:24Z). The audit ledger recorded the merge as having no independent review and no `verify.mjs` record, and a retro gate and retro review were run at 06:29-06:38Z. A later search of the other workspaces found a canonical gate record at `e61d50e` (`ok:true`, `dirty:false`, 10/10, finished 02:10:09Z) and an independent APPROVE review written at 02:23:01Z, 53 seconds before the merge. The ledger claim was corrected; the pre-merge review and gate are the evidence of record and the retro work was duplicate.
+
+## A failed gate can be the environment, not the change
+
+**Rule:** When a gate step fails with a tool-level error (rustc/LLVM IO, linker, out-of-memory) or several unrelated workers fail at once, diagnose the host before the code: check free disk, memory, and leftover processes. Do not keep a gate record produced under such a failure as evidence against the change, and do not report the change as failing.
+
+**Why:** A full or exhausted host produces errors that point at the compiler or the worker rather than the cause. Re-running the same gate on the same revision after freeing regenerable build caches proves whether the change is involved; treating the first failure as a code regression sends agents to rework sound code, and every retry writes more build output into the exhausted host.
+
+**Evidence:** On 2026-12-10 six Orca workers host-faulted repeatedly while drive C: had 23 MB free of 1.9 TB. The canonical gate at `a015188b` failed only on `cargo test --workspace` with `rustc-LLVM ERROR: IO failure on output stream: no space on device`; the same revision passed 10/10 after deleting regenerable `target/` and `node_modules/` in inactive workspaces (worktrees, evidence, user data, and release artifacts untouched), and the failed record was discarded as environmental.
+
+## An orphaned test runner can hang the gate
+
+**Rule:** When a gate step times out with empty output and exit `null`, check for orphaned runner processes (`node --test`, pool workers, `cargo test` binaries) left by an earlier killed run before blaming the change; kill only your own gate's orphans, free the host, and re-run.
+
+**Why:** The harness timeout kills the gate process but not its grandchildren, which keep running and holding the console/output pipe. The next gate run then waits on the same resource or the record shows an empty step.
+
+**Evidence:** On 2026-12-10 the #114 gate at 55eb557 timed out after 1200 s with an empty frontend-test step while an orphaned `node:test` runner (pid 94032) and pool worker (pid 17608) were still alive; the standalone frontend suite passed in 14.7 s and the full gate passed 10/10 after killing the orphans.
+
+## A fix must not narrow the failing fixture
+
+**Rule:** When a red test or fixture reproduces a real failure, the fix keeps that fixture and its scenario. Do not change the fixture so the original failure path is no longer exercised; fix the code, or add the new scenario beside the old one. When a bound is documented as a constant, assert against that constant rather than a hand-picked number.
+
+**Why:** A narrowed fixture turns the regression test into a test of a different, easier scenario. The green run then proves nothing about the failure that motivated the change, and a documented bound can be false while the suite is green.
+
+**Evidence:** On 2026-12-10 PR #115's item-2 fix created the abort deadline after the run loop and changed the `wedged` fixture to wait for a completed `show` before wedging, so the green test avoided a cancel that arrives during an in-flight query. The reviewer measured 40.26 s for that scenario against the documented 35 s `CANCEL_CLEANUP_WORST_CASE`; the committed test also asserted a hand-picked 25 s. The fix created the deadline at the cancel decision with the re-observation inside it, restored the wedged-from-first-call fixture, and asserted `cancel_elapsed < CANCEL_CLEANUP_WORST_CASE` (red 40.19 s, green 30.39 s).
+
+## A green CI run can exercise a different dependency version than the manifest declares
+
+**Rule:** Before accepting a major dependency bump, verify which version the actual toolchain resolves and runs, not only that CI passed. If the toolchain resolves an older copy (a peer dependency, a nested workspace install, or a vendored compiler), the green run is not evidence for the bump.
+
+**Why:** A manifest can declare a new major while the tool that consumes the package still resolves the old one from another location. The bump then lands unexercised and becomes a latent break on the next lockfile re-resolution.
+
+**Evidence:** On 2026-12-11 PR #156 bumped `typescript` from 5.9.3 to 7.0.2. CI passed `npm run typecheck` and `npm run build`, but `vue-tsc` resolves `typescript` from `node_modules/vue-tsc`'s path, which is the root `node_modules/typescript` still at 5.9.3, kept there as a peer. TypeScript 7 ships no compiler API, so the real compiler could not have run and the green check proved nothing about TypeScript 7; the bump was held.
+
+## Gate the test merge when main advanced after the PR's CI run
+
+**Rule:** When `main` has moved since the PR head's last CI run, run the canonical gate on a clean local test merge of the reviewed head with current `main` (and prove the pushed merge commit's tree equals that gated tree), not only on the isolated head. The head's green CI compiled the head against the `main` of that moment.
+
+**Why:** A green head run cannot show that the head still compiles and passes together with code merged afterwards. The interaction is invisible until the merged tree is built.
+
+**Evidence:** On 2026-12-11, PR #155 bumped `rusqlite` from 0.37 to 0.43, and its CI ran before S-4 (PR #158) rewrote the migration transaction in `crates/heron-store/src/db.rs`. Gating the test merge of #155's head with post-S-4 `main` (record `verify-69218040faf6-2026-12-10T22-23-54-416Z.json`, tree `fd80b9375efa`) was the only run that compiled the new `db.rs` against rusqlite 0.43 before landing.
+
+## Give workers the gate tooling path in the spec
+
+**Rule:** The canonical gate script is untracked local tooling. A fresh Orca worktree does not contain it, so every spec that requires the gate must say where it lives and that the worker copies `maintainer/` into its worktree without committing it.
+
+**Why:** Without the line, a worker either skips the gate or improvises; both produce a completion report that cannot be checked against the canonical record.
+
+**Evidence:** On 2026-12-11 the new workspaces `fix-index-a-tree-bounds` and `fix-index-b-frontend-cost` were created from the primary checkout at `0fa576a` with no `maintainer/` directory; the specs now carry the copy instruction.

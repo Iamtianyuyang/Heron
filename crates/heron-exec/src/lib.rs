@@ -1,11 +1,10 @@
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, File};
-use std::io::{Read, Seek, SeekFrom};
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::process::Command;
+use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
-use std::thread::sleep;
 use std::time::{Duration, Instant};
 
 use heron_domain::manifest::{PluginManifest, Runner};
@@ -14,10 +13,99 @@ use sha2::{Digest, Sha256};
 
 #[cfg(target_os = "linux")]
 mod linux_scope;
+#[cfg(target_os = "linux")]
+mod scope_io;
+#[cfg(target_os = "linux")]
+mod scope_recovery;
 #[cfg(windows)]
 mod windows_job;
 
+#[cfg(target_os = "linux")]
+pub use scope_recovery::{
+    stop_previous_scope, stop_previous_scope_with_timeout, SCOPE_RECOVERY_TIMEOUT,
+};
+
 const POLL_INTERVAL: Duration = Duration::from_millis(50);
+
+/// Prefix of the transient systemd user scope that holds one Runner.
+pub const SCOPE_UNIT_PREFIX: &str = "heron-run-";
+
+/// Scope unit name for a run.
+///
+/// The name is derived from the run id, so a name persisted by an earlier
+/// process can only address the scope Heron created for that same run; it
+/// cannot match an unrelated systemd unit. Startup recovery relies on this
+/// property when it stops a scope left behind by a crash.
+pub fn scope_unit_for_run(run_id: &str) -> String {
+    format!("{SCOPE_UNIT_PREFIX}{run_id}.scope")
+}
+
+/// Whether `unit` is a scope name Heron could have generated.
+///
+/// Recovery reads the name from a file in the user's data directory, so it
+/// validates the shape before passing it to `systemctl`: a name must stay in
+/// Heron's `heron-run-*.scope` namespace and contain only characters Heron
+/// uses in run ids. The leading `-` that would make `systemctl` treat the
+/// value as an option is not in that set.
+pub fn is_scope_unit(unit: &str) -> bool {
+    let Some(rest) = unit.strip_prefix(SCOPE_UNIT_PREFIX) else {
+        return false;
+    };
+    let Some(name) = rest.strip_suffix(".scope") else {
+        return false;
+    };
+    !name.is_empty()
+        && name.len() <= 200
+        && name
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
+}
+
+/// Maximum accepted size of a run's `result.json`.
+///
+/// Shared with the desktop command layer, which applies the same bound when it
+/// reads metrics.
+pub const MAX_RESULT_BYTES: usize = 1024 * 1024;
+
+/// Maximum size of an `events.jsonl` snapshot read.
+pub const MAX_EVENTS_BYTES: usize = 32 * 1024 * 1024;
+
+/// Maximum size of a single event line, excluding its newline.
+///
+/// Mirrors `heron_agent::EVENT_LINE_LIMIT`, the per-line bound used by the
+/// native agent stream readers; keep the two values in step.
+pub const EVENT_LINE_LIMIT: usize = 8 * 1024 * 1024;
+
+/// Maximum number of appended bytes a single `EventTail` poll reads.
+///
+/// A poll returns at most one budget, so a burst of events reaches the relay
+/// in bounded slices instead of one unbounded read, and a single poll's work
+/// stays proportional to the budget rather than the file size.
+pub const EVENT_POLL_BYTES: usize = 256 * 1024;
+
+/// Maximum captured bytes of one `systemctl` stream.
+///
+/// The Linux live and recovery paths both read `systemctl` output through
+/// bounded readers; a reader probes one byte past the cap to detect a stream
+/// that is still growing and discards that probe byte, so a delivered stream
+/// is at most this many bytes.
+#[cfg(target_os = "linux")]
+pub(crate) const SYSTEMCTL_OUTPUT_LIMIT: usize = 64 * 1024;
+
+/// Worst-case wall time between a cancellation request and a finished
+/// process cleanup on this platform.
+///
+/// The desktop close wait is derived from this value: a shorter wait reports
+/// a cleanup timeout while cleanup is still progressing. Linux composes one
+/// `systemctl` call that was already in flight when the abort was decided
+/// (10 s), the abort cleanup budget (20 s, which includes the cancel-time
+/// re-observation, see `linux_scope::CANCEL_CLEANUP_BUDGET`), and 5 s of
+/// scheduling and reader-collection margin. Windows job cleanup is bounded by
+/// the containment waits and the previous 15 s close wait already covers it.
+#[cfg(target_os = "linux")]
+pub const CANCEL_CLEANUP_WORST_CASE: Duration = Duration::from_secs(35);
+#[cfg(not(target_os = "linux"))]
+pub const CANCEL_CLEANUP_WORST_CASE: Duration = Duration::from_secs(15);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RunStatus {
@@ -48,19 +136,74 @@ pub struct RunOutcome {
 }
 
 pub struct RunRequest<'a> {
+    /// Identifier of the run this request executes. The Linux scope unit is
+    /// derived from it so startup recovery can name a scope left by a crash.
+    pub run_id: String,
     pub manifest: &'a PluginManifest,
     pub config: RunConfig,
     pub plugin_root: PathBuf,
     pub output_dir: PathBuf,
     pub python: Option<PathBuf>,
     pub cancel: Arc<AtomicBool>,
-    /// Project runs require an isolated, verifiably stopped process scope.
-    pub require_cleanup: bool,
+}
+
+/// Create a run directory only its owner can read or replace.
+///
+/// Runs can be started in a shared data directory, so the directory is created
+/// with mode 0700 on Unix (masked by the process umask). Existing directories
+/// keep their mode.
+pub fn create_run_dir(path: &Path) -> Result<(), String> {
+    let mut builder = fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        builder.mode(0o700);
+    }
+    builder
+        .create(path)
+        .map_err(|error| format!("cannot create run directory {}: {error}", path.display()))
+}
+
+/// Create a capture file that cannot be pre-planted or redirected.
+///
+/// `create_new` refuses every existing path, including a dangling symlink.
+/// Linux opens with `O_NOFOLLOW` and Windows opens the reparse point itself
+/// instead of following it; the file is owner-only on Unix.
+fn create_capture_file(path: &Path) -> Result<File, String> {
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+        #[cfg(target_os = "linux")]
+        options.custom_flags(libc::O_NOFOLLOW);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        // Open a reparse point instead of following it, so a link planted
+        // between the name check and the open cannot redirect creation.
+        options.custom_flags(windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT);
+    }
+    options
+        .open(path)
+        .map_err(|error| format!("cannot create {}: {error}", path.display()))
+}
+
+/// Deadline for a runner timeout, or a run error when the platform clock
+/// cannot represent it.
+fn run_deadline(timeout_seconds: u64, now: Instant) -> Result<Instant, String> {
+    now.checked_add(Duration::from_secs(timeout_seconds))
+        .ok_or_else(|| "timeout is too large for this platform".to_string())
 }
 
 pub fn execute(request: RunRequest<'_>) -> RunOutcome {
     match run(request) {
         Ok(outcome) => outcome,
+        // `run` only returns an error before any Runner process exists, so
+        // there is never a process tree to clean up on this path.
         Err(error) => RunOutcome {
             status: RunStatus::Failed(error),
             exit_code: None,
@@ -72,84 +215,41 @@ pub fn execute(request: RunRequest<'_>) -> RunOutcome {
 }
 
 fn run(request: RunRequest<'_>) -> Result<RunOutcome, String> {
-    fs::create_dir_all(&request.output_dir).map_err(|error| error.to_string())?;
+    // Compute the deadline before anything is created or spawned. `Instant`
+    // arithmetic saturates on some platforms but panics with "overflow when
+    // adding duration to instant" on others, so an extreme manifest value must
+    // fail as a run error instead of unwinding inside a worker thread.
+    let deadline = run_deadline(request.manifest.runner.timeout_seconds(), Instant::now())?;
+    create_run_dir(&request.output_dir)?;
     let config_path = request.output_dir.join("run.json");
-    fs::write(
-        &config_path,
-        serde_json::to_vec_pretty(&request.config).map_err(|error| error.to_string())?,
-    )
-    .map_err(|error| error.to_string())?;
+    let config_bytes =
+        serde_json::to_vec_pretty(&request.config).map_err(|error| error.to_string())?;
+    create_capture_file(&config_path)?
+        .write_all(&config_bytes)
+        .map_err(|error| format!("cannot write run.json: {error}"))?;
 
-    let (mut command, _cwd) = runner_command(
+    let (command, _cwd) = runner_command(
         &request.manifest.runner,
         &request.plugin_root,
         &config_path,
         &request.output_dir,
         request.python.as_deref(),
     )?;
-    let stdout = File::create(request.output_dir.join("stdout.log")).map_err(|e| e.to_string())?;
-    let stderr = File::create(request.output_dir.join("stderr.log")).map_err(|e| e.to_string())?;
-    if request.require_cleanup {
-        #[cfg(target_os = "linux")]
-        {
-            return linux_scope::run(command, request, stdout, stderr);
-        }
-        #[cfg(windows)]
-        {
-            return windows_job::run(command, request, stdout, stderr);
-        }
-        #[cfg(not(any(target_os = "linux", windows)))]
-        {
-            return Err("verified project process cleanup is unavailable on this platform".into());
-        }
+    let stdout = create_capture_file(&request.output_dir.join("stdout.log"))?;
+    let stderr = create_capture_file(&request.output_dir.join("stderr.log"))?;
+    #[cfg(target_os = "linux")]
+    {
+        linux_scope::run(command, request, deadline, stdout, stderr)
     }
-
-    command
-        .current_dir(&request.plugin_root)
-        .stdout(Stdio::from(stdout))
-        .stderr(Stdio::from(stderr));
-    let mut child = command
-        .spawn()
-        .map_err(|error| format!("cannot start runner: {error}"))?;
-    let timeout = Duration::from_secs(request.manifest.runner.timeout_seconds());
-    let deadline = Instant::now() + timeout;
-
-    let status = loop {
-        if request.cancel.load(Ordering::Relaxed) {
-            let _ = child.kill();
-            let _ = child.wait();
-            return Ok(outcome(RunStatus::Canceled, None));
-        }
-        if let Some(status) = child.try_wait().map_err(|error| error.to_string())? {
-            break status;
-        }
-        if Instant::now() >= deadline {
-            let _ = child.kill();
-            let _ = child.wait();
-            return Ok(outcome(
-                RunStatus::Failed(format!("timed out after {} seconds", timeout.as_secs())),
-                None,
-            ));
-        }
-        sleep(POLL_INTERVAL);
-    };
-
-    let exit_code = status.code();
-    if !status.success() {
-        let stderr = read_tail(&request.output_dir.join("stderr.log"), 2000);
-        let message = if stderr.is_empty() {
-            format!("runner exited with status {exit_code:?}")
-        } else {
-            format!("runner exited with status {exit_code:?}: {stderr}")
-        };
-        return Ok(RunOutcome {
-            status: RunStatus::Failed(message),
-            exit_code,
-            ..empty_outcome()
-        });
+    #[cfg(windows)]
+    {
+        windows_job::run(command, request, deadline, stdout, stderr)
     }
-
-    verify_results(request.manifest, &request.output_dir, exit_code)
+    #[cfg(not(any(target_os = "linux", windows)))]
+    {
+        let _ = (command, stdout, stderr);
+        Err("verified Runner process cleanup is unavailable on this platform".into())
+    }
 }
 
 fn verify_results(
@@ -157,8 +257,14 @@ fn verify_results(
     output_dir: &Path,
     exit_code: Option<i32>,
 ) -> Result<RunOutcome, String> {
-    let result_text = fs::read_to_string(output_dir.join("result.json"))
-        .map_err(|_| "result.json is missing".to_string())?;
+    let result_path = output_dir.join("result.json");
+    let file =
+        File::open(&result_path).map_err(|error| format!("cannot open result.json: {error}"))?;
+    let metadata_len = file
+        .metadata()
+        .map_err(|error| format!("cannot inspect result.json: {error}"))?
+        .len();
+    let result_text = read_result_text(file, metadata_len)?;
     let result: ResultManifest = serde_json::from_str(&result_text)
         .map_err(|error| format!("invalid result.json: {error}"))?;
     let issues = result.validate_outputs(&manifest.outputs);
@@ -237,6 +343,8 @@ pub struct EventBatch {
     pub events: Vec<EventLine>,
     pub offset: u64,
     pub error: Option<String>,
+    /// True when the file holds bytes this poll did not read; poll again.
+    pub more: bool,
 }
 
 impl EventTail {
@@ -270,6 +378,11 @@ impl EventTail {
     /// Parse the buffered final line after the writer has stopped.
     pub fn finish(&mut self) -> Result<Option<EventLine>, String> {
         let line = std::mem::take(&mut self.pending);
+        // The invariant is enforced here as well as in `poll`, so a caller
+        // cannot get an over-limit line parsed just because `poll` was skipped.
+        if line.len() > EVENT_LINE_LIMIT {
+            return Err("events.jsonl 单行超过 8 MiB 限制".to_string());
+        }
         self.parse_line(&line)
     }
 
@@ -288,20 +401,24 @@ impl EventTail {
         }
 
         let start = self.offset;
+        // Read at most one budget of appended bytes; a later poll continues
+        // where this one stopped.
+        let end = len.min(start + EVENT_POLL_BYTES as u64);
         reader
             .seek(SeekFrom::Start(start))
             .map_err(|error| format!("cannot seek events.jsonl: {error}"))?;
         let mut bytes = std::mem::take(&mut self.pending);
         let appended_start = bytes.len();
-        if let Err(error) = reader.take(len - start).read_to_end(&mut bytes) {
+        if let Err(error) = reader.take(end - start).read_to_end(&mut bytes) {
             bytes.truncate(appended_start);
             self.pending = bytes;
             return Err(format!("cannot read events.jsonl: {error}"));
         }
-        if (bytes.len() - appended_start) as u64 != len - start {
+        if (bytes.len() - appended_start) as u64 != end - start {
             self.reset_file();
             return Ok(self.empty_batch());
         }
+        let more = end < len;
 
         let mut consumed = start - appended_start as u64;
         let Some(last_newline) = bytes[appended_start..]
@@ -309,13 +426,26 @@ impl EventTail {
             .rposition(|byte| *byte == b'\n')
             .map(|index| index + appended_start)
         else {
-            self.offset = len;
+            if bytes.len() > EVENT_LINE_LIMIT {
+                return Err("events.jsonl 单行超过 8 MiB 限制".to_string());
+            }
+            self.offset = end;
             self.pending = bytes;
-            return Ok(self.empty_batch());
+            return Ok(EventBatch {
+                events: Vec::new(),
+                offset: end,
+                error: None,
+                more,
+            });
         };
 
         let mut events = Vec::new();
         for line in bytes[..=last_newline].split_inclusive(|byte| *byte == b'\n') {
+            // A complete line that grew past the limit while it was buffered
+            // is rejected the same way as an over-limit pending line.
+            if line.len() - 1 > EVENT_LINE_LIMIT {
+                return Err("events.jsonl 单行超过 8 MiB 限制".to_string());
+            }
             match self.parse_line(line) {
                 Ok(Some(event)) => events.push(event),
                 Ok(None) => {}
@@ -325,6 +455,7 @@ impl EventTail {
                         events,
                         offset: consumed,
                         error: Some(error),
+                        more,
                     });
                 }
             }
@@ -332,12 +463,17 @@ impl EventTail {
             self.line_count += 1;
         }
 
-        self.offset = len;
-        self.pending = bytes.split_off(last_newline + 1);
+        let pending = bytes.split_off(last_newline + 1);
+        if pending.len() > EVENT_LINE_LIMIT {
+            return Err("events.jsonl 单行超过 8 MiB 限制".to_string());
+        }
+        self.offset = end;
+        self.pending = pending;
         Ok(EventBatch {
             events,
-            offset: len,
+            offset: end,
             error: None,
+            more,
         })
     }
 
@@ -383,19 +519,43 @@ impl EventTail {
             events: Vec::new(),
             offset: self.offset,
             error: None,
+            more: false,
         }
     }
 }
 
+/// A stable identity for an open file: device and inode on Unix, volume
+/// serial and file index on Windows. Reading the identity again through a
+/// separately opened handle detects a path that was removed or replaced while
+/// the first handle stayed open.
 #[cfg(unix)]
-fn file_identity(file: &File) -> Option<(u64, u64)> {
+pub fn file_identity(file: &File) -> Option<(u64, u64)> {
     use std::os::unix::fs::MetadataExt;
     let metadata = file.metadata().ok()?;
     Some((metadata.dev(), metadata.ino()))
 }
 
+/// Number of directory entries that name this file. A lock file must be the
+/// only name, so a hard link planted in an untrusted project cannot redirect a
+/// record write into another file.
+#[cfg(unix)]
+pub fn file_link_count(file: &File) -> Option<u32> {
+    use std::os::unix::fs::MetadataExt;
+    u32::try_from(file.metadata().ok()?.nlink()).ok()
+}
+
+/// Number of directory entries that name this file. A lock file must be the
+/// only name, so a hard link planted in an untrusted project cannot redirect a
+/// record write into another file.
+#[cfg(not(any(unix, windows)))]
+pub fn file_link_count(_file: &File) -> Option<u32> {
+    None
+}
+
 #[cfg(windows)]
-fn file_identity(file: &File) -> Option<(u64, u64)> {
+fn handle_information(
+    file: &File,
+) -> Option<windows_sys::Win32::Storage::FileSystem::BY_HANDLE_FILE_INFORMATION> {
     use std::os::windows::io::AsRawHandle;
     use windows_sys::Win32::Storage::FileSystem::{
         GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION,
@@ -408,24 +568,90 @@ fn file_identity(file: &File) -> Option<(u64, u64)> {
     if success == 0 {
         return None;
     }
+    Some(info)
+}
+
+/// A stable identity for an open file: device and inode on Unix, volume
+/// serial and file index on Windows. Reading the identity again through a
+/// separately opened handle detects a path that was removed or replaced while
+/// the first handle stayed open.
+#[cfg(windows)]
+pub fn file_identity(file: &File) -> Option<(u64, u64)> {
+    let info = handle_information(file)?;
     let index = (u64::from(info.nFileIndexHigh) << 32) | u64::from(info.nFileIndexLow);
     Some((u64::from(info.dwVolumeSerialNumber), index))
 }
 
+/// Number of directory entries that name this file. A lock file must be the
+/// only name, so a hard link planted in an untrusted project cannot redirect a
+/// record write into another file.
+#[cfg(windows)]
+pub fn file_link_count(file: &File) -> Option<u32> {
+    handle_information(file).map(|info| info.nNumberOfLinks)
+}
+
+/// A stable identity for an open file: device and inode on Unix, volume
+/// serial and file index on Windows. Reading the identity again through a
+/// separately opened handle detects a path that was removed or replaced while
+/// the first handle stayed open.
 #[cfg(not(any(unix, windows)))]
-fn file_identity(file: &File) -> Option<(u64, u64)> {
+pub fn file_identity(file: &File) -> Option<(u64, u64)> {
     let metadata = file.metadata().ok()?;
     let created = metadata.created().ok()?;
     let elapsed = created.duration_since(std::time::UNIX_EPOCH).ok()?;
     Some((elapsed.as_secs(), u64::from(elapsed.subsec_nanos())))
 }
 
-pub fn read_events(output_dir: &Path, after: u64) -> Result<Vec<EventLine>, String> {
+/// Read at most `limit + 1` bytes.
+///
+/// The extra byte lets a caller detect content that grew past its metadata
+/// size between the length check and the read without ever allocating more
+/// than the cap allows.
+pub fn read_at_most(reader: impl Read, limit: usize) -> std::io::Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    reader
+        .take((limit as u64).saturating_add(1))
+        .read_to_end(&mut bytes)?;
+    Ok(bytes)
+}
+
+/// Read and decode `result.json` under the result size cap.
+///
+/// `metadata_len` is the size observed before reading. The content is read
+/// under the same cap, so a file that grows between the metadata check and the
+/// read is rejected instead of being loaded whole.
+fn read_result_text(reader: impl Read, metadata_len: u64) -> Result<String, String> {
+    if metadata_len > MAX_RESULT_BYTES as u64 {
+        return Err("result.json 超过 1 MiB 限制".to_string());
+    }
+    let bytes = read_at_most(reader, MAX_RESULT_BYTES)
+        .map_err(|error| format!("cannot read result.json: {error}"))?;
+    if bytes.len() > MAX_RESULT_BYTES {
+        return Err("result.json 超过 1 MiB 限制".to_string());
+    }
+    String::from_utf8(bytes).map_err(|error| format!("result.json is not valid UTF-8: {error}"))
+}
+
+/// Read stored events with an inclusive sequence lower bound.
+pub fn read_events(output_dir: &Path, from: u64) -> Result<Vec<EventLine>, String> {
     let path = output_dir.join("events.jsonl");
-    if !path.is_file() {
+    if !path.exists() {
         return Ok(Vec::new());
     }
-    let text = fs::read_to_string(path).map_err(|error| error.to_string())?;
+    if !path.is_file() {
+        return Err("events.jsonl is not a file".to_string());
+    }
+    let metadata = fs::metadata(&path).map_err(|error| error.to_string())?;
+    if metadata.len() > MAX_EVENTS_BYTES as u64 {
+        return Err("events.jsonl 超过 32 MiB 快照限制".to_string());
+    }
+    let file = File::open(&path).map_err(|error| error.to_string())?;
+    let bytes = read_at_most(file, MAX_EVENTS_BYTES).map_err(|error| error.to_string())?;
+    if bytes.len() > MAX_EVENTS_BYTES {
+        return Err("events.jsonl 超过 32 MiB 快照限制".to_string());
+    }
+    let text =
+        String::from_utf8(bytes).map_err(|_| "events.jsonl is not valid UTF-8".to_string())?;
     let mut events = Vec::new();
     for (index, line) in text.lines().enumerate() {
         if line.trim().is_empty() {
@@ -438,7 +664,7 @@ pub fn read_events(output_dir: &Path, after: u64) -> Result<Vec<EventLine>, Stri
     heron_domain::validate_event_sequence(&events)?;
     Ok(events
         .into_iter()
-        .filter(|event| event.seq > after)
+        .filter(|event| event.seq >= from)
         .collect())
 }
 
@@ -588,7 +814,12 @@ fn empty_outcome() -> RunOutcome {
 mod tests {
     use super::*;
     use std::io::{Cursor, Read, Seek, SeekFrom, Write};
-    use std::sync::atomic::AtomicBool;
+    use std::sync::atomic::Ordering;
+    use std::sync::atomic::{AtomicBool, AtomicUsize};
+    use std::thread::sleep;
+    use std::time::Instant;
+
+    static NEXT_TEST_RUN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
     const FAKE: &str = include_str!("../tests/fixtures/fake_runner.py");
 
@@ -606,9 +837,56 @@ mod tests {
         format!("{}\n", event_json(seq))
     }
 
+    const RESULT_JSON_PREFIX: &str = r#"{"metrics":{"pad":""#;
+    const RESULT_JSON_SUFFIX: &str = r#""},"artifacts":[]}"#;
+
+    fn result_json_of_size(size: usize) -> String {
+        let padding = size - RESULT_JSON_PREFIX.len() - RESULT_JSON_SUFFIX.len();
+        format!(
+            "{RESULT_JSON_PREFIX}{}{RESULT_JSON_SUFFIX}",
+            "x".repeat(padding)
+        )
+    }
+
+    fn event_json_of_size(seq: u64, size: usize) -> String {
+        let prefix = format!(r#"{{"seq":{seq},"ts":1.0,"type":"message","message":""#);
+        let suffix = r#""}"#;
+        let padding = size - prefix.len() - suffix.len();
+        format!("{prefix}{}{suffix}", "x".repeat(padding))
+    }
+
     fn append_text(path: &Path, text: &str) {
         let mut file = fs::OpenOptions::new().append(true).open(path).unwrap();
         file.write_all(text.as_bytes()).unwrap();
+    }
+
+    /// Poll until the tail reports the given file length.
+    fn poll_to_offset(tail: &mut EventTail, directory: &Path, target: u64) -> Vec<EventLine> {
+        let mut events = Vec::new();
+        let deadline = Instant::now() + Duration::from_secs(60);
+        while tail.offset < target {
+            let batch = tail.poll(directory).unwrap();
+            assert!(batch.error.is_none(), "{:?}", batch.error);
+            events.extend(batch.events);
+            assert!(
+                Instant::now() < deadline,
+                "tail did not reach offset {target}"
+            );
+        }
+        events
+    }
+
+    /// Poll until the tail rejects a line, and return that error.
+    fn poll_to_error(tail: &mut EventTail, directory: &Path) -> String {
+        for _ in 0..500 {
+            match tail.poll(directory) {
+                Ok(batch) => {
+                    assert!(batch.error.is_none(), "{:?}", batch.error);
+                }
+                Err(error) => return error,
+            }
+        }
+        panic!("tail did not report an error");
     }
 
     fn seqs(events: &[EventLine]) -> Vec<u64> {
@@ -717,6 +995,48 @@ mod tests {
         assert!(python_path_without_appdir(&only_bundled, appdir).is_none());
     }
 
+    #[test]
+    fn rejects_a_timeout_that_the_clock_cannot_represent() {
+        assert!(run_deadline(0, Instant::now()).is_ok());
+        let error = run_deadline(u64::MAX, Instant::now()).unwrap_err();
+        assert!(
+            error.contains("timeout is too large for this platform"),
+            "{error}"
+        );
+
+        let manifest = manifest(u64::MAX);
+        let root = fixture_root();
+        let output = tempfile::tempdir().unwrap();
+        // Build the request directly: a rejected timeout must not need a
+        // Python interpreter or any other execution fixture.
+        let outcome = execute(RunRequest {
+            run_id: "timeout-overflow".to_string(),
+            manifest: &manifest,
+            config: RunConfig {
+                schema_version: heron_domain::protocol::PROTOCOL_SCHEMA_VERSION.to_string(),
+                parameters: serde_json::Map::new(),
+            },
+            plugin_root: root.path().to_path_buf(),
+            output_dir: output.path().to_path_buf(),
+            python: None,
+            cancel: Arc::new(AtomicBool::new(false)),
+        });
+        assert!(
+            matches!(
+                outcome.status,
+                RunStatus::Failed(ref message)
+                    if message.contains("timeout is too large for this platform")
+            ),
+            "{:?}",
+            outcome.status
+        );
+        assert!(outcome.cleanup_confirmed);
+        assert!(
+            !output.path().join("run.json").exists(),
+            "a rejected timeout must not leave run artifacts"
+        );
+    }
+
     fn manifest(timeout_seconds: u64) -> PluginManifest {
         serde_norway::from_str(&format!(
             r#"
@@ -746,6 +1066,13 @@ outputs:
         cancel: Arc<AtomicBool>,
     ) -> RunRequest<'a> {
         RunRequest {
+            // A unique id per request keeps parallel scope tests from sharing
+            // a systemd unit name.
+            run_id: format!(
+                "test-{}-{}",
+                std::process::id(),
+                NEXT_TEST_RUN.fetch_add(1, Ordering::Relaxed)
+            ),
             manifest,
             config: serde_json::from_value(serde_json::json!({
                 "schema_version": "0.1",
@@ -756,7 +1083,6 @@ outputs:
             output_dir: output.to_path_buf(),
             python: Some(python()),
             cancel,
-            require_cleanup: true,
         }
     }
 
@@ -766,6 +1092,62 @@ outputs:
         directory
     }
 
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_cancel_after_the_runner_starts_confirms_cleanup() {
+        // Without a user manager the run fails before any runner starts.
+        // Passing here would assert only that "no runner" cleanup is
+        // confirmed, so the environment is skipped explicitly instead.
+        if let Err(reason) = linux_scope::probe_user_manager() {
+            println!("skipping cancel-after-start test: {reason}");
+            return;
+        }
+        let root = fixture_root();
+        let output = tempfile::tempdir().unwrap();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let flag = cancel.clone();
+        let ready = output.path().join("events.jsonl");
+        // The runner writes its first event as soon as it reaches its main
+        // loop. Cancel only after that line is visible, and report whether it
+        // ever was, so a missing runner cannot satisfy the test.
+        let watcher = std::thread::spawn(move || {
+            let deadline = Instant::now() + Duration::from_secs(10);
+            let mut started = false;
+            while Instant::now() < deadline {
+                if fs::read_to_string(&ready)
+                    .map(|text| text.contains('\n'))
+                    .unwrap_or(false)
+                {
+                    started = true;
+                    break;
+                }
+                sleep(Duration::from_millis(2));
+            }
+            flag.store(true, Ordering::Relaxed);
+            started
+        });
+        let result = execute(request(
+            &manifest(30),
+            root.path(),
+            output.path(),
+            "sleep",
+            cancel,
+        ));
+        let started = watcher.join().unwrap();
+        assert!(
+            started,
+            "the runner never wrote an event; a cancel without a started runner proves nothing: {result:?}"
+        );
+        assert!(
+            matches!(result.status, RunStatus::Canceled),
+            "a cancel after the runner started must be reported as canceled: {result:?}"
+        );
+        assert!(
+            result.cleanup_confirmed,
+            "cleanup must be confirmed for a cancel after the runner started: {result:?}"
+        );
+    }
+
     fn tree_case(mode: &str, timeout: u64) {
         let root = fixture_root();
         let output = tempfile::tempdir().unwrap();
@@ -773,13 +1155,23 @@ outputs:
         let ready = output.path().join("descendant-ready");
         let flag = cancel.clone();
         let cancel_mode = mode == "tree-cancel";
+        // The watcher runs until the descendant proves it started or the run
+        // has finished, so a slow Python start under machine load cannot make
+        // the observation window expire before the run's own deadline. The
+        // timeout case gets a wide margin for that startup: with a short
+        // deadline the run could be killed before the descendant exists, and
+        // the test would assert on a scenario it never established.
+        let stop = Arc::new(AtomicBool::new(false));
+        let stop_flag = stop.clone();
         let watcher = std::thread::spawn(move || {
-            let deadline = Instant::now() + Duration::from_secs(8);
-            while !ready.exists() && Instant::now() < deadline {
+            while !stop_flag.load(Ordering::Relaxed) {
+                if ready.exists() {
+                    if cancel_mode {
+                        flag.store(true, Ordering::Relaxed);
+                    }
+                    return true;
+                }
                 sleep(Duration::from_millis(20));
-            }
-            if cancel_mode && ready.exists() {
-                flag.store(true, Ordering::Relaxed);
             }
             ready.exists()
         });
@@ -790,6 +1182,7 @@ outputs:
             mode,
             cancel,
         ));
+        stop.store(true, Ordering::Relaxed);
         assert!(watcher.join().unwrap(), "descendant did not start");
         match mode {
             "tree-cancel" => assert_eq!(result.status, RunStatus::Canceled),
@@ -817,7 +1210,10 @@ outputs:
     }
     #[test]
     fn descendants_stop_after_timeout() {
-        tree_case("tree-timeout", 2);
+        // Wide enough that starting Python and the descendant under machine
+        // load is not racing the deadline; the fixture proves the descendant
+        // started before this timeout can kill it.
+        tree_case("tree-timeout", 10);
     }
     #[cfg(target_os = "linux")]
     #[test]
@@ -834,18 +1230,30 @@ outputs:
             let root = fixture_root();
             let output = tempfile::tempdir().unwrap();
             let cancel = Arc::new(AtomicBool::new(false));
+            let cancel_at: Arc<std::sync::Mutex<Option<Instant>>> =
+                Arc::new(std::sync::Mutex::new(None));
             let ready = std::env::var_os("HERON_SCOPE_READY").map(PathBuf::from);
-            if mode == "stop" || mode == "pre-registration-cancel" {
+            if matches!(
+                mode.as_str(),
+                "stop" | "pre-registration-cancel" | "wedged" | "pipe-held"
+            ) {
                 let flag = cancel.clone();
+                let cancel_at = cancel_at.clone();
                 let ready = ready.clone().expect("ready path");
                 std::thread::spawn(move || {
+                    // The wedged fixture hangs every show/stop from its first
+                    // call, so the cancel below is requested while a state
+                    // query can already be in flight; the recorded instant
+                    // measures the cleanup bound from the cancel request.
                     let deadline = Instant::now() + Duration::from_secs(5);
                     while !ready.exists() && Instant::now() < deadline {
                         sleep(Duration::from_millis(10));
                     }
+                    *cancel_at.lock().unwrap() = Some(Instant::now());
                     flag.store(true, Ordering::Relaxed);
                 });
             }
+            let started = Instant::now();
             let result = execute(request(
                 &manifest(30),
                 root.path(),
@@ -853,6 +1261,7 @@ outputs:
                 "ok",
                 cancel,
             ));
+            let elapsed = started.elapsed();
             match mode.as_str() {
                 "unavailable" | "no-systemctl" => {
                     assert!(matches!(result.status, RunStatus::Failed(_)), "{result:?}");
@@ -903,6 +1312,54 @@ outputs:
                     let message = format!("{:?}", result.status);
                     assert!(message.contains("systemd-run exited"), "{message}");
                 }
+                "systemctl-hang" => {
+                    assert!(matches!(result.status, RunStatus::Failed(_)), "{result:?}");
+                    assert!(result.cleanup_confirmed, "no unit was launched: {result:?}");
+                    let message = format!("{:?}", result.status);
+                    assert!(message.contains("timed out"), "{message}");
+                }
+                "wedged" => {
+                    assert!(matches!(result.status, RunStatus::Failed(_)), "{result:?}");
+                    assert!(
+                        !result.cleanup_confirmed,
+                        "a wedged manager must never be reported as confirmed: {result:?}"
+                    );
+                    let message = format!("{:?}", result.status);
+                    assert!(message.contains("cleanup unconfirmed"), "{message}");
+                    // The fake manager wedges every show/stop from its first
+                    // call, so this covers a cancel that arrives while a state
+                    // query is already in flight. One in-flight query plus the
+                    // abort budget plus the margin must stay inside
+                    // CANCEL_CLEANUP_WORST_CASE, which the desktop close wait
+                    // uses; the old code re-observed outside the budget and
+                    // took about 40 s in this scenario.
+                    let cancel_elapsed = cancel_at
+                        .lock()
+                        .unwrap()
+                        .as_ref()
+                        .map(|at| at.elapsed())
+                        .expect("the fixture requested the cancel");
+                    // Measured value for the evidence log; the parent test
+                    // echoes this child's output under --nocapture.
+                    println!("wedged cleanup took {cancel_elapsed:?} from the cancel request");
+                    assert!(
+                        cancel_elapsed < crate::CANCEL_CLEANUP_WORST_CASE,
+                        "abort cleanup took {cancel_elapsed:?} from the cancel request, outside CANCEL_CLEANUP_WORST_CASE: {result:?}"
+                    );
+                    assert!(
+                        elapsed < crate::CANCEL_CLEANUP_WORST_CASE,
+                        "the whole wedged path took {elapsed:?}, outside CANCEL_CLEANUP_WORST_CASE: {result:?}"
+                    );
+                }
+                "pipe-held" => {
+                    assert!(matches!(result.status, RunStatus::Failed(_)), "{result:?}");
+                    assert!(
+                        !result.cleanup_confirmed,
+                        "a pipe-holding descendant must never confirm cleanup: {result:?}"
+                    );
+                    let message = format!("{:?}", result.status);
+                    assert!(message.contains("cleanup unconfirmed"), "{message}");
+                }
                 other => panic!("unknown mode {other}"),
             }
             return;
@@ -914,6 +1371,9 @@ outputs:
             "unobserved",
             "launch-failure",
             "pre-registration-cancel",
+            "systemctl-hang",
+            "wedged",
+            "pipe-held",
         ] {
             let fixture = tempfile::tempdir().unwrap();
             let ready = fixture.path().join("launched");
@@ -973,6 +1433,47 @@ case \"$2\" in
 esac
 "),
                 ),
+                "systemctl-hang" => (
+                    "#!/bin/sh
+echo 'launcher must not run while systemctl hangs' >&2
+exit 3
+",
+                    Some("#!/bin/sh
+case \"$2\" in show-environment) exec /bin/sleep 30;; show) printf 'LoadState=not-found\nActiveState=inactive\nControlGroup=\n';; stop) exit 0;; esac
+"),
+                ),
+                "wedged" => (
+                    "#!/bin/sh
+: > \"$HERON_SCOPE_READY\"
+exec /bin/sleep 30
+",
+                    // Every state query and stop request hangs from the very
+                    // first call, so a cancel can arrive while a query is
+                    // already in flight; that is the worst case the abort
+                    // budget bounds.
+                    Some("#!/bin/sh
+case \"$2\" in
+  show-environment) exit 0;;
+  show|stop) exec /bin/sleep 60;;
+esac
+"),
+                ),
+                "pipe-held" => (
+                    "#!/bin/sh
+: > \"$HERON_SCOPE_READY\"
+exec /bin/sleep 30
+",
+                    Some("#!/bin/sh
+/bin/sleep 60 &
+echo $! >> \"$HERON_SCOPE_FIXTURE/holders\"
+case \"$2\" in
+  show-environment) exit 0;;
+  show) printf 'LoadState=loaded\nActiveState=inactive\nControlGroup=\n'; exit 0;;
+  stop) exit 0;;
+esac
+exit 1
+"),
+                ),
                 _ => (
                     "#!/bin/sh
 echo 'Failed to connect to bus' >&2
@@ -989,6 +1490,7 @@ case \"$2\" in show-environment) exit 0;; show) printf 'LoadState=not-found\nAct
             }
             fs::write(&launcher, launcher_script).unwrap();
             fs::set_permissions(&launcher, fs::Permissions::from_mode(0o755)).unwrap();
+            let started = Instant::now();
             let child = Command::new(std::env::current_exe().unwrap())
                 .args([
                     "--exact",
@@ -1002,12 +1504,47 @@ case \"$2\" in show-environment) exit 0;; show) printf 'LoadState=not-found\nAct
                 .env("HERON_SCOPE_FIXTURE", fixture.path())
                 .output()
                 .unwrap();
+            let elapsed = started.elapsed();
             assert!(
                 child.status.success(),
                 "{mode}: {}{}",
                 String::from_utf8_lossy(&child.stdout),
                 String::from_utf8_lossy(&child.stderr)
             );
+            // The wedged scenario covers one in-flight query plus the whole
+            // abort budget, so its bound is the same constant the desktop
+            // close wait uses; its inner process asserts the bound from the
+            // cancel request as well.
+            let bound = if mode == "wedged" {
+                crate::CANCEL_CLEANUP_WORST_CASE
+            } else {
+                Duration::from_secs(25)
+            };
+            assert!(
+                elapsed < bound,
+                "{mode} took {elapsed:?}; a hanging systemctl must be bounded"
+            );
+            if mode == "wedged" {
+                // Echo the inner scenario's measured cleanup time so the
+                // --nocapture evidence log records the actual bound.
+                print!("{}", String::from_utf8_lossy(&child.stdout));
+            }
+            if mode == "pipe-held" {
+                // The fake systemctl leaves a descendant holding each pipe; the
+                // fixture recorded its pid so the test can end it.
+                let holders =
+                    fs::read_to_string(fixture.path().join("holders")).unwrap_or_default();
+                for pid in holders
+                    .split_whitespace()
+                    .filter_map(|pid| pid.parse::<i32>().ok())
+                {
+                    // SAFETY: the pid was recorded by this fixture's own fake
+                    // systemctl, so it addresses the holder it created.
+                    unsafe {
+                        libc::kill(pid, libc::SIGKILL);
+                    }
+                }
+            }
         }
     }
 
@@ -1029,11 +1566,342 @@ case \"$2\" in show-environment) exit 0;; show) printf 'LoadState=not-found\nAct
         assert_eq!(outcome.artifacts[0].sha256.len(), 64);
         assert_eq!(read_events(output.path(), u64::MAX).unwrap().len(), 0);
         let events = read_events(output.path(), 1).unwrap();
-        assert_eq!(events.len(), 1);
-        assert_eq!(events[0].seq, 2);
+        assert_eq!(events.len(), 2);
+        assert_eq!(events[0].seq, 1);
+        assert_eq!(events[1].seq, 2);
         let all = read_events(output.path(), 0).unwrap();
-        assert_eq!(all.len(), 2);
-        assert_eq!(all[0].seq, 1);
+        assert_eq!(all.len(), 3);
+        assert_eq!(all[0].seq, 0);
+    }
+
+    #[test]
+    fn result_json_at_the_cap_is_accepted() {
+        let output = tempfile::tempdir().unwrap();
+        let mut manifest = manifest(30);
+        manifest.outputs.clear();
+        let text = result_json_of_size(MAX_RESULT_BYTES);
+        assert_eq!(text.len(), MAX_RESULT_BYTES);
+        fs::write(output.path().join("result.json"), &text).unwrap();
+        let outcome = verify_results(&manifest, output.path(), Some(0)).unwrap();
+        assert_eq!(outcome.status, RunStatus::Succeeded, "{:?}", outcome);
+        let padding = MAX_RESULT_BYTES - RESULT_JSON_PREFIX.len() - RESULT_JSON_SUFFIX.len();
+        assert_eq!(outcome.metrics["pad"].as_str().unwrap().len(), padding);
+    }
+
+    #[test]
+    fn result_json_over_the_cap_is_rejected() {
+        let output = tempfile::tempdir().unwrap();
+        let mut manifest = manifest(30);
+        manifest.outputs.clear();
+        let text = result_json_of_size(MAX_RESULT_BYTES + 1);
+        assert_eq!(text.len(), MAX_RESULT_BYTES + 1);
+        fs::write(output.path().join("result.json"), &text).unwrap();
+        let error = match verify_results(&manifest, output.path(), Some(0)) {
+            Err(error) => error,
+            Ok(outcome) => panic!("expected the cap error, got status {:?}", outcome.status),
+        };
+        assert!(error.contains("1 MiB"), "{error}");
+    }
+
+    struct EndlessReader {
+        consumed: Arc<AtomicUsize>,
+    }
+
+    impl Read for EndlessReader {
+        fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+            buffer.fill(b'x');
+            self.consumed.fetch_add(buffer.len(), Ordering::Relaxed);
+            Ok(buffer.len())
+        }
+    }
+
+    #[test]
+    fn result_json_that_grows_after_the_metadata_check_is_rejected() {
+        // The metadata check saw an empty file; the content is one byte over.
+        let error = match read_result_text(Cursor::new(vec![b'x'; MAX_RESULT_BYTES + 1]), 0) {
+            Err(error) => error,
+            Ok(text) => panic!("expected the cap error, got {} bytes", text.len()),
+        };
+        assert!(error.contains("1 MiB"), "{error}");
+    }
+
+    #[test]
+    fn result_json_from_an_endless_reader_stops_at_the_cap() {
+        let consumed = Arc::new(AtomicUsize::new(0));
+        let reader = EndlessReader {
+            consumed: consumed.clone(),
+        };
+        let error = match read_result_text(reader, 0) {
+            Err(error) => error,
+            Ok(text) => panic!("expected the cap error, got {} bytes", text.len()),
+        };
+        assert!(error.contains("1 MiB"), "{error}");
+        assert_eq!(
+            consumed.load(Ordering::Relaxed),
+            MAX_RESULT_BYTES + 1,
+            "the read must stop one byte past the cap"
+        );
+    }
+
+    // Windows has no /dev/zero-style endless file reachable through a path, so
+    // the endless-reader test above covers the same cap there.
+    #[cfg(unix)]
+    #[test]
+    fn result_json_symlink_to_dev_zero_is_bounded() {
+        let output = tempfile::tempdir().unwrap();
+        let path = output.path().join("result.json");
+        std::os::unix::fs::symlink("/dev/zero", &path).unwrap();
+        let mut manifest = manifest(30);
+        manifest.outputs.clear();
+        let started = Instant::now();
+        let error = match verify_results(&manifest, output.path(), Some(0)) {
+            Err(error) => error,
+            Ok(outcome) => panic!("expected the cap error, got status {:?}", outcome.status),
+        };
+        assert!(error.contains("1 MiB"), "{error}");
+        assert!(started.elapsed() < Duration::from_secs(10));
+    }
+
+    #[test]
+    fn result_json_with_invalid_utf8_reports_a_utf8_error() {
+        let output = tempfile::tempdir().unwrap();
+        let path = output.path().join("result.json");
+        fs::write(&path, [b'{', 0xff, 0xfe, b'}']).unwrap();
+        let mut manifest = manifest(30);
+        manifest.outputs.clear();
+        let error = match verify_results(&manifest, output.path(), Some(0)) {
+            Err(error) => error,
+            Ok(outcome) => panic!("expected a UTF-8 error, got {:?}", outcome.status),
+        };
+        assert!(error.contains("UTF-8"), "{error}");
+        assert!(!error.contains("missing"), "{error}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_planted_run_json_symlink_is_not_followed() {
+        let root = fixture_root();
+        let output = tempfile::tempdir().unwrap();
+        let victim = output.path().join("victim.txt");
+        fs::write(&victim, "keep").unwrap();
+        std::os::unix::fs::symlink(&victim, output.path().join("run.json")).unwrap();
+        let outcome = execute(request(
+            &manifest(30),
+            root.path(),
+            output.path(),
+            "ok",
+            Arc::new(AtomicBool::new(false)),
+        ));
+        match &outcome.status {
+            RunStatus::Failed(error) => assert!(error.contains("run.json"), "{error}"),
+            other => panic!("a planted symlink must fail the run, got {other:?}"),
+        }
+        assert_eq!(fs::read_to_string(&victim).unwrap(), "keep");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_planted_run_json_symlink_is_not_followed() {
+        let root = fixture_root();
+        let output = tempfile::tempdir().unwrap();
+        let victim = output.path().join("victim.txt");
+        fs::write(&victim, "keep").unwrap();
+        let link = output.path().join("run.json");
+        match std::os::windows::fs::symlink_file(&victim, &link) {
+            Ok(()) => {
+                let outcome = execute(request(
+                    &manifest(30),
+                    root.path(),
+                    output.path(),
+                    "ok",
+                    Arc::new(AtomicBool::new(false)),
+                ));
+                match &outcome.status {
+                    RunStatus::Failed(error) => assert!(error.contains("run.json"), "{error}"),
+                    other => panic!("a planted symlink must fail the run, got {other:?}"),
+                }
+                assert_eq!(fs::read_to_string(&victim).unwrap(), "keep");
+            }
+            Err(error) => {
+                // Creating a symlink needs SeCreateSymbolicLinkPrivilege or
+                // Developer Mode. Without it this host cannot plant the link,
+                // so FILE_FLAG_OPEN_REPARSE_POINT is not exercised here; the
+                // existing-name refusal still covers a pre-planted file.
+                fs::write(&link, "planted").unwrap();
+                let outcome = execute(request(
+                    &manifest(30),
+                    root.path(),
+                    output.path(),
+                    "ok",
+                    Arc::new(AtomicBool::new(false)),
+                ));
+                match &outcome.status {
+                    RunStatus::Failed(error) => assert!(error.contains("run.json"), "{error}"),
+                    other => panic!("an existing run.json must fail the run, got {other:?}"),
+                }
+                assert_eq!(fs::read_to_string(&link).unwrap(), "planted");
+                println!(
+                    "symlink creation unavailable ({error}); asserted the existing-name refusal"
+                );
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_new_run_directory_is_private() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = fixture_root();
+        let output = tempfile::tempdir().unwrap();
+        let run_dir = output.path().join("run");
+        let outcome = execute(request(
+            &manifest(30),
+            root.path(),
+            &run_dir,
+            "ok",
+            Arc::new(AtomicBool::new(false)),
+        ));
+        assert_eq!(outcome.status, RunStatus::Succeeded, "{outcome:?}");
+        let mode = fs::metadata(&run_dir).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o700, "run directory mode {mode:o}");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn failed_spawn_reports_confirmed_cleanup_for_an_empty_job() {
+        let root = fixture_root();
+        let output = tempfile::tempdir().unwrap();
+        let manifest = manifest(30);
+        let mut run_request = request(
+            &manifest,
+            root.path(),
+            output.path(),
+            "ok",
+            Arc::new(AtomicBool::new(false)),
+        );
+        run_request.python = Some(PathBuf::from("heron-missing-python-for-test.exe"));
+        let outcome = execute(run_request);
+        assert!(
+            matches!(outcome.status, RunStatus::Failed(_)),
+            "{outcome:?}"
+        );
+        assert!(
+            outcome.cleanup_confirmed,
+            "no process was created, so cleanup must be confirmed: {outcome:?}"
+        );
+    }
+
+    #[test]
+    fn oversized_result_json_fails_the_run() {
+        let root = fixture_root();
+        let output = tempfile::tempdir().unwrap();
+        let outcome = execute(request(
+            &manifest(30),
+            root.path(),
+            output.path(),
+            "oversized-result",
+            Arc::new(AtomicBool::new(false)),
+        ));
+        match &outcome.status {
+            RunStatus::Failed(error) => assert!(error.contains("1 MiB"), "{error}"),
+            other => panic!("expected a failed run, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn read_events_still_parses_a_small_snapshot() {
+        let output = tempfile::tempdir().unwrap();
+        let path = output.path().join("events.jsonl");
+        fs::write(
+            &path,
+            format!("{}{}{}", event_line(0), event_line(1), event_line(2)),
+        )
+        .unwrap();
+        assert_eq!(seqs(&read_events(output.path(), 0).unwrap()), vec![0, 1, 2]);
+        assert_eq!(seqs(&read_events(output.path(), 1).unwrap()), vec![1, 2]);
+        let mut tail = EventTail::new();
+        let batch = tail.poll(output.path()).unwrap();
+        assert!(batch.error.is_none());
+        assert_eq!(seqs(&batch.events), vec![0, 1, 2]);
+    }
+
+    #[test]
+    fn read_events_distinguishes_missing_from_non_file() {
+        let missing = tempfile::tempdir().unwrap();
+        assert!(read_events(missing.path(), 0).unwrap().is_empty());
+        let non_file = tempfile::tempdir().unwrap();
+        fs::create_dir(non_file.path().join("events.jsonl")).unwrap();
+        let error = read_events(non_file.path(), 0).unwrap_err();
+        assert!(error.contains("not a file"), "{error}");
+    }
+
+    #[test]
+    fn read_events_rejects_a_snapshot_that_does_not_start_at_zero() {
+        let output = tempfile::tempdir().unwrap();
+        let path = output.path().join("events.jsonl");
+        fs::write(&path, format!("{}{}", event_line(3), event_line(4))).unwrap();
+        let error = read_events(output.path(), 0).unwrap_err();
+        assert!(error.contains("start at sequence number 0"), "{error}");
+    }
+
+    #[test]
+    fn read_events_rejects_a_snapshot_over_the_cap() {
+        let output = tempfile::tempdir().unwrap();
+        let path = output.path().join("events.jsonl");
+        File::create(&path)
+            .unwrap()
+            .set_len(MAX_EVENTS_BYTES as u64 + 1)
+            .unwrap();
+        let error = read_events(output.path(), 0).unwrap_err();
+        assert!(error.contains("32 MiB"), "{error}");
+    }
+
+    #[test]
+    fn bounded_read_stops_one_byte_past_the_cap() {
+        let over = read_at_most(
+            Cursor::new(vec![b'x'; MAX_EVENTS_BYTES + 1]),
+            MAX_EVENTS_BYTES,
+        )
+        .unwrap();
+        assert_eq!(over.len(), MAX_EVENTS_BYTES + 1);
+        let exact = read_at_most(Cursor::new(vec![b'x'; MAX_EVENTS_BYTES]), MAX_EVENTS_BYTES);
+        assert_eq!(exact.unwrap().len(), MAX_EVENTS_BYTES);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn systemctl_output_reads_stop_one_byte_past_the_cap() {
+        let exact = read_at_most(
+            Cursor::new(vec![b'x'; SYSTEMCTL_OUTPUT_LIMIT]),
+            SYSTEMCTL_OUTPUT_LIMIT,
+        )
+        .unwrap();
+        assert_eq!(exact.len(), SYSTEMCTL_OUTPUT_LIMIT);
+        let over = read_at_most(
+            Cursor::new(vec![b'x'; SYSTEMCTL_OUTPUT_LIMIT + 1]),
+            SYSTEMCTL_OUTPUT_LIMIT,
+        )
+        .unwrap();
+        assert_eq!(over.len(), SYSTEMCTL_OUTPUT_LIMIT + 1);
+        // The captured reader probes one byte past the cap and then discards
+        // it, so the stream a caller receives never exceeds the documented cap.
+        let receiver = crate::scope_io::spawn_reader(
+            Cursor::new(vec![b'x'; SYSTEMCTL_OUTPUT_LIMIT + 1]),
+            SYSTEMCTL_OUTPUT_LIMIT,
+        );
+        let captured = crate::scope_io::collect(Some(receiver), std::time::Duration::from_secs(1));
+        assert_eq!(captured.len(), SYSTEMCTL_OUTPUT_LIMIT);
+    }
+
+    #[test]
+    fn file_link_count_tracks_hard_links() {
+        let output = tempfile::tempdir().unwrap();
+        let path = output.path().join("lock");
+        fs::write(&path, b"record").unwrap();
+        let file = File::open(&path).unwrap();
+        assert_eq!(file_link_count(&file), Some(1));
+        fs::hard_link(&path, output.path().join("other")).unwrap();
+        assert_eq!(file_link_count(&file), Some(2));
     }
 
     #[test]
@@ -1097,13 +1965,35 @@ case \"$2\" in show-environment) exit 0;; show) printf 'LoadState=not-found\nAct
         };
         let mut tail = EventTail::new();
         let started = Instant::now();
-        let batch = tail.read_from(&mut reader, full_len, identity).unwrap();
-        assert!(batch.error.is_none());
-        assert_eq!(batch.events.len(), INITIAL as usize);
-        assert_eq!(reader.bytes_read as u64, full_len);
+        let mut initial_events = Vec::new();
+        let mut initial_bytes = 0u64;
+        let mut initial_polls = 0u64;
+        loop {
+            reader.bytes_read = 0;
+            let batch = tail.read_from(&mut reader, full_len, identity).unwrap();
+            assert!(batch.error.is_none());
+            initial_events.extend(batch.events);
+            initial_bytes += reader.bytes_read as u64;
+            initial_polls += 1;
+            assert!(
+                reader.bytes_read <= EVENT_POLL_BYTES,
+                "poll read {} bytes",
+                reader.bytes_read
+            );
+            if batch.offset == full_len {
+                break;
+            }
+            assert!(initial_polls < 1_000, "tail did not reach the end");
+        }
+        assert_eq!(initial_events.len(), INITIAL as usize);
+        assert_eq!(initial_bytes, full_len);
+        assert!(
+            initial_polls > 1,
+            "a {full_len}-byte append must take more than one bounded poll"
+        );
 
         let mut appended_total = 0u64;
-        let mut tail_bytes = reader.bytes_read as u64;
+        let mut tail_bytes = initial_bytes;
         let mut seq = INITIAL;
         for poll in 0..POLLS {
             let mut appended = String::new();
@@ -1169,6 +2059,159 @@ case \"$2\" in show-environment) exit 0;; show) printf 'LoadState=not-found\nAct
         assert_eq!(seqs(&batch.events), vec![1, 2]);
         assert_eq!(batch.offset, fs::metadata(&path).unwrap().len());
         assert_eq!(tail.finish().unwrap().unwrap().seq, 3);
+    }
+
+    #[test]
+    fn event_tail_rejects_an_oversized_pending_line() {
+        let output = tempfile::tempdir().unwrap();
+        let path = output.path().join("events.jsonl");
+        let line = event_json_of_size(0, EVENT_LINE_LIMIT + 1);
+        assert_eq!(line.len(), EVENT_LINE_LIMIT + 1);
+        let split = EVENT_LINE_LIMIT / 2;
+        fs::write(&path, &line[..split]).unwrap();
+        let mut tail = EventTail::new();
+        let file_len = fs::metadata(&path).unwrap().len();
+        let batch = tail.poll(output.path()).unwrap();
+        assert!(batch.events.is_empty());
+        assert!(batch.error.is_none());
+        append_text(&path, &line[split..]);
+        assert!(
+            file_len < fs::metadata(&path).unwrap().len(),
+            "the appended half must extend the file"
+        );
+        let error = poll_to_error(&mut tail, output.path());
+        assert!(error.contains("8 MiB"), "{error}");
+    }
+
+    #[test]
+    fn event_tail_rejects_an_oversized_line_after_a_complete_line() {
+        let output = tempfile::tempdir().unwrap();
+        let path = output.path().join("events.jsonl");
+        let mut text = event_line(0);
+        text.push_str(&event_json_of_size(1, EVENT_LINE_LIMIT + 1));
+        fs::write(&path, &text).unwrap();
+        let mut tail = EventTail::new();
+        let error = poll_to_error(&mut tail, output.path());
+        assert!(error.contains("8 MiB"), "{error}");
+    }
+
+    #[test]
+    fn event_tail_rejects_a_complete_line_over_the_limit() {
+        let output = tempfile::tempdir().unwrap();
+        let path = output.path().join("events.jsonl");
+        let mut text = event_line(0);
+        text.push_str(&event_json_of_size(1, EVENT_LINE_LIMIT + 1));
+        text.push('\n');
+        fs::write(&path, &text).unwrap();
+        let mut tail = EventTail::new();
+        let error = poll_to_error(&mut tail, output.path());
+        assert!(error.contains("8 MiB"), "{error}");
+    }
+
+    #[test]
+    fn event_tail_bounds_a_burst_to_one_poll_budget() {
+        const COUNT: u64 = 40_000;
+        let output = tempfile::tempdir().unwrap();
+        let path = output.path().join("events.jsonl");
+        let mut text = String::new();
+        for seq in 0..COUNT {
+            text.push_str(&event_line(seq));
+        }
+        fs::write(&path, &text).unwrap();
+        let file_len = fs::metadata(&path).unwrap().len();
+        assert!(
+            file_len > 2 * EVENT_POLL_BYTES as u64,
+            "the burst must span multiple polls"
+        );
+        let file = File::open(&path).unwrap();
+        let identity = file_identity(&file);
+        let mut reader = CountingFile {
+            file,
+            bytes_read: 0,
+        };
+        let mut tail = EventTail::new();
+        let mut events = Vec::new();
+        let mut polls = 0;
+        let mut total = 0u64;
+        loop {
+            reader.bytes_read = 0;
+            let batch = tail.read_from(&mut reader, file_len, identity).unwrap();
+            assert!(batch.error.is_none(), "{:?}", batch.error);
+            assert!(
+                reader.bytes_read <= EVENT_POLL_BYTES,
+                "poll read {} bytes",
+                reader.bytes_read
+            );
+            total += reader.bytes_read as u64;
+            events.extend(batch.events);
+            polls += 1;
+            assert!(polls < 1_000, "tail did not reach the end");
+            if batch.offset == file_len {
+                break;
+            }
+        }
+        assert_eq!(seqs(&events), (0..COUNT).collect::<Vec<_>>());
+        assert_eq!(total, file_len);
+        assert!(polls > 1, "the burst must take more than one poll");
+    }
+
+    #[test]
+    fn event_tail_bounds_whitespace_lines_per_poll() {
+        let output = tempfile::tempdir().unwrap();
+        let path = output.path().join("events.jsonl");
+        fs::write(&path, vec![b'\n'; 1024 * 1024]).unwrap();
+        let file_len = fs::metadata(&path).unwrap().len();
+        let file = File::open(&path).unwrap();
+        let identity = file_identity(&file);
+        let mut reader = CountingFile {
+            file,
+            bytes_read: 0,
+        };
+        let mut tail = EventTail::new();
+        let mut polls = 0;
+        loop {
+            reader.bytes_read = 0;
+            let batch = tail.read_from(&mut reader, file_len, identity).unwrap();
+            assert!(batch.error.is_none(), "{:?}", batch.error);
+            assert!(batch.events.is_empty());
+            assert!(
+                reader.bytes_read <= EVENT_POLL_BYTES,
+                "poll read {} bytes",
+                reader.bytes_read
+            );
+            polls += 1;
+            assert!(polls < 1_000, "tail did not reach the end");
+            if batch.offset == file_len {
+                break;
+            }
+        }
+        assert!(polls > 1, "the stream must take more than one poll");
+    }
+
+    #[test]
+    fn event_tail_accepts_a_pending_line_exactly_at_the_limit() {
+        let output = tempfile::tempdir().unwrap();
+        let path = output.path().join("events.jsonl");
+        let line = event_json_of_size(0, EVENT_LINE_LIMIT);
+        assert_eq!(line.len(), EVENT_LINE_LIMIT);
+        fs::write(&path, &line).unwrap();
+        let mut tail = EventTail::new();
+        let file_len = fs::metadata(&path).unwrap().len();
+        assert!(poll_to_offset(&mut tail, output.path(), file_len).is_empty());
+        append_text(&path, "\n");
+        let events = poll_to_offset(&mut tail, output.path(), file_len + 1);
+        assert_eq!(seqs(&events), vec![0]);
+        let message = events[0].message.as_deref().unwrap();
+        assert!(!message.is_empty());
+        assert!(message.ends_with('x'));
+    }
+
+    #[test]
+    fn event_tail_finish_rejects_a_buffered_line_over_the_limit() {
+        let mut tail = EventTail::new();
+        tail.pending = event_json_of_size(0, EVENT_LINE_LIMIT + 1).into_bytes();
+        let error = tail.finish().unwrap_err();
+        assert!(error.contains("8 MiB"), "{error}");
     }
 
     #[cfg(any(unix, windows))]
@@ -1362,5 +2405,27 @@ case \"$2\" in show-environment) exit 0;; show) printf 'LoadState=not-found\nAct
         ));
         assert!(matches!(outcome.status, RunStatus::Failed(_)));
         assert!(started.elapsed() < Duration::from_secs(8));
+    }
+
+    #[test]
+    fn scope_units_are_derived_from_the_run_id() {
+        let unit = scope_unit_for_run("1750000000000-1234");
+        assert_eq!(unit, "heron-run-1750000000000-1234.scope");
+        assert!(is_scope_unit(&unit));
+        assert!(is_scope_unit(&scope_unit_for_run(
+            "project-1750000000000-1234"
+        )));
+
+        // Recovery reads the name from a file, so option-like and foreign
+        // names must never reach systemctl as a unit argument.
+        assert!(!is_scope_unit("--all"));
+        assert!(!is_scope_unit("-H"));
+        assert!(!is_scope_unit("heron-run-.scope"));
+        assert!(!is_scope_unit("other.scope"));
+        assert!(!is_scope_unit("heron-run-abc.service"));
+        assert!(!is_scope_unit(&format!(
+            "heron-run-{}.scope",
+            "x".repeat(201)
+        )));
     }
 }

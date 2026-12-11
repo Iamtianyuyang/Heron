@@ -1,3 +1,4 @@
+import { MAX_REFERENCES_PER_SYMBOL } from "./limits";
 import type { InterfaceParameter } from "./model";
 
 export interface ParsedPythonInterface {
@@ -11,6 +12,8 @@ export interface ParsedPythonInterface {
   summary: string;
   theory: string[];
   validation: string[];
+  /** References dropped by the per-symbol cap. */
+  referenceSurplus: number;
   isPublic: boolean;
   isMethod: boolean;
 }
@@ -394,10 +397,14 @@ export function docSummary(doc: string): string {
   return compactWhitespace(paragraph);
 }
 
-export function parseReferences(doc: string): {
+export interface ParsedReferences {
   theory: string[];
   validation: string[];
-} {
+  /** References dropped by the per-symbol cap. */
+  surplus: number;
+}
+
+export function parseReferences(doc: string): ParsedReferences {
   const theory: string[] = [];
   const validation: string[] = [];
   for (const line of doc.split("\n")) {
@@ -410,7 +417,22 @@ export function parseReferences(doc: string): {
       );
     }
   }
-  return { theory, validation };
+  const total = theory.length + validation.length;
+  if (total <= MAX_REFERENCES_PER_SYMBOL) {
+    return { theory, validation, surplus: 0 };
+  }
+  // Mirror the backend indexer: keep theory references first, then fill the
+  // remaining budget with validation references, and drop the rest.
+  const keptTheory = theory.slice(0, MAX_REFERENCES_PER_SYMBOL);
+  const keptValidation = validation.slice(
+    0,
+    MAX_REFERENCES_PER_SYMBOL - keptTheory.length,
+  );
+  return {
+    theory: keptTheory,
+    validation: keptValidation,
+    surplus: total - MAX_REFERENCES_PER_SYMBOL,
+  };
 }
 
 function splitReferences(value: string): string[] {
@@ -526,6 +548,7 @@ function parseDefinition(
     summary: docSummary(doc),
     theory: references.theory,
     validation: references.validation,
+    referenceSurplus: references.surplus,
     isPublic: !name.startsWith("_"),
     isMethod,
   };

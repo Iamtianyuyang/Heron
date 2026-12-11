@@ -186,4 +186,27 @@ describe("DocReader region highlights", () => {
     expect(wrapper.find(".katex").classes()).toContain("theory-formula-mark");
     expect(wrapper.findAll(".katex-html .theory-region-mark")).toHaveLength(0);
   });
+
+  it("clears the quote-target removal timer on unmount", async () => {
+    const wrapper = mount(DocReader, {
+      props: { html: "<article><p>Before x2 after</p></article>" },
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const paragraph = wrapper.get("p").element as HTMLElement;
+    paragraph.scrollIntoView = vi.fn();
+    const reader = wrapper.vm as unknown as {
+      scrollToQuote(value: ReturnType<typeof quote>): boolean;
+    };
+
+    const setTimeoutSpy = vi.spyOn(window, "setTimeout");
+    expect(reader.scrollToQuote(quote("Before x2 after"))).toBe(true);
+    expect(paragraph.classList.contains("is-quote-target")).toBe(true);
+    const timer = setTimeoutSpy.mock.results.at(-1)?.value as number;
+    setTimeoutSpy.mockRestore();
+
+    const clearSpy = vi.spyOn(window, "clearTimeout");
+    wrapper.unmount();
+    expect(clearSpy).toHaveBeenCalledWith(timer);
+    clearSpy.mockRestore();
+  });
 });

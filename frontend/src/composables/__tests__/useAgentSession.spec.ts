@@ -6,7 +6,8 @@ import {
   AGENT_HISTORY_CHAR_BUDGET,
   useAgentSession,
 } from "../useAgentSession";
-import type { Bridge } from "../../lib/types";
+import { ApplyRefreshError, WorkspaceRefreshError } from "../../lib/errors";
+import type { AgentChange, Bridge } from "../../lib/types";
 import type { WorkspaceApi } from "../useWorkspace";
 
 const ROOT = "/work/demo";
@@ -88,8 +89,12 @@ function message(id: number, text = `message ${id}`): AgentMessage {
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
-  const promise = new Promise<T>(done => { resolve = done; });
-  return { promise, resolve };
+  let reject!: (error: unknown) => void;
+  const promise = new Promise<T>((done, fail) => {
+    resolve = done;
+    reject = fail;
+  });
+  return { promise, resolve, reject };
 }
 
 afterEach(() => {
@@ -427,6 +432,30 @@ describe("agent history persistence", () => {
     expect(saved[1].blocks[0].changes[0].applied).toBe(true);
   });
 
+  it("recovers a backed-up corrupt history on dismiss and does not warn again", () => {
+    const raw = '{"broken":';
+    const storage = fakeStorage({ [STORAGE_KEY]: raw });
+    stubStorage(storage);
+    const session = useAgentSession(makeBridge(), makeWorkspace());
+
+    expect(session.state.historyWarning).toBe("本地 Agent 历史记录损坏：不是有效的 JSON。原始内容已备份。");
+    expect(session.state.historyWarning).not.toContain(BACKUP_KEY);
+    expect(session.state.historyWarning).not.toContain(ROOT);
+    expect(session.state.historyWarningDetail).toContain(BACKUP_KEY);
+    session.dismissHistoryWarning();
+
+    expect(storage.map.get(STORAGE_KEY)).toBe("[]");
+    expect(storage.map.get(BACKUP_KEY)).toBe(raw);
+    expect(session.state.historyWarning).toBeNull();
+    session.dispose();
+
+    const reopened = useAgentSession(makeBridge(), makeWorkspace());
+    expect(reopened.state.historyWarning).toBeNull();
+    expect(reopened.state.messages).toEqual([]);
+    expect(storage.map.get(BACKUP_KEY)).toBe(raw);
+    reopened.dispose();
+  });
+
   it("loads an existing valid history and continues its message ids", async () => {
     const stored = [
       message(3, "earlier question"),
@@ -454,4 +483,105 @@ describe("agent history persistence", () => {
       3, 4, 5, 6,
     ]);
   });
+});
+
+it("ignores a startup settings failure that a settings save superseded", async () => {
+  const startupSettings = await makeBridge().getSettings();
+  const startup = deferred<Awaited<ReturnType<Bridge["getSettings"]>>>();
+  const savedSettings = {
+    ...startupSettings,
+    agentProgram: "saved.exe",
+    agentRuntime: "codex",
+  };
+  const bridge = makeBridge();
+  bridge.getSettings = vi.fn()
+    .mockReturnValueOnce(startup.promise)
+    .mockResolvedValueOnce(savedSettings);
+  bridge.updateAgentSettings = vi.fn(async (runtime: string) => ({
+    runtime,
+    program: "saved.exe",
+    args: [],
+    model: null,
+    reasoning: null,
+    config: [],
+  }));
+  bridge.updateAgentRuntime = vi.fn(async () => savedSettings);
+  const session = useAgentSession(bridge, makeWorkspace());
+  await Promise.resolve();
+
+  // Saving bumps the settings request token; the startup read is now stale.
+  await session.saveSettings("saved.exe", [], "codex", "", null, []);
+  expect(session.state.error).toBeNull();
+
+  startup.reject(new Error("启动读取失败"));
+  await new Promise((resolve) => setTimeout(resolve, 0));
+
+  expect(session.state.error).toBeNull();
+  expect(session.state.settings).toEqual(savedSettings);
+  expect(session.state.settingsLoading).toBe(false);
+});
+
+it("persists a turn that finishes after dispose", async () => {
+  const storage = fakeStorage();
+  stubStorage(storage);
+  const pending = deferred<Awaited<ReturnType<Bridge["runProjectAgent"]>>>();
+  const bridge = makeBridge();
+  bridge.runProjectAgent = vi.fn(() => pending.promise);
+  bridge.cancelAgent = vi.fn(async () => {});
+  const session = useAgentSession(bridge, makeWorkspace());
+  await vi.waitFor(() => expect(session.configured.value).toBe(true));
+
+  session.state.prompt = "hello";
+  const sent = session.send();
+  session.dispose();
+
+  pending.resolve({
+    text: "final reply",
+    stopReason: "completed",
+    notices: [],
+    changes: [],
+  });
+  await sent;
+
+  const saved = JSON.parse(storage.map.get(STORAGE_KEY)!);
+  expect(saved.map((item: { role: string }) => item.role)).toEqual([
+    "user",
+    "agent",
+  ]);
+  expect(saved[1].text).toContain("final reply");
+  expect(session.state.live).toBeNull();
+});
+
+it("does not turn a workspace refresh error into a successful apply", async () => {
+  const bridge = makeBridge();
+  bridge.applyAgentChange = vi.fn(async (_root, path) => ({ path, created: false }));
+  const workspace = makeWorkspace();
+  workspace.state.file = { path: "code/demo.py", content: "old\n" } as never;
+  workspace.state.selectedPath = "code/demo.py";
+  workspace.selectCode = vi.fn();
+  workspace.reloadCode = vi.fn(async () => {});
+  const refresh = vi.fn()
+    .mockRejectedValueOnce(new WorkspaceRefreshError("项目树读取失败", "tree"))
+    .mockResolvedValue(undefined);
+  workspace.refresh = refresh;
+  const session = useAgentSession(bridge, workspace);
+  await nextTick();
+  const change: AgentChange = {
+    path: "code/demo.py",
+    oldText: "old\n",
+    newText: "new\n",
+    applied: false,
+    toolCallId: "call-refresh",
+  };
+
+  await expect(session.applyAgentFileChange(change)).rejects.toBeInstanceOf(ApplyRefreshError);
+  expect(change.applied).toBe(true);
+  expect(bridge.applyAgentChange).toHaveBeenCalledOnce();
+  await expect(session.applyAgentFileChange(change, { refreshOnly: true })).resolves.toEqual({
+    path: "code/demo.py",
+    created: false,
+  });
+  expect(refresh).toHaveBeenCalledTimes(2);
+  expect(bridge.applyAgentChange).toHaveBeenCalledOnce();
+  session.dispose();
 });

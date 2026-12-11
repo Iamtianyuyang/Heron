@@ -9,6 +9,8 @@ import {
   watch,
 } from "vue";
 import { WorkspaceKey } from "../composables/useWorkspace";
+import { BridgeKey } from "../lib/bridge";
+import { errorMessage } from "../lib/errors";
 import {
   applyExperimentFeed,
   createExperimentFeedCursor,
@@ -34,6 +36,7 @@ const props = defineProps<{
 }>();
 
 const workspace = inject(WorkspaceKey, null);
+const bridge = inject(BridgeKey, null);
 const root = computed(
   () => props.projectRoot ?? workspace?.state.project?.root ?? "",
 );
@@ -53,6 +56,7 @@ watch(
     experimentFeed.status,
     experimentFeed.updatedAt,
     experimentFeed.events.length,
+    experimentFeed.eventsEpoch,
     experimentFeed.stdout.length,
     experimentFeed.stderr.length,
     experimentFeed.artifacts.length,
@@ -71,6 +75,7 @@ const hiddenLogs = computed(
 
 const copyState = ref<"idle" | "copied" | "failed">("idle");
 const artifactCopy = ref<{ path: string; ok: boolean } | null>(null);
+const copyError = ref<string | null>(null);
 const rootEl = ref<HTMLElement | null>(null);
 const logScroll = ref<HTMLElement | null>(null);
 const following = ref(true);
@@ -148,24 +153,44 @@ function flashCopy(stateValue: "copied" | "failed") {
   }, 1600));
 }
 
+// Every other copy action in the app goes through the Tauri clipboard
+// command. Keep the browser clipboard as a fallback so a missing command does
+// not disable copying inside the output drawer.
+async function writeClipboard(text: string): Promise<void> {
+  const copy = bridge?.copyText;
+  if (copy) {
+    try {
+      await copy(text);
+      return;
+    } catch {
+      // Fall through to navigator.clipboard.
+    }
+  }
+  await navigator.clipboard.writeText(text);
+}
+
 async function copyCurrent() {
   const entries = entriesForCopy.value;
   if (entries.length === 0) {
     return;
   }
+  copyError.value = null;
   try {
-    await navigator.clipboard.writeText(output.value.toText(entries));
+    await writeClipboard(output.value.toText(entries));
     flashCopy("copied");
-  } catch {
+  } catch (cause) {
+    copyError.value = `复制失败：${errorMessage(cause)}`;
     flashCopy("failed");
   }
 }
 
 async function copyArtifactPath(item: OutputArtifact) {
+  copyError.value = null;
   try {
-    await navigator.clipboard.writeText(item.path);
+    await writeClipboard(item.path);
     artifactCopy.value = { path: item.path, ok: true };
-  } catch {
+  } catch (cause) {
+    copyError.value = `复制失败：${errorMessage(cause)}`;
     artifactCopy.value = { path: item.path, ok: false };
   }
   window.clearTimeout(artifactTimer);
@@ -416,6 +441,10 @@ onBeforeUnmount(() => {
           清空
         </button>
       </div>
+
+      <p v-if="copyError" class="out-copy-error" role="alert">
+        {{ copyError }}
+      </p>
 
       <div
         v-if="!state.run && state.executor.status === 'unavailable'"
@@ -849,6 +878,18 @@ onBeforeUnmount(() => {
 }
 
 .out-run-error {
+  flex: none;
+  margin: 0;
+  padding: 5px 10px;
+  border-bottom: 1px solid #ecd7d2;
+  background: var(--danger-soft);
+  color: var(--danger);
+  font-size: 10.5px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.out-copy-error {
   flex: none;
   margin: 0;
   padding: 5px 10px;
