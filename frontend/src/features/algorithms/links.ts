@@ -142,8 +142,10 @@ export async function resolveValidationReference(
   const trimmed = reference.trim();
   const split = splitOnce(trimmed, "::");
   const path = normalizeProjectPath(split.before);
-  const test =
-    split.after !== null && split.after.trim() !== "" ? split.after.trim() : null;
+  // The function name is used verbatim, matching the indexer: a leading or
+  // trailing space makes the name miss the definition instead of being
+  // silently trimmed.
+  const test = split.after !== null && split.after !== "" ? split.after : null;
   if (!path) {
     return {
       reference: trimmed,

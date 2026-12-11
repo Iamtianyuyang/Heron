@@ -42,7 +42,8 @@ impl Slugger {
 
 /// Heading slugs in a Markdown document, following GitHub for the supported
 /// subset: ATX and setext headings outside fenced code blocks, closed ATX
-/// trailing hashes stripped, and duplicate headings suffixed.
+/// trailing hashes stripped, duplicate headings suffixed, and heading text
+/// reduced by `heading_text` so the checker and the document renderer agree.
 pub fn heading_slugs(markdown: &str) -> HashSet<String> {
     let mut slugger = Slugger::default();
     let mut slugs = HashSet::new();
@@ -53,6 +54,190 @@ pub fn heading_slugs(markdown: &str) -> HashSet<String> {
         }
     }
     slugs
+}
+
+/// The plain inline text of a heading. Link and image labels are kept and
+/// their destinations dropped; code spans keep their content without
+/// backticks; emphasis markers are dropped; raw HTML stays literal because the
+/// reader disables HTML. Line breaks collapse to one space. This mirrors
+/// `headingText` in `frontend/src/lib/headingSlugs.ts`, which the document
+/// renderer uses to derive heading IDs.
+pub fn heading_text(source: &str) -> String {
+    let normalized = source.replace("\r\n", "\n").replace('\r', "\n");
+    strip_inline(&normalized)
+        .replace('\n', " ")
+        .trim()
+        .to_string()
+}
+
+fn strip_inline(source: &str) -> String {
+    let characters: Vec<char> = source.chars().collect();
+    let mut output = String::new();
+    let mut index = 0;
+    while index < characters.len() {
+        let character = characters[index];
+        if character == '\\'
+            && index + 1 < characters.len()
+            && characters[index + 1].is_ascii_punctuation()
+        {
+            output.push(characters[index + 1]);
+            index += 2;
+            continue;
+        }
+        if character == '`' {
+            let opening = run_length(&characters, index, '`');
+            match find_run(&characters, index + opening, '`', opening) {
+                Some(close) => {
+                    let mut code: String = characters[index + opening..close]
+                        .iter()
+                        .copied()
+                        .collect::<String>()
+                        .replace('\n', " ");
+                    if code.len() > 1
+                        && code.starts_with(' ')
+                        && code.ends_with(' ')
+                        && !code.trim().is_empty()
+                    {
+                        code = code[1..code.len() - 1].to_string();
+                    }
+                    output.push_str(&code);
+                    index = close + opening;
+                }
+                None => {
+                    for _ in 0..opening {
+                        output.push('`');
+                    }
+                    index += opening;
+                }
+            }
+            continue;
+        }
+        if character == '!' && characters.get(index + 1) == Some(&'[') {
+            if let Some((label, end)) = parse_inline_link(&characters, index + 1) {
+                output.push_str(&strip_inline(&label));
+                index = end;
+                continue;
+            }
+            output.push('!');
+            index += 1;
+            continue;
+        }
+        if character == '[' {
+            if let Some((label, end)) = parse_inline_link(&characters, index) {
+                output.push_str(&strip_inline(&label));
+                index = end;
+                continue;
+            }
+            output.push('[');
+            index += 1;
+            continue;
+        }
+        if character == '*' || character == '_' {
+            let run = run_length(&characters, index, character);
+            let previous = index.checked_sub(1).map(|value| characters[value]);
+            let next = characters.get(index + run).copied();
+            let left_flanking = next.is_some_and(|value| {
+                !value.is_whitespace()
+                    && (!value.is_ascii_punctuation()
+                        || previous
+                            .is_none_or(|prev| prev.is_whitespace() || prev.is_ascii_punctuation()))
+            });
+            let right_flanking = previous.is_some_and(|value| {
+                !value.is_whitespace()
+                    && (!value.is_ascii_punctuation()
+                        || next
+                            .is_none_or(|next| next.is_whitespace() || next.is_ascii_punctuation()))
+            });
+            // `*` delimiters work intraword; `_` only acts as a delimiter when
+            // it is not both left- and right-flanking, so `foo_bar` keeps its
+            // underscore.
+            let delimiter = if character == '*' {
+                left_flanking || right_flanking
+            } else {
+                left_flanking != right_flanking
+            };
+            if !delimiter {
+                for _ in 0..run {
+                    output.push(character);
+                }
+            }
+            index += run;
+            continue;
+        }
+        output.push(character);
+        index += 1;
+    }
+    output
+}
+
+fn run_length(characters: &[char], start: usize, character: char) -> usize {
+    characters[start..]
+        .iter()
+        .take_while(|value| **value == character)
+        .count()
+}
+
+fn find_run(characters: &[char], from: usize, character: char, length: usize) -> Option<usize> {
+    let mut index = from;
+    while index < characters.len() {
+        if characters[index] == character {
+            let run = run_length(characters, index, character);
+            if run == length {
+                return Some(index);
+            }
+            index += run;
+        } else {
+            index += 1;
+        }
+    }
+    None
+}
+
+fn parse_inline_link(characters: &[char], start: usize) -> Option<(String, usize)> {
+    let mut depth = 0usize;
+    let mut index = start;
+    loop {
+        let character = *characters.get(index)?;
+        match character {
+            '\\' => {
+                index += 1;
+                characters.get(index)?;
+            }
+            '[' => depth += 1,
+            ']' => {
+                depth -= 1;
+                if depth == 0 {
+                    break;
+                }
+            }
+            _ => {}
+        }
+        index += 1;
+    }
+    let label: String = characters[start + 1..index].iter().copied().collect();
+    if characters.get(index + 1) != Some(&'(') {
+        return None;
+    }
+    let mut parens = 1usize;
+    let mut end = index + 2;
+    while let Some(&character) = characters.get(end) {
+        match character {
+            '\\' => {
+                end += 1;
+                characters.get(end)?;
+            }
+            '(' => parens += 1,
+            ')' => {
+                parens -= 1;
+                if parens == 0 {
+                    return Some((label, end + 1));
+                }
+            }
+            _ => {}
+        }
+        end += 1;
+    }
+    None
 }
 
 fn heading_texts(markdown: &str) -> Vec<String> {
@@ -72,13 +257,13 @@ fn heading_texts(markdown: &str) -> Vec<String> {
             continue;
         }
         if let Some(text) = atx_heading(line) {
-            headings.push(text);
+            headings.push(heading_text(&text));
             paragraph.clear();
             continue;
         }
         if is_setext_underline(line) {
             if !paragraph.is_empty() {
-                headings.push(paragraph.join(" "));
+                headings.push(heading_text(&paragraph.join(" ")));
                 paragraph.clear();
             }
             continue;

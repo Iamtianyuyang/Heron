@@ -3,10 +3,9 @@ import type {
   Env,
   MarkdownIt as MarkdownItInstance,
   StateCore,
-  Token,
 } from "markdown-it";
 import katex from "katex";
-import { createHeadingSlugger, slugifyHeading } from "./headingSlugs";
+import { createHeadingSlugger, headingText, slugifyHeading } from "./headingSlugs";
 
 export { slugifyHeading };
 
@@ -320,26 +319,6 @@ export function codeAssociations(
   return [...map.values()];
 }
 
-function inlineText(token: Token | undefined): string {
-  if (!token || token.type !== "inline" || !token.children) {
-    return "";
-  }
-  let text = "";
-  for (const child of token.children) {
-    if (
-      child.type === "text" ||
-      child.type === "code_inline" ||
-      child.type === "image" ||
-      child.type === "math_inline"
-    ) {
-      text += child.content;
-    } else if (child.type === "softbreak" || child.type === "hardbreak") {
-      text += " ";
-    }
-  }
-  return text.replace(/\s+/g, " ").trim();
-}
-
 function collectHeadings(state: StateCore): void {
   const env = state.env as unknown as DocEnv;
   const slug = createHeadingSlugger();
@@ -348,13 +327,18 @@ function collectHeadings(state: StateCore): void {
     if (token.type !== "heading_open") {
       continue;
     }
-    const text = inlineText(state.tokens[index + 1]);
+    const inline = state.tokens[index + 1];
+    const text = headingText(inline?.type === "inline" ? inline.content : "");
     const base = slugifyHeading(text);
-    const id = base ? slug(text) : `section-${env.headings.length + 1}`;
-    token.attrSet("id", id);
+    // The contract gives an empty heading no anchor: it renders no ID and does
+    // not consume a duplicate suffix.
+    const id = base ? slug(text) : "";
+    if (id) {
+      token.attrSet("id", id);
+    }
     env.headings.push({
       level: Number(token.tag.slice(1)),
-      text: text || id,
+      text,
       id,
     });
   }
@@ -538,14 +522,10 @@ function createMarkdown(docs: boolean, breaks = false): MarkdownItInstance {
         : rawId === null
           ? null
           : String(rawId);
-    const headingText = inline?.type === "inline"
-      ? (inline.children ?? [])
-          .filter((child) => child.type === "text" || child.type === "code_inline")
-          .map((child) => child.content)
-          .join("")
-          .trim()
-      : "";
-    const label = headingText ? `本节链接：${headingText}` : "本节链接";
+    const headingLabel = headingText(
+      inline?.type === "inline" ? inline.content : "",
+    );
+    const label = headingLabel ? `本节链接：${headingLabel}` : "本节链接";
     const anchor = id
       ? `<a class="doc-heading-anchor" href="#${escapeAttribute(id)}" data-doc-kind="anchor" data-doc-anchor="${escapeAttribute(id)}" aria-label="${escapeAttribute(label)}" title="本节链接"><svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="M6.5 9.5 9.5 6.5"/><path d="M7.2 4.6 8.5 3.3a2.4 2.4 0 0 1 3.4 3.4l-1.3 1.3"/><path d="M8.8 11.4 7.5 12.7a2.4 2.4 0 0 1-3.4-3.4l1.3-1.3"/></svg></a>`
       : "";

@@ -3117,7 +3117,8 @@ const pdfBinary = computed(() => {
 
 const tocHeadings = computed(() =>
   (rendered.value?.headings ?? []).filter(
-    (heading) => heading.level >= 2 && heading.level <= 3,
+    (heading) =>
+      heading.id !== "" && heading.level >= 2 && heading.level <= 3,
   ),
 );
 

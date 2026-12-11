@@ -1,14 +1,20 @@
 /**
  * GitHub-compatible heading slugs.
  *
- * This module is the one frontend implementation of the heading rules. The
- * line scanner deliberately mirrors `crates/heron-index/src/slug.rs`, and both
- * suites read the same fixtures
+ * This module is the one frontend implementation of the heading rules, shared
+ * by the reference checker (`headingSlugs`) and the document renderer
+ * (`frontend/src/lib/markdown.ts`), which derives its heading IDs from
+ * `headingText`. The line scanner deliberately mirrors
+ * `crates/heron-index/src/slug.rs`, and both suites read the same fixtures
  * (`frontend/src/features/algorithms/__tests__/fixtures/reference-contract.json`).
  * Supported subset: ATX and single-paragraph setext headings at the top level
- * (up to three leading spaces) outside fenced code blocks. Closed ATX trailing
- * hashes are stripped; duplicate headings get GitHub's `-1`, `-2`, ...
- * suffixes; a heading that slugifies to empty has no anchor.
+ * (up to three leading spaces) outside fenced code blocks. Heading text is the
+ * inline text defined by `headingText`: link and image labels are kept and
+ * destinations dropped, code spans lose their backticks, emphasis markers are
+ * dropped, and raw HTML stays literal because the reader renders Markdown with
+ * HTML disabled. Closed ATX trailing hashes are stripped; duplicate headings
+ * get GitHub's `-1`, `-2`, ... suffixes; a heading that slugifies to empty
+ * renders no ID and has no anchor.
  */
 
 export function slugifyHeading(text: string): string {
@@ -42,6 +48,200 @@ export function createHeadingSlugger(): (text: string) => string {
   };
 }
 
+/**
+ * The plain inline text of a heading. Link and image labels are kept and their
+ * destinations dropped; code spans keep their content without backticks;
+ * emphasis markers are dropped; raw HTML stays literal because the reader
+ * disables HTML. Line breaks collapse to one space and the result is trimmed.
+ */
+export function headingText(source: string): string {
+  return stripInline(source.replace(/\r\n?/g, "\n"))
+    .replace(/\n/g, " ")
+    .trim();
+}
+
+function stripInline(source: string): string {
+  let output = "";
+  let index = 0;
+  while (index < source.length) {
+    const character = source[index];
+    if (character === "\\" && isAsciiPunctuation(source[index + 1])) {
+      output += source[index + 1];
+      index += 2;
+      continue;
+    }
+    if (character === "`") {
+      const opening = runLength(source, index, "`");
+      const close = findRun(source, index + opening, "`", opening);
+      if (close === -1) {
+        output += source.slice(index, index + opening);
+        index += opening;
+        continue;
+      }
+      let code = source.slice(index + opening, close).replace(/\n/g, " ");
+      if (
+        code.length > 1 &&
+        code.startsWith(" ") &&
+        code.endsWith(" ") &&
+        code.trim() !== ""
+      ) {
+        code = code.slice(1, -1);
+      }
+      output += code;
+      index = close + opening;
+      continue;
+    }
+    if (character === "!" && source[index + 1] === "[") {
+      const link = parseInlineLink(source, index + 1);
+      if (link) {
+        output += stripInline(link.label);
+        index = link.end;
+        continue;
+      }
+      output += "!";
+      index += 1;
+      continue;
+    }
+    if (character === "[") {
+      const link = parseInlineLink(source, index);
+      if (link) {
+        output += stripInline(link.label);
+        index = link.end;
+        continue;
+      }
+      output += "[";
+      index += 1;
+      continue;
+    }
+    if (character === "*" || character === "_") {
+      const run = runLength(source, index, character);
+      const previous = index > 0 ? source[index - 1] : null;
+      const next = index + run < source.length ? source[index + run] : null;
+      const leftFlanking =
+        next !== null &&
+        !isWhitespace(next) &&
+        (!isAsciiPunctuation(next) ||
+          previous === null ||
+          isWhitespace(previous) ||
+          isAsciiPunctuation(previous));
+      const rightFlanking =
+        previous !== null &&
+        !isWhitespace(previous) &&
+        (!isAsciiPunctuation(previous) ||
+          next === null ||
+          isWhitespace(next) ||
+          isAsciiPunctuation(next));
+      // `*` delimiters work intraword; `_` only acts as a delimiter when it is
+      // not both left- and right-flanking, so `foo_bar` keeps its underscore.
+      const delimiter =
+        character === "*"
+          ? leftFlanking || rightFlanking
+          : leftFlanking !== rightFlanking;
+      if (!delimiter) {
+        output += source.slice(index, index + run);
+      }
+      index += run;
+      continue;
+    }
+    output += character;
+    index += 1;
+  }
+  return output;
+}
+
+function runLength(source: string, start: number, character: string): number {
+  let length = 0;
+  while (start + length < source.length && source[start + length] === character) {
+    length += 1;
+  }
+  return length;
+}
+
+function findRun(
+  source: string,
+  from: number,
+  character: string,
+  length: number,
+): number {
+  let index = from;
+  while (index < source.length) {
+    if (source[index] === character) {
+      const run = runLength(source, index, character);
+      if (run === length) {
+        return index;
+      }
+      index += run;
+    } else {
+      index += 1;
+    }
+  }
+  return -1;
+}
+
+function parseInlineLink(
+  source: string,
+  start: number,
+): { label: string; end: number } | null {
+  let depth = 0;
+  let index = start;
+  while (index < source.length) {
+    const character = source[index];
+    if (character === "\\") {
+      index += 2;
+      continue;
+    }
+    if (character === "[") {
+      depth += 1;
+    } else if (character === "]") {
+      depth -= 1;
+      if (depth === 0) {
+        break;
+      }
+    }
+    index += 1;
+  }
+  if (index >= source.length || source[index + 1] !== "(") {
+    return null;
+  }
+  const label = source.slice(start + 1, index);
+  let parens = 1;
+  let end = index + 2;
+  while (end < source.length) {
+    const character = source[end];
+    if (character === "\\") {
+      end += 2;
+      continue;
+    }
+    if (character === "(") {
+      parens += 1;
+    } else if (character === ")") {
+      parens -= 1;
+      if (parens === 0) {
+        return { label, end: end + 1 };
+      }
+    }
+    end += 1;
+  }
+  return null;
+}
+
+function isWhitespace(character: string): boolean {
+  return /\s/u.test(character);
+}
+
+function isAsciiPunctuation(character: string | null | undefined): boolean {
+  if (!character) {
+    return false;
+  }
+  const code = character.charCodeAt(0);
+  return (
+    (code >= 0x21 && code <= 0x2f) ||
+    (code >= 0x3a && code <= 0x40) ||
+    (code >= 0x5b && code <= 0x60) ||
+    (code >= 0x7b && code <= 0x7e)
+  );
+}
+
 export function headingSlugs(markdown: string): Set<string> {
   const slug = createHeadingSlugger();
   const slugs = new Set<string>();
@@ -73,13 +273,13 @@ function headingTexts(markdown: string): string[] {
     }
     const atx = atxHeading(line);
     if (atx !== null) {
-      headings.push(atx);
+      headings.push(headingText(atx));
       paragraph = [];
       continue;
     }
     if (isSetextUnderline(line)) {
       if (paragraph.length > 0) {
-        headings.push(paragraph.join(" "));
+        headings.push(headingText(paragraph.join(" ")));
         paragraph = [];
       }
       continue;

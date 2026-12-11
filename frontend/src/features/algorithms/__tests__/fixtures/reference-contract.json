@@ -60,6 +60,36 @@
       "name": "four leading spaces are an indented code block",
       "markdown": "    # Not A Heading\n\n# Real Heading\n",
       "slugs": ["real-heading"]
+    },
+    {
+      "name": "an inline link keeps its label",
+      "markdown": "## [Notes](https://example.com)\n",
+      "slugs": ["notes"]
+    },
+    {
+      "name": "an inline image keeps its alt text",
+      "markdown": "## ![Diagram](diagram.png)\n",
+      "slugs": ["diagram"]
+    },
+    {
+      "name": "an inline code span keeps its content",
+      "markdown": "## `foo_bar()` setup\n",
+      "slugs": ["foo_bar-setup"]
+    },
+    {
+      "name": "emphasis markers are stripped",
+      "markdown": "## **Bold** and *italic*\n",
+      "slugs": ["bold-and-italic"]
+    },
+    {
+      "name": "raw HTML is literal text because the reader disables HTML",
+      "markdown": "## <b>Notes</b>\n",
+      "slugs": ["bnotesb"]
+    },
+    {
+      "name": "an empty heading does not consume a duplicate suffix",
+      "markdown": "##\n\n## Notes\n\n## Notes\n",
+      "slugs": ["notes", "notes-1"]
     }
   ],
   "theory_references": [
@@ -163,6 +193,28 @@
       "linked": false,
       "state": "unsafe",
       "reads": []
+    },
+    {
+      "name": "an inline-link heading anchor resolves like the rendered id",
+      "reference": "theory/notes.md#notes",
+      "project_files": ["theory/notes.md"],
+      "contents": {
+        "theory/notes.md": "## [Notes](https://example.com)\n"
+      },
+      "linked": true,
+      "state": "resolved",
+      "reads": ["theory/notes.md"]
+    },
+    {
+      "name": "an empty heading has no anchor and no section fallback",
+      "reference": "theory/notes.md#section-2",
+      "project_files": ["theory/notes.md"],
+      "contents": {
+        "theory/notes.md": "##\n\n## Notes\n"
+      },
+      "linked": false,
+      "state": "missing-anchor",
+      "reads": ["theory/notes.md"]
     }
   ],
   "validation_references": [
@@ -245,6 +297,17 @@
       "linked": false,
       "state": "unsafe",
       "reads": []
+    },
+    {
+      "name": "a name with leading whitespace is used verbatim and misses",
+      "reference": "code/tests/test_model.py:: test_present",
+      "project_files": ["code/tests/test_model.py"],
+      "contents": {
+        "code/tests/test_model.py": "def test_present():\n    pass\n"
+      },
+      "linked": false,
+      "state": "missing-test",
+      "reads": ["code/tests/test_model.py"]
     }
   ]
 }

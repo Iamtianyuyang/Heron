@@ -137,6 +137,7 @@ function seedReferenceContract() {
       "",
       "    Theory: papers/paper.pdf",
       "    Theory: theory/notes.md#notes-1",
+      "    Theory: theory/notes.md#linked-notes",
       "    Theory: theory\\notes.md",
       "    Validation: code/tests/test_model.py::test_present",
       "    Validation: code/tests/test_model.py::test_alias",
@@ -151,7 +152,7 @@ function seedReferenceContract() {
   );
   writeFileSync(
     path.join(project, "theory", "notes.md"),
-    "# Notes title\n\n## Notes\n\n## Notes ##\n\nTime Stepping\n-------------\n",
+    "# Notes title\n\n##\n\n## [Linked Notes](https://example.com)\n\n## Notes\n\n## Notes ##\n\nTime Stepping\n-------------\n",
   );
   // The algorithm view only checks that this file exists; it must never be
   // read as text.
