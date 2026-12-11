@@ -6,6 +6,9 @@ import type {
   Token,
 } from "markdown-it";
 import katex from "katex";
+import { createHeadingSlugger, slugifyHeading } from "./headingSlugs";
+
+export { slugifyHeading };
 
 export interface DocHeading {
   level: number;
@@ -112,18 +115,6 @@ function renderMath(
     const message = error instanceof Error ? error.message : String(error);
     return `<span class="katex-error" title="${escapeAttribute(message)}">${escapeHtml(content)}</span>`;
   }
-}
-
-export function slugifyHeading(text: string): string {
-  let slug = "";
-  for (const character of text.trim().toLowerCase()) {
-    if (/[\p{L}\p{N}\p{M}_-]/u.test(character)) {
-      slug += character;
-    } else if (/\s/u.test(character)) {
-      slug += "-";
-    }
-  }
-  return slug;
 }
 
 export function normalizeProjectPath(path: string): string | null {
@@ -351,17 +342,15 @@ function inlineText(token: Token | undefined): string {
 
 function collectHeadings(state: StateCore): void {
   const env = state.env as unknown as DocEnv;
-  const used = new Map<string, number>();
+  const slug = createHeadingSlugger();
   for (let index = 0; index < state.tokens.length; index += 1) {
     const token = state.tokens[index];
     if (token.type !== "heading_open") {
       continue;
     }
     const text = inlineText(state.tokens[index + 1]);
-    const base = slugifyHeading(text) || `section-${env.headings.length + 1}`;
-    const count = used.get(base) ?? 0;
-    used.set(base, count + 1);
-    const id = count === 0 ? base : `${base}-${count}`;
+    const base = slugifyHeading(text);
+    const id = base ? slug(text) : `section-${env.headings.length + 1}`;
     token.attrSet("id", id);
     env.headings.push({
       level: Number(token.tag.slice(1)),

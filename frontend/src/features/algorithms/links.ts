@@ -1,5 +1,7 @@
+import { extensionOf } from "../../lib/files";
 import { headingSlugs, markdownTitle, slugify } from "./markdown";
 import type { TheoryReference, ValidationReference } from "./model";
+import { functionDefinitionLine } from "./python";
 
 export interface FileReadResult {
   ok: boolean;
@@ -7,25 +9,40 @@ export interface FileReadResult {
   error: string | null;
 }
 
-export type ProjectFileReader = (path: string) => Promise<FileReadResult>;
+/**
+ * A project-relative file source. `exists` answers from the project tree so a
+ * PDF theory document, and a path the tree does not list, never becomes a text
+ * read.
+ */
+export interface ProjectFileReader {
+  read(path: string): Promise<FileReadResult>;
+  exists(path: string): boolean;
+}
 
 export function normalizeProjectPath(value: string): string | null {
-  const unified = value.replace(/\\/g, "/").trim();
+  // Docstring references use `/` separators only. A backslash is rejected
+  // rather than normalized so both the plugin indexer and this view agree.
+  const trimmed = value.trim();
   if (
-    unified === "" ||
-    unified.startsWith("/") ||
-    /^[A-Za-z]:/.test(unified) ||
-    unified.includes("\0")
+    trimmed.includes("\\") ||
+    trimmed === "" ||
+    trimmed.startsWith("/") ||
+    /^[A-Za-z]:/.test(trimmed) ||
+    trimmed.includes("\0")
   ) {
     return null;
   }
-  const segments = unified
+  const segments = trimmed
     .split("/")
     .filter((segment) => segment !== "" && segment !== ".");
   if (segments.some((segment) => segment === "..")) {
     return null;
   }
   return segments.length > 0 ? segments.join("/") : null;
+}
+
+function isPdfPath(path: string): boolean {
+  return extensionOf(path) === "pdf";
 }
 
 function splitOnce(
@@ -44,7 +61,7 @@ function splitOnce(
 
 export async function resolveTheoryReference(
   reference: string,
-  read: ProjectFileReader,
+  reader: ProjectFileReader,
 ): Promise<TheoryReference> {
   const trimmed = reference.trim();
   const split = splitOnce(trimmed, "#");
@@ -61,7 +78,29 @@ export async function resolveTheoryReference(
       title: null,
     };
   }
-  const result = await read(path);
+  if (isPdfPath(path)) {
+    // A PDF theory document is linked by existence only: it is never decoded
+    // as text, and an anchor is not checked.
+    if (!reader.exists(path)) {
+      return {
+        reference: trimmed,
+        path,
+        anchor,
+        state: "missing-file",
+        detail: `未找到理论文档 ${path}`,
+        title: null,
+      };
+    }
+    return {
+      reference: trimmed,
+      path,
+      anchor,
+      state: "resolved",
+      detail: null,
+      title: null,
+    };
+  }
+  const result = await reader.read(path);
   if (!result.ok) {
     return {
       reference: trimmed,
@@ -96,22 +135,9 @@ export async function resolveTheoryReference(
   };
 }
 
-function functionLine(source: string, name: string): number | null {
-  const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const pattern = new RegExp(
-    `^[\\t ]*(?:async[\\t ]+)?def[\\t ]+${escaped}[\\t ]*\\(`,
-    "m",
-  );
-  const match = pattern.exec(source);
-  if (!match) {
-    return null;
-  }
-  return source.slice(0, match.index).split("\n").length;
-}
-
 export async function resolveValidationReference(
   reference: string,
-  read: ProjectFileReader,
+  reader: ProjectFileReader,
 ): Promise<ValidationReference> {
   const trimmed = reference.trim();
   const split = splitOnce(trimmed, "::");
@@ -128,7 +154,7 @@ export async function resolveValidationReference(
       line: null,
     };
   }
-  const result = await read(path);
+  const result = await reader.read(path);
   if (!result.ok) {
     return {
       reference: trimmed,
@@ -140,7 +166,7 @@ export async function resolveValidationReference(
     };
   }
   if (test !== null) {
-    const line = functionLine(result.text, test);
+    const line = functionDefinitionLine(result.text, test);
     if (line === null) {
       return {
         reference: trimmed,

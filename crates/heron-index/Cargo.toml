@@ -11,6 +11,7 @@ tree-sitter-cpp = "0.23"
 heron-domain = { path = "../heron-domain" }
 
 [dev-dependencies]
+serde_json.workspace = true
 tempfile = "3"
 
 # O_NONBLOCK prevents a swapped-in FIFO from blocking the reader. The crate is

@@ -1,4 +1,5 @@
 use std::collections::{HashMap, HashSet};
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -230,6 +231,18 @@ impl<'a> IndexState<'a> {
             .map(|text| Arc::new(heading_slugs(&text)));
         self.theory_cache.insert(canonical, result.clone());
         result
+    }
+
+    /// A PDF theory document is linked by existence only: it is never decoded
+    /// as text and its anchor, if any, is not checked.
+    fn theory_pdf(&mut self, path: &str) -> Result<(), String> {
+        let canonical = self.confine(path, "theory file")?;
+        let metadata =
+            fs::metadata(&canonical).map_err(|_| format!("theory file `{path}` not found"))?;
+        if !metadata.is_file() {
+            return Err(format!("theory file `{path}` is not a regular file"));
+        }
+        Ok(())
     }
 
     fn validation_functions(&mut self, path: &str) -> Result<Arc<HashSet<String>>, ReferenceError> {
@@ -467,14 +480,29 @@ fn split_references(value: &str) -> Vec<String> {
         .collect()
 }
 
+/// Docstring references use `/` separators only. `Path` on Windows treats a
+/// backslash as a separator, so the explicit check keeps both platforms equal.
+fn is_safe_reference_path(path: &str) -> bool {
+    !path.contains('\\') && heron_domain::is_safe_relative(path)
+}
+
+fn is_pdf_reference(path: &str) -> bool {
+    path.to_ascii_lowercase().ends_with(".pdf")
+}
+
 fn resolve_theory(state: &mut IndexState<'_>, reference: String) -> Result<TheoryLink, String> {
     let (path, anchor) = match reference.split_once('#') {
         Some((path, anchor)) if !anchor.is_empty() => (path.to_string(), Some(anchor.to_string())),
         Some((path, _)) => (path.to_string(), None),
         None => (reference.clone(), None),
     };
-    let status = if !heron_domain::is_safe_relative(&path) {
+    let status = if !is_safe_reference_path(&path) {
         LinkStatus::Unlinked("theory path must be safe and relative".to_string())
+    } else if is_pdf_reference(&path) {
+        match state.theory_pdf(&path) {
+            Ok(()) => LinkStatus::Linked,
+            Err(reason) => LinkStatus::Unlinked(reason),
+        }
     } else {
         match state.theory_slugs(&path) {
             Err(ReferenceError::Unlinked(reason)) => LinkStatus::Unlinked(reason),
@@ -510,7 +538,7 @@ fn resolve_validation(
         Some((path, _)) => (path.to_string(), None),
         None => (reference.clone(), None),
     };
-    let status = if !heron_domain::is_safe_relative(&path) {
+    let status = if !is_safe_reference_path(&path) {
         LinkStatus::Unlinked("test path must be safe and relative".to_string())
     } else {
         match state.validation_functions(&path) {
@@ -1386,5 +1414,93 @@ mod tests {
             .collect();
         paths.sort_unstable();
         assert_eq!(paths, vec!["name%25FE.py", "name%FE.py", "name%FF.py"]);
+    }
+
+    fn contract_fixture() -> serde_json::Value {
+        serde_json::from_str(crate::slug::CONTRACT_FIXTURE).unwrap()
+    }
+
+    fn contents_of<'a>(case: &'a serde_json::Value, path: &str) -> Option<&'a str> {
+        case["contents"].get(path).and_then(|value| value.as_str())
+    }
+
+    fn write_contract_file(root: &Path, path: &str, contents: Option<&str>) {
+        if let Some(contents) = contents {
+            write(root, path, contents);
+            return;
+        }
+        if path.to_ascii_lowercase().ends_with(".pdf") {
+            // Invalid UTF-8 proves a PDF is never decoded as text: a reader
+            // that opened it would report it as unreadable.
+            let full = root.join(path);
+            fs::create_dir_all(full.parent().unwrap()).unwrap();
+            fs::write(full, b"%PDF-1.4\n\xFF\xFE\x00").unwrap();
+            return;
+        }
+        write(root, path, "# Heading\n");
+    }
+
+    fn assert_contract_case_links(case: &serde_json::Value, reference: &str, theory: bool) {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        for file in case["project_files"].as_array().unwrap() {
+            let file = file.as_str().unwrap();
+            write_contract_file(root, file, contents_of(case, file));
+        }
+        let label = if theory { "Theory" } else { "Validation" };
+        write(
+            root,
+            "mod.py",
+            &format!("def f():\n    \"\"\"Doc.\n\n    {label}: {reference}\n    \"\"\"\n"),
+        );
+        let run = index_plugin_with(root, Limits::default()).unwrap();
+        assert_eq!(
+            run.result.symbols.len(),
+            1,
+            "fixture `{}`",
+            case["name"].as_str().unwrap()
+        );
+        let linked = if theory {
+            matches!(run.result.symbols[0].theory[0].status, LinkStatus::Linked)
+        } else {
+            matches!(
+                run.result.symbols[0].validation[0].status,
+                LinkStatus::Linked
+            )
+        };
+        assert_eq!(
+            linked,
+            case["linked"].as_bool().unwrap(),
+            "fixture `{}`",
+            case["name"].as_str().unwrap()
+        );
+        if let Some(reads) = case["reads"].as_array() {
+            assert_eq!(
+                run.reference_reads,
+                reads.len(),
+                "fixture `{}` reference reads",
+                case["name"].as_str().unwrap()
+            );
+        }
+    }
+
+    #[test]
+    fn theory_references_match_the_shared_contract_fixtures() {
+        let fixture = contract_fixture();
+        let cases = fixture["theory_references"].as_array().unwrap();
+        assert!(!cases.is_empty());
+        for case in cases {
+            assert_contract_case_links(case, case["reference"].as_str().unwrap(), true);
+        }
+    }
+
+    #[test]
+    fn validation_references_match_the_shared_contract_fixtures() {
+        let fixture = contract_fixture();
+        let cases = fixture["validation_references"].as_array().unwrap();
+        assert!(!cases.is_empty());
+        for case in cases {
+            assert_contract_case_links(case, case["reference"].as_str().unwrap(), false);
+        }
     }
 }

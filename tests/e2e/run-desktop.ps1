@@ -65,6 +65,9 @@ if ($Scenario -like "*close-cleanup-timeout*") {
   $env:HERON_SEED_SCENARIO = "close-active-run"
   $env:HERON_PYTHON = Resolve-Python
 }
+if ($Scenario -like "*reference-contract*") {
+  $env:HERON_SEED_SCENARIO = "reference-contract"
+}
 $LogDir = node tests/e2e/seed.mjs
 if ($LASTEXITCODE -ne 0 -or -not $LogDir) { throw "Seeding failed." }
 $Stdout = Join-Path $LogDir "e2e-app.log"
