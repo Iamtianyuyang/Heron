@@ -1461,7 +1461,7 @@ test("truncation notice resets when a later run or project starts", async () => 
   const adapter = fakeAdapter({
     listRuns: async () => [run("succeeded", "B")],
     startRun: ({ onEvent }) => { emit = onEvent; return start.promise; },
-    getRun: async () => run("succeeded", "A"),
+    getRun: async () => run("running", "A"),
     getEvents: async () => [],
   });
   const api = useExperiments(workspace, adapter, { pollIntervalMs: 5 });
@@ -1476,8 +1476,7 @@ test("truncation notice resets when a later run or project starts", async () => 
   for (let seq = 0; seq < 300; seq += 1) {
     emit?.({ seq, ts: 1000 + seq, type: "message", progress: null, message: `${seq}:${message}` });
   }
-  await settle();
-  assert.equal(api.state.eventsTruncated, true);
+  await waitFor(() => api.state.eventsTruncated === true);
   assert.ok(api.state.eventsDropped > 0);
   // Selecting another run resets the notice.
   await api.selectRun(run("succeeded", "B"));
