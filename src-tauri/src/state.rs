@@ -3661,14 +3661,28 @@ mod python_setting_tests {
         );
     }
 
+    fn write_interpreter(path: &Path) {
+        fs::write(
+            path,
+            "#!/bin/sh
+",
+        )
+        .unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+        }
+    }
+
     #[test]
     fn python_setting_precedence_clearing_and_stale_paths() {
         let temp = tempfile::tempdir().unwrap();
         let data = temp.path().join("data");
         let captured = temp.path().join("captured.exe");
         let stored = temp.path().join("stored.exe");
-        fs::write(&captured, "x").unwrap();
-        fs::write(&stored, "x").unwrap();
+        write_interpreter(&captured);
+        write_interpreter(&stored);
         let state =
             AppState::new(data.clone(), data.join("plugins"), Some(captured.clone())).unwrap();
         let initial = state.python_setting();
@@ -3696,16 +3710,13 @@ mod python_setting_tests {
             .set_python(Some(temp.path().join("missing.exe").display().to_string()))
             .is_err());
         let roundtrip = temp.path().join("roundtrip.exe");
-        fs::write(&roundtrip, "x").unwrap();
+        write_interpreter(&roundtrip);
+        let other = temp.path().join("other.exe");
+        write_interpreter(&other);
         state
             .set_python(Some(roundtrip.display().to_string()))
             .unwrap();
-        let reloaded = AppState::new(
-            data.clone(),
-            data.join("plugins"),
-            Some(temp.path().join("other.exe")),
-        )
-        .unwrap();
+        let reloaded = AppState::new(data.clone(), data.join("plugins"), Some(other)).unwrap();
         assert_eq!(
             reloaded.python_setting().path.as_deref(),
             Some(roundtrip.as_path())
