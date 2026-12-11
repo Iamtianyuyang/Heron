@@ -10,6 +10,7 @@ export interface ExperimentFeedCursor {
   stderr: number;
   seen: Set<number>;
   eventsEpoch: number;
+  feedDropped: number;
   status: FeedStatus;
   finished: boolean;
 }
@@ -21,6 +22,7 @@ export function createExperimentFeedCursor(): ExperimentFeedCursor {
     stderr: 0,
     seen: new Set(),
     eventsEpoch: 0,
+    feedDropped: 0,
     status: "idle",
     finished: false,
   };
@@ -129,6 +131,18 @@ export function applyExperimentFeed(
   }
 
   const stamp = feed.updatedAt ?? Date.now();
+  if (feed.eventsDropped > cursor.feedDropped) {
+    const dropped = feed.eventsDropped - cursor.feedDropped;
+    cursor.feedDropped = feed.eventsDropped;
+    store.append({
+      level: "warn",
+      source: `${EVENT_LOG_SOURCE_PREFIX}截断`,
+      text: `实时事件超过上限，已省略较早的 ${dropped} 条；完整记录以存储事件为准。`,
+      time: stamp,
+    });
+  } else if (feed.eventsDropped < cursor.feedDropped) {
+    cursor.feedDropped = feed.eventsDropped;
+  }
   for (const event of feed.events) {
     if (cursor.seen.has(event.seq)) {
       continue;

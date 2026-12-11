@@ -185,6 +185,24 @@ export function useExperiments(
   const liveEventBuffers = new Map<string, ExperimentEvent[]>();
   const snapshotComplete = new Set<string>();
   const LIVE_EVENT_LIMIT = 256;
+  const liveTruncation = new Map<string, { dropped: number; truncated: boolean }>();
+
+  function recordDropped(runId: string, count: number): void {
+    if (count <= 0) {
+      return;
+    }
+    const entry = liveTruncation.get(runId) ?? { dropped: 0, truncated: false };
+    entry.dropped += count;
+    entry.truncated = true;
+    liveTruncation.set(runId, entry);
+    syncTruncation();
+  }
+
+  function syncTruncation(): void {
+    const entry = state.run ? liveTruncation.get(state.run.id) : undefined;
+    state.eventsDropped = entry?.dropped ?? 0;
+    state.eventsTruncated = entry?.truncated ?? false;
+  }
   let pollTimer: ReturnType<typeof setTimeout> | undefined;
   let pollFailures = 0;
   let pollError: string | null = null;
@@ -273,6 +291,7 @@ export function useExperiments(
     state.detailErrors = EMPTY_DETAIL_ERRORS();
     state.run = null;
     state.events = [];
+    liveTruncation.clear();
     state.eventsTruncated = false;
     state.eventsDropped = 0;
     state.artifacts = [];
@@ -363,6 +382,7 @@ export function useExperiments(
     state.detailLoading = false;
     state.detailErrors = EMPTY_DETAIL_ERRORS();
     state.events = [];
+    liveTruncation.clear();
     state.eventsTruncated = false;
     state.eventsDropped = 0;
     state.artifacts = [];
@@ -454,6 +474,7 @@ export function useExperiments(
     state.detailLoading = false;
     state.detailErrors = EMPTY_DETAIL_ERRORS();
     state.events = [];
+    liveTruncation.clear();
     state.eventsTruncated = false;
     state.eventsDropped = 0;
     state.artifacts = [];
@@ -541,6 +562,7 @@ export function useExperiments(
     state.run = run;
     state.detailErrors = EMPTY_DETAIL_ERRORS();
     state.events = [];
+    liveTruncation.clear();
     state.eventsTruncated = false;
     state.eventsDropped = 0;
     state.artifacts = [];
@@ -884,8 +906,7 @@ export function useExperiments(
       if (next.length > LIVE_EVENT_LIMIT) {
         const dropped = next.length - LIVE_EVENT_LIMIT;
         next = next.slice(dropped);
-        state.eventsDropped += dropped;
-        state.eventsTruncated = true;
+        recordDropped(runId, dropped);
       }
       liveEventBuffers.set(runId, next);
     }
@@ -897,7 +918,9 @@ export function useExperiments(
         (left, right) => left.seq - right.seq,
       );
       if (state.events.length > LIVE_EVENT_LIMIT) {
+        const dropped = state.events.length - LIVE_EVENT_LIMIT;
         state.events = state.events.slice(-LIVE_EVENT_LIMIT);
+        recordDropped(runId, dropped);
       }
     }
     appendFeedEvent(event);

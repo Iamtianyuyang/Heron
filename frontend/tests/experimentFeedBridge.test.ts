@@ -389,3 +389,21 @@ test("unknown run start shows a placeholder instead of a guessed duration", () =
   store.flushNow();
   assert.equal(formatRunDuration(store.state.run!), "—");
 });
+test("the feed event list is bounded and the drawer shows a truncation entry", async () => {
+  const { experimentFeed, appendFeedEvent, resetExperimentFeed, publishFeedRun } = await import("../src/composables/experimentFeed.ts");
+  resetExperimentFeed("C:/projects/ddpm", "running", null);
+  publishFeedRun({ id: "feed-run", status: "running", validationStatus: "not_run", parametersJson: "{}", environmentJson: "{}", error: null, startedAt: 1000 } as never);
+  for (let seq = 0; seq < 300; seq += 1) {
+    appendFeedEvent({ seq, ts: 1000 + seq, type: "message", progress: null, message: "event " + seq });
+  }
+  assert.equal(experimentFeed.events.length, 256);
+  assert.equal(experimentFeed.eventsTruncated, true);
+  assert.equal(experimentFeed.eventsDropped, 44);
+  const store = makeStore();
+  const cursor = createExperimentFeedCursor();
+  applyExperimentFeed(store, experimentFeed, cursor);
+  store.flushNow();
+  const truncation = store.state.logs.find((entry) => entry.source.includes("截断"));
+  assert.ok(truncation, "no visible truncation entry");
+  assert.match(truncation.text, /44/);
+});
