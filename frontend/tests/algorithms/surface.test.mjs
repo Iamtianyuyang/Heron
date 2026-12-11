@@ -59,6 +59,7 @@ function emptyIndex(overrides = {}) {
     unregistered: [],
     unregisteredTotal: 0,
     truncatedFiles: 0,
+    notices: [],
     counts: {
       modules: 0,
       linked: 0,
@@ -162,6 +163,18 @@ test("lists unregistered files without presenting them as modules", async () => 
   assert.match(html, /未登记文件 1/);
   assert.match(html, /code\/README\.md/);
   assert.match(html, /尚未登记为算法模块/);
+});
+
+test("reports the reference cap once", async () => {
+  const index = emptyIndex({
+    notices: ["共 9968 条引用超出索引上限，已忽略（每个接口最多 32 条，每个模块最多 32 条）。"],
+  });
+  const html = await render(
+    { loading: false, error: null, index },
+    null,
+  );
+  assert.match(html, /9968 条引用超出索引上限/);
+  assert.equal(html.match(/超出索引上限/g)?.length, 1);
 });
 
 test("escapes untrusted docstrings", async () => {

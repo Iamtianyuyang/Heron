@@ -338,7 +338,7 @@ onBeforeUnmount(() => {
   <section
     ref="rootEl"
     class="output-panel"
-    :class="{ 'is-open': !state.collapsed }"
+    :class="{ 'is-open': !state.collapsed, 'is-empty': state.collapsed && !state.run }"
     :style="panelStyle"
     aria-label="实验输出"
   >
@@ -708,7 +708,7 @@ onBeforeUnmount(() => {
 .out-chevron {
   flex: none;
   color: var(--muted);
-  transition: transform 140ms ease-out;
+  transition: transform var(--motion-hover, 160ms) var(--ease-out, ease);
 }
 
 .out-chevron.is-open {

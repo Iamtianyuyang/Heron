@@ -18,3 +18,4 @@ pub struct IndexResult<T> {
 pub use c_family::{index_c_family, CSymbol};
 pub use slug::{heading_slugs, slugify};
 pub use symbols::{index_plugin, LinkStatus, Symbol, TheoryLink, ValidationLink};
+pub use walk::{plugin_signature, PluginSignature};

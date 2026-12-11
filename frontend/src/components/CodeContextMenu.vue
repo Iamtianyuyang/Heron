@@ -4,7 +4,7 @@ import ContextMenu, { type ContextMenuState } from "./ContextMenu.vue";
 import { AgentSessionKey } from "../composables/useAgentSession";
 import { WorkspaceKey } from "../composables/useWorkspace";
 import { BridgeKey } from "../lib/bridge";
-import { buildCodeExplainRequest } from "../lib/agentDrafts";
+import { buildCodeExplainRequest, type CodeAiIntent } from "../lib/agentDrafts";
 import { errorMessage } from "../lib/errors";
 import { LINK_ROLES } from "../lib/linkRoles";
 import { codeAnchorFromSelection, normalizeCodeSelection, resolveCodeRange } from "../lib/codeAnchors";
@@ -68,17 +68,37 @@ function open(position: { x: number; y: number }) {
   const items = [
     { id: "copy", label: "复制代码", select: () => copySelection(false) },
     { id: "copy-location", label: "复制代码与位置", select: () => copySelection(true) },
+    { kind: "separator" as const, id: "associations" },
     ...(firstLink.value ? [
-      { kind: "separator" as const, id: "existing" },
       { id: "focus", label: "定位对应理论", select: () => focusRegion(firstLink.value!.regionId) },
       { id: "edit", label: "编辑关联", select: editSelectedLink },
+      { id: "unlink", label: "解除关联", danger: true, select: removeSelectedLink },
     ] : []),
-    { kind: "separator" as const, id: "actions" },
     { id: "search", label: "关联理论 / 检索候选", select: () => { candidatesOpen.value = true; } },
     ...(agent ? [
-      { id: "explain", label: "AI 解读与理论对照", select: askAgent },
+      { kind: "separator" as const, id: "ai" },
+      {
+        id: "ai-actions",
+        label: "AI 解读",
+        title: "只发送当前代码选区、位置和已有关联",
+        children: [
+          { id: "ai-explain", label: "解释代码", select: () => askAgent("explain") },
+          { id: "ai-formula", label: "还原数学公式", select: () => askAgent("formula") },
+          { id: "ai-algorithm", label: "分析算法流程", select: () => askAgent("algorithm") },
+          { id: "ai-complexity", label: "时间与空间复杂度", select: () => askAgent("complexity") },
+          { id: "ai-consistency", label: "检查理论与实现是否一致", select: () => askAgent("consistency") },
+        ],
+      },
       { id: "handoff", label: "发送至 Agent", select: handoff },
     ] : []),
+    { kind: "separator" as const, id: "extension" },
+    {
+      id: "note",
+      label: firstLink.value?.note.trim() ? "编辑笔记" : "添加笔记",
+      title: "复用关联说明保存这段代码的笔记",
+      disabledReason: firstLink.value ? undefined : "该代码选区还没有关联理论；先建立关联再添加笔记",
+      select: editSelectedLink,
+    },
   ];
   menu.value = { anchor: position, items, ariaLabel: "代码选区操作", returnFocus: document.activeElement instanceof HTMLElement ? document.activeElement : null };
 }
@@ -126,6 +146,15 @@ function editSelectedLink() {
   role.value = link.role;
   note.value = link.note;
   deleteArmed.value = false;
+}
+
+/** Opens the editor with the destructive action armed, so deletion stays deliberate. */
+function removeSelectedLink() {
+  const link = firstLink.value;
+  if (!link) return;
+  editSelectedLink();
+  deleteArmed.value = true;
+  notice.value = "再次点击“确认解除关联”以删除；此操作可撤销。";
 }
 
 // Edits and removals target stable link IDs, not the active file; the snapshot baseHash guards a file
@@ -269,7 +298,7 @@ async function createLink(region: TheoryRegion) {
   void saveFile({ ...current.view.file, links: [...current.view.file.links, link] }, "save", "candidates").then(ok => { if (ok) candidatesOpen.value = false; });
 }
 
-function comparisonPrompt(): string | null {
+function comparisonPrompt(intent: CodeAiIntent = "explain"): string | null {
   const current = snapshot.value;
   if (!current) return null;
   return buildCodeExplainRequest({
@@ -278,11 +307,12 @@ function comparisonPrompt(): string | null {
       const region = regions.value.find(item => item.id === link.regionId);
       return { path: region?.theory.path ?? link.theory.path, quote: region?.theory.start.text ?? link.theory.quote.text, label: region?.label ?? "未命名理论" };
     }),
+    intent,
   });
 }
 
-async function askAgent() {
-  const prompt = comparisonPrompt();
+async function askAgent(intent: CodeAiIntent = "explain") {
+  const prompt = comparisonPrompt(intent);
   if (!agent || !prompt) return;
   if (!agent.configured.value) { agent.openSettings(); notice.value = "请先配置本地 Agent。"; return; }
   if (agent.state.running) { notice.value = "Agent 正在处理上一项请求。"; return; }

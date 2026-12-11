@@ -34,6 +34,10 @@ watch(filtered, (rows) => {
 });
 
 function onInputKeydown(event: KeyboardEvent) {
+  // A Chinese IME uses Enter to commit its candidate list; it must not pick a row.
+  if (event.isComposing || event.keyCode === 229) {
+    return;
+  }
   if (event.key === "ArrowDown" || event.key === "ArrowUp") {
     event.preventDefault();
     const step = event.key === "ArrowDown" ? 1 : -1;
@@ -157,8 +161,10 @@ onBeforeUnmount(() => {
 .region-pick-header h2 {
   flex: 1;
   margin: 0;
-  font-size: 14px;
+  color: var(--muted);
+  font-size: 12px;
   font-weight: 600;
+  letter-spacing: 0.02em;
 }
 
 .region-pick-count {

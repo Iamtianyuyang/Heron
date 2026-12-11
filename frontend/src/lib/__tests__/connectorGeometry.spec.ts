@@ -26,11 +26,11 @@ function rect(
   };
 }
 
-function link(id: string, regionId = "region-1"): ConnectorLink {
+function link(id: string, regionId = "region-1", tone = 2): ConnectorLink {
   return {
     id,
     regionId,
-    tone: 2,
+    tone,
     codePath: "code/ddpm.py",
     start: 10,
     end: 12,
@@ -177,7 +177,7 @@ describe("planConnectors", () => {
     );
     expect(plan.paths).toEqual([]);
     expect(plan.theoryHints).toEqual([
-      { side: "above", tone: 2, regionIds: ["region-1"], linkIds: [] },
+      { side: "above", tones: [2], regionIds: ["region-1"], linkIds: [] },
     ]);
     expect(plan.codeHints).toEqual([]);
   });
@@ -195,7 +195,7 @@ describe("planConnectors", () => {
     expect(plan.paths).toEqual([]);
     expect(plan.theoryHints).toEqual([]);
     expect(plan.codeHints).toEqual([
-      { side: "below", tone: 2, regionIds: [], linkIds: ["link-a"] },
+      { side: "below", tones: [2], regionIds: [], linkIds: ["link-a"] },
     ]);
   });
 
@@ -211,8 +211,32 @@ describe("planConnectors", () => {
       240,
     );
     expect(plan.codeHints).toEqual([
-      { side: "above", tone: 2, regionIds: [], linkIds: ["link-a", "link-b"] },
+      { side: "above", tones: [2], regionIds: [], linkIds: ["link-a", "link-b"] },
     ]);
+  });
+
+  it("keeps a mixed edge hint's tone set independent of link order", () => {
+    const regionAnchors = new Map([["region-1", visible(180, 100)]]);
+    const codeAnchors = new Map([
+      ["link-a", { ...visible(260, 8), visible: false, side: "above" as const }],
+      ["link-b", { ...visible(260, 8), visible: false, side: "above" as const }],
+    ]);
+    const forward = planConnectors(
+      [link("link-a"), link("link-b", "region-1", 5)],
+      regionAnchors,
+      codeAnchors,
+      200,
+      240,
+    );
+    const reverse = planConnectors(
+      [link("link-b", "region-1", 5), link("link-a")],
+      regionAnchors,
+      codeAnchors,
+      200,
+      240,
+    );
+    expect(forward.codeHints[0].tones).toEqual([2, 5]);
+    expect(reverse.codeHints[0].tones).toEqual([2, 5]);
   });
 
   it("reports links without measurable anchors", () => {

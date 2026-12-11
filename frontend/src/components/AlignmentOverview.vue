@@ -468,8 +468,10 @@ onBeforeUnmount(() => {
 
 .overview-header h2 {
   margin: 0;
-  font-size: 14px;
+  color: var(--muted);
+  font-size: 12px;
   font-weight: 600;
+  letter-spacing: 0.02em;
 }
 
 .overview-totals {

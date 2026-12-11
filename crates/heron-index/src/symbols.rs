@@ -3,15 +3,12 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use heron_domain::paths::relative_path;
 use tree_sitter::{Node, Parser, Tree};
 
 use crate::slug::{heading_slugs, slugify};
-use crate::walk::{
-    collect_files, limit_label, read_bounded_path, relative_path, BoundedReadError, Limits,
-};
+use crate::walk::{collect_files, limit_label, read_bounded_path, BoundedReadError, Limits};
 use crate::{IndexDiagnostic, IndexResult};
-
-const EXCLUDED_DIRS: [&str; 3] = ["tests", "__pycache__", ".git"];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LinkStatus {
@@ -60,12 +57,12 @@ struct IndexRun {
 fn index_plugin_with(root: &Path, limits: Limits) -> Result<IndexRun, String> {
     let root = root
         .canonicalize()
-        .map_err(|error| format!("cannot resolve plugin root `{}`: {error}", root.display()))?;
+        .map_err(|error| format!("cannot resolve the plugin root: {error}"))?;
     let mut diagnostics = Vec::new();
     let files = collect_files(
         &root,
         &limits,
-        &EXCLUDED_DIRS,
+        &heron_domain::is_index_excluded_dir,
         &is_python_source,
         &mut diagnostics,
     )?;
@@ -93,8 +90,7 @@ fn index_plugin_with(root: &Path, limits: Limits) -> Result<IndexRun, String> {
         state.total_source_bytes += bytes.len() as u64;
         if state.total_source_bytes > limits.max_total_source_bytes {
             return Err(format!(
-                "plugin `{}` exceeds the {} total source limit",
-                root.display(),
+                "plugin exceeds the {} total source limit",
                 limit_label(limits.max_total_source_bytes)
             ));
         }
@@ -641,6 +637,93 @@ mod tests {
     }
 
     #[test]
+    fn excludes_a_tests_directory_in_any_case() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        write(root, "mod.py", "def f():\n    pass\n");
+        write(root, "Tests/test_mod.py", "def test_f():\n    pass\n");
+        write(root, "TESTS/other.py", "def test_other():\n    pass\n");
+        let result = index_plugin(root).unwrap();
+        assert_eq!(result.symbols.len(), 1);
+        assert_eq!(result.symbols[0].qualified_name, "f");
+    }
+
+    #[test]
+    fn excludes_runtime_directories_the_revision_hash_ignores() {
+        // A plugin developed in place holds a virtual environment and maybe
+        // installed JS packages. Walking them would exceed the discovered-file
+        // bound and index files the revision hash never sees.
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        write(root, "mod.py", "def f():\n    pass\n");
+        for index in 0..4 {
+            write(
+                root,
+                &format!(".venv/lib/site-packages/mod{index}.py"),
+                "def hidden():\n    pass\n",
+            );
+            write(
+                root,
+                &format!("node_modules/pkg/mod{index}.py"),
+                "def hidden():\n    pass\n",
+            );
+        }
+        let limits = Limits {
+            max_discovered_files: 2,
+            ..Limits::default()
+        };
+        let run = index_plugin_with(root, limits).expect("runtime directories must not be walked");
+        assert_eq!(run.result.symbols.len(), 1);
+        assert_eq!(run.result.symbols[0].qualified_name, "f");
+        assert!(
+            run.result.diagnostics.is_empty(),
+            "{:?}",
+            run.result.diagnostics
+        );
+    }
+
+    #[test]
+    fn errors_do_not_include_absolute_plugin_paths() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        write(root, "one.py", "def one():\n    pass\n");
+        write(root, "two.py", "def two():\n    pass\n");
+        let limits = Limits {
+            max_total_source_bytes: 20,
+            ..Limits::default()
+        };
+        let error = index_plugin_with(root, limits).unwrap_err();
+        assert!(
+            error.contains("20 bytes total source limit"),
+            "unexpected error: {error}"
+        );
+        let canonical = root.canonicalize().unwrap();
+        assert!(
+            !error.contains(&canonical.display().to_string()),
+            "the error must not name the absolute plugin root: {error}"
+        );
+        assert!(
+            !error.contains(&root.display().to_string()),
+            "the error must not name the absolute plugin root: {error}"
+        );
+
+        // A per-file problem becomes a diagnostic whose path is relative.
+        let limits = Limits {
+            source_file_bytes: 4,
+            ..Limits::default()
+        };
+        let run = index_plugin_with(root, limits).unwrap();
+        assert!(
+            run.result
+                .diagnostics
+                .iter()
+                .any(|diagnostic| diagnostic.path == "one.py"),
+            "{:?}",
+            run.result.diagnostics
+        );
+    }
+
+    #[test]
     fn indexes_class_methods_and_nested_classes() {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path();
@@ -785,6 +868,14 @@ mod tests {
         assert!(
             error.contains("directory depth limit"),
             "unexpected error: {error}"
+        );
+        assert!(
+            error.contains("d0/d1/d2/d3"),
+            "the error must name the plugin-relative directory: {error}"
+        );
+        assert!(
+            !error.contains(&temp.path().canonicalize().unwrap().display().to_string()),
+            "the error must not name the absolute plugin root: {error}"
         );
     }
 

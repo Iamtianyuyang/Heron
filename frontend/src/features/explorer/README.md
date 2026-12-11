@@ -54,14 +54,16 @@ project root they were opened with.
 
 ## Algorithm tab
 
-`AlgorithmExplorer` intentionally shows an empty state. The current project API
-provides a file tree but no algorithm/module metadata, so listing `code/` files
-as algorithms would be false. The empty state reports the real number of `code/`
-files and explains that they are not registered modules.
+`AlgorithmExplorer` lists the modules of the shared algorithm index: module
+path, status, and interface count, with filtering and the typed
+`openAlgorithm` navigation. The index instance is provided by `WorkspaceView`;
+this tab and the centre 算法 surface share it.
 
-When a module catalog becomes available (for example from the algorithms
-feature work), replace the empty state with that catalog and emit a typed
-`selectModule` event. Do not infer module identity from filenames.
+The index is built lazily. Dockview mounts an inactive tab's component but
+keeps it out of the DOM, so the tab builds the index when an
+`IntersectionObserver` reports it visible for the first time; without an
+`IntersectionObserver` it builds on mount. The refresh button reloads both the
+project tree and the index.
 
 ## Verification
 

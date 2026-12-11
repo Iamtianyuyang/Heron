@@ -321,7 +321,7 @@ defineExpose({ scrollToAnchor, scrollToQuote, quoteResolves, setSelectedRegion }
   color: var(--accent);
   text-decoration: none;
   opacity: 0;
-  transition: opacity 120ms ease;
+  transition: opacity var(--motion-hover, 160ms) var(--ease-out, ease);
 }
 
 .doc-markdown :deep(:is(h1, h2, h3, h4, h5, h6):hover .doc-heading-anchor),
@@ -331,9 +331,9 @@ defineExpose({ scrollToAnchor, scrollToQuote, quoteResolves, setSelectedRegion }
 
 .doc-markdown :deep(code) {
   padding: 1px 5px;
-  border: 1px solid var(--line);
+  border: 0;
   border-radius: 4px;
-  background: var(--shell);
+  background: var(--shell-strong);
   color: var(--ink);
   font: 12.5px/1.6 var(--mono);
 }
@@ -364,11 +364,11 @@ defineExpose({ scrollToAnchor, scrollToQuote, quoteResolves, setSelectedRegion }
 }
 
 .doc-markdown :deep(blockquote) {
-  margin: 0 0 16px;
-  padding: 2px 0 2px 16px;
-  border-left: 1px solid var(--line-strong);
-  background: var(--shell);
-  color: var(--body);
+  margin: 0 0 18px;
+  padding: 4px 0 4px 16px;
+  border-left: 1px solid var(--accent-line);
+  background: transparent;
+  color: var(--muted);
 }
 
 .doc-markdown :deep(blockquote > p:last-child) {
@@ -416,14 +416,14 @@ defineExpose({ scrollToAnchor, scrollToQuote, quoteResolves, setSelectedRegion }
 
 .doc-markdown :deep(.math-block) {
   max-width: 100%;
-  margin: 18px 0 20px;
-  padding: 14px 16px;
+  margin: 22px 0 24px;
+  padding: 4px 0;
   overflow-x: auto;
   overflow-y: hidden;
-  border: 1px solid var(--line);
+  border: 0;
   border-radius: 6px;
-  background: #fbfcfc;
-  font-size: 1.02em;
+  background: transparent;
+  font-size: 1.04em;
   overscroll-behavior-x: contain;
 }
 

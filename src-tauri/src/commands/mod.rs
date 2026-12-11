@@ -737,14 +737,21 @@ pub fn close_project(state: tauri::State<'_, AppState>) -> CommandResult<()> {
     cmd(state.close_project())
 }
 
+// The tree walk enumerates project directories and can block on a wide or
+// slow folder, so it must stay off the desktop main thread.
 #[tauri::command]
 #[specta::specta]
-pub fn get_project_tree(state: tauri::State<'_, AppState>) -> CommandResult<ProjectTree> {
+pub async fn get_project_tree(state: tauri::State<'_, AppState>) -> CommandResult<ProjectTree> {
     let isolated = std::env::var("HERON_E2E_ISOLATED").as_deref() == Ok("1");
     if take_project_tree_fault(&state.data_dir, cfg!(feature = "e2e-faults"), isolated) {
         return cmd(Err("E2E injected project-tree failure".to_string()));
     }
-    cmd(project::tree(&state))
+    let root = state
+        .project_root()
+        .ok_or_else(|| CommandError::from("请先打开一个项目".to_string()))?;
+    tauri::async_runtime::spawn_blocking(move || project::tree_at(&root))
+        .await
+        .map_err(|error| CommandError::from(format!("读取项目树失败：{error}")))
 }
 
 const TREE_FAULT_MARKER: &str = "e2e-fail-get-project-tree-once";
@@ -756,22 +763,40 @@ pub(crate) fn take_project_tree_fault(data_dir: &Path, enabled: bool, isolated: 
     fs::remove_file(data_dir.join(TREE_FAULT_MARKER)).is_ok()
 }
 
+// A bounded read still touches the disk, and a large binary is base64
+// encoded after the read, so both readers run on a blocking worker rather
+// than on the desktop main thread.
 #[tauri::command]
 #[specta::specta]
-pub fn read_project_file(
+pub async fn read_project_file(
     state: tauri::State<'_, AppState>,
     relative_path: String,
 ) -> CommandResult<ProjectFile> {
-    cmd(project::read_file(&state, &relative_path))
+    let root = state
+        .project_root()
+        .ok_or_else(|| CommandError::from("请先打开一个项目".to_string()))?;
+    let result =
+        tauri::async_runtime::spawn_blocking(move || project::read_file(&root, &relative_path))
+            .await
+            .map_err(|error| CommandError::from(format!("读取项目文件失败：{error}")))?;
+    cmd(result)
 }
 
 #[tauri::command]
 #[specta::specta]
-pub fn read_project_binary_file(
+pub async fn read_project_binary_file(
     state: tauri::State<'_, AppState>,
     relative_path: String,
 ) -> CommandResult<ProjectBinaryFile> {
-    cmd(project::read_binary_file(&state, &relative_path))
+    let root = state
+        .project_root()
+        .ok_or_else(|| CommandError::from("请先打开一个项目".to_string()))?;
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        project::read_binary_file(&root, &relative_path)
+    })
+    .await
+    .map_err(|error| CommandError::from(format!("读取项目文件失败：{error}")))?;
+    cmd(result)
 }
 
 #[tauri::command]

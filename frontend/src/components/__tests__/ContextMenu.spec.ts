@@ -2,6 +2,7 @@ import { nextTick } from "vue";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { enableAutoUnmount, mount } from "@vue/test-utils";
 import ContextMenu, {
+  type ContextMenuAction,
   type ContextMenuEntry,
   type ContextMenuState,
 } from "../ContextMenu.vue";
@@ -44,8 +45,8 @@ function action(
   id: string,
   label: string,
   select: () => void | Promise<void> = vi.fn(),
-  extra: Partial<Extract<ContextMenuEntry, { kind?: "action" }>> = {},
-): ContextMenuEntry {
+  extra: Partial<ContextMenuAction> = {},
+): ContextMenuAction {
   return { id, label, select, ...extra };
 }
 
@@ -115,6 +116,25 @@ async function press(
   return event;
 }
 
+async function pressSubmenu(
+  key: string,
+  init: KeyboardEventInit = {},
+): Promise<KeyboardEvent> {
+  const submenu = document.querySelector<HTMLElement>(".context-submenu");
+  if (!submenu) {
+    throw new Error("submenu was not rendered");
+  }
+  const event = new KeyboardEvent("keydown", {
+    key,
+    bubbles: true,
+    cancelable: true,
+    ...init,
+  });
+  submenu.dispatchEvent(event);
+  await nextTick();
+  return event;
+}
+
 describe("ContextMenu", () => {
   it("renders menu semantics, focuses the first item, and describes disabled items", async () => {
     const select = vi.fn();
@@ -169,8 +189,105 @@ describe("ContextMenu", () => {
     expect(document.activeElement).toBe(itemByLabel("动作一"));
   });
 
-  it("activates with Enter or Space and closes immediately", async () => {
-    const enter = vi.fn();
+  it("opens a submenu by click, activates a child, and restores the trigger", async () => {
+    const select = vi.fn();
+    const state = makeState([
+      action("a", "动作一"),
+      {
+        id: "more",
+        label: "更多",
+        children: [
+          action("child", "子动作", select),
+          action("disabled-child", "禁用子项", vi.fn(), {
+            disabledReason: "当前不可用",
+          }),
+        ],
+      },
+    ]);
+    const wrapper = mountMenu(state);
+    await settle();
+
+    const parent = itemByLabel("更多");
+    expect(parent.getAttribute("aria-haspopup")).toBe("menu");
+    expect(parent.getAttribute("aria-expanded")).toBe("false");
+    parent.click();
+    await settle();
+
+    expect(parent.getAttribute("aria-expanded")).toBe("true");
+    const submenu = document.querySelector<HTMLElement>(".context-submenu");
+    expect(submenu).not.toBeNull();
+    expect(submenu?.querySelectorAll("[data-context-subaction]")).toHaveLength(2);
+    const disabled = itemByLabel("禁用子项");
+    expect(disabled.getAttribute("aria-disabled")).toBe("true");
+    expect(
+      document.getElementById(disabled.getAttribute("aria-describedby") ?? "")?.textContent,
+    ).toContain("当前不可用");
+
+    itemByLabel("子动作").click();
+    await nextTick();
+    expect(select).toHaveBeenCalledTimes(1);
+    expect(wrapper.emitted("close")).toHaveLength(1);
+    expect(document.activeElement).toBe(state.returnFocus);
+    expect(document.querySelector(".context-submenu")).toBeNull();
+  });
+
+  it("navigates into and out of a submenu with the keyboard", async () => {
+    const state = makeState([
+      action("a", "动作一"),
+      {
+        id: "more",
+        label: "更多",
+        children: [action("child-a", "子动作一"), action("child-b", "子动作二")],
+      },
+    ]);
+    mountMenu(state);
+    await settle();
+
+    await press("End");
+    expect(document.activeElement).toBe(itemByLabel("更多"));
+    await press("ArrowRight");
+    await settle();
+    expect(document.activeElement).toBe(itemByLabel("子动作一"));
+
+    await pressSubmenu("ArrowDown");
+    expect(document.activeElement).toBe(itemByLabel("子动作二"));
+    await pressSubmenu("Home");
+    expect(document.activeElement).toBe(itemByLabel("子动作一"));
+
+    await pressSubmenu("ArrowLeft");
+    expect(document.activeElement).toBe(itemByLabel("更多"));
+    expect(document.querySelector(".context-submenu")).toBeNull();
+
+    await press("ArrowRight");
+    await settle();
+    await pressSubmenu("Escape");
+    expect(document.activeElement).toBe(itemByLabel("更多"));
+    expect(document.querySelector(".context-submenu")).toBeNull();
+    expect(document.querySelector('[role="menu"]')).not.toBeNull();
+  });
+
+  it("dismisses the menu and its submenu on an outside pointerdown", async () => {
+    const wrapper = mountMenu(
+      makeState([
+        {
+          id: "more",
+          label: "更多",
+          children: [action("child", "子动作")],
+        },
+      ]),
+    );
+    await settle();
+    itemByLabel("更多").click();
+    await settle();
+    expect(document.querySelector(".context-submenu")).not.toBeNull();
+
+    document.body.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true }));
+    await nextTick();
+    expect(wrapper.emitted("close")).toHaveLength(1);
+    expect(document.querySelector(".context-submenu")).toBeNull();
+  });
+
+  it("activates with Enter or Space and closes immediately", async () => {    const enter = vi.fn();
     const enterState = makeState([
       action("a", "第一项"),
       action("b", "第二项", enter),

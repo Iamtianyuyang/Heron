@@ -42,6 +42,20 @@ describe("RegionPicker", () => {
     expect(wrapper.emitted("select")?.[0]).toEqual(["reg_sample"]);
   });
 
+  it("does not choose a region while a Chinese IME commits Enter", async () => {
+    const wrapper = mountPicker();
+    const input = wrapper.find("input");
+    await input.trigger("keydown", { key: "Enter", isComposing: true });
+    const composing = new KeyboardEvent("keydown", {
+      key: "Enter",
+      bubbles: true,
+      cancelable: true,
+    });
+    Object.defineProperty(composing, "keyCode", { value: 229 });
+    input.element.dispatchEvent(composing);
+    expect(wrapper.emitted("select")).toBeUndefined();
+  });
+
   it("explains an empty project and closes on Escape", async () => {
     const wrapper = mountPicker([]);
     expect(wrapper.text()).toContain("还没有原理区域");

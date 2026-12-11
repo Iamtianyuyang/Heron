@@ -1,13 +1,10 @@
 use std::path::Path;
 
+use heron_domain::paths::relative_path;
 use tree_sitter::{Node, Parser};
 
-use crate::walk::{
-    collect_files, limit_label, read_bounded_path, relative_path, BoundedReadError, Limits,
-};
+use crate::walk::{collect_files, limit_label, read_bounded_path, BoundedReadError, Limits};
 use crate::{IndexDiagnostic, IndexResult};
-
-const EXCLUDED_DIRS: [&str; 3] = [".git", "__pycache__", "target"];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CSymbol {
@@ -24,12 +21,12 @@ pub fn index_c_family(root: &Path) -> Result<IndexResult<CSymbol>, String> {
 fn index_c_family_with(root: &Path, limits: Limits) -> Result<IndexResult<CSymbol>, String> {
     let root = root
         .canonicalize()
-        .map_err(|error| format!("cannot resolve plugin root `{}`: {error}", root.display()))?;
+        .map_err(|error| format!("cannot resolve the plugin root: {error}"))?;
     let mut diagnostics = Vec::new();
     let files = collect_files(
         &root,
         &limits,
-        &EXCLUDED_DIRS,
+        &heron_domain::is_runtime_dir,
         &is_c_family_source,
         &mut diagnostics,
     )?;
@@ -70,8 +67,7 @@ fn index_c_family_with(root: &Path, limits: Limits) -> Result<IndexResult<CSymbo
         total_source_bytes += bytes.len() as u64;
         if total_source_bytes > limits.max_total_source_bytes {
             return Err(format!(
-                "plugin `{}` exceeds the {} total source limit",
-                root.display(),
+                "plugin exceeds the {} total source limit",
                 limit_label(limits.max_total_source_bytes)
             ));
         }

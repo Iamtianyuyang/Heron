@@ -26,7 +26,7 @@ const fake = vi.hoisted(() => {
   const createDiffEditor = vi.fn(() => editor);
   return { original, modified, createModel, resetModels() { modelIndex = 0; }, create, plainSetModel, plainEditor, createDiffEditor, setModelLanguage, setModel, editor };
 });
-vi.mock("../../lib/monaco", () => ({ monaco: { editor: {
+vi.mock("../../lib/monaco", () => ({ MONACO_THEME: "heron-workbench", monaco: { editor: {
   createModel: fake.createModel,
   create: fake.create,
   createDiffEditor: fake.createDiffEditor,

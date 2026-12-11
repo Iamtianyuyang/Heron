@@ -186,7 +186,9 @@ it("draws one line per code link and tracks theory and code scroll", async () =>
 
   const paths = wrapper.findAll(".unified-connectors path");
   expect(paths).toHaveLength(2);
-  expect(paths[0].attributes("d")).toContain("M 480 110 ");
+  // The region frame wraps the mark (right edge 450) plus its 12px padding,
+  // and the connector leaves from that frame edge instead of the old gutter.
+  expect(paths[0].attributes("d")).toContain("M 462 102 ");
   expect(paths[0].attributes("d")).toContain("530 130");
   expect(paths[1].attributes("d")).toContain("530 150");
   expect(source.calls).toEqual(expect.arrayContaining([1, 2]));
@@ -199,7 +201,7 @@ it("draws one line per code link and tracks theory and code scroll", async () =>
   vi.spyOn(mark, "getBoundingClientRect").mockReturnValue(new DOMRect(300, 200, 150, 20));
   mark.dispatchEvent(new Event("scroll", { bubbles: false }));
   await settle();
-  expect(wrapper.findAll(".unified-connectors path")[0].attributes("d")).toContain("M 480 210 ");
+  expect(wrapper.findAll(".unified-connectors path")[0].attributes("d")).toContain("M 462 202 ");
 });
 
 it("maps a shared formula to every real owner link without fabricating a third", async () => {
@@ -234,7 +236,7 @@ it("maps a shared formula to every real owner link without fabricating a third",
   const paths = wrapper.findAll(".unified-connectors path");
   expect(paths).toHaveLength(2);
   const d = paths.map((path) => path.attributes("d") ?? "");
-  expect(d.every((value) => value.includes("M 480 110 "))).toBe(true);
+  expect(d.every((value) => value.startsWith("M 462 "))).toBe(true);
   expect(d.some((value) => value.includes("530 130"))).toBe(true);
   expect(d.some((value) => value.includes("530 150"))).toBe(true);
   expect(JSON.parse(mark.dataset.regionIds ?? "[]")).toEqual(["reg_a", "reg_b"]);
@@ -414,6 +416,63 @@ it("hides the line and offers a located edge hint when the region is offscreen",
     path: theoryPath,
     regionId: "reg_a",
   });
+});
+
+it("marks a mixed-tone edge aggregate neutrally and lists every target", async () => {
+  const { wrapper } = mountWorkspace({
+    regions: [
+      { id: "reg_a", theory: { path: theoryPath }, label: "前向过程", color: 0 },
+      { id: "reg_b", theory: { path: theoryPath }, label: "反向过程", color: 1 },
+    ],
+    links: [
+      {
+        id: "lnk_a",
+        regionId: "reg_a",
+        muted: false,
+        code: { path: "code/ddpm.py", start: 1, end: 1, snippet: "first" },
+      },
+      {
+        id: "lnk_b",
+        regionId: "reg_b",
+        muted: false,
+        code: { path: "code/ddpm.py", start: 2, end: 2, snippet: "second" },
+      },
+    ],
+  });
+  await flushPromises();
+  const { theory } = rects(wrapper);
+  for (const [id, top] of [["reg_a", -120], ["reg_b", -80]] as const) {
+    const mark = document.createElement("span");
+    mark.className = "theory-region-mark";
+    mark.dataset.regionId = id;
+    vi.spyOn(mark, "getBoundingClientRect").mockReturnValue(new DOMRect(300, top, 150, 20));
+    theory.append(mark);
+  }
+  theory.dispatchEvent(new Event("scroll", { bubbles: false }));
+  await settle();
+
+  const hint = wrapper.get('button[aria-label*="视口上方"][aria-label*="原理区域"]');
+  expect(hint.find(".unified-edge-dot").classes()).toContain("is-mixed");
+  expect(hint.get(".unified-edge-count").text()).toBe("2");
+
+  await hint.trigger("click");
+  const picker = document.body.querySelector(".unified-hint-picker");
+  expect(picker).not.toBeNull();
+  const targets = [...picker!.querySelectorAll<HTMLButtonElement>(".unified-hint-target")];
+  expect(targets).toHaveLength(2);
+  expect(targets[0].textContent).toContain("前向过程");
+  expect(targets[1].textContent).toContain("反向过程");
+
+  const focused = vi.fn();
+  window.addEventListener("heron-focus-region", focused);
+  targets[1].click();
+  window.removeEventListener("heron-focus-region", focused);
+  expect((focused.mock.calls[0][0] as CustomEvent).detail).toEqual({
+    path: theoryPath,
+    regionId: "reg_b",
+  });
+  await nextTick();
+  expect(document.body.querySelector(".unified-hint-picker")).toBeNull();
 });
 
 it("clears connector lines while a pane is collapsed", async () => {

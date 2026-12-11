@@ -6,7 +6,7 @@ import { WorkspaceKey } from "../../composables/useWorkspace";
 import { BridgeKey } from "../../lib/bridge";
 import type { TheoryLink } from "../../lib/types";
 
-vi.mock("../../lib/monaco", () => ({ monaco: { editor: { getEditors: () => [] } } }));
+vi.mock("../../lib/monaco", () => ({ MONACO_THEME: "heron-workbench", monaco: { editor: { getEditors: () => [] } } }));
 
 afterEach(() => localStorage.clear());
 vi.stubGlobal("ResizeObserver", class {
