@@ -1,10 +1,9 @@
 use std::path::Path;
 
+use heron_domain::paths::relative_path;
 use tree_sitter::{Node, Parser};
 
-use crate::walk::{
-    collect_files, limit_label, read_bounded_path, relative_path, BoundedReadError, Limits,
-};
+use crate::walk::{collect_files, limit_label, read_bounded_path, BoundedReadError, Limits};
 use crate::{IndexDiagnostic, IndexResult};
 
 #[derive(Debug, Clone, PartialEq, Eq)]

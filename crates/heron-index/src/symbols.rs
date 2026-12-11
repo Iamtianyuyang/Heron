@@ -3,12 +3,11 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use heron_domain::paths::relative_path;
 use tree_sitter::{Node, Parser, Tree};
 
 use crate::slug::{heading_slugs, slugify};
-use crate::walk::{
-    collect_files, limit_label, read_bounded_path, relative_path, BoundedReadError, Limits,
-};
+use crate::walk::{collect_files, limit_label, read_bounded_path, BoundedReadError, Limits};
 use crate::{IndexDiagnostic, IndexResult};
 
 #[derive(Debug, Clone, PartialEq, Eq)]

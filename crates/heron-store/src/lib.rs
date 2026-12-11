@@ -391,11 +391,9 @@ fn collect_files(root: &Path, limits: &Limits, files: &mut Vec<HashFile>) -> Res
                         limits.max_discovered_files
                     ));
                 }
-                let relative = path
-                    .strip_prefix(root)
-                    .unwrap_or(&path)
-                    .to_string_lossy()
-                    .replace('\\', "/");
+                // The same encoded relative path the index reports, so two
+                // names that differ only in an invalid byte frame differently.
+                let relative = heron_domain::paths::relative_path(root, &path);
                 // A file that cannot be resolved (deleted, locked, or a
                 // dangling link) still contributes its path and a skip tag so
                 // the revision stays sensitive to the file set.
@@ -460,6 +458,49 @@ mod tests {
         assert_eq!(content_hash(temp.path()).unwrap(), before);
         fs::write(temp.path().join(".heron.lock"), "second").unwrap();
         assert_eq!(content_hash(temp.path()).unwrap(), before);
+    }
+
+    // The framing uses the same percent-encoded relative path as the index, so
+    // two names that differ only in an invalid byte hash differently. With the
+    // lossy framing both names became `a\u{FFFD}.py` and a same-size swap
+    // reused the entry.
+    #[cfg(unix)]
+    #[test]
+    fn content_hash_distinguishes_invalid_byte_file_names() {
+        use std::ffi::OsString;
+        use std::os::unix::ffi::OsStringExt;
+        let temp = tempfile::tempdir().unwrap();
+        fs::write(
+            temp.path().join(OsString::from_vec(b"a\xff.py".to_vec())),
+            "one",
+        )
+        .unwrap();
+        let first = content_hash(temp.path()).unwrap();
+        fs::remove_file(temp.path().join(OsString::from_vec(b"a\xff.py".to_vec()))).unwrap();
+        fs::write(
+            temp.path().join(OsString::from_vec(b"a\xfe.py".to_vec())),
+            "one",
+        )
+        .unwrap();
+        let second = content_hash(temp.path()).unwrap();
+        assert_ne!(
+            first, second,
+            "a name that differs only in an invalid byte must change the hash"
+        );
+    }
+
+    // Ordinary names keep the established framing: the relative path, a zero
+    // separator, the hashed-file tag, and the file digest.
+    #[test]
+    fn content_hash_frames_ordinary_paths_unchanged() {
+        let temp = tempfile::tempdir().unwrap();
+        fs::create_dir(temp.path().join("sub")).unwrap();
+        fs::write(temp.path().join("a.txt"), "one").unwrap();
+        fs::write(temp.path().join("sub/b.md"), "two").unwrap();
+        assert_eq!(
+            content_hash(temp.path()).unwrap(),
+            "182e3cdcad5876be33fdb7c77f57ab21e928c4d400d6207dad8811823ba3fef8"
+        );
     }
 
     fn git(root: &Path, args: &[&str]) -> String {

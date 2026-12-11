@@ -5,6 +5,7 @@ use std::io::{Read, Write};
 use std::path::{Component, Path, PathBuf};
 
 use base64::Engine;
+use heron_domain::paths::{decode_relative_path, encode_component, relative_path};
 use heron_domain::project::{parse_project_manifest, PROJECT_DIRS};
 use heron_store::project_git_state;
 
@@ -378,7 +379,7 @@ pub fn search_root(
             let Ok(entry) = entry else {
                 continue;
             };
-            let name = entry.file_name().to_string_lossy().to_string();
+            let name = encode_component(&entry.file_name());
             if name.starts_with('.') {
                 continue;
             }
@@ -413,9 +414,9 @@ pub fn search_root(
             if !TEXT_EXTENSIONS.contains(&extension.as_str()) {
                 continue;
             }
-            let relative_path = relative(&root, &path);
+            let encoded_path = relative_path(&root, &path);
             // Registry metadata repeats theory text and is not search content.
-            if relative_path == "theory/links.yaml" {
+            if encoded_path == "theory/links.yaml" {
                 continue;
             }
             // Every inspected text file other than the skipped registry
@@ -450,7 +451,7 @@ pub fn search_root(
                 }
                 let text: String = line.trim().chars().take(MAX_SEARCH_LINE).collect();
                 hits.push(SearchHit {
-                    path: relative_path.clone(),
+                    path: encoded_path.clone(),
                     line: (index + 1) as u32,
                     text,
                 });
@@ -465,15 +466,18 @@ pub fn search_root(
 
 /// Read one project text file under the 2 MiB cap.
 ///
-/// The metadata checks are the same fast path as before; the read itself is
-/// bounded through one opened handle, so a file that grows after the check is
-/// rejected rather than read to its new end.
+/// `relative_path` is the percent-encoded form the project tree and search
+/// report; it is decoded with `heron_domain::paths::decode_relative_path`
+/// before it is joined under the root. A path that decodes to an empty,
+/// absolute, parent, or backslash component is refused, and the existing
+/// containment checks still apply after canonicalization. The metadata checks
+/// are a fast path; the read itself is bounded through one opened handle, so a
+/// file that grows after the check is rejected rather than read to its new end.
 pub fn read_file(root: &Path, relative_path: &str) -> Result<ProjectFile, String> {
-    if !heron_domain::is_safe_relative(relative_path) {
-        return Err("文件路径必须是项目内的相对路径".to_string());
-    }
+    let relative = decode_relative_path(relative_path)
+        .ok_or_else(|| "文件路径必须是项目内的相对路径".to_string())?;
     let path = root
-        .join(relative_path)
+        .join(&relative)
         .canonicalize()
         .map_err(|_| format!("文件不存在: {relative_path}"))?;
     if !path.starts_with(root) {
@@ -513,15 +517,16 @@ pub fn read_file(root: &Path, relative_path: &str) -> Result<ProjectFile, String
 
 /// Read one project PDF or image file through one opened handle.
 ///
+/// Like [`read_file`], `relative_path` is the percent-encoded form the project
+/// tree and search report and is decoded before it is joined under the root.
 /// The base64 encoding runs on the caller's blocking worker, and the read is
 /// bounded by the per-format cap, so a file that grows after the metadata
 /// check is rejected instead of being encoded at its new size.
 pub fn read_binary_file(root: &Path, relative_path: &str) -> Result<ProjectBinaryFile, String> {
-    if !heron_domain::is_safe_relative(relative_path) {
-        return Err("文件路径必须是项目内的相对路径".to_string());
-    }
+    let relative = decode_relative_path(relative_path)
+        .ok_or_else(|| "文件路径必须是项目内的相对路径".to_string())?;
     let path = root
-        .join(relative_path)
+        .join(&relative)
         .canonicalize()
         .map_err(|_| format!("文件不存在: {relative_path}"))?;
     if !path.starts_with(root) {
@@ -786,7 +791,7 @@ fn select_children(root: &Path, dir: &Path, budget: usize, truncated: &mut bool)
             *truncated = true;
             continue;
         };
-        let name = entry.file_name().to_string_lossy().to_string();
+        let name = encode_component(&entry.file_name());
         if name.starts_with('.') {
             continue;
         }
@@ -838,7 +843,7 @@ fn select_children(root: &Path, dir: &Path, budget: usize, truncated: &mut bool)
 fn has_visible_child(dir: &Path) -> Option<bool> {
     let read = fs::read_dir(dir).ok()?;
     for entry in read.flatten() {
-        let name = entry.file_name().to_string_lossy().to_string();
+        let name = encode_component(&entry.file_name());
         if name.starts_with('.') {
             continue;
         }
@@ -880,7 +885,7 @@ fn walk(root: &Path, entries: &mut Vec<ProjectEntry>, truncated: &mut bool) {
         let depth = frame.depth;
         if child.is_dir {
             entries.push(ProjectEntry {
-                path: relative(root, &child.path),
+                path: relative_path(root, &child.path),
                 kind: "dir".to_string(),
                 size: None,
             });
@@ -903,24 +908,12 @@ fn walk(root: &Path, entries: &mut Vec<ProjectEntry>, truncated: &mut bool) {
                 .ok()
                 .map(|meta| meta.len() as f64);
             entries.push(ProjectEntry {
-                path: relative(root, &child.path),
+                path: relative_path(root, &child.path),
                 kind: "file".to_string(),
                 size,
             });
         }
     }
-}
-
-fn relative(root: &Path, path: &Path) -> String {
-    path.strip_prefix(root)
-        .unwrap_or(path)
-        .components()
-        .filter_map(|component| match component {
-            Component::Normal(value) => Some(value.to_string_lossy().to_string()),
-            _ => None,
-        })
-        .collect::<Vec<_>>()
-        .join("/")
 }
 
 #[cfg(test)]
@@ -1718,6 +1711,170 @@ mod tests {
         // Case-insensitive first, then the original name breaks the tie.
         assert!(position("alpha.py") < position("Beta.py"));
         assert!(position("Alpha.py") < position("alpha.py"));
+    }
+
+    // A file name that is not valid UTF-8 is listed in the same percent-encoded
+    // form the read command accepts, so the row can be opened and search
+    // reports the same path. Before the encoding, the tree showed U+FFFD and
+    // the read command looked for a different name.
+    #[cfg(unix)]
+    #[test]
+    fn percent_encodes_non_utf8_names_for_the_tree_search_and_read() {
+        use std::ffi::OsString;
+        use std::os::unix::ffi::OsStringExt;
+        let temp = tempfile::tempdir().unwrap();
+        write_project(temp.path());
+        fs::write(
+            temp.path()
+                .join("code")
+                .join(OsString::from_vec(b"a\xff.py".to_vec())),
+            "const needle = 1;\n",
+        )
+        .unwrap();
+        let state = open_state(temp.path());
+        open_at(&state, temp.path()).unwrap();
+        let root = state.project_root().unwrap();
+
+        let tree = tree(&state).unwrap();
+        assert!(
+            tree.entries
+                .iter()
+                .any(|entry| entry.path == "code/a%FF.py"),
+            "{:?}",
+            tree_paths(&tree)
+        );
+
+        let hits = search_root(&root, "needle", None).unwrap();
+        let matching: Vec<_> = hits
+            .iter()
+            .filter(|hit| hit.path == "code/a%FF.py")
+            .collect();
+        assert_eq!(matching.len(), 1, "{hits:?}");
+        assert_eq!(matching[0].text, "const needle = 1;");
+
+        let file = read_file(&root, "code/a%FF.py").unwrap();
+        assert_eq!(file.content, "const needle = 1;\n");
+        assert_eq!(file.path, "code/a%FF.py");
+    }
+
+    // A literal `%` and a literal `%FF` in a name stay distinct from an
+    // invalid byte: `100%.py` is listed as `100%25.py` and the literal
+    // `a%FF.py` as `a%25FF.py`, while the invalid-byte name is `a%FF.py`.
+    #[cfg(unix)]
+    #[test]
+    fn percent_names_round_trip_and_stay_distinct() {
+        use std::ffi::OsString;
+        use std::os::unix::ffi::OsStringExt;
+        let temp = tempfile::tempdir().unwrap();
+        write_project(temp.path());
+        fs::write(temp.path().join("code/100%.py"), "percent = 1\n").unwrap();
+        fs::write(temp.path().join("code/a%FF.py"), "literal = 1\n").unwrap();
+        fs::write(
+            temp.path()
+                .join("code")
+                .join(OsString::from_vec(b"a\xff.py".to_vec())),
+            "invalid = 1\n",
+        )
+        .unwrap();
+        let state = open_state(temp.path());
+        open_at(&state, temp.path()).unwrap();
+        let root = state.project_root().unwrap();
+
+        let tree = tree(&state).unwrap();
+        let paths = tree_paths(&tree);
+        for expected in ["code/100%25.py", "code/a%25FF.py", "code/a%FF.py"] {
+            assert!(
+                paths.iter().any(|path| path == expected),
+                "{expected} missing in {paths:?}"
+            );
+        }
+        assert_eq!(
+            paths.iter().filter(|path| *path == "code/a%FF.py").count(),
+            1,
+            "{paths:?}"
+        );
+
+        assert_eq!(
+            read_file(&root, "code/100%25.py").unwrap().content,
+            "percent = 1\n"
+        );
+        assert_eq!(
+            read_file(&root, "code/a%25FF.py").unwrap().content,
+            "literal = 1\n"
+        );
+        assert_eq!(
+            read_file(&root, "code/a%FF.py").unwrap().content,
+            "invalid = 1\n"
+        );
+        // An ordinary name with a literal `%` and no two hex digits stays
+        // usable when it is supplied unencoded.
+        assert_eq!(
+            read_file(&root, "code/100%.py").unwrap().content,
+            "percent = 1\n"
+        );
+    }
+
+    // Windows names can hold an unpaired surrogate, which is not valid UTF-8
+    // and used to be replaced by U+FFFD in the tree, so the row could not be
+    // opened. The encoded form uses the same `%XX` escapes as an invalid byte.
+    #[cfg(windows)]
+    #[test]
+    fn percent_encodes_unpaired_surrogate_names() {
+        use std::os::windows::ffi::OsStringExt;
+        let temp = tempfile::tempdir().unwrap();
+        write_project(temp.path());
+        // `a<U+D800>.py`
+        let name = std::ffi::OsString::from_wide(&[0x61, 0xD800, 0x2E, 0x70, 0x79]);
+        if fs::write(temp.path().join("code").join(&name), "surrogate = 1\n").is_err() {
+            // Some filesystems reject unpaired surrogates; the fixture cannot
+            // express the case on this host.
+            return;
+        }
+        let state = open_state(temp.path());
+        open_at(&state, temp.path()).unwrap();
+        let root = state.project_root().unwrap();
+
+        let tree = tree(&state).unwrap();
+        let encoded = "code/a%ED%A0%80.py";
+        assert!(
+            tree.entries.iter().any(|entry| entry.path == encoded),
+            "{:?}",
+            tree_paths(&tree)
+        );
+        assert_eq!(
+            read_file(&root, encoded).unwrap().content,
+            "surrogate = 1\n"
+        );
+    }
+
+    // Decoding only accepts the encoded form of a safe relative path: a
+    // percent escape may not introduce a separator or a parent component.
+    #[test]
+    fn percent_decoded_paths_cannot_escape_or_add_separators() {
+        let temp = tempfile::tempdir().unwrap();
+        write_project(temp.path());
+        let state = open_state(temp.path());
+        open_at(&state, temp.path()).unwrap();
+        let root = state.project_root().unwrap();
+        for path in [
+            "code%2Fdemo.py",
+            "%2e%2e%2fCargo.toml",
+            "code/%2e%2e/demo.py",
+            "code//demo.py",
+            "code/",
+            "",
+            "/demo.py",
+            "code\\demo.py",
+        ] {
+            assert!(read_file(&root, path).is_err(), "text path {path:?}");
+            assert!(
+                read_binary_file(&root, path).is_err(),
+                "binary path {path:?}"
+            );
+        }
+        // The decoded form of an ordinary path is the path itself.
+        assert!(read_file(&root, "code/demo.py").is_ok());
+        assert!(read_binary_file(&root, "paper.pdf").is_ok());
     }
 
     // Every inspected text file counts against the scan budget before its bytes
