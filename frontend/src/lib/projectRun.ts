@@ -189,7 +189,12 @@ export function isActiveStatus(status: string): boolean {
 }
 
 export function isPreviewableArtifact(artifact: ExperimentArtifact): boolean {
-  const extension = artifact.name.split(".").pop()?.toLowerCase();
+  const candidate = artifact.path.trim() || artifact.name;
+  const fileName = candidate.replaceAll("\\", "/").split("/").pop() ?? "";
+  if (!fileName.includes(".")) {
+    return false;
+  }
+  const extension = fileName.split(".").pop()?.toLowerCase();
   return extension === "png" || extension === "gif";
 }
 

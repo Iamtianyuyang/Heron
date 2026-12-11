@@ -104,6 +104,14 @@ export default async function run({ page, setViewport, shot, getEvents }) {
   const artifacts = await view.locator(".exp-artifact-name").allInnerTexts();
   assert.deepEqual(artifacts.sort(), ["loss", "metrics", "samples", "samples_data"]);
   assert.ok(await view.locator(".exp-subsection").filter({ hasText: "指标" }).innerText());
+  for (const name of ["samples", "loss"]) {
+    const artifact = view.locator(".exp-artifact").filter({ hasText: name }).first();
+    await artifact.getByRole("button", { name: "预览" }).click();
+    const image = view.locator('.exp-preview img[alt="' + name + '"]');
+    await image.waitFor({ timeout: 30000 });
+    assert.match(await image.getAttribute("src"), /^data:/);
+    await view.getByRole("button", { name: "关闭" }).click();
+  }
   await shot(`${shots}/environment-success-1440.png`);
   await setViewport(960, 640);
   await view.locator(".exp-run-detail").scrollIntoViewIfNeeded();
@@ -158,7 +166,7 @@ export default async function run({ page, setViewport, shot, getEvents }) {
     environment: { ...checks, missing_dependencies: missingDependencies },
     failure_case: "undeclared_module_on_ddpm",
     failure_fixture_deviation: "DDPM runner temporarily rewritten; restored before writing this file",
-    run: { steps: 300, samples: 200, succeeded: true, metrics: true, artifacts },
+    run: { steps: 300, samples: 200, succeeded: true, metrics: true, artifacts, previews: true },
     failure_card: { main_has_traceback: mainHasTraceback, log_has_traceback: logHasTraceback, height_ratio: heightRatio, height_ratio_960: ratio960 },
     console_errors: consoleErrors,
   }, null, 2));

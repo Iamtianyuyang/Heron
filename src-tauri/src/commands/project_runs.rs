@@ -854,6 +854,7 @@ validation:
                     .next()
                     .is_none()
         );
+        assert!(!pending_marker(data.path(), &project.canonicalize().unwrap()).exists());
     }
 
     #[test]
@@ -957,6 +958,7 @@ validation:
             .read_dir()
             .map(|mut entries| entries.next().is_some())
             .unwrap_or(false));
+        assert!(!pending_marker(data.path(), &project.canonicalize().unwrap()).exists());
     }
 
     #[test]

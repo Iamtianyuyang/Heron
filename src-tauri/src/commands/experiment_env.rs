@@ -68,6 +68,10 @@ pub struct ExperimentEnvironmentView {
     pub failure: Option<EnvironmentFailureView>,
 }
 
+#[cfg(test)]
+static CLEANUP_BEFORE_DRAIN: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
 struct ProbeReport {
     version: String,
     implementation: String,
@@ -259,37 +263,10 @@ pub fn evaluate_at(
     result.state = EnvironmentState::NotRunnable;
     let stdout = match bounded_probe(&python, &args, timeout) {
         Ok(stdout) => stdout,
-        Err(ProbeError::Spawn(error)) => {
-            result.failure = Some(EnvironmentFailureView {
-                code: "spawn_failed".into(),
-                message: error.chars().take(512).collect(),
-                hint: spawn_failure_hint(&error),
-            });
-            return Ok(result);
-        }
-        Err(ProbeError::Timeout) => {
-            result.state = EnvironmentState::CheckFailed;
-            result.failure = Some(EnvironmentFailureView {
-                code: "timeout".into(),
-                message: "检查超时（10 秒）".into(),
-                hint: None,
-            });
-            return Ok(result);
-        }
-        Err(ProbeError::Cleanup(error)) => {
-            result.state = EnvironmentState::CheckFailed;
-            result.failure = Some(cleanup_failure(error));
-            return Ok(result);
-        }
-        Err(ProbeError::InvalidOutput(error)) => {
-            result.state = EnvironmentState::CheckFailed;
-            result.failure = Some(EnvironmentFailureView {
-                code: "probe_invalid".into(),
-                message: bounded_probe_message(&error),
-                hint: None,
-            });
-            return Ok(result);
-        }
+        Err(error) => match apply_probe_error(&mut result, error) {
+            Ok(message) => message,
+            Err(()) => return Ok(result),
+        },
     };
     let report = match parse_report(&stdout) {
         Ok(report) => report,
@@ -346,6 +323,44 @@ pub fn evaluate_at(
 
 pub fn set_interpreter(state: &AppState, python: Option<String>) -> CommandResult<()> {
     state.set_python(python).map_err(CommandError::from)
+}
+
+fn apply_probe_error(
+    result: &mut ExperimentEnvironmentView,
+    error: ProbeError,
+) -> Result<String, ()> {
+    result.state = EnvironmentState::CheckFailed;
+    match error {
+        ProbeError::Spawn(error) => {
+            result.state = EnvironmentState::NotRunnable;
+            result.failure = Some(EnvironmentFailureView {
+                code: "spawn_failed".into(),
+                message: error.chars().take(512).collect(),
+                hint: spawn_failure_hint(&error),
+            });
+            Err(())
+        }
+        ProbeError::Timeout => {
+            result.failure = Some(EnvironmentFailureView {
+                code: "timeout".into(),
+                message: "检查超时（10 秒）".into(),
+                hint: None,
+            });
+            Err(())
+        }
+        ProbeError::Cleanup(error) => {
+            result.failure = Some(cleanup_failure(error));
+            Err(())
+        }
+        ProbeError::InvalidOutput(error) => {
+            result.failure = Some(EnvironmentFailureView {
+                code: "probe_invalid".into(),
+                message: bounded_probe_message(&error),
+                hint: None,
+            });
+            Err(())
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -417,6 +432,8 @@ fn run_bounded_probe(mut command: Command, timeout: Duration) -> Result<String, 
     // The requested timeout covers spawn/attach and the run loop. Cleanup and
     // the final reader drain get two seconds each on top of it.
     let started = Instant::now();
+    #[cfg(test)]
+    CLEANUP_BEFORE_DRAIN.store(false, std::sync::atomic::Ordering::Relaxed);
     let deadline = started + timeout;
     let mut child =
         heron_process::ContainedChild::spawn_bounded(&mut command, timeout).map_err(|error| {
@@ -458,6 +475,8 @@ fn run_bounded_probe(mut command: Command, timeout: Duration) -> Result<String, 
     if let Err(error) = child.cleanup_after_exit_bounded(Duration::from_secs(2)) {
         return Err(ProbeError::Cleanup(error));
     }
+    #[cfg(test)]
+    CLEANUP_BEFORE_DRAIN.store(true, std::sync::atomic::Ordering::Relaxed);
     let (out, err) = collect_probe_tails(&receiver, Duration::from_secs(2));
     let _ = out_thread.join();
     let _ = err_thread.join();
@@ -682,9 +701,10 @@ open({:?},'w').write(str(p.pid))
         let stdout = run_bounded_probe(command, Duration::from_secs(10)).unwrap();
         assert!(stdout.contains("HERON_PROBE_BEGIN"));
         assert!(
-            started.elapsed() < Duration::from_secs(2),
+            CLEANUP_BEFORE_DRAIN.load(std::sync::atomic::Ordering::Relaxed),
             "cleanup must run before the reader drain"
         );
+        assert!(started.elapsed() < Duration::from_secs(5));
         let pid = fs::read_to_string(pidfile).unwrap();
         #[cfg(windows)]
         {
@@ -880,9 +900,27 @@ validation:
 
     #[test]
     fn cleanup_failure_is_internal() {
-        let failure = cleanup_failure("cleanup unconfirmed".into());
-        assert_eq!(failure.code, "internal");
-        assert_eq!(failure.message, "cleanup unconfirmed");
+        let mut result = ExperimentEnvironmentView {
+            experiment_id: "demo".into(),
+            runner_kind: "python".into(),
+            state: EnvironmentState::NotRunnable,
+            interpreter: None,
+            required_dependencies: Vec::new(),
+            missing_dependencies: Vec::new(),
+            minimum_python: MINIMUM_PYTHON.into(),
+            checked_at: 0.0,
+            fingerprint: String::new(),
+            failure: None,
+        };
+        assert_eq!(
+            apply_probe_error(
+                &mut result,
+                ProbeError::Cleanup("cleanup unconfirmed".into())
+            ),
+            Err(())
+        );
+        assert!(matches!(result.state, EnvironmentState::CheckFailed));
+        assert_eq!(result.failure.unwrap().code, "internal");
     }
 
     #[test]

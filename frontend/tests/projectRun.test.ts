@@ -153,6 +153,10 @@ test("full command registry maps backend DTOs to UI models", async () => {
 
 test("artifact preview and duration only use real data", () => {
   assert.equal(isPreviewableArtifact(ARTIFACT), true);
+  assert.equal(isPreviewableArtifact({ ...ARTIFACT, name: "samples", path: "artifacts/samples.png" }), true);
+  assert.equal(isPreviewableArtifact({ ...ARTIFACT, name: "loss", path: "artifacts/loss.png" }), true);
+  assert.equal(isPreviewableArtifact({ ...ARTIFACT, name: "metrics", path: "artifacts/metrics.json" }), false);
+  assert.equal(isPreviewableArtifact({ ...ARTIFACT, name: "samples_data", path: "artifacts/samples.npz" }), false);
   assert.equal(
     isPreviewableArtifact({ ...ARTIFACT, name: "data.json", path: "data.json" }),
     false,
