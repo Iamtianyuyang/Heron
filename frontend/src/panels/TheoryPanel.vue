@@ -2946,9 +2946,14 @@ async function setRegionColor(region: TheoryRegion, tone: number) {
 
 function openRegion(region: TheoryRegion) {
   scrollRestoreToken += 1;
+  const token = scrollRestoreToken;
   selectedRegionId.value = region.id;
-  const scrollToRegion = () => {
-    if (!reader.value?.scrollToQuote(region.theory.start)) {
+  const scrollToRegion = async () => {
+    const located = await reader.value?.scrollToQuote(region.theory.start);
+    if (token !== scrollRestoreToken || selectedRegionId.value !== region.id) {
+      return;
+    }
+    if (!located) {
       setLinkNotice(`区域文字已变化，暂时无法定位：${region.label}`, "danger");
     }
   };

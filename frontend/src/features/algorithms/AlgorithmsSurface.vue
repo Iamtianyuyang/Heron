@@ -34,8 +34,14 @@ const visible = computed(() =>
   filterModules(modules.value, query.value, filter.value),
 );
 const selected = computed(
-  () => modules.value.find((module) => module.id === props.selectedId) ?? null,
+  () => visible.value.find((module) => module.id === props.selectedId) ?? null,
 );
+const filterActive = computed(() => query.value.trim() !== "" || filter.value !== "all");
+
+function clearFilters() {
+  query.value = "";
+  filter.value = "all";
+}
 const counts = computed(
   () =>
     props.state.index?.counts ?? {
@@ -528,8 +534,12 @@ function parameterFlag(item: AlgorithmInterface["parameters"][number]): string {
               未运行测试，也不判断实现是否符合理论。
             </footer>
           </template>
+          <p v-else-if="filterActive" class="panel-empty-small detail-placeholder">
+            没有匹配的算法模块。
+            <button class="secondary-button is-small" type="button" @click="clearFilters">清除搜索 / 重置筛选</button>
+          </p>
           <p v-else class="panel-empty-small detail-placeholder">
-            从左侧选择一个算法模块，查看接口、理论与验证入口。
+            当前筛选结果中没有选中模块，从结果中选择一个模块。
           </p>
         </section>
       </div>

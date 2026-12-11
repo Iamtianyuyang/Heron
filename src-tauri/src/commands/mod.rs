@@ -627,6 +627,15 @@ pub async fn search_project(
     query: String,
     limit: Option<u32>,
 ) -> CommandResult<Vec<project::SearchHit>> {
+    let isolated = std::env::var("HERON_E2E_ISOLATED").as_deref() == Ok("1");
+    if take_marker_fault(
+        &state.data_dir,
+        cfg!(feature = "e2e-faults"),
+        isolated,
+        "e2e-fail-search-project-once",
+    ) {
+        return cmd(Err("E2E injected search failure".to_string()));
+    }
     let root = state
         .project_root()
         .ok_or_else(|| CommandError::new("no_project", "当前没有打开的项目"))?;
@@ -757,10 +766,19 @@ pub async fn get_project_tree(state: tauri::State<'_, AppState>) -> CommandResul
 const TREE_FAULT_MARKER: &str = "e2e-fail-get-project-tree-once";
 
 pub(crate) fn take_project_tree_fault(data_dir: &Path, enabled: bool, isolated: bool) -> bool {
+    take_marker_fault(data_dir, enabled, isolated, TREE_FAULT_MARKER)
+}
+
+pub(crate) fn take_marker_fault(
+    data_dir: &Path,
+    enabled: bool,
+    isolated: bool,
+    marker: &str,
+) -> bool {
     if !enabled || !isolated {
         return false;
     }
-    fs::remove_file(data_dir.join(TREE_FAULT_MARKER)).is_ok()
+    fs::remove_file(data_dir.join(marker)).is_ok()
 }
 
 // A bounded read still touches the disk, and a large binary is base64
