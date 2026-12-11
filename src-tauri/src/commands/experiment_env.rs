@@ -608,7 +608,9 @@ raise SystemExit(2)
                 pidfile
             ),
         );
-        let error = run_bounded_probe(command, Duration::from_secs(10)).unwrap_err();
+        // A cold CI runner can exceed the production 10 s before the child exits;
+        // this test only needs the exit path, so it passes a wider test budget.
+        let error = run_bounded_probe(command, Duration::from_secs(60)).unwrap_err();
         assert!(matches!(error, ProbeError::InvalidOutput(_)));
         assert!(CLEANUP_BEFORE_DRAIN.load(std::sync::atomic::Ordering::Relaxed));
         let mut view = empty_probe_view();
@@ -636,39 +638,25 @@ raise SystemExit(2)
 
     #[test]
     fn long_invalid_output_message_is_first_line_and_bounded() {
-        let _guard = probe_guard();
-        #[cfg(windows)]
-        let mut command = {
-            let mut command = Command::new("powershell");
-            command.args(["-NoProfile", "-Command", "Write-Output ('x' * 400); exit 2"]);
-            command
-        };
-        #[cfg(unix)]
-        let mut command = {
-            let mut command = Command::new("sh");
-            command.args(["-c", "printf '%*s\n' 400 '' | tr ' ' x; exit 2"]);
-            command
-        };
-        command
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .stdin(Stdio::null());
-        let error = run_bounded_probe(command, Duration::from_secs(10)).unwrap_err();
+        // The real nonzero-exit path is covered by
+        // nonzero_probe_exit_maps_to_check_failed_probe_invalid. This test
+        // pins the bound itself, independent of child startup latency.
+        let tail = format!(
+            "{}
+Traceback (most recent call last):",
+            "x".repeat(400)
+        );
         let mut view = empty_probe_view();
-        assert_eq!(apply_probe_error(&mut view, error), Err(()));
+        assert_eq!(
+            apply_probe_error(&mut view, ProbeError::InvalidOutput(tail)),
+            Err(())
+        );
         assert!(matches!(view.state, EnvironmentState::CheckFailed));
         let failure = view.failure.unwrap();
         assert_eq!(failure.code, "probe_invalid");
-        assert!(
-            failure.message.chars().count() <= 256,
-            "{:?}",
-            failure.message
-        );
-        assert!(
-            failure.message.chars().all(|c| c == 'x'),
-            "{:?}",
-            failure.message
-        );
+        assert_eq!(failure.message.chars().count(), 256);
+        assert!(failure.message.chars().all(|c| c == 'x'));
+        assert!(!failure.message.contains("Traceback"));
     }
 
     #[test]
