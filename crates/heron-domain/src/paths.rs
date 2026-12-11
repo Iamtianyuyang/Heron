@@ -1,7 +1,12 @@
 use std::path::{Component, Path};
 
 pub fn is_safe_relative(path: &str) -> bool {
-    let path = Path::new(path);
+    is_safe_relative_path(Path::new(path))
+}
+
+/// [`is_safe_relative`] for a path that may not be valid UTF-8, such as a
+/// percent-decoded plugin source path.
+pub fn is_safe_relative_path(path: &Path) -> bool {
     !path.as_os_str().is_empty()
         && !path.is_absolute()
         && path
