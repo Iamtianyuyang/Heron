@@ -1332,3 +1332,92 @@ test("a stale candidate check cannot overwrite the newer candidate", async () =>
   assert.notEqual(api.state.environment?.state, "path_invalid");
   api.dispose();
 });
+
+test("poll retry delays grow with consecutive failures and keep retrying past the old cap", async () => {
+  const workspace = fakeWorkspace("C:/project-a");
+  const delays: number[] = [];
+  const originalSetTimeout = globalThis.setTimeout;
+  globalThis.setTimeout = ((handler: () => void, timeout?: number) => {
+    if (timeout !== undefined && timeout > 0) delays.push(timeout);
+    return originalSetTimeout(handler, timeout);
+  }) as typeof setTimeout;
+  try {
+    let getRunCalls = 0;
+    const failures = 8;
+    const adapter = fakeAdapter({
+      listRuns: async () => [run("running", "stale")],
+      getRun: async () => {
+        getRunCalls += 1;
+        if (getRunCalls <= failures) throw new Error("transient read failure");
+        return run("succeeded", "stale");
+      },
+    });
+    const api = useExperiments(workspace, adapter, { pollIntervalMs: 5 });
+    api.start();
+    await settle();
+    api.state.run = run("running", "stale");
+    api.state.runs = [run("running", "stale")];
+    api.refresh();
+    await settle();
+    await waitFor(() => getRunCalls > failures && api.state.runs[0]?.status === "succeeded", 5000);
+    const retryDelays = delays.filter((delay) => delay !== 5).slice(0, failures);
+    assert.ok(retryDelays.length >= 4, `retry delays ${JSON.stringify(delays)}`);
+    for (let index = 1; index < retryDelays.length; index += 1) {
+      assert.ok(retryDelays[index] >= retryDelays[index - 1], `delays did not grow: ${JSON.stringify(retryDelays)}`);
+    }
+    assert.ok(retryDelays.at(-1) > retryDelays[0], `delays did not grow: ${JSON.stringify(retryDelays)}`);
+    assert.ok(retryDelays.every((delay) => delay <= 5 * 16), `delay exceeded the cap: ${JSON.stringify(retryDelays)}`);
+    assert.equal(getRunCalls, failures + 1);
+    assert.equal(api.state.error, null);
+    assert.equal(api.canRun.value, true);
+    api.dispose();
+  } finally {
+    globalThis.setTimeout = originalSetTimeout;
+  }
+});
+
+test("refresh re-reads listRuns and clears a stale active row", async () => {
+  const workspace = fakeWorkspace("C:/project-a");
+  const adapter = fakeAdapter({
+    listRuns: async () => [run("running", "stale")],
+    getRun: async () => { throw new Error("backend read failure"); },
+  });
+  const api = useExperiments(workspace, adapter, { pollIntervalMs: 5 });
+  api.start();
+  await settle();
+  api.state.run = run("running", "stale");
+  api.state.runs = [run("running", "stale")];
+  api.refresh();
+  await settle();
+  await waitFor(() => api.state.error !== null);
+  assert.equal(api.canRun.value, false);
+  (adapter as unknown as { listRuns: () => Promise<unknown[]> }).listRuns = async () => [run("succeeded", "stale")];
+  await api.refresh();
+  await settle();
+  assert.equal(api.state.runs[0]?.status, "succeeded");
+  assert.equal(api.canRun.value, true);
+  api.dispose();
+});
+
+test("a failed status poll retries and recovers a terminal run", async () => {
+  const workspace = fakeWorkspace("C:/project-a");
+  let getRunCalls = 0;
+  const adapter = fakeAdapter({
+    listRuns: async () => [run("running", "stale")],
+    getRun: async () => {
+      getRunCalls += 1;
+      if (getRunCalls === 1) throw new Error("transient read failure");
+      return run("succeeded", "stale");
+    },
+  });
+  const api = useExperiments(workspace, adapter, { pollIntervalMs: 5 });
+  api.start();
+  await settle();
+  api.state.run = run("running", "stale");
+  api.state.runs = [run("running", "stale")];
+  api.refresh();
+  await settle();
+  await waitFor(() => getRunCalls >= 2 && api.state.runs[0]?.status === "succeeded");
+  assert.equal(api.state.run?.status, "succeeded");
+  api.dispose();
+});

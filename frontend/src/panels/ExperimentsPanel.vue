@@ -132,6 +132,18 @@ const resultsEmptyNote = computed(() => {
   return "运行实验后，这里会显示真实状态、运行 ID、参数快照、执行环境与产物。";
 });
 
+const isRunActive = computed(() => {
+  const status = state.run?.status;
+  return status === "queued" || status === "running";
+});
+
+const runnerHelp =
+  "运行只使用后端已注册的 Runner；README 与脚本中的命令行不会被自动执行。";
+
+const hasDetailErrors = computed(() =>
+  Object.values(state.detailErrors).some((value) => Boolean(value)),
+);
+
 const failureCopy = computed(() => {
   const run = state.run;
   if (!run) return null;
@@ -344,6 +356,59 @@ function inputValue(parameter: ExperimentParameter): string {
 
     <div class="exp-body" data-testid="experiment-result-viewport">
       <div v-if="state.tab === 'run'" class="exp-view">
+            <div class="exp-sticky-controls">
+            <div class="exp-section-head">
+              <h2 id="exp-run-title">执行控制</h2>
+              <span class="exp-chip" :class="statusClass(state.run?.status ?? 'idle')">
+                {{ statusLabel(state.run?.status ?? "idle") }}
+              </span>
+            </div>
+
+            <div class="exp-run-row">
+              <button
+                class="primary-button"
+                type="button"
+                :disabled="!canRun"
+                :title="runDisabledReason ?? '运行实验'"
+                :aria-describedby="runDisabledReason ? 'exp-run-reason' : undefined"
+                @click="experiments.submit"
+              >
+                运行实验
+              </button>
+              <button
+                v-if="runningRun"
+                class="secondary-button"
+                type="button"
+                :disabled="state.canceling"
+                @click="experiments.cancel"
+              >
+                {{ state.canceling ? "取消中…" : "取消运行" }}
+              </button>
+              <button
+                class="secondary-button"
+                type="button"
+                :disabled="state.submitting || runningRun !== null || adapter.kind === 'unavailable'"
+                @click="experiments.refresh"
+              >
+                刷新
+              </button>
+            </div>
+            <p :id="runDisabledReason ? 'exp-run-reason' : undefined" class="exp-run-note exp-run-status-note">
+              <template v-if="runningRun && state.run?.id !== runningRun.id">
+                运行 {{ runningRun.id }} 正在进行；当前查看历史运行 {{ state.run?.id }}。{{ runDisabledReason ?? "" }}
+              </template>
+              <template v-else-if="runDisabledReason">{{ runDisabledReason }}</template>
+              <template v-else-if="runningRun && latestProgress !== null">
+                进度 {{ latestProgress }}% · 运行 ID {{ runningRun.id }}
+              </template>
+              <template v-else-if="state.run">
+                运行 ID {{ state.run.id }} · {{ validationLabel(state.run.validationStatus) }}
+              </template>
+              <template v-else>尚未开始运行。</template>
+            </p>
+            </div>
+
+
         <p v-if="state.error" class="inline-error" role="alert">
           {{ state.error }}
           <button class="text-button" type="button" @click="experiments.clearError">
@@ -509,59 +574,6 @@ function inputValue(parameter: ExperimentParameter): string {
           />
 
           <section class="exp-section" aria-labelledby="exp-run-title">
-            <div class="exp-section-head">
-              <h2 id="exp-run-title">执行控制</h2>
-              <span class="exp-chip" :class="statusClass(state.run?.status ?? 'idle')">
-                {{ statusLabel(state.run?.status ?? "idle") }}
-              </span>
-            </div>
-
-            <div class="exp-run-row">
-              <button
-                class="primary-button"
-                type="button"
-                :disabled="!canRun"
-                :title="runDisabledReason ?? '运行实验'"
-                :aria-describedby="runDisabledReason ? 'exp-run-reason' : undefined"
-                @click="experiments.submit"
-              >
-                运行实验
-              </button>
-              <button
-                v-if="runningRun"
-                class="secondary-button"
-                type="button"
-                :disabled="state.canceling"
-                @click="experiments.cancel"
-              >
-                {{ state.canceling ? "取消中…" : "取消运行" }}
-              </button>
-              <button
-                class="secondary-button"
-                type="button"
-                :disabled="state.submitting || runningRun !== null || adapter.kind === 'unavailable'"
-                @click="experiments.refresh"
-              >
-                刷新
-              </button>
-            </div>
-
-            <p v-if="runDisabledReason" id="exp-run-reason" class="exp-run-note">
-              {{ runDisabledReason }}
-            </p>
-            <p v-else class="exp-run-note">参数校验通过，可以运行。</p>
-
-            <p v-if="runningRun && state.run?.id !== runningRun.id" class="exp-run-note">
-              运行 {{ runningRun.id }} 正在进行；当前查看历史运行 {{ state.run?.id }}。
-            </p>
-            <p v-else-if="runningRun && latestProgress !== null" class="exp-run-note">
-              进度 {{ latestProgress }}% · 运行 ID {{ runningRun.id }}
-            </p>
-            <p v-else-if="state.run" class="exp-run-note">
-              运行 ID {{ state.run.id }} · {{ validationLabel(state.run.validationStatus) }}
-            </p>
-            <p v-else class="exp-run-note">尚未开始运行。</p>
-
             <div v-if="adapter.kind === 'unavailable'" class="exp-blocker">
               <p>
                 <strong>执行器未接入。</strong>
@@ -582,9 +594,7 @@ function inputValue(parameter: ExperimentParameter): string {
               </ul>
             </details>
 
-            <p class="exp-run-note">
-              运行只使用后端已注册的 Runner；README 与脚本中的命令行不会被自动执行。
-            </p>
+            <span class="exp-runner-help" :title="runnerHelp" aria-label="Runner help">?</span>
           </section>
 
           <section class="exp-section exp-results" aria-labelledby="exp-results-title">
@@ -669,11 +679,12 @@ function inputValue(parameter: ExperimentParameter): string {
                   <pre class="exp-pre">{{ prettyJson(state.run.environmentJson) }}</pre>
                 </details>
 
-                <div class="exp-detail-state">
+                <div v-if="state.detailLoading || hasDetailErrors" class="exp-detail-state">
                   <p v-if="state.detailLoading" class="exp-muted" role="status">
                     正在读取运行详情…
                   </p>
                   <button
+                    v-if="hasDetailErrors"
                     class="secondary-button is-small"
                     type="button"
                     :disabled="state.detailLoading"
@@ -690,7 +701,7 @@ function inputValue(parameter: ExperimentParameter): string {
                     指标读取失败：{{ state.detailErrors.metrics }}
                   </p>
                   <p v-else-if="state.metrics.length === 0" class="exp-muted">
-                    本次运行没有登记指标。
+                    {{ isRunActive ? "运行结束后生成指标。" : "本次运行没有登记指标。" }}
                   </p>
                   <ExperimentMetrics v-else :metrics="state.metrics" />
                 </div>
@@ -704,7 +715,7 @@ function inputValue(parameter: ExperimentParameter): string {
                     产物读取失败：{{ state.detailErrors.artifacts }}
                   </p>
                   <p v-else-if="state.artifacts.length === 0" class="exp-muted">
-                    本次运行没有登记产物。
+                    {{ isRunActive ? "运行中，尚未产生产物。" : "本次运行没有登记产物。" }}
                   </p>
                   <ul v-else class="exp-artifacts">
                     <li
@@ -973,6 +984,30 @@ function inputValue(parameter: ExperimentParameter): string {
   justify-content: space-between;
   gap: 10px;
   margin-bottom: 10px;
+}
+
+.exp-sticky-controls {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  background: var(--panel, var(--canvas));
+  border-bottom: 1px solid var(--line);
+  padding: 6px 0 8px;
+  margin: -6px 0 8px;
+}
+
+.exp-runner-help {
+  align-self: center;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border: 1px solid var(--line);
+  border-radius: 50%;
+  color: var(--muted);
+  font: 10px var(--mono);
+  cursor: help;
 }
 
 .exp-section-head h2 {

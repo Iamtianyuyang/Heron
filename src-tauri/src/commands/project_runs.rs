@@ -534,7 +534,25 @@ fn spawn_worker(
     Ok(worker)
 }
 
+/// Test-only one-shot read fault for the isolated E2E harness (#142).
+#[cfg(feature = "e2e-faults")]
+fn take_project_run_read_fault(data_dir: &std::path::Path) -> bool {
+    if std::env::var("HERON_E2E_ISOLATED").as_deref() != Ok("1") {
+        return false;
+    }
+    let marker = data_dir.join("e2e-fail-get-project-run-once");
+    if marker.exists() {
+        let _ = fs::remove_file(marker);
+        return true;
+    }
+    false
+}
+
 pub fn get(state: &AppState, run_id: &str) -> Result<RunView, String> {
+    #[cfg(feature = "e2e-faults")]
+    if take_project_run_read_fault(&state.data_dir) {
+        return Err("E2E injected project-run read failure".to_string());
+    }
     owned_run(state, run_id).map(|(run, _)| view(run))
 }
 
