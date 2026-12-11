@@ -244,7 +244,8 @@ pub(crate) fn collect_files(
 pub struct PluginSignature {
     /// Canonical plugin root.
     pub root: String,
-    /// Number of files in the walked tree.
+    /// Number of walked files whose metadata was read successfully; a file
+    /// whose metadata read failed still contributes its path to the digest.
     pub files: usize,
     /// Newest modification time in the tree, in nanoseconds since the epoch.
     pub max_modified_nanos: u128,

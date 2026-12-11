@@ -247,8 +247,10 @@ fn symbols_with_cache(
 ) -> Result<SymbolIndex, String> {
     // The cache key is the plugins root plus the plugin id, so a hit needs no
     // discovery. Each entry is validated against a cheap signature of the
-    // plugin tree, which covers every file the index can read, including
-    // files Git ignores.
+    // plugin tree, which covers the files the index walks, including files
+    // Git ignores, and against the repository's HEAD commit. The signature
+    // excludes `.git/`, so a commit of an already-edited tree changes no
+    // walked file; only the head comparison can see the new revision.
     let root_key = root
         .canonicalize()
         .unwrap_or_else(|_| root.to_path_buf())
@@ -259,10 +261,11 @@ fn symbols_with_cache(
     if let Some(cached) = &cached {
         if heron_index::plugin_signature(&cached.plugin_root)
             .is_ok_and(|signature| signature == cached.signature)
+            && git_head(&cached.plugin_root) == cached.git_head
         {
             // The command returns an owned index for serialization; the clone
-            // is the response, not a re-index. A cache hit runs no discovery,
-            // no Git status query, and no content hash.
+            // is the response, not a re-index. A cache hit runs no plugin
+            // discovery, no Git status query, and no content hash.
             return Ok((*cached.index).clone());
         }
     }
@@ -275,6 +278,7 @@ fn symbols_with_cache(
     // `tests/`) would not. Such a plugin still gets its index, just without a
     // cache entry.
     let signature = heron_index::plugin_signature(&plugin.root).ok();
+    let head = git_head(&plugin.root);
     let revision = heron_store::revision(&plugin.root)?;
     // For a dirty Git tree the commit id does not change with an edit, so the
     // content hash identifies the exact content. A non-Git revision id is
@@ -296,7 +300,8 @@ fn symbols_with_cache(
         // signature so the next call is a hit again.
         let same_content = content_hash.is_some()
             && cached.revision_id == revision.id
-            && cached.content_hash == content_hash;
+            && cached.content_hash == content_hash
+            && cached.git_head == head;
         if same_content {
             let index = Arc::clone(&cached.index);
             lock_cache(cache).insert(
@@ -304,6 +309,7 @@ fn symbols_with_cache(
                 CachedSymbols {
                     plugin_root: plugin.root.clone(),
                     signature: signature.clone(),
+                    git_head: head,
                     revision_id: revision.id,
                     content_hash,
                     index: Arc::clone(&index),
@@ -313,7 +319,7 @@ fn symbols_with_cache(
         }
     }
 
-    let indexed = heron_index::index_plugin(&plugin.root)?;
+    let indexed = build_plugin_index(&plugin.root)?;
     let index = Arc::new(SymbolIndex {
         symbols: indexed
             .symbols
@@ -350,6 +356,7 @@ fn symbols_with_cache(
             CachedSymbols {
                 plugin_root: plugin.root.clone(),
                 signature,
+                git_head: head,
                 revision_id: revision.id,
                 content_hash,
                 index: Arc::clone(&index),
@@ -364,6 +371,10 @@ fn symbols_with_cache(
 struct CachedSymbols {
     plugin_root: PathBuf,
     signature: heron_index::PluginSignature,
+    /// Commit at `HEAD` when the index was built, or `None` for a non-Git
+    /// plugin or an unborn branch. A hit compares it because a commit changes
+    /// no walked file, so the signature cannot see the new revision.
+    git_head: Option<String>,
     revision_id: String,
     /// Content hash when the revision does not already identify the exact
     /// content (a dirty Git tree), or the revision id itself for a non-Git
@@ -425,6 +436,26 @@ fn lock_cache(cache: &Mutex<SymbolCache>) -> MutexGuard<'_, SymbolCache> {
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
+/// Commit at the plugin repository's `HEAD`, or `None` when the plugin is not
+/// in a Git repository or the branch is unborn. The lookup reads the reference
+/// only; it runs no status walk. A cache hit compares it so committing an
+/// already-edited tree refreshes the revision embedded in `stable_id`.
+fn git_head(root: &Path) -> Option<String> {
+    let repo = heron_store::discover_repo(root)?;
+    let head = repo.head().ok()?;
+    head.target().map(|oid| oid.to_string())
+}
+
+/// Builds the plugin index for the symbol command. The test hook counts builds
+/// per plugin root so reuse after a metadata-only change can be proven.
+fn build_plugin_index(
+    root: &Path,
+) -> Result<heron_index::IndexResult<heron_index::Symbol>, String> {
+    #[cfg(test)]
+    record_index_build(root);
+    heron_index::index_plugin(root)
+}
+
 /// Content hash used to validate a cached index when the revision does not
 /// identify the exact content. The test hook counts calls per plugin root so a
 /// cache hit can be proven not to re-hash.
@@ -451,6 +482,31 @@ fn record_content_hash_call(root: &Path) {
 fn content_hash_calls(root: &Path) -> usize {
     let key = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
     CONTENT_HASH_CALLS
+        .get_or_init(|| Mutex::new(HashMap::new()))
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .get(&key)
+        .copied()
+        .unwrap_or(0)
+}
+
+#[cfg(test)]
+static INDEX_BUILDS: OnceLock<Mutex<HashMap<PathBuf, usize>>> = OnceLock::new();
+
+#[cfg(test)]
+fn record_index_build(root: &Path) {
+    let key = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
+    let mut builds = INDEX_BUILDS
+        .get_or_init(|| Mutex::new(HashMap::new()))
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    *builds.entry(key).or_insert(0) += 1;
+}
+
+#[cfg(test)]
+fn index_builds(root: &Path) -> usize {
+    let key = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
+    INDEX_BUILDS
         .get_or_init(|| Mutex::new(HashMap::new()))
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -908,6 +964,59 @@ runner:
     }
 
     #[test]
+    fn refreshes_symbols_after_a_commit() {
+        // Committing an edited tree changes no walked file and the signature
+        // excludes `.git/`, so only the HEAD comparison can see the revision
+        // that `stable_id` embeds.
+        let temp = tempfile::tempdir().unwrap();
+        write_plugin(temp.path());
+        git2::Repository::init(temp.path()).unwrap();
+        commit_all(temp.path(), "initial");
+        let root = temp.path();
+        let plugin_root = root.join("demo");
+
+        std::fs::write(
+            root.join("demo/src/demo.py"),
+            "def solve():\n    return 2\n",
+        )
+        .unwrap();
+        let before = symbols(root, "test.demo").unwrap();
+        let before_id = before
+            .symbols
+            .iter()
+            .find(|symbol| symbol.qualified_name == "solve")
+            .unwrap()
+            .stable_id
+            .clone();
+        let dirty_revision = heron_store::revision(&plugin_root).unwrap();
+        assert!(dirty_revision.dirty, "the fixture must start dirty");
+        assert!(
+            before_id.ends_with(&dirty_revision.id),
+            "the dirty index must embed the current commit: {before_id}"
+        );
+
+        commit_all(root, "edit");
+
+        let revision = heron_store::revision(&plugin_root).unwrap();
+        assert!(!revision.dirty);
+        assert_ne!(revision.id, dirty_revision.id);
+        let after = symbols(root, "test.demo").unwrap();
+        let after_id = after
+            .symbols
+            .iter()
+            .find(|symbol| symbol.qualified_name == "solve")
+            .unwrap()
+            .stable_id
+            .clone();
+        assert!(
+            after_id.ends_with(&revision.id),
+            "a commit must refresh the revision embedded in the stable id: \
+             {after_id} does not end with {}",
+            revision.id
+        );
+    }
+
+    #[test]
     fn rejects_an_oversized_theory() {
         let temp = tempfile::tempdir().unwrap();
         write_plugin(temp.path());
@@ -1054,17 +1163,23 @@ runner:
             "def generated():\n    return 1\n",
         )
         .unwrap();
-        // Prove the fixture is ignored rather than merely untracked.
-        let status = std::process::Command::new("git")
-            .arg("-C")
-            .arg(root)
-            .args(["status", "--porcelain", "--ignored"])
-            .output()
-            .expect("git must be installed for the fixture");
-        let status = String::from_utf8_lossy(&status.stdout);
+        // Prove the fixture is ignored rather than merely untracked. Git state
+        // is read through libgit2 so the test never runs `core.fsmonitor`.
+        let repo = git2::Repository::open(root).unwrap();
+        let mut options = git2::StatusOptions::new();
+        options
+            .include_ignored(true)
+            .include_untracked(true)
+            .recurse_untracked_dirs(true);
+        let statuses = repo.statuses(Some(&mut options)).unwrap();
         assert!(
-            status.contains("demo/generated/"),
-            "generated/ is not ignored: {status}"
+            statuses.iter().any(|entry| {
+                entry.status().contains(git2::Status::IGNORED)
+                    && entry
+                        .path()
+                        .is_some_and(|path| path.starts_with("demo/generated"))
+            }),
+            "generated/ must be Git-ignored rather than merely untracked"
         );
 
         let after = symbols(root, "test.demo").unwrap();
@@ -1120,6 +1235,54 @@ runner:
     }
 
     #[test]
+    fn reuses_the_index_when_only_file_metadata_changes() {
+        // A touch changes the signature but not the content hash: the command
+        // must recompute the hash and reuse the cached index, not rebuild it.
+        let temp = tempfile::tempdir().unwrap();
+        write_plugin(temp.path());
+        git2::Repository::init(temp.path()).unwrap();
+        commit_all(temp.path(), "initial");
+        let root = temp.path();
+        let plugin_root = root.join("demo");
+        std::fs::write(
+            root.join("demo/src/demo.py"),
+            "def solve():\n    return 2\n",
+        )
+        .unwrap();
+
+        let cache = Mutex::new(SymbolCache::default());
+        let first = symbols_with_cache(&cache, root, "test.demo").unwrap();
+        let builds = index_builds(&plugin_root);
+        assert_eq!(builds, 1, "the first index must build once");
+        let hashes = content_hash_calls(&plugin_root);
+        assert_eq!(hashes, 1, "the first dirty index pays one content hash");
+
+        let file = std::fs::OpenOptions::new()
+            .write(true)
+            .open(root.join("demo/src/demo.py"))
+            .unwrap();
+        file.set_times(
+            std::fs::FileTimes::new()
+                .set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(60)),
+        )
+        .unwrap();
+        drop(file);
+
+        let second = symbols_with_cache(&cache, root, "test.demo").unwrap();
+        assert_eq!(
+            index_builds(&plugin_root),
+            builds,
+            "a metadata-only touch must reuse the cached index"
+        );
+        assert_eq!(
+            content_hash_calls(&plugin_root),
+            hashes + 1,
+            "the changed signature must recompute the content hash"
+        );
+        assert_eq!(second.symbols.len(), first.symbols.len());
+    }
+
+    #[test]
     fn bounds_the_symbol_cache() {
         let mut cache = SymbolCache::default();
         let key = |index: usize| ("root".to_string(), format!("plugin{index}"));
@@ -1132,6 +1295,7 @@ runner:
                 max_file_bytes: 0,
                 metadata_digest: 0,
             },
+            git_head: None,
             revision_id: "revision".to_string(),
             content_hash: None,
             index: Arc::new(SymbolIndex {
