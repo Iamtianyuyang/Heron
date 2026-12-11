@@ -717,6 +717,11 @@ open({:?},'w').write(str(p.pid))
                 "descendant {pid} survived"
             );
         }
+        #[cfg(unix)]
+        {
+            let status = Command::new("kill").args(["-0", &pid]).status().unwrap();
+            assert!(!status.success(), "descendant {pid} survived");
+        }
     }
 
     #[test]
