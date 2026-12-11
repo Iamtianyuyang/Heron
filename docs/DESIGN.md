@@ -118,9 +118,10 @@ count instead of picking an arbitrary colour.
   menu that still owns every action: region frames, link creation, document
   operations, and file operations. The active pane follows the last pointer or
   focus interaction.
-- The theory path row keeps **总览**, **区域**, **关联代码**, **复核**, and
-  **更多** visible at 1440. At narrow split widths the inactive head collapses
-  them into `···`. Paths ellipsize before any primary action clips.
+- The theory head keeps **区域框**, **关联**, and **⋯** at every width. The
+  **⋯** menu owns 目录, 查找, AI 分区, 建区域, 关联代码, 撤销/重做, 总览, the
+  region list, and 复核关联. At narrow split widths the inactive head keeps
+  only its path and **⋯**. Paths ellipsize before any primary action clips.
 - The split uses **one 1px hairline** between panes with a **6px drag hot
   zone**. A 3×26px grip appears only on hover, focus, or drag; there is no
   permanent colored bar. The 24px connector rail stays transparent so curves
