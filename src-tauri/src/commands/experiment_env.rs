@@ -666,16 +666,10 @@ while not os.path.exists(ready) and time.time()<deadline: time.sleep(0.05)
         let _guard = probe_guard();
         let dir = tempfile::tempdir().unwrap();
         let pidfile = dir.path().join("pid");
+        let ready = dir.path().join("descendant-ready");
         let command = sitecustomize(
             dir.path(),
-            &format!(
-                "import os,subprocess,sys
-p=subprocess.Popen([sys.executable,'-c','import time;time.sleep(60)'])
-f=open({:?},'w');f.write(str(p.pid));f.flush();os.fsync(f.fileno());f.close()
-raise SystemExit(2)
-",
-                pidfile
-            ),
+            &descendant_parent(&pidfile, &ready, "raise SystemExit(2)\n"),
         );
         // A cold CI runner can exceed the production 10 s before the child exits;
         // this test only needs the exit path, so it passes a wider test budget.
@@ -687,6 +681,7 @@ raise SystemExit(2)
         assert!(matches!(view.state, EnvironmentState::CheckFailed));
         assert_eq!(view.failure.unwrap().code, "probe_invalid");
         let pid = read_pid(&pidfile);
+        assert!(ready.exists(), "descendant did not signal readiness");
         assert_descendant_gone(&pid, "after nonzero exit");
     }
 
