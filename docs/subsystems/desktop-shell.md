@@ -20,7 +20,7 @@ Assemble backend state, register Tauri commands, resolve data and plugin directo
 
 ## Runtime path
 
-1. `default_paths` selects the data directory (`HERON_DATA_DIR`, the debug repository `data/`, or the application data directory), the plugins root (`HERON_PLUGINS_DIR`, the debug repository `plugins/`, or `<data>/plugins`), and the optional `HERON_PYTHON` is captured once at startup only when `config.json` has no `python` key, is shown as `来源：HERON_PYTHON`, and project experiments never fall back to `PATH`.
+1. `default_paths` selects the data directory (`HERON_DATA_DIR`, the debug repository `data/`, or the application data directory), the plugins root (`HERON_PLUGINS_DIR`, the debug repository `plugins/`, or `<data>/plugins`), and the optional `HERON_PYTHON`, captured once at startup only when `config.json` has no `python` key; the panel shows that source as `来源：HERON_PYTHON`, and project experiments never fall back to `PATH`. Stored path takes precedence over captured `HERON_PYTHON`; with neither, the environment is unconfigured.
 2. `AppState::new` creates the data and plugin directories, loads `config.json` (Python, agent, and recent projects), keeps only saved Python and agent paths that still exist, opens SQLite, and interrupts active runs left by a previous process.
 3. Setup resumes queued runs, manages state, and registers the main window close handler.
 4. A second application instance focuses the existing window instead of starting another backend.
