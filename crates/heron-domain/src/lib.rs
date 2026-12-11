@@ -23,7 +23,9 @@ pub use manifest::{
     SUPPORTED_SCHEMA_VERSION,
 };
 pub use parameters::{BooleanSpec, EnumSpec, FileSpec, NumericSpec, ParameterSpec, StringSpec};
-pub use paths::{is_safe_relative, is_safe_relative_path};
+pub use paths::{
+    decode_relative_path, encode_component, is_safe_relative, is_safe_relative_path, relative_path,
+};
 pub use project::{parse_project_manifest, ProjectManifest, PROJECT_DIRS, PROJECT_SCHEMA_VERSION};
 pub use protocol::{
     validate_event_sequence, ArtifactRef, EventLine, EventType, ResultManifest, RunConfig,

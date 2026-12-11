@@ -13,7 +13,7 @@ Turn plugin source into symbols that the desktop shell can browse, and resolve t
 
 ## Source of truth
 
-- Walk bounds, bounded reads, relative-path encoding, and file discovery: [`walk`](../../crates/heron-index/src/walk.rs).
+- Walk bounds, bounded reads, and file discovery: [`walk`](../../crates/heron-index/src/walk.rs). Percent-encoded relative paths, shared with the project tree/search and the content hash: [`paths`](../../crates/heron-domain/src/paths.rs).
 - Python symbols and link resolution: [`index_plugin`](../../crates/heron-index/src/symbols.rs).
 - GitHub-style heading slugs: [`heading_slugs`](../../crates/heron-index/src/slug.rs).
 - C-family functions: [`index_c_family`](../../crates/heron-index/src/c_family.rs).
@@ -33,11 +33,11 @@ Turn plugin source into symbols that the desktop shell can browse, and resolve t
 
 - `index_plugin` and `index_c_family` return `IndexResult` with `symbols` and `diagnostics`. A diagnostic carries the plugin-relative path and a reason.
 - A symbol records its relative path, qualified name, start and end lines, docstring, theory links, and validation links.
-- Relative paths use `/` separators. `%` and non-UTF-8 bytes in a file name are percent-encoded (`%25`, `%XX`) so distinct operating-system names stay distinct and stable; `read_plugin_source` percent-decodes the path and re-checks it before opening the file.
+- Relative paths use `/` separators. `%` and non-UTF-8 bytes in a file name are percent-encoded (`%25`, `%XX`) so distinct operating-system names stay distinct and stable; `read_plugin_source` percent-decodes the path and re-checks it before opening the file. The project tree and search return the same encoded form, the project read commands decode it, and the content-hash framing uses it.
 - A link is `linked` or `unlinked` with a reason. Unsafe paths, missing files, non-regular files, and missing anchors or test functions produce `unlinked`; they do not fail the whole plugin.
 - `stable_id` changes when the plugin ID, source path, qualified name, start line, or revision changes. Two definitions of one name in a module keep distinct ids because the start line is part of the id. A moved function keeps its line-based display range but not its identity.
 - The symbol cache is in-process and holds at most 16 indexes, evicting the least recently used. It is keyed by plugins root and plugin id; an entry is reused only while the plugin tree signature matches and the repository `HEAD` commit is unchanged. The signature covers every walked file outside the runtime directories, including files Git ignores; a theory or validation reference that points inside a runtime directory is not covered. A hit runs no plugin discovery, Git status query, or content hash. A poisoned mutex is recovered rather than failing the command.
-- The content hash that keys a dirty tree is computed by `heron_store::content_hash`. It skips the runtime directories with the same rule as the index (`heron_domain::exclusions`, matched case-insensitively), keeps `tests/` in the hash, and bounds its walk to 64 directory levels, 8,192 discovered files, and 8,192 discovered directories. Each file is framed as its relative path, a tag, and its own digest, so a file that is unreadable or over the 2 MiB per-file cap keeps its path with a skip tag and the same tree hashes deterministically; exceeding the 64 MiB total content cap fails with one error naming the limit.
+- The content hash that keys a dirty tree is computed by `heron_store::content_hash`. It skips the runtime directories with the same rule as the index (`heron_domain::exclusions`, matched case-insensitively), keeps `tests/` in the hash, and bounds its walk to 64 directory levels, 8,192 discovered files, and 8,192 discovered directories. Each file is framed as its encoded relative path, a tag, and its own digest, so a file that is unreadable or over the 2 MiB per-file cap keeps its path with a skip tag and the same tree hashes deterministically; two names that differ only in an invalid byte frame differently; exceeding the 64 MiB total content cap fails with one error naming the limit.
 - Default bounds are 2 MiB per source or reference file, 8,192 discovered files, 64 MiB of total source per index, 32 references per symbol, 64 directory levels, 1,024 AST levels, and 4,000,000 AST nodes. Values live in `Limits` in `walk.rs`.
 - C-family indexing recognizes function definitions in `.c`, `.h`, `.cpp`, `.cc`, `.cxx`, `.hpp`, `.cu`, and `.cuh` files using C or C++ grammar. CUDA uses the C++ grammar approximation.
 

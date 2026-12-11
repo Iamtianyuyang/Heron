@@ -1,8 +1,10 @@
 use std::fs::{self, File};
 use std::hash::{Hash, Hasher};
 use std::io::Read;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
+
+use heron_domain::paths::relative_path;
 
 use crate::IndexDiagnostic;
 
@@ -71,19 +73,6 @@ pub(crate) fn limit_label(limit: u64) -> String {
     }
 }
 
-/// A plugin-relative path with `%` and invalid UTF-8 bytes percent-encoded so
-/// distinct operating-system file names stay distinct in text.
-pub(crate) fn relative_path(root: &Path, path: &Path) -> String {
-    let relative = path.strip_prefix(root).unwrap_or(path);
-    let mut parts = Vec::new();
-    for component in relative.components() {
-        if let Component::Normal(name) = component {
-            parts.push(encode_component(name));
-        }
-    }
-    parts.join("/")
-}
-
 /// [`relative_path`] for an error message: the plugin root itself is `.`
 /// instead of an empty string, and no absolute path is ever reported.
 pub(crate) fn relative_label(root: &Path, path: &Path) -> String {
@@ -94,43 +83,6 @@ pub(crate) fn relative_label(root: &Path, path: &Path) -> String {
         relative
     }
 }
-
-fn encode_component(name: &std::ffi::OsStr) -> String {
-    let bytes = name.as_encoded_bytes();
-    let mut encoded = String::new();
-    let mut rest = bytes;
-    loop {
-        match std::str::from_utf8(rest) {
-            Ok(valid) => {
-                push_valid(&mut encoded, valid);
-                break;
-            }
-            Err(error) => {
-                let (valid, after) = rest.split_at(error.valid_up_to());
-                if let Ok(valid) = std::str::from_utf8(valid) {
-                    push_valid(&mut encoded, valid);
-                }
-                let invalid = error.error_len().unwrap_or(after.len());
-                for byte in &after[..invalid] {
-                    encoded.push_str(&format!("%{byte:02X}"));
-                }
-                rest = &after[invalid..];
-            }
-        }
-    }
-    encoded
-}
-
-fn push_valid(encoded: &mut String, valid: &str) {
-    for character in valid.chars() {
-        if character == '%' {
-            encoded.push_str("%25");
-        } else {
-            encoded.push(character);
-        }
-    }
-}
-
 /// Walk `root` without following links, enforcing depth and discovered-file
 /// bounds. `excluded_dir` decides which directory names are runtime state and
 /// never descended; `heron_index` and `heron_store` share the
