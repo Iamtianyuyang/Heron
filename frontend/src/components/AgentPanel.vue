@@ -23,6 +23,37 @@ const openAgentFile = computed(() =>
 );
 const { state, configured, runtimeLabel, context, canCopyHistoryRaw, historyReplacementRequired } = agent;
 
+const clearConfirm = ref(false);
+let clearConfirmTimer: ReturnType<typeof setTimeout> | undefined;
+const clearBlocked = computed(() => state.running || Boolean(state.live));
+const canClear = computed(() => !clearBlocked.value && state.messages.length > 0);
+
+function cancelClear() {
+  clearConfirm.value = false;
+  if (clearConfirmTimer !== undefined) {
+    clearTimeout(clearConfirmTimer);
+    clearConfirmTimer = undefined;
+  }
+}
+
+function requestClear() {
+  if (!canClear.value) {
+    return;
+  }
+  clearConfirm.value = true;
+  if (clearConfirmTimer !== undefined) clearTimeout(clearConfirmTimer);
+  clearConfirmTimer = setTimeout(cancelClear, 6000);
+}
+
+function confirmClear() {
+  cancelClear();
+  agent.clear();
+}
+
+watch(clearBlocked, (blocked) => {
+  if (blocked) cancelClear();
+});
+
 const reasoningLabel = computed(() => {
   const settings = state.settings;
   if (!settings) {
@@ -210,10 +241,10 @@ watch(
         <button
           class="icon-button"
           type="button"
-          title="清空对话"
+          :title="clearBlocked ? '请先停止当前回复，再清空对话' : '清空对话'"
           aria-label="清空对话"
-          :disabled="state.messages.length === 0 && !state.live"
-          @click="agent.clear"
+          :disabled="!canClear"
+          @click="requestClear"
         >
           <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true">
             <path d="M5 7h14M9.5 7V5.5h5V7M8 7l.7 11.5h6.6L16 7M10.5 10v5.5M13.5 10v5.5" />
@@ -233,10 +264,17 @@ watch(
       </div>
     </header>
 
+    <div v-if="clearConfirm" class="agent-clear-confirm" role="alertdialog" aria-label="确认清空对话">
+        <span>将删除当前项目的对话记录。</span>
+        <button class="agent-clear-confirm-action is-danger" type="button" @click="confirmClear">清空</button>
+        <button class="agent-clear-cancel" type="button" @click="cancelClear">取消</button>
+      </div>
+
     <AgentContextBar :context="context" />
 
     <div v-if="state.historyWarning" class="agent-history-warning" role="alert">
       <p>{{ state.historyWarning }}</p>
+      <p v-if="state.historyWarningDetail" class="agent-history-warning-detail">{{ state.historyWarningDetail }}</p>
       <div class="agent-history-warning-actions">
         <button
           v-if="canCopyHistoryRaw"
@@ -449,6 +487,28 @@ watch(
 .agent-status.is-permission .agent-status-dot,
 .agent-status.is-failed .agent-status-dot {
   background: var(--danger);
+}
+
+.agent-clear-confirm {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 10px;
+  border-bottom: 1px solid var(--line);
+  background: var(--canvas);
+  color: var(--body);
+  font-size: 10.5px;
+}
+
+.agent-clear-confirm span {
+  flex: 1;
+  min-width: 0;
+}
+
+.agent-clear-confirm-action.is-danger {
+  border-color: var(--danger);
+  color: var(--danger);
 }
 
 .agent-actions {

@@ -377,6 +377,7 @@ export function useAgentSession(
       try {
         window.localStorage.setItem(storageKey, serialized.text);
       } catch (cause) {
+        state.historyWarningDetail = `存储键 ${storageKey} · 项目 ${sessionRoot}`;
         setHistoryWarning(
           "save",
           `Agent 历史记录保存失败：${historySaveFailure(cause)}。对话仍在当前窗口中继续，但重新打开项目后可能丢失。`,
@@ -789,6 +790,10 @@ export function useAgentSession(
   }
 
   function clear() {
+    if (state.running || state.live) {
+      state.error = "请先停止当前回复，再清空对话。";
+      return;
+    }
     state.messages = [];
     state.live = null;
     state.permission = null;
