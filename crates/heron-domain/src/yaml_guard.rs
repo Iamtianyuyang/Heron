@@ -34,7 +34,7 @@ pub fn reject_yaml_anchors(text: &str, file: &str) -> Result<(), String> {
             line,
             column,
         } => Err(format!(
-            "{file}: YAML anchors and aliases are not supported (found `{marker}` at line {line}, column {column})"
+            "无法打开项目：项目文件 {file} 使用了不支持的 YAML 锚点/别名（{marker}），位置为第 {line} 行第 {column} 列。请展开锚点/别名，改用普通 YAML 后重试。"
         )),
         Scan::None | Scan::Unreadable => Ok(()),
     }
@@ -155,7 +155,7 @@ mod tests {
             Ok(()) => panic!("guard accepted a document with an anchor or alias: {text:?}"),
             Err(error) => error,
         };
-        let expected = format!("found `{marker}` at line {line}");
+        let expected = format!("（{marker}），位置为第 {line} 行");
         assert!(error.contains(&expected), "{text:?}: {error}");
     }
 
@@ -168,6 +168,17 @@ mod tests {
         serde_norway::from_str::<serde_norway::Value>(text).unwrap_or_else(|error| {
             panic!("fixture is not valid YAML: {text:?}: {error}");
         });
+    }
+
+    #[test]
+    fn anchor_error_is_chinese_and_actionable() {
+        let error = reject_yaml_anchors("schema_version: &v \"0.1\"\n", "project.yaml")
+            .expect_err("guard accepted an anchored project manifest");
+        assert!(error.contains("无法打开项目"), "{error}");
+        assert!(error.contains("project.yaml"), "{error}");
+        assert!(error.contains("锚点"), "{error}");
+        assert!(error.contains("第 1 行"), "{error}");
+        assert!(error.contains("请展开"), "{error}");
     }
 
     #[test]
@@ -223,9 +234,9 @@ mod tests {
     #[test]
     fn named_error_reports_file_and_position() {
         let error = reject_yaml_anchors("a: &bomb [1]\n", "theory/links.yaml").unwrap_err();
-        assert!(error.starts_with("theory/links.yaml"), "{error}");
-        assert!(error.contains("anchors and aliases"), "{error}");
-        assert!(error.contains("line 1"), "{error}");
+        assert!(error.contains("theory/links.yaml"), "{error}");
+        assert!(error.contains("锚点/别名"), "{error}");
+        assert!(error.contains("第 1 行"), "{error}");
         assert!(reject_yaml_anchors("a: plain\n", "plugin.yaml").is_ok());
     }
 
@@ -268,7 +279,7 @@ mod tests {
                 .unwrap_or_else(|error| panic!("{name} fixture must parse: {error}"));
             let error = reject_yaml_anchors(&text, "plugin.yaml")
                 .expect_err("guard accepted a break-separated anchor bomb");
-            assert!(error.contains("found `&` at line 8"), "{name}: {error}");
+            assert!(error.contains("（&），位置为第 8 行"), "{name}: {error}");
         }
     }
 
@@ -279,7 +290,7 @@ mod tests {
             .expect("fixture must parse for the guard to matter");
         let error = reject_yaml_anchors(text, "plugin.yaml")
             .expect_err("guard accepted an anchored root hidden behind a BOM");
-        assert!(error.contains("found `&` at line 1"), "{error}");
+        assert!(error.contains("（&），位置为第 1 行"), "{error}");
     }
 
     #[test]
@@ -289,7 +300,7 @@ mod tests {
             .expect("fixture must parse for the guard to matter");
         let error = reject_yaml_anchors(text, "plugin.yaml")
             .expect_err("guard accepted a flow-context anchor after `:`");
-        assert!(error.contains("found `&` at line 1"), "{error}");
+        assert!(error.contains("（&），位置为第 1 行"), "{error}");
     }
 
     #[test]

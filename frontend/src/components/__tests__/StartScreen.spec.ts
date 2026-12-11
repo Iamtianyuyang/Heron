@@ -17,6 +17,15 @@ describe("StartScreen project creation", () => {
     expect(wrapper.get(".start-anchor .start-tagline").text()).toBe("本地科研工作区");
   });
 
+  it("shows a titled Chinese alert for an anchor rejection", () => {
+    const error = "project.yaml: YAML anchors and aliases are not supported (found `&` at line 1, column 17)";
+    const wrapper = mount(StartScreen, { props: { ...props, error } });
+    const alert = wrapper.get('[role="alert"]');
+    expect(alert.text()).toContain("无法打开项目");
+    expect(alert.text()).toContain("请展开");
+    expect(wrapper.text()).not.toContain("YAML anchors and aliases are not supported");
+  });
+
   it("emits create with the trimmed project name", async () => {
     const wrapper = mount(StartScreen, { props });
     await wrapper.findAll(".start-aux-link")[0].trigger("click");

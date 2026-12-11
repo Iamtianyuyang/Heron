@@ -26,6 +26,9 @@ export interface ExperimentFeedState {
   parametersJson: string | null;
   environmentJson: string | null;
   updatedAt: number | null;
+  // Epoch milliseconds from the run record; never inferred from the visible
+  // event window or from updatedAt (which is a completion time).
+  startedAt: number | null;
 }
 
 const state = reactive<ExperimentFeedState>(emptyFeed(null));
@@ -54,6 +57,7 @@ export function publishFeedRun(
   state.validationStatus = run.validationStatus;
   state.parametersJson = run.parametersJson;
   state.environmentJson = run.environmentJson;
+  state.startedAt = run.startedAt;
   state.artifacts = artifacts;
   state.message = run.error;
   state.updatedAt = Date.now();
@@ -121,5 +125,6 @@ function emptyFeed(projectRoot: string | null): ExperimentFeedState {
     parametersJson: null,
     environmentJson: null,
     updatedAt: null,
+    startedAt: null,
   };
 }

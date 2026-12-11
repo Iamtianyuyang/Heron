@@ -78,6 +78,8 @@ export interface ExperimentsState {
   environmentPhase: "idle" | "checking" | "checked";
   environmentError: string | null;
   environmentDirty: boolean;
+  eventsTruncated: boolean;
+  eventsDropped: number;
 }
 
 export interface ExperimentsApi {
@@ -171,6 +173,8 @@ export function useExperiments(
     environmentPhase: "idle",
     environmentError: null,
     environmentDirty: false,
+    eventsTruncated: false,
+    eventsDropped: 0,
   });
 
   let loadToken = 0;
@@ -180,6 +184,7 @@ export function useExperiments(
   let pollRunId: string | null = null;
   const liveEventBuffers = new Map<string, ExperimentEvent[]>();
   const snapshotComplete = new Set<string>();
+  const LIVE_EVENT_LIMIT = 256;
   let pollTimer: ReturnType<typeof setTimeout> | undefined;
   let pollFailures = 0;
   let pollError: string | null = null;
@@ -867,7 +872,13 @@ export function useExperiments(
       if (buffer.some((existing) => existing.seq === event.seq)) {
         return;
       }
-      const next = [...buffer, event].sort((left, right) => left.seq - right.seq);
+      let next = [...buffer, event].sort((left, right) => left.seq - right.seq);
+      if (next.length > LIVE_EVENT_LIMIT) {
+        const dropped = next.length - LIVE_EVENT_LIMIT;
+        next = next.slice(dropped);
+        state.eventsDropped += dropped;
+        state.eventsTruncated = true;
+      }
       liveEventBuffers.set(runId, next);
     }
     if (state.run?.id !== runId) {
@@ -877,6 +888,9 @@ export function useExperiments(
       state.events = [...state.events, event].sort(
         (left, right) => left.seq - right.seq,
       );
+      if (state.events.length > LIVE_EVENT_LIMIT) {
+        state.events = state.events.slice(-LIVE_EVENT_LIMIT);
+      }
     }
     appendFeedEvent(event);
   }

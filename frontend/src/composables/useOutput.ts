@@ -173,8 +173,8 @@ export function formatLogTime(time: number): string {
 }
 
 export function formatRunDuration(run: OutputRun): string {
-  if (run.finishedAt === null) {
-    return "";
+  if (run.finishedAt === null || run.startedAt === 0) {
+    return "—";
   }
   const seconds = Math.max(0, (run.finishedAt - run.startedAt) / 1000);
   if (seconds < 1) {
@@ -466,7 +466,7 @@ export function createOutputStore(
         status: "queued",
         exitCode: null,
         error: null,
-        startedAt: input.startedAt ?? now(),
+        startedAt: input.startedAt ?? 0,
         finishedAt: null,
       };
       return state.run;

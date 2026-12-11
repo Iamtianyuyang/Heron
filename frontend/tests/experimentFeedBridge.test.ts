@@ -324,7 +324,7 @@ test("falls back to the millisecond feed stamp when an event has no timestamp", 
   assert.equal(entry?.time, 1796940753000);
 });
 
-test("beginRun converts the first event to a millisecond start time", () => {
+test("beginRun uses the run record start time", () => {
   const store = makeStore();
   const cursor = createExperimentFeedCursor();
   const state = feed({
@@ -339,6 +339,7 @@ test("beginRun converts the first event to a millisecond start time", () => {
         message: "start",
       },
     ],
+    startedAt: 1796940752752,
     updatedAt: 1796940753000,
   });
 
@@ -351,4 +352,40 @@ test("beginRun converts the first event to a millisecond start time", () => {
   store.flushNow();
   assert.equal(store.state.run?.finishedAt, 1796940754152);
   assert.equal(formatRunDuration(store.state.run!), "1.4 秒");
+});
+
+test("duration uses the run record start, not tail events or updatedAt", () => {
+  for (const events of [[], [
+    { seq: 3, ts: 1796940758.738, type: "progress", progress: 0.5, message: "tail" },
+  ]]) {
+    const store = makeStore();
+    const cursor = createExperimentFeedCursor();
+    const state = feed({
+      status: "succeeded",
+      runId: "project-start",
+      events: events as ExperimentFeedState["events"],
+      startedAt: 1796940756904,
+      updatedAt: 1796940759204,
+    });
+    applyExperimentFeed(store, state, cursor);
+    store.flushNow();
+    assert.equal(store.state.run?.startedAt, 1796940756904);
+    assert.equal(store.state.run?.finishedAt, 1796940759204);
+    assert.equal(formatRunDuration(store.state.run!), "2.3 秒");
+  }
+});
+
+test("unknown run start shows a placeholder instead of a guessed duration", () => {
+  const store = makeStore();
+  const cursor = createExperimentFeedCursor();
+  const state = feed({
+    status: "succeeded",
+    runId: "project-unknown-start",
+    events: [],
+    startedAt: null,
+    updatedAt: 1796940759204,
+  });
+  applyExperimentFeed(store, state, cursor);
+  store.flushNow();
+  assert.equal(formatRunDuration(store.state.run!), "—");
 });

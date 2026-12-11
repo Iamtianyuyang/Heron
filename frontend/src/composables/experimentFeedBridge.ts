@@ -102,13 +102,11 @@ export function applyExperimentFeed(
   }
 
   if (feed.runId !== cursor.runId) {
-    const startedAt =
-      eventTimeMs(feed.events[0]) ?? feed.updatedAt ?? Date.now();
     store.beginRun({
       id: feed.runId,
       label: null,
       projectName: store.state.projectName,
-      startedAt,
+      startedAt: feed.startedAt ?? 0,
     });
     store.setExecutor("ready", "项目实验运行器已连接。");
     cursor.runId = feed.runId;

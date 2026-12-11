@@ -331,9 +331,7 @@ parameters:
             assert!(report.plugins.is_empty(), "{directory}");
             assert_eq!(report.errors.len(), 1, "{directory}: {:?}", report.errors);
             assert!(
-                report.errors[0]
-                    .message
-                    .contains("YAML anchors and aliases are not supported"),
+                report.errors[0].message.contains("锚点/别名"),
                 "{directory}: {}",
                 report.errors[0].message
             );
@@ -388,9 +386,7 @@ parameters:
             assert!(report.plugins.is_empty(), "{name}");
             assert_eq!(report.errors.len(), 1, "{name}: {:?}", report.errors);
             assert!(
-                report.errors[0]
-                    .message
-                    .contains("YAML anchors and aliases are not supported"),
+                report.errors[0].message.contains("锚点/别名"),
                 "{name}: {}",
                 report.errors[0].message
             );
@@ -411,9 +407,7 @@ parameters:
         assert!(report.plugins.is_empty());
         assert_eq!(report.errors.len(), 1, "{:?}", report.errors);
         assert!(
-            report.errors[0]
-                .message
-                .contains("YAML anchors and aliases are not supported"),
+            report.errors[0].message.contains("锚点/别名"),
             "{}",
             report.errors[0].message
         );
@@ -442,9 +436,7 @@ parameters:
         assert!(report.plugins.is_empty());
         assert_eq!(report.errors.len(), 1, "{:?}", report.errors);
         assert!(
-            report.errors[0]
-                .message
-                .contains("YAML anchors and aliases are not supported"),
+            report.errors[0].message.contains("锚点/别名"),
             "{}",
             report.errors[0].message
         );
