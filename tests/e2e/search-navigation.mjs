@@ -67,16 +67,28 @@ export default async function run({ page, setViewport, shot, getEvents }) {
     await page.getByRole("button", { name: "算法", exact: true }).click();
     await page.waitForTimeout(1500);
     const algoView = page.locator(".algorithms-view");
+    const allFilter = algoView.locator(".status-filters button").first();
+    if (await allFilter.count()) {
+      await allFilter.click();
+      await page.waitForTimeout(400);
+    }
     const detailText = () => algoView.locator(".module-detail").innerText().catch(() => "");
     const before = await detailText();
+    const selectedName = (await algoView.locator(".module-item.is-selected .module-item-name").innerText().catch(() => "")).trim();
+    if (!selectedName) {
+      throw new Error(`#43 measurement vacuous at ${tag}: no selected module name in the rendered DOM`);
+    }
+    assert.ok(before.includes(selectedName), `#43 ${tag}: detail does not show the selected module before filtering`);
     const filterButtons = algoView.locator(".status-filters button");
     if ((await filterButtons.count()) > 2) {
       await filterButtons.nth(2).click();
       await page.waitForTimeout(600);
     }
     const after = await detailText();
-    const selectedName = (await algoView.locator(".module-item.is-selected .module-item-name").innerText().catch(() => "")).trim();
-    evidence[`algoFilter${tag}`] = { beforeHasName: before.length > 0, selectedName, afterHasSelected: selectedName ? after.includes(selectedName) : false };
+    const jumpButtons = await algoView.locator(".module-detail button.path-link").count();
+    assert.equal(after.includes(selectedName), false, `#43 ${tag}: filtered-out module still in detail`);
+    assert.equal(jumpButtons, 0, `#43 ${tag}: jump buttons for the filtered-out module are present`);
+    evidence[`algoFilter${tag}`] = { selectedName, beforeHasName: before.includes(selectedName), afterHasSelected: after.includes(selectedName), jumpButtons };
     await shot(`${shots}/search-nav-algo-${tag}.png`);
   }
 
