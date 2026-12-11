@@ -1,6 +1,7 @@
 pub mod agent;
 pub mod close;
 pub mod error;
+pub mod experiment_env;
 pub mod plugins;
 pub mod project;
 pub mod project_runs;
@@ -327,6 +328,47 @@ pub async fn export_artifact(
 
 #[tauri::command]
 #[specta::specta]
+pub async fn select_python_interpreter(app: tauri::AppHandle) -> CommandResult<Option<String>> {
+    use tauri_plugin_dialog::DialogExt;
+    let selection = app.dialog().file().blocking_pick_file();
+    Ok(selection.map(|path| path.to_string()))
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn check_experiment_environment(
+    state: tauri::State<'_, AppState>,
+    candidate: Option<String>,
+) -> CommandResult<experiment_env::ExperimentEnvironmentView> {
+    let root = state
+        .project_root()
+        .ok_or_else(|| CommandError::new("no_project", "没有打开的项目"))?;
+    let setting = state.python_setting();
+    let candidate = candidate.map(std::path::PathBuf::from);
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::commands::experiment_env::evaluate_at(
+            &root,
+            &setting,
+            candidate.as_deref(),
+            std::time::Duration::from_secs(10),
+        )
+    })
+    .await
+    .map_err(|error| CommandError::new("internal", error.to_string()))?
+    .map_err(CommandError::from)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn set_python_interpreter(
+    state: tauri::State<'_, AppState>,
+    python: Option<String>,
+) -> CommandResult<()> {
+    experiment_env::set_interpreter(&state, python)
+}
+
+#[tauri::command]
+#[specta::specta]
 pub fn get_project_run_config(
     state: tauri::State<'_, AppState>,
 ) -> CommandResult<Option<ProjectRunConfigView>> {
@@ -349,17 +391,11 @@ pub async fn select_project_run_input(
 #[tauri::command]
 #[specta::specta]
 pub async fn start_project_run(
-    app: tauri::AppHandle,
+    state: tauri::State<'_, AppState>,
     parameters: BTreeMap<String, ParamValue>,
     on_event: tauri::ipc::Channel<EventView>,
 ) -> CommandResult<RunView> {
-    use tauri::Manager;
-    let result = tauri::async_runtime::spawn_blocking(move || {
-        project_runs::start(&app.state::<AppState>(), parameters, Some(on_event))
-    })
-    .await
-    .map_err(|error| CommandError::from(format!("启动运行失败：{error}")))?;
-    cmd(result)
+    project_runs::start(&state, parameters, Some(on_event)).await
 }
 
 #[tauri::command]

@@ -20,10 +20,13 @@ import {
   type ParameterDraft,
   type ParameterDraftValue,
 } from "../lib/experimentParameters";
+import { toExperimentEnvironment } from "../lib/projectRun";
+import { environmentReason } from "../lib/experimentEnvironment";
 import type {
   ExperimentArtifact,
   ExperimentEvent,
   ExperimentMetric,
+  ExperimentEnvironment,
   ExperimentRun,
   ProjectRunAdapter,
   ProjectRunConfig,
@@ -70,6 +73,11 @@ export interface ExperimentsState {
   previewLoading: boolean;
   exportedPath: string | null;
   error: string | null;
+  environment: ExperimentEnvironment | null;
+  candidateEnvironment: ExperimentEnvironment | null;
+  environmentPhase: "idle" | "checking" | "checked";
+  environmentError: string | null;
+  environmentDirty: boolean;
 }
 
 export interface ExperimentsApi {
@@ -77,6 +85,10 @@ export interface ExperimentsApi {
   parameters: ComputedRef<ExperimentParameter[]>;
   activeRun: ComputedRef<boolean>;
   runningRun: ComputedRef<ExperimentRun | null>;
+  checkEnvironment(candidate?: string | null): Promise<void>;
+  configureInterpreter(path: string): Promise<void>;
+  markInterpreterDraft(path: string): void;
+  pickInterpreter(): Promise<string | null>;
   runDisabledReason: ComputedRef<string | null>;
   canRun: ComputedRef<boolean>;
   interfaceMissing: ComputedRef<string[]>;
@@ -154,10 +166,16 @@ export function useExperiments(
     previewLoading: false,
     exportedPath: null,
     error: null,
+    environment: null,
+    candidateEnvironment: null,
+    environmentPhase: "idle",
+    environmentError: null,
+    environmentDirty: false,
   });
 
   let loadToken = 0;
   let detailToken = 0;
+  let environmentToken = 0;
   let liveStartToken = 0;
   let pollRunId: string | null = null;
   const liveEventBuffers = new Map<string, ExperimentEvent[]>();
@@ -196,6 +214,15 @@ export function useExperiments(
     if (runningRun.value) {
       return `已有运行正在进行（${runningRun.value.id}），请等待结束或取消`;
     }
+    if (state.environmentDirty) {
+      return "请先验证并保存解释器路径";
+    }
+    if (state.environmentPhase === "checking") {
+      return "正在检查 Python 与依赖…";
+    }
+    if (state.config?.runnerKind === "python" && state.environment && state.environment.state !== "ready") {
+      return environmentReason(state.environment);
+    }
     if (!state.validation.valid) {
       return "请修正参数校验错误";
     }
@@ -222,6 +249,11 @@ export function useExperiments(
     const token = ++loadToken;
     const root = state.projectRoot;
     state.error = null;
+    state.environment = null;
+    state.candidateEnvironment = null;
+    state.environmentPhase = "idle";
+    state.environmentError = null;
+    state.environmentDirty = false;
     state.configError = null;
     state.config = null;
     state.configState = "loading";
@@ -278,6 +310,9 @@ export function useExperiments(
       state.runs = [];
     }
     state.historyLoading = false;
+    if (state.config?.runnerKind === "python") {
+      void checkEnvironment();
+    }
 
     const latest = state.runs[0] ?? null;
     if (latest) {
@@ -297,6 +332,7 @@ export function useExperiments(
   async function switchProject(root: string | null): Promise<void> {
     loadToken += 1;
     detailToken += 1;
+    environmentToken += 1;
     stopPolling();
     liveEventBuffers.clear();
     snapshotComplete.clear();
@@ -326,6 +362,11 @@ export function useExperiments(
     state.previewLoading = false;
     state.exportedPath = null;
     state.error = null;
+    state.environment = null;
+    state.candidateEnvironment = null;
+    state.environmentPhase = "idle";
+    state.environmentError = null;
+    state.environmentDirty = false;
     resetExperimentFeed(root, root ? "idle" : "unavailable", root ? null : "请先打开一个项目");
     if (root) {
       await load();
@@ -381,6 +422,10 @@ export function useExperiments(
     }
     if (state.configState !== "ready") {
       state.error = runDisabledReason.value ?? "项目运行配置尚未就绪";
+      return;
+    }
+    if (state.config?.runnerKind === "python" && (state.environmentDirty || state.environmentPhase === "checking" || (state.environment && state.environment.state !== "ready"))) {
+      state.error = runDisabledReason.value ?? "运行环境未就绪";
       return;
     }
 
@@ -441,6 +486,11 @@ export function useExperiments(
       }
     } catch (cause) {
       if (root === state.projectRoot) {
+        const failure = cause as { code?: unknown; message?: unknown; details?: { environment?: unknown } };
+        if (failure?.code === "experiment_environment_not_ready" && failure.details?.environment) {
+          state.environment = toExperimentEnvironment(failure.details.environment as never);
+          state.environmentPhase = "checked";
+        }
         state.error = errorMessage(cause);
         publishFeedMessage(state.error);
       }
@@ -565,6 +615,80 @@ export function useExperiments(
       stdout: errors.stdout,
       stderr: errors.stderr,
     });
+  }
+
+  async function checkEnvironment(candidate: string | null = null): Promise<void> {
+    if (adapter.kind === "unavailable" || state.config?.runnerKind !== "python") {
+      return;
+    }
+    const token = ++environmentToken;
+    const root = state.projectRoot;
+    const experiment = state.config.experimentId;
+    state.environmentPhase = "checking";
+    state.environmentError = null;
+    try {
+      const view = await adapter.checkEnvironment(candidate);
+      if (disposed || token !== environmentToken || root !== state.projectRoot || experiment !== state.config?.experimentId) return;
+      if (candidate === null) state.environment = view;
+      else state.candidateEnvironment = view;
+      state.environmentPhase = "checked";
+    } catch (cause) {
+      if (disposed || token !== environmentToken || root !== state.projectRoot) return;
+      state.environmentError = errorMessage(cause);
+      state.environmentPhase = "checked";
+    }
+  }
+
+  async function configureInterpreter(path: string): Promise<void> {
+    if (adapter.kind === "unavailable" || !state.config) return;
+    const token = ++environmentToken;
+    const root = state.projectRoot;
+    state.environmentPhase = "checking";
+    state.environmentError = null;
+    try {
+      if (!path.trim()) {
+        await adapter.setInterpreter(null);
+        if (disposed || token !== environmentToken || root !== state.projectRoot) return;
+        state.environment = await adapter.checkEnvironment(null);
+        if (disposed || token !== environmentToken || root !== state.projectRoot) return;
+        state.candidateEnvironment = null;
+        state.environmentDirty = false;
+        state.environmentPhase = "checked";
+        return;
+      }
+      const candidate = await adapter.checkEnvironment(path);
+      if (disposed || token !== environmentToken || root !== state.projectRoot) return;
+      state.candidateEnvironment = candidate;
+      if (["path_invalid", "not_runnable", "check_failed"].includes(candidate.state)) {
+        state.environmentPhase = "checked";
+        return;
+      }
+      await adapter.setInterpreter(path);
+      if (disposed || token !== environmentToken || root !== state.projectRoot) return;
+      state.environment = candidate;
+      state.candidateEnvironment = null;
+      state.environmentDirty = false;
+      state.environmentPhase = "checked";
+    } catch (cause) {
+      if (disposed || token !== environmentToken || root !== state.projectRoot) return;
+      state.environmentError = errorMessage(cause);
+      state.environmentPhase = "checked";
+    }
+  }
+
+  async function pickInterpreter(): Promise<string | null> {
+    if (adapter.kind === "unavailable") return null;
+    try {
+      return await adapter.pickInterpreter();
+    } catch (cause) {
+      state.environmentError = errorMessage(cause);
+      return null;
+    }
+  }
+
+  function markInterpreterDraft(path: string): void {
+    const saved = state.environment?.interpreter?.path ?? "";
+    state.environmentDirty = path.trim() !== saved;
   }
 
   async function retryDetails(): Promise<void> {
@@ -744,6 +868,10 @@ export function useExperiments(
     parameters,
     activeRun,
     runningRun,
+    checkEnvironment,
+    configureInterpreter,
+    markInterpreterDraft,
+    pickInterpreter,
     runDisabledReason,
     canRun,
     interfaceMissing,

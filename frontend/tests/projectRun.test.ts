@@ -81,6 +81,13 @@ function fullRegistry(overrides: Partial<CommandRegistry> = {}): CommandRegistry
     readProjectRunLog: async (_runId: string, stream: string) => `${stream} log`,
     readProjectRunArtifact: async () => "data:image/png;base64,AAAA",
     exportProjectRunArtifact: async () => "C:/exports/samples.png",
+    checkExperimentEnvironment: async () => ({
+      experiment_id: "demo", runner_kind: "python", state: "ready",
+      interpreter: { path: "C:/python.exe", source: "stored", version: "3.12.0", implementation: "CPython" },
+      required_dependencies: [], missing_dependencies: [], minimum_python: "3.9", checked_at: 1, fingerprint: "x", failure: null,
+    }),
+    setPythonInterpreter: async () => undefined,
+    selectPythonInterpreter: async () => null,
   };
   return { ...registry, ...overrides };
 }
@@ -146,6 +153,10 @@ test("full command registry maps backend DTOs to UI models", async () => {
 
 test("artifact preview and duration only use real data", () => {
   assert.equal(isPreviewableArtifact(ARTIFACT), true);
+  assert.equal(isPreviewableArtifact({ ...ARTIFACT, name: "samples", path: "artifacts/samples.png" }), true);
+  assert.equal(isPreviewableArtifact({ ...ARTIFACT, name: "loss", path: "artifacts/loss.png" }), true);
+  assert.equal(isPreviewableArtifact({ ...ARTIFACT, name: "metrics", path: "artifacts/metrics.json" }), false);
+  assert.equal(isPreviewableArtifact({ ...ARTIFACT, name: "samples_data", path: "artifacts/samples.npz" }), false);
   assert.equal(
     isPreviewableArtifact({ ...ARTIFACT, name: "data.json", path: "data.json" }),
     false,

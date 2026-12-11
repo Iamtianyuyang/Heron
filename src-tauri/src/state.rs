@@ -1143,11 +1143,25 @@ fn persist_config(path: &Path, contents: &[u8]) -> Result<(), String> {
     Ok(())
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "snake_case")]
+pub enum PythonSource {
+    Stored,
+    Environment,
+}
+
+#[derive(Debug, Clone)]
+pub struct PythonSetting {
+    pub path: Option<PathBuf>,
+    pub source: Option<PythonSource>,
+}
+
 pub struct AppState {
     pub data_dir: PathBuf,
     pub plugins_root: PathBuf,
     pub config_path: PathBuf,
     config: Mutex<StoredConfig>,
+    python_from_environment: Option<PathBuf>,
     project: Mutex<Option<ProjectSession>>,
     pub db: Database,
     pub(crate) gate: Arc<Mutex<()>>,
@@ -1183,12 +1197,13 @@ impl AppState {
             eprintln!("{}", warning);
         }
         let mut config = loaded.config;
-        config.python = match config.python.take() {
-            Some(value) => Some(PathBuf::from(value)),
-            None => python,
-        }
-        .filter(|path| path.is_file())
-        .map(|path| path.display().to_string());
+        // Keep the raw stored path so a deleted interpreter remains visible as
+        // path_invalid. HERON_PYTHON is a captured fallback, never stored.
+        let python_from_environment = if config.python.is_some() {
+            None
+        } else {
+            python
+        };
         config.agent_program = config
             .agent_program
             .take()
@@ -1289,6 +1304,7 @@ impl AppState {
             plugins_root,
             config_path,
             config: Mutex::new(config),
+            python_from_environment,
             project: Mutex::new(None),
             db,
             gate: Arc::new(Mutex::new(())),
@@ -1767,12 +1783,34 @@ impl AppState {
         Some(warning)
     }
 
-    pub fn python_path(&self) -> Option<PathBuf> {
-        self.config
+    pub fn python_setting(&self) -> PythonSetting {
+        let stored = self
+            .config
             .lock()
             .ok()
-            .and_then(|config| config.python.clone())
-            .map(PathBuf::from)
+            .and_then(|config| config.python.clone());
+        match stored {
+            Some(value) => PythonSetting {
+                path: Some(PathBuf::from(value)),
+                source: Some(PythonSource::Stored),
+            },
+            None => match &self.python_from_environment {
+                Some(path) => PythonSetting {
+                    path: Some(path.clone()),
+                    source: Some(PythonSource::Environment),
+                },
+                None => PythonSetting {
+                    path: None,
+                    source: None,
+                },
+            },
+        }
+    }
+
+    pub fn python_path(&self) -> Option<PathBuf> {
+        self.python_setting()
+            .path
+            .filter(|path| path.is_absolute() && path.is_file())
     }
 
     pub fn agent_settings(&self, runtime: &str) -> RuntimeSettings {
@@ -1980,8 +2018,21 @@ impl AppState {
         let path = match python {
             Some(value) if !value.trim().is_empty() => {
                 let path = PathBuf::from(value.trim());
+                if !path.is_absolute() {
+                    return Err("解释器路径必须是绝对路径".to_string());
+                }
                 if !path.is_file() {
                     return Err(format!("解释器路径不存在: {}", path.display()));
+                }
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    if std::fs::metadata(&path)
+                        .map(|m| m.permissions().mode() & 0o111 == 0)
+                        .unwrap_or(true)
+                    {
+                        return Err("解释器文件不可执行".to_string());
+                    }
                 }
                 Some(path)
             }
@@ -3575,5 +3626,103 @@ mod tests {
         assert_eq!(state.close_readiness(), CloseReadiness::WorkRunning);
         state.finish_catalog_probe(id);
         assert_eq!(state.close_readiness(), CloseReadiness::Quiescent);
+    }
+}
+
+#[cfg(test)]
+mod python_setting_tests {
+    use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn python_rejects_non_executable_files_and_stores_symlinks_unresolved() {
+        use std::os::unix::fs::{symlink, PermissionsExt};
+        let temp = tempfile::tempdir().unwrap();
+        let data = temp.path().join("data");
+        let plain = temp.path().join("python");
+        fs::write(
+            &plain,
+            "#!/bin/sh
+",
+        )
+        .unwrap();
+        fs::set_permissions(&plain, fs::Permissions::from_mode(0o644)).unwrap();
+        let state = AppState::new(data.clone(), data.join("plugins"), None).unwrap();
+        assert!(state.set_python(Some(plain.display().to_string())).is_err());
+        fs::set_permissions(&plain, fs::Permissions::from_mode(0o755)).unwrap();
+        let link = temp.path().join("python-link");
+        symlink(&plain, &link).unwrap();
+        state.set_python(Some(link.display().to_string())).unwrap();
+        assert_eq!(state.python_setting().path.as_deref(), Some(link.as_path()));
+        let reopened = AppState::new(data, temp.path().join("plugins"), None).unwrap();
+        assert_eq!(
+            reopened.python_setting().path.as_deref(),
+            Some(link.as_path())
+        );
+    }
+
+    fn write_interpreter(path: &Path) {
+        fs::write(
+            path,
+            "#!/bin/sh
+",
+        )
+        .unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+        }
+    }
+
+    #[test]
+    fn python_setting_precedence_clearing_and_stale_paths() {
+        let temp = tempfile::tempdir().unwrap();
+        let data = temp.path().join("data");
+        let captured = temp.path().join("captured.exe");
+        let stored = temp.path().join("stored.exe");
+        write_interpreter(&captured);
+        write_interpreter(&stored);
+        let state =
+            AppState::new(data.clone(), data.join("plugins"), Some(captured.clone())).unwrap();
+        let initial = state.python_setting();
+        assert_eq!(initial.path.as_deref(), Some(captured.as_path()));
+        assert_eq!(initial.source, Some(PythonSource::Environment));
+        state
+            .set_python(Some(stored.display().to_string()))
+            .unwrap();
+        let saved = state.python_setting();
+        assert_eq!(saved.path.as_deref(), Some(stored.as_path()));
+        assert_eq!(saved.source, Some(PythonSource::Stored));
+        fs::remove_file(&stored).unwrap();
+        let stale = state.python_setting();
+        assert_eq!(stale.path.as_deref(), Some(stored.as_path()));
+        assert_eq!(state.python_path(), None);
+        state.set_python(None).unwrap();
+        let fallback = state.python_setting();
+        assert_eq!(fallback.path.as_deref(), Some(captured.as_path()));
+        assert_eq!(fallback.source, Some(PythonSource::Environment));
+        assert!(state.set_python(Some("python".into())).is_err());
+        assert!(state
+            .set_python(Some(temp.path().display().to_string()))
+            .is_err());
+        assert!(state
+            .set_python(Some(temp.path().join("missing.exe").display().to_string()))
+            .is_err());
+        let roundtrip = temp.path().join("roundtrip.exe");
+        write_interpreter(&roundtrip);
+        let other = temp.path().join("other.exe");
+        write_interpreter(&other);
+        state
+            .set_python(Some(roundtrip.display().to_string()))
+            .unwrap();
+        let reloaded = AppState::new(data.clone(), data.join("plugins"), Some(other)).unwrap();
+        assert_eq!(
+            reloaded.python_setting().path.as_deref(),
+            Some(roundtrip.as_path())
+        );
+        assert_eq!(reloaded.python_setting().source, Some(PythonSource::Stored));
+        let reopened = AppState::new(data.clone(), data.join("plugins"), Some(captured)).unwrap();
+        assert_eq!(reopened.python_setting().source, Some(PythonSource::Stored));
     }
 }

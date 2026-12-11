@@ -21,6 +21,7 @@ CREATE TABLE IF NOT EXISTS runs (
     run_dir TEXT NOT NULL,
     project_root TEXT,
     experiment_id TEXT,
+    failure_json TEXT,
     created_at INTEGER NOT NULL,
     started_at INTEGER,
     finished_at INTEGER
@@ -69,6 +70,7 @@ pub struct RunRecord {
     pub validation_status: String,
     pub exit_code: Option<i32>,
     pub error: Option<String>,
+    pub failure_json: Option<String>,
     pub run_dir: String,
     pub project_root: Option<String>,
     pub experiment_id: Option<String>,
@@ -134,6 +136,11 @@ fn migrate_locked(connection: &Connection) -> Result<(), String> {
     for statement in statements {
         connection
             .execute_batch(statement)
+            .map_err(|error| error.to_string())?;
+    }
+    if !columns.iter().any(|name| name == "failure_json") {
+        connection
+            .execute_batch("ALTER TABLE runs ADD COLUMN failure_json TEXT;")
             .map_err(|error| error.to_string())?;
     }
     Ok(())
@@ -226,10 +233,21 @@ impl Database {
         exit_code: Option<i32>,
         error: Option<&str>,
     ) -> Result<(), String> {
+        self.finish_with_failure(id, status, exit_code, error, None)
+    }
+
+    pub fn finish_with_failure(
+        &self,
+        id: &str,
+        status: &str,
+        exit_code: Option<i32>,
+        error: Option<&str>,
+        failure_json: Option<&str>,
+    ) -> Result<(), String> {
         self.connect()?
             .execute(
-                "UPDATE runs SET status = ?2, exit_code = ?3, error = ?4, finished_at = ?5 WHERE id = ?1",
-                params![id, status, exit_code, error, now_ms()],
+                "UPDATE runs SET status = ?2, exit_code = ?3, error = ?4, failure_json = ?5, finished_at = ?6 WHERE id = ?1",
+                params![id, status, exit_code, error, failure_json, now_ms()],
             )
             .map_err(|error| error.to_string())?;
         Ok(())
@@ -418,6 +436,7 @@ fn map_run(row: &rusqlite::Row<'_>) -> rusqlite::Result<RunRecord> {
         validation_status: row.get("validation_status")?,
         exit_code: row.get("exit_code")?,
         error: row.get("error")?,
+        failure_json: row.get("failure_json")?,
         run_dir: row.get("run_dir")?,
         project_root: row.get("project_root")?,
         experiment_id: row.get("experiment_id")?,
@@ -635,6 +654,30 @@ mod tests {
             .optional()
             .unwrap();
         assert!(legacy_index.is_none());
+    }
+
+    #[test]
+    fn failure_json_round_trips_and_old_rows_are_nullable() {
+        let temp = tempfile::tempdir().unwrap();
+        let database = Database::open(temp.path().join("heron.db")).unwrap();
+        database.insert_run(&run("old-run")).unwrap();
+        let old = database.get_run("old-run").unwrap().unwrap();
+        assert_eq!(old.failure_json, None);
+        database.insert_run(&run("failure-run")).unwrap();
+        database
+            .finish_with_failure(
+                "failure-run",
+                "failed",
+                Some(1),
+                Some("ModuleNotFoundError"),
+                Some("{\"code\":\"dependency_missing\"}"),
+            )
+            .unwrap();
+        let failed = database.get_run("failure-run").unwrap().unwrap();
+        assert_eq!(
+            failed.failure_json.as_deref(),
+            Some("{\"code\":\"dependency_missing\"}")
+        );
     }
 
     #[test]

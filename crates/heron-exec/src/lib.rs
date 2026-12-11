@@ -126,6 +126,14 @@ pub struct ArtifactInfo {
 }
 
 #[derive(Debug, Clone)]
+pub struct ExecFailure {
+    pub code: String,
+    pub message: String,
+    pub artifact: Option<String>,
+    pub missing_dependencies: Vec<String>,
+}
+
+#[derive(Debug, Clone)]
 pub struct RunOutcome {
     pub status: RunStatus,
     pub exit_code: Option<i32>,
@@ -133,6 +141,7 @@ pub struct RunOutcome {
     pub artifacts: Vec<ArtifactInfo>,
     /// False means the caller must retain ownership until cleanup is confirmed.
     pub cleanup_confirmed: bool,
+    pub failure: Option<ExecFailure>,
 }
 
 pub struct RunRequest<'a> {
@@ -200,17 +209,46 @@ fn run_deadline(timeout_seconds: u64, now: Instant) -> Result<Instant, String> {
 }
 
 pub fn execute(request: RunRequest<'_>) -> RunOutcome {
+    let python_runner = matches!(request.manifest.runner, Runner::Python { .. });
     match run(request) {
-        Ok(outcome) => outcome,
+        Ok(mut outcome) => {
+            if matches!(outcome.status, RunStatus::Failed(_)) && outcome.failure.is_none() {
+                if let RunStatus::Failed(message) = &outcome.status {
+                    outcome.failure = Some(classify_run_failure(message, python_runner));
+                }
+            }
+            outcome
+        }
         // `run` only returns an error before any Runner process exists, so
         // there is never a process tree to clean up on this path.
-        Err(error) => RunOutcome {
-            status: RunStatus::Failed(error),
-            exit_code: None,
-            metrics: Default::default(),
-            artifacts: Vec::new(),
-            cleanup_confirmed: true,
-        },
+        Err(error) => {
+            let failure = if python_runner
+                && (error.contains("cannot start") || error.contains("not found in PATH"))
+            {
+                ExecFailure {
+                    code: "interpreter_spawn_failed".into(),
+                    message: error
+                        .lines()
+                        .next()
+                        .unwrap_or(&error)
+                        .chars()
+                        .take(1024)
+                        .collect(),
+                    artifact: None,
+                    missing_dependencies: Vec::new(),
+                }
+            } else {
+                classify_failure(&error)
+            };
+            RunOutcome {
+                status: RunStatus::Failed(error),
+                exit_code: None,
+                metrics: Default::default(),
+                artifacts: Vec::new(),
+                cleanup_confirmed: true,
+                failure: Some(failure),
+            }
+        }
     }
 }
 
@@ -281,6 +319,12 @@ fn verify_results(
             metrics: result.metrics,
             artifacts: Vec::new(),
             cleanup_confirmed: true,
+            failure: Some(ExecFailure {
+                code: "validation_failed".into(),
+                message: "result checks failed".into(),
+                artifact: None,
+                missing_dependencies: Vec::new(),
+            }),
         });
     }
 
@@ -303,6 +347,12 @@ fn verify_results(
                 metrics: result.metrics,
                 artifacts: Vec::new(),
                 cleanup_confirmed: true,
+                failure: Some(ExecFailure {
+                    code: "artifact_missing".into(),
+                    message: format!("artifact `{}` is missing", reference.name),
+                    artifact: Some(reference.name.clone()),
+                    missing_dependencies: Vec::new(),
+                }),
             });
         }
         let metadata = fs::metadata(&canonical).map_err(|error| error.to_string())?;
@@ -319,6 +369,7 @@ fn verify_results(
         metrics: result.metrics,
         artifacts,
         cleanup_confirmed: true,
+        failure: None,
     })
 }
 
@@ -668,21 +719,37 @@ pub fn read_events(output_dir: &Path, from: u64) -> Result<Vec<EventLine>, Strin
         .collect())
 }
 
-pub(crate) fn strip_appimage_python_env(command: &mut Command) {
-    let Some(appdir) = std::env::var_os("APPDIR").map(PathBuf::from) else {
+pub fn strip_appimage_python_env(command: &mut Command) {
+    let appdir = std::env::var_os("APPDIR").map(PathBuf::from);
+    let home = std::env::var_os("PYTHONHOME");
+    let path = std::env::var_os("PYTHONPATH");
+    strip_appimage_python_env_for_command(
+        command,
+        appdir.as_deref(),
+        home.as_deref(),
+        path.as_deref(),
+    );
+}
+
+pub fn strip_appimage_python_env_for_command(
+    command: &mut Command,
+    appdir: Option<&Path>,
+    home: Option<&OsStr>,
+    path: Option<&OsStr>,
+) {
+    let Some(appdir) = appdir else {
         return;
     };
-    if std::env::var_os("PYTHONHOME").is_some_and(|home| Path::new(&home).starts_with(&appdir)) {
+    if home.is_some_and(|home| Path::new(home).starts_with(appdir)) {
         command.env_remove("PYTHONHOME");
     }
-    if let Some(path) = std::env::var_os("PYTHONPATH") {
-        match python_path_without_appdir(&path, &appdir) {
+    if let Some(path) = path {
+        match python_path_without_appdir(path, appdir) {
             None => command.env_remove("PYTHONPATH"),
             Some(cleaned) => command.env("PYTHONPATH", cleaned),
         };
     }
 }
-
 fn python_path_without_appdir(value: &OsStr, appdir: &Path) -> Option<OsString> {
     let entries: Vec<_> = std::env::split_paths(value).collect();
     let kept: Vec<_> = entries
@@ -807,6 +874,79 @@ fn empty_outcome() -> RunOutcome {
         metrics: Default::default(),
         artifacts: Vec::new(),
         cleanup_confirmed: true,
+        failure: None,
+    }
+}
+
+fn classify_run_failure(message: &str, python_runner: bool) -> ExecFailure {
+    if python_runner && (message.contains("cannot start") || message.contains("not found in PATH"))
+    {
+        return ExecFailure {
+            code: "interpreter_spawn_failed".into(),
+            message: message
+                .lines()
+                .next()
+                .unwrap_or(message)
+                .chars()
+                .take(1024)
+                .collect(),
+            artifact: None,
+            missing_dependencies: Vec::new(),
+        };
+    }
+    classify_failure(message)
+}
+
+fn classify_failure(message: &str) -> ExecFailure {
+    let mut artifact = None;
+    let mut missing_dependencies = Vec::new();
+    let code = if message.contains("timed out") {
+        "timed_out"
+    } else if message.contains("cleanup unconfirmed") {
+        "cleanup_unconfirmed"
+    } else if message.contains("ModuleNotFoundError") {
+        if let Some(rest) = message.split("No module named").nth(1) {
+            let name = rest
+                .trim_start()
+                .trim_start_matches(|c| c == char::from(39) || c == char::from(34))
+                .split(|c| c == char::from(39) || c == char::from(34))
+                .next()
+                .unwrap_or("")
+                .split('.')
+                .next()
+                .unwrap_or("");
+            if !name.is_empty() {
+                missing_dependencies.push(name.to_string());
+            }
+        }
+        "dependency_missing"
+    } else if message.contains("cannot open result.json") {
+        "result_missing"
+    } else if message.contains("result.json") {
+        "result_invalid"
+    } else if message.contains("artifact") {
+        artifact = message
+            .split("artifact `")
+            .nth(1)
+            .and_then(|rest| rest.split('`').next())
+            .map(str::to_string);
+        "artifact_missing"
+    } else if message.contains("validation") {
+        "validation_failed"
+    } else {
+        "runner_exit_nonzero"
+    };
+    ExecFailure {
+        code: code.to_string(),
+        message: message
+            .lines()
+            .next()
+            .unwrap_or(message)
+            .chars()
+            .take(1024)
+            .collect(),
+        artifact,
+        missing_dependencies,
     }
 }
 
@@ -978,6 +1118,72 @@ mod tests {
             .expect("uv is required to run execution tests");
         assert!(output.status.success(), "uv python find failed");
         PathBuf::from(String::from_utf8(output.stdout).unwrap().trim())
+    }
+
+    #[test]
+    fn appimage_environment_strips_only_bundled_entries_and_probe_uses_it() {
+        let appdir = Path::new("/opt/heron.AppDir");
+        let bundled = appdir.join("usr/lib/python3");
+        let kept: Vec<_> = ["/usr/local/lib", "/usr/lib"]
+            .into_iter()
+            .map(PathBuf::from)
+            .collect();
+        let path = std::env::join_paths(
+            [bundled.as_path()]
+                .into_iter()
+                .chain(kept.iter().map(PathBuf::as_path)),
+        )
+        .unwrap();
+        let mut command = Command::new("python");
+        command
+            .env("PYTHONHOME", appdir.join("usr"))
+            .env("PYTHONPATH", &path)
+            .env("UNRELATED", "kept");
+        strip_appimage_python_env_for_command(
+            &mut command,
+            Some(appdir),
+            Some(appdir.join("usr").as_os_str()),
+            Some(&path),
+        );
+        let envs: Vec<_> = command.get_envs().collect();
+        assert!(envs
+            .iter()
+            .any(|(key, value)| *key == "PYTHONHOME" && value.is_none()));
+        let cleaned = command
+            .get_envs()
+            .find(|(key, _)| *key == "PYTHONPATH")
+            .and_then(|(_, value)| value)
+            .unwrap();
+        assert_eq!(std::env::split_paths(cleaned).collect::<Vec<_>>(), kept);
+        assert!(envs
+            .iter()
+            .any(|(key, value)| *key == "UNRELATED" && *value == Some(OsStr::new("kept"))));
+
+        let mut untouched = Command::new("python");
+        untouched
+            .env("PYTHONHOME", "/usr")
+            .env("PYTHONPATH", "/usr/lib");
+        strip_appimage_python_env_for_command(
+            &mut untouched,
+            Some(appdir),
+            Some(OsStr::new("/usr")),
+            Some(OsStr::new("/usr/lib")),
+        );
+        assert_eq!(
+            untouched
+                .get_envs()
+                .find(|(key, _)| *key == "PYTHONHOME")
+                .and_then(|(_, value)| value),
+            Some(OsStr::new("/usr"))
+        );
+        let mut absent = Command::new("python");
+        strip_appimage_python_env_for_command(
+            &mut absent,
+            None,
+            Some(appdir.as_os_str()),
+            Some(Path::new("/usr/lib").as_os_str()),
+        );
+        assert_eq!(absent.get_envs().count(), 0);
     }
 
     #[test]
@@ -1789,6 +1995,7 @@ case \"$2\" in show-environment) exit 0;; show) printf 'LoadState=not-found\nAct
             outcome.cleanup_confirmed,
             "no process was created, so cleanup must be confirmed: {outcome:?}"
         );
+        assert_eq!(outcome.failure.unwrap().code, "interpreter_spawn_failed");
     }
 
     #[test]
@@ -2427,5 +2634,49 @@ case \"$2\" in show-environment) exit 0;; show) printf 'LoadState=not-found\nAct
             "heron-run-{}.scope",
             "x".repeat(201)
         )));
+    }
+}
+
+#[cfg(test)]
+mod failure_tests {
+    use super::*;
+
+    #[test]
+    fn classifies_stable_failure_codes() {
+        assert_eq!(classify_failure("run timed out").code, "timed_out");
+        assert_eq!(
+            classify_failure("cleanup unconfirmed").code,
+            "cleanup_unconfirmed"
+        );
+        assert_eq!(
+            classify_failure("cannot open result.json: missing").code,
+            "result_missing"
+        );
+        assert_eq!(
+            classify_failure("invalid result.json: bad").code,
+            "result_invalid"
+        );
+        let artifact = classify_failure("artifact `samples.png` is missing");
+        assert_eq!(artifact.code, "artifact_missing");
+        assert_eq!(artifact.artifact.as_deref(), Some("samples.png"));
+        assert_eq!(
+            classify_failure("runner exited with status Some(1)").code,
+            "runner_exit_nonzero"
+        );
+        let module = classify_failure("ModuleNotFoundError: No module named 'pkg.sub'");
+        assert_eq!(module.code, "dependency_missing");
+        assert_eq!(module.missing_dependencies, vec!["pkg"]);
+        let double = classify_failure("ModuleNotFoundError: No module named \"other.dep\"");
+        assert_eq!(double.missing_dependencies, vec!["other"]);
+        assert_eq!(
+            classify_failure("validation failed").code,
+            "validation_failed"
+        );
+        let long = "x".repeat(4096)
+            + "
+raw stderr tail stays in the log";
+        let bounded = classify_failure(&long);
+        assert_eq!(bounded.message.chars().count(), 1024);
+        assert!(long.contains("raw stderr tail stays in the log"));
     }
 }

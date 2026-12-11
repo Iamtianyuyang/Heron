@@ -7,6 +7,7 @@ import {
   type ParameterView_Serialize,
   type ParamValue,
   type RunView_Serialize,
+  type ExperimentEnvironmentView_Serialize,
 } from "./bindings";
 import {
   toExperimentParameter,
@@ -21,6 +22,22 @@ export type RunStatus =
   | "canceled"
   | "interrupted"
   | "unknown";
+
+export type EnvironmentState = "not_configured" | "path_invalid" | "not_runnable" | "version_unsupported" | "dependencies_missing" | "ready" | "check_failed" | "not_applicable";
+export interface ExperimentEnvironment {
+  experimentId: string;
+  runnerKind: string;
+  state: EnvironmentState;
+  interpreter: { path: string; source: "stored" | "environment" | "candidate"; version: string | null; implementation: string | null } | null;
+  requiredDependencies: { name: string; present: boolean | null }[];
+  missingDependencies: string[];
+  minimumPython: string;
+  checkedAt: number;
+  fingerprint: string;
+  failure: { code: string; message: string; hint: string | null } | null;
+}
+
+export interface RunFailure { code: string; message: string; missingDependencies: string[]; artifact: string | null; exitCode: number | null; hint: string | null; }
 
 export interface ExperimentRun {
   id: string;
@@ -37,6 +54,7 @@ export interface ExperimentRun {
   createdAt: number | null;
   startedAt: number | null;
   finishedAt: number | null;
+  failure?: RunFailure | null;
 }
 
 export interface ExperimentArtifact {
@@ -121,6 +139,9 @@ export interface ProjectRunAdapter {
   readLog(runId: string, stream: "stdout" | "stderr"): Promise<string>;
   readArtifact(runId: string, name: string): Promise<string>;
   exportArtifact(runId: string, name: string): Promise<string | null>;
+  checkEnvironment(candidate?: string | null): Promise<ExperimentEnvironment>;
+  setInterpreter(path: string | null): Promise<void>;
+  pickInterpreter(): Promise<string | null>;
 }
 
 export type CommandRegistry = Record<string, unknown>;
@@ -138,6 +159,9 @@ export const PROJECT_RUN_COMMANDS = [
   "readProjectRunLog",
   "readProjectRunArtifact",
   "exportProjectRunArtifact",
+  "checkExperimentEnvironment",
+  "setPythonInterpreter",
+  "selectPythonInterpreter",
 ] as const;
 
 export interface ProjectRunInterfaceProbe {
@@ -166,7 +190,12 @@ export function isActiveStatus(status: string): boolean {
 }
 
 export function isPreviewableArtifact(artifact: ExperimentArtifact): boolean {
-  const extension = artifact.name.split(".").pop()?.toLowerCase();
+  const candidate = artifact.path.trim() || artifact.name;
+  const fileName = candidate.replaceAll("\\", "/").split("/").pop() ?? "";
+  if (!fileName.includes(".")) {
+    return false;
+  }
+  const extension = fileName.split(".").pop()?.toLowerCase();
   return extension === "png" || extension === "gif";
 }
 
@@ -240,6 +269,13 @@ export function createProjectRunAdapter(
     runId: string,
     name: string,
   ) => Promise<string | null>;
+  const checkEnvironment = registry.checkExperimentEnvironment as (
+    candidate: string | null,
+  ) => Promise<ExperimentEnvironmentView_Serialize>;
+  const setInterpreter = registry.setPythonInterpreter as (
+    python: string | null,
+  ) => Promise<unknown>;
+  const pickInterpreter = registry.selectPythonInterpreter as () => Promise<string | null>;
 
   return {
     kind: "tauri",
@@ -295,6 +331,15 @@ export function createProjectRunAdapter(
     exportArtifact(runId, name) {
       return exportArtifact(runId, name);
     },
+    async checkEnvironment(candidate) {
+      return toExperimentEnvironment(await checkEnvironment(candidate ?? null));
+    },
+    async setInterpreter(path) {
+      await setInterpreter(path);
+    },
+    pickInterpreter() {
+      return pickInterpreter();
+    },
   };
 }
 
@@ -320,6 +365,9 @@ export function createUnavailableProjectRunAdapter(
     readLog: reject,
     readArtifact: reject,
     exportArtifact: reject,
+    checkEnvironment: reject,
+    setInterpreter: reject,
+    pickInterpreter: reject,
   };
 }
 
@@ -354,6 +402,7 @@ function toExperimentRun(view: RunView_Serialize): ExperimentRun {
     createdAt: view.created_at,
     startedAt: view.started_at,
     finishedAt: view.finished_at,
+    failure: view.failure ? { code: view.failure.code, message: view.failure.message, missingDependencies: view.failure.missing_dependencies, artifact: view.failure.artifact ?? null, exitCode: view.failure.exit_code ?? null, hint: view.failure.hint ?? null } : null,
   };
 }
 
@@ -379,6 +428,21 @@ function toExperimentEvent(view: EventView_Serialize): ExperimentEvent {
     progress: view.progress,
     message: view.message,
     synthetic: view.synthetic,
+  };
+}
+
+export function toExperimentEnvironment(view: ExperimentEnvironmentView_Serialize): ExperimentEnvironment {
+  return {
+    experimentId: view.experiment_id,
+    runnerKind: view.runner_kind,
+    state: view.state as EnvironmentState,
+    interpreter: view.interpreter ? { path: view.interpreter.path, source: view.interpreter.source, version: view.interpreter.version ?? null, implementation: view.interpreter.implementation ?? null } : null,
+    requiredDependencies: view.required_dependencies.map((item) => ({ name: item.name, present: item.present ?? null })),
+    missingDependencies: view.missing_dependencies,
+    minimumPython: view.minimum_python,
+    checkedAt: view.checked_at ?? 0,
+    fingerprint: view.fingerprint,
+    failure: view.failure ? { code: view.failure.code, message: view.failure.message, hint: view.failure.hint ?? null } : null,
   };
 }
 

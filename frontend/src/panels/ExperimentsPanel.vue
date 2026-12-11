@@ -9,6 +9,8 @@ import {
 } from "vue";
 import { WorkspaceKey } from "../composables/useWorkspace";
 import ExperimentMetrics from "../components/ExperimentMetrics.vue";
+import ExperimentEnvironment from "../components/ExperimentEnvironment.vue";
+import { environmentLabel, runFailureCopy } from "../lib/experimentEnvironment";
 import {
   experimentDurationLabel,
   useExperiments,
@@ -40,6 +42,10 @@ const {
   state,
   parameters,
   runningRun,
+  checkEnvironment,
+  configureInterpreter,
+  markInterpreterDraft,
+  pickInterpreter,
   runDisabledReason,
   canRun,
   interfaceMissing,
@@ -66,12 +72,18 @@ const infoError = computed(() =>
     : null,
 );
 
+const environmentSummaryLabel = computed(() =>
+  state.environmentPhase === "checking" ? "检查中" : environmentLabel(state.environment),
+);
+
 const capabilityLabel = computed(() => {
   if (adapter.kind === "unavailable") {
     return "执行器未接入";
   }
   if (state.configState === "ready") {
-    return "执行器已接入";
+    return state.config?.runnerKind === "python"
+      ? `运行环境 ${environmentSummaryLabel.value}`
+      : "可执行文件运行器";
   }
   if (state.configState === "loading") {
     return "读取配置中";
@@ -119,6 +131,24 @@ const resultsEmptyNote = computed(() => {
   }
   return "运行实验后，这里会显示真实状态、运行 ID、参数快照、执行环境与产物。";
 });
+
+const failureCopy = computed(() => {
+  const run = state.run;
+  if (!run) return null;
+  if (run.failure) return runFailureCopy(run.failure, state.config?.parameters.map((item) => item.name) ?? []);
+  if (run.error) return { title: run.error.split(String.fromCharCode(10))[0], detail: "展开下方 stdout / stderr 查看详情。" };
+  return null;
+});
+
+function openRunLog() {
+  const detail = document.querySelector(".exp-run-detail");
+  const details = detail?.querySelectorAll("details");
+  const logs = details?.[details.length - 1];
+  if (logs) {
+    logs.open = true;
+    logs.scrollIntoView({ block: "nearest" });
+  }
+}
 
 const latestProgress = computed(() => {
   for (let index = state.events.length - 1; index >= 0; index -= 1) {
@@ -312,7 +342,7 @@ function inputValue(parameter: ExperimentParameter): string {
       </button>
     </div>
 
-    <div class="exp-body">
+    <div class="exp-body" data-testid="experiment-result-viewport">
       <div v-if="state.tab === 'run'" class="exp-view">
         <p v-if="state.error" class="inline-error" role="alert">
           {{ state.error }}
@@ -325,7 +355,9 @@ function inputValue(parameter: ExperimentParameter): string {
           <span>实验文件 <strong>{{ experimentPaths.length }}</strong></span>
           <span>参数 <strong>{{ parameters.length }}</strong></span>
           <span>运行配置 <strong>{{ configLabel }}</strong></span>
-          <span>执行器 <strong>{{ adapter.kind === "tauri" ? "已接入" : "未接入" }}</strong></span>
+          <span v-if="adapter.kind !== 'tauri'">执行器 <strong>未接入</strong></span>
+          <span v-else-if="state.config?.runnerKind === 'python'">运行环境 <strong>{{ environmentSummaryLabel }}</strong></span>
+          <span v-else>运行方式 <strong>可执行文件运行器</strong></span>
         </div>
 
         <div class="exp-operation">
@@ -462,6 +494,19 @@ function inputValue(parameter: ExperimentParameter): string {
               </p>
             </div>
           </section>
+
+          <ExperimentEnvironment
+            v-if="state.config?.runnerKind === 'python' && adapter.kind !== 'unavailable'"
+            :view="state.environment"
+            :candidate="state.candidateEnvironment"
+            :phase="state.environmentPhase"
+            :dirty="state.environmentDirty"
+            :error="state.environmentError"
+            :check="() => checkEnvironment()"
+            :configure="configureInterpreter"
+            :mark-draft="markInterpreterDraft"
+            :pick="pickInterpreter"
+          />
 
           <section class="exp-section" aria-labelledby="exp-run-title">
             <div class="exp-section-head">
@@ -605,9 +650,14 @@ function inputValue(parameter: ExperimentParameter): string {
                   </div>
                 </dl>
 
-                <p v-if="state.run.error" class="exp-run-error" role="alert">
-                  {{ state.run.error }}
-                </p>
+                <div v-if="failureCopy" class="exp-run-error" role="alert">
+                  <strong>{{ failureCopy.title }}</strong>
+                  <span class="exp-run-error-detail">{{ failureCopy.detail }}</span>
+                  <span class="exp-run-error-actions">
+                    <button class="text-button" type="button" @click="checkEnvironment()">检查运行环境</button>
+                    <button class="text-button" type="button" @click="openRunLog">查看日志</button>
+                  </span>
+                </div>
 
                 <details class="exp-details">
                   <summary>参数快照</summary>
@@ -1233,6 +1283,10 @@ function inputValue(parameter: ExperimentParameter): string {
 }
 
 .exp-run-error {
+  display: grid;
+  gap: 2px;
+  max-height: 96px;
+  overflow: hidden;
   margin: 9px 0 0;
   padding: 6px 8px;
   border: 1px solid #ecd7d2;
@@ -1241,6 +1295,18 @@ function inputValue(parameter: ExperimentParameter): string {
   color: var(--danger);
   font-size: 10.5px;
   line-height: 1.5;
+}
+
+.exp-run-error-detail {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.exp-run-error-actions {
+  display: flex;
+  gap: 8px;
 }
 
 .exp-subsection {

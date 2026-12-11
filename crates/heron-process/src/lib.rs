@@ -17,6 +17,8 @@ pub use windows::job;
 
 const CLEANUP_TIMEOUT: Duration = Duration::from_secs(5);
 const POLL_INTERVAL: Duration = Duration::from_millis(20);
+#[cfg(test)]
+static TEST_ATTACH_DELAY_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// A process tree that can be terminated as one unit.
 ///
@@ -118,6 +120,55 @@ impl ContainedChild {
         }
     }
 
+    /// Spawn with a deadline that also covers containment attach.
+    ///
+    /// If attach does not finish in time the direct child is killed and the
+    /// late attach result is dropped, which closes any job it created.
+    pub fn spawn_bounded(command: &mut Command, timeout: Duration) -> io::Result<Self> {
+        use std::sync::mpsc;
+        let deadline = Instant::now() + timeout;
+        Containment::prepare(command);
+        let mut child = command.spawn()?;
+        let pid = child.id();
+        let (sender, receiver) = mpsc::channel();
+        std::thread::spawn(move || {
+            #[cfg(test)]
+            std::thread::sleep(Duration::from_millis(
+                TEST_ATTACH_DELAY_MS.load(std::sync::atomic::Ordering::Relaxed),
+            ));
+            let _ = sender.send(Containment::attach(pid));
+        });
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        match receiver.recv_timeout(remaining) {
+            Ok(Ok(containment)) => Ok(Self {
+                child,
+                containment: Some(containment),
+                cleaned: false,
+            }),
+            Ok(Err(error)) => {
+                let _ = child.kill();
+                let _ = wait_with_timeout(
+                    &mut child,
+                    deadline.saturating_duration_since(Instant::now()),
+                );
+                Err(error)
+            }
+            Err(_) => {
+                let _ = child.kill();
+                let _ = wait_with_timeout(
+                    &mut child,
+                    deadline
+                        .saturating_duration_since(Instant::now())
+                        .min(Duration::from_secs(2)),
+                );
+                Err(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    "containment attach exceeded the deadline",
+                ))
+            }
+        }
+    }
+
     fn boundary(&self) -> &Containment {
         self.containment
             .as_ref()
@@ -211,6 +262,67 @@ impl ContainedChild {
             classify_cleanup(terminated.map_err(|error| error.to_string()), empty);
         self.cleaned = confirmed;
         cleanup.map(|()| status)
+    }
+
+    /// Terminate and confirm cleanup within one shared deadline.
+    pub fn terminate_bounded(&mut self, timeout: Duration) -> Result<Option<ExitStatus>, String> {
+        if self.cleaned {
+            return Ok(None);
+        }
+        let deadline = Instant::now() + timeout;
+        let terminated = self.boundary().terminate();
+        let mut status = self
+            .wait_for_exit(deadline.saturating_duration_since(Instant::now()))
+            .map_err(|error| error.to_string())?;
+        if status.is_none() {
+            let _ = self.child.kill();
+            status = self
+                .wait_for_exit(deadline.saturating_duration_since(Instant::now()))
+                .map_err(|error| error.to_string())?;
+        }
+        let empty = self
+            .boundary()
+            .wait_for_empty(deadline.saturating_duration_since(Instant::now()))
+            .map_err(|error| error.to_string());
+        let (confirmed, cleanup) =
+            classify_cleanup(terminated.map_err(|error| error.to_string()), empty);
+        self.cleaned = confirmed;
+        cleanup.map(|()| status)
+    }
+
+    /// Clean up after an exited child within a shared deadline.
+    pub fn cleanup_after_exit_bounded(&mut self, timeout: Duration) -> Result<(), String> {
+        if self.cleaned {
+            return Ok(());
+        }
+        match self.child.try_wait() {
+            Ok(Some(_)) => {}
+            Ok(None) => return Err(
+                "the direct child has not exited; terminate it instead of cleaning up after exit"
+                    .into(),
+            ),
+            Err(error) => return Err(format!("cannot reap the direct child: {error}")),
+        }
+        let deadline = Instant::now() + timeout;
+        if self
+            .boundary()
+            .is_empty()
+            .map_err(|error| error.to_string())?
+        {
+            self.cleaned = true;
+            return Ok(());
+        }
+        let terminated = self
+            .boundary()
+            .terminate()
+            .map_err(|error| error.to_string());
+        let empty = self
+            .boundary()
+            .wait_for_empty(deadline.saturating_duration_since(Instant::now()))
+            .map_err(|error| error.to_string());
+        let (confirmed, cleanup) = classify_cleanup(terminated, empty);
+        self.cleaned = confirmed;
+        cleanup
     }
 
     /// Clean up descendants after the direct child exited normally.
@@ -317,7 +429,7 @@ pub fn classify_cleanup(
 
 #[cfg(test)]
 mod tests {
-    use super::{classify_cleanup, wait_with_timeout};
+    use super::{classify_cleanup, wait_with_timeout, TEST_ATTACH_DELAY_MS};
     use std::process::{Command, Stdio};
     use std::time::{Duration, Instant};
 
@@ -359,6 +471,25 @@ mod tests {
             .stdout(Stdio::null())
             .stderr(Stdio::null());
         command
+    }
+
+    #[test]
+    fn bounded_spawn_times_out_during_a_slow_attach() {
+        TEST_ATTACH_DELAY_MS.store(1000, std::sync::atomic::Ordering::Relaxed);
+        let mut command = if cfg!(windows) {
+            let mut command = std::process::Command::new("cmd");
+            command.args(["/C", "ping -n 60 127.0.0.1 > NUL"]);
+            command
+        } else {
+            let mut command = std::process::Command::new("sh");
+            command.args(["-c", "sleep 60"]);
+            command
+        };
+        let started = Instant::now();
+        let result = super::ContainedChild::spawn_bounded(&mut command, Duration::from_millis(100));
+        TEST_ATTACH_DELAY_MS.store(0, std::sync::atomic::Ordering::Relaxed);
+        assert_eq!(result.err().unwrap().kind(), std::io::ErrorKind::TimedOut);
+        assert!(started.elapsed() < Duration::from_millis(500));
     }
 
     #[test]

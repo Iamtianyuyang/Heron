@@ -205,18 +205,44 @@ pub async fn select_input(
     }))
 }
 
-pub fn start(
+pub async fn start(
     state: &AppState,
     parameters: BTreeMap<String, ParamValue>,
     events: Option<tauri::ipc::Channel<EventView>>,
-) -> Result<RunView, String> {
+) -> crate::commands::error::CommandResult<RunView> {
+    state.ensure_open_for_work()?;
+    let loaded = load_experiment(state)?
+        .ok_or_else(|| "项目没有 experiments/experiment.yaml 运行配置".to_string())?;
+    let probe_root = loaded.root.clone();
+    let probe_setting = state.python_setting();
+    let preflight = tauri::async_runtime::spawn_blocking(move || {
+        crate::commands::experiment_env::evaluate_at(
+            &probe_root,
+            &probe_setting,
+            None,
+            std::time::Duration::from_secs(10),
+        )
+    })
+    .await
+    .map_err(|error| crate::commands::error::CommandError::new("internal", error.to_string()))??;
     let _transition = state
         .project_transition
         .lock()
         .map_err(|_| "project transition lock poisoned".to_string())?;
-    state.ensure_open_for_work()?;
-    let loaded = load_experiment(state)?
-        .ok_or_else(|| "项目没有 experiments/experiment.yaml 运行配置".to_string())?;
+    ensure_current_project(state.project_root().as_deref(), &loaded.root)?;
+    if !matches!(
+        preflight.state,
+        crate::commands::experiment_env::EnvironmentState::Ready
+            | crate::commands::experiment_env::EnvironmentState::NotApplicable
+    ) {
+        return Err(crate::commands::error::CommandError::new(
+            "experiment_environment_not_ready",
+            "运行环境未就绪，无法启动实验",
+        )
+        .with_details(crate::commands::error::CommandErrorDetails {
+            environment: preflight,
+        }));
+    }
     let parameters = parameters
         .into_iter()
         .map(|(name, value)| {
@@ -260,7 +286,7 @@ pub fn start(
             heron_store::RevisionKind::Git => "git",
             heron_store::RevisionKind::ContentHash => "content_hash",
         };
-        let environment = environment_summary(state);
+        let environment = environment_summary(state, preflight.interpreter.as_ref());
         let input_hash = heron_store::sha256_hex(
             serde_json::json!({ "parameters": &validated.parameters, "files": &input_files })
                 .to_string()
@@ -318,6 +344,7 @@ pub fn start(
         let worker = spawn_worker(
             state,
             loaded.plugin.clone(),
+            preflight_python(&preflight),
             loaded.root.clone(),
             run_id.clone(),
             run_dir,
@@ -333,7 +360,7 @@ pub fn start(
                 Err(cleanup) => {
                     let combined = format!("{error}; 清理标记未解除: {cleanup}");
                     let _ = state.db.fail_queued_run(&run_id, &combined);
-                    return Err(combined);
+                    return Err(crate::commands::error::CommandError::from(combined));
                 }
             }
         } else {
@@ -344,7 +371,28 @@ pub fn start(
         }
         state.finish_project_run(&run_id);
     }
-    result
+    result.map_err(crate::commands::error::CommandError::from)
+}
+
+fn ensure_current_project(
+    current: Option<&Path>,
+    loaded: &Path,
+) -> Result<(), crate::commands::error::CommandError> {
+    if current != Some(loaded) {
+        return Err(crate::commands::error::CommandError::new(
+            "project_switched",
+            "项目已切换，运行未启动",
+        ));
+    }
+    Ok(())
+}
+
+fn preflight_python(
+    view: &crate::commands::experiment_env::ExperimentEnvironmentView,
+) -> Option<PathBuf> {
+    view.interpreter
+        .as_ref()
+        .map(|view| PathBuf::from(&view.path))
 }
 
 struct WorkerCleanup {
@@ -391,11 +439,15 @@ impl Drop for WorkerCleanup {
 fn spawn_worker(
     state: &AppState,
     manifest: PluginManifest,
+    python: Option<PathBuf>,
     root: PathBuf,
     run_id: String,
     run_dir: PathBuf,
     parameters_json: &str,
 ) -> Result<Receiver<()>, String> {
+    if matches!(manifest.runner, heron_domain::Runner::Python { .. }) && python.is_none() {
+        return Err("未配置可用的 Python 解释器".to_string());
+    }
     let (relay_lifetime, worker) = mpsc::channel();
     let cancel = Arc::new(AtomicBool::new(false));
     state
@@ -407,7 +459,6 @@ fn spawn_worker(
     let db = state.db.clone();
     let registry = state.cancel.clone();
     let active = state.project_run.clone();
-    let python = state.python_path();
     let data_dir = state.data_dir.clone();
     let checks = manifest.validation.checks.clone();
     let parameters: serde_json::Map<String, serde_json::Value> =
@@ -453,6 +504,10 @@ fn spawn_worker(
             cleanup.confirmed = true;
             return;
         }
+        let declared_dependencies = match &manifest.runner {
+            heron_domain::Runner::Python { dependencies, .. } => dependencies.clone(),
+            _ => Vec::new(),
+        };
         let outcome = heron_exec::execute(RunRequest {
             run_id: worker_run.clone(),
             manifest: &manifest,
@@ -466,7 +521,13 @@ fn spawn_worker(
             cancel,
         });
         cleanup.confirmed = outcome.cleanup_confirmed;
-        if let Err(error) = persist(&db, &worker_run, &checks, &outcome) {
+        if let Err(error) = persist(
+            &db,
+            &worker_run,
+            &checks,
+            &outcome,
+            Some(&declared_dependencies),
+        ) {
             record_persistence_failure(&cleanup.data_dir, &worker_run, &error);
         }
     });
@@ -667,6 +728,14 @@ pub fn export_to(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn start_sync(
+        state: &AppState,
+        parameters: BTreeMap<String, ParamValue>,
+        events: Option<tauri::ipc::Channel<EventView>>,
+    ) -> crate::commands::error::CommandResult<RunView> {
+        tauri::async_runtime::block_on(start(state, parameters, events))
+    }
     use heron_store::NewRun;
 
     const FAKE: &str = include_str!("../../../crates/heron-exec/tests/fixtures/fake_runner.py");
@@ -759,6 +828,185 @@ validation:
     }
 
     #[test]
+    fn environment_preflight_refuses_without_creating_run_state() {
+        let (projects, data) = fixture();
+        let project = projects.path().join("project");
+        let state = AppState::new(
+            data.path().to_path_buf(),
+            projects.path().join("plugins"),
+            None,
+        )
+        .unwrap();
+        state
+            .open_project(project.canonicalize().unwrap(), "Project")
+            .unwrap();
+        let error = start_sync(&state, BTreeMap::new(), None).unwrap_err();
+        assert_eq!(error.code, "experiment_environment_not_ready");
+        assert!(state
+            .db
+            .list_project_runs(&state.project_root().unwrap().display().to_string())
+            .unwrap()
+            .is_empty());
+        assert!(
+            !state.data_dir.join("runs").exists()
+                || fs::read_dir(state.data_dir.join("runs"))
+                    .unwrap()
+                    .next()
+                    .is_none()
+        );
+        assert!(!pending_marker(data.path(), &project.canonicalize().unwrap()).exists());
+    }
+
+    #[test]
+    fn ddpm_manifest_declares_exact_import_dependencies() {
+        let text = fs::read_to_string(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../examples/ddpm-2d/experiments/experiment.yaml"
+        ))
+        .unwrap();
+        let manifest = ProjectExperimentManifest::parse(&text).unwrap();
+        match manifest.as_plugin_manifest().runner {
+            heron_domain::Runner::Python { dependencies, .. } => {
+                assert_eq!(dependencies, vec!["matplotlib", "numpy"])
+            }
+            _ => panic!("expected python runner"),
+        }
+    }
+
+    #[test]
+    fn executable_runner_is_not_applicable_without_python() {
+        let (projects, data) = fixture();
+        let project = projects.path().join("project");
+        fs::write(
+            project.join(EXPERIMENT_PATH),
+            MANIFEST
+                .replace("kind: python", "kind: executable")
+                .replace(
+                    "entry: experiments/runner.py",
+                    "path: experiments/runner.py",
+                ),
+        )
+        .unwrap();
+        let state = AppState::new(
+            data.path().to_path_buf(),
+            projects.path().join("plugins"),
+            None,
+        )
+        .unwrap();
+        state
+            .open_project(project.canonicalize().unwrap(), "Project")
+            .unwrap();
+        let view = crate::commands::experiment_env::evaluate_at(
+            &state.project_root().unwrap(),
+            &state.python_setting(),
+            None,
+            std::time::Duration::from_secs(1),
+        )
+        .unwrap();
+        assert!(matches!(
+            view.state,
+            crate::commands::experiment_env::EnvironmentState::NotApplicable
+        ));
+    }
+
+    #[test]
+    fn declared_missing_dependency_refusal_carries_environment_details() {
+        let (projects, data) = fixture();
+        let project = projects.path().join("project");
+        fs::write(
+            project.join(EXPERIMENT_PATH),
+            MANIFEST.replace(
+                "timeout_seconds: 30",
+                "timeout_seconds: 30
+  dependencies: [\"definitely_missing_heron_dep\"]",
+            ),
+        )
+        .unwrap();
+        let state = make_state(&projects, &data);
+        state
+            .open_project(project.canonicalize().unwrap(), "Project")
+            .unwrap();
+        let error = start_sync(&state, BTreeMap::new(), None).unwrap_err();
+        assert_eq!(error.code, "experiment_environment_not_ready");
+        assert!(error.details.is_some());
+    }
+
+    #[test]
+    fn no_stored_python_refuses_before_any_run_row_or_directory() {
+        let (projects, data) = fixture();
+        let project = projects.path().join("project");
+        let state = AppState::new(
+            data.path().to_path_buf(),
+            projects.path().join("plugins"),
+            None,
+        )
+        .unwrap();
+        state
+            .open_project(project.canonicalize().unwrap(), "Project")
+            .unwrap();
+        assert_eq!(state.python_setting().path, None);
+        let error = start_sync(&state, BTreeMap::new(), None).unwrap_err();
+        assert_eq!(error.code, "experiment_environment_not_ready");
+        assert!(matches!(
+            error.details.unwrap().environment.state,
+            crate::commands::experiment_env::EnvironmentState::NotConfigured
+        ));
+        assert!(state.db.list_runs(None).unwrap().is_empty());
+        assert!(!data
+            .path()
+            .join("runs")
+            .read_dir()
+            .map(|mut entries| entries.next().is_some())
+            .unwrap_or(false));
+        assert!(!pending_marker(data.path(), &project.canonicalize().unwrap()).exists());
+    }
+
+    #[test]
+    fn empty_dependency_list_is_ready_and_the_evaluated_path_is_the_spawn_path() {
+        let (projects, data) = fixture();
+        let project = projects.path().join("project");
+        let state = make_state(&projects, &data);
+        state
+            .open_project(project.canonicalize().unwrap(), "Project")
+            .unwrap();
+        let view = crate::commands::experiment_env::evaluate_at(
+            &state.project_root().unwrap(),
+            &state.python_setting(),
+            Some(&python()),
+            std::time::Duration::from_secs(10),
+        )
+        .unwrap();
+        assert!(matches!(
+            view.state,
+            crate::commands::experiment_env::EnvironmentState::Ready
+        ));
+        assert!(view.required_dependencies.is_empty());
+        assert_eq!(preflight_python(&view), Some(python()));
+        let run = start_sync(&state, BTreeMap::new(), None).unwrap();
+        let provenance: serde_json::Value = serde_json::from_str(
+            &fs::read_to_string(PathBuf::from(&run.run_dir).join("provenance.json")).unwrap(),
+        )
+        .unwrap();
+        let environment: serde_json::Value =
+            serde_json::from_str(provenance["environment"].as_str().unwrap()).unwrap();
+        assert_eq!(
+            environment["python"].as_str(),
+            Some(python().display().to_string().as_str())
+        );
+        wait_for_run_release(&state, data.path(), &project.canonicalize().unwrap());
+    }
+
+    #[test]
+    fn stale_loaded_root_is_not_applied() {
+        let temp = tempfile::tempdir().unwrap();
+        let loaded = temp.path().join("a");
+        let current = temp.path().join("b");
+        let error = ensure_current_project(Some(&current), &loaded).unwrap_err();
+        assert_eq!(error.code, "project_switched");
+        ensure_current_project(Some(&loaded), &loaded).unwrap();
+    }
+
+    #[test]
     fn starts_and_exposes_a_project_run() {
         let (projects, data) = fixture();
         let state = make_state(&projects, &data);
@@ -768,7 +1016,7 @@ validation:
             .unwrap();
         let config = config(&state).unwrap().unwrap();
         assert_eq!(config.experiment_id, "test-project");
-        let run = start(&state, BTreeMap::new(), None).unwrap();
+        let run = start_sync(&state, BTreeMap::new(), None).unwrap();
         assert_eq!(run.status, "queued");
         let finished = wait(&state, &run.id);
         assert_eq!(finished.status, "succeeded", "{:?}", finished.error);
@@ -839,13 +1087,13 @@ validation:
         state
             .open_project(project_a.canonicalize().unwrap(), "A")
             .unwrap();
-        let run = start(
+        let run = start_sync(
             &state,
             BTreeMap::from([("mode".to_string(), ParamValue::Text("sleep".into()))]),
             None,
         )
         .unwrap();
-        assert!(start(&state, BTreeMap::new(), None).is_err());
+        assert!(start_sync(&state, BTreeMap::new(), None).is_err());
         let project_b = projects.path().join("other");
         fs::create_dir_all(project_b.join("experiments")).unwrap();
         fs::write(project_b.join(EXPERIMENT_PATH), MANIFEST).unwrap();
@@ -890,7 +1138,7 @@ validation:
         let run_barrier = barrier.clone();
         let run_thread = std::thread::spawn(move || {
             run_barrier.wait();
-            start(
+            start_sync(
                 &run_state,
                 BTreeMap::from([("mode".into(), ParamValue::Text("sleep".into()))]),
                 None,
@@ -904,14 +1152,21 @@ validation:
             switch_state.open_project(switch_root, "B")
         });
         barrier.wait();
-        let run = run_thread.join().unwrap().unwrap();
+        let started = run_thread.join().unwrap();
         let switched = switch_thread.join().unwrap();
         let active_root = state.project_root().unwrap();
         assert_eq!(active_root, if switched.is_ok() { second } else { first });
-        let stored = state.db.get_run(&run.id).unwrap().unwrap();
-        assert_eq!(PathBuf::from(stored.project_root.unwrap()), active_root);
-        cancel(&state, &run.id).unwrap();
-        let _ = wait(&state, &run.id);
+        if let Ok(run) = started {
+            let stored = state.db.get_run(&run.id).unwrap().unwrap();
+            assert_eq!(PathBuf::from(stored.project_root.unwrap()), active_root);
+            cancel(&state, &run.id).unwrap();
+            let _ = wait(&state, &run.id);
+        } else {
+            assert!(
+                switched.is_ok(),
+                "start may only refuse because the project switched"
+            );
+        }
     }
 
     #[test]
@@ -925,7 +1180,7 @@ validation:
             )
             .unwrap();
         let gate = state.gate.lock().unwrap();
-        let run = start(&state, BTreeMap::new(), None).unwrap();
+        let run = start_sync(&state, BTreeMap::new(), None).unwrap();
         cancel(&state, &run.id).unwrap();
         drop(gate);
         let finished = wait(&state, &run.id);
@@ -948,7 +1203,7 @@ validation:
         }));
         assert!(poisoned.is_err());
 
-        let run = start(&state, BTreeMap::new(), None).unwrap();
+        let run = start_sync(&state, BTreeMap::new(), None).unwrap();
         let finished = wait(&state, &run.id);
         assert_eq!(finished.status, "failed");
         assert!(
@@ -1154,7 +1409,7 @@ validation:
         let state = make_state(&projects, &data);
         state.open_project(root.clone(), "Project").unwrap();
         fs::set_permissions(&root, fs::Permissions::from_mode(0o555)).unwrap();
-        let run = start(&state, BTreeMap::new(), None).unwrap();
+        let run = start_sync(&state, BTreeMap::new(), None).unwrap();
         let finished = wait(&state, &run.id);
         fs::set_permissions(&root, fs::Permissions::from_mode(0o755)).unwrap();
         assert_eq!(finished.status, "succeeded", "{:?}", finished.error);
