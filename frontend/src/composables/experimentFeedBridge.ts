@@ -59,6 +59,18 @@ function isTerminal(status: FeedStatus): boolean {
   return terminalStatus(status) !== null;
 }
 
+// Protocol events carry epoch seconds (EventView.ts in src-tauri, matching
+// events.jsonl) while the output store keeps epoch milliseconds. Convert once
+// here so every consumer of the store sees a single unit.
+export function eventTimeMs(
+  event: { ts: number | null } | undefined,
+): number | null {
+  if (!event || event.ts == null) {
+    return null;
+  }
+  return Math.round(event.ts * 1000);
+}
+
 // Mirrors the experiments page feed into the shared output store. The feed is
 // the producer; the store only keeps the newest run so the drawer and status
 // bar read one consistent snapshot.
@@ -91,7 +103,7 @@ export function applyExperimentFeed(
 
   if (feed.runId !== cursor.runId) {
     const startedAt =
-      feed.events[0]?.ts ?? feed.updatedAt ?? Date.now();
+      eventTimeMs(feed.events[0]) ?? feed.updatedAt ?? Date.now();
     store.beginRun({
       id: feed.runId,
       label: null,
@@ -128,7 +140,7 @@ export function applyExperimentFeed(
       level: eventLevel(event.type),
       source: `${EVENT_LOG_SOURCE_PREFIX}${event.type}`,
       text: event.message ?? event.type,
-      time: event.ts ?? stamp,
+      time: eventTimeMs(event) ?? stamp,
     });
   }
 

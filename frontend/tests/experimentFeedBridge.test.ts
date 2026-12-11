@@ -5,7 +5,15 @@ import {
   createExperimentFeedCursor,
 } from "../src/composables/experimentFeedBridge.ts";
 import type { ExperimentFeedState } from "../src/composables/experimentFeed.ts";
-import { createOutputStore } from "../src/composables/useOutput.ts";
+import {
+  createOutputStore,
+  formatLogTime,
+  formatRunDuration,
+} from "../src/composables/useOutput.ts";
+
+// The protocol carries epoch seconds while the output store keeps epoch
+// milliseconds. Pin the zone so the rendered local clock is deterministic.
+process.env.TZ = "Asia/Shanghai";
 
 function feed(
   overrides: Partial<ExperimentFeedState> = {},
@@ -258,4 +266,89 @@ test("ignores another project's feed and reports an unavailable executor", () =>
   );
   assert.equal(store.state.executor.status, "unavailable");
   assert.equal(store.state.executor.detail, "没有执行器");
+});
+
+test("converts protocol event seconds to output-store milliseconds", () => {
+  const store = makeStore();
+  const cursor = createExperimentFeedCursor();
+  const state = feed({
+    status: "running",
+    runId: "run-seconds",
+    events: [
+      {
+        seq: 1,
+        ts: 1796940752.752,
+        type: "progress",
+        progress: 0.5,
+        message: "clock check",
+      },
+    ],
+    updatedAt: 1796940753000,
+  });
+
+  applyExperimentFeed(store, state, cursor);
+  store.flushNow();
+
+  const entry = store.state.logs.find(
+    (item) => item.source === "实验 · progress",
+  );
+  assert.equal(entry?.time, 1796940752752);
+  assert.equal(formatLogTime(entry!.time), "06:12:32.752");
+  assert.ok(store.toText().includes("[06:12:32.752]"));
+});
+
+test("falls back to the millisecond feed stamp when an event has no timestamp", () => {
+  const store = makeStore();
+  const cursor = createExperimentFeedCursor();
+  const state = feed({
+    status: "running",
+    runId: "run-no-ts",
+    events: [
+      {
+        seq: 1,
+        ts: null,
+        type: "progress",
+        progress: 0.5,
+        message: "no ts",
+      },
+    ],
+    updatedAt: 1796940753000,
+  });
+
+  applyExperimentFeed(store, state, cursor);
+  store.flushNow();
+
+  const entry = store.state.logs.find(
+    (item) => item.source === "实验 · progress",
+  );
+  assert.equal(entry?.time, 1796940753000);
+});
+
+test("beginRun converts the first event to a millisecond start time", () => {
+  const store = makeStore();
+  const cursor = createExperimentFeedCursor();
+  const state = feed({
+    status: "running",
+    runId: "run-start-ms",
+    events: [
+      {
+        seq: 0,
+        ts: 1796940752.752,
+        type: "progress",
+        progress: 0,
+        message: "start",
+      },
+    ],
+    updatedAt: 1796940753000,
+  });
+
+  applyExperimentFeed(store, state, cursor);
+  assert.equal(store.state.run?.startedAt, 1796940752752);
+
+  state.status = "succeeded";
+  state.updatedAt = 1796940754152;
+  applyExperimentFeed(store, state, cursor);
+  store.flushNow();
+  assert.equal(store.state.run?.finishedAt, 1796940754152);
+  assert.equal(formatRunDuration(store.state.run!), "1.4 秒");
 });

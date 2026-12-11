@@ -27,6 +27,7 @@ export type OutputTone = "idle" | "active" | "ok" | "warn" | "error";
 
 export interface OutputLogEntry {
   seq: number;
+  // Epoch milliseconds.
   time: number;
   level: OutputLevel;
   source: string;
@@ -50,6 +51,7 @@ export interface OutputRun {
   status: RunStatus;
   exitCode: number | null;
   error: string | null;
+  // Epoch milliseconds.
   startedAt: number;
   finishedAt: number | null;
 }

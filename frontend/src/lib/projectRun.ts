@@ -48,6 +48,7 @@ export interface ExperimentArtifact {
 
 export interface ExperimentEvent {
   seq: number;
+  // Protocol epoch seconds (EventView.ts / events.jsonl), not milliseconds.
   ts: number | null;
   type: string;
   progress: number | null;
