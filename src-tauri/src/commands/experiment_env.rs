@@ -686,23 +686,8 @@ raise SystemExit(2)
         assert_eq!(apply_probe_error(&mut view, error), Err(()));
         assert!(matches!(view.state, EnvironmentState::CheckFailed));
         assert_eq!(view.failure.unwrap().code, "probe_invalid");
-        let pid = fs::read_to_string(pidfile).unwrap();
-        #[cfg(windows)]
-        {
-            let output = Command::new("tasklist")
-                .args(["/FI", &format!("PID eq {pid}")])
-                .output()
-                .unwrap();
-            assert!(!String::from_utf8_lossy(&output.stdout).contains(&pid));
-        }
-        #[cfg(unix)]
-        {
-            assert!(!Command::new("kill")
-                .args(["-0", &pid])
-                .status()
-                .unwrap()
-                .success());
-        }
+        let pid = read_pid(&pidfile);
+        assert_descendant_gone(&pid, "after nonzero exit");
     }
 
     #[test]
