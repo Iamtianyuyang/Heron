@@ -1,7 +1,7 @@
 use std::cmp::Ordering;
 use std::collections::BinaryHeap;
 use std::fs;
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::{Component, Path, PathBuf};
 
 use base64::Engine;
@@ -274,14 +274,76 @@ pub fn write_export(destination: &Path, contents: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Outcome of a read that must stay within a byte cap.
+enum CappedRead {
+    Content(Vec<u8>),
+    NotRegular,
+    TooLarge,
+}
+
+/// Open `path` for reading without waiting for a writer on a special file.
+///
+/// Callers pass a path they already canonicalized, so links are resolved
+/// before this open. On Unix `O_NONBLOCK` makes an open of a FIFO that
+/// replaced the checked path return immediately instead of blocking until a
+/// writer appears; the opened handle is then rejected as non-regular. On
+/// Windows a named pipe is not a filesystem path, so the default open is used.
+fn open_for_read(path: &Path) -> std::io::Result<fs::File> {
+    let mut options = fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NONBLOCK);
+    }
+    options.open(path)
+}
+
+/// Read an opened handle under `cap`, rejecting content that crossed it.
+///
+/// The read itself is bounded (`take(cap + 1)`), so content that appears after
+/// an earlier size check is rejected rather than read to its new end. Exactly
+/// `cap` bytes are accepted.
+fn read_capped(reader: impl Read, cap: u64) -> std::io::Result<CappedRead> {
+    let bytes = heron_exec::read_at_most(reader, cap as usize)?;
+    if bytes.len() as u64 > cap {
+        return Ok(CappedRead::TooLarge);
+    }
+    Ok(CappedRead::Content(bytes))
+}
+
+/// Inspect an opened handle and read it under `cap`.
+///
+/// The size check describes the opened file, not the path, and is only a fast
+/// path: the bound is the read in [`read_capped`], so a file that grows after
+/// the check cannot be read past the cap. A parent directory swapped between
+/// canonicalization and this open can still redirect the read; the cap and the
+/// regular-file check still apply to whatever was opened.
+fn inspect_capped(file: fs::File, cap: u64) -> std::io::Result<CappedRead> {
+    let metadata = file.metadata()?;
+    if !metadata.is_file() {
+        return Ok(CappedRead::NotRegular);
+    }
+    if metadata.len() > cap {
+        return Ok(CappedRead::TooLarge);
+    }
+    read_capped(file, cap)
+}
+
+/// Open `path` once and read it under `cap`; see [`inspect_capped`].
+fn open_capped(path: &Path, cap: u64) -> std::io::Result<CappedRead> {
+    inspect_capped(open_for_read(path)?, cap)
+}
+
 /// Case-insensitive text search over project text files, capped by file count
 /// and hit count so a large checkout cannot stall the caller.
 ///
 /// Directories are streamed one at a time: files are inspected as they are
 /// enumerated and subdirectories are queued, so a wide directory is never
-/// materialized. Every inspected text file counts against the scan budget
-/// before its bytes are read or decoded. Entries are canonicalized and must
-/// stay inside the project root before they are read or descended into.
+/// materialized. Every inspected text file other than the skipped registry
+/// metadata counts against the scan budget before its bytes are read or
+/// decoded. Entries are canonicalized and must stay inside the project root
+/// before they are read or descended into.
 pub fn search_root(
     root: &Path,
     query: &str,
@@ -356,8 +418,9 @@ pub fn search_root(
             if relative_path == "theory/links.yaml" {
                 continue;
             }
-            // Every inspected text file uses the budget, including files whose
-            // bytes turn out not to be UTF-8.
+            // Every inspected text file other than the skipped registry
+            // metadata uses the budget, including files whose bytes turn out
+            // not to be UTF-8.
             if scanned >= MAX_SEARCH_FILES {
                 return Ok(hits);
             }
@@ -372,7 +435,10 @@ pub fn search_root(
             if !metadata.is_file() || metadata.len() > MAX_FILE_BYTES {
                 continue;
             }
-            let Ok(bytes) = fs::read(&canonical) else {
+            // The metadata check above is a fast path; the read is what
+            // enforces the cap, so a file that grows after the check is
+            // skipped instead of being read whole.
+            let Ok(CappedRead::Content(bytes)) = open_capped(&canonical, MAX_FILE_BYTES) else {
                 continue;
             };
             let Ok(content) = String::from_utf8(bytes) else {
@@ -397,8 +463,12 @@ pub fn search_root(
     Ok(hits)
 }
 
-pub fn read_file(state: &AppState, relative_path: &str) -> Result<ProjectFile, String> {
-    let root = require_root(state)?;
+/// Read one project text file under the 2 MiB cap.
+///
+/// The metadata checks are the same fast path as before; the read itself is
+/// bounded through one opened handle, so a file that grows after the check is
+/// rejected rather than read to its new end.
+pub fn read_file(root: &Path, relative_path: &str) -> Result<ProjectFile, String> {
     if !heron_domain::is_safe_relative(relative_path) {
         return Err("文件路径必须是项目内的相对路径".to_string());
     }
@@ -406,7 +476,7 @@ pub fn read_file(state: &AppState, relative_path: &str) -> Result<ProjectFile, S
         .join(relative_path)
         .canonicalize()
         .map_err(|_| format!("文件不存在: {relative_path}"))?;
-    if !path.starts_with(&root) {
+    if !path.starts_with(root) {
         return Err("文件路径越出了项目目录".to_string());
     }
     let metadata = fs::metadata(&path).map_err(|error| error.to_string())?;
@@ -423,22 +493,30 @@ pub fn read_file(state: &AppState, relative_path: &str) -> Result<ProjectFile, S
         .to_ascii_lowercase();
     if !TEXT_EXTENSIONS.contains(&extension.as_str()) {
         return Err(format!(
-            "`.{extension}` 文件暂不支持文本预览；PDF 与数据文件阅读尚未接入"
+            "`.{extension}` 文件不支持文本预览；PDF 与 png/jpg/webp 图片请使用对应的阅读器打开"
         ));
     }
-    let content =
-        fs::read_to_string(&path).map_err(|_| "文件不是 UTF-8 文本，暂不支持预览".to_string())?;
+    let content = match open_capped(&path, MAX_FILE_BYTES).map_err(|error| error.to_string())? {
+        CappedRead::Content(bytes) => {
+            String::from_utf8(bytes).map_err(|_| "文件不是 UTF-8 文本，暂不支持预览".to_string())?
+        }
+        CappedRead::NotRegular => return Err("只能读取文件".to_string()),
+        CappedRead::TooLarge => {
+            return Err("文件超过 2 MiB，暂不在阅读器中打开".to_string());
+        }
+    };
     Ok(ProjectFile {
         path: relative_path.to_string(),
         content,
     })
 }
 
-pub fn read_binary_file(
-    state: &AppState,
-    relative_path: &str,
-) -> Result<ProjectBinaryFile, String> {
-    let root = require_root(state)?;
+/// Read one project PDF or image file through one opened handle.
+///
+/// The base64 encoding runs on the caller's blocking worker, and the read is
+/// bounded by the per-format cap, so a file that grows after the metadata
+/// check is rejected instead of being encoded at its new size.
+pub fn read_binary_file(root: &Path, relative_path: &str) -> Result<ProjectBinaryFile, String> {
     if !heron_domain::is_safe_relative(relative_path) {
         return Err("文件路径必须是项目内的相对路径".to_string());
     }
@@ -446,7 +524,7 @@ pub fn read_binary_file(
         .join(relative_path)
         .canonicalize()
         .map_err(|_| format!("文件不存在: {relative_path}"))?;
-    if !path.starts_with(&root) {
+    if !path.starts_with(root) {
         return Err("文件路径越出了项目目录".to_string());
     }
     let metadata = fs::metadata(&path).map_err(|error| error.to_string())?;
@@ -467,13 +545,16 @@ pub fn read_binary_file(
             ))
         }
     };
-    if metadata.len() > limit {
-        return Err(format!(
-            "{label} 超过 {} MiB，暂不打开",
-            limit / (1024 * 1024)
-        ));
-    }
-    let bytes = fs::read(&path).map_err(|error| error.to_string())?;
+    let bytes = match open_capped(&path, limit).map_err(|error| error.to_string())? {
+        CappedRead::Content(bytes) => bytes,
+        CappedRead::NotRegular => return Err("只能读取文件".to_string()),
+        CappedRead::TooLarge => {
+            return Err(format!(
+                "{label} 超过 {} MiB，暂不打开",
+                limit / (1024 * 1024)
+            ));
+        }
+    };
     Ok(ProjectBinaryFile {
         path: relative_path.to_string(),
         base64: base64::engine::general_purpose::STANDARD.encode(bytes),
@@ -488,13 +569,20 @@ fn require_root(state: &AppState) -> Result<PathBuf, String> {
 
 fn view_for(root: &Path) -> Result<ProjectView, String> {
     let manifest_path = root.join("project.yaml");
-    let metadata = fs::metadata(&manifest_path)
-        .map_err(|_| "所选文件夹缺少 project.yaml，不是 Heron 项目".to_string())?;
-    if metadata.len() > MAX_MANIFEST_BYTES {
-        return Err("project.yaml 超过 64 KiB".to_string());
-    }
-    let text = fs::read_to_string(&manifest_path)
-        .map_err(|error| format!("无法读取 project.yaml: {error}"))?;
+    let file = match open_for_read(&manifest_path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Err("所选文件夹缺少 project.yaml，不是 Heron 项目".to_string())
+        }
+        Err(error) => return Err(format!("无法读取 project.yaml: {error}")),
+    };
+    let text = match inspect_capped(file, MAX_MANIFEST_BYTES) {
+        Ok(CappedRead::Content(bytes)) => String::from_utf8(bytes)
+            .map_err(|_| "无法读取 project.yaml: 内容不是 UTF-8 文本".to_string())?,
+        Ok(CappedRead::TooLarge) => return Err("project.yaml 超过 64 KiB".to_string()),
+        Ok(CappedRead::NotRegular) => return Err("无法读取 project.yaml: 不是普通文件".to_string()),
+        Err(error) => return Err(format!("无法读取 project.yaml: {error}")),
+    };
     let manifest = parse_project_manifest(&text)?;
     let code_roots = if manifest.code_roots.is_empty() {
         vec!["code".to_string()]
@@ -938,21 +1026,199 @@ mod tests {
             .entries
             .iter()
             .any(|entry| entry.path == "code/tests/test_demo.py"));
-        let file = read_file(&state, "code/demo.py").unwrap();
+        let root = state.project_root().unwrap();
+        let file = read_file(&root, "code/demo.py").unwrap();
         assert!(file.content.contains("def solve"));
-        assert!(read_file(&state, "paper.pdf").is_err());
-        assert!(read_file(&state, "../Cargo.toml").is_err());
-        assert!(read_file(&state, "code/missing.py").is_err());
-        let binary = read_binary_file(&state, "paper.pdf").unwrap();
+        assert!(read_file(&root, "paper.pdf").is_err());
+        assert!(read_file(&root, "../Cargo.toml").is_err());
+        assert!(read_file(&root, "code/missing.py").is_err());
+        let binary = read_binary_file(&root, "paper.pdf").unwrap();
         assert_eq!(binary.path, "paper.pdf");
         // "%PDF" in base64.
         assert!(binary.base64.starts_with("JVBERi0"));
-        assert!(read_binary_file(&state, "code/demo.py").is_err());
-        let image = read_binary_file(&state, "code/plot.png").unwrap();
+        assert!(read_binary_file(&root, "code/demo.py").is_err());
+        let image = read_binary_file(&root, "code/plot.png").unwrap();
         assert!(image.base64.starts_with("iVBORw"));
-        assert!(read_binary_file(&state, "../Cargo.toml").is_err());
-        assert!(read_binary_file(&state, "code/missing.pdf").is_err());
-        assert!(read_binary_file(&state, "code/plot.txt").is_err());
+        assert!(read_binary_file(&root, "../Cargo.toml").is_err());
+        assert!(read_binary_file(&root, "code/missing.pdf").is_err());
+        assert!(read_binary_file(&root, "code/plot.txt").is_err());
+    }
+
+    fn sparse_file(path: &Path, len: u64) {
+        let file = fs::File::create(path).unwrap();
+        file.set_len(len).unwrap();
+    }
+
+    #[test]
+    fn text_reads_accept_the_cap_and_reject_cap_plus_one() {
+        let temp = tempfile::tempdir().unwrap();
+        write_project(temp.path());
+        let state = open_state(temp.path());
+        open_at(&state, temp.path()).unwrap();
+        let root = state.project_root().unwrap();
+
+        sparse_file(&temp.path().join("code/exact.py"), MAX_FILE_BYTES);
+        let exact = read_file(&root, "code/exact.py").unwrap();
+        assert_eq!(exact.content.len() as u64, MAX_FILE_BYTES);
+
+        sparse_file(&temp.path().join("code/over.py"), MAX_FILE_BYTES + 1);
+        let error = read_file(&root, "code/over.py").unwrap_err();
+        assert_eq!(error, "文件超过 2 MiB，暂不在阅读器中打开");
+    }
+
+    #[test]
+    fn binary_reads_accept_the_cap_and_reject_cap_plus_one() {
+        let temp = tempfile::tempdir().unwrap();
+        write_project(temp.path());
+        let state = open_state(temp.path());
+        open_at(&state, temp.path()).unwrap();
+        let root = state.project_root().unwrap();
+
+        sparse_file(&temp.path().join("code/exact.png"), MAX_IMAGE_BYTES);
+        let exact = read_binary_file(&root, "code/exact.png").unwrap();
+        let expected = MAX_IMAGE_BYTES.div_ceil(3) * 4;
+        assert_eq!(exact.base64.len() as u64, expected);
+
+        sparse_file(&temp.path().join("code/over.png"), MAX_IMAGE_BYTES + 1);
+        let error = read_binary_file(&root, "code/over.png").unwrap_err();
+        assert_eq!(error, "图片 超过 20 MiB，暂不打开");
+
+        sparse_file(&temp.path().join("paper-over.pdf"), MAX_PDF_BYTES + 1);
+        let error = read_binary_file(&root, "paper-over.pdf").unwrap_err();
+        assert_eq!(error, "PDF 超过 64 MiB，暂不打开");
+    }
+
+    struct CountingReader<R> {
+        inner: R,
+        served: usize,
+    }
+
+    impl<R: Read> Read for CountingReader<R> {
+        fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+            let read = self.inner.read(buffer)?;
+            self.served += read;
+            Ok(read)
+        }
+    }
+
+    // A file can grow after the size check that precedes the read. The bound
+    // is the read itself, so content past the cap is rejected instead of read
+    // to the file's new end. The fixture opens and checks the file while it is
+    // small, then appends past the cap before the read starts, which makes the
+    // growth deterministic without a timing race.
+    #[test]
+    fn the_read_itself_rejects_growth_past_the_cap() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("grow.py");
+        let mut writer = fs::File::create(&path).unwrap();
+        writer.write_all(b"x").unwrap();
+        writer.flush().unwrap();
+        let file = fs::File::open(&path).unwrap();
+        assert_eq!(file.metadata().unwrap().len(), 1);
+        writer
+            .write_all(&vec![b'x'; (MAX_FILE_BYTES * 2) as usize])
+            .unwrap();
+        writer.flush().unwrap();
+
+        let mut reader = CountingReader {
+            inner: file,
+            served: 0,
+        };
+        let outcome = read_capped(&mut reader, MAX_FILE_BYTES).unwrap();
+        assert!(matches!(outcome, CappedRead::TooLarge));
+        // The read stopped at cap + 1 even though the file holds more.
+        assert_eq!(reader.served as u64, MAX_FILE_BYTES + 1);
+    }
+
+    #[test]
+    fn manifest_reads_accept_the_cap_and_reject_cap_plus_one() {
+        let temp = tempfile::tempdir().unwrap();
+        let prefix = "schema_version: \"0.1\"\nname: \"Manifest\"\n#";
+        let padding = MAX_MANIFEST_BYTES as usize - prefix.len();
+        let exact = format!("{prefix}{}", "#".repeat(padding));
+        assert_eq!(exact.len() as u64, MAX_MANIFEST_BYTES);
+        fs::write(temp.path().join("project.yaml"), exact).unwrap();
+        let state = open_state(temp.path());
+        let view = open_at(&state, temp.path()).unwrap();
+        assert_eq!(view.name, "Manifest");
+
+        let over = format!("{prefix}{}", "#".repeat(padding + 1));
+        fs::write(temp.path().join("project.yaml"), over).unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        assert_eq!(view_for(&root).unwrap_err(), "project.yaml 超过 64 KiB");
+        // The read alone rejects the over-cap manifest; the metadata check is
+        // only a fast path.
+        let file = open_for_read(&root.join("project.yaml")).unwrap();
+        assert!(matches!(
+            read_capped(file, MAX_MANIFEST_BYTES).unwrap(),
+            CappedRead::TooLarge
+        ));
+    }
+
+    #[test]
+    fn search_skips_an_over_cap_file_instead_of_reading_it_whole() {
+        let temp = tempfile::tempdir().unwrap();
+        write_project(temp.path());
+        let path = temp.path().join("code/huge.py");
+        let mut file = fs::File::create(&path).unwrap();
+        file.write_all(b"const needle = 1;\n").unwrap();
+        file.set_len(MAX_FILE_BYTES * 2).unwrap();
+        file.flush().unwrap();
+        let state = open_state(temp.path());
+        open_at(&state, temp.path()).unwrap();
+        let hits = search_root(&state.project_root().unwrap(), "needle", None).unwrap();
+        assert!(
+            !hits.iter().any(|hit| hit.path == "code/huge.py"),
+            "{hits:?}"
+        );
+    }
+
+    #[test]
+    fn unsupported_text_extension_message_does_not_deny_pdf_reading() {
+        let temp = tempfile::tempdir().unwrap();
+        write_project(temp.path());
+        let state = open_state(temp.path());
+        open_at(&state, temp.path()).unwrap();
+        let root = state.project_root().unwrap();
+        let error = read_file(&root, "paper.pdf").unwrap_err();
+        assert_eq!(
+            error,
+            "`.pdf` 文件不支持文本预览；PDF 与 png/jpg/webp 图片请使用对应的阅读器打开"
+        );
+        assert!(!error.contains("尚未接入"));
+        // The binary command reads the same PDF.
+        assert!(read_binary_file(&root, "paper.pdf").is_ok());
+    }
+
+    // A FIFO swapped in after the regular-file check must not block the open
+    // or the read; the opened handle is rejected as non-regular.
+    #[cfg(unix)]
+    #[test]
+    fn opening_a_fifo_does_not_block() {
+        use std::ffi::CString;
+        use std::os::unix::ffi::OsStrExt;
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("pipe.py");
+        let raw = CString::new(path.as_os_str().as_bytes()).unwrap();
+        // SAFETY: creates a named pipe at a path inside the test's temp dir.
+        let created = unsafe { libc::mkfifo(raw.as_ptr(), 0o600) };
+        assert_eq!(
+            created,
+            0,
+            "mkfifo failed: {}",
+            std::io::Error::last_os_error()
+        );
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let probe = path.clone();
+        std::thread::spawn(move || {
+            let outcome = open_capped(&probe, MAX_FILE_BYTES)
+                .map(|read| matches!(read, CappedRead::NotRegular));
+            let _ = sender.send(outcome);
+        });
+        let outcome = receiver
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .expect("opening a FIFO blocked; it must not wait for a writer");
+        assert!(outcome.unwrap());
     }
 
     #[test]
