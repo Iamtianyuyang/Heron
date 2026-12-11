@@ -182,6 +182,7 @@ export function useExperiments(
   const snapshotComplete = new Set<string>();
   let pollTimer: ReturnType<typeof setTimeout> | undefined;
   let pollFailures = 0;
+  let pollError: string | null = null;
   let disposed = false;
 
   const parameters = computed<ExperimentParameter[]>(
@@ -546,6 +547,7 @@ export function useExperiments(
 
   async function refresh(): Promise<void> {
     stopPolling();
+    pollError = null;
     await load();
     const active = state.runs.find((item) => isActiveStatus(item.status));
     if (active) {
@@ -705,22 +707,32 @@ export function useExperiments(
     await loadDetails(run);
   }
 
-  function schedulePoll(runId: string | null = state.run?.id ?? null): void {
-    stopPolling();
-    if (!runId) {
-      return;
-    }
-    pollRunId = runId;
-    pollTimer = setTimeout(() => {
-      void poll();
-    }, pollIntervalMs * (pollFailures > 0 ? Math.min(2 ** pollFailures, 16) : 1));
-  }
-
-  function stopPolling(): void {
+  function clearPollTimer(): void {
     if (pollTimer !== undefined) {
       clearTimeout(pollTimer);
       pollTimer = undefined;
     }
+  }
+
+  function schedulePoll(runId: string | null = state.run?.id ?? null): void {
+    clearPollTimer();
+    if (!runId) {
+      pollRunId = null;
+      return;
+    }
+    // A different run starts a fresh backoff; the same run keeps growing it.
+    if (pollRunId !== runId) {
+      pollFailures = 0;
+    }
+    pollRunId = runId;
+    const multiplier = pollFailures > 0 ? Math.min(2 ** pollFailures, 16) : 1;
+    pollTimer = setTimeout(() => {
+      void poll();
+    }, pollIntervalMs * multiplier);
+  }
+
+  function stopPolling(): void {
+    clearPollTimer();
     pollRunId = null;
     pollFailures = 0;
   }
@@ -771,6 +783,10 @@ export function useExperiments(
         return;
       }
       pollFailures = 0;
+      if (pollError !== null && state.error === pollError) {
+        state.error = null;
+      }
+      pollError = null;
       state.runs = state.runs.map((item) =>
         item.id === updated.id ? updated : item,
       );
@@ -794,15 +810,15 @@ export function useExperiments(
         return;
       }
       const reason = errorMessage(cause);
-      state.error =
+      pollError =
         state.run?.id === runId ? reason : `运行 ${runId} 状态读取失败：${reason}`;
+      state.error = pollError;
       pollFailures += 1;
-      // A transient read failure must not leave the run stuck active forever.
-      // Retry with bounded exponential backoff; refresh() remains available
-      // as an explicit recovery path even after retries are exhausted.
-      if (pollFailures <= 6) {
-        schedulePoll(runId);
-      }
+      // Keep retrying with a capped exponential delay while the run is
+      // active: a transient failure must never leave the run stuck active
+      // forever, and there is no retry cap to give up at. Refresh() also
+      // re-reads listRuns and resets the backoff.
+      schedulePoll(runId);
     }
   }
 
