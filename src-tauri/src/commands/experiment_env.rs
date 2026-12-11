@@ -605,7 +605,7 @@ time.sleep(60)
             dir.path(),
             &format!(
                 "import os,time
-open({:?},'w').write(str(os.getpid()))
+f=open({:?},'w');f.write(str(os.getpid()));f.flush();os.fsync(f.fileno());f.close()
 time.sleep(60)
 ",
                 pidfile
@@ -645,9 +645,9 @@ time.sleep(60)
         let command = sitecustomize(
             dir.path(),
             &format!(
-                "import subprocess,sys,time
+                "import os,subprocess,sys,time
 p=subprocess.Popen([sys.executable,'-c','import time;time.sleep(60)'])
-open({:?},'w').write(str(p.pid))
+f=open({:?},'w');f.write(str(p.pid));f.flush();os.fsync(f.fileno());f.close()
 time.sleep(60)
 ",
                 pidfile
@@ -692,7 +692,7 @@ time.sleep(60)
             &format!(
                 "import subprocess,sys
 p=subprocess.Popen([sys.executable,'-c','import time;time.sleep(60)'])
-open({:?},'w').write(str(p.pid))
+f=open({:?},'w');f.write(str(p.pid));f.flush();os.fsync(f.fileno());f.close()
 ",
                 pidfile
             ),
