@@ -176,8 +176,7 @@ outputs:
         );
         let error = ProjectExperimentManifest::parse(&bomb).unwrap_err();
         assert!(
-            error.contains("experiments/experiment.yaml")
-                && error.contains("anchors and aliases are not supported"),
+            error.contains("experiments/experiment.yaml") && error.contains("锚点/别名"),
             "{error}"
         );
 
@@ -186,10 +185,7 @@ outputs:
             "outputs: &o [{ name: metrics, format: json }]\nvalidation: *o",
         );
         let error = ProjectExperimentManifest::parse(&alias).unwrap_err();
-        assert!(
-            error.contains("anchors and aliases are not supported"),
-            "{error}"
-        );
+        assert!(error.contains("锚点/别名"), "{error}");
     }
 
     #[test]

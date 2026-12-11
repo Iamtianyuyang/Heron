@@ -120,17 +120,13 @@ mod tests {
         let anchored = "schema_version: &v \"0.1\"\nname: Demo\n";
         let error = parse_project_manifest(anchored).unwrap_err();
         assert!(
-            error.contains("project.yaml")
-                && error.contains("anchors and aliases are not supported"),
+            error.contains("project.yaml") && error.contains("锚点/别名"),
             "{error}"
         );
 
         let aliased = "schema_version: \"0.1\"\nname: &n Demo\ndescription: *n\n";
         let error = parse_project_manifest(aliased).unwrap_err();
-        assert!(
-            error.contains("anchors and aliases are not supported"),
-            "{error}"
-        );
+        assert!(error.contains("锚点/别名"), "{error}");
 
         let padded = "schema_version: \" 0.1 \"\nname: Demo\n";
         let error = parse_project_manifest(padded).unwrap_err();

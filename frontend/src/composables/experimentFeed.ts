@@ -26,6 +26,11 @@ export interface ExperimentFeedState {
   parametersJson: string | null;
   environmentJson: string | null;
   updatedAt: number | null;
+  // Epoch milliseconds from the run record; never inferred from the visible
+  // event window or from updatedAt (which is a completion time).
+  startedAt: number | null;
+  eventsTruncated: boolean;
+  eventsDropped: number;
 }
 
 const state = reactive<ExperimentFeedState>(emptyFeed(null));
@@ -54,6 +59,7 @@ export function publishFeedRun(
   state.validationStatus = run.validationStatus;
   state.parametersJson = run.parametersJson;
   state.environmentJson = run.environmentJson;
+  state.startedAt = run.startedAt;
   state.artifacts = artifacts;
   state.message = run.error;
   state.updatedAt = Date.now();
@@ -64,17 +70,28 @@ export function publishFeedMessage(message: string | null): void {
   state.updatedAt = Date.now();
 }
 
+export const FEED_EVENT_LIMIT = 256;
+
 export function appendFeedEvent(event: ExperimentEvent): void {
   if (state.events.some((existing) => existing.seq === event.seq)) {
     return;
   }
-  state.events = [...state.events, event].sort((left, right) => left.seq - right.seq);
+  let next = [...state.events, event].sort((left, right) => left.seq - right.seq);
+  if (next.length > FEED_EVENT_LIMIT) {
+    const dropped = next.length - FEED_EVENT_LIMIT;
+    next = next.slice(dropped);
+    state.eventsDropped += dropped;
+    state.eventsTruncated = true;
+  }
+  state.events = next;
   state.updatedAt = Date.now();
 }
 
 export function clearFeedEvents(): void {
   state.events = [];
   state.eventsEpoch += 1;
+  state.eventsTruncated = false;
+  state.eventsDropped = 0;
   state.updatedAt = Date.now();
 }
 
@@ -121,5 +138,8 @@ function emptyFeed(projectRoot: string | null): ExperimentFeedState {
     parametersJson: null,
     environmentJson: null,
     updatedAt: null,
+    startedAt: null,
+    eventsTruncated: false,
+    eventsDropped: 0,
   };
 }

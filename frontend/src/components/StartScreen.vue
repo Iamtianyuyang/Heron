@@ -1,9 +1,9 @@
 <script setup lang="ts">
-import { ref } from "vue";
+import { computed, ref } from "vue";
 import type { RecentProject } from "../lib/types";
 import { recentOpenedLabel } from "../lib/recentTimes";
 
-defineProps<{
+const props = defineProps<{
   available: boolean;
   busy: boolean;
   error: string | null;
@@ -19,6 +19,15 @@ const emit = defineEmits<{
 }>();
 
 const creating = ref(false);
+const yamlAnchorError = /YAML anchors and aliases are not supported \(found \`([&*])\` at line (\d+), column (\d+)\)/;
+
+const displayedError = computed(() => {
+  if (!props.error) return null;
+  const match = yamlAnchorError.exec(props.error);
+  if (!match) return props.error;
+  const file = props.error.split(":")[0];
+  return `项目文件 ${file} 使用了不支持的 YAML 锚点/别名（${match[1]}），位置为第 ${match[2]} 行第 ${match[3]} 列。请展开锚点/别名，改用普通 YAML 后重试。`;
+});
 const projectName = ref("");
 
 function submitCreate() {
@@ -61,7 +70,10 @@ function startImport() {
         <h1 id="recent-title">最近项目</h1>
         <span v-if="recent.length" class="start-recent-count">{{ recent.length }}</span>
       </div>
-      <p v-if="error" class="inline-error" role="alert">{{ error }}</p>
+<div v-if="error" class="start-error" role="alert">
+        <strong class="start-error-title">无法打开项目</strong>
+        <span class="start-error-body">{{ displayedError }}</span>
+      </div>
       <p v-if="recentLoading" class="start-recent-empty">正在读取最近项目…</p>
       <div v-else-if="recent.length === 0" class="start-recent-empty">
         <p>还没有最近项目。</p>
@@ -120,3 +132,17 @@ function startImport() {
     </section>
   </main>
 </template>
+
+<style scoped>
+.start-error {
+  display: grid;
+  gap: 3px;
+  padding: 8px 10px;
+  border: 1px solid var(--danger, #c0392b);
+  border-radius: 6px;
+  background: var(--danger-soft, rgba(192, 57, 43, 0.08));
+  color: var(--ink);
+}
+.start-error-title { font-size: 11px; }
+.start-error-body { font-size: 10.5px; line-height: 1.5; overflow-wrap: anywhere; }
+</style>

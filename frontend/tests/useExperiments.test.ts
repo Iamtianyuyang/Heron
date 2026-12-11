@@ -1421,3 +1421,130 @@ test("a failed status poll retries and recovers a terminal run", async () => {
   assert.equal(api.state.run?.status, "succeeded");
   api.dispose();
 });
+
+test("bounds the live event buffer and surfaces truncation while the run settles", async () => {
+  const workspace = fakeWorkspace("C:/project-a");
+  let emit: ((event: { seq: number; ts: number | null; type: string; progress: number | null; message: string | null }) => void) | null = null;
+  const start = deferred<ExperimentRun>();
+  let terminal = false;
+  const adapter = fakeAdapter({
+    listRuns: async () => [],
+    startRun: ({ onEvent }) => { emit = onEvent; return start.promise; },
+    getRun: async () => run(terminal ? "succeeded" : "running", "huge"),
+    getEvents: async () => [],
+  });
+  const api = useExperiments(workspace, adapter, { pollIntervalMs: 5 });
+  api.start();
+  await settle();
+  const submitting = api.submit();
+  await settle();
+  start.resolve(run("running", "huge"));
+  await submitting;
+  await settle();
+  const message = "x".repeat(60_000);
+  for (let seq = 0; seq < 800; seq += 1) {
+    emit?.({ seq, ts: 1000 + seq, type: "message", progress: null, message: `${seq}:${message}` });
+  }
+  await settle();
+  assert.ok(api.state.events.length <= 256, `live events unbounded: ${api.state.events.length}`);
+  assert.equal(api.state.eventsTruncated, true);
+  assert.ok(api.state.events[0]?.seq > 0, "oldest events were not dropped visibly");
+  terminal = true;
+  await waitFor(() => api.state.run?.status === "succeeded" && !api.state.detailLoading);
+  api.dispose();
+});
+
+test("a background run's overflow does not set the selected run's notice", async () => {
+  const workspace = fakeWorkspace("C:/project-a");
+  let emit: ((event: { seq: number; ts: number | null; type: string; progress: number | null; message: string | null }) => void) | null = null;
+  const start = deferred<ExperimentRun>();
+  const adapter = fakeAdapter({
+    listRuns: async () => [run("succeeded", "B")],
+    startRun: ({ onEvent }) => { emit = onEvent; return start.promise; },
+    getRun: async () => run("running", "A"),
+    getEvents: async () => [],
+  });
+  const api = useExperiments(workspace, adapter, { pollIntervalMs: 10000 });
+  api.start();
+  await settle();
+  const submitting = api.submit();
+  await settle();
+  start.resolve(run("running", "A"));
+  await submitting;
+  await settle();
+  const message = "x".repeat(60_000);
+  for (let seq = 0; seq < 260; seq += 1) {
+    emit?.({ seq, ts: 1000 + seq, type: "message", progress: null, message: seq + ":" + message });
+  }
+  await settle();
+  assert.equal(api.state.eventsTruncated, true);
+  await api.selectRun(run("succeeded", "B"));
+  await settle();
+  assert.equal(api.state.eventsTruncated, false);
+  for (let seq = 260; seq < 320; seq += 1) {
+    emit?.({ seq, ts: 1000 + seq, type: "message", progress: null, message: seq + ":" + message });
+  }
+  await settle();
+  assert.equal(api.state.eventsTruncated, false, "background run set the selected notice");
+  assert.equal(api.state.eventsDropped, 0);
+  api.dispose();
+});
+
+test("the selected run's count includes buffer and visible-list drops", async () => {
+  const workspace = fakeWorkspace("C:/project-a");
+  let emit: ((event: { seq: number; ts: number | null; type: string; progress: number | null; message: string | null }) => void) | null = null;
+  const start = deferred<ExperimentRun>();
+  const adapter = fakeAdapter({
+    listRuns: async () => [],
+    startRun: ({ onEvent }) => { emit = onEvent; return start.promise; },
+    getRun: async () => run("running", "A"),
+    getEvents: async () => [],
+  });
+  const api = useExperiments(workspace, adapter, { pollIntervalMs: 10000 });
+  api.start();
+  await settle();
+  const submitting = api.submit();
+  await settle();
+  start.resolve(run("running", "A"));
+  await submitting;
+  await settle();
+  const message = "x".repeat(60_000);
+  for (let seq = 0; seq < 300; seq += 1) {
+    emit?.({ seq, ts: 1000 + seq, type: "message", progress: null, message: seq + ":" + message });
+  }
+  await settle();
+  assert.equal(api.state.events.length, 256);
+  assert.equal(api.state.eventsDropped, 2 * (300 - 256));
+  api.dispose();
+});
+test("truncation notice resets when a later run or project starts", async () => {
+  const workspace = fakeWorkspace("C:/project-a");
+  let emit: ((event: { seq: number; ts: number | null; type: string; progress: number | null; message: string | null }) => void) | null = null;
+  const start = deferred<ExperimentRun>();
+  const adapter = fakeAdapter({
+    listRuns: async () => [run("succeeded", "B")],
+    startRun: ({ onEvent }) => { emit = onEvent; return start.promise; },
+    getRun: async () => run("running", "A"),
+    getEvents: async () => [],
+  });
+  const api = useExperiments(workspace, adapter, { pollIntervalMs: 5 });
+  api.start();
+  await settle();
+  const submitting = api.submit();
+  await settle();
+  start.resolve(run("running", "A"));
+  await submitting;
+  await settle();
+  const message = "x".repeat(60_000);
+  for (let seq = 0; seq < 300; seq += 1) {
+    emit?.({ seq, ts: 1000 + seq, type: "message", progress: null, message: `${seq}:${message}` });
+  }
+  await waitFor(() => api.state.eventsTruncated === true);
+  assert.ok(api.state.eventsDropped > 0);
+  // Selecting another run resets the notice.
+  await api.selectRun(run("succeeded", "B"));
+  await settle();
+  assert.equal(api.state.eventsTruncated, false);
+  assert.equal(api.state.eventsDropped, 0);
+  api.dispose();
+});

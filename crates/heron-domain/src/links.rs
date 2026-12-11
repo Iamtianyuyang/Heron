@@ -928,14 +928,12 @@ links:
         for text in [&aliased, &bomb] {
             let strict = parse_links(text).unwrap_err();
             assert!(
-                strict.contains("theory/links.yaml")
-                    && strict.contains("anchors and aliases are not supported"),
+                strict.contains("theory/links.yaml") && strict.contains("锚点/别名"),
                 "{strict}"
             );
             let lenient = parse_links_lenient(text).unwrap_err();
             assert!(
-                lenient.contains("theory/links.yaml")
-                    && lenient.contains("anchors and aliases are not supported"),
+                lenient.contains("theory/links.yaml") && lenient.contains("锚点/别名"),
                 "{lenient}"
             );
         }
@@ -1203,9 +1201,6 @@ links:
             ),
             Err(error) => error,
         };
-        assert!(
-            error.contains("YAML anchors and aliases are not supported"),
-            "{error}"
-        );
+        assert!(error.contains("锚点/别名"), "{error}");
     }
 }

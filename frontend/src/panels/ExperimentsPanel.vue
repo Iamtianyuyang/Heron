@@ -137,6 +137,8 @@ const isRunActive = computed(() => {
   return status === "queued" || status === "running";
 });
 
+const LIVE_EVENT_LIMIT = 256;
+
 const runnerHelp =
   "运行只使用后端已注册的 Runner；README 与脚本中的命令行不会被自动执行。";
 
@@ -773,6 +775,9 @@ function inputValue(parameter: ExperimentParameter): string {
 
                 <div class="exp-subsection">
                   <h3>事件</h3>
+                  <p v-if="state.eventsTruncated" class="panel-error" role="status">
+                    实时事件超过 {{ LIVE_EVENT_LIMIT }} 条上限，已丢弃较早的 {{ state.eventsDropped }} 条；完整记录请以运行结束后的存储事件为准。
+                  </p>
                   <p v-if="state.detailLoading && state.events.length === 0" class="exp-muted">
                     正在读取事件…
                   </p>
