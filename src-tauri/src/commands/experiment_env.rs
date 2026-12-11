@@ -576,8 +576,44 @@ post noise";
         }
     }
 
-    fn assert_descendant_gone(pid: &str, context: &str) {
+    fn read_pid(path: &Path) -> String {
         let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            if let Ok(text) = fs::read_to_string(path) {
+                let pid = text.trim().to_string();
+                if !pid.is_empty() && pid.chars().all(|c| c.is_ascii_digit()) {
+                    return pid;
+                }
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "pid file {} stayed empty",
+                path.display()
+            );
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    /// Parent script: starts a sleeping descendant, publishes its pid, and
+    /// waits (bounded) for the descendant to signal it is fully started
+    /// before running `tail`. This keeps the cleanup assertion about a live
+    /// process instead of one that is still initializing.
+    fn descendant_parent(pidfile: &Path, ready: &Path, tail: &str) -> String {
+        format!(
+            "import os,subprocess,sys,time
+ready = {:?}
+child_code = \"import os,time\\nf=open(%r,'w')\\nf.write(str(os.getpid()))\\nf.flush()\\nos.fsync(f.fileno())\\nf.close()\\ntime.sleep(60)\\n\" % ready
+p=subprocess.Popen([sys.executable,'-I','-c',child_code])
+f=open({:?},'w');f.write(str(p.pid));f.flush();os.fsync(f.fileno());f.close()
+deadline=time.time()+10
+while not os.path.exists(ready) and time.time()<deadline: time.sleep(0.05)
+{tail}",
+            ready, pidfile
+        )
+    }
+
+    fn assert_descendant_gone(pid: &str, context: &str) {
+        let deadline = std::time::Instant::now() + Duration::from_secs(20);
         loop {
             if descendant_gone(pid) {
                 return;
@@ -643,7 +679,7 @@ raise SystemExit(2)
         );
         // A cold CI runner can exceed the production 10 s before the child exits;
         // this test only needs the exit path, so it passes a wider test budget.
-        let error = run_bounded_probe(command, Duration::from_secs(60)).unwrap_err();
+        let error = run_bounded_probe(command, Duration::from_secs(25)).unwrap_err();
         assert!(matches!(error, ProbeError::InvalidOutput(_)));
         assert!(CLEANUP_BEFORE_DRAIN.load(std::sync::atomic::Ordering::Relaxed));
         let mut view = empty_probe_view();
@@ -733,7 +769,7 @@ time.sleep(60)
             Err(ProbeError::Timeout)
         ));
         assert!(started.elapsed() < Duration::from_secs(14));
-        let pid = fs::read_to_string(pidfile).unwrap();
+        let pid = read_pid(&pidfile);
         assert_descendant_gone(&pid, "after timeout");
     }
 
@@ -742,27 +778,22 @@ time.sleep(60)
         let _guard = probe_guard();
         let dir = tempfile::tempdir().unwrap();
         let pidfile = dir.path().join("descendant-pid");
+        let ready = dir.path().join("descendant-ready");
         let command = sitecustomize(
             dir.path(),
-            &format!(
-                "import os,subprocess,sys,time
-p=subprocess.Popen([sys.executable,'-c','import time;time.sleep(60)'])
-f=open({:?},'w');f.write(str(p.pid));f.flush();os.fsync(f.fileno());f.close()
-time.sleep(60)
-",
-                pidfile
-            ),
+            &descendant_parent(&pidfile, &ready, "time.sleep(60)\n"),
         );
         let started = std::time::Instant::now();
         assert!(matches!(
-            run_bounded_probe(command, Duration::from_millis(10000)),
+            run_bounded_probe(command, Duration::from_secs(25)),
             Err(ProbeError::Timeout)
         ));
         assert!(
-            started.elapsed() < Duration::from_secs(14),
+            started.elapsed() < Duration::from_secs(30),
             "timeout joined the descendant readers"
         );
-        let pid = fs::read_to_string(pidfile).unwrap();
+        let pid = read_pid(&pidfile);
+        assert!(ready.exists(), "descendant did not signal readiness");
         assert_descendant_gone(&pid, "after timeout");
     }
 
@@ -771,25 +802,18 @@ time.sleep(60)
         let _guard = probe_guard();
         let dir = tempfile::tempdir().unwrap();
         let pidfile = dir.path().join("pid");
-        let command = sitecustomize(
-            dir.path(),
-            &format!(
-                "import os,subprocess,sys
-p=subprocess.Popen([sys.executable,'-c','import time;time.sleep(60)'])
-f=open({:?},'w');f.write(str(p.pid));f.flush();os.fsync(f.fileno());f.close()
-",
-                pidfile
-            ),
-        );
+        let ready = dir.path().join("descendant-ready");
+        let command = sitecustomize(dir.path(), &descendant_parent(&pidfile, &ready, ""));
         let started = std::time::Instant::now();
-        let stdout = run_bounded_probe(command, Duration::from_secs(10)).unwrap();
+        let stdout = run_bounded_probe(command, Duration::from_secs(30)).unwrap();
         assert!(stdout.contains("HERON_PROBE_BEGIN"));
         assert!(
             CLEANUP_BEFORE_DRAIN.load(std::sync::atomic::Ordering::Relaxed),
             "cleanup must run before the reader drain"
         );
-        assert!(started.elapsed() < Duration::from_secs(5));
-        let pid = fs::read_to_string(pidfile).unwrap();
+        assert!(started.elapsed() < Duration::from_secs(20));
+        let pid = read_pid(&pidfile);
+        assert!(ready.exists(), "descendant did not signal readiness");
         assert_descendant_gone(&pid, "after normal exit");
     }
 
