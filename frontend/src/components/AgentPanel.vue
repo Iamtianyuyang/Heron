@@ -560,8 +560,8 @@ watch(
   font-size: 12px;
   text-align: left;
   transition:
-    border-color 120ms ease-out,
-    background-color 120ms ease-out;
+    border-color var(--motion-hover, 160ms) var(--ease-out, ease),
+    background-color var(--motion-hover, 160ms) var(--ease-out, ease);
 }
 
 .suggestion:hover {

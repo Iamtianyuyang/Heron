@@ -1,7 +1,6 @@
 /* ==========================================================================
-   UI v2: two-layer chrome, two skins
-   Shared structure: 44px global bar + 32px panel heads. Reading surfaces use
-   one accent and one low-saturation region family per skin.
+   UI v2: B 工作台. 44px global bar + 32px panel heads + 24px status.
+   Reading surfaces use one accent and one low-saturation region family.
    ========================================================================== */
 
 body {
@@ -175,13 +174,6 @@ textarea {
 
 .icon-button.has-label .icon-button-label {
   display: none;
-}
-
-.theme-toggle {
-  margin-left: 2px;
-  border-left: 1px solid var(--line);
-  border-radius: 0 4px 4px 0;
-  padding-left: 2px;
 }
 
 .primary-button {
@@ -561,22 +553,40 @@ textarea {
   font-size: 12px;
 }
 
-/* Console start page: one field, then recents. */
+/* B start page: a quiet wordmark anchor, one open field, then recents. */
 
-:root[data-theme="console"] .start-screen {
+.start-screen {
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: center;
+  justify-content: flex-start;
   gap: 0;
-  padding: 6vh 0;
+  padding: clamp(72px, 11vh, 120px) 0 56px;
 }
 
-:root[data-theme="console"] .start-top {
-  display: none;
+.start-anchor {
+  width: min(560px, calc(100% - 48px));
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  margin-bottom: 22px;
 }
 
-:root[data-theme="console"] .start-open-field {
+.start-wordmark {
+  color: var(--ink);
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  line-height: 1.2;
+}
+
+.start-tagline {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.start-open-field {
   width: min(560px, calc(100% - 48px));
   height: 44px;
   display: flex;
@@ -593,30 +603,30 @@ textarea {
   transition: border-color var(--motion-hover, 160ms) var(--ease-out, ease);
 }
 
-:root[data-theme="console"] .start-open-field:hover {
+.start-open-field:hover {
   border-color: var(--accent-line);
 }
 
-:root[data-theme="console"] .start-open-field span {
+.start-open-field span {
   flex: 1;
 }
 
-:root[data-theme="console"] .start-open-field kbd {
+.start-open-field kbd {
   color: var(--faint);
   font: 12px var(--mono);
 }
 
-:root[data-theme="console"] .start-recent {
+.start-recent {
   width: min(560px, calc(100% - 48px));
-  padding: 26px 0 48px;
+  padding: 24px 0 40px;
 }
 
-:root[data-theme="console"] .start-recent-head {
+.start-recent-head {
   padding-bottom: 4px;
   border-bottom: 0;
 }
 
-:root[data-theme="console"] .start-recent h1 {
+.start-recent h1 {
   color: var(--muted);
   font-family: var(--sans);
   font-size: 12px;
@@ -624,15 +634,15 @@ textarea {
   letter-spacing: 0.04em;
 }
 
-:root[data-theme="console"] .recent-row {
+.recent-row {
   height: 44px;
 }
 
-:root[data-theme="console"] .start-aux {
+.start-aux {
   display: flex;
 }
 
-:root[data-theme="console"] .start-note {
+.start-note {
   display: none;
 }
 
@@ -913,31 +923,31 @@ textarea {
   line-height: 1.5;
 }
 
-:root[data-theme="console"] .markdown {
+.markdown {
   max-width: 70ch;
   letter-spacing: 0;
 }
 
-:root[data-theme="console"] .markdown h1 {
+.markdown h1 {
   font-family: var(--sans);
   font-size: 25px;
   font-weight: 600;
   letter-spacing: -0.01em;
 }
 
-:root[data-theme="console"] .markdown h2,
-:root[data-theme="console"] .markdown h3,
-:root[data-theme="console"] .markdown h4 {
+.markdown h2,
+.markdown h3,
+.markdown h4 {
   font-family: var(--sans);
   font-weight: 600;
 }
 
-:root[data-theme="console"] .markdown h2 {
+.markdown h2 {
   font-size: 19px;
 }
 
-:root[data-theme="console"] .markdown h3,
-:root[data-theme="console"] .markdown h4 {
+.markdown h3,
+.markdown h4 {
   font-size: 16px;
 }
 
@@ -1251,10 +1261,10 @@ body .app .output-panel.is-empty {
   font-weight: 600;
 }
 
-/* Console: dark project rail, one indigo accent, denser rows. */
+/* B workbench: dark project rail, one indigo accent, denser rows. */
 
-:root[data-theme="console"] .heron-dock .dv-groupview:has(.explorer-panel),
-:root[data-theme="console"] .heron-dock .dv-groupview:has(.modules-panel) {
+.heron-dock .dv-groupview:has(.explorer-panel),
+.heron-dock .dv-groupview:has(.modules-panel) {
   --canvas: transparent;
   --ink: #e7e9ee;
   --ink-strong: #ffffff;
@@ -1272,62 +1282,62 @@ body .app .output-panel.is-empty {
   background: var(--rail);
 }
 
-:root[data-theme="console"] .heron-dock .dv-groupview:has(.explorer-panel) > .dv-tabs-and-actions-container,
-:root[data-theme="console"] .heron-dock .dv-groupview:has(.modules-panel) > .dv-tabs-and-actions-container {
+.heron-dock .dv-groupview:has(.explorer-panel) > .dv-tabs-and-actions-container,
+.heron-dock .dv-groupview:has(.modules-panel) > .dv-tabs-and-actions-container {
   background: #1b1f27;
   border-bottom-color: #2a2f3a;
 }
 
-:root[data-theme="console"] .heron-dock .dv-groupview:has(.explorer-panel) .dv-tab,
-:root[data-theme="console"] .heron-dock .dv-groupview:has(.modules-panel) .dv-tab {
+.heron-dock .dv-groupview:has(.explorer-panel) .dv-tab,
+.heron-dock .dv-groupview:has(.modules-panel) .dv-tab {
   color: #aeb5c2;
 }
 
-:root[data-theme="console"] .heron-dock .dv-groupview:has(.explorer-panel) .dv-tab.dv-active-tab,
-:root[data-theme="console"] .heron-dock .dv-groupview:has(.modules-panel) .dv-tab.dv-active-tab {
+.heron-dock .dv-groupview:has(.explorer-panel) .dv-tab.dv-active-tab,
+.heron-dock .dv-groupview:has(.modules-panel) .dv-tab.dv-active-tab {
   color: #f3f5f9;
   box-shadow: inset 0 -1px 0 #8ea6ff;
 }
 
-:root[data-theme="console"] .heron-dock .dv-groupview:has(.explorer-panel) .panel,
-:root[data-theme="console"] .heron-dock .dv-groupview:has(.modules-panel) .panel {
+.heron-dock .dv-groupview:has(.explorer-panel) .panel,
+.heron-dock .dv-groupview:has(.modules-panel) .panel {
   background: var(--rail);
 }
 
-:root[data-theme="console"] .heron-dock .dv-groupview:has(.explorer-panel) .panel-toolbar,
-:root[data-theme="console"] .heron-dock .dv-groupview:has(.modules-panel) .panel-toolbar {
+.heron-dock .dv-groupview:has(.explorer-panel) .panel-toolbar,
+.heron-dock .dv-groupview:has(.modules-panel) .panel-toolbar {
   background: var(--rail);
   border-bottom-color: #2a2f3a;
 }
 
-:root[data-theme="console"] .heron-dock .dv-groupview:has(.explorer-panel) .filter-input,
-:root[data-theme="console"] .heron-dock .dv-groupview:has(.modules-panel) .filter-input {
+.heron-dock .dv-groupview:has(.explorer-panel) .filter-input,
+.heron-dock .dv-groupview:has(.modules-panel) .filter-input {
   background: #20242d;
   color: #e7e9ee;
 }
 
-:root[data-theme="console"] .heron-dock .dv-groupview:has(.explorer-panel) .explorer-row:hover,
-:root[data-theme="console"] .heron-dock .dv-groupview:has(.modules-panel) .module-row:hover,
-:root[data-theme="console"] .heron-dock .dv-groupview:has(.modules-panel) .resource-row:hover {
+.heron-dock .dv-groupview:has(.explorer-panel) .explorer-row:hover,
+.heron-dock .dv-groupview:has(.modules-panel) .module-row:hover,
+.heron-dock .dv-groupview:has(.modules-panel) .resource-row:hover {
   background: #20242d;
 }
 
-:root[data-theme="console"] .heron-dock .dv-groupview:has(.explorer-panel) .explorer-row.is-active,
-:root[data-theme="console"] .heron-dock .dv-groupview:has(.modules-panel) .module-row.is-active {
+.heron-dock .dv-groupview:has(.explorer-panel) .explorer-row.is-active,
+.heron-dock .dv-groupview:has(.modules-panel) .module-row.is-active {
   background: #232a3d;
   color: #f3f5f9;
 }
 
-:root[data-theme="console"] .panel-head,
-:root[data-theme="console"] .source-path-row {
+.panel-head,
+.source-path-row {
   background: var(--canvas);
 }
 
-:root[data-theme="console"] .recent-row {
+.recent-row {
   border-bottom-color: var(--line);
 }
 
-:root[data-theme="console"] .recent-row:hover:not(:disabled) {
+.recent-row:hover:not(:disabled) {
   background: var(--shell);
 }
 
@@ -1423,5 +1433,154 @@ body .app .output-panel.is-empty {
   .panel-action,
   .doc-tool {
     transition: none;
+  }
+}
+
+/* ==========================================================================
+   B surface pass: one material for menus and popovers, a quiet switcher,
+   readable dark-tree states, B scrollbars, and one focus ring.
+   ========================================================================== */
+
+/* The switcher is a quiet name, not a form field. */
+.project-switcher-wrap,
+.project-switcher {
+  flex-basis: auto;
+}
+
+.project-switcher {
+  height: 28px;
+  max-width: 260px;
+  padding: 0 7px;
+  border-color: transparent;
+  border-radius: 6px;
+}
+
+.project-switcher:hover {
+  border-color: var(--line);
+  background: var(--shell);
+}
+
+.project-switcher[aria-expanded="true"] {
+  border-color: var(--line);
+  background: var(--shell);
+}
+
+/* Menus: 1px line, 8px radius, light shadow, 32px rows, 45% disabled. */
+.project-menu,
+.start-menu {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  box-shadow: var(--shadow-float);
+}
+
+.project-menu {
+  padding: 6px;
+}
+
+.project-menu-open {
+  height: 32px;
+  border-radius: 6px;
+  font-size: 13px;
+}
+
+.project-menu-heading {
+  padding: 6px 8px 2px;
+}
+
+.project-menu-label {
+  color: var(--ink-2, var(--muted));
+  font-size: 12px;
+  letter-spacing: 0;
+}
+
+.project-menu-row {
+  padding: 6px 8px;
+  border-radius: 6px;
+}
+
+.project-menu-row:disabled,
+.project-menu-actions button:disabled,
+.project-menu-open:disabled {
+  opacity: 0.45;
+}
+
+.project-menu-actions button {
+  height: 32px;
+  border-radius: 6px;
+  font-size: 12.5px;
+}
+
+.start-menu {
+  padding: 6px;
+  border-radius: 8px;
+}
+
+.start-menu .secondary-button {
+  height: 32px;
+  border-radius: 6px;
+  font-size: 13px;
+}
+
+/* The dark project rail: AA text, 10% accent selection, 2px accent bar. */
+.heron-dock .dv-groupview:has(.explorer-panel),
+.heron-dock .dv-groupview:has(.modules-panel) {
+  --muted: #98a0af;
+  --faint: #7f8796;
+}
+
+.heron-dock .dv-groupview:has(.explorer-panel) .explorer-row.is-active,
+.heron-dock .dv-groupview:has(.modules-panel) .module-row.is-active {
+  background: color-mix(in srgb, var(--accent) 10%, var(--rail));
+  box-shadow: inset 2px 0 0 var(--accent);
+  color: #f3f5f9;
+}
+
+/* B scrollbars and focus ring. */
+* {
+  scrollbar-color: var(--line-strong) transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--line-strong);
+  border: 3px solid transparent;
+  background-clip: content-box;
+  border-radius: 8px;
+}
+
+::selection {
+  background: #dfe5fa;
+  color: var(--ink-strong);
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+/* Notices and floating chips share the popover material, without a pill. */
+.copy-notice,
+.follow-chip button,
+.source-context-notice {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  box-shadow: var(--shadow-float);
+}
+
+/* At widths where the project tree is hidden the top bar names 导航. */
+@media (max-width: 1279px) {
+  .app-bar .icon-button.has-label {
+    width: auto;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 0 8px;
+    color: var(--body);
+    font-size: 12px;
+  }
+
+  .app-bar .icon-button.has-label .icon-button-label {
+    display: inline;
   }
 }

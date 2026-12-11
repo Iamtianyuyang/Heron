@@ -2244,6 +2244,26 @@ function moreMenuItems(): ContextMenuEntry[] {
     disabledReason: regionReason,
     select: openRegionForm,
   });
+  const linkReason = !workspace.state.codeSelection?.text.trim()
+    ? "先在源码中选择一段代码"
+    : !linksView.value
+      ? (linksError.value ?? "关联文件尚未加载。")
+      : saving.value
+        ? "正在保存关联"
+        : undefined;
+  items.push({
+    id: "toolbar:link-code",
+    label: "关联代码",
+    title: selectedRegion.value
+      ? workspace.state.codeSelection?.text.trim()
+        ? "把当前代码选区关联到选中区域"
+        : "先在源码中选择一段代码"
+      : workspace.state.codeSelection?.text.trim()
+        ? "把当前代码选区关联到任一原理区域"
+        : "先在源码中选择一段代码",
+    disabledReason: linkReason,
+    select: createLink,
+  });
   if (undoStack.value.length) {
     items.push({
       id: "toolbar:undo",
@@ -5322,7 +5342,7 @@ onBeforeUnmount(() => {
   background: transparent;
   color: var(--muted);
   font-size: 11.5px;
-  transition: background-color 140ms ease, color 140ms ease;
+  transition: background-color var(--motion-hover, 160ms) var(--ease-out, ease), color var(--motion-hover, 160ms) var(--ease-out, ease);
 }
 
 .doc-tool:hover {
@@ -6207,7 +6227,7 @@ onBeforeUnmount(() => {
   height: 28px;
   padding: 0 12px;
   border: 1px solid var(--line);
-  border-radius: 4px;
+  border-radius: 6px;
   background: var(--shell);
   color: var(--body);
   font: 11.5px var(--sans);
@@ -6231,14 +6251,14 @@ onBeforeUnmount(() => {
   z-index: 35;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 12px;
   max-height: min(60vh, 480px);
-  padding: 12px 14px;
+  padding: 14px 16px;
   overflow: auto;
   color: var(--body);
-  background: var(--canvas);
-  border-top: 1px solid var(--line-strong);
-  box-shadow: 0 -8px 24px rgb(20 32 38 / 12%);
+  background: var(--surface, var(--canvas));
+  border-top: 1px solid var(--line);
+  box-shadow: 0 -8px 24px rgb(18 22 30 / 8%);
 }
 
 .doc-review-header {
@@ -6250,8 +6270,10 @@ onBeforeUnmount(() => {
 
 .doc-review-header h2 {
   margin: 0 auto 0 0;
-  font-size: 13px;
+  color: var(--ink-2, var(--muted));
+  font-size: 12px;
   font-weight: 600;
+  letter-spacing: 0.02em;
 }
 
 .review-hint,
@@ -6273,10 +6295,10 @@ onBeforeUnmount(() => {
 .review-item {
   display: grid;
   gap: 8px;
-  padding: 8px;
+  padding: 10px 12px;
   border: 1px solid var(--line);
-  border-radius: 6px;
-  background: var(--shell);
+  border-radius: 8px;
+  background: var(--surface, var(--canvas));
 }
 
 .review-meta {

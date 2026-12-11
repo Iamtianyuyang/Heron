@@ -10,7 +10,6 @@ import {
 } from "vue";
 import { NavigationKey } from "../composables/useNavigation";
 import { WorkspaceKey } from "../composables/useWorkspace";
-import { theme, toggleTheme } from "../composables/useTheme";
 import PrimaryNav from "./PrimaryNav.vue";
 
 const emit = defineEmits<{
@@ -384,18 +383,6 @@ function closeProject() {
           </svg>
         </button>
       </template>
-      <button
-        class="icon-button theme-toggle"
-        type="button"
-        :title="theme === 'paper' ? '切换主题：纸墨 → 工作台' : '切换主题：工作台 → 纸墨'"
-        :aria-label="theme === 'paper' ? '切换主题到工作台' : '切换主题到纸墨'"
-        @click="toggleTheme"
-      >
-        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
-          <circle cx="12" cy="12" r="7" />
-          <path d="M12 5a7 7 0 0 1 0 14z" fill="currentColor" stroke="none" />
-        </svg>
-      </button>
       <button v-if="!state.project" class="primary-button" type="button" :disabled="state.busy" @click="openProject">
         打开项目
       </button>

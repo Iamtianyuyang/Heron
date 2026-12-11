@@ -308,7 +308,7 @@ defineExpose({ scrollToAnchor, scrollToQuote, quoteResolves, setSelectedRegion }
   color: var(--accent);
   text-decoration: none;
   opacity: 0;
-  transition: opacity 120ms ease;
+  transition: opacity var(--motion-hover, 160ms) var(--ease-out, ease);
 }
 
 .doc-markdown :deep(:is(h1, h2, h3, h4, h5, h6):hover .doc-heading-anchor),

@@ -72,13 +72,13 @@ test("quotes use a one-pixel side border", () => {
 
 test("functional chrome text meets the 11px and contrast floor", () => {
   const switcherPath = rule(appCss, ".project-switcher-path");
-  assert.match(switcherPath, /color:\s*#5f666f/);
+  assert.match(switcherPath, /color:\s*var\(--ink-2\)/);
   assert.match(switcherPath, /font:\s*11px\/1\.3 var\(--mono\)/);
   assert.match(rule(theoryPanel, ".doc-tool-count"), /font:\s*11px/);
   assert.match(rule(theoryPanel, ".doc-footer-context"), /font-size:\s*12px/);
   assert.match(rule(outputPanel, ".out-status"), /font:\s*11px/);
   assert.match(rule(outputPanel, ".out-hint"), /font-size:\s*11px/);
-  assert.match(appCss, /--muted:\s*#5f666f/);
+  assert.match(appCss, /--muted:\s*var\(--ink-2\)/);
 });
 
 test("notice tones separate success from danger and keep aria-live", () => {

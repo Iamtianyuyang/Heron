@@ -173,8 +173,9 @@ rendered DOM, so the same logic covers Markdown and PDF pages.
 ## Split layout and connector lines
 
 The unified workspace (`UnifiedWorkspace.vue`) is one grid:
-`theory | 24px connector rail | code`. Each pane keeps its own scroll view, the
-7px splitter sits centered in the rail, and dragging it uses pointer capture.
+`theory | 24px connector rail | code`. Each pane keeps its own scroll view; the
+split is one 1px hairline in the rail with a 6px drag hot zone. A 3×26px grip
+appears only on hover, focus, or drag, and dragging uses pointer capture.
 Releasing below 10% or above 90% collapses that side into a 32px labelled strip;
 the strip button and the toolbar (`收起/展开理论`, `收起/展开代码`) restore it.
 Arrow keys resize by three points, Home/End/Enter collapse, and double-click
@@ -189,15 +190,21 @@ The displayed ratio is clamped while the saved per-mode ratio stays intact.
 With the Agent open, a standalone project navigation column yields if its space
 would make the split fit, then returns at its previous width when there is room.
 Fresh and reset layouts use 220px for that column; a saved width of 232px can
-still yield at 1440 because it does not leave the 1024px reading budget.
+still yield at 1440 because it does not leave the 896px reading budget.
 If the user explicitly opens navigation while it was yielded, navigation stays
 visible and the reading area falls back to one pane until the split fits again,
 the Agent closes, or navigation is explicitly closed. A sash drag preserves
 the pin; closing through the toggle or a dockview tab clears it, and each
 project stores its own pin so switching projects cannot inherit a stale one.
-The toggle reports the true state through `aria-pressed` and `aria-expanded`. Below 1024px of available centre width, the workspace shows one pane with an
-accessible **理论 / 代码** switch, and it moves focus to
-that switch if the splitter was focused. Opening a code link or a region from the
+The toggle reports the true state through `aria-pressed` and `aria-expanded`.
+Below 896px of available centre width, the workspace shows one pane with an
+accessible **理论 / 代码** switch, and it moves focus to that switch if the
+splitter was focused. At 960 the navigation column yields instead, both panes
+stay visible, and the split keeps 392px for theory, 480px for code, and the
+24px rail. Between 896px and 1180px of centre width only the active pane (the
+last one to receive a pointer or focus event) keeps its full head actions; every
+other head keeps its path and a `···` menu that still owns the same actions.
+Opening a code link or a region from the
 visible pane selects the other pane in fallback without changing the saved work
 mode; the switch remains the explicit control. The hidden pane stays mounted, so
 its file selection and scroll survive switching, resize, and reload. Manual
@@ -255,12 +262,18 @@ hovered until the pointer reaches the rail or the other pane.
 The `区域框` toolbar toggle draws frames around the current theory regions and
 their linked code ranges. Frames are view state, not registry data: enabling the
 toggle, resizing, or resetting a frame never rewrites `theory/links.yaml`, whose
-schema stays 3, so older registries need no migration. A frame uses a 4% tint of
-its region tone, a one-pixel border at 48% of the tone, a 10px radius, a small
-label tab, and four corner handles that appear on hover. Hovering a frame, a
+schema stays 3, so older registries need no migration. A frame uses a 7% fill of
+its region tone, a one-pixel border at 35% of the tone, and a 10px radius.
+Frames reserve an 18px top band for a label inside the top-left corner: the
+region or file name at 11.5px in the pair's tone, followed on code frames by a
+mono `L105–L123` in secondary gray. There is no white pill and no dot, and the
+label never covers a code line, a paragraph, or a scrollbar. When another
+frame's content already occupies the band, the name stays quiet until the pair
+is hovered or focused, so two names never stack on the same line. Four corner
+handles appear on hover. Hovering a frame, a
 handle, a tab, or the region's text mark activates the whole pair: the theory and
-code frames plus the shared connector strengthen together (the tint deepens to
-9% and the border reaches the full tone), which keeps several pairs
+code frames plus the shared connector strengthen together (the fill deepens to
+9% and the border reaches 80%), which keeps several pairs
 distinguishable by the same tone language. The overlay ignores pointer
 events except on its tabs and handles, and connector lines are drawn above the
 tint but below the frame controls so text and code stay readable.

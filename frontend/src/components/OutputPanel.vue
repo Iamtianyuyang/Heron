@@ -679,7 +679,7 @@ onBeforeUnmount(() => {
 .out-chevron {
   flex: none;
   color: var(--muted);
-  transition: transform 140ms ease-out;
+  transition: transform var(--motion-hover, 160ms) var(--ease-out, ease);
 }
 
 .out-chevron.is-open {

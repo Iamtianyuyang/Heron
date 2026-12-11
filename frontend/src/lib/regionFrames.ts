@@ -27,8 +27,10 @@ export interface FrameStore {
   [key: string]: FramePadding;
 }
 
-export const DEFAULT_THEORY_PADDING: FramePadding = { left: 10, top: 6, right: 12, bottom: 10 };
-export const DEFAULT_CODE_PADDING: FramePadding = { left: 12, top: 4, right: 14, bottom: 6 };
+// The top padding reserves a quiet band for the frame label, so an always
+// visible name never sits on a code line or a paragraph.
+export const DEFAULT_THEORY_PADDING: FramePadding = { left: 10, top: 18, right: 12, bottom: 10 };
+export const DEFAULT_CODE_PADDING: FramePadding = { left: 12, top: 18, right: 14, bottom: 6 };
 const MAX_PADDING = 240;
 
 export function frameStorageKey(root: string): string {

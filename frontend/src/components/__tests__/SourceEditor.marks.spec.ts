@@ -53,7 +53,7 @@ const fake = vi.hoisted(() => {
     activate: (next: ReturnType<typeof model>) => { activeModel = next; },
   };
 });
-vi.mock("../../lib/monaco", () => ({ monaco: {
+vi.mock("../../lib/monaco", () => ({ MONACO_THEME: "heron-workbench", monaco: {
   Range: class { constructor(public startLineNumber: number) {} },
   editor: {
     createModel: (content: string) => fake.model(content),

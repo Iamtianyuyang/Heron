@@ -47,7 +47,7 @@ describe("frameRectFor", () => {
     const frame = frameRectFor([rect(130, 120, 200, 40)], DEFAULT_THEORY_PADDING, viewport);
     expect(frame).toMatchObject({
       left: 120,
-      top: 114,
+      top: 102,
       right: 342,
       bottom: 170,
       clipped: false,
@@ -73,7 +73,7 @@ describe("codeFrameRect", () => {
       { start: line(200), end: line(420), editor, contentLeft: 560 },
       DEFAULT_CODE_PADDING,
     );
-    expect(frame).toMatchObject({ left: 548, top: 196, right: 1090, bottom: 448, clipped: false });
+    expect(frame).toMatchObject({ left: 548, top: 182, right: 1090, bottom: 448, clipped: false });
   });
 
   it("clips a code range scrolled out of the editor viewport", () => {

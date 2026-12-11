@@ -1,26 +1,5 @@
 /* Bundled offline type. Subsets cover GB2312 plus Latin, Greek, and math. */
 @font-face {
-  font-family: "Heron UI";
-  src: url("/fonts/misans-ui.woff2") format("woff2");
-  font-weight: 400;
-  font-style: normal;
-  font-display: swap;
-}
-@font-face {
-  font-family: "Heron Serif";
-  src: url("/fonts/serif-400.woff2") format("woff2");
-  font-weight: 400;
-  font-style: normal;
-  font-display: swap;
-}
-@font-face {
-  font-family: "Heron Serif";
-  src: url("/fonts/serif-500.woff2") format("woff2");
-  font-weight: 500;
-  font-style: normal;
-  font-display: swap;
-}
-@font-face {
   font-family: "Heron Sans";
   src: url("/fonts/sans-400.woff2") format("woff2");
   font-weight: 400;
@@ -50,66 +29,10 @@
 }
 
 /*
- * Two skins share one structure. Paper is the default; every colour, type
- * family, and region tone is a token so a skin changes no component markup.
+ * B 工作台: one light skin. Cool canvas, dark project rail, indigo accent.
+ * Every colour and type family stays a token so components carry no skin.
  */
-:root,
-:root[data-theme="paper"] {
-  color-scheme: light;
-  --canvas: #fbfaf7;
-  --surface: #ffffff;
-  --app-bg: #fbfaf7;
-  --shell: #f5f3ee;
-  --shell-strong: #edeae2;
-  --rail: #f5f3ee;
-  --rail-ink: #1d1b17;
-  --ink: #1d1b17;
-  --ink-strong: #14120f;
-  --body: #3d3933;
-  --muted: #6b6659;
-  --faint: #a29b8c;
-  --line: #e8e4da;
-  --line-strong: #dad4c6;
-  --accent: #a6452f;
-  --accent-strong: #8c3927;
-  --accent-soft: #f7ece8;
-  --accent-line: #e2c2b7;
-  --danger: #9c3a2c;
-  --danger-soft: #f8eeeb;
-  --code-scroll-thumb: #d3cec1;
-  --code-scroll-thumb-active: #bdb6a6;
-  --region-0: #b4694c;
-  --region-0-soft: #f4e9e3;
-  --region-1: #6f8464;
-  --region-1-soft: #ecf1e8;
-  --region-2: #5b6d93;
-  --region-2-soft: #eaedf3;
-  --region-3: #ae8746;
-  --region-3-soft: #f5efe3;
-  --region-4: #8a6480;
-  --region-4-soft: #f2eaef;
-  --region-5: #5e7f7a;
-  --region-5-soft: #e8f0ef;
-  --region-6: #8b6b4f;
-  --region-6-soft: #f1eae2;
-  --region-7: #6b7280;
-  --region-7-soft: #eceef0;
-  --shadow-popover: 0 14px 36px rgb(29 27 23 / 9%), 0 2px 6px rgb(29 27 23 / 4%);
-  --shadow-float: 0 4px 14px rgb(29 27 23 / 7%);
-  --ease-out: cubic-bezier(0.2, 0, 0.1, 1);
-  --motion-hover: 160ms;
-  --motion-expand: 200ms;
-  --mono: "Heron Mono", "JetBrains Mono", Consolas, "Cascadia Mono", monospace;
-  --sans: "Heron UI", "MiSans", "PingFang SC", "Microsoft YaHei", "Heron Sans", sans-serif;
-  --prose: "Heron Serif", "Noto Serif SC", "Songti SC", "SimSun", serif;
-  --ui-size: 13px;
-  --prose-size: 16px;
-  --prose-leading: 1.85;
-  /* Above Dockview's sash layer (99); modals render from body. */
-  --layer-modal: 100;
-}
-
-:root[data-theme="console"] {
+:root {
   color-scheme: light;
   --canvas: #fbfbfc;
   --surface: #ffffff;
@@ -121,12 +44,15 @@
   --ink: #14161a;
   --ink-strong: #0c0e12;
   --body: #33373f;
-  --muted: #5c626c;
-  --faint: #9aa0aa;
+  --ink-2: #5c626c;
+  --ink-3: #9aa0aa;
+  --muted: var(--ink-2);
+  --faint: var(--ink-3);
   --line: #e6e7eb;
   --line-strong: #d4d6dc;
   --accent: #3157d5;
   --accent-strong: #2746b0;
+  --accent-hover: #2746b0;
   --accent-soft: #ebeffb;
   --accent-line: #c7d3f4;
   --danger: #a33b33;
@@ -151,37 +77,22 @@
   --region-7-soft: #f1e9ed;
   --shadow-popover: 0 14px 36px rgb(18 22 30 / 10%), 0 2px 6px rgb(18 22 30 / 5%);
   --shadow-float: 0 4px 14px rgb(18 22 30 / 8%);
-  --ease-out: cubic-bezier(0.2, 0, 0.1, 1);
+  --ease-out: cubic-bezier(0.2, 0, 0, 1);
   --motion-hover: 160ms;
   --motion-expand: 200ms;
   --mono: "Heron Mono", "JetBrains Mono", Consolas, "Cascadia Mono", monospace;
   --sans: "Heron Inter", "Inter", "Heron Sans", "PingFang SC", "Microsoft YaHei", sans-serif;
-  --prose: "Heron Inter", "Inter", "Heron Sans", "PingFang SC", "Microsoft YaHei", sans-serif;
+  --prose: var(--sans);
   --ui-size: 13px;
   --prose-size: 15.5px;
   --prose-leading: 1.75;
+  /* Above Dockview's sash layer (99); modals render from body. */
   --layer-modal: 100;
 }
 
+
 /* Theory region identity colors: used by both document highlights and code lines. */
-:root {
-  --region-0: #4d76d8;
-  --region-0-soft: #edf1fc;
-  --region-1: #2f8f6a;
-  --region-1-soft: #e9f5ef;
-  --region-2: #c47b2b;
-  --region-2-soft: #fbf1e3;
-  --region-3: #8557b5;
-  --region-3-soft: #f3edfa;
-  --region-4: #2f8b96;
-  --region-4-soft: #e7f4f5;
-  --region-5: #b5536b;
-  --region-5-soft: #fbeef1;
-  --region-6: #5a5fb0;
-  --region-6-soft: #eef0fa;
-  --region-7: #7c8a3a;
-  --region-7-soft: #f3f5e8;
-}
+
 
 ::highlight(heron-region-0) { background-color: color-mix(in srgb, var(--region-0) 15%, transparent); }
 ::highlight(heron-region-1) { background-color: color-mix(in srgb, var(--region-1) 15%, transparent); }
@@ -1465,7 +1376,7 @@ button:disabled {
 .resource-chevron {
   flex: none;
   color: var(--muted);
-  transition: transform 140ms ease-out;
+  transition: transform var(--motion-hover, 160ms) var(--ease-out, ease);
 }
 
 .resource-chevron.is-open {
@@ -1657,7 +1568,7 @@ button:disabled {
   border: 1px solid var(--accent-line);
   border-radius: 7px;
   background: var(--accent-soft);
-  color: #263f50;
+  color: var(--ink);
 }
 
 .agent-message.is-agent {
@@ -1786,7 +1697,7 @@ button:disabled {
 
 .permission-card p {
   margin: 5px 0 7px;
-  color: #6a4a44;
+  color: var(--ink-2);
   font-size: 10px;
   line-height: 1.5;
 }
@@ -1925,9 +1836,10 @@ button:disabled {
 
 .agent-settings-head h2 {
   margin: 0;
-  color: var(--ink);
-  font-size: 12.5px;
-  font-weight: 650;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
 }
 
 .agent-settings-head .icon-button {
@@ -2095,28 +2007,6 @@ button:disabled {
    Final design pass: global navigation and research IDE shell
    -------------------------------------------------------------------------- */
 
-:root {
-  --app-bg: #f7f7f4;
-  --canvas: #ffffff;
-  --shell: #f4f5f6;
-  --shell-strong: #eceef0;
-  --ink: #24272d;
-  --ink-strong: #1a1d22;
-  --body: #24272d;
-  --muted: #5f666f;
-  --faint: #9a9ea6;
-  --code-scroll-thumb: #c9ced4;
-  --code-scroll-thumb-active: #aab1b9;
-  --line: #e5e7eb;
-  --line-strong: #d8dadf;
-  --accent: #08466d;
-  --accent-strong: #063650;
-  --accent-soft: #eef3f7;
-  --accent-line: #c9d9e4;
-  --danger: #a33b33;
-  --danger-soft: #fbf1ef;
-}
-
 body {
   background: var(--app-bg);
   color: var(--ink);
@@ -2230,14 +2120,14 @@ body {
 }
 
 .project-switcher-path {
-  color: #5f666f;
+  color: var(--ink-2);
   font: 11px/1.3 var(--mono);
 }
 
 .switcher-chevron {
   flex: none;
   color: var(--muted);
-  transition: transform 140ms ease-out;
+  transition: transform var(--motion-hover, 160ms) var(--ease-out, ease);
 }
 
 .switcher-chevron.is-open {
@@ -3045,7 +2935,7 @@ body {
 }
 
 .search-input-row input::placeholder {
-  color: #5f666f;
+  color: var(--muted);
 }
 
 .search-hint {
@@ -3153,11 +3043,7 @@ body {
    -------------------------------------------------------------------------- */
 
 :root {
-  --shadow-popover:
-    0 18px 44px rgb(24 28 32 / 13%),
-    0 2px 8px rgb(24 28 32 / 6%);
-  --shadow-float: 0 6px 18px rgb(24 28 32 / 10%);
-  --ease-out: cubic-bezier(0.2, 0, 0.1, 1);
+  --ease-out: cubic-bezier(0.2, 0, 0, 1);
 }
 
 body {
@@ -3186,7 +3072,7 @@ body {
   padding: 0 9px 0 11px;
   border-color: var(--line);
   border-radius: 8px;
-  transition: border-color 140ms ease, background-color 140ms ease;
+  transition: border-color var(--motion-hover, 160ms) var(--ease-out, ease), background-color var(--motion-hover, 160ms) var(--ease-out, ease);
 }
 
 .project-switcher-wrap,
@@ -3215,7 +3101,7 @@ body {
 .primary-nav-item {
   padding: 0 13px;
   color: var(--muted);
-  transition: color 140ms ease;
+  transition: color var(--motion-hover, 160ms) var(--ease-out, ease);
 }
 
 .primary-nav-item.is-active::after {
@@ -3236,7 +3122,7 @@ body {
   height: 30px;
   border-radius: 6px;
   color: var(--muted);
-  transition: background-color 140ms ease, color 140ms ease;
+  transition: background-color var(--motion-hover, 160ms) var(--ease-out, ease), color var(--motion-hover, 160ms) var(--ease-out, ease);
 }
 
 .app-bar .icon-button:hover:not(:disabled) {
@@ -3307,7 +3193,7 @@ body {
   padding: 11px 8px;
   border-radius: 6px;
   border-bottom-color: var(--line);
-  transition: background-color 140ms ease;
+  transition: background-color var(--motion-hover, 160ms) var(--ease-out, ease);
 }
 
 .recent-row:hover:not(:disabled) {
@@ -3327,7 +3213,7 @@ body {
   color: var(--accent);
   font-size: 11.5px;
   opacity: 0;
-  transition: opacity 140ms ease;
+  transition: opacity var(--motion-hover, 160ms) var(--ease-out, ease);
 }
 
 .recent-row:hover .recent-state,

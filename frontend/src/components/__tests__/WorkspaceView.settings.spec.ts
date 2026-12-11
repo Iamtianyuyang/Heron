@@ -7,7 +7,7 @@ import { WorkspaceKey } from "../../composables/useWorkspace";
 import { BridgeKey } from "../../lib/bridge";
 import { workspaceLayoutKeys } from "../../lib/workspaceLayoutStorage";
 
-vi.mock("../../lib/monaco", () => ({ monaco: { editor: { getEditors: () => [] } } }));
+vi.mock("../../lib/monaco", () => ({ MONACO_THEME: "heron-workbench", monaco: { editor: { getEditors: () => [] } } }));
 
 const projectRoot = "C:/settings-layout-test";
 const closeSelector = 'button[aria-label="关闭 Agent 设置"]';

@@ -977,7 +977,7 @@ watch(
 }
 
 .explorer-chevron {
-  transition: transform 140ms ease-out;
+  transition: transform var(--motion-hover, 160ms) var(--ease-out, ease);
 }
 
 .explorer-chevron.is-open {

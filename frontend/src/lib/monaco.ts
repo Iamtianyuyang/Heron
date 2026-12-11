@@ -9,81 +9,7 @@ import EditorWorker from "monaco-editor/editor/editor.worker?worker";
   getWorker: () => new EditorWorker(),
 };
 
-monaco.editor.defineTheme("heron-light", {
-  base: "vs",
-  inherit: true,
-  rules: [
-    { token: "comment", foreground: "8a9199", fontStyle: "italic" },
-    { token: "string", foreground: "8a5a2b" },
-    { token: "keyword", foreground: "6d4d86" },
-    { token: "number", foreground: "9a6236" },
-    { token: "type.identifier", foreground: "2f6b62" },
-    { token: "identifier", foreground: "24272d" },
-    { token: "delimiter", foreground: "5f666f" },
-    { token: "operator", foreground: "5f666f" },
-    { token: "tag", foreground: "6d4d86" },
-    { token: "attribute.name", foreground: "255f7a" },
-    { token: "attribute.value", foreground: "8a5a2b" },
-  ],
-  colors: {
-    "editor.background": "#ffffff",
-    "editor.foreground": "#24272d",
-    "editor.lineHighlightBackground": "#f7f8f9",
-    "editor.lineHighlightBorder": "#00000000",
-    "editor.selectionBackground": "#dbe8f1",
-    "editor.inactiveSelectionBackground": "#edf2f6",
-    "editorCursor.foreground": "#08466d",
-    "editorLineNumber.foreground": "#b0b5bd",
-    "editorLineNumber.activeForeground": "#5f666f",
-    "editorGutter.background": "#ffffff",
-    "editorWidget.background": "#ffffff",
-    "editorWidget.border": "#e5e7eb",
-    "editorIndentGuide.background1": "#f1f2f3",
-    "editorIndentGuide.activeBackground1": "#dfe3e7",
-    "scrollbarSlider.background": "#c9ced4",
-    "scrollbarSlider.hoverBackground": "#b4bac2",
-    "scrollbarSlider.activeBackground": "#9aa1aa",
-  },
-});
-
-monaco.editor.defineTheme("heron-paper", {
-  base: "vs",
-  inherit: true,
-  rules: [
-    { token: "comment", foreground: "a09a8d", fontStyle: "italic" },
-    { token: "string", foreground: "5f7350" },
-    { token: "keyword", foreground: "35506e" },
-    { token: "number", foreground: "8a6a2f" },
-    { token: "type.identifier", foreground: "4e6a62" },
-    { token: "identifier", foreground: "2a2823" },
-    { token: "delimiter", foreground: "6b6659" },
-    { token: "operator", foreground: "6b6659" },
-    { token: "tag", foreground: "35506e" },
-    { token: "attribute.name", foreground: "4e6a62" },
-    { token: "attribute.value", foreground: "5f7350" },
-  ],
-  colors: {
-    "editor.background": "#fbfaf7",
-    "editor.foreground": "#2a2823",
-    "editor.lineHighlightBackground": "#f5f2ea",
-    "editor.lineHighlightBorder": "#00000000",
-    "editor.selectionBackground": "#ead9d1",
-    "editor.inactiveSelectionBackground": "#f1e8e3",
-    "editorCursor.foreground": "#a6452f",
-    "editorLineNumber.foreground": "#b6ae9f",
-    "editorLineNumber.activeForeground": "#6b6659",
-    "editorGutter.background": "#fbfaf7",
-    "editorWidget.background": "#ffffff",
-    "editorWidget.border": "#e8e4da",
-    "editorIndentGuide.background1": "#efebe2",
-    "editorIndentGuide.activeBackground1": "#dcd6c9",
-    "scrollbarSlider.background": "#d3cec180",
-    "scrollbarSlider.hoverBackground": "#c4bdae",
-    "scrollbarSlider.activeBackground": "#b3ab9a",
-  },
-});
-
-monaco.editor.defineTheme("heron-console", {
+monaco.editor.defineTheme("heron-workbench", {
   base: "vs",
   inherit: true,
   rules: [
@@ -120,16 +46,8 @@ monaco.editor.defineTheme("heron-console", {
   },
 });
 
-export function monacoThemeName(): "heron-paper" | "heron-console" {
-  return document.documentElement.dataset.theme === "console"
-    ? "heron-console"
-    : "heron-paper";
-}
+export const MONACO_THEME = "heron-workbench";
 
-export function applyMonacoTheme() {
-  monaco.editor.setTheme(monacoThemeName());
-}
-
-monaco.editor.setTheme("heron-paper");
+monaco.editor.setTheme(MONACO_THEME);
 
 export { monaco };

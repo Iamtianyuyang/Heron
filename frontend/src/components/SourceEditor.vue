@@ -13,13 +13,7 @@ import {
   hasHorizontalOverflow as contentOverflows,
   horizontalScrollbarGeometry,
 } from "../lib/editorLayout";
-import { monaco } from "../lib/monaco";
-
-function monacoThemeName(): "heron-paper" | "heron-console" {
-  return document.documentElement.dataset.theme === "console"
-    ? "heron-console"
-    : "heron-paper";
-}
+import { monaco, MONACO_THEME } from "../lib/monaco";
 
 export interface CodeMark {
   id: string;
@@ -357,7 +351,7 @@ function createEditor() {
   currentPath = props.path;
   editor = monaco.editor.create(host.value, {
     model: initial,
-    theme: monacoThemeName(),
+    theme: MONACO_THEME,
     readOnly: true,
     domReadOnly: true,
     ariaLabel: `只读代码：${props.path}`,
@@ -574,15 +568,10 @@ function revealRequestedLine() {
   editor.revealLineInCenter(position.lineNumber);
 }
 
-function syncMonacoTheme() {
-  monaco.editor.setTheme(monacoThemeName());
-}
-
 onMounted(() => {
   createEditor();
   revealRequestedLine();
   window.addEventListener("beforeunload", saveCurrentView);
-  window.addEventListener("heron-theme-change", syncMonacoTheme);
 });
 
 watch(
@@ -628,7 +617,6 @@ watch(
 onBeforeUnmount(() => {
   copyGeneration++;
   window.removeEventListener("beforeunload", saveCurrentView);
-  window.removeEventListener("heron-theme-change", syncMonacoTheme);
   destroyEditor();
 });
 

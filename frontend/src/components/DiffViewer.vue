@@ -1,12 +1,6 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref, watch } from "vue";
-import { monaco } from "../lib/monaco";
-
-function monacoThemeName(): "heron-paper" | "heron-console" {
-  return document.documentElement.dataset.theme === "console"
-    ? "heron-console"
-    : "heron-paper";
-}
+import { monaco, MONACO_THEME } from "../lib/monaco";
 
 const props = defineProps<{
   path: string;
@@ -23,7 +17,7 @@ let modifiedModel: monaco.editor.ITextModel | null = null;
 let renderedAddedOnly: boolean | null = null;
 
 const editorOptions = {
-  theme: monacoThemeName(),
+  theme: MONACO_THEME,
   readOnly: true,
   automaticLayout: true,
   minimap: { enabled: false },
@@ -128,17 +122,11 @@ function createDiff() {
   ensureEditor();
 }
 
-function syncMonacoTheme() {
-  monaco.editor.setTheme(monacoThemeName());
-}
-
 onMounted(() => {
   createDiff();
-  window.addEventListener("heron-theme-change", syncMonacoTheme);
 });
 watch(() => [props.path, props.original, props.modified, props.newFile], applyContent);
 onBeforeUnmount(() => {
-  window.removeEventListener("heron-theme-change", syncMonacoTheme);
   destroyDiff();
 });
 </script>

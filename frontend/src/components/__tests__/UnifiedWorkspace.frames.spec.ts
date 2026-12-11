@@ -106,10 +106,10 @@ function rects(wrapper: ReturnType<typeof mountWorkspace>) {
   return { theory, code };
 }
 
-function addRegion(theory: Element, top: number) {
+function addRegion(theory: Element, top: number, regionId = "reg_a") {
   const mark = document.createElement("span");
   mark.className = "theory-region-mark";
-  mark.dataset.regionId = "reg_a";
+  mark.dataset.regionId = regionId;
   vi.spyOn(mark, "getBoundingClientRect").mockReturnValue(
     new DOMRect(300, top, 150, 20),
   );
@@ -144,11 +144,12 @@ it("outlines a live theory region and its code range, with four handles each", a
 
   const theoryFrame = wrapper.get(".region-frame.is-theory");
   expect(theoryFrame.attributes("data-region-id")).toBe("reg_a");
-  // Mark spans 300..450; the default 10/12/6/10 padding wraps it.
+  // Mark spans 300..450; the default 10/12/18/10 padding wraps it and leaves
+  // an 18px band at the top for the always-visible frame label.
   expect(theoryFrame.attributes("style")).toContain("left: 290px");
-  expect(theoryFrame.attributes("style")).toContain("top: 94px");
+  expect(theoryFrame.attributes("style")).toContain("top: 82px");
   expect(theoryFrame.attributes("style")).toContain("width: 172px");
-  expect(theoryFrame.attributes("style")).toContain("height: 36px");
+  expect(theoryFrame.attributes("style")).toContain("height: 48px");
   expect(theoryFrame.attributes("style")).toContain("--frame-tone: var(--region-");
   expect(theoryFrame.findAll(".region-frame-handle")).toHaveLength(4);
 
@@ -156,6 +157,37 @@ it("outlines a live theory region and its code range, with four handles each", a
   expect(codeFrame.attributes("data-link-id")).toBe("lnk_a");
   expect(codeFrame.findAll(".region-frame-handle")).toHaveLength(4);
   expect(wrapper.findAll(".unified-connectors path")).toHaveLength(1);
+});
+
+it("keeps a frame name quiet when its band already holds another frame's content", async () => {
+  const wrapper = mountWorkspace({
+    regions: [
+      { id: "reg_a", theory: { path: theoryPath }, label: "前向过程" },
+      { id: "reg_b", theory: { path: theoryPath }, label: "手写梯度" },
+    ],
+    links: [
+      { ...liveLink, id: "lnk_a", regionId: "reg_a" },
+      {
+        ...liveLink,
+        id: "lnk_b",
+        regionId: "reg_b",
+        code: { path: "code/ddpm.py", start: 2, end: 2, snippet: "second" },
+      },
+    ],
+  });
+  await flushPromises();
+  const { theory } = rects(wrapper);
+  addRegion(theory, 100, "reg_a");
+  // The second frame starts 18px above its own mark, inside reg_a's content.
+  addRegion(theory, 130, "reg_b");
+  await settle();
+
+  const frames = wrapper.findAll(".region-frame.is-theory");
+  const frameOf = (regionId: string) =>
+    frames.find((frame) => frame.attributes("data-region-id") === regionId)!;
+  expect(frameOf("reg_a").classes()).not.toContain("is-label-muted");
+  expect(frameOf("reg_b").classes()).toContain("is-label-muted");
+  expect(frameOf("reg_b").find(".region-frame-tab").exists()).toBe(true);
 });
 
 it("dashes a stale pair and draws no connector or code frame for it", async () => {
@@ -239,7 +271,7 @@ it("persists a dragged frame size and restores it for the same project", async (
   const stored = JSON.parse(
     localStorage.getItem(`heron.region-frames:${root}`) ?? "{}",
   );
-  expect(stored["region:reg_a"]).toEqual({ left: 10, top: 6, right: 32, bottom: 20 });
+  expect(stored["region:reg_a"]).toEqual({ left: 10, top: 18, right: 32, bottom: 20 });
 
   wrapper.unmount();
   const reopened = mountWorkspace();
@@ -249,7 +281,7 @@ it("persists a dragged frame size and restores it for the same project", async (
   await settle();
   const frame = reopened.get(".region-frame.is-theory");
   expect(frame.attributes("style")).toContain("width: 192px");
-  expect(frame.attributes("style")).toContain("height: 46px");
+  expect(frame.attributes("style")).toContain("height: 58px");
 });
 
 it("nudges a frame edge from the keyboard and restores defaults on double click", async () => {

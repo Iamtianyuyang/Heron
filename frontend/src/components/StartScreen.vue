@@ -20,7 +20,6 @@ const emit = defineEmits<{
 
 const creating = ref(false);
 const projectName = ref("");
-const menuOpen = ref(false);
 
 function submitCreate() {
   const name = projectName.value.trim();
@@ -30,51 +29,20 @@ function submitCreate() {
 }
 
 function startCreate() {
-  menuOpen.value = false;
   creating.value = true;
 }
 
 function startImport() {
-  menuOpen.value = false;
   emit("import");
 }
 </script>
 
 <template>
   <main class="start-screen">
-    <header class="start-top">
-      <div class="start-actions">
-        <button class="primary-button" type="button" :disabled="busy || !available" @click="emit('open')">
-          打开项目
-        </button>
-        <div class="start-menu-wrap">
-          <button
-            class="icon-button start-menu-button"
-            type="button"
-            title="新建或导入项目"
-            aria-label="新建或导入项目"
-            :aria-expanded="menuOpen"
-            aria-haspopup="menu"
-            @click="menuOpen = !menuOpen"
-          >
-            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
-              <circle cx="6" cy="12" r="1" fill="currentColor" stroke="none" />
-              <circle cx="12" cy="12" r="1" fill="currentColor" stroke="none" />
-              <circle cx="18" cy="12" r="1" fill="currentColor" stroke="none" />
-            </svg>
-          </button>
-          <div v-show="menuOpen" class="start-menu" role="menu" aria-label="新建或导入项目">
-            <button class="secondary-button" type="button" role="menuitem" :disabled="busy || !available" @click="startCreate">
-              新建项目
-            </button>
-            <button class="secondary-button start-import" type="button" role="menuitem" :disabled="busy || !available" @click="startImport">
-              导入文件夹
-            </button>
-            <p class="start-menu-note">导入已有仓库只补一个 project.yaml，不移动任何文件。</p>
-          </div>
-        </div>
-      </div>
-    </header>
+    <div class="start-anchor">
+      <span class="start-wordmark">Heron</span>
+      <span class="start-tagline">本地科研工作区</span>
+    </div>
 
     <button
       class="start-open-field"

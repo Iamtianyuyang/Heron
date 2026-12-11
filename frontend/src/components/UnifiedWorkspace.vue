@@ -108,9 +108,23 @@ const constrained = computed(
     availableWidth.value > 0 &&
     availableWidth.value < READING_SPLIT_MIN_WIDTH,
 );
+// At 960 the split stays, but each head gives up its extra actions so both
+// panes keep a readable width. The inactive pane keeps only its path and ⋯.
+const compactHeads = computed(
+  () =>
+    !constrained.value &&
+    availableWidth.value > 0 &&
+    availableWidth.value < 1180,
+);
 // Focus and explicit navigation can temporarily choose the visible pane during fallback.
 const paneOverride = ref<WorkMode | null>(null);
 const visiblePane = computed(() => paneOverride.value ?? workMode.mode.value);
+// The split keeps two live panes; only the one last used shows its full head.
+const activePane = ref<WorkMode>(workMode.mode.value);
+
+function activatePane(mode: WorkMode) {
+  activePane.value = mode;
+}
 const hiddenSide = computed<"left" | "right" | null>(() => {
   if (constrained.value) {
     return visiblePane.value === "theory" ? "right" : "left";
@@ -271,6 +285,7 @@ watch(
   (mode) => {
     cancelDrag();
     paneOverride.value = null;
+    activePane.value = mode;
     window.localStorage.setItem(storage.mode, mode);
     void nextTick(scheduleConnectors);
   },
@@ -598,7 +613,7 @@ interface TheoryFrameView {
   rect: FrameRect;
   dashed: boolean;
   active: boolean;
-  labelBelow: boolean;
+  labelHidden: boolean;
 }
 
 interface CodeFrameView {
@@ -606,11 +621,12 @@ interface CodeFrameView {
   linkId: string;
   regionId: string;
   label: string;
+  range: string;
   tone: number;
   rect: FrameRect;
   dashed: boolean;
   active: boolean;
-  labelBelow: boolean;
+  labelHidden: boolean;
 }
 
 const theoryFrames = ref<TheoryFrameView[]>([]);
@@ -1226,6 +1242,46 @@ function localFrame(rect: FrameRect, originX: number, originY: number): FrameRec
   };
 }
 
+const LABEL_BAND = 18;
+
+function frameContentRect(rect: FrameRect, pad: FramePadding): RectLike {
+  return {
+    left: rect.left + pad.left,
+    top: rect.top + pad.top,
+    right: rect.right - pad.right,
+    bottom: rect.bottom - pad.bottom,
+    width: Math.max(0, rect.width - pad.left - pad.right),
+    height: Math.max(0, rect.height - pad.top - pad.bottom),
+  };
+}
+
+/**
+ * A frame's name sits in the 18px band reserved above its own content. When
+ * another frame's content already occupies that band, the name would cover
+ * that content, so it stays quiet until the pair is hovered or focused. The
+ * tab keeps its place for pointer and keyboard access.
+ */
+function muteCollidingLabels<T extends { key: string; rect: FrameRect; labelHidden: boolean }>(
+  frames: T[],
+  paddingOf: (frame: T) => FramePadding,
+) {
+  const contents = frames.map((frame) => frameContentRect(frame.rect, paddingOf(frame)));
+  frames.forEach((frame, index) => {
+    frame.labelHidden = frames.some((_, otherIndex) => {
+      if (otherIndex === index) {
+        return false;
+      }
+      const content = contents[otherIndex];
+      return (
+        frame.rect.left < content.right &&
+        frame.rect.right > content.left &&
+        frame.rect.top < content.bottom &&
+        frame.rect.top + LABEL_BAND > content.top
+      );
+    });
+  });
+}
+
 function updateConnectors() {
   const pane = panes.value;
   const theory = theoryPane.value;
@@ -1337,7 +1393,7 @@ function updateConnectors() {
         rect,
         dashed: region.review === "draft" || pairs.some((pair) => pair.status === "stale"),
         active: false,
-        labelBelow: rect.top - viewport.top < 24,
+        labelHidden: false,
       });
     }
   }
@@ -1361,12 +1417,13 @@ function updateConnectors() {
           key: frameKey("link", pair.link.id),
           linkId: pair.link.id,
           regionId: pair.region.id,
-          label: `${basename(pair.link.code.path)} · L${pair.start}–L${pair.end}`,
+          label: basename(pair.link.code.path),
+          range: `L${pair.start}–L${pair.end}`,
           tone: pair.tone,
           rect: local,
           dashed: pair.link.review === "draft" || pair.region.review === "draft",
           active: false,
-          labelBelow: local.top < 24,
+          labelHidden: false,
         });
         if (splitVisible) {
           codeAnchors.set(pair.link.id, {
@@ -1445,6 +1502,8 @@ function updateConnectors() {
     connectorTheoryHints.value = [];
     connectorCodeHints.value = [];
   }
+  muteCollidingLabels(nextTheoryFrames, (frame) => theoryPadding(frame.regionId));
+  muteCollidingLabels(nextCodeFrames, (frame) => codePadding(frame.linkId));
   theoryFrames.value = nextTheoryFrames;
   codeFrames.value = nextCodeFrames;
 }
@@ -1627,7 +1686,10 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="unified-workspace">
+  <div
+    class="unified-workspace"
+    :class="{ 'is-compact-heads': compactHeads }"
+  >
     <header
       class="unified-toolbar"
       :class="{ 'is-constrained': constrained }"
@@ -1703,7 +1765,10 @@ onBeforeUnmount(() => {
         v-show="hiddenSide !== 'left'"
         ref="theoryPane"
         class="unified-pane"
+        :class="{ 'is-active-pane': activePane === 'theory' }"
         aria-label="理论文档"
+        @pointerdown.capture="activatePane('theory')"
+        @focusin.capture="activatePane('theory')"
         @pointerover="onTheoryPointerMove"
         @pointermove="onTheoryPointerMove"
         @pointerleave="onTheoryPointerLeave"
@@ -1835,7 +1900,10 @@ onBeforeUnmount(() => {
         v-show="hiddenSide !== 'right'"
         ref="codePane"
         class="unified-pane"
+        :class="{ 'is-active-pane': activePane === 'code' }"
         aria-label="源代码"
+        @pointerdown.capture="activatePane('code')"
+        @focusin.capture="activatePane('code')"
         @wheel.passive="pauseFollowing"
         @pointerdown="pauseFollowing"
         @pointermove="onCodePointerMove"
@@ -1861,6 +1929,7 @@ onBeforeUnmount(() => {
             'is-active': isTheoryFrameActive(frame),
             'is-dashed': frame.dashed,
             'is-clipped': frame.rect.clipped,
+            'is-label-muted': frame.labelHidden,
           }"
           :style="frameStyle(frame)"
           :data-frame-kind="'theory'"
@@ -1869,12 +1938,10 @@ onBeforeUnmount(() => {
           <button
             type="button"
             class="region-frame-tab"
-            :class="{ 'is-below': frame.labelBelow }"
             :aria-label="`定位原理区域：${frame.label}`"
             :title="`定位原理区域：${frame.label}`"
             @click="focusTheoryFrame(frame)"
           >
-            <span class="region-frame-dot" aria-hidden="true" />
             <span class="region-frame-label">{{ frame.label }}</span>
           </button>
           <button
@@ -1905,6 +1972,7 @@ onBeforeUnmount(() => {
             'is-active': isCodeFrameActive(frame),
             'is-dashed': frame.dashed,
             'is-clipped': frame.rect.clipped,
+            'is-label-muted': frame.labelHidden,
           }"
           :style="frameStyle(frame)"
           :data-frame-kind="'code'"
@@ -1914,13 +1982,12 @@ onBeforeUnmount(() => {
           <button
             type="button"
             class="region-frame-tab is-code"
-            :class="{ 'is-below': frame.labelBelow }"
-            :aria-label="`定位关联代码：${frame.label}`"
-            :title="`定位关联代码：${frame.label}`"
+            :aria-label="`定位关联代码：${frame.label} ${frame.range}`"
+            :title="`定位关联代码：${frame.label} ${frame.range}`"
             @click="focusCodeFrame(frame)"
           >
-            <span class="region-frame-dot" aria-hidden="true" />
             <span class="region-frame-label">{{ frame.label }}</span>
+            <span class="region-frame-range">{{ frame.range }}</span>
           </button>
           <button
             v-for="corner in FRAME_CORNERS"
@@ -2037,7 +2104,7 @@ onBeforeUnmount(() => {
   color: var(--muted);
   font-size: 11.5px;
   cursor: pointer;
-  transition: background-color 140ms ease, color 140ms ease;
+  transition: background-color var(--motion-hover, 160ms) var(--ease-out, ease), color var(--motion-hover, 160ms) var(--ease-out, ease);
 }
 
 .unified-tool-button:hover,
@@ -2151,6 +2218,14 @@ onBeforeUnmount(() => {
   z-index: 1;
 }
 
+/* At narrow split widths only the pane in use keeps its head actions; the
+   other pane keeps its path and the ⋯ menu that still owns every action. */
+.unified-workspace.is-compact-heads
+  .unified-pane:not(.is-active-pane)
+  :deep(.panel-head .panel-action:not(.panel-more)) {
+  display: none;
+}
+
 .follow-chip {
   position: absolute;
   top: 6px;
@@ -2186,10 +2261,21 @@ onBeforeUnmount(() => {
 .unified-rail {
   position: relative;
   min-width: 24px;
-  background: var(--app-bg);
-  border-left: 1px solid var(--line);
-  border-right: 1px solid var(--line);
+  background: transparent;
+  border: 0;
   z-index: 3;
+}
+
+/* One 1px hairline between the panes; the 6px hot zone is invisible until use. */
+.unified-rail::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 1px;
+  margin-left: -0.5px;
+  background: var(--line);
 }
 
 .unified-divider {
@@ -2197,8 +2283,8 @@ onBeforeUnmount(() => {
   top: 0;
   bottom: 0;
   left: 50%;
-  width: 7px;
-  margin-left: -3.5px;
+  width: 6px;
+  margin-left: -3px;
   cursor: col-resize;
   touch-action: none;
   background: transparent;
@@ -2208,11 +2294,16 @@ onBeforeUnmount(() => {
 .unified-divider::after {
   content: "";
   position: absolute;
-  left: 3px;
-  top: 42%;
-  width: 1px;
-  height: 16%;
-  background: var(--line-strong);
+  left: 50%;
+  top: 50%;
+  width: 3px;
+  height: 26px;
+  margin: -13px 0 0 -1.5px;
+  border-radius: 2px;
+  background: transparent;
+  opacity: 0;
+  transition: opacity var(--motion-hover, 160ms) var(--ease-out, ease),
+    background-color var(--motion-hover, 160ms) var(--ease-out, ease);
 }
 
 .unified-divider:focus-visible,
@@ -2225,7 +2316,8 @@ onBeforeUnmount(() => {
 .unified-divider:hover::after,
 .unified-divider:focus-visible::after,
 .unified-panes.is-dragging .unified-divider::after {
-  background: var(--accent);
+  background: var(--line-strong);
+  opacity: 1;
 }
 
 .unified-collapsed {
@@ -2300,60 +2392,42 @@ onBeforeUnmount(() => {
   border-right-color: transparent;
 }
 
+/* A frame carries its name inside the top-left corner, on the quiet band the
+   top padding reserves, so labels never sit on a code line or a paragraph. */
 .region-frame-tab {
   position: absolute;
-  left: 50%;
-  top: -7px;
+  left: 8px;
+  top: 4px;
   z-index: 1;
-  width: 16px;
-  height: 14px;
+  max-width: calc(100% - 20px);
   display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 5px;
+  align-items: baseline;
+  gap: 6px;
   padding: 0;
   overflow: hidden;
   border: 0;
   border-radius: 0;
   background: transparent;
   color: color-mix(in srgb, var(--frame-tone) 82%, var(--ink));
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 500;
   line-height: 1;
   white-space: nowrap;
   cursor: pointer;
   pointer-events: auto;
   box-shadow: none;
-  opacity: 0.85;
-  transform: translateX(-50%);
+  transition: opacity var(--motion-hover, 160ms) var(--ease-out, ease);
 }
 
-/* At rest a frame shows only its colour dot. The label appears as a fieldset
-   legend on the border when the frame is active or hovered, so overlapping
-   regions never stack text over the prose. */
-.region-frame.is-active .region-frame-tab,
-.region-frame:hover .region-frame-tab {
-  left: 8px;
-  width: auto;
-  max-width: 190px;
-  justify-content: flex-start;
-  padding: 0 4px;
-  background: var(--canvas);
+/* A name whose band is occupied by another frame's content stays quiet. */
+.region-frame.is-label-muted .region-frame-tab {
+  opacity: 0;
+}
+
+.region-frame.is-label-muted .region-frame-tab:hover,
+.region-frame.is-label-muted .region-frame-tab:focus-visible,
+.region-frame.is-label-muted.is-active .region-frame-tab {
   opacity: 1;
-  transform: none;
-}
-
-.region-frame-tab.is-code,
-.region-frame.is-active .region-frame-tab.is-code,
-.region-frame:hover .region-frame-tab.is-code {
-  left: auto;
-  right: 4px;
-  transform: none;
-}
-
-.region-frame-tab.is-below {
-  top: auto;
-  bottom: -7px;
 }
 
 .region-frame-tab:hover,
@@ -2363,24 +2437,17 @@ onBeforeUnmount(() => {
   text-underline-offset: 2px;
 }
 
-.region-frame-dot {
-  flex: none;
-  width: 5px;
-  height: 5px;
-  border-radius: 50%;
-  background: var(--frame-tone);
-}
-
 .region-frame-label {
-  display: none;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
-.region-frame.is-active .region-frame-label,
-.region-frame:hover .region-frame-label {
-  display: inline;
+.region-frame-range {
+  flex: none;
+  color: var(--ink-2, var(--muted));
+  font: 11px var(--mono);
+  font-weight: 400;
 }
 
 .region-frame-handle {
@@ -2553,7 +2620,7 @@ onBeforeUnmount(() => {
 
 @media (prefers-reduced-motion: no-preference) {
   .unified-connectors path {
-    transition: opacity 120ms ease, stroke-width 120ms ease;
+    transition: opacity var(--motion-hover, 160ms) var(--ease-out, ease), stroke-width var(--motion-hover, 160ms) var(--ease-out, ease);
   }
 }
 </style>

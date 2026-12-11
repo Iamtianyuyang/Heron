@@ -133,7 +133,7 @@ try {
     throw "CDP did not become ready at http://127.0.0.1:$CdpPort within 20 minutes. See $Stdout and $Stderr."
   }
 
-  if ($Scenario -like "*close-*") {
+  if ($Scenario -like "*close-*" -or $Scenario -like "*ui-v2-shots*") {
     $App = Get-Process heron-desktop -ErrorAction SilentlyContinue |
       Where-Object { Test-ProcessDescendsFrom $_.Id $Process.Id } |
       Select-Object -First 1

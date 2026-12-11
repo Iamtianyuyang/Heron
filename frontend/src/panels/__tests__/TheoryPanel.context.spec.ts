@@ -10,7 +10,7 @@ import { classifyLink, type DocLink } from "../../lib/markdown";
 import { saveTheoryRegistry } from "../../lib/theoryRegistrySave";
 import type { TheoryLink, TheoryRegion } from "../../lib/types";
 
-vi.mock("../../lib/monaco", () => ({ monaco: { editor: { getEditors: () => [] } } }));
+vi.mock("../../lib/monaco", () => ({ MONACO_THEME: "heron-workbench", monaco: { editor: { getEditors: () => [] } } }));
 vi.stubGlobal("CSS", {});
 // jsdom has no layout, and the find flow reveals its match by scrolling it into view.
 Element.prototype.scrollIntoView ??= () => {};
@@ -579,6 +579,7 @@ it("keeps primary toolbar actions visible and moves secondary actions into More"
     "查找",
     "AI 分区",
     "建区域",
+    "关联代码",
     "撤销",
     "重做",
     "总览",
