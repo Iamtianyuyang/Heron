@@ -383,6 +383,28 @@ describe("agent history persistence", () => {
     expect(session.state.historyWarning).toContain("已只保留最近");
   });
 
+  it("refuses to clear while a reply is running or live", async () => {
+    const storage = fakeStorage();
+    stubStorage(storage);
+    const session = useAgentSession(makeBridge(), makeWorkspace());
+    session.state.messages.push(message(1));
+    await nextTick();
+    const before = storage.map.get(STORAGE_KEY);
+
+    session.state.running = true;
+    session.clear();
+    expect(session.state.messages).toHaveLength(1);
+    expect(storage.map.get(STORAGE_KEY)).toBe(before);
+    expect(session.state.error).toContain("请先停止");
+
+    session.state.running = false;
+    session.state.live = { text: "streaming" } as never;
+    session.clear();
+    expect(session.state.messages).toHaveLength(1);
+    expect(storage.map.get(STORAGE_KEY)).toBe(before);
+    session.dispose();
+  });
+
   it("persists an applied change without waiting for the message ids to change", async () => {
     const change = {
       path: "code/a.py",
