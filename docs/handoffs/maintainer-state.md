@@ -1,5 +1,44 @@
 # Maintainer state
 
+## 2026-12-11 — B 工作台 merged (PR #64)
+
+- `feature/ui-refresh-region-frames` merged into `main` as `7265005` (merge
+  commit, PR #64), after the owner signed off on direction B「工作台」. No
+  commits were pushed directly to `main`.
+- Coordinator task `task_da2c85a9dc9a` (dispatch `ctx_7c88b9b75bcc`).
+
+### Scope
+
+- B workbench surface: locked palette, 44/32/24 chrome, quiet start-page
+  anchor, 960 split with 导航 in the top bar, active-pane compact heads,
+  unified frame labels with collision quieting, dark project rail.
+- Merged `origin/main` through #169 as `b3a2d6f`. Conflicts were limited to
+  `DiffViewer.vue` (keep main's `computed` plus the B `MONACO_THEME`) and
+  `GlobalSearch.spec.ts` (keep both the IME Enter and stale-region tests).
+- Dark rail tab labels: dockview resolves its tab-colour variables on the
+  light theme root, so the navigation group now restates them
+  (`#F3F5F9` active / `#B9C0CC` inactive on `#1B1F27`, about 15:1 and 8.8:1).
+
+### Verification
+
+- `npm run typecheck`, Vitest 71 files / 489 tests, Node 203 tests plus 4 e2e
+  helper tests, and the production build, all clean from the merged tree.
+- Real Tauri/WebView2 `tests/e2e/ui-v2-shots.mjs` at 1440×900 and 960×760:
+  start page, frames and connectors, the 960 split, menus, review drawer,
+  settings/Agent, and the empty state; zero console errors. Screenshots under
+  `tmp/dev/e2e-rU9r1w/e2e-shots/ui-v2/b/`.
+- PR CI on `b3a2d6f`: `check` and `linux` pass; `linux-packages` is skipped for
+  pull requests. CI on `main` at `7265005` (`check`, `linux`): pass. The branch
+  is an ancestor of `main`.
+
+### Open items
+
+- Out of scope, unchanged: Agent apply/commit beyond the Diff action, tool-log
+  streaming, report/run history, project creation/import editing, and a dark
+  application theme. Focus mode exists only as the below-896px fallback.
+- The remote branch is kept: `deleteBranchOnMerge` is false and merged feature
+  branches remain on the remote.
+
 ## 2026-12-10 — Issue #5 selection menus
 
 - Branch: `feature/ui-refresh-region-frames`, worktree `ui-refresh`; PR #64
