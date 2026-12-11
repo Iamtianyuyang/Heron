@@ -11,9 +11,15 @@ const props = {
 };
 
 describe("StartScreen project creation", () => {
+  it("shows the quiet Heron anchor above the open field", () => {
+    const wrapper = mount(StartScreen, { props });
+    expect(wrapper.get(".start-anchor .start-wordmark").text()).toBe("Heron");
+    expect(wrapper.get(".start-anchor .start-tagline").text()).toBe("本地科研工作区");
+  });
+
   it("emits create with the trimmed project name", async () => {
     const wrapper = mount(StartScreen, { props });
-    await wrapper.get(".start-actions .secondary-button").trigger("click");
+    await wrapper.findAll(".start-aux-link")[0].trigger("click");
     await wrapper.get(".start-create input").setValue("  new-paper  ");
     await wrapper.get(".start-create").trigger("submit");
     expect(wrapper.emitted("create")?.[0]).toEqual(["new-paper"]);
@@ -21,7 +27,7 @@ describe("StartScreen project creation", () => {
 
   it("keeps submit disabled until a name is entered", async () => {
     const wrapper = mount(StartScreen, { props });
-    await wrapper.get(".start-actions .secondary-button").trigger("click");
+    await wrapper.findAll(".start-aux-link")[0].trigger("click");
     expect(
       wrapper.get('.start-create button[type="submit"]').attributes("disabled"),
     ).toBeDefined();
@@ -36,7 +42,7 @@ describe("StartScreen project creation", () => {
 
   it("emits import for an existing folder", async () => {
     const wrapper = mount(StartScreen, { props });
-    await wrapper.get(".start-import").trigger("click");
+    await wrapper.findAll(".start-aux-link")[1].trigger("click");
     expect(wrapper.emitted("import")).toHaveLength(1);
   });
 });

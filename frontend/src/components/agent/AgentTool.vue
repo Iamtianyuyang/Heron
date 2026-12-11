@@ -416,7 +416,7 @@ watch(
 .agent-tool-chevron {
   flex: none;
   color: var(--faint);
-  transition: transform 140ms ease-out;
+  transition: transform var(--motion-hover, 160ms) var(--ease-out, ease);
 }
 
 .agent-tool-chevron.is-open {

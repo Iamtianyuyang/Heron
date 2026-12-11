@@ -27,7 +27,7 @@ const fake = vi.hoisted(() => {
   };
   return { editor, disposeAction, setModel: (value: typeof model) => { model = value; }, getAction: () => action, setSelection: (value: typeof selection) => { selection = value; }, contextMenu: (event: unknown) => contextMenu?.(event), keyDown: (event: unknown) => keyDown?.(event), options: () => creationOptions, setOptions: (value: { contextmenu?: boolean }) => { creationOptions = value; } };
 });
-vi.mock("../../lib/monaco", () => ({ monaco: {
+vi.mock("../../lib/monaco", () => ({ MONACO_THEME: "heron-workbench", monaco: {
   Range: class {},
   editor: {
     createModel: (content: string) => ({ getValue: () => content, getValueInRange: () => "selected", dispose() {} }),

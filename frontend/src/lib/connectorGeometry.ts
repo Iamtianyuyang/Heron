@@ -48,7 +48,8 @@ export interface PlannedPath extends ConnectorLink {
 
 export interface EdgeHint {
   side: EdgeSide;
-  tone: number;
+  /** Every tone aggregated in this direction, deduplicated and sorted. */
+  tones: number[];
   regionIds: string[];
   linkIds: string[];
 }
@@ -196,11 +197,16 @@ function addHint(
     if (!existing[key].includes(value)) {
       existing[key].push(value);
     }
+    if (!existing.tones.includes(link.tone)) {
+      existing.tones.push(link.tone);
+      // Sorted so the marker never depends on traversal order.
+      existing.tones.sort((a, b) => a - b);
+    }
     return;
   }
   hints.push({
     side,
-    tone: link.tone,
+    tones: [link.tone],
     regionIds: key === "regionIds" ? [link.regionId] : [],
     linkIds: key === "linkIds" ? [link.id] : [],
   });
@@ -212,6 +218,8 @@ export function planConnectors(
   codeAnchors: Map<string, AnchorPoint | null>,
   railLeft: number,
   railRight: number,
+  /** Optional per-link start points; a frame edge can fan out several links. */
+  theoryAnchors?: Map<string, AnchorPoint | null>,
 ): ConnectorPlan {
   const plan: ConnectorPlan = {
     paths: [],
@@ -220,7 +228,7 @@ export function planConnectors(
     missing: [],
   };
   for (const link of links) {
-    const region = regionAnchors.get(link.regionId);
+    const region = theoryAnchors?.get(link.id) ?? regionAnchors.get(link.regionId);
     const code = codeAnchors.get(link.id);
     if (!region || !code) {
       plan.missing.push(link.id);

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
-import { monaco } from "../lib/monaco";
+import { monaco, MONACO_THEME } from "../lib/monaco";
 
 const props = defineProps<{
   path: string;
@@ -19,7 +19,7 @@ let decorationIds: string[] = [];
 let decorationCollection: monaco.editor.IEditorDecorationsCollection | null = null;
 
 const editorOptions = {
-  theme: "heron-light",
+  theme: MONACO_THEME,
   readOnly: true,
   automaticLayout: true,
   minimap: { enabled: false },
@@ -31,7 +31,7 @@ const editorOptions = {
   hideCursorInOverviewRuler: true,
   renderOverviewRuler: false,
   fontFamily:
-    '"JetBrains Mono", Consolas, "SFMono-Regular", "Cascadia Mono", "Courier New", monospace',
+    '"Heron Mono", "JetBrains Mono", Consolas, "Cascadia Mono", monospace',
   fontSize: 12.5,
   lineHeight: 20,
   padding: { top: 8, bottom: 12 },
@@ -162,9 +162,13 @@ function createDiff() {
   ensureEditor();
 }
 
-onMounted(createDiff);
+onMounted(() => {
+  createDiff();
+});
 watch(() => [props.path, props.original, props.modified, props.newFile], applyContent);
-onBeforeUnmount(destroyDiff);
+onBeforeUnmount(() => {
+  destroyDiff();
+});
 </script>
 
 <template>

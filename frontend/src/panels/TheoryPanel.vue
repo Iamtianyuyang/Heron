@@ -15,6 +15,7 @@ import {
   watch,
 } from "vue";
 import ContextMenu, {
+  type ContextMenuAction,
   type ContextMenuEntry,
   type ContextMenuState,
 } from "../components/ContextMenu.vue";
@@ -31,6 +32,7 @@ import {
   buildExplainRequest,
   parseAgentSuggestions,
   type AgentSuggestion,
+  type TheoryAiIntent,
 } from "../lib/agentDrafts";
 import {
   suggestCodeCandidates,
@@ -43,6 +45,7 @@ import {
   partitionSource,
   PARTITION_SELECTION_MIN,
   type PartitionDraft,
+  type PartitionMode,
 } from "../lib/partitionDrafts";
 import {
   capturePartitionScope,
@@ -106,6 +109,17 @@ const agent = inject(AgentSessionKey, null);
 const workMode = inject(WorkModeKey, null);
 const bridge = inject(BridgeKey)!;
 
+const props = withDefaults(defineProps<{
+  framesEnabled?: boolean;
+  framesAvailable?: boolean;
+  workspaceTools?: ContextMenuAction[];
+}>(), {
+  framesEnabled: true,
+  framesAvailable: false,
+  workspaceTools: () => [],
+});
+const emit = defineEmits<{ "toggle-frames": [] }>();
+
 const scrollEl = ref<HTMLDivElement | null>(null);
 const reader = ref<
   InstanceType<typeof DocReader> | InstanceType<typeof PdfReader> | null
@@ -128,7 +142,6 @@ const overviewOpen = ref(false);
 const regionPickOpen = ref(false);
 const contextMenu = ref<ContextMenuState | null>(null);
 const contextMenuLinkId = ref<string | null>(null);
-const regionMenuTrigger = ref<HTMLButtonElement | null>(null);
 
 async function splitSelectedRegion() {
   const view = linksView.value;
@@ -316,18 +329,6 @@ async function redoLastChange() {
   }
 }
 
-function regionMenuButtons(): HTMLButtonElement[] {
-  const menu = document.getElementById("doc-region-menu");
-  return menu
-    ? Array.from(menu.querySelectorAll<HTMLButtonElement>(".doc-region-menu-item"))
-    : [];
-}
-
-function openRegionMenuAndFocus() {
-  regionMenuOpen.value = true;
-  void nextTick(() => regionMenuButtons()[0]?.focus());
-}
-
 function onRegionMenuKeydown(event: KeyboardEvent) {
   const menu = event.currentTarget as HTMLElement;
   const buttons = Array.from(menu.querySelectorAll<HTMLButtonElement>(".doc-region-menu-item, .doc-region"));
@@ -346,7 +347,7 @@ function onRegionMenuKeydown(event: KeyboardEvent) {
     next = buttons.length - 1;
   } else if (event.key === "Escape" && menu.id === "doc-region-menu") {
     regionMenuOpen.value = false;
-    regionMenuTrigger.value?.focus();
+    moreButton.value?.focus();
     return;
   } else {
     return;
@@ -990,6 +991,15 @@ watch(selectedRegionId, () => {
   pendingRegionDelete.value = null;
 });
 
+// The split workspace outlines the selected region and its linked code range.
+watch(selectedRegionId, (id) => {
+  window.dispatchEvent(
+    new CustomEvent("heron-region-selected", {
+      detail: { path: workspace.state.theoryPath, regionId: id },
+    }),
+  );
+});
+
 // Code-primary mode: the cursor entering a linked code range locates its theory
 // region. Scrolling does not move the cursor, so wheel reading stays put.
 watch(
@@ -1125,12 +1135,6 @@ const proposalsBusy = ref(false);
 const unboundRegions = computed(() =>
   currentRegions.value.filter((region) => regionLinks(region).length === 0),
 );
-
-const regionSummaryTitle = computed(() => {
-  const total = currentRegions.value.length;
-  const unbound = unboundRegions.value.length;
-  return `区域 ${total} · 已绑定 ${total - unbound} · 未绑定 ${unbound}`;
-});
 
 function nextUnbound() {
   const list = unboundRegions.value;
@@ -1446,6 +1450,9 @@ function scheduleFind() {
 }
 
 function onFindKeydown(event: KeyboardEvent) {
+  if (event.isComposing || event.keyCode === 229) {
+    return;
+  }
   if (event.key === "Enter") {
     event.preventDefault();
     stepFind(event.shiftKey ? -1 : 1);
@@ -1517,17 +1524,64 @@ function partitionTitle(): string {
   if (agent.state.running) {
     return "Agent 正在运行，等这一轮结束再试";
   }
+  if (partitionBusy.value) {
+    return "分区请求正在处理中";
+  }
   const selected = theorySelection.value?.quote.text.trim().length ?? 0;
   if (selected >= PARTITION_SELECTION_MIN) {
-    return `让本地 Agent 只对当前选段（${selected} 字）分区；返回草稿后逐条确认`;
+    return "选择分区范围：整篇文档，或仅当前选段";
   }
-  if (selected > 0 && selected < PARTITION_SELECTION_MIN) {
-    return `当前选区只有 ${selected} 字，不足以自动分区；请扩大选区，或清除选区后明确对整篇文档分区`;
+  if (selected > 0) {
+    return `当前选区只有 ${selected} 字，不足 ${PARTITION_SELECTION_MIN} 字；可对整篇文档分区，或扩大选区`;
   }
-  return "让本地 Agent 把当前论文划分成可对齐代码的语义区域；返回草稿后逐条确认";
+  return `选择分区范围：整篇文档，或先在正文中选择至少 ${PARTITION_SELECTION_MIN} 字`;
 }
 
-async function askAgentForPartition() {
+function partitionChildReason(mode: PartitionMode): string | undefined {
+  if (!agent) {
+    return "先配置本地 Agent";
+  }
+  if (agent.state.running) {
+    return "Agent 正在运行，等这一轮结束再试";
+  }
+  if (partitionBusy.value) {
+    return "分区请求正在处理中";
+  }
+  if (!workspace.state.theoryFile && !pdfBinary.value) {
+    return "当前文档尚未加载完成";
+  }
+  if (mode === "selection") {
+    const length = theorySelection.value?.quote.text.trim().length ?? 0;
+    if (length === 0) {
+      return "先在正文中选择一段文字";
+    }
+    if (length < PARTITION_SELECTION_MIN) {
+      return `当前选区只有 ${length} 字，至少需要 ${PARTITION_SELECTION_MIN} 字`;
+    }
+  }
+  return undefined;
+}
+
+function partitionMenuItems(): ContextMenuAction[] {
+  return [
+    {
+      id: "toolbar:partition:document",
+      label: "整篇文档",
+      title: "让本地 Agent 对当前整篇文档分区；选区不会限制范围",
+      disabledReason: partitionChildReason("document"),
+      select: () => askAgentForPartition("document"),
+    },
+    {
+      id: "toolbar:partition:selection",
+      label: "仅当前选段",
+      title: `只对当前选区分区（至少 ${PARTITION_SELECTION_MIN} 字）`,
+      disabledReason: partitionChildReason("selection"),
+      select: () => askAgentForPartition("selection"),
+    },
+  ];
+}
+
+async function askAgentForPartition(mode: PartitionMode = "auto") {
   const path = workspace.state.theoryPath;
   if (!agent || !path) {
     return;
@@ -1536,11 +1590,15 @@ async function askAgentForPartition() {
     setLinkNotice("Agent 正在运行，等这一轮结束再试。", "info");
     return;
   }
+  const selection = theorySelection.value;
+  if (mode === "selection" && !selection?.quote.text.trim()) {
+    setLinkNotice("先在正文中选择一段文字。", "info");
+    return;
+  }
   // Anchors resolve against rendered text, so the agent must quote the
   // rendered document rather than the Markdown source. PDF text layers build
   // lazily, so wait for all pages before composing the prompt.
   const generation = projectGeneration;
-  const selection = theorySelection.value;
   const request = ++partitionRequest;
   const isCurrent = () =>
     request === partitionRequest &&
@@ -1566,17 +1624,23 @@ async function askAgentForPartition() {
     const source = partitionSource({
       selection: selection?.quote.text,
       document: text,
+      mode,
     });
     if (!isCurrent()) {
       return;
     }
     if (source.shortSelection) {
-      setLinkNotice(`当前选区只有 ${source.originalLength} 字，不足以自动分区；请扩大选区，或清除选区后明确对整篇文档分区。`, "info");
+      setLinkNotice(`当前选区只有 ${source.originalLength} 字，不足以自动分区；请扩大选区，或明确对整篇文档分区。`, "info");
       return;
     }
     // Keep the selected document range with the request. Adoption resolves
     // draft quotes inside this scope instead of the whole document.
-    const scope = capturePartitionScope(path, container, selection, source);
+    const scope = capturePartitionScope(
+      path,
+      container,
+      source.scoped ? selection : null,
+      source,
+    );
     if (!isCurrent()) {
       return;
     }
@@ -2123,19 +2187,19 @@ async function copyTheoryLatex(range: Range) {
   } catch (cause) { setLinkNotice(`复制失败：${errorMessage(cause)}`, "danger"); }
 }
 
-function theoryComparisonPrompt(): string {
+function theoryComparisonPrompt(intent: TheoryAiIntent = "explain"): string {
   const current = theorySelection.value;
   if (!current) return "";
   const region = selectedTheoryRegion.value;
-  const links = region ? linksView.value?.file.links.filter(link => link.regionId === region.id && !link.muted).map(link => ({ path: link.code.path, start: link.code.start, end: link.code.end, role: linkRoleLabel(link.role) })) : [];
-  return buildExplainRequest({ theoryPath: workspace.state.theoryPath ?? "", quote: current.quote.text, links });
+  const links = region ? linksForRegion(region).map(link => ({ path: link.code.path, start: link.code.start, end: link.code.end, role: linkRoleLabel(link.role) })) : [];
+  return buildExplainRequest({ theoryPath: workspace.state.theoryPath ?? "", quote: current.quote.text, links, intent });
 }
 
-async function askTheoryComparison() {
+async function askTheoryIntent(intent: TheoryAiIntent) {
   if (!agent || !theorySelection.value) return;
   if (!agent.configured.value) { agent.openSettings(); setLinkNotice("请先配置本地 Agent。", "info"); return; }
   if (agent.state.running) { setLinkNotice("Agent 正在处理上一项请求。", "info"); return; }
-  agent.state.prompt = theoryComparisonPrompt();
+  agent.state.prompt = theoryComparisonPrompt(intent);
   setLinkNotice("正在请求 Agent；请在 Agent 面板查看结果。", "info");
   await agent.send().catch((cause: unknown) => { setLinkNotice(errorMessage(cause), "danger"); });
 }
@@ -2143,7 +2207,7 @@ async function askTheoryComparison() {
 function handoffTheorySelection() {
   if (!agent || !theorySelection.value) return;
   if (!agent.configured.value) { agent.openSettings(); setLinkNotice("请先配置本地 Agent。", "info"); return; }
-  agent.state.prompt = theoryComparisonPrompt();
+  agent.state.prompt = theoryComparisonPrompt("compare");
   setLinkNotice("选区及上下文已填入 Agent 输入框，尚未发送。", "info");
 }
 
@@ -2186,7 +2250,7 @@ function moreMenuItems(): ContextMenuEntry[] {
       label: partitionBusy.value ? "分区中…" : "AI 分区",
       title: partitionTitle(),
       disabledReason: partitionReason,
-      select: askAgentForPartition,
+      children: partitionMenuItems(),
     });
   }
   items.push({
@@ -2195,6 +2259,26 @@ function moreMenuItems(): ContextMenuEntry[] {
     title: regionTitle,
     disabledReason: regionReason,
     select: openRegionForm,
+  });
+  const linkReason = !workspace.state.codeSelection?.text.trim()
+    ? "先在源码中选择一段代码"
+    : !linksView.value
+      ? (linksError.value ?? "关联文件尚未加载。")
+      : saving.value
+        ? "正在保存关联"
+        : undefined;
+  items.push({
+    id: "toolbar:link-code",
+    label: "关联代码",
+    title: selectedRegion.value
+      ? workspace.state.codeSelection?.text.trim()
+        ? "把当前代码选区关联到选中区域"
+        : "先在源码中选择一段代码"
+      : workspace.state.codeSelection?.text.trim()
+        ? "把当前代码选区关联到任一原理区域"
+        : "先在源码中选择一段代码",
+    disabledReason: linkReason,
+    select: createLink,
   });
   if (undoStack.value.length) {
     items.push({
@@ -2215,6 +2299,46 @@ function moreMenuItems(): ContextMenuEntry[] {
       disabledReason: saving.value ? "正在保存关联" : undefined,
       select: redoLastChange,
     });
+  }
+  items.push(
+    { kind: "separator", id: "toolbar:overview-separator" },
+    {
+      id: "toolbar:overview",
+      label: "总览",
+      title: "所有理论文档的分区与关联覆盖，点击区域可跳转",
+      select: () => { overviewOpen.value = true; },
+    },
+    {
+      id: "toolbar:regions",
+      label: `原理区域 ${currentRegions.value.length}`,
+      title: "打开当前文档的原理区域列表",
+      select: () => {
+        const button = moreButton.value;
+        if (button) openFooterDisclosure("regions", button);
+      },
+    },
+    {
+      id: "toolbar:links",
+      label: `关联代码 ${linkCount.value}`,
+      title: "打开当前文档的关联代码列表",
+      select: () => {
+        const button = moreButton.value;
+        if (button) openFooterDisclosure("links", button);
+      },
+    },
+  );
+  if (registryLinks.value.length || reviewLinks.value.length || currentRegions.value.length) {
+    items.push({
+      id: "toolbar:review",
+      label: "复核关联",
+      title: attentionLinks.value.length
+        ? `${attentionLinks.value.length} 条关联需要复核`
+        : "复核或管理当前文档的关联",
+      select: openLinkReview,
+    });
+  }
+  if (props.workspaceTools.length) {
+    items.push({ kind: "separator", id: "toolbar:workspace-separator" }, ...props.workspaceTools);
   }
   return items;
 }
@@ -2253,9 +2377,44 @@ function focusSelectedLink(link: TheoryLink) {
   void nextTick(() => document.querySelector<HTMLElement>(`[data-review-link-id="${link.id}"]`)?.scrollIntoView({ block: "nearest" }));
 }
 
+function linksForRegion(region: TheoryRegion | null): TheoryLink[] {
+  if (!region) return [];
+  return (linksView.value?.file.links ?? []).filter(
+    (link) => !link.muted && link.regionId === region.id,
+  );
+}
+
+function linkCodeForSelection(region: TheoryRegion | null) {
+  if (region) {
+    selectedRegionId.value = region.id;
+  }
+  void createLink();
+}
+
+function findImplementationForSelection(region: TheoryRegion | null) {
+  if (!region) {
+    setLinkNotice("先在选区上创建理论区域，再查找对应实现。", "info");
+    return;
+  }
+  selectedRegionId.value = region.id;
+  findCandidates();
+}
+
+function editRegionForSelection(region: TheoryRegion) {
+  selectedRegionId.value = region.id;
+  editRegion(region);
+}
+
+function splitRegionForSelection(region: TheoryRegion) {
+  selectedRegionId.value = region.id;
+  void splitSelectedRegion();
+}
+
 function selectionMenuItems(range: Range): ContextMenuEntry[] {
-  selectedTheoryRegion.value = regionAtSelection(range);
-  const selectedLink = linksView.value?.file.links.find(link => !link.muted && link.regionId === selectedTheoryRegion.value?.id) ?? null;
+  const region = regionAtSelection(range);
+  selectedTheoryRegion.value = region;
+  const regionLinks = linksForRegion(region);
+  const firstRegionLink = regionLinks[0] ?? null;
   const latex = latexForSelection(range);
   const codeSelected = Boolean(workspace.state.codeSelection?.text.trim());
   const regionReason = !linksView.value
@@ -2270,22 +2429,109 @@ function selectionMenuItems(range: Range): ContextMenuEntry[] {
       : saving.value
         ? "正在保存关联"
         : undefined;
+  const findReason = !region
+    ? "先在选区上创建理论区域，再查找对应实现"
+    : regionReason;
+  const noteReason = !region
+    ? "先为选区创建理论区域，再添加笔记"
+    : regionReason;
   const items: ContextMenuEntry[] = [
-    { id: "selection:copy", label: "复制", disabledReason: bridge.copyText ? undefined : "当前环境不支持复制", select: copyTheorySelection },
+    { id: "selection:copy", label: "复制选区", disabledReason: bridge.copyText ? undefined : "当前环境不支持复制", select: copyTheorySelection },
   ];
-  if (latex) items.push({ id: "selection:latex", label: "复制公式 LaTeX", disabledReason: bridge.copyText ? undefined : "当前环境不支持复制", select: () => copyTheoryLatex(range) });
-  if (selectedLink) items.push(
-    { id: "selection:code", label: "打开关联代码", select: () => openRegistryLink(selectedLink) },
-    { id: "selection:edit", label: "编辑关联", select: () => focusSelectedLink(selectedLink) },
-  );
+  if (latex) {
+    items.push({ id: "selection:latex", label: "复制 LaTeX", disabledReason: bridge.copyText ? undefined : "当前环境不支持复制", select: () => copyTheoryLatex(range) });
+  }
   items.push(
-    { id: "selection:region", label: "建区域", disabledReason: regionReason, select: openRegionForm },
-    { id: "selection:link", label: "关联代码", disabledReason: linkReason, select: createLink },
+    { kind: "separator", id: "selection:association-separator" },
+    { id: "selection:region", label: "创建理论区域", disabledReason: regionReason, select: openRegionForm },
+    { id: "selection:link", label: "关联代码", disabledReason: linkReason, select: () => linkCodeForSelection(region) },
+    { id: "selection:find", label: "查找对应实现", disabledReason: findReason, select: () => findImplementationForSelection(region) },
   );
-  if (agent) items.push(
-    { kind: "separator", id: "selection:agent-separator" },
-    { id: "selection:explain", label: "AI 解读与代码对照", select: askTheoryComparison },
-    { id: "selection:handoff", label: "发送至 Agent", select: handoffTheorySelection },
+  if (region) {
+    items.push({
+      id: "selection:edit-region",
+      label: "编辑区域",
+      title: "修改区域类型、名称和摘要",
+      disabledReason: regionReason,
+      select: () => editRegionForSelection(region),
+    });
+    if (theorySelection.value) {
+      items.push({
+        id: "selection:split-region",
+        label: "拆分区域",
+        title: "以当前选区的起点为界，把区域拆成前后两个",
+        disabledReason: regionReason,
+        select: () => splitRegionForSelection(region),
+      });
+    }
+  }
+  if (firstRegionLink) {
+    items.push(
+      { id: "selection:focus-link", label: "定位关联代码", title: "在源码中打开这条关联", select: () => openRegistryLink(firstRegionLink) },
+      {
+        id: "selection:edit-link",
+        label: regionLinks.length > 1 ? `管理 ${regionLinks.length} 条关联` : "编辑关联",
+        title: "在复核面板中编辑关联角色、说明或解除关联",
+        select: () => focusSelectedLink(firstRegionLink),
+      },
+    );
+    const unlinkReason = saving.value ? "正在保存关联" : undefined;
+    if (regionLinks.length === 1) {
+      items.push({
+        id: "selection:unlink",
+        label: pendingDelete.value === firstRegionLink.id ? "确认解除关联" : "解除关联",
+        danger: true,
+        disabledReason: unlinkReason,
+        select: () => requestLinkDelete(firstRegionLink),
+      });
+    } else {
+      items.push({
+        id: "selection:unlink",
+        label: "解除关联",
+        danger: true,
+        disabledReason: unlinkReason,
+        children: regionLinks.map((link) => ({
+          id: `selection:unlink:${link.id}`,
+          label: pendingDelete.value === link.id
+            ? `确认解除 ${link.code.path} L${link.code.start}–L${link.code.end}`
+            : `${link.code.path} L${link.code.start}–L${link.code.end}`,
+          danger: true,
+          select: () => requestLinkDelete(link),
+        })),
+      });
+    }
+  }
+  if (agent) {
+    items.push(
+      { kind: "separator", id: "selection:agent-separator" },
+      {
+        id: "selection:ai",
+        label: "AI 解读",
+        title: "只把当前选区、文档位置和已有关联发给本地 Agent",
+        children: [
+          { id: "selection:ai:explain", label: "解释理论", select: () => askTheoryIntent("explain") },
+          { id: "selection:ai:derive", label: "推导公式", select: () => askTheoryIntent("derive") },
+          { id: "selection:ai:symbols", label: "解释符号与变量", select: () => askTheoryIntent("symbols") },
+          { id: "selection:ai:pseudocode", label: "生成伪代码", select: () => askTheoryIntent("pseudocode") },
+          { id: "selection:ai:compare", label: "对照代码实现", select: () => askTheoryIntent("compare") },
+        ],
+      },
+      { id: "selection:handoff", label: "发送至 Agent", select: handoffTheorySelection },
+    );
+  }
+  items.push(
+    { kind: "separator", id: "selection:extension-separator" },
+    {
+      id: "selection:note",
+      label: region?.summary.trim() ? "编辑笔记" : "添加笔记",
+      title: "复用区域摘要保存这段选区的笔记",
+      disabledReason: noteReason,
+      select: () => {
+        if (region) {
+          editRegionForSelection(region);
+        }
+      },
+    },
   );
   return items;
 }
@@ -2593,20 +2839,6 @@ function releaseOutputCap() {
   readingFrame.value?.closest(".center-workspace")?.classList.remove("is-disclosure-open");
 }
 const linkCount = computed(() => registryLinks.value.length + associations.value.length);
-const footerContext = computed(() => {
-  if (selectedRegion.value) {
-    return selectedRegion.value.label;
-  }
-  const link = registryLinks.value[0];
-  if (link) {
-    return `${link.code.path} · ${codeLocation(link)}`;
-  }
-  const association = associations.value[0];
-  if (association) {
-    return `${association.path}${lineRangeLabel(association) ? ` · ${lineRangeLabel(association)}` : ""}`;
-  }
-  return "尚未建立关联";
-});
 
 function closeFooterDisclosure(returnFocus = true, restoreScroll = true) {
   if (!footerDisclosure.value) {
@@ -3812,7 +4044,7 @@ onBeforeUnmount(() => {
   "
 >
     <div
-      v-if="workspace.state.theoryPaths.length"
+      v-if="workspace.state.theoryPaths.length > 1"
       class="file-tabs"
       role="tablist"
       aria-label="理论文档"
@@ -3833,7 +4065,7 @@ onBeforeUnmount(() => {
     </div>
 
     <div v-if="workspace.state.theoryPath" class="doc-header">
-      <div class="source-path-row doc-path-row">
+      <div class="source-path-row doc-path-row panel-head">
         <span class="source-path-text" :title="workspace.state.theoryPath">
           {{ workspace.state.theoryPath }}
         </span>
@@ -3844,34 +4076,20 @@ onBeforeUnmount(() => {
         >
           {{ pdfPage.page }} / {{ pdfPage.count }}
         </span>
+        <span class="panel-head-spacer" />
         <button
-          v-if="workspace.state.theoryPaths.length"
-          class="doc-tool"
+          v-if="framesAvailable"
+          class="doc-tool panel-action"
+          :class="{ 'is-active': framesEnabled }"
           type="button"
-          title="所有理论文档的分区与关联覆盖，点击区域可跳转"
-          @click="overviewOpen = true"
+          :aria-pressed="framesEnabled"
+          :title="framesEnabled ? '隐藏区域框与拖动手柄' : '显示区域框与拖动手柄'"
+          @click="emit('toggle-frames')"
         >
-          总览
+          区域框
         </button>
         <button
-          v-if="currentRegions.length"
-          ref="regionMenuTrigger"
-          class="doc-tool"
-          :class="{ 'is-active': regionMenuOpen }"
-          type="button"
-          aria-haspopup="true"
-          :aria-expanded="regionMenuOpen"
-          aria-controls="doc-region-menu"
-          :title="regionSummaryTitle"
-          @click="regionMenuOpen ? (regionMenuOpen = false) : openRegionMenuAndFocus()"
-          @keydown.down.prevent="openRegionMenuAndFocus"
-          @keydown.up.prevent="openRegionMenuAndFocus"
-        >
-          区域
-          <span class="doc-tool-count">{{ currentRegions.length }}</span>
-        </button>
-        <button
-          class="doc-tool"
+          class="doc-tool panel-action"
           type="button"
           :disabled="!canLinkCode"
           :title="
@@ -3885,23 +4103,11 @@ onBeforeUnmount(() => {
           "
           @click="createLink"
         >
-          关联代码
-        </button>
-        <button
-          v-if="registryLinks.length || reviewLinks.length || currentRegions.length"
-          class="doc-tool"
-          :class="{ 'is-warning': attentionLinks.length }"
-          type="button"
-          title="复核或管理当前文档的关联"
-          ref="reviewTrigger"
-          @mousedown.prevent
-          @click="openLinkReview"
-        >
-          复核 <span v-if="attentionLinks.length">{{ attentionLinks.length }}</span>
+          关联
         </button>
         <button
           ref="moreButton"
-          class="doc-tool"
+          class="doc-tool panel-more"
           type="button"
           title="更多文档操作"
           aria-haspopup="menu"
@@ -3910,7 +4116,7 @@ onBeforeUnmount(() => {
           @keydown.down.prevent="openMoreMenu"
           @keydown.up.prevent="openMoreMenu"
         >
-          更多
+          <span class="panel-more-label">更多</span>
         </button>
       </div>
       <div v-if="tocOpen" class="doc-toc-backdrop" @click="closeToc" />
@@ -4140,21 +4346,12 @@ onBeforeUnmount(() => {
         :aria-label="`关联代码 ${linkCount} 条，打开列表`"
         @click="toggleFooterDisclosure('links', $event)"
       >关联代码 <span>{{ linkCount }}</span></button>
-      <span class="doc-footer-context" :title="footerContext">{{ footerContext }}</span>
+      <span class="doc-footer-context">{{ workspace.state.theoryPath }}</span>
       <button
         v-if="currentRegions.length"
         class="doc-region-link"
         type="button"
         :disabled="!canLinkCode"
-        :title="
-          selectedRegion
-            ? workspace.state.codeSelection
-              ? '把当前代码选区关联到选中区域'
-              : '先在源码中选择一段代码'
-            : workspace.state.codeSelection
-              ? '把当前代码选区关联到任一原理区域'
-              : '先在源码中选择一段代码'
-        "
         @click="createLink"
       >关联代码</button>
     </footer>
@@ -4304,7 +4501,7 @@ onBeforeUnmount(() => {
       </button>
       <button
         v-if="batchBusy"
-        class="doc-region-link is-warning"
+        class="doc-region-link is-caution"
         type="button"
         title="停止后续区域；当前这一轮会先完成"
         @click="batchCancel = true"
@@ -5160,32 +5357,47 @@ onBeforeUnmount(() => {
   gap: 5px;
   flex: none;
   padding: 0 8px;
-  border: 1px solid var(--line);
+  border: 1px solid transparent;
   border-radius: 5px;
-  background: var(--canvas);
+  background: transparent;
   color: var(--muted);
-  font-size: 11px;
+  font-size: 11.5px;
+  transition: background-color var(--motion-hover, 160ms) var(--ease-out, ease), color var(--motion-hover, 160ms) var(--ease-out, ease);
 }
 
 .doc-tool:hover {
-  border-color: var(--accent-line);
-  color: var(--accent);
+  background: var(--shell);
+  color: var(--ink);
 }
 
 .doc-tool.is-active {
-  border-color: var(--accent-line);
   background: var(--accent-soft);
   color: var(--accent);
 }
 
 .doc-tool.is-warning {
-  border-color: #d8b46a;
-  color: #8a6425;
+  background: #faf3e4;
+  color: #7a5a1f;
+}
+
+.doc-tool.is-warning:hover {
+  background: #f6ebd5;
+  color: #614714;
 }
 
 .doc-tool-count {
-  color: #5f666f;
-  font: 11px var(--mono);
+  min-width: 16px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: var(--shell-strong);
+  color: var(--muted);
+  font: 11px/16px var(--mono);
+  text-align: center;
+}
+
+.doc-tool.is-warning .doc-tool-count {
+  background: #efe0bd;
+  color: #6f5019;
 }
 
 .doc-toc-backdrop {
@@ -5314,7 +5526,7 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 6px 10px;
+  padding: 7px 12px;
   border-bottom: 1px solid var(--line);
   background: var(--shell);
   color: var(--body);
@@ -5323,22 +5535,30 @@ onBeforeUnmount(() => {
 }
 
 .doc-link-notice.is-success {
+  border-bottom-color: var(--accent-line);
   background: var(--accent-soft);
   color: var(--accent);
 }
 
+.doc-link-notice.is-warning {
+  border-bottom-color: #ebd9b4;
+  background: #fbf5e9;
+  color: #6f5019;
+}
+
 .doc-link-notice.is-danger {
+  border-bottom-color: #ecd7d2;
   background: var(--danger-soft);
   color: var(--danger);
 }
 
 .doc-registry-status {
   flex: none;
-  min-height: 34px;
+  min-height: 32px;
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 2px 10px;
+  padding: 2px 12px;
   border-bottom: 1px solid var(--line);
   background: var(--shell);
   color: var(--body);
@@ -5404,7 +5624,7 @@ onBeforeUnmount(() => {
 
 .theory-scroll {
   overflow-anchor: none;
-  padding: 20px 24px 28px;
+  padding: 28px 28px 40px;
 }
 
 .theory-scroll :deep(.doc-markdown) {
@@ -5640,18 +5860,45 @@ onBeforeUnmount(() => {
 
 .doc-region-link {
   flex: none;
-  height: 24px;
-  padding: 0 8px;
+  height: 26px;
+  padding: 0 9px;
   border: 1px solid var(--line);
-  border-radius: 4px;
+  border-radius: 5px;
   background: var(--shell);
   color: var(--body);
-  font: 11.5px var(--sans);
+  font: 12px var(--sans);
 }
 
 .doc-region-link:hover:not(:disabled) {
   border-color: var(--accent-line);
   color: var(--accent);
+}
+
+/* An armed destructive action keeps its danger cue without hovering. */
+.doc-region-link.is-warning {
+  border-color: #d9a9a2;
+  background: var(--danger-soft);
+  color: var(--danger);
+  font-weight: 600;
+}
+
+.doc-region-link.is-warning:hover:not(:disabled) {
+  border-color: var(--danger);
+  background: #f6e5e2;
+  color: var(--danger);
+}
+
+/* Stopping a batch is a caution, not a deletion. */
+.doc-region-link.is-caution {
+  border-color: #e3cfa5;
+  background: #fbf5e9;
+  color: #6f5019;
+}
+
+.doc-region-link.is-caution:hover:not(:disabled) {
+  border-color: #c9a869;
+  background: #f7edd8;
+  color: #614714;
 }
 
 .doc-tool:disabled,
@@ -5662,8 +5909,8 @@ onBeforeUnmount(() => {
 
 .doc-footer {
   flex: none;
-  height: 32px;
-  display: flex;
+  height: 0;
+  display: none;
   align-items: center;
   gap: 10px;
   padding: 0 10px;
@@ -6000,7 +6247,7 @@ onBeforeUnmount(() => {
   height: 28px;
   padding: 0 12px;
   border: 1px solid var(--line);
-  border-radius: 4px;
+  border-radius: 6px;
   background: var(--shell);
   color: var(--body);
   font: 11.5px var(--sans);
@@ -6024,14 +6271,14 @@ onBeforeUnmount(() => {
   z-index: 35;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 12px;
   max-height: min(60vh, 480px);
-  padding: 12px 14px;
+  padding: 14px 16px;
   overflow: auto;
   color: var(--body);
-  background: var(--canvas);
-  border-top: 1px solid var(--line-strong);
-  box-shadow: 0 -8px 24px rgb(20 32 38 / 12%);
+  background: var(--surface, var(--canvas));
+  border-top: 1px solid var(--line);
+  box-shadow: 0 -8px 24px rgb(18 22 30 / 8%);
 }
 
 .doc-review-header {
@@ -6043,8 +6290,10 @@ onBeforeUnmount(() => {
 
 .doc-review-header h2 {
   margin: 0 auto 0 0;
-  font-size: 13px;
+  color: var(--ink-2, var(--muted));
+  font-size: 12px;
   font-weight: 600;
+  letter-spacing: 0.02em;
 }
 
 .review-hint,
@@ -6066,10 +6315,10 @@ onBeforeUnmount(() => {
 .review-item {
   display: grid;
   gap: 8px;
-  padding: 8px;
+  padding: 10px 12px;
   border: 1px solid var(--line);
-  border-radius: 6px;
-  background: var(--shell);
+  border-radius: 8px;
+  background: var(--surface, var(--canvas));
 }
 
 .review-meta {

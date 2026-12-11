@@ -141,4 +141,13 @@ describe("buildExplainRequest", () => {
     expect(prompt).toContain("还没有关联代码");
     expect(prompt).toContain("不要猜测实现");
   });
+
+  it("switches the task for derivation, symbols, pseudocode, and comparison", () => {
+    const base = { theoryPath: "theory/ddpm.md", quote: "The claim." };
+    expect(buildExplainRequest({ ...base, intent: "derive" })).toContain("推导这段原理中的公式");
+    expect(buildExplainRequest({ ...base, intent: "symbols" })).toContain("逐个解释这段原理的符号与变量");
+    expect(buildExplainRequest({ ...base, intent: "pseudocode" })).toContain("编号伪代码");
+    expect(buildExplainRequest({ ...base, intent: "pseudocode" })).toContain("不要把伪代码当成既有实现");
+    expect(buildExplainRequest({ ...base, intent: "compare" })).toContain("逐条对照这段原理与已关联的代码实现");
+  });
 });

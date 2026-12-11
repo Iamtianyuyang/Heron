@@ -10,6 +10,7 @@ import {
   watch,
 } from "vue";
 import { WorkModeKey, type WorkMode } from "../composables/useWorkMode";
+import type { ContextMenuAction } from "./ContextMenu.vue";
 import { NavigationKey } from "../composables/useNavigation";
 import { WorkspaceKey } from "../composables/useWorkspace";
 import { BridgeKey } from "../lib/bridge";
@@ -28,8 +29,24 @@ import {
 } from "../lib/connectorGeometry";
 import { basename } from "../lib/files";
 import { regionTone } from "../lib/regionColors";
+import {
+  DEFAULT_CODE_PADDING,
+  DEFAULT_THEORY_PADDING,
+  codeFrameRect,
+  distributeAnchorYs,
+  frameRectFor,
+  frameStorageKey,
+  normalizeFramePadding,
+  parseFrameStore,
+  resizePadding,
+  unionRects,
+  type CodeRangeAnchor,
+  type FrameCorner,
+  type FramePadding,
+  type FrameRect,
+} from "../lib/regionFrames";
 import { formulaOwnerIds } from "../lib/theoryMarks";
-import type { TheoryLink, TheoryLinksView } from "../lib/types";
+import type { TheoryLink, TheoryLinksView, TheoryRegion } from "../lib/types";
 import SourcePanel from "../panels/SourcePanel.vue";
 import TheoryPanel from "../panels/TheoryPanel.vue";
 
@@ -91,9 +108,23 @@ const constrained = computed(
     availableWidth.value > 0 &&
     availableWidth.value < READING_SPLIT_MIN_WIDTH,
 );
+// At 960 the split stays, but each head gives up its extra actions so both
+// panes keep a readable width. The inactive pane keeps only its path and ⋯.
+const compactHeads = computed(
+  () =>
+    !constrained.value &&
+    availableWidth.value > 0 &&
+    availableWidth.value < 1180,
+);
 // Focus and explicit navigation can temporarily choose the visible pane during fallback.
 const paneOverride = ref<WorkMode | null>(null);
 const visiblePane = computed(() => paneOverride.value ?? workMode.mode.value);
+// The split keeps two live panes; only the one last used shows its full head.
+const activePane = ref<WorkMode>(workMode.mode.value);
+
+function activatePane(mode: WorkMode) {
+  activePane.value = mode;
+}
 const hiddenSide = computed<"left" | "right" | null>(() => {
   if (constrained.value) {
     return visiblePane.value === "theory" ? "right" : "left";
@@ -254,6 +285,7 @@ watch(
   (mode) => {
     cancelDrag();
     paneOverride.value = null;
+    activePane.value = mode;
     window.localStorage.setItem(storage.mode, mode);
     void nextTick(scheduleConnectors);
   },
@@ -316,6 +348,7 @@ const theoryPane = ref<HTMLElement | null>(null);
 const codePane = ref<HTMLElement | null>(null);
 const sourcePane = ref<{
   getLineAnchor: (line: number) => LineAnchor | null;
+  getRangeAnchor?: (start: number, end: number) => CodeRangeAnchor | null;
   relayout?: () => void;
 } | null>(null);
 const linksView = ref<TheoryLinksView | null>(null);
@@ -463,7 +496,21 @@ const currentRegions = computed(() =>
     (region) => region.theory.path === workspace.state.theoryPath,
   ),
 );
-const connectorLinks = computed<ConnectorLink[]>(() => {
+interface FramePair {
+  link: TheoryLink;
+  region: TheoryRegion;
+  tone: number;
+  status: "exact" | "moved" | "stale";
+  start: number;
+  end: number;
+}
+
+/**
+ * Every visible association between the open theory document and the open code
+ * file. Stale pairs keep their theory frame (dashed) and enter review through
+ * the existing rules; only resolved pairs draw a code frame and a connector.
+ */
+const framePairs = computed<FramePair[]>(() => {
   const file = linksView.value?.file;
   const current = workspace.state.file;
   const content = current?.content;
@@ -480,20 +527,29 @@ const connectorLinks = computed<ConnectorLink[]>(() => {
       return [];
     }
     const located = resolveCodeRange(content, link.code);
-    if (!located || located.status === "stale") {
-      return [];
-    }
     return [{
-      id: link.id,
-      regionId: region.id,
+      link,
+      region,
       tone: regionTone(region.id, region.color),
-      codePath: link.code.path,
+      status: located.status,
       start: located.start,
       end: located.end,
-      active: false,
     }];
   });
 });
+const connectorLinks = computed<ConnectorLink[]>(() =>
+  framePairs.value
+    .filter((pair) => pair.status !== "stale")
+    .map((pair) => ({
+      id: pair.link.id,
+      regionId: pair.region.id,
+      tone: pair.tone,
+      codePath: pair.link.code.path,
+      start: pair.start,
+      end: pair.end,
+      active: false,
+    })),
+);
 const otherFileLinks = computed(() => {
   const file = linksView.value?.file;
   if (!file) {
@@ -541,15 +597,157 @@ const connectorTheoryHints = ref<EdgeHint[]>([]);
 const connectorCodeHints = ref<EdgeHint[]>([]);
 let hoveredMark: HTMLElement | null = null;
 const hoveredRegionIds = ref<Set<string>>(new Set());
+const hoveredCodeRegionIds = ref<Set<string>>(new Set());
+const hoveredLinkIds = ref<Set<string>>(new Set());
+const selectedRegionId = ref<string | null>(null);
+const FRAMES_ENABLED_KEY = "heron.region-frames-enabled";
+const framesEnabled = ref(true);
+const framePads = reactive<Record<string, FramePadding>>({});
+let frameSaveTimer = 0;
+
+interface TheoryFrameView {
+  key: string;
+  regionId: string;
+  label: string;
+  tone: number;
+  rect: FrameRect;
+  dashed: boolean;
+  active: boolean;
+  labelHidden: boolean;
+}
+
+interface CodeFrameView {
+  key: string;
+  linkId: string;
+  regionId: string;
+  label: string;
+  range: string;
+  tone: number;
+  rect: FrameRect;
+  dashed: boolean;
+  active: boolean;
+  labelHidden: boolean;
+}
+
+const theoryFrames = ref<TheoryFrameView[]>([]);
+const codeFrames = ref<CodeFrameView[]>([]);
+// In the compact single-pane layout only the visible pane's frames are drawn;
+// the hidden pane's Monaco is not measurable and its frames would float over
+// the wrong document.
+const shownTheoryFrames = computed(() =>
+  constrained.value
+    ? visiblePane.value === "theory" ? theoryFrames.value : []
+    : hiddenSide.value === null ? theoryFrames.value : [],
+);
+const shownCodeFrames = computed(() =>
+  constrained.value
+    ? visiblePane.value === "code" ? codeFrames.value : []
+    : hiddenSide.value === null ? codeFrames.value : [],
+);
+const activeRegionIds = computed(() => {
+  const ids = new Set(hoveredRegionIds.value);
+  for (const id of hoveredCodeRegionIds.value) ids.add(id);
+  if (selectedRegionId.value) ids.add(selectedRegionId.value);
+  return ids;
+});
+
+function frameKey(kind: "region" | "link", id: string): string {
+  return `${kind}:${id}`;
+}
+
+function theoryPadding(regionId: string): FramePadding {
+  return normalizeFramePadding(framePads[frameKey("region", regionId)], DEFAULT_THEORY_PADDING);
+}
+
+function codePadding(linkId: string): FramePadding {
+  return normalizeFramePadding(framePads[frameKey("link", linkId)], DEFAULT_CODE_PADDING);
+}
+
+function saveFramePads() {
+  try {
+    window.localStorage.setItem(frameStorageKey(root), JSON.stringify(framePads));
+  } catch {
+    // Frames stay adjustable for this session when storage is unavailable.
+  }
+}
+
+function scheduleFrameSave() {
+  window.clearTimeout(frameSaveTimer);
+  frameSaveTimer = window.setTimeout(saveFramePads, 250);
+}
+
+function loadFramePads() {
+  for (const key of Object.keys(framePads)) {
+    delete framePads[key];
+  }
+  let raw: string | null = null;
+  try {
+    raw = window.localStorage.getItem(frameStorageKey(root));
+  } catch {
+    raw = null;
+  }
+  Object.assign(framePads, parseFrameStore(raw));
+}
+
+function loadFramesEnabled() {
+  try {
+    framesEnabled.value = window.localStorage.getItem(FRAMES_ENABLED_KEY) !== "0";
+  } catch {
+    framesEnabled.value = true;
+  }
+}
+
+function toggleFrames() {
+  framesEnabled.value = !framesEnabled.value;
+  try {
+    window.localStorage.setItem(FRAMES_ENABLED_KEY, framesEnabled.value ? "1" : "0");
+  } catch {
+    // The toggle still applies for this session.
+  }
+  scheduleConnectors();
+}
+
+function containsPoint(rect: FrameRect, x: number, y: number): boolean {
+  return x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom;
+}
+
+function pointInPane(event: PointerEvent): { x: number; y: number } | null {
+  const pane = panes.value;
+  if (!pane) return null;
+  const rect = pane.getBoundingClientRect();
+  return { x: event.clientX - rect.left, y: event.clientY - rect.top };
+}
+
+interface HintTarget {
+  id: string;
+  kind: "theory" | "code";
+  label: string;
+  meta: string;
+  path?: string;
+  start?: number;
+  regionId?: string;
+}
 
 interface EdgeHintView {
   id: string;
   side: EdgeSide;
   kind: "theory" | "code";
-  tone: number;
+  tones: number[];
+  count: number;
+  targets: HintTarget[];
   regionIds: string[];
   linkIds: string[];
   title: string;
+}
+
+interface HintPickerState {
+  id: string;
+  title: string;
+  items: HintTarget[];
+  left: number;
+  top: number;
+  width: number;
+  placement: "above" | "below";
 }
 
 function regionLabel(id: string): string {
@@ -561,51 +759,205 @@ function linkLabel(id: string): string {
   return link ? `${basename(link.code.path)}:${link.code.start}` : "关联代码";
 }
 
+function theoryHintTarget(id: string): HintTarget {
+  const region = regionsById.value.get(id);
+  return {
+    id,
+    kind: "theory",
+    label: regionLabel(id),
+    meta: region?.theory.path ?? "理论文档",
+    path: region?.theory.path,
+    regionId: id,
+  };
+}
+
+function codeHintTarget(id: string): HintTarget | null {
+  const link = connectorLinks.value.find((candidate) => candidate.id === id);
+  if (!link) {
+    return null;
+  }
+  return {
+    id,
+    kind: "code",
+    label: linkLabel(id),
+    meta: regionLabel(link.regionId),
+    path: link.codePath,
+    start: link.start,
+    regionId: link.regionId,
+  };
+}
+
 const edgeHints = computed<EdgeHintView[]>(() => {
   const views: EdgeHintView[] = [];
   for (const hint of connectorTheoryHints.value) {
     const where = hint.side === "above" ? "视口上方" : "视口下方";
     const labels = hint.regionIds.slice(0, 3).map(regionLabel);
+    const targets = hint.regionIds.map(theoryHintTarget);
     views.push({
       id: `theory-${hint.side}`,
       side: hint.side,
       kind: "theory",
-      tone: hint.tone,
+      tones: hint.tones,
+      count: targets.length,
+      targets,
       regionIds: hint.regionIds,
       linkIds: [],
-      title: `${where}还有 ${hint.regionIds.length} 个原理区域：${labels.join("、")}${hint.regionIds.length > 3 ? " 等" : ""}。点击定位。`,
+      title: `${where}还有 ${hint.regionIds.length} 个原理区域：${labels.join("、")}${hint.regionIds.length > 3 ? " 等" : ""}。${targets.length > 1 ? "点击选择目标。" : "点击定位。"}`,
     });
   }
   for (const hint of connectorCodeHints.value) {
     const where = hint.side === "above" ? "视口上方" : "视口下方";
     const labels = hint.linkIds.slice(0, 3).map(linkLabel);
+    const targets = hint.linkIds.flatMap((id) => {
+      const target = codeHintTarget(id);
+      return target ? [target] : [];
+    });
     views.push({
       id: `code-${hint.side}`,
       side: hint.side,
       kind: "code",
-      tone: hint.tone,
+      tones: hint.tones,
+      count: targets.length,
+      targets,
       regionIds: [],
       linkIds: hint.linkIds,
-      title: `${where}还有 ${hint.linkIds.length} 条代码关联：${labels.join("、")}${hint.linkIds.length > 3 ? " 等" : ""}。点击定位。`,
+      title: `${where}还有 ${hint.linkIds.length} 条代码关联：${labels.join("、")}${hint.linkIds.length > 3 ? " 等" : ""}。${targets.length > 1 ? "点击选择目标。" : "点击定位。"}`,
     });
   }
   return views;
 });
 const aboveHints = computed(() => edgeHints.value.filter((hint) => hint.side === "above"));
 const belowHints = computed(() => edgeHints.value.filter((hint) => hint.side === "below"));
-const otherFileHint = computed(() => {
+const otherFileHint = computed<EdgeHintView | null>(() => {
   const links = otherFileLinks.value;
-  const first = links[0];
-  if (!first) {
+  if (links.length === 0) {
     return null;
   }
   const paths = [...new Set(links.map((link) => basename(link.path)))];
+  const tones = [...new Set(links.map((link) => link.tone))].sort((a, b) => a - b);
+  const targets: HintTarget[] = links.map((link) => ({
+    id: link.id,
+    kind: "code",
+    label: `${basename(link.path)}:L${link.start}`,
+    meta: regionLabel(link.regionId),
+    path: link.path,
+    start: link.start,
+    regionId: link.regionId,
+  }));
   return {
-    count: links.length,
-    tone: first.tone,
-    link: first,
-    title: `${links.length} 条关联在其他文件：${paths.slice(0, 3).join("、")}${paths.length > 3 ? " 等" : ""}。点击打开第一条关联。`,
+    id: "other-file",
+    side: "above",
+    kind: "code",
+    tones,
+    count: targets.length,
+    targets,
+    regionIds: [],
+    linkIds: links.map((link) => link.id),
+    title: `${links.length} 条关联在其他文件：${paths.slice(0, 3).join("、")}${paths.length > 3 ? " 等" : ""}。${targets.length > 1 ? "点击选择文件。" : "点击打开关联。"}`,
   };
+});
+
+const hintPicker = ref<HintPickerState | null>(null);
+const hintPickerEl = ref<HTMLElement | null>(null);
+let hintPickerTrigger: HTMLElement | null = null;
+
+const hintPickerStyle = computed(() => {
+  const picker = hintPicker.value;
+  if (!picker) {
+    return {};
+  }
+  return {
+    left: `${picker.left}px`,
+    width: `${picker.width}px`,
+    ...(picker.placement === "below"
+      ? { top: `${picker.top}px` }
+      : { bottom: `${window.innerHeight - picker.top}px` }),
+  };
+});
+
+function openHintPicker(event: MouseEvent, hint: EdgeHintView) {
+  if (hint.targets.length === 0) {
+    return;
+  }
+  if (hint.targets.length === 1) {
+    focusHintTarget(hint.targets[0]);
+    return;
+  }
+  const trigger = event.currentTarget;
+  if (!(trigger instanceof HTMLElement)) {
+    return;
+  }
+  const rect = trigger.getBoundingClientRect();
+  const width = Math.min(248, window.innerWidth - 16);
+  hintPicker.value = {
+    id: hint.id,
+    title: hint.title,
+    items: hint.targets,
+    left: Math.min(Math.max(rect.left + rect.width / 2 - width / 2, 8), window.innerWidth - width - 8),
+    top: hint.side === "above" ? rect.bottom + 6 : rect.top - 6,
+    width,
+    placement: hint.side === "above" ? "below" : "above",
+  };
+  hintPickerTrigger = trigger;
+  window.addEventListener("pointerdown", onHintPickerPointerDown, true);
+  window.addEventListener("resize", onHintPickerDismiss);
+  void nextTick(() => hintPickerEl.value?.querySelector<HTMLButtonElement>("button")?.focus());
+}
+
+function onHintPickerDismiss() {
+  closeHintPicker();
+}
+
+function onHintPickerPointerDown(event: PointerEvent) {
+  if (event.target instanceof Node && hintPickerEl.value?.contains(event.target)) {
+    return;
+  }
+  closeHintPicker();
+}
+
+function closeHintPicker(restoreFocus = false) {
+  if (!hintPicker.value) {
+    return;
+  }
+  hintPicker.value = null;
+  window.removeEventListener("pointerdown", onHintPickerPointerDown, true);
+  window.removeEventListener("resize", onHintPickerDismiss);
+  const trigger = hintPickerTrigger;
+  hintPickerTrigger = null;
+  if (restoreFocus) {
+    void nextTick(() => trigger?.focus());
+  }
+}
+
+function focusHintTarget(target: HintTarget) {
+  closeHintPicker();
+  if (target.kind === "theory") {
+    window.dispatchEvent(
+      new CustomEvent("heron-focus-region", {
+        detail: { path: target.path ?? workspace.state.theoryPath, regionId: target.regionId },
+      }),
+    );
+    scheduleConnectors();
+    return;
+  }
+  if (target.path && target.start) {
+    revealCodeTarget(target.path, target.start, target.regionId ?? "");
+  }
+}
+
+// A scroll, file switch, or registry edit changes the aggregated targets; do not
+// leave a picker listing entries that no longer resolve.
+watch([edgeHints, otherFileHint, () => workspace.state.file?.path], () => {
+  const open = hintPicker.value;
+  if (!open) {
+    return;
+  }
+  const current = [...edgeHints.value, ...(otherFileHint.value ? [otherFileHint.value] : [])]
+    .find((hint) => hint.id === open.id);
+  const ids = current?.targets.map((target) => target.id).join("|") ?? "";
+  if (!current || current.targets.length < 2 || ids !== open.items.map((target) => target.id).join("|")) {
+    closeHintPicker();
+  }
 });
 
 function revealCodeTarget(path: string, start: number, regionId: string) {
@@ -614,48 +966,40 @@ function revealCodeTarget(path: string, start: number, regionId: string) {
   void nextTick(scheduleConnectors);
 }
 
-function focusTheoryHint(hint: EdgeHintView) {
-  const regionId = hint.regionIds[0];
-  if (!regionId) {
-    return;
-  }
-  window.dispatchEvent(
-    new CustomEvent("heron-focus-region", {
-      detail: { path: workspace.state.theoryPath, regionId },
-    }),
-  );
-  scheduleConnectors();
+function focusEdgeHint(event: MouseEvent, hint: EdgeHintView) {
+  openHintPicker(event, hint);
 }
 
-function focusCodeHint(hint: EdgeHintView) {
-  const id = hint.linkIds[0];
-  const link = connectorLinks.value.find((candidate) => candidate.id === id);
-  if (link) {
-    revealCodeTarget(link.codePath, link.start, link.regionId);
-  }
-}
-
-function focusEdgeHint(hint: EdgeHintView) {
-  if (hint.kind === "theory") {
-    focusTheoryHint(hint);
-  } else {
-    focusCodeHint(hint);
-  }
-}
-
-function focusOtherFile() {
-  const hint = otherFileHint.value;
-  if (hint) {
-    revealCodeTarget(hint.link.path, hint.link.start, hint.link.regionId);
-  }
-}
-
-function onTheoryPointerOver(event: PointerEvent) {
+function onTheoryPointerMove(event: PointerEvent) {
   const target = event.target;
-  if (!(target instanceof Element)) {
+  // A corner handle straddles the frame edge. Keep the frame active while the
+  // pointer is on it, otherwise the handle would disappear mid-drag.
+  if (target instanceof Element && target.closest(".region-frame-handle")) {
     return;
   }
-  hoveredMark = target.closest<HTMLElement>(".theory-region-mark[data-region-id]");
+  const mark =
+    target instanceof Element
+      ? target.closest<HTMLElement>(".theory-region-mark[data-region-id]")
+      : null;
+  // A shared formula belongs to several regions. Hovering the mark itself must
+  // light up every owner pair, not only the frame under the pointer.
+  if (mark) {
+    hoveredMark = mark;
+    refreshTheoryHover();
+    return;
+  }
+  const point = pointInPane(event);
+  if (framesEnabled.value && point) {
+    const frame = theoryFrames.value.find((candidate) =>
+      containsPoint(candidate.rect, point.x, point.y),
+    );
+    if (frame) {
+      hoveredMark = null;
+      hoveredRegionIds.value = new Set([frame.regionId]);
+      return;
+    }
+  }
+  hoveredMark = null;
   refreshTheoryHover();
 }
 
@@ -667,9 +1011,48 @@ function refreshTheoryHover() {
   }
 }
 
-function onTheoryPointerLeave() {
+function onTheoryPointerLeave(event?: PointerEvent) {
+  // Frame handles and tabs are overlay siblings of the pane, not descendants. Moving
+  // onto one leaves the pane even though the pair should stay hovered; clearing here
+  // would hide the handle under the pointer, which then re-activates the frame.
+  if (event?.relatedTarget instanceof Element && event.relatedTarget.closest(".unified-frames")) {
+    return;
+  }
   hoveredMark = null;
   hoveredRegionIds.value = new Set();
+}
+
+// Leaving an overlay control for the rail or the other pane must still clear the
+// hover, because the pane's own pointerleave already fired when the pointer moved
+// onto the control.
+function onFrameOverlayLeave(event: PointerEvent) {
+  if (event.relatedTarget instanceof Element && event.relatedTarget.closest(".unified-frames")) {
+    return;
+  }
+  hoveredMark = null;
+  hoveredRegionIds.value = new Set();
+  onCodePointerLeave();
+}
+
+function onCodePointerMove(event: PointerEvent) {
+  const point = pointInPane(event);
+  if (!framesEnabled.value || !point) {
+    onCodePointerLeave();
+    return;
+  }
+  const frame = codeFrames.value.find((candidate) =>
+    containsPoint(candidate.rect, point.x, point.y),
+  );
+  hoveredCodeRegionIds.value = new Set(frame ? [frame.regionId] : []);
+  hoveredLinkIds.value = new Set(frame ? [frame.linkId] : []);
+}
+
+function onCodePointerLeave(event?: PointerEvent) {
+  if (event?.relatedTarget instanceof Element && event.relatedTarget.closest(".unified-frames")) {
+    return;
+  }
+  hoveredCodeRegionIds.value = new Set();
+  hoveredLinkIds.value = new Set();
 }
 
 function markOwnerIds(mark: HTMLElement): string[] {
@@ -686,7 +1069,134 @@ function markOwnerIds(mark: HTMLElement): string[] {
 
 function isLineActive(line: PlannedPath): boolean {
   const active = workspace.state.activeLine;
-  return line.active || (active >= line.start && active <= line.end);
+  return (
+    line.active ||
+    (active >= line.start && active <= line.end) ||
+    hoveredLinkIds.value.has(line.id) ||
+    activeRegionIds.value.has(line.regionId)
+  );
+}
+
+const FRAME_CORNERS: FrameCorner[] = ["nw", "ne", "sw", "se"];
+const resizingKey = ref<string | null>(null);
+let frameDrag: {
+  kind: "region" | "link";
+  id: string;
+  key: string;
+  corner: FrameCorner;
+  startX: number;
+  startY: number;
+  base: FramePadding;
+} | null = null;
+
+function framePaddingOf(kind: "region" | "link", id: string): FramePadding {
+  return kind === "region" ? theoryPadding(id) : codePadding(id);
+}
+
+function startFrameResize(
+  event: PointerEvent,
+  kind: "region" | "link",
+  id: string,
+  corner: FrameCorner,
+) {
+  if (event.button !== 0) return;
+  event.preventDefault();
+  event.stopPropagation();
+  const key = frameKey(kind, id);
+  frameDrag = {
+    kind,
+    id,
+    key,
+    corner,
+    startX: event.clientX,
+    startY: event.clientY,
+    base: { ...framePaddingOf(kind, id) },
+  };
+  resizingKey.value = key;
+  (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
+}
+
+function moveFrameResize(event: PointerEvent) {
+  if (!frameDrag) return;
+  const dx = event.clientX - frameDrag.startX;
+  const dy = event.clientY - frameDrag.startY;
+  framePads[frameDrag.key] = resizePadding(frameDrag.base, frameDrag.corner, dx, dy);
+  scheduleConnectors();
+}
+
+function endFrameResize() {
+  if (!frameDrag) return;
+  frameDrag = null;
+  resizingKey.value = null;
+  scheduleFrameSave();
+  scheduleConnectors();
+}
+
+function nudgeFramePadding(
+  kind: "region" | "link",
+  id: string,
+  side: keyof FramePadding,
+) {
+  const key = frameKey(kind, id);
+  const current = framePaddingOf(kind, id);
+  framePads[key] = normalizeFramePadding(
+    { ...current, [side]: current[side] + 4 },
+    framePaddingOf(kind, id),
+  );
+  scheduleFrameSave();
+  scheduleConnectors();
+}
+
+function resetFramePadding(kind: "region" | "link", id: string) {
+  const key = frameKey(kind, id);
+  delete framePads[key];
+  scheduleFrameSave();
+  scheduleConnectors();
+}
+
+function isTheoryFrameActive(frame: TheoryFrameView): boolean {
+  return frame.key === resizingKey.value || activeRegionIds.value.has(frame.regionId);
+}
+
+function isCodeFrameActive(frame: CodeFrameView): boolean {
+  if (frame.key === resizingKey.value || activeRegionIds.value.has(frame.regionId)) {
+    return true;
+  }
+  if (hoveredLinkIds.value.has(frame.linkId)) return true;
+  const active = workspace.state.activeLine;
+  const pair = framePairs.value.find((item) => item.link.id === frame.linkId);
+  return Boolean(pair && active >= pair.start && active <= pair.end);
+}
+
+function frameStyle(frame: { tone: number; rect: FrameRect }) {
+  return {
+    left: `${frame.rect.left}px`,
+    top: `${frame.rect.top}px`,
+    width: `${frame.rect.width}px`,
+    height: `${frame.rect.height}px`,
+    "--frame-tone": `var(--region-${frame.tone})`,
+  };
+}
+
+function focusTheoryFrame(frame: TheoryFrameView) {
+  selectedRegionId.value = frame.regionId;
+  window.dispatchEvent(
+    new CustomEvent("heron-focus-region", {
+      detail: { path: workspace.state.theoryPath, regionId: frame.regionId },
+    }),
+  );
+}
+
+function focusCodeFrame(frame: CodeFrameView) {
+  const pair = framePairs.value.find((item) => item.link.id === frame.linkId);
+  if (!pair) return;
+  selectedRegionId.value = pair.region.id;
+  workspace.setActiveLine(pair.start);
+  window.dispatchEvent(
+    new CustomEvent("heron-focus-region", {
+      detail: { path: workspace.state.theoryPath, regionId: pair.region.id },
+    }),
+  );
 }
 
 function rectOf(element: Element): RectLike {
@@ -716,6 +1226,60 @@ function clearConnectors() {
   connectorPaths.value = [];
   connectorTheoryHints.value = [];
   connectorCodeHints.value = [];
+  theoryFrames.value = [];
+  codeFrames.value = [];
+}
+
+function localFrame(rect: FrameRect, originX: number, originY: number): FrameRect {
+  return {
+    left: rect.left - originX,
+    top: rect.top - originY,
+    right: rect.right - originX,
+    bottom: rect.bottom - originY,
+    width: rect.width,
+    height: rect.height,
+    clipped: rect.clipped,
+  };
+}
+
+const LABEL_BAND = 18;
+
+function frameContentRect(rect: FrameRect, pad: FramePadding): RectLike {
+  return {
+    left: rect.left + pad.left,
+    top: rect.top + pad.top,
+    right: rect.right - pad.right,
+    bottom: rect.bottom - pad.bottom,
+    width: Math.max(0, rect.width - pad.left - pad.right),
+    height: Math.max(0, rect.height - pad.top - pad.bottom),
+  };
+}
+
+/**
+ * A frame's name sits in the 18px band reserved above its own content. When
+ * another frame's content already occupies that band, the name would cover
+ * that content, so it stays quiet until the pair is hovered or focused. The
+ * tab keeps its place for pointer and keyboard access.
+ */
+function muteCollidingLabels<T extends { key: string; rect: FrameRect; labelHidden: boolean }>(
+  frames: T[],
+  paddingOf: (frame: T) => FramePadding,
+) {
+  const contents = frames.map((frame) => frameContentRect(frame.rect, paddingOf(frame)));
+  frames.forEach((frame, index) => {
+    frame.labelHidden = frames.some((_, otherIndex) => {
+      if (otherIndex === index) {
+        return false;
+      }
+      const content = contents[otherIndex];
+      return (
+        frame.rect.left < content.right &&
+        frame.rect.right > content.left &&
+        frame.rect.top < content.bottom &&
+        frame.rect.top + LABEL_BAND > content.top
+      );
+    });
+  });
 }
 
 function updateConnectors() {
@@ -725,8 +1289,7 @@ function updateConnectors() {
   const source = sourcePane.value;
   if (
     !pane || !theory || !code || !source ||
-    hiddenSide.value ||
-    connectorLinks.value.length === 0
+    framePairs.value.length === 0
   ) {
     clearConnectors();
     return;
@@ -746,7 +1309,18 @@ function updateConnectors() {
   );
   const railLeft = theoryRect.right;
   const railRight = codeRect.left;
-  if (railRight <= railLeft || viewport.height <= 0) {
+  const splitVisible = !hiddenSide.value && railRight > railLeft;
+  const theoryVisible = constrained.value
+    ? visiblePane.value === "theory"
+    : hiddenSide.value !== "left";
+  const codeVisible = constrained.value
+    ? visiblePane.value === "code"
+    : hiddenSide.value !== "right";
+  if (!theoryVisible && !codeVisible) {
+    clearConnectors();
+    return;
+  }
+  if (theoryVisible && viewport.height <= 0) {
     clearConnectors();
     return;
   }
@@ -771,22 +1345,102 @@ function updateConnectors() {
       }
     }
   }
+  const columnEl = theory.querySelector<HTMLElement>(".doc-markdown, .pdf-pages");
+  const column = columnEl
+    ? localRect(rectOf(columnEl), panesRect.left, panesRect.top)
+    : null;
 
-  const regionAnchors = new Map<string, AnchorPoint | null>();
-  for (const region of currentRegions.value) {
-    regionAnchors.set(
-      region.id,
-      pickRegionAnchor(fragmentMap.get(region.id) ?? [], viewport, railLeft - 2),
-    );
+  const showFrames = framesEnabled.value;
+  const nextTheoryFrames: TheoryFrameView[] = [];
+  const nextCodeFrames: CodeFrameView[] = [];
+  const theoryFrameRects = new Map<string, FrameRect>();
+  const pairsByRegion = new Map<string, FramePair[]>();
+  for (const pair of framePairs.value) {
+    const list = pairsByRegion.get(pair.region.id);
+    if (list) {
+      list.push(pair);
+    } else {
+      pairsByRegion.set(pair.region.id, [pair]);
+    }
+  }
+
+  if (showFrames && theoryVisible) {
+    for (const [regionId, pairs] of pairsByRegion) {
+      const block = unionRects(fragmentMap.get(regionId) ?? []);
+      if (!block) {
+        continue;
+      }
+      // Outline the whole reading column, not the ragged last-line width.
+      const columnBlock: RectLike = {
+        left: column ? column.left : block.left,
+        top: block.top,
+        right: column ? column.right : block.right,
+        bottom: block.bottom,
+        width: column ? column.width : block.width,
+        height: block.height,
+      };
+      const rect = frameRectFor([columnBlock], theoryPadding(regionId), viewport);
+      if (!rect) {
+        continue;
+      }
+      theoryFrameRects.set(regionId, rect);
+      const region = pairs[0].region;
+      nextTheoryFrames.push({
+        key: frameKey("region", regionId),
+        regionId,
+        label: region.label?.trim() || "未命名区域",
+        tone: pairs[0].tone,
+        rect,
+        dashed: region.review === "draft" || pairs.some((pair) => pair.status === "stale"),
+        active: false,
+        labelHidden: false,
+      });
+    }
   }
 
   const codeAnchors = new Map<string, AnchorPoint | null>();
-  for (const link of connectorLinks.value) {
+  for (const pair of framePairs.value) {
+    if (pair.status === "stale") {
+      continue;
+    }
     const line = typeof source.getLineAnchor === "function"
-      ? source.getLineAnchor(link.start)
+      ? source.getLineAnchor(pair.start)
       : null;
+    if (showFrames && codeVisible) {
+      const range = typeof source.getRangeAnchor === "function"
+        ? source.getRangeAnchor(pair.start, pair.end)
+        : null;
+      const frame = range ? codeFrameRect(range, codePadding(pair.link.id)) : null;
+      if (frame) {
+        const local = localFrame(frame, panesRect.left, panesRect.top);
+        nextCodeFrames.push({
+          key: frameKey("link", pair.link.id),
+          linkId: pair.link.id,
+          regionId: pair.region.id,
+          label: basename(pair.link.code.path),
+          range: `L${pair.start}–L${pair.end}`,
+          tone: pair.tone,
+          rect: local,
+          dashed: pair.link.review === "draft" || pair.region.review === "draft",
+          active: false,
+          labelHidden: false,
+        });
+        if (splitVisible) {
+          codeAnchors.set(pair.link.id, {
+            x: local.left,
+            y: (local.top + local.bottom) / 2,
+            visible: true,
+            side: null,
+          });
+        }
+        continue;
+      }
+    }
+    if (!splitVisible) {
+      continue;
+    }
     if (!line) {
-      codeAnchors.set(link.id, null);
+      codeAnchors.set(pair.link.id, null);
       continue;
     }
     const codeX = Math.max(
@@ -794,19 +1448,64 @@ function updateConnectors() {
       Math.min(codeRect.left + line.left, codeRect.right - 2),
     );
     const anchor = codeAnchor(line, codeX);
-    codeAnchors.set(link.id, { ...anchor, y: anchor.y - panesRect.top });
+    codeAnchors.set(pair.link.id, { ...anchor, y: anchor.y - panesRect.top });
   }
 
-  const plan = planConnectors(
-    connectorLinks.value,
-    regionAnchors,
-    codeAnchors,
-    railLeft,
-    railRight,
-  );
-  connectorPaths.value = plan.paths;
-  connectorTheoryHints.value = plan.theoryHints;
-  connectorCodeHints.value = plan.codeHints;
+  if (splitVisible) {
+    const regionAnchors = new Map<string, AnchorPoint | null>();
+    for (const region of currentRegions.value) {
+      regionAnchors.set(
+        region.id,
+        pickRegionAnchor(fragmentMap.get(region.id) ?? [], viewport, railLeft - 2),
+      );
+    }
+
+    // One anchor per link along the theory frame's right edge so several pairs
+    // sharing a region stay distinguishable and their curves do not cross.
+    const theoryAnchors = new Map<string, AnchorPoint | null>();
+    if (showFrames) {
+      for (const [regionId, pairs] of pairsByRegion) {
+        const frame = theoryFrameRects.get(regionId);
+        if (!frame) {
+          continue;
+        }
+        const ordered = pairs
+          .filter((pair) => pair.status !== "stale")
+          .map((pair) => ({ pair, anchor: codeAnchors.get(pair.link.id) }))
+          .filter((entry) => entry.anchor) as Array<{ pair: FramePair; anchor: AnchorPoint }>;
+        ordered.sort((a, b) => a.anchor.y - b.anchor.y);
+        const ys = distributeAnchorYs(frame.top, frame.bottom, ordered.length);
+        ordered.forEach((entry, index) => {
+          theoryAnchors.set(entry.pair.link.id, {
+            x: frame.right,
+            y: ys[index],
+            visible: true,
+            side: null,
+          });
+        });
+      }
+    }
+
+    const plan = planConnectors(
+      connectorLinks.value,
+      regionAnchors,
+      codeAnchors,
+      railLeft,
+      railRight,
+      theoryAnchors,
+    );
+    connectorPaths.value = plan.paths;
+    connectorTheoryHints.value = plan.theoryHints;
+    connectorCodeHints.value = plan.codeHints;
+  } else {
+    connectorPaths.value = [];
+    connectorTheoryHints.value = [];
+    connectorCodeHints.value = [];
+  }
+  muteCollidingLabels(nextTheoryFrames, (frame) => theoryPadding(frame.regionId));
+  muteCollidingLabels(nextCodeFrames, (frame) => codePadding(frame.linkId));
+  theoryFrames.value = nextTheoryFrames;
+  codeFrames.value = nextCodeFrames;
 }
 
 let connectorFrame = 0;
@@ -840,6 +1539,42 @@ function toggleFirstUseHint() {
   }
 }
 
+const workspaceTools = computed<ContextMenuAction[]>(() => {
+  const items: ContextMenuAction[] = [
+    {
+      id: "workspace:frames",
+      label: framesEnabled.value ? "隐藏区域框" : "显示区域框",
+      select: toggleFrames,
+    },
+  ];
+  if (collapsedSide.value) {
+    items.push({
+      id: "workspace:restore",
+      label: `展开${collapsedSide.value === "left" ? "理论" : "代码"}`,
+      select: restorePane,
+    });
+  } else {
+    items.push(
+      {
+        id: "workspace:collapse-left",
+        label: "收起理论",
+        select: () => togglePane("left"),
+      },
+      {
+        id: "workspace:collapse-right",
+        label: "收起代码",
+        select: () => togglePane("right"),
+      },
+    );
+  }
+  items.push({
+    id: "workspace:hint",
+    label: showFirstUseHint.value ? "隐藏分栏提示" : "分栏使用提示",
+    select: toggleFirstUseHint,
+  });
+  return items;
+});
+
 watch(connectorLinks, scheduleConnectors, { flush: "post" });
 watch(
   [
@@ -863,7 +1598,17 @@ watch(hiddenSide, (side, previous) => {
 let resizeObserver: ResizeObserver | null = null;
 let theoryObserver: MutationObserver | null = null;
 
+function onRegionSelected(event: Event) {
+  const detail = (event as CustomEvent<{ path?: string; regionId?: string | null }>).detail;
+  if (!detail || (detail.path && detail.path !== workspace.state.theoryPath)) {
+    return;
+  }
+  selectedRegionId.value = detail.regionId ?? null;
+}
+
 onMounted(() => {
+  loadFramesEnabled();
+  loadFramePads();
   const saved = window.localStorage.getItem(storage.mode);
   if (saved === "theory" || saved === "code") {
     workMode.set(saved);
@@ -871,6 +1616,7 @@ onMounted(() => {
   void loadLinks();
   window.addEventListener("heron-links-changed", loadLinks);
   window.addEventListener("heron-focus-region", revealTheoryPane);
+  window.addEventListener("heron-region-selected", onRegionSelected);
   window.addEventListener("heron-reading-reset", resetReadingPreferences);
   theoryPane.value?.addEventListener("scroll", onTheoryViewportScroll, {
     capture: true,
@@ -922,9 +1668,11 @@ onBeforeUnmount(() => {
   linksGeneration++;
   window.removeEventListener("heron-links-changed", loadLinks);
   window.removeEventListener("heron-focus-region", revealTheoryPane);
+  window.removeEventListener("heron-region-selected", onRegionSelected);
   window.removeEventListener("heron-reading-reset", resetReadingPreferences);
   theoryPane.value?.removeEventListener("scroll", onTheoryViewportScroll, true);
   window.removeEventListener("resize", scheduleConnectors);
+  window.clearTimeout(frameSaveTimer);
   resizeObserver?.disconnect();
   resizeObserver = null;
   theoryObserver?.disconnect();
@@ -938,8 +1686,16 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="unified-workspace">
-    <header class="unified-toolbar" role="toolbar" aria-label="理论/代码分栏">
+  <div
+    class="unified-workspace"
+    :class="{ 'is-compact-heads': compactHeads }"
+  >
+    <header
+      class="unified-toolbar"
+      :class="{ 'is-constrained': constrained }"
+      role="toolbar"
+      aria-label="理论/代码分栏"
+    >
       <span class="unified-toolbar-label">理论 / 代码</span>
       <span
         v-if="linkSummary"
@@ -972,25 +1728,12 @@ onBeforeUnmount(() => {
         >代码</button>
       </div>
       <button
-        v-if="!constrained"
         type="button"
         class="unified-tool-button"
-        :aria-expanded="collapsedSide !== 'left'"
-        aria-controls="unified-theory-pane"
-        :aria-label="collapsedSide === 'left' ? '在分栏工具栏展开理论窗格' : '收起理论窗格'"
-        :title="collapsedSide === 'left' ? '在分栏工具栏展开理论窗格' : '收起理论窗格'"
-        @click="togglePane('left')"
-      >{{ collapsedSide === "left" ? "展开理论" : "收起理论" }}</button>
-      <button
-        v-if="!constrained"
-        type="button"
-        class="unified-tool-button"
-        :aria-expanded="collapsedSide !== 'right'"
-        aria-controls="unified-code-pane"
-        :aria-label="collapsedSide === 'right' ? '在分栏工具栏展开代码窗格' : '收起代码窗格'"
-        :title="collapsedSide === 'right' ? '在分栏工具栏展开代码窗格' : '收起代码窗格'"
-        @click="togglePane('right')"
-      >{{ collapsedSide === "right" ? "展开代码" : "收起代码" }}</button>
+        :aria-pressed="framesEnabled"
+        :title="framesEnabled ? '隐藏区域框与拖动手柄' : '显示区域框与拖动手柄'"
+        @click="toggleFrames"
+      >区域框</button>
       <button
         type="button"
         class="unified-tool-button unified-tool-help"
@@ -1002,7 +1745,7 @@ onBeforeUnmount(() => {
     </header>
     <div v-if="showFirstUseHint" class="unified-hint" role="status">
       <span>
-        拖动中间分隔条调整宽度；拖到边缘可收起一侧，也可用上方按钮收起或展开。
+        拖动中间分隔条调整宽度；拖到边缘可收起一侧。悬停区域框可拖动四角调整大小，双击手柄恢复默认。
       </span>
       <button
         type="button"
@@ -1022,8 +1765,12 @@ onBeforeUnmount(() => {
         v-show="hiddenSide !== 'left'"
         ref="theoryPane"
         class="unified-pane"
+        :class="{ 'is-active-pane': activePane === 'theory' }"
         aria-label="理论文档"
-        @pointerover="onTheoryPointerOver"
+        @pointerdown.capture="activatePane('theory')"
+        @focusin.capture="activatePane('theory')"
+        @pointerover="onTheoryPointerMove"
+        @pointermove="onTheoryPointerMove"
         @pointerleave="onTheoryPointerLeave"
       >
         <div v-if="followPaused && workMode.mode.value === 'theory'" class="follow-chip">
@@ -1035,7 +1782,12 @@ onBeforeUnmount(() => {
             已暂停 · 恢复跟随
           </button>
         </div>
-        <TheoryPanel />
+        <TheoryPanel
+          :frames-enabled="framesEnabled"
+          :frames-available="!constrained"
+          :workspace-tools="workspaceTools"
+          @toggle-frames="toggleFrames"
+        />
       </section>
       <div v-if="!constrained && collapsedSide" class="unified-collapsed">
         <button
@@ -1084,25 +1836,29 @@ onBeforeUnmount(() => {
             :key="hint.id"
             type="button"
             class="unified-edge-hint"
+            :class="{ 'has-count': hint.count > 1 }"
             :aria-label="hint.title"
             :title="hint.title"
-            @click="focusEdgeHint(hint)"
+            @click="focusEdgeHint($event, hint)"
           >
             <svg aria-hidden="true" width="10" height="10" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5">
               <path d="M2 8L6 4L10 8" />
             </svg>
             <span
               class="unified-edge-dot"
-              :style="{ background: `var(--region-${hint.tone})` }"
+              :class="{ 'is-mixed': hint.tones.length > 1 }"
+              :style="hint.tones.length === 1 ? { background: `var(--region-${hint.tones[0]})` } : undefined"
             />
+            <span v-if="hint.count > 1" class="unified-edge-count">{{ hint.count }}</span>
           </button>
           <button
             v-if="otherFileHint"
             type="button"
             class="unified-edge-hint is-file"
+            :class="{ 'has-count': otherFileHint.count > 1 }"
             :aria-label="otherFileHint.title"
             :title="otherFileHint.title"
-            @click="focusOtherFile"
+            @click="focusEdgeHint($event, otherFileHint)"
           >
             <svg aria-hidden="true" width="10" height="10" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.4">
               <path d="M3 1.5h4l2 2v7H3z" />
@@ -1110,8 +1866,10 @@ onBeforeUnmount(() => {
             </svg>
             <span
               class="unified-edge-dot"
-              :style="{ background: `var(--region-${otherFileHint.tone})` }"
+              :class="{ 'is-mixed': otherFileHint.tones.length > 1 }"
+              :style="otherFileHint.tones.length === 1 ? { background: `var(--region-${otherFileHint.tones[0]})` } : undefined"
             />
+            <span v-if="otherFileHint.count > 1" class="unified-edge-count">{{ otherFileHint.count }}</span>
           </button>
         </div>
         <div v-if="belowHints.length" class="unified-edge-stack is-bottom">
@@ -1120,17 +1878,20 @@ onBeforeUnmount(() => {
             :key="hint.id"
             type="button"
             class="unified-edge-hint"
+            :class="{ 'has-count': hint.count > 1 }"
             :aria-label="hint.title"
             :title="hint.title"
-            @click="focusEdgeHint(hint)"
+            @click="focusEdgeHint($event, hint)"
           >
             <svg aria-hidden="true" width="10" height="10" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5">
               <path d="M2 4L6 8L10 4" />
             </svg>
             <span
               class="unified-edge-dot"
-              :style="{ background: `var(--region-${hint.tone})` }"
+              :class="{ 'is-mixed': hint.tones.length > 1 }"
+              :style="hint.tones.length === 1 ? { background: `var(--region-${hint.tones[0]})` } : undefined"
             />
+            <span v-if="hint.count > 1" class="unified-edge-count">{{ hint.count }}</span>
           </button>
         </div>
       </div>
@@ -1139,9 +1900,14 @@ onBeforeUnmount(() => {
         v-show="hiddenSide !== 'right'"
         ref="codePane"
         class="unified-pane"
+        :class="{ 'is-active-pane': activePane === 'code' }"
         aria-label="源代码"
+        @pointerdown.capture="activatePane('code')"
+        @focusin.capture="activatePane('code')"
         @wheel.passive="pauseFollowing"
         @pointerdown="pauseFollowing"
+        @pointermove="onCodePointerMove"
+        @pointerleave="onCodePointerLeave"
       >
         <SourcePanel
           ref="sourcePane"
@@ -1150,6 +1916,100 @@ onBeforeUnmount(() => {
           @scroll="scheduleConnectors"
         />
       </section>
+      <div
+        v-if="framesEnabled && (shownTheoryFrames.length || shownCodeFrames.length)"
+        class="unified-frames"
+        @pointerleave="onFrameOverlayLeave"
+      >
+        <div
+          v-for="frame in shownTheoryFrames"
+          :key="frame.key"
+          class="region-frame is-theory"
+          :class="{
+            'is-active': isTheoryFrameActive(frame),
+            'is-dashed': frame.dashed,
+            'is-clipped': frame.rect.clipped,
+            'is-label-muted': frame.labelHidden,
+          }"
+          :style="frameStyle(frame)"
+          :data-frame-kind="'theory'"
+          :data-region-id="frame.regionId"
+        >
+          <button
+            type="button"
+            class="region-frame-tab"
+            :aria-label="`定位原理区域：${frame.label}`"
+            :title="`定位原理区域：${frame.label}`"
+            @click="focusTheoryFrame(frame)"
+          >
+            <span class="region-frame-label">{{ frame.label }}</span>
+          </button>
+          <button
+            v-for="corner in FRAME_CORNERS"
+            :key="corner"
+            type="button"
+            class="region-frame-handle"
+            :class="`is-${corner}`"
+            :aria-label="`调整区域框大小：${frame.label}`"
+            title="拖动调整区域框大小；方向键微调，双击恢复"
+            @pointerdown="startFrameResize($event, 'region', frame.regionId, corner)"
+            @pointermove="moveFrameResize"
+            @pointerup="endFrameResize"
+            @pointercancel="endFrameResize"
+            @lostpointercapture="endFrameResize"
+            @dblclick.prevent="resetFramePadding('region', frame.regionId)"
+            @keydown.left.prevent="nudgeFramePadding('region', frame.regionId, 'left')"
+            @keydown.right.prevent="nudgeFramePadding('region', frame.regionId, 'right')"
+            @keydown.up.prevent="nudgeFramePadding('region', frame.regionId, 'top')"
+            @keydown.down.prevent="nudgeFramePadding('region', frame.regionId, 'bottom')"
+          />
+        </div>
+        <div
+          v-for="frame in shownCodeFrames"
+          :key="frame.key"
+          class="region-frame is-code"
+          :class="{
+            'is-active': isCodeFrameActive(frame),
+            'is-dashed': frame.dashed,
+            'is-clipped': frame.rect.clipped,
+            'is-label-muted': frame.labelHidden,
+          }"
+          :style="frameStyle(frame)"
+          :data-frame-kind="'code'"
+          :data-region-id="frame.regionId"
+          :data-link-id="frame.linkId"
+        >
+          <button
+            type="button"
+            class="region-frame-tab is-code"
+            :aria-label="`定位关联代码：${frame.label} ${frame.range}`"
+            :title="`定位关联代码：${frame.label} ${frame.range}`"
+            @click="focusCodeFrame(frame)"
+          >
+            <span class="region-frame-label">{{ frame.label }}</span>
+            <span class="region-frame-range">{{ frame.range }}</span>
+          </button>
+          <button
+            v-for="corner in FRAME_CORNERS"
+            :key="corner"
+            type="button"
+            class="region-frame-handle"
+            :class="`is-${corner}`"
+            :aria-label="`调整代码框大小：${frame.label}`"
+            title="拖动调整代码框大小；方向键微调，双击恢复"
+            @pointerdown="startFrameResize($event, 'link', frame.linkId, corner)"
+            @pointermove="moveFrameResize"
+            @pointerup="endFrameResize"
+            @pointercancel="endFrameResize"
+            @lostpointercapture="endFrameResize"
+            @dblclick.prevent="resetFramePadding('link', frame.linkId)"
+            @keydown.left.prevent="nudgeFramePadding('link', frame.linkId, 'left')"
+            @keydown.right.prevent="nudgeFramePadding('link', frame.linkId, 'right')"
+            @keydown.up.prevent="nudgeFramePadding('link', frame.linkId, 'top')"
+            @keydown.down.prevent="nudgeFramePadding('link', frame.linkId, 'bottom')"
+          />
+        </div>
+      </div>
       <svg
         v-if="!hiddenSide"
         class="unified-connectors"
@@ -1163,10 +2023,33 @@ onBeforeUnmount(() => {
           :key="line.id"
           :d="line.d"
           :stroke="`var(--region-${line.tone})`"
-          :class="{ 'is-active': isLineActive(line) || hoveredRegionIds.has(line.regionId) }"
+          :class="{ 'is-active': isLineActive(line) }"
         />
       </svg>
     </div>
+    <Teleport to="body">
+      <div
+        v-if="hintPicker"
+        ref="hintPickerEl"
+        class="unified-hint-picker"
+        :style="hintPickerStyle"
+        role="group"
+        :aria-label="hintPicker.title"
+        @keydown.esc.stop.prevent="closeHintPicker(true)"
+      >
+        <p class="unified-hint-picker-title">{{ hintPicker.title }}</p>
+        <button
+          v-for="item in hintPicker.items"
+          :key="item.id"
+          type="button"
+          class="unified-hint-target"
+          @click="focusHintTarget(item)"
+        >
+          <span class="unified-hint-target-label">{{ item.label }}</span>
+          <span class="unified-hint-target-meta">{{ item.meta }}</span>
+        </button>
+      </div>
+    </Teleport>
   </div>
 </template>
 
@@ -1182,27 +2065,28 @@ onBeforeUnmount(() => {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
-  padding: 4px 8px;
-  min-height: 32px;
+  gap: 4px;
+  padding: 5px 12px;
+  min-height: 36px;
   border-bottom: 1px solid var(--line);
-  background: var(--canvas);
+  background: var(--app-bg);
   flex: 0 0 auto;
 }
 
 .unified-toolbar-label {
+  margin-right: 2px;
   color: var(--ink);
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 600;
-  letter-spacing: 0.4px;
+  letter-spacing: 0.02em;
 }
 
 .unified-toolbar-meta {
   min-width: 0;
   max-width: 260px;
   overflow: hidden;
-  color: #5f666f;
-  font-size: 11px;
+  color: var(--muted);
+  font-size: 11.5px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -1212,41 +2096,50 @@ onBeforeUnmount(() => {
 }
 
 .unified-tool-button {
-  height: 22px;
-  padding: 0 8px;
-  border: 1px solid var(--line-strong);
-  border-radius: 5px;
-  background: var(--canvas);
-  color: #5f666f;
-  font-size: 11px;
+  height: 24px;
+  padding: 0 9px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 11.5px;
   cursor: pointer;
+  transition: background-color var(--motion-hover, 160ms) var(--ease-out, ease), color var(--motion-hover, 160ms) var(--ease-out, ease);
 }
 
 .unified-tool-button:hover,
 .unified-tool-button:focus-visible {
-  border-color: var(--accent-line);
+  background: var(--shell-strong);
+  color: var(--ink);
+}
+
+.unified-tool-button[aria-pressed="true"] {
+  background: var(--accent-soft);
   color: var(--accent);
 }
 
 .unified-tool-help {
-  width: 22px;
+  width: 24px;
   padding: 0;
+  color: var(--faint);
   font-weight: 600;
 }
 
 .unified-view-switch {
   display: inline-flex;
-  height: 22px;
+  height: 24px;
   overflow: hidden;
-  border: 1px solid var(--line-strong);
-  border-radius: 5px;
-  background: var(--canvas);
+  padding: 2px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: var(--shell-strong);
 }
 
 .unified-view-switch button {
   min-width: 44px;
   padding: 0 9px;
   border: 0;
+  border-radius: 5px;
   background: transparent;
   color: var(--muted);
   font-size: 11px;
@@ -1254,18 +2147,19 @@ onBeforeUnmount(() => {
 }
 
 .unified-view-switch button + button {
-  border-left: 1px solid var(--line);
+  border-left: 0;
 }
 
 .unified-view-switch button:hover,
 .unified-view-switch button:focus-visible {
-  color: var(--accent);
+  color: var(--ink);
 }
 
 .unified-view-switch button[aria-pressed="true"] {
-  background: var(--accent-soft);
+  background: var(--canvas);
   color: var(--accent);
   font-weight: 600;
+  box-shadow: 0 1px 2px rgb(24 28 32 / 8%);
 }
 
 .unified-hint {
@@ -1324,6 +2218,14 @@ onBeforeUnmount(() => {
   z-index: 1;
 }
 
+/* At narrow split widths only the pane in use keeps its head actions; the
+   other pane keeps its path and the ⋯ menu that still owns every action. */
+.unified-workspace.is-compact-heads
+  .unified-pane:not(.is-active-pane)
+  :deep(.panel-head .panel-action:not(.panel-more)) {
+  display: none;
+}
+
 .follow-chip {
   position: absolute;
   top: 6px;
@@ -1360,9 +2262,20 @@ onBeforeUnmount(() => {
   position: relative;
   min-width: 24px;
   background: transparent;
-  border-left: 1px solid var(--line);
-  border-right: 1px solid var(--line);
+  border: 0;
   z-index: 3;
+}
+
+/* One 1px hairline between the panes; the 6px hot zone is invisible until use. */
+.unified-rail::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 1px;
+  margin-left: -0.5px;
+  background: var(--line);
 }
 
 .unified-divider {
@@ -1370,8 +2283,8 @@ onBeforeUnmount(() => {
   top: 0;
   bottom: 0;
   left: 50%;
-  width: 7px;
-  margin-left: -3.5px;
+  width: 6px;
+  margin-left: -3px;
   cursor: col-resize;
   touch-action: none;
   background: transparent;
@@ -1381,11 +2294,16 @@ onBeforeUnmount(() => {
 .unified-divider::after {
   content: "";
   position: absolute;
-  left: 3px;
-  top: 42%;
-  width: 1px;
-  height: 16%;
-  background: var(--line-strong);
+  left: 50%;
+  top: 50%;
+  width: 3px;
+  height: 26px;
+  margin: -13px 0 0 -1.5px;
+  border-radius: 2px;
+  background: transparent;
+  opacity: 0;
+  transition: opacity var(--motion-hover, 160ms) var(--ease-out, ease),
+    background-color var(--motion-hover, 160ms) var(--ease-out, ease);
 }
 
 .unified-divider:focus-visible,
@@ -1398,7 +2316,8 @@ onBeforeUnmount(() => {
 .unified-divider:hover::after,
 .unified-divider:focus-visible::after,
 .unified-panes.is-dragging .unified-divider::after {
-  background: var(--accent);
+  background: var(--line-strong);
+  opacity: 1;
 }
 
 .unified-collapsed {
@@ -1437,20 +2356,146 @@ onBeforeUnmount(() => {
 .unified-connectors {
   position: absolute;
   inset: 0;
-  z-index: 2;
+  z-index: 3;
   pointer-events: none;
   overflow: visible;
 }
 
+.unified-frames {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+}
+
+.region-frame {
+  position: absolute;
+  border: 1px solid color-mix(in srgb, var(--frame-tone) 35%, transparent);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--frame-tone) 7%, transparent);
+  pointer-events: none;
+  transition: background-color var(--motion-hover, 160ms) var(--ease-out, ease), border-color var(--motion-hover, 160ms) var(--ease-out, ease);
+}
+
+.region-frame.is-dashed {
+  border-style: dashed;
+}
+
+.region-frame.is-active {
+  border-color: color-mix(in srgb, var(--frame-tone) 80%, transparent);
+  background: color-mix(in srgb, var(--frame-tone) 9%, transparent);
+}
+
+.region-frame.is-clipped {
+  border-radius: 0;
+  border-left-color: transparent;
+  border-right-color: transparent;
+}
+
+/* A frame carries its name inside the top-left corner, on the quiet band the
+   top padding reserves, so labels never sit on a code line or a paragraph. */
+.region-frame-tab {
+  position: absolute;
+  left: 8px;
+  top: 4px;
+  z-index: 1;
+  max-width: calc(100% - 20px);
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: color-mix(in srgb, var(--frame-tone) 82%, var(--ink));
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  pointer-events: auto;
+  box-shadow: none;
+  transition: opacity var(--motion-hover, 160ms) var(--ease-out, ease);
+}
+
+/* A name whose band is occupied by another frame's content stays quiet. */
+.region-frame.is-label-muted .region-frame-tab {
+  opacity: 0;
+}
+
+.region-frame.is-label-muted .region-frame-tab:hover,
+.region-frame.is-label-muted .region-frame-tab:focus-visible,
+.region-frame.is-label-muted.is-active .region-frame-tab {
+  opacity: 1;
+}
+
+.region-frame-tab:hover,
+.region-frame-tab:focus-visible {
+  color: var(--frame-tone);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.region-frame-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.region-frame-range {
+  flex: none;
+  color: var(--ink-2, var(--muted));
+  font: 11px var(--mono);
+  font-weight: 400;
+}
+
+.region-frame-handle {
+  position: absolute;
+  width: 6px;
+  height: 6px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--frame-tone);
+  opacity: 0;
+  pointer-events: none;
+  z-index: 1;
+  transition: opacity var(--motion-hover, 160ms) var(--ease-out, ease);
+}
+
+.region-frame.is-active .region-frame-handle,
+.region-frame:hover .region-frame-handle {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.region-frame-handle.is-nw { left: -3px; top: -3px; cursor: nwse-resize; }
+.region-frame-handle.is-ne { right: -3px; top: -3px; cursor: nesw-resize; }
+.region-frame-handle.is-sw { left: -3px; bottom: -3px; cursor: nesw-resize; }
+.region-frame-handle.is-se { right: -3px; bottom: -3px; cursor: nwse-resize; }
+
+.region-frame-handle:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+  opacity: 1;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .region-frame {
+    transition: none;
+  }
+}
+
 .unified-connectors path {
   fill: none;
-  stroke-width: 1.25;
-  opacity: 0.42;
+  stroke-width: 1.5;
+  opacity: 0.35;
   vector-effect: non-scaling-stroke;
 }
 
 .unified-connectors path.is-active {
-  stroke-width: 2;
+  stroke-width: 1.5;
   opacity: 1;
 }
 
@@ -1494,6 +2539,17 @@ onBeforeUnmount(() => {
   color: var(--accent);
 }
 
+.unified-edge-hint.has-count {
+  width: auto;
+  min-width: 20px;
+  gap: 3px;
+  padding: 0 5px;
+}
+
+.unified-edge-hint.has-count .unified-edge-dot {
+  position: static;
+}
+
 .unified-edge-dot {
   position: absolute;
   right: 2px;
@@ -1503,9 +2559,68 @@ onBeforeUnmount(() => {
   border-radius: 50%;
 }
 
+.unified-edge-dot.is-mixed {
+  background: var(--line-strong);
+}
+
+.unified-edge-count {
+  color: var(--muted);
+  font: 11px/1 var(--sans);
+  font-variant-numeric: tabular-nums;
+}
+
+.unified-hint-picker {
+  position: fixed;
+  z-index: 80;
+  display: grid;
+  gap: 2px;
+  max-height: min(340px, 60vh);
+  overflow: auto;
+  padding: 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+  background: var(--canvas);
+  box-shadow: var(--shadow-popover, 0 16px 40px rgb(20 32 38 / 16%));
+}
+
+.unified-hint-picker-title {
+  margin: 0 0 4px;
+  padding: 0 4px;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.unified-hint-target {
+  display: grid;
+  gap: 1px;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+}
+
+.unified-hint-target:hover,
+.unified-hint-target:focus-visible {
+  background: var(--accent-soft);
+}
+
+.unified-hint-target-label {
+  color: var(--body);
+  font-size: 12px;
+  font-weight: 550;
+}
+
+.unified-hint-target-meta {
+  color: var(--muted);
+  font-size: 11px;
+}
+
 @media (prefers-reduced-motion: no-preference) {
   .unified-connectors path {
-    transition: opacity 120ms ease, stroke-width 120ms ease;
+    transition: opacity var(--motion-hover, 160ms) var(--ease-out, ease), stroke-width var(--motion-hover, 160ms) var(--ease-out, ease);
   }
 }
 </style>

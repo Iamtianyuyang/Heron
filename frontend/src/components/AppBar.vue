@@ -8,7 +8,6 @@ import {
   ref,
   watch,
 } from "vue";
-import logo from "../../../assets/brand/icons/logo-128.png";
 import { NavigationKey } from "../composables/useNavigation";
 import { WorkspaceKey } from "../composables/useWorkspace";
 import PrimaryNav from "./PrimaryNav.vue";
@@ -221,7 +220,11 @@ function closeProject() {
   <header class="app-bar">
     <div class="app-bar-left">
       <div class="brand-lockup">
-        <img class="brand-logo" :src="logo" alt="" />
+        <svg class="brand-mark" viewBox="0 0 20 20" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M3.8 16.5V8.2A4.2 4.2 0 0 1 8 4h8.2" />
+          <path d="M8 16.5v-4.2M12.2 16.5V8" />
+          <circle cx="16.2" cy="4" r="1.3" fill="currentColor" stroke="none" />
+        </svg>
         <span class="brand-name">Heron</span>
       </div>
       <span class="app-bar-divider" aria-hidden="true" />
@@ -345,14 +348,6 @@ function closeProject() {
 
     <div class="app-bar-right">
       <template v-if="state.project">
-        <span class="git-state" :class="{ 'is-empty': !state.project.branch && !state.project.revision }" :title="state.project.branch ? '工作树状态' : 'project.yaml 所在文件夹不是独立的 Git 仓库'">
-          <template v-if="state.project.branch || state.project.revision">
-            {{ state.project.branch ?? "detached" }}
-            <span v-if="state.project.revision" class="git-rev">{{ state.project.revision }}</span>
-            <span v-if="state.project.dirty" class="dirty-dot" aria-label="有未提交修改" />
-          </template>
-          <template v-else>未初始化项目仓库</template>
-        </span>
         <button
           class="icon-button has-label"
           type="button"
@@ -388,7 +383,7 @@ function closeProject() {
           </svg>
         </button>
       </template>
-      <button v-else class="primary-button" type="button" :disabled="state.busy" @click="openProject">
+      <button v-if="!state.project" class="primary-button" type="button" :disabled="state.busy" @click="openProject">
         打开项目
       </button>
     </div>

@@ -8,11 +8,12 @@ import {
 } from "../lib/editorSession";
 import type { CodeAnchor, CodeSelection } from "../lib/types";
 import type { LineAnchor } from "../lib/connectorGeometry";
+import type { CodeRangeAnchor } from "../lib/regionFrames";
 import {
   hasHorizontalOverflow as contentOverflows,
   horizontalScrollbarGeometry,
 } from "../lib/editorLayout";
-import { monaco } from "../lib/monaco";
+import { monaco, MONACO_THEME } from "../lib/monaco";
 
 export interface CodeMark {
   id: string;
@@ -350,7 +351,7 @@ function createEditor() {
   currentPath = props.path;
   editor = monaco.editor.create(host.value, {
     model: initial,
-    theme: "heron-light",
+    theme: MONACO_THEME,
     readOnly: true,
     domReadOnly: true,
     ariaLabel: `只读代码：${props.path}`,
@@ -370,9 +371,9 @@ function createEditor() {
     smoothScrolling: false,
     contextmenu: true,
     fontFamily:
-      '"JetBrains Mono", Consolas, "SFMono-Regular", "Cascadia Mono", "Courier New", monospace',
-    fontSize: 13,
-    lineHeight: 22,
+      '"Heron Mono", "JetBrains Mono", Consolas, "Cascadia Mono", monospace',
+    fontSize: 12.5,
+    lineHeight: 21,
     padding: { top: 10, bottom: 24 },
     scrollbar: {
       verticalScrollbarSize: 10,
@@ -518,6 +519,36 @@ function getLineAnchor(line: number): LineAnchor | null {
   };
 }
 
+/**
+ * Measured start and end lines for a linked range. The editor node supplies
+ * the viewport bounds so a frame overlay can clip the range like the panes do.
+ */
+function getRangeAnchor(start: number, end: number): CodeRangeAnchor | null {
+  if (!editor) {
+    return null;
+  }
+  const node = editor.getDomNode();
+  const startLine = getLineAnchor(start);
+  const endLine = getLineAnchor(end);
+  if (!node || !startLine || !endLine) {
+    return null;
+  }
+  const rect = node.getBoundingClientRect();
+  return {
+    start: startLine,
+    end: endLine,
+    contentLeft: rect.left + editor.getLayoutInfo().contentLeft,
+    editor: {
+      left: rect.left,
+      top: rect.top,
+      right: rect.right,
+      bottom: rect.bottom,
+      width: rect.width,
+      height: rect.height,
+    },
+  };
+}
+
 function saveCurrentView() {
   saveViewState(currentPath);
 }
@@ -589,7 +620,12 @@ onBeforeUnmount(() => {
   destroyEditor();
 });
 
-defineExpose({ relayout, getLineAnchor, primarySelection: () => editor?.getSelection() ? selectionOf(editor.getSelection()!) : null });
+defineExpose({
+  relayout,
+  getLineAnchor,
+  getRangeAnchor,
+  primarySelection: () => editor?.getSelection() ? selectionOf(editor.getSelection()!) : null,
+});
 </script>
 
 <template>
@@ -641,7 +677,7 @@ defineExpose({ relayout, getLineAnchor, primarySelection: () => editor?.getSelec
 
 .code-hscroll {
   flex: none;
-  height: 12px;
+  height: 11px;
   display: flex;
   align-items: center;
   padding: 0 10px 0 31px;
@@ -659,9 +695,9 @@ defineExpose({ relayout, getLineAnchor, primarySelection: () => editor?.getSelec
 .code-hscroll-track {
   position: relative;
   width: 100%;
-  height: 10px;
+  height: 8px;
   overflow: hidden;
-  border-radius: 5px;
+  border-radius: 4px;
   background: var(--shell);
 }
 
@@ -669,8 +705,8 @@ defineExpose({ relayout, getLineAnchor, primarySelection: () => editor?.getSelec
   position: absolute;
   top: 0;
   left: 0;
-  height: 10px;
-  border-radius: 5px;
+  height: 8px;
+  border-radius: 4px;
   background: var(--code-scroll-thumb);
 }
 

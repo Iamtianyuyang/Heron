@@ -371,7 +371,7 @@ watch(
 <style scoped>
 .agent-head {
   flex: none;
-  height: 32px;
+  height: 34px;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -525,9 +525,9 @@ watch(
 }
 
 .agent-empty h2 {
-  margin: 0 0 6px;
+  margin: 0 0 7px;
   color: var(--ink);
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 650;
 }
 
@@ -535,8 +535,8 @@ watch(
   max-width: 280px;
   margin: 0;
   color: var(--muted);
-  font-size: 11px;
-  line-height: 1.6;
+  font-size: 12.5px;
+  line-height: 1.65;
 }
 
 .agent-empty-action {
@@ -552,16 +552,16 @@ watch(
 
 .suggestion {
   width: 100%;
-  padding: 8px 12px;
+  padding: 9px 12px;
   border: 1px solid var(--line);
   border-radius: 8px;
   background: var(--canvas);
   color: var(--body);
-  font-size: 11px;
+  font-size: 12px;
   text-align: left;
   transition:
-    border-color 120ms ease-out,
-    background-color 120ms ease-out;
+    border-color var(--motion-hover, 160ms) var(--ease-out, ease),
+    background-color var(--motion-hover, 160ms) var(--ease-out, ease);
 }
 
 .suggestion:hover {

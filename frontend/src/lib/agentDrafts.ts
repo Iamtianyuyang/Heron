@@ -188,26 +188,72 @@ function quoteBlock(text: string): string {
   return `"""\n${text.trim().slice(0, MAX_QUOTE)}\n"""`;
 }
 
+/** One AI action from the code selection menu. */
+export type CodeAiIntent =
+  | "explain"
+  | "formula"
+  | "algorithm"
+  | "complexity"
+  | "consistency";
+
+/** One AI action from the theory selection menu. */
+export type TheoryAiIntent =
+  | "explain"
+  | "derive"
+  | "symbols"
+  | "pseudocode"
+  | "compare";
+
+const CODE_INTENT_TASKS: Record<CodeAiIntent, string> = {
+  explain:
+    "按“含义、输入输出、关键步骤”解释这段代码；先说明现有信息能否验证，不确定就明确写不确定。",
+  formula:
+    "从这段代码还原对应的数学公式或更新式，逐个解释符号；代码不足以确定公式时明确写不确定，不要编造。",
+  algorithm:
+    "分析这段代码的算法流程：步骤、分支、循环和数据流，并指出与已关联理论的对应关系。",
+  complexity:
+    "分析这段代码的时间与空间复杂度，说明依据的循环、递归或数据结构；无法确定时给出条件与不确定说明。",
+  consistency:
+    "检查已关联理论与实现是否一致：逐条列出证据、差异或无法验证之处，不要默认二者一致。",
+};
+
+const THEORY_INTENT_TASKS: Record<TheoryAiIntent, string> = {
+  explain:
+    "用简洁的中文解释这段原理在说什么，点出关键假设、符号或公式的含义。",
+  derive:
+    "推导这段原理中的公式：列出用到的假设、每一步变换和结论；原文没有写出的步骤要标明是推导补充。",
+  symbols:
+    "逐个解释这段原理的符号与变量：名称、含义、取值范围或单位；原文没有定义的符号要明确写“原文未定义”。",
+  pseudocode:
+    "把这段原理整理成编号伪代码，每一步注明对应的原文；伪代码是理解辅助，不要声称它是项目中的既有实现。",
+  compare:
+    "逐条对照这段原理与已关联的代码实现：只依据实际读到的项目文件，分别列出可验证的证据、差异和无法验证之处。",
+};
+
 export function buildCodeExplainRequest(input: {
   path: string;
   start: number;
   end: number;
   text: string;
   links: Array<{ path: string; quote: string; label: string }>;
+  intent?: CodeAiIntent;
 }): string {
+  const intent = input.intent ?? "explain";
   const links = input.links.length
     ? input.links.map(link => `- ${link.label || "未命名理论"}（${link.path}）\n${quoteBlock(link.quote)}`).join("\n")
     : "暂无已关联理论；请先明确说明需要检索候选，不要将未验证的概念当成既有对应关系。";
-  return `请对照解释下面代码选区与已关联理论，按“含义、映射、差异或限制”输出简洁说明；先说明现有信息能否验证，不确定就明确写不确定。不要修改代码，也不要把对照描述当成实验结论。\n代码：${input.path} L${input.start}–L${input.end}\n${quoteBlock(input.text)}\n关联理论：\n${links}`;
+  return `${CODE_INTENT_TASKS[intent]}\n不要修改代码，也不要把分析或对照描述当成实验结论；不要创建或修改关联。\n代码：${input.path} L${input.start}–L${input.end}\n${quoteBlock(input.text)}\n关联理论：\n${links}`;
 }
 
 export function buildExplainRequest(input: {
   theoryPath: string;
   quote: string;
   links?: { path: string; start: number; end: number; role: string }[];
+  intent?: TheoryAiIntent;
 }): string {
   const quote = input.quote.trim().slice(0, MAX_QUOTE);
   const links = input.links ?? [];
+  const intent = input.intent ?? "explain";
   const lines = [
     "你在协助用户理解论文中的一段原理。",
     `理论文档：${input.theoryPath}`,
@@ -217,7 +263,7 @@ export function buildExplainRequest(input: {
     `"""`,
     "",
     "任务：",
-    "1. 用简洁的中文解释这段原理在说什么，点出关键假设、符号或公式的含义。",
+    `1. ${THEORY_INTENT_TASKS[intent]}`,
   ];
   if (links.length) {
     lines.push(
@@ -231,7 +277,12 @@ export function buildExplainRequest(input: {
   }
   lines.push(
     "3. 不确定的地方直接说明不确定，不要编造文件或行号。",
-    "4. 直接用中文回答，不需要输出 JSON。",
+    intent === "pseudocode"
+      ? "4. 不要修改代码，也不要把伪代码当成既有实现。"
+      : intent === "compare"
+        ? "4. 不要修改代码，也不要创建或修改关联；把证据、差异和无法验证之处分开写。"
+        : "4. 分析只用于理解，不要修改代码，也不要创建或修改关联。",
+    "5. 直接用中文回答，不需要输出 JSON。",
   );
   return lines.join("\n");
 }

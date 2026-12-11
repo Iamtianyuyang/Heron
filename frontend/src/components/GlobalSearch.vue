@@ -217,6 +217,9 @@ function openPath(path: string) {
 }
 
 function onKeydown(event: KeyboardEvent) {
+  if (event.isComposing || event.keyCode === 229) {
+    return;
+  }
   if (event.key === "Escape") {
     event.preventDefault();
     close();

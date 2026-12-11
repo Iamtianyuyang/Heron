@@ -2,9 +2,10 @@
 
 > Status: schema, project storage, quote resolution, manual region/link creation,
 > region strip, code-chip navigation, manual review of stale associations,
-> whole-formula highlighting, text-PDF reading with selection anchors, and the
-> split layout with theory-to-code connector lines and bidirectional selection
-> menus are implemented (2026-12-01). Code symbol resolution is still planned.
+> whole-formula highlighting, text-PDF reading with selection anchors, the
+> split layout with theory-to-code connector lines, and grouped bidirectional
+> selection menus with AI intent and partition-scope submenus are implemented
+> (2026-12-10). Code symbol resolution is still planned.
 
 ## Responsibilities
 
@@ -176,8 +177,9 @@ rendered DOM, so the same logic covers Markdown and PDF pages.
 ## Split layout and connector lines
 
 The unified workspace (`UnifiedWorkspace.vue`) is one grid:
-`theory | 24px connector rail | code`. Each pane keeps its own scroll view, the
-7px splitter sits centered in the rail, and dragging it uses pointer capture.
+`theory | 24px connector rail | code`. Each pane keeps its own scroll view; the
+split is one 1px hairline in the rail with a 6px drag hot zone. A 3×26px grip
+appears only on hover, focus, or drag, and dragging uses pointer capture.
 Releasing below 10% or above 90% collapses that side into a 32px labelled strip;
 the strip button and the toolbar (`收起/展开理论`, `收起/展开代码`) restore it.
 Arrow keys resize by three points, Home/End/Enter collapse, and double-click
@@ -198,9 +200,15 @@ visible and the reading area falls back to one pane until the split fits again,
 the Agent closes, or navigation is explicitly closed. A sash drag preserves
 the pin; closing through the toggle or a dockview tab clears it, and each
 project stores its own pin so switching projects cannot inherit a stale one.
-The toggle reports the true state through `aria-pressed` and `aria-expanded`. Below 896px of available centre width, the workspace shows one pane with an
-accessible **理论 / 代码** switch, and it moves focus to
-that switch if the splitter was focused. Opening a code link or a region from the
+The toggle reports the true state through `aria-pressed` and `aria-expanded`.
+Below 896px of available centre width, the workspace shows one pane with an
+accessible **理论 / 代码** switch, and it moves focus to that switch if the
+splitter was focused. At 960 the navigation column yields instead, both panes
+stay visible, and the split keeps 392px for theory, 480px for code, and the
+24px rail. Between 896px and 1180px of centre width only the active pane (the
+last one to receive a pointer or focus event) keeps its full head actions; every
+other head keeps its path and a `···` menu that still owns the same actions.
+Opening a code link or a region from the
 visible pane selects the other pane in fallback without changing the saved work
 mode; the switch remains the explicit control. The hidden pane stays mounted, so
 its file selection and scroll survive switching, resize, and reload. Manual
@@ -233,15 +241,57 @@ aggregated file hint instead of a fake line.
 A line renders only when both endpoints are inside their scroll viewports.
 Otherwise a round edge hint sits at the top or bottom of the rail, with an
 up/down chevron and the region tone; its title and accessible name name the
-region, direction, and code target. Clicking a theory hint dispatches
-`heron-focus-region`; clicking a code hint selects the file and reveals the
-line. The overlay SVG is `aria-hidden` and `pointer-events: none`, and no
-decorations are added to Monaco or the theory document. Lines refresh on either
-pane's scroll, window resize, splitter drag, collapse or restore, document or
-tab switches, link changes, and theory mark mutations, coalesced in one
-`requestAnimationFrame`. Hovering a region mark or placing the cursor inside a
-linked range strengthens that region's lines. Hover follows the mark's current
-owners without pointer movement and ends when the mark leaves the theory pane.
+region, direction, and code target. Hints aggregate by direction and keep every
+source ID. Their marker uses the region tone only when the group has one tone;
+mixed groups use a neutral dot plus a compact count, with the derived tone set
+sorted so input order cannot change the result. A single target is located
+directly. Several targets open a small picker listing every region or link with
+its document or line; Enter activates, Escape closes, and a pointer press
+outside or a resize dismisses it. Scrolling or a registry change that alters the
+group closes the picker so no stale target stays reachable. The same rules cover
+the other-file hint, whose picker lists each external link. Clicking a theory
+target dispatches `heron-focus-region`; clicking a code target selects the file
+and reveals the line. The overlay SVG is `aria-hidden` and `pointer-events: none`,
+and no decorations are added to Monaco or the theory document. Lines refresh on
+either pane's scroll, window resize, splitter drag, collapse or restore,
+document or tab switches, link changes, and theory mark mutations, coalesced in
+one `requestAnimationFrame`. Hovering a region mark or placing the cursor inside
+a linked range strengthens that region's lines. Hover follows the mark's current
+owners without pointer movement and ends when the mark leaves the theory pane;
+frame handles and tabs are overlay controls, so entering one keeps the pair
+hovered until the pointer reaches the rail or the other pane.
+
+## Region frames
+
+The `区域框` toolbar toggle draws frames around the current theory regions and
+their linked code ranges. Frames are view state, not registry data: enabling the
+toggle, resizing, or resetting a frame never rewrites `theory/links.yaml`, whose
+schema stays 3, so older registries need no migration. A frame uses a 7% fill of
+its region tone, a one-pixel border at 35% of the tone, and a 10px radius.
+Frames reserve an 18px top band for a label inside the top-left corner: the
+region or file name at 11.5px in the pair's tone, followed on code frames by a
+mono `L105–L123` in secondary gray. There is no white pill and no dot, and the
+label never covers a code line, a paragraph, or a scrollbar. When another
+frame's content already occupies the band, the name stays quiet until the pair
+is hovered or focused, so two names never stack on the same line. Four corner
+handles appear on hover. Hovering a frame, a
+handle, a tab, or the region's text mark activates the whole pair: the theory and
+code frames plus the shared connector strengthen together (the fill deepens to
+9% and the border reaches 80%), which keeps several pairs
+distinguishable by the same tone language. The overlay ignores pointer
+events except on its tabs and handles, and connector lines are drawn above the
+tint but below the frame controls so text and code stay readable.
+
+Dragging a corner handle resizes with pointer capture; arrow keys nudge the
+focused side by 4px, and a double-click restores the default padding. Padding is
+stored per project under the `heron.region-frames:<root>` local-storage key and
+restored after a reload or restart. Frames derive from the union of the region's
+DOM fragments and, on the code side, from Monaco's scrolled line geometry, so
+they follow scrolling, wrapping, and splitter changes. A clipped frame keeps its
+handles reachable at the pane edge. Links whose snippet no longer resolves stay
+reviewable as a dashed theory outline without a code frame or connector, matching
+the stale-link rules above; muted links and formats that cannot be measured draw
+no frame. Collapsing a pane hides its frames until the pane returns.
 
 Only the current theory document and current code file participate; muted links
 and links whose snippet no longer resolves are excluded. With both side panels
@@ -292,40 +342,53 @@ code chips changed from 7 to 8 段关联 while the footer showed 1 处代码 und
 Enter selected 前向加噪与终点近似 with the same persisted link and notice.
 
 Right-clicking a selection in a Markdown or PDF text layer opens a shared
-context menu with 复制, 建区域, and 关联代码. The selected range stays active
-while the menu has focus. 建区域 reuses the inline region card and its prefilled
-quote; 关联代码 reuses the code-first region picker and is disabled with an
-explanation until code is selected. Right-clicking an association row in the
-overview review tab or the document review drawer offers 打开代码, 打开复核,
-忽略/恢复提醒, and 删除. Delete writes nothing on the first choice: it sets the
-existing pending-delete state, and only the subsequent 确认删除 removes the link.
+context menu grouped by purpose. Copy actions come first: 复制选区, plus
+复制 LaTeX only when the whole selection belongs to one rendered inline or
+display formula and KaTeX retains its original TeX annotation; partial formulas
+and ordinary prose never produce guessed source. The association group offers
+创建理论区域, 关联代码, and 查找对应实现. A selection inside a saved region adds
+编辑区域 and 拆分区域; when the region has links it adds 定位关联代码 (opens the
+linked code at its resolved line), 编辑关联 (reuses the review drawer; several
+links read 管理 N 条关联), and 解除关联 (direct with one link, a per-link submenu
+labeled with the code path and line range when several, and 确认解除关联 when the
+link is already pending deletion). The AI group holds an AI 解读 submenu
+(解释理论, 推导公式, 解释符号与变量, 生成伪代码, 对照代码实现) and 发送至 Agent,
+which only fills the prompt and explicitly leaves it unsent. 添加笔记 opens the
+region card with its summary prefilled and is disabled with a named reason
+when the selection has no region. The selected range stays active while the menu
+has focus. 创建理论区域 reuses the inline region card and its prefilled quote;
+关联代码 reuses the code-first region picker and is disabled with an explanation
+until code is selected. Right-clicking an association row in the overview review
+tab or the document review drawer offers 打开代码, 打开复核, 忽略/恢复提醒, and
+删除. Delete writes nothing on the first choice: it sets the existing
+pending-delete state, and only the subsequent 确认删除 removes the link.
 Shift+F10 and the Menu key open the same menus for a focused row or selection;
 Escape, arrows, viewport clamping, and focus restoration come from the shared
 [ContextMenu](../../frontend/src/components/ContextMenu.vue).
 
-The theory selection menu also exposes 复制公式 LaTeX only when the whole
-selection belongs to one rendered inline or display formula and KaTeX retains
-its original TeX annotation. Partial formulas and ordinary prose never produce
-guessed source. A selection inside a saved region adds 打开关联代码 and
-编辑关联; 打开关联代码 opens the linked code at its resolved line, while
-编辑关联 reuses the review drawer. The theory action is labeled
-AI 解读与代码对照: it sends the selected quote and existing code context, while
-发送至 Agent only fills the prompt and explicitly leaves it unsent. An
-unconfigured session opens settings instead of sending, a running session is
-not interrupted, and failures remain visible. Creating a link from the theory
-menu freezes the code selection, project root, and registry generation before
-opening the region picker; changing any of them before confirmation leaves the
-registry untouched and reports that nothing was saved.
+An AI intent sends the selected quote and the existing code context with a
+task-specific instruction (explain, derive, symbols, pseudocode, or compare);
+the reply stays read-only, never creates or edits associations, and must mark
+uncertainty. An unconfigured session opens settings instead of sending, a
+running session is not interrupted, and failures remain visible. Creating a
+link from the theory menu freezes the code selection, project root, and registry
+generation before opening the region picker; changing any of them before
+confirmation leaves the registry untouched and reports that nothing was saved.
 
 The read-only code editor keeps Monaco's native menu for an empty selection and
 intercepts only a non-empty right-click, Shift+F10, or the ContextMenu key for
 the shared keyboard [ContextMenu](../../frontend/src/components/ContextMenu.vue).
 The code selection menu copies code alone or code with its project-relative
-path and line range, locates an intersecting resolved theory link, and edits
-or deletes it after confirmation. Cancelling edit/delete writes nothing.
-关联理论 / 检索候选 can link a manually chosen saved region, preserve the code
-selection while the user creates a new theory region, or offer local candidates.
-The code-side AI action is labeled AI 解读与理论对照.
+path and line range; locates an intersecting resolved theory link
+(定位对应理论); edits it (编辑关联); or deletes it after confirmation
+(解除关联). Cancelling edit/delete writes nothing. 关联理论 / 检索候选 links a
+manually chosen saved region, preserves the code selection while the user
+creates a new theory region, or offers local candidates. Its AI 解读 submenu
+offers 解释代码, 还原数学公式, 分析算法流程, 时间与空间复杂度, and
+检查理论与实现是否一致; each sends the selected code plus linked theory context
+under the same read-only rules, and 发送至 Agent fills the prompt without
+sending it. 添加笔记 opens the intersecting link's editor with its note
+prefilled and is disabled with a named reason when the selection has no link.
 [CodeContextMenu.vue](../../frontend/src/components/CodeContextMenu.vue) sends
 registry changes to [TheoryPanel.vue](../../frontend/src/panels/TheoryPanel.vue)
 through the typed `heron:theory-registry-save` request, so code-side changes
@@ -362,6 +425,17 @@ the link if either changed.
 Monaco retains its generation-guarded 复制代码位置 keyboard action and Ctrl+C.
 The original editor integration is in [SourceEditor.vue](../../frontend/src/components/SourceEditor.vue)
 and [SourcePanel.vue](../../frontend/src/panels/SourcePanel.vue).
+
+Both selection menus support one level of nested actions. A row with children
+shows a chevron and reports `aria-haspopup="menu"` plus its expanded state. Its
+submenu renders as a sibling fixed-position menu teleported to the document
+body, so the root menu's own scroll area cannot clip it; it opens to the right,
+flips left at the viewport edge, and keeps 8px margins. Hover opens after 120ms
+and leaves a 180ms grace period, while ArrowRight, Enter, or Space opens it and
+ArrowLeft, Escape, or Tab returns to the parent row. Arrow keys, Home, End,
+Enter, and Space traverse items; disabled rows expose their reason through
+`aria-describedby`. The root menu keeps its single 322px column and item styling,
+so a submenu reads as the same surface, not a second dialog.
 
 ## Merging regions
 
@@ -953,11 +1027,17 @@ document is an explicit option.
 
 - **Partition** (`AI 分区` in the document header) sends the document's rendered
   text, not the Markdown source, because anchors resolve against rendered text.
-  A selection of at least 200 characters scopes the request to that passage
-  (`partitionSource`); a shorter selection does not silently widen to the whole
-  document. It shows a notice asking the user to enlarge the selection, or to
-  clear it and ask again for explicit whole-document partitioning. With no
-  selection the scope is the whole document. The request supplies at most
+  It opens a scope submenu: 整篇文档 ignores any selection, while 仅当前选段
+  scopes the request to the selection even below the auto minimum and is
+  disabled with the real character count when the selection is shorter than
+  `PARTITION_SELECTION_MIN` (200) or empty. The chosen scope is carried into the
+  notice and the captured draft boundaries. The implicit auto path
+  (`partitionSource`, modes `auto`, `document`, and `selection`) treats a
+  selection of at least 200 characters as the passage scope and does not
+  silently widen a shorter selection: it shows a notice asking the user to
+  enlarge the selection, or to clear it and ask again for explicit
+  whole-document partitioning. With no selection the scope is the whole
+  document. The request supplies at most
   `MAX_PARTITION_DOCUMENT` (60000) characters, the prompt states when the text
   was truncated, and the draft footer names the accepted scope (`整篇文档`,
   `仅当前选段`, or `仅文档前 N 字符`). Structurally valid drafts remain

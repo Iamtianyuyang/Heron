@@ -136,18 +136,35 @@ if (scenario === "close-active-run") {
     appendFileSync(theory, "\n\n[external-audit](http://127.0.0.1:8765/clicked)\n");
   }
 }
+const recents = [
+  {
+    root: project,
+    name: {
+      "close-active-run": "Close active run (E2E)",
+      issue14: "Shared formula (E2E)",
+    }[scenario] ?? "DDPM 2D (E2E)",
+  },
+];
+if (process.env.HERON_SEED_UI_V2 === "1") {
+  // The start screen is judged on a believable recent-project list, so the
+  // visual-review scenario gets three extra real project folders.
+  for (const [folder, name] of [
+    ["flow-matching", "Flow Matching 实验"],
+    ["tokenizer-study", "Tokenizer 研究"],
+    ["diffusion-notes", "扩散模型论文笔记"],
+  ]) {
+    const root = path.join(run, "ui-v2-projects", folder);
+    mkdirSync(path.join(root, "code"), { recursive: true });
+    mkdirSync(path.join(root, "theory"), { recursive: true });
+    writeFileSync(path.join(root, "project.yaml"), `schema_version: "0.1"\nname: ${name}\n`);
+    writeFileSync(path.join(root, "code", "main.py"), "VALUE = 1\n");
+    writeFileSync(path.join(root, "theory", "notes.md"), `# ${name}\n`);
+    recents.push({ root, name });
+  }
+}
+writeFileSync(path.join(run, "ui-v2-roots.json"), JSON.stringify(recents));
 mkdirSync(data);
-const config = {
-  recent_projects: [
-    {
-      root: project,
-      name: {
-        "close-active-run": "Close active run (E2E)",
-        issue14: "Shared formula (E2E)",
-      }[scenario] ?? "DDPM 2D (E2E)",
-    },
-  ],
-};
+const config = { recent_projects: recents };
 if (scenario === "close-active-run" && process.env.HERON_PYTHON) {
   config.python = process.env.HERON_PYTHON;
 }

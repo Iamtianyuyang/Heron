@@ -19,7 +19,7 @@ const fake = vi.hoisted(() => {
   };
   return { editor, getAction: () => action, setModel: (value: typeof model) => { model = value; } };
 });
-vi.mock("../../lib/monaco", () => ({ monaco: {
+vi.mock("../../lib/monaco", () => ({ MONACO_THEME: "heron-workbench", monaco: {
   Range: class {},
   editor: {
     createModel: (content: string) => ({ getValue: () => content, setValue: (value: string) => { content = value; }, getValueInRange: () => "", dispose() {} }),

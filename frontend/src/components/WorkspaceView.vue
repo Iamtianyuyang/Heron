@@ -64,7 +64,7 @@ function rememberVisibleWidths() {
   const left = navigationGroup()?.api;
   const leftWidth = left?.isVisible ? left.width : 0;
   const agentWidth = dockApi.getPanel("agent")?.api.width;
-  if (window.innerWidth >= 1200 && leftWidth) sideWidths.left = leftWidth;
+  if (window.innerWidth >= 1280 && leftWidth) sideWidths.left = leftWidth;
   const navigationHidden = autoClosed.left && left && !left.isVisible;
   if (window.innerWidth >= 1000 && agentWidth && !navigationHidden) sideWidths.agent = agentWidth;
 }
@@ -283,7 +283,7 @@ function reconcileReadingNavigation() {
       return;
     }
   }
-  if (viewportWidth.value < 1200) return;
+  if (viewportWidth.value < 1280) return;
   const width = center.api.width;
   const agentWidth = agent?.api.width;
 
@@ -321,8 +321,8 @@ function applyResponsive(previousWidth?: number) {
   if (pinnedBesideAgent) {
     navigationPinned = false;
   }
-  if (width < 1200 && !navigationPinned &&
-    (previousWidth === undefined || previousWidth >= 1200 || pinnedBesideAgent)) {
+  if (width < 1280 && !navigationPinned &&
+    (previousWidth === undefined || previousWidth >= 1280 || pinnedBesideAgent)) {
     if (navigationGroup()?.api.isVisible) {
       closeLeft();
       autoClosed.left = true;
