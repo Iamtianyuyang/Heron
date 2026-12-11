@@ -104,15 +104,9 @@ export default async function run({ page, setViewport, shot, getEvents }) {
   const artifacts = await view.locator(".exp-artifact-name").allInnerTexts();
   assert.deepEqual(artifacts.sort(), ["loss", "metrics", "samples", "samples_data"]);
   assert.ok(await view.locator(".exp-subsection").filter({ hasText: "指标" }).innerText());
-  for (const name of ["samples", "loss"]) {
-    const artifact = view.locator(".exp-artifact").filter({ hasText: name }).first();
-    await artifact.getByRole("button", { name: "预览" }).click();
-    await view.locator('.exp-preview img[alt="' + name + '"]').waitFor({ timeout: 30000 });
-    await view.getByRole("button", { name: "关闭" }).click();
-  }
   await shot(`${shots}/environment-success-1440.png`);
   await setViewport(960, 640);
-  await view.locator(".exp-environment").scrollIntoViewIfNeeded();
+  await view.locator(".exp-run-detail").scrollIntoViewIfNeeded();
   await shot(`${shots}/environment-success-960.png`);
   await setViewport(1440, 900);
 

@@ -17,6 +17,8 @@ pub use windows::job;
 
 const CLEANUP_TIMEOUT: Duration = Duration::from_secs(5);
 const POLL_INTERVAL: Duration = Duration::from_millis(20);
+#[cfg(test)]
+static TEST_ATTACH_DELAY_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// A process tree that can be terminated as one unit.
 ///
@@ -130,6 +132,10 @@ impl ContainedChild {
         let pid = child.id();
         let (sender, receiver) = mpsc::channel();
         std::thread::spawn(move || {
+            #[cfg(test)]
+            std::thread::sleep(Duration::from_millis(
+                TEST_ATTACH_DELAY_MS.load(std::sync::atomic::Ordering::Relaxed),
+            ));
             let _ = sender.send(Containment::attach(pid));
         });
         let remaining = deadline.saturating_duration_since(Instant::now());
@@ -423,7 +429,7 @@ pub fn classify_cleanup(
 
 #[cfg(test)]
 mod tests {
-    use super::{classify_cleanup, wait_with_timeout};
+    use super::{classify_cleanup, wait_with_timeout, TEST_ATTACH_DELAY_MS};
     use std::process::{Command, Stdio};
     use std::time::{Duration, Instant};
 
@@ -465,6 +471,25 @@ mod tests {
             .stdout(Stdio::null())
             .stderr(Stdio::null());
         command
+    }
+
+    #[test]
+    fn bounded_spawn_times_out_during_a_slow_attach() {
+        TEST_ATTACH_DELAY_MS.store(1000, std::sync::atomic::Ordering::Relaxed);
+        let mut command = if cfg!(windows) {
+            let mut command = std::process::Command::new("cmd");
+            command.args(["/C", "ping -n 60 127.0.0.1 > NUL"]);
+            command
+        } else {
+            let mut command = std::process::Command::new("sh");
+            command.args(["-c", "sleep 60"]);
+            command
+        };
+        let started = Instant::now();
+        let result = super::ContainedChild::spawn_bounded(&mut command, Duration::from_millis(100));
+        TEST_ATTACH_DELAY_MS.store(0, std::sync::atomic::Ordering::Relaxed);
+        assert_eq!(result.err().unwrap().kind(), std::io::ErrorKind::TimedOut);
+        assert!(started.elapsed() < Duration::from_millis(500));
     }
 
     #[test]
