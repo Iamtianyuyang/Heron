@@ -557,6 +557,39 @@ post noise";
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
+    fn descendant_gone(pid: &str) -> bool {
+        if cfg!(windows) {
+            let output = Command::new("tasklist")
+                .args(["/FI", &format!("PID eq {pid}")])
+                .output()
+                .unwrap();
+            !String::from_utf8_lossy(&output.stdout).contains(pid)
+        } else if cfg!(unix) {
+            !Command::new("kill")
+                .args(["-0", pid])
+                .status()
+                .unwrap()
+                .success()
+        } else {
+            let _ = pid;
+            true
+        }
+    }
+
+    fn assert_descendant_gone(pid: &str, context: &str) {
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            if descendant_gone(pid) {
+                return;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "descendant {pid} survived {context}"
+            );
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
     fn sitecustomize(dir: &Path, body: &str) -> Command {
         fs::write(dir.join("sitecustomize.py"), body).unwrap();
         let mut command = probe_command(&python(), &[]);
@@ -701,23 +734,7 @@ time.sleep(60)
         ));
         assert!(started.elapsed() < Duration::from_secs(14));
         let pid = fs::read_to_string(pidfile).unwrap();
-        std::thread::sleep(Duration::from_millis(300));
-        #[cfg(windows)]
-        {
-            let output = Command::new("tasklist")
-                .args(["/FI", &format!("PID eq {pid}")])
-                .output()
-                .unwrap();
-            assert!(
-                !String::from_utf8_lossy(&output.stdout).contains(&pid),
-                "probe child {pid} survived"
-            );
-        }
-        #[cfg(unix)]
-        {
-            let status = Command::new("kill").args(["-0", &pid]).status().unwrap();
-            assert!(!status.success(), "probe child {pid} survived");
-        }
+        assert_descendant_gone(&pid, "after timeout");
     }
 
     #[test]
@@ -746,23 +763,7 @@ time.sleep(60)
             "timeout joined the descendant readers"
         );
         let pid = fs::read_to_string(pidfile).unwrap();
-        std::thread::sleep(Duration::from_millis(300));
-        #[cfg(windows)]
-        {
-            let output = Command::new("tasklist")
-                .args(["/FI", &format!("PID eq {pid}")])
-                .output()
-                .unwrap();
-            assert!(
-                !String::from_utf8_lossy(&output.stdout).contains(&pid),
-                "descendant {pid} survived timeout"
-            );
-        }
-        #[cfg(unix)]
-        {
-            let status = Command::new("kill").args(["-0", &pid]).status().unwrap();
-            assert!(!status.success(), "descendant {pid} survived timeout");
-        }
+        assert_descendant_gone(&pid, "after timeout");
     }
 
     #[test]
@@ -773,7 +774,7 @@ time.sleep(60)
         let command = sitecustomize(
             dir.path(),
             &format!(
-                "import subprocess,sys
+                "import os,subprocess,sys
 p=subprocess.Popen([sys.executable,'-c','import time;time.sleep(60)'])
 f=open({:?},'w');f.write(str(p.pid));f.flush();os.fsync(f.fileno());f.close()
 ",
@@ -789,22 +790,7 @@ f=open({:?},'w');f.write(str(p.pid));f.flush();os.fsync(f.fileno());f.close()
         );
         assert!(started.elapsed() < Duration::from_secs(5));
         let pid = fs::read_to_string(pidfile).unwrap();
-        #[cfg(windows)]
-        {
-            let output = Command::new("tasklist")
-                .args(["/FI", &format!("PID eq {pid}")])
-                .output()
-                .unwrap();
-            assert!(
-                !String::from_utf8_lossy(&output.stdout).contains(&pid),
-                "descendant {pid} survived"
-            );
-        }
-        #[cfg(unix)]
-        {
-            let status = Command::new("kill").args(["-0", &pid]).status().unwrap();
-            assert!(!status.success(), "descendant {pid} survived");
-        }
+        assert_descendant_gone(&pid, "after normal exit");
     }
 
     #[test]
