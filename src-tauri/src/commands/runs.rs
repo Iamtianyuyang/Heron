@@ -13,6 +13,9 @@ use heron_store::Database;
 use crate::commands::plugins::discover;
 use crate::state::AppState;
 
+#[cfg(test)]
+static LAST_SPAWN_PYTHON: std::sync::Mutex<Option<PathBuf>> = std::sync::Mutex::new(None);
+
 const LOG_TAIL_LIMIT: usize = 64 * 1024;
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
@@ -446,6 +449,10 @@ pub(crate) fn spawn_worker(
     parameters_json: &str,
     python: Option<PathBuf>,
 ) -> Result<Receiver<()>, String> {
+    #[cfg(test)]
+    {
+        *LAST_SPAWN_PYTHON.lock().unwrap() = python.clone();
+    }
     let (relay_lifetime, worker) = mpsc::channel();
     let cancel = Arc::new(AtomicBool::new(false));
     state
@@ -1704,6 +1711,18 @@ validation:
             std::path::PathBuf::from(&finished.run_dir).join("provenance.json"),
         )
         .unwrap();
+        let value: serde_json::Value = serde_json::from_str(&provenance).unwrap();
+        let environment = value["environment"]
+            .as_str()
+            .map(|text| serde_json::from_str::<serde_json::Value>(text).unwrap())
+            .unwrap_or_else(|| value["environment"].clone());
+        let recorded = environment["python"].as_str().map(PathBuf::from);
+        let spawned = LAST_SPAWN_PYTHON.lock().unwrap().clone();
+        assert_eq!(
+            recorded, spawned,
+            "recorded {:?} spawned {:?}",
+            recorded, spawned
+        );
         assert!(provenance.contains("input_hash"));
     }
 

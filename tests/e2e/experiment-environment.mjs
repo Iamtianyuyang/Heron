@@ -12,6 +12,7 @@ export default async function run({ page, setViewport, shot, getEvents }) {
   const config = JSON.parse(readFileSync(configPath, "utf8"));
   const root = config.recent_projects[0].root;
   assert.ok(config.python == null, "E2E config must start without python");
+  const heronPythonSet = Object.prototype.hasOwnProperty.call(config, "python") && config.python !== null;
   const venv = process.env.HERON_E2E_PYTHON;
   assert.ok(venv && venv.endsWith("python.exe"), "HERON_E2E_PYTHON must point at the clean venv python.exe");
   const fake = path.join(path.dirname(venv), "fake-python.bat");
@@ -50,11 +51,13 @@ export default async function run({ page, setViewport, shot, getEvents }) {
   await pathInput.fill("C:/does/not/exist/python.exe");
   await check.click();
   await view.locator(".exp-environment-chip").getByText("路径无效", { exact: true }).waitFor({ timeout: 30000 });
+  assert.equal(await runButton.isDisabled(), true);
   await view.locator(".exp-environment").scrollIntoViewIfNeeded();
   await shot(`${shots}/environment-invalid-960.png`);
   await pathInput.fill(fake);
   await check.click();
   await view.locator(".exp-environment-chip").getByText("无法运行", { exact: true }).waitFor({ timeout: 30000 });
+  assert.equal(await runButton.isDisabled(), true);
   await view.locator(".exp-environment").scrollIntoViewIfNeeded();
   await shot(`${shots}/environment-not-runnable-960.png`);
   checks.not_runnable = true;
@@ -66,6 +69,7 @@ export default async function run({ page, setViewport, shot, getEvents }) {
   await check.click();
   await view.locator(".exp-environment-chip").getByText("路径无效", { exact: true }).waitFor({ timeout: 30000 });
   checks.invalid_path = true;
+  assert.equal(await runButton.isDisabled(), true);
   assert.ok(JSON.parse(readFileSync(configPath, "utf8")).python == null);
 
   await pathInput.fill(fake);
@@ -79,6 +83,7 @@ export default async function run({ page, setViewport, shot, getEvents }) {
   assert.match(missingText, /matplotlib、numpy/);
   const missingDependencies = ["matplotlib", "numpy"].filter((name) => missingText.includes(name));
   checks.missing_dependencies = missingDependencies.length === 2;
+  assert.equal(await runButton.isDisabled(), true);
   assert.equal(JSON.parse(readFileSync(configPath, "utf8")).python, venv);
   checks.saved_after_validation = true;
   await shot(`${shots}/environment-missing-deps-1440.png`);
@@ -113,6 +118,13 @@ export default async function run({ page, setViewport, shot, getEvents }) {
     await view.getByRole("button", { name: "关闭" }).click();
   }
   await shot(`${shots}/environment-success-1440.png`);
+  const successDetail = await view.locator(".exp-run-detail").innerText();
+  const samplesMatch = successDetail.match(/"samples":\s*(\d+)/);
+  const stepsMatch = successDetail.match(/"steps":\s*(\d+)/);
+  assert.equal(Number(samplesMatch?.[1]), 200);
+  assert.equal(Number(stepsMatch?.[1]), 300);
+  const runSamples = Number(samplesMatch[1]);
+  const runSteps = Number(stepsMatch[1]);
   await setViewport(960, 640);
   await view.locator(".exp-run-detail").scrollIntoViewIfNeeded();
   await shot(`${shots}/environment-success-960.png`);
@@ -162,11 +174,11 @@ export default async function run({ page, setViewport, shot, getEvents }) {
   const consoleErrors = (await getEvents()).map((event) => event.params?.text ?? event);
   writeFileSync(path.join(shots, "environment.json"), JSON.stringify({
     run_sha: process.env.HERON_E2E_COMMIT ?? null,
-    heron_python_set: false,
+    heron_python_set: heronPythonSet,
     environment: { ...checks, missing_dependencies: missingDependencies },
     failure_case: "undeclared_module_on_ddpm",
     failure_fixture_deviation: "DDPM runner temporarily rewritten; restored before writing this file",
-    run: { steps: 300, samples: 200, succeeded: true, metrics: true, artifacts, previews: true },
+    run: { steps: runSteps, samples: runSamples, succeeded: true, metrics: true, artifacts, previews: true },
     failure_card: { main_has_traceback: mainHasTraceback, log_has_traceback: logHasTraceback, height_ratio: heightRatio, height_ratio_960: ratio960 },
     console_errors: consoleErrors,
   }, null, 2));

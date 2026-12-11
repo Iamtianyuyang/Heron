@@ -33,7 +33,7 @@ test("failure copy uses structured hint and bounded legacy first line", () => {
 
 test("check_failed copy is bounded and alias hint is conditional", () => {
   const long = environmentReason(view("check_failed", {
-    failure: { code: "probe_failed", message: `${"x".repeat(400)}\nTraceback`, hint: null },
+    failure: { code: "probe_invalid", message: `${"x".repeat(400)}\nTraceback`, hint: null },
   }));
   assert.ok(long.length < 350);
   assert.equal(long.includes("Traceback"), false);

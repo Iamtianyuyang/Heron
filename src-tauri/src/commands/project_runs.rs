@@ -982,6 +982,18 @@ validation:
         ));
         assert!(view.required_dependencies.is_empty());
         assert_eq!(preflight_python(&view), Some(python()));
+        let run = start_sync(&state, BTreeMap::new(), None).unwrap();
+        let provenance: serde_json::Value = serde_json::from_str(
+            &fs::read_to_string(PathBuf::from(&run.run_dir).join("provenance.json")).unwrap(),
+        )
+        .unwrap();
+        let environment: serde_json::Value =
+            serde_json::from_str(provenance["environment"].as_str().unwrap()).unwrap();
+        assert_eq!(
+            environment["python"].as_str(),
+            Some(python().display().to_string().as_str())
+        );
+        wait_for_run_release(&state, data.path(), &project.canonicalize().unwrap());
     }
 
     #[test]

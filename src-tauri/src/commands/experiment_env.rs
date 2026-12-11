@@ -577,6 +577,100 @@ post noise";
         assert_eq!(parse_report(&stdout).unwrap().version.split('.').count(), 3);
     }
 
+    fn empty_probe_view() -> ExperimentEnvironmentView {
+        ExperimentEnvironmentView {
+            experiment_id: "demo".into(),
+            runner_kind: "python".into(),
+            state: EnvironmentState::NotRunnable,
+            interpreter: None,
+            required_dependencies: Vec::new(),
+            missing_dependencies: Vec::new(),
+            minimum_python: MINIMUM_PYTHON.into(),
+            checked_at: 0.0,
+            fingerprint: String::new(),
+            failure: None,
+        }
+    }
+
+    #[test]
+    fn nonzero_exit_with_pipe_holder_cleans_before_drain_and_maps_invalid() {
+        let _guard = probe_guard();
+        let dir = tempfile::tempdir().unwrap();
+        let pidfile = dir.path().join("pid");
+        let command = sitecustomize(
+            dir.path(),
+            &format!(
+                "import os,subprocess,sys
+p=subprocess.Popen([sys.executable,'-c','import time;time.sleep(60)'])
+f=open({:?},'w');f.write(str(p.pid));f.flush();os.fsync(f.fileno());f.close()
+raise SystemExit(2)
+",
+                pidfile
+            ),
+        );
+        let error = run_bounded_probe(command, Duration::from_secs(10)).unwrap_err();
+        assert!(matches!(error, ProbeError::InvalidOutput(_)));
+        assert!(CLEANUP_BEFORE_DRAIN.load(std::sync::atomic::Ordering::Relaxed));
+        let mut view = empty_probe_view();
+        assert_eq!(apply_probe_error(&mut view, error), Err(()));
+        assert!(matches!(view.state, EnvironmentState::CheckFailed));
+        assert_eq!(view.failure.unwrap().code, "probe_invalid");
+        let pid = fs::read_to_string(pidfile).unwrap();
+        #[cfg(windows)]
+        {
+            let output = Command::new("tasklist")
+                .args(["/FI", &format!("PID eq {pid}")])
+                .output()
+                .unwrap();
+            assert!(!String::from_utf8_lossy(&output.stdout).contains(&pid));
+        }
+        #[cfg(unix)]
+        {
+            assert!(!Command::new("kill")
+                .args(["-0", &pid])
+                .status()
+                .unwrap()
+                .success());
+        }
+    }
+
+    #[test]
+    fn long_invalid_output_message_is_first_line_and_bounded() {
+        let _guard = probe_guard();
+        #[cfg(windows)]
+        let mut command = {
+            let mut command = Command::new("powershell");
+            command.args(["-NoProfile", "-Command", "Write-Output ('x' * 400); exit 2"]);
+            command
+        };
+        #[cfg(unix)]
+        let mut command = {
+            let mut command = Command::new("sh");
+            command.args(["-c", "printf '%*s\n' 400 '' | tr ' ' x; exit 2"]);
+            command
+        };
+        command
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .stdin(Stdio::null());
+        let error = run_bounded_probe(command, Duration::from_secs(10)).unwrap_err();
+        let mut view = empty_probe_view();
+        assert_eq!(apply_probe_error(&mut view, error), Err(()));
+        assert!(matches!(view.state, EnvironmentState::CheckFailed));
+        let failure = view.failure.unwrap();
+        assert_eq!(failure.code, "probe_invalid");
+        assert!(
+            failure.message.chars().count() <= 256,
+            "{:?}",
+            failure.message
+        );
+        assert!(
+            failure.message.chars().all(|c| c == 'x'),
+            "{:?}",
+            failure.message
+        );
+    }
+
     #[test]
     fn probe_hard_bound_includes_spawn_and_cleanup_budget() {
         let _guard = probe_guard();
@@ -588,11 +682,12 @@ time.sleep(60)
 ",
         );
         let started = std::time::Instant::now();
-        let result = run_bounded_probe(command, Duration::from_millis(1));
+        let budget = Duration::from_millis(50);
+        let result = run_bounded_probe(command, budget);
         assert!(matches!(result, Err(ProbeError::Timeout)));
         assert!(
-            started.elapsed() < Duration::from_secs(5),
-            "probe exceeded timeout + cleanup + drain"
+            started.elapsed() < budget + Duration::from_secs(4) + Duration::from_millis(500),
+            "probe exceeded timeout + reader grace + reap"
         );
     }
 
@@ -842,6 +937,22 @@ validation:
         let failure = result.failure.unwrap();
         assert_eq!(failure.code, "spawn_failed");
         assert_eq!(failure.hint, None);
+        #[cfg(windows)]
+        {
+            let exe = project.path().join("fake-python.exe");
+            fs::write(&exe, "plain text").unwrap();
+            let result = evaluate_at(
+                project.path(),
+                &state.python_setting(),
+                Some(&exe),
+                Duration::from_secs(2),
+            )
+            .unwrap();
+            assert!(matches!(result.state, EnvironmentState::NotRunnable));
+            let failure = result.failure.unwrap();
+            assert_eq!(failure.code, "spawn_failed");
+            assert_eq!(failure.hint, None);
+        }
     }
 
     #[test]
