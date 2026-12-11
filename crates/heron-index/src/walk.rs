@@ -1,7 +1,7 @@
 use std::fs::{self, File};
 use std::hash::{Hash, Hasher};
 use std::io::Read;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
 use heron_domain::paths::relative_path;
@@ -17,6 +17,9 @@ pub(crate) struct Limits {
     pub(crate) source_file_bytes: u64,
     pub(crate) reference_file_bytes: u64,
     pub(crate) max_discovered_files: usize,
+    pub(crate) max_discovered_directories: usize,
+    /// One aggregate for every source and reference read, including the
+    /// cap-plus-one probe of an over-cap file.
     pub(crate) max_total_source_bytes: u64,
     pub(crate) max_references_per_symbol: usize,
     pub(crate) max_directory_depth: usize,
@@ -30,6 +33,7 @@ impl Default for Limits {
             source_file_bytes: SOURCE_FILE_LIMIT,
             reference_file_bytes: SOURCE_FILE_LIMIT,
             max_discovered_files: 8_192,
+            max_discovered_directories: 8_192,
             max_total_source_bytes: 64 * 1024 * 1024,
             max_references_per_symbol: 32,
             max_directory_depth: 64,
@@ -39,27 +43,132 @@ impl Default for Limits {
     }
 }
 
+pub(crate) struct ReadBudget {
+    limit: u64,
+    total: u64,
+}
+
+impl ReadBudget {
+    pub(crate) fn new(limits: &Limits) -> Self {
+        Self {
+            limit: limits.max_total_source_bytes,
+            total: 0,
+        }
+    }
+
+    pub(crate) fn charge(&mut self, bytes: u64, path: &str) -> Result<(), String> {
+        match self.total.checked_add(bytes) {
+            Some(total) if total <= self.limit => {
+                self.total = total;
+                Ok(())
+            }
+            _ => {
+                self.total = u64::MAX;
+                Err(format!(
+                    "plugin exceeds the {} total source limit at `{path}`; all source, reference, and over-cap probe reads count",
+                    limit_label(self.limit)
+                ))
+            }
+        }
+    }
+}
+
 #[derive(Debug)]
 pub(crate) enum BoundedReadError {
-    TooLarge,
-    Io(std::io::Error),
+    TooLarge {
+        bytes_read: u64,
+    },
+    NotRegularFile,
+    Io {
+        error: std::io::Error,
+        bytes_read: u64,
+    },
+}
+
+impl BoundedReadError {
+    pub(crate) fn bytes_read(&self) -> u64 {
+        match self {
+            Self::TooLarge { bytes_read } | Self::Io { bytes_read, .. } => *bytes_read,
+            Self::NotRegularFile => 0,
+        }
+    }
 }
 
 pub(crate) fn read_bounded(reader: impl Read, cap: u64) -> Result<Vec<u8>, BoundedReadError> {
     let mut bytes = Vec::new();
-    reader
-        .take(cap + 1)
-        .read_to_end(&mut bytes)
-        .map_err(BoundedReadError::Io)?;
-    if bytes.len() as u64 > cap {
-        Err(BoundedReadError::TooLarge)
+    let result = reader.take(cap + 1).read_to_end(&mut bytes);
+    let bytes_read = bytes.len() as u64;
+    if let Err(error) = result {
+        return Err(BoundedReadError::Io { error, bytes_read });
+    }
+    if bytes_read > cap {
+        Err(BoundedReadError::TooLarge { bytes_read })
     } else {
         Ok(bytes)
     }
 }
 
+#[cfg(test)]
+type BeforeOpenHook = std::sync::Arc<dyn Fn(&Path) + Send + Sync>;
+
+#[cfg(test)]
+static BEFORE_OPEN_FOR_TEST: std::sync::OnceLock<std::sync::Mutex<Option<BeforeOpenHook>>> =
+    std::sync::OnceLock::new();
+
+#[cfg(all(test, unix))]
+pub(crate) fn set_before_open_for_test(hook: Option<BeforeOpenHook>) {
+    *BEFORE_OPEN_FOR_TEST
+        .get_or_init(|| std::sync::Mutex::new(None))
+        .lock()
+        .unwrap() = hook;
+}
+
+/// Open and validate a canonical candidate exactly once before reading it.
+/// The caller has already checked root containment of the canonical path. On
+/// Windows a rename or link swap between that check and this open remains a
+/// path-containment race, but ordinary file paths do not have the Unix FIFO
+/// blocking behavior; the opened handle is still validated and the read capped.
+/// On Unix `O_NONBLOCK` makes a FIFO swapped in after the check fail `fstat`
+/// instead of waiting for a writer.
 pub(crate) fn read_bounded_path(path: &Path, cap: u64) -> Result<Vec<u8>, BoundedReadError> {
-    let file = File::open(path).map_err(BoundedReadError::Io)?;
+    #[cfg(test)]
+    if let Some(hook) = BEFORE_OPEN_FOR_TEST
+        .get_or_init(|| std::sync::Mutex::new(None))
+        .lock()
+        .unwrap()
+        .clone()
+    {
+        hook(path);
+    }
+    let mut options = File::options();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NONBLOCK);
+    }
+    let file = options.open(path).map_err(|error| BoundedReadError::Io {
+        error,
+        bytes_read: 0,
+    })?;
+    let metadata = file.metadata().map_err(|error| BoundedReadError::Io {
+        error,
+        bytes_read: 0,
+    })?;
+    if !metadata.is_file() {
+        return Err(BoundedReadError::NotRegularFile);
+    }
+    if metadata.len() > cap {
+        // The handle's size already rejects this file. Still perform the same
+        // cap-plus-one probe as a growing file so every byte actually read is
+        // charged to the aggregate budget before the per-file diagnostic.
+        return match read_bounded(file, cap) {
+            Ok(bytes) => Err(BoundedReadError::TooLarge {
+                bytes_read: bytes.len() as u64,
+            }),
+            Err(error) => Err(error),
+        };
+    }
     read_bounded(file, cap)
 }
 
@@ -83,13 +192,14 @@ pub(crate) fn relative_label(root: &Path, path: &Path) -> String {
         relative
     }
 }
-/// Walk `root` without following links, enforcing depth and discovered-file
-/// bounds. `excluded_dir` decides which directory names are runtime state and
-/// never descended; `heron_index` and `heron_store` share the
-/// `heron_domain` exclusion rule so the index and the revision hash that keys
-/// it always read the same tree. Candidate files pass the extension check,
-/// are canonicalized, must stay inside `root`, and must be regular files; the
-/// result is sorted and deduplicated.
+/// Walk `root` without following links, enforcing depth, discovered-file, and
+/// discovered-directory bounds. `excluded_dir` decides which directory names
+/// are runtime state and never descended; `heron_index` and `heron_store` share
+/// the `heron_domain` exclusion rule so the index and the revision hash that
+/// keys it always read the same tree. Candidate files pass the extension check,
+/// are canonicalized, must stay inside `root` and outside every excluded
+/// canonical path component, and must be regular files; the result is sorted
+/// and deduplicated.
 pub(crate) fn collect_files(
     root: &Path,
     limits: &Limits,
@@ -100,6 +210,7 @@ pub(crate) fn collect_files(
     let mut files = Vec::new();
     let mut stack = vec![(root.to_path_buf(), 0_usize)];
     let mut discovered = 0_usize;
+    let mut discovered_directories = 0_usize;
     while let Some((directory, depth)) = stack.pop() {
         let entries = fs::read_dir(&directory).map_err(|error| {
             format!(
@@ -129,6 +240,14 @@ pub(crate) fn collect_files(
                         relative_label(root, &path)
                     ));
                 }
+                discovered_directories += 1;
+                if discovered_directories > limits.max_discovered_directories {
+                    return Err(format!(
+                        "plugin exceeds the {} discovered-directory limit at `{}`",
+                        limits.max_discovered_directories,
+                        relative_label(root, &path)
+                    ));
+                }
                 stack.push((path, depth + 1));
             } else {
                 discovered += 1;
@@ -154,6 +273,12 @@ pub(crate) fn collect_files(
                     }
                 };
                 if !canonical.starts_with(root) {
+                    continue;
+                }
+                let canonical_relative = canonical.strip_prefix(root).unwrap_or(&canonical);
+                if canonical_relative.components().any(
+                    |component| matches!(component, Component::Normal(name) if excluded_dir(name)),
+                ) {
                     continue;
                 }
                 match fs::metadata(&canonical) {
@@ -269,7 +394,7 @@ mod tests {
         append.write_all(&[b'b'; 16]).unwrap();
         drop(append);
         match read_bounded(opened, 16) {
-            Err(BoundedReadError::TooLarge) => {}
+            Err(BoundedReadError::TooLarge { bytes_read: 17 }) => {}
             other => panic!("a grown file must be rejected on bytes read, got {other:?}"),
         }
     }
@@ -281,6 +406,17 @@ mod tests {
         fs::write(&path, vec![b'a'; 16]).unwrap();
         let bytes = read_bounded_path(&path, 16).unwrap();
         assert_eq!(bytes.len(), 16);
+    }
+
+    #[test]
+    fn read_bounded_path_rejects_a_file_at_cap_plus_one() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("over.md");
+        fs::write(&path, vec![b'a'; 17]).unwrap();
+        match read_bounded_path(&path, 16) {
+            Err(BoundedReadError::TooLarge { bytes_read: 17 }) => {}
+            other => panic!("cap plus one must be rejected after 17 bytes, got {other:?}"),
+        }
     }
 
     #[test]

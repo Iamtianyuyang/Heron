@@ -3,7 +3,9 @@ use std::path::Path;
 use heron_domain::paths::relative_path;
 use tree_sitter::{Node, Parser};
 
-use crate::walk::{collect_files, limit_label, read_bounded_path, BoundedReadError, Limits};
+use crate::walk::{
+    collect_files, limit_label, read_bounded_path, BoundedReadError, Limits, ReadBudget,
+};
 use crate::{IndexDiagnostic, IndexResult};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -31,7 +33,7 @@ fn index_c_family_with(root: &Path, limits: Limits) -> Result<IndexResult<CSymbo
         &mut diagnostics,
     )?;
     let mut symbols = Vec::new();
-    let mut total_source_bytes = 0_u64;
+    let mut read_budget = ReadBudget::new(&limits);
     for file in files {
         let relative = relative_path(&root, &file);
         let extension = file
@@ -44,9 +46,15 @@ fn index_c_family_with(root: &Path, limits: Limits) -> Result<IndexResult<CSymbo
             "cpp" | "cc" | "cxx" | "hpp" | "cu" | "cuh" => tree_sitter_cpp::LANGUAGE,
             _ => continue,
         };
-        let bytes = match read_bounded_path(&file, limits.source_file_bytes) {
+        let read = read_bounded_path(&file, limits.source_file_bytes);
+        let bytes_read = match &read {
+            Ok(bytes) => bytes.len() as u64,
+            Err(error) => error.bytes_read(),
+        };
+        read_budget.charge(bytes_read, &relative)?;
+        let bytes = match read {
             Ok(bytes) => bytes,
-            Err(BoundedReadError::TooLarge) => {
+            Err(BoundedReadError::TooLarge { .. }) => {
                 diagnostics.push(IndexDiagnostic {
                     path: relative,
                     reason: format!(
@@ -56,7 +64,14 @@ fn index_c_family_with(root: &Path, limits: Limits) -> Result<IndexResult<CSymbo
                 });
                 continue;
             }
-            Err(BoundedReadError::Io(error)) => {
+            Err(BoundedReadError::NotRegularFile) => {
+                diagnostics.push(IndexDiagnostic {
+                    path: relative,
+                    reason: "not a regular file".to_string(),
+                });
+                continue;
+            }
+            Err(BoundedReadError::Io { error, .. }) => {
                 diagnostics.push(IndexDiagnostic {
                     path: relative,
                     reason: format!("cannot read: {error}"),
@@ -64,13 +79,6 @@ fn index_c_family_with(root: &Path, limits: Limits) -> Result<IndexResult<CSymbo
                 continue;
             }
         };
-        total_source_bytes += bytes.len() as u64;
-        if total_source_bytes > limits.max_total_source_bytes {
-            return Err(format!(
-                "plugin exceeds the {} total source limit",
-                limit_label(limits.max_total_source_bytes)
-            ));
-        }
         let source = match String::from_utf8(bytes) {
             Ok(source) => source,
             Err(_) => {
@@ -313,6 +321,35 @@ mod tests {
                 .contains("exceeds the 32 bytes source file limit"),
             "unexpected reason: {}",
             result.diagnostics[0].reason
+        );
+    }
+
+    #[test]
+    fn over_cap_source_probes_count_toward_the_total_budget() {
+        let temp = tempfile::tempdir().unwrap();
+        let source_file_bytes = 32_u64;
+        for index in 0..4 {
+            std::fs::write(
+                temp.path().join(format!("file{index}.c")),
+                "x".repeat((source_file_bytes + 1) as usize),
+            )
+            .unwrap();
+        }
+        let aggregate_limit = 3 * (source_file_bytes + 1) - 1;
+        let limits = Limits {
+            source_file_bytes,
+            max_total_source_bytes: aggregate_limit,
+            ..Limits::default()
+        };
+
+        let error = index_c_family_with(temp.path(), limits).unwrap_err();
+        assert!(
+            error.contains(&format!("{aggregate_limit} bytes total source limit")),
+            "unexpected error: {error}"
+        );
+        assert!(
+            error.contains("file2.c"),
+            "the third over-cap probe must fail the index: {error}"
         );
     }
 

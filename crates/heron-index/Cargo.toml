@@ -13,6 +13,8 @@ heron-domain = { path = "../heron-domain" }
 [dev-dependencies]
 tempfile = "3"
 
-# `std` has no API to create the FIFO fixture used by the bounded-wait tests.
-[target.'cfg(unix)'.dev-dependencies]
+# O_NONBLOCK prevents a swapped-in FIFO from blocking the reader. The crate is
+# already pinned in the workspace lockfile and also creates the Unix FIFO test
+# fixtures; no new dependency is introduced.
+[target.'cfg(unix)'.dependencies]
 libc = "0.2"
