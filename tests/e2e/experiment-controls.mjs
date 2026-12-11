@@ -24,9 +24,11 @@ with (out / "events.jsonl").open("w", encoding="utf-8") as handle:
 result = {"metrics": {"final_loss": 1.0}, "artifacts": [
     {"name": "samples", "path": "artifacts/samples.png"},
     {"name": "loss", "path": "artifacts/loss.png"},
+    {"name": "samples_data", "path": "artifacts/samples.npz"},
+    {"name": "metrics", "path": "artifacts/metrics.json"},
 ]}
-(out / "artifacts" / "samples.png").write_text("sample", encoding="utf-8")
-(out / "artifacts" / "loss.png").write_text("loss", encoding="utf-8")
+for name, data in (("samples.png", "sample"), ("loss.png", "loss"), ("samples.npz", "npz"), ("metrics.json", "{}")):
+    (out / "artifacts" / name).write_text(data, encoding="utf-8")
 (out / "result.json").write_text(json.dumps(result), encoding="utf-8")
 `;
 
@@ -53,13 +55,19 @@ export default async function run({ page, setViewport, shot, getEvents }) {
   const view = page.locator(".experiments-view");
   await view.waitFor({ timeout: 30000 });
   const rows = view.locator(".exp-history-row");
+  const venv = process.env.HERON_E2E_PYTHON;
+  assert.ok(venv && venv.endsWith("python.exe"));
+  await view.getByLabel("Python 解释器路径", { exact: true }).fill(venv);
+  await view.getByRole("button", { name: "验证并保存" }).click();
+  await view.locator(".exp-environment-chip").getByText("就绪", { exact: true }).waitFor({ timeout: 45000 });
   const cancel = view.getByRole("button", { name: "取消运行" });
   const measure = async () => page.evaluate(() => {
     const panel = document.querySelector(".exp-body");
     const buttons = [...document.querySelectorAll(".exp-sticky-controls button")];
-    const cancel = buttons.find((item) => item.textContent?.includes("取消运行"));
-    if (!panel || !cancel) return null;
-    const box = cancel.getBoundingClientRect();
+    const target = buttons.find((item) => item.textContent?.includes("取消运行"))
+      ?? buttons.find((item) => item.textContent?.includes("运行实验"));
+    if (!panel || !target) return null;
+    const box = target.getBoundingClientRect();
     const viewport = panel.getBoundingClientRect();
     return { y: box.y, panelTop: viewport.top, panelBottom: viewport.bottom, visible: box.y >= viewport.top && box.bottom <= viewport.bottom };
   });
@@ -93,6 +101,13 @@ export default async function run({ page, setViewport, shot, getEvents }) {
   await page.waitForTimeout(1500);
   await cancel.click();
   await page.waitForFunction(() => !document.querySelector(".exp-run-detail")?.innerText.includes("运行中"), null, { timeout: 30000 });
+  await page.waitForFunction(
+    () => {
+      const btn = [...document.querySelectorAll(".exp-sticky-controls button")].find((b) => b.textContent?.includes("运行实验"));
+      return btn && !btn.disabled;
+    },
+    null, { timeout: 30000 },
+  );
   evidence.recovered = await view.getByRole("button", { name: "运行实验" }).isEnabled();
   assert.equal(evidence.recovered, true);
   await shot(`${shots}/exp-recovered-960.png`);
@@ -103,6 +118,7 @@ export default async function run({ page, setViewport, shot, getEvents }) {
   await view.getByRole("button", { name: "运行实验" }).click();
   await page.waitForFunction(() => document.querySelector(".exp-run-detail")?.innerText.includes("已成功"), null, { timeout: 60000 });
   const successText = await view.locator(".exp-run-detail").innerText();
+  assert.ok(successText.includes("已成功"), successText.slice(0, 200));
   assert.equal(successText.includes("运行结束后生成指标。"), false);
   await shot(`${shots}/exp-success-1440.png`);
   await rows.last().click();

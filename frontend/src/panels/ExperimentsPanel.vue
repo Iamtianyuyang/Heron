@@ -356,6 +356,59 @@ function inputValue(parameter: ExperimentParameter): string {
 
     <div class="exp-body" data-testid="experiment-result-viewport">
       <div v-if="state.tab === 'run'" class="exp-view">
+            <div class="exp-sticky-controls">
+            <div class="exp-section-head">
+              <h2 id="exp-run-title">执行控制</h2>
+              <span class="exp-chip" :class="statusClass(state.run?.status ?? 'idle')">
+                {{ statusLabel(state.run?.status ?? "idle") }}
+              </span>
+            </div>
+
+            <div class="exp-run-row">
+              <button
+                class="primary-button"
+                type="button"
+                :disabled="!canRun"
+                :title="runDisabledReason ?? '运行实验'"
+                :aria-describedby="runDisabledReason ? 'exp-run-reason' : undefined"
+                @click="experiments.submit"
+              >
+                运行实验
+              </button>
+              <button
+                v-if="runningRun"
+                class="secondary-button"
+                type="button"
+                :disabled="state.canceling"
+                @click="experiments.cancel"
+              >
+                {{ state.canceling ? "取消中…" : "取消运行" }}
+              </button>
+              <button
+                class="secondary-button"
+                type="button"
+                :disabled="state.submitting || runningRun !== null || adapter.kind === 'unavailable'"
+                @click="experiments.refresh"
+              >
+                刷新
+              </button>
+            </div>
+            <p :id="runDisabledReason ? 'exp-run-reason' : undefined" class="exp-run-note exp-run-status-note">
+              <template v-if="runningRun && state.run?.id !== runningRun.id">
+                运行 {{ runningRun.id }} 正在进行；当前查看历史运行 {{ state.run?.id }}。{{ runDisabledReason ?? "" }}
+              </template>
+              <template v-else-if="runDisabledReason">{{ runDisabledReason }}</template>
+              <template v-else-if="runningRun && latestProgress !== null">
+                进度 {{ latestProgress }}% · 运行 ID {{ runningRun.id }}
+              </template>
+              <template v-else-if="state.run">
+                运行 ID {{ state.run.id }} · {{ validationLabel(state.run.validationStatus) }}
+              </template>
+              <template v-else>尚未开始运行。</template>
+            </p>
+            </div>
+
+
         <p v-if="state.error" class="inline-error" role="alert">
           {{ state.error }}
           <button class="text-button" type="button" @click="experiments.clearError">
@@ -521,58 +574,6 @@ function inputValue(parameter: ExperimentParameter): string {
           />
 
           <section class="exp-section" aria-labelledby="exp-run-title">
-            <div class="exp-sticky-controls">
-            <div class="exp-section-head">
-              <h2 id="exp-run-title">执行控制</h2>
-              <span class="exp-chip" :class="statusClass(state.run?.status ?? 'idle')">
-                {{ statusLabel(state.run?.status ?? "idle") }}
-              </span>
-            </div>
-
-            <div class="exp-run-row">
-              <button
-                class="primary-button"
-                type="button"
-                :disabled="!canRun"
-                :title="runDisabledReason ?? '运行实验'"
-                :aria-describedby="runDisabledReason ? 'exp-run-reason' : undefined"
-                @click="experiments.submit"
-              >
-                运行实验
-              </button>
-              <button
-                v-if="runningRun"
-                class="secondary-button"
-                type="button"
-                :disabled="state.canceling"
-                @click="experiments.cancel"
-              >
-                {{ state.canceling ? "取消中…" : "取消运行" }}
-              </button>
-              <button
-                class="secondary-button"
-                type="button"
-                :disabled="state.submitting || runningRun !== null || adapter.kind === 'unavailable'"
-                @click="experiments.refresh"
-              >
-                刷新
-              </button>
-            </div>
-            <p :id="runDisabledReason ? 'exp-run-reason' : undefined" class="exp-run-note exp-run-status-note">
-              <template v-if="runningRun && state.run?.id !== runningRun.id">
-                运行 {{ runningRun.id }} 正在进行；当前查看历史运行 {{ state.run?.id }}。{{ runDisabledReason ?? "" }}
-              </template>
-              <template v-else-if="runDisabledReason">{{ runDisabledReason }}</template>
-              <template v-else-if="runningRun && latestProgress !== null">
-                进度 {{ latestProgress }}% · 运行 ID {{ runningRun.id }}
-              </template>
-              <template v-else-if="state.run">
-                运行 ID {{ state.run.id }} · {{ validationLabel(state.run.validationStatus) }}
-              </template>
-              <template v-else>尚未开始运行。</template>
-            </p>
-            </div>
-
             <div v-if="adapter.kind === 'unavailable'" class="exp-blocker">
               <p>
                 <strong>执行器未接入。</strong>
