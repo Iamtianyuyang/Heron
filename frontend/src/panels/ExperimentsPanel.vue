@@ -342,7 +342,7 @@ function inputValue(parameter: ExperimentParameter): string {
       </button>
     </div>
 
-    <div class="exp-body">
+    <div class="exp-body" data-testid="experiment-result-viewport">
       <div v-if="state.tab === 'run'" class="exp-view">
         <p v-if="state.error" class="inline-error" role="alert">
           {{ state.error }}
@@ -610,7 +610,7 @@ function inputValue(parameter: ExperimentParameter): string {
                 </button>
               </div>
 
-              <div v-if="state.run" class="exp-run-detail" data-testid="experiment-result-viewport">
+              <div v-if="state.run" class="exp-run-detail">
                 <div class="exp-run-head">
                   <span class="exp-chip" :class="statusClass(state.run.status)">
                     {{ statusLabel(state.run.status) }}

@@ -209,11 +209,12 @@ fn run_deadline(timeout_seconds: u64, now: Instant) -> Result<Instant, String> {
 }
 
 pub fn execute(request: RunRequest<'_>) -> RunOutcome {
+    let python_runner = matches!(request.manifest.runner, Runner::Python { .. });
     match run(request) {
         Ok(mut outcome) => {
             if matches!(outcome.status, RunStatus::Failed(_)) && outcome.failure.is_none() {
                 if let RunStatus::Failed(message) = &outcome.status {
-                    outcome.failure = Some(classify_failure(message));
+                    outcome.failure = Some(classify_run_failure(message, python_runner));
                 }
             }
             outcome
@@ -221,7 +222,24 @@ pub fn execute(request: RunRequest<'_>) -> RunOutcome {
         // `run` only returns an error before any Runner process exists, so
         // there is never a process tree to clean up on this path.
         Err(error) => {
-            let failure = classify_failure(&error);
+            let failure = if python_runner
+                && (error.contains("cannot start") || error.contains("not found in PATH"))
+            {
+                ExecFailure {
+                    code: "interpreter_spawn_failed".into(),
+                    message: error
+                        .lines()
+                        .next()
+                        .unwrap_or(&error)
+                        .chars()
+                        .take(1024)
+                        .collect(),
+                    artifact: None,
+                    missing_dependencies: Vec::new(),
+                }
+            } else {
+                classify_failure(&error)
+            };
             RunOutcome {
                 status: RunStatus::Failed(error),
                 exit_code: None,
@@ -858,6 +876,25 @@ fn empty_outcome() -> RunOutcome {
         cleanup_confirmed: true,
         failure: None,
     }
+}
+
+fn classify_run_failure(message: &str, python_runner: bool) -> ExecFailure {
+    if python_runner && (message.contains("cannot start") || message.contains("not found in PATH"))
+    {
+        return ExecFailure {
+            code: "interpreter_spawn_failed".into(),
+            message: message
+                .lines()
+                .next()
+                .unwrap_or(message)
+                .chars()
+                .take(1024)
+                .collect(),
+            artifact: None,
+            missing_dependencies: Vec::new(),
+        };
+    }
+    classify_failure(message)
 }
 
 fn classify_failure(message: &str) -> ExecFailure {
@@ -1958,6 +1995,7 @@ case \"$2\" in show-environment) exit 0;; show) printf 'LoadState=not-found\nAct
             outcome.cleanup_confirmed,
             "no process was created, so cleanup must be confirmed: {outcome:?}"
         );
+        assert_eq!(outcome.failure.unwrap().code, "interpreter_spawn_failed");
     }
 
     #[test]
@@ -2628,5 +2666,17 @@ mod failure_tests {
         let module = classify_failure("ModuleNotFoundError: No module named 'pkg.sub'");
         assert_eq!(module.code, "dependency_missing");
         assert_eq!(module.missing_dependencies, vec!["pkg"]);
+        let double = classify_failure("ModuleNotFoundError: No module named \"other.dep\"");
+        assert_eq!(double.missing_dependencies, vec!["other"]);
+        assert_eq!(
+            classify_failure("validation failed").code,
+            "validation_failed"
+        );
+        let long = "x".repeat(4096)
+            + "
+raw stderr tail stays in the log";
+        let bounded = classify_failure(&long);
+        assert_eq!(bounded.message.chars().count(), 1024);
+        assert!(long.contains("raw stderr tail stays in the log"));
     }
 }

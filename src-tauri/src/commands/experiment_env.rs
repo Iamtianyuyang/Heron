@@ -153,6 +153,34 @@ fn parse_report(stdout: &str) -> Result<ProbeReport, String> {
     })
 }
 
+fn bounded_probe_message(value: &str) -> String {
+    value
+        .lines()
+        .next()
+        .unwrap_or(value)
+        .chars()
+        .take(256)
+        .collect()
+}
+
+fn apply_report_version(result: &mut ExperimentEnvironmentView, version: &str) -> bool {
+    if version_well_formed(version) {
+        return true;
+    }
+    result.state = EnvironmentState::CheckFailed;
+    result.failure = Some(EnvironmentFailureView {
+        code: "probe_invalid".into(),
+        message: "检查返回了无法识别的版本".into(),
+        hint: None,
+    });
+    false
+}
+
+fn version_well_formed(version: &str) -> bool {
+    let parts: Vec<_> = version.split('.').collect();
+    parts.len() >= 2 && parts.iter().take(2).all(|part| part.parse::<u32>().is_ok())
+}
+
 fn version_supported(version: &str) -> bool {
     let mut parts = version
         .split('.')
@@ -253,11 +281,20 @@ pub fn evaluate_at(
             result.failure = Some(cleanup_failure(error));
             return Ok(result);
         }
-        Err(ProbeError::InvalidOutput(error)) => error,
+        Err(ProbeError::InvalidOutput(error)) => {
+            result.state = EnvironmentState::CheckFailed;
+            result.failure = Some(EnvironmentFailureView {
+                code: "probe_invalid".into(),
+                message: bounded_probe_message(&error),
+                hint: None,
+            });
+            return Ok(result);
+        }
     };
     let report = match parse_report(&stdout) {
         Ok(report) => report,
         Err(error) => {
+            result.state = EnvironmentState::CheckFailed;
             result.failure = Some(EnvironmentFailureView {
                 code: "probe_invalid".into(),
                 message: error,
@@ -266,6 +303,9 @@ pub fn evaluate_at(
             return Ok(result);
         }
     };
+    if !apply_report_version(&mut result, &report.version) {
+        return Ok(result);
+    }
     result.interpreter = Some(InterpreterView {
         path: python.display().to_string(),
         source,
@@ -374,8 +414,18 @@ fn run_bounded_probe(mut command: Command, timeout: Duration) -> Result<String, 
     use std::thread;
     use std::time::Instant;
 
-    let mut child = heron_process::ContainedChild::spawn(&mut command)
-        .map_err(|error| ProbeError::Spawn(error.to_string()))?;
+    // The requested timeout covers spawn/attach and the run loop. Cleanup and
+    // the final reader drain get two seconds each on top of it.
+    let started = Instant::now();
+    let deadline = started + timeout;
+    let mut child =
+        heron_process::ContainedChild::spawn_bounded(&mut command, timeout).map_err(|error| {
+            if error.kind() == std::io::ErrorKind::TimedOut {
+                ProbeError::Timeout
+            } else {
+                ProbeError::Spawn(error.to_string())
+            }
+        })?;
     let (sender, receiver) = mpsc::channel();
     let stdout = child.take_stdout().expect("stdout piped");
     let stderr = child.take_stderr().expect("stderr piped");
@@ -387,37 +437,35 @@ fn run_bounded_probe(mut command: Command, timeout: Duration) -> Result<String, 
         let _ = sender.send((false, heron_agent::read_stream_tail(stderr, 8 * 1024)));
     });
 
-    let deadline = Instant::now() + timeout;
     let status = loop {
         match child.try_wait() {
             Ok(Some(status)) => break status,
             Ok(None) if Instant::now() < deadline => thread::sleep(Duration::from_millis(20)),
             Ok(None) => {
-                let _ = child.terminate();
+                let _ = child.terminate_bounded(Duration::from_secs(2));
                 collect_probe_tails(&receiver, Duration::from_secs(2));
                 return Err(ProbeError::Timeout);
             }
             Err(error) => {
-                let _ = child.terminate();
+                let _ = child.terminate_bounded(Duration::from_secs(2));
                 collect_probe_tails(&receiver, Duration::from_secs(2));
                 return Err(ProbeError::Spawn(error.to_string()));
             }
         }
     };
+    // Cleanup descendants before waiting on readers: a descendant that keeps
+    // the pipe open must not consume the reader grace first.
+    if let Err(error) = child.cleanup_after_exit_bounded(Duration::from_secs(2)) {
+        return Err(ProbeError::Cleanup(error));
+    }
     let (out, err) = collect_probe_tails(&receiver, Duration::from_secs(2));
+    let _ = out_thread.join();
+    let _ = err_thread.join();
     if status.success() {
-        if let Err(error) = child.cleanup_after_exit() {
-            return Err(ProbeError::Cleanup(error));
-        }
-        let (later_out, _) = collect_probe_tails(&receiver, Duration::from_secs(1));
-        let out = later_out.or(out);
-        let _ = out_thread.join();
-        let _ = err_thread.join();
         return Ok(out.unwrap_or_default());
     }
     Err(ProbeError::InvalidOutput(err.or(out).unwrap_or_default()))
 }
-
 fn collect_probe_tails(
     receiver: &std::sync::mpsc::Receiver<(bool, String)>,
     grace: Duration,
@@ -500,6 +548,24 @@ post noise";
         let stdout = run_bounded_probe(command, Duration::from_secs(10)).unwrap();
         assert!(stdout.len() <= 8 * 1024);
         assert_eq!(parse_report(&stdout).unwrap().version.split('.').count(), 3);
+    }
+
+    #[test]
+    fn probe_hard_bound_includes_spawn_and_cleanup_budget() {
+        let dir = tempfile::tempdir().unwrap();
+        let command = sitecustomize(
+            dir.path(),
+            "import time
+time.sleep(60)
+",
+        );
+        let started = std::time::Instant::now();
+        let result = run_bounded_probe(command, Duration::from_millis(1));
+        assert!(matches!(result, Err(ProbeError::Timeout)));
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "probe exceeded timeout + cleanup + drain"
+        );
     }
 
     #[test]
@@ -604,8 +670,8 @@ open({:?},'w').write(str(p.pid))
         let stdout = run_bounded_probe(command, Duration::from_secs(10)).unwrap();
         assert!(stdout.contains("HERON_PROBE_BEGIN"));
         assert!(
-            started.elapsed() < Duration::from_secs(5),
-            "reader join hung"
+            started.elapsed() < Duration::from_secs(1),
+            "cleanup must run before the reader drain"
         );
         let pid = fs::read_to_string(pidfile).unwrap();
         #[cfg(windows)]
@@ -742,7 +808,66 @@ validation:
     }
 
     #[test]
-    fn cleanup_failure_maps_to_check_failed() {
+    fn malformed_version_maps_to_check_failed_probe_invalid() {
+        let mut result = ExperimentEnvironmentView {
+            experiment_id: "demo".into(),
+            runner_kind: "python".into(),
+            state: EnvironmentState::NotRunnable,
+            interpreter: None,
+            required_dependencies: Vec::new(),
+            missing_dependencies: Vec::new(),
+            minimum_python: MINIMUM_PYTHON.into(),
+            checked_at: 0.0,
+            fingerprint: String::new(),
+            failure: None,
+        };
+        assert!(!apply_report_version(&mut result, "not-a-version"));
+        assert!(matches!(result.state, EnvironmentState::CheckFailed));
+        assert_eq!(result.failure.as_ref().unwrap().code, "probe_invalid");
+        assert!(apply_report_version(&mut result, "3.12.7"));
+    }
+
+    #[test]
+    fn nonzero_probe_exit_maps_to_check_failed_probe_invalid() {
+        let project = tempfile::tempdir().unwrap();
+        fs::create_dir_all(project.path().join("experiments")).unwrap();
+        fs::write(
+            project.path().join("experiments/experiment.yaml"),
+            "schema_version: \"0.1\"
+id: demo
+name: Demo
+version: \"0.1.0\"
+runner:
+  kind: python
+  entry: experiments/runner.py
+  timeout_seconds: 30
+parameters: {}
+outputs: []
+validation:
+  checks: []
+",
+        )
+        .unwrap();
+        let data = tempfile::tempdir().unwrap();
+        let state =
+            AppState::new(data.path().to_path_buf(), data.path().join("plugins"), None).unwrap();
+        #[cfg(windows)]
+        let candidate = Path::new("C:/Windows/System32/cmd.exe");
+        #[cfg(unix)]
+        let candidate = Path::new("/bin/false");
+        let result = evaluate_at(
+            project.path(),
+            &state.python_setting(),
+            Some(candidate),
+            Duration::from_secs(2),
+        )
+        .unwrap();
+        assert!(matches!(result.state, EnvironmentState::CheckFailed));
+        assert_eq!(result.failure.unwrap().code, "probe_invalid");
+    }
+
+    #[test]
+    fn cleanup_failure_is_internal() {
         let failure = cleanup_failure("cleanup unconfirmed".into());
         assert_eq!(failure.code, "internal");
         assert_eq!(failure.message, "cleanup unconfirmed");

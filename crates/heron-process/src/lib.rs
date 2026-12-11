@@ -118,6 +118,51 @@ impl ContainedChild {
         }
     }
 
+    /// Spawn with a deadline that also covers containment attach.
+    ///
+    /// If attach does not finish in time the direct child is killed and the
+    /// late attach result is dropped, which closes any job it created.
+    pub fn spawn_bounded(command: &mut Command, timeout: Duration) -> io::Result<Self> {
+        use std::sync::mpsc;
+        let deadline = Instant::now() + timeout;
+        Containment::prepare(command);
+        let mut child = command.spawn()?;
+        let pid = child.id();
+        let (sender, receiver) = mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = sender.send(Containment::attach(pid));
+        });
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        match receiver.recv_timeout(remaining) {
+            Ok(Ok(containment)) => Ok(Self {
+                child,
+                containment: Some(containment),
+                cleaned: false,
+            }),
+            Ok(Err(error)) => {
+                let _ = child.kill();
+                let _ = wait_with_timeout(
+                    &mut child,
+                    deadline.saturating_duration_since(Instant::now()),
+                );
+                Err(error)
+            }
+            Err(_) => {
+                let _ = child.kill();
+                let _ = wait_with_timeout(
+                    &mut child,
+                    deadline
+                        .saturating_duration_since(Instant::now())
+                        .min(Duration::from_secs(2)),
+                );
+                Err(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    "containment attach exceeded the deadline",
+                ))
+            }
+        }
+    }
+
     fn boundary(&self) -> &Containment {
         self.containment
             .as_ref()
@@ -211,6 +256,67 @@ impl ContainedChild {
             classify_cleanup(terminated.map_err(|error| error.to_string()), empty);
         self.cleaned = confirmed;
         cleanup.map(|()| status)
+    }
+
+    /// Terminate and confirm cleanup within one shared deadline.
+    pub fn terminate_bounded(&mut self, timeout: Duration) -> Result<Option<ExitStatus>, String> {
+        if self.cleaned {
+            return Ok(None);
+        }
+        let deadline = Instant::now() + timeout;
+        let terminated = self.boundary().terminate();
+        let mut status = self
+            .wait_for_exit(deadline.saturating_duration_since(Instant::now()))
+            .map_err(|error| error.to_string())?;
+        if status.is_none() {
+            let _ = self.child.kill();
+            status = self
+                .wait_for_exit(deadline.saturating_duration_since(Instant::now()))
+                .map_err(|error| error.to_string())?;
+        }
+        let empty = self
+            .boundary()
+            .wait_for_empty(deadline.saturating_duration_since(Instant::now()))
+            .map_err(|error| error.to_string());
+        let (confirmed, cleanup) =
+            classify_cleanup(terminated.map_err(|error| error.to_string()), empty);
+        self.cleaned = confirmed;
+        cleanup.map(|()| status)
+    }
+
+    /// Clean up after an exited child within a shared deadline.
+    pub fn cleanup_after_exit_bounded(&mut self, timeout: Duration) -> Result<(), String> {
+        if self.cleaned {
+            return Ok(());
+        }
+        match self.child.try_wait() {
+            Ok(Some(_)) => {}
+            Ok(None) => return Err(
+                "the direct child has not exited; terminate it instead of cleaning up after exit"
+                    .into(),
+            ),
+            Err(error) => return Err(format!("cannot reap the direct child: {error}")),
+        }
+        let deadline = Instant::now() + timeout;
+        if self
+            .boundary()
+            .is_empty()
+            .map_err(|error| error.to_string())?
+        {
+            self.cleaned = true;
+            return Ok(());
+        }
+        let terminated = self
+            .boundary()
+            .terminate()
+            .map_err(|error| error.to_string());
+        let empty = self
+            .boundary()
+            .wait_for_empty(deadline.saturating_duration_since(Instant::now()))
+            .map_err(|error| error.to_string());
+        let (confirmed, cleanup) = classify_cleanup(terminated, empty);
+        self.cleaned = confirmed;
+        cleanup
     }
 
     /// Clean up descendants after the direct child exited normally.

@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
-export default async function run({ page, setViewport, shot }) {
+export default async function run({ page, setViewport, shot, getEvents }) {
   const shots = process.env.HERON_E2E_SHOTS;
   const dataDir = process.env.HERON_DATA_DIR;
   assert.ok(shots && dataDir);
@@ -50,9 +50,13 @@ export default async function run({ page, setViewport, shot }) {
   await pathInput.fill("C:/does/not/exist/python.exe");
   await check.click();
   await view.locator(".exp-environment-chip").getByText("路径无效", { exact: true }).waitFor({ timeout: 30000 });
+  await view.locator(".exp-environment").scrollIntoViewIfNeeded();
+  await shot(`${shots}/environment-invalid-960.png`);
   await pathInput.fill(fake);
   await check.click();
   await view.locator(".exp-environment-chip").getByText("无法运行", { exact: true }).waitFor({ timeout: 30000 });
+  await view.locator(".exp-environment").scrollIntoViewIfNeeded();
+  await shot(`${shots}/environment-not-runnable-960.png`);
   checks.not_runnable = true;
   await setViewport(1440, 900);
   await page.getByRole("button", { name: "实验", exact: true }).click();
@@ -71,11 +75,17 @@ export default async function run({ page, setViewport, shot }) {
   await pathInput.fill(venv);
   await check.click();
   await view.locator(".exp-environment-chip").getByText("依赖缺失", { exact: true }).waitFor({ timeout: 45000 });
-  checks.missing_dependencies = true;
-  assert.match(await reason.innerText(), /matplotlib、numpy/);
+  const missingText = await reason.innerText();
+  assert.match(missingText, /matplotlib、numpy/);
+  const missingDependencies = ["matplotlib", "numpy"].filter((name) => missingText.includes(name));
+  checks.missing_dependencies = missingDependencies.length === 2;
   assert.equal(JSON.parse(readFileSync(configPath, "utf8")).python, venv);
   checks.saved_after_validation = true;
   await shot(`${shots}/environment-missing-deps-1440.png`);
+  await setViewport(960, 640);
+  await view.locator(".exp-environment").scrollIntoViewIfNeeded();
+  await shot(`${shots}/environment-missing-deps-960.png`);
+  await setViewport(1440, 900);
 
   execFileSync("uv", ["pip", "install", "--python", venv, "numpy", "matplotlib"], { stdio: "inherit" });
   await view.getByRole("button", { name: "重新检查" }).click();
@@ -94,8 +104,19 @@ export default async function run({ page, setViewport, shot }) {
   const artifacts = await view.locator(".exp-artifact-name").allInnerTexts();
   assert.deepEqual(artifacts.sort(), ["loss", "metrics", "samples", "samples_data"]);
   assert.ok(await view.locator(".exp-subsection").filter({ hasText: "指标" }).innerText());
+  for (const name of ["samples", "loss"]) {
+    const artifact = view.locator(".exp-artifact").filter({ hasText: name }).first();
+    await artifact.getByRole("button", { name: "预览" }).click();
+    await view.locator('.exp-preview img[alt="' + name + '"]').waitFor({ timeout: 30000 });
+    await view.getByRole("button", { name: "关闭" }).click();
+  }
   await shot(`${shots}/environment-success-1440.png`);
+  await setViewport(960, 640);
+  await view.locator(".exp-environment").scrollIntoViewIfNeeded();
+  await shot(`${shots}/environment-success-960.png`);
+  await setViewport(1440, 900);
 
+  const originalRunner = readFileSync(path.join(root, "experiments", "runner.py"), "utf8");
   writeFileSync(path.join(root, "experiments", "runner.py"), "import heron_e2e_missing_dependency" + String.fromCharCode(10));
   await page.waitForFunction(() => !document.querySelector(".primary-button")?.hasAttribute("disabled"), null, { timeout: 30000 });
   await runButton.click();
@@ -103,11 +124,14 @@ export default async function run({ page, setViewport, shot }) {
   await errorCard.waitFor({ timeout: 180000 });
   const cardText = await errorCard.innerText();
   assert.match(cardText, /heron_e2e_missing_dependency/);
-  assert.equal(cardText.includes("Traceback"), false);
+  const mainHasTraceback = cardText.includes("Traceback");
+  assert.equal(mainHasTraceback, false);
   const failedId = (await rows.first().locator(".exp-history-id").innerText()).trim();
   await view.getByText("stdout / stderr", { exact: true }).click();
   const logText = await view.locator(".exp-run-detail details", { hasText: "stdout / stderr" }).innerText();
   assert.match(logText, /ModuleNotFoundError/);
+  const logHasTraceback = logText.includes("Traceback");
+  assert.equal(logHasTraceback, true);
   const heightRatio = await page.evaluate(() => {
     const card = document.querySelector(".exp-run-error");
     const viewport = document.querySelector('[data-testid="experiment-result-viewport"]');
@@ -132,14 +156,17 @@ export default async function run({ page, setViewport, shot }) {
   });
   assert.ok(ratio960 <= 1 / 3 + 0.01, `failure card ratio at 960: ${ratio960}`);
   await shot(`${shots}/environment-failure-960.png`);
-
+  writeFileSync(path.join(root, "experiments", "runner.py"), originalRunner);
+  const consoleErrors = (await getEvents()).map((event) => event.params?.text ?? event);
   writeFileSync(path.join(shots, "environment.json"), JSON.stringify({
     run_sha: process.env.HERON_E2E_COMMIT ?? null,
     heron_python_set: false,
-    environment: checks,
+    environment: { ...checks, missing_dependencies: missingDependencies },
     failure_case: "undeclared_module_on_ddpm",
+    failure_fixture_deviation: "DDPM runner temporarily rewritten; restored before writing this file",
     run: { steps: 300, samples: 200, succeeded: true, metrics: true, artifacts },
-    failure_card: { main_has_traceback: false, log_has_traceback: true, height_ratio: heightRatio, height_ratio_960: ratio960 },
+    failure_card: { main_has_traceback: mainHasTraceback, log_has_traceback: logHasTraceback, height_ratio: heightRatio, height_ratio_960: ratio960 },
+    console_errors: consoleErrors,
   }, null, 2));
   console.log("experiment-environment: unconfigured/invalid/not-runnable/missing/ready/run passed");
 }

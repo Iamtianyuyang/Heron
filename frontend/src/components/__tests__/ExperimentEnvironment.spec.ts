@@ -27,15 +27,26 @@ it("not_applicable renders no interactive controls", () => {
   expect(wrapper.find("input").exists()).toBe(false);
 });
 
-it("renders every state label and reason without an empty claim", async () => {
-  const { environmentLabel, environmentReason } = await import("../../lib/experimentEnvironment");
-  for (const state of ["not_configured", "path_invalid", "not_runnable", "version_unsupported", "dependencies_missing", "ready", "check_failed"] as const) {
-    const wrapper = mount(ExperimentEnvironment, { props: props(state) });
-    expect(wrapper.get(".exp-environment-chip").text()).toBe(environmentLabel(view(state)));
-    expect(wrapper.get("#exp-environment-reason").text()).toBe(environmentReason(view(state)));
+it("renders the exact design copy for every state", () => {
+  const table: Array<[View["state"], string, string]> = [
+    ["not_configured", "未配置", "尚未配置 Python。选择一个解释器并验证后即可运行实验。"],
+    ["path_invalid", "路径无效", "解释器路径不可用。请重新选择存在的 Python 可执行文件。"],
+    ["not_runnable", "无法运行", "无法启动所选解释器。请检查路径或权限。"],
+    ["version_unsupported", "版本不满足", "Python 版本过低；需要 3.9 或更高（当前 3.12.7）。"],
+    ["dependencies_missing", "依赖缺失", "缺少依赖：matplotlib、numpy。请在所选环境中安装后重新检查。"],
+    ["ready", "就绪", "运行环境就绪 · Python 3.12.7。"],
+    ["check_failed", "检查失败", "运行环境检查失败：内部错误。"],
+    ["not_applicable", "就绪", "运行环境就绪 · 该项目使用可执行文件运行器。"],
+  ];
+  for (const [state, label, reason] of table) {
+    const value = state === "dependencies_missing"
+      ? { ...view(state), requiredDependencies: [{ name: "matplotlib", present: false }, { name: "numpy", present: false }], missingDependencies: ["matplotlib", "numpy"] }
+      : view(state);
+    const wrapper = mount(ExperimentEnvironment, { props: { ...props(state), view: value } });
+    expect(wrapper.get(".exp-environment-chip").text()).toBe(label);
+    expect(wrapper.get("#exp-environment-reason").text()).toBe(reason);
     wrapper.unmount();
   }
-  expect(environmentReason(view("not_configured"))).not.toContain("已接入");
 });
 
 it("checking disables every action and shows the checking reason", () => {

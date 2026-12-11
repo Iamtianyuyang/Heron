@@ -192,7 +192,8 @@ pub fn start(
         heron_store::RevisionKind::Git => "git",
         heron_store::RevisionKind::ContentHash => "content_hash",
     };
-    let environment = environment_summary(state, None);
+    let (python, python_source) = resolve_plugin_python(state, std::env::var_os("PATH").as_deref());
+    let environment = environment_summary_resolved(None, python.as_deref(), python_source);
     let input_hash = heron_store::sha256_hex(
         serde_json::json!({ "parameters": &validated.parameters, "files": &input_files })
             .to_string()
@@ -256,6 +257,7 @@ pub fn start(
         run_id.clone(),
         run_dir,
         &new_run.parameters,
+        python,
     ) {
         Ok(worker) => worker,
         Err(error) => return Err(abandon_started_run(state, &run_id, &error)),
@@ -442,6 +444,7 @@ pub(crate) fn spawn_worker(
     run_id: String,
     run_dir: std::path::PathBuf,
     parameters_json: &str,
+    python: Option<PathBuf>,
 ) -> Result<Receiver<()>, String> {
     let (relay_lifetime, worker) = mpsc::channel();
     let cancel = Arc::new(AtomicBool::new(false));
@@ -454,7 +457,6 @@ pub(crate) fn spawn_worker(
     let db = state.db.clone();
     let registry = state.cancel.clone();
     let data_dir = state.data_dir.clone();
-    let python = state.python_path();
     let parameters: serde_json::Map<String, serde_json::Value> =
         serde_json::from_str(parameters_json).unwrap_or_default();
     std::thread::spawn(move || {
@@ -546,6 +548,7 @@ pub fn resume_queued(state: &AppState) -> Result<(), String> {
         };
         let run_dir = std::path::PathBuf::from(&run.run_dir);
         heron_exec::create_run_dir(&run_dir)?;
+        let (python, _) = resolve_plugin_python(state, std::env::var_os("PATH").as_deref());
         spawn_worker(
             state,
             plugin.manifest.clone(),
@@ -553,6 +556,7 @@ pub fn resume_queued(state: &AppState) -> Result<(), String> {
             run.id,
             run_dir,
             &run.parameters,
+            python,
         )?;
     }
     Ok(())
@@ -623,26 +627,38 @@ pub(crate) fn persist(
     if let Err(error) = db.set_validation(run_id, validation) {
         failures.push(format!("validation status: {error}"));
     }
-    let failure_json = declared_dependencies.and_then(|_| {
-        outcome.failure.as_ref().and_then(|failure| {
-            serde_json::to_string(&RunFailureView {
-                code: failure.code.clone(),
-                message: failure.message.clone(),
-                missing_dependencies: failure.missing_dependencies.clone(),
-                artifact: failure.artifact.clone(),
-                exit_code: outcome.exit_code,
-                hint: if failure.code == "dependency_missing"
-                    && failure.missing_dependencies.iter().any(|name| {
-                        !declared_dependencies.is_some_and(|declared| declared.contains(name))
-                    }) {
-                    Some("undeclared_dependency".to_string())
-                } else {
-                    None
-                },
-            })
-            .ok()
+    let failure_view = outcome
+        .failure
+        .as_ref()
+        .map(|failure| RunFailureView {
+            code: failure.code.clone(),
+            message: failure.message.clone(),
+            missing_dependencies: failure.missing_dependencies.clone(),
+            artifact: failure.artifact.clone(),
+            exit_code: outcome.exit_code,
+            hint: if failure.code == "dependency_missing"
+                && failure.missing_dependencies.iter().any(|name| {
+                    !declared_dependencies.is_some_and(|declared| declared.contains(name))
+                }) {
+                Some("undeclared_dependency".to_string())
+            } else {
+                None
+            },
         })
-    });
+        .or_else(|| {
+            (outcome.status == RunStatus::Succeeded && validation == "failed").then(|| {
+                RunFailureView {
+                    code: "validation_failed".into(),
+                    message: "指标校验未通过。".into(),
+                    missing_dependencies: Vec::new(),
+                    artifact: None,
+                    exit_code: outcome.exit_code,
+                    hint: None,
+                }
+            })
+        });
+    let failure_json = declared_dependencies
+        .and_then(|_| failure_view.and_then(|failure| serde_json::to_string(&failure).ok()));
     if let Err(error) = db.finish_with_failure(
         run_id,
         status,
@@ -1000,7 +1016,7 @@ pub(crate) fn environment_summary(
     interpreter: Option<&crate::commands::experiment_env::InterpreterView>,
 ) -> String {
     let setting = state.python_setting();
-    let path = interpreter
+    let resolved = interpreter
         .map(|view| view.path.clone())
         .or_else(|| setting.path.as_ref().map(|path| path.display().to_string()));
     let source = interpreter
@@ -1015,6 +1031,42 @@ pub(crate) fn environment_summary(
                 crate::state::PythonSource::Environment => "environment",
             })
         });
+    environment_summary_resolved(interpreter, resolved.as_deref().map(Path::new), source)
+}
+
+pub(crate) fn resolve_plugin_python(
+    state: &AppState,
+    path_env: Option<&std::ffi::OsStr>,
+) -> (Option<PathBuf>, Option<&'static str>) {
+    if let Some(path) = state.python_path() {
+        let source = match state.python_setting().source {
+            Some(crate::state::PythonSource::Environment) => "environment",
+            _ => "stored",
+        };
+        return (Some(path), Some(source));
+    }
+    let path = path_env.and_then(find_program_on_path);
+    (path, Some("path"))
+}
+
+fn find_program_on_path(path_env: &std::ffi::OsStr) -> Option<PathBuf> {
+    let name = if cfg!(windows) {
+        "python.exe"
+    } else {
+        "python"
+    };
+    std::env::split_paths(path_env)
+        .map(|entry| entry.join(name))
+        .find(|candidate| candidate.is_file())
+}
+
+pub(crate) fn environment_summary_resolved(
+    interpreter: Option<&crate::commands::experiment_env::InterpreterView>,
+    resolved: Option<&Path>,
+    resolved_source: Option<&str>,
+) -> String {
+    let path = resolved.map(|path| path.display().to_string());
+    let source = resolved_source;
     serde_json::json!({
         "os": std::env::consts::OS,
         "arch": std::env::consts::ARCH,
@@ -1847,6 +1899,88 @@ validation:
             artifact(&state, "grown", "preview").unwrap_err(),
             "artifact `preview` does not match the recorded hash"
         );
+    }
+
+    #[test]
+    fn failed_metric_checks_persist_validation_failed_failure() {
+        let (plugins, data) = fixture();
+        let state = AppState::new(
+            data.path().to_path_buf(),
+            plugins.path().to_path_buf(),
+            None,
+        )
+        .unwrap();
+        let run_dir = data.path().join("runs/validation-failed");
+        std::fs::create_dir_all(&run_dir).unwrap();
+        state
+            .db
+            .insert_run(&heron_store::NewRun {
+                id: "validation-failed".into(),
+                plugin_id: "test.exec".into(),
+                plugin_version: "0.0.1".into(),
+                revision: "test".into(),
+                revision_kind: "content_hash".into(),
+                dirty: false,
+                parameters: "{}".into(),
+                input_hash: "hash".into(),
+                environment: "{}".into(),
+                run_dir: run_dir.display().to_string(),
+                project_root: None,
+                experiment_id: None,
+            })
+            .unwrap();
+        let outcome = RunOutcome {
+            failure: None,
+            status: RunStatus::Succeeded,
+            exit_code: Some(0),
+            metrics: serde_json::json!({"loss": 2.0})
+                .as_object()
+                .unwrap()
+                .clone(),
+            artifacts: Vec::new(),
+            cleanup_confirmed: true,
+        };
+        let checks = vec![heron_domain::manifest::CheckSpec {
+            metric: "loss".into(),
+            op: heron_domain::manifest::CheckOp::Lte,
+            value: serde_json::json!(1.0),
+        }];
+        persist(&state.db, "validation-failed", &checks, &outcome, Some(&[])).unwrap();
+        let stored = get(&state, "validation-failed").unwrap();
+        assert_eq!(stored.validation_status, "failed");
+        assert_eq!(stored.failure.unwrap().code, "validation_failed");
+    }
+
+    #[test]
+    fn plugin_summary_records_the_path_interpreter_that_would_run() {
+        let plugins = tempfile::tempdir().unwrap();
+        let data = tempfile::tempdir().unwrap();
+        let bin = tempfile::tempdir().unwrap();
+        let name = if cfg!(windows) {
+            "python.exe"
+        } else {
+            "python"
+        };
+        let executable = bin.path().join(name);
+        std::fs::write(&executable, "x").unwrap();
+        let state = AppState::new(
+            data.path().to_path_buf(),
+            plugins.path().to_path_buf(),
+            None,
+        )
+        .unwrap();
+        let path_env = std::env::join_paths([bin.path()]).unwrap();
+        let (python, source) = resolve_plugin_python(&state, Some(&path_env));
+        assert_eq!(python.as_deref(), Some(executable.as_path()));
+        assert_eq!(source, Some("path"));
+        let summary: serde_json::Value = serde_json::from_str(&environment_summary_resolved(
+            None,
+            python.as_deref(),
+            source,
+        ))
+        .unwrap();
+        assert_eq!(summary["python"], executable.display().to_string());
+        assert_eq!(summary["python_source"], "path");
     }
 
     #[test]
