@@ -1555,23 +1555,32 @@ function updateConnectors() {
 // recheck cannot loop.
 let labelRecheckTimer = 0;
 function recheckLabels() {
-  if (!panes.value) {
-    return;
-  }
-  const panesRect = panes.value.getBoundingClientRect();
-  for (const frame of [...theoryFrames.value, ...codeFrames.value]) {
-    if (frame.labelBlocked) {
+  // Measure the rendered tab itself: frames are positioned inside their own
+  // pane container, so guessing an origin is wrong.
+  for (const tab of document.querySelectorAll<HTMLElement>(".region-frame-tab")) {
+    const frameEl = tab.closest(".region-frame");
+    if (!frameEl) {
       continue;
     }
-    if (
-      labelHitsText(
-        panesRect.left + frame.rect.left + 8,
-        panesRect.top + frame.rect.top + 4,
-        labelBandWidth(frame.label),
-      )
-    ) {
-      frame.labelHidden = true;
-      frame.labelBlocked = true;
+    if (frameEl.classList.contains("is-label-blocked")) {
+      continue;
+    }
+    const b = tab.getBoundingClientRect();
+    if (b.width === 0 || b.height === 0) {
+      continue;
+    }
+    if (!labelHitsText(b.left, b.top, b.width)) {
+      continue;
+    }
+    const kind = frameEl.getAttribute("data-frame-kind");
+    const key = frameEl.getAttribute(kind === "theory" ? "data-region-id" : "data-link-id");
+    const target =
+      kind === "theory"
+        ? theoryFrames.value.find((frame) => frame.regionId === key)
+        : codeFrames.value.find((frame) => frame.linkId === key);
+    if (target) {
+      target.labelHidden = true;
+      target.labelBlocked = true;
     }
   }
 }
