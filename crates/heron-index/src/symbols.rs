@@ -335,7 +335,7 @@ fn collect_symbols(
             ));
         }
         for index in 0..node.named_child_count() {
-            let Some(child) = node.named_child(index) else {
+            let Some(child) = node.named_child(index as u32) else {
                 continue;
             };
             match child.kind() {
@@ -350,7 +350,7 @@ fn collect_symbols(
                 }
                 "decorated_definition" => {
                     for inner_index in 0..child.named_child_count() {
-                        let Some(inner) = child.named_child(inner_index) else {
+                        let Some(inner) = child.named_child(inner_index as u32) else {
                             continue;
                         };
                         match inner.kind() {
