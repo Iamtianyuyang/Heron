@@ -16,17 +16,11 @@ function adapterPids() {
   return output.split(/\s+/).filter(Boolean).map(Number);
 }
 
+// Windows-only scenario (run via run-desktop.ps1): the CIM query and tasklist
+// are Windows tools, so there is no Unix branch to imply unsupported coverage.
 function alive(pid) {
-  if (process.platform === "win32") {
-    const output = execFileSync("tasklist", ["/FI", `PID eq ${pid}`], { encoding: "utf8" });
-    return output.includes(String(pid));
-  }
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
+  const output = execFileSync("tasklist", ["/FI", `PID eq ${pid}`], { encoding: "utf8" });
+  return output.includes(String(pid));
 }
 
 export default async function run({ page, setViewport, shot, getEvents }) {
@@ -60,10 +54,19 @@ export default async function run({ page, setViewport, shot, getEvents }) {
   await panel.getByRole("button", { name: "停止" }).waitFor({ timeout: 30000 });
 
   let tracked = [];
+  const seen = new Set();
   const startDeadline = Date.now() + 30000;
   while (Date.now() < startDeadline) {
-    tracked = adapterPids().filter(alive);
-    if (tracked.length > 0) break;
+    for (const pid of adapterPids().filter(alive)) seen.add(pid);
+    tracked = [...seen];
+    if (tracked.length > 0) {
+      // Keep accumulating briefly so a second adapter or descendant that
+      // starts a moment later is still tracked.
+      await page.waitForTimeout(1000);
+      for (const pid of adapterPids().filter(alive)) seen.add(pid);
+      tracked = [...seen];
+      break;
+    }
     await page.waitForTimeout(100);
   }
   assert.ok(tracked.length > 0, "the agent adapter never started alive");

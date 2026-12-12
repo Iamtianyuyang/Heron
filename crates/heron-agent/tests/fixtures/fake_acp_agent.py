@@ -20,9 +20,10 @@ def send(payload):
 def main():
     descendant_pid_file = os.environ.get("FAKE_ACP_DESCENDANT_PID_FILE")
     if descendant_pid_file:
+        heartbeat_file = os.environ.get("FAKE_ACP_DESCENDANT_HEARTBEAT_FILE")
         child_code = (
             "import os,time\n"
-            "heartbeat = os.environ.get('FAKE_ACP_DESCENDANT_HEARTBEAT_FILE')\n"
+            f"heartbeat = {heartbeat_file!r}\n"
             "end = time.time() + 60\n"
             "while time.time() < end:\n"
             "    if heartbeat:\n"

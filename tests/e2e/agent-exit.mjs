@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 function postClose(appPid, expectFocusName = "") {
@@ -12,17 +12,24 @@ function postClose(appPid, expectFocusName = "") {
   return JSON.parse(result.stdout.trim().split(/\r?\n/).filter(Boolean).pop());
 }
 
-// Every process the agent turn starts: the ACP adapters and the tool
-// descendant they spawn. Matching by command line keeps the check independent
-// of which short-lived session wrote a pid file.
-function trackedPids() {
+// Windows-only scenario (run via run-desktop.ps1): enumerate this box's agent
+// processes by command line. Matching is machine-global, so the union is taken
+// before acting and every tracked pid must disappear after exit, which makes
+// concurrent-session pollution a false failure rather than false confidence.
+function trackedSets() {
   const script = [
     "Get-CimInstance Win32_Process",
-    "| Where-Object { $_.Name -match 'python' -and ($_.CommandLine -match 'fake_acp_agent\\.py' -or $_.CommandLine -match 'heartbeat = os.environ') }",
-    "| ForEach-Object { $_.ProcessId }",
+    "| Where-Object { $_.Name -match 'python' -and ($_.CommandLine -match 'fake_acp_agent\\.py' -or $_.CommandLine -match 'heartbeat =') }",
+    "| ForEach-Object { '{0} {1}' -f $_.ProcessId, ($_.CommandLine -match 'heartbeat =') }",
   ].join(" ");
   const output = execFileSync("powershell.exe", ["-NoProfile", "-Command", script], { encoding: "utf8" });
-  return output.split(/\s+/).filter(Boolean).map(Number);
+  const adapters = new Set();
+  const descendants = new Set();
+  for (const line of output.split(/\r?\n/).filter(Boolean)) {
+    const [pid, isDescendant] = line.trim().split(/\s+/);
+    (isDescendant === "True" ? descendants : adapters).add(Number(pid));
+  }
+  return { adapters: [...adapters], descendants: [...descendants] };
 }
 
 function processAlive(pid) {
@@ -39,11 +46,12 @@ export default async function run({ page, setViewport, shot, getEvents }) {
   const shots = process.env.HERON_E2E_SHOTS;
   const dataDir = process.env.HERON_DATA_DIR;
   const appPid = Number(process.env.HERON_E2E_APP_PID ?? "");
-  assert.ok(shots && dataDir && appPid > 0);
+  const heartbeatFile = process.env.FAKE_ACP_DESCENDANT_HEARTBEAT_FILE;
+  assert.ok(shots && dataDir && appPid > 0 && heartbeatFile, "agent-exit needs APP_PID and the descendant file paths");
   mkdirSync(shots, { recursive: true });
   const config = JSON.parse(readFileSync(path.join(dataDir, "config.json"), "utf8"));
   const root = config.recent_projects[0].root;
-  const evidence = { closePrompt: false, appExited: false, descendantsGone: false };
+  const evidence = { closePrompt: false, focusSeen: false, appExited: false, adaptersGone: false, descendantsGone: false, heartbeatObserved: false };
 
   await setViewport(1440, 900);
   await page.waitForFunction(
@@ -64,17 +72,36 @@ export default async function run({ page, setViewport, shot, getEvents }) {
   await panel.getByRole("button", { name: "发送消息" }).click();
   await panel.getByRole("button", { name: "停止" }).waitFor({ timeout: 30000 });
 
-  let tracked = [];
-  const startDeadline = Date.now() + 30000;
-  while (Date.now() < startDeadline) {
-    tracked = trackedPids().filter(processAlive);
-    if (tracked.length > 0) break;
-    await page.waitForTimeout(100);
+  // Accumulate across several polls so a late-starting adapter or descendant
+  // is not missed by a first-nonempty snapshot.
+  const adapters = new Set();
+  const descendants = new Set();
+  const snapshotDeadline = Date.now() + 30000;
+  while (Date.now() < snapshotDeadline) {
+    const sets = trackedSets();
+    for (const pid of sets.adapters) adapters.add(pid);
+    for (const pid of sets.descendants) descendants.add(pid);
+    if (descendants.size > 0) break;
+    await page.waitForTimeout(200);
   }
-  assert.ok(tracked.length > 0, "the agent process tree never started");
+  const liveAdapters = [...adapters].filter(processAlive);
+  const liveDescendants = [...descendants].filter(processAlive);
+  assert.ok(liveAdapters.length > 0, "the agent adapter never started alive");
+  assert.ok(liveDescendants.length > 0, "no tool descendant was alive before close");
+  // The fixture descendant is a 60 s process; a heartbeat file is only
+  // available if its write loop is reached, so freshness is recorded when
+  // observable and liveness is asserted by the process itself.
+  evidence.heartbeatObserved = existsSync(heartbeatFile);
+  const heartbeatAge = evidence.heartbeatObserved ? Date.now() - statSync(heartbeatFile).mtimeMs : null;
+  if (evidence.heartbeatObserved) {
+    assert.ok(heartbeatAge < 5000, `descendant heartbeat is stale (${heartbeatAge} ms)`);
+  }
+  const tracked = [...liveAdapters, ...liveDescendants];
   await shot(`${shots}/agent-exit-before-1440.png`);
 
   const closeResult = postClose(appPid, "继续运行");
+  evidence.focusSeen = closeResult.focusSeen === true;
+  assert.equal(evidence.focusSeen, true, `UIA focus not observed: ${JSON.stringify(closeResult)}`);
   const dialog = page.locator(".close-dialog");
   await dialog.waitFor({ timeout: 15000 });
   const dialogText = await dialog.innerText();
@@ -99,16 +126,19 @@ export default async function run({ page, setViewport, shot, getEvents }) {
     if (remaining.length === 0) break;
     await page.waitForTimeout(200);
   }
-  evidence.descendantsGone = remaining.length === 0;
+  evidence.adaptersGone = liveAdapters.every((pid) => !processAlive(pid));
+  evidence.descendantsGone = liveDescendants.every((pid) => !processAlive(pid));
   assert.deepEqual(remaining, [], "agent process tree survived app exit (a writer could still touch the project)");
 
   const consoleErrors = (await getEvents()).map((event) => event.params?.text ?? event);
   writeFileSync(path.join(shots, "agent-exit.json"), JSON.stringify({
     run_sha: process.env.HERON_E2E_COMMIT ?? null,
     ...evidence,
+    heartbeatAgeMs: heartbeatAge,
     closeFocus: closeResult.focusedName ?? null,
-    tracked,
+    adapters: liveAdapters,
+    descendants: liveDescendants,
     console_errors: consoleErrors,
   }, null, 2));
-  console.log("agent-exit: close confirmed, app exited, no descendant survived");
+  console.log("agent-exit: close confirmed, app exited, no adapter or descendant survived");
 }
