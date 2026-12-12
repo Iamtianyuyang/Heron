@@ -1,5 +1,4 @@
 use std::collections::{HashMap, HashSet};
-use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -7,7 +6,9 @@ use heron_domain::paths::relative_path;
 use tree_sitter::{Node, Parser, Tree};
 
 use crate::slug::{heading_slugs, slugify};
-use crate::walk::{collect_files, limit_label, read_bounded_path, BoundedReadError, Limits};
+use crate::walk::{
+    collect_files, limit_label, read_bounded_path, BoundedReadError, Limits, ReadBudget,
+};
 use crate::{IndexDiagnostic, IndexResult};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -70,9 +71,15 @@ fn index_plugin_with(root: &Path, limits: Limits) -> Result<IndexRun, String> {
     let mut symbols = Vec::new();
     for file in files {
         let relative = relative_path(&root, &file);
-        let bytes = match read_bounded_path(&file, limits.source_file_bytes) {
+        let read = read_bounded_path(&file, limits.source_file_bytes);
+        let bytes_read = match &read {
+            Ok(bytes) => bytes.len() as u64,
+            Err(error) => error.bytes_read(),
+        };
+        state.read_budget.charge(bytes_read, &relative)?;
+        let bytes = match read {
             Ok(bytes) => bytes,
-            Err(BoundedReadError::TooLarge) => {
+            Err(BoundedReadError::TooLarge { .. }) => {
                 state.diagnostic(
                     relative,
                     format!(
@@ -82,18 +89,15 @@ fn index_plugin_with(root: &Path, limits: Limits) -> Result<IndexRun, String> {
                 );
                 continue;
             }
-            Err(BoundedReadError::Io(error)) => {
+            Err(BoundedReadError::NotRegularFile) => {
+                state.diagnostic(relative, "not a regular file");
+                continue;
+            }
+            Err(BoundedReadError::Io { error, .. }) => {
                 state.diagnostic(relative, format!("cannot read: {error}"));
                 continue;
             }
         };
-        state.total_source_bytes += bytes.len() as u64;
-        if state.total_source_bytes > limits.max_total_source_bytes {
-            return Err(format!(
-                "plugin exceeds the {} total source limit",
-                limit_label(limits.max_total_source_bytes)
-            ));
-        }
         let source = match String::from_utf8(bytes) {
             Ok(source) => source,
             Err(_) => {
@@ -108,6 +112,7 @@ fn index_plugin_with(root: &Path, limits: Limits) -> Result<IndexRun, String> {
                 continue;
             }
         };
+        check_ast_bounds(tree.root_node(), &relative, &mut state)?;
         collect_symbols(
             tree.root_node(),
             source.as_bytes(),
@@ -150,13 +155,19 @@ fn parse(source: &str) -> Result<Tree, String> {
         .ok_or_else(|| "parse returned no tree".to_string())
 }
 
+#[derive(Clone)]
+enum ReferenceError {
+    Unlinked(String),
+    Aggregate(String),
+}
+
 struct IndexState<'a> {
     root: &'a Path,
     limits: Limits,
     diagnostics: Vec<IndexDiagnostic>,
-    theory_cache: HashMap<PathBuf, Result<Arc<HashSet<String>>, String>>,
-    validation_cache: HashMap<PathBuf, Result<Arc<HashSet<String>>, String>>,
-    total_source_bytes: u64,
+    theory_cache: HashMap<PathBuf, Result<Arc<HashSet<String>>, ReferenceError>>,
+    validation_cache: HashMap<PathBuf, Result<Arc<HashSet<String>>, ReferenceError>>,
+    read_budget: ReadBudget,
     ast_nodes: usize,
     #[cfg(test)]
     reference_reads: usize,
@@ -170,7 +181,7 @@ impl<'a> IndexState<'a> {
             diagnostics,
             theory_cache: HashMap::new(),
             validation_cache: HashMap::new(),
-            total_source_bytes: 0,
+            read_budget: ReadBudget::new(&limits),
             ast_nodes: 0,
             #[cfg(test)]
             reference_reads: 0,
@@ -207,8 +218,10 @@ impl<'a> IndexState<'a> {
         Ok(canonical)
     }
 
-    fn theory_slugs(&mut self, path: &str) -> Result<Arc<HashSet<String>>, String> {
-        let canonical = self.confine(path, "theory file")?;
+    fn theory_slugs(&mut self, path: &str) -> Result<Arc<HashSet<String>>, ReferenceError> {
+        let canonical = self
+            .confine(path, "theory file")
+            .map_err(ReferenceError::Unlinked)?;
         if let Some(cached) = self.theory_cache.get(&canonical) {
             return cached.clone();
         }
@@ -219,8 +232,10 @@ impl<'a> IndexState<'a> {
         result
     }
 
-    fn validation_functions(&mut self, path: &str) -> Result<Arc<HashSet<String>>, String> {
-        let canonical = self.confine(path, "test file")?;
+    fn validation_functions(&mut self, path: &str) -> Result<Arc<HashSet<String>>, ReferenceError> {
+        let canonical = self
+            .confine(path, "test file")
+            .map_err(ReferenceError::Unlinked)?;
         if let Some(cached) = self.validation_cache.get(&canonical) {
             return cached.clone();
         }
@@ -236,30 +251,71 @@ impl<'a> IndexState<'a> {
         canonical: &Path,
         reference: &str,
         kind: &str,
-    ) -> Result<String, String> {
-        let metadata =
-            fs::metadata(canonical).map_err(|_| format!("{kind} `{reference}` not found"))?;
-        if !metadata.is_file() {
-            return Err(format!("{kind} `{reference}` is not a regular file"));
-        }
+    ) -> Result<String, ReferenceError> {
         #[cfg(test)]
         {
             self.reference_reads += 1;
         }
-        let bytes =
-            read_bounded_path(canonical, self.limits.reference_file_bytes).map_err(|error| {
-                match error {
-                    BoundedReadError::TooLarge => format!(
-                        "{kind} `{reference}` exceeds the {} limit",
-                        limit_label(self.limits.reference_file_bytes)
-                    ),
-                    BoundedReadError::Io(_) => {
-                        format!("{kind} `{reference}` is not readable as text")
-                    }
+        let read = read_bounded_path(canonical, self.limits.reference_file_bytes);
+        let bytes_read = match &read {
+            Ok(bytes) => bytes.len() as u64,
+            Err(error) => error.bytes_read(),
+        };
+        self.read_budget
+            .charge(bytes_read, reference)
+            .map_err(ReferenceError::Aggregate)?;
+        let bytes = read.map_err(|error| {
+            let reason = match error {
+                BoundedReadError::TooLarge { .. } => format!(
+                    "{kind} `{reference}` exceeds the {} limit",
+                    limit_label(self.limits.reference_file_bytes)
+                ),
+                BoundedReadError::NotRegularFile => {
+                    format!("{kind} `{reference}` is not a regular file")
                 }
-            })?;
-        String::from_utf8(bytes)
-            .map_err(|_| format!("{kind} `{reference}` is not readable as text"))
+                BoundedReadError::Io { .. } => {
+                    format!("{kind} `{reference}` is not readable as text")
+                }
+            };
+            ReferenceError::Unlinked(reason)
+        })?;
+        String::from_utf8(bytes).map_err(|_| {
+            ReferenceError::Unlinked(format!("{kind} `{reference}` is not readable as text"))
+        })
+    }
+}
+
+/// Count every tree-sitter node, named and anonymous, including the root, and
+/// check the depth of the complete syntax tree. The node budget is shared by
+/// all files in one index call; declaration collection does not add to it.
+fn check_ast_bounds(
+    root: Node<'_>,
+    relative_path: &str,
+    state: &mut IndexState<'_>,
+) -> Result<(), String> {
+    let mut cursor = root.walk();
+    let mut depth = 0_usize;
+    loop {
+        if depth > state.limits.max_ast_depth {
+            return Err(format!(
+                "`{relative_path}` exceeds the {} AST nesting limit",
+                state.limits.max_ast_depth
+            ));
+        }
+        state.note_ast_node(relative_path)?;
+        if cursor.goto_first_child() {
+            depth += 1;
+            continue;
+        }
+        loop {
+            if cursor.goto_next_sibling() {
+                break;
+            }
+            if !cursor.goto_parent() {
+                return Ok(());
+            }
+            depth -= 1;
+        }
     }
 }
 
@@ -282,10 +338,9 @@ fn collect_symbols(
             let Some(child) = node.named_child(index) else {
                 continue;
             };
-            state.note_ast_node(relative_path)?;
             match child.kind() {
                 "function_definition" => {
-                    out.push(build_symbol(child, source, relative_path, &prefix, state));
+                    out.push(build_symbol(child, source, relative_path, &prefix, state)?);
                 }
                 "class_definition" => {
                     let name = node_name(child, source);
@@ -306,7 +361,7 @@ fn collect_symbols(
                                     relative_path,
                                     &prefix,
                                     state,
-                                ));
+                                )?);
                             }
                             "class_definition" => {
                                 let name = node_name(inner, source);
@@ -337,7 +392,7 @@ fn build_symbol(
     relative_path: &str,
     prefix: &str,
     state: &mut IndexState<'_>,
-) -> Symbol {
+) -> Result<Symbol, String> {
     let name = node_name(node, source);
     let docstring = docstring(node, source);
     let (mut theory_refs, mut validation_refs) = docstring
@@ -356,7 +411,7 @@ fn build_symbol(
             ),
         );
     }
-    Symbol {
+    Ok(Symbol {
         relative_path: relative_path.to_string(),
         qualified_name: format!("{prefix}{name}"),
         start_line: node.start_position().row as u32 + 1,
@@ -364,13 +419,13 @@ fn build_symbol(
         theory: theory_refs
             .into_iter()
             .map(|reference| resolve_theory(state, reference))
-            .collect(),
+            .collect::<Result<Vec<_>, _>>()?,
         validation: validation_refs
             .into_iter()
             .map(|reference| resolve_validation(state, reference))
-            .collect(),
+            .collect::<Result<Vec<_>, _>>()?,
         docstring,
-    }
+    })
 }
 
 fn docstring(node: Node<'_>, source: &[u8]) -> Option<String> {
@@ -412,7 +467,7 @@ fn split_references(value: &str) -> Vec<String> {
         .collect()
 }
 
-fn resolve_theory(state: &mut IndexState<'_>, reference: String) -> TheoryLink {
+fn resolve_theory(state: &mut IndexState<'_>, reference: String) -> Result<TheoryLink, String> {
     let (path, anchor) = match reference.split_once('#') {
         Some((path, anchor)) if !anchor.is_empty() => (path.to_string(), Some(anchor.to_string())),
         Some((path, _)) => (path.to_string(), None),
@@ -422,7 +477,8 @@ fn resolve_theory(state: &mut IndexState<'_>, reference: String) -> TheoryLink {
         LinkStatus::Unlinked("theory path must be safe and relative".to_string())
     } else {
         match state.theory_slugs(&path) {
-            Err(reason) => LinkStatus::Unlinked(reason),
+            Err(ReferenceError::Unlinked(reason)) => LinkStatus::Unlinked(reason),
+            Err(ReferenceError::Aggregate(error)) => return Err(error),
             Ok(slugs) => match &anchor {
                 Some(anchor) => {
                     if !slugs.contains(&slugify(anchor)) && !slugs.contains(anchor) {
@@ -435,15 +491,18 @@ fn resolve_theory(state: &mut IndexState<'_>, reference: String) -> TheoryLink {
             },
         }
     };
-    TheoryLink {
+    Ok(TheoryLink {
         reference,
         path,
         anchor,
         status,
-    }
+    })
 }
 
-fn resolve_validation(state: &mut IndexState<'_>, reference: String) -> ValidationLink {
+fn resolve_validation(
+    state: &mut IndexState<'_>,
+    reference: String,
+) -> Result<ValidationLink, String> {
     let (path, function) = match reference.split_once("::") {
         Some((path, function)) if !function.is_empty() => {
             (path.to_string(), Some(function.to_string()))
@@ -455,7 +514,8 @@ fn resolve_validation(state: &mut IndexState<'_>, reference: String) -> Validati
         LinkStatus::Unlinked("test path must be safe and relative".to_string())
     } else {
         match state.validation_functions(&path) {
-            Err(reason) => LinkStatus::Unlinked(reason),
+            Err(ReferenceError::Unlinked(reason)) => LinkStatus::Unlinked(reason),
+            Err(ReferenceError::Aggregate(error)) => return Err(error),
             Ok(names) => match &function {
                 Some(function) if !names.contains(function) => {
                     LinkStatus::Unlinked(format!("test `{function}` not found"))
@@ -464,12 +524,12 @@ fn resolve_validation(state: &mut IndexState<'_>, reference: String) -> Validati
             },
         }
     };
-    ValidationLink {
+    Ok(ValidationLink {
         reference,
         path,
         function,
         status,
-    }
+    })
 }
 
 fn collect_function_names(source: &str) -> HashSet<String> {
@@ -502,6 +562,7 @@ fn collect_function_names(source: &str) -> HashSet<String> {
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
     #[cfg(unix)]
     use std::time::Duration;
 
@@ -634,6 +695,25 @@ mod tests {
             .symbols
             .iter()
             .all(|symbol| !symbol.relative_path.starts_with("tests/")));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn excludes_a_file_link_into_tests() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        write(root, "tests/real.py", "def test_hidden():\n    pass\n");
+        write(root, "code/visible.py", "def visible():\n    pass\n");
+        create_file_link(&root.join("tests/real.py"), &root.join("code/helper.py"))
+            .expect("failed to create the test file link");
+
+        let result = index_plugin(root).unwrap();
+        let names: Vec<&str> = result
+            .symbols
+            .iter()
+            .map(|symbol| symbol.qualified_name.as_str())
+            .collect();
+        assert_eq!(names, vec!["visible"]);
     }
 
     #[test]
@@ -775,6 +855,32 @@ mod tests {
     }
 
     #[test]
+    fn distinct_reference_reads_count_toward_the_total_budget() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        for path in ["a.md", "b.md", "c.md", "d.md"] {
+            write(root, path, &"a".repeat(16));
+        }
+        let source = "def f():\n    \"\"\"Theory: a.md, b.md, c.md, d.md\"\"\"\n";
+        write(root, "mod.py", source);
+        let aggregate_limit = source.len() as u64 + 2 * 16;
+        let limits = Limits {
+            max_total_source_bytes: aggregate_limit,
+            ..Limits::default()
+        };
+
+        let error = index_plugin_with(root, limits).unwrap_err();
+        assert!(
+            error.contains(&format!("{aggregate_limit} bytes total source limit")),
+            "unexpected error: {error}"
+        );
+        assert!(
+            error.contains("c.md"),
+            "the third reference must cross the budget: {error}"
+        );
+    }
+
+    #[test]
     fn skips_an_undecodable_source_file() {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path();
@@ -817,6 +923,38 @@ mod tests {
     }
 
     #[test]
+    fn over_cap_source_probes_count_toward_the_total_budget() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let source_file_bytes = 32_u64;
+        for index in 0..4 {
+            write(
+                root,
+                &format!("file{index}.py"),
+                &"x".repeat((source_file_bytes + 1) as usize),
+            );
+        }
+        // Two probes fit; the third crosses this small test budget. The fourth
+        // file must never be reached.
+        let aggregate_limit = 3 * (source_file_bytes + 1) - 1;
+        let limits = Limits {
+            source_file_bytes,
+            max_total_source_bytes: aggregate_limit,
+            ..Limits::default()
+        };
+
+        let error = index_plugin_with(root, limits).unwrap_err();
+        assert!(
+            error.contains(&format!("{aggregate_limit} bytes total source limit")),
+            "unexpected error: {error}"
+        );
+        assert!(
+            error.contains("file2.py"),
+            "the third over-cap probe must fail the index: {error}"
+        );
+    }
+
+    #[test]
     fn errors_when_discovered_files_exceed_the_limit() {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path();
@@ -831,6 +969,31 @@ mod tests {
         assert!(
             error.contains("discovered-file limit"),
             "unexpected error: {error}"
+        );
+    }
+
+    #[test]
+    fn errors_when_discovered_directories_exceed_the_limit() {
+        let temp = tempfile::tempdir().unwrap();
+        for index in 0..3 {
+            fs::create_dir(temp.path().join(format!("empty{index}"))).unwrap();
+        }
+        let directory_limit = 2;
+        let limits = Limits {
+            max_discovered_directories: directory_limit,
+            ..Limits::default()
+        };
+
+        let error = index_plugin_with(temp.path(), limits).unwrap_err();
+        assert!(
+            error.contains(&format!(
+                "{directory_limit} discovered-directory limit at `"
+            )),
+            "unexpected error: {error}"
+        );
+        assert!(
+            !error.contains(&temp.path().canonicalize().unwrap().display().to_string()),
+            "the error must not name the absolute plugin root: {error}"
         );
     }
 
@@ -922,6 +1085,30 @@ mod tests {
             error.contains("AST node limit"),
             "unexpected error: {error}"
         );
+    }
+
+    #[test]
+    fn errors_when_an_enormous_function_body_exceeds_the_ast_limit() {
+        let temp = tempfile::tempdir().unwrap();
+        let statement = "   pass\n";
+        let header = "def enormous():\n";
+        let statement_count =
+            (crate::walk::SOURCE_FILE_LIMIT as usize - header.len()) / statement.len();
+        let source = format!("{header}{}", statement.repeat(statement_count));
+        assert_eq!(source.len() as u64, crate::walk::SOURCE_FILE_LIMIT);
+        write(temp.path(), "body.py", &source);
+        let node_limit = 1_024;
+        let limits = Limits {
+            max_ast_nodes: node_limit,
+            ..Limits::default()
+        };
+
+        let error = index_plugin_with(temp.path(), limits).unwrap_err();
+        assert!(
+            error.contains(&format!("{node_limit} AST node limit")),
+            "unexpected error: {error}"
+        );
+        assert!(error.contains("body.py"), "unexpected error: {error}");
     }
 
     #[test]
@@ -1101,6 +1288,38 @@ mod tests {
                 "unexpected reason: {reason}"
             ),
             LinkStatus::Linked => panic!("a FIFO reference must not be linked"),
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_fifo_swapped_in_after_the_reference_check_does_not_block() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        write(root, "pipe.md", "# Before the swap\n");
+        write(
+            root,
+            "mod.py",
+            "def f():\n    \"\"\"Theory: pipe.md\"\"\"\n",
+        );
+        let target = root.canonicalize().unwrap().join("pipe.md");
+        let hook_target = target.clone();
+        crate::walk::set_before_open_for_test(Some(Arc::new(move |path| {
+            if path == hook_target.as_path() {
+                fs::remove_file(path).unwrap();
+                create_fifo(path).unwrap();
+            }
+        })));
+
+        let result = index_with_timeout(root.to_path_buf());
+        crate::walk::set_before_open_for_test(None);
+        let result = result.expect("a FIFO swapped in before open must not block indexing");
+        match &result.symbols[0].theory[0].status {
+            LinkStatus::Unlinked(reason) => assert!(
+                reason.contains("not a regular file"),
+                "unexpected reason: {reason}"
+            ),
+            LinkStatus::Linked => panic!("a swapped-in FIFO must not be linked"),
         }
     }
 
