@@ -364,6 +364,8 @@ $env:HERON_E2E_CLOSE_SIZE = '960x640'
 powershell -NoProfile -ExecutionPolicy Bypass -File tests/e2e/run-desktop.ps1 -Scenario tests/e2e/close-active-run.mjs -FaultMode delay-settle-2000
 ```
 
+A window with no active work exits without a confirmation dialog: `WM_CLOSE` on a quiescent window goes straight to cleanup and exit, so the close scenario only appears when a run, Agent session, catalog probe, or admitted project transition is registered. The failure state in that dialog offers `重试清理` (which first reads the backend phase and only re-runs the same confirm command when it is idle) and `返回应用`, and a persisted close error is still shown if the `close-failed` event was missed.
+
 To verify the real 15-second cleanup timeout, run
 `tests/e2e/close-cleanup-timeout.mjs` with `retain-unsettled`. The scenario
 waits for the actual timeout, then requires the in-app `role=alert` text

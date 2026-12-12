@@ -30,9 +30,11 @@ const {
   info: closeInfo,
   phase: closePhase,
   error: closeError,
+  retrying: closeRetrying,
   start: startCloseDialog,
   stop: stopCloseDialog,
   confirm: confirmClose,
+  retry: retryClose,
   cancel: cancelClose,
 } = useCloseDialog(bridge);
 const workspace = useWorkspace(bridge);
@@ -154,8 +156,10 @@ function onKeyDown(event: KeyboardEvent) {
       :message="closeInfo.message"
       :error="closeError"
       :app-root="appRoot"
+      :retrying="closeRetrying"
       @cancel="cancelClose"
       @confirm="confirmClose"
+      @retry="retryClose"
       @dismiss="cancelClose"
     />
   </div>

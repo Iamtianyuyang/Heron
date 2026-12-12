@@ -8,17 +8,23 @@ const props = defineProps<{
   message: string | null;
   error: string | null;
   appRoot: HTMLElement | null;
+  retrying?: boolean;
 }>();
 
 const emit = defineEmits<{
   cancel: [];
   confirm: [];
   dismiss: [];
+  retry: [];
 }>();
 
 const dialog = ref<HTMLElement | null>(null);
 const safeButton = ref<HTMLButtonElement | null>(null);
 const dismissButton = ref<HTMLButtonElement | null>(null);
+// The initial focus is programmatic after a mouse click on the title-bar X,
+// where :focus-visible may not match. Show the ring once, then drop it on the
+// first real interaction so a mouse click leaves no lingering ring.
+const initialRing = ref(false);
 let previousFocus: HTMLElement | null = null;
 let bodyOverflow = "";
 let rootOverflow = "";
@@ -31,6 +37,12 @@ const bodyText = () => {
     return "正在停止当前工作并确认进程清理，完成后会自动退出。";
   }
   return props.message ?? "取消正在运行的工作并确认清理完成后，Heron 会退出。";
+};
+
+const title = () => {
+  if (props.state === "failed") return "无法退出 Heron";
+  if (props.state === "canceling") return "正在退出 Heron…";
+  return "退出 Heron？";
 };
 
 function focusForState() {
@@ -92,11 +104,20 @@ onMounted(() => {
     root.setAttribute("aria-hidden", "true");
   }
   window.addEventListener("keydown", onKeydown);
-  void nextTick(focusForState);
+  window.addEventListener("pointerdown", dropInitialRing, { once: true });
+  void nextTick(() => {
+    focusForState();
+    initialRing.value = true;
+  });
 });
+
+function dropInitialRing() {
+  initialRing.value = false;
+}
 
 onUnmounted(() => {
   window.removeEventListener("keydown", onKeydown);
+  window.removeEventListener("pointerdown", dropInitialRing);
   document.body.style.overflow = bodyOverflow;
   document.documentElement.style.overflow = rootOverflow;
   const root = props.appRoot;
@@ -132,12 +153,11 @@ watch(
         tabindex="-1"
       >
         <header>
-          <p class="close-eyebrow">Heron</p>
-          <h1 id="close-dialog-title">退出 Heron？</h1>
+          <h1 id="close-dialog-title">{{ title() }}</h1>
         </header>
 
         <div v-if="state === 'failed'" id="close-dialog-body" class="close-body" role="alert">
-          <p class="close-error-title">无法退出 Heron</p>
+          <p class="close-error-title">以上一步的错误为准，未确认清理完成</p>
           <p class="close-error-text">{{ bodyText() }}</p>
         </div>
         <div v-else id="close-dialog-body" class="close-body">
@@ -156,6 +176,7 @@ watch(
             ref="safeButton"
             type="button"
             class="close-safe"
+            :class="{ 'has-initial-ring': initialRing }"
             :disabled="state === 'canceling'"
             @click="emit('cancel')"
           >
@@ -163,6 +184,9 @@ watch(
           </button>
         </footer>
         <footer v-else class="close-actions">
+          <button type="button" class="close-danger" :disabled="retrying" @click="emit('retry')">
+            {{ retrying ? "正在重试…" : "重试清理" }}
+          </button>
           <button ref="dismissButton" type="button" class="close-safe" @click="emit('dismiss')">
             返回应用
           </button>
@@ -290,6 +314,11 @@ h1 {
 }
 
 .close-actions button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.close-actions button.has-initial-ring {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }

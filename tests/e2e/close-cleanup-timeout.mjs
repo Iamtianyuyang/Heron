@@ -103,7 +103,10 @@ export default async function run({ page, setViewport, shot }) {
     const frames = await page.evaluate(() => window.__closeFrames ?? 0);
     assert.ok(elapsed >= 14000, `${label}: timeout finished too early: ${elapsed}ms`);
     assert.ok(frames >= 60, `${label}: too few animation frames: ${frames}`);
-    assert.equal(await errorTitle.innerText(), "无法退出 Heron");
+    assert.equal(await page.locator("#close-dialog-title").innerText(), "无法退出 Heron");
+    assert.equal(await errorTitle.innerText(), "以上一步的错误为准，未确认清理完成");
+    assert.equal(await page.getByRole("button", { name: "重试清理" }).count(), 1);
+    assert.equal(await page.getByRole("button", { name: "返回应用" }).count(), 1);
     assert.equal(await page.locator(".close-body").getAttribute("role"), "alert");
     const text = await errorText.innerText();
     assert.match(text, /清理尚未确认/);

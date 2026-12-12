@@ -13,6 +13,7 @@ pub struct CloseStateView {
     pub pending: bool,
     pub phase: Option<String>,
     pub message: Option<String>,
+    pub error: Option<String>,
 }
 
 pub(crate) fn prompt_message(readiness: CloseReadiness) -> &'static str {
@@ -32,22 +33,26 @@ fn idle() -> CloseStateView {
         pending: false,
         phase: None,
         message: None,
+        error: None,
     }
 }
 
 fn state_view(state: &AppState) -> CloseStateView {
+    let error = state.last_close_error();
     match state.close_phase() {
         ClosePhase::Closing => CloseStateView {
             pending: true,
             phase: Some("confirm".to_string()),
             message: Some(prompt_message(state.close_readiness()).to_string()),
+            error,
         },
         ClosePhase::Cleaning => CloseStateView {
             pending: true,
             phase: Some("canceling".to_string()),
             message: None,
+            error,
         },
-        ClosePhase::Idle | ClosePhase::Ready => idle(),
+        ClosePhase::Idle | ClosePhase::Ready => CloseStateView { error, ..idle() },
     }
 }
 
@@ -84,11 +89,14 @@ pub async fn confirm_close(app: tauri::AppHandle) -> CommandResult<CloseStateVie
         }
         Ok(Err(error)) => {
             app.state::<AppState>().abort_close();
+            app.state::<AppState>().record_close_error(error.clone());
             Err(CommandError::from(error))
         }
         Err(error) => {
             app.state::<AppState>().abort_close();
-            Err(CommandError::from(format!("关闭任务失败：{error}")))
+            let message = format!("关闭任务失败：{error}");
+            app.state::<AppState>().record_close_error(message.clone());
+            Err(CommandError::from(message))
         }
     }
 }

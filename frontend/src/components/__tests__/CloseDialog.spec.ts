@@ -58,6 +58,16 @@ describe("CloseDialog", () => {
     expect(appRoot.hasAttribute("aria-hidden")).toBe(false);
   });
 
+  it("shows the initial focus ring and drops it on the first pointer interaction", async () => {
+    const { wrapper } = mountDialog();
+    await nextTick();
+    await vi.waitFor(() => expect(element(".close-safe").classList.contains("has-initial-ring")).toBe(true));
+    window.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+    await nextTick();
+    expect(element(".close-safe").classList.contains("has-initial-ring")).toBe(false);
+    wrapper.unmount();
+  });
+
   it("cancels on Escape, ignores Escape while canceling, and shows progress", async () => {
     const { wrapper } = mountDialog();
     await nextTick();
@@ -74,14 +84,21 @@ describe("CloseDialog", () => {
     expect(wrapper.emitted("cancel")).toHaveLength(1);
   });
 
-  it("replaces progress with an alert and dismisses it on Escape", async () => {
+  it("replaces progress with an alert and retries cleanup from the failed state", async () => {
     const { wrapper } = mountDialog();
     await wrapper.setProps({ state: "failed", error: "等待实验清理超时。" });
     await nextTick();
+    expect(element("#close-dialog-title").textContent).toContain("无法退出 Heron");
     expect(element(".close-body").getAttribute("role")).toBe("alert");
-    expect(element(".close-error-title").textContent).toContain("无法退出 Heron");
     expect(element(".close-error-text").textContent).toContain("等待实验清理超时。");
     await vi.waitFor(() => expect(document.activeElement).toBe(element(".close-safe")));
+    const retry = [...document.querySelectorAll("button")].find((button) => button.textContent?.includes("重试清理"));
+    expect(retry).toBeTruthy();
+    retry!.click();
+    expect(wrapper.emitted("retry")).toHaveLength(1);
+    await wrapper.setProps({ retrying: true });
+    await nextTick();
+    expect([...document.querySelectorAll("button")].find((button) => button.textContent?.includes("正在重试"))?.disabled).toBe(true);
     keydown("Escape");
     expect(wrapper.emitted("dismiss")).toHaveLength(1);
   });

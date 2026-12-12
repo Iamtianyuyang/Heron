@@ -1181,6 +1181,10 @@ pub struct AppState {
     next_catalog_probe: AtomicU64,
     pub(crate) network: Arc<Mutex<Option<heron_network::NetworkService>>>,
     close: Mutex<ClosePhase>,
+    /// The last failed close attempt, kept after the phase returns to idle so
+    /// a missed `close-failed` event can still be recovered through
+    /// `get_close_state`.
+    close_error: Mutex<Option<String>>,
 }
 
 impl AppState {
@@ -1318,6 +1322,7 @@ impl AppState {
             next_catalog_probe: AtomicU64::new(0),
             network: Arc::new(Mutex::new(None)),
             close: Mutex::default(),
+            close_error: Mutex::default(),
         })
     }
 
@@ -1509,7 +1514,35 @@ impl AppState {
             return false;
         }
         *phase = ClosePhase::Closing;
+        if let Ok(mut error) = self.close_error.lock() {
+            *error = None;
+        }
         true
+    }
+
+    /// Atomically take an idle close straight to cleanup, in one lock. The
+    /// quiescent path must not be splittable by another close request between
+    /// Closing and Cleaning.
+    pub(crate) fn begin_close_and_cleanup(&self) -> bool {
+        let mut phase = self.close_guard();
+        if *phase != ClosePhase::Idle {
+            return false;
+        }
+        *phase = ClosePhase::Cleaning;
+        if let Ok(mut error) = self.close_error.lock() {
+            *error = None;
+        }
+        true
+    }
+
+    pub(crate) fn record_close_error(&self, message: String) {
+        if let Ok(mut error) = self.close_error.lock() {
+            *error = Some(message);
+        }
+    }
+
+    pub(crate) fn last_close_error(&self) -> Option<String> {
+        self.close_error.lock().ok().and_then(|error| error.clone())
     }
 
     pub(crate) fn begin_cleanup(&self) -> bool {
@@ -1534,8 +1567,15 @@ impl AppState {
         *self.close_guard()
     }
 
-    pub(crate) fn abort_close(&self) {
-        *self.close_guard() = ClosePhase::Idle;
+    /// Return a failed attempt to idle. Only a phase this attempt owns may
+    /// be aborted; a concurrent exit or a newer request keeps its phase.
+    pub(crate) fn abort_close(&self) -> bool {
+        let mut phase = self.close_guard();
+        if !matches!(*phase, ClosePhase::Closing | ClosePhase::Cleaning) {
+            return false;
+        }
+        *phase = ClosePhase::Idle;
+        true
     }
 
     pub(crate) fn exit_ready(&self) -> bool {
@@ -1571,13 +1611,11 @@ impl AppState {
     }
 
     fn prepare_exit_with(&self, cancel: bool, timeout: Duration) -> Result<(), String> {
-        // Let admitted work finish registering. Later starts see Closing,
-        // so the worker can wait for cleanup without holding this mutex.
-        drop(
-            self.project_transition
-                .lock()
-                .map_err(|_| "project transition lock poisoned".to_string())?,
-        );
+        let deadline = Instant::now() + timeout;
+        // Let admitted work finish registering, but never wait forever on a
+        // hung transition. Later starts see Closing, so the worker can wait
+        // for cleanup without holding this mutex.
+        drop(self.lock_project_transition_until(deadline)?);
         if cancel {
             self.cancel_all_and_wait(timeout)?;
         } else {
@@ -1587,13 +1625,33 @@ impl AppState {
                 return Err("实验、Agent 或模型发现仍在运行，请等待结束或取消后再退出".to_string());
             }
         }
-        let _transition = self
-            .project_transition
-            .lock()
-            .map_err(|_| "project transition lock poisoned".to_string())?;
+        let _transition = self.lock_project_transition_until(deadline)?;
         self.release_project()?;
         *self.close_guard() = ClosePhase::Ready;
         Ok(())
+    }
+
+    fn lock_project_transition_until(
+        &self,
+        deadline: Instant,
+    ) -> Result<std::sync::MutexGuard<'_, ()>, String> {
+        loop {
+            match self.project_transition.try_lock() {
+                Ok(guard) => return Ok(guard),
+                Err(std::sync::TryLockError::Poisoned(_)) => {
+                    return Err("project transition lock poisoned".to_string())
+                }
+                Err(std::sync::TryLockError::WouldBlock) => {
+                    if Instant::now() >= deadline {
+                        return Err(
+                            "等待项目操作结束超时。项目仍保持锁定，Heron 将保持运行；请稍后重试退出。"
+                                .to_string(),
+                        );
+                    }
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+            }
+        }
     }
 
     fn cancel_all_and_wait(&self, timeout: Duration) -> Result<(), String> {
@@ -3581,6 +3639,70 @@ mod tests {
         assert!(state.exit_ready());
         assert!(!state.begin_close());
         assert!(!lock.exists());
+    }
+
+    #[test]
+    fn a_hung_project_transition_is_not_waited_on_forever() {
+        let temp = tempfile::tempdir().unwrap();
+        let state = open_state(&temp.path().join("data"));
+        let held = state.project_transition.lock().unwrap();
+        let started = Instant::now();
+        let result =
+            state.lock_project_transition_until(Instant::now() + Duration::from_millis(100));
+        drop(held);
+        let error = result.err().expect("a held transition must time out");
+        assert!(error.contains("超时"), "{error}");
+        assert!(started.elapsed() < Duration::from_secs(2));
+    }
+
+    #[test]
+    fn concurrent_close_takeover_has_exactly_one_winner() {
+        let temp = tempfile::tempdir().unwrap();
+        let state = std::sync::Arc::new(open_state(&temp.path().join("data")));
+        let winners = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        std::thread::scope(|scope| {
+            for _ in 0..8 {
+                let state = state.clone();
+                let winners = winners.clone();
+                scope.spawn(move || {
+                    if state.begin_close_and_cleanup() {
+                        winners.fetch_add(1, Ordering::Relaxed);
+                    }
+                });
+            }
+        });
+        assert_eq!(winners.load(Ordering::Relaxed), 1);
+        assert_eq!(state.close_phase(), ClosePhase::Cleaning);
+        // Once exit is confirmed (Ready), a late abort must not reopen work;
+        // from an in-flight phase it may still return to idle.
+        assert!(state.abort_close());
+        assert_eq!(state.close_phase(), ClosePhase::Idle);
+    }
+
+    #[test]
+    fn a_confirmed_exit_cannot_be_aborted() {
+        let temp = tempfile::tempdir().unwrap();
+        let state = open_state(&temp.path().join("data"));
+        assert!(state.begin_close_and_cleanup());
+        state
+            .prepare_exit_with(false, Duration::from_secs(1))
+            .unwrap();
+        assert!(state.exit_ready());
+        assert!(!state.abort_close());
+        assert!(state.exit_ready());
+    }
+
+    #[test]
+    fn work_is_refused_while_closing_or_cleaning() {
+        let temp = tempfile::tempdir().unwrap();
+        let state = open_state(&temp.path().join("data"));
+        assert!(state.ensure_open_for_work().is_ok());
+        assert!(state.begin_close());
+        assert!(state.ensure_open_for_work().is_err());
+        assert!(state.begin_cleanup());
+        assert!(state.ensure_open_for_work().is_err());
+        assert!(state.abort_close());
+        assert!(state.ensure_open_for_work().is_ok());
     }
 
     #[test]

@@ -327,6 +327,7 @@ export interface CloseStateInfo {
   pending: boolean;
   phase: "confirm" | "canceling" | null;
   message: string | null;
+  error?: string | null;
 }
 
 export interface Bridge {

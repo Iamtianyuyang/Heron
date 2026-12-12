@@ -53,7 +53,12 @@ export default async function run({ page, setViewport, shot }) {
   const lock = path.join(root, ".heron.lock");
   const markerDir = path.join(dataDir, "run-markers");
   const commit = spawnSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).stdout.trim();
-  const results = { commit, size, appPid, consoleErrors: [] };
+  const results = { commit, size, appPid, consoleErrors: { allowed: [], unexpected: [] } };
+  const consoleErrors = [];
+  page.on("console", (message) => {
+    if (message.type() === "error") consoleErrors.push(message.text());
+  });
+  page.on("pageerror", (error) => consoleErrors.push(String(error)));
   const ax = await page.context().newCDPSession(page);
   await ax.send("Accessibility.enable");
 
@@ -172,19 +177,34 @@ export default async function run({ page, setViewport, shot }) {
     requestAnimationFrame(tick);
   });
   const closed = page.waitForEvent("close", { timeout: 60000 }).catch(() => null);
+  const frameMeasureStart = Date.now();
   await danger.click();
   await progress.waitFor({ timeout: 10000 });
   assert.equal(await page.locator(".close-dialog").getAttribute("aria-busy"), "true");
   assert.equal(await progress.getAttribute("aria-live"), "polite");
   assert.equal(await safe.isDisabled(), true);
   assert.equal(await danger.isDisabled(), true);
+  await page.keyboard.press("Tab");
+  assert.equal(
+    await page.evaluate(() => document.querySelector(".close-dialog")?.contains(document.activeElement) ?? false),
+    true,
+    "Tab escaped the dialog while canceling",
+  );
   await page.waitForTimeout(150);
   await shot(path.join(shots, `close-progress-${size}-a.png`));
   await page.waitForTimeout(1000);
   const frames = await page.evaluate(() => window.__closeFrames ?? 0);
+  const frameElapsedMs = Date.now() - frameMeasureStart;
   await shot(path.join(shots, `close-progress-${size}-b.png`));
-  assert.ok(frames >= 60, `requestAnimationFrame ticks did not advance across the 2s window: ${frames}`);
-  await closed;
+  // The window painted continuously while cleanup ran. Measured rate is about
+  // 30 fps in the headless WebView2, so require a conservative 20 fps floor
+  // over the actual elapsed window rather than a fixed count.
+  assert.ok(
+    frames >= Math.floor((frameElapsedMs / 1000) * 20),
+    `requestAnimationFrame ticks (${frames}) did not advance at 20 fps across ${frameElapsedMs}ms`,
+  );
+  const closeEvent = await closed;
+  assert.ok(closeEvent, "the page close event never fired");
   assert.equal(processAlive(appPid), false, "app did not exit after confirmation");
   assert.equal(existsSync(lock), false, "project lock remained after exit");
   const markers = existsSync(markerDir) ? readdirSync(markerDir) : [];
@@ -211,9 +231,16 @@ export default async function run({ page, setViewport, shot }) {
     markerReleased: true,
     runStatus: "canceled",
     animationFrames: frames,
+    animationElapsedMs: frameElapsedMs,
     ariaBusy: true,
     ariaLive: "polite",
   };
+  const allowed = (process.env.HERON_E2E_ALLOW_CONSOLE_ERRORS ?? "").split("|").filter(Boolean);
+  results.consoleErrors = {
+    allowed: consoleErrors.filter((text) => allowed.some((pattern) => text.includes(pattern))),
+    unexpected: consoleErrors.filter((text) => !allowed.some((pattern) => text.includes(pattern))),
+  };
+  assert.deepEqual(results.consoleErrors.unexpected, [], "unexpected console errors");
   results.screenshots = [
     `close-modal-${size}.png`,
     `close-after-escape-${size}.png`,

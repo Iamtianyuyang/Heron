@@ -11,20 +11,26 @@ export function useCloseDialog(bridge: Bridge) {
   let unlistenRequested: (() => void) | null = null;
   let unlistenCancelled: (() => void) | null = null;
   let unlistenFailed: (() => void) | null = null;
+  // Every dialog event starts a new request epoch. A pending confirm result
+  // may only settle the request it started.
+  let requestEpoch = 0;
 
   function clear() {
+    requestEpoch += 1;
     info.value = null;
     phase.value = "confirm";
     error.value = "";
   }
 
   function show(state: CloseStateInfo) {
+    requestEpoch += 1;
     info.value = state;
     phase.value = state.phase === "canceling" ? "canceling" : "confirm";
     error.value = "";
   }
 
   function showFailure(message: string) {
+    requestEpoch += 1;
     info.value = { pending: true, phase: "canceling", message: null };
     phase.value = "failed";
     error.value = message;
@@ -45,12 +51,22 @@ export function useCloseDialog(bridge: Bridge) {
   }
 
   async function start() {
+    const epoch = requestEpoch;
     unlistenRequested = await bridge.onCloseRequested(onRequested);
     unlistenCancelled = await bridge.onCloseCancelled(onCancelled);
     unlistenFailed = await bridge.onCloseFailed(onFailed);
     const recovered = await bridge.getCloseState();
+    // A close event that arrived while listeners were being attached or the
+    // state was being read is newer.
+    if (epoch !== requestEpoch) {
+      return;
+    }
     if (recovered.pending) {
       show(recovered);
+    } else if (recovered.error) {
+      // The close-failed event may have been missed; the persisted error is
+      // still recoverable from the backend state.
+      showFailure(recovered.error);
     }
   }
 
@@ -65,10 +81,15 @@ export function useCloseDialog(bridge: Bridge) {
 
   async function confirm() {
     if (phase.value !== "confirm") return;
+    const epoch = requestEpoch;
     phase.value = "canceling";
     error.value = "";
     try {
       const result = await bridge.confirmClose();
+      if (epoch !== requestEpoch) {
+        // A newer close event (or a cancel) owns the dialog now.
+        return;
+      }
       if (info.value === null) {
         // close-cancelled arrived while the IPC was in flight.
         return;
@@ -81,10 +102,36 @@ export function useCloseDialog(bridge: Bridge) {
         phase.value = "canceling";
       }
     } catch (cause) {
-      if (info.value !== null) {
+      if (epoch === requestEpoch && info.value !== null) {
         error.value = errorMessage(cause);
         phase.value = "failed";
       }
+    }
+  }
+
+  const retrying = ref(false);
+
+  /// Retry cleanup after a failure. The backend phase is read first: only an
+  /// idle phase may go through the same confirm command path again.
+  async function retry(): Promise<void> {
+    if (phase.value !== "failed" || retrying.value) return;
+    retrying.value = true;
+    try {
+      const current = await bridge.getCloseState();
+      if (current.pending) {
+        info.value = current;
+        phase.value = current.phase === "canceling" ? "canceling" : "confirm";
+        return;
+      }
+      error.value = "";
+      info.value = { pending: true, phase: "confirm", message: null, error: null };
+      phase.value = "confirm";
+      await confirm();
+    } catch (cause) {
+      error.value = errorMessage(cause);
+      phase.value = "failed";
+    } finally {
+      retrying.value = false;
     }
   }
 
@@ -102,5 +149,5 @@ export function useCloseDialog(bridge: Bridge) {
     }
   }
 
-  return { info, phase, error, start, stop, confirm, cancel };
+  return { info, phase, error, retrying, start, stop, confirm, retry, cancel };
 }
