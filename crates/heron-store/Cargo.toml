@@ -7,7 +7,7 @@ edition.workspace = true
 # This crate only reads local repository state; the default `ssh`/`https`
 # features would pull `openssl-sys` and `libssh2-sys` for nothing.
 git2 = { version = "0.20", default-features = false }
-sha2 = "0.10"
+sha2 = "0.11"
 rusqlite = { version = "0.43", features = ["bundled"] }
 # One exclusion rule for runtime directories and one percent-encoded
 # relative-path form, shared with the symbol index (and the project tree), so
