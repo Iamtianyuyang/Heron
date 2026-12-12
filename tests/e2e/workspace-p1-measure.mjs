@@ -91,12 +91,16 @@ export default async function run({ page, setViewport, shot, sleep }) {
       if (styles && canvas) canvas.font = `${styles.fontSize} ${styles.fontFamily}`;
       const charWidth = canvas ? canvas.measureText("0").width : 0;
       const chars = docRect && charWidth ? docRect.width / charWidth : null;
-      const labels = [...document.querySelectorAll(".region-frame-tab")]
-        .filter((el) => el.getBoundingClientRect().width > 0 && getComputedStyle(el).opacity !== "0")
-        .map((el) => {
-          const b = el.getBoundingClientRect();
-          return { frame: el.closest(".region-frame")?.getAttribute("data-region-id") ?? el.closest(".region-frame")?.getAttribute("data-link-id"), left: b.left, right: b.right, top: b.top, bottom: b.bottom };
-        });
+      const allTabs = [...document.querySelectorAll(".region-frame-tab")].map((el) => {
+        const b = el.getBoundingClientRect();
+        return {
+          frame: el.closest(".region-frame")?.getAttribute("data-region-id") ?? el.closest(".region-frame")?.getAttribute("data-link-id"),
+          left: b.left, right: b.right, top: b.top, bottom: b.bottom,
+          opacity: Number(getComputedStyle(el).opacity),
+          blocked: Boolean(el.closest(".region-frame")?.classList.contains("is-label-blocked")),
+        };
+      });
+      const labels = allTabs.filter((label) => label.right > label.left && label.opacity !== 0);
       const rows = [];
       const docRoot = document.querySelector(".doc-markdown");
       if (docRoot) {
@@ -130,6 +134,18 @@ export default async function run({ page, setViewport, shot, sleep }) {
         const nearest = below.reduce((min, row) => Math.min(min, row.top - label.bottom), Infinity);
         return { label: label.frame, gap: Number.isFinite(nearest) ? nearest : null };
       });
+      // Why a label is not rendered: its intended band and the rows it would hit.
+      const hiddenLabels = allTabs
+        .filter((label) => label.opacity === 0)
+        .map((label) => ({
+          frame: label.frame,
+          blocked: label.blocked,
+          rect: { left: label.left, top: label.top, right: label.right, bottom: label.bottom },
+          intersectingRows: rows.filter((row) => label.left < row.right && label.right > row.left && label.top < row.bottom && label.bottom > row.top).length,
+          nearestRowTop: rows
+            .filter((row) => row.left < label.right && row.right > label.left)
+            .reduce((min, row) => Math.min(min, Math.abs(row.top - label.bottom)), Infinity),
+        }));
       return {
         layoutDebug: window.__heronLayoutDebug ?? null,
         theory,
@@ -142,6 +158,7 @@ export default async function run({ page, setViewport, shot, sleep }) {
         unusedSpace: Math.max(0, unused - railWidth),
         lineChars: chars === null ? null : Math.round(chars * 10) / 10,
         labelCount: labels.length,
+        hiddenLabels,
         labelOverlaps: overlaps.length,
         probe,
         overlapDetails: overlaps.slice(0, 6),
