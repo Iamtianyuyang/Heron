@@ -46,6 +46,16 @@ const linksOk = async () => ({
 });
 
 describe("GlobalSearch per-class failures", () => {
+  it("does not show the zero-match copy while a source is loading", async () => {
+    const search = vi.fn(() => new Promise<unknown>(() => {}));
+    const { wrapper } = mountSearch({ search, links: linksOk });
+    await flushPromises();
+    await wrapper.get("input").setValue("zz");
+    await new Promise((r) => setTimeout(r, 250));
+    expect(wrapper.text()).not.toContain("没有匹配的文件、区域或内容。");
+    expect(wrapper.text()).toContain("正在搜索");
+  });
+
   it("keeps file results and offers retry when content search fails", async () => {
     let calls = 0;
     const search = vi.fn(async () => {

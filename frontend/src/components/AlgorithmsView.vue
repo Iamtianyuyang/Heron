@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, inject, onMounted, watch } from "vue";
+import { computed, inject, onMounted } from "vue";
 import { NavigationKey } from "../composables/useNavigation";
 import { WorkspaceKey } from "../composables/useWorkspace";
 import AlgorithmsSurface from "../features/algorithms/AlgorithmsSurface.vue";
@@ -17,24 +17,6 @@ const selectedId = computed(() => navigation.algorithmId.value);
 onMounted(() => {
   void index.ensure();
 });
-
-watch(
-  () => index.state.index,
-  (current) => {
-    if (!current || current.modules.length === 0) {
-      return;
-    }
-    const selected = navigation.algorithmId.value;
-    if (selected && current.modules.some((module) => module.id === selected)) {
-      return;
-    }
-    const first =
-      current.modules.find((module) => module.status === "linked") ??
-      current.modules[0];
-    navigation.selectAlgorithm(first.id);
-  },
-  { immediate: true },
-);
 
 function select(id: string) {
   navigation.selectAlgorithm(id);

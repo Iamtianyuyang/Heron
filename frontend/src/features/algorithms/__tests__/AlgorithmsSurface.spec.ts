@@ -64,4 +64,26 @@ describe("AlgorithmsSurface filter/selection consistency", () => {
     expect(wrapper.findAll(".module-item").length).toBeGreaterThan(0);
     expect(wrapper.get(".module-detail").text()).toContain("linked-mod");
   });
+
+  it("auto-select respects the active filter when the index reloads", async () => {
+    const wrapper = mountSurface("missing-module");
+    await wrapper.findAll(".status-filters button")[2].trigger("click");
+    await wrapper.setProps({
+      state: {
+        loading: false,
+        error: null,
+        index: {
+          modules: [...modules],
+          counts: { modules: 2, linked: 1, partial: 0, pending: 1, unreadable: 0, unregistered: 0 },
+          unregistered: [],
+          unregisteredTotal: 0,
+          truncatedFiles: 0,
+          notices: [],
+        },
+      },
+    });
+    await new Promise((r) => setTimeout(r, 0));
+    const emitted = wrapper.emitted("select");
+    expect(emitted?.at(-1)).toEqual(["pending-mod"]);
+  });
 });

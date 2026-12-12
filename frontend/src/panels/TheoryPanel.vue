@@ -2945,9 +2945,18 @@ async function setRegionColor(region: TheoryRegion, tone: number) {
 }
 
 function openRegion(region: TheoryRegion) {
-  scrollRestoreToken += 1;
-  const token = scrollRestoreToken;
   selectedRegionId.value = region.id;
+  const closedDisclosure = footerDisclosure.value !== null;
+  let token: number;
+  if (closedDisclosure) {
+    // Closing the disclosure advances scrollRestoreToken, so capture the
+    // token afterwards; otherwise the continuation below sees a stale token
+    // and silently does nothing on the first click.
+    closeFooterDisclosure(true, false);
+    token = scrollRestoreToken;
+  } else {
+    token = ++scrollRestoreToken;
+  }
   const scrollToRegion = async () => {
     const located = await reader.value?.scrollToQuote(region.theory.start);
     if (token !== scrollRestoreToken || selectedRegionId.value !== region.id) {
@@ -2957,14 +2966,20 @@ function openRegion(region: TheoryRegion) {
       setLinkNotice(`区域文字已变化，暂时无法定位：${region.label}`, "danger");
     }
   };
-  if (footerDisclosure.value) {
-    closeFooterDisclosure(true, false);
-    const token = scrollRestoreToken;
+  const locate = () => {
+    void scrollToRegion().catch((cause) => {
+      setLinkNotice(
+        `定位区域失败：${cause instanceof Error ? cause.message : String(cause)}`,
+        "danger",
+      );
+    });
+  };
+  if (closedDisclosure) {
     void nextTick(() => {
-      if (token === scrollRestoreToken) scrollToRegion();
+      if (token === scrollRestoreToken) locate();
     });
   } else {
-    scrollToRegion();
+    locate();
   }
 }
 

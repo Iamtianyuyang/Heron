@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import { computed, ref, watch } from "vue";
 import { formatBytes } from "../../lib/files";
 import {
   filterModules,
@@ -42,6 +42,28 @@ function clearFilters() {
   query.value = "";
   filter.value = "all";
 }
+
+// Auto-select only when the selected module no longer exists in the index, and
+// always from the visible set so an active filter cannot select a hidden row.
+watch(
+  () => [props.selectedId, modules.value] as const,
+  () => {
+    if (modules.value.length === 0) {
+      return;
+    }
+    const id = props.selectedId;
+    if (id && modules.value.some((module) => module.id === id)) {
+      return;
+    }
+    const next =
+      visible.value.find((module) => module.status === "linked") ??
+      visible.value[0];
+    if (next) {
+      emit("select", next.id);
+    }
+  },
+  { immediate: true },
+);
 const counts = computed(
   () =>
     props.state.index?.counts ?? {

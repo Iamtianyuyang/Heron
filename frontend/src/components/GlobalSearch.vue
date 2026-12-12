@@ -26,6 +26,9 @@ const regionsStatus = ref<"idle" | "loading" | "ready" | "error">("idle");
 const hasPartialFailure = computed(
   () => contentStatus.value === "error" || regionsStatus.value === "error",
 );
+const sourcesSettled = computed(
+  () => contentStatus.value !== "loading" && regionsStatus.value !== "loading",
+);
 let searchTimer = 0;
 // The dialog lives at the app root and survives project switches, so a
 // registry read must prove it still belongs to the same project and the same
@@ -356,6 +359,7 @@ onBeforeUnmount(() => {
         </button>
         <p v-if="results.length === 0" class="panel-empty-small">
           <template v-if="query && hasPartialFailure">结果可能不完整，部分来源读取失败后重试。</template>
+          <template v-else-if="!sourcesSettled">正在搜索…</template>
           <template v-else>{{ query ? "没有匹配的文件、区域或内容。" : "项目还没有可搜索的文件。" }}</template>
         </p>
       </div>

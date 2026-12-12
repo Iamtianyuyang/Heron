@@ -361,3 +361,19 @@ it("does not copy an old registry after switching projects during resolution", a
   expect(f.bridge.copyText).not.toHaveBeenCalled();
   f.wrapper.unmount();
 });
+
+it("locates a region on the first click while the footer disclosure is open", async () => {
+  const f = fixture();
+  await flushPromises();
+  const setup = panelSetup(f.wrapper);
+  const scrollToQuote = vi.fn(() => true);
+  (setup.reader as unknown as { scrollToQuote: unknown }).scrollToQuote = scrollToQuote;
+  setup.footerDisclosure = "registry";
+  const openRegion = (setup as unknown as { openRegion: (region: unknown) => void }).openRegion;
+  openRegion({ id: "reg_1", label: "Target", theory: { start: { text: "target passage" } } });
+  await flushPromises();
+  await flushPromises();
+  expect(scrollToQuote).toHaveBeenCalledTimes(1);
+  f.wrapper.unmount();
+  document.body.innerHTML = "";
+});

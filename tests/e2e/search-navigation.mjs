@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 export default async function run({ page, setViewport, shot, getEvents }) {
@@ -10,6 +10,45 @@ export default async function run({ page, setViewport, shot, getEvents }) {
   mkdirSync(shots, { recursive: true });
   const config = JSON.parse(readFileSync(path.join(dataDir, "config.json"), "utf8"));
   const root = config.recent_projects[0].root;
+  const linksPath = path.join(root, "theory", "links.yaml");
+  const originalLinks = existsSync(linksPath) ? readFileSync(linksPath, "utf8") : null;
+  writeFileSync(
+    linksPath,
+    [
+      "schema: 3",
+      "",
+      "regions:",
+      "  - id: reg_e2e_missing_quote",
+      "    parent_id: null",
+      "    theory:",
+      "      path: theory/ddpm.md",
+      "      heading: []",
+      "      start:",
+      '        text: "this quote does not exist in the document"',
+      '        prefix: ""',
+      '        suffix: ""',
+      "        ordinal: 1",
+      '        hash: "sha256:0"',
+      "      end:",
+      '        text: "this quote does not exist in the document"',
+      '        prefix: ""',
+      '        suffix: ""',
+      "        ordinal: 1",
+      '        hash: "sha256:0"',
+      "    color: 0",
+      "    kind: definition",
+      '    label: "E2E missing quote"',
+      '    summary: "region used to prove the miss notice"',
+      "    source: user",
+      "    review: confirmed",
+      "    muted: false",
+      '    created_at: "2026-12-11T00:00:00+08:00"',
+      '    updated_at: "2026-12-11T00:00:00+08:00"',
+      "",
+      "links: []",
+      "",
+    ].join("\n"),
+  );
   const evidence = {};
 
   async function openWorkspace(width, height) {
@@ -90,6 +129,34 @@ export default async function run({ page, setViewport, shot, getEvents }) {
     assert.equal(jumpButtons, 0, `#43 ${tag}: jump buttons for the filtered-out module are present`);
     evidence[`algoFilter${tag}`] = { selectedName, beforeHasName: before.includes(selectedName), afterHasSelected: after.includes(selectedName), jumpButtons };
     await shot(`${shots}/search-nav-algo-${tag}.png`);
+    if (tag === "1440") {
+      // B1: first region click while the footer disclosure is open must locate
+      // or report a miss, never silently do nothing.
+      await page.getByRole("button", { name: "工作区", exact: true }).click();
+      await page.waitForTimeout(600);
+      const explorer = page.locator(".explorer-row");
+      if ((await explorer.filter({ hasText: /^theory$/ }).count()) === 0) {
+        await explorer.filter({ hasText: "theory" }).first().click();
+        await page.waitForTimeout(300);
+      }
+      await explorer.filter({ hasText: "ddpm.md" }).first().click();
+      await page.waitForTimeout(1200);
+      await page.locator(".doc-path-row button").filter({ hasText: "更多" }).first().click();
+      await page.getByRole("menuitem", { name: /原理区域/ }).first().click();
+      await page.locator("#doc-regions-panel .doc-region").first().click();
+      const notice = page.locator(".doc-link-notice");
+      await notice.waitFor({ timeout: 10000 });
+      const noticeText = await notice.innerText();
+      evidence.b1Notice = noticeText.includes("暂时无法定位");
+      assert.equal(evidence.b1Notice, true, `B1 notice missing: ${noticeText}`);
+      await shot(`${shots}/search-nav-b1-region-miss-${tag}.png`);
+    }
+  }
+
+  if (originalLinks === null) {
+    rmSync(linksPath, { force: true });
+  } else {
+    writeFileSync(linksPath, originalLinks);
   }
 
   const consoleErrors = (await getEvents()).map((event) => event.params?.text ?? event);
