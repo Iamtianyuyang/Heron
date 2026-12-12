@@ -21,6 +21,10 @@ export interface FrameRect {
   height: number;
   /** The content block extends beyond the visible pane, so handles are hidden. */
   clipped: boolean;
+  /** The label band is fully inside the frame and clear of every text row. */
+  labelVisible: boolean;
+  /** Where the label may be drawn; only meaningful when labelVisible. */
+  labelTop: number;
 }
 
 export interface FrameStore {
@@ -29,8 +33,32 @@ export interface FrameStore {
 
 // The top padding reserves a quiet band for the frame label, so an always
 // visible name never sits on a code line or a paragraph.
-export const DEFAULT_THEORY_PADDING: FramePadding = { left: 10, top: 18, right: 12, bottom: 10 };
-export const DEFAULT_CODE_PADDING: FramePadding = { left: 12, top: 18, right: 14, bottom: 6 };
+export const REGION_LABEL_HEIGHT = 12;
+export const REGION_LABEL_GAP = 4;
+export const CODE_LINE_HEIGHT = 21;
+export const THEORY_LINE_HEIGHT = 20;
+
+/**
+ * The smallest top padding that keeps the label out of the first content line:
+ * one full line (the label must not use the previous line as its band) plus the
+ * label height and its gap.
+ */
+export function minimumTopPadding(lineHeight: number): number {
+  return lineHeight + REGION_LABEL_HEIGHT + REGION_LABEL_GAP;
+}
+
+export const DEFAULT_THEORY_PADDING: FramePadding = {
+  left: 10,
+  top: minimumTopPadding(THEORY_LINE_HEIGHT),
+  right: 12,
+  bottom: 10,
+};
+export const DEFAULT_CODE_PADDING: FramePadding = {
+  left: 12,
+  top: minimumTopPadding(CODE_LINE_HEIGHT),
+  right: 14,
+  bottom: 6,
+};
 const MAX_PADDING = 240;
 
 export function frameStorageKey(root: string): string {
@@ -76,6 +104,9 @@ export function parseFrameStore(raw: string | null): FrameStore {
       continue;
     }
     const padding = normalizeFramePadding(value as Partial<FramePadding>, DEFAULT_THEORY_PADDING);
+    // Older builds stored a top padding smaller than the label band, which let
+    // the label cover the first line. Migrate it to the safe floor.
+    padding.top = Math.max(padding.top, minimumTopPadding(CODE_LINE_HEIGHT));
     store[key] = padding;
   }
   return store;
@@ -118,6 +149,7 @@ export function frameRectFor(
   fragments: RectLike[],
   padding: FramePadding,
   viewport: RectLike,
+  labelWidth = 0,
 ): FrameRect | null {
   const union = unionRects(fragments);
   if (!union) {
@@ -141,6 +173,21 @@ export function frameRectFor(
   if (right <= left || bottom <= top) {
     return null;
   }
+  const clipped =
+    left > expanded.left ||
+    top > expanded.top ||
+    right < expanded.right ||
+    bottom < expanded.bottom;
+  const labelTop = top + 4;
+  const labelRect: RectLike = {
+    left: left + 8,
+    top: labelTop,
+    right: left + 8 + labelWidth,
+    bottom: labelTop + REGION_LABEL_HEIGHT,
+    width: labelWidth,
+    height: REGION_LABEL_HEIGHT,
+  };
+  const labelCollides = fragments.some((fragment) => intersects(labelRect, fragment));
   return {
     left,
     top,
@@ -148,11 +195,11 @@ export function frameRectFor(
     bottom,
     width: right - left,
     height: bottom - top,
-    clipped:
-      left > expanded.left ||
-      top > expanded.top ||
-      right < expanded.right ||
-      bottom < expanded.bottom,
+    clipped,
+    // A clipped frame's top edge is the pane edge, not the content edge: the
+    // label would sit on whatever line is scrolled there.
+    labelVisible: !clipped && !labelCollides && labelWidth > 0,
+    labelTop,
   };
 }
 
@@ -167,7 +214,7 @@ export interface CodeRangeAnchor {
 }
 
 /** A frame around a Monaco line range, spanning the text column, not the gutter. */
-export function codeFrameRect(anchor: CodeRangeAnchor, padding: FramePadding): FrameRect | null {
+export function codeFrameRect(anchor: CodeRangeAnchor, padding: FramePadding, labelWidth = 0): FrameRect | null {
   const { start: startLine, end: endLine, editor: editorRect, contentLeft } = anchor;
   const viewport: RectLike = {
     left: editorRect.left,
@@ -188,6 +235,7 @@ export function codeFrameRect(anchor: CodeRangeAnchor, padding: FramePadding): F
     [{ left, top, right, bottom, width: right - left, height: bottom - top }],
     { left: 0, top: 0, right: 0, bottom: 0 },
     viewport,
+    labelWidth,
   );
 }
 
@@ -219,7 +267,7 @@ export function resizePadding(
   dx: number,
   dy: number,
 ): FramePadding {
-  return normalizeFramePadding(
+  const resized = normalizeFramePadding(
     {
       left: corner === "nw" || corner === "sw" ? padding.left - dx : padding.left,
       right: corner === "ne" || corner === "se" ? padding.right + dx : padding.right,
@@ -228,4 +276,9 @@ export function resizePadding(
     },
     padding,
   );
+  // A drag of the top edge may not shrink the label band below its floor.
+  if (corner === "nw" || corner === "ne") {
+    resized.top = Math.max(resized.top, minimumTopPadding(CODE_LINE_HEIGHT));
+  }
+  return resized;
 }

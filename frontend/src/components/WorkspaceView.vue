@@ -8,7 +8,7 @@ import {
 } from "dockview-vue";
 import "dockview-vue/dist/styles/dockview.css";
 import { readWorkspaceLayout, workspaceLayoutKeys, clearWorkspaceLayout } from "../lib/workspaceLayoutStorage";
-import { READING_SPLIT_MIN_WIDTH } from "../lib/readingLayout";
+import { READING_SPLIT_MIN_WIDTH, normalizedAgentWidth } from "../lib/readingLayout";
 import { BridgeKey } from "../lib/bridge";
 import { WorkspaceKey } from "../composables/useWorkspace";
 import { NavigationKey } from "../composables/useNavigation";
@@ -283,7 +283,6 @@ function reconcileReadingNavigation() {
       return;
     }
   }
-  if (viewportWidth.value < 1280) return;
   const width = center.api.width;
   const agentWidth = agent?.api.width;
 
@@ -353,7 +352,7 @@ function onReady(event: DockviewReadyEvent) {
       const agent = saved?.sideWidths?.agent;
       if (typeof saved?.viewportWidth === "number" && Number.isFinite(saved.viewportWidth) && saved.viewportWidth > 0) previousWidth = saved.viewportWidth;
       if (typeof left === "number" && Number.isFinite(left) && left >= 220 && left <= 240) sideWidths.left = left;
-      if (typeof agent === "number" && Number.isFinite(agent) && agent >= 320 && agent <= 420) sideWidths.agent = agent;
+      if (typeof agent === "number" && Number.isFinite(agent) && agent >= 320 && agent <= 420) sideWidths.agent = normalizedAgentWidth(agent, viewportWidth.value);
     }
   } catch {
     // Invalid responsive metadata must not discard the saved Dockview layout.

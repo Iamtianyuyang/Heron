@@ -53,8 +53,8 @@ import TheoryPanel from "../panels/TheoryPanel.vue";
 import {
   CODE_MIN_WIDTH,
   CONNECTOR_RAIL_WIDTH as RAIL_WIDTH,
-  READING_SPLIT_MIN_WIDTH,
-  THEORY_TARGET_WIDTH,
+  canSplitReading,
+  theoryRatio,
 } from "../lib/readingLayout";
 
 const DEFAULT_RATIO = 0.5;
@@ -106,7 +106,7 @@ const collapsedSide = computed(() => collapsed.value[workMode.mode.value]);
 const constrained = computed(
   () =>
     availableWidth.value > 0 &&
-    availableWidth.value < READING_SPLIT_MIN_WIDTH,
+    !canSplitReading(availableWidth.value),
 );
 // At 960 the split stays, but each head gives up its extra actions so both
 // panes keep a readable width. The inactive pane keeps only its path and ⋯.
@@ -132,17 +132,14 @@ const hiddenSide = computed<"left" | "right" | null>(() => {
   return collapsedSide.value;
 });
 const effectiveRatio = computed(() => {
-  const content = Math.max(0, availableWidth.value - RAIL_WIDTH);
   const preferred = clamp(dragRatio.value ?? ratio.value);
-  if (!content) {
+  if (!availableWidth.value) {
     return preferred;
   }
   if (constrained.value) {
     return preferred;
   }
-  const upper = 1 - CODE_MIN_WIDTH / content;
-  const lower = Math.min(THEORY_TARGET_WIDTH / content, upper);
-  return Math.min(upper, Math.max(lower, preferred));
+  return theoryRatio(preferred, availableWidth.value);
 });
 const style = computed(() => {
   if (constrained.value) {
@@ -1239,6 +1236,8 @@ function localFrame(rect: FrameRect, originX: number, originY: number): FrameRec
     width: rect.width,
     height: rect.height,
     clipped: rect.clipped,
+    labelVisible: rect.labelVisible,
+    labelTop: rect.labelTop - originY,
   };
 }
 
@@ -1261,6 +1260,12 @@ function frameContentRect(rect: FrameRect, pad: FramePadding): RectLike {
  * that content, so it stays quiet until the pair is hovered or focused. The
  * tab keeps its place for pointer and keyboard access.
  */
+// Conservative estimate of the rendered label width; erring wide only hides
+// the label sooner, never lets it overlap text.
+function labelBandWidth(label: string): number {
+  return Math.min(220, Math.max(24, label.length * 7 + 10));
+}
+
 function muteCollidingLabels<T extends { key: string; rect: FrameRect; labelHidden: boolean }>(
   frames: T[],
   paddingOf: (frame: T) => FramePadding,
@@ -1379,12 +1384,17 @@ function updateConnectors() {
         width: column ? column.width : block.width,
         height: block.height,
       };
-      const rect = frameRectFor([columnBlock], theoryPadding(regionId), viewport);
+      const region = pairs[0].region;
+      const rect = frameRectFor(
+        [columnBlock],
+        theoryPadding(regionId),
+        viewport,
+        labelBandWidth(region.label?.trim() || "未命名区域"),
+      );
       if (!rect) {
         continue;
       }
       theoryFrameRects.set(regionId, rect);
-      const region = pairs[0].region;
       nextTheoryFrames.push({
         key: frameKey("region", regionId),
         regionId,
@@ -1393,7 +1403,7 @@ function updateConnectors() {
         rect,
         dashed: region.review === "draft" || pairs.some((pair) => pair.status === "stale"),
         active: false,
-        labelHidden: false,
+        labelHidden: !rect.labelVisible,
       });
     }
   }
@@ -1410,7 +1420,8 @@ function updateConnectors() {
       const range = typeof source.getRangeAnchor === "function"
         ? source.getRangeAnchor(pair.start, pair.end)
         : null;
-      const frame = range ? codeFrameRect(range, codePadding(pair.link.id)) : null;
+      const codeLabel = `${basename(pair.link.code.path)} L${pair.start}–L${pair.end}`;
+      const frame = range ? codeFrameRect(range, codePadding(pair.link.id), labelBandWidth(codeLabel)) : null;
       if (frame) {
         const local = localFrame(frame, panesRect.left, panesRect.top);
         nextCodeFrames.push({
@@ -1423,7 +1434,7 @@ function updateConnectors() {
           rect: local,
           dashed: pair.link.review === "draft" || pair.region.review === "draft",
           active: false,
-          labelHidden: false,
+          labelHidden: !local.labelVisible,
         });
         if (splitVisible) {
           codeAnchors.set(pair.link.id, {

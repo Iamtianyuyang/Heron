@@ -1,8 +1,11 @@
 import { describe, expect, it } from "vitest";
 import type { LineAnchor, RectLike } from "../connectorGeometry";
 import {
+  CODE_LINE_HEIGHT,
   DEFAULT_CODE_PADDING,
   DEFAULT_THEORY_PADDING,
+  REGION_LABEL_GAP,
+  REGION_LABEL_HEIGHT,
   codeFrameRect,
   distributeAnchorYs,
   frameRectFor,
@@ -47,11 +50,44 @@ describe("frameRectFor", () => {
     const frame = frameRectFor([rect(130, 120, 200, 40)], DEFAULT_THEORY_PADDING, viewport);
     expect(frame).toMatchObject({
       left: 120,
-      top: 102,
+      top: 120 - DEFAULT_THEORY_PADDING.top,
       right: 342,
       bottom: 170,
       clipped: false,
     });
+  });
+
+  it("migrates a legacy top padding to the label-band floor", () => {
+    const store = parseFrameStore(JSON.stringify({ reg_old: { left: 8, top: 4, right: 8, bottom: 8 } }));
+    expect(store.reg_old.top).toBeGreaterThanOrEqual(CODE_LINE_HEIGHT + REGION_LABEL_HEIGHT + REGION_LABEL_GAP);
+  });
+
+  it("never lets a drag shrink the label band below the floor", () => {
+    const resized = resizePadding(
+      { ...DEFAULT_CODE_PADDING },
+      "nw",
+      0,
+      200,
+    );
+    expect(resized.top).toBeGreaterThanOrEqual(CODE_LINE_HEIGHT + REGION_LABEL_HEIGHT + REGION_LABEL_GAP);
+  });
+
+  it("hides the label when the frame is clipped at the pane top", () => {
+    const frame = frameRectFor([rect(130, 60, 200, 40)], { ...DEFAULT_THEORY_PADDING, top: 30 }, viewport, 80);
+    expect(frame).toMatchObject({ top: 50, clipped: true, labelVisible: false });
+  });
+
+  it("hides the label when it would intersect a text row", () => {
+    // The fragment starts exactly where the label band would be drawn.
+    const fragments = [rect(130, 120, 200, 20)];
+    const frame = frameRectFor(fragments, { ...DEFAULT_THEORY_PADDING, top: 4 }, viewport, 80);
+    expect(frame?.labelVisible).toBe(false);
+  });
+
+  it("shows the label when the band is clear", () => {
+    const frame = frameRectFor([rect(130, 200, 200, 20)], DEFAULT_THEORY_PADDING, viewport, 80);
+    expect(frame?.labelVisible).toBe(true);
+    expect(frame?.labelTop).toBe(200 - DEFAULT_THEORY_PADDING.top + 4);
   });
 
   it("clips a frame to the visible pane and marks it clipped", () => {
@@ -73,7 +109,7 @@ describe("codeFrameRect", () => {
       { start: line(200), end: line(420), editor, contentLeft: 560 },
       DEFAULT_CODE_PADDING,
     );
-    expect(frame).toMatchObject({ left: 548, top: 182, right: 1090, bottom: 448, clipped: false });
+    expect(frame).toMatchObject({ left: 548, top: 200 - DEFAULT_CODE_PADDING.top, right: 1090, bottom: 448, clipped: false });
   });
 
   it("clips a code range scrolled out of the editor viewport", () => {
@@ -110,8 +146,8 @@ describe("frame persistence", () => {
         nope: null,
       }),
     );
-    expect(store["region:reg_a"]).toEqual({ left: 4, top: 5, right: 6, bottom: 7 });
-    expect(store["link:lnk_b"]).toEqual({ left: 10, top: 0, right: 240, bottom: 2 });
+    expect(store["region:reg_a"]).toEqual({ left: 4, top: CODE_LINE_HEIGHT + REGION_LABEL_HEIGHT + REGION_LABEL_GAP, right: 6, bottom: 7 });
+    expect(store["link:lnk_b"]).toEqual({ left: 10, top: CODE_LINE_HEIGHT + REGION_LABEL_HEIGHT + REGION_LABEL_GAP, right: 240, bottom: 2 });
     expect(store.broken).toBeUndefined();
     expect(store.nope).toBeUndefined();
   });
@@ -125,7 +161,7 @@ describe("frame persistence", () => {
   it("clamps a dragged edge and keeps the opposite edge unchanged", () => {
     const base = { left: 10, top: 10, right: 10, bottom: 10 };
     expect(resizePadding(base, "se", 20, 15)).toEqual({ left: 10, top: 10, right: 30, bottom: 25 });
-    expect(resizePadding(base, "nw", -4, -6)).toEqual({ left: 14, top: 16, right: 10, bottom: 10 });
+    expect(resizePadding(base, "nw", -4, -6)).toEqual({ left: 14, top: CODE_LINE_HEIGHT + REGION_LABEL_HEIGHT + REGION_LABEL_GAP, right: 10, bottom: 10 });
     expect(resizePadding(base, "se", -50, -50)).toEqual({ left: 10, top: 10, right: 0, bottom: 0 });
   });
 
