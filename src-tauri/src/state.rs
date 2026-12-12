@@ -3659,10 +3659,19 @@ mod tests {
     fn idle_cleanup_retry_enters_cleaning_atomically() {
         let temp = tempfile::tempdir().unwrap();
         let state = open_state(&temp.path().join("data"));
-        assert!(!state.begin_cleanup(), "an idle state has no prompt to confirm");
-        assert!(state.begin_close_and_cleanup(), "the retry path must enter Cleaning from Idle");
+        assert!(
+            !state.begin_cleanup(),
+            "an idle state has no prompt to confirm"
+        );
+        assert!(
+            state.begin_close_and_cleanup(),
+            "the retry path must enter Cleaning from Idle"
+        );
         assert_eq!(state.close_phase(), ClosePhase::Cleaning);
-        assert!(!state.begin_cleanup(), "a retry must not start a second cleanup");
+        assert!(
+            !state.begin_cleanup(),
+            "a retry must not start a second cleanup"
+        );
     }
 
     #[test]
