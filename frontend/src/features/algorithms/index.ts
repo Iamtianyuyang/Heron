@@ -116,15 +116,17 @@ function moduleStatus(
 
 async function buildInterface(
   parsed: ReturnType<typeof parsePythonModule>["interfaces"][number],
-  read: ProjectFileReader,
+  reader: ProjectFileReader,
 ): Promise<AlgorithmInterface> {
   const [theory, validation] = await Promise.all([
     Promise.all(
-      parsed.theory.map((reference) => resolveTheoryReference(reference, read)),
+      parsed.theory.map((reference) =>
+        resolveTheoryReference(reference, reader),
+      ),
     ),
     Promise.all(
       parsed.validation.map((reference) =>
-        resolveValidationReference(reference, read),
+        resolveValidationReference(reference, reader),
       ),
     ),
   ]);
@@ -251,7 +253,10 @@ function createProjectReader(
     return pending;
   }
 
-  return read;
+  return {
+    exists: (path) => treeFiles.has(path),
+    read,
+  };
 }
 
 function countsOf(
@@ -301,12 +306,12 @@ export async function buildAlgorithmIndex(
     size: entry.size,
   }));
 
-  const read = createProjectReader(source.entries, source.readFile);
+  const reader = createProjectReader(source.entries, source.readFile);
   let surplusReferences = 0;
 
   const modules: AlgorithmModule[] = [];
   for (const entry of indexed) {
-    const result = await read(entry.path);
+    const result = await reader.read(entry.path);
     if (!result.ok) {
       modules.push({
         id: entry.path,
@@ -331,7 +336,7 @@ export async function buildAlgorithmIndex(
     surplusReferences += capped.surplus;
     const interfaces = await Promise.all(
       capped.interfaces.map((parsedInterface) =>
-        buildInterface(parsedInterface, read),
+        buildInterface(parsedInterface, reader),
       ),
     );
     const theory = dedupeTheory(interfaces.flatMap((item) => item.theory));

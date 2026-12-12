@@ -1747,6 +1747,7 @@ version = "0.0.65"
 dependencies = [
  "heron-domain",
  "libc",
+ "serde_json",
  "tempfile",
  "tree-sitter",
  "tree-sitter-c",

@@ -75,6 +75,64 @@ describe("algorithm index code roots", () => {
   });
 });
 
+describe("algorithm index reference contract", () => {
+  it("resolves a PDF theory reference without reading it", async () => {
+    const module = [
+      '"""Module."""',
+      "def solve():",
+      '    """Solve.',
+      "    Theory: papers/paper.pdf",
+      '    """',
+      "    return 1",
+    ].join("\n");
+    const reads: string[] = [];
+    const index = await buildAlgorithmIndex({
+      entries: [
+        { path: MODULE_PATH, kind: "file", size: 10 },
+        { path: "papers/paper.pdf", kind: "file", size: 10 },
+      ],
+      readFile: async (path) => {
+        reads.push(path);
+        if (path === MODULE_PATH) {
+          return module;
+        }
+        throw new Error(`unexpected read: ${path}`);
+      },
+    });
+
+    expect(index.modules[0].theory[0].state).toBe("resolved");
+    expect(reads).toEqual([MODULE_PATH]);
+  });
+
+  it("rejects a backslash theory reference without reading it", async () => {
+    const module = [
+      '"""Module."""',
+      "def solve():",
+      '    """Solve.',
+      "    Theory: theory\\notes.md",
+      '    """',
+      "    return 1",
+    ].join("\n");
+    const reads: string[] = [];
+    const index = await buildAlgorithmIndex({
+      entries: [
+        { path: MODULE_PATH, kind: "file", size: 10 },
+        { path: "theory/notes.md", kind: "file", size: 10 },
+      ],
+      readFile: async (path) => {
+        reads.push(path);
+        if (path === MODULE_PATH) {
+          return module;
+        }
+        throw new Error(`unexpected read: ${path}`);
+      },
+    });
+
+    expect(index.modules[0].theory[0].state).toBe("unsafe");
+    expect(reads).toEqual([MODULE_PATH]);
+  });
+});
+
 describe("algorithm index reference caps", () => {
   it("caps one symbol's references and reports the surplus once", async () => {
     const total = 10_000;

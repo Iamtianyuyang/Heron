@@ -1,0 +1,349 @@
+{
+  "description": "Shared docstring-reference and heading-slug contract fixtures. The Rust suite (crates/heron-index) and the frontend suite (frontend/src/features/algorithms) both read this file, so a case added here must pass on both sides. `state` is the frontend reference state; Rust asserts the `linked` boolean.",
+  "heading_slugs": [
+    {
+      "name": "basic ATX headings",
+      "markdown": "# Title\n\n## Spatial Discretization\n",
+      "slugs": ["title", "spatial-discretization"]
+    },
+    {
+      "name": "punctuation follows GitHub",
+      "markdown": "## A, B & C\n",
+      "slugs": ["a-b--c"]
+    },
+    {
+      "name": "duplicate headings get numbered suffixes",
+      "markdown": "## Notes\n\n## Notes\n\n## Notes\n",
+      "slugs": ["notes", "notes-1", "notes-2"]
+    },
+    {
+      "name": "a duplicate can collide with a literal suffix",
+      "markdown": "## Notes\n\n## Notes-1\n\n## Notes\n",
+      "slugs": ["notes", "notes-1", "notes-2"]
+    },
+    {
+      "name": "a repeated literal suffix is suffixed again",
+      "markdown": "## Notes\n\n## Notes-1\n\n## Notes-1\n",
+      "slugs": ["notes", "notes-1", "notes-1-1"]
+    },
+    {
+      "name": "closed ATX trailing hashes are stripped",
+      "markdown": "## Notes ##\n\n### Training ###\n",
+      "slugs": ["notes", "training"]
+    },
+    {
+      "name": "an unclosed trailing hash is heading text",
+      "markdown": "## Notes#\n\n## Notes #tag\n",
+      "slugs": ["notes", "notes-tag"]
+    },
+    {
+      "name": "setext headings are recognized",
+      "markdown": "Spatial Discretization\n======================\n\nTime Stepping\n-------------\n",
+      "slugs": ["spatial-discretization", "time-stepping"]
+    },
+    {
+      "name": "headings inside fenced code are ignored",
+      "markdown": "```\n# Not A Heading\n```\n\n~~~\n## Also Not\n~~~\n\n# Real Heading\n",
+      "slugs": ["real-heading"]
+    },
+    {
+      "name": "an unclosed fence hides the rest of the document",
+      "markdown": "# Visible\n\n```\n# Hidden\n",
+      "slugs": ["visible"]
+    },
+    {
+      "name": "a heading with an empty slug has no anchor",
+      "markdown": "##\n\n##   ##\n",
+      "slugs": []
+    },
+    {
+      "name": "four leading spaces are an indented code block",
+      "markdown": "    # Not A Heading\n\n# Real Heading\n",
+      "slugs": ["real-heading"]
+    },
+    {
+      "name": "an inline link keeps its label",
+      "markdown": "## [Notes](https://example.com)\n",
+      "slugs": ["notes"]
+    },
+    {
+      "name": "an inline image keeps its alt text",
+      "markdown": "## ![Diagram](diagram.png)\n",
+      "slugs": ["diagram"]
+    },
+    {
+      "name": "an inline code span keeps its content",
+      "markdown": "## `foo_bar()` setup\n",
+      "slugs": ["foo_bar-setup"]
+    },
+    {
+      "name": "emphasis markers are stripped",
+      "markdown": "## **Bold** and *italic*\n",
+      "slugs": ["bold-and-italic"]
+    },
+    {
+      "name": "raw HTML is literal text because the reader disables HTML",
+      "markdown": "## <b>Notes</b>\n",
+      "slugs": ["bnotesb"]
+    },
+    {
+      "name": "an empty heading does not consume a duplicate suffix",
+      "markdown": "##\n\n## Notes\n\n## Notes\n",
+      "slugs": ["notes", "notes-1"]
+    },
+    {
+      "name": "an unmatched leading underscore is literal text",
+      "markdown": "## _private\n",
+      "slugs": ["_private"]
+    },
+    {
+      "name": "an unmatched trailing underscore is literal text",
+      "markdown": "## trailing_\n",
+      "slugs": ["trailing_"]
+    },
+    {
+      "name": "a matched double underscore pair is stripped",
+      "markdown": "## __init__\n",
+      "slugs": ["init"]
+    },
+    {
+      "name": "an intraword underscore is literal text",
+      "markdown": "## snake_case\n",
+      "slugs": ["snake_case"]
+    },
+    {
+      "name": "matched single underscore and asterisk emphasis is stripped",
+      "markdown": "## _em_ and *em*\n",
+      "slugs": ["em-and-em"]
+    }
+  ],
+  "theory_references": [
+    {
+      "name": "a markdown path resolves",
+      "reference": "theory/notes.md",
+      "project_files": ["theory/notes.md"],
+      "contents": {
+        "theory/notes.md": "# Notes title\n"
+      },
+      "linked": true,
+      "state": "resolved",
+      "reads": ["theory/notes.md"]
+    },
+    {
+      "name": "a duplicate-heading anchor resolves",
+      "reference": "theory/notes.md#notes-1",
+      "project_files": ["theory/notes.md"],
+      "contents": {
+        "theory/notes.md": "## Notes\n\n## Notes ##\n"
+      },
+      "linked": true,
+      "state": "resolved",
+      "reads": ["theory/notes.md"]
+    },
+    {
+      "name": "a setext heading anchor resolves",
+      "reference": "theory/notes.md#time-stepping",
+      "project_files": ["theory/notes.md"],
+      "contents": {
+        "theory/notes.md": "Time Stepping\n-------------\n"
+      },
+      "linked": true,
+      "state": "resolved",
+      "reads": ["theory/notes.md"]
+    },
+    {
+      "name": "an anchor inside a fenced code block does not resolve",
+      "reference": "theory/notes.md#not-a-heading",
+      "project_files": ["theory/notes.md"],
+      "contents": {
+        "theory/notes.md": "```\n# Not A Heading\n```\n"
+      },
+      "linked": false,
+      "state": "missing-anchor",
+      "reads": ["theory/notes.md"]
+    },
+    {
+      "name": "a pdf reference is linked by existence only",
+      "reference": "papers/paper.pdf",
+      "project_files": ["papers/paper.pdf"],
+      "linked": true,
+      "state": "resolved",
+      "reads": []
+    },
+    {
+      "name": "a pdf anchor is not checked",
+      "reference": "papers/paper.pdf#results",
+      "project_files": ["papers/paper.pdf"],
+      "linked": true,
+      "state": "resolved",
+      "reads": []
+    },
+    {
+      "name": "a missing pdf is unlinked",
+      "reference": "papers/absent.pdf",
+      "project_files": [],
+      "linked": false,
+      "state": "missing-file",
+      "reads": []
+    },
+    {
+      "name": "a backslash path is rejected on both sides",
+      "reference": "theory\\notes.md",
+      "project_files": ["theory/notes.md"],
+      "contents": {
+        "theory/notes.md": "# Notes title\n"
+      },
+      "linked": false,
+      "state": "unsafe",
+      "reads": []
+    },
+    {
+      "name": "an escaping path is rejected on both sides",
+      "reference": "../outside.md",
+      "project_files": ["theory/notes.md"],
+      "contents": {
+        "theory/notes.md": "# Notes title\n"
+      },
+      "linked": false,
+      "state": "unsafe",
+      "reads": []
+    },
+    {
+      "name": "an absolute path is rejected on both sides",
+      "reference": "/theory/notes.md",
+      "project_files": ["theory/notes.md"],
+      "contents": {
+        "theory/notes.md": "# Notes title\n"
+      },
+      "linked": false,
+      "state": "unsafe",
+      "reads": []
+    },
+    {
+      "name": "an inline-link heading anchor resolves like the rendered id",
+      "reference": "theory/notes.md#notes",
+      "project_files": ["theory/notes.md"],
+      "contents": {
+        "theory/notes.md": "## [Notes](https://example.com)\n"
+      },
+      "linked": true,
+      "state": "resolved",
+      "reads": ["theory/notes.md"]
+    },
+    {
+      "name": "an empty heading has no anchor and no section fallback",
+      "reference": "theory/notes.md#section-2",
+      "project_files": ["theory/notes.md"],
+      "contents": {
+        "theory/notes.md": "##\n\n## Notes\n"
+      },
+      "linked": false,
+      "state": "missing-anchor",
+      "reads": ["theory/notes.md"]
+    },
+    {
+      "name": "an unmatched underscore anchor resolves like the rendered id",
+      "reference": "theory/notes.md#_private",
+      "project_files": ["theory/notes.md"],
+      "contents": {
+        "theory/notes.md": "## _private\n"
+      },
+      "linked": true,
+      "state": "resolved",
+      "reads": ["theory/notes.md"]
+    }
+  ],
+  "validation_references": [
+    {
+      "name": "a module-level test function resolves",
+      "reference": "code/tests/test_model.py::test_present",
+      "project_files": ["code/tests/test_model.py"],
+      "contents": {
+        "code/tests/test_model.py": "def test_present():\n    pass\n"
+      },
+      "linked": true,
+      "state": "resolved",
+      "reads": ["code/tests/test_model.py"],
+      "line": 1
+    },
+    {
+      "name": "a decorated test function resolves",
+      "reference": "code/tests/test_model.py::test_marked",
+      "project_files": ["code/tests/test_model.py"],
+      "contents": {
+        "code/tests/test_model.py": "@pytest.mark.parametrize(\"x\", [1])\ndef test_marked(x):\n    pass\n"
+      },
+      "linked": true,
+      "state": "resolved",
+      "reads": ["code/tests/test_model.py"],
+      "line": 2
+    },
+    {
+      "name": "a nested function definition resolves",
+      "reference": "code/tests/test_model.py::test_nested",
+      "project_files": ["code/tests/test_model.py"],
+      "contents": {
+        "code/tests/test_model.py": "def outer():\n    def test_nested():\n        pass\n    return test_nested\n"
+      },
+      "linked": true,
+      "state": "resolved",
+      "reads": ["code/tests/test_model.py"],
+      "line": 2
+    },
+    {
+      "name": "a def inside a string is not a definition",
+      "reference": "code/tests/test_model.py::test_fake",
+      "project_files": ["code/tests/test_model.py"],
+      "contents": {
+        "code/tests/test_model.py": "TEXT = \"\"\"\ndef test_fake():\n    pass\n\"\"\"\n"
+      },
+      "linked": false,
+      "state": "missing-test",
+      "reads": ["code/tests/test_model.py"]
+    },
+    {
+      "name": "a def inside a comment is not a definition",
+      "reference": "code/tests/test_model.py::test_comment",
+      "project_files": ["code/tests/test_model.py"],
+      "contents": {
+        "code/tests/test_model.py": "# def test_comment():\ndef test_ok():\n    pass\n"
+      },
+      "linked": false,
+      "state": "missing-test",
+      "reads": ["code/tests/test_model.py"]
+    },
+    {
+      "name": "an alias is not a definition",
+      "reference": "code/tests/test_model.py::test_alias",
+      "project_files": ["code/tests/test_model.py"],
+      "contents": {
+        "code/tests/test_model.py": "def test_real():\n    pass\n\n\ntest_alias = test_real\n"
+      },
+      "linked": false,
+      "state": "missing-test",
+      "reads": ["code/tests/test_model.py"]
+    },
+    {
+      "name": "a backslash test path is rejected on both sides",
+      "reference": "code\\tests\\test_model.py::test_present",
+      "project_files": ["code/tests/test_model.py"],
+      "contents": {
+        "code/tests/test_model.py": "def test_present():\n    pass\n"
+      },
+      "linked": false,
+      "state": "unsafe",
+      "reads": []
+    },
+    {
+      "name": "a name with leading whitespace is used verbatim and misses",
+      "reference": "code/tests/test_model.py:: test_present",
+      "project_files": ["code/tests/test_model.py"],
+      "contents": {
+        "code/tests/test_model.py": "def test_present():\n    pass\n"
+      },
+      "linked": false,
+      "state": "missing-test",
+      "reads": ["code/tests/test_model.py"]
+    }
+  ]
+}

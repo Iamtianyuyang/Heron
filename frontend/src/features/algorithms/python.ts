@@ -556,6 +556,33 @@ function parseDefinition(
 
 const DEF_PATTERN = /^\s*(?:async\s+)?def\s+([A-Za-z_]\w*)\s*\(/;
 const CLASS_PATTERN = /^\s*class\s+([A-Za-z_]\w*)/;
+const FUNCTION_DEFINITION_PATTERN =
+  /^\s*(?:async\s+)?def\s+([\p{L}_][\p{L}\p{N}_]*)\s*\(/u;
+
+/**
+ * The first line where `name` is defined as a function. The scan runs over the
+ * masked source, so a `def` inside a string or comment never counts. This
+ * matches the backend's tree-sitter discovery for the supported subset:
+ * top-level, nested, method, and decorated definitions whose `def` header
+ * starts on one line.
+ */
+export function functionDefinitionLine(
+  source: string,
+  name: string,
+): number | null {
+  const { masked, lineStarts } = maskSource(source);
+  for (let line = 1; line <= lineStarts.length; line += 1) {
+    const { start, end } = lineBounds(lineStarts, masked.length, line);
+    if (start >= masked.length) {
+      break;
+    }
+    const match = FUNCTION_DEFINITION_PATTERN.exec(masked.slice(start, end));
+    if (match && match[1] === name) {
+      return line;
+    }
+  }
+  return null;
+}
 
 export function parsePythonModule(source: string): ParsedPythonModule {
   const { masked, spans, lineStarts } = maskSource(source);
