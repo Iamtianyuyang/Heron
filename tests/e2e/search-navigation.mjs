@@ -135,9 +135,9 @@ export default async function run({ page, setViewport, shot, getEvents }) {
       await page.getByRole("button", { name: "工作区", exact: true }).click();
       await page.waitForTimeout(600);
       const explorer = page.locator(".explorer-row");
-      if ((await explorer.filter({ hasText: /^theory$/ }).count()) === 0) {
+      if ((await explorer.filter({ hasText: "ddpm.md" }).count()) === 0) {
         await explorer.filter({ hasText: "theory" }).first().click();
-        await page.waitForTimeout(300);
+        await page.waitForTimeout(400);
       }
       await explorer.filter({ hasText: "ddpm.md" }).first().click();
       await page.waitForTimeout(1200);
