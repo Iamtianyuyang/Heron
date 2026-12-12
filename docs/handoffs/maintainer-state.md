@@ -1,5 +1,30 @@
 # Maintainer state
 
+## 2026-12-12 — README refresh (docs/readme-refresh)
+
+- Branch: `docs/readme-refresh`, based on latest `origin/main` (`f3d661f` after
+  the #186 merge). Coordinator task `task_fd67bcbf37a9` (dispatch
+  `ctx_7bf22bf2ad5f`). Owner feedback: the README was outdated.
+- Rewrote the root `README.md` only (plus this record) against current sources:
+  `package.json` / `frontend/package.json` scripts and `engines`
+  (`^24.15.0 || >=26.0.0`), `rust-toolchain.toml` (1.100.1), CI pins in
+  `.github/workflows/ci.yml`, `docs/DESIGN.md`, `docs/PRODUCT.md`,
+  `docs/architecture.md`, and `docs/subsystems/` (theory-code, agent, memory,
+  project-runs). Kept the existing Chinese body, since project documentation is
+  English except interface/README copy that the product ships in Chinese; the
+  prior README was already Chinese.
+- Corrections: split defaults are 50/50 per mode (fresh/reset), not 55/45 as the
+  old text claimed; dropped unverifiable local-installer claims (`dist/` is
+  git-ignored) and the 0.0.63/0.0.64 verification log; described the merged
+  region-frame behaviour (shared-tone frames and connectors, corner-drag
+  resize persisted per project in `heron.region-frames:<root>` local storage,
+  schema stays 3) and the B workbench layout; added the Engram memory controls
+  and the full local-runtime list; stated explicitly that a dark application
+  theme, plugin/market UI, and Agent auto-apply/commit/report/tool-log
+  streaming are not implemented. Every image and linked path in the new README
+  was checked to exist in the tree.
+- No non-document files changed. PR left open for CI; not merged.
+
 ## 2026-12-11 — B 工作台 merged (PR #64)
 
 - `feature/ui-refresh-region-frames` merged into `main` as `7265005` (merge
