@@ -286,12 +286,15 @@ function reconcileReadingNavigation() {
   const width = center.api.width;
 
   if (autoClosed.left) {
-    // Reopen the navigation only when the center can still hold the split
-    // beside it; a closed Agent is not a reason to give the space back.
-    if (width >= READING_SPLIT_MIN_WIDTH ||
-      width - sideWidths.left >= READING_SPLIT_MIN_WIDTH) {
+    // Reopen the navigation only when the split still fits beside it after
+    // the reopen. The center width can be a few pixels wider than the
+    // reader's own container, so keep a small guard band; otherwise reopening
+    // silently drops the reader to a single column.
+    if (width - sideWidths.left >= READING_SPLIT_MIN_WIDTH + 24) {
       autoClosed.left = false;
       openLeft();
+      // Restore the exact saved widths so the roundtrip is stable.
+      setInitialWidth("resources", sideWidths.left);
       setInitialWidth("agent", sideWidths.agent);
     }
     return;
@@ -304,7 +307,6 @@ function reconcileReadingNavigation() {
     navigation.api.location.type !== "grid" || navigation.api.height !== center.api.height ||
     navigation.panels.some(({ id }) => id !== "resources" && id !== "modules")) return;
   if (width < READING_SPLIT_MIN_WIDTH && width + navigation.api.width >= READING_SPLIT_MIN_WIDTH) {
-    sideWidths.left = navigation.api.width;
     autoClosed.left = true;
     navigation.api.setVisible(false);
     setInitialWidth("agent", sideWidths.agent);

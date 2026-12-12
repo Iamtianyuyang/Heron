@@ -131,6 +131,7 @@ export default async function run({ page, setViewport, shot, sleep }) {
         return { label: label.frame, gap: Number.isFinite(nearest) ? nearest : null };
       });
       return {
+        layoutDebug: window.__heronLayoutDebug ?? null,
         theory,
         code,
         agent,
