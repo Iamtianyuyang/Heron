@@ -19,8 +19,8 @@ function postClose(appPid, expectFocusName = "") {
 function trackedSets() {
   const script = [
     "Get-CimInstance Win32_Process",
-    "| Where-Object { $_.Name -match 'python' -and ($_.CommandLine -match 'fake_acp_agent\\.py' -or $_.CommandLine -match 'heartbeat =') }",
-    "| ForEach-Object { '{0} {1}' -f $_.ProcessId, ($_.CommandLine -match 'heartbeat =') }",
+    "| Where-Object { ($_.Name -match 'python' -and $_.CommandLine -match 'fake_acp_agent\\.py') -or ($_.Name -match 'cmd' -and $_.CommandLine -match '\\.pid\\.cmd') }",
+    "| ForEach-Object { '{0} {1}' -f $_.ProcessId, ($_.CommandLine -match '\\.pid\\.cmd') }",
   ].join(" ");
   const output = execFileSync("powershell.exe", ["-NoProfile", "-Command", script], { encoding: "utf8" });
   const adapters = new Set();
@@ -92,10 +92,9 @@ export default async function run({ page, setViewport, shot, getEvents }) {
   // available if its write loop is reached, so freshness is recorded when
   // observable and liveness is asserted by the process itself.
   evidence.heartbeatObserved = existsSync(heartbeatFile);
-  const heartbeatAge = evidence.heartbeatObserved ? Date.now() - statSync(heartbeatFile).mtimeMs : null;
-  if (evidence.heartbeatObserved) {
-    assert.ok(heartbeatAge < 5000, `descendant heartbeat is stale (${heartbeatAge} ms)`);
-  }
+  assert.equal(evidence.heartbeatObserved, true, "the tool descendant wrote no heartbeat");
+  const heartbeatAge = Date.now() - statSync(heartbeatFile).mtimeMs;
+  assert.ok(heartbeatAge < 5000, `descendant heartbeat is stale (${heartbeatAge} ms)`);
   const tracked = [...liveAdapters, ...liveDescendants];
   await shot(`${shots}/agent-exit-before-1440.png`);
 

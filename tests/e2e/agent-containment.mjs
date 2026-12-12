@@ -9,7 +9,7 @@ import path from "node:path";
 function adapterPids() {
   const script = [
     "Get-CimInstance Win32_Process",
-    "| Where-Object { $_.CommandLine -match 'fake_acp_agent\\.py' -and $_.Name -match 'python' }",
+    "| Where-Object { ($_.Name -match 'python' -and $_.CommandLine -match 'fake_acp_agent\\.py') -or ($_.Name -match 'cmd' -and $_.CommandLine -match '\\.pid\\.cmd') }",
     "| ForEach-Object { $_.ProcessId }",
   ].join(" ");
   const output = execFileSync("powershell.exe", ["-NoProfile", "-Command", script], { encoding: "utf8" });

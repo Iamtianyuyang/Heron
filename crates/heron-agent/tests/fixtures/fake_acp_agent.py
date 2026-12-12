@@ -21,16 +21,21 @@ def main():
     descendant_pid_file = os.environ.get("FAKE_ACP_DESCENDANT_PID_FILE")
     if descendant_pid_file:
         heartbeat_file = os.environ.get("FAKE_ACP_DESCENDANT_HEARTBEAT_FILE")
-        child_code = (
-            "import os,time\n"
-            f"heartbeat = {heartbeat_file!r}\n"
-            "end = time.time() + 60\n"
-            "while time.time() < end:\n"
-            "    if heartbeat:\n"
-            "        open(heartbeat, 'w').write(str(time.time()))\n"
-            "    time.sleep(0.1)\n"
-        )
-        child = subprocess.Popen([sys.executable, "-I", "-c", child_code])
+        comspec = os.environ.get("COMSPEC")
+        if heartbeat_file and os.name == "nt" and comspec:
+            # Windows E2E: a cmd loop that keeps writing a heartbeat file, so
+            # the test can prove the descendant was live right before close.
+            loop = pathlib.Path(descendant_pid_file + ".cmd")
+            loop.write_text(
+                "@echo off\r\n:loop\r\n"
+                f'echo %time% > "{heartbeat_file}"\r\n'
+                "ping -n 2 127.0.0.1 >nul\r\ngoto loop\r\n",
+                encoding="utf-8",
+            )
+            child = subprocess.Popen([comspec, "/c", str(loop)])
+        else:
+            # Other consumers keep the portable Python descendant contract.
+            child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
         pathlib.Path(descendant_pid_file).write_text(str(child.pid), encoding="utf-8")
     session_id = "session-1"
     project_root = None
