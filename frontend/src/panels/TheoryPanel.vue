@@ -5648,8 +5648,9 @@ onBeforeUnmount(() => {
   padding: 28px 28px 40px;
 }
 
+/* The reading column width is owned by DocReader's character-based limit;
+   a pixel cap here would override it. */
 .theory-scroll :deep(.doc-markdown) {
-  max-width: 800px;
   margin: 0 auto;
 }
 

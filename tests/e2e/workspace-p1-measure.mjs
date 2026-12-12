@@ -155,7 +155,8 @@ export default async function run({ page, setViewport, shot, sleep }) {
         agentWidth: agent?.width ?? null,
         navigationVisible: Boolean(navigation?.visible),
         railWidth,
-        unusedSpace: Math.max(0, unused - railWidth),
+        unusedSpace: Math.max(0, boundaryRight - usedRight),
+        railWidth,
         lineChars: chars === null ? null : Math.round(chars * 10) / 10,
         labelCount: labels.length,
         hiddenLabels,
@@ -173,13 +174,17 @@ export default async function run({ page, setViewport, shot, sleep }) {
     const split = data.theory?.visible && data.code?.visible;
     if (split) {
       assert.ok(data.theory.width >= 392 - 0.5, `${tag}: theory ${data.theory.width} below its 392 minimum`);
+      assert.ok(data.code.width >= 480 - 0.5, `${tag}: code ${data.code.width} below its 480 minimum`);
+      assert.ok(Math.abs(data.railWidth - 24) <= 0.5, `${tag}: rail ${data.railWidth} is not 24px`);
     }
+    assert.ok(data.theory?.visible || data.code?.visible, `${tag}: no reading pane rendered`);
     assert.ok(data.unusedSpace <= 8, `${tag}: ${data.unusedSpace}px unused in the center`);
     assert.equal(data.labelOverlaps, 0, `${tag}: label overlaps text`);
     for (const gap of data.labelGaps) {
       if (gap.gap !== null) assert.ok(gap.gap >= 4 - 0.5, `${tag}: label gap ${gap.gap}`);
     }
-    if (data.lineChars !== null) {
+    if (data.theory?.visible) {
+      assert.ok(data.lineChars !== null && data.lineChars > 0, `${tag}: reading column not measured`);
       assert.ok(data.lineChars <= 75, `${tag}: ${data.lineChars} characters per line`);
     }
   };
@@ -190,6 +195,7 @@ export default async function run({ page, setViewport, shot, sleep }) {
   const baseline1440 = await measure(1440, 900, false);
   record("1440x900-agent-off", baseline1440);
   await shot(path.join(shots, "workspace-p1-1440-agent-off.png"));
+  record("1001x760-agent-off", await measure(1001, 760, false));
   record("1280x760-agent-off", await measure(1280, 760, false));
   await shot(path.join(shots, "workspace-p1-1280.png"));
   record("1279x760-agent-off", await measure(1279, 760, false));
@@ -198,15 +204,18 @@ export default async function run({ page, setViewport, shot, sleep }) {
   await shot(path.join(shots, "workspace-p1-960.png"));
 
   const back = await measure(1440, 900, false);
+  record("1440x900-agent-off-return", back);
   results.roundtrip = {
     before: { theory: baseline1440.theory?.width ?? null, code: baseline1440.code?.width ?? null },
     after: { theory: back.theory?.width ?? null, code: back.code?.width ?? null },
   };
   save();
-  assert.ok(
-    Math.abs((results.roundtrip.before.theory ?? 0) - (results.roundtrip.after.theory ?? 0)) <= 1,
-    `roundtrip theory width changed: ${JSON.stringify(results.roundtrip)}`,
-  );
+  for (const side of ["theory", "code"]) {
+    assert.ok(
+      Math.abs((results.roundtrip.before[side] ?? 0) - (results.roundtrip.after[side] ?? 0)) <= 1,
+      `roundtrip ${side} width changed: ${JSON.stringify(results.roundtrip)}`,
+    );
+  }
 
   // Legacy padding upgrade: an old stored top of 4/6 must not cover content.
   const key = Object.keys(await page.evaluate(() => localStorage)).find((k) => k.startsWith("heron.region-frames"));

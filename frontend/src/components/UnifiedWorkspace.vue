@@ -54,6 +54,7 @@ import TheoryPanel from "../panels/TheoryPanel.vue";
 import {
   CODE_MIN_WIDTH,
   CONNECTOR_RAIL_WIDTH as RAIL_WIDTH,
+  THEORY_MIN_WIDTH,
   canSplitReading,
   theoryRatio,
 } from "../lib/readingLayout";
@@ -153,8 +154,17 @@ const style = computed(() => {
     return { gridTemplateColumns: "32px minmax(0, 1fr)" };
   }
   const preview = effectiveRatio.value;
+  // Allocate pixel-clamped tracks: theory can never collapse below its hard
+  // minimum while code keeps its own minimum.
+  const content = Math.max(
+    THEORY_MIN_WIDTH + CODE_MIN_WIDTH,
+    availableWidth.value - RAIL_WIDTH,
+  );
+  const theoryPx = Math.round(
+    Math.min(content - CODE_MIN_WIDTH, Math.max(THEORY_MIN_WIDTH, preview * content)),
+  );
   return {
-    gridTemplateColumns: `minmax(0, ${preview}fr) ${RAIL_WIDTH}px minmax(${CODE_MIN_WIDTH}px, ${1 - preview}fr)`,
+    gridTemplateColumns: `${theoryPx}px ${RAIL_WIDTH}px minmax(${CODE_MIN_WIDTH}px, 1fr)`,
   };
 });
 
