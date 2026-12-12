@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import { computed, ref, watch } from "vue";
 import { formatBytes } from "../../lib/files";
 import {
   filterModules,
@@ -34,7 +34,35 @@ const visible = computed(() =>
   filterModules(modules.value, query.value, filter.value),
 );
 const selected = computed(
-  () => modules.value.find((module) => module.id === props.selectedId) ?? null,
+  () => visible.value.find((module) => module.id === props.selectedId) ?? null,
+);
+const filterActive = computed(() => query.value.trim() !== "" || filter.value !== "all");
+
+function clearFilters() {
+  query.value = "";
+  filter.value = "all";
+}
+
+// Auto-select only when the selected module no longer exists in the index, and
+// always from the visible set so an active filter cannot select a hidden row.
+watch(
+  () => [props.selectedId, modules.value] as const,
+  () => {
+    if (modules.value.length === 0) {
+      return;
+    }
+    const id = props.selectedId;
+    if (id && modules.value.some((module) => module.id === id)) {
+      return;
+    }
+    const next =
+      visible.value.find((module) => module.status === "linked") ??
+      visible.value[0];
+    if (next) {
+      emit("select", next.id);
+    }
+  },
+  { immediate: true },
 );
 const counts = computed(
   () =>
@@ -528,8 +556,12 @@ function parameterFlag(item: AlgorithmInterface["parameters"][number]): string {
               未运行测试，也不判断实现是否符合理论。
             </footer>
           </template>
+          <p v-else-if="filterActive" class="panel-empty-small detail-placeholder">
+            没有匹配的算法模块。
+            <button class="secondary-button is-small" type="button" @click="clearFilters">清除搜索 / 重置筛选</button>
+          </p>
           <p v-else class="panel-empty-small detail-placeholder">
-            从左侧选择一个算法模块，查看接口、理论与验证入口。
+            当前筛选结果中没有选中模块，从结果中选择一个模块。
           </p>
         </section>
       </div>

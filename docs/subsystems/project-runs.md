@@ -78,3 +78,8 @@ Turn an experiment declared inside a project into a reproducible run: read `expe
 - Feed durations use the run record's persisted `startedAt` (epoch milliseconds) and `updatedAt` as the finish time; the visible event window is never used to infer a start, and an unknown start renders as 「—」 instead of a guessed `<1 秒`.
 - Live event buffers and the selected run's event list are capped at 256 entries. Older events are dropped with a visible truncation notice naming the count; the stored snapshot remains the authoritative complete record, and the run still settles normally when the cap is hit.
 - YAML anchor/alias rejection reports a Chinese, actionable message naming the file, marker, line and column. The start screen renders it as a titled 「无法打开项目」 alert; legacy English parser text is mapped to the same copy.
+
+- Global search keeps file, region and content results independent: a failed content or region read shows its own inline error with a retry that re-runs only that source, and the zero-match copy appears only when every applicable source succeeded. Stale responses never overwrite the current query or project.
+- Text-entry Enter handlers (global search, region picker, document find, agent composer) ignore IME composition Enter (`isComposing` or keyCode 229); the next genuine Enter acts once.
+- The algorithms detail pane is derived from the visible (filtered) module set, so a filtered-out selection shows no stale detail or jump actions; clearing the filter restores it.
+- `PdfReader.scrollToQuote` returns `Promise<boolean>` that resolves only after its text layers are built and the document generation is still current; `TheoryPanel.openRegion` awaits it and ignores stale completions, so a missing PDF quote surfaces the existing failure notice.

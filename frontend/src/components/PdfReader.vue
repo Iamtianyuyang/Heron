@@ -493,9 +493,14 @@ function scrollToPageOf(quote: TheoryQuoteAnchor): boolean {
   return true;
 }
 
-function scrollToQuote(quote: TheoryQuoteAnchor): boolean {
-  void ensureTextLayers().then(() => scrollToPageOf(quote));
-  return true;
+async function scrollToQuote(quote: TheoryQuoteAnchor): Promise<boolean> {
+  const capturedToken = loadToken;
+  const capturedPdf = pdf;
+  await ensureTextLayers();
+  if (capturedToken !== loadToken || capturedPdf !== pdf) {
+    return false;
+  }
+  return scrollToPageOf(quote);
 }
 
 function quoteResolves(quote: TheoryQuoteAnchor): boolean {
