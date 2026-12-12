@@ -217,6 +217,35 @@ export default async function run({ page, setViewport, shot, sleep }) {
     );
   }
 
+
+  // Agent on through the 1px transition: 1280 then 1279 must stay split.
+  record("1280x760-agent-on", await measure(1280, 760, true));
+  record("1279x760-agent-on", await measure(1279, 760, true));
+
+  // Forced single column: the split genuinely cannot fit.
+  await setViewport(700, 600);
+  await sleep(700);
+  const narrow = await page.evaluate(() => {
+    const doc = document.querySelector(".doc-markdown");
+    const styles = doc ? getComputedStyle(doc) : null;
+    const canvas = document.createElement("canvas").getContext("2d");
+    if (styles && canvas) canvas.font = `${styles.fontSize} ${styles.fontFamily}`;
+    const charWidth = canvas ? canvas.measureText("0").width : 0;
+    return {
+      switchVisible: Boolean(document.querySelector(".unified-view-switch")),
+      theoryVisible: Boolean(document.querySelector("#unified-theory-pane")?.getBoundingClientRect().width),
+      codeVisible: Boolean(document.querySelector("#unified-code-pane")?.getBoundingClientRect().width),
+      chars: doc && charWidth ? doc.getBoundingClientRect().width / charWidth : null,
+    };
+  });
+  results.forcedSingle = narrow;
+  save();
+  assert.equal(narrow.switchVisible, true, "single column needs a theory/code switch");
+  assert.ok(narrow.chars === null || narrow.chars <= 75, `single column ${narrow.chars} chars`);
+  await page.locator(".unified-view-switch button").nth(1).click();
+  await sleep(300);
+  assert.equal(await page.locator("#unified-code-pane").isVisible(), true, "switch did not reveal code");
+  await shot(path.join(shots, "workspace-p1-forced-single.png"));
   // Legacy padding upgrade: an old stored top of 4/6 must not cover content.
   const key = Object.keys(await page.evaluate(() => localStorage)).find((k) => k.startsWith("heron.region-frames"));
   await page.evaluate(() => {
@@ -229,6 +258,8 @@ export default async function run({ page, setViewport, shot, sleep }) {
   });
   await page.reload();
   await sleep(700);
+  await setViewport(1440, 900);
+  await sleep(500);
   await openWorkspace(page);
   await selectPair(page);
   await sleep(500);
