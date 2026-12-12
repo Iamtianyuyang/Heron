@@ -11,8 +11,8 @@
  * (up to three leading spaces) outside fenced code blocks. Heading text is the
  * inline text defined by `headingText`: link and image labels are kept and
  * destinations dropped, code spans lose their backticks, emphasis markers are
- * dropped, and raw HTML stays literal because the reader renders Markdown with
- * HTML disabled. Closed ATX trailing hashes are stripped; duplicate headings
+ * dropped only for a matched pair (a lone `_` or `*` stays literal), and raw
+ * HTML stays literal because the reader renders Markdown with HTML disabled. Closed ATX trailing hashes are stripped; duplicate headings
  * get GitHub's `-1`, `-2`, ... suffixes; a heading that slugifies to empty
  * renders no ID and has no anchor.
  */
@@ -133,13 +133,36 @@ function stripInline(source: string): string {
           isAsciiPunctuation(next));
       // `*` delimiters work intraword; `_` only acts as a delimiter when it is
       // not both left- and right-flanking, so `foo_bar` keeps its underscore.
-      const delimiter =
+      const canOpen =
         character === "*"
-          ? leftFlanking || rightFlanking
-          : leftFlanking !== rightFlanking;
-      if (!delimiter) {
-        output += source.slice(index, index + run);
+          ? leftFlanking
+          : leftFlanking && !rightFlanking;
+      const canClose =
+        character === "*"
+          ? rightFlanking
+          : rightFlanking && !leftFlanking;
+      // Only a matched pair is emphasis. A lone or unmatched delimiter run is
+      // literal text, so GitHub keeps its underscores (and asterisks) in the
+      // slug instead of silently changing existing anchors.
+      if (canOpen) {
+        const close = findEmphasisClose(
+          source,
+          index + run,
+          character,
+          run,
+          canClose,
+        );
+        if (close !== -1) {
+          output += stripInline(source.slice(index + run, close));
+          index = close + run;
+          continue;
+        }
       }
+      if (canClose) {
+        // A run that can only close is a literal closer whose opener was
+        // unmatched; keep it verbatim like any other literal run.
+      }
+      output += source.slice(index, index + run);
       index += run;
       continue;
     }
@@ -155,6 +178,56 @@ function runLength(source: string, start: number, character: string): number {
     length += 1;
   }
   return length;
+}
+
+function findEmphasisClose(
+  source: string,
+  from: number,
+  character: string,
+  length: number,
+  openerCanClose: boolean,
+): number {
+  let index = from;
+  while (index < source.length) {
+    if (source[index] === character) {
+      const run = runLength(source, index, character);
+      const previous = source[index - 1] ?? null;
+      const next = index + run < source.length ? source[index + run] : null;
+      const leftFlanking =
+        next !== null &&
+        !isWhitespace(next) &&
+        (!isAsciiPunctuation(next) ||
+          previous === null ||
+          isWhitespace(previous) ||
+          isAsciiPunctuation(previous));
+      const rightFlanking =
+        previous !== null &&
+        !isWhitespace(previous) &&
+        (!isAsciiPunctuation(previous) ||
+          next === null ||
+          isWhitespace(next) ||
+          isAsciiPunctuation(next));
+      const canClose =
+        character === "*"
+          ? rightFlanking
+          : rightFlanking && !leftFlanking;
+      // CommonMark's rule of three: a pair whose lengths sum to a multiple of
+      // three matches only when both lengths are multiples of three.
+      const ruleOfThreeBlocks =
+        (length + run) % 3 === 0 &&
+        !(length % 3 === 0 && run % 3 === 0);
+      if (canClose && run >= length && !ruleOfThreeBlocks) {
+        // Consume the trailing `length` characters of the closing run; any
+        // surplus stays for later text.
+        return index + run - length;
+      }
+      index += run;
+      continue;
+    }
+    index += 1;
+  }
+  void openerCanClose;
+  return -1;
 }
 
 function findRun(

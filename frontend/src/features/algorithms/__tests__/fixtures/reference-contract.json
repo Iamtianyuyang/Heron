@@ -90,6 +90,31 @@
       "name": "an empty heading does not consume a duplicate suffix",
       "markdown": "##\n\n## Notes\n\n## Notes\n",
       "slugs": ["notes", "notes-1"]
+    },
+    {
+      "name": "an unmatched leading underscore is literal text",
+      "markdown": "## _private\n",
+      "slugs": ["_private"]
+    },
+    {
+      "name": "an unmatched trailing underscore is literal text",
+      "markdown": "## trailing_\n",
+      "slugs": ["trailing_"]
+    },
+    {
+      "name": "a matched double underscore pair is stripped",
+      "markdown": "## __init__\n",
+      "slugs": ["init"]
+    },
+    {
+      "name": "an intraword underscore is literal text",
+      "markdown": "## snake_case\n",
+      "slugs": ["snake_case"]
+    },
+    {
+      "name": "matched single underscore and asterisk emphasis is stripped",
+      "markdown": "## _em_ and *em*\n",
+      "slugs": ["em-and-em"]
     }
   ],
   "theory_references": [
@@ -214,6 +239,17 @@
       },
       "linked": false,
       "state": "missing-anchor",
+      "reads": ["theory/notes.md"]
+    },
+    {
+      "name": "an unmatched underscore anchor resolves like the rendered id",
+      "reference": "theory/notes.md#_private",
+      "project_files": ["theory/notes.md"],
+      "contents": {
+        "theory/notes.md": "## _private\n"
+      },
+      "linked": true,
+      "state": "resolved",
       "reads": ["theory/notes.md"]
     }
   ],

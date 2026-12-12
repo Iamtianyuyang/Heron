@@ -35,6 +35,7 @@ export default async function run({ page, setViewport, shot }) {
     assert.equal(await stateOf(theory, "papers/paper.pdf"), "已解析");
     assert.equal(await stateOf(theory, "theory/notes.md#linked-notes"), "已解析");
     assert.equal(await stateOf(theory, "theory/notes.md#notes-1"), "已解析");
+    assert.equal(await stateOf(theory, "theory/notes.md#_private"), "已解析");
     assert.equal(await stateOf(theory, "theory\\notes.md"), "路径不安全");
     assert.equal(await stateOf(validation, "test_present"), "已解析");
     assert.equal(await stateOf(validation, "test_alias"), "测试缺失");
@@ -42,13 +43,15 @@ export default async function run({ page, setViewport, shot }) {
 
   async function assertHeadingIds() {
     // The reader assigns the same GitHub heading ids the reference checker
-    // accepted: the inline link keeps its label (`linked-notes`), `# Notes`
-    // renders `notes`, the closed `## Notes ##` renders `notes-1`, the setext
-    // heading renders `time-stepping`, and the empty heading renders no id.
+    // accepted: an unmatched underscore stays literal (`_private`), the inline
+    // link keeps its label (`linked-notes`), `# Notes` renders `notes`, the
+    // closed `## Notes ##` renders `notes-1`, the setext heading renders
+    // `time-stepping`, and the empty heading renders no id.
     await page.waitForFunction(() => {
       const ids = [...document.querySelectorAll("#unified-theory-pane .doc-markdown h2")]
         .map((heading) => heading.id);
       return (
+        ids.includes("_private") &&
         ids.includes("linked-notes") &&
         ids.includes("notes") &&
         ids.includes("notes-1") &&
@@ -62,6 +65,7 @@ export default async function run({ page, setViewport, shot }) {
     );
     assert.deepEqual(ids, [
       null,
+      "_private",
       "linked-notes",
       "notes",
       "notes-1",

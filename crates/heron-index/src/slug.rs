@@ -150,24 +150,88 @@ fn strip_inline(source: &str) -> String {
             });
             // `*` delimiters work intraword; `_` only acts as a delimiter when
             // it is not both left- and right-flanking, so `foo_bar` keeps its
-            // underscore.
-            let delimiter = if character == '*' {
-                left_flanking || right_flanking
+            // underscore. Only a matched pair is emphasis: a lone or unmatched
+            // run is literal text, so GitHub keeps its underscores (and
+            // asterisks) in the slug instead of silently changing anchors.
+            let can_open = if character == '*' {
+                left_flanking
             } else {
-                left_flanking != right_flanking
+                left_flanking && !right_flanking
             };
-            if !delimiter {
-                for _ in 0..run {
-                    output.push(character);
+            let close = if can_open {
+                find_emphasis_close(&characters, index + run, character, run)
+            } else {
+                None
+            };
+            match close {
+                Some(close) => {
+                    let inner: String = characters[index + run..close].iter().copied().collect();
+                    output.push_str(&strip_inline(&inner));
+                    index = close + run;
+                }
+                None => {
+                    for _ in 0..run {
+                        output.push(character);
+                    }
+                    index += run;
                 }
             }
-            index += run;
             continue;
         }
         output.push(character);
         index += 1;
     }
     output
+}
+
+fn flanking(characters: &[char], start: usize, run: usize) -> (bool, bool) {
+    let previous = start.checked_sub(1).map(|value| characters[value]);
+    let next = characters.get(start + run).copied();
+    let left = next.is_some_and(|value| {
+        !value.is_whitespace()
+            && (!value.is_ascii_punctuation()
+                || previous.is_none_or(|prev| prev.is_whitespace() || prev.is_ascii_punctuation()))
+    });
+    let right = previous.is_some_and(|value| {
+        !value.is_whitespace()
+            && (!value.is_ascii_punctuation()
+                || next.is_none_or(|next| next.is_whitespace() || next.is_ascii_punctuation()))
+    });
+    (left, right)
+}
+
+fn find_emphasis_close(
+    characters: &[char],
+    from: usize,
+    character: char,
+    length: usize,
+) -> Option<usize> {
+    let mut index = from;
+    while index < characters.len() {
+        if characters[index] == character {
+            let run = run_length(characters, index, character);
+            let (left_flanking, right_flanking) = flanking(characters, index, run);
+            let can_close = if character == '*' {
+                right_flanking
+            } else {
+                right_flanking && !left_flanking
+            };
+            // CommonMark's rule of three: a pair whose lengths sum to a
+            // multiple of three matches only when both lengths are multiples
+            // of three.
+            let rule_of_three_blocks = (length + run).is_multiple_of(3)
+                && !(length.is_multiple_of(3) && run.is_multiple_of(3));
+            if can_close && run >= length && !rule_of_three_blocks {
+                // Consume the trailing `length` characters of the closing
+                // run; any surplus stays for later text.
+                return Some(index + run - length);
+            }
+            index += run;
+            continue;
+        }
+        index += 1;
+    }
+    None
 }
 
 fn run_length(characters: &[char], start: usize, character: char) -> usize {
