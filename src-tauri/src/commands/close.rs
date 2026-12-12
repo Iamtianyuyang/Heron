@@ -72,8 +72,9 @@ pub fn cancel_close(state: tauri::State<'_, AppState>) {
 #[specta::specta]
 pub async fn confirm_close(app: tauri::AppHandle) -> CommandResult<CloseStateView> {
     let state = app.state::<AppState>();
-    if !state.begin_cleanup() {
-        // A second title-bar X can cancel the prompt before this IPC arrives.
+    // A confirmed prompt is Closing; a retry after a failed attempt is Idle.
+    // Both enter Cleaning atomically, and only the winner runs the cleanup.
+    if !state.begin_cleanup() && !state.begin_close_and_cleanup() {
         return Ok(state_view(&state));
     }
 

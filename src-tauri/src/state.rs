@@ -3656,6 +3656,29 @@ mod tests {
     }
 
     #[test]
+    fn idle_cleanup_retry_enters_cleaning_atomically() {
+        let temp = tempfile::tempdir().unwrap();
+        let state = open_state(&temp.path().join("data"));
+        assert!(!state.begin_cleanup(), "an idle state has no prompt to confirm");
+        assert!(state.begin_close_and_cleanup(), "the retry path must enter Cleaning from Idle");
+        assert_eq!(state.close_phase(), ClosePhase::Cleaning);
+        assert!(!state.begin_cleanup(), "a retry must not start a second cleanup");
+    }
+
+    #[test]
+    fn os_exit_after_confirm_does_not_cancel_the_cleanup() {
+        let temp = tempfile::tempdir().unwrap();
+        let state = open_state(&temp.path().join("data"));
+        assert!(state.begin_close());
+        // The confirm IPC wins the Cleaning transition.
+        assert!(state.begin_cleanup());
+        // A concurrent OS exit request must not cancel or reopen it.
+        assert!(!state.cancel_close());
+        assert!(!state.begin_close_and_cleanup());
+        assert_eq!(state.close_phase(), ClosePhase::Cleaning);
+    }
+
+    #[test]
     fn concurrent_close_takeover_has_exactly_one_winner() {
         let temp = tempfile::tempdir().unwrap();
         let state = std::sync::Arc::new(open_state(&temp.path().join("data")));

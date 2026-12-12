@@ -107,9 +107,14 @@ export default async function run({ page, setViewport, shot }) {
     const elapsed = Date.now() - started;
     const frames = await page.evaluate(() => window.__closeFrames ?? 0);
     assert.ok(elapsed >= 14000, `${label}: timeout finished too early: ${elapsed}ms`);
-    assert.ok(frames >= 60, `${label}: too few animation frames: ${frames}`);
+    // Measured headless WebView2 paints ~₃₀ fps; require a conservative 20 fps
+    // over the actual elapsed window instead of a fixed count.
+    assert.ok(
+      frames >= Math.floor((elapsed / 1000) * 20),
+      `${label}: too few animation frames: ${frames} over ${elapsed}ms`,
+    );
     assert.equal(await page.locator("#close-dialog-title").innerText(), "无法退出 Heron");
-    assert.equal(await errorTitle.innerText(), "以上一步的错误为准，未确认清理完成");
+    assert.equal(await errorTitle.innerText(), "清理未完成，项目仍被锁定");
     assert.equal(await page.getByRole("button", { name: "重试清理" }).count(), 1);
     assert.equal(await page.getByRole("button", { name: "返回应用" }).count(), 1);
     assert.equal(await page.locator(".close-body").getAttribute("role"), "alert");

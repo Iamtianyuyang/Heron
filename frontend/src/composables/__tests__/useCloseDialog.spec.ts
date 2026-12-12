@@ -173,28 +173,30 @@ describe("useCloseDialog", () => {
   });
 
   it("retries cleanup through the confirm path only when the backend is idle", async () => {
-    const pendingRetry = useCloseDialog(
-      bridge({
-        getCloseState: async () => ({ pending: true, phase: "canceling", message: null, error: null }),
-        confirmClose: vi.fn(async () => idleState),
-      }),
-    );
+    const getCloseState = vi
+      .fn()
+      .mockResolvedValueOnce({ pending: false, phase: null, message: null, error: "等待实验清理超时。" })
+      .mockResolvedValueOnce({ pending: true, phase: "canceling", message: null, error: null });
+    const confirmClose = vi.fn(async () => idleState);
+    const pendingRetry = useCloseDialog(bridge({ getCloseState, confirmClose }));
     await pendingRetry.start();
+    expect(pendingRetry.phase.value).toBe("failed");
     await pendingRetry.retry();
+    expect(confirmClose).not.toHaveBeenCalled();
     expect(pendingRetry.phase.value).toBe("canceling");
     pendingRetry.stop();
 
-    const confirmClose = vi.fn(async () => idleState);
+    const idleConfirm = vi.fn(async () => idleState);
     const idleRetry = useCloseDialog(
       bridge({
         getCloseState: async () => ({ pending: false, phase: null, message: null, error: "等待实验清理超时。" }),
-        confirmClose,
+        confirmClose: idleConfirm,
       }),
     );
     await idleRetry.start();
     expect(idleRetry.phase.value).toBe("failed");
     await idleRetry.retry();
-    expect(confirmClose).toHaveBeenCalledOnce();
+    expect(idleConfirm).toHaveBeenCalledOnce();
     expect(idleRetry.info.value).toBeNull();
     idleRetry.stop();
   });
@@ -216,6 +218,34 @@ describe("useCloseDialog", () => {
     pendingState.resolve(idleState);
     await retrying;
     expect(dialog.retrying.value).toBe(false);
+    dialog.stop();
+  });
+
+  it("ignores a late close-failed after a newer prompt opened", async () => {
+    let requested: (state: CloseStateInfo) => void = () => {};
+    let failed: (message: string) => void = () => {};
+    const dialog = useCloseDialog(
+      bridge({
+        getCloseState: async () => confirmState,
+        confirmClose: () => new Promise<CloseStateInfo>(() => {}),
+        onCloseRequested: async (handler) => {
+          requested = handler;
+          return () => {};
+        },
+        onCloseFailed: async (handler) => {
+          failed = handler;
+          return () => {};
+        },
+      }),
+    );
+    await dialog.start();
+    void dialog.confirm();
+    const newer: CloseStateInfo = { pending: true, phase: "confirm", message: "新的提示。", error: null };
+    requested(newer);
+    failed("旧的失败事件");
+    expect(dialog.info.value).toEqual(newer);
+    expect(dialog.phase.value).toBe("confirm");
+    expect(dialog.error.value).toBe("");
     dialog.stop();
   });
 

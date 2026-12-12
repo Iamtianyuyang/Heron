@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { theoryLinksBinding, theoryLinksView } from "../tauriBridge";
+import { theoryLinksBinding, theoryLinksView, toCloseState } from "../tauriBridge";
 import type { TheoryLinksFile } from "../types";
 
 const quote = { text: "noise prediction", prefix: "", suffix: "", ordinal: 1, hash: `sha256:${"a".repeat(64)}` };
@@ -26,6 +26,29 @@ function file(code: TheoryLinksFile["links"][number]["code"]): TheoryLinksFile {
 }
 
 const range = { path: "code/ddpm.py", symbol: null, language: "python", hash: `sha256:${"b".repeat(64)}` };
+
+describe("close state bridge mapping", () => {
+  it("carries the persisted close error into the dialog state", () => {
+    const mapped = toCloseState({
+      pending: false,
+      phase: null,
+      message: null,
+      error: "等待实验清理超时。",
+    } as never);
+    expect(mapped).toEqual({
+      pending: false,
+      phase: null,
+      message: null,
+      error: "等待实验清理超时。",
+    });
+  });
+
+  it("maps an absent error to null", () => {
+    const mapped = toCloseState({ pending: true, phase: "confirm", message: "demo", error: null } as never);
+    expect(mapped.error).toBeNull();
+    expect(mapped.phase).toBe("confirm");
+  });
+});
 
 describe("theory link bridge mapping", () => {
   it("writes 1-based selection columns into the saved anchor", () => {

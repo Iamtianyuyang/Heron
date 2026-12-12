@@ -157,7 +157,7 @@ watch(
         </header>
 
         <div v-if="state === 'failed'" id="close-dialog-body" class="close-body" role="alert">
-          <p class="close-error-title">以上一步的错误为准，未确认清理完成</p>
+          <p class="close-error-title">清理未完成，项目仍被锁定</p>
           <p class="close-error-text">{{ bodyText() }}</p>
         </div>
         <div v-else id="close-dialog-body" class="close-body">

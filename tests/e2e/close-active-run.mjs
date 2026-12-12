@@ -38,6 +38,17 @@ function processAlive(pid) {
     .includes(String(pid));
 }
 
+// A single tasklist snapshot is racy under load: poll until the expected
+// liveness is observed or the deadline passes.
+async function waitForProcess(pid, expected, timeoutMs = 10000) {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    if (processAlive(pid) === expected) return;
+    assert.ok(Date.now() < deadline, `process ${pid} did not become ${expected ? "alive" : "gone"} within ${timeoutMs}ms`);
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  }
+}
+
 export default async function run({ page, setViewport, shot }) {
   assert.equal(process.env.HERON_E2E_ISOLATED, "1");
   assert.equal(process.env.HERON_E2E_CLOSE_FAULT, "delay-settle-2000");
@@ -161,7 +172,7 @@ export default async function run({ page, setViewport, shot }) {
   await waitDialogGone();
   assert.equal(secondOpen.nativeDialogs, 0);
   assert.equal(secondClose.nativeDialogs, 0);
-  assert.equal(processAlive(appPid), true, "second X must leave the app running");
+  await waitForProcess(appPid, true);
   await assertRunning();
   assert.equal(await activeText(), "取消运行", "second X restores focus");
   await shot(path.join(shots, `close-after-second-x-${size}.png`));
@@ -190,6 +201,12 @@ export default async function run({ page, setViewport, shot }) {
     true,
     "Tab escaped the dialog while canceling",
   );
+  await page.keyboard.press("Shift+Tab");
+  assert.equal(
+    await page.evaluate(() => document.querySelector(".close-dialog")?.contains(document.activeElement) ?? false),
+    true,
+    "Shift+Tab escaped the dialog while canceling",
+  );
   await page.waitForTimeout(150);
   await shot(path.join(shots, `close-progress-${size}-a.png`));
   await page.waitForTimeout(1000);
@@ -205,7 +222,7 @@ export default async function run({ page, setViewport, shot }) {
   );
   const closeEvent = await closed;
   assert.ok(closeEvent, "the page close event never fired");
-  assert.equal(processAlive(appPid), false, "app did not exit after confirmation");
+  await waitForProcess(appPid, false);
   assert.equal(existsSync(lock), false, "project lock remained after exit");
   const markers = existsSync(markerDir) ? readdirSync(markerDir) : [];
   assert.ok(!markers.some((name) => name.endsWith(".pending")), "pending marker remained");

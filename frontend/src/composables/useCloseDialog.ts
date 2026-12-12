@@ -14,6 +14,9 @@ export function useCloseDialog(bridge: Bridge) {
   // Every dialog event starts a new request epoch. A pending confirm result
   // may only settle the request it started.
   let requestEpoch = 0;
+  // Epoch of the confirm attempt a close-failed would belong to; null when no
+  // confirm was started from this dialog (an OS-driven cleanup).
+  let failureEpoch: number | null = null;
 
   function clear() {
     requestEpoch += 1;
@@ -47,6 +50,12 @@ export function useCloseDialog(bridge: Bridge) {
   }
 
   function onFailed(message: string) {
+    // A late close-failed must not replace a newer prompt: it only applies to
+    // the confirm attempt still current. The persisted error remains
+    // recoverable through get_close_state.
+    if (failureEpoch !== null && failureEpoch !== requestEpoch) {
+      return;
+    }
     showFailure(message);
   }
 
@@ -82,6 +91,7 @@ export function useCloseDialog(bridge: Bridge) {
   async function confirm() {
     if (phase.value !== "confirm") return;
     const epoch = requestEpoch;
+    failureEpoch = epoch;
     phase.value = "canceling";
     error.value = "";
     try {
