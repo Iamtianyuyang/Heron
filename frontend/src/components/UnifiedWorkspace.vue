@@ -32,6 +32,7 @@ import { regionTone } from "../lib/regionColors";
 import {
   DEFAULT_CODE_PADDING,
   DEFAULT_THEORY_PADDING,
+  REGION_LABEL_HEIGHT,
   codeFrameRect,
   distributeAnchorYs,
   frameRectFor,
@@ -611,6 +612,7 @@ interface TheoryFrameView {
   dashed: boolean;
   active: boolean;
   labelHidden: boolean;
+  labelBlocked?: boolean;
 }
 
 interface CodeFrameView {
@@ -624,6 +626,7 @@ interface CodeFrameView {
   dashed: boolean;
   active: boolean;
   labelHidden: boolean;
+  labelBlocked?: boolean;
 }
 
 const theoryFrames = ref<TheoryFrameView[]>([]);
@@ -1266,6 +1269,33 @@ function labelBandWidth(label: string): number {
   return Math.min(220, Math.max(24, label.length * 7 + 10));
 }
 
+/** Whether a label drawn at this point would cover text (or sit closer than
+ * 4px above it). Hit-testing sees the real rendered rows, including the line
+ * above a code range, which padding arithmetic alone cannot know. */
+function labelHitsText(left: number, top: number, width: number): boolean {
+  // jsdom (component tests) has no hit testing; the real window does.
+  if (typeof document.elementsFromPoint !== "function") {
+    return false;
+  }
+  const points: Array<[number, number]> = [
+    [left + width / 2, top + 6],
+    [left + 6, top + 6],
+    [left + width - 6, top + 6],
+    [left + width / 2, top + REGION_LABEL_HEIGHT + 2],
+  ];
+  for (const [x, y] of points) {
+    for (const element of document.elementsFromPoint(x, y)) {
+      if (element.closest(".region-frame-tab")) {
+        continue;
+      }
+      if (element.closest(".doc-markdown, .pdf-pages, .monaco-editor")) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 function muteCollidingLabels<T extends { key: string; rect: FrameRect; labelHidden: boolean }>(
   frames: T[],
   paddingOf: (frame: T) => FramePadding,
@@ -1518,6 +1548,37 @@ function updateConnectors() {
   theoryFrames.value = nextTheoryFrames;
   codeFrames.value = nextCodeFrames;
 }
+
+// Runs after the frames render: a label that would cover text (or sit closer
+// than 4px above it) is blocked for good, whatever the padding arithmetic
+// said and even when its frame is active. Only blocks, never unblocks, so the
+// watcher cannot loop.
+watch(
+  [theoryFrames, codeFrames],
+  async () => {
+    if (!panes.value) {
+      return;
+    }
+    await nextTick();
+    const panesRect = panes.value.getBoundingClientRect();
+    for (const frame of [...theoryFrames.value, ...codeFrames.value]) {
+      if (frame.labelBlocked) {
+        continue;
+      }
+      if (
+        labelHitsText(
+          panesRect.left + frame.rect.left + 8,
+          panesRect.top + frame.rect.top + 4,
+          labelBandWidth(frame.label),
+        )
+      ) {
+        frame.labelHidden = true;
+        frame.labelBlocked = true;
+      }
+    }
+  },
+  { flush: "post" },
+);
 
 let connectorFrame = 0;
 function scheduleConnectors() {
@@ -1941,6 +2002,7 @@ onBeforeUnmount(() => {
             'is-dashed': frame.dashed,
             'is-clipped': frame.rect.clipped,
             'is-label-muted': frame.labelHidden,
+            'is-label-blocked': frame.labelBlocked,
           }"
           :style="frameStyle(frame)"
           :data-frame-kind="'theory'"
@@ -1984,6 +2046,7 @@ onBeforeUnmount(() => {
             'is-dashed': frame.dashed,
             'is-clipped': frame.rect.clipped,
             'is-label-muted': frame.labelHidden,
+            'is-label-blocked': frame.labelBlocked,
           }"
           :style="frameStyle(frame)"
           :data-frame-kind="'code'"
@@ -2439,6 +2502,15 @@ onBeforeUnmount(() => {
 .region-frame.is-label-muted .region-frame-tab:focus-visible,
 .region-frame.is-label-muted.is-active .region-frame-tab {
   opacity: 1;
+}
+
+/* A label that would cover text never reappears on hover, focus or selection. */
+.region-frame.is-label-blocked .region-frame-tab,
+.region-frame.is-label-blocked .region-frame-tab:hover,
+.region-frame.is-label-blocked .region-frame-tab:focus-visible,
+.region-frame.is-label-blocked.is-active .region-frame-tab {
+  opacity: 0;
+  pointer-events: none;
 }
 
 .region-frame-tab:hover,

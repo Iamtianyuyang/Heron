@@ -284,10 +284,11 @@ function reconcileReadingNavigation() {
     }
   }
   const width = center.api.width;
-  const agentWidth = agent?.api.width;
 
   if (autoClosed.left) {
-    if (!agentWidth || width < READING_SPLIT_MIN_WIDTH ||
+    // Reopen the navigation only when the center can still hold the split
+    // beside it; a closed Agent is not a reason to give the space back.
+    if (width >= READING_SPLIT_MIN_WIDTH ||
       width - sideWidths.left >= READING_SPLIT_MIN_WIDTH) {
       autoClosed.left = false;
       openLeft();
@@ -297,7 +298,9 @@ function reconcileReadingNavigation() {
   }
 
   // Only hide a standalone navigation column so custom groups stay intact.
-  if (!agentWidth || !navigation?.api.isVisible || navigation === center ||
+  // The navigation column yields before the theory-code pair is broken, even
+  // when the Agent is already closed.
+  if (!navigation?.api.isVisible || navigation === center ||
     navigation.api.location.type !== "grid" || navigation.api.height !== center.api.height ||
     navigation.panels.some(({ id }) => id !== "resources" && id !== "modules")) return;
   if (width < READING_SPLIT_MIN_WIDTH && width + navigation.api.width >= READING_SPLIT_MIN_WIDTH) {

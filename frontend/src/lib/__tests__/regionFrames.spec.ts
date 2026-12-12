@@ -109,7 +109,7 @@ describe("codeFrameRect", () => {
       { start: line(200), end: line(420), editor, contentLeft: 560 },
       DEFAULT_CODE_PADDING,
     );
-    expect(frame).toMatchObject({ left: 548, top: 200 - DEFAULT_CODE_PADDING.top, right: 1090, bottom: 448, clipped: false });
+    expect(frame).toMatchObject({ left: 548, top: 200 - Math.max(DEFAULT_CODE_PADDING.top, 22 + REGION_LABEL_HEIGHT + REGION_LABEL_GAP), right: 1090, bottom: 448, clipped: false });
   });
 
   it("clips a code range scrolled out of the editor viewport", () => {

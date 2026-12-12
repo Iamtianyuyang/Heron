@@ -229,7 +229,9 @@ export function codeFrameRect(anchor: CodeRangeAnchor, padding: FramePadding, la
   }
   const left = Math.max(viewport.left + 2, contentLeft - padding.left);
   const right = viewport.right - 10;
-  const top = Math.min(startLine.top, endLine.top) - padding.top;
+  // The label band must clear a whole rendered line, and Monaco's line height
+  // depends on font settings, so use the measured anchor height.
+  const top = Math.min(startLine.top, endLine.top) - Math.max(padding.top, minimumTopPadding(startLine.height));
   const bottom = Math.max(startLine.top + startLine.height, endLine.top + endLine.height) + padding.bottom;
   return frameRectFor(
     [{ left, top, right, bottom, width: right - left, height: bottom - top }],
