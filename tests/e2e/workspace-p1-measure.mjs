@@ -63,7 +63,10 @@ export default async function run({ page, setViewport, shot, sleep }) {
         await page.mouse.wheel(0, 600);
       }
     }
-    await sleep(700);
+    // Park the pointer: a hovered frame tab is revealed by CSS and would
+    // measure an interaction state instead of the resting layout.
+    await page.mouse.move(2, 2);
+    await sleep(900);
     return page.evaluate(() => {
       const box = (selector) => {
         const el = document.querySelector(selector);
@@ -72,6 +75,7 @@ export default async function run({ page, setViewport, shot, sleep }) {
         return { left: b.left, right: b.right, top: b.top, bottom: b.bottom, width: b.width, height: b.height, visible: b.width > 0 && b.height > 0 };
       };
       const theory = box("#unified-theory-pane");
+      const navigation = box(".explorer-panel");
       const code = box("#unified-code-pane");
       const agent = box(".agent-panel");
       const panes = box(".unified-panes");
@@ -130,6 +134,9 @@ export default async function run({ page, setViewport, shot, sleep }) {
         theory,
         code,
         agent,
+        navigation,
+        agentWidth: agent?.width ?? null,
+        navigationVisible: Boolean(navigation?.visible),
         railWidth,
         unusedSpace: Math.max(0, unused - railWidth),
         lineChars: chars === null ? null : Math.round(chars * 10) / 10,

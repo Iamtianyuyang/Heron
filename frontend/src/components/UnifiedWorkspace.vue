@@ -1552,30 +1552,39 @@ function updateConnectors() {
 // Runs after the frames render: a label that would cover text (or sit closer
 // than 4px above it) is blocked for good, whatever the padding arithmetic
 // said and even when its frame is active. Only blocks, never unblocks, so the
-// watcher cannot loop.
+// recheck cannot loop.
+let labelRecheckTimer = 0;
+function recheckLabels() {
+  if (!panes.value) {
+    return;
+  }
+  const panesRect = panes.value.getBoundingClientRect();
+  for (const frame of [...theoryFrames.value, ...codeFrames.value]) {
+    if (frame.labelBlocked) {
+      continue;
+    }
+    if (
+      labelHitsText(
+        panesRect.left + frame.rect.left + 8,
+        panesRect.top + frame.rect.top + 4,
+        labelBandWidth(frame.label),
+      )
+    ) {
+      frame.labelHidden = true;
+      frame.labelBlocked = true;
+    }
+  }
+}
+
 watch(
   [theoryFrames, codeFrames],
   async () => {
-    if (!panes.value) {
-      return;
-    }
     await nextTick();
-    const panesRect = panes.value.getBoundingClientRect();
-    for (const frame of [...theoryFrames.value, ...codeFrames.value]) {
-      if (frame.labelBlocked) {
-        continue;
-      }
-      if (
-        labelHitsText(
-          panesRect.left + frame.rect.left + 8,
-          panesRect.top + frame.rect.top + 4,
-          labelBandWidth(frame.label),
-        )
-      ) {
-        frame.labelHidden = true;
-        frame.labelBlocked = true;
-      }
-    }
+    recheckLabels();
+    // Monaco and the theory reader can finish layout a moment later; one
+    // bounded recheck catches that without polling.
+    window.clearTimeout(labelRecheckTimer);
+    labelRecheckTimer = window.setTimeout(recheckLabels, 400);
   },
   { flush: "post" },
 );
@@ -1745,6 +1754,7 @@ onBeforeUnmount(() => {
   theoryPane.value?.removeEventListener("scroll", onTheoryViewportScroll, true);
   window.removeEventListener("resize", scheduleConnectors);
   window.clearTimeout(frameSaveTimer);
+  window.clearTimeout(labelRecheckTimer);
   resizeObserver?.disconnect();
   resizeObserver = null;
   theoryObserver?.disconnect();
