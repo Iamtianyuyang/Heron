@@ -80,7 +80,7 @@ $env:HERON_PLUGINS_DIR = Join-Path $LogDir "data\plugins"
 $env:WEBVIEW2_USER_DATA_FOLDER = Join-Path $LogDir "webview"
 $env:HERON_E2E_ISOLATED = "1"
 $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = "--remote-debugging-port=$CdpPort"
-if ($Scenario -like "*close-*") { $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS += " --force-renderer-accessibility" }
+if ($Scenario -like "*close-*" -or $Scenario -like "*agent-exit*") { $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS += " --force-renderer-accessibility" }
 $env:CDP_URL = "http://127.0.0.1:$CdpPort"
 $env:HERON_E2E_SHOTS = $Shots
 if ($Scenario -like "*issue8-acp-apply*") {
@@ -91,13 +91,19 @@ if ($Scenario -like "*issue14-formula-identity*") {
   $env:HERON_ISSUE14_PROJECT = Join-Path $LogDir "project"
   $env:HERON_ISSUE14_BASE = Join-Path $LogDir "links-base.yaml"
 }
+if ($Scenario -like "*agent-*") {
+  # Agent E2E fixtures spawn a tool descendant only when these are set; keep
+  # the files inside this run's isolated output directory.
+  $env:FAKE_ACP_DESCENDANT_PID_FILE = Join-Path $LogDir "agent-descendant.pid"
+  $env:FAKE_ACP_DESCENDANT_HEARTBEAT_FILE = Join-Path $LogDir "agent-descendant-heartbeat.txt"
+}
 # Get-Command prefers the npm .ps1 shim, which CreateProcess cannot launch.
 # Pass the .exe/.cmd variant so the app gets a spawnable program.
 $OpenCode = Get-Command opencode -All -ErrorAction SilentlyContinue |
   Where-Object { $_.Source -match '\.(exe|cmd)$' } |
   Select-Object -First 1 -ExpandProperty Source
 if ($OpenCode) { $env:HERON_E2E_OPENCODE = $OpenCode }
-if ($Scenario -like "*close-*") { $env:__COMPAT_LAYER = "DPIUNAWARE" }
+if ($Scenario -like "*close-*" -or $Scenario -like "*agent-exit*") { $env:__COMPAT_LAYER = "DPIUNAWARE" }
 
 if ($FaultMode) {
   $env:HERON_E2E_CLOSE_FAULT = $FaultMode
@@ -140,7 +146,7 @@ try {
     throw "CDP did not become ready at http://127.0.0.1:$CdpPort within 20 minutes. See $Stdout and $Stderr."
   }
 
-  if ($Scenario -like "*close-*" -or $Scenario -like "*ui-v2-shots*") {
+  if ($Scenario -like "*close-*" -or $Scenario -like "*agent-exit*" -or $Scenario -like "*ui-v2-shots*") {
     $App = Get-Process heron-desktop -ErrorAction SilentlyContinue |
       Where-Object { Test-ProcessDescendsFrom $_.Id $Process.Id } |
       Select-Object -First 1
