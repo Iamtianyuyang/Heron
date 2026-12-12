@@ -3650,7 +3650,7 @@ mod tests {
         let result =
             state.lock_project_transition_until(Instant::now() + Duration::from_millis(100));
         drop(held);
-        let error = result.err().expect("a held transition must time out");
+        let error = result.expect_err("a held transition must time out");
         assert!(error.contains("超时"), "{error}");
         assert!(started.elapsed() < Duration::from_secs(2));
     }
