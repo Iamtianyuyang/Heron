@@ -41,6 +41,11 @@ export default async function run({ page, setViewport, shot }) {
   const markerDir = path.join(dataDir, "run-markers");
   const commit = spawnSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).stdout.trim();
   const results = { commit, appPid, sizes: {} };
+  const consoleErrors = [];
+  page.on("console", (message) => {
+    if (message.type() === "error") consoleErrors.push(message.text());
+  });
+  page.on("pageerror", (error) => consoleErrors.push(String(error)));
 
   const dialog = page.locator(".close-dialog");
   const danger = page.locator(".close-danger");
@@ -168,6 +173,12 @@ export default async function run({ page, setViewport, shot }) {
   await page.locator(".unified-workspace").waitFor({ timeout: 30000 });
   await startRun();
   await exercise(width, height);
+  const allowed = (process.env.HERON_E2E_ALLOW_CONSOLE_ERRORS ?? "").split("|").filter(Boolean);
+  results.consoleErrors = {
+    allowed: consoleErrors.filter((text) => allowed.some((pattern) => text.includes(pattern))),
+    unexpected: consoleErrors.filter((text) => !allowed.some((pattern) => text.includes(pattern))),
+  };
+  assert.deepEqual(results.consoleErrors.unexpected, [], "unexpected console errors");
   writeFileSync(path.join(shots, `close-cleanup-timeout-${size}.json`), JSON.stringify(results, null, 2));
   console.log(`close-cleanup-timeout: ${size} real 15s timeout, lock/marker retention, error focus and reopen passed`);
 }
