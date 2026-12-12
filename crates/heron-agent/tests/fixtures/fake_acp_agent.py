@@ -20,7 +20,16 @@ def send(payload):
 def main():
     descendant_pid_file = os.environ.get("FAKE_ACP_DESCENDANT_PID_FILE")
     if descendant_pid_file:
-        child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+        child_code = (
+            "import os,time\n"
+            "heartbeat = os.environ.get('FAKE_ACP_DESCENDANT_HEARTBEAT_FILE')\n"
+            "end = time.time() + 60\n"
+            "while time.time() < end:\n"
+            "    if heartbeat:\n"
+            "        open(heartbeat, 'w').write(str(time.time()))\n"
+            "    time.sleep(0.1)\n"
+        )
+        child = subprocess.Popen([sys.executable, "-I", "-c", child_code])
         pathlib.Path(descendant_pid_file).write_text(str(child.pid), encoding="utf-8")
     session_id = "session-1"
     project_root = None
