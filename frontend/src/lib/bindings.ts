@@ -322,12 +322,14 @@ export type CloseStateView_Deserialize = {
 	pending: boolean,
 	phase?: string | null,
 	message?: string | null,
+	error?: string | null,
 };
 
 export type CloseStateView_Serialize = {
 	pending: boolean,
 	phase: string | null,
 	message: string | null,
+	error: string | null,
 };
 
 export type CodeAnchor = CodeAnchor_Serialize | CodeAnchor_Deserialize;

@@ -67,6 +67,7 @@ fn close_in_background(app: tauri::AppHandle, cancel: bool, code: i32) {
         };
         if let Some(error) = failure {
             app.state::<AppState>().abort_close();
+            app.state::<AppState>().record_close_error(error.clone());
             if let Some(window) = app.get_webview_window("main") {
                 let _ = window.emit("close-failed", error.clone());
             }
@@ -92,10 +93,8 @@ fn request_window_close(app: &tauri::AppHandle) {
     commands::close::maybe_inject_close_fault(&state);
     let readiness = state.close_readiness();
     if readiness == CloseReadiness::Quiescent {
-        if state.begin_close() && state.begin_cleanup() {
+        if state.begin_close_and_cleanup() {
             close_in_background(app.clone(), false, 0);
-        } else {
-            state.abort_close();
         }
         return;
     }
@@ -110,6 +109,7 @@ fn request_window_close(app: &tauri::AppHandle) {
         pending: true,
         phase: Some("confirm".to_string()),
         message: Some(commands::close::prompt_message(readiness).to_string()),
+        error: None,
     };
     if window.emit("close-requested", view).is_err() {
         state.abort_close();
@@ -348,22 +348,22 @@ pub fn run() {
                     ClosePhase::Closing => {
                         // An OS-initiated exit closes the prompt and proceeds with
                         // cancellation; it must not block logout indefinitely.
-                        state.cancel_close();
-                        if let Some(window) = app.get_webview_window("main") {
-                            let _ = window.emit("close-cancelled", ());
+                        // Emit only when this request actually canceled the
+                        // prompt: a confirm that already moved to Cleaning must
+                        // not make the dialog vanish on a phantom event.
+                        if state.cancel_close() {
+                            if let Some(window) = app.get_webview_window("main") {
+                                let _ = window.emit("close-cancelled", ());
+                            }
                         }
-                        if state.begin_close() && state.begin_cleanup() {
+                        if state.begin_close_and_cleanup() {
                             close_in_background(app.clone(), true, code.unwrap_or(0));
-                        } else {
-                            state.abort_close();
                         }
                     }
                     ClosePhase::Cleaning => {}
                     ClosePhase::Idle => {
-                        if state.begin_close() && state.begin_cleanup() {
+                        if state.begin_close_and_cleanup() {
                             close_in_background(app.clone(), true, code.unwrap_or(0));
-                        } else {
-                            state.abort_close();
                         }
                     }
                     ClosePhase::Ready => {}

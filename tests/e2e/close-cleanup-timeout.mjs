@@ -41,6 +41,11 @@ export default async function run({ page, setViewport, shot }) {
   const markerDir = path.join(dataDir, "run-markers");
   const commit = spawnSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).stdout.trim();
   const results = { commit, appPid, sizes: {} };
+  const consoleErrors = [];
+  page.on("console", (message) => {
+    if (message.type() === "error") consoleErrors.push(message.text());
+  });
+  page.on("pageerror", (error) => consoleErrors.push(String(error)));
 
   const dialog = page.locator(".close-dialog");
   const danger = page.locator(".close-danger");
@@ -102,8 +107,16 @@ export default async function run({ page, setViewport, shot }) {
     const elapsed = Date.now() - started;
     const frames = await page.evaluate(() => window.__closeFrames ?? 0);
     assert.ok(elapsed >= 14000, `${label}: timeout finished too early: ${elapsed}ms`);
-    assert.ok(frames >= 60, `${label}: too few animation frames: ${frames}`);
-    assert.equal(await errorTitle.innerText(), "无法退出 Heron");
+    // Measured headless WebView2 paints ~₃₀ fps; require a conservative 20 fps
+    // over the actual elapsed window instead of a fixed count.
+    assert.ok(
+      frames >= Math.floor((elapsed / 1000) * 20),
+      `${label}: too few animation frames: ${frames} over ${elapsed}ms`,
+    );
+    assert.equal(await page.locator("#close-dialog-title").innerText(), "无法退出 Heron");
+    assert.equal(await errorTitle.innerText(), "清理未完成，项目仍被锁定");
+    assert.equal(await page.getByRole("button", { name: "重试清理" }).count(), 1);
+    assert.equal(await page.getByRole("button", { name: "返回应用" }).count(), 1);
     assert.equal(await page.locator(".close-body").getAttribute("role"), "alert");
     const text = await errorText.innerText();
     assert.match(text, /清理尚未确认/);
@@ -165,6 +178,12 @@ export default async function run({ page, setViewport, shot }) {
   await page.locator(".unified-workspace").waitFor({ timeout: 30000 });
   await startRun();
   await exercise(width, height);
+  const allowed = (process.env.HERON_E2E_ALLOW_CONSOLE_ERRORS ?? "").split("|").filter(Boolean);
+  results.consoleErrors = {
+    allowed: consoleErrors.filter((text) => allowed.some((pattern) => text.includes(pattern))),
+    unexpected: consoleErrors.filter((text) => !allowed.some((pattern) => text.includes(pattern))),
+  };
+  assert.deepEqual(results.consoleErrors.unexpected, [], "unexpected console errors");
   writeFileSync(path.join(shots, `close-cleanup-timeout-${size}.json`), JSON.stringify(results, null, 2));
   console.log(`close-cleanup-timeout: ${size} real 15s timeout, lock/marker retention, error focus and reopen passed`);
 }

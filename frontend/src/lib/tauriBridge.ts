@@ -137,7 +137,7 @@ function fromRuntimeSettings(
   }));
 }
 
-function toCloseState(view: CloseStateView_Serialize): CloseStateInfo {
+export function toCloseState(view: CloseStateView_Serialize): CloseStateInfo {
   return {
     pending: view.pending,
     phase:
@@ -145,6 +145,7 @@ function toCloseState(view: CloseStateView_Serialize): CloseStateInfo {
         ? view.phase
         : null,
     message: view.message ?? null,
+    error: view.error ?? null,
   };
 }
 
