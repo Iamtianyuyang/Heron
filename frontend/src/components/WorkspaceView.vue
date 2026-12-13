@@ -230,16 +230,20 @@ function onDockPointerDown(event: PointerEvent) {
 
 function onDockPointerEnd(event: PointerEvent | FocusEvent) {
   if (event.type !== "blur" && (event as PointerEvent).pointerId !== sashPointer) return;
-  const agent = dockApi?.getPanel("agent")?.api;
-  if (agent && agent.width >= 320 && agent.width <= 420) {
-    // A completed sash drag is a preference change, not a temporary
-    // adjustment: persist it on release instead of waiting for the next
-    // layout event, and keep it when the navigation is merely auto-hidden.
-    sideWidths.agent = agent.width;
-  }
   sashPointer = undefined;
-  scheduleReadingNavigation();
-  scheduleSave();
+  // Dockview commits the final sash width after the pointerup that ends
+  // the drag, so reading it synchronously snapshots an intermediate width.
+  // A completed drag is a preference change, not a temporary adjustment:
+  // persist the settled width on release, also while navigation is
+  // merely auto-hidden.
+  window.requestAnimationFrame(() => {
+    const agent = dockApi?.getPanel("agent")?.api;
+    if (agent && agent.width >= 320 && agent.width <= 420) {
+      sideWidths.agent = agent.width;
+    }
+    scheduleReadingNavigation();
+    scheduleSave();
+  });
 }
 
 function syncNavigationVisible() {
