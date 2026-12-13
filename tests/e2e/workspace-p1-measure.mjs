@@ -222,29 +222,118 @@ export default async function run({ page, setViewport, shot, sleep }) {
   record("1280x760-agent-on", await measure(1280, 760, true));
   record("1279x760-agent-on", await measure(1279, 760, true));
 
-  // Forced single column: the split genuinely cannot fit.
+  // Finding 2 sequences: a sash preference must survive shrinking, a reload
+  // while auto-hidden, and widening; a reload at 1280 with the Agent open
+  // must restore a split whose panes both keep their minimums.
+  const agentPanel = page.locator(".agent-panel");
+  const readAgentPref = () =>
+    page.evaluate(() => {
+      for (const key of Object.keys(localStorage)) {
+        if (!key.endsWith(":responsive")) continue;
+        try {
+          const parsed = JSON.parse(localStorage.getItem(key) ?? "{}");
+          if (typeof parsed?.sideWidths?.agent === "number") return parsed.sideWidths.agent;
+        } catch {
+          // Keep scanning other projects' entries.
+        }
+      }
+      return null;
+    });
+  const dragAgentBy = async (delta) => {
+    const box = await agentPanel.boundingBox();
+    assert.ok(box, "agent panel has no box to drag");
+    await page.mouse.move(box.x, 300);
+    await page.mouse.down();
+    await page.mouse.move(box.x - delta, 300, { steps: 10 });
+    await page.mouse.up();
+    await sleep(900);
+  };
+
+  await setViewport(1600, 900);
+  await sleep(700);
+  assert.ok(await agentPanel.isVisible().catch(() => false), "1600: agent not open before sash drag");
+  const beforeDrag = (await agentPanel.boundingBox())?.width;
+  await dragAgentBy(60);
+  const dragged = (await agentPanel.boundingBox())?.width;
+  assert.ok(dragged && dragged >= 375 && dragged <= 385, `sash drag to ~380 gave ${dragged} (from ${beforeDrag})`);
+  const prefAfterDrag = await readAgentPref();
+  assert.ok(prefAfterDrag !== null && Math.abs(prefAfterDrag - dragged) <= 3, `stored agent preference after drag: ${prefAfterDrag} vs sash ${dragged}`);
+
+  await setViewport(960, 900);
+  await agentPanel.waitFor({ state: "detached", timeout: 10000 });
+  await sleep(700);
+  await page.reload();
+  await openWorkspace(page);
+  await sleep(700);
+  const prefAfterNarrowReload = await readAgentPref();
+  assert.ok(
+    prefAfterNarrowReload !== null && Math.abs(prefAfterNarrowReload - prefAfterDrag) <= 3,
+    `narrow reload overwrote the agent preference: ${prefAfterDrag} -> ${prefAfterNarrowReload}`,
+  );
+
+  await setViewport(1600, 900);
+  await agentPanel.waitFor({ timeout: 10000 });
+  await sleep(900);
+  const restoredAfterWiden = (await agentPanel.boundingBox())?.width;
+  const prefAfterWiden = await readAgentPref();
+  assert.ok(restoredAfterWiden && Math.abs(restoredAfterWiden - dragged) <= 3, `widened agent width ${restoredAfterWiden} != dragged ${dragged}`);
+
+  await setViewport(1280, 760);
+  await sleep(800);
+  record("1280x760-agent-on-before-reload", await measure(1280, 760, true));
+  await page.reload();
+  await openWorkspace(page);
+  await sleep(700);
+  const agentOpenAfterReload = await agentPanel.isVisible().catch(() => false);
+  assert.equal(agentOpenAfterReload, true, "reload at 1280 must reopen the Agent");
+  record("1280x760-agent-on-reload", await measure(1280, 760, true));
+  results.sashReload = {
+    beforeDrag,
+    dragged,
+    prefAfterDrag,
+    prefAfterNarrowReload,
+    restoredAfterWiden,
+    prefAfterWiden,
+    agentOpenAfterReload,
+  };
+  save();
+
+  // Forced single column: the split genuinely cannot fit. Measure the
+  // document only while the theory pane is the visible one.
   await setViewport(700, 600);
   await sleep(700);
+  assert.equal(await page.locator(".unified-view-switch").isVisible().catch(() => false), true, "700px needs a theory/code switch");
+  await page.getByRole("button", { name: "显示理论文档", exact: true }).click().catch(async () => {
+    await page.locator(".unified-view-switch button").first().click();
+  });
+  await sleep(500);
   const narrow = await page.evaluate(() => {
     const doc = document.querySelector(".doc-markdown");
+    const theory = document.querySelector("#unified-theory-pane");
     const styles = doc ? getComputedStyle(doc) : null;
     const canvas = document.createElement("canvas").getContext("2d");
     if (styles && canvas) canvas.font = `${styles.fontSize} ${styles.fontFamily}`;
     const charWidth = canvas ? canvas.measureText("0").width : 0;
+    const theoryRect = theory?.getBoundingClientRect();
     return {
       switchVisible: Boolean(document.querySelector(".unified-view-switch")),
-      theoryVisible: Boolean(document.querySelector("#unified-theory-pane")?.getBoundingClientRect().width),
+      theoryVisible: Boolean(theoryRect?.width),
       codeVisible: Boolean(document.querySelector("#unified-code-pane")?.getBoundingClientRect().width),
-      chars: doc && charWidth ? doc.getBoundingClientRect().width / charWidth : null,
+      chars: doc && charWidth && theoryRect?.width ? Math.round((doc.getBoundingClientRect().width / charWidth) * 10) / 10 : null,
     };
   });
   results.forcedSingle = narrow;
   save();
   assert.equal(narrow.switchVisible, true, "single column needs a theory/code switch");
-  assert.ok(narrow.chars === null || narrow.chars <= 75, `single column ${narrow.chars} chars`);
-  await page.locator(".unified-view-switch button").nth(1).click();
+  assert.equal(narrow.theoryVisible, true, "single column theory pane must be visible for the line-length measure");
+  assert.ok(narrow.chars !== null && narrow.chars > 0 && narrow.chars <= 75, `single column ${narrow.chars} chars`);
+  await page.getByRole("button", { name: "显示源代码", exact: true }).click().catch(async () => {
+    await page.locator(".unified-view-switch button").nth(1).click();
+  });
   await sleep(300);
   assert.equal(await page.locator("#unified-code-pane").isVisible(), true, "switch did not reveal code");
+  results.forcedSingle.codeVisibleAfterSwitch = true;
+  save();
   await shot(path.join(shots, "workspace-p1-forced-single.png"));
   // Legacy padding upgrade: an old stored top of 4/6 must not cover content.
   const key = Object.keys(await page.evaluate(() => localStorage)).find((k) => k.startsWith("heron.region-frames"));
