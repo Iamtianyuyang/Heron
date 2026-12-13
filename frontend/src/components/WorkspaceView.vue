@@ -231,12 +231,15 @@ function onDockPointerDown(event: PointerEvent) {
 function onDockPointerEnd(event: PointerEvent | FocusEvent) {
   if (event.type !== "blur" && (event as PointerEvent).pointerId !== sashPointer) return;
   const agent = dockApi?.getPanel("agent")?.api;
-  if (autoClosed.left && navigationGroup()?.api.isVisible === false && agent &&
-    agent.width >= 320 && agent.width <= 420) {
+  if (agent && agent.width >= 320 && agent.width <= 420) {
+    // A completed sash drag is a preference change, not a temporary
+    // adjustment: persist it on release instead of waiting for the next
+    // layout event, and keep it when the navigation is merely auto-hidden.
     sideWidths.agent = agent.width;
   }
   sashPointer = undefined;
   scheduleReadingNavigation();
+  scheduleSave();
 }
 
 function syncNavigationVisible() {
