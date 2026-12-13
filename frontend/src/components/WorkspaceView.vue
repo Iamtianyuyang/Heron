@@ -48,8 +48,9 @@ let layoutSubscription: { dispose: () => void } | null = null;
 let saveTimer: number | undefined;
 let readingFrame = 0;
 let sashPointer: number | undefined;
-// True from sash pointerdown until the settled width is read on release.
+// True from sash pointerdown until the release is handled.
 let sashInFlight = false;
+let sashLastX: number | undefined;
 // Preference value the hidden-navigation correction was last applied for.
 let agentCorrectionFor = Number.NaN;
 let centerObserver: ResizeObserver | undefined;
@@ -232,6 +233,13 @@ function onDockPointerDown(event: PointerEvent) {
   if (event.button === 0 && event.target instanceof Element && event.target.closest(".dv-sash")) {
     sashPointer = event.pointerId;
     sashInFlight = true;
+    sashLastX = event.clientX;
+  }
+}
+
+function onDockPointerMove(event: PointerEvent) {
+  if (sashInFlight && event.pointerId === sashPointer) {
+    sashLastX = event.clientX;
   }
 }
 
@@ -239,33 +247,26 @@ function onDockPointerEnd(event: PointerEvent | FocusEvent) {
   if (sashPointer === undefined) return;
   if (event.type !== "blur" && (event as PointerEvent).pointerId !== sashPointer) return;
   sashPointer = undefined;
-  // Dockview keeps redistributing group sizes after the pointerup that ends
-  // a drag (its resize observers and our own layout-change handler react at
-  // different frames), so a single synchronous or next-frame read snapshots
-  // a transient width. Poll until the width is stable across two frames,
-  // then take that settled width as the preference. sashInFlight stays true
-  // throughout, so the reading reconcile and the width learner cannot snap
-  // the panel back to the stale preference mid-settle.
-  let lastWidth = -1;
-  let stableFrames = 0;
-  const settle = () => {
-    const width = dockApi?.getPanel("agent")?.api.width;
-    if (width !== undefined && Math.abs(width - lastWidth) <= 1) {
-      stableFrames += 1;
-    } else {
-      stableFrames = 0;
-      lastWidth = width ?? -1;
+  // The pointer position at release is the user's intent: the Agent is the
+  // rightmost dock group, so its width is the distance from the sash to the
+  // window's right edge. Reading Dockview's width after mouse-up instead
+  // learns whatever transient redistribution it settled on (a 380 drag at
+  // 960px landed on a stable 420), which then overwrites the preference.
+  if (sashLastX !== undefined) {
+    const intended = window.innerWidth - sashLastX;
+    sashInFlight = false;
+    sashLastX = undefined;
+    if (intended >= 320 && intended <= 420) {
+      sideWidths.agent = intended;
+      setInitialWidth("agent", intended);
     }
-    if (stableFrames >= 2 && width !== undefined && width >= 320 && width <= 420) {
-      sideWidths.agent = width;
-      sashInFlight = false;
-      scheduleReadingNavigation();
-      scheduleSave();
-      return;
-    }
-    window.requestAnimationFrame(settle);
-  };
-  window.requestAnimationFrame(settle);
+    scheduleReadingNavigation();
+    scheduleSave();
+    return;
+  }
+  sashInFlight = false;
+  scheduleReadingNavigation();
+  scheduleSave();
 }
 
 function syncNavigationVisible() {
@@ -472,6 +473,7 @@ defineExpose({ resetLayout, toggleNav, toggleAgent, openSettings });
 
 onMounted(() => {
   window.addEventListener("resize", onResize);
+  window.addEventListener("pointermove", onDockPointerMove);
   window.addEventListener("pointerup", onDockPointerEnd);
   window.addEventListener("pointercancel", onDockPointerEnd);
   window.addEventListener("blur", onDockPointerEnd);
@@ -479,6 +481,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   window.removeEventListener("resize", onResize);
+  window.removeEventListener("pointermove", onDockPointerMove);
   window.removeEventListener("pointerup", onDockPointerEnd);
   window.removeEventListener("pointercancel", onDockPointerEnd);
   window.removeEventListener("blur", onDockPointerEnd);
@@ -495,7 +498,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="workspace-dock" @pointerdown.capture="onDockPointerDown">
+  <div class="workspace-dock" @pointerdown.capture="onDockPointerDown" @pointermove.capture="onDockPointerMove">
     <DockviewVue class="heron-dock" :theme="themeLight" @ready="onReady">
       <template #panel-resources>
         <ResourcesPanel />
