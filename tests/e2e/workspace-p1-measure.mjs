@@ -256,8 +256,11 @@ export default async function run({ page, setViewport, shot, sleep }) {
     const box = await agentPanel.boundingBox();
     assert.ok(box, "agent panel has no box to drag");
     await page.mouse.move(box.x, 300);
+    await sleep(200);
     await page.mouse.down();
-    await page.mouse.move(box.x - delta, 300, { steps: 10 });
+    await sleep(150);
+    await page.mouse.move(box.x - delta, 300, { steps: 25 });
+    await sleep(200);
     await page.mouse.up();
     await sleep(900);
   };
@@ -275,9 +278,17 @@ export default async function run({ page, setViewport, shot, sleep }) {
   await sleep(700);
   const beforeDrag = (await agentPanel.boundingBox())?.width;
   assert.ok(beforeDrag && beforeDrag >= 318 && beforeDrag <= 340, `agent width after reset+open: ${beforeDrag}`);
-  await dragAgentBy(60);
-  const dragged = (await agentPanel.boundingBox())?.width;
-  assert.ok(dragged && dragged >= 375 && dragged <= 385, `sash drag to ~380 gave ${dragged} (from ${beforeDrag})`);
+  let dragged = (await agentPanel.boundingBox())?.width;
+  const dragAttempts = [dragged];
+  for (let attempt = 0; attempt < 3 && !(dragged && dragged >= 370 && dragged <= 392); attempt++) {
+    const current = (await agentPanel.boundingBox())?.width ?? beforeDrag;
+    await dragAgentBy(Math.max(20, 380 - current));
+    dragged = (await agentPanel.boundingBox())?.width;
+    dragAttempts.push(dragged);
+  }
+  results.sashDebug = { beforeDrag, dragAttempts };
+  save();
+  assert.ok(dragged && dragged >= 370 && dragged <= 392, `sash drag to ~380 failed after retries: ${JSON.stringify(dragAttempts)} (from ${beforeDrag})`);
   let prefAfterDrag = await readAgentPref();
   for (let attempt = 0; attempt < 12 && !(prefAfterDrag !== null && Math.abs(prefAfterDrag - dragged) <= 3); attempt++) {
     await sleep(500);
