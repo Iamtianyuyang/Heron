@@ -856,7 +856,7 @@ fn hash_file(path: &Path) -> Result<String, String> {
         }
         hasher.update(&buffer[..read]);
     }
-    Ok(format!("{:x}", hasher.finalize()))
+    Ok(hex::encode(hasher.finalize()))
 }
 
 fn outcome(status: RunStatus, exit_code: Option<i32>) -> RunOutcome {

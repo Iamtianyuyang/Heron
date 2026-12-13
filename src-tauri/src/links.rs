@@ -167,7 +167,7 @@ fn registry_path(root: &Path) -> Result<PathBuf, String> {
 fn hash_bytes(bytes: &[u8]) -> String {
     let mut hasher = Sha256::new();
     hasher.update(bytes);
-    format!("sha256:{:x}", hasher.finalize())
+    format!("sha256:{}", hex::encode(hasher.finalize()))
 }
 
 fn write_error(error: std::io::Error, path: &Path) -> String {
