@@ -50,6 +50,8 @@ let readingFrame = 0;
 let sashPointer: number | undefined;
 // True from sash pointerdown until the settled width is read on release.
 let sashInFlight = false;
+// Preference value the hidden-navigation correction was last applied for.
+let agentCorrectionFor = Number.NaN;
 let centerObserver: ResizeObserver | undefined;
 const widthTimers = new Map<string, number>();
 const viewportWidth = ref(window.innerWidth);
@@ -304,9 +306,15 @@ function reconcileReadingNavigation() {
   // Only a resize, never a user sash drag, may be corrected back to the
   // stored preference. A drag has already changed sideWidths.agent in
   // onDockPointerEnd, but Dockview's own layout event can arrive first;
-  // forcing the size here would snap the panel back mid-drag.
+  // forcing the size here would snap the panel back mid-drag. Correct at
+  // most once per mismatch: Dockview redistributes the freed navigation
+  // space onto the Agent while it is hidden, and a landed width that
+  // differs from the preference is an applied width, not a new preference
+  // - never chase it by resizing again on the next frame.
   if (!sashInFlight && autoClosed.left && navigation && !navigation.api.isVisible && agent &&
-    Math.abs(agent.api.width - sideWidths.agent) > 1) {
+    Math.abs(agent.api.width - sideWidths.agent) > 1 &&
+    agentCorrectionFor !== sideWidths.agent) {
+    agentCorrectionFor = sideWidths.agent;
     agent.api.setSize({ width: sideWidths.agent });
   }
   if (navigationPinned) {
