@@ -247,26 +247,33 @@ function onDockPointerEnd(event: PointerEvent | FocusEvent) {
   if (sashPointer === undefined) return;
   if (event.type !== "blur" && (event as PointerEvent).pointerId !== sashPointer) return;
   sashPointer = undefined;
-  // The pointer position at release is the user's intent: the Agent is the
-  // rightmost dock group, so its width is the distance from the sash to the
-  // window's right edge. Reading Dockview's width after mouse-up instead
-  // learns whatever transient redistribution it settled on (a 380 drag at
-  // 960px landed on a stable 420), which then overwrites the preference.
-  if (sashLastX !== undefined) {
-    const intended = window.innerWidth - sashLastX;
-    sashInFlight = false;
-    sashLastX = undefined;
-    if (intended >= 320 && intended <= 420) {
-      sideWidths.agent = intended;
-      setInitialWidth("agent", intended);
+  // Dockview keeps redistributing group sizes after the pointerup that ends
+  // a drag, so a single synchronous or next-frame read snapshots a transient
+  // width. Poll until the width is stable across two frames, then take that
+  // settled width as the preference. sashInFlight stays true throughout, so
+  // the reading reconcile and the width learner cannot snap the panel back
+  // to the stale preference mid-settle.
+  let lastWidth = -1;
+  let stableFrames = 0;
+  const settle = () => {
+    const width = dockApi?.getPanel("agent")?.api.width;
+    if (width !== undefined && Math.abs(width - lastWidth) <= 1) {
+      stableFrames += 1;
+    } else {
+      stableFrames = 0;
+      lastWidth = width ?? -1;
     }
-    scheduleReadingNavigation();
-    scheduleSave();
-    return;
-  }
-  sashInFlight = false;
-  scheduleReadingNavigation();
-  scheduleSave();
+    if (stableFrames >= 2 && width !== undefined && width >= 320 && width <= 420) {
+      sideWidths.agent = width;
+      sashInFlight = false;
+      sashLastX = undefined;
+      scheduleReadingNavigation();
+      scheduleSave();
+      return;
+    }
+    window.requestAnimationFrame(settle);
+  };
+  window.requestAnimationFrame(settle);
 }
 
 function syncNavigationVisible() {
