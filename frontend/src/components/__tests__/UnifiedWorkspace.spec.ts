@@ -109,7 +109,9 @@ it("uses a single readable pane and its switch when the measured center is too n
   expect(wrapper.get("#unified-code-pane").isVisible()).toBe(true);
   expect(wrapper.get('[role="separator"]').attributes("aria-valuenow")).toBe("50");
   const railSplit = (panes as HTMLElement).style.gridTemplateColumns;
-  expect(Number(railSplit.match(/([\d.]+)fr/)?.[1])).toBeCloseTo(0.5);
+  const allocated = railSplit.match(/^(\d+)px 24px minmax\(480px, 1fr\)$/);
+  expect(allocated).toBeTruthy();
+  expect(Number(allocated![1])).toBeCloseTo((1100 - 24) / 2, 0);
 });
 
 it("keeps keyboard focus on a visible pane control when the center becomes constrained", async () => {

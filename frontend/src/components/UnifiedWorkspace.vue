@@ -32,6 +32,7 @@ import { regionTone } from "../lib/regionColors";
 import {
   DEFAULT_CODE_PADDING,
   DEFAULT_THEORY_PADDING,
+  REGION_LABEL_HEIGHT,
   codeFrameRect,
   distributeAnchorYs,
   frameRectFor,
@@ -53,8 +54,9 @@ import TheoryPanel from "../panels/TheoryPanel.vue";
 import {
   CODE_MIN_WIDTH,
   CONNECTOR_RAIL_WIDTH as RAIL_WIDTH,
-  READING_SPLIT_MIN_WIDTH,
-  THEORY_TARGET_WIDTH,
+  THEORY_MIN_WIDTH,
+  canSplitReading,
+  theoryRatio,
 } from "../lib/readingLayout";
 
 const DEFAULT_RATIO = 0.5;
@@ -106,7 +108,7 @@ const collapsedSide = computed(() => collapsed.value[workMode.mode.value]);
 const constrained = computed(
   () =>
     availableWidth.value > 0 &&
-    availableWidth.value < READING_SPLIT_MIN_WIDTH,
+    !canSplitReading(availableWidth.value),
 );
 // At 960 the split stays, but each head gives up its extra actions so both
 // panes keep a readable width. The inactive pane keeps only its path and ⋯.
@@ -132,17 +134,14 @@ const hiddenSide = computed<"left" | "right" | null>(() => {
   return collapsedSide.value;
 });
 const effectiveRatio = computed(() => {
-  const content = Math.max(0, availableWidth.value - RAIL_WIDTH);
   const preferred = clamp(dragRatio.value ?? ratio.value);
-  if (!content) {
+  if (!availableWidth.value) {
     return preferred;
   }
   if (constrained.value) {
     return preferred;
   }
-  const upper = 1 - CODE_MIN_WIDTH / content;
-  const lower = Math.min(THEORY_TARGET_WIDTH / content, upper);
-  return Math.min(upper, Math.max(lower, preferred));
+  return theoryRatio(preferred, availableWidth.value);
 });
 const style = computed(() => {
   if (constrained.value) {
@@ -155,8 +154,17 @@ const style = computed(() => {
     return { gridTemplateColumns: "32px minmax(0, 1fr)" };
   }
   const preview = effectiveRatio.value;
+  // Allocate pixel-clamped tracks: theory can never collapse below its hard
+  // minimum while code keeps its own minimum.
+  const content = Math.max(
+    THEORY_MIN_WIDTH + CODE_MIN_WIDTH,
+    availableWidth.value - RAIL_WIDTH,
+  );
+  const theoryPx = Math.round(
+    Math.min(content - CODE_MIN_WIDTH, Math.max(THEORY_MIN_WIDTH, preview * content)),
+  );
   return {
-    gridTemplateColumns: `minmax(0, ${preview}fr) ${RAIL_WIDTH}px minmax(${CODE_MIN_WIDTH}px, ${1 - preview}fr)`,
+    gridTemplateColumns: `${theoryPx}px ${RAIL_WIDTH}px minmax(${CODE_MIN_WIDTH}px, 1fr)`,
   };
 });
 
@@ -614,6 +622,7 @@ interface TheoryFrameView {
   dashed: boolean;
   active: boolean;
   labelHidden: boolean;
+  labelBlocked?: boolean;
 }
 
 interface CodeFrameView {
@@ -627,6 +636,7 @@ interface CodeFrameView {
   dashed: boolean;
   active: boolean;
   labelHidden: boolean;
+  labelBlocked?: boolean;
 }
 
 const theoryFrames = ref<TheoryFrameView[]>([]);
@@ -1239,6 +1249,8 @@ function localFrame(rect: FrameRect, originX: number, originY: number): FrameRec
     width: rect.width,
     height: rect.height,
     clipped: rect.clipped,
+    labelVisible: rect.labelVisible,
+    labelTop: rect.labelTop - originY,
   };
 }
 
@@ -1261,6 +1273,39 @@ function frameContentRect(rect: FrameRect, pad: FramePadding): RectLike {
  * that content, so it stays quiet until the pair is hovered or focused. The
  * tab keeps its place for pointer and keyboard access.
  */
+// Conservative estimate of the rendered label width; erring wide only hides
+// the label sooner, never lets it overlap text.
+function labelBandWidth(label: string): number {
+  return Math.min(220, Math.max(24, label.length * 7 + 10));
+}
+
+/** Whether a label drawn at this point would cover text (or sit closer than
+ * 4px above it). Hit-testing sees the real rendered rows, including the line
+ * above a code range, which padding arithmetic alone cannot know. */
+function labelHitsText(left: number, top: number, width: number): boolean {
+  // jsdom (component tests) has no hit testing; the real window does.
+  if (typeof document.elementsFromPoint !== "function") {
+    return false;
+  }
+  const points: Array<[number, number]> = [
+    [left + width / 2, top + 6],
+    [left + 6, top + 6],
+    [left + width - 6, top + 6],
+    [left + width / 2, top + REGION_LABEL_HEIGHT + 2],
+  ];
+  for (const [x, y] of points) {
+    for (const element of document.elementsFromPoint(x, y)) {
+      if (element.closest(".region-frame-tab")) {
+        continue;
+      }
+      if (element.closest(".doc-markdown, .pdf-pages, .monaco-editor")) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 function muteCollidingLabels<T extends { key: string; rect: FrameRect; labelHidden: boolean }>(
   frames: T[],
   paddingOf: (frame: T) => FramePadding,
@@ -1379,12 +1424,17 @@ function updateConnectors() {
         width: column ? column.width : block.width,
         height: block.height,
       };
-      const rect = frameRectFor([columnBlock], theoryPadding(regionId), viewport);
+      const region = pairs[0].region;
+      const rect = frameRectFor(
+        [columnBlock],
+        theoryPadding(regionId),
+        viewport,
+        labelBandWidth(region.label?.trim() || "未命名区域"),
+      );
       if (!rect) {
         continue;
       }
       theoryFrameRects.set(regionId, rect);
-      const region = pairs[0].region;
       nextTheoryFrames.push({
         key: frameKey("region", regionId),
         regionId,
@@ -1393,7 +1443,7 @@ function updateConnectors() {
         rect,
         dashed: region.review === "draft" || pairs.some((pair) => pair.status === "stale"),
         active: false,
-        labelHidden: false,
+        labelHidden: !rect.labelVisible,
       });
     }
   }
@@ -1410,7 +1460,8 @@ function updateConnectors() {
       const range = typeof source.getRangeAnchor === "function"
         ? source.getRangeAnchor(pair.start, pair.end)
         : null;
-      const frame = range ? codeFrameRect(range, codePadding(pair.link.id)) : null;
+      const codeLabel = `${basename(pair.link.code.path)} L${pair.start}–L${pair.end}`;
+      const frame = range ? codeFrameRect(range, codePadding(pair.link.id), labelBandWidth(codeLabel)) : null;
       if (frame) {
         const local = localFrame(frame, panesRect.left, panesRect.top);
         nextCodeFrames.push({
@@ -1423,7 +1474,7 @@ function updateConnectors() {
           rect: local,
           dashed: pair.link.review === "draft" || pair.region.review === "draft",
           active: false,
-          labelHidden: false,
+          labelHidden: !local.labelVisible,
         });
         if (splitVisible) {
           codeAnchors.set(pair.link.id, {
@@ -1507,6 +1558,55 @@ function updateConnectors() {
   theoryFrames.value = nextTheoryFrames;
   codeFrames.value = nextCodeFrames;
 }
+
+// Runs after the frames render: a label that would cover text (or sit closer
+// than 4px above it) is blocked for good, whatever the padding arithmetic
+// said and even when its frame is active. Only blocks, never unblocks, so the
+// recheck cannot loop.
+let labelRecheckTimer = 0;
+function recheckLabels() {
+  // Measure the rendered tab itself: frames are positioned inside their own
+  // pane container, so guessing an origin is wrong.
+  for (const tab of document.querySelectorAll<HTMLElement>(".region-frame-tab")) {
+    const frameEl = tab.closest(".region-frame");
+    if (!frameEl) {
+      continue;
+    }
+    if (frameEl.classList.contains("is-label-blocked")) {
+      continue;
+    }
+    const b = tab.getBoundingClientRect();
+    if (b.width === 0 || b.height === 0) {
+      continue;
+    }
+    if (!labelHitsText(b.left, b.top, b.width)) {
+      continue;
+    }
+    const kind = frameEl.getAttribute("data-frame-kind");
+    const key = frameEl.getAttribute(kind === "theory" ? "data-region-id" : "data-link-id");
+    const target =
+      kind === "theory"
+        ? theoryFrames.value.find((frame) => frame.regionId === key)
+        : codeFrames.value.find((frame) => frame.linkId === key);
+    if (target) {
+      target.labelHidden = true;
+      target.labelBlocked = true;
+    }
+  }
+}
+
+watch(
+  [theoryFrames, codeFrames],
+  async () => {
+    await nextTick();
+    recheckLabels();
+    // Monaco and the theory reader can finish layout a moment later; one
+    // bounded recheck catches that without polling.
+    window.clearTimeout(labelRecheckTimer);
+    labelRecheckTimer = window.setTimeout(recheckLabels, 400);
+  },
+  { flush: "post" },
+);
 
 let connectorFrame = 0;
 function scheduleConnectors() {
@@ -1673,6 +1773,7 @@ onBeforeUnmount(() => {
   theoryPane.value?.removeEventListener("scroll", onTheoryViewportScroll, true);
   window.removeEventListener("resize", scheduleConnectors);
   window.clearTimeout(frameSaveTimer);
+  window.clearTimeout(labelRecheckTimer);
   resizeObserver?.disconnect();
   resizeObserver = null;
   theoryObserver?.disconnect();
@@ -1930,6 +2031,7 @@ onBeforeUnmount(() => {
             'is-dashed': frame.dashed,
             'is-clipped': frame.rect.clipped,
             'is-label-muted': frame.labelHidden,
+            'is-label-blocked': frame.labelBlocked,
           }"
           :style="frameStyle(frame)"
           :data-frame-kind="'theory'"
@@ -1973,6 +2075,7 @@ onBeforeUnmount(() => {
             'is-dashed': frame.dashed,
             'is-clipped': frame.rect.clipped,
             'is-label-muted': frame.labelHidden,
+            'is-label-blocked': frame.labelBlocked,
           }"
           :style="frameStyle(frame)"
           :data-frame-kind="'code'"
@@ -2428,6 +2531,15 @@ onBeforeUnmount(() => {
 .region-frame.is-label-muted .region-frame-tab:focus-visible,
 .region-frame.is-label-muted.is-active .region-frame-tab {
   opacity: 1;
+}
+
+/* A label that would cover text never reappears on hover, focus or selection. */
+.region-frame.is-label-blocked .region-frame-tab,
+.region-frame.is-label-blocked .region-frame-tab:hover,
+.region-frame.is-label-blocked .region-frame-tab:focus-visible,
+.region-frame.is-label-blocked.is-active .region-frame-tab {
+  opacity: 0;
+  pointer-events: none;
 }
 
 .region-frame-tab:hover,

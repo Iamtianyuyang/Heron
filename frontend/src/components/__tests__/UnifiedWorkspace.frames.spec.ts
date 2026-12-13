@@ -144,12 +144,12 @@ it("outlines a live theory region and its code range, with four handles each", a
 
   const theoryFrame = wrapper.get(".region-frame.is-theory");
   expect(theoryFrame.attributes("data-region-id")).toBe("reg_a");
-  // Mark spans 300..450; the default 10/12/18/10 padding wraps it and leaves
-  // an 18px band at the top for the always-visible frame label.
+  // Mark spans 300..450; the default padding wraps it and leaves a full
+  // line-plus-label band at the top for the always-visible frame label.
   expect(theoryFrame.attributes("style")).toContain("left: 290px");
-  expect(theoryFrame.attributes("style")).toContain("top: 82px");
+  expect(theoryFrame.attributes("style")).toContain("top: 64px");
   expect(theoryFrame.attributes("style")).toContain("width: 172px");
-  expect(theoryFrame.attributes("style")).toContain("height: 48px");
+  expect(theoryFrame.attributes("style")).toContain("height: 66px");
   expect(theoryFrame.attributes("style")).toContain("--frame-tone: var(--region-");
   expect(theoryFrame.findAll(".region-frame-handle")).toHaveLength(4);
 
@@ -271,7 +271,7 @@ it("persists a dragged frame size and restores it for the same project", async (
   const stored = JSON.parse(
     localStorage.getItem(`heron.region-frames:${root}`) ?? "{}",
   );
-  expect(stored["region:reg_a"]).toEqual({ left: 10, top: 18, right: 32, bottom: 20 });
+  expect(stored["region:reg_a"]).toEqual({ left: 10, top: 36, right: 32, bottom: 20 });
 
   wrapper.unmount();
   const reopened = mountWorkspace();
@@ -281,7 +281,8 @@ it("persists a dragged frame size and restores it for the same project", async (
   await settle();
   const frame = reopened.get(".region-frame.is-theory");
   expect(frame.attributes("style")).toContain("width: 192px");
-  expect(frame.attributes("style")).toContain("height: 58px");
+  // The larger top label band adds 19px upward; the frame bottom is unchanged.
+  expect(frame.attributes("style")).toContain("height: 77px");
 });
 
 it("nudges a frame edge from the keyboard and restores defaults on double click", async () => {

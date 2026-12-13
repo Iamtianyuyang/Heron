@@ -217,7 +217,9 @@ defineExpose({ scrollToAnchor, scrollToQuote, quoteResolves, setSelectedRegion }
 }
 
 .doc-markdown {
-  max-width: 800px;
+  /* Measure the line in characters, not pixels, so the column stays readable
+     at every font size and pane width. */
+  max-width: 68ch;
   margin: 0 auto;
   color: var(--body);
   font-size: 14.5px;

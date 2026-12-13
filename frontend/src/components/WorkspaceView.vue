@@ -8,7 +8,7 @@ import {
 } from "dockview-vue";
 import "dockview-vue/dist/styles/dockview.css";
 import { readWorkspaceLayout, workspaceLayoutKeys, clearWorkspaceLayout } from "../lib/workspaceLayoutStorage";
-import { READING_SPLIT_MIN_WIDTH } from "../lib/readingLayout";
+import { READING_SPLIT_MIN_WIDTH, normalizedAgentWidth } from "../lib/readingLayout";
 import { BridgeKey } from "../lib/bridge";
 import { WorkspaceKey } from "../composables/useWorkspace";
 import { NavigationKey } from "../composables/useNavigation";
@@ -66,7 +66,7 @@ function rememberVisibleWidths() {
   const agentWidth = dockApi.getPanel("agent")?.api.width;
   if (window.innerWidth >= 1280 && leftWidth) sideWidths.left = leftWidth;
   const navigationHidden = autoClosed.left && left && !left.isVisible;
-  if (window.innerWidth >= 1000 && agentWidth && !navigationHidden) sideWidths.agent = agentWidth;
+  if (window.innerWidth >= 1000 && agentWidth && !navigationHidden) sideWidths.agent = Math.min(420, Math.max(320, agentWidth));
 }
 
 function saveLayout() {
@@ -149,6 +149,14 @@ function hasAgent() {
   return Boolean(dockApi?.getPanel("agent"));
 }
 
+/// The Agent width actually applied: the user's sash preference capped by the
+/// current window share, never below the dock's own minimum. The preference
+/// itself is kept so widening the window restores it.
+function effectiveAgentWidth(): number {
+  const cap = normalizedAgentWidth(sideWidths.agent, viewportWidth.value);
+  return Math.max(320, Math.min(sideWidths.agent, cap || sideWidths.agent));
+}
+
 function openAgent() {
   if (!dockApi || hasAgent()) {
     return;
@@ -158,12 +166,12 @@ function openAgent() {
     component: "agent",
     title: "Coding Agent",
     position: { referencePanel: "center", direction: "right" },
-    initialWidth: sideWidths.agent,
+    initialWidth: effectiveAgentWidth(),
     minimumWidth: 320,
     maximumWidth: 420,
   });
   applyConstraints();
-  setInitialWidth("agent", sideWidths.agent);
+  setInitialWidth("agent", effectiveAgentWidth());
 }
 
 function closeAgent() {
@@ -283,29 +291,36 @@ function reconcileReadingNavigation() {
       return;
     }
   }
-  if (viewportWidth.value < 1280) return;
   const width = center.api.width;
-  const agentWidth = agent?.api.width;
 
-  if (autoClosed.left) {
-    if (!agentWidth || width < READING_SPLIT_MIN_WIDTH ||
-      width - sideWidths.left >= READING_SPLIT_MIN_WIDTH) {
+  if (navigationPinned) {
+    return;
+  }
+
+  // One deterministic decision in both directions: keep the navigation when
+  // the split still fits beside it, hide it otherwise. No hysteresis from
+  // resize history. A small guard band absorbs the proxy-width difference
+  // between this center width and the reader's own container.
+  const navWidth = navigation?.api.width || sideWidths.left;
+  const splitFitsBesideNav = width - navWidth >= READING_SPLIT_MIN_WIDTH + 24;
+  if (autoClosed.left || !navigation?.api.isVisible) {
+    if (splitFitsBesideNav) {
       autoClosed.left = false;
       openLeft();
-      setInitialWidth("agent", sideWidths.agent);
+      setInitialWidth("resources", sideWidths.left);
+      setInitialWidth("agent", effectiveAgentWidth());
     }
     return;
   }
 
   // Only hide a standalone navigation column so custom groups stay intact.
-  if (!agentWidth || !navigation?.api.isVisible || navigation === center ||
-    navigation.api.location.type !== "grid" || navigation.api.height !== center.api.height ||
+  if (navigation === center || navigation.api.location.type !== "grid" ||
+    navigation.api.height !== center.api.height ||
     navigation.panels.some(({ id }) => id !== "resources" && id !== "modules")) return;
-  if (width < READING_SPLIT_MIN_WIDTH && width + navigation.api.width >= READING_SPLIT_MIN_WIDTH) {
-    sideWidths.left = navigation.api.width;
+  if (!splitFitsBesideNav) {
     autoClosed.left = true;
     navigation.api.setVisible(false);
-    setInitialWidth("agent", sideWidths.agent);
+    setInitialWidth("agent", effectiveAgentWidth());
   }
 }
 
