@@ -232,22 +232,36 @@ function onDockPointerDown(event: PointerEvent) {
 }
 
 function onDockPointerEnd(event: PointerEvent | FocusEvent) {
+  if (sashPointer === undefined) return;
   if (event.type !== "blur" && (event as PointerEvent).pointerId !== sashPointer) return;
   sashPointer = undefined;
-  // Dockview commits the final sash width after the pointerup that ends
-  // the drag, so reading it synchronously snapshots an intermediate width.
-  // Until the preference is updated, the reading reconcile would force the
-  // panel back to the stale preference, so it must wait for the settle.
-  window.requestAnimationFrame(() => {
-    const agent = dockApi?.getPanel("agent")?.api;
-    const settled = agent?.width;
-    sashInFlight = false;
-    if (settled !== undefined && settled >= 320 && settled <= 420) {
-      sideWidths.agent = settled;
+  // Dockview keeps redistributing group sizes after the pointerup that ends
+  // a drag (its resize observers and our own layout-change handler react at
+  // different frames), so a single synchronous or next-frame read snapshots
+  // a transient width. Poll until the width is stable across two frames,
+  // then take that settled width as the preference. sashInFlight stays true
+  // throughout, so the reading reconcile and the width learner cannot snap
+  // the panel back to the stale preference mid-settle.
+  let lastWidth = -1;
+  let stableFrames = 0;
+  const settle = () => {
+    const width = dockApi?.getPanel("agent")?.api.width;
+    if (width !== undefined && Math.abs(width - lastWidth) <= 1) {
+      stableFrames += 1;
+    } else {
+      stableFrames = 0;
+      lastWidth = width ?? -1;
     }
-    scheduleReadingNavigation();
-    scheduleSave();
-  });
+    if (stableFrames >= 2 && width !== undefined && width >= 320 && width <= 420) {
+      sideWidths.agent = width;
+      sashInFlight = false;
+      scheduleReadingNavigation();
+      scheduleSave();
+      return;
+    }
+    window.requestAnimationFrame(settle);
+  };
+  window.requestAnimationFrame(settle);
 }
 
 function syncNavigationVisible() {
