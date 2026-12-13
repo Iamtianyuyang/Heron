@@ -48,6 +48,7 @@ let layoutSubscription: { dispose: () => void } | null = null;
 let saveTimer: number | undefined;
 let readingFrame = 0;
 let sashPointer: number | undefined;
+let sashSettling = false;
 let centerObserver: ResizeObserver | undefined;
 const widthTimers = new Map<string, number>();
 const viewportWidth = ref(window.innerWidth);
@@ -233,14 +234,15 @@ function onDockPointerEnd(event: PointerEvent | FocusEvent) {
   sashPointer = undefined;
   // Dockview commits the final sash width after the pointerup that ends
   // the drag, so reading it synchronously snapshots an intermediate width.
-  // A completed drag is a preference change, not a temporary adjustment:
-  // persist the settled width on release, also while navigation is
-  // merely auto-hidden.
+  // Until the preference is updated, the reading reconcile would force the
+  // panel back to the stale preference, so it must wait for the settle.
+  sashSettling = true;
   window.requestAnimationFrame(() => {
     const agent = dockApi?.getPanel("agent")?.api;
     if (agent && agent.width >= 320 && agent.width <= 420) {
       sideWidths.agent = agent.width;
     }
+    sashSettling = false;
     scheduleReadingNavigation();
     scheduleSave();
   });
@@ -276,7 +278,7 @@ function createDefaultLayout() {
 }
 
 function reconcileReadingNavigation() {
-  if (!dockApi || widthTimers.size || sashPointer !== undefined) return;
+  if (!dockApi || widthTimers.size || sashPointer !== undefined || sashSettling) return;
   const center = dockApi.getPanel("center")?.api.group;
   if (!center?.api.width) return;
   const navigation = navigationGroup();
