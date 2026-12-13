@@ -65,10 +65,12 @@ function rememberVisibleWidths() {
   if (!dockApi || widthTimers.size || sashInFlight) return;
   const left = navigationGroup()?.api;
   const leftWidth = left?.isVisible ? left.width : 0;
-  const agentWidth = dockApi.getPanel("agent")?.api.width;
   if (window.innerWidth >= 1280 && leftWidth) sideWidths.left = leftWidth;
-  const navigationHidden = autoClosed.left && left && !left.isVisible;
-  if (window.innerWidth >= 1000 && agentWidth && !navigationHidden) sideWidths.agent = Math.min(420, Math.max(320, agentWidth));
+  // The Agent width is deliberately not learned here: Dockview redistributes
+  // group sizes on window resize and restores its own grid widths on reload,
+  // and copying either into the preference overwrites the user's sash choice
+  // (380 became 420 after a reload). The preference changes only when a sash
+  // drag settles (onDockPointerEnd) or the layout is reset.
 }
 
 function saveLayout() {
