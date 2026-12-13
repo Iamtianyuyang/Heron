@@ -50,7 +50,6 @@ let readingFrame = 0;
 let sashPointer: number | undefined;
 // True from sash pointerdown until the release is handled.
 let sashInFlight = false;
-let sashLastX: number | undefined;
 // Preference value the hidden-navigation correction was last applied for.
 let agentCorrectionFor = Number.NaN;
 let centerObserver: ResizeObserver | undefined;
@@ -233,13 +232,6 @@ function onDockPointerDown(event: PointerEvent) {
   if (event.button === 0 && event.target instanceof Element && event.target.closest(".dv-sash")) {
     sashPointer = event.pointerId;
     sashInFlight = true;
-    sashLastX = event.clientX;
-  }
-}
-
-function onDockPointerMove(event: PointerEvent) {
-  if (sashInFlight && event.pointerId === sashPointer) {
-    sashLastX = event.clientX;
   }
 }
 
@@ -266,7 +258,6 @@ function onDockPointerEnd(event: PointerEvent | FocusEvent) {
     if (stableFrames >= 2 && width !== undefined && width >= 320 && width <= 420) {
       sideWidths.agent = width;
       sashInFlight = false;
-      sashLastX = undefined;
       scheduleReadingNavigation();
       scheduleSave();
       return;
@@ -480,7 +471,6 @@ defineExpose({ resetLayout, toggleNav, toggleAgent, openSettings });
 
 onMounted(() => {
   window.addEventListener("resize", onResize);
-  window.addEventListener("pointermove", onDockPointerMove);
   window.addEventListener("pointerup", onDockPointerEnd);
   window.addEventListener("pointercancel", onDockPointerEnd);
   window.addEventListener("blur", onDockPointerEnd);
@@ -488,7 +478,6 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   window.removeEventListener("resize", onResize);
-  window.removeEventListener("pointermove", onDockPointerMove);
   window.removeEventListener("pointerup", onDockPointerEnd);
   window.removeEventListener("pointercancel", onDockPointerEnd);
   window.removeEventListener("blur", onDockPointerEnd);
@@ -505,7 +494,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="workspace-dock" @pointerdown.capture="onDockPointerDown" @pointermove.capture="onDockPointerMove">
+  <div class="workspace-dock" @pointerdown.capture="onDockPointerDown">
     <DockviewVue class="heron-dock" :theme="themeLight" @ready="onReady">
       <template #panel-resources>
         <ResourcesPanel />
