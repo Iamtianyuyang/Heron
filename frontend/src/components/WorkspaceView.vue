@@ -48,7 +48,8 @@ let layoutSubscription: { dispose: () => void } | null = null;
 let saveTimer: number | undefined;
 let readingFrame = 0;
 let sashPointer: number | undefined;
-let sashSettling = false;
+// True from sash pointerdown until the settled width is read on release.
+let sashInFlight = false;
 let centerObserver: ResizeObserver | undefined;
 const widthTimers = new Map<string, number>();
 const viewportWidth = ref(window.innerWidth);
@@ -226,6 +227,7 @@ function observeCenter() {
 function onDockPointerDown(event: PointerEvent) {
   if (event.button === 0 && event.target instanceof Element && event.target.closest(".dv-sash")) {
     sashPointer = event.pointerId;
+    sashInFlight = true;
   }
 }
 
@@ -236,13 +238,13 @@ function onDockPointerEnd(event: PointerEvent | FocusEvent) {
   // the drag, so reading it synchronously snapshots an intermediate width.
   // Until the preference is updated, the reading reconcile would force the
   // panel back to the stale preference, so it must wait for the settle.
-  sashSettling = true;
   window.requestAnimationFrame(() => {
     const agent = dockApi?.getPanel("agent")?.api;
-    if (agent && agent.width >= 320 && agent.width <= 420) {
-      sideWidths.agent = agent.width;
+    const settled = agent?.width;
+    sashInFlight = false;
+    if (settled !== undefined && settled >= 320 && settled <= 420) {
+      sideWidths.agent = settled;
     }
-    sashSettling = false;
     scheduleReadingNavigation();
     scheduleSave();
   });
@@ -278,15 +280,17 @@ function createDefaultLayout() {
 }
 
 function reconcileReadingNavigation() {
-  if (!dockApi || widthTimers.size || sashPointer !== undefined || sashSettling) return;
+  if (!dockApi || widthTimers.size || sashPointer !== undefined || sashInFlight) return;
   const center = dockApi.getPanel("center")?.api.group;
   if (!center?.api.width) return;
   const navigation = navigationGroup();
   const agent = dockApi.getPanel("agent");
-  if (autoClosed.left && navigation && !navigation.api.isVisible && agent &&
+  // Only a resize, never a user sash drag, may be corrected back to the
+  // stored preference. A drag has already changed sideWidths.agent in
+  // onDockPointerEnd, but Dockview's own layout event can arrive first;
+  // forcing the size here would snap the panel back mid-drag.
+  if (!sashInFlight && autoClosed.left && navigation && !navigation.api.isVisible && agent &&
     Math.abs(agent.api.width - sideWidths.agent) > 1) {
-    // Dockview distributes resize space among visible groups. Keep the Agent
-    // sash preference while the navigation column is temporarily hidden.
     agent.api.setSize({ width: sideWidths.agent });
   }
   if (navigationPinned) {
