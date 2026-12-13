@@ -251,8 +251,17 @@ export default async function run({ page, setViewport, shot, sleep }) {
 
   await setViewport(1600, 900);
   await sleep(700);
-  assert.ok(await agentPanel.isVisible().catch(() => false), "1600: agent not open before sash drag");
+  // Deterministic start: reset layout (Agent closed, 320px when opened),
+  // the same entry point tests/e2e/workspace-layout.mjs uses for its drag.
+  await page.locator("#project-switcher-button").click();
+  await page.getByRole("menuitem", { name: "重置布局" }).click();
+  await sleep(800);
+  assert.equal(await agentPanel.count(), 0, "reset starts with the Agent closed");
+  await agentToggle.first().click();
+  await agentPanel.waitFor({ timeout: 10000 });
+  await sleep(700);
   const beforeDrag = (await agentPanel.boundingBox())?.width;
+  assert.ok(beforeDrag && beforeDrag >= 318 && beforeDrag <= 340, `agent width after reset+open: ${beforeDrag}`);
   await dragAgentBy(60);
   const dragged = (await agentPanel.boundingBox())?.width;
   assert.ok(dragged && dragged >= 375 && dragged <= 385, `sash drag to ~380 gave ${dragged} (from ${beforeDrag})`);
