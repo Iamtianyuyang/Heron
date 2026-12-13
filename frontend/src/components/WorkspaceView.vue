@@ -62,7 +62,7 @@ function storageKey(): string {
 }
 
 function rememberVisibleWidths() {
-  if (!dockApi || widthTimers.size) return;
+  if (!dockApi || widthTimers.size || sashInFlight) return;
   const left = navigationGroup()?.api;
   const leftWidth = left?.isVisible ? left.width : 0;
   const agentWidth = dockApi.getPanel("agent")?.api.width;
