@@ -228,17 +228,30 @@ export default async function run({ page, setViewport, shot, sleep }) {
   const agentPanel = page.locator(".agent-panel");
   const readAgentPref = () =>
     page.evaluate(() => {
-      for (const key of Object.keys(localStorage)) {
-        if (!key.endsWith(":responsive")) continue;
+      const project = document.querySelector(".project-switcher-path")?.textContent ?? "";
+      const exactKey = `heron.workspace.layout.v5:project:${encodeURIComponent(project)}:responsive`;
+      const fromKey = (key) => {
         try {
           const parsed = JSON.parse(localStorage.getItem(key) ?? "{}");
-          if (typeof parsed?.sideWidths?.agent === "number") return parsed.sideWidths.agent;
+          return typeof parsed?.sideWidths?.agent === "number" ? parsed.sideWidths.agent : null;
         } catch {
-          // Keep scanning other projects' entries.
+          return null;
         }
-      }
-      return null;
+      };
+      return fromKey(exactKey) ?? fromKey(Object.keys(localStorage).find((k) => k.endsWith(":responsive")) ?? "");
     });
+  const allAgentPrefs = () =>
+    page.evaluate(() =>
+      Object.keys(localStorage)
+        .filter((k) => k.endsWith(":responsive"))
+        .map((k) => {
+          try {
+            return `${k.split(":project:")[1] ?? k} -> ${JSON.parse(localStorage.getItem(k) ?? "{}")?.sideWidths?.agent}`;
+          } catch {
+            return `${k} -> unparseable`;
+          }
+        }),
+    );
   const dragAgentBy = async (delta) => {
     const box = await agentPanel.boundingBox();
     assert.ok(box, "agent panel has no box to drag");
@@ -265,8 +278,14 @@ export default async function run({ page, setViewport, shot, sleep }) {
   await dragAgentBy(60);
   const dragged = (await agentPanel.boundingBox())?.width;
   assert.ok(dragged && dragged >= 375 && dragged <= 385, `sash drag to ~380 gave ${dragged} (from ${beforeDrag})`);
-  const prefAfterDrag = await readAgentPref();
-  assert.ok(prefAfterDrag !== null && Math.abs(prefAfterDrag - dragged) <= 3, `stored agent preference after drag: ${prefAfterDrag} vs sash ${dragged}`);
+  let prefAfterDrag = await readAgentPref();
+  for (let attempt = 0; attempt < 12 && !(prefAfterDrag !== null && Math.abs(prefAfterDrag - dragged) <= 3); attempt++) {
+    await sleep(500);
+    prefAfterDrag = await readAgentPref();
+  }
+  results.sashDebug = { beforeDrag, dragged, prefAfterDrag, allPrefs: await allAgentPrefs() };
+  save();
+  assert.ok(prefAfterDrag !== null && Math.abs(prefAfterDrag - dragged) <= 3, `stored agent preference after drag: ${prefAfterDrag} vs sash ${dragged}; prefs=${JSON.stringify(results.sashDebug.allPrefs)}`);
 
   await setViewport(960, 900);
   await agentPanel.waitFor({ state: "detached", timeout: 10000 });
@@ -274,10 +293,17 @@ export default async function run({ page, setViewport, shot, sleep }) {
   await page.reload();
   await openWorkspace(page);
   await sleep(700);
-  const prefAfterNarrowReload = await readAgentPref();
+  let prefAfterNarrowReload = await readAgentPref();
+  for (let attempt = 0; attempt < 12 && !(prefAfterNarrowReload !== null && Math.abs(prefAfterNarrowReload - prefAfterDrag) <= 3); attempt++) {
+    await sleep(500);
+    prefAfterNarrowReload = await readAgentPref();
+  }
+  results.sashDebug.prefAfterNarrowReload = prefAfterNarrowReload;
+  results.sashDebug.allPrefsAfterNarrowReload = await allAgentPrefs();
+  save();
   assert.ok(
     prefAfterNarrowReload !== null && Math.abs(prefAfterNarrowReload - prefAfterDrag) <= 3,
-    `narrow reload overwrote the agent preference: ${prefAfterDrag} -> ${prefAfterNarrowReload}`,
+    `narrow reload overwrote the agent preference: ${prefAfterDrag} -> ${prefAfterNarrowReload}; prefs=${JSON.stringify(results.sashDebug.allPrefsAfterNarrowReload)}`,
   );
 
   await setViewport(1600, 900);
