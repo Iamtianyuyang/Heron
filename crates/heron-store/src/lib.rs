@@ -197,7 +197,7 @@ fn plugin_is_dirty(repo: &git2::Repository, plugin_root: &Path) -> Result<bool, 
 pub fn sha256_hex(bytes: &[u8]) -> String {
     let mut hasher = Sha256::new();
     hasher.update(bytes);
-    format!("{:x}", hasher.finalize())
+    hex::encode(hasher.finalize())
 }
 
 /// Hash the content of a plugin tree with the strict plugin budget.
@@ -335,7 +335,7 @@ fn content_hash_with(plugin_root: &Path, limits: Limits) -> Result<String, Strin
             hasher.update(content.finalize());
         }
     }
-    Ok(format!("{:x}", hasher.finalize()))
+    Ok(hex::encode(hasher.finalize()))
 }
 
 fn collect_files(root: &Path, limits: &Limits, files: &mut Vec<HashFile>) -> Result<(), String> {
@@ -419,6 +419,14 @@ fn collect_files(root: &Path, limits: &Limits, files: &mut Vec<HashFile>) -> Res
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sha256_hex_preserves_lowercase_and_leading_zeroes() {
+        assert_eq!(
+            super::sha256_hex(b"abc"),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+    }
 
     #[test]
     fn discovers_workspace_repository() {

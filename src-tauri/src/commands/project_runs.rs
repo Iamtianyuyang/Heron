@@ -682,7 +682,7 @@ fn hash_file(path: &Path) -> Result<String, String> {
         }
         hasher.update(&buffer[..read]);
     }
-    Ok(format!("{:x}", hasher.finalize()))
+    Ok(hex::encode(hasher.finalize()))
 }
 
 fn verified_artifact(state: &AppState, run_id: &str, name: &str) -> Result<(PathBuf, u64), String> {

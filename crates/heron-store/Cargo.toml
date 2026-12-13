@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+hex.workspace = true
 # This crate only reads local repository state; the default `ssh`/`https`
 # features would pull `openssl-sys` and `libssh2-sys` for nothing.
 git2 = { version = "0.20", default-features = false }
