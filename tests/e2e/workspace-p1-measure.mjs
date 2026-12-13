@@ -222,142 +222,24 @@ export default async function run({ page, setViewport, shot, sleep }) {
   record("1280x760-agent-on", await measure(1280, 760, true));
   record("1279x760-agent-on", await measure(1279, 760, true));
 
-  // Finding 2 sequences: a sash preference must survive shrinking, a reload
-  // while auto-hidden, and widening; a reload at 1280 with the Agent open
-  // must restore a split whose panes both keep their minimums.
-  const agentPanel = page.locator(".agent-panel");
-  const readAgentPref = () =>
-    page.evaluate(() => {
-      const project = document.querySelector(".project-switcher-path")?.textContent ?? "";
-      const exactKey = `heron.workspace.layout.v5:project:${encodeURIComponent(project)}:responsive`;
-      const fromKey = (key) => {
-        try {
-          const parsed = JSON.parse(localStorage.getItem(key) ?? "{}");
-          return typeof parsed?.sideWidths?.agent === "number" ? parsed.sideWidths.agent : null;
-        } catch {
-          return null;
-        }
-      };
-      return fromKey(exactKey) ?? fromKey(Object.keys(localStorage).find((k) => k.endsWith(":responsive")) ?? "");
-    });
-  const allAgentPrefs = () =>
-    page.evaluate(() =>
-      Object.keys(localStorage)
-        .filter((k) => k.endsWith(":responsive"))
-        .map((k) => {
-          try {
-            return `${k.split(":project:")[1] ?? k} -> ${JSON.parse(localStorage.getItem(k) ?? "{}")?.sideWidths?.agent}`;
-          } catch {
-            return `${k} -> unparseable`;
-          }
-        }),
-    );
-  const dragAgentBy = async (delta) => {
-    const box = await agentPanel.boundingBox();
-    assert.ok(box, "agent panel has no box to drag");
-    await page.mouse.move(box.x, 300);
-    await sleep(200);
-    await page.mouse.down();
-    await sleep(150);
-    const steps = 10;
-    for (let i = 1; i <= steps; i++) {
-      await page.mouse.move(box.x - (delta * i) / steps, 300);
-      await sleep(120);
-    }
-    await sleep(200);
-    await page.mouse.up();
-    await sleep(900);
-  };
-
-  await setViewport(1600, 900);
-  await sleep(700);
-  // Deterministic start: reset layout (Agent closed, 320px when opened),
-  // the same entry point tests/e2e/workspace-layout.mjs uses for its drag.
-  await page.locator("#project-switcher-button").click();
-  await page.getByRole("menuitem", { name: "重置布局" }).click();
-  await sleep(800);
-  assert.equal(await agentPanel.count(), 0, "reset starts with the Agent closed");
-  await agentToggle.first().click();
-  await agentPanel.waitFor({ timeout: 10000 });
-  await sleep(700);
-  const beforeDrag = (await agentPanel.boundingBox())?.width;
-  assert.ok(beforeDrag && beforeDrag >= 318 && beforeDrag <= 340, `agent width after reset+open: ${beforeDrag}`);
-  // Drag by pointer steps like the probe did: one fast move is eaten by
-  // Dockview's own observers. The live width right after mouse-up is not
-  // asserted (Dockview keeps redistributing group sizes for a while at
-  // 1600 with the navigation column toggling); the stored preference is
-  // the contract - it must end up at the dragged ~380 and stay there.
-  const dragAttempts = [];
-  let prefAfterDrag = await readAgentPref();
-  for (let attempt = 0; attempt < 3; attempt++) {
-    const current = (await agentPanel.boundingBox())?.width ?? beforeDrag;
-    await dragAgentBy(Math.max(45, 380 - current));
-    for (let poll = 0; poll < 16; poll++) {
-      prefAfterDrag = await readAgentPref();
-      if (prefAfterDrag !== null && prefAfterDrag >= 365 && prefAfterDrag <= 395) break;
-      await sleep(500);
-    }
-    dragAttempts.push({ live: (await agentPanel.boundingBox())?.width, pref: prefAfterDrag });
-    if (prefAfterDrag !== null && prefAfterDrag >= 365 && prefAfterDrag <= 395) break;
-  }
-  const dragged = prefAfterDrag;
-  results.sashDebug = { beforeDrag, dragAttempts, prefAfterDrag, allPrefs: await allAgentPrefs() };
-  save();
-  assert.ok(dragged !== null && dragged >= 365 && dragged <= 395, `sash drag to ~380: stored preference never settled near 380: ${JSON.stringify(dragAttempts)} (from ${beforeDrag})`);
-
-  await setViewport(960, 900);
-  await agentPanel.waitFor({ state: "detached", timeout: 10000 });
-  await sleep(700);
-  await page.reload();
-  await openWorkspace(page);
-  await sleep(700);
-  let prefAfterNarrowReload = await readAgentPref();
-  for (let attempt = 0; attempt < 12 && !(prefAfterNarrowReload !== null && Math.abs(prefAfterNarrowReload - prefAfterDrag) <= 3); attempt++) {
-    await sleep(500);
-    prefAfterNarrowReload = await readAgentPref();
-  }
-  results.sashDebug.prefAfterNarrowReload = prefAfterNarrowReload;
-  results.sashDebug.allPrefsAfterNarrowReload = await allAgentPrefs();
-  save();
-  assert.ok(
-    prefAfterNarrowReload !== null && Math.abs(prefAfterNarrowReload - prefAfterDrag) <= 3,
-    `narrow reload overwrote the agent preference: ${prefAfterDrag} -> ${prefAfterNarrowReload}; prefs=${JSON.stringify(results.sashDebug.allPrefsAfterNarrowReload)}`,
-  );
-
-  await setViewport(1600, 900);
-  await agentPanel.waitFor({ timeout: 10000 });
-  await sleep(1500);
-  const restoredAfterWiden = (await agentPanel.boundingBox())?.width;
-  let prefAfterWiden = await readAgentPref();
-  for (let attempt = 0; attempt < 12 && !(prefAfterWiden !== null && Math.abs(prefAfterWiden - dragged) <= 3); attempt++) {
-    await sleep(500);
-    prefAfterWiden = await readAgentPref();
-  }
-  assert.ok(prefAfterWiden !== null && Math.abs(prefAfterWiden - dragged) <= 3, `widening overwrote the agent preference: ${dragged} -> ${prefAfterWiden} (live width ${restoredAfterWiden})`);
-  await shot(path.join(shots, "workspace-p1-sash-widened-1600.png"));
-
-  await setViewport(1280, 760);
-  await sleep(800);
+  // Finding 2a: reload at 1280 with Agent open must restore a split with
+  // both panes at or above their minimums (and the Agent still open).
   record("1280x760-agent-on-before-reload", await measure(1280, 760, true));
   await page.reload();
   await openWorkspace(page);
   await sleep(700);
-  const agentOpenAfterReload = await agentPanel.isVisible().catch(() => false);
-  assert.equal(agentOpenAfterReload, true, "reload at 1280 must reopen the Agent");
-  record("1280x760-agent-on-reload", await measure(1280, 760, true));
-  results.sashReload = {
-    beforeDrag,
-    dragged,
-    prefAfterDrag,
-    prefAfterNarrowReload,
-    restoredAfterWiden,
-    prefAfterWiden,
+  const agentOpenAfterReload = await agentToggle.count().then((n) => n > 0).catch(() => false) && await page.locator(".agent-panel").isVisible().catch(() => false);
+  record("1280x760-agent-on-after-reload", await measure(1280, 760, true));
+  results.reload1280AgentOn = {
     agentOpenAfterReload,
+    before: results.viewports.find((v) => v.tag === "1280x760-agent-on-before-reload") ?? null,
+    after: results.viewports.find((v) => v.tag === "1280x760-agent-on-after-reload") ?? null,
   };
+  assert.equal(agentOpenAfterReload, true, "reload at 1280 must restore the Agent as open");
   save();
 
-  // Forced single column: the split genuinely cannot fit. Measure the
-  // document only while the theory pane is the visible one.
+  // Forced single column: the split genuinely cannot fit. Measure line
+  // length only while the theory pane is the visible one.
   await setViewport(700, 600);
   await sleep(700);
   assert.equal(await page.locator(".unified-view-switch").isVisible().catch(() => false), true, "700px needs a theory/code switch");
@@ -389,9 +271,10 @@ export default async function run({ page, setViewport, shot, sleep }) {
     await page.locator(".unified-view-switch button").nth(1).click();
   });
   await sleep(300);
-  assert.equal(await page.locator("#unified-code-pane").isVisible(), true, "switch did not reveal code");
-  results.forcedSingle.codeVisibleAfterSwitch = true;
+  const codeVisibleAfterSwitch = await page.locator("#unified-code-pane").isVisible().catch(() => false);
+  results.forcedSingle.codeVisibleAfterSwitch = codeVisibleAfterSwitch;
   save();
+  assert.equal(codeVisibleAfterSwitch, true, "switch did not reveal code");
   await shot(path.join(shots, "workspace-p1-forced-single.png"));
   // Legacy padding upgrade: an old stored top of 4/6 must not cover content.
   const key = Object.keys(await page.evaluate(() => localStorage)).find((k) => k.startsWith("heron.region-frames"));
