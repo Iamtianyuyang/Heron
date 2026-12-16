@@ -1,5 +1,6 @@
 import type { InjectionKey } from "vue";
 import { createTauriBridge } from "./tauriBridge";
+import { installKnowledgeStore } from "./knowledgeLibrary";
 import type { Bridge } from "./types";
 
 export const BridgeKey: InjectionKey<Bridge> = Symbol("bridge");
@@ -15,6 +16,11 @@ function createUnavailableBridge(): Bridge {
     mode: "unavailable",
     openProject: () => unavailable(),
     openProjectAt: () => unavailable(),
+    openExampleProject: () => unavailable(),
+    lookupResearch: () => unavailable(),
+    createPaperProject: () => unavailable(),
+    attachLibraryPdf: () => unavailable(),
+    attachWritingImage: () => unavailable(),
     createProject: () => unavailable(),
     importProject: () => unavailable(),
     copyText: () => unavailable(),
@@ -52,7 +58,9 @@ function createUnavailableBridge(): Bridge {
 
 export function createBridge(): Bridge {
   if ("__TAURI_INTERNALS__" in window) {
-    return createTauriBridge();
+    const bridge=createTauriBridge();
+    installKnowledgeStore(bridge);
+    return bridge;
   }
   return createUnavailableBridge();
 }

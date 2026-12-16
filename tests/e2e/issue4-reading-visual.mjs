@@ -62,8 +62,8 @@ export default async function run({ page, setViewport }) {
       editorBottom: editor?.getBoundingClientRect().bottom ?? null,
       trackTop: track?.getBoundingClientRect().top ?? null,
       lowestCodeLine: codeLines.length ? Math.max(...codeLines.map(line => line.bottom)) : null,
-      projectPath: style(".project-switcher-path"), iconLabel: style(".icon-button-label"),
-      docToolCount: style(".doc-tool-count"), outStatus: style(".out-status"),
+      projectPath: style(".project-switcher-name"), iconLabel: style(".icon-button-label"),
+      docToolCount: style(".doc-footer-count span"), outStatus: style(".status-run"),
       lineNumbers: style("#unified-code-pane .line-numbers"),
       anchors: [...document.querySelectorAll(".doc-heading-anchor")].map(a => ({
         text: a.textContent.trim(), opacity: getComputedStyle(a).opacity, label: a.getAttribute("aria-label"),
@@ -87,6 +87,8 @@ export default async function run({ page, setViewport }) {
   await page.waitForTimeout(550);
   const help = page.getByRole("button", { name: "关闭分栏使用提示" });
   if (await help.isVisible()) await help.click();
+  const wrap = page.getByRole("button", { name: "自动换行", exact: true });
+  if (await wrap.getAttribute("aria-pressed") === "true") await wrap.click();
 
   for (const [width, height] of [[1440, 900], [960, 760], [960, 640]]) {
     await resize(width, height);

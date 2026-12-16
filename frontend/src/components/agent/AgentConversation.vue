@@ -131,7 +131,7 @@ defineExpose({ scrollToBottom });
   border-radius: 999px;
   background: var(--canvas);
   color: var(--accent);
-  font-size: 10px;
+  font-size: var(--type-meta);
   box-shadow: 0 2px 8px rgba(20, 35, 42, 0.08);
 }
 

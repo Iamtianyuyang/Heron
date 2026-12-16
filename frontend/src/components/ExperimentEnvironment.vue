@@ -66,14 +66,16 @@ function input(value: string) {
 </template>
 
 <style scoped>
-.exp-environment { margin: 0 0 12px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 7px; background: var(--canvas); }
-.exp-environment-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 4px; }
-.exp-environment-head h2 { margin: 0; font-size: 12px; }
-.exp-environment-chip { color: var(--muted); font: 9px var(--mono); }
+.exp-environment { min-width: 0; padding: 18px 0; font-size: var(--type-meta); color: var(--body); }
+.exp-environment-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 12px; }
+.exp-environment-head h2 { margin: 0; color: var(--ink); font-size: var(--type-prose); font-weight: 600; }
+.exp-environment-chip { color: var(--muted); }
 .exp-environment-chip.is-ready { color: var(--accent); }
-.exp-environment-reason { margin: 0 0 8px; color: var(--body); font-size: 11px; line-height: 1.45; overflow-wrap: anywhere; }
-.exp-environment-path { display: grid; gap: 4px; margin-bottom: 7px; color: var(--muted); font-size: 10px; }
-.exp-environment-path input { width: 100%; min-width: 0; box-sizing: border-box; padding: 5px 7px; border: 1px solid var(--line); border-radius: 4px; background: var(--canvas); color: var(--ink); font: 10px var(--mono); text-overflow: ellipsis; }
-.exp-environment-actions { display: flex; flex-wrap: wrap; gap: 6px; }
-.exp-environment-meta { margin: 6px 0 0; color: var(--faint); font: 9px var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.exp-environment-reason { margin: 0 0 14px; line-height: 1.6; overflow-wrap: anywhere; }
+.exp-environment-path { display: grid; gap: 6px; margin-bottom: 10px; }
+.exp-environment-path input { width: 100%; min-width: 0; box-sizing: border-box; padding: 8px; border: 1px solid var(--line-strong); border-radius: 4px; background: var(--surface); color: var(--ink); font: var(--type-meta) var(--mono); text-overflow: ellipsis; }
+.exp-environment-path input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.exp-environment-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.exp-environment-actions button { min-height: 30px; font-size: var(--type-meta); }
+.exp-environment-meta { margin: 12px 0 0; color: var(--muted); overflow-wrap: anywhere; }
 </style>

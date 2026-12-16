@@ -1,8 +1,14 @@
 # Notes for coding agents
 
+Before changing UI, follow [the visual standard](docs/visual-system.md). Reuse shared metrics, run the visual contract and inspect the desktop at both listed window sizes. The [local MCP server](docs/mcp.md) also exposes this document at `heron://design/standards`.
+
+## Adding a feature
+
+Start with the [feature guide](docs/feature-guide.md). Identify the user action, the code that owns its state and the test that will prove it works. Follow the linked example for the layers you need. For visible changes use [Design](docs/DESIGN.md).
+
 ## Code standards
 
-Write and review project-owned code against [code standards](docs/code-standards.md), including the untrusted-input, VCS metadata, UTF-8 tail, and UI interaction rules. Add future code standards there.
+Write and review project-owned code against [code standards](docs/code-standards.md), including [project layout and code placement](docs/code-standards.md#project-layout-and-code-placement), the untrusted-input, VCS metadata, UTF-8 tail, and UI interaction rules. Add future code standards there.
 
 ## Local test window
 

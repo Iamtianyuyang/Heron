@@ -1,0 +1,88 @@
+import assert from "node:assert/strict";
+import path from "node:path";
+import {existsSync,readFileSync,readdirSync,writeFileSync,realpathSync} from "node:fs";
+import {editSampling} from "./research-resume.mjs";
+
+export default async function({page,setViewport,sleep,shot}){
+  const {q,root,source,edited}=await editSampling({page,setViewport});
+  const b=name=>page.getByRole("button",{name,exact:true});
+  const take=n=>shot(path.join(process.env.HERON_E2E_SHOTS,"transfer-"+n+".png"));
+  const status=text=>q(".study > [role=status]").filter({hasText:text}).waitFor();
+  const menu=()=>q(".writing-transfer > summary").click();
+  const destination=path.join(realpathSync(process.env.HERON_DATA_DIR),"research-copies","摘录归档");
+  const note="theory/逆扩散摘录.md";
+  const secret=path.join(root,".local-private");
+  const open=async()=>{
+    await b("研究").click();
+    await b("写作").click();
+    await q(".writer-sources button").first().waitFor();
+  };
+  await setViewport(1920,1000);
+  page.setDefaultTimeout(15000);
+  try{
+    writeFileSync(secret,"fixture-hidden",{flag:"wx"});
+    await open();
+    await q(".writer-sources button").filter({hasText:"反向采样"}).first().click();
+    await page.getByLabel("文档标题").fill("逆扩散摘录");
+    await b("＋ 图表").click();
+    await q(".figure-editor").getByLabel("图题").fill("示例数据");
+    await q(".figure-editor").getByLabel("图表数值").fill("1,2\n2,3");
+    await b("插入文档").click();
+    await menu();
+    assert.equal(await b("预览完整项目").isDisabled(),true);
+    await b("保存到项目").click();await status("已保存");
+    await b("预览完整项目").click();
+    await page.getByLabel("导出目录名称").fill("摘录归档");
+    await page.getByLabel("保存在本机研究副本目录").check();
+    await q(".writing-transfer summary").filter({hasText:"核对文件清单"}).click();
+    const files=await q(".transfer-list li").allTextContents();
+    assert.equal(files.includes(".local-private"),false);
+    assert.ok(files.includes(note)&&files.includes("papers/ddpm.pdf"));
+    assert.ok(files.some(p=>p.endsWith(".refs.json"))&&files.some(p=>p.endsWith(".png")));
+    await take("preview");
+    writeFileSync(path.join(root,"code/extra.py"),"# added after preview\n",{flag:"wx"});
+    await b("确认导出到本机").click();await status("预览后项目有变化");
+    assert.equal(existsSync(destination),false);
+    await b("预览完整项目").click();
+    await b("确认导出到本机").click();await status("研究包已保存");
+    assert.equal(realpathSync((await q(".transfer-result").innerText()).trim()),destination);
+    for(const name of [...files,"code/extra.py"])assert.deepEqual(readFileSync(path.join(root,name)),readFileSync(path.join(destination,name)));
+    assert.ok(!existsSync(path.join(destination,".local-private")));
+    const recordPath=path.join(destination,".heron-archive/records.json");
+    const records=JSON.parse(readFileSync(recordPath,"utf8"));
+    assert.ok(records.sets[0].history.some(row=>row.after===edited));
+    assert.equal(readdirSync(path.join(destination,".heron-archive")).length,2);
+    await take("export");
+    await b("打开导出的项目").click();
+    await q(".project-switcher-path").filter({hasText:"摘录归档"}).waitFor();
+    await open();
+    await page.getByLabel("选择文档").selectOption(note);
+    await b("打开").click();
+    await q(".writer img.writing-figure").waitFor();
+    await menu();
+    await b("校验随附记录").click();
+    await q(".writing-transfer p").filter({hasText:"项目文件与清单一致"}).waitFor();
+    await b("加入只读记录").click();
+    await q(".writer-sources button").filter({hasText:"归档 ·"}).first().waitFor();
+    await take("restored");
+    await setViewport(960,700);
+    await b("关闭研究").click();
+    await b("研究").click();await b("写作").click();
+    await q(".writer-sources button").filter({hasText:"归档 ·"}).first().waitFor();
+    await menu();
+    writeFileSync(path.join(destination,"code/extra.py"),"# new in copy");
+    await b("校验随附记录").click();
+    await q(".writing-transfer p").filter({hasText:"项目文件与导出时不同"}).waitFor();
+    await take("changed");
+    writeFileSync(recordPath,"{}");
+    await b("校验随附记录").click();await status("校验失败");
+    assert.equal(await b("加入只读记录").count(),0);
+    assert.equal(readFileSync(source,"utf8"),edited);
+    assert.equal(readFileSync(secret,"utf8"),"fixture-hidden");
+    await sleep(100);await take("rejected");
+    console.log("writing-transfer: guarded full portable copy, restored files and history, no overwrite, changed and tampered records OK");
+  }catch(e){
+    console.log("transfer state",(await q(".study").count())?(await q(".study").innerText()).slice(0,680):"closed");
+    await take("failure");throw e;
+  }
+}

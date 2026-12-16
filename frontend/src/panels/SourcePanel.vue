@@ -1,4 +1,8 @@
 <script setup lang="ts">
+import type { Bounds } from "../lib/blockDrawing";
+import type { EditorPosition } from "../composables/useReadingHistory";
+type BoxAnchor = Pick<CodeAnchor, "startColumn" | "endColumn">;
+import { vRevealTab } from "../lib/revealTab";
 import {
   computed,
   defineAsyncComponent,
@@ -11,6 +15,8 @@ import {
 } from "vue";
 import { BridgeKey } from "../lib/bridge";
 import { WorkspaceKey } from "../composables/useWorkspace";
+import { NavigationKey, type CodeJump } from "../composables/useNavigation";
+import { useSourceDrafts } from "../composables/useSourceDrafts";
 import {
   DEFAULT_SPLIT_RATIO,
   MIN_CODE_WIDTH,
@@ -27,8 +33,11 @@ import type { LineAnchor } from "../lib/connectorGeometry";
 import type { CodeRangeAnchor } from "../lib/regionFrames";
 import { regionsOnLine, type LineRegion } from "../lib/codeLineRegions";
 import type { CodeAnchor, CodeSelection, TheoryLinksView } from "../lib/types";
-import { basename, languageLabel } from "../lib/files";
+import { basename, imageMime, languageLabel, sourceLabels } from "../lib/files";
+import { displaySource, folderFrom } from "../lib/sourceFolders";
+import ReferenceStatus from "../components/ReferenceStatus.vue";
 import TheoryPanel from "./TheoryPanel.vue";
+import SourceStart from "../components/SourceStart.vue";
 import CodeContextMenu from "../components/CodeContextMenu.vue";
 import ContextMenu, {
   type ContextMenuEntry,
@@ -41,16 +50,32 @@ const SourceEditor = defineAsyncComponent(
 
 const props = withDefaults(defineProps<{
   embedded?: boolean;
-  revealTarget?: Pick<CodeAnchor, "path" | "start"> | null;
+  revealTarget?: Pick<CodeAnchor, "path" | "start" | "startColumn"> | null;
 }>(), {
   embedded: false,
 });
 const workspace = inject(WorkspaceKey)!;
+const navigation = inject(NavigationKey, null);
+const pendingJump = computed(() => {
+  const target = navigation?.codeJump?.value;
+  const { file, fileLoading, selectedPath } = workspace.state;
+  return target && !fileLoading && target.path === selectedPath && target.path === file?.path ? target : null;
+});
+function finishJump(target: CodeJump) {
+  if (navigation?.codeJump?.value === target) navigation.consumeCodeJump();
+}
 const bridge = inject(BridgeKey)!;
-const emit = defineEmits<{ scroll: [] }>();
+const { editable, dirty, drafts, messages, pending, discardPath, change, save, discard } = useSourceDrafts(workspace, bridge,()=>linksView.value?.file);
+const emit = defineEmits<{ scroll: []; editorReady: [] }>();
 const projectRoot = workspace.state.project?.root ?? "";
 const storedView = readEditorView(projectRoot);
 
+const wrapKey = `heron.wrap-lines:${projectRoot}`;
+const wrapLines = ref(true);
+try { wrapLines.value = window.localStorage.getItem(wrapKey) !== "off"; } catch { /* session only */ }
+watch(wrapLines, enabled => {
+  try { window.localStorage.setItem(wrapKey, enabled ? "on" : "off"); } catch { /* session only */ }
+});
 const splitRequested = ref(storedView?.split ?? false);
 const ratio = ref(storedView?.ratio ?? DEFAULT_SPLIT_RATIO);
 const narrowView = ref<"code" | "theory">("code");
@@ -63,9 +88,18 @@ const bodyWidth = ref(0);
 const editorRef = ref<{
   relayout: () => void;
   getLineAnchor: (line: number) => LineAnchor | null;
-  getRangeAnchor: (start: number, end: number) => CodeRangeAnchor | null;
+  getRangeAnchor: (start: number, end: number, code?: BoxAnchor) => CodeRangeAnchor | null;
+  selectionForBox: (box: Bounds, precise?: boolean) => CodeSelection | null;
+  wordAtPoint: (x:number, y:number) => CodeSelection | null;
   primarySelection: () => CodeSelection | null;
+  readingPosition: () => EditorPosition | undefined;
+  restoreReadingPosition: (state: EditorPosition) => boolean;
 } | null>(null);
+// The first lazy editor may mount after the file and link are already
+// current. A short implementation has no scroll event to refresh its frame.
+watch(editorRef, editor => {
+  if (editor) emit("editorReady");
+}, { flush: "post" });
 const linksView = ref<TheoryLinksView | null>(null);
 let resizeObserver: ResizeObserver | null = null;
 
@@ -110,17 +144,10 @@ const theoryLabel = computed(() =>
   workspace.state.theoryPath ? basename(workspace.state.theoryPath) : "理论文档",
 );
 
-function tabLabel(path: string): string {
-  const name = basename(path);
-  const duplicates = workspace.state.openPaths.filter(
-    (candidate) => basename(candidate) === name,
-  );
-  if (duplicates.length <= 1) {
-    return name;
-  }
-  const segments = path.split("/");
-  const parent = segments[segments.length - 2];
-  return parent ? `${parent}/${name}` : name;
+const sourceName = (path: string) => displaySource(path,workspace.state.sourceFolders);
+const tabLabels = computed(() => sourceLabels(workspace.state.openPaths.map(sourceName)));
+function tabLabel(path: string) {
+  return tabLabels.value.get(sourceName(path)) ?? basename(path);
 }
 
 const selectionLabel = computed(() => {
@@ -142,11 +169,12 @@ const codeMarks = computed(() => {
     view.file.regions.map((region) => [region.id, region]),
   );
   return view.file.links
-    .filter((link) => !link.muted && link.code.path === path)
+    .filter((link) => !link.muted && link.code.path === path && !(link.regionId && regions.get(link.regionId)?.muted))
     .flatMap((link) => {
       const located = content === undefined ? null : resolveCodeRange(content, link.code);
       if (!located || located.status === "stale") return [];
       const region = link.regionId ? regions.get(link.regionId) : undefined;
+      if (props.embedded && region && region.theory.path !== workspace.state.theoryPath) return [];
       const tone = regionTone(region?.id ?? link.regionId ?? link.id, region?.color ?? null);
       return [{
         id: link.id,
@@ -268,9 +296,10 @@ function openHeadMenu() {
   const items: ContextMenuEntry[] = [
     {
       id: "source:readonly",
-      label: "只读文件",
-      title: "编辑与保存尚未接入",
-      disabledReason: "编辑与保存尚未接入",
+      label: editable.value ? "保存文件" : "只读文件",
+      title: "Ctrl+S",
+      disabledReason: !editable.value ? "项目元数据或只读文件" : dirty.value ? undefined : "没有未保存的修改",
+      select: save,
     },
     {
       id: "source:language",
@@ -382,13 +411,18 @@ function getLineAnchor(line: number): LineAnchor | null {
   return editorRef.value?.getLineAnchor(line) ?? null;
 }
 
-function getRangeAnchor(start: number, end: number): CodeRangeAnchor | null {
-  return editorRef.value?.getRangeAnchor(start, end) ?? null;
+function getRangeAnchor(start: number, end: number, code?: BoxAnchor): CodeRangeAnchor | null {
+  return editorRef.value?.getRangeAnchor(start, end, code) ?? null;
 }
 
 defineExpose({
   getLineAnchor,
   getRangeAnchor,
+  selectionForBox: (box: Bounds, precise?: boolean) => editorRef.value?.selectionForBox(box, precise) ?? null,
+  wordAtPoint: (x:number, y:number) => editorRef.value?.wordAtPoint(x, y) ?? null,
+  readingPosition: () => editorRef.value?.readingPosition?.(),
+  restoreReadingPosition: (state: EditorPosition) => editorRef.value?.restoreReadingPosition?.(state),
+  draftText: (path: string) => drafts.get(path)?.text,
   relayout: () => editorRef.value?.relayout(),
 });
 
@@ -419,47 +453,63 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="panel source-panel">
-    <div
-      v-if="workspace.state.openPaths.length > 1"
-      class="file-tabs"
-      role="tablist"
-      aria-label="打开的源码文件"
-    >
-      <div
-        v-for="path in workspace.state.openPaths"
-        :key="path"
-        class="file-tab"
-        :class="{ 'is-active': path === workspace.state.selectedPath }"
-      >
-        <button
-          class="file-tab-main"
-          type="button"
-          role="tab"
-          :aria-selected="path === workspace.state.selectedPath"
-          :title="`${path}（只读）`"
-          @click="workspace.selectCode(path)"
-        >
-          {{ tabLabel(path) }}
-        </button>
-        <button
-          class="file-tab-close"
-          type="button"
-          :aria-label="`关闭 ${path}`"
-          title="关闭"
-          @click="workspace.closeCode(path)"
-        >
-          <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
-            <path d="m6.5 6.5 11 11M17.5 6.5l-11 11" />
-          </svg>
-        </button>
-      </div>
-    </div>
-
     <div v-if="workspace.state.selectedPath" class="source-path-row panel-head">
-      <span class="source-path-text" :title="workspace.state.selectedPath">
-        {{ workspace.state.selectedPath }}
+      <div
+        v-if="workspace.state.openPaths.length > 1"
+        v-reveal-tab="workspace.state.selectedPath + ':' + workspace.state.openPaths.length"
+        class="file-tabs"
+        role="tablist"
+        aria-label="打开的源码文件"
+      >
+        <div
+          v-for="path in workspace.state.openPaths"
+          :key="path"
+          class="file-tab"
+          :class="{ 'is-active': path === workspace.state.selectedPath }"
+        >
+          <button
+            class="file-tab-main"
+            type="button"
+            role="tab"
+            :aria-selected="path === workspace.state.selectedPath"
+            :title="sourceName(path)"
+            @click="workspace.selectCode(path)"
+          >
+            {{ drafts.has(path) ? "● " : "" }}{{ tabLabel(path) }}
+          </button>
+          <button
+            class="file-tab-close"
+            type="button"
+            :aria-label="`关闭 ${sourceName(path)}`"
+            title="关闭"
+            @click="workspace.closeCode(path)"
+          >
+            <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+              <path d="m6.5 6.5 11 11M17.5 6.5l-11 11" />
+            </svg>
+          </button>
+        </div>
+      </div>
+      <span class="source-path-text" :class="{ 'sr-only': workspace.state.openPaths.length > 1 }" :title="sourceName(workspace.state.selectedPath)">
+        {{ sourceName(workspace.state.selectedPath) }}
       </span>
-      <span class="panel-head-spacer" />
+      <ReferenceStatus v-if="folderFrom(workspace.state.selectedPath)" :key="workspace.state.selectedPath" :path="workspace.state.selectedPath" />
+      <template v-else-if="editable">
+        <button v-if="dirty" class="doc-tool draft-reset" type="button" :disabled="pending.has(workspace.state.selectedPath)"
+          title="放弃本地草稿，重新载入磁盘版本" @click="discard">
+          {{ discardPath === workspace.state.selectedPath ? "确认放弃" : "还原" }}
+        </button>
+        <button class="doc-tool save-source" type="button" title="保存到项目文件 (Ctrl+S)"
+          :disabled="!dirty || pending.has(workspace.state.selectedPath)" @click="save">
+          {{ pending.has(workspace.state.selectedPath) ? "保存中…" : dirty ? "保存" : messages.get(workspace.state.selectedPath) === "已保存" ? "已保存" : "可编辑" }}
+        </button>
+      </template>
+      <button type="button" class="doc-tool source-wrap" :aria-pressed="wrapLines" aria-label="自动换行"
+        :title="wrapLines ? '关闭自动换行，横向浏览长行' : '自动换行'" @click="wrapLines = !wrapLines">
+        <svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M2 4h16M2 9h12a3 3 0 0 1 0 6h-4m2.5-2.5L10 15l2.5 2.5M2 15h4" />
+        </svg>
+      </button>
       <button
         v-if="!props.embedded"
         class="split-toggle panel-action"
@@ -485,6 +535,9 @@ onBeforeUnmount(() => {
       </button>
     </div>
 
+    <div v-if="dirty && workspace.state.selectedPath && messages.get(workspace.state.selectedPath)" class="source-notice" role="status">
+      {{ messages.get(workspace.state.selectedPath) }}
+    </div>
     <div
       v-if="!props.embedded && mode === 'narrow'"
       class="source-narrow-bar"
@@ -530,11 +583,24 @@ onBeforeUnmount(() => {
         class="source-code"
         v-show="props.embedded || mode !== 'narrow' || narrowView === 'code'"
       >
-        <p v-if="!workspace.state.selectedPath" class="panel-empty-small">
+        <SourceStart v-if="!workspace.state.selectedPath && props.embedded && bridge?.mode==='tauri'"/>
+        <p v-else-if="!workspace.state.selectedPath" class="panel-empty-small">
           从左侧项目导航选择一个文件开始阅读。
         </p>
         <template v-else>
-          <div v-if="workspace.state.file" class="source-editor-frame">
+          <div
+            v-if="workspace.state.fileBinary?.path === workspace.state.selectedPath"
+            class="source-image-frame"
+          >
+            <img
+              :src="`data:${imageMime(workspace.state.selectedPath)};base64,${workspace.state.fileBinary.base64}`"
+              :alt="basename(workspace.state.selectedPath)"
+            />
+            <div v-if="workspace.state.fileLoading" class="source-loading-pill" role="status">
+              正在读取 {{ basename(workspace.state.selectedPath) }}…
+            </div>
+          </div>
+          <div v-else-if="workspace.state.file" class="source-editor-frame">
             <CodeContextMenu ref="codeContextMenu" :links="linksView" />
             <Suspense>
               <SourceEditor
@@ -542,6 +608,9 @@ onBeforeUnmount(() => {
                 ref="editorRef"
                 :path="workspace.state.file.path"
                 :content="workspace.state.file.content"
+                :editable="editable"
+                @change="change"
+                @save="save"
                 :open-paths="workspace.state.openPaths"
                 :project-root="workspace.state.project?.root ?? ''"
                 :can-copy-location="canCopyLocation"
@@ -549,7 +618,10 @@ onBeforeUnmount(() => {
                 :copy-context-identity="getCopyContextIdentity"
                 :primary-selection="getPrimarySelection"
                 :marks="codeMarks"
+                :wrap-lines="wrapLines"
                 :reveal-target="props.revealTarget"
+                :jump="pendingJump"
+                @jumped="finishJump"
                 @line="workspace.setActiveLine"
                 @contextmenu="codeContextMenu?.open($event)"
                 @selection="workspace.setCodeSelection"
@@ -574,7 +646,7 @@ onBeforeUnmount(() => {
             <p><strong>无法读取 {{ basename(workspace.state.selectedPath) }}</strong></p>
             <p>{{ workspace.state.fileError }}</p>
             <p class="source-error-hint">
-              请确认文件存在且有读取权限；单文件上限为 2 MiB，且必须是 UTF-8 文本。
+        请确认文件存在且有读取权限；文本文件上限为 16 MiB，支持 UTF-8、UTF-16 与常见旧编码。
             </p>
             <button class="secondary-button" type="button" @click="retry">重新读取</button>
           </div>
@@ -585,6 +657,7 @@ onBeforeUnmount(() => {
       <template v-if="!props.embedded && mode === 'split'">
         <div
           class="split-handle"
+          :class="{ 'is-active': dragging }"
           role="separator"
           aria-orientation="vertical"
           aria-label="调整源码与数学原理宽度"
@@ -626,6 +699,10 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+.source-notice { background: #fff7e6; color: #785421; font-size: var(--type-meta); padding: 8px 14px; }
+.save-source:not(:disabled) { background: var(--accent); color: white; }
+.save-source:disabled { opacity: 1; color: var(--muted); }
+.draft-reset { color: var(--muted); }
 .source-panel {
   container-type: inline-size;
 }
@@ -641,7 +718,7 @@ onBeforeUnmount(() => {
   border-radius: 5px;
   background: var(--shell);
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--type-meta);
   white-space: nowrap;
 }
 
@@ -681,6 +758,26 @@ onBeforeUnmount(() => {
   display: flex;
 }
 
+.source-image-frame {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--space-4);
+  background: var(--canvas);
+}
+
+.source-image-frame img {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  image-rendering: auto;
+}
+
 .source-loading-pill {
   position: absolute;
   top: 10px;
@@ -691,13 +788,13 @@ onBeforeUnmount(() => {
   border-radius: 4px;
   background: var(--canvas);
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--type-meta);
   pointer-events: none;
 }
 
 .source-error-hint {
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--type-meta);
 }
 
 .source-body.is-narrow {
@@ -736,7 +833,7 @@ onBeforeUnmount(() => {
   border-radius: 4px;
   background: transparent;
   color: var(--muted);
-  font-size: 11.5px;
+  font-size: var(--type-meta);
 }
 
 .source-narrow-tab:hover {
@@ -754,7 +851,7 @@ onBeforeUnmount(() => {
   min-width: 0;
   overflow: hidden;
   color: var(--faint);
-  font-size: 10.5px;
+  font-size: var(--type-meta);
   text-align: right;
   white-space: nowrap;
   text-overflow: ellipsis;
@@ -784,7 +881,7 @@ onBeforeUnmount(() => {
   border-bottom: 1px solid var(--line);
   background: var(--shell);
   color: var(--muted);
-  font-size: 10.5px;
+  font-size: var(--type-meta);
   line-height: 1.45;
 }
 
@@ -795,7 +892,7 @@ onBeforeUnmount(() => {
   border-radius: 3px;
   background: var(--accent-soft);
   color: var(--accent);
-  font-size: 10px;
+  font-size: var(--type-meta);
   font-weight: 600;
   white-space: nowrap;
 }

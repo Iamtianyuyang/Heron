@@ -1,4 +1,4 @@
-<!-- reviewed-through: 8070b62 (2026-11-16) -->
+<!-- reviewed-through: 2026-12-16 -->
 # Lessons from project work
 
 This file records corrections that changed how work is done here. Read it before changing code. Each lesson states the rule, why it exists, and the evidence. When a lesson repeats across three separate tasks, move it into [docs/code-standards.md](docs/code-standards.md). Periodic audits supplement the merge gate; they do not replace pre-merge review.
@@ -386,14 +386,6 @@ A reviewed patch can also fail the same comparison when `main` advanced in a fil
 
 **Evidence:** PR #97's review found `verify_results` checking `result.json` metadata and then calling `fs::read_to_string`; a symlink to `/dev/zero` or a file that grew after the check still exceeded the 1 MiB cap (the same PR's `read_events` already used a bounded `read_at_most`, which made the inconsistency visible). The project-commands audit on 2026-12-10 recorded the same metadata-then-read shape as NIT-2 in `read_file`/`read_binary_file` and `plugins.rs`'s theory read.
 
-## Search the workspaces before declaring a change unreviewed
-
-**Rule:** Before recording that a change on `main` bypassed review or the canonical gate, search every Orca workspace and task record for a `verify.mjs` record and a review report at that exact head. A worker that has not reported `worker_done` may still have opened its PR and had it reviewed, gated, and merged; check the PR and the workspaces instead of waiting silently. Treat the coordinator ledger as a dispatch log, not the only evidence store.
-
-**Why:** Gate records and review reports are written into per-worker workspaces, which another coordinator session may not hold. Declaring a change unreviewed from ledger silence produces a false record, a false lesson, and duplicate retro work, even when the change was reviewed and gated before merge.
-
-**Evidence:** On 2026-12-10 PR #82 (head `e61d50e`) was merged as `7ce1b25` at 02:23:54Z while its implementation worker had not yet reported `worker_done` (it reported at 06:24Z). The audit ledger recorded the merge as having no independent review and no `verify.mjs` record, and a retro gate and retro review were run at 06:29-06:38Z. A later search of the other workspaces found a canonical gate record at `e61d50e` (`ok:true`, `dirty:false`, 10/10, finished 02:10:09Z) and an independent APPROVE review written at 02:23:01Z, 53 seconds before the merge. The ledger claim was corrected; the pre-merge review and gate are the evidence of record and the retro work was duplicate.
-
 ## A failed gate can be the environment, not the change
 
 **Rule:** When a gate step fails with a tool-level error (rustc/LLVM IO, linker, out-of-memory) or several unrelated workers fail at once, diagnose the host before the code: check free disk, memory, and leftover processes. Do not keep a gate record produced under such a failure as evidence against the change, and do not report the change as failing.
@@ -425,19 +417,3 @@ A reviewed patch can also fail the same comparison when `main` advanced in a fil
 **Why:** A manifest can declare a new major while the tool that consumes the package still resolves the old one from another location. The bump then lands unexercised and becomes a latent break on the next lockfile re-resolution.
 
 **Evidence:** On 2026-12-11 PR #156 bumped `typescript` from 5.9.3 to 7.0.2. CI passed `npm run typecheck` and `npm run build`, but `vue-tsc` resolves `typescript` from `node_modules/vue-tsc`'s path, which is the root `node_modules/typescript` still at 5.9.3, kept there as a peer. TypeScript 7 ships no compiler API, so the real compiler could not have run and the green check proved nothing about TypeScript 7; the bump was held.
-
-## Gate the test merge when main advanced after the PR's CI run
-
-**Rule:** When `main` has moved since the PR head's last CI run, run the canonical gate on a clean local test merge of the reviewed head with current `main` (and prove the pushed merge commit's tree equals that gated tree), not only on the isolated head. The head's green CI compiled the head against the `main` of that moment.
-
-**Why:** A green head run cannot show that the head still compiles and passes together with code merged afterwards. The interaction is invisible until the merged tree is built.
-
-**Evidence:** On 2026-12-11, PR #155 bumped `rusqlite` from 0.37 to 0.43, and its CI ran before S-4 (PR #158) rewrote the migration transaction in `crates/heron-store/src/db.rs`. Gating the test merge of #155's head with post-S-4 `main` (record `verify-69218040faf6-2026-12-10T22-23-54-416Z.json`, tree `fd80b9375efa`) was the only run that compiled the new `db.rs` against rusqlite 0.43 before landing.
-
-## Give workers the gate tooling path in the spec
-
-**Rule:** The canonical gate script is untracked local tooling. A fresh Orca worktree does not contain it, so every spec that requires the gate must say where it lives and that the worker copies `maintainer/` into its worktree without committing it.
-
-**Why:** Without the line, a worker either skips the gate or improvises; both produce a completion report that cannot be checked against the canonical record.
-
-**Evidence:** On 2026-12-11 the new workspaces `fix-index-a-tree-bounds` and `fix-index-b-frontend-cost` were created from the primary checkout at `0fa576a` with no `maintainer/` directory; the specs now carry the copy instruction.

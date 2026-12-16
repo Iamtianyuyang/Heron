@@ -469,7 +469,7 @@ onBeforeUnmount(() => {
 .overview-header h2 {
   margin: 0;
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--type-meta);
   font-weight: 600;
   letter-spacing: 0.02em;
 }
@@ -477,7 +477,7 @@ onBeforeUnmount(() => {
 .overview-totals {
   margin: 4px 0 0;
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--type-meta);
 }
 
 .overview-close {
@@ -489,7 +489,7 @@ onBeforeUnmount(() => {
   background: none;
   color: var(--muted);
   cursor: pointer;
-  font-size: 16px;
+  font-size: var(--type-prose);
   line-height: 1;
 }
 
@@ -513,7 +513,7 @@ onBeforeUnmount(() => {
   background: none;
   color: var(--muted);
   cursor: pointer;
-  font-size: 12px;
+  font-size: var(--type-meta);
 }
 
 .overview-tab.is-active {
@@ -538,14 +538,14 @@ onBeforeUnmount(() => {
 .overview-empty {
   margin: 20px 8px;
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--type-meta);
   text-align: center;
 }
 
 .overview-code-summary {
   margin: 2px 6px 8px;
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--type-meta);
 }
 
 .overview-doc + .overview-doc {
@@ -576,7 +576,7 @@ onBeforeUnmount(() => {
   flex: 1;
   overflow: hidden;
   color: inherit;
-  font-size: 13px;
+  font-size: var(--type-ui);
   font-weight: 600;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -585,14 +585,14 @@ onBeforeUnmount(() => {
 .overview-doc-count {
   flex: none;
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--type-meta);
 }
 
 .overview-doc-empty {
   margin: 0;
   padding: 0 6px 8px 22px;
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--type-meta);
 }
 
 .overview-regions {
@@ -638,7 +638,7 @@ onBeforeUnmount(() => {
   background: var(--canvas);
   color: var(--muted);
   cursor: pointer;
-  font-size: 11px;
+  font-size: var(--type-meta);
 }
 
 .overview-review-action:hover,
@@ -654,7 +654,7 @@ onBeforeUnmount(() => {
 .overview-review-text {
   flex: 1;
   overflow: hidden;
-  font-size: 12px;
+  font-size: var(--type-meta);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -662,13 +662,13 @@ onBeforeUnmount(() => {
 .overview-review-meta {
   flex: none;
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--type-meta);
 }
 
 .overview-region-label {
   flex: 1;
   overflow: hidden;
-  font-size: 12px;
+  font-size: var(--type-meta);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -676,7 +676,7 @@ onBeforeUnmount(() => {
 .overview-region-count {
   flex: none;
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--type-meta);
 }
 
 .overview-region-count.is-unbound {
@@ -692,7 +692,7 @@ onBeforeUnmount(() => {
 }
 
 .overview-code-row .overview-doc-path {
-  font-size: 12px;
+  font-size: var(--type-meta);
   font-weight: 500;
 }
 
@@ -700,6 +700,6 @@ onBeforeUnmount(() => {
   padding: 8px 16px 10px;
   border-top: 1px solid var(--line);
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--type-meta);
 }
 </style>

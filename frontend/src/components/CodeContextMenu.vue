@@ -391,20 +391,20 @@ function handoff() {
 }
 header, footer { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 header { flex: none; }
-header button { border: 0; background: transparent; color: var(--muted); font-size: 20px; }
+header button { border: 0; background: transparent; color: var(--muted); font-size: var(--type-heading); }
 .source-context-body { overflow: auto; }
-.candidate-scope, .candidate-empty, .source-link-editor .source-context-body > p { color: var(--muted); font-size: 12px; line-height: 1.6; }
-.theory-candidate { display: grid; gap: 6px; padding: 10px 0; border-top: 1px solid var(--line); font-size: 12px; }
+.candidate-scope, .candidate-empty, .source-link-editor .source-context-body > p { color: var(--muted); font-size: var(--type-meta); line-height: 1.6; }
+.theory-candidate { display: grid; gap: 6px; padding: 10px 0; border-top: 1px solid var(--line); font-size: var(--type-meta); }
 .theory-candidate-open { padding: 0; text-align: left; color: var(--accent); font-weight: 600; }
 .theory-candidate blockquote { margin: 0; color: var(--muted); line-height: 1.6; overflow-wrap: anywhere; }
 .theory-candidate-link { justify-self: start; }
 .manual-region-link { display: grid; gap: 8px; padding-top: 12px; border-top: 1px solid var(--line); }
-.manual-region-link label { display: grid; gap: 5px; color: var(--muted); font-size: 12px; }
+.manual-region-link label { display: grid; gap: 5px; color: var(--muted); font-size: var(--type-meta); }
 .manual-region-link select { min-width: 0; padding: 6px; border: 1px solid var(--line-strong); border-radius: 5px; background: var(--canvas); color: var(--body); }
 .manual-region-link button { justify-self: start; }
 .source-link-editor .source-context-body { display: grid; gap: 12px; }
-.source-link-editor label { display: grid; gap: 6px; color: var(--muted); font-size: 12px; }
+.source-link-editor label { display: grid; gap: 6px; color: var(--muted); font-size: var(--type-meta); }
 .source-link-editor select, .source-link-editor textarea { padding: 6px 8px; border: 1px solid var(--line-strong); border-radius: 5px; background: var(--canvas); color: var(--body); }
-.source-context-notice { position: absolute; right: 16px; bottom: 12px; z-index: 60; margin: 0; padding: 8px 10px; border: 1px solid var(--line); border-radius: 5px; background: var(--canvas); color: var(--body); font-size: 12px; }
+.source-context-notice { position: absolute; right: 16px; bottom: 12px; z-index: 60; margin: 0; padding: 8px 10px; border: 1px solid var(--line); border-radius: 5px; background: var(--canvas); color: var(--body); font-size: var(--type-meta); }
 .source-context-notice.is-inline { position: static; flex: none; max-height: 90px; overflow: auto; border-color: var(--line-strong); }
 </style>

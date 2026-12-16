@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { candidateTerms, suggestCodeCandidates, type CandidateFile } from "../candidates";
+import {
+  memoryCandidates,
+  mergeCodeCandidates,
+  suggestCodeCandidates,
+  type CandidateFile,
+} from "../candidates";
+import type { CodeLocation } from "../../../lib/types";
 import { parsePythonModule } from "../python";
 
 const diffusers = parsePythonModule(
@@ -34,27 +40,6 @@ const files: CandidateFile[] = [
   { path: "code/diffusion.py", module: diffusers },
   { path: "code/sampler.py", module: sampler },
 ];
-
-describe("candidateTerms", () => {
-  it("splits identifiers and drops stopwords and short words", () => {
-    expect(candidateTerms("The noiseSchedule is over x0")).toEqual([
-      "noise",
-      "schedule",
-    ]);
-  });
-
-  it("skips CJK-only text", () => {
-    expect(candidateTerms("前向过程加入高斯噪声")).toEqual([]);
-  });
-
-  it("folds simple plurals", () => {
-    expect(candidateTerms("positional encodings and steps")).toEqual([
-      "positional",
-      "encoding",
-      "step",
-    ]);
-  });
-});
 
 describe("suggestCodeCandidates", () => {
   it("ranks the function whose name matches the selection first", () => {
@@ -146,5 +131,71 @@ describe("suggestCodeCandidates", () => {
     expect(top).toHaveLength(1);
     const pair = suggestCodeCandidates(selection, files, 2);
     expect(pair[0].score).toBeGreaterThanOrEqual(pair[1].score);
+  });
+});
+
+describe("codebase-memory-mcp candidates", () => {
+  it("normalizes external locations and keeps them before local fallbacks", () => {
+    const locations: CodeLocation[] = [
+      {
+        path: "code/mha.py",
+        startLine: 83,
+        endLine: 130,
+        symbol: "forward",
+        kind: "method",
+        reason: "codebase-memory-mcp · 图检索 · Method",
+        score: 99,
+      },
+      {
+        path: "",
+        startLine: 1,
+        endLine: 1,
+        symbol: "bad",
+        kind: "function",
+        reason: "",
+        score: 1,
+      },
+    ];
+    const remote = memoryCandidates(locations);
+    expect(remote).toEqual([
+      {
+        path: "code/mha.py",
+        start: 83,
+        end: 130,
+        symbol: "forward",
+        score: 99,
+        isMethod: true,
+        reason: "codebase-memory-mcp · 图检索 · Method",
+      },
+    ]);
+    const local = suggestCodeCandidates("noise schedule", files, 5);
+    const merged = mergeCodeCandidates(remote, local, 5);
+    expect(merged[0].path).toBe("code/mha.py");
+    expect(merged.length).toBeLessThanOrEqual(5);
+    expect(merged.slice(1).every((item) => item.path !== "code/mha.py")).toBe(true);
+  });
+
+  it("deduplicates overlapping ranges and respects the limit", () => {
+    const remote = memoryCandidates([
+      {
+        path: "code/diffusion.py",
+        startLine: 3,
+        endLine: 6,
+        symbol: "noise_schedule",
+        kind: "function",
+        reason: "codebase-memory-mcp",
+        score: 10,
+      },
+    ]);
+    const local = suggestCodeCandidates("noise schedule", files, 5);
+    const merged = mergeCodeCandidates(remote, local, 5);
+    expect(
+      merged.filter(
+        (candidate) =>
+          candidate.path === "code/diffusion.py" &&
+          candidate.symbol === "noise_schedule",
+      ),
+    ).toHaveLength(1);
+    expect(mergeCodeCandidates(remote, local, 1)).toHaveLength(1);
   });
 });

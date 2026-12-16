@@ -229,7 +229,7 @@ function interfaceCount(count: number): string {
   flex: 1;
   overflow: hidden;
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--type-meta);
   white-space: nowrap;
   text-overflow: ellipsis;
 }
@@ -237,7 +237,7 @@ function interfaceCount(count: number): string {
 .algorithm-count {
   flex: none;
   color: var(--faint);
-  font: 10px var(--mono);
+  font: var(--type-meta) var(--mono);
 }
 
 .algorithm-refresh {
@@ -274,7 +274,7 @@ function interfaceCount(count: number): string {
   outline: none;
   background: var(--canvas);
   color: var(--ink);
-  font-size: 11.5px;
+  font-size: var(--type-meta);
 }
 
 .algorithm-filter input:focus {
@@ -299,7 +299,7 @@ function interfaceCount(count: number): string {
   gap: 7px;
   padding: 18px 10px;
   color: var(--muted);
-  font-size: 11.5px;
+  font-size: var(--type-meta);
   line-height: 1.55;
 }
 
@@ -328,12 +328,12 @@ function interfaceCount(count: number): string {
 
 .algorithm-title {
   color: var(--ink);
-  font-size: 12px;
+  font-size: var(--type-meta);
   font-weight: 600;
 }
 
 .algorithm-copy code {
-  font: 10.5px var(--mono);
+  font: var(--type-meta) var(--mono);
 }
 
 .algo-row {
@@ -382,7 +382,7 @@ function interfaceCount(count: number): string {
 .algo-name {
   overflow: hidden;
   color: var(--ink);
-  font: 11.5px var(--mono);
+  font: var(--type-meta) var(--mono);
   white-space: nowrap;
   text-overflow: ellipsis;
 }
@@ -396,7 +396,7 @@ function interfaceCount(count: number): string {
   display: flex;
   gap: 6px;
   color: var(--faint);
-  font-size: 9.5px;
+  font-size: var(--type-meta);
 }
 
 .algo-state {
@@ -411,7 +411,7 @@ function interfaceCount(count: number): string {
   padding: 6px 10px;
   border-top: 1px solid var(--line);
   color: var(--faint);
-  font-size: 9.5px;
+  font-size: var(--type-meta);
   line-height: 1.5;
 }
 </style>

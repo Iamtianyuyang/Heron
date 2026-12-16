@@ -19,7 +19,11 @@ async function measure(page) {
     const code = document.querySelector("#unified-code-pane");
     const paths = [...document.querySelectorAll(".unified-connectors path")].map((path) => {
       const numbers = (path.getAttribute("d") ?? "").match(/-?\d+(?:\.\d+)?/g)?.map(Number) ?? [];
+      const target=[...document.querySelectorAll(".region-frame.is-code")].find(el=>el.dataset.linkId===path.dataset.linkId);
+      const origin=target && [...document.querySelectorAll(".region-frame.is-theory")].find(el=>el.dataset.regionId===target.dataset.regionId);
       return {
+        origin:origin ? box(origin) : null,
+        target:target ? box(target) : null,
         d: path.getAttribute("d"),
         first: [numbers[0], numbers[1]],
         last: [numbers[numbers.length - 2], numbers[numbers.length - 1]],
@@ -46,7 +50,14 @@ function assertPathsInsideRail(state, label) {
   const codeEdge = state.code.left - state.panes.left;
   for (const path of state.paths) {
     assert.ok(path.first[0] <= theoryEdge, `${label}: ${path.d} starts right of the theory edge`);
-    assert.ok(path.first[0] >= theoryEdge - 24, `${label}: ${path.d} starts outside the theory gutter`);
+    // The reading column has a max width. On wide screens the endpoint
+    // belongs on the block edge, even when the column has wider margins.
+    if (path.origin && path.target) {
+      for (const [pt,frame,edge] of [[path.first,path.origin,"right"],[path.last,path.target,"left"]]) {
+        assert.ok(Math.abs(pt[0]+state.panes.left-frame[edge])<=1,label+" misses the "+edge+" block edge");
+        assert.ok(pt[1]+state.panes.top>=frame.top-1 && pt[1]+state.panes.top<=frame.bottom+1,label+" misses the block vertically");
+      }
+    } else assert.ok(path.first[0]>=theoryEdge-24,label+" unframed line must start inside the gutter");
     const middle = path.d.match(/C ([\d.]+) [\d.]+ ([\d.]+)/);
     assert.ok(middle, `${label}: ${path.d} has no bezier control points`);
     for (const control of [Number(middle[1]), Number(middle[2])]) {
@@ -132,6 +143,12 @@ export default async function run({ page, setViewport, shot, sleep }) {
   await setViewport(1280, 800);
   await sleep(500);
 
+  page.setDefaultTimeout(7000);
+  const reading = await page.locator(".reading-desk").isVisible();
+  const chooseTool = async name => {
+    await page.locator('#unified-theory-pane [title="更多文档操作"]').click();
+    await page.getByRole("menuitem",{name, exact:true}).click();
+  };
   const agent = page.locator(".agent-panel");
   const toggleAgent = page.getByRole("button", { name: "显示或隐藏 Coding Agent" });
   if (await agent.isVisible()) {
@@ -147,6 +164,7 @@ export default async function run({ page, setViewport, shot, sleep }) {
   if (await expandCode.count()) await expandCode.click();
   if (await expandTheory.count()) await expandTheory.click();
 
+  if (reading) await page.getByRole("button",{name:"全部文件",exact:true}).click();
   const codeRow = page.locator('.explorer-row[data-path="code/ddpm.py"]');
   if (!(await codeRow.count())) {
     await page.locator('.explorer-row[data-path="code"]').click();
@@ -160,6 +178,7 @@ export default async function run({ page, setViewport, shot, sleep }) {
   const sourcePath = await page.locator("#unified-code-pane .source-path-text").innerText();
   assert.match(sourcePath, /ddpm\.py/, `selected code file is ${sourcePath}`);
 
+  if (reading) await page.getByRole("button",{name:"对照目录",exact:true}).click();
   const associationCount = await countAssociationLinks(page);
   const sequentialLinks = associationCount <= 2;
   if (sequentialLinks) {
@@ -180,7 +199,11 @@ export default async function run({ page, setViewport, shot, sleep }) {
   const initial = await measure(page);
   measurements.initial = initial;
   assertPathsInsideRail(initial, "1280x800");
-  assert.ok(await page.locator(".unified-hint").isVisible(), "first-use hint must be visible on first visit");
+  if (reading) {
+    assert.equal(await page.locator(".unified-hint").count(),0,"the desk keeps help on demand");
+    await chooseTool("分栏使用提示");
+  }
+  await page.locator(".unified-hint").waitFor();
   await shot(`${shots}/issue4-first-use-1280.png`);
   await page.getByRole("button", { name: "关闭分栏使用提示" }).click();
   await sleep(250);
@@ -238,13 +261,14 @@ export default async function run({ page, setViewport, shot, sleep }) {
   assert.equal(await page.locator("#unified-theory-pane").isVisible(), false, "drag to the edge collapses theory");
   assert.equal(await page.locator(".unified-connectors").count(), 0, "collapsed pane hides connectors");
   await shot(`${shots}/issue4-collapsed-theory-1440.png`);
-  await page.getByRole("button", { name: "在分栏工具栏展开理论窗格" }).click();
+  await page.getByRole("button", { name: reading?"展开理论窗格":"在分栏工具栏展开理论窗格", exact:true }).click();
   await sleep(500);
   await revealAssociation(page, sleep, 0);
   await waitForPaths(page, 1);
   assertPathsInsideRail(await measure(page), "after toolbar restore");
 
-  await page.getByRole("button", { name: "收起代码窗格" }).click();
+  if (reading) await chooseTool("收起代码");
+  else await page.getByRole("button", { name: "收起代码窗格" }).click();
   await sleep(400);
   assert.equal(await page.locator("#unified-code-pane").isVisible(), false, "toolbar collapses code");
   assert.equal(await page.locator(".unified-connectors").count(), 0, "collapsed code hides connectors");
@@ -261,6 +285,8 @@ export default async function run({ page, setViewport, shot, sleep }) {
   assert.ok(offscreen.hints.length > 0, "offscreen endpoint shows an edge hint");
   await shot(`${shots}/issue4-code-offscreen-1440.png`);
   await page.locator(".unified-edge-hint").first().click();
+  const option = page.locator(".unified-hint-picker .unified-hint-target").first();
+  if(await option.isVisible()) await option.click();
   await sleep(700);
   assertPathsInsideRail(await measure(page), "after code edge hint");
   await shot(`${shots}/issue4-code-hint-restored-1440.png`);
@@ -292,6 +318,27 @@ export default async function run({ page, setViewport, shot, sleep }) {
   await setViewport(1440, 900);
   await reader.evaluate(element => { element.scrollTop = 0; });
   await sleep(400);
+  if (reading) {
+    // The current desk opens agent review on demand. Exercise resizing by
+    // collapsing/reopening the navigation, also at a fractional divider.
+    for (const [i,width] of [1440,1280].entries()) {
+      await setViewport(width,i?800:900);
+      await page.keyboard.press("Control+b");
+      await sleep(500);
+      assert.equal(await page.locator(".reading-index").isVisible(),!!i);
+      await revealAssociation(page,sleep,0);
+      await waitForPaths(page,1);
+      const state = await measure(page);
+      assert.ok(state.theory.width>=392&&state.code.width>=480,"no crushed controls after sidebar toggle");
+      assert.equal(state.rail,24);
+      assert.equal(state.switchVisible,false);
+      assertPathsInsideRail(state,"after sidebar toggle "+width);
+      measurements["sidebar-"+width]=state;
+      await shot(shots+"/issue4-sidebar-"+width+".png");
+    }
+    writeFileSync(shots+"/connectors.json",JSON.stringify(measurements,null,2));
+    return;
+  }
   const nav = page.locator(".explorer-panel");
   const navBox = await nav.boundingBox();
   await page.mouse.move(navBox.x + navBox.width, 300);

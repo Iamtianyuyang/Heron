@@ -1,5 +1,9 @@
 # Theory and code binding
 
+The reading desk keeps a per-project follow mode and persistent lock. Locking pauses automatic scrolling in both directions while explicit navigation remains available. Opening a project can restore the last viewport, offer the pinned passage in addition, or try to return directly to the pinned passage on the current document. The project setting is under research history. Automatic return waits for the reader's anchors and uses the same saved-version checks as the explicit action.
+
+The [research desk](../research-desk.md) supports registry schemas 3 and 4, the guarded registry save channel and undo history for attachment, many-to-many pairing and explicit note appends. A library import waits for a matching ready panel only before the first dispatch is claimed. A rejected write is never retried automatically. Revision snapshots, goals, reading preferences, definitions and document metadata have separate owners.
+
 > Status: schema, project storage, quote resolution, manual region/link creation,
 > region strip, code-chip navigation, manual review of stale associations,
 > whole-formula highlighting, text-PDF reading with selection anchors, the
@@ -116,6 +120,14 @@ validation instead of being repaired.
 - Code line geometry for connectors: `getLineAnchor` in [`SourceEditor.vue`](../../frontend/src/components/SourceEditor.vue), forwarded by [`SourcePanel.vue`](../../frontend/src/panels/SourcePanel.vue).
 - Regression tests: [`connectorGeometry.spec.ts`](../../frontend/src/lib/__tests__/connectorGeometry.spec.ts), [`UnifiedWorkspace.connectors.spec.ts`](../../frontend/src/components/__tests__/UnifiedWorkspace.connectors.spec.ts), and the real-window [`issue4-connectors.mjs`](../../tests/e2e/issue4-connectors.mjs).
 
+## Links contract example
+
+Follow an existing association through [`TheoryPanel.vue`](../../frontend/src/panels/TheoryPanel.vue). The `定位关联代码` action calls `openRegistryLink`. It resolves a moved snippet against the current source, refuses a stale target and discards a read that finishes after a project switch. Reuse this action for another way of navigating to the same link. Navigation does not write the registry.
+
+For an edit, trace `linkCandidate` or `adoptProposal` to `persistFile`. The user confirms the candidate. The panel passes the captured project root and the hash of the base view, using `null` for an absent file. A partial read blocks saving. [`tauriBridge.ts`](../../frontend/src/lib/tauriBridge.ts) converts the view to the wire format, including `startColumn` → `start_column`. `save_links` verifies the displayed root against the open project and writes with the backend's canonical root. The file adapter checks the hash and existing records, validates the new file and atomically replaces it. Only a current successful response updates the view and undo history. On conflict, reload before reapplying the change.
+
+The [shared example](../../frontend/src/lib/__tests__/fixtures/theory-links.contract.json) covers an empty registry, a confirmed region with a column range and linked evidence, and a stale write. [`theoryLinks.contract.spec.ts`](../../frontend/src/lib/__tests__/theoryLinks.contract.spec.ts) executes the generated calls with only the window transport replaced. `theory_links_wire_contract` in [`commands/mod.rs`](../../src-tauri/src/commands/mod.rs) reads and writes a temporary project. [`import-links.mjs`](../../tests/e2e/import-links.mjs) checks the registered commands in a real desktop instance. [`TheoryPanel.races.spec.ts`](../../frontend/src/panels/__tests__/TheoryPanel.races.spec.ts) covers late responses and project switches.
+
 ## Baselines
 
 Three hand-annotated pairs measure how far local retrieval goes against real
@@ -152,6 +164,25 @@ region dispatches `heron-focus-region` with its document path and id; the theory
 panel switches documents when needed, waits for the document and registry, then
 selects the region and scrolls to its quote. Region rows show the label, the
 document path, and a 区域 tag.
+
+## Drawing and resizing the reading desk
+
+The divider tracks the pointer in screen coordinates. Keep its proposed width
+separate from the persisted ratio. The editor rewraps when the pointer rests
+or the user releases it. A cancelled preview keeps the original preference.
+
+PDF.js text positions use page units. Zoom scales the existing text surface
+with the page. Citation rectangles use sheet percentages. During reflow the
+viewer retains the text nodes and renders a replacement bitmap off the page.
+Swap a completed bitmap only if its page still owns that render. Cancellation
+or a failed refresh leaves an existing readable bitmap intact. The visibility
+observer releases rasters when a page leaves the preload window.
+
+For each layout pass, measure each PDF sheet once for its marked fragments.
+Reuse the page-relative offsets while the sheet size, text node and parent
+stay the same. Markdown must be remeasured as its lines can reflow. A new
+paper geometry updates connectors and note positions without emitting a
+new document load. See [desktop regression scenarios](../../tests/e2e/README.md).
 
 ## Cross-pane following
 Both panes follow each other, with the active mode choosing the master:
@@ -238,6 +269,12 @@ points stay inside the rail. One path is drawn per link, so a region linked to
 several code ranges gets several paths, and a link to another file becomes one
 aggregated file hint instead of a fake line.
 
+The divider paints underneath the curves. The rail shares the pane stacking
+context so transparent wire hit paths can sit above the visible SVG without
+masking its strokes. Keep the divider and the wire targets independently
+operable. [The continuity check](../../tests/e2e/block-continuity.mjs)
+compares WebView pixels with and without the path layer across the split.
+
 A line renders only when both endpoints are inside their scroll viewports.
 Otherwise a round edge hint sits at the top or bottom of the rail, with an
 up/down chevron and the region tone; its title and accessible name name the
@@ -261,37 +298,129 @@ owners without pointer movement and ends when the mark leaves the theory pane;
 frame handles and tabs are overlay controls, so entering one keeps the pair
 hovered until the pointer reaches the rail or the other pane.
 
+## Reading desk, source edits and cards
+
+`ReadingDesk.vue` hosts the file tree and the two readers. The application
+does not mount the experiment, module or agent views. Their project files remain
+on disk. SourcePanel enables the Monaco editor for supported project text and
+uses `useSourceDrafts` for per-file drafts. Drafts include the edit base and
+unsaved text in local WebView storage, scoped by project root and path. Saving
+uses the desktop writer's expected-content check. An external change leaves
+the draft available and the disk untouched. Reverting requires a second click.
+Project metadata and the link registry remain read-only in this editor.
+
+`贴卡片` uses a schema 3 region with a title, summary and quote anchors.
+CardPins tracks visible quote marks and digest-matched page rectangles.
+It places summaries and connection notes in whitespace measured from the
+page raster. A connection note edits its own link. [Block actions](../../frontend/src/components/BlockActions.vue)
+pass the current link and the identifiers of its alternatives to TheoryPanel.
+The comparison bar, selected wire and page text also open the editor directly.
+[Moving a margin note](../../frontend/src/composables/useMarginMove.ts)
+captures the pointer on the pressed control. A click still edits. The drop
+uses [the placement helper](../../frontend/src/lib/notePlacement.ts)
+with the same cached page ink, links and occupied rectangles as automatic
+placement. Page fractions and Markdown offsets live in the existing
+project/document layout preference. A region ID and a link note ID have
+separate positions. Only explicit moves or resets change these preferences.
+Keep the preferred position when the note temporarily falls back below a
+narrow page. [The desktop test](../../tests/e2e/block-note-move.mjs)
+checks that moving a note leaves the paper, registry and source unchanged.
+Compute the compact height from a single 18px title, 3px gap, 6px total
+padding and 18px per visible line. A saved position uses the same fit test
+as the live preview, including a two-line fallback at that exact position.
+The restart fixture also checks the page-relative location after reopening.
+[Margin persistence](../../frontend/src/lib/marginPersistence.ts) mirrors
+position changes and explicit resets in the local study store. Only read a
+newer revision for the same project and paper. Ignore a late load after
+navigation or another user move. The stored list has no note text.
+
+The [MCP interface](../mcp.md) exposes the saved note text and the original
+PDF anchor. Its reverse lookup and the desktop draft reviewer share
+[column verification](../../frontend/src/lib/linkColumns.ts). A reviewed
+parameter change must preserve its surrounding text. The
+[desktop and stdio test](../../tests/e2e/mcp-block-notes.mjs) reads a saved
+parameter note and then verifies its removal through desktop undo in the same session.
+
+[Note placement](../../frontend/src/composables/useNoteSurface.ts) captures the
+trigger before the toolbar unmounts and keeps the editor within the window.
+The draft retains the original registry hash, locks the destination after a
+change, and uses the same guarded save and undo as other edits. Scans can use rectangles
+without a text layer. PdfReader remembers the first visible page
+and its relative offset per project and document. Explicit region jumps run
+after text extraction and take precedence over the saved position.
+
+`我的卡片` lists user regions and existing regions with notes. It creates
+a new Markdown file in `theory/` in selection order. The file contains note
+text, anchor excerpts and links back to the source passage and saved code lines.
+An existing file is never replaced during creation. `编辑文档` opens the
+Markdown source in the editor. Saving refreshes the preview.
+
 ## Region frames
 
 The `区域框` toolbar toggle draws frames around the current theory regions and
-their linked code ranges. Frames are view state, not registry data: enabling the
-toggle, resizing, or resetting a frame never rewrites `theory/links.yaml`, whose
-schema stays 3, so older registries need no migration. A frame uses a 7% fill of
-its region tone, a one-pixel border at 35% of the tone, and a 10px radius.
-Frames reserve an 18px top band for a label inside the top-left corner: the
-region or file name at 11.5px in the pair's tone, followed on code frames by a
-mono `L105–L123` in secondary gray. There is no white pill and no dot, and the
-label never covers a code line, a paragraph, or a scrollbar. When another
-frame's content already occupies the band, the name stays quiet until the pair
-is hovered or focused, so two names never stack on the same line. Four corner
-handles appear on hover. Hovering a frame, a
-handle, a tab, or the region's text mark activates the whole pair: the theory and
-code frames plus the shared connector strengthen together (the fill deepens to
-9% and the border reaches 80%), which keeps several pairs
-distinguishable by the same tone language. The overlay ignores pointer
-events except on its tabs and handles, and connector lines are drawn above the
-tint but below the frame controls so text and code stay readable.
+their linked code ranges. Visibility and frame padding are local preferences.
+A block uses a light wash with a thin border. Its linked code shares the tone.
+The active connection gains a stronger curve and endpoints. Exact variable
+matches use [matching numbers](../../frontend/src/lib/parameterPairs.ts)
+with underlines. [Badge layout](../../frontend/src/lib/badgeLayout.ts) checks
+local gaps near each occurrence before using the clear gutter lane. Use the exact occurrence to recover the missing side on activation. Parent block curves stay in place. The reading
+index exposes the active reader's headings, PDF bookmarks and page count.
+Jumping via the index changes the page independently of the selected pair.
+The PDF canvas targets at least 2× the CSS extent, limited to 8,388,608 pixels
+and a 16,384 px edge. Release rasters outside the 600 px preload margin. Keep
+search, links and text selection on the original page coordinate system.
 
-Dragging a corner handle resizes with pointer capture; arrow keys nudge the
-focused side by 4px, and a double-click restores the default padding. Padding is
-stored per project under the `heron.region-frames:<root>` local-storage key and
-restored after a reload or restart. Frames derive from the union of the region's
-DOM fragments and, on the code side, from Monaco's scrolled line geometry, so
-they follow scrolling, wrapping, and splitter changes. A clipped frame keeps its
-handles reachable at the pane edge. Links whose snippet no longer resolves stay
-reviewable as a dashed theory outline without a code frame or connector, matching
-the stale-link rules above; muted links and formats that cannot be measured draw
-no frame. Collapsing a pane hides its frames until the pane returns.
+`PairNavigator` shows names and resolved ranges above the panes. It searches
+unmuted region links by multiple terms across paths, labels, roles, notes and
+symbols. It lists 50 matches at a time without scanning other source files.
+Clicking a marked passage with several targets scopes the list to those targets.
+A choice rechecks the snippet. Unique moved snippets jump to their new line.
+Missing, unreadable or stale targets leave the current source in place. A code
+frame's edge button returns to the passage. On short frames its central hit
+area takes precedence over the inner ends of the left resize handles so a
+single line supports both navigation and dragging. Explicit choices take precedence
+over scroll events while their source is being read and while the reader
+scrolls to the chosen passage. Wheel, pointer or keyboard input in the
+reader hands control back to the user immediately.
+
+Hover reveals the corners in reading mode. Selecting a block in **框选**
+keeps its grips available. Drag a square to resize or use a mid-edge grip
+to constrain the change to one axis. Round ports connect whole blocks.
+Small glyphs have a transparent center and a draggable underline.
+[BlockGesture](../../frontend/src/components/BlockGesture.vue) draws a live
+preview on a temporary Konva layer with pointer handling left to the panes.
+The [drawing surface](../../frontend/src/lib/gestureCanvas.ts) grows in
+128px increments for a box. Pure translations reuse its bitmap. When a wire
+stays over the same target, reuse the path and still check the final pointer
+position on release. The [route planner](../../frontend/src/lib/dragRoutes.ts)
+indexes related PDF children and shared endpoints once per gesture.
+[Hit testing](../../frontend/src/lib/wireHit.ts) chooses the nearest stroke
+in overlapping hit areas, in either reading or connection mode. Use the same
+wire validation for preview and release. See [the movement checks](../../tests/e2e/block-fluidity.mjs)
+and [the close-curve test](../../tests/e2e/wire-proximity.mjs).
+
+[The block editor](../../frontend/src/composables/useBlockEditor.ts) saves
+a changed anchor once on release. A single-page PDF quote gains page
+coordinates on first resize or move. Moving a PDF parent updates the child
+anchors and every linked quotation in one replacement. Guided symbol binding
+defers both the child and its link until the code selection succeeds.
+Disconnecting an annotated link requires explicit confirmation and transfers
+notes and evidence to the underlying region before preserving both endpoints.
+Code grips change line or column bounds.
+A Markdown top or bottom grip adjusts the quotation. Escape discards the
+preview. Undo restores the previous registry including the original anchors.
+Partly clipped selections require scrolling into view before editing.
+
+For local padding, use a Markdown corner or focus a port and press an arrow.
+Shift with an arrow reduces padding. Home resets it. The
+`heron.region-frames:<root>` local-storage entry stores these preferences
+separately from the registry. `heron.code-crops:<root>` stores multiline
+horizontal extents in editor font units by source anchor, shared between
+standalone and connected blocks. The registry retains the continuous source
+range, including selection columns. Frames follow PDF page geometry, Markdown
+fragments and Monaco line measurements through scrolling, wrapping and
+splitter changes. An unresolved link keeps its paper mark without a code
+frame or curve. Muted links stay hidden.
 
 Only the current theory document and current code file participate; muted links
 and links whose snippet no longer resolves are excluded. With both side panels
@@ -375,7 +504,7 @@ link from the theory menu freezes the code selection, project root, and registry
 generation before opening the region picker; changing any of them before
 confirmation leaves the registry untouched and reports that nothing was saved.
 
-The read-only code editor keeps Monaco's native menu for an empty selection and
+The code editor keeps Monaco's native menu for an empty selection and
 intercepts only a non-empty right-click, Shift+F10, or the ContextMenu key for
 the shared keyboard [ContextMenu](../../frontend/src/components/ContextMenu.vue).
 The code selection menu copies code alone or code with its project-relative
@@ -548,6 +677,16 @@ and overlapping terms, a row click opens that code range, and 关联 creates the
 link through the same validated save path only when the user clicks it. AI
 drafts still go through the review drawer instead.
 
+When available, **找实现** first asks the
+[codebase-memory-mcp integration](code-memory.md) for up to five ranked code
+locations (structural/BM25 graph matches plus literal `search_code` matches
+inside the configured `code_roots`, excluding tests and documentation labels)
+and shows them ahead of the local candidates; overlapping local results are
+deduplicated and the local engine fills remaining slots. If the external tool
+is missing, still indexing, or has no match, the local engine alone produces the
+same rows and notices. **全部找实现** uses the same merged source and takes the
+top candidate for each region.
+
 全部找实现 extends the same engine to every unbound region: it takes the top
 candidate per region, reports how many regions had no candidate, and lists
 `区域 ← 符号` rows. 采纳 writes one link; 全部采纳 reads every candidate file
@@ -585,6 +724,14 @@ redirect the agent. The same constraints as the parser are restated to the
 agent (project-relative paths, real line numbers, at most three candidates,
 JSON block only).
 
+`问 AI` and **AI 全部找实现** also fetch up to four locations from
+[codebase-memory-mcp](code-memory.md) and pass them as optional `locations`.
+The prompt renders sanitized, length-bounded lines such as
+`- "code/mha.py" L83–L130 forward（…）` under an explicit statement that the
+index is only a starting point and files and line numbers must be verified.
+Unsafe paths, control characters and excess entries are dropped; an external
+tool failure leaves the prompt unchanged.
+
 The region footer exposes 问 AI: it sends `buildAlignmentRequest` through the
 shared agent session, waits for the turn, parses the reply, and shows each
 suggestion as a row with the code span, confidence, the agent's quote, and its
@@ -601,6 +748,12 @@ matches. Its scope is explicitly the saved registry, not every unpartitioned
 Markdown/PDF passage; full-document semantic retrieval remains future work.
 
 ## PDF pipeline
+
+Explicit jumps to a PDF wait for the matching binary and its text layers.
+The reader scrolls within its own viewport, keeping the quote visible when a
+page exceeds the available height. Frames follow the selected text bounds
+instead of covering adjacent columns. Zoom and window resize preserve the
+first visible page and its proportional offset.
 
 `read_project_binary_file` returns the PDF as base64; `PdfReader.vue` decodes it
 and renders pages with pdf.js (`pdfjs-dist`). Each page draws a canvas lazily
@@ -768,7 +921,7 @@ and the target page flash.
 ## PDF zoom
 
 The PDF reader shows a zoom control at its bottom-right: -, the current
-percentage (click to reset to 100%), and +, stepping 5% within 50–300%.
+percentage (click to reset to 100%), and +, stepping 10% within 50–300%.
 Ctrl+wheel over the paper zooms in 10% steps. A zoom change rebuilds the page
 wrappers after 120ms and restores the first page under the viewport together
 with its offset, so the reading position survives. Text layers, region marks,
@@ -820,12 +973,88 @@ directory and the size cap.
 
 `theory/links.yaml` is the single registry. It is readable, diffable, and travels
 with the project. Schema 2 introduced optional `evidence` entries. Schema 3
-adds optional code selection columns. Schemas 1 and 2 load as schema 3 in
-memory. Opening a registry leaves the file intact. The next successful save
-writes schema 3, with both columns omitted from older anchors that lack them.
-Schema 1 files must not carry evidence. Builds that only support schema 1 or 2
-cannot open files saved as schema 3. Strict deserialization in those builds may
-reject the column fields before reporting an unsupported schema version.
+adds optional code selection columns. Schemas 1 and 2 load as schema 3 in memory.
+Schema 1 files must not carry evidence. Opening a registry leaves it unchanged.
+Ordinary writes keep schema 3 until a PDF rectangle or an explicit code block
+needs schema 4. A schema 4 file remains at version 4 on subsequent saves.
+Older builds cannot open the new format. On the first upgrade the desktop keeps
+the exact prior bytes in `theory/.links.pre-v4-<hash prefix>.bak`. A conflicting
+backup aborts the write. Keep the project and its backup together if older
+clients must be able to open the earlier mappings. New mappings require a
+reader that supports version 4.
+
+### Drawing schema 4
+
+- `regions[].theory.area` optionally associates a PDF region with a one-based
+  page, a lowercase SHA-256 hex digest of the original bytes and integer
+  `left`, `top`, `right`, `bottom` edges. Each axis spans 0 to 1,000,000 from
+  the top-left corner of the page. A change in zoom or layout projects these
+  coordinates into a new viewport. A different PDF digest cannot reuse them.
+  A figure without text has empty quotes. The reader never inserts made-up text.
+- The optional `code_blocks` list contains an ID, a color in 0–7 and an
+  existing `code` anchor for each independently drawn block. A link embeds
+  its anchor as before. A file path, inclusive lines, optional one-based
+  columns with exclusive end and content hash identify the same endpoint.
+  Multiple links can share it. The project index shows unpaired code blocks.
+  The MCP mapping reader omits independent code blocks from search results.
+- A link points to the paper region through `region_id`. Nesting uses
+  `parent_id` for passages and range containment for code. The reader chooses
+  the smallest enclosing block when selecting inside nested frames.
+  Removing a wire preserves its blocks. Attached evidence and notes block
+  quick detachment. **细分** projects a single-page quote into the detail
+  view only. Saving a child leaves the parent quotation intact.
+  Resizing updates the selected block's stored anchor through the same
+  guarded save and undo path. A legacy line link can own its own code
+  range. Update all references sharing the old code key in one transaction.
+- Editing a card on a drawn block writes its existing region. Keep the
+  same anchor, parent and link IDs. Rectangles with a nonempty summary get
+  a page-margin pin from the measured area and the current PDF fingerprint.
+  [Margin placement](../../frontend/src/lib/marginNotes.ts) uses a local
+  scan of the rendered page, avoids printed content and links, and reserves
+  the inner margin for wires. A note that cannot fit goes into the footer.
+  Clicking its text opens the editor directly. The overflow action opens
+  the full card. `noteLayout.ts` constrains it inside the paper pane. The
+  user's size and offset survive a temporary reduction in space. Changes in
+  dock width trigger PDF reflow. Defer reflow while building the initial
+  page list, and check the render generation after awaiting a page. Concurrent
+  layouts previously duplicated the first page and lost the table of contents.
+  Use the page with the greatest visible height for the current-page control.
+  [Resize tests](../../frontend/src/components/__tests__/PdfReader.refresh.spec.ts)
+  and [desktop tests](../../tests/e2e/block-cards.mjs) cover these transitions.
+- `useBlockEditor` stages references while navigating. Before saving direct
+  or grouped links, check the source against the on-disk content and any
+  open draft. Existing pairings are read-only in the matrix. One registry
+  save records the reviewed group and gives it one undo entry.
+- `useReadingHistory` keeps the past 80 positions in the current session.
+  A separate forward stack is discarded after a new jump. Each position
+  includes the reader offset and paper identity, a Monaco view state,
+  and the active region and link IDs. Entries are scoped to the project.
+- Changing one end of a confirmed implementation link preserves its ID.
+  Check the replacement source or the retained endpoint against disk first.
+  Refuse duplicate pairs and protect notes and evidence. A detached code
+  endpoint remains independently selectable. Edge grips use pointer deltas
+  on one axis. The other two edges retain their measured coordinates.
+- Resolve a precise identifier at whole-name boundaries. A unique horizontal
+  move returns new UTF-16 columns for the editor. Keep the stored fields intact.
+  Never rescue a duplicate literal match by normalizing Python spacing.
+  Reject a draft on creation and resizing. The workspace file object mirrors
+  the draft, so an equality check on that object alone cannot prove a save.
+- The arrow in the active pair and the selected wire open the same local
+  implementation review. The record belongs to one project root and link ID.
+  It retains intent, completion and rationale when a new source check
+  invalidates the review. Editing one implementation leaves sibling records
+  alone. Verify the source again on confirmation. See [the static check](indexing.md#reviewing-a-single-implementation).
+- Project symbol definitions are local to the project root and manuscript.
+  `symbolUsage.ts` compares only the stored anchor texts and the snippets
+  of known implementation links. It supports document, heading, subtree
+  and implementation scopes. A single-variable match alone always needs
+  confirmation. Conflicting meanings stop inheritance. Confirmation order
+  determines attribution, even when jumping to an earlier page. No inference
+  changes the mapping file, and a project switch clears the old preview.
+- See [the interaction contract](../visual-system.md#blocks-and-wires) and
+  [desktop verification](../../tests/e2e/block-connections.mjs).
+
+### Schema 3 example
 
 ```yaml
 schema: 3
@@ -981,7 +1210,7 @@ with its region label, code range, source (手动/AI/导入), a role select, a n
 input, an evidence row, and an 打开 button. 加证据 lists files under
 `experiments/`, `data/`, and `papers/` plus common artifact extensions; choosing
 one stores an evidence entry for that link, and the chip's × removes it. Clicking a png/jpg/webp chip reads the image (20 MiB cap) and opens a preview modal; Escape or the backdrop closes it. Changing the role or the note rewrites only that
-link's `role` or `note` (trimmed, at most 500 characters) through the same
+link's `role` or `note` (trimmed, at most 4,096 UTF-8 bytes in the registry) through the same
 validated save path; the association chip title shows the role label, and the
 note appears in the Markdown export.
 

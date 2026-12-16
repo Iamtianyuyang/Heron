@@ -614,7 +614,7 @@ function parameterFlag(item: AlgorithmInterface["parameters"][number]): string {
   border-radius: 4px;
   background: transparent;
   color: var(--muted);
-  font-size: 11.5px;
+  font-size: var(--type-meta);
   white-space: nowrap;
 }
 
@@ -636,7 +636,7 @@ function parameterFlag(item: AlgorithmInterface["parameters"][number]): string {
   border-radius: 4px;
   background: var(--canvas);
   color: var(--muted);
-  font-size: 11.5px;
+  font-size: var(--type-meta);
   white-space: nowrap;
 }
 
@@ -650,7 +650,7 @@ function parameterFlag(item: AlgorithmInterface["parameters"][number]): string {
   padding: 20px 2px;
   border-top: 1px solid var(--line);
   color: var(--muted);
-  font-size: 13px;
+  font-size: var(--type-ui);
   line-height: 1.7;
 }
 
@@ -664,7 +664,7 @@ function parameterFlag(item: AlgorithmInterface["parameters"][number]): string {
 
 .state-note {
   color: var(--faint);
-  font-size: 11.5px;
+  font-size: var(--type-meta);
 }
 
 .algorithms-columns {
@@ -721,7 +721,7 @@ function parameterFlag(item: AlgorithmInterface["parameters"][number]): string {
   min-width: 0;
   overflow: hidden;
   color: var(--ink);
-  font: 12.5px var(--mono);
+  font: var(--type-ui) var(--mono);
   white-space: nowrap;
   text-overflow: ellipsis;
 }
@@ -729,7 +729,7 @@ function parameterFlag(item: AlgorithmInterface["parameters"][number]): string {
 .module-item-path {
   overflow: hidden;
   color: var(--muted);
-  font: 10px var(--mono);
+  font: var(--type-meta) var(--mono);
   white-space: nowrap;
   text-overflow: ellipsis;
 }
@@ -738,7 +738,7 @@ function parameterFlag(item: AlgorithmInterface["parameters"][number]): string {
   display: -webkit-box;
   overflow: hidden;
   color: var(--body);
-  font-size: 11.5px;
+  font-size: var(--type-meta);
   line-height: 1.5;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
@@ -746,7 +746,7 @@ function parameterFlag(item: AlgorithmInterface["parameters"][number]): string {
 
 .module-item-meta {
   color: var(--faint);
-  font: 9.5px var(--mono);
+  font: var(--type-meta) var(--mono);
 }
 
 .status-chip {
@@ -756,7 +756,7 @@ function parameterFlag(item: AlgorithmInterface["parameters"][number]): string {
   border-radius: 3px;
   background: var(--shell);
   color: var(--muted);
-  font-size: 9.5px;
+  font-size: var(--type-meta);
   line-height: 1.4;
   white-space: nowrap;
 }
@@ -782,7 +782,7 @@ function parameterFlag(item: AlgorithmInterface["parameters"][number]): string {
 .list-note {
   margin: 8px 0 0;
   color: var(--faint);
-  font-size: 10px;
+  font-size: var(--type-meta);
   line-height: 1.5;
 }
 
@@ -800,7 +800,7 @@ function parameterFlag(item: AlgorithmInterface["parameters"][number]): string {
 
 .unregistered summary {
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--type-meta);
   cursor: pointer;
 }
 
@@ -818,14 +818,14 @@ function parameterFlag(item: AlgorithmInterface["parameters"][number]): string {
 .unregistered-path {
   overflow: hidden;
   color: var(--body);
-  font: 10px var(--mono);
+  font: var(--type-meta) var(--mono);
   white-space: nowrap;
   text-overflow: ellipsis;
 }
 
 .unregistered-reason {
   color: var(--faint);
-  font-size: 10px;
+  font-size: var(--type-meta);
 }
 
 .unregistered-row:hover .unregistered-path {
@@ -852,7 +852,7 @@ function parameterFlag(item: AlgorithmInterface["parameters"][number]): string {
 .detail-title h2 {
   margin: 0;
   color: var(--ink-strong);
-  font-size: 16px;
+  font-size: var(--type-prose);
   font-weight: 600;
   letter-spacing: -0.01em;
   overflow-wrap: anywhere;
@@ -861,7 +861,7 @@ function parameterFlag(item: AlgorithmInterface["parameters"][number]): string {
 .detail-path {
   margin: 4px 0 0;
   color: var(--muted);
-  font: 10px var(--mono);
+  font: var(--type-meta) var(--mono);
   overflow-wrap: anywhere;
 }
 
@@ -882,7 +882,7 @@ function parameterFlag(item: AlgorithmInterface["parameters"][number]): string {
 .detail-summary {
   margin: 7px 0 0;
   color: var(--body);
-  font-size: 12.5px;
+  font-size: var(--type-ui);
   line-height: 1.65;
 }
 
@@ -893,7 +893,7 @@ function parameterFlag(item: AlgorithmInterface["parameters"][number]): string {
   border-radius: 4px;
   background: var(--danger-soft);
   color: var(--danger);
-  font-size: 11.5px;
+  font-size: var(--type-meta);
 }
 
 .module-facts {
@@ -930,14 +930,14 @@ function parameterFlag(item: AlgorithmInterface["parameters"][number]): string {
 
 .module-facts dt {
   color: var(--faint);
-  font-size: 9.5px;
+  font-size: var(--type-meta);
   letter-spacing: 0.03em;
 }
 
 .module-facts dd {
   margin: 2px 0 0;
   color: var(--ink);
-  font-size: 11.5px;
+  font-size: var(--type-meta);
   line-height: 1.5;
   overflow-wrap: anywhere;
 }
@@ -949,7 +949,7 @@ function parameterFlag(item: AlgorithmInterface["parameters"][number]): string {
 .fact-note {
   display: block;
   color: var(--faint);
-  font-size: 9.5px;
+  font-size: var(--type-meta);
 }
 
 .gap-box {
@@ -963,7 +963,7 @@ function parameterFlag(item: AlgorithmInterface["parameters"][number]): string {
 .gap-title {
   margin: 0;
   color: var(--ink);
-  font-size: 11px;
+  font-size: var(--type-meta);
   font-weight: 600;
 }
 
@@ -971,19 +971,19 @@ function parameterFlag(item: AlgorithmInterface["parameters"][number]): string {
   margin: 4px 0 0;
   padding-left: 16px;
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--type-meta);
   line-height: 1.6;
 }
 
 .gap-help {
   margin: 5px 0 0;
   color: var(--faint);
-  font-size: 10px;
+  font-size: var(--type-meta);
   line-height: 1.6;
 }
 
 .gap-help code {
-  font: 9.5px var(--mono);
+  font: var(--type-meta) var(--mono);
   color: var(--muted);
 }
 
@@ -999,20 +999,20 @@ function parameterFlag(item: AlgorithmInterface["parameters"][number]): string {
   gap: 6px;
   margin: 0 0 4px;
   color: var(--ink);
-  font-size: 12px;
+  font-size: var(--type-meta);
   font-weight: 600;
 }
 
 .section-count {
   color: var(--faint);
-  font: 9.5px var(--mono);
+  font: var(--type-meta) var(--mono);
   font-weight: 400;
 }
 
 .section-note {
   margin: 0 0 4px;
   color: var(--faint);
-  font-size: 10.5px;
+  font-size: var(--type-meta);
 }
 
 .interface {
@@ -1033,20 +1033,20 @@ function parameterFlag(item: AlgorithmInterface["parameters"][number]): string {
 
 .interface-name {
   color: var(--ink);
-  font: 12px var(--mono);
+  font: var(--type-meta) var(--mono);
   overflow-wrap: anywhere;
 }
 
 .interface-line {
   flex: none;
   color: var(--faint);
-  font: 9.5px var(--mono);
+  font: var(--type-meta) var(--mono);
 }
 
 .interface-summary {
   margin: 3px 0 0;
   color: var(--body);
-  font-size: 11.5px;
+  font-size: var(--type-meta);
   line-height: 1.6;
 }
 
@@ -1057,7 +1057,7 @@ function parameterFlag(item: AlgorithmInterface["parameters"][number]): string {
   border-radius: 4px;
   background: var(--shell);
   color: var(--ink);
-  font: 10px/1.65 var(--mono);
+  font: var(--type-meta)/1.65 var(--mono);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
@@ -1077,7 +1077,7 @@ function parameterFlag(item: AlgorithmInterface["parameters"][number]): string {
 
 .io-list dt {
   color: var(--faint);
-  font-size: 10px;
+  font-size: var(--type-meta);
   line-height: 1.8;
 }
 
@@ -1099,7 +1099,7 @@ function parameterFlag(item: AlgorithmInterface["parameters"][number]): string {
   border-radius: 3px;
   background: var(--canvas);
   color: var(--muted);
-  font: 9.5px var(--mono);
+  font: var(--type-meta) var(--mono);
   overflow-wrap: anywhere;
 }
 
@@ -1114,14 +1114,14 @@ function parameterFlag(item: AlgorithmInterface["parameters"][number]): string {
 
 .io-flag {
   color: var(--faint);
-  font: 9px var(--sans);
+  font: var(--type-meta) var(--sans);
   white-space: nowrap;
 }
 
 .io-empty,
 .io-return {
   color: var(--muted);
-  font: 9.5px var(--mono);
+  font: var(--type-meta) var(--mono);
 }
 
 .interface-links {
@@ -1138,7 +1138,7 @@ function parameterFlag(item: AlgorithmInterface["parameters"][number]): string {
   border-radius: 3px;
   background: var(--accent-soft);
   color: var(--accent);
-  font: 9.5px var(--mono);
+  font: var(--type-meta) var(--mono);
   text-align: left;
   overflow-wrap: anywhere;
 }
@@ -1185,7 +1185,7 @@ button.ref-chip:hover {
   border: 0;
   background: transparent;
   color: var(--accent);
-  font: 10px var(--mono);
+  font: var(--type-meta) var(--mono);
   text-align: left;
   overflow-wrap: anywhere;
 }
@@ -1204,7 +1204,7 @@ button.reference-path:hover {
   border: 1px solid var(--line);
   border-radius: 3px;
   color: var(--muted);
-  font-size: 9px;
+  font-size: var(--type-meta);
   line-height: 1.5;
 }
 
@@ -1225,7 +1225,7 @@ button.reference-path:hover {
   grid-column: 1 / -1;
   margin: 1px 0 0;
   color: var(--faint);
-  font-size: 10px;
+  font-size: var(--type-meta);
   line-height: 1.5;
   overflow-wrap: anywhere;
 }
@@ -1242,7 +1242,7 @@ button.reference-path:hover {
   border: 0;
   background: transparent;
   color: var(--muted);
-  font-size: 10px;
+  font-size: var(--type-meta);
   white-space: nowrap;
 }
 
@@ -1255,7 +1255,7 @@ button.reference-path:hover {
   padding-top: 8px;
   border-top: 1px solid var(--line);
   color: var(--faint);
-  font-size: 10px;
+  font-size: var(--type-meta);
   line-height: 1.6;
 }
 

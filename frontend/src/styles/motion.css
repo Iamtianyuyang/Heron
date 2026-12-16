@@ -1,0 +1,195 @@
+/* Shared motion layer. Loaded after the base sheets so micro-interactions
+   stay consistent across features. Use named properties only; no `all`. */
+
+@media (prefers-reduced-motion: no-preference) {
+  :is(
+    .icon-button,
+    .primary-button,
+    .secondary-button,
+    .desk-papers,
+    .desk-cards,
+    .desk-search,
+    .desk-toggle,
+    .start-open-field,
+    .start-example,
+    .start-aux-link,
+    .project-switcher,
+    .window-control,
+    .library-switch button,
+    .deep-twist,
+    .explorer-new,
+    .explorer-clear,
+    .filter-trigger,
+    .outline-trigger,
+    .index-fold,
+    .pin-action
+  ) {
+    transition-property: transform, background-color, color, border-color, box-shadow, opacity;
+    transition-duration: var(--duration-tap), var(--motion-hover, 160ms),
+      var(--motion-hover, 160ms), var(--motion-hover, 160ms),
+      var(--motion-hover, 160ms), var(--motion-hover, 160ms);
+    transition-timing-function: var(--ease-settle), ease, ease, ease, ease, ease;
+  }
+
+  :is(
+    .icon-button,
+    .primary-button,
+    .secondary-button,
+    .desk-papers,
+    .desk-cards,
+    .desk-search,
+    .desk-toggle,
+    .start-open-field,
+    .start-example,
+    .start-aux-link,
+    .project-switcher,
+    .window-control,
+    .library-switch button,
+    .explorer-new,
+    .explorer-clear,
+    .filter-trigger,
+    .outline-trigger,
+    .index-fold,
+    .pin-action
+  ):active:not(:disabled) {
+    transform: scale(0.96);
+  }
+
+  .deep-twist:active {
+    transform: scale(0.86);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :is(
+    .icon-button,
+    .primary-button,
+    .secondary-button,
+    .desk-papers,
+    .desk-cards,
+    .desk-search,
+    .desk-toggle,
+    .start-open-field,
+    .start-example,
+    .start-aux-link,
+    .project-switcher,
+    .window-control,
+    .library-switch button,
+    .deep-twist,
+    .explorer-new,
+    .explorer-clear,
+    .filter-trigger,
+    .outline-trigger,
+    .index-fold,
+    .pin-action
+  ):active {
+    transform: none !important;
+  }
+}
+
+/* Project menu and context menus enter from their trigger corner. */
+.project-menu {
+  transform-origin: top left;
+  animation: menu-drop var(--duration-select) var(--ease-settle);
+}
+
+.context-menu {
+  transform-origin: top left;
+  animation: menu-drop var(--duration-confirm) var(--ease-settle);
+}
+
+.context-submenu:not(.is-positioned) {
+  animation: none;
+}
+
+.context-submenu.is-positioned {
+  animation: menu-drop var(--duration-select) var(--ease-settle);
+}
+
+.search-dialog {
+  transform-origin: top center;
+  animation: dialog-in var(--duration-confirm) var(--ease-settle);
+}
+
+@keyframes menu-drop {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes dialog-in {
+  from {
+    opacity: 0;
+    transform: translateY(-6px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.project-menu button,
+.context-menu-item {
+  transition:
+    background-color var(--duration-tap) ease,
+    color var(--duration-tap) ease;
+}
+
+.context-menu-item:active:not(.is-disabled) {
+  background: var(--shell);
+}
+
+/* Left-rail views rise in when shown; switching away keeps their state. */
+@media (prefers-reduced-motion: no-preference) {
+  .reading-index,
+  .deep-explorer,
+  .code-outline {
+    animation: panel-in var(--duration-select) var(--ease-settle);
+  }
+}
+
+@keyframes panel-in {
+  from {
+    opacity: 0;
+    transform: translateY(3px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.project-menu button:active:not(:disabled) {
+  background: var(--shell-strong);
+}
+
+.recent-row:active:not(:disabled) {
+  background: var(--shell-strong);
+}
+
+.context-menu-chevron {
+  transition:
+    transform var(--duration-select) var(--ease-settle),
+    color var(--duration-select) ease;
+}
+
+.context-menu-item.is-expanded .context-menu-chevron {
+  transform: translateX(2px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .project-menu,
+  .context-menu,
+  .context-submenu.is-positioned,
+  .search-dialog,
+  .reading-index,
+  .deep-explorer,
+  .code-outline {
+    animation: none;
+  }
+}

@@ -1,38 +1,18 @@
-const TEXT_EXTENSIONS = new Set([
-  "py",
-  "pyi",
-  "md",
-  "markdown",
-  "txt",
-  "yaml",
-  "yml",
-  "json",
-  "toml",
-  "cfg",
-  "ini",
-  "c",
-  "h",
-  "cc",
-  "cpp",
-  "cxx",
-  "hpp",
-  "cu",
-  "cuh",
-  "go",
-  "rs",
-  "ts",
-  "tsx",
-  "js",
-  "jsx",
-  "css",
-  "html",
-  "tex",
-  "bib",
-  "csv",
-  "sql",
-  "sh",
-  "ps1",
-  "bat",
+// The desktop reader detects text from file content, so unknown, extensionless
+// and dot-prefixed files are treated as text. This set only recognizes common
+// binary formats before a read for icons, context-menu availability and the
+// binary preview paths.
+const BINARY_EXTENSIONS = new Set([
+  "png", "jpg", "jpeg", "gif", "webp", "bmp", "ico", "tif", "tiff", "avif",
+  "pdf", "psd", "ai", "eps",
+  "zip", "gz", "tgz", "bz2", "xz", "7z", "rar", "tar", "zst", "lz4",
+  "exe", "dll", "so", "dylib", "bin", "o", "a", "lib", "obj", "pdb", "wasm",
+  "class", "jar", "pyc", "pyo", "pyd", "whl", "egg",
+  "mp3", "mp4", "m4a", "wav", "flac", "ogg", "avi", "mov", "mkv", "webm",
+  "woff", "woff2", "ttf", "otf", "eot",
+  "pt", "pth", "ckpt", "safetensors", "onnx", "pkl", "pickle", "npy", "npz",
+  "h5", "hdf5", "parquet", "feather", "arrow", "db", "sqlite", "sqlite3",
+  "doc", "docx", "xls", "xlsx", "ppt", "pptx",
 ]);
 
 export function extensionOf(path: string): string {
@@ -42,7 +22,45 @@ export function extensionOf(path: string): string {
 }
 
 export function isTextPath(path: string): boolean {
-  return TEXT_EXTENSIONS.has(extensionOf(path));
+  return !BINARY_EXTENSIONS.has(extensionOf(path));
+}
+
+export function isImagePath(path: string): boolean {
+  return ["png", "jpg", "jpeg", "webp", "gif", "bmp", "ico"].includes(extensionOf(path));
+}
+
+export function isOpenablePath(path: string): boolean {
+  return isTextPath(path) || isImagePath(path);
+}
+
+export function imageMime(path: string): string {
+  switch (extensionOf(path)) {
+    case "png": return "image/png";
+    case "jpg":
+    case "jpeg": return "image/jpeg";
+    case "webp": return "image/webp";
+    case "gif": return "image/gif";
+    case "bmp": return "image/bmp";
+    case "ico": return "image/x-icon";
+    default: return "application/octet-stream";
+  }
+}
+
+/** Portable relative paths shared with the MCP project reader. */
+export function projectPathParts(file: string): string[] | undefined {
+  if (file.length > 1024) return;
+  const parts = file.split("/");
+  if (parts.length > 32 || parts.some(part =>
+    !part || part.startsWith(".") || /[\\:\x00-\x1f<>|"?*]|[ .]$/.test(part) ||
+    /^(?:con|aux|nul|prn|com\d|lpt\d)(?:\.|$)/i.test(part)
+  )) return;
+  return parts;
+}
+
+/** Review packets can only refer to desktop-editable, project-local sources. */
+export function isReviewSource(path: string): boolean {
+  return path.startsWith("code/") && isTextPath(path) &&
+    !!projectPathParts(path)?.every(part => part.toLowerCase() !== "project.yaml");
 }
 
 /** Files the theory reader can open: Markdown documents and text PDFs. */
@@ -54,6 +72,25 @@ export function isTheoryReadable(path: string): boolean {
 export function basename(path: string): string {
   const normalized = path.replace(/\\/g, "/");
   return normalized.split("/").pop() ?? path;
+}
+
+/** Shortest unambiguous trailing path. Repeated links to one file count once. */
+export function sourceLabels(paths: string[]): Map<string, string> {
+  const unique = [...new Set(paths)];
+  const counts = new Map<string, number>();
+  const suffixes = unique.map(path => {
+    const parts = path.split("/");
+    const list: string[] = [];
+    let suffix = "";
+    for (let i = parts.length - 1; i >= 0; i--) {
+      suffix = suffix ? parts[i] + "/" + suffix : parts[i];
+      counts.set(suffix, (counts.get(suffix) ?? 0) + 1);
+      list.push(suffix);
+    }
+    return list;
+  });
+  return new Map(unique.map((path, i) =>
+    [path, suffixes[i].find(name => counts.get(name) === 1) ?? path]));
 }
 
 export function fileBadge(path: string): string {

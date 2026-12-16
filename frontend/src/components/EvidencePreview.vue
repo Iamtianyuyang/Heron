@@ -80,7 +80,7 @@ onBeforeUnmount(() => {
   padding: 8px 12px;
   border-bottom: 1px solid var(--line);
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--type-meta);
 }
 
 .evidence-preview-header span {

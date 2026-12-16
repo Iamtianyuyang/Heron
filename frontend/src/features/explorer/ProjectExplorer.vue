@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, inject, nextTick, ref, watch } from "vue";
 import { NavigationKey } from "../../composables/useNavigation";
+import { SourceActionsKey } from "../../composables/sourceActions";
 import { WorkspaceKey } from "../../composables/useWorkspace";
 import ContextMenu, {
   type ContextMenuEntry,
@@ -8,8 +9,9 @@ import ContextMenu, {
 } from "../../components/ContextMenu.vue";
 import { BridgeKey } from "../../lib/bridge";
 import { errorMessage } from "../../lib/errors";
-import { basename, extensionOf, isTextPath } from "../../lib/files";
+import { basename, extensionOf, isImagePath, isOpenablePath, isTextPath } from "../../lib/files";
 import ExplorerIcon from "./ExplorerIcon.vue";
+import SourceFolders from "../../components/SourceFolders.vue";
 import {
   ancestorPaths,
   buildTree,
@@ -31,6 +33,7 @@ const bridge = inject(BridgeKey)!;
 const state = workspace.state;
 
 const query = ref("");
+const sourceActions=inject(SourceActionsKey);
 const expanded = ref<Set<string>>(new Set());
 const activePath = ref<string | null>(null);
 const notice = ref<string | null>(null);
@@ -42,7 +45,7 @@ let treeRoot: string | null = null;
 const skeletonWidths = ["68%", "54%", "61%", "42%", "57%", "48%", "63%"];
 
 const nodes = computed(() =>
-  state.tree ? buildTree(state.tree.entries, isTextPath) : [],
+  state.tree ? buildTree(state.tree.entries, isOpenablePath) : [],
 );
 const trimmedQuery = computed(() => query.value.trim());
 const search = computed(() => searchTree(nodes.value, query.value));
@@ -125,7 +128,7 @@ const footText = computed(() => {
 });
 
 function isSelected(row: ExplorerRow): boolean {
-  return row.kind === "file" && primaryPath.value === row.path;
+  return row.kind === "file" && (primaryPath.value === row.path || row.path === state.theoryPath);
 }
 
 function toggleDirectory(path: string) {
@@ -145,6 +148,12 @@ function expandPath(path: string) {
   }
   next.add(path);
   expanded.value = next;
+}
+
+function escapeFilter(event: KeyboardEvent) {
+  if (!query.value) return;
+  event.preventDefault();
+  clearSearch();
 }
 
 function clearSearch() {
@@ -188,7 +197,7 @@ function openFile(path: string) {
     navigation.openTheory(path);
     return;
   }
-  if (!isTextPath(path)) {
+  if (!isTextPath(path) && !isImagePath(path)) {
     notice.value = `${basename(path)} 不是可预览的文本文件`;
     return;
   }
@@ -572,6 +581,9 @@ watch(
       return;
     }
     const next = retainExpanded(expanded.value, nodes.value);
+    if (state.theoryPath && paths.value.has(state.theoryPath)) {
+      for (const ancestor of ancestorPaths(state.theoryPath)) next.add(ancestor);
+    }
     if (primaryPath.value && paths.value.has(primaryPath.value)) {
       for (const ancestor of ancestorPaths(primaryPath.value)) {
         next.add(ancestor);
@@ -587,6 +599,10 @@ watch(
   },
   { immediate: true },
 );
+
+watch(() => state.theoryPath, (path) => {
+  if (path) expanded.value = new Set([...expanded.value, ...ancestorPaths(path)]);
+});
 
 watch(primaryPath, (path) => {
   if (!path || !paths.value.has(path)) {
@@ -643,11 +659,11 @@ watch(
           ref="searchInput"
           v-model="query"
           type="search"
-          placeholder="搜索项目文件…"
-          aria-label="搜索项目文件"
+          placeholder="筛选文件名…"
+          aria-label="筛选文件名"
           spellcheck="false"
           @keydown.down.prevent="focusFirstRow"
-          @keydown.esc.prevent="clearSearch"
+          @keydown.esc="escapeFilter"
         />
         <button
           v-if="query"
@@ -671,6 +687,11 @@ watch(
           </svg>
         </button>
       </div>
+      <button v-if="sourceActions" class="explorer-new" title="新建源码文件" aria-label="新建源码文件" type="button" @click="sourceActions.create">
+        <svg width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true">
+          <path d="M10 3.5V16.5M3.5 10h13"/>
+        </svg>
+      </button>
       <span class="explorer-count" :title="countTitle">{{ countLabel }}</span>
       <span
         v-if="state.tree?.truncated"
@@ -738,6 +759,7 @@ watch(
       ref="treeEl"
       class="explorer-tree"
       role="tree"
+      aria-multiselectable="true"
       :aria-label="treeLabel"
       :aria-busy="state.treeLoading"
       @keydown="onTreeKeydown"
@@ -799,6 +821,7 @@ watch(
       </template>
     </div>
 
+    <SourceFolders v-if="bridge.chooseSourceFolder && state.project" :key="state.project.root" />
     <p
       class="explorer-foot"
       :class="{ 'is-notice': notice || failure }"
@@ -823,14 +846,20 @@ watch(
 
 .explorer-toolbar {
   flex: none;
-  height: 36px;
+  height: 46px;
   display: flex;
   align-items: center;
-  gap: 7px;
-  padding: 0 10px;
+  gap: 8px;
+  padding: 0 12px;
   border-bottom: 1px solid var(--line);
-  background: var(--app-bg);
+  background: var(--canvas);
 }
+
+.explorer-new {
+  display:grid; place-items:center; width:var(--control-default); height:var(--control-default);
+  border:0; background:transparent; color:var(--body); cursor:pointer; border-radius:var(--radius-control); padding:0;
+}
+.explorer-new:hover { background:var(--accent-soft); color:var(--pair-action); }
 
 .explorer-search {
   min-width: 0;
@@ -840,10 +869,10 @@ watch(
   align-items: center;
   gap: 6px;
   padding: 0 8px;
-  border: 1px solid transparent;
+  border: 1px solid var(--line-strong);
   border-radius: 6px;
   background: var(--shell);
-  color: var(--faint);
+  color: var(--muted);
 }
 
 .explorer-search:hover {
@@ -851,9 +880,8 @@ watch(
 }
 
 .explorer-search:focus-within {
-  border-color: var(--accent-line);
-  background: var(--canvas);
-  box-shadow: 0 0 0 3px rgb(8 70 109 / 6%);
+  border-color: var(--accent);
+  background: var(--shell-strong);
 }
 
 .explorer-search input {
@@ -863,11 +891,11 @@ watch(
   outline: none;
   background: transparent;
   color: var(--body);
-  font-size: 12.5px;
+  font-size: var(--type-ui);
 }
 
 .explorer-search input::placeholder {
-  color: #5f666f;
+  color: var(--muted);
 }
 
 .explorer-search input::-webkit-search-cancel-button {
@@ -896,7 +924,7 @@ watch(
   flex: none;
   min-width: 14px;
   color: var(--muted);
-  font: 11px var(--mono);
+  font: var(--type-meta) var(--mono);
   text-align: right;
 }
 
@@ -906,7 +934,7 @@ watch(
   border: 1px solid var(--line);
   border-radius: 3px;
   color: var(--muted);
-  font-size: 9px;
+  font-size: var(--type-meta);
   white-space: nowrap;
 }
 
@@ -926,7 +954,7 @@ watch(
   padding-right: 10px;
   background: transparent;
   color: var(--body);
-  font-size: 13px;
+  font-size: var(--type-ui);
   text-align: left;
   cursor: pointer;
   user-select: none;
@@ -996,7 +1024,7 @@ watch(
   display: flex;
   align-items: center;
   color: var(--faint);
-  font-size: 11px;
+  font-size: var(--type-meta);
   font-style: italic;
 }
 
@@ -1005,7 +1033,7 @@ watch(
   margin: 0;
   padding: 16px 12px;
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--type-meta);
   line-height: 1.65;
 }
 
@@ -1029,7 +1057,7 @@ watch(
   overflow: hidden;
   border-top: 1px solid var(--line);
   color: #5f666f;
-  font: 11px var(--mono);
+  font: var(--type-meta) var(--mono);
   line-height: 24px;
   white-space: nowrap;
   text-overflow: ellipsis;

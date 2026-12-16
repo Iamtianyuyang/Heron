@@ -16,6 +16,7 @@ const fake = vi.hoisted(() => {
     addAction: (value: { run: () => unknown }) => { action = value; return { dispose: disposeAction }; },
     getSelection: () => selection,
     getModel: () => model,
+    updateOptions: vi.fn(),
     setModel: (value: typeof model) => { model = value; },
     createDecorationsCollection: () => ({ set() {}, clear() {} }),
     saveViewState: () => null,
@@ -23,7 +24,7 @@ const fake = vi.hoisted(() => {
     onContextMenu: (handler: (event: unknown) => void) => { contextMenu = handler; return { dispose() {} }; },
     onKeyDown: (handler: (event: unknown) => void) => { keyDown = handler; return { dispose() {} }; },
     getScrolledVisiblePosition: () => ({ top: 40, left: 60, height: 18 }),
-    onDidChangeCursorSelection() {}, onDidScrollChange() {}, onDidLayoutChange() {}, dispose() {},
+    onDidChangeModelContent() {}, onDidChangeCursorSelection() {}, onDidScrollChange() {}, onDidLayoutChange() {}, dispose() {},
   };
   return { editor, disposeAction, setModel: (value: typeof model) => { model = value; }, getAction: () => action, setSelection: (value: typeof selection) => { selection = value; }, contextMenu: (event: unknown) => contextMenu?.(event), keyDown: (event: unknown) => keyDown?.(event), options: () => creationOptions, setOptions: (value: { contextmenu?: boolean }) => { creationOptions = value; } };
 });

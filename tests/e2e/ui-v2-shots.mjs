@@ -67,11 +67,10 @@ export default async function run({ page, setViewport, shot, sleep }) {
   await page.waitForSelector(".theory-scroll .doc-markdown", { timeout: 20000 });
   await sleep(700);
 
-  await scrollCodeToForwardLink(page, sleep);
-  await page.evaluate(() => {
-    const scroll = document.querySelector(".theory-scroll");
-    if (scroll) scroll.scrollTop = Math.round(scroll.scrollHeight * 0.32);
-  });
+  // The adjacent training and gradient ranges share a paragraph. Navigate
+  // to their boundary instead of assuming wheel deltas map to line numbers.
+  await page.locator('.theory-region-mark[data-region-id="reg_draft"]').first().click();
+  await page.waitForFunction(() => document.querySelectorAll(".unified-connectors path").length >= 2);
   await sleep(600);
   const theoryFrames = await page.locator(".region-frame.is-theory").count();
   const codeFrames = await page.locator(".region-frame.is-code").count();
@@ -81,24 +80,33 @@ export default async function run({ page, setViewport, shot, sleep }) {
   assert.ok(connectorCount >= 2, `expected paired connectors, saw ${connectorCount}`);
   assert.equal(await page.locator(".region-frame-dot").count(), 0, "frame labels carry no dot");
   const frameLabels = await page.evaluate(() => {
-    const code = document.querySelector(".region-frame.is-code");
-    const label = code?.querySelector(".region-frame-label");
-    const range = code?.querySelector(".region-frame-range");
-    if (!code || !label || !range) return null;
-    const labelRect = label.getBoundingClientRect();
-    const frameRect = code.getBoundingClientRect();
+    const nav = document.querySelector(".pair-nav");
+    const label = nav?.querySelector(".region-frame-label");
+    const range = nav?.querySelector(".region-frame-range");
+    const title = nav?.querySelector(".pair-theory");
+    if (!nav || !label || !range || !title) return null;
+    const band = nav.getBoundingClientRect();
+    const content = document.querySelectorAll(".theory-scroll, .monaco-editor, .unified-panes");
     return {
       label: label.textContent?.trim() ?? "",
       range: range.textContent?.trim() ?? "",
+      title: title.textContent.trim(),
       transparent: getComputedStyle(label.parentElement).backgroundColor,
-      insideBand: labelRect.bottom <= frameRect.top + 18.5,
+      insideBand: [label, range, title].every(el => {
+        const box = el.getBoundingClientRect();
+        return box.width > 0 && box.top >= band.top && box.bottom <= band.bottom;
+      }) && [...content].every(el => el.getBoundingClientRect().top >= band.bottom - 1),
+      emptyFrames: [...document.querySelectorAll(".region-frame")].every(el => !el.textContent.trim()),
       monoRange: getComputedStyle(range).fontFamily.toLowerCase().includes("mono"),
     };
   });
   assert.ok(frameLabels, "the code frame renders a name and a line range");
   assert.match(frameLabels.range, /^L\d+–L\d+$/);
   assert.equal(frameLabels.transparent, "rgba(0, 0, 0, 0)", "the frame label is not a pill");
-  assert.equal(frameLabels.insideBand, true, "the label stays in the frame's top band");
+  assert.equal(frameLabels.insideBand, true, "labels occupy their own row above both readers");
+  assert.equal(frameLabels.emptyFrames, true, "no labels cover formulas or editor lines");
+  assert.equal(frameLabels.label, "code/ddpm.py");
+  assert.ok(frameLabels.title, "the navigation row names the theory region");
   assert.equal(frameLabels.monoRange, true, "the range uses the mono family");
 
   const pairTones = await page.evaluate(() => {
@@ -267,26 +275,10 @@ function normalize(root) {
   return root.replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
 }
 
-async function scrollCodeToForwardLink(page, sleep) {
-  const scroller = page.locator("#unified-code-pane .monaco-scrollable-element").first();
-  await scroller.waitFor({ timeout: 15000 });
-  await scroller.hover();
-  // Three wheel steps land near line 110, where the 105-123 frame is on
-  // screen together with several theory regions.
-  for (let step = 0; step < 3; step += 1) {
-    await page.mouse.wheel(0, 700);
-    await sleep(220);
-  }
-  for (let attempt = 0; attempt < 6; attempt += 1) {
-    if ((await page.locator(".region-frame.is-code").count()) > 0) {
-      return;
-    }
-    await page.mouse.wheel(0, 260);
-    await sleep(220);
-  }
-}
-
 async function selectTheoryPassage(page, needle) {
+  await page.locator(".theory-scroll").focus();
+  await page.locator('.theory-region-mark[data-region-id="reg_forward"]').first().scrollIntoViewIfNeeded();
+  await page.waitForTimeout(400);
   const found = await page.evaluate((text) => {
     const container = document.querySelector(".theory-scroll .doc-markdown");
     if (!container) return false;
@@ -303,13 +295,11 @@ async function selectTheoryPassage(page, needle) {
     const range = document.createRange();
     range.setStart(node, start);
     range.setEnd(node, start + text.length);
-    range.startContainer.parentElement?.scrollIntoView({ block: "center" });
     const selection = window.getSelection();
     selection?.removeAllRanges();
     selection?.addRange(range);
-    document.querySelector(".theory-scroll")?.focus();
     return true;
   }, needle);
   assert.equal(found, true, `theory passage not found: ${needle}`);
-  await page.waitForTimeout(250);
+  assert.equal(await page.evaluate(() => window.getSelection()?.toString()), needle);
 }

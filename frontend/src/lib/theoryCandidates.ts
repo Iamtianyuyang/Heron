@@ -1,4 +1,4 @@
-import { candidateTerms } from "../features/algorithms/candidates";
+import { candidateTerms } from "./candidateTerms";
 import type { TheoryRegion } from "./types";
 
 export interface TheoryCandidate {

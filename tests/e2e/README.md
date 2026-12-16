@@ -1,5 +1,143 @@
 # End-to-end checks
 
+## Drawing blocks on the research desk
+
+Use the isolated DDPM fixture described in [Research desk](../../docs/research-desk.md).
+
+For repeated Windows frontend checks, `-SmallCache` requests a smaller WebView2 HTTP cache for **new isolated profiles only**. `-ReuseDevBuildFrom e2e-…` can start Vite with the exact debug binary produced during the specified prior desktop run. It checks the previous development log and time range, local Cargo inputs, workspace path, audit identifier and development URL. It requires the same explicit `CARGO_TARGET_DIR`. Use the default build after any native or configuration change. Installed and bundled executables are outside this test path.
+
+## Large source repositories
+
+`source-tree-scale.mjs` is an opt-in check against a disposable copy of a real,
+large checkout. Point `HERON_E2E_LARGE_REPO` at its root. The loader copies the
+checkout, excluding `.git`, into the isolated project and never changes the
+source fixture.
+
+```powershell
+$env:HERON_E2E_LARGE_REPO = '<real repository checkout>'
+pwsh -NoProfile -File tests/e2e/run-desktop.ps1 -Scenario tests/e2e/source-tree-scale.mjs -CdpPort 19961 -SmallCache
+```
+
+The reference run used vLLM at commit
+`897e8f279110cce342c9d792ebb5824ed8fcf178`. The Windows reference checkout was
+sparse and hit the legacy `MAX_PATH` limit on some deeply named generated JSON
+files, so it exercised the available checkout rather than claiming a full
+checkout here. Enable long paths or use a shorter parent when reproducing the
+complete tree. The scenario drives the real 1920×1080 window: it enters the
+Mamba ops scope with mouse clicks, expands its compact
+`configs/selective_state_update` row, opens `flash_attn.py` through `Ctrl+P`
+after the file falls beyond the old flat tree's 4,000-entry limit, selects
+`FlashAttentionImpl` in the code outline, and jumps to `forward` through
+`Ctrl+T`. It asserts that the active outline declaration stays visible and
+writes `source-tree-vllm.json` and the screenshots into `e2e-shots/`. Recorded
+search times are observations for that isolated run, not a latency threshold.
+
+## Code structure and codebase-memory-mcp
+
+`code-memory.mjs` opens a disposable project, checks the 代码结构 outline and
+`Ctrl+T` current-file symbol search for a Python file and a C++/CUDA file, then
+selects a theory region and checks that 找实现 lists candidates from
+`codebase-memory-mcp`. By default the seeded fixture is a small Python/C++/CUDA
+project and a project without the installed tool verifies the local fallback.
+To check a real complex checkout with the tool installed, point it at a
+disposable project and an isolated cache:
+
+```powershell
+$env:HERON_E2E_CBM_PROJECT = '<disposable FlashAttention project copy>'
+$env:HERON_CODE_MEMORY_CACHE_DIR = '<private cache folder>'
+$env:HERON_CODE_MEMORY_BIN = '<optional explicit codebase-memory-mcp.exe>'
+pwsh -NoProfile -File tests/e2e/run-desktop.ps1 -Scenario tests/e2e/code-memory.mjs -CdpPort 19962
+```
+
+Delete the isolated cache after the run; the external tool owns its index
+format.
+
+`editor-files.mjs` seeds a disposable project with root `.gitignore`,
+`.github/workflows/ci.yml`, `Dockerfile`, `Makefile`, unknown extensions,
+Java, a GBK Python file, a UTF-16LE C file, a 2.4 MiB text file, a binary
+`.dat`, and a PNG image. It drives the real desktop window: opens and edits a
+hidden file through the explorer, opens files with `Ctrl+P`, checks legacy
+decoding, Monaco find, the 16 MiB text read and image preview, and confirms a
+clear binary-file message.
+
+```powershell
+pwsh -NoProfile -File tests/e2e/run-desktop.ps1 -Scenario tests/e2e/editor-files.mjs -CdpPort 19966
+```
+
+`sidebar-layout.mjs` checks the custom titlebar (one brand lockup, three
+window controls, maximize/restore), drag-resizable sidebar width with persisted
+state and double-click reset, draggable reading-index section heights, and the
+standard hierarchical file tree including nested folders, indentation, lazy
+loading and opening a nested file. It also checks the shared motion tokens,
+window-control transitions, the animated folding section, the project-menu
+entrance, the narrow-layout drawer slide, and the reduced-motion fallback.
+
+```powershell
+pwsh -NoProfile -File tests/e2e/run-desktop.ps1 -Scenario tests/e2e/sidebar-layout.mjs -CdpPort 19972
+```
+
+To check an actual next-day return, first run `research-resume.mjs` successfully. On a later local calendar date use `-Scenario tests/e2e/research-next-day.mjs -ResumeFixture e2e-…` with that run's directory name. This mode reuses its project and isolated profile, checks the sole recent project, and puts new logs and screenshots in a new subdirectory. Leave out `-SmallCache` when reopening. For a same-day restart use `-Scenario tests/e2e/research-restart.mjs -ResumeFixture e2e-…`. This checks the page-relative margin note as well as the pinned function. A successful resume or restart run closes its own desktop window normally. Reopening waits for the prior WebView to release that exact isolated profile. Other scenarios always get a new seed.
+Run these scenarios one at a time. They verify that the original paper and code
+remain untouched by drawing.
+
+```powershell
+pwsh -NoProfile -File tests/e2e/run-desktop.ps1 -Scenario tests/e2e/block-first-use.mjs -CdpPort 19931
+pwsh -NoProfile -File tests/e2e/run-desktop.ps1 -Scenario tests/e2e/block-connections.mjs -CdpPort 19932
+pwsh -NoProfile -File tests/e2e/run-desktop.ps1 -Scenario tests/e2e/block-existing.mjs -CdpPort 19937
+pwsh -NoProfile -File tests/e2e/run-desktop.ps1 -Scenario tests/e2e/block-detail.mjs -CdpPort 19938
+pwsh -NoProfile -File tests/e2e/run-desktop.ps1 -Scenario tests/e2e/block-history.mjs -CdpPort 19933
+pwsh -NoProfile -File tests/e2e/run-desktop.ps1 -Scenario tests/e2e/block-terms.mjs -CdpPort 19934
+pwsh -NoProfile -File tests/e2e/run-desktop.ps1 -Scenario tests/e2e/block-cards.mjs -CdpPort 19935
+pwsh -NoProfile -File tests/e2e/run-desktop.ps1 -Scenario tests/e2e/block-note-fit.mjs -CdpPort 19939
+pwsh -NoProfile -File tests/e2e/run-desktop.ps1 -Scenario tests/e2e/block-review.mjs -CdpPort 19936
+pwsh -NoProfile -File tests/e2e/run-desktop.ps1 -Scenario tests/e2e/block-actions.mjs -CdpPort 19940
+pwsh -NoProfile -File tests/e2e/run-desktop.ps1 -Scenario tests/e2e/block-fluidity.mjs -CdpPort 19941
+pwsh -NoProfile -File tests/e2e/run-desktop.ps1 -Scenario tests/e2e/wire-proximity.mjs -CdpPort 19942
+pwsh -NoProfile -File tests/e2e/run-desktop.ps1 -Scenario tests/e2e/block-continuity.mjs -CdpPort 19943
+pwsh -NoProfile -File tests/e2e/run-desktop.ps1 -Scenario tests/e2e/block-note-move.mjs -CdpPort 19944
+pwsh -NoProfile -File tests/e2e/run-desktop.ps1 -Scenario tests/e2e/mcp-block-notes.mjs -CdpPort 19945
+pwsh -NoProfile -File tests/e2e/run-desktop.ps1 -Scenario tests/e2e/pdf-reflow.mjs -CdpPort 19946
+pwsh -NoProfile -File tests/e2e/run-desktop.ps1 -Scenario tests/e2e/split-preview.mjs -CdpPort 19947
+```
+
+The first starts without a registry. It uses Alt to draw a single variable,
+reopens it from the sidebar, marks a page without a text selection and tests a
+missed drop and two-click connection. The second uses page 4 and source lines
+197–201. It covers children, color and title edits, both dragging directions,
+detaching, keyboard connection, undo, reopening, actual corner resizing, PDF zoom
+and layout at 1920 and 2560 logical pixels. It also checks a pinned starting
+point, multi-selection and matrix review, writing a card on a child and
+resolving the current function after undo. The third checks both panes after
+back, forward, document and source switches. It compares actual scroll
+offsets and visible editor lines and verifies the registry bytes. The fourth
+attaches a definition to a paper block, checks suggestions, confirms an earlier
+occurrence, dismisses and restores another and inspects hover previews at both
+ends. It checks the original attribution, overlap and source and registry bytes.
+The block scenarios include reversed pick order for nested groups, moving one
+endpoint, refusing a duplicate and adjusting one edge without diagonal drift.
+
+Open `research-first-jump.mjs` through the same desktop launcher to exercise a paper before any source has been loaded. The scenario holds the first editor module, selects two code matches in succession and checks which one receives focus. `research-navigation.mjs` holds that module until a four-line implementation has been chosen. It requires the frame and wire to appear without a user scroll. `research-motion.mjs` observes the actual preference change and the frame immediately following it, so a slow desktop does not have to deliver the OS notification within a fixed test interval.
+
+`block-scaling.mjs` emulates per-display scaling only inside its test WebView. It draws the nested pair at 125%, checks the paper and editor controls against both ends of the SVG at each size, and compares the original file bytes with the files on disk. Keep physical multi-monitor and pen checks separate.
+
+## Paper blocks and code
+
+`split-preview` verifies the guide during motion, the rendered split after a pause, Escape, pointer release and double-click reset. It records times for each phase without enforcing a refresh rate on the test machine.
+
+`pdf-reflow` watches the paper, notes and both sampling wires on every animation frame through four changes in window width and two zoom changes. It checks the relative positions of the PDF citations and selects real page text with the mouse after resizing. `block-continuity` compares actual painted pixels after the final raster and connector positions agree with the new viewport.
+
+`block-actions` starts in reading mode. It exercises hover actions, margin notes, two-way navigation, detaching with retained content, moving a family, creating a parameter in one undo step and reopening a narrow multiline code rectangle. It compares the PDF and Python bytes before and after.
+
+`block-actions` and `block-detail` use [block-feedback](block-feedback.mjs) to check the first-level note buttons and actual rendered frames. They cover target selection, draft protection, direct keyboard save, cancel, an empty parameter note, independent undo, both directions of a badge jump, offscreen recovery, keyboard activation and reduced motion.
+
+Run the `block-*` scenarios separately using the DDPM fixture described below. Start each one with a fresh desktop. `block-first-use` starts with no annotations, tests a moved identifier and checks that a draft cannot become a permanent block. `block-connections` exercises nested boxes, drag and keyboard connections, edge resizing, grouped changes, reconnection and undo. `block-history` checks both viewports. `block-terms` confirms contextual symbol matches. `block-existing` resizes imported PDF and line selections. `block-detail` pairs an exact glyph with a code variable, resizes it to an expression and undoes the change. It verifies same-line badges, persistence, wrapping, clearance from parent curves, two-way navigation and detaching. `block-note-fit` edits a note in one click and checks the margin, narrow footer and scroll tracking as the window changes size. `block-cards` checks the printed pixels under a note, opens a floating card, drags and resizes it, then checks the side and bottom layouts, 25 distinct PDF pages after reload, and unchanged paper bytes. `block-review` checks two independent lines for the same passage, then edits a helper, saves, reopens, and verifies the pending state and small-window geometry.
+
+## Research workflows
+
+See [Research desk](../../docs/research-desk.md) for the DDPM fixture and commands. Run `research-pair-focus.mjs`, `research-resume.mjs`, `research-library.mjs`, `research-writing.mjs`, `research-groups.mjs` and `research-permissions.mjs` serially with fresh isolated desktops. Only the disposable project receives modifications. The group scenario uses the local MCP SDK dependencies in `tools/heron-mcp`.
+
+The optional online `research-github.mjs` scenario previews the public DDPM repository, downloads the pinned source commit into an isolated project, compares a Python file byte for byte, checks duplicate import protection and exercises the three source search scopes. It requires public GitHub API and codeload access. Do not run it as part of the offline suite.
+
 Frontend UI changes are verified in the real Tauri window with Playwright. Playwright does not launch Heron: start the desktop app with WebView2 remote debugging, then attach the runner over CDP.
 
 1. Start an isolated desktop instance. Use a separate identifier, a non-default Vite port, an isolated `HERON_DATA_DIR`, and the WebView2 debugging argument. The test data root must contain a real recent project.
@@ -121,6 +259,42 @@ isolated Tauri process ID and `HERON_RESIZE_SCRIPT` to the path of a PowerShell
 script accepting `-ProcessId`, `-Width`, and `-Height`. The runner waits for the
 requested client dimensions before continuing. With both variables unset, the
 runner sizes the WebView viewport using Playwright.
+
+On Windows, `run-desktop.ps1` seeds the ten regions, long line and isolated
+project path for `issue4-reading-visual.mjs` and `issue4-scrollbar.mjs`.
+Use `-Scenario tests/e2e/research-pair-focus.mjs` with `HERON_DDPM_PROJECT` to exercise the paper index, switching implementations and revisiting a released page. Inspect the 1920 × 1009, 1920 × 1080, 2560 × 1440 and 960 × 640 captures, plus the 3840 × 2160 surface captured with 200% scaling inside WebView2. Leave OS settings unchanged. The assertions cover backing resolution, editor typography, active connectors, accessible tab geometry and current card visibility.
+
+Use `-Scenario tests/e2e/research-navigation.mjs` to check the pair picker,
+moved and invalid targets, long card lists with one scroll area, the compact drawer and reopening the example.
+
+For the complete example, start an isolated binary with a fresh data directory,
+its own WebView profile and a Python environment containing NumPy and Matplotlib.
+The current reading desk uses
+`pwsh -File tests/e2e/run-desktop.ps1 -Scenario tests/e2e/reading-desk.mjs`.
+This scenario writes only to the runner's disposable example. It covers
+passage selection, a new card, a real source association, draft recovery,
+saving, external edits, document creation, duplicate names and re-editing.
+It also checks the full-height launcher, keyboard dismissal, card filtering
+and a pinned return target across a project close and reopen.
+It also verifies document-specific cards, retained file filters, keyboard
+dismissal and unchanged split width while using the 960px drawer.
+The earlier experiment workflow below requires the previous workspace.
+
+Use `node tests/e2e/run.mjs tests/e2e/example-workflow.mjs` with the same
+environment as the app, including `HERON_DATA_DIR`, `CDP_URL`,
+`HERON_E2E_ISOLATED=1` and an existing `HERON_E2E_SHOTS` directory. This runs
+the bundled FlashAttention paper/source example from the StartScreen button,
+verifies its offline extraction, ten Chinese paper annotations and paper-to-code
+navigation, and writes `start.png`, `reader.png` and `online-softmax.png`.
+
+`flash-attention-example.mjs` uses a fresh seeded copy of
+`examples/flash-attention` to check the multi-implementation card (Triton and
+Hopper), the nested recomputation region, code targets, scroll-to-page and
+tree search across all 943 files:
+
+```powershell
+pwsh -NoProfile -File tests/e2e/run-desktop.ps1 -Scenario tests/e2e/flash-attention-example.mjs -CdpPort 19987
+```
 
 Run `node tests/e2e/run.mjs tests/e2e/issue4-reading-visual.mjs` with the same
 `CDP_URL`, `HERON_E2E_ISOLATED`, and `HERON_E2E_SHOTS` settings. Use an isolated

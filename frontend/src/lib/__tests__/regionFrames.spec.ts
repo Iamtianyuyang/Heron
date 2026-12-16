@@ -5,6 +5,7 @@ import {
   DEFAULT_THEORY_PADDING,
   codeFrameRect,
   distributeAnchorYs,
+  measureCrop, parseCrops,
   frameRectFor,
   normalizeFramePadding,
   parseFrameStore,
@@ -68,12 +69,56 @@ describe("frameRectFor", () => {
 describe("codeFrameRect", () => {
   const editor = rect(500, 100, 600, 600);
 
+  it("keeps both horizontal edges relative to the editor text on scroll, zoom and reopen", () => {
+    const anchor = { start:line(200), end:line(288), editor, contentLeft:560, textOrigin:520, em:8 };
+    const crop = measureCrop(anchor, { left:600, right:770 });
+    expect(crop).toEqual({ from:10, to:31.25 });
+    const restored = parseCrops(JSON.stringify({ first:crop })).get("first");
+    expect(codeFrameRect(anchor, DEFAULT_CODE_PADDING, restored)).toMatchObject({
+      left:600, right:770, top:200, bottom:310, width:170, clipped:false,
+    });
+    expect(codeFrameRect({ ...anchor, em:10 }, DEFAULT_CODE_PADDING, restored))
+      .toMatchObject({ left:620, right:832.5, width:212.5, clipped:false });
+    expect(codeFrameRect({ ...anchor, textOrigin:450 }, DEFAULT_CODE_PADDING, restored))
+      .toMatchObject({ left:560, right:700, clipped:true });
+    expect(codeFrameRect({ ...anchor, textOrigin:200 }, DEFAULT_CODE_PADDING, restored)).toBeNull();
+    expect(codeFrameRect({ ...anchor, span:{ left:650, right:692 } }, DEFAULT_CODE_PADDING, restored))
+      .toMatchObject({ left:647, right:695 });
+  });
+
+  it("ignores malformed crop preferences without hiding the source anchor", () => {
+    expect(parseCrops("not json").size).toBe(0);
+    const prefs = parseCrops(JSON.stringify({
+      backwards:{ from:4, to:3 }, negative:{ from:-1, to:3 }, wrong:{ from:0, to:"5" },
+      excessive:{ from:0, to:1_000_000 }, ok:{ from:0, to:5 },
+    }));
+    expect([...prefs.keys()]).toEqual(["ok"]);
+    expect(measureCrop({ contentLeft:560, textOrigin:550, em:8 }, { left:530, right:562 })).toBeUndefined();
+    expect(measureCrop({ contentLeft:560 }, { left:570, right:622 })).toBeUndefined();
+  });
+
+  it("leaves room before line numbers even when the left grip is dragged inward", () => {
+    const range = { start: line(200), end: line(420), editor, contentLeft: 560, lineNumbersLeft: 522 };
+    expect(codeFrameRect(range, DEFAULT_CODE_PADDING)?.left).toBe(510);
+    expect(codeFrameRect(range, { ...DEFAULT_CODE_PADDING, left: 0 })?.left).toBe(514);
+  });
+
   it("spans the text column from the first line top to the last line bottom", () => {
     const frame = codeFrameRect(
       { start: line(200), end: line(420), editor, contentLeft: 560 },
       DEFAULT_CODE_PADDING,
     );
-    expect(frame).toMatchObject({ left: 548, top: 182, right: 1090, bottom: 448, clipped: false });
+    expect(frame).toMatchObject({ left: 548, top: 200, right: 1090, bottom: 442, clipped: false });
+  });
+
+  it("keeps adjacent implementations separate and lets the right grip shrink the frame", () => {
+    const single = (top: number, right: number) => codeFrameRect(
+      { start: line(top), end: line(top), editor, contentLeft: 560 }, { ...DEFAULT_CODE_PADDING, right },
+    )!;
+    const first = single(200, 14);
+    const next = single(222, 4);
+    expect(first.bottom).toBeLessThanOrEqual(next.top);
+    expect(first.width - next.width).toBe(10);
   });
 
   it("clips a code range scrolled out of the editor viewport", () => {
@@ -137,4 +182,19 @@ describe("frame persistence", () => {
       bottom: DEFAULT_THEORY_PADDING.bottom,
     });
   });
+});
+
+it("keeps an exact multi-row width and moves it with horizontal scroll and the font size",()=>{
+  const range={start:line(156),end:line(222),editor:rect(200,100,840,600),contentLeft:248,textOrigin:248,em:14};
+  const crop=measureCrop(range,{left:290,right:458});
+  expect(crop).toEqual({from:3,to:15});
+  expect(codeFrameRect(range,DEFAULT_CODE_PADDING,crop)).toMatchObject({left:290,width:168,height:88});
+  expect(codeFrameRect({...range,textOrigin:233,em:16},DEFAULT_CODE_PADDING,crop)).toMatchObject({left:281,width:192});
+  expect(codeFrameRect({...range,textOrigin:140},DEFAULT_CODE_PADDING,crop)).toMatchObject({left:248,right:350,clipped:true});
+  expect(codeFrameRect({...range,textOrigin:10},DEFAULT_CODE_PADDING,crop)).toBeNull();
+});
+it("ignores malformed crops and never gives a gutter-only sweep a fictitious width",()=>{
+  expect([...parseCrops('{"bad":null,"negative":{"from":-1,"to":2},"ok":{"from":0,"to":2},"back":{"from":5,"to":1}}')]).toEqual([["ok",{from:0,to:2}]]);
+  expect(parseCrops("not-json").size).toBe(0);
+  expect(measureCrop({contentLeft:120,textOrigin:120,em:13},{left:35,right:95})).toBeUndefined();
 });

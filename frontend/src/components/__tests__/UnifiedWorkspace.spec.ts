@@ -172,6 +172,86 @@ it("collapses the theory pane on Enter and resets the split on double click", as
   expect(wrapper.get(selector).attributes("aria-valuenow")).toBe("50");
 });
 
+it("tracks the split without rewrapping on every move and only saves on release", async () => {
+  vi.useFakeTimers({toFake:["setTimeout","clearTimeout"]});
+  try {
+    const wrapper = mountWorkspace();
+    const panes = wrapper.get(".unified-panes").element as HTMLElement;
+    const bounds = vi.spyOn(panes,"getBoundingClientRect").mockReturnValue(new DOMRect(120,60,2000,800));
+    const divider = wrapper.get('[role="separator"]');
+    Object.defineProperty(divider.element, "setPointerCapture", { value: vi.fn() });
+    const begin = () => divider.trigger("pointerdown",{ pointerId: 1, button: 0, clientY: 400 });
+    const move = (x: number) => divider.trigger("pointermove",{pointerId: 1, clientX: 120+x});
+    const original = panes.style.gridTemplateColumns;
+    await begin();
+    const initial = bounds.mock.calls.length;
+    await move(1352);
+    await move(1494);
+    expect(bounds.mock.calls.length).toBe(initial);
+    expect(wrapper.get(".split-guide").text()).toContain("原文 75% · 代码 25%");
+    expect(panes.style.gridTemplateColumns).toBe(original);
+    await vi.advanceTimersByTimeAsync(190);
+    expect(panes.style.gridTemplateColumns).toBe(original);
+    await vi.advanceTimersByTimeAsync(120);
+    expect(panes.style.gridTemplateColumns).toContain("0.75fr");
+    expect(localStorage.getItem("heron.split:fixture:theory")).toBeNull();
+    await move(24);
+    expect(wrapper.get(".split-guide").text()).toBe("松开收起原文");
+    window.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape"}));
+    await vi.advanceTimersByTimeAsync(300);
+    expect(panes.style.gridTemplateColumns).toBe(original);
+    expect(wrapper.find(".split-guide").exists()).toBe(false);
+    expect(localStorage.getItem("heron.split:fixture:theory")).toBeNull();
+    await begin();
+    await move(1494);
+    await divider.trigger("pointerup", {pointerId:1,clientX:1614});
+    await vi.advanceTimersByTimeAsync(300);
+    expect(localStorage.getItem("heron.split:fixture:theory")).toBe("0.75");
+    expect(panes.style.gridTemplateColumns).toContain("0.75fr");
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("uses the release position and keeps a captured split independent of other inputs", async () => {
+  const wrapper = mountWorkspace();
+  const panes = wrapper.get(".unified-panes").element;
+  vi.spyOn(panes, "getBoundingClientRect").mockReturnValue(new DOMRect(100, 0, 2000, 800));
+  const divider = wrapper.get('[role="separator"]');
+  Object.defineProperty(divider.element, "setPointerCapture", { value: vi.fn() });
+  const pointer = (type: string, x: number, id = 7) =>
+    divider.trigger(type, { pointerId: id, button: 0, clientX: 100 + x, clientY: 200 });
+  const key = "heron.split:fixture:theory";
+  await pointer("pointerdown",1001);
+  await pointer("pointerup",1001);
+  expect(localStorage.getItem(key)).toBeNull();
+  await pointer("pointerdown",1000);
+  await pointer("pointerup",1494);
+  expect(localStorage.getItem(key)).toBe("0.75");
+  await pointer("pointerdown",1494);
+  await pointer("pointermove",1990);
+  await pointer("pointerup",1000);
+  expect(localStorage.getItem(key)).toBe("0.5");
+  expect(divider.attributes("aria-valuenow")).toBe("50");
+  await pointer("pointerdown",1000);
+  await pointer("pointermove",1494);
+  await pointer("lostpointercapture",1494,8);
+  await pointer("pointercancel",1494,8);
+  expect(wrapper.find(".split-guide").exists()).toBe(true);
+  for (const key of ["ArrowRight","Home","End","Enter"]) await divider.trigger("keydown", { key });
+  expect(wrapper.find(".split-guide").exists()).toBe(true);
+  expect(localStorage.getItem(key)).toBe("0.5");
+  window.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape"}));
+  await pointer("pointerup",1494);
+  expect(wrapper.find(".split-guide").exists()).toBe(false);
+  expect(divider.attributes("aria-valuenow")).toBe("50");
+  await pointer("pointerdown",1000);
+  await pointer("pointermove",1494);
+  await pointer("lostpointercapture",1494);
+  expect(wrapper.find(".split-guide").exists()).toBe(false);
+  expect(localStorage.getItem(key)).toBe("0.5");
+});
+
 it("can reverse an edge drag before release and restores the last expanded width", async () => {
   const wrapper = mountWorkspace();
   const panes = wrapper.get(".unified-panes").element;
@@ -183,11 +263,11 @@ it("can reverse an edge drag before release and restores the last expanded width
   await divider.trigger("pointermove", { pointerId, clientX: 1960 });
   expect(divider.attributes("aria-valuenow")).toBe("90");
   await divider.trigger("pointermove", { pointerId, clientX: 1494 });
-  await divider.trigger("pointerup", { pointerId });
+  await divider.trigger("pointerup", { pointerId, clientX:1494 });
   expect(divider.attributes("aria-valuenow")).toBe("75");
   await divider.trigger("pointerdown", { pointerId, button: 0 });
   await divider.trigger("pointermove", { pointerId, clientX: 1960 });
-  await divider.trigger("pointerup", { pointerId });
+  await divider.trigger("pointerup", { pointerId, clientX:1960 });
   await wrapper.get('button[aria-label="展开代码窗格"]').trigger("click");
   expect(wrapper.get('[role="separator"]').attributes("aria-valuenow")).toBe("75");
 });

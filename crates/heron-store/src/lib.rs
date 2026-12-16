@@ -1,4 +1,6 @@
 pub mod db;
+pub mod paper;
+pub mod workcopy;
 
 pub use db::{ArtifactRecord, Database, NewRun, RunRecord};
 

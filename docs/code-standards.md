@@ -13,6 +13,83 @@ These rules apply to project-owned code in every language. Third-party code and 
 - Add a language-specific section here when the project adopts another language. Until then, apply these cross-language rules without imposing a framework or directory template.
 - Check the relevant architecture, subsystem reference, and protocol documentation before changing a subsystem. Update the documentation when the change makes it inaccurate.
 
+## Project layout and code placement
+
+This section is the canonical placement standard for new and moved code. Put a file in the layer that owns its responsibility, not in whichever folder is convenient or already contains something similar. Do not add a top-level source layer, shared helper directory or new dependency direction without updating this section and [the placement guard](../frontend/tests/source-placement.test.mjs). Existing files that predate a rule are corrected when touched; do not introduce new exceptions.
+
+### Repository map
+
+| Path | Owns | Put here | Keep out |
+| --- | --- | --- | --- |
+| `frontend/` | Vue 3 desktop client | Views, styles, client-side logic and frontend tests | Rust/business rules, generated build output |
+| `crates/heron-domain/` | Shared domain model | Project, links, plugin, manifest, parameter and Runner protocol types, validation, path rules | Tauri types, storage, process or UI code, dependencies on other Heron crates |
+| `crates/heron-process/` | Process containment | Windows Job Object and Unix process-group primitives shared by agent and runner execution | Task-specific agent or runner policy |
+| `crates/heron-store/` | Persistence and workspace state | SQLite schema/migrations, project/paper records, locks, Git state through `git2`, work copies and snapshots | Tauri command mapping, UI display rules |
+| `crates/heron-index/` | Static code analysis | Python/C/C++/CUDA parsing, symbol extraction, docstring references and static link checks | Runtime execution, filesystem session policy |
+| `crates/heron-exec/` | Single Runner execution | Process launch, timeout, cancellation, scope recovery and result validation | Agent conversation or experiment UI state |
+| `crates/heron-agent/` | Coding-agent integration | Detection, runtime definitions, ACP/native/Pi transports and sessions | Desktop widgets, project persistence |
+| `crates/heron-network/`, `services/heron-network/` | Network sidecar | Go JSON-lines protocol, Skills/MCP market queries and GitHub skill installation | Commands unrelated to the sidecar protocol |
+| `src-tauri/` | Desktop shell | Thin command adapters in `src/commands/<area>.rs`, state/session/lock/window/sidecar glue in `src/*.rs`, generated bindings export and dialogs | Domain logic that belongs in a crate; direct UI state |
+| `plugins/` | Third-party technology plugins | Plugin manifests and plugin-owned integrations | Research examples |
+| `examples/<name>/` | Self-contained research example | `project.yaml`, `code/`, `papers/`, `theory/`, `experiments/`, `research/` and example-local tests | Plugin registration, Heron app code |
+| `docs/` | Current project contracts | Architecture, subsystem references, design/visual/interaction standards, feature and repair guides, protocols | Scratch notes, outdated branch handoffs or one-off experiment logs |
+| `frontend/tests/`, `tests/e2e/` | Frontend contract and real-window tests | Node/Vitest boundary contract tests and Playwright desktop scenarios | Production code or fixture data used as real evidence |
+| `scripts/`, `tools/` | Repository tooling | Maintainer scripts and the local MCP package | Runtime UI/domain code |
+| `assets/` | Shipped static assets | Fonts, brand images and icons | User data or generated caches |
+| `tmp/` | Ignored local intermediates | Disposable E2E data, logs and screenshots | Any source, fixture or committed documentation |
+
+### Frontend placement
+
+| Path | Put here | Rules |
+| --- | --- | --- |
+| `src/main.ts`, `src/App.vue` | App bootstrap, global providers, top-level screen selection and global overlays | No feature algorithm or domain parsing; lazy-load large screens and editors |
+| `src/panels/` | Top-level workbench surfaces mounted by Dockview (`TheoryPanel`, `SourcePanel`, `ResourcesPanel`, `ModulesPanel`, `ExperimentsPanel`) | Compose features/components, inject `useWorkspace`/`useNavigation`/`BridgeKey`; no direct Tauri calls or duplicated shared state; panel tests live in `panels/__tests__/` |
+| `src/features/<name>/` | One coherent feature slice: its Vue surface, pure model, feature-local `use*` composable, tests in `__tests__/` and fixtures | Keep feature-only code here instead of the global folders. Do not import `panels/` or another feature's `.vue` screens; workbench wrappers compose separate features. Pure `.ts` model modules may be imported by a composing feature. |
+| `src/components/` | Shared Vue UI: workbench chrome, readers/editors, dialogs, menus, popovers, inspector widgets and reusable presentation | Put something here when more than one panel/feature uses it or it belongs to the application shell. Group multi-file widget families in a subfolder (for example `components/agent/`). No direct Tauri/bindings imports; no feature-specific business rule copied here. |
+| `src/composables/` | Shared Vue-reactive state, lifecycle and injection logic (`useWorkspace`, `useNavigation`, `useExperiments`, `useAgentSession`) | One concern per `useX.ts`; feature-local composables stay in `features/<name>/`. Type-only component imports are allowed for instance types; runtime `.vue`/components/panels/features imports are not. Pure stateless helpers belong in `lib/`. |
+| `src/lib/` | Framework-light domain logic, geometry, parsing, formatting, validation, shared types and desktop adapters (`bridge.ts`, `tauriBridge.ts`, `projectRun.ts`, generated `bindings.ts`) | No `.vue` or UI/feature/composable imports. Tauri imports stay in the desktop adapters; `bindings.ts` is generated, never hand-edited. Modules shared with MCP (`resolveCodeRange.ts`, `linkColumns.ts`) must stay free of DOM, Vue and Tauri. Tests live in `lib/__tests__/`. |
+| `src/styles/` | `app.css` base/fonts, `visual-system.css` tokens and dimensions, `ui-v2.css` shared workbench styles, `motion.css` motion layer | Use shared type/spacing/color variables instead of literals. Component-local visual detail stays in the SFC's `<style scoped>`; do not add another global stylesheet without updating the visual standard. |
+| `tests/` | Node-level contract tests and shared fixtures | `*.test.mjs`/`*.test.ts` declarations and fixtures; do not hide runtime dependencies in fixtures |
+| `tests/e2e/`, `tests/e2e/run-desktop.ps1` | Real desktop Playwright scenarios and isolated window runner | Must drive the real Tauri window and project data; disposable outputs stay under ignored `tmp/dev/` |
+
+Choose the frontend location in this order:
+
+1. Is it a top-level workbench surface? Put it in `src/panels/`.
+2. Is it owned by one feature (its screen, model, local state or fixtures)? Put it in `src/features/<name>/`.
+3. Is it Vue-reactive state/injection shared across surfaces? Put it in `src/composables/` as `use<Thing>.ts`.
+4. Is it pure computation, protocol/domain logic, geometry or an adapter? Put it in `src/lib/`.
+5. Is it shared visual UI or application chrome? Put it in `src/components/`, grouped in a subfolder when it is a widget family.
+6. Is it a token, shared stylesheet or motion rule? Put it in `src/styles/`.
+
+Keep unit/component tests beside their owner (`src/**/__tests__/<owner>.spec.ts`), Node contract tests in `frontend/tests/*.test.*`, and desktop interaction checks in `tests/e2e/*.mjs`. Every new Vue component uses PascalCase; stateful composables use `use<Thing>.ts`; pure TypeScript modules use camelCase names that describe responsibility (prefer `connectorGeometry.ts`, not `utils.ts` or `helpers.ts`).
+
+### Rust and desktop placement
+
+- New pure rules and shared DTO/protocol types go in `crates/heron-domain/`; persistence, migrations, locks and Git/workspace operations go in `crates/heron-store/`; parsing/indexing goes in `crates/heron-index/`; process containment goes in `crates/heron-process/`; runner lifecycle goes in `crates/heron-exec/`; agent transports/sessions go in `crates/heron-agent/`.
+- Tauri command modules in `src-tauri/src/commands/<area>.rs` only deserialize input, call the owning crate/service and map errors. Add command registration/export where the command list is generated; keep command-only view DTOs there and shared protocol DTOs in `heron-domain`.
+- Session, lock, window, sidecar, file-snapshot and navigation glue that exists only for the desktop shell stays in `src-tauri/src/*.rs` (for example `state.rs`, `sidecar.rs`, `text_file.rs`); do not spread it into domain crates.
+- A new backend subsystem gets its own crate only when it has a clear reusable responsibility and passes the workspace dependency direction test. Update [architecture.md](architecture.md) and the relevant `docs/subsystems/*.md` page with the contract change.
+- Rust unit tests stay in the owning module (`#[cfg(test)]`); cross-crate/Tauri integration tests stay in `tests/` or `src-tauri/tests/`. Example-local tests stay beside the example; do not add them to app tests as substitutes for app coverage.
+
+### Dependency direction and naming
+
+```text
+App.vue / main.ts
+  -> panels/, components/, features/, composables/, lib/, styles/
+panels/, components/
+  -> panels/ (embedded views only), features/, components/, composables/, lib/, styles/
+features/<name>/
+  -> its own modules, components/, composables/, lib/, styles/ (and another feature's pure .ts model when composing)
+composables/
+  -> lib/, composables/ (type-only .vue/components/panels/features references allowed)
+lib/
+  -> lib/ only (plus the generated bindings/desktop adapters at the edge)
+styles/
+  -> no code or component imports
+```
+
+Do not create circular imports or a second copy of shared state/logic. If two features need the same pure behavior, move it to `src/lib/`; if two panels need the same reactive state, keep one owner in `src/composables/`; if two surfaces need the same visual control, move it to `src/components/`. The automated guard [`source-placement.test.mjs`](../frontend/tests/source-placement.test.mjs) enforces the top-level layers, Vue file placement/naming and these import directions; [`desktop-imports.test.mjs`](../frontend/tests/desktop-imports.test.mjs) enforces adapter boundaries. Run `npm test --workspace frontend` or the focused guard after moving/adding files.
+
 ## Distribution and portability
 
 Heron is distributed software. Code must work on another machine, from another install directory, and with a clean user profile; the development checkout is not a deployment layout.
@@ -31,7 +108,7 @@ Heron is distributed software. Code must work on another machine, from another i
 References: [Cargo](https://github.com/rust-lang/cargo) and [Rust API Guidelines](https://github.com/rust-lang/api-guidelines).
 
 - Use the Cargo workspace for related crates. Keep each crate focused and declare its dependencies in Cargo; do not introduce circular dependencies.
-- `heron-domain` is the shared core and must not depend on internal crates. `heron-index`, `heron-exec`, and `heron-store` may depend on `heron-domain`; `src-tauri` assembles and adapts them. Maintain dependency direction, not reverse dependencies.
+- Follow the [workspace dependencies](architecture.md#processes-and-dependencies). Keep `heron-domain` independent of other workspace crates. Compose subsystems in `src-tauri`. Keep Tauri types and desktop state out of the reusable crates.
 - Keep Tauri commands thin: deserialize input, call the appropriate crate, and map errors. Keep business logic out of the command layer.
 - Define shared DTOs and protocol types in `heron-domain` using serde and specta. Do not duplicate them for IPC.
 - Default crate-internal modules and items to the narrowest appropriate visibility, typically `pub(crate)`. Expose the public API explicitly from `lib.rs`; do not use glob re-exports.
@@ -67,15 +144,19 @@ References: [Python Packaging User Guide](https://github.com/pypa/packaging.pyth
 
 ## Frontend (TypeScript and Vue)
 
+- Apply [progressive disclosure](visual-system.md#progressive-disclosure). Document each new control's visibility conditions, space at 1440×900 and 960×640, and exit path. Check that opening and dismissing details preserves the reader's place and draft.
+
 References: [Vue 3](https://vuejs.org/), [Dockview](https://dockview.dev/), [Monaco Editor](https://microsoft.github.io/monaco-editor/), and the [TypeScript handbook](https://www.typescriptlang.org/docs/).
 
 - Use Vue 3 `<script setup lang="ts">` single-file components and the Composition API. Keep shared workspace state in `useWorkspace` and Agent state in `useAgentSession`, provided through their injection keys; do not add a global store until more than one feature demonstrably needs it.
 - Project-scoped persisted state captures its project key when the owning view or session is created. Do not recompute that key from shared workspace state inside save or dispose: a project switch updates the shared state before the old view unmounts, which would copy one project's data into another.
 - Use Dockview for the workbench layout. Only the left and right regions are Dockview groups; the center is one panel whose header is hidden, and primary surfaces switch inside it through `useNavigation`. Persist the layout per project, normalize side widths, and keep reset, left-toggle, and Agent-toggle working. Do not introduce a second layout system or move file/function/output chrome into the global bar.
-- Keep the IPC boundary explicit. `frontend/src/lib/bindings.ts` is generated by tauri-specta and is never edited by hand. `frontend/src/lib/tauriBridge.ts` maps generated DTOs to the UI types in `frontend/src/lib/types.ts`; UI components do not call `invoke` directly.
+- Use the [desktop adapters](architecture.md#frontend). UI code consumes `BridgeKey` or the project run adapter. Keep Tauri imports, raw commands and transport details out of panels and composables. Never hand-edit `bindings.ts` or copy command signatures. Derive adapter inputs and results from generated types. Map optional fields at the boundary and preserve valid zero, false and empty string values.
+- The [desktop import check](../frontend/tests/desktop-imports.test.mjs) scans production TS, JS and inline Vue scripts. Use literal module names so imports, lazy imports and re-exports can be checked. Only the two adapters import the generated bindings at runtime. `experimentParameters.ts` uses `import type` only. The check helps catch layering mistakes. Rust still enforces project identity, input validation and path containment.
+- Capture the project identity and request generation before asynchronous work. Check both again before applying results, errors or loading state. Keep unsaved edits on failure. Require confirmation before persisting AI proposals and leave project data intact on conflicts.
 - There is no browser preview fixture in this frontend. A browser without Tauri shows an unavailable state; do not present fixture data as real project, run, or Agent evidence.
-- Use the design tokens in `frontend/src/styles/app.css`. Warm-white app ground (`#f7f7f4`), white panels, hairlines, and one deep-blue accent; no separate teal identity, no decorative shadows, warm cream cards, orange, or pastel timelines. Lazy-load the workbench, Monaco, and the math renderer so the start screen stays small.
-- Use Monaco for source and diff reading. Keep the editor read-only with `readOnly`/`domReadOnly`, let its cursor selection drive the Agent context and status line, and do not reintroduce a parallel per-line tokenizer.
+- Follow [the desktop visual standard](visual-system.md) and [Design](DESIGN.md). Use shared type, spacing, size and color variables. Check the 1440×900 and 960×640 desktop captures for text collisions, hidden controls and focus. Keep labels clear of formulas, source and line numbers. Lazy-load the workspace, Monaco and math renderer.
+- Use Monaco for editable project text and keep protected files and diff previews read-only. Reuse the desktop anchor resolver in [MCP](mcp.md). Keep cursor selections and draft handling in the existing editor.
 - The Coding Agent prompt and UI must separate behavior directly provable from source from unverified theoretical inference. Show reported changes in a read-only diff; never apply, commit, or claim verification on the user's behalf.
 - Label unavailable product capabilities in the interface instead of simulating them. A disabled or empty state must name the gap and the recovery.
 - Give every control an accessible name, preserve keyboard focus visibility, and honor `prefers-reduced-motion`.

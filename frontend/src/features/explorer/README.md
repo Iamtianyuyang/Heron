@@ -70,9 +70,5 @@ project tree and the index.
 - Pure tests: `node --test frontend/tests/explorer/tree.test.mjs`
 - Type check: `npm run typecheck --workspace frontend`
 - Build: `npm run build --workspace frontend`
-- Visual and interaction checks were run against a debug Tauri build with two
-  real local projects. Screenshots are kept outside Git under
-  `.impeccable/review/ui-explorer/`.
-
-`docs/DESIGN.md` should be updated during integration: it still says the left
-algorithm tab is built from the `code/` tree.
+- Visual and interaction checks are run against a debug Tauri build with two
+  real local projects, following [the visual standard](../../../../docs/visual-system.md).

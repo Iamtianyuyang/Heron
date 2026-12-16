@@ -128,7 +128,7 @@ async function onClick(event: MouseEvent) {
 <style scoped>
 .agent-message {
   margin: 0 0 14px;
-  font-size: 12.5px;
+  font-size: var(--type-ui);
   line-height: 1.68;
 }
 
@@ -140,7 +140,7 @@ async function onClick(event: MouseEvent) {
   border-radius: 12px;
   background: var(--accent-soft);
   color: #233f4d;
-  font-size: 12px;
+  font-size: var(--type-meta);
   line-height: 1.6;
 }
 
@@ -158,7 +158,7 @@ async function onClick(event: MouseEvent) {
   overflow: auto;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  font: 10px/1.55 var(--mono);
+  font: var(--type-meta)/1.55 var(--mono);
 }
 
 .message-text {
@@ -183,13 +183,13 @@ async function onClick(event: MouseEvent) {
 
 .agent-markdown :deep(h1) {
   margin: 2px 0 7px;
-  font-size: 14px;
+  font-size: var(--type-label);
 }
 
 .agent-markdown :deep(h2),
 .agent-markdown :deep(h3) {
   margin: 10px 0 5px;
-  font-size: 12.5px;
+  font-size: var(--type-ui);
 }
 
 .agent-markdown :deep(ul),
@@ -206,7 +206,7 @@ async function onClick(event: MouseEvent) {
   padding: 1px 4px;
   border-radius: 4px;
   background: var(--shell);
-  font: 10.5px/1.5 var(--mono);
+  font: var(--type-meta)/1.5 var(--mono);
   overflow-wrap: anywhere;
 }
 
@@ -218,7 +218,7 @@ async function onClick(event: MouseEvent) {
   border: 1px solid var(--line);
   border-radius: 7px;
   background: var(--shell);
-  font: 10px/1.55 var(--mono);
+  font: var(--type-meta)/1.55 var(--mono);
 }
 
 .agent-markdown :deep(pre code) {
@@ -248,7 +248,7 @@ async function onClick(event: MouseEvent) {
   border-radius: 6px;
   background: var(--shell);
   color: var(--muted);
-  font-size: 10.5px;
+  font-size: var(--type-meta);
   line-height: 1.5;
   overflow-wrap: anywhere;
 }
@@ -268,7 +268,7 @@ async function onClick(event: MouseEvent) {
 .agent-streaming {
   margin: 2px 0 0;
   color: var(--muted);
-  font-size: 10.5px;
+  font-size: var(--type-meta);
 }
 
 .stream-caret {

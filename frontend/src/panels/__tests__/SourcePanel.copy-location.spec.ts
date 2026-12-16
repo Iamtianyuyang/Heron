@@ -15,7 +15,7 @@ const fake = vi.hoisted(() => {
     setModel(value: typeof model) { model = value; },
     createDecorationsCollection: () => ({ set() {}, clear() {} }),
     saveViewState: () => null, restoreViewState() {}, setPosition() {}, setScrollPosition() {},
-    onDidChangeCursorSelection() {}, onDidScrollChange() {}, onDidLayoutChange() {}, onContextMenu() {}, onKeyDown() {}, dispose() {},
+    onDidChangeModelContent() {}, onDidChangeCursorSelection() {}, onDidScrollChange() {}, onDidLayoutChange() {}, onContextMenu() {}, onKeyDown() {}, dispose() {},
   };
   return { editor, getAction: () => action, setModel: (value: typeof model) => { model = value; } };
 });

@@ -2,6 +2,7 @@ import { nextTick, reactive } from "vue";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { enableAutoUnmount, mount } from "@vue/test-utils";
 import AppBar from "../AppBar.vue";
+import logo from "../../../../assets/brand/icons/logo-128.png";
 import {
   WorkspaceKey,
   type WorkspaceApi,
@@ -77,6 +78,7 @@ function createWorkspace(state: WorkspaceState): WorkspaceApi {
     boot: vi.fn().mockResolvedValue(undefined),
     openDialog: vi.fn().mockResolvedValue(undefined),
     openRecent: vi.fn().mockResolvedValue(undefined),
+    openExample: vi.fn().mockResolvedValue(undefined),
     createProject: vi.fn().mockResolvedValue(undefined),
     importProject: vi.fn().mockResolvedValue(undefined),
     closeProject: vi.fn().mockResolvedValue(undefined),
@@ -114,12 +116,23 @@ async function openMenu(wrapper: ReturnType<typeof mountAppBar>["wrapper"]) {
 }
 
 describe("AppBar project switcher", () => {
-  it("names the current project with its path and keeps four primary views", () => {
+  it("uses the project-owned heron mark in the workspace", () => {
+    const { wrapper } = mountAppBar();
+    expect(wrapper.get(".brand-lockup img").attributes("src")).toBe(logo);
+    expect(wrapper.findAll(".brand-lockup")).toHaveLength(1);
+    expect(wrapper.findAll(".window-control")).toHaveLength(3);
+    expect(wrapper.get('[aria-label="最小化窗口"]').attributes("title")).toBe("最小化");
+    expect(wrapper.get('[aria-label="最大化窗口"]').attributes("title")).toBe("最大化");
+    expect(wrapper.get('[aria-label="关闭窗口"]').attributes("title")).toBe("关闭");
+  });
+
+  it("names the current project and keeps only the reading actions", () => {
     const { wrapper } = mountAppBar();
     expect(wrapper.get(".project-switcher-name").text()).toBe(project.name);
     expect(wrapper.get(".project-switcher-path").text()).toBe(project.root);
-    const views = wrapper.findAll(".primary-nav-item").map((item) => item.text());
-    expect(views).toEqual(["工作区", "算法", "实验"]);
+    expect(wrapper.get(".desk-cards").text()).toBe("我的卡片");
+    expect(wrapper.find(".primary-nav-item").exists()).toBe(false);
+    expect(wrapper.text()).not.toMatch(/实验|算法|Agent/);
     expect(wrapper.find(".app-bar").text()).not.toContain("Heron / Project");
   });
 

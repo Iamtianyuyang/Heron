@@ -1,3 +1,6 @@
+import type { CodeLocation } from "../../lib/types";
+import { candidateTerms } from "../../lib/candidateTerms";
+
 export interface CandidateInterface {
   name: string;
   line: number;
@@ -26,41 +29,6 @@ export interface CodeCandidate {
   isMethod: boolean;
   /** Which overlap produced the hit, e.g. "名称: noise, schedule". */
   reason: string;
-}
-
-const STOPWORDS = new Set([
-  "the", "and", "for", "with", "that", "this", "from", "into", "are", "was",
-  "were", "has", "have", "had", "not", "can", "will", "use", "used", "using",
-  "its", "our", "their", "they", "them", "then", "than", "when", "where",
-  "which", "while", "also", "such", "each", "any", "all", "one", "two",
-  "over", "under", "between", "through", "after", "before",
-  "def", "return", "class", "self", "import", "none", "true", "false",
-  "model", "models", "data", "result", "results", "value", "values",
-]);
-
-/**
- * Split text into lowercase matching terms. Latin words of at least three
- * letters only: CJK runs are skipped because character bigrams would produce
- * too many weak matches. shortcut: add CJK n-grams when Chinese theory-to-code
- * suggestions are needed.
- */
-export function candidateTerms(text: string): string[] {
-  const spaced = text.replace(/([a-z0-9])([A-Z])/g, "$1 $2");
-  const terms: string[] = [];
-  for (const raw of spaced.toLowerCase().split(/[^a-z0-9]+/)) {
-    if (raw.length < 3 || STOPWORDS.has(raw)) {
-      continue;
-    }
-    // Fold simple plurals so "encodings" matches "encoding" and "alphas" "alpha".
-    const term =
-      raw.length > 3 && raw.endsWith("s") && !raw.endsWith("ss")
-        ? raw.slice(0, -1)
-        : raw;
-    if (!terms.includes(term)) {
-      terms.push(term);
-    }
-  }
-  return terms;
 }
 
 function scoreTerms(terms: Set<string>, text: string, weight: number) {
@@ -152,4 +120,54 @@ export function suggestCodeCandidates(
       left.start - right.start,
   );
   return candidates.slice(0, limit);
+}
+
+/**
+ * Normalize codebase-memory-mcp locations for the candidate UI. Paths and
+ * ranges come from the external index; callers still open and verify them.
+ */
+export function memoryCandidates(locations: readonly CodeLocation[]): CodeCandidate[] {
+  const candidates: CodeCandidate[] = [];
+  for (const location of locations) {
+    const path = (location.path ?? "").trim();
+    const start = Number.isFinite(location.startLine)
+      ? Math.max(1, Math.trunc(location.startLine))
+      : 0;
+    if (!path || !start) continue;
+    const end = Math.max(
+      start,
+      Number.isFinite(location.endLine) ? Math.trunc(location.endLine) : start,
+    );
+    const symbol = (location.symbol ?? "").trim() || path.split("/").pop() || path;
+    candidates.push({
+      path,
+      start,
+      end,
+      symbol,
+      score: Number.isFinite(location.score) ? location.score : 0,
+      isMethod: (location.kind ?? "").toLowerCase() === "method",
+      reason: (location.reason ?? "").trim() || "codebase-memory-mcp",
+    });
+  }
+  return candidates;
+}
+
+/** Keep the default engine's candidates first, then fill gaps with local ones. */
+export function mergeCodeCandidates(
+  primary: readonly CodeCandidate[],
+  fallback: readonly CodeCandidate[],
+  limit = 5,
+): CodeCandidate[] {
+  const cap = Math.max(1, Math.min(8, Math.trunc(limit) || 5));
+  const merged: CodeCandidate[] = [];
+  const overlaps = (left: CodeCandidate, right: CodeCandidate) =>
+    left.path === right.path &&
+    (left.symbol.toLowerCase() === right.symbol.toLowerCase() ||
+      (left.start <= right.end && right.start <= left.end));
+  for (const candidate of [...primary, ...fallback]) {
+    if (merged.some((existing) => overlaps(existing, candidate))) continue;
+    merged.push(candidate);
+    if (merged.length >= cap) break;
+  }
+  return merged;
 }

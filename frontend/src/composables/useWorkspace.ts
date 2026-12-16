@@ -1,9 +1,12 @@
 import { reactive, type InjectionKey } from "vue";
 import { isCodePath } from "../lib/codeRoots";
+import { hasReference, readResearchSource } from "../lib/sourceFolders";
+import { loadReadingSetup } from "../lib/researchPins";
 import { readEditorTabs, writeEditorTabs } from "../lib/editorSession";
 import { errorMessage, WorkspaceRefreshError } from "../lib/errors";
 import { readTheoryPath, rememberTheoryPath } from "../lib/theorySession";
-import { isTextPath } from "../lib/files";
+import { isImagePath, isOpenablePath, isTextPath } from "../lib/files";
+import { languageFor } from "../lib/codeDisplay";
 import type {
   Bridge,
   CodeSelection,
@@ -12,6 +15,7 @@ import type {
   ProjectInfo,
   ProjectTree,
   RecentProject,
+  SourceFolder,
 } from "../lib/types";
 
 export interface WorkspaceState {
@@ -25,7 +29,10 @@ export interface WorkspaceState {
   error: string | null;
   selectedPath: string | null;
   openPaths: string[];
+  sourceFolders?: SourceFolder[];
+  sourceFolderError?: string;
   file: ProjectFile | null;
+  fileBinary?: ProjectBinaryFile | null;
   fileLoading: boolean;
   fileError: string | null;
   activeLine: number;
@@ -49,10 +56,12 @@ export interface WorkspaceApi {
   boot(): Promise<void>;
   openDialog(): Promise<void>;
   openRecent(root: string): Promise<void>;
-  createProject(name: string): Promise<void>;
+  openExample(): Promise<void>;
+  createProject(name: string, paperDigest?:string): Promise<void>;
   importProject(): Promise<void>;
+  createCheckout?(id: number, name: string, commit: string): Promise<void>;
   closeProject(): Promise<void>;
-  refresh(options?: { throwOnError?: boolean }): Promise<void>;
+  refresh(options?: { throwOnError?: boolean; sourceAdded?: boolean }): Promise<void>;
   selectCode(path: string): void;
   reloadCode(path: string, options?: { throwOnError?: boolean }): Promise<void>;
   closeCode(path: string): void;
@@ -71,7 +80,8 @@ function codeFiles(tree: ProjectTree, roots?: string[]): string[] {
       (entry) =>
         entry.kind === "file" &&
         isCodePath(entry.path, roots) &&
-        isTextPath(entry.path),
+        isTextPath(entry.path) &&
+        !entry.path.split("/").some((part) => part.startsWith(".")),
     )
     .map((entry) => entry.path);
 }
@@ -122,15 +132,16 @@ function restoreEditorTabs(
   root: string,
   tree: ProjectTree,
   defaultCode: string | null,
+  folders: SourceFolder[],
 ): { openPaths: string[]; selectedPath: string | null } {
   const available = new Set(
     tree.entries
-      .filter((entry) => entry.kind === "file" && isTextPath(entry.path))
+      .filter((entry) => entry.kind === "file" && isOpenablePath(entry.path))
       .map((entry) => entry.path),
   );
   const saved = readEditorTabs(root);
   const savedOpen = saved
-    ? saved.openPaths.filter((path) => available.has(path))
+    ? saved.openPaths.filter((path) => available.has(path) || hasReference(path, folders))
     : [];
   if (savedOpen.length === 0) {
     return {
@@ -145,7 +156,21 @@ function restoreEditorTabs(
   return { openPaths: savedOpen, selectedPath: selected };
 }
 
-export function useWorkspace(bridge: Bridge): WorkspaceApi {
+export function useWorkspace(bridge: Bridge, options?: { readingDesk: boolean }): WorkspaceApi {
+  async function loadFolders(root: string) {
+    try {
+      return { folders: await bridge.listSourceFolders!(root), error: "" };
+    } catch (error) {
+      // An unavailable secondary source must not prevent opening the project.
+      return { folders: [], error: errorMessage(error) };
+    }
+  }
+
+  async function projectTree() {
+    const tree = await bridge.getProjectTree();
+    if (!options?.readingDesk) return tree;
+    return { ...tree, entries: tree.entries.filter(entry => !/^experiments(?:\/|$)/i.test(entry.path)) };
+  }
   const state = reactive<WorkspaceState>({
     booting: true,
     project: null,
@@ -158,6 +183,7 @@ export function useWorkspace(bridge: Bridge): WorkspaceApi {
     selectedPath: null,
     openPaths: [],
     file: null,
+    fileBinary: null,
     fileLoading: false,
     fileError: null,
     activeLine: 1,
@@ -244,16 +270,24 @@ export function useWorkspace(bridge: Bridge): WorkspaceApi {
     state.selectedPath = path;
     state.fileLoading = true;
     state.fileError = null;
+    state.fileBinary = null;
     if (!sameFile) {
       state.activeLine = 1;
       state.codeSelection = null;
     }
     try {
-      const file = await bridge.readProjectFile(path);
-      if (request !== codeRequest || root !== state.project?.root) {
-        return;
+      if (isImagePath(path) && bridge.readProjectBinaryFile) {
+        const binary = await bridge.readProjectBinaryFile(path);
+        if (request !== codeRequest || root !== state.project?.root) return;
+        state.file = null;
+        state.fileBinary = binary;
+      } else {
+        const file = await readResearchSource(bridge, root, path);
+        if (request !== codeRequest || root !== state.project?.root) {
+          return;
+        }
+        state.file = file;
       }
-      state.file = file;
     } catch (cause) {
       // A newer request or a project switch owns the result now; this caller
       // must not report the superseded read as its own refresh failure.
@@ -261,6 +295,7 @@ export function useWorkspace(bridge: Bridge): WorkspaceApi {
         return;
       }
       state.file = null;
+      state.fileBinary = null;
       state.fileError = errorMessage(cause);
       if (options?.throwOnError) {
         throw new WorkspaceRefreshError(errorMessage(cause), "file", cause);
@@ -331,8 +366,11 @@ export function useWorkspace(bridge: Bridge): WorkspaceApi {
       epoch === workspaceEpoch && state.project?.root === root;
     if (state.project?.root !== project.root) {
       codeRequest++;
+      state.sourceFolders = [];
+      state.sourceFolderError = "";
       resetDocumentReads();
       state.file = null;
+      state.fileBinary = null;
       state.fileLoading = false;
       state.fileError = null;
       state.codeSelection = null;
@@ -341,7 +379,7 @@ export function useWorkspace(bridge: Bridge): WorkspaceApi {
     state.error = null;
     state.treeLoading = true;
     try {
-      const tree = await bridge.getProjectTree();
+      const tree = await projectTree();
       // A close or a newer open owns the workspace now; this tree belongs to
       // a project that is no longer current.
       if (!isCurrent()) return;
@@ -352,13 +390,24 @@ export function useWorkspace(bridge: Bridge): WorkspaceApi {
       // (a nested test or helper must not become the first impression). Do not
       // prefer a research-example filename.
       const rememberedTheory = readTheoryPath(project.root);
-      const defaultCode = shallowestFile(code);
-      const defaultTheory =
-        rememberedTheory && theory.includes(rememberedTheory)
-          ? rememberedTheory
-          : shallowestFile(theory);
+    // Prefer a recognized source file over data/binary files whose unknown
+    // extension still passes the text-path check.
+    const sourceCode = code.filter((path) => languageFor(path) !== "plaintext");
+    const defaultCode = shallowestFile(sourceCode.length ? sourceCode : code);
+      const lastTheory = rememberedTheory && theory.includes(rememberedTheory)
+        ? rememberedTheory : shallowestFile(theory);
+      const defaultTheory = options?.readingDesk
+        ? await loadReadingSetup(root, theory, lastTheory ?? undefined, isCurrent)
+        : lastTheory;
+      if (!isCurrent()) return;
       const defaultExperiment = shallowestFile(experiments);
-      const restored = restoreEditorTabs(project.root, tree, defaultCode);
+      if (bridge.listSourceFolders) {
+        const attachments = await loadFolders(project.root);
+        if (!isCurrent()) return;
+        state.sourceFolders = attachments.folders;
+        state.sourceFolderError = attachments.error;
+      }
+      const restored = restoreEditorTabs(project.root, tree, defaultCode, state.sourceFolders ?? []);
 
       state.tree = tree;
       state.theoryPaths = theory;
@@ -366,6 +415,7 @@ export function useWorkspace(bridge: Bridge): WorkspaceApi {
       state.openPaths = restored.openPaths;
       state.selectedPath = restored.selectedPath;
       state.file = null;
+      state.fileBinary = null;
       state.fileError = null;
       resetDocumentReads();
       state.activeLine = 1;
@@ -413,56 +463,11 @@ export function useWorkspace(bridge: Bridge): WorkspaceApi {
     }
   }
 
-  async function openDialog() {
+  async function openWith(open: () => Promise<ProjectInfo | null>) {
     beginTransition();
     state.error = null;
     try {
-      const project = await bridge.openProject();
-      if (project) {
-        await enterProject(project);
-        await loadRecent();
-      }
-    } catch (cause) {
-      state.error = errorMessage(cause);
-    } finally {
-      endTransition();
-    }
-  }
-
-  async function openRecent(root: string) {
-    beginTransition();
-    state.error = null;
-    try {
-      await enterProject(await bridge.openProjectAt(root));
-      await loadRecent();
-    } catch (cause) {
-      state.error = errorMessage(cause);
-    } finally {
-      endTransition();
-    }
-  }
-
-  async function createProject(name: string) {
-    beginTransition();
-    state.error = null;
-    try {
-      const project = await bridge.createProject(name);
-      if (project) {
-        await enterProject(project);
-        await loadRecent();
-      }
-    } catch (cause) {
-      state.error = errorMessage(cause);
-    } finally {
-      endTransition();
-    }
-  }
-
-  async function importProject() {
-    beginTransition();
-    state.error = null;
-    try {
-      const project = await bridge.importProject();
+      const project = await open();
       if (project) {
         await enterProject(project);
         await loadRecent();
@@ -488,10 +493,13 @@ export function useWorkspace(bridge: Bridge): WorkspaceApi {
       codeRequest++;
       state.project = null;
       state.tree = null;
+      state.sourceFolders = [];
+      state.sourceFolderError = "";
       state.treeLoading = false;
       state.selectedPath = null;
       state.openPaths = [];
       state.file = null;
+      state.fileBinary = null;
       state.fileLoading = false;
       state.fileError = null;
       state.activeLine = 1;
@@ -512,7 +520,7 @@ export function useWorkspace(bridge: Bridge): WorkspaceApi {
     }
   }
 
-  async function refresh(options?: { throwOnError?: boolean }) {
+  async function refresh(options?: { throwOnError?: boolean; sourceAdded?: boolean }) {
     const project = state.project;
     if (!project) {
       return;
@@ -542,7 +550,7 @@ export function useWorkspace(bridge: Bridge): WorkspaceApi {
       }
       let tree: ProjectTree;
       try {
-        tree = await bridge.getProjectTree();
+        tree = await projectTree();
       } catch (cause) {
         if (!isCurrent()) return;
         state.error = errorMessage(cause);
@@ -553,23 +561,27 @@ export function useWorkspace(bridge: Bridge): WorkspaceApi {
       const available = new Set(
         tree.entries.filter((entry) => entry.kind === "file").map((entry) => entry.path),
       );
-      state.openPaths = state.openPaths.filter((path) => available.has(path));
+      const visible = (path: string) => available.has(path) || hasReference(path, state.sourceFolders);
+      state.openPaths = state.openPaths.filter(visible);
       state.theoryPaths = theoryFiles(tree);
       state.experimentPaths = experimentFiles(tree);
-      if (state.selectedPath && available.has(state.selectedPath)) {
-        await loadCode(state.selectedPath, { throwOnError: options?.throwOnError });
+      if (state.selectedPath && visible(state.selectedPath)) {
+        if (!options?.sourceAdded) await loadCode(state.selectedPath, { throwOnError: options?.throwOnError });
       } else {
         codeRequest++;
         state.selectedPath = null;
         state.file = null;
+        state.fileBinary = null;
         state.fileLoading = false;
         state.codeSelection = null;
       }
       if (!isCurrent()) return;
-      if (state.theoryPath && available.has(state.theoryPath)) {
+      // Adding a file does not invalidate open documents. Reopening a PDF
+      // here also discards its rendered pages and interrupts block selection.
+      if (!options?.sourceAdded && state.theoryPath && available.has(state.theoryPath)) {
         void loadTheory(state.theoryPath);
       }
-      if (state.experimentPath && available.has(state.experimentPath)) {
+      if (!options?.sourceAdded && state.experimentPath && available.has(state.experimentPath)) {
         void loadExperiment(state.experimentPath);
       }
       persistEditorTabs(root);
@@ -617,6 +629,7 @@ export function useWorkspace(bridge: Bridge): WorkspaceApi {
       codeRequest++;
       state.selectedPath = null;
       state.file = null;
+      state.fileBinary = null;
       state.fileLoading = false;
       state.fileError = null;
       state.codeSelection = null;
@@ -644,10 +657,19 @@ export function useWorkspace(bridge: Bridge): WorkspaceApi {
     state,
     mode: bridge.mode,
     boot,
-    openDialog,
-    openRecent,
-    createProject,
-    importProject,
+    openDialog: () => openWith(() => bridge.openProject()),
+    openRecent: (root) => openWith(() => bridge.openProjectAt(root)),
+    openExample: () => openWith(() => bridge.openExampleProject()),
+    createProject: (name, paperDigest) => openWith(() => {
+      if (!paperDigest) return bridge.createProject(name);
+      if (!bridge.createPaperProject) throw new Error("当前版本仅支持手动创建项目。");
+      return bridge.createPaperProject(name, paperDigest);
+    }),
+    importProject: () => openWith(() => bridge.importProject()),
+    createCheckout: (id, name, commit) => openWith(() => {
+      if (!bridge.createCheckout || state.project) throw new Error("请先关闭项目，再从本地 Git 提交开始。");
+      return bridge.createCheckout(id, name, commit);
+    }),
     closeProject,
     refresh,
     selectCode,

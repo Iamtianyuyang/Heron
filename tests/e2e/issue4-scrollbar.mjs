@@ -68,6 +68,8 @@ export default async function run({ page, setViewport }) {
     monaco.editor.getEditors().find(editor => editor.getDomNode()?.closest("#unified-code-pane"))?.setScrollTop(0);
   });
   await page.waitForTimeout(250);
+  const wrap = page.getByRole("button", { name: "自动换行", exact: true });
+  if (await wrap.getAttribute("aria-pressed") === "true") await wrap.click();
   await scrollbar.waitFor();
   for (const [width, height] of [[1440, 900], [960, 760], [960, 640]]) {
     await setViewport(width, height);

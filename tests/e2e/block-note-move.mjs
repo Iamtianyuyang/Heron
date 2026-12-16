@@ -1,0 +1,190 @@
+import assert from "node:assert/strict";
+import path from "node:path";
+import {openSampling} from "./block-continuity.mjs";
+
+export default async function run(helpers) {
+  const check=await openSampling(helpers);
+  const {page,setViewport,shot,sleep}=helpers;
+  const capture=name=>shot(path.join(process.env.HERON_E2E_SHOTS,"margins-"+name+".png"));
+  const q=s=>page.locator(s);
+  const text=q('.margin-note[data-note-id="reg_sampling"]');
+  const link=q('.margin-note[data-note-id="link-note:lnk_step"]');
+  const paper=q('.pdf-page[data-page="3"]');
+  const grip=el=>el.locator(".margin-grip");
+  const box=async el=>{await el.waitFor();const r=await el.boundingBox();assert.ok(r);return r;};
+  const nextPaint=()=>page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done()))));
+  const at=async el=>{
+    const r=await box(el);
+    return [r.x+r.width/2,r.y+r.height/2];
+  };
+  const drag=async (el,dx,dy,cancel=false)=>{
+    const [x,y]=await at(el);
+    await page.mouse.move(x,y);
+    await page.mouse.down();
+    await page.mouse.move(x+dx,y+dy,{steps:11});
+    await nextPaint();
+    if(cancel)await page.keyboard.press("Escape");
+    await page.mouse.up();
+    await nextPaint();
+    assert.equal(await q(".link-remark,.region-card,.paper-note").count(),0,"drop never opens a note editor");
+  };
+  const relative=async el=>{
+    const target=await box(el),rect=await box(paper);
+    return {x:(target.x-rect.x)/rect.width,y:(target.y-rect.y)/rect.height};
+  };
+  const closeTo=(a,b,t=.002)=>{
+    assert.ok(Math.abs(a.x-b.x)<t && Math.abs(a.y-b.y)<t,JSON.stringify({actual:a,expected:b}));
+  };
+  try {
+    const old=await box(link);
+    const original=await relative(link);
+    const oldParent=await relative(text);
+    // When the pointer is over printed material the landing stays visible in
+    // whitespace, with a small cue at the pointer instead of a second note.
+    const [x,y]=await at(link);
+    const pageBox=await box(paper);
+    await page.mouse.move(x,y);
+    await page.mouse.down();
+    await page.mouse.move(pageBox.x+pageBox.width*.5,pageBox.y+pageBox.height*.36,{steps:12});
+    await q(".margin-cue").filter({hasText:"留白"}).waitFor();
+    await q(".margin-landing").waitFor();
+    assert.equal(await q(".block-quick-actions").count(),0);
+    await capture("snap");
+    await page.keyboard.press("Escape");
+    await page.mouse.up();
+    await nextPaint();
+    assert.equal(await q(".margin-cue,.margin-landing").count(),0);
+    closeTo(await relative(link),original);
+    await drag(link.locator(".margin-note-body"),0,135);
+    const moved=await box(link);
+    assert.ok(Math.abs(moved.y-old.y-135)<3,"dragging the annotation text should reposition it");
+    closeTo(await relative(text),oldParent);
+    const desired=await relative(link);
+    await capture("placed");
+    await page.getByRole("button",{name:"放大",exact:true}).click();
+    await sleep(760);
+    const zoomed=await relative(link);
+    assert.ok(Math.abs(zoomed.y-desired.y)<.002,"a zoomed note tracks its row on the paper");
+    const viewport=await box(q(".pdf-reader"));
+    const fitted=await box(link);
+    assert.ok(fitted.x>=viewport.x && fitted.x+fitted.width<=viewport.x+viewport.width);
+    await page.getByRole("button",{name:"缩小",exact:true}).click();
+    await sleep(760);
+    closeTo(await relative(link),desired);
+    // The owner of the drag keeps its preview. A second touch being cancelled
+    // and stray keys on the grip must not change the saved location.
+    await link.hover();
+    const [gx,gy]=await at(grip(link));
+    await page.mouse.move(gx,gy);
+    await page.mouse.down();
+    await page.mouse.move(gx,gy+80,{steps:10});
+    await q(".margin-landing").waitFor();
+    await grip(link).evaluate(el=>{
+      for(const type of ["pointercancel","lostpointercapture"]) {
+        el.dispatchEvent(new PointerEvent(type,{bubbles:true,pointerType:"touch",pointerId:73}));
+      }
+    });
+    await grip(link).press("ArrowDown");
+    await grip(link).press("Home");
+    await nextPaint();
+    assert.ok(await q(".margin-landing").isVisible(),"a foreign touch or a shortcut must not cancel the drag");
+    await page.keyboard.press("Escape");
+    await page.mouse.up();
+    await nextPaint();
+    closeTo(await relative(link),desired);
+    await drag(grip(link),0,80,true);
+    closeTo(await relative(link),desired);
+    const [bx,by]=await at(link.locator(".margin-note-body"));
+    await page.mouse.move(bx,by);
+    const input=page.getByLabel("备注内容",{exact:true});
+    await page.mouse.down();
+    await page.keyboard.press("Escape");
+    await page.mouse.up();
+    await nextPaint();
+    assert.ok(!await input.isVisible(),"Escape before any movement must suppress the release click");
+    await page.mouse.down();
+    await page.mouse.move(bx,by+66,{steps:9});
+    await q(".margin-landing").waitFor();
+    await page.keyboard.press("Home");
+    assert.ok(await q(".margin-landing").isVisible(),"the text button cannot reset a live drag");
+    await page.keyboard.press("Enter");
+    await nextPaint();
+    assert.ok(!await input.isVisible(),"Enter cannot edit during a drag");
+    assert.ok(await q(".margin-landing").isVisible());
+    await page.keyboard.press("Escape");
+    await page.mouse.up();
+    await nextPaint();
+    closeTo(await relative(link),desired);
+    await grip(link).press("ArrowDown");
+    await nextPaint();
+    assert.ok(Math.abs((await box(link)).y-moved.y-8)<1);
+    await grip(link).press("ArrowUp");
+    await nextPaint();
+    closeTo(await relative(link),desired);
+    await link.locator(".margin-note-body").press("Enter");
+    await input.waitFor();
+    await page.keyboard.press("Escape");
+    await input.waitFor({state:"hidden"});
+    await link.locator(".margin-note-body").click();
+    await input.waitFor();
+    assert.ok(await input.evaluate(el=>el===document.activeElement));
+    await page.keyboard.press("Escape");
+    await input.waitFor({state:"hidden"});
+    await page.mouse.move(530,440);
+    await page.mouse.wheel(0,64);
+    await sleep(420);
+    closeTo(await relative(link),desired);
+    // The original algorithm can leave the viewport before its moved note.
+    await page.mouse.wheel(0,185);
+    await sleep(400);
+    assert.ok(await link.isVisible(),"a visible note must survive scrolling its source offscreen");
+    closeTo(await relative(link),desired);
+    await page.mouse.wheel(0,-249);
+    await sleep(420);
+    closeTo(await relative(link),desired);
+    await setViewport(960,640);
+    await q('.note-foot [data-note-id="link-note:lnk_step"]').waitFor();
+    await capture("narrow");
+    await setViewport(1920,1080);
+    await link.waitFor();
+    await sleep(550);
+    closeTo(await relative(link),desired);
+    await page.reload();
+    await q(".reading-desk,.recent-row").first().waitFor();
+    if(await q(".recent-row").first().isVisible())await q(".recent-row").first().click();
+    await q(".reading-desk").waitFor();
+    if(!await q(".pdf-reader").count())await q(".index-document").filter({hasText:"ddpm.pdf"}).first().click();
+    await q(".pdf-reader[data-text-ready=true]").waitFor({timeout:30000});
+    await q(".index-card").filter({hasText:"反向采样"}).first().click();
+    await link.waitFor();
+    await sleep(560);
+    closeTo(await relative(link),desired);
+    await grip(link).press("Home");
+    await nextPaint();
+    closeTo(await relative(link),original);
+    // Drag across the article to a free inner margin, away from the wire.
+    const [cx,cy]=await at(link);
+    const sheet=await box(paper);
+    await drag(link.locator(".margin-note-body"),sheet.x+sheet.width*.90-cx,sheet.y+sheet.height*.59-cy);
+    const across=await relative(link);
+    assert.ok(across.x>.75 && across.y>.45,"drop on the other side of the paper");
+    await setViewport(2560,1440);
+    await sleep(810);
+    closeTo(await relative(link),across,.01);
+    await capture("wide");
+    await setViewport(1920,1080);
+    await sleep(640);
+    closeTo(await relative(link),across);
+    await link.locator(".margin-note-body").press("Home");
+    await nextPaint();
+    closeTo(await relative(link),original);
+    await drag(grip(text),22,178);
+    assert.ok((await relative(text)).y>oldParent.y+.1);
+    await text.hover();
+    await text.locator(".margin-reset").click();
+    await nextPaint();
+    closeTo(await relative(text),oldParent);
+    check();
+    console.log("Margin note move, zoom, cancel, keys, focus, resize, scroll, reopen, reset and original file bytes passed");
+  } catch(e) {await capture("problem");throw e;}
+}

@@ -13,7 +13,7 @@ import AppBar from "./components/AppBar.vue";
 import CloseDialog from "./components/CloseDialog.vue";
 import GlobalSearch from "./components/GlobalSearch.vue";
 import StartScreen from "./components/StartScreen.vue";
-import StatusBar from "./components/StatusBar.vue";
+import { PaperRepositoryKey, ProjectSearchKey } from "./composables/sourceActions";
 import { NavigationKey, createNavigation } from "./composables/useNavigation";
 import { WorkModeKey, useWorkMode } from "./composables/useWorkMode";
 import { WorkspaceKey, useWorkspace } from "./composables/useWorkspace";
@@ -22,9 +22,18 @@ import { useCloseDialog } from "./composables/useCloseDialog";
 import { recordRecentOpen } from "./lib/recentTimes";
 
 const WorkspaceView = defineAsyncComponent(
-  () => import("./components/WorkspaceView.vue"),
+  () => import("./components/ReadingDesk.vue"),
 );
 
+const PaperShelf = defineAsyncComponent(() => import("./components/PaperShelf.vue"));
+const papersOpen = ref(false);
+const repositoryPaper = ref("");
+const compareCards=ref(false);
+provide(PaperRepositoryKey,(path,purpose) => {
+  compareCards.value=purpose==="cards";
+  repositoryPaper.value=path;
+  papersOpen.value=true;
+});
 const bridge = createBridge();
 const {
   info: closeInfo,
@@ -37,7 +46,7 @@ const {
   retry: retryClose,
   cancel: cancelClose,
 } = useCloseDialog(bridge);
-const workspace = useWorkspace(bridge);
+const workspace = useWorkspace(bridge, { readingDesk: true });
 const navigation = createNavigation(workspace);
 const workMode = useWorkMode();
 provide(WorkspaceKey, workspace);
@@ -48,11 +57,16 @@ provide(BridgeKey, bridge);
 const workspaceView = ref<{
   resetLayout: () => void;
   toggleNav: () => void;
-  toggleAgent: () => void;
-  openSettings: () => void;
+  openStudy: () => void;
 } | null>(null);
 const appRoot = ref<HTMLElement | null>(null);
 const searchOpen = ref(false);
+const searchMode = ref<"all" | "files" | "symbols">("all");
+function openSearch(mode: "all" | "files" | "symbols" = "all") {
+  searchMode.value = mode;
+  searchOpen.value = true;
+}
+provide(ProjectSearchKey, () => { openSearch("all"); });
 const available = computed(() => workspace.mode === "tauri");
 
 watch(
@@ -66,13 +80,13 @@ watch(
 );
 
 onMounted(() => {
-  window.addEventListener("keydown", onKeyDown);
+  window.addEventListener("keydown", onKeyDown, true);
   void workspace.boot();
   void startCloseDialog().catch(() => {});
 });
 
 onBeforeUnmount(() => {
-  window.removeEventListener("keydown", onKeyDown);
+  window.removeEventListener("keydown", onKeyDown, true);
   stopCloseDialog();
 });
 
@@ -84,22 +98,23 @@ function toggleNav() {
   workspaceView.value?.toggleNav();
 }
 
-function toggleAgent() {
-  workspaceView.value?.toggleAgent();
-}
-
-function openSettings() {
-  workspaceView.value?.openSettings();
-}
-
 function onKeyDown(event: KeyboardEvent) {
-  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
-    if (!workspace.state.project) {
-      return;
-    }
-    event.preventDefault();
-    searchOpen.value = true;
-  }
+  if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || event.altKey ||
+      (!event.ctrlKey && !event.metaKey)) return;
+  const key = event.key.toLowerCase();
+  const editable = event.target instanceof Element &&
+    event.target.closest(".monaco-editor, textarea, [contenteditable=true]");
+  // Ctrl+K starts an editor chord. Keep the existing shortcut for reading
+  // and use project search everywhere, including the active code editor.
+  const mode: "all" | "files" | "symbols" | null =
+    !event.shiftKey && key === "p" ? "files" :
+    !event.shiftKey && key === "t" ? "symbols" :
+    (event.shiftKey && key === "f") || (!event.shiftKey && key === "k" && !editable) ? "all" : null;
+  if (!mode || !workspace.state.project || searchOpen.value ||
+      document.querySelector('dialog[open], [aria-modal=true][role=dialog]')) return;
+  event.preventDefault();
+  event.stopPropagation();
+  openSearch(mode);
 }
 
 </script>
@@ -108,9 +123,9 @@ function onKeyDown(event: KeyboardEvent) {
   <div ref="appRoot" class="app" :class="{ 'is-start': !workspace.state.project }">
     <AppBar
       @toggle-nav="toggleNav"
-      @toggle-agent="toggleAgent"
-      @open-search="searchOpen = true"
-      @open-settings="openSettings"
+      @open-study="workspaceView?.openStudy()"
+      @open-papers="papersOpen = true"
+      @open-search="openSearch('all')"
       @reset-layout="resetLayout"
     />
     <div
@@ -134,22 +149,21 @@ function onKeyDown(event: KeyboardEvent) {
       :recent="workspace.state.recent"
       :recent-loading="workspace.state.recentLoading"
       @open="workspace.openDialog"
+      @open-papers="papersOpen = true"
       @import="workspace.importProject"
       @create="workspace.createProject"
       @open-recent="workspace.openRecent"
+      @open-example="workspace.openExample"
     />
     <template v-else>
       <WorkspaceView
         ref="workspaceView"
         :key="workspace.state.project.root"
       />
-      <StatusBar
-        :project="workspace.state.project"
-        :active-path="workspace.state.file?.path ?? null"
-        :active-line="workspace.state.activeLine"
-      />
     </template>
-    <GlobalSearch :open="searchOpen" @close="searchOpen = false" />
+    <PaperShelf v-if="papersOpen" :repository-paper="repositoryPaper" :compare-cards="compareCards"
+      @close="papersOpen = false; repositoryPaper = ''; compareCards=false" />
+    <GlobalSearch :open="searchOpen" :mode="searchMode" @close="searchOpen = false" />
     <CloseDialog
       v-if="closeInfo"
       :state="closePhase"

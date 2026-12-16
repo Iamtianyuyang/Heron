@@ -19,7 +19,7 @@ pub struct ProjectManifest {
     pub name: String,
     #[serde(default)]
     pub description: Option<String>,
-    /// Directories whose files count as code. Empty means `["code"]`.
+    /// Directories or individual source files that count as code. Empty means `["code"]`.
     #[serde(default)]
     pub code_roots: Vec<String>,
 }
@@ -40,7 +40,7 @@ pub fn validate_code_roots(roots: &[String]) -> Result<(), String> {
         }
         if !is_safe_relative(trimmed) || trimmed == "." || trimmed == ".." {
             return Err(format!(
-                "project.yaml: code_roots entry `{trimmed}` must be a relative directory"
+                "project.yaml: code_roots entry `{trimmed}` must be a relative directory or file"
             ));
         }
         if !seen.insert(trimmed) {

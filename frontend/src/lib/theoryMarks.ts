@@ -15,13 +15,24 @@ export interface RegionHighlight {
 }
 
 /** Remove every region decoration, restoring prose text nodes and keeping KaTeX roots intact. */
+// The PDF reader also hosts Vue Teleports (resize handles, annotations
+// and comparisons). Normalizing the entire tree removes their empty text
+// anchors and leaves fragments impossible to unmount when navigating back.
+function normalizeTextLayers(container: HTMLElement) {
+  if (container.classList.contains("pdf-pages") || container.classList.contains("pdf-page")) {
+    for (const layer of container.querySelectorAll(".pdf-text")) layer.normalize();
+  } else {
+    container.normalize();
+  }
+}
+
 export function clearRegionMarks(container: HTMLElement) {
   let removedText = false;
   for (const mark of Array.from(container.querySelectorAll(".theory-region-mark")).reverse()) {
     removedText = removeRegionMark(mark) || removedText;
   }
   if (removedText) {
-    container.normalize();
+    normalizeTextLayers(container);
   }
   appliedSignatures.delete(container);
 }
@@ -171,7 +182,7 @@ function signature(region: RegionHighlight): string {
   ].join("\u0000");
 }
 
-function markIds(mark: HTMLElement): string[] {
+export function markIds(mark: HTMLElement): string[] {
   if (mark.classList.contains("theory-formula-mark")) {
     return formulaOwnerIds(mark);
   }
@@ -223,7 +234,7 @@ export function applyRegionMarks(
     }
   }
   if (removedText) {
-    container.normalize();
+    normalizeTextLayers(container);
   }
   const present = new Set<string>();
   for (const mark of container.querySelectorAll<HTMLElement>(".theory-region-mark")) {

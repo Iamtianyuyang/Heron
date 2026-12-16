@@ -60,6 +60,26 @@ impl NetworkService {
         })
     }
 
+    pub fn lookup_research(&mut self, query: &str, offset: u32) -> Result<Value, NetworkError> {
+        self.request(json!({ "method": "research.lookup", "query": query, "offset": offset }))
+    }
+
+    pub fn zotero_read(&mut self, query: &str) -> Result<Value, NetworkError> {
+        self.request(json!({ "method":"zotero.read", "query":query }))
+    }
+
+    pub fn zotero_change(&mut self, change: &str) -> Result<Value, NetworkError> {
+        self.request(json!({ "method":"zotero.change", "query":change }))
+    }
+
+    pub fn external_embeddings(
+        &mut self,
+        key: &str,
+        input: &[String],
+    ) -> Result<Value, NetworkError> {
+        self.request(json!({ "method":"research.embeddings","embeddingKey":key,"input":input }))
+    }
+
     pub fn search_skills(&mut self, query: &str) -> Result<Value, NetworkError> {
         self.request(json!({ "method": "skills.search", "query": query }))
     }

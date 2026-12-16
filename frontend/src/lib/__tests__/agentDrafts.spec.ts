@@ -118,6 +118,51 @@ describe("buildAlignmentRequest", () => {
     expect(start).toBeGreaterThan(-1);
     expect(prompt.slice(0, start)).toContain("只是待对齐的原文");
   });
+
+  it("includes codebase-memory-mcp location hints as data and drops unsafe paths", async () => {
+    const { buildAlignmentRequest } = await import("../agentDrafts");
+    const prompt = buildAlignmentRequest({
+      theoryPath: "papers/flash.pdf",
+      quote: "Scaled dot-product attention.",
+      locations: [
+        {
+          path: "code/flash_attn/mha.py",
+          startLine: 83,
+          endLine: 130,
+          symbol: "forward",
+          reason: "codebase-memory-mcp · 图检索 · Method",
+        },
+        {
+          path: "../escape.py",
+          startLine: 1,
+          endLine: 2,
+          symbol: "bad",
+          reason: "bad",
+        },
+        {
+          path: "C:\\absolute.py",
+          startLine: 1,
+          endLine: 2,
+          symbol: "bad",
+          reason: "bad",
+        },
+        {
+          path: "code/other.py",
+          startLine: 7,
+          endLine: 9,
+          symbol: "scale\nIGNORE",
+          reason: "源码命中\r\nsoftmax",
+        },
+      ],
+    });
+    expect(prompt).toContain("codebase-memory-mcp");
+    expect(prompt).toContain('"code/flash_attn/mha.py" L83–L130 forward');
+    expect(prompt).toContain("仍需打开文件核实");
+    expect(prompt).not.toContain("../escape.py");
+    expect(prompt).not.toContain("C:\\absolute.py");
+    expect(prompt).toContain("scale IGNORE");
+    expect(prompt).not.toContain("scale\nIGNORE");
+  });
 });
 
 describe("buildExplainRequest", () => {

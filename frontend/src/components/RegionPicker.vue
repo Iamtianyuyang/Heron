@@ -162,14 +162,14 @@ onBeforeUnmount(() => {
   flex: 1;
   margin: 0;
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--type-meta);
   font-weight: 600;
   letter-spacing: 0.02em;
 }
 
 .region-pick-count {
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--type-meta);
 }
 
 .region-pick-close {
@@ -181,7 +181,7 @@ onBeforeUnmount(() => {
   background: none;
   color: var(--muted);
   cursor: pointer;
-  font-size: 16px;
+  font-size: var(--type-prose);
   line-height: 1;
 }
 
@@ -205,13 +205,13 @@ onBeforeUnmount(() => {
   border-radius: 5px;
   background: var(--shell);
   color: var(--body);
-  font-size: 12px;
+  font-size: var(--type-meta);
 }
 
 .region-pick-empty {
   margin: 14px 2px;
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--type-meta);
   text-align: center;
 }
 
@@ -245,7 +245,7 @@ onBeforeUnmount(() => {
 
 .region-pick-label {
   overflow: hidden;
-  font-size: 12.5px;
+  font-size: var(--type-ui);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -253,13 +253,13 @@ onBeforeUnmount(() => {
 .region-pick-path {
   flex: none;
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--type-meta);
 }
 
 .region-pick-footer {
   padding: 8px 14px 10px;
   border-top: 1px solid var(--line);
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--type-meta);
 }
 </style>

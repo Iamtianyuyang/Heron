@@ -43,6 +43,9 @@ let AgentPromptInput;
 before(async () => {
   server = await createServer({
     root: frontendRoot,
+    // SSR tests never serve a browser. Avoid concurrent client dependency
+    // scans that can outlive the short-lived test workers on Windows.
+    optimizeDeps: { noDiscovery: true, include: [] },
     configFile: fileURLToPath(new URL("../vite.config.ts", import.meta.url)),
     logLevel: "silent",
     plugins: [diffStubPlugin],

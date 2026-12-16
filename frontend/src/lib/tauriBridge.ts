@@ -1,5 +1,7 @@
 import { Channel } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { getCurrentWindow } from "@tauri-apps/api/window";
+import { isCodeSymbolKind } from "./codeSymbols";
 import {
   commands,
   type AgentCatalogView_Serialize,
@@ -9,6 +11,7 @@ import {
   type AgentRuntimeSettingsView_Serialize,
   type AgentRuntimeView_Serialize,
   type CloseStateView_Serialize,
+  type CodeAnchor_Serialize,
   type ProjectView_Serialize,
   type RecentProjectView,
   type SettingsView_Serialize,
@@ -25,6 +28,9 @@ import type {
   AppSettings,
   Bridge,
   CloseStateInfo,
+  CodeLocation,
+  CodeMemoryOutline,
+  CodeMemoryStatus,
   LocalAgent,
   MemoryObservation,
   MemoryStatus,
@@ -193,6 +199,20 @@ function memoryStatusView(
   };
 }
 
+function codeMemoryStatusView(
+  view: Awaited<ReturnType<typeof commands.codeMemoryPrepare>>,
+): CodeMemoryStatus {
+  return {
+    available: view.available,
+    binary: view.binary ?? null,
+    version: view.version ?? null,
+    indexed: view.indexed,
+    indexing: view.indexing,
+    project: view.project ?? null,
+    error: view.error ?? null,
+  };
+}
+
 function memoryObservationView(view: {
   id: number;
   type: string;
@@ -229,6 +249,16 @@ function theoryQuote(view: {
   };
 }
 
+function readCodeAnchor(value: CodeAnchor_Serialize) {
+  const { start_column, end_column, ...anchor } = value;
+  return { ...anchor, startColumn: start_column ?? null, endColumn: end_column ?? null };
+}
+
+function writeCodeAnchor(value: TheoryLinksFile["links"][number]["code"]) {
+  const { startColumn, endColumn, ...anchor } = value;
+  return { ...anchor, start_column: startColumn ?? undefined, end_column: endColumn ?? undefined };
+}
+
 export function theoryLinksView(
   view: Awaited<ReturnType<typeof commands.loadLinks>>,
 ): TheoryLinksView {
@@ -240,12 +270,16 @@ export function theoryLinksView(
     skippedRecords: view.skipped_records ?? view.warnings?.length ?? 0,
     file: {
       schema: view.file.schema,
+      ...(view.file.code_blocks?.length ? {
+        codeBlocks: view.file.code_blocks.map(b => ({ id: b.id, color: b.color, code: readCodeAnchor(b.code) })),
+      } : {}),
       regions: view.file.regions.map((region) => ({
         id: region.id,
         parentId: region.parent_id,
         theory: {
           path: region.theory.path,
           heading: region.theory.heading,
+          ...(region.theory.area ? { area: region.theory.area } : {}),
           start: theoryQuote(region.theory.start),
           end: theoryQuote(region.theory.end),
         },
@@ -268,17 +302,7 @@ export function theoryLinksView(
           heading: link.theory.heading,
           quote: theoryQuote(link.theory.quote),
         },
-        code: {
-          path: link.code.path,
-          symbol: link.code.symbol,
-          language: link.code.language,
-          start: link.code.start,
-          end: link.code.end,
-          startColumn: link.code.start_column ?? null,
-          endColumn: link.code.end_column ?? null,
-          snippet: link.code.snippet,
-          hash: link.code.hash,
-        },
+        code: readCodeAnchor(link.code),
         note: link.note,
         source: link.source,
         review: link.review,
@@ -303,12 +327,16 @@ export function theoryLinksBinding(
 ): Parameters<typeof commands.saveLinks>[1] {
   return {
     schema: file.schema,
+    ...(file.codeBlocks?.length ? {
+      code_blocks: file.codeBlocks.map(b => ({ id: b.id, color: b.color, code: writeCodeAnchor(b.code) })),
+    } : {}),
     regions: file.regions.map((region) => ({
       id: region.id,
       parent_id: region.parentId,
       theory: {
         path: region.theory.path,
         heading: region.theory.heading,
+        ...(region.theory.area ? { area: region.theory.area } : {}),
         start: theoryQuote(region.theory.start),
         end: theoryQuote(region.theory.end),
       },
@@ -331,17 +359,7 @@ export function theoryLinksBinding(
         heading: link.theory.heading,
         quote: theoryQuote(link.theory.quote),
       },
-      code: {
-        path: link.code.path,
-        symbol: link.code.symbol,
-        language: link.code.language,
-        start: link.code.start,
-        end: link.code.end,
-        start_column: link.code.startColumn ?? undefined,
-        end_column: link.code.endColumn ?? undefined,
-        snippet: link.code.snippet,
-        hash: link.code.hash,
-      },
+      code: writeCodeAnchor(link.code),
       note: link.note,
       source: link.source,
       review: link.review,
@@ -363,15 +381,66 @@ export function theoryLinksBinding(
 export function createTauriBridge(): Bridge {
   return {
     mode: "tauri",
+    windowControls: {
+      minimize: () => getCurrentWindow().minimize(),
+      toggleMaximize: () => getCurrentWindow().toggleMaximize(),
+      isMaximized: () => getCurrentWindow().isMaximized(),
+      close: () => getCurrentWindow().close(),
+      onResized: async (handler) => getCurrentWindow().onResized(() => handler()),
+    },
     async openProject() {
       const view = await commands.openProject();
       return view ? toProject(view) : null;
+    },
+    lookupResearch: (query, offset) => commands.lookupResearch(query, offset),
+    zoteroRead:payload=>commands.zoteroRead(payload),
+    zoteroChange:payload=>commands.zoteroChange(payload),
+    selectZoteroPdf:(group,server,key,parent)=>commands.selectZoteroPdf(group,server,key,parent),
+    openZoteroItem:async(group,key,pdf)=>{await commands.openZoteroItem(group,key,pdf);},
+    importSourceCommit: (root, repo, sha) => commands.importSourceCommit(root, repo, sha),
+    captureProjectSnapshot: (root,preview) => commands.captureProjectSnapshot(root,preview),
+    selectKnowledgeLibrary: (action,name)=>commands.selectKnowledgeLibrary(action,name),
+    selectEmbeddingKey: (root,session)=>commands.selectEmbeddingKey(root,session),
+    forgetEmbeddingKey: session=>commands.forgetEmbeddingKey(session),
+    externalEmbeddings: (root,session,input)=>commands.externalEmbeddings(root,session,input),
+    exchangeMcpChannel: (root,address,reply)=>commands.exchangeMcpChannel(root,address,reply),
+    readKnowledgeLibrary: id=>commands.readKnowledgeLibrary(id),
+    writeKnowledgeLibrary: (id,expected,content)=>commands.writeKnowledgeLibrary(id,expected,content),
+    async putKnowledgePdf(id,digest,content){ await commands.putKnowledgePdf(id,digest,content); },
+    readKnowledgePdf: (id,digest)=>commands.readKnowledgePdf(id,digest),
+    selectOriginalPdf: expected=>commands.selectOriginalPdf(expected),
+    readOriginalPdf: (id,digest)=>commands.readOriginalPdf(id,digest),
+    listSourceFolders: project => commands.listSourceFolders(project),
+    chooseSourceFolder: project => commands.chooseSourceFolder(project),
+    async forgetSourceFolder(project, id) { await commands.forgetSourceFolder(project, id); },
+    browseSourceFolder: (project, id, path) => commands.browseSourceFolder(project, id, path),
+    readSourceReference: (project, id, path, known) => commands.readSourceReference(project, id, path, known),
+    forkProjectSnapshot: (root,id,name,local) => commands.forkProjectSnapshot(root,id,name,local),
+    readArchiveRecords: root => commands.readArchiveRecords(root),
+    exportProjectArchive: (root,id,name,local,previous,records) => commands.exportProjectArchive(root,id,name,local,previous,records),
+    readSnapshotText: (root,id,path) => commands.readSnapshotText(root,id,path),
+    pickResearchEvidence: () => commands.pickResearchEvidence(),
+    researchCopy: (root,name,importSource,snapshot) => commands.researchCopy(root,name,importSource,snapshot),
+    async createPaperProject(title,digest) {
+      return toProject(await commands.createPaperProject(title,digest));
+    },
+    attachLibraryPdf: (projectRoot, digest, content) =>
+      commands.attachLibraryPdf(projectRoot, digest, content),
+    attachWritingImage: (projectRoot, digest, content) =>
+      commands.attachWritingImage(projectRoot, digest, content),
+    async openExampleProject() {
+      return toProject(await commands.openFlashAttentionExample());
     },
     async openProjectAt(root) {
       return toProject(await commands.openProjectAt(root));
     },
     async createProject(name) {
       const view = await commands.createProject(name);
+      return view ? toProject(view) : null;
+    },
+    previewCheckout: () => commands.previewCheckout(),
+    async createCheckout(id, name, commit) {
+      const view = await commands.createCheckout(id, name, commit);
       return view ? toProject(view) : null;
     },
     async importProject() {
@@ -419,7 +488,41 @@ export function createTauriBridge(): Bridge {
         truncated: tree.truncated,
       });
     },
+    async getProjectDirectory(path, offset = 0, limit = 1000) {
+      const directory = await commands.getProjectDirectory(path, offset, limit);
+      return {
+        path: directory.path,
+        entries: directory.entries.map((entry) => ({
+          path: entry.path,
+          kind: entry.kind === "dir" ? "dir" : "file",
+          size: entry.size ?? null,
+        })),
+        offset: directory.offset,
+        total: directory.total,
+        hasMore: directory.has_more,
+        truncated: directory.truncated,
+      };
+    },
+    async searchProjectPaths(query, directory = null, limit = 80) {
+      const result = await commands.searchProjectPaths(query, directory, limit);
+      return {
+        entries: result.entries.map((entry) => ({
+          path: entry.path,
+          kind: entry.kind === "dir" ? "dir" : "file",
+          size: entry.size ?? null,
+        })),
+        scanned: result.scanned,
+        truncated: result.truncated,
+      };
+    },
+    inspectImplementation(extension, source, start, end, depth) {
+      return commands.inspectImplementation(extension, source, start, end, depth,null);
+    },
+    inspectMember(extension,source,member,depth){
+      return commands.inspectImplementation(extension,source,1,1,depth,member);
+    },
     async readProjectFile(path) {
+      if (path.startsWith(".heron-ref/")) throw new Error("只读引用需要当前项目的目录授权。");
       return await commands.readProjectFile(path);
     },
     async readProjectBinaryFile(path) {
@@ -499,12 +602,12 @@ export function createTauriBridge(): Bridge {
       );
       return { ok: view.ok, text: view.text, error: view.error };
     },
-    async runProjectAgent(prompt, onEvent) {
+    async runProjectAgent(prompt, onEvent, fresh=false) {
       const channel = new Channel<AgentEventBinding>();
       channel.onmessage = (event) => {
         onEvent({ kind: event.kind, value: event.value });
       };
-      const view = await commands.runProjectAgent(prompt, channel);
+      const view = await commands.runProjectAgent(prompt, fresh, channel);
       return {
         text: view.text,
         stopReason: view.stop_reason,
@@ -543,6 +646,42 @@ export function createTauriBridge(): Bridge {
     async memorySearch(query: string, limit?: number) {
       const items = await commands.memorySearch(query, limit ?? null);
       return items.map(memoryObservationView);
+    },
+    async codeMemoryPrepare() {
+      return codeMemoryStatusView(await commands.codeMemoryPrepare());
+    },
+    async codeMemoryRefresh() {
+      return codeMemoryStatusView(await commands.codeMemoryRefresh());
+    },
+    async codeMemoryOutline(path: string): Promise<CodeMemoryOutline> {
+      const view = await commands.codeMemoryOutline(path);
+      return {
+        symbols: view.symbols.flatMap((symbol) =>
+          isCodeSymbolKind(symbol.kind)
+            ? [{
+                name: symbol.name,
+                kind: symbol.kind,
+                line: symbol.line,
+                endLine: symbol.end_line,
+                depth: symbol.depth,
+                parent: symbol.parent ?? null,
+              }]
+            : [],
+        ),
+        truncated: view.truncated,
+      };
+    },
+    async codeMemoryLocate(query: string, limit = 5): Promise<CodeLocation[]> {
+      const rows = await commands.codeMemoryLocate(query, limit);
+      return rows.map((row) => ({
+        path: row.path,
+        startLine: row.start_line,
+        endLine: row.end_line,
+        symbol: row.symbol,
+        kind: row.kind,
+        reason: row.reason,
+        score: row.score ?? 0,
+      }));
     },
     async loadTheoryLinks() {
       return theoryLinksView(await commands.loadLinks());

@@ -150,7 +150,7 @@ const summaryItems = computed(() => {
 .agent-context-label {
   flex: none;
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--type-meta);
 }
 
 .agent-context-items {
@@ -167,7 +167,7 @@ const summaryItems = computed(() => {
   min-width: 0;
   overflow: hidden;
   color: var(--body);
-  font: 9.5px var(--mono);
+  font: var(--type-meta) var(--mono);
   text-overflow: ellipsis;
 }
 
@@ -201,12 +201,12 @@ const summaryItems = computed(() => {
   border: 1px solid var(--line);
   border-radius: 8px;
   background: var(--shell);
-  font-size: 11px;
+  font-size: var(--type-meta);
 }
 
 .agent-context-details dt {
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--type-meta);
 }
 
 .agent-context-details dd {
@@ -221,7 +221,7 @@ const summaryItems = computed(() => {
 
 .agent-context-details code {
   color: var(--muted);
-  font: 11px/1.5 var(--mono);
+  font: var(--type-meta)/1.5 var(--mono);
   overflow-wrap: anywhere;
 }
 
@@ -233,20 +233,20 @@ const summaryItems = computed(() => {
   border: 1px solid var(--line);
   border-radius: 5px;
   background: var(--canvas);
-  font: 11px/1.5 var(--mono);
+  font: var(--type-meta)/1.5 var(--mono);
   white-space: pre-wrap;
 }
 
 .agent-context-caveat {
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--type-meta);
   line-height: 1.45;
 }
 
 .agent-context-note {
   margin: 7px 1px 0;
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--type-meta);
   line-height: 1.5;
 }
 </style>

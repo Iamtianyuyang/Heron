@@ -354,6 +354,47 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 
+test("a slow preview cannot replace a newer one after switching away and back", async () => {
+  const slow = deferred<string>();
+  let reads = 0;
+  const api = useExperiments(fakeWorkspace("C:/project-a"), fakeAdapter({
+    readArtifact: () => ++reads === 1 ? slow.promise : Promise.resolve("new image"),
+  }));
+  const first = run("succeeded", "A");
+  await api.selectRun(first);
+  const pending = api.previewArtifact(ARTIFACT);
+  await api.selectRun(run("succeeded", "B"));
+  assert.equal(api.state.previewLoading, false);
+  await api.selectRun(first);
+  await api.previewArtifact(ARTIFACT);
+  slow.resolve("old image");
+  await pending;
+  assert.equal(api.state.preview?.dataUrl, "new image");
+  api.dispose();
+});
+
+test("discarded reads cannot show errors, stop another preview or reopen a closed image", async () => {
+  const first = deferred<string>();
+  const second = deferred<string>();
+  const queue = [first, second];
+  const api = useExperiments(fakeWorkspace("C:/project-a"), fakeAdapter({
+    readArtifact: () => queue.shift()!.promise,
+  }));
+  await api.selectRun(run("succeeded", "A"));
+  const old = api.previewArtifact(ARTIFACT);
+  const latest = api.previewArtifact({ ...ARTIFACT, name: "another.png" });
+  first.reject(new Error("previous read failed"));
+  await old;
+  assert.equal(api.state.error, null);
+  assert.equal(api.state.previewLoading, true);
+  api.closePreview();
+  second.resolve("late image");
+  await latest;
+  assert.equal(api.state.preview, null);
+  assert.equal(api.state.previewLoading, false);
+  api.dispose();
+});
+
 test("routes live events by run id and keeps historical detail buffers isolated", async () => {
   const workspace = fakeWorkspace("C:/project-a");
   const runA = run("running", "A");

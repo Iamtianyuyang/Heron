@@ -1,12 +1,17 @@
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed,ref,watch } from "vue";
 import "katex/dist/katex.min.css";
-import { renderMarkdown } from "../lib/markdown";
+import { renderMarkdown,renderWriting } from "../lib/markdown";
+import { fillImages,type Figures } from "../lib/writingAssets";
 
-const props = defineProps<{ source: string }>();
-const html = computed(() => renderMarkdown(props.source));
+const props = defineProps<{ source: string;figures?:Figures }>();
+const container=ref<HTMLElement>();
+const html = computed(() => props.figures ? renderWriting(props.source) : renderMarkdown(props.source));
+watch([container,html,()=>props.figures],()=>{
+  if(container.value&&props.figures)fillImages(container.value,props.figures);
+},{flush:"post"});
 </script>
 
 <template>
-  <div class="markdown" v-html="html" />
+  <div ref="container" class="markdown" v-html="html" />
 </template>

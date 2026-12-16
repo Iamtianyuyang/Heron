@@ -198,7 +198,7 @@ watch(
   resize: none;
   background: transparent;
   color: var(--ink);
-  font-size: 12.5px;
+  font-size: var(--type-ui);
   line-height: 1.6;
 }
 
@@ -238,7 +238,7 @@ watch(
   border-radius: 999px;
   background: var(--shell);
   color: var(--body);
-  font: 9.5px var(--mono);
+  font: var(--type-meta) var(--mono);
 }
 
 .agent-reasoning {
@@ -252,7 +252,7 @@ watch(
   border-radius: 999px;
   background: var(--shell);
   color: var(--body);
-  font: 9.5px var(--mono);
+  font: var(--type-meta) var(--mono);
 }
 
 .agent-reasoning:hover {
@@ -263,7 +263,7 @@ watch(
 .agent-reasoning-label {
   flex: none;
   color: var(--faint);
-  font-size: 8.5px;
+  font-size: var(--type-meta);
 }
 
 .agent-reasoning-value {
@@ -281,7 +281,7 @@ watch(
 .agent-model.is-empty {
   color: var(--accent);
   font-family: var(--sans);
-  font-size: 10px;
+  font-size: var(--type-meta);
 }
 
 .agent-model-dot {
@@ -302,7 +302,7 @@ watch(
 .agent-model-runtime {
   flex: none;
   color: var(--faint);
-  font-size: 8.5px;
+  font-size: var(--type-meta);
 }
 
 .agent-model > svg {
@@ -331,7 +331,7 @@ watch(
   border-radius: 999px;
   background: var(--shell);
   color: var(--muted);
-  font: 9px var(--mono);
+  font: var(--type-meta) var(--mono);
   cursor: pointer;
 }
 
@@ -343,7 +343,7 @@ watch(
 .agent-permission-label {
   color: var(--faint);
   font-family: var(--sans);
-  font-size: 8.5px;
+  font-size: var(--type-meta);
 }
 
 .agent-permission select {

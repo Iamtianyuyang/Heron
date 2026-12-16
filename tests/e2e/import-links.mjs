@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import sample from "../../frontend/src/lib/__tests__/fixtures/theory-links.contract.json" with { type: "json" };
 
 export default async function ({ page }) {
   if (process.env.HERON_E2E_ISOLATED !== "1") {
@@ -34,5 +35,19 @@ export default async function ({ page }) {
   }, root);
   assert.deepEqual(result.project.code_roots, ["src"]);
   assert.equal(result.loaded.file.links[0].code.path, "src/model.py");
-  console.log("Imported src/ project and saved/reloaded its link through desktop IPC.");
+  // Exercise the same request and error as the Rust and frontend contract tests
+  // against the registered commands, using the hash from the legacy write.
+  const updated = await page.evaluate(async ({ projectRoot, expectedHash, file }) => {
+    const invoke = window.__TAURI_INTERNALS__.invoke;
+    const saved = await invoke("save_links", { projectRoot, file, expectedHash });
+    const stale = await invoke("save_links", {
+      projectRoot, file: { schema: 3 }, expectedHash,
+    }).catch((error) => error);
+    return { saved, stale, reloaded: await invoke("load_links") };
+  }, { projectRoot: result.project.root, expectedHash: result.loaded.hash, file: sample.file });
+  assert.deepEqual(updated.saved.file, sample.file);
+  assert.notEqual(updated.saved.hash, result.loaded.hash);
+  assert.deepEqual(updated.stale, sample.conflict);
+  assert.deepEqual(updated.reloaded, updated.saved);
+  console.log("Desktop IPC saved and reloaded the imported links and rejected a stale write.");
 }

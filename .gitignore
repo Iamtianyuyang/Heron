@@ -29,9 +29,5 @@ Thumbs.db
 .idea/
 .vscode/
 
-# Design review artifacts
-.impeccable/review/
-.impeccable/build/
-
 # Project-local intermediate files
 tmp/

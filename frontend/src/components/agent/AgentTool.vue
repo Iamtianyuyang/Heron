@@ -377,7 +377,7 @@ watch(
 .agent-tool-name {
   overflow: hidden;
   color: var(--ink);
-  font-size: 11.5px;
+  font-size: var(--type-meta);
   font-weight: 600;
   white-space: nowrap;
   text-overflow: ellipsis;
@@ -385,7 +385,7 @@ watch(
 
 .agent-tool-events {
   color: var(--faint);
-  font: 8.5px var(--mono);
+  font: var(--type-meta) var(--mono);
 }
 
 .agent-tool-status {
@@ -394,7 +394,7 @@ watch(
   border-radius: 999px;
   background: var(--shell);
   color: var(--muted);
-  font: 8.5px var(--mono);
+  font: var(--type-meta) var(--mono);
   white-space: nowrap;
 }
 
@@ -433,7 +433,7 @@ watch(
   padding: 0;
   list-style: none;
   color: var(--muted);
-  font-size: 10.5px;
+  font-size: var(--type-meta);
   line-height: 1.55;
   overflow-wrap: anywhere;
 }
@@ -447,7 +447,7 @@ watch(
   grid-template-columns: auto minmax(0, 1fr);
   gap: 4px 8px;
   margin: 0 0 6px;
-  font-size: 10px;
+  font-size: var(--type-meta);
 }
 
 .agent-tool-fields dt {
@@ -467,7 +467,7 @@ watch(
   border: 1px solid var(--line);
   border-radius: 5px;
   background: var(--shell);
-  font: 9.5px/1.55 var(--mono);
+  font: var(--type-meta)/1.55 var(--mono);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
@@ -479,7 +479,7 @@ watch(
 .agent-tool-gap {
   margin: 0 0 6px;
   color: var(--faint);
-  font-size: 9.5px;
+  font-size: var(--type-meta);
   line-height: 1.5;
 }
 
@@ -500,7 +500,7 @@ watch(
   border-right: 1px solid var(--line);
   background: transparent;
   color: var(--muted);
-  font: 9px var(--mono);
+  font: var(--type-meta) var(--mono);
   white-space: nowrap;
   text-overflow: ellipsis;
 }
@@ -524,7 +524,7 @@ watch(
   margin: 0;
   padding: 12px 8px;
   color: var(--muted);
-  font-size: 10px;
+  font-size: var(--type-meta);
 }
 
 .agent-tool-change-foot {
@@ -537,6 +537,6 @@ watch(
 .agent-tool-change-foot span {
   flex: 1;
   color: var(--faint);
-  font-size: 9.5px;
+  font-size: var(--type-meta);
 }
 </style>

@@ -144,22 +144,42 @@ it("outlines a live theory region and its code range, with four handles each", a
 
   const theoryFrame = wrapper.get(".region-frame.is-theory");
   expect(theoryFrame.attributes("data-region-id")).toBe("reg_a");
-  // Mark spans 300..450; the default 10/12/18/10 padding wraps it and leaves
-  // an 18px band at the top for the always-visible frame label.
+  // Keep the original prose margins around the 300..450 mark.
   expect(theoryFrame.attributes("style")).toContain("left: 290px");
   expect(theoryFrame.attributes("style")).toContain("top: 82px");
   expect(theoryFrame.attributes("style")).toContain("width: 172px");
   expect(theoryFrame.attributes("style")).toContain("height: 48px");
-  expect(theoryFrame.attributes("style")).toContain("--frame-tone: var(--region-");
+  expect(theoryFrame.attributes("style")).toContain("--block-tone: var(--region-6)");
   expect(theoryFrame.findAll(".region-frame-handle")).toHaveLength(4);
 
   const codeFrame = wrapper.get(".region-frame.is-code");
   expect(codeFrame.attributes("data-link-id")).toBe("lnk_a");
+  expect(codeFrame.attributes("style")).toContain("--block-tone: var(--region-6)");
   expect(codeFrame.findAll(".region-frame-handle")).toHaveLength(4);
   expect(wrapper.findAll(".unified-connectors path")).toHaveLength(1);
 });
 
-it("keeps a frame name quiet when its band already holds another frame's content", async () => {
+it("keeps a PDF frame on the linked column and clips it at the paper viewport", async () => {
+  const wrapper = mountWorkspace();
+  await flushPromises();
+  const { theory } = rects(wrapper);
+  const reader = document.createElement("div");
+  reader.className = "pdf-reader";
+  const pages = document.createElement("div");
+  pages.className = "pdf-pages";
+  reader.append(pages);
+  theory.append(reader);
+  vi.spyOn(reader, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 90, 500, 450));
+  vi.spyOn(pages, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 500, 1200));
+  addRegion(pages, 100);
+  await settle();
+  const style = wrapper.get(".region-frame.is-theory").attributes("style");
+  expect(style).toContain("left: 290px");
+  expect(style).toContain("width: 172px");
+  expect(style).toContain("top: 90px");
+});
+
+it("keeps names and locations outside overlapping frames and gives each frame one tab stop", async () => {
   const wrapper = mountWorkspace({
     regions: [
       { id: "reg_a", theory: { path: theoryPath }, label: "前向过程" },
@@ -182,12 +202,16 @@ it("keeps a frame name quiet when its band already holds another frame's content
   addRegion(theory, 130, "reg_b");
   await settle();
 
-  const frames = wrapper.findAll(".region-frame.is-theory");
-  const frameOf = (regionId: string) =>
-    frames.find((frame) => frame.attributes("data-region-id") === regionId)!;
-  expect(frameOf("reg_a").classes()).not.toContain("is-label-muted");
-  expect(frameOf("reg_b").classes()).toContain("is-label-muted");
-  expect(frameOf("reg_b").find(".region-frame-tab").exists()).toBe(true);
+  expect(wrapper.get(".pair-nav").text()).toContain("前向过程");
+  expect(wrapper.get(".pair-nav .region-frame-range").text()).toBe("L1");
+  expect(wrapper.findAll(".region-frame")).toHaveLength(4);
+  for (const frame of wrapper.findAll(".region-frame")) {
+    expect(frame.text()).toBe("");
+    expect(frame.findAll('button:not([tabindex="-1"])')).toHaveLength(1);
+    expect(frame.get(".region-frame-tab").attributes("aria-label")).toBeTruthy();
+  }
+  await wrapper.get('.region-frame.is-code[data-link-id="lnk_b"] .region-frame-tab').trigger("click");
+  expect(wrapper.get(".pair-nav").text()).toContain("手写梯度");
 });
 
 it("dashes a stale pair and draws no connector or code frame for it", async () => {

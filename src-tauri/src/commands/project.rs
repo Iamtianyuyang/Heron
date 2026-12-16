@@ -10,29 +10,59 @@ use heron_domain::project::{parse_project_manifest, PROJECT_DIRS};
 use heron_store::project_git_state;
 
 use crate::state::{display_path, AppState};
+use crate::text_file::{decode as decode_text, encode as encode_text, TextFormat};
 
 const MAX_ENTRIES: usize = 4000;
 const MAX_DEPTH: usize = 8;
-const MAX_FILE_BYTES: u64 = 2 * 1024 * 1024;
+const MAX_DIRECTORY_ENTRIES: usize = 20_000;
+const MAX_DIRECTORY_LIMIT: u32 = 1_000;
+const MAX_QUICK_OPEN_FILES: usize = 30_000;
+const MAX_FILE_BYTES: u64 = crate::text_file::MAX_TEXT_FILE_BYTES;
 const MAX_PDF_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_IMAGE_BYTES: u64 = 20 * 1024 * 1024;
 const MAX_MANIFEST_BYTES: u64 = 64 * 1024;
 const SKIP_DIRS: &[&str] = &[
     ".git",
+    ".heron",
+    ".heron-ref",
     "node_modules",
     "__pycache__",
     ".venv",
     ".uv",
     "target",
-    ".idea",
-    ".vscode",
     "dist",
 ];
-const TEXT_EXTENSIONS: &[&str] = &[
-    "py", "pyi", "md", "markdown", "txt", "yaml", "yml", "json", "toml", "cfg", "ini", "c", "h",
-    "cc", "cpp", "cxx", "hpp", "cu", "cuh", "go", "rs", "ts", "tsx", "js", "jsx", "css", "html",
-    "tex", "bib", "csv", "sql", "sh", "ps1", "bat",
-];
+
+fn size_limit_text() -> String {
+    format!("{} MiB", MAX_FILE_BYTES / (1024 * 1024))
+}
+
+/// App-managed state and temporary files stay hidden from the editor. Other
+/// dot-prefixed project files (`.gitignore`, `.github/…`, `.env`, …) behave
+/// like ordinary project files.
+fn is_internal_hidden(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    lower == ".heron"
+        || lower == ".heron-ref"
+        || lower == ".heron.lock"
+        || lower.starts_with(".heron-apply-")
+}
+
+fn is_skipped_dir(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    SKIP_DIRS.iter().any(|dir| *dir == lower)
+}
+
+fn is_protected_component(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    lower == "project.yaml"
+        || lower == ".git"
+        || lower == ".heron"
+        || lower == ".heron-ref"
+        || lower == ".heron.lock"
+        || lower.starts_with(".heron-")
+        || platform_name_conflicts(name)
+}
 
 #[derive(Debug, Clone, serde::Serialize, specta::Type)]
 pub struct ProjectView {
@@ -56,6 +86,26 @@ pub struct ProjectEntry {
 #[derive(Debug, Clone, serde::Serialize, specta::Type)]
 pub struct ProjectTree {
     pub entries: Vec<ProjectEntry>,
+    pub truncated: bool,
+}
+
+/// One directory page for the lazy source explorer. Paths are project-relative
+/// in the same encoded form as [`ProjectTree`], so they can be passed straight
+/// back to this command or to `read_project_file`.
+#[derive(Debug, Clone, serde::Serialize, specta::Type)]
+pub struct ProjectDirectory {
+    pub path: String,
+    pub entries: Vec<ProjectEntry>,
+    pub offset: u32,
+    pub total: u32,
+    pub has_more: bool,
+    pub truncated: bool,
+}
+
+#[derive(Debug, Clone, serde::Serialize, specta::Type)]
+pub struct ProjectPathSearch {
+    pub entries: Vec<ProjectEntry>,
+    pub scanned: u32,
     pub truncated: bool,
 }
 
@@ -121,8 +171,68 @@ pub fn open_recent_at(state: &AppState, root: &Path) -> Result<ProjectView, Stri
     open_at(state, &canonical)
 }
 
+/// The webview can request a managed project by paper identity, never by
+/// supplying a directory. Do not switch an existing working project.
+pub fn create_paper_project(
+    state: &AppState,
+    title: &str,
+    digest: &str,
+) -> Result<ProjectView, String> {
+    if digest.len() != 64 || !digest.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err("论文标识无效。".into());
+    }
+    if state.project_root().is_some() {
+        return Err("当前已有项目，请选择将论文添加到当前项目。".into());
+    }
+    let data = state
+        .data_dir
+        .canonicalize()
+        .map_err(|_| "无法访问本机数据目录。")?;
+    let parent = data.join("paper-projects");
+    match fs::create_dir(&parent) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+        Err(e) => return Err(format!("无法创建本机项目目录，{e}")),
+    }
+    let metadata = fs::symlink_metadata(&parent).map_err(|_| "无法验证本机项目目录。")?;
+    if !metadata.is_dir() || parent.canonicalize().ok().as_ref() != Some(&parent) {
+        return Err("本机项目目录不可用，请手动选择位置。".into());
+    }
+    let title = title
+        .split(|c: char| c.is_whitespace() || c.is_control() || r#"/\<>:"|?*"#.contains(c))
+        .filter(|word| !word.trim_matches('.').is_empty())
+        .collect::<Vec<_>>()
+        .join(" ");
+    let stem = title
+        .trim_start_matches('.')
+        .chars()
+        .take(48)
+        .collect::<String>();
+    let short = if stem.trim().is_empty() {
+        "论文"
+    } else {
+        stem.trim()
+    };
+    create_under(
+        state,
+        &parent,
+        &format!("{short} - {}", digest[..16].to_ascii_lowercase()),
+        short,
+    )
+}
+
 pub fn create_at(state: &AppState, parent: &Path, name: &str) -> Result<ProjectView, String> {
-    let name = name.trim();
+    create_under(state, parent, name.trim(), name.trim())
+}
+
+// Folder identity disambiguates editions. Keep the readable paper title in
+// the project switcher and manifest, without the on-disk digest suffix.
+fn create_under(
+    state: &AppState,
+    parent: &Path,
+    name: &str,
+    title: &str,
+) -> Result<ProjectView, String> {
     if name.is_empty() {
         return Err("项目名称不能为空".to_string());
     }
@@ -151,7 +261,7 @@ pub fn create_at(state: &AppState, parent: &Path, name: &str) -> Result<ProjectV
     for dir in PROJECT_DIRS {
         fs::create_dir_all(root.join(dir)).map_err(|error| format!("无法创建 {dir}/: {error}"))?;
     }
-    let escaped = name.replace('\\', "\\\\").replace('"', "\\\"");
+    let escaped = title.replace('\\', "\\\\").replace('"', "\\\"");
     fs::write(
         root.join("project.yaml"),
         format!("schema_version: \"0.1\"\nname: \"{escaped}\"\n"),
@@ -228,6 +338,238 @@ pub fn tree_at(root: &Path) -> ProjectTree {
     let mut truncated = false;
     walk(&root, &mut entries, &mut truncated);
     ProjectTree { entries, truncated }
+}
+
+/// List the direct children of one project directory without walking its
+/// descendants. This keeps navigation independent of repository depth and
+/// lets a wide directory arrive in bounded pages.
+pub fn directory_at(
+    root: &Path,
+    relative_dir: &str,
+    offset: Option<u32>,
+    limit: Option<u32>,
+) -> Result<ProjectDirectory, String> {
+    let root = root
+        .canonicalize()
+        .map_err(|_| "项目目录不可用".to_string())?;
+    let dir = if relative_dir.is_empty() {
+        root.clone()
+    } else {
+        let relative = decode_relative_path(relative_dir)
+            .ok_or_else(|| "目录路径必须是项目内的相对路径".to_string())?;
+        let dir = root
+            .join(relative)
+            .canonicalize()
+            .map_err(|_| format!("目录不存在: {relative_dir}"))?;
+        if !dir.starts_with(&root) {
+            return Err("目录路径越出了项目目录".to_string());
+        }
+        dir
+    };
+    let metadata = fs::metadata(&dir).map_err(|error| error.to_string())?;
+    if !metadata.is_dir() {
+        return Err("只能展开目录".to_string());
+    }
+    let mut truncated = false;
+    let children = select_children(&root, &dir, MAX_DIRECTORY_ENTRIES, &mut truncated);
+    let total = children.len();
+    let offset = offset.unwrap_or(0);
+    let limit = limit
+        .unwrap_or(MAX_DIRECTORY_LIMIT)
+        .clamp(1, MAX_DIRECTORY_LIMIT);
+    let entries = children
+        .into_iter()
+        .skip(offset as usize)
+        .take(limit as usize)
+        .map(|child| {
+            if child.is_dir {
+                ProjectEntry {
+                    path: relative_path(&root, &child.path),
+                    kind: "dir".to_string(),
+                    size: None,
+                }
+            } else {
+                let size = fs::symlink_metadata(&child.path)
+                    .ok()
+                    .map(|meta| meta.len() as f64);
+                ProjectEntry {
+                    path: relative_path(&root, &child.path),
+                    kind: "file".to_string(),
+                    size,
+                }
+            }
+        })
+        .collect::<Vec<_>>();
+    let has_more = (offset as usize).saturating_add(entries.len()) < total;
+    Ok(ProjectDirectory {
+        path: if dir == root {
+            String::new()
+        } else {
+            relative_path(&root, &dir)
+        },
+        entries,
+        offset,
+        total: total as u32,
+        has_more,
+        truncated,
+    })
+}
+
+fn quick_open_score(query: &str, name: &str, path: &str) -> Option<u32> {
+    let name = name.to_lowercase();
+    let path = path.to_lowercase();
+    if name == query {
+        return Some(0);
+    }
+    if name.starts_with(query) {
+        return Some(4 + name.len() as u32);
+    }
+    if let Some(at) = name.find(query) {
+        return Some(20 + at as u32);
+    }
+    if path.contains(query) {
+        return Some(70 + path.find(query).unwrap_or(0) as u32);
+    }
+    // Path quick open also accepts the familiar subsequence form (`attn` →
+    // `attention`). Consecutive matches rank before scattered ones.
+    let chars = name.chars().collect::<Vec<_>>();
+    let mut cursor = 0usize;
+    let mut gaps = 0u32;
+    let mut last: Option<usize> = None;
+    for wanted in query.chars() {
+        let offset = chars[cursor..]
+            .iter()
+            .position(|actual| *actual == wanted)?;
+        let index = cursor + offset;
+        if last
+            .replace(index)
+            .is_some_and(|previous| index > previous + 1)
+        {
+            gaps += 1;
+        }
+        cursor = index + 1;
+    }
+    Some(120 + gaps * 8 + name.len() as u32)
+}
+
+/// Search previewable file paths without first loading the whole repository
+/// into the WebView. The optional directory limits the same walk to a subtree;
+/// returned entries are project-relative and can be opened immediately.
+pub fn search_paths(
+    root: &Path,
+    query: &str,
+    directory: Option<&str>,
+    limit: Option<usize>,
+) -> Result<ProjectPathSearch, String> {
+    let needle = query.trim().to_lowercase();
+    if needle.is_empty() {
+        return Ok(ProjectPathSearch {
+            entries: Vec::new(),
+            scanned: 0,
+            truncated: false,
+        });
+    }
+    if needle.chars().count() > 200 {
+        return Err("搜索词过长".to_string());
+    }
+    let limit = limit.unwrap_or(30).clamp(1, 200);
+    let root = root
+        .canonicalize()
+        .map_err(|_| "项目目录不可用".to_string())?;
+    let scope = match directory.filter(|value| !value.is_empty()) {
+        Some(relative_dir) => {
+            let relative = decode_relative_path(relative_dir)
+                .ok_or_else(|| "目录路径必须是项目内的相对路径".to_string())?;
+            let dir = root
+                .join(relative)
+                .canonicalize()
+                .map_err(|_| format!("目录不存在: {relative_dir}"))?;
+            if !dir.starts_with(&root) || !dir.is_dir() {
+                return Err("目录路径越出了项目目录".to_string());
+            }
+            dir
+        }
+        None => root.clone(),
+    };
+    let mut candidates: Vec<(u32, String, String, Option<f64>)> = Vec::new();
+    let mut stack = vec![scope];
+    let mut scanned = 0usize;
+    let mut truncated = false;
+    while let Some(dir) = stack.pop() {
+        let Ok(read) = fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in read {
+            if scanned >= MAX_QUICK_OPEN_FILES {
+                truncated = true;
+                break;
+            }
+            let Ok(entry) = entry else {
+                continue;
+            };
+            let name = encode_component(&entry.file_name());
+            if is_internal_hidden(&name) {
+                continue;
+            }
+            let Ok(kind) = entry.file_type() else {
+                continue;
+            };
+            if kind.is_symlink() {
+                continue;
+            }
+            let path = entry.path();
+            if kind.is_dir() {
+                if is_skipped_dir(&name) {
+                    continue;
+                }
+                if let Ok(canonical) = path.canonicalize() {
+                    if canonical.starts_with(&root) {
+                        stack.push(canonical);
+                    }
+                }
+                continue;
+            }
+            if !kind.is_file() {
+                continue;
+            }
+            let encoded = relative_path(&root, &path);
+            if encoded == "theory/links.yaml" {
+                continue;
+            }
+            scanned += 1;
+            let Some(score) = quick_open_score(&needle, &name, &encoded) else {
+                continue;
+            };
+            let size = fs::symlink_metadata(&path)
+                .ok()
+                .map(|meta| meta.len() as f64);
+            candidates.push((score, name, encoded, size));
+        }
+        if truncated {
+            break;
+        }
+    }
+    candidates.sort_by(|left, right| {
+        left.0
+            .cmp(&right.0)
+            .then_with(|| left.2.len().cmp(&right.2.len()))
+            .then_with(|| compare_names(&left.1, &right.1))
+            .then_with(|| left.2.cmp(&right.2))
+    });
+    let entries = candidates
+        .into_iter()
+        .take(limit)
+        .map(|(_, _, path, size)| ProjectEntry {
+            path,
+            kind: "file".to_string(),
+            size,
+        })
+        .collect();
+    Ok(ProjectPathSearch {
+        entries,
+        scanned: scanned.min(u32::MAX as usize) as u32,
+        truncated,
+    })
 }
 
 const MAX_SEARCH_LINE: usize = 300;
@@ -380,7 +722,7 @@ pub fn search_root(
                 continue;
             };
             let name = encode_component(&entry.file_name());
-            if name.starts_with('.') {
+            if is_internal_hidden(&name) {
                 continue;
             }
             let Ok(kind) = entry.file_type() else {
@@ -391,7 +733,7 @@ pub fn search_root(
             }
             let path = entry.path();
             if kind.is_dir() {
-                if depth >= MAX_DEPTH || SKIP_DIRS.contains(&name.as_str()) {
+                if depth >= MAX_DEPTH || is_skipped_dir(&name) {
                     continue;
                 }
                 // Check containment before descending, in case the directory
@@ -404,14 +746,6 @@ pub fn search_root(
                 continue;
             }
             if !kind.is_file() {
-                continue;
-            }
-            let extension = path
-                .extension()
-                .and_then(|value| value.to_str())
-                .unwrap_or_default()
-                .to_lowercase();
-            if !TEXT_EXTENSIONS.contains(&extension.as_str()) {
                 continue;
             }
             let encoded_path = relative_path(&root, &path);
@@ -442,9 +776,10 @@ pub fn search_root(
             let Ok(CappedRead::Content(bytes)) = open_capped(&canonical, MAX_FILE_BYTES) else {
                 continue;
             };
-            let Ok(content) = String::from_utf8(bytes) else {
+            let Ok(decoded) = decode_text(&bytes) else {
                 continue;
             };
+            let content = decoded.text;
             for (index, line) in content.lines().enumerate() {
                 if !line.to_lowercase().contains(&needle) {
                     continue;
@@ -464,7 +799,7 @@ pub fn search_root(
     Ok(hits)
 }
 
-/// Read one project text file under the 2 MiB cap.
+/// Read one project text file under the 16 MiB cap.
 ///
 /// `relative_path` is the percent-encoded form the project tree and search
 /// report; it is decoded with `heron_domain::paths::decode_relative_path`
@@ -473,6 +808,9 @@ pub fn search_root(
 /// containment checks still apply after canonicalization. The metadata checks
 /// are a fast path; the read itself is bounded through one opened handle, so a
 /// file that grows after the check is rejected rather than read to its new end.
+/// Text detection is content-based, so files with unknown, missing or
+/// dot-prefixed names open just like source files; UTF-8, UTF-8/UTF-16 BOMs,
+/// and legacy encodings detected by chardetng are decoded.
 pub fn read_file(root: &Path, relative_path: &str) -> Result<ProjectFile, String> {
     let relative = decode_relative_path(relative_path)
         .ok_or_else(|| "文件路径必须是项目内的相对路径".to_string())?;
@@ -488,25 +826,19 @@ pub fn read_file(root: &Path, relative_path: &str) -> Result<ProjectFile, String
         return Err("只能读取文件".to_string());
     }
     if metadata.len() > MAX_FILE_BYTES {
-        return Err("文件超过 2 MiB，暂不在阅读器中打开".to_string());
-    }
-    let extension = path
-        .extension()
-        .and_then(|value| value.to_str())
-        .unwrap_or_default()
-        .to_ascii_lowercase();
-    if !TEXT_EXTENSIONS.contains(&extension.as_str()) {
         return Err(format!(
-            "`.{extension}` 文件不支持文本预览；PDF 与 png/jpg/webp 图片请使用对应的阅读器打开"
+            "文件超过 {}，暂不在阅读器中打开",
+            size_limit_text()
         ));
     }
     let content = match open_capped(&path, MAX_FILE_BYTES).map_err(|error| error.to_string())? {
-        CappedRead::Content(bytes) => {
-            String::from_utf8(bytes).map_err(|_| "文件不是 UTF-8 文本，暂不支持预览".to_string())?
-        }
+        CappedRead::Content(bytes) => decode_text(&bytes)?.text,
         CappedRead::NotRegular => return Err("只能读取文件".to_string()),
         CappedRead::TooLarge => {
-            return Err("文件超过 2 MiB，暂不在阅读器中打开".to_string());
+            return Err(format!(
+                "文件超过 {}，暂不在阅读器中打开",
+                size_limit_text()
+            ));
         }
     };
     Ok(ProjectFile {
@@ -543,10 +875,10 @@ pub fn read_binary_file(root: &Path, relative_path: &str) -> Result<ProjectBinar
         .to_ascii_lowercase();
     let (limit, label) = match extension.as_str() {
         "pdf" => (MAX_PDF_BYTES, "PDF"),
-        "png" | "jpg" | "jpeg" | "webp" => (MAX_IMAGE_BYTES, "图片"),
+        "png" | "jpg" | "jpeg" | "webp" | "gif" | "bmp" | "ico" => (MAX_IMAGE_BYTES, "图片"),
         _ => {
             return Err(format!(
-                "`.{extension}` 不是支持的二进制格式（PDF 或 png/jpg/webp）"
+                "`.{extension}` 不是支持的二进制格式（PDF 或 png/jpg/jpeg/webp/gif/bmp/ico 图片）"
             ))
         }
     };
@@ -653,36 +985,58 @@ const SKIPPED_NESTED_DIRS: [&str; 6] = [
 ];
 
 fn infer_code_roots(root: &Path) -> Vec<String> {
-    if root.join("code").is_dir() {
-        return vec!["code".to_string()];
-    }
     let Ok(entries) = fs::read_dir(root) else {
         return vec!["code".to_string()];
     };
-    let mut roots = Vec::new();
+    let mut folders = Vec::new();
+    let mut files = Vec::new();
     for entry in entries.flatten() {
-        let name = entry.file_name().to_string_lossy().to_string();
-        let lower = name.to_lowercase();
+        let Ok(name) = entry.file_name().into_string() else {
+            continue;
+        };
         if name.starts_with('.')
-            || lower == ".venv"
-            || NON_CODE_TOP_DIRS.contains(&lower.as_str())
-            || !entry.path().is_dir()
+            || name.trim() != name
+            || name.chars().any(char::is_control)
+            || platform_name_conflicts(&name)
+            || !heron_domain::is_safe_relative(&name)
         {
             continue;
         }
-        if contains_source_file(&entry.path(), 4) {
-            roots.push(name);
-        }
-        if roots.len() >= heron_domain::project::MAX_CODE_ROOTS {
-            break;
+        let Ok(kind) = entry.file_type() else {
+            continue;
+        };
+        if kind.is_file() && source_extension(&entry.path()) {
+            // Name an exact root script. Granting "." would sweep in papers,
+            // credentials and unrelated files alongside the implementation.
+            files.push(name);
+        } else if kind.is_dir()
+            && !NON_CODE_TOP_DIRS.contains(&name.to_lowercase().as_str())
+            && (name == "code" || contains_source_file(&entry.path(), 4))
+        {
+            folders.push(name);
         }
     }
-    roots.sort();
-    if roots.is_empty() {
-        vec!["code".to_string()]
-    } else {
-        roots
+    if folders.iter().any(|path| path == "code") {
+        folders.retain(|path| path == "code");
     }
+    folders.sort();
+    files.sort();
+    folders.extend(files);
+    folders.truncate(heron_domain::project::MAX_CODE_ROOTS);
+    if folders.is_empty() {
+        folders.push("code".into());
+    }
+    folders
+}
+
+fn source_extension(path: &Path) -> bool {
+    path.extension()
+        .and_then(|value| value.to_str())
+        .is_some_and(|ext| {
+            SOURCE_EXTENSIONS
+                .iter()
+                .any(|item| item.eq_ignore_ascii_case(ext))
+        })
 }
 
 fn contains_source_file(dir: &Path, depth: usize) -> bool {
@@ -698,7 +1052,10 @@ fn contains_source_file(dir: &Path, depth: usize) -> bool {
             continue;
         }
         let path = entry.path();
-        if path.is_dir() {
+        let Ok(kind) = entry.file_type() else {
+            continue;
+        };
+        if kind.is_dir() {
             let lower = name.to_lowercase();
             if SKIPPED_NESTED_DIRS.contains(&lower.as_str()) {
                 continue;
@@ -706,13 +1063,8 @@ fn contains_source_file(dir: &Path, depth: usize) -> bool {
             if contains_source_file(&path, depth - 1) {
                 return true;
             }
-        } else if let Some(extension) = path.extension().and_then(|value| value.to_str()) {
-            if SOURCE_EXTENSIONS
-                .iter()
-                .any(|candidate| candidate.eq_ignore_ascii_case(extension))
-            {
-                return true;
-            }
+        } else if kind.is_file() && source_extension(&path) {
+            return true;
         }
     }
     false
@@ -792,7 +1144,7 @@ fn select_children(root: &Path, dir: &Path, budget: usize, truncated: &mut bool)
             continue;
         };
         let name = encode_component(&entry.file_name());
-        if name.starts_with('.') {
+        if is_internal_hidden(&name) {
             continue;
         }
         let Ok(kind) = entry.file_type() else {
@@ -806,7 +1158,7 @@ fn select_children(root: &Path, dir: &Path, budget: usize, truncated: &mut bool)
         if !is_dir && !kind.is_file() {
             continue;
         }
-        if is_dir && SKIP_DIRS.contains(&name.as_str()) {
+        if is_dir && is_skipped_dir(&name) {
             continue;
         }
         let retained = selected.len() < budget
@@ -844,7 +1196,7 @@ fn has_visible_child(dir: &Path) -> Option<bool> {
     let read = fs::read_dir(dir).ok()?;
     for entry in read.flatten() {
         let name = encode_component(&entry.file_name());
-        if name.starts_with('.') {
+        if is_internal_hidden(&name) {
             continue;
         }
         let Ok(kind) = entry.file_type() else {
@@ -853,7 +1205,7 @@ fn has_visible_child(dir: &Path) -> Option<bool> {
         if kind.is_symlink() {
             continue;
         }
-        if kind.is_dir() && SKIP_DIRS.contains(&name.as_str()) {
+        if kind.is_dir() && is_skipped_dir(&name) {
             continue;
         }
         if kind.is_dir() || kind.is_file() {
@@ -961,8 +1313,12 @@ mod tests {
         )
         .unwrap();
         fs::write(root.join("theory/demo.md"), "# Demo theory\n").unwrap();
-        fs::write(root.join("paper.pdf"), "%PDF-1.4").unwrap();
-        fs::write(root.join("code/plot.png"), [0x89, b'P', b'N', b'G']).unwrap();
+        fs::write(root.join("paper.pdf"), b"%PDF-1.4\n%\xE2\xE3\xCF\xD3\n\0").unwrap();
+        fs::write(
+            root.join("code/plot.png"),
+            [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 0x00],
+        )
+        .unwrap();
     }
 
     fn open_state(data: &Path) -> AppState {
@@ -1050,13 +1406,21 @@ mod tests {
         open_at(&state, temp.path()).unwrap();
         let root = state.project_root().unwrap();
 
-        sparse_file(&temp.path().join("code/exact.py"), MAX_FILE_BYTES);
+        fs::write(
+            temp.path().join("code/exact.py"),
+            "a".repeat(MAX_FILE_BYTES as usize),
+        )
+        .unwrap();
         let exact = read_file(&root, "code/exact.py").unwrap();
         assert_eq!(exact.content.len() as u64, MAX_FILE_BYTES);
 
-        sparse_file(&temp.path().join("code/over.py"), MAX_FILE_BYTES + 1);
+        fs::write(
+            temp.path().join("code/over.py"),
+            "a".repeat(MAX_FILE_BYTES as usize + 1),
+        )
+        .unwrap();
         let error = read_file(&root, "code/over.py").unwrap_err();
-        assert_eq!(error, "文件超过 2 MiB，暂不在阅读器中打开");
+        assert_eq!(error, "文件超过 16 MiB，暂不在阅读器中打开");
     }
 
     #[test]
@@ -1167,20 +1531,142 @@ mod tests {
     }
 
     #[test]
-    fn unsupported_text_extension_message_does_not_deny_pdf_reading() {
+    fn binary_pdf_is_not_read_as_text_and_still_opens_in_the_binary_reader() {
         let temp = tempfile::tempdir().unwrap();
         write_project(temp.path());
         let state = open_state(temp.path());
         open_at(&state, temp.path()).unwrap();
         let root = state.project_root().unwrap();
         let error = read_file(&root, "paper.pdf").unwrap_err();
-        assert_eq!(
-            error,
-            "`.pdf` 文件不支持文本预览；PDF 与 png/jpg/webp 图片请使用对应的阅读器打开"
-        );
-        assert!(!error.contains("尚未接入"));
+        assert_eq!(error, "这是二进制文件，不能以文本方式打开");
         // The binary command reads the same PDF.
         assert!(read_binary_file(&root, "paper.pdf").is_ok());
+    }
+
+    #[test]
+    fn reads_unknown_filenames_hidden_files_and_legacy_encodings() {
+        let temp = tempfile::tempdir().unwrap();
+        write_project(temp.path());
+        let state = open_state(temp.path());
+        open_at(&state, temp.path()).unwrap();
+        let root = state.project_root().unwrap();
+        fs::write(temp.path().join("code/Dockerfile"), "FROM scratch\n").unwrap();
+        fs::write(temp.path().join("code/.gitignore"), "*.pyc\n__pycache__/\n").unwrap();
+        fs::write(temp.path().join("code/Makefile"), "all:\n\techo ok\n").unwrap();
+        assert_eq!(
+            read_file(&root, "code/Dockerfile").unwrap().content,
+            "FROM scratch\n"
+        );
+        assert_eq!(
+            read_file(&root, "code/.gitignore").unwrap().content,
+            "*.pyc\n__pycache__/\n"
+        );
+        assert_eq!(
+            read_file(&root, "code/Makefile").unwrap().content,
+            "all:\n\techo ok\n"
+        );
+
+        let (gbk, _, _) = encoding_rs::GBK.encode("# 中文注释\ndef 解析():\n    return 1\n");
+        fs::write(temp.path().join("code/legacy.py"), &gbk).unwrap();
+        let legacy = read_file(&root, "code/legacy.py").unwrap();
+        assert!(legacy.content.contains("中文注释"));
+        assert!(legacy.content.contains("解析"));
+        let edited = apply_agent_change(
+            &state,
+            &display_path(&root),
+            "code/legacy.py",
+            Some(legacy.content.clone()),
+            legacy.content.replace("中文注释", "中文修改"),
+        )
+        .unwrap();
+        assert!(!edited.created);
+        let saved = fs::read(temp.path().join("code/legacy.py")).unwrap();
+        assert!(crate::text_file::decode(&saved)
+            .unwrap()
+            .text
+            .contains("中文修改"));
+
+        let mut utf16 = vec![0xFF, 0xFE];
+        for unit in "// 注释\nint value = 1;\n".encode_utf16() {
+            utf16.extend_from_slice(&unit.to_le_bytes());
+        }
+        fs::write(temp.path().join("code/legacy.c"), &utf16).unwrap();
+        let decoded = read_file(&root, "code/legacy.c").unwrap();
+        assert_eq!(decoded.content, "// 注释\nint value = 1;\n");
+        apply_agent_change(
+            &state,
+            &display_path(&root),
+            "code/legacy.c",
+            Some(decoded.content.clone()),
+            decoded.content.replace("value = 1", "value = 2"),
+        )
+        .unwrap();
+        let saved = fs::read(temp.path().join("code/legacy.c")).unwrap();
+        assert_eq!(&saved[..2], &[0xFF, 0xFE]);
+        assert_eq!(
+            crate::text_file::decode(&saved).unwrap().text,
+            "// 注释\nint value = 2;\n"
+        );
+
+        let error = apply_agent_change(
+            &state,
+            &display_path(&root),
+            "code/plot.png",
+            Some(String::new()),
+            "x".into(),
+        )
+        .unwrap_err();
+        assert_eq!(error, "这是二进制文件，不能以文本方式打开");
+    }
+
+    #[test]
+    fn lists_and_searches_hidden_project_files_but_keeps_internal_state_hidden() {
+        let temp = tempfile::tempdir().unwrap();
+        write_project(temp.path());
+        fs::create_dir_all(temp.path().join(".github/workflows")).unwrap();
+        fs::write(
+            temp.path().join(".github/workflows/ci.yml"),
+            "name: ci\n# hidden needle\n",
+        )
+        .unwrap();
+        fs::write(temp.path().join(".gitignore"), "*.pyc\n# ignore needle\n").unwrap();
+        fs::create_dir_all(temp.path().join(".heron/agent")).unwrap();
+        fs::write(temp.path().join(".heron/agent/session.json"), "needle").unwrap();
+        fs::write(temp.path().join(".heron.lock"), "needle").unwrap();
+        let state = open_state(temp.path());
+        open_at(&state, temp.path()).unwrap();
+        let root = state.project_root().unwrap();
+        let entries = tree(&state).unwrap().entries;
+        assert!(entries.iter().any(|entry| entry.path == ".gitignore"));
+        assert!(entries
+            .iter()
+            .any(|entry| entry.path == ".github/workflows/ci.yml"));
+        assert!(!entries.iter().any(|entry| entry.path.contains(".heron")));
+        let directory = directory_at(&root, "", None, None).unwrap();
+        assert!(directory
+            .entries
+            .iter()
+            .any(|entry| entry.path == ".github" && entry.kind == "dir"));
+        let found = search_root(&root, "ignore needle", None).unwrap();
+        assert!(found.iter().any(|hit| hit.path == ".gitignore"));
+        let hidden = search_root(&root, "hidden needle", None).unwrap();
+        assert!(hidden
+            .iter()
+            .any(|hit| hit.path == ".github/workflows/ci.yml"));
+        assert!(!search_root(&root, "needle", None)
+            .unwrap()
+            .iter()
+            .any(|hit| hit.path.contains(".heron")));
+        assert!(search_paths(&root, ".gitignore", None, None)
+            .unwrap()
+            .entries
+            .iter()
+            .any(|entry| entry.path == ".gitignore"));
+        assert!(search_paths(&root, "ci.yml", None, None)
+            .unwrap()
+            .entries
+            .iter()
+            .any(|entry| entry.path == ".github/workflows/ci.yml"));
     }
 
     // A FIFO swapped in after the regular-file check must not block the open
@@ -1220,6 +1706,32 @@ mod tests {
         let state = open_state(temp.path());
         assert!(open_at(&state, temp.path()).is_err());
         assert!(tree(&state).is_err());
+    }
+
+    #[test]
+    fn imports_top_level_scripts_as_individual_sources() {
+        let temp = tempfile::tempdir().unwrap();
+        let repo = temp.path().join("flat");
+        fs::create_dir(&repo).unwrap();
+        for path in [
+            "scale.py",
+            "entry.RS",
+            "README.md",
+            ".private.py",
+            "secret.txt",
+        ] {
+            fs::write(repo.join(path), "example").unwrap();
+        }
+        let state = open_state(temp.path());
+        let view = import_at(&state, &repo).unwrap();
+        assert_eq!(view.code_roots, ["entry.RS", "scale.py"]);
+        assert!(!repo.join("code").exists());
+        fs::create_dir(repo.join("code")).unwrap();
+        assert_eq!(infer_code_roots(&repo), ["code", "entry.RS", "scale.py"]);
+        assert_eq!(
+            view_for(&repo).unwrap().code_roots,
+            ["entry.RS", "scale.py"]
+        );
     }
 
     #[test]
@@ -1297,12 +1809,14 @@ mod tests {
     }
 
     #[test]
-    fn hides_runtime_and_private_entries() {
+    fn hides_internal_runtime_entries_and_exposes_project_dotfiles() {
         let temp = tempfile::tempdir().unwrap();
         write_project(temp.path());
         fs::create_dir_all(temp.path().join("code/__pycache__")).unwrap();
         fs::write(temp.path().join("code/__pycache__/demo.pyc"), "x").unwrap();
         fs::write(temp.path().join(".env"), "secret").unwrap();
+        fs::create_dir_all(temp.path().join(".heron/agent")).unwrap();
+        fs::write(temp.path().join(".heron/agent/session.json"), "x").unwrap();
         let state = open_state(temp.path());
         open_at(&state, temp.path()).unwrap();
         let tree = tree(&state).unwrap();
@@ -1310,8 +1824,12 @@ mod tests {
             .entries
             .iter()
             .any(|entry| entry.path.contains("__pycache__")));
-        assert!(!tree.entries.iter().any(|entry| entry.path == ".env"));
+        assert!(tree.entries.iter().any(|entry| entry.path == ".env"));
         assert!(!tree.entries.iter().any(|entry| entry.path == ".heron.lock"));
+        assert!(!tree
+            .entries
+            .iter()
+            .any(|entry| entry.path.starts_with(".heron")));
     }
 
     #[test]
@@ -1438,6 +1956,40 @@ mod tests {
     }
 
     #[test]
+    fn paper_projects_are_named_clipped_and_created_only_in_managed_storage() {
+        let data = tempfile::tempdir().unwrap();
+        let state = open_state(data.path());
+        let id = "9".repeat(64);
+        assert!(create_paper_project(&state, "invalid", "../outside").is_err());
+        assert!(create_paper_project(&state, "invalid", &"g".repeat(64)).is_err());
+        let name = format!("../A:B\\C?\n{}", "推导".repeat(70));
+        let view = create_paper_project(&state, &name, &id).unwrap();
+        let root = state.project_root().unwrap();
+        let parent = data.path().join(".data/paper-projects");
+        assert_eq!(root.parent().unwrap(), parent.canonicalize().unwrap());
+        assert!(view.name.contains("A B C"));
+        assert!(!view.name.ends_with(&id[..16]));
+        assert!(view.root.ends_with(&id[..16]));
+        assert!(root.join("project.yaml").is_file());
+        assert!(create_paper_project(&state, "Second", &"a".repeat(64)).is_err());
+        assert_eq!(state.project_root().unwrap(), root);
+        drop(state);
+        let reopened = open_state(data.path());
+        assert!(create_paper_project(&reopened, &name, &id).is_err());
+    }
+
+    #[test]
+    fn paper_project_refuses_non_directory_storage() {
+        let data = tempfile::tempdir().unwrap();
+        let state = open_state(data.path());
+        let parent = data.path().join(".data/paper-projects");
+        fs::write(&parent, "unchanged").unwrap();
+        assert!(create_paper_project(&state, "New", &"a".repeat(64)).is_err());
+        assert_eq!(fs::read_to_string(parent).unwrap(), "unchanged");
+        assert!(state.project_root().is_none());
+    }
+
+    #[test]
     fn creates_a_project_with_the_default_layout() {
         let temp = tempfile::tempdir().unwrap();
         let state = open_state(temp.path());
@@ -1479,7 +2031,7 @@ mod tests {
     }
 
     #[test]
-    fn search_rejects_short_queries_and_skips_hidden_and_binary_files() {
+    fn search_rejects_short_queries_and_searches_hidden_text_but_not_binary_files() {
         let temp = tempfile::tempdir().unwrap();
         write_project(temp.path());
         fs::create_dir_all(temp.path().join(".hidden")).unwrap();
@@ -1493,7 +2045,7 @@ mod tests {
         let root = state.project_root().unwrap();
         assert!(search_root(&root, "x", None).is_err());
         let hits = search_root(&root, "solve", None).unwrap();
-        assert!(!hits.iter().any(|hit| hit.path.contains(".hidden")));
+        assert!(hits.iter().any(|hit| hit.path == ".hidden/secret.py"));
         assert!(search_root(&root, "%PDF", None).unwrap().is_empty());
         assert_eq!(search_root(&root, "def", Some(1)).unwrap().len(), 1);
     }
@@ -1511,8 +2063,9 @@ mod tests {
         assert!(create_at(&state, &temp.path().join("missing"), "x").is_err());
     }
 
-    fn wide_project(count: usize) -> (tempfile::TempDir, AppState) {
+    fn wide_project(count: usize) -> (tempfile::TempDir, tempfile::TempDir, AppState) {
         let temp = tempfile::tempdir().unwrap();
+        let data = tempfile::tempdir().unwrap();
         fs::write(
             temp.path().join("project.yaml"),
             "schema_version: \"0.1\"\nname: Wide\n",
@@ -1521,9 +2074,10 @@ mod tests {
         for index in 0..count {
             fs::write(temp.path().join(format!("f{index:05}.py")), "x").unwrap();
         }
-        let state = open_state(temp.path());
+        let state =
+            AppState::new(data.path().to_path_buf(), data.path().join("plugins"), None).unwrap();
         open_at(&state, temp.path()).unwrap();
-        (temp, state)
+        (temp, data, state)
     }
 
     fn tree_paths(tree: &ProjectTree) -> Vec<String> {
@@ -1538,14 +2092,14 @@ mod tests {
     // case-insensitive order are the ones kept.
     #[test]
     fn stops_the_tree_at_the_entry_budget_while_enumerating() {
-        let (_temp, state) = wide_project(5000);
+        let (_temp, _data, state) = wide_project(5000);
         let first = tree(&state).unwrap();
         assert_eq!(first.entries.len(), MAX_ENTRIES);
         assert!(first.truncated);
         assert_eq!(first.entries[0].path, "f00000.py");
         assert_eq!(first.entries[MAX_ENTRIES - 1].path, "f03999.py");
 
-        let (_temp, state) = wide_project(MAX_ENTRIES + 1);
+        let (_temp, _data, state) = wide_project(MAX_ENTRIES + 1);
         let second = tree(&state).unwrap();
         assert_eq!(second.entries.len(), MAX_ENTRIES);
         assert!(second.truncated);
@@ -1554,7 +2108,7 @@ mod tests {
     // A tree that exactly fills the budget is complete, not truncated.
     #[test]
     fn does_not_report_truncation_at_the_exact_budget() {
-        let (_temp, state) = wide_project(MAX_ENTRIES - 1);
+        let (_temp, _data, state) = wide_project(MAX_ENTRIES - 1);
         let complete = tree(&state).unwrap();
         assert_eq!(complete.entries.len(), MAX_ENTRIES);
         assert!(!complete.truncated);
@@ -1577,6 +2131,88 @@ mod tests {
         let children = select_children(&root, &root, 4, &mut truncated);
         assert_eq!(children.len(), 4);
         assert!(!truncated);
+    }
+
+    #[test]
+    fn directory_pages_reach_beyond_the_flat_tree_depth_and_budget() {
+        let temp = tempfile::tempdir().unwrap();
+        fs::write(
+            temp.path().join("project.yaml"),
+            "schema_version: \"0.1\"\nname: Deep\n",
+        )
+        .unwrap();
+        let mut dir = temp.path().to_path_buf();
+        let mut deepest = Vec::new();
+        for level in 0..18 {
+            let component = format!("d{level}");
+            dir = dir.join(&component);
+            fs::create_dir(&dir).unwrap();
+            deepest.push(component);
+        }
+        fs::write(dir.join("model.py"), "x = 1\n").unwrap();
+        let root = temp.path();
+        let top = directory_at(root, "", None, None).unwrap();
+        assert_eq!(top.path, "");
+        assert_eq!(top.entries.len(), 2, "project.yaml plus d0");
+        assert_eq!(top.entries[0].kind, "dir");
+        let relative = deepest.join("/");
+        let leaf = directory_at(root, &relative, None, None).unwrap();
+        assert_eq!(leaf.path, relative);
+        assert_eq!(leaf.entries.len(), 1);
+        assert_eq!(leaf.entries[0].path, format!("{relative}/model.py"));
+        assert!(directory_at(root, "../", None, None).is_err());
+    }
+
+    #[test]
+    fn directory_pages_are_bounded_and_mark_when_more_remain() {
+        let temp = tempfile::tempdir().unwrap();
+        for name in ["a.py", "b.py", "c.py", "d.py", "e.py", "f.py", "g.py"] {
+            fs::write(temp.path().join(name), "x").unwrap();
+        }
+        let root = temp.path();
+        let first = directory_at(root, "", Some(0), Some(3)).unwrap();
+        assert_eq!(
+            first
+                .entries
+                .iter()
+                .map(|entry| entry.path.as_str())
+                .collect::<Vec<_>>(),
+            ["a.py", "b.py", "c.py"]
+        );
+        assert_eq!(first.total, 7);
+        assert!(first.has_more);
+        let last = directory_at(root, "", Some(6), Some(3)).unwrap();
+        assert_eq!(last.entries.len(), 1);
+        assert_eq!(last.entries[0].path, "g.py");
+        assert!(!last.has_more);
+        assert!(!last.truncated);
+    }
+
+    #[test]
+    fn quick_open_searches_every_depth_and_ranks_name_prefix_first() {
+        let temp = tempfile::tempdir().unwrap();
+        fs::create_dir_all(temp.path().join("src/attention")).unwrap();
+        fs::write(temp.path().join("src/attention/paged_attention.py"), "x").unwrap();
+        fs::write(temp.path().join("src/attention/attention_notes.md"), "x").unwrap();
+        fs::write(temp.path().join("src/attention/Other.java"), "x").unwrap();
+        let found = search_paths(temp.path(), "paged", None, None).unwrap();
+        assert_eq!(found.entries.len(), 1);
+        assert_eq!(found.entries[0].path, "src/attention/paged_attention.py");
+        assert_eq!(found.scanned, 3, "every project file is scanned");
+        assert_eq!(
+            search_paths(temp.path(), "Other.java", None, None)
+                .unwrap()
+                .entries[0]
+                .path,
+            "src/attention/Other.java"
+        );
+
+        let fuzzy = search_paths(temp.path(), "pattn", None, None).unwrap();
+        assert_eq!(fuzzy.entries[0].path, "src/attention/paged_attention.py");
+        let scoped =
+            search_paths(temp.path(), "attention", Some("src/attention"), Some(10)).unwrap();
+        assert_eq!(scoped.entries.len(), 3);
+        assert!(scoped.scanned >= 3);
     }
 
     #[test]
@@ -1905,7 +2541,7 @@ pub struct AppliedAgentChange {
     pub created: bool,
 }
 
-fn publish_replace(temp: &Path, target: &Path, expected: &str) -> Result<(), String> {
+fn publish_replace(temp: &Path, target: &Path, expected: &[u8]) -> Result<(), String> {
     if fs::symlink_metadata(target)
         .map(|metadata| metadata.file_type().is_symlink())
         .unwrap_or(true)
@@ -1913,7 +2549,7 @@ fn publish_replace(temp: &Path, target: &Path, expected: &str) -> Result<(), Str
         return Err("目标文件在应用前发生变化，未应用".to_string());
     }
     let bytes = fs::read(target).map_err(|error| format!("无法复核目标文件: {error}"))?;
-    if bytes.len() as u64 > MAX_FILE_BYTES || bytes != expected.as_bytes() {
+    if bytes.len() as u64 > MAX_FILE_BYTES || bytes != expected {
         return Err("文件内容已变化，未应用；请重新读取并核对".to_string());
     }
     rename_with_retry(temp, target).map_err(|error| format!("无法替换目标文件: {error}"))
@@ -1957,8 +2593,7 @@ fn publish_new_file(temp: &Path, target: &Path) -> Result<(), String> {
 }
 
 fn canonical_target_protected(name: &str) -> bool {
-    let lower = name.to_ascii_lowercase();
-    lower == "project.yaml" || name.starts_with('.') || platform_name_conflicts(name)
+    is_protected_component(name)
 }
 
 #[cfg(windows)]
@@ -2025,8 +2660,7 @@ pub fn apply_agent_change(
     let unsafe_name = parts.iter().any(|part| match part {
         Component::Normal(name) => {
             let name = name.to_string_lossy();
-            let lower = name.to_ascii_lowercase();
-            name.starts_with('.') || lower == "project.yaml" || platform_name_conflicts(&name)
+            is_protected_component(&name)
         }
         _ => true,
     });
@@ -2043,7 +2677,7 @@ pub fn apply_agent_change(
             .as_ref()
             .is_some_and(|text| text.len() as u64 > MAX_FILE_BYTES)
     {
-        return Err("Agent 修改超过 2 MiB，未应用".to_string());
+        return Err(format!("Agent 修改超过 {}，未应用", size_limit_text()));
     }
     let file_name = relative
         .file_name()
@@ -2080,26 +2714,31 @@ pub fn apply_agent_change(
                 return Err("Agent 修改目标解析为受保护的项目文件".to_string());
             }
             if metadata.len() > MAX_FILE_BYTES {
-                return Err("目标文件超过 2 MiB，未应用".to_string());
+                return Err(format!("目标文件超过 {}，未应用", size_limit_text()));
             }
             let bytes =
                 fs::read(&canonical).map_err(|error| format!("无法读取目标文件: {error}"))?;
             if bytes.len() as u64 > MAX_FILE_BYTES {
-                return Err("目标文件超过 2 MiB，未应用".to_string());
+                return Err(format!("目标文件超过 {}，未应用", size_limit_text()));
             }
-            Some(String::from_utf8(bytes).map_err(|_| "目标文件不是 UTF-8 文本".to_string())?)
+            let decoded = decode_text(&bytes)?;
+            Some((decoded.text, decoded.format, bytes))
         }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
         Err(error) => return Err(format!("无法检查目标文件: {error}")),
     };
-    if old_text.is_some() && existing.as_deref() == Some(new_text.as_str()) {
+    if old_text.is_some()
+        && existing
+            .as_ref()
+            .is_some_and(|(text, _, _)| text == &new_text)
+    {
         return Ok(AppliedAgentChange {
             path: relative_path.replace('\\', "/"),
             created: false,
         });
     }
     match (&existing, &old_text) {
-        (Some(current), Some(expected)) if current == expected => {}
+        (Some((current, _, _)), Some(expected)) if current == expected => {}
         (Some(_), None) => {
             return Err("目标文件已存在，不能按新建文件应用".to_string());
         }
@@ -2115,13 +2754,21 @@ pub fn apply_agent_change(
             .map(|value| value.as_nanos())
             .unwrap_or(0)
     ));
+    let format = existing
+        .as_ref()
+        .map(|(_, format, _)| *format)
+        .unwrap_or_else(TextFormat::default);
+    let encoded = encode_text(&new_text, format)?;
+    if encoded.len() as u64 > MAX_FILE_BYTES {
+        return Err(format!("修改后文件超过 {}，未应用", size_limit_text()));
+    }
     let result = (|| {
         let mut file = fs::OpenOptions::new()
             .write(true)
             .create_new(true)
             .open(&temp)
             .map_err(|error| format!("无法创建临时文件: {error}"))?;
-        file.write_all(new_text.as_bytes())
+        file.write_all(&encoded)
             .and_then(|_| file.sync_all())
             .map_err(|error| format!("无法写入临时文件: {error}"))?;
         drop(file);
@@ -2143,7 +2790,14 @@ pub fn apply_agent_change(
             return Err("目标父目录在应用前发生变化，未应用".to_string());
         }
         if existing.is_some() {
-            publish_replace(&temp, &target, existing.as_deref().unwrap_or_default())?;
+            publish_replace(
+                &temp,
+                &target,
+                existing
+                    .as_ref()
+                    .map(|(_, _, bytes)| bytes.as_slice())
+                    .unwrap_or_default(),
+            )?;
         } else {
             publish_new_file(&temp, &target)?;
         }
@@ -2262,7 +2916,7 @@ mod apply_agent_change_tests {
             "x".into()
         )
         .is_err());
-        let huge = "x".repeat(2 * 1024 * 1024 + 1);
+        let huge = "x".repeat(MAX_FILE_BYTES as usize + 1);
         assert!(apply_agent_change(
             &state,
             &display(&state),
@@ -2274,12 +2928,14 @@ mod apply_agent_change_tests {
     }
 
     #[test]
-    fn rejects_dot_prefixed_sensitive_and_project_paths() {
+    fn allows_ordinary_dotfiles_and_rejects_internal_and_project_paths() {
         let (_root, _data, state) = fixture();
         let root = display(&state);
         for path in [
-            "code/.hidden.py",
             "code/.heron",
+            "code/.heron-ref/cache.py",
+            "code/.heron.lock",
+            ".git/config",
             ".heron.lock",
             "project.yaml",
             "code/project.yaml",
@@ -2289,7 +2945,16 @@ mod apply_agent_change_tests {
                 "{path}"
             );
         }
-        assert!(!_root.path().join("code/.hidden.py").exists());
+        apply_agent_change(&state, &root, "code/.gitignore", None, "*.pyc\n".into()).unwrap();
+        assert_eq!(
+            fs::read_to_string(_root.path().join("code/.gitignore")).unwrap(),
+            "*.pyc\n"
+        );
+        apply_agent_change(&state, &root, "code/.hidden.py", None, "x = 1\n".into()).unwrap();
+        assert_eq!(
+            fs::read_to_string(_root.path().join("code/.hidden.py")).unwrap(),
+            "x = 1\n"
+        );
     }
 
     #[test]
@@ -2335,12 +3000,16 @@ mod apply_agent_change_tests {
             "project.yaml",
             "Project.yaml",
             "PROJECT.YAML",
-            ".hidden",
             ".heron",
+            ".heron.lock",
+            ".heron-ref",
+            ".git",
         ] {
             assert!(canonical_target_protected(name), "{name}");
         }
         assert!(!canonical_target_protected("numerics.py"));
+        assert!(!canonical_target_protected(".gitignore"));
+        assert!(!canonical_target_protected(".hidden"));
     }
 
     #[cfg(windows)]
@@ -2416,7 +3085,7 @@ mod apply_agent_change_tests {
         let target = dir.path().join("target.py");
         fs::write(&temp, "new\n").unwrap();
         fs::write(&target, "external\n").unwrap();
-        assert!(publish_replace(&temp, &target, "old\n").is_err());
+        assert!(publish_replace(&temp, &target, b"old\n").is_err());
         assert_eq!(fs::read_to_string(&target).unwrap(), "external\n");
     }
 

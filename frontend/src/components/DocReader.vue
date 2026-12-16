@@ -1,5 +1,7 @@
 <script setup lang="ts">
-import { nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { inject, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { BridgeKey } from "../lib/bridge";
+import { readAssets,fillImages } from "../lib/writingAssets";
 import "katex/dist/katex.min.css";
 import type { DocLink, DocLinkKind } from "../lib/markdown";
 import type { TheoryQuoteAnchor } from "../lib/types";
@@ -29,6 +31,21 @@ const emit = defineEmits<{
 }>();
 
 const root = ref<HTMLElement | null>(null);
+const assetsBridge = inject(BridgeKey, null);
+watch([root, () => props.html], async ([container, html], _, onCleanup) => {
+  if (!container || !assetsBridge?.readProjectBinaryFile || !html.includes("data-figure")) return;
+  let stale=false;
+  onCleanup(()=>{stale=true;});
+  await nextTick();
+  if(stale)return;
+  const paths=Array.from(container.querySelectorAll<HTMLImageElement>("img[data-figure]"),img=>img.dataset.figure!);
+  try {
+    const {assets}=await readAssets(assetsBridge,paths);
+    if(!stale)fillImages(container,assets);
+  } catch {
+    if(!stale)fillImages(container,{});
+  }
+},{flush:"post"});
 
 const selectedRegion = ref<string | null>(null);
 
@@ -217,20 +234,20 @@ defineExpose({ scrollToAnchor, scrollToQuote, quoteResolves, setSelectedRegion }
 }
 
 .doc-markdown {
-  max-width: 800px;
+  max-width: var(--reading-measure);
   margin: 0 auto;
   color: var(--body);
-  font-size: 14.5px;
-  line-height: 1.75;
+  font-size: var(--prose-size);
+  line-height: var(--prose-leading);
   overflow-wrap: break-word;
 }
 
 .doc-markdown :deep(h1) {
   margin: 0 0 18px;
   color: var(--ink-strong);
-  font-size: 26px;
+  font-size: var(--type-title);
   font-weight: 600;
-  line-height: 1.25;
+  line-height: var(--line-title);
   letter-spacing: -0.015em;
 }
 
@@ -239,9 +256,9 @@ defineExpose({ scrollToAnchor, scrollToQuote, quoteResolves, setSelectedRegion }
   padding-top: 16px;
   border-top: 1px solid var(--line);
   color: var(--ink-strong);
-  font-size: 19px;
-  font-weight: 650;
-  line-height: 1.35;
+  font-size: var(--type-heading);
+  font-weight: 600;
+  line-height: var(--line-prose);
 }
 
 .doc-markdown :deep(h2:first-of-type) {
@@ -252,16 +269,16 @@ defineExpose({ scrollToAnchor, scrollToQuote, quoteResolves, setSelectedRegion }
 .doc-markdown :deep(h3) {
   margin: 22px 0 8px;
   color: var(--ink);
-  font-size: 16px;
-  font-weight: 650;
-  line-height: 1.4;
+  font-size: var(--type-section);
+  font-weight: 600;
+  line-height: var(--line-section);
 }
 
 .doc-markdown :deep(h4) {
   margin: 18px 0 6px;
   color: var(--ink);
-  font-size: 14.5px;
-  font-weight: 650;
+  font-size: var(--type-prose);
+  font-weight: 600;
   line-height: 1.45;
 }
 
@@ -269,8 +286,8 @@ defineExpose({ scrollToAnchor, scrollToQuote, quoteResolves, setSelectedRegion }
 .doc-markdown :deep(h6) {
   margin: 16px 0 6px;
   color: var(--muted);
-  font-size: 14px;
-  font-weight: 650;
+  font-size: var(--type-label);
+  font-weight: 600;
 }
 
 .doc-markdown :deep(p) {
@@ -279,7 +296,7 @@ defineExpose({ scrollToAnchor, scrollToQuote, quoteResolves, setSelectedRegion }
 
 .doc-markdown :deep(strong) {
   color: var(--ink-strong);
-  font-weight: 650;
+  font-weight: 600;
 }
 
 .doc-markdown :deep(ul),
@@ -335,7 +352,7 @@ defineExpose({ scrollToAnchor, scrollToQuote, quoteResolves, setSelectedRegion }
   border-radius: 4px;
   background: var(--shell-strong);
   color: var(--ink);
-  font: 12.5px/1.6 var(--mono);
+  font: var(--type-ui)/1.6 var(--mono);
 }
 
 .doc-markdown :deep(pre) {
@@ -344,7 +361,7 @@ defineExpose({ scrollToAnchor, scrollToQuote, quoteResolves, setSelectedRegion }
   padding: 12px 14px;
   overflow: auto;
   border: 1px solid var(--line);
-  border-radius: 6px;
+  border-radius: var(--radius-control);
   background: var(--shell);
 }
 
@@ -353,7 +370,7 @@ defineExpose({ scrollToAnchor, scrollToQuote, quoteResolves, setSelectedRegion }
   border: 0;
   background: transparent;
   color: var(--body);
-  font-size: 12.5px;
+  font-size: var(--type-ui);
   line-height: 1.65;
   white-space: pre;
 }
@@ -391,7 +408,7 @@ defineExpose({ scrollToAnchor, scrollToQuote, quoteResolves, setSelectedRegion }
   width: 100%;
   margin: 0;
   border-collapse: collapse;
-  font-size: 13px;
+  font-size: var(--type-ui);
 }
 
 .doc-markdown :deep(th),
@@ -421,7 +438,7 @@ defineExpose({ scrollToAnchor, scrollToQuote, quoteResolves, setSelectedRegion }
   overflow-x: auto;
   overflow-y: hidden;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--radius-control);
   background: transparent;
   font-size: 1.04em;
   overscroll-behavior-x: contain;
@@ -448,7 +465,7 @@ defineExpose({ scrollToAnchor, scrollToQuote, quoteResolves, setSelectedRegion }
   border-radius: 3px;
   background: var(--danger-soft);
   color: var(--danger);
-  font: 12.5px/1.5 var(--mono);
+  font: var(--type-ui)/1.5 var(--mono);
   white-space: pre-wrap;
   word-break: break-word;
 }
@@ -458,23 +475,6 @@ defineExpose({ scrollToAnchor, scrollToQuote, quoteResolves, setSelectedRegion }
 }
 
 @container (max-width: 560px) {
-  .doc-markdown {
-    font-size: 14px;
-  }
-
-  .doc-markdown :deep(h1) {
-    font-size: 23px;
-  }
-
-  .doc-markdown :deep(h2) {
-    margin-top: 26px;
-    font-size: 17.5px;
-  }
-
-  .doc-markdown :deep(h3) {
-    font-size: 15.5px;
-  }
-
   .doc-markdown :deep(.math-block) {
     margin: 14px 0 16px;
     padding: 10px;

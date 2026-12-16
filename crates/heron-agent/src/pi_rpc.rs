@@ -27,17 +27,17 @@ const WRITER_GRACE: Duration = Duration::from_secs(1);
 /// Each prompt runs in a fresh process that resumes that file; the process
 /// stays available for abort and extension dialogs until the turn settles.
 pub(crate) fn plan(request: &SessionRequest) -> Result<LaunchPlan, String> {
-    let mut args: Vec<String> = vec![
-        "--mode".into(),
-        "rpc".into(),
-        "--session-dir".into(),
-        SESSION_DIR.into(),
-        "--session-id".into(),
-        SESSION_ID.into(),
-        // RPC cannot show Pi's project-trust prompt; deny project resources
-        // instead of silently trusting them.
-        "--no-approve".into(),
-    ];
+    let mut args: Vec<String> = vec!["--mode".into(), "rpc".into()];
+    if !request.args.iter().any(|a| a == "--no-session") {
+        args.extend([
+            "--session-dir".into(),
+            SESSION_DIR.into(),
+            "--session-id".into(),
+            SESSION_ID.into(),
+        ]);
+    }
+    // RPC cannot display Pi's project trust prompt.
+    args.push("--no-approve".into());
     args.extend(request.args.iter().cloned());
     if let Some(model) = request.model.as_deref() {
         if !crate::native::has_flag(&args, "--model") {
@@ -92,9 +92,11 @@ fn run_blocking(
     cancel: Arc<AtomicBool>,
 ) -> Result<SessionOutcome, SessionFailure> {
     let mut plan = plan(&request).map_err(SessionFailure::confirmed)?;
-    let session_dir = request.cwd.join(SESSION_DIR);
-    std::fs::create_dir_all(&session_dir)
-        .map_err(|error| SessionFailure::confirmed(format!("无法创建 Pi 会话目录: {error}")))?;
+    if !plan.args.iter().any(|a| a == "--no-session") {
+        let session_dir = request.cwd.join(SESSION_DIR);
+        std::fs::create_dir_all(&session_dir)
+            .map_err(|error| SessionFailure::confirmed(format!("无法创建 Pi 会话目录: {error}")))?;
+    }
 
     let extension = if request.permission == PermissionPolicy::ReadOnly {
         None
@@ -791,6 +793,19 @@ mod tests {
         assert!(plan.args.iter().any(|arg| arg == SESSION_ID));
         assert!(plan.args.iter().any(|arg| arg == "--no-approve"));
         assert!(!plan.args.iter().any(|arg| arg == "--no-tools"));
+    }
+
+    #[test]
+    fn independent_plan_preserves_restrictions_and_skips_project_history() {
+        let mut turn = request(crate::Runtime::Pi, PermissionPolicy::ReadOnly);
+        turn.args.push("--no-session".into());
+        let launch = plan(&turn).unwrap();
+        for flag in ["--no-session", "--no-approve", "--no-tools"] {
+            assert!(launch.args.iter().any(|a| a == flag));
+        }
+        for arg in [SESSION_DIR, SESSION_ID, "--session-id", "--session-dir"] {
+            assert!(!launch.args.iter().any(|a| a == arg));
+        }
     }
 
     #[test]

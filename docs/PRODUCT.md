@@ -8,7 +8,7 @@ Windows and Linux desktop applications built with Tauri. Windows renders the fro
 
 ## Stack
 
-delegated: Vue 3 + TypeScript + Vite in `frontend/`, with Dockview for the docked workbench, Monaco for read-only source and diff views, Markdown/KaTeX for theory, and pdf.js for PDFs. A Tauri 2 shell and Rust crates provide project, indexing, run, storage, agent, and network services; the desktop shell also integrates Engram memory. `tauri-specta` bindings live at `frontend/src/lib/bindings.ts`. A Go sidecar handles Skills and MCP market requests. There is no browser preview fixture.
+delegated: Vue 3 + TypeScript + Vite in `frontend/`, with Dockview for the docked workbench, Monaco for editable source and read-only comparisons, Markdown/KaTeX for theory, and pdf.js for PDFs. A Tauri 2 shell and Rust crates provide project, indexing, run, storage, agent, and network services; the desktop shell also integrates Engram memory. `tauri-specta` bindings live at `frontend/src/lib/bindings.ts`. A Go sidecar handles Skills and MCP market requests. There is no browser preview fixture.
 
 ## Users
 
@@ -16,7 +16,7 @@ Individual researchers and engineers who read scientific code, reproduce papers,
 
 ## Product Purpose
 
-Heron is a local-first desktop research workspace for reading scientific code beside the theory that explains it. It opens a project folder, renders Markdown theory and text PDFs next to read-only source, and lets the user create explicit, project-owned associations between rendered theory passages and code ranges. Local coding agents can answer questions and draft associations; only user confirmation writes project data. The backend also records and executes project-scoped experiments from `experiments/experiment.yaml`, with parameters, bounded logs, validation, artifacts, and process cleanup.
+Heron helps readers answer two questions. Which lines implement this part of the paper, and which part of the paper explains this code? Open a PDF or Markdown document beside editable source, draw blocks on either side and connect the blocks. A block can stand alone, contain smaller blocks and participate in several connections. Capture notes at the original location and reuse them in a personal document. The reading desk is the current entry point. Historical experiment and agent surfaces described below remain outside the main navigation.
 
 ## Positioning
 
@@ -27,11 +27,11 @@ The durable difference is that associations are project data, not UI state: quot
 - A project is a real folder with a fixed top-level layout: `project.yaml`, `code/`, `papers/`, `theory/`, `experiments/`, `research/`, plus `data/`. Imported content keeps its own internal structure.
 - An existing folder can be opened, a plain folder can be imported in place by adding `project.yaml`, and a new project can be scaffolded. Remote-repository cloning is not implemented. Heron never reads or stores repository passwords.
 - Papers are text PDFs with selection support; scanned PDFs can be viewed, and linking inside them requires OCR, which is not implemented.
-- Experiment files under `experiments/` can be browsed in the Experiments surface. A project experiment declares its Runner, parameter schema, outputs, and validation in `experiments/experiment.yaml`; one project run can be active at a time. Run records, logs, metrics, and registered artifacts are project-scoped. Multi-experiment scheduling, comparisons, automatic run-to-evidence linking, and artifact previews are not implemented.
+- Experiment files under `experiments/` can be browsed in the Experiments surface. A project experiment declares its Runner, parameter schema, outputs, and validation in `experiments/experiment.yaml`; one project run can be active at a time. Run records, logs, metrics, and registered artifacts are project-scoped. Select a run to preview its PNG and GIF images and export registered files. Multi-experiment scheduling, comparisons and automatic run-to-evidence linking remain outside this flow.
 - Coding agents run locally: Codex, Codex app-server, Claude Code, Pi, and ACP runtimes for OpenCode, Kimi, Gemini CLI, Qwen Code, GitHub Copilot CLI, Goose, Factory Droid, Cline, and Cursor CLI, plus a custom ACP entry for any other adapter. Detection is best effort; Heron does not install, log in to, or configure the agent. The user chooses the agent per project, and Heron keeps its conversation history locally.
 - Optional Engram long-term memory is managed from the Coding Agent settings; Engram owns capture, storage, retrieval, and injection.
 - Heron reports Git branch, revision, and dirty state only when the project root is its own repository. It does not initialize, commit, or rewrite repositories.
-- Project files are read-only except `theory/links.yaml`, which Heron writes atomically under the project lock. The application data directory, settings, SQLite run records, and recent-project list are separate from project content.
+- The source editor makes explicit saves to supported project text files. Heron writes blocks and associations to `theory/links.yaml` through the atomic, conflict-checked registry. Drawing and disconnecting leave the source and PDF bytes untouched.
 - Only one Heron instance may write a project at a time; the project lock records machine, process, and start information.
 
 ## Capabilities and Constraints
@@ -51,7 +51,7 @@ Implemented desktop frontend:
 
 - Opening, creating, and importing projects from the start screen, with real recent projects, project-lock errors, Git state, and a recent-project switcher.
 - A Dockview workbench with project resources and algorithm modules as left tabs, a center surface, a persistent Coding Agent dock on the right, and a collapsible output drawer. Side widths default to 220px and 320px; layout is stored per project and adapts by hiding the left and Agent docks on narrower windows.
-- A unified theory/code workspace with draggable 55/45 and 45/55 reading modes, collapsible panes, per-file source tabs, read-only Monaco, per-file cursor/selection/scroll restoration, and per-project layout restoration. The code editor context menu can copy a project-relative location such as `code/ddpm.py:L3-L5`; native Monaco Copy remains a documented WebView2 limitation while Ctrl+C works.
+- A shared light navigation column switches between the outline and ordinary files. The two reading panes initially share available space equally. The user can drag their divider, collapse a side, or switch panes on small screens.
 - Markdown and text-PDF reading with KaTeX, outline navigation, find, PDF bookmarks, page counter, zoom, internal citation links, external URL opening, and reading-position restoration. AI partition drafts retain the captured selection scope and document identity; duplicate or changed text requires review instead of silently moving a draft.
 - Theory regions and code links backed by `theory/links.yaml`: create from selections, choose a color, edit, nest, merge, split, delete, link from code or theory, follow the active pane, review stale or muted links, attach evidence, preview image evidence, undo/redo, copy an alignment summary, and export it to a file.
 - Global project search across file paths, theory regions, and file contents, with code hits opening at their line.
@@ -63,7 +63,7 @@ Backend-only or not connected in the desktop UI:
 
 - Plugin browsing, plugin parameter forms, plugin-run history, and plugin artifact export have backend commands but no desktop UI.
 - Skills/MCP market search and skill installation have a backend sidecar but no dedicated frontend surface.
-- Project experiment execution is implemented; multi-experiment scheduling, automatic run-to-evidence linking, and artifact previews remain absent.
+- Project experiments support execution, history, image previews and file export. Multi-experiment scheduling and automatic run-to-evidence linking remain open.
 - ACP tool cards receive notices and diffs but not adapter tool parameters, outputs, or structured success/failure details.
 - Experiment artifacts can be attached to a link as a manual evidence path; automatic run-to-evidence linking does not exist.
 
@@ -79,7 +79,7 @@ No plugins are bundled. The repository ships one research example at `examples/d
 
 ## Brand Commitments
 
-The frontend is a light, paper-like desktop research IDE: white panels, a pale cool shell (`#f6f8f8`), dark blue-green ink (`#132a31`), thin hairlines (`#e3ebec`), compact controls, and one deep-blue accent (`#08466d`). The Coding Agent is a persistent right-hand dock serving the research surfaces rather than a separate module. There is no marketing hero, card stack, invented demo content, or second brand color.
+The [desktop visual standard](visual-system.md) sets the measurements. Keep a light, compact navigation surface beside paper and source. Reserve indigo for actions. Use the block palette consistently for the two endpoints and their curve. Emphasize the current relationship and keep the surrounding text readable.
 
 ## Evidence on Hand
 

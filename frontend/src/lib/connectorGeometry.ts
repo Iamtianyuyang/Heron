@@ -12,6 +12,8 @@ export type EdgeSide = "above" | "below";
 const REGION_GUTTER = 20;
 
 export interface AnchorPoint {
+  /** Edges of an inline token, in pane-local coordinates. */
+  inline?: { top: number; bottom: number };
   x: number;
   y: number;
   visible: boolean;
@@ -162,21 +164,105 @@ function round(value: number): number {
 }
 
 /**
- * A horizontal-tangent cubic that leaves the theory region, travels through
- * the dedicated rail and enters the code line. Both endpoints are clamped out
- * of the rail so the curve never crosses either pane's text.
+ * Inline selections can be several hundred pixels from the rail. Exit along
+ * the nearest line gap and let the cubic change height in the divider. Ports
+ * on full blocks keep the original curve, including its horizontal tangents.
  */
+function curveLayout(
+  from: AnchorPoint,
+  to: AnchorPoint,
+  railLeft: number,
+  railRight: number,
+) {
+  const fromX = Math.min(from.x, railLeft - 1);
+  const toX = Math.max(to.x, railRight + 1);
+  const railWidth = railRight - railLeft;
+  const first = railLeft + railWidth * 0.32;
+  const second = railLeft + railWidth * 0.68;
+  const lane = (port:AnchorPoint, other:AnchorPoint, distance:number) => {
+    const rect = port.inline;
+    if (!rect || distance < 32 || rect.bottom - rect.top > 36 ||
+        port.y < rect.top || port.y > rect.bottom || rect.bottom <= rect.top) return;
+    return other.y >= port.y ? rect.bottom : rect.top;
+  };
+  const left = lane(from,to,railLeft-fromX);
+  const right = lane(to,from,toX-railRight);
+  const y1 = left ?? from.y;
+  const y2 = right ?? to.y;
+  const x1 = left === undefined ? fromX : railLeft - Math.min(30, (railLeft-fromX)*.4);
+  const x2 = right === undefined ? toX : railRight + Math.min(30, (toX-railRight)*.4);
+  return {fromX,toX,left,right,first,second,x1,x2,y1,y2};
+}
+
+/** Vertical extent of the main cubic across a strip in the paper
+ * margin. Its x coordinates are monotone, so bisection needs no DOM reads. */
+export function wireAtMargin(
+  from:AnchorPoint, to:AnchorPoint, railLeft:number, railRight:number, x:number, radius:number,
+): [number,number] | undefined {
+  const {fromX,first,second,x1,x2,y1,y2} = curveLayout(from,to,railLeft,railRight);
+  if (fromX > x+radius || x-radius >= railLeft) return;
+  const ordinate = (at:number) => {
+    if (at <= x1) return y1;
+    let lo=0, hi=1;
+    for (let i=0;i<14;i++) {
+      const t=(lo+hi)/2, s=1-t;
+      if (s*s*s*x1 + 3*s*s*t*first + 3*s*t*t*second + t*t*t*x2 < at) lo=t;
+      else hi=t;
+    }
+    const t=(lo+hi)/2;
+    return y1+(y2-y1)*t*t*(3-2*t);
+  };
+  const a=ordinate(x-radius), b=ordinate(x+radius);
+  // Include the short turn from an inline symbol to the line gap.
+  const edge = fromX+9 >= x-radius ? from.y : a;
+  return [Math.min(a,b,edge), Math.max(a,b,edge)];
+}
+
+/** Extra separation between 24px rail controls. Work in distances from the
+ * nearest edge, leaving the middle of the rail available for resizing. */
+export function railHintGaps(count:number, height:number, spans:readonly [number,number][]) {
+  const size=24, step=size+8;
+  const bands=[...spans].sort((a,b)=>a[0]-b[0]);
+  const limit=height/2-4;
+  let cursor=4;
+  return Array.from({length:count},(_,index)=>{
+    const last=limit-size-(count-index-1)*step;
+    let next=cursor;
+    for (const [start,end] of bands) {
+      if (start>=next+size+4) break;
+      if (end+4<=next) continue;
+      const clear=Math.ceil(end)+4;
+      // A dense fan can occupy the entire rail. Keep every control reachable.
+      if (clear>last) break;
+      next=clear;
+    }
+    const gap=next-cursor;
+    cursor=next+step;
+    return gap;
+  });
+}
+
 export function connectorPath(
   from: AnchorPoint,
   to: AnchorPoint,
   railLeft: number,
   railRight: number,
 ): string {
-  const fromX = Math.min(from.x, railLeft - 1);
-  const toX = Math.max(to.x, railRight + 1);
-  const railWidth = railRight - railLeft;
-  const first = railLeft + railWidth * 0.32;
-  const second = railLeft + railWidth * 0.68;
+  const {fromX,toX,left,right,first,second,x1,x2,y1,y2} = curveLayout(from,to,railLeft,railRight);
+  if (left !== undefined || right !== undefined) {
+    const xy = (x:number,y:number) => round(x)+" "+round(y);
+    const commands = ["M "+xy(fromX,from.y)];
+    if (left !== undefined) commands.push(
+      "Q "+xy(fromX+3,from.y)+" "+xy(fromX+4,(from.y+y1)/2),
+      "T "+xy(fromX+9,y1), "L "+xy(x1,y1),
+    );
+    commands.push("C "+xy(first,y1)+" "+xy(second,y2)+" "+xy(x2,y2));
+    if (right !== undefined) commands.push(
+      "L "+xy(toX-9,y2), "Q "+xy(toX-5,y2)+" "+xy(toX-4,(to.y+y2)/2),
+      "T "+xy(toX,to.y),
+    );
+    return commands.join(" ");
+  }
   return [
     `M ${round(fromX)} ${round(from.y)}`,
     `C ${round(first)} ${round(from.y)}`,

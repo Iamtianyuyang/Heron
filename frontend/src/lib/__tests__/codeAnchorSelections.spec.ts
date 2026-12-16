@@ -93,6 +93,54 @@ describe("code anchors from a selection", () => {
   });
 });
 
+describe("horizontal layout edits", () => {
+  const code = { path:"code/draw.py", start:1, end:2, snippet:"def f(t):\n    return t + 1" };
+  it("relocates a unique Python block across spacing and line shifts",()=>{
+    expect(resolveCodeRange("\n\ndef f( t ):\n    return t+1",code)).toEqual({start:3,end:4,status:"moved"});
+    expect(resolveCodeRange("def f(t):\n    return t+1",code).status).toBe("moved");
+  });
+  it("does not collapse indentation, split names, literals or operators",()=>{
+    for(const body of ["  return t+1","    return t+2","    returnt + 1","    return t ** 1"]) {
+      expect(resolveCodeRange("def f(t):\n"+body,code).status).toBe("stale");
+    }
+    const literal = { ...code, end:1, snippet:"x = 'a b'" };
+    expect(resolveCodeRange("x='ab'",literal).status).toBe("stale");
+    expect(resolveCodeRange("x='a b'",literal).status).toBe("moved");
+  });
+  it("keeps arbitrary text and ambiguous locations unresolved",()=>{
+    const formatted = "def f(t):\n    return t+1";
+    expect(resolveCodeRange(formatted+"\n"+formatted,code).status).toBe("stale");
+    expect(resolveCodeRange(formatted,{...code,path:"description.txt"}).status).toBe("stale");
+  });
+});
+
+describe("relocating a precise block", () => {
+  const name = { start: 1, end: 1, startColumn: 5, endColumn: 14, snippet: "normal_kl", symbol: "normal_kl" };
+  it("moves the columns as well as the line when a prefix is inserted", () => {
+    expect(resolveCodeRange("async def normal_kl(x):", name)).toEqual({
+      status: "moved", start: 1, end: 1, startColumn: 11, endColumn: 20,
+    });
+    expect(resolveCodeRange("# other\r\nasync def normal_kl(x):", name)).toEqual({
+      status: "moved", start: 2, end: 2, startColumn: 11, endColumn: 20,
+    });
+  });
+  it("does not turn a renamed variable into a match inside a longer identifier", () => {
+    expect(resolveCodeRange("async def normal_kl2(x):", name).status).toBe("stale");
+    expect(resolveCodeRange("def normal_kl2(x):", name).status).toBe("stale");
+    expect(resolveCodeRange("def normal_kl2(x):", { ...name, symbol: null }).status).toBe("exact");
+    expect(resolveCodeRange("async def prev_normal_kl(x):", name).status).toBe("stale");
+    expect(resolveCodeRange("αmean1 = 2", { ...name, snippet: "mean1", symbol: "mean1", endColumn: 10 }).status).toBe("stale");
+  });
+  it("counts UTF-16 columns for the editor and ignores non-matches inside longer names", () => {
+    expect(resolveCodeRange("🪶a = normal_kl(); old_normal_kl()", name)).toMatchObject({
+      status: "moved", startColumn: 7, endColumn: 16,
+    });
+  });
+  it("leaves two equally plausible occurrences unresolved", () => {
+    expect(resolveCodeRange("f(normal_kl, normal_kl)", name).status).toBe("stale");
+  });
+});
+
 describe("legacy anchors without columns", () => {
   it("resolves a unique snippet match on its stored lines as exact, not moved", () => {
     const legacy = {

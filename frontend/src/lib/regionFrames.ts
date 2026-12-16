@@ -19,7 +19,7 @@ export interface FrameRect {
   bottom: number;
   width: number;
   height: number;
-  /** The content block extends beyond the visible pane, so handles are hidden. */
+  /** The content block extends beyond the visible pane. Handles stay at the clipped edge. */
   clipped: boolean;
 }
 
@@ -27,10 +27,9 @@ export interface FrameStore {
   [key: string]: FramePadding;
 }
 
-// The top padding reserves a quiet band for the frame label, so an always
-// visible name never sits on a code line or a paragraph.
+// Prose has paragraph margins. Adjacent code ranges share a line boundary.
 export const DEFAULT_THEORY_PADDING: FramePadding = { left: 10, top: 18, right: 12, bottom: 10 };
-export const DEFAULT_CODE_PADDING: FramePadding = { left: 12, top: 18, right: 14, bottom: 6 };
+export const DEFAULT_CODE_PADDING: FramePadding = { left: 12, top: 0, right: 14, bottom: 0 };
 const MAX_PADDING = 240;
 
 export function frameStorageKey(root: string): string {
@@ -156,18 +155,51 @@ export function frameRectFor(
   };
 }
 
+/** A multiline excerpt is continuous text, while the user drew a rectangle.
+ * Store its horizontal extent in font units from the text origin, like other
+ * project-local frame preferences. It survives linking or unlinking by anchor. */
+export interface SourceCrop {from:number;to:number}
+export function measureCrop(
+  range:Pick<CodeRangeAnchor,"contentLeft"|"textOrigin"|"em">,
+  box:{left:number;right:number},
+):SourceCrop|undefined {
+  const {textOrigin,em,contentLeft}=range;
+  if (!em || textOrigin==null) return;
+  const left=Math.max(contentLeft,box.left);
+  if (box.right-left<4) return;
+  return {from:Math.max(0,(left-textOrigin)/em),to:(box.right-textOrigin)/em};
+}
+export function parseCrops(raw:string|null) {
+  const result=new Map<string,SourceCrop>();
+  if (!raw) return result;
+  try {
+    for (const [key,crop] of Object.entries(JSON.parse(raw) as Record<string,SourceCrop>)) {
+      if (crop && Number.isFinite(crop.from) && Number.isFinite(crop.to) &&
+          crop.from>=0 && crop.from<crop.to && crop.to<1_000_000) result.set(key,{from:crop.from,to:crop.to});
+    }
+  } catch { /* Invalid local display state must not hide the text anchor. */ }
+  return result;
+}
+
 /** A Monaco line range measured against the browser viewport. */
 export interface CodeRangeAnchor {
+  /** Client X of column one before the horizontal viewport clip. */
+  textOrigin?:number;
+  em?:number;
+  /** Optional client coordinates for a single symbol. */
+  span?: { left: number; right: number };
   start: LineAnchor;
   end: LineAnchor;
   /** Browser x of the first glyph column, excluding the line-number gutter. */
   contentLeft: number;
+  /** Browser x of the first line number when the editor provides a glyph margin. */
+  lineNumbersLeft?: number;
   /** The editor DOM node in browser coordinates. */
   editor: RectLike;
 }
 
-/** A frame around a Monaco line range, spanning the text column, not the gutter. */
-export function codeFrameRect(anchor: CodeRangeAnchor, padding: FramePadding): FrameRect | null {
+/** Keep the bracket, handles and connector to the left of the line numbers. */
+export function codeFrameRect(anchor: CodeRangeAnchor, padding: FramePadding, crop?:SourceCrop): FrameRect | null {
   const { start: startLine, end: endLine, editor: editorRect, contentLeft } = anchor;
   const viewport: RectLike = {
     left: editorRect.left,
@@ -180,8 +212,22 @@ export function codeFrameRect(anchor: CodeRangeAnchor, padding: FramePadding): F
   if (viewport.width <= 0 || viewport.height <= 0) {
     return null;
   }
-  const left = Math.max(viewport.left + 2, contentLeft - padding.left);
-  const right = viewport.right - 10;
+  if (crop && anchor.em && anchor.textOrigin!=null && !anchor.span) {
+    const left=anchor.textOrigin+crop.from*anchor.em;
+    const right=anchor.textOrigin+crop.to*anchor.em;
+    const top=Math.min(startLine.top,endLine.top), bottom=Math.max(startLine.top+startLine.height,endLine.top+endLine.height);
+    const limit=viewport.right-10;
+    return frameRectFor([{left,right,top,bottom,width:right-left,height:bottom-top}],
+      {left:0,top:0,right:0,bottom:0},{...viewport,left:contentLeft,right:limit,width:limit-contentLeft});
+  }
+  const left = anchor.span ? Math.max(contentLeft, anchor.span.left - 3) :
+    Math.max(viewport.left + 2, anchor.lineNumbersLeft === undefined
+    ? contentLeft - padding.left
+    : anchor.lineNumbersLeft - Math.max(8, padding.left));
+  // The default reaches the scrollbar. Moving the right grip inward leaves a gutter.
+  const inset = Math.max(0, DEFAULT_CODE_PADDING.right - padding.right);
+  const right = anchor.span ? Math.min(viewport.right - 10, anchor.span.right + 3) : viewport.right - 10 - inset;
+  if (right <= left) return null;
   const top = Math.min(startLine.top, endLine.top) - padding.top;
   const bottom = Math.max(startLine.top + startLine.height, endLine.top + endLine.height) + padding.bottom;
   return frameRectFor(

@@ -4,6 +4,12 @@
 
 Assemble backend state, register Tauri commands, resolve data and plugin directories, persist settings, enforce single-instance and close behavior, and own long-lived services such as the database and network sidecar. The shell is an adapter layer; domain behavior belongs in `crates/`.
 
+## Research desk
+
+The [Zotero adapter](../../src-tauri/src/commands/zotero.rs) separates read operations and version-bound writes. Only a native picker can enroll an attachment as a local reference. The sidecar checks the exact parent and attachment, then returns a local file URL solely to seed the picker. A different selection fails. The dedicated Zotero opener constructs a fixed select or PDF action from a numeric group ID or the personal library and a validated eight-character item key. It cannot open caller-supplied URLs. The general web link policy stays unchanged.
+
+The desktop command list registers `attach_library_pdf` and `lookup_research`. The former validates the open project and the complete PDF digest, then publishes a synchronized temporary file without replacement. The latter uses the [network sidecar](network.md) for explicit public requests. An explicit `import_source_commit` request verifies each chunk from the sidecar and rechecks the selected project before handing validated source text to [project storage](project.md). The renderer does not supply any destination or file bytes. Boot, local reading, offline annotation and project switching require no network. The [research desk](../research-desk.md) describes local storage and failure recovery.
+
 ## Boundaries
 
 - Commands deserialize input, call a crate, and map errors. They must not become the home of business logic.
@@ -18,11 +24,18 @@ Assemble backend state, register Tauri commands, resolve data and plugin directo
 - Command facade and network dispatch: [`commands/mod.rs`](../../src-tauri/src/commands/mod.rs).
 - Error mapping: [`commands/error.rs`](../../src-tauri/src/commands/error.rs).
 
+## Adding a desktop command
+
+1. Check the [feature guide](../feature-guide.md) for an existing path. Define shared input and result types with serde and specta in the owning domain. Keep desktop-only views next to the command.
+2. Add a thin `#[tauri::command]` / `#[specta::specta]` function under `src-tauri/src/commands/`. Resolve the active project from `AppState`, enforce scope and limits in Rust, and return `CommandResult<T>`. Map failures to `CommandError` with an actionable message. Keep blocking work off the UI thread.
+3. Add the command path **once** to the `@list` arm of `desktop_commands!` in [lib.rs](../../src-tauri/src/lib.rs). The runtime expands that list with `tauri::generate_handler!`. The debug exporter passes the same paths to `tauri_specta::collect_commands!`. Keep `import_project_at` and `create_project_at` gated in both their definitions and the runtime list. Their presence in the generated file does not make them available in release builds.
+4. Run `cargo run -p heron-desktop --bin export_bindings` at the repository root. Inspect the generated diff, map the result in the [owning frontend adapter](../architecture.md#frontend), and test accepted and rejected input. Run `cargo check --release -p heron-desktop --lib` when changing registration or debug gates.
+
 ## Runtime path
 
 1. `default_paths` selects the data directory (`HERON_DATA_DIR`, the debug repository `data/`, or the application data directory), the plugins root (`HERON_PLUGINS_DIR`, the debug repository `plugins/`, or `<data>/plugins`), and the optional `HERON_PYTHON`, captured once at startup only when `config.json` has no `python` key; the panel shows that source as `来源：HERON_PYTHON`, and project experiments never fall back to `PATH`. Stored path takes precedence over captured `HERON_PYTHON`; with neither, the environment is unconfigured.
 2. `AppState::new` creates the data and plugin directories, loads `config.json` (Python, agent, and recent projects), keeps only saved Python and agent paths that still exist, opens SQLite, and interrupts active runs left by a previous process.
-3. Setup resumes queued runs, manages state, and registers the main window close handler.
+3. Setup resumes queued runs, manages state, and registers the main window close handler. At startup only, maximize on a work area of at least 1500 × 820 logical pixels. Use the current monitor's scale and leave the normal window size available for Restore. A second instance only focuses the existing window.
 4. A second application instance focuses the existing window instead of starting another backend.
 5. Commands are registered through `tauri::generate_handler!`. Network commands dispatch to the lazy sidecar on a blocking worker; plugin discovery (listing, detail, and source reads), plugin symbol indexing, Python environment checks, local agent discovery, the project tree walk and search, and the plugin and project run starts are async commands that perform their file walks, revision hashing, input staging, provenance writes, and database work on blocking workers, so they never hold the desktop main thread. A run start still acquires the project transition and hands off to the run subsystem's worker; agent commands use the agent subsystem.
 6. Settings commands read and update the Python path, agent runtime, program, and arguments. Updates validate paths and persist `config.json`. Environment checks run the configured Python to report its version and import each declared dependency. Each interpreter probe has a 10-second total timeout, a 2-second reader grace, and a 2-second reap timeout; an unconfirmed cleanup takes the containment boundary's bounded safety reap (at most `CLEANUP_TIMEOUT` = 5 seconds) and surfaces as `check_failed`/`internal`. Only the output tail is kept, so a hanging or noisy interpreter cannot stall the check or grow its capture without bound.

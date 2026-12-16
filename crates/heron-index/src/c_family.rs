@@ -171,7 +171,7 @@ fn collect_functions(
     Ok(())
 }
 
-fn function_name(node: Node<'_>, source: &[u8]) -> Option<String> {
+pub(crate) fn function_name(node: Node<'_>, source: &[u8]) -> Option<String> {
     identifier(node.child_by_field_name("declarator")?, source)
 }
 

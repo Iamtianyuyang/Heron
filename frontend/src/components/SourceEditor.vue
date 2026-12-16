@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { inject, nextTick, onBeforeUnmount, onMounted, ref, useId, watch } from "vue";
+import { inject, nextTick, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, useId, watch } from "vue";
 import { BridgeKey } from "../lib/bridge";
 import { errorMessage } from "../lib/errors";
 import {
@@ -7,6 +7,9 @@ import {
   writeEditorViewMemory,
 } from "../lib/editorSession";
 import type { CodeAnchor, CodeSelection } from "../lib/types";
+import type { Bounds } from "../lib/blockDrawing";
+import type { EditorPosition } from "../composables/useReadingHistory";
+import type { CodeJump } from "../composables/useNavigation";
 import type { LineAnchor } from "../lib/connectorGeometry";
 import type { CodeRangeAnchor } from "../lib/regionFrames";
 import {
@@ -14,6 +17,7 @@ import {
   horizontalScrollbarGeometry,
 } from "../lib/editorLayout";
 import { monaco, MONACO_THEME } from "../lib/monaco";
+import { languageFor, codeMetrics } from "../lib/codeDisplay";
 
 export interface CodeMark {
   id: string;
@@ -26,6 +30,7 @@ export interface CodeMark {
 const props = defineProps<{
   path: string;
   content: string;
+  editable?: boolean;
   openPaths: string[];
   projectRoot: string;
   canCopyLocation?: (path: string, root: string) => boolean;
@@ -34,11 +39,16 @@ const props = defineProps<{
   /** Reads the primary Monaco selection at menu time; it can cover more than one range. */
   primarySelection?: () => CodeSelection | null;
   marks?: CodeMark[];
-  revealTarget?: Pick<CodeAnchor, "path" | "start"> | null;
+  wrapLines?: boolean;
+  revealTarget?: Pick<CodeAnchor, "path" | "start" | "startColumn"> | null;
+  jump?: CodeJump | null;
 }>();
 
 const emit = defineEmits<{
   line: [line: number];
+  jumped: [target: CodeJump];
+  change: [path: string, text: string];
+  save: [];
   selection: [selection: CodeSelection];
   scroll: [];
   contextmenu: [position: { x: number; y: number }];
@@ -78,16 +88,6 @@ for (const [path, state] of Object.entries(savedViewStates)) {
   viewStates.set(path, state as unknown as monaco.editor.ICodeEditorViewState);
 }
 
-function languageFor(path: string): string {
-  const lower = path.toLowerCase();
-  if (lower.endsWith(".py") || lower.endsWith(".pyi")) {
-    return "python";
-  }
-  if (lower.endsWith(".md") || lower.endsWith(".markdown")) {
-    return "markdown";
-  }
-  return "plaintext";
-}
 
 function ensureModel(path: string, content: string): monaco.editor.ITextModel {
   const existing = models.get(path);
@@ -130,7 +130,6 @@ function applyMarks() {
         options: {
           isWholeLine: true,
           className: `heron-code-region tone-${mark.tone}`,
-          inlineClassName: `heron-code-region tone-${mark.tone}`,
           linesDecorationsClassName: `heron-code-bar tone-${mark.tone}`,
         },
       }));
@@ -343,28 +342,42 @@ function onHorizontalScrollKeydown(event: KeyboardEvent) {
   event.stopPropagation();
 }
 
+let lastMetrics: { fontSize: number; lineHeight: number } | undefined;
+
+function refreshCodeMetrics() {
+  if (!editor || !host.value || !host.value.isConnected) return;
+  const next = codeMetrics(host.value);
+  if (next.fontSize === lastMetrics?.fontSize && next.lineHeight === lastMetrics.lineHeight) return;
+  lastMetrics = next;
+  editor.updateOptions(next);
+  emit("scroll");
+}
+
 function createEditor() {
   if (!host.value) {
     return;
   }
   const initial = ensureModel(props.path, props.content);
   currentPath = props.path;
+  lastMetrics = codeMetrics(host.value);
   editor = monaco.editor.create(host.value, {
     model: initial,
     theme: MONACO_THEME,
-    readOnly: true,
-    domReadOnly: true,
-    ariaLabel: `只读代码：${props.path}`,
+    readOnly: !props.editable,
+    domReadOnly: !props.editable,
+    ariaLabel: `源码：${props.path}`,
     automaticLayout: true,
     lineNumbers: "on",
     lineNumbersMinChars: 3,
-    glyphMargin: false,
-    folding: false,
+    // Reserve the margin for link endpoints outside the line numbers.
+    glyphMargin: true,
+    folding: true,
     minimap: { enabled: false },
     renderLineHighlight: "line",
     renderWhitespace: "none",
     scrollBeyondLastLine: false,
-    wordWrap: "off",
+    wordWrap: props.wrapLines ? "on" : "off",
+    wrappingIndent: "indent",
     overviewRulerLanes: 0,
     hideCursorInOverviewRuler: true,
     stickyScroll: { enabled: false },
@@ -372,13 +385,20 @@ function createEditor() {
     contextmenu: true,
     fontFamily:
       '"Heron Mono", "JetBrains Mono", Consolas, "Cascadia Mono", monospace',
-    fontSize: 12.5,
-    lineHeight: 21,
+    ...lastMetrics,
     padding: { top: 10, bottom: 24 },
     scrollbar: {
       verticalScrollbarSize: 10,
       horizontal: "hidden",
     },
+  });
+  editor.onDidChangeModelContent(event => {
+    if (event.isFlush || !props.editable || currentPath !== props.path) return;
+    const model = editor?.getModel();
+    if (!model) return;
+    const text = model.getValue(undefined, true);
+    modelContent.set(props.path, text);
+    emit("change", props.path, text);
   });
   editor.onContextMenu((event) => {
     const selection = editor?.getSelection();
@@ -391,6 +411,11 @@ function createEditor() {
     emit("contextmenu", { x: event.event.posx, y: event.event.posy });
   });
   editor.onKeyDown((event) => {
+    if ((event.ctrlKey || event.metaKey) && event.browserEvent.key.toLowerCase() === "s") {
+      event.preventDefault();
+      emit("save");
+      return;
+    }
     const isShortcut = event.browserEvent.key === "ContextMenu" || (event.browserEvent.key === "F10" && event.browserEvent.shiftKey);
     if (!isShortcut) return;
     const selection = editor?.getSelection();
@@ -475,45 +500,31 @@ function relayout() {
 }
 
 /**
- * Reports where a code line currently sits in the browser viewport. Monaco
- * keeps returning a position for offscreen lines, so visibility is derived
- * from the editor layout height here.
+ * Use Monaco's vertical line offsets for block bounds. Asking for a glyph's
+ * column X can flush the editor's pending render. Only a symbol needs that.
+ * The bottom offset includes the final visual row of a wrapped logical line.
  */
-function getLineAnchor(line: number): LineAnchor | null {
-  if (!editor || !editor.getModel()) {
-    return null;
-  }
-  const node = editor.getDomNode();
-  if (!node) {
-    return null;
-  }
-  const model = editor.getModel()!;
-  const lineNumber = Math.min(
-    Math.max(1, Math.round(line)),
-    model.getLineCount(),
-  );
-  const position = editor.getScrolledVisiblePosition({
-    lineNumber,
-    column: 1,
-  });
-  if (!position) {
-    return null;
-  }
-  const rect = node.getBoundingClientRect();
-  const editorHeight = editor.getLayoutInfo().height;
-  const top = position.top;
-  const visible = top + position.height > 0 && top < editorHeight;
-  const side = visible
-    ? null
-    : top + position.height <= 0
-      ? "above"
-      : "below";
+function getLineAnchor(
+  line: number,
+  measured?: DOMRect,
+  metrics?: Pick<monaco.editor.EditorLayoutInfo, "height" | "contentLeft">,
+): LineAnchor | null {
+  const model = editor?.getModel();
+  const node = editor?.getDomNode();
+  if (!editor || !model || !node) return null;
+  const lineNumber = Math.min(Math.max(1, Math.round(line)), model.getLineCount());
+  const rect = measured ?? node.getBoundingClientRect();
+  const layout = metrics ?? editor.getLayoutInfo();
+  const start = editor.getTopForLineNumber(lineNumber);
+  const top = start - editor.getScrollTop();
+  const height = editor.getBottomForLineNumber(lineNumber) - start;
+  const visible = top + height > 0 && top < layout.height;
   return {
     top: rect.top + top,
-    left: position.left,
-    height: position.height,
+    left: layout.contentLeft - editor.getScrollLeft(),
+    height,
     visible,
-    side,
+    side: visible ? null : top + height <= 0 ? "above" : "below",
     viewportTop: rect.top,
     viewportBottom: rect.bottom,
   };
@@ -523,21 +534,56 @@ function getLineAnchor(line: number): LineAnchor | null {
  * Measured start and end lines for a linked range. The editor node supplies
  * the viewport bounds so a frame overlay can clip the range like the panes do.
  */
-function getRangeAnchor(start: number, end: number): CodeRangeAnchor | null {
+function getRangeAnchor(start: number, end: number, code?: Pick<CodeAnchor, "startColumn" | "endColumn">): CodeRangeAnchor | null {
   if (!editor) {
     return null;
   }
   const node = editor.getDomNode();
-  const startLine = getLineAnchor(start);
-  const endLine = getLineAnchor(end);
-  if (!node || !startLine || !endLine) {
-    return null;
-  }
+  if (!node) return null;
   const rect = node.getBoundingClientRect();
+  const layout=editor.getLayoutInfo();
+  const startLine = getLineAnchor(start,rect,layout);
+  const endLine = start===end ? startLine : getLineAnchor(end,rect,layout);
+  if (!startLine || !endLine) return null;
+  let span: { left: number; right: number } | undefined;
+  let glyphLine: LineAnchor | undefined;
+  // A rectangular drag can start/end on the middle visual row of a wrapped line.
+  // Keep the exact first and last row instead of extending into the hidden suffix.
+  let first=startLine, last=endLine;
+  const model=editor.getModel();
+  if (start!==end && model && code?.startColumn && code.endColumn) {
+    const origin = rect.top - editor.getScrollTop();
+    if (code.startColumn > 1) {
+      first = { ...first, top: origin + editor.getTopForPosition(start,code.startColumn),
+        height: editor.getLineHeightForPosition({lineNumber:start,column:code.startColumn}) };
+    }
+    if (code.endColumn > 1 && code.endColumn < model.getLineMaxColumn(end)) {
+      last = { ...last, top: origin + editor.getTopForPosition(end,code.endColumn),
+        height: editor.getLineHeightForPosition({lineNumber:end,column:code.endColumn}) };
+    }
+  }
+  if (startLine.visible && code?.startColumn && code.endColumn && start === end &&
+      (code.startColumn > 1 || code.endColumn < (editor.getModel()?.getLineMaxColumn(start) ?? 1))) {
+    const begin = editor.getScrolledVisiblePosition({ lineNumber: start, column: code.startColumn });
+    const finish = editor.getScrolledVisiblePosition({ lineNumber: end, column: code.endColumn });
+    if (begin && finish && begin.top === finish.top && finish.left > begin.left) {
+      span = { left: rect.left + begin.left, right: rect.left + finish.left };
+      // A model line can wrap above or below this occurrence. Limit a
+      // single-row mark and its resize grips to the row holding the token.
+      const top = rect.top + begin.top;
+      const visible = top < rect.bottom && top + begin.height > rect.top;
+      glyphLine = { ...startLine, top, height:begin.height, visible,
+        side:visible ? null : top < rect.top ? "above" : "below" };
+    }
+  }
   return {
-    start: startLine,
-    end: endLine,
-    contentLeft: rect.left + editor.getLayoutInfo().contentLeft,
+    span,
+    start: glyphLine ?? first,
+    end: glyphLine ?? last,
+    textOrigin:rect.left+layout.contentLeft-editor.getScrollLeft(),
+    em:lastMetrics?.fontSize,
+    contentLeft: rect.left + layout.contentLeft,
+    lineNumbersLeft: rect.left + layout.lineNumbersLeft,
     editor: {
       left: rect.left,
       top: rect.top,
@@ -549,8 +595,85 @@ function getRangeAnchor(start: number, end: number): CodeRangeAnchor | null {
   };
 }
 
+/** Ask Monaco which exact occurrence was clicked. Gutter and trailing whitespace have no word. */
+function wordAtPoint(x: number, y: number): CodeSelection | null {
+  const target = editor?.getTargetAtClientPoint(x, y);
+  if (!editor || target?.type !== monaco.editor.MouseTargetType.CONTENT_TEXT || !target.position) return null;
+  const model = editor.getModel();
+  const word = model?.getWordAtPosition(target.position);
+  if (!word) return null;
+  const lineNumber = target.position.lineNumber;
+  const node = editor.getDomNode();
+  const left = editor.getScrolledVisiblePosition({ lineNumber, column: word.startColumn });
+  const right = editor.getScrolledVisiblePosition({ lineNumber, column: word.endColumn });
+  if (!node || !left || !right) return null;
+  const localX = x - node.getBoundingClientRect().left;
+  if (left.top === right.top && (localX < left.left || localX > right.left)) return null;
+  return {
+    path: currentPath ?? props.path, startLine: lineNumber, endLine: lineNumber,
+    startColumn: word.startColumn, endColumn: word.endColumn, text: word.word,
+  };
+}
+
+/** Map a pointer box through Monaco's view model, including wrapped rows. */
+function selectionForBox(box: Bounds, precise = false): CodeSelection | null {
+  const node = editor?.getDomNode();
+  const model = editor?.getModel();
+  if (!editor || !node || !model) return null;
+  const bounds = node.getBoundingClientRect();
+  const layout = editor.getLayoutInfo();
+  const point = (x: number, y: number) => editor!.getTargetAtClientPoint(
+    Math.min(bounds.right - 16, Math.max(bounds.left + layout.contentLeft + 1, x)),
+    Math.max(bounds.top + 1, Math.min(y, bounds.bottom - 2)),
+  )?.position;
+  const first = point(box.left, box.top);
+  const last = point(box.right, box.bottom);
+  if (!first || !last) return null;
+  let startLine = first.lineNumber;
+  let endLine = last.lineNumber;
+  while (startLine < endLine && !model.getLineContent(startLine).trim()) startLine++;
+  while (endLine > startLine && !model.getLineContent(endLine).trim()) endLine--;
+  const sameRow=startLine===endLine;
+  const startColumn=precise && startLine===first.lineNumber &&
+    (sameRow || first.column<model.getLineMaxColumn(startLine)) ? first.column : 1;
+  const endColumn=precise && endLine===last.lineNumber && last.column>1
+    ? last.column : model.getLineMaxColumn(endLine);
+  if (precise && sameRow && (startColumn>=endColumn || last.column===1)) return null;
+  return {
+    path: currentPath ?? props.path, startLine, endLine, startColumn, endColumn,
+    text: model.getValueInRange({ startLineNumber: startLine, startColumn, endLineNumber: endLine, endColumn }),
+  };
+}
+
 function saveCurrentView() {
   saveViewState(currentPath);
+}
+
+// This instance owns the visible source model. Read-only excerpts and diffs
+// cannot consume navigation, even when their text is identical.
+function revealJump() {
+  const jump = props.jump;
+  const model = editor?.getModel();
+  if (!editor || !model || !jump || currentPath !== jump.path || currentPath !== props.path) return;
+  const position = model.validatePosition({ lineNumber: jump.line, column: 1 });
+  const selection = jump.selection;
+  let range: monaco.Range | undefined;
+  if (selection?.path === currentPath && selection.startColumn && selection.endColumn &&
+      model.getValue() === props.content) {
+    const requested = new monaco.Range(
+      selection.startLine, selection.startColumn, selection.endLine, selection.endColumn,
+    );
+    const valid = model.validateRange(requested);
+    if (valid.equalsRange(requested) &&
+        model.getValueInRange(valid).replace(/\r\n?/g, "\n") === selection.text.replace(/\r\n?/g, "\n")) {
+      range = valid;
+    }
+  }
+  if (range) editor.setSelection(range);
+  else editor.setPosition(position);
+  editor.revealLineInCenter(position.lineNumber);
+  editor.focus();
+  emit("jumped", jump);
 }
 
 function revealRequestedLine() {
@@ -563,15 +686,28 @@ function revealRequestedLine() {
     return;
   }
   revealedTarget = target;
-  const position = model.validatePosition({ lineNumber: target.start, column: 1 });
+  const position = model.validatePosition({ lineNumber: target.start, column: target.startColumn ?? 1 });
   editor.setPosition(position);
-  editor.revealLineInCenter(position.lineNumber);
+  // A comparison starts at the function signature. Leave a little context
+  // above it and keep the implementation visible when lines wrap.
+  const at = editor.getScrolledVisiblePosition(position);
+  if (!at) editor.revealLineInCenter(position.lineNumber);
+  else {
+    const layout = editor.getLayoutInfo();
+    const x = editor.getScrollLeft() + at.left - layout.contentLeft;
+    editor.setScrollPosition({
+      scrollTop: Math.max(0, editor.getScrollTop() + at.top - Math.min(88, layout.height * .14)),
+      scrollLeft: target.startColumn && x > layout.contentWidth * .65 ? x - layout.contentWidth * .22 : 0,
+    });
+  }
 }
 
 onMounted(() => {
   createEditor();
   revealRequestedLine();
+  revealJump();
   window.addEventListener("beforeunload", saveCurrentView);
+  window.addEventListener("resize", refreshCodeMetrics);
 });
 
 watch(
@@ -590,15 +726,42 @@ watch(
 );
 
 watch(
-  () => [props.path, props.content] as const,
-  ([path, content]) => {
-    activate(path, content);
-    revealRequestedLine();
+  () => [props.path, props.content, props.jump] as const,
+  ([path, content, jump]) => {
+    if (currentPath !== path || modelContent.get(path) !== content) {
+      activate(path, content);
+      revealRequestedLine();
+    }
+    if (jump) revealJump();
   },
   { flush: "post" },
 );
 
 watch(() => props.revealTarget, revealRequestedLine);
+watch(() => [props.editable, props.path] as const, ([editable, path]) => {
+  editor?.updateOptions({ readOnly: !editable, domReadOnly: !editable, ariaLabel: `源码：${path}` });
+});
+watch(() => props.wrapLines, wrap => {
+  editor?.updateOptions({ wordWrap: wrap ? "on" : "off" });
+  syncHorizontalOverflow();
+  emit("scroll");
+});
+
+// KeepAlive detaches the reader. Monaco can rewrap at zero width while it is hidden.
+let suspended: { path: string; view: monaco.editor.ICodeEditorViewState; target: typeof props.revealTarget } | null = null;
+onDeactivated(() => {
+  const view = editor?.saveViewState();
+  suspended = view && currentPath ? { path: currentPath, view, target: props.revealTarget } : null;
+});
+onActivated(() => {
+  refreshCodeMetrics();
+  const saved = suspended;
+  suspended = null;
+  if (!editor || !saved || currentPath !== saved.path || props.revealTarget !== saved.target) return;
+  editor.layout();
+  editor.restoreViewState(saved.view);
+  emit("scroll");
+});
 
 watch(
   () => props.marks,
@@ -617,13 +780,27 @@ watch(
 onBeforeUnmount(() => {
   copyGeneration++;
   window.removeEventListener("beforeunload", saveCurrentView);
+  window.removeEventListener("resize", refreshCodeMetrics);
   destroyEditor();
 });
 
+function readingPosition(): EditorPosition | undefined {
+  const state = editor?.saveViewState();
+  if (currentPath && state) return { path: currentPath, state };
+}
+function restoreReadingPosition(saved: EditorPosition) {
+  if (!editor?.getModel() || saved.path !== currentPath) return false;
+  editor.restoreViewState(saved.state);
+  return true;
+}
+
 defineExpose({
+  readingPosition, restoreReadingPosition,
   relayout,
   getLineAnchor,
   getRangeAnchor,
+  selectionForBox,
+  wordAtPoint,
   primarySelection: () => editor?.getSelection() ? selectionOf(editor.getSelection()!) : null,
 });
 </script>
@@ -677,7 +854,7 @@ defineExpose({
 
 .code-hscroll {
   flex: none;
-  height: 11px;
+  height: 12px;
   display: flex;
   align-items: center;
   padding: 0 10px 0 31px;
@@ -744,6 +921,6 @@ defineExpose({
   border-radius: 4px;
   background: #fff;
   color: #223840;
-  font-size: 12px;
+  font-size: var(--type-meta);
 }
 </style>

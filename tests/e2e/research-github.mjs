@@ -1,0 +1,124 @@
+// Opt-in, online scenario. Only public GitHub GETs and the disposable E2E root.
+import assert from "node:assert/strict";
+import path from "node:path";
+import {readFileSync,existsSync,realpathSync,writeFileSync} from "node:fs";
+import {createHash} from "node:crypto";
+
+export default async function({page:p,shot,sleep,setViewport}){
+  assert.equal(process.env.HERON_E2E_ISOLATED,"1");
+  assert.ok(process.env.HERON_DDPM_PROJECT);
+  const repo="hojonathanho/diffusion", sha="1e0dceb3b3495bbe19116a5e1b3596cd0706c543";
+  const folder=path.resolve(process.env.HERON_DATA_DIR,"../project/code/hojonathanho--diffusion-"+sha.slice(0,12));
+  assert.ok(!existsSync(folder));
+  const q=s=>p.locator(s), b=name=>p.getByRole("button",{name,exact:true});
+  const take=name=>shot(path.join(process.env.HERON_E2E_SHOTS,name+".png"));
+  p.setDefaultTimeout(25000);
+  const waitDone=async()=>{
+    await q(".shelf header [role=status]").waitFor({state:"hidden",timeout:130000});
+    console.log(await q(".shelf .notice").allInnerTexts());
+  };
+  await setViewport(1440,900);
+  await p.reload();await sleep(750);
+  if(await q('.reading-desk').isVisible()){
+    await q('#project-switcher-button').click();await p.getByRole('menuitem',{name:'关闭项目'}).click();
+  }
+  await b("论文库").click();
+  await q('.shelf').waitFor();await sleep(300);
+  await q('.shelf input[multiple]').setInputFiles(path.resolve(process.env.HERON_DDPM_PROJECT,"papers/ddpm.pdf"));
+  await q('.shelf .pdf-reader[data-text-ready=true]').waitFor();
+  await b('开始复现').click();
+  await q('.shelf .paper-entry').filter({hasText:'DDPM 2D'}).first().click();
+  await b("确认添加论文和所选卡片").waitFor();
+  await p.getByLabel("公开 GitHub 仓库").fill(repo);
+  await b("从 GitHub 获取预览").click();await waitDone();
+  await p.getByLabel("完整提交 SHA").fill(sha);
+  await p.getByLabel("选版依据").fill("DDPM 参考源码，手动核对");
+  await b("记入清单").click();await waitDone();
+  await b("下载到当前项目（1）").scrollIntoViewIfNeeded();
+  await take("source-choice");
+  await b("下载到当前项目（1）").click();await waitDone();
+  console.log(await q(".source-import").innerText());
+  const source="diffusion_tf/diffusion_utils.py";
+  const expected=readFileSync(path.resolve(process.env.HERON_DDPM_PROJECT,"code",source));
+  assert.deepEqual(readFileSync(path.join(folder,source)),expected);
+  assert.ok(!existsSync(path.join(folder,".gitignore")));
+  assert.equal(realpathSync(folder),folder);
+  const manifest=q(".reproduction .manifest");
+  const check=async(label)=>{
+    await b(label).click(); await waitDone();
+    await manifest.waitFor();
+    await manifest.scrollIntoViewIfNeeded();
+  };
+  await check("预览复现清单");
+  assert.match(await manifest.innerText(),/0 处变化/);
+  await q(".source-import input").check();
+  await q(".version-checks > summary").click();
+  await b("联网检查所选版本（1）").click();
+  await waitDone();
+  const result=q(".version-checks .checked");
+  await result.waitFor();
+  assert.match(await result.innerText(),/与所选提交一致|上游有新提交|两条历史已分叉|上游版本较早/);
+  await result.scrollIntoViewIfNeeded();
+  await take("source-upstream");
+  const target=path.join(folder,source);
+  assert.equal(realpathSync(target),target);
+  const after=Buffer.concat([expected,Buffer.from("\n# isolated research change\n")]);
+  writeFileSync(target,after);
+  await check("重新核对复现清单");
+  assert.match(await manifest.innerText(),/1 处变化/);
+  await manifest.locator("summary").filter({hasText:"1 处变化"}).click();
+  await manifest.locator("summary").filter({hasText:"依赖声明"}).click();
+  assert.match(await manifest.innerText(),/requirements\.txt/);
+  await b("导出复现清单").scrollIntoViewIfNeeded();
+  await take("source-change");
+  // Inspect the actual export bytes without using the user's Downloads folder.
+  await p.evaluate(()=>{
+    const prev=HTMLAnchorElement.prototype.click;
+    HTMLAnchorElement.prototype.click=function(){
+      if(this.download!=="reproduction.json")return prev.call(this);
+      HTMLAnchorElement.prototype.click=prev;
+      window.exported=fetch(this.href).then(r=>r.json());
+    };
+  });
+  await b("导出复现清单").click();
+  const report=await p.evaluate(()=>window.exported);
+  assert.equal(report.format,"heron.reproduction.v2");
+  const copy=report.workspace.copies.find(c=>c.revision===sha);
+  assert.equal(copy.changes,1);
+  const changed=copy.content.find(f=>f.path===source);
+  assert.equal(changed.initial,createHash("sha256").update(expected).digest("hex"));
+  assert.equal(changed.now,createHash("sha256").update(after).digest("hex"));
+  assert.equal(changed.state,"modified");
+  assert.ok(!JSON.stringify(report).includes("isolated research change"));
+  assert.ok(report.workspace.dependencies.some(d=>d.path.endsWith("/requirements.txt")&&d.kind==="declaration"));
+  assert.deepEqual(readFileSync(target),after);
+  writeFileSync(target,expected);
+  console.log("Upstream comparison, 19 file baselines, one intentional local edit, dependencies and exported JSON were checked.");
+  await setViewport(960,640);
+  await q(".source-import input").check();
+  await b("下载到当前项目（1）").click();await waitDone();
+  assert.match(await q(".source-import").innerText(),/未覆盖/);
+  assert.deepEqual(readFileSync(path.join(folder,source)),expected);
+  await q(".source-import [role=status]").scrollIntoViewIfNeeded();
+  await take("source-protection");
+  assert.equal(await q(".shelf aside").evaluate(e=>e.scrollWidth<=e.clientWidth+1),true);
+  await b("关闭论文库").click();
+  await b("研究").click();
+  await b("Agent 审阅").click();
+  await q(".study blockquote").first().waitFor();await sleep(450);
+  await take("source-default");
+  const scope=p.getByLabel("源码范围",{exact:true});
+  assert.equal(await scope.inputValue(),"当前实现与论文基准");
+  const preview=q(".study blockquote").filter({hasText:"heron_search"}).first();
+  await scope.selectOption({label:"仅当前实现"});
+  await preview.filter({hasText:'"excludeRoots":["code/hojonathanho--diffusion-1e0dceb3b349"]'}).waitFor();
+  await scope.selectOption({label:"全部已授权实现"});
+  await preview.filter({hasText:'"excludeRoots":[]'}).waitFor();
+  await q(".study summary").filter({hasText:"仓库角色"}).click();
+  await p.getByLabel(/code\/hojonathanho--diffusion/).selectOption({label:"参考实现"});
+  await scope.selectOption({label:"当前实现与论文基准"});
+  await preview.filter({hasText:'"excludeRoots":["code/hojonathanho--diffusion-1e0dceb3b349"]'}).waitFor();
+  await scope.scrollIntoViewIfNeeded();
+  await take("source-scope");
+  console.log("Public DDPM import, byte comparison, exclusions, overwrite protection and role scopes passed.");
+}

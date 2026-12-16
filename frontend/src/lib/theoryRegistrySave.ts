@@ -17,10 +17,29 @@ export function saveTheoryRegistry(
   file: TheoryLinksFile,
   projectRoot: string,
   base: TheoryLinksView,
+  waitForPanel = false,
 ): Promise<boolean> {
   return new Promise(resolve => {
     const request: RegistrySaveRequest = { file, projectRoot, base, handled: false, resolve };
-    window.dispatchEvent(new CustomEvent<RegistrySaveRequest>(THEORY_REGISTRY_SAVE, { detail: request }));
-    if (!request.handled) resolve(false);
+    // Opening an existing project from the library can mount the reader after
+    // its tree is already visible. Only wait for a receiver, never retry a write.
+    function dispatch() {
+      window.dispatchEvent(new CustomEvent<RegistrySaveRequest>(THEORY_REGISTRY_SAVE, { detail: request }));
+    }
+    dispatch();
+    if (request.handled) return;
+    if (!waitForPanel) return resolve(false);
+    const timeout = window.setTimeout(() => {
+      window.removeEventListener("heron:registry-ready", ready);
+      resolve(false);
+    }, 8000);
+    function ready() {
+      dispatch();
+      if (request.handled) {
+        window.clearTimeout(timeout);
+        window.removeEventListener("heron:registry-ready", ready);
+      }
+    }
+    window.addEventListener("heron:registry-ready", ready);
   });
 }

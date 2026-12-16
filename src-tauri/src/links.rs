@@ -2,6 +2,7 @@ use std::fs;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
+use heron_domain::links::DRAWING_SCHEMA;
 use heron_domain::{links_yaml, parse_links, parse_links_lenient, LinksFile, LINKS_PATH};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
@@ -116,15 +117,22 @@ pub fn save(
         }
         _ => {}
     }
-    if let Some(bytes) = current {
-        let text = std::str::from_utf8(&bytes)
+    let mut preserve = false;
+    if let Some(bytes) = current.as_deref() {
+        let text = std::str::from_utf8(bytes)
             .map_err(|_| "请修复 theory/links.yaml 的 UTF-8 编码后再保存。".to_string())?;
-        if let Err(error) = parse_links(text) {
-            let detail = match parse_links_lenient(text) {
-                Ok((_, warnings, _)) => warnings.into_iter().next().unwrap_or(error),
-                Err(detail) => detail,
-            };
-            return Err(format!("无法保存。请修复无效记录并重新读取。{detail}"));
+        match parse_links(text) {
+            Ok(previous) => {
+                preserve =
+                    previous.schema < DRAWING_SCHEMA && file.canonical_schema() == DRAWING_SCHEMA;
+            }
+            Err(error) => {
+                let detail = match parse_links_lenient(text) {
+                    Ok((_, warnings, _)) => warnings.into_iter().next().unwrap_or(error),
+                    Err(detail) => detail,
+                };
+                return Err(format!("无法保存。请修复无效记录并重新读取。{detail}"));
+            }
         }
     }
     let text = links_yaml(&file)?;
@@ -145,9 +153,45 @@ pub fn save(
     temp.as_file()
         .sync_all()
         .map_err(|error| write_error(error, parent))?;
+    if preserve {
+        if let Some(bytes) = &current {
+            preserve_before_drawing(parent, bytes)?;
+            if fs::read(&path).map_err(|error| error.to_string())? != *bytes {
+                return Err(
+                    "theory/links.yaml changed outside Heron; reload before saving".to_string(),
+                );
+            }
+        }
+    }
     temp.persist(&path)
         .map_err(|error| write_error(error.error, &path))?;
     load(&root)
+}
+
+// Keep the original bytes (including comments and line endings) before a first
+// drawing edit. An unrelated file at the backup path must never be overwritten.
+fn preserve_before_drawing(parent: &Path, bytes: &[u8]) -> Result<(), String> {
+    let fingerprint = hash_bytes(bytes);
+    let backup = parent.join(format!(".links.pre-v4-{}.bak", &fingerprint[7..23]));
+    let mut copy = tempfile::NamedTempFile::new_in(parent).map_err(|e| write_error(e, parent))?;
+    copy.write_all(bytes).map_err(|e| write_error(e, parent))?;
+    copy.as_file()
+        .sync_all()
+        .map_err(|e| write_error(e, parent))?;
+    match copy.persist_noclobber(&backup) {
+        Ok(_) => Ok(()),
+        Err(error) => {
+            if let Ok(meta) = fs::symlink_metadata(&backup) {
+                if meta.file_type().is_file()
+                    && meta.len() == bytes.len() as u64
+                    && fs::read(&backup).is_ok_and(|saved| saved == bytes)
+                {
+                    return Ok(());
+                }
+            }
+            Err(write_error(error.error, &backup))
+        }
+    }
 }
 
 fn registry_path(root: &Path) -> Result<PathBuf, String> {
@@ -189,6 +233,7 @@ mod tests {
         LinksFile {
             schema: 1,
             regions: Vec::new(),
+            code_blocks: Vec::new(),
             evidence: Vec::new(),
             links: vec![Link {
                 id: "lnk_one".to_string(),
@@ -266,6 +311,34 @@ mod tests {
                 .unwrap()
                 .starts_with("schema: 3\n"));
         }
+    }
+
+    #[test]
+    fn backs_up_exact_legacy_bytes_once_on_the_first_drawing_write() {
+        let root = tempdir().unwrap();
+        let path = links_path(root.path());
+        let parent = path.parent().unwrap();
+        fs::create_dir_all(parent).unwrap();
+        let original = b"# custom comment\r\nschema: 3\r\nlinks: []\r\n";
+        fs::write(&path, original).unwrap();
+        let view = load(root.path()).unwrap();
+        assert_eq!(fs::read_dir(parent).unwrap().count(), 1);
+        let mut next = view.file;
+        next.code_blocks.push(heron_domain::links::CodeBlock {
+            id: "new".into(),
+            color: 1,
+            code: file().links[0].code.clone(),
+        });
+        let backup = parent.join(format!(".links.pre-v4-{}.bak", &view.hash[7..23]));
+        let saved = save(root.path(), next, Some(view.hash)).unwrap();
+        assert_eq!(saved.file.schema, 4);
+        assert_eq!(fs::read(&backup).unwrap(), original);
+        save(root.path(), saved.file, Some(saved.hash)).unwrap();
+        assert_eq!(fs::read_dir(parent).unwrap().count(), 2);
+        preserve_before_drawing(parent, original).unwrap();
+        fs::write(&backup, "external file").unwrap();
+        assert!(preserve_before_drawing(parent, original).is_err());
+        assert_eq!(fs::read_to_string(backup).unwrap(), "external file");
     }
 
     #[test]

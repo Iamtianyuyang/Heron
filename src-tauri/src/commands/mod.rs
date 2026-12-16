@@ -1,12 +1,23 @@
 pub mod agent;
+pub mod checkout;
+pub mod checkpoints;
 pub mod close;
+pub mod code_memory;
+pub mod embeddings;
 pub mod error;
+mod example;
 pub mod experiment_env;
+mod flash_example;
+pub mod implementation;
+pub mod knowledge;
+pub mod library;
 pub mod plugins;
 pub mod project;
 pub mod project_runs;
 pub mod runs;
 pub mod settings;
+pub mod source_roots;
+pub mod zotero;
 
 use crate::commands::agent::{
     AgentAcpView, AgentCatalogView, AgentConfigSelectionView, AgentEvent, AgentModelView,
@@ -15,7 +26,8 @@ use crate::commands::agent::{
 use crate::commands::error::{CommandError, CommandResult};
 use crate::commands::plugins::{PluginDetail, PluginList, SourceFile, SymbolIndex};
 use crate::commands::project::{
-    AppliedAgentChange, ProjectBinaryFile, ProjectFile, ProjectTree, ProjectView, RecentProjectView,
+    AppliedAgentChange, ProjectBinaryFile, ProjectDirectory, ProjectFile, ProjectPathSearch,
+    ProjectTree, ProjectView, RecentProjectView,
 };
 use crate::commands::project_runs::ProjectRunConfigView;
 use crate::commands::runs::{
@@ -35,6 +47,14 @@ fn cmd<T>(result: Result<T, String>) -> CommandResult<T> {
 }
 
 enum NetworkRequest {
+    Research(String, u32),
+    ZoteroRead(String),
+    ZoteroChange(String),
+    Embeddings {
+        session: String,
+        expected: String,
+        input: Vec<String>,
+    },
     SearchSkills(String),
     SearchMcp(String),
     ListLibrary,
@@ -76,6 +96,22 @@ async fn call_network(
         }
         let service = guard.as_mut().unwrap();
         let response = match request {
+            NetworkRequest::Research(query, offset) => service.lookup_research(&query, offset),
+            NetworkRequest::ZoteroRead(query) => service.zotero_read(&query),
+            NetworkRequest::ZoteroChange(change) => service.zotero_change(&change),
+            NetworkRequest::Embeddings {
+                session,
+                expected,
+                input,
+            } => {
+                // Check *after* waiting for other network requests. An old task
+                // cannot use a subsequently revoked key or a different project.
+                let root = embeddings::project(&app.state::<AppState>(), &expected)?;
+                let key = app
+                    .state::<crate::knowledge::credentials::Access>()
+                    .credential(&root, &session)?;
+                service.external_embeddings(&key, &input)
+            }
             NetworkRequest::SearchSkills(query) => service.search_skills(&query),
             NetworkRequest::SearchMcp(query) => service.search_mcp(&query),
             NetworkRequest::ListLibrary => service.list_library(),
@@ -96,6 +132,17 @@ async fn call_network(
     .await
     .map_err(|error| CommandError::from(error.to_string()))?;
     cmd(result)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn lookup_research(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, AppState>,
+    query: String,
+    offset: u32,
+) -> CommandResult<String> {
+    call_network(app, state, NetworkRequest::Research(query, offset)).await
 }
 
 #[tauri::command]
@@ -539,28 +586,12 @@ pub fn open_project_at(
 
 #[tauri::command]
 #[specta::specta]
-pub async fn import_project(
-    app: tauri::AppHandle,
-    state: tauri::State<'_, AppState>,
-) -> CommandResult<Option<ProjectView>> {
-    use tauri_plugin_dialog::DialogExt;
-    let (sender, receiver) = std::sync::mpsc::channel();
-    app.dialog()
-        .file()
-        .set_title("导入已有的代码仓库或文档文件夹")
-        .pick_folder(move |path| {
-            let _ = sender.send(path);
-        });
-    let Some(path) = receiver
-        .recv()
-        .map_err(|error| CommandError::from(error.to_string()))?
-    else {
-        return Ok(None);
-    };
-    let root = path
-        .into_path()
-        .map_err(|error| CommandError::from(error.to_string()))?;
-    Ok(Some(project::import_at(&state, &root)?))
+pub async fn import_project(app: tauri::AppHandle) -> CommandResult<Option<ProjectView>> {
+    cmd(
+        tauri::async_runtime::spawn_blocking(move || checkout::import_directory(app))
+            .await
+            .map_err(|error| CommandError::from(error.to_string()))?,
+    )
 }
 
 /// Development-only command used by the E2E harness. It mutates an arbitrary
@@ -661,6 +692,11 @@ pub fn copy_text(app: tauri::AppHandle, text: String) -> CommandResult<()> {
 #[specta::specta]
 pub fn open_external_url(url: String) -> CommandResult<()> {
     let target = project::validate_external_url(&url).map_err(CommandError::from)?;
+    launch_external(target)
+}
+
+// Callers validate general web links or construct a typed Zotero link.
+fn launch_external(target: &str) -> CommandResult<()> {
     #[cfg(target_os = "linux")]
     let spawned = std::process::Command::new("xdg-open").arg(target).spawn();
     #[cfg(target_os = "windows")]
@@ -705,15 +741,26 @@ pub async fn export_alignment(
 
 #[tauri::command]
 #[specta::specta]
-pub fn open_example_project(state: tauri::State<'_, AppState>) -> CommandResult<ProjectView> {
-    if !cfg!(debug_assertions) {
-        return Err(CommandError::new(
-            "example_unavailable",
-            "示例项目只在开发版中可直接打开",
-        ));
-    }
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples/ddpm-2d");
-    cmd(project::open_at(&state, &root))
+pub async fn open_example_project(app: tauri::AppHandle) -> CommandResult<ProjectView> {
+    use tauri::Manager;
+    let result =
+        tauri::async_runtime::spawn_blocking(move || example::open(&app.state::<AppState>()))
+            .await
+            .map_err(|error| CommandError::from(format!("打开本地示例失败：{error}")))?;
+    cmd(result)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn open_flash_attention_example(app: tauri::AppHandle) -> CommandResult<ProjectView> {
+    use tauri::Manager;
+    let result =
+        tauri::async_runtime::spawn_blocking(move || flash_example::open(&app.state::<AppState>()))
+            .await
+            .map_err(|error| {
+                CommandError::from(format!("打开 FlashAttention 示例失败：{error}"))
+            })?;
+    cmd(result)
 }
 
 #[tauri::command]
@@ -761,6 +808,52 @@ pub async fn get_project_tree(state: tauri::State<'_, AppState>) -> CommandResul
     tauri::async_runtime::spawn_blocking(move || project::tree_at(&root))
         .await
         .map_err(|error| CommandError::from(format!("读取项目树失败：{error}")))
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn get_project_directory(
+    state: tauri::State<'_, AppState>,
+    relative_path: String,
+    offset: Option<u32>,
+    limit: Option<u32>,
+) -> CommandResult<ProjectDirectory> {
+    let root = state
+        .project_root()
+        .ok_or_else(|| CommandError::from("请先打开一个项目".to_string()))?;
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        project::directory_at(&root, &relative_path, offset, limit)
+    })
+    .await
+    .map_err(|error| CommandError::from(format!("读取目录失败：{error}")))?;
+    cmd(result)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn search_project_paths(
+    state: tauri::State<'_, AppState>,
+    query: String,
+    directory: Option<String>,
+    limit: Option<u32>,
+) -> CommandResult<ProjectPathSearch> {
+    if query.trim().chars().count() > 200 {
+        return cmd(Err("搜索词过长".to_string()));
+    }
+    let root = state
+        .project_root()
+        .ok_or_else(|| CommandError::from("请先打开一个项目".to_string()))?;
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        project::search_paths(
+            &root,
+            &query,
+            directory.as_deref(),
+            limit.map(|value| value as usize),
+        )
+    })
+    .await
+    .map_err(|error| CommandError::from(format!("查找文件失败：{error}")))?;
+    cmd(result)
 }
 
 const TREE_FAULT_MARKER: &str = "e2e-fail-get-project-tree-once";
@@ -959,9 +1052,10 @@ pub async fn run_project_agent_acp(
 pub async fn run_project_agent(
     state: tauri::State<'_, AppState>,
     prompt: String,
+    fresh: Option<bool>,
     on_event: tauri::ipc::Channel<AgentEvent>,
 ) -> CommandResult<AgentAcpView> {
-    cmd(agent::run_project_session(&state, &prompt, Some(on_event)).await)
+    cmd(agent::run_project_session(&state, &prompt, fresh.unwrap_or(false), Some(on_event)).await)
 }
 
 #[tauri::command]
@@ -1135,6 +1229,31 @@ pub async fn read_plugin_source(
 mod project_root_tests {
     use super::{ensure_same_project, take_project_tree_fault};
     use std::fs;
+
+    #[test]
+    fn theory_links_wire_contract() {
+        use crate::links::{load, save};
+        use serde_json::{from_str, from_value, to_value, Value};
+
+        // The frontend sends this same file through the generated saveLinks call.
+        let case: Value = from_str(include_str!(
+            "../../../frontend/src/lib/__tests__/fixtures/theory-links.contract.json"
+        ))
+        .unwrap();
+        let project = tempfile::tempdir().unwrap();
+        let root = project.path();
+        let empty = super::cmd(load(root)).unwrap();
+        assert_eq!(to_value(empty).unwrap(), case["empty"]);
+
+        let input = from_value(case["file"].clone()).expect("save_links request file");
+        let saved = super::cmd(save(root, input, None)).unwrap();
+        assert!(saved.exists && !saved.hash.is_empty());
+        assert_eq!(to_value(&saved.file).unwrap(), case["file"]);
+        let stale = super::cmd(save(root, Default::default(), Some("stale".into()))).unwrap_err();
+        assert_eq!(to_value(stale).unwrap(), case["conflict"]);
+        let reloaded = super::cmd(load(root)).unwrap();
+        assert_eq!(to_value(reloaded).unwrap(), to_value(saved).unwrap());
+    }
 
     #[test]
     fn accepts_display_root_for_a_canonical_windows_project() {

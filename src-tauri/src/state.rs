@@ -714,7 +714,7 @@ impl Drop for ProjectLock {
 /// Whether `file` still names the file at `path`. Comparing identities catches
 /// a path that was removed or replaced after `file` was opened, which would
 /// otherwise let the lock be written into an inode later openers never see.
-fn lock_handle_matches_path(file: &File, path: &Path) -> bool {
+pub(crate) fn lock_handle_matches_path(file: &File, path: &Path) -> bool {
     // The read must not follow a planted link or block on a FIFO; a path that
     // is no longer an ordinary file can never match the lock handle.
     let Ok(path_file) = open_lock_for_read(path) else {
@@ -735,7 +735,7 @@ fn lock_handle_matches_path(file: &File, path: &Path) -> bool {
 /// Open the lock file for locking and writing, reporting whether this call
 /// created it. The create is exclusive so the unsupported-filesystem branch can
 /// tell its own empty file from one another process just created.
-fn open_lock_file(path: &Path) -> std::io::Result<(File, bool)> {
+pub(crate) fn open_lock_file(path: &Path) -> std::io::Result<(File, bool)> {
     let mut create = OpenOptions::new();
     create.read(true).write(true).create_new(true);
     apply_lock_open_flags(&mut create);
@@ -752,7 +752,7 @@ fn open_lock_file(path: &Path) -> std::io::Result<(File, bool)> {
 }
 
 /// Open the lock file read-only for identity and record reads.
-fn open_lock_for_read(path: &Path) -> std::io::Result<File> {
+pub(crate) fn open_lock_for_read(path: &Path) -> std::io::Result<File> {
     let mut options = OpenOptions::new();
     options.read(true);
     apply_lock_open_flags(&mut options);
@@ -1180,6 +1180,8 @@ pub struct AppState {
     pub(crate) catalog_probes: Arc<Mutex<HashMap<u64, CatalogProbe>>>,
     next_catalog_probe: AtomicU64,
     pub(crate) network: Arc<Mutex<Option<heron_network::NetworkService>>>,
+    /// Persistent codebase-memory-mcp stdio session for the open project.
+    pub code_memory: Arc<crate::code_memory::CodeMemory>,
     close: Mutex<ClosePhase>,
     /// The last failed close attempt, kept after the phase returns to idle so
     /// a missed `close-failed` event can still be recovered through
@@ -1321,6 +1323,7 @@ impl AppState {
             catalog_probes: Arc::new(Mutex::new(HashMap::new())),
             next_catalog_probe: AtomicU64::new(0),
             network: Arc::new(Mutex::new(None)),
+            code_memory: Arc::new(crate::code_memory::CodeMemory::new()),
             close: Mutex::default(),
             close_error: Mutex::default(),
         })
@@ -1775,6 +1778,7 @@ impl AppState {
         });
         drop(guard);
         drop(previous);
+        self.code_memory.stop();
         self.record_recent_or_warn(&root, name);
         Ok(())
     }
@@ -1802,10 +1806,12 @@ impl AppState {
             .lock()
             .map_err(|_| "project lock poisoned".to_string())?
             .take();
-        match session {
+        let result = match session {
             Some(session) => session.lock.release(),
             None => Ok(()),
-        }
+        };
+        self.code_memory.stop();
+        result
     }
 
     pub fn recent_projects(&self) -> Vec<RecentProject> {
@@ -1833,7 +1839,7 @@ impl AppState {
 
     /// Record a recent project without failing the open when persistence does
     /// not work. Returns the bounded warning that was logged, if any.
-    fn record_recent_or_warn(&self, root: &Path, name: &str) -> Option<String> {
+    pub(crate) fn record_recent_or_warn(&self, root: &Path, name: &str) -> Option<String> {
         let error = self.record_recent(root, name).err()?;
         let detail: String = error.chars().take(200).collect();
         let warning = format!("无法保存最近项目 {}: {detail}", display_path(root));

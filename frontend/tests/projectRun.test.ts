@@ -50,6 +50,7 @@ const RUN_VIEW = {
   validation_status: "passed",
   exit_code: 0,
   error: null,
+  failure: null,
   run_dir: "C:/data/runs/run-1",
   created_at: 1,
   started_at: 2,
@@ -63,16 +64,16 @@ const ARTIFACT: ExperimentArtifact = {
   sha256: "b".repeat(64),
 };
 
-function fullRegistry(overrides: Partial<CommandRegistry> = {}): CommandRegistry {
-  const registry: CommandRegistry = {
+function fullRegistry(overrides: CommandRegistry = {}): CommandRegistry {
+  const registry: Required<CommandRegistry> = {
     getProjectRunConfig: async () => CONFIG_VIEW,
     selectProjectRunInput: async () => null,
     startProjectRun: async () => RUN_VIEW,
     getProjectRun: async () => RUN_VIEW,
     listProjectRuns: async () => [RUN_VIEW],
-    cancelProjectRun: async () => undefined,
+    cancelProjectRun: async () => null,
     getProjectRunEvents: async () => [
-      { seq: 0, ts: 2, event_type: "progress", progress: 1, message: "done" },
+      { seq: 0, ts: 2, event_type: "progress", progress: 1, message: "done", synthetic: false },
     ],
     listProjectRunArtifacts: async () => [
       { name: ARTIFACT.name, path: ARTIFACT.path, size: ARTIFACT.size, sha256: ARTIFACT.sha256 },
@@ -86,7 +87,7 @@ function fullRegistry(overrides: Partial<CommandRegistry> = {}): CommandRegistry
       interpreter: { path: "C:/python.exe", source: "stored", version: "3.12.0", implementation: "CPython" },
       required_dependencies: [], missing_dependencies: [], minimum_python: "3.9", checked_at: 1, fingerprint: "x", failure: null,
     }),
-    setPythonInterpreter: async () => undefined,
+    setPythonInterpreter: async () => null,
     selectPythonInterpreter: async () => null,
   };
   return { ...registry, ...overrides };
@@ -112,7 +113,7 @@ test("unavailable adapter keeps the real blocker and rejects calls", async () =>
 });
 
 test("generated bindings activate every project run command", () => {
-  const probe = probeProjectRunInterface(commands as unknown as CommandRegistry);
+  const probe = probeProjectRunInterface(commands);
   assert.equal(probe.available, true);
   assert.deepEqual(probe.missing, []);
 });

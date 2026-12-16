@@ -652,7 +652,7 @@ onBeforeUnmount(() => {
 .out-title {
   flex: none;
   color: var(--ink);
-  font-size: 11px;
+  font-size: var(--type-meta);
   font-weight: 600;
 }
 
@@ -663,7 +663,7 @@ onBeforeUnmount(() => {
   border-radius: 3px;
   background: var(--shell);
   color: var(--body);
-  font: 11px/16px var(--mono);
+  font: var(--type-meta)/16px var(--mono);
   white-space: nowrap;
 }
 
@@ -689,7 +689,7 @@ onBeforeUnmount(() => {
   min-width: 0;
   overflow: hidden;
   color: var(--muted);
-  font: 10px var(--mono);
+  font: var(--type-meta) var(--mono);
   white-space: nowrap;
   text-overflow: ellipsis;
 }
@@ -701,7 +701,7 @@ onBeforeUnmount(() => {
 .out-hint {
   flex: none;
   color: #5f666f;
-  font-size: 11px;
+  font-size: var(--type-meta);
   white-space: nowrap;
 }
 
@@ -750,7 +750,7 @@ onBeforeUnmount(() => {
   border-bottom: 2px solid transparent;
   background: transparent;
   color: var(--muted);
-  font-size: 10.5px;
+  font-size: var(--type-meta);
   white-space: nowrap;
 }
 
@@ -766,7 +766,7 @@ onBeforeUnmount(() => {
 
 .out-tab-count {
   color: var(--faint);
-  font: 9px var(--mono);
+  font: var(--type-meta) var(--mono);
 }
 
 .out-action {
@@ -776,7 +776,7 @@ onBeforeUnmount(() => {
   border-radius: 4px;
   background: var(--canvas);
   color: var(--muted);
-  font-size: 10px;
+  font-size: var(--type-meta);
   white-space: nowrap;
 }
 
@@ -788,7 +788,7 @@ onBeforeUnmount(() => {
 
 .out-action-note {
   color: var(--muted);
-  font-size: 9.5px;
+  font-size: var(--type-meta);
 }
 
 .out-blocked,
@@ -803,7 +803,7 @@ onBeforeUnmount(() => {
   border-radius: 4px;
   background: var(--app-bg);
   color: var(--body);
-  font-size: 10.5px;
+  font-size: var(--type-meta);
   line-height: 1.55;
 }
 
@@ -828,7 +828,7 @@ onBeforeUnmount(() => {
   padding: 3px 10px;
   border-bottom: 1px solid var(--line);
   color: var(--muted);
-  font: 10px var(--mono);
+  font: var(--type-meta) var(--mono);
 }
 
 .out-run-status {
@@ -884,7 +884,7 @@ onBeforeUnmount(() => {
   border-bottom: 1px solid #ecd7d2;
   background: var(--danger-soft);
   color: var(--danger);
-  font-size: 10.5px;
+  font-size: var(--type-meta);
   line-height: 1.5;
   overflow-wrap: anywhere;
 }
@@ -896,7 +896,7 @@ onBeforeUnmount(() => {
   border-bottom: 1px solid #ecd7d2;
   background: var(--danger-soft);
   color: var(--danger);
-  font-size: 10.5px;
+  font-size: var(--type-meta);
   line-height: 1.5;
   overflow-wrap: anywhere;
 }
@@ -912,7 +912,7 @@ onBeforeUnmount(() => {
 .out-note {
   margin: 4px 10px 6px;
   color: var(--faint);
-  font-size: 9.5px;
+  font-size: var(--type-meta);
   line-height: 1.5;
 }
 
@@ -920,7 +920,7 @@ onBeforeUnmount(() => {
   margin: 0;
   padding: 0;
   list-style: none;
-  font: 10.5px/1.6 var(--mono);
+  font: var(--type-meta)/1.6 var(--mono);
 }
 
 .out-line {
@@ -950,7 +950,7 @@ onBeforeUnmount(() => {
 
 .out-level {
   color: var(--muted);
-  font-size: 8.5px;
+  font-size: var(--type-meta);
   letter-spacing: 0.03em;
 }
 
@@ -966,7 +966,7 @@ onBeforeUnmount(() => {
   max-width: 110px;
   overflow: hidden;
   color: var(--accent);
-  font-size: 9px;
+  font-size: var(--type-meta);
   white-space: nowrap;
   text-overflow: ellipsis;
 }
@@ -981,7 +981,7 @@ onBeforeUnmount(() => {
 .out-empty {
   padding: 12px 12px 14px;
   color: var(--muted);
-  font-size: 10.5px;
+  font-size: var(--type-meta);
   line-height: 1.6;
 }
 
@@ -996,7 +996,7 @@ onBeforeUnmount(() => {
   border-radius: 10px;
   background: var(--canvas);
   color: var(--accent);
-  font-size: 9.5px;
+  font-size: var(--type-meta);
 }
 
 .out-artifacts {
@@ -1026,7 +1026,7 @@ onBeforeUnmount(() => {
 .out-artifact-name {
   overflow: hidden;
   color: var(--ink);
-  font: 11px var(--mono);
+  font: var(--type-meta) var(--mono);
   font-weight: 600;
   white-space: nowrap;
   text-overflow: ellipsis;
@@ -1034,7 +1034,7 @@ onBeforeUnmount(() => {
 
 .out-artifact-size {
   color: var(--muted);
-  font: 9.5px var(--mono);
+  font: var(--type-meta) var(--mono);
   white-space: nowrap;
 }
 
@@ -1059,7 +1059,7 @@ onBeforeUnmount(() => {
   border-radius: 3px;
   background: var(--accent-soft);
   color: var(--accent);
-  font: 9px/15px var(--mono);
+  font: var(--type-meta)/15px var(--mono);
   white-space: nowrap;
   text-overflow: ellipsis;
 }
@@ -1072,14 +1072,14 @@ onBeforeUnmount(() => {
 
 .out-artifact-sha {
   color: var(--faint);
-  font: 9px var(--mono);
+  font: var(--type-meta) var(--mono);
   white-space: nowrap;
 }
 
 .out-artifact-path {
   overflow: hidden;
   color: var(--muted);
-  font: 9.5px var(--mono);
+  font: var(--type-meta) var(--mono);
   white-space: nowrap;
   text-overflow: ellipsis;
 }

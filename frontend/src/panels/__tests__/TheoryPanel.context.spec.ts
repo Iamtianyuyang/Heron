@@ -62,6 +62,7 @@ function makeView(options: { region?: boolean; muted?: boolean; warnings?: strin
 
 interface MountOptions {
   pdf?: boolean;
+  pdfArea?: boolean;
   view?: ReturnType<typeof makeView>;
   codeSelection?: { path: string; startLine: number; endLine: number; text: string } | null;
   agent?: boolean;
@@ -120,8 +121,11 @@ function mountPanel(options: MountOptions = {}) {
           methods: { quoteResolves: () => true, scrollToQuote: () => true, setSelectedRegion: () => {} },
         },
         PdfReader: {
-          template: '<div class="pdf-pages">PDF target passage</div>',
-          methods: { quoteResolves: () => true, setSelectedRegion: () => {} },
+          template: options.pdfArea
+            ? '<div class="pdf-pages"><div class="pdf-reader" data-digest="digest"><div class="pdf-page" data-page="0"></div></div>PDF target passage</div>'
+            : '<div class="pdf-pages">PDF target passage</div>',
+          data: () => options.pdfArea ? { textReady: false, documentDigest: "digest" } : {},
+          methods: { quoteResolves: () => true, setSelectedRegion: () => {}, scrollToQuote: () => true },
         },
         AlignmentOverview: {
           template: "<div />",
@@ -318,6 +322,40 @@ it("opens the existing region picker when linking a selection with a code select
   expect(setupOf(wrapper).regionPickOpen).toBe(true);
 });
 
+it("follows a source link back into a PDF when there is no Markdown file", async () => {
+  const view = makeView({ region: true });
+  const target = view.file.regions[0];
+  target.theory.path = "theory/a.pdf";
+  const { wrapper, state } = mountPanel({ pdf: true, view });
+  await flushPromises();
+  expect(state.theoryFile).toBeNull();
+  window.dispatchEvent(new CustomEvent("heron-focus-region", {
+    detail: { path: target.theory.path, regionId: target.id },
+  }));
+  await flushPromises();
+  expect(wrapper.get(".doc-footer-context").text()).toBe(target.label);
+});
+
+it("focuses an area-anchored PDF region before every text layer is ready", async () => {
+  const view = makeView({ region: true });
+  const target = view.file.regions[0];
+  target.theory.path = "theory/a.pdf";
+  target.theory.area = { page: 1, left: 0, top: 500_000, right: 500_000, bottom: 700_000, digest: "digest" };
+  const { wrapper, state } = mountPanel({ pdf: true, pdfArea: true, view });
+  await flushPromises();
+  const reader = wrapper.get(".pdf-reader").element as HTMLElement;
+  const sheet = wrapper.get('.pdf-page[data-page="0"]').element as HTMLElement;
+  reader.getBoundingClientRect = () => new DOMRect(0, 0, 600, 800);
+  sheet.getBoundingClientRect = () => new DOMRect(0, 100, 600, 800);
+  expect(state.theoryFile).toBeNull();
+  window.dispatchEvent(new CustomEvent("heron-focus-region", {
+    detail: { path: target.theory.path, regionId: target.id },
+  }));
+  await flushPromises();
+  expect(reader.scrollTop).toBeGreaterThan(0);
+  expect(wrapper.get(".doc-footer-context").text()).toBe(target.label);
+});
+
 it("opens the selection menu from a PDF text-layer selection", async () => {
   const { wrapper } = mountPanel({ pdf: true });
   await settle();
@@ -458,7 +496,7 @@ it("opens the linked code from 定位关联代码", async () => {
   await openContextMenu(target);
   itemByLabel("定位关联代码").click();
   await settle();
-  expect(navigation.openCode).toHaveBeenCalledWith("code/a.py");
+  expect(navigation.openCode).toHaveBeenCalledWith("code/a.py", 1);
 });
 
 it("shows grouped association actions and sends exact selection context to a configured Agent", async () => {
@@ -543,7 +581,7 @@ it("routes review-row menu actions through the existing code, review, and mute f
   await openContextMenu(wrapper.get('[data-review-link-id="lnk_a"]').element as HTMLElement);
   itemByLabel("打开代码").click();
   await settle();
-  expect(navigation.openCode).toHaveBeenCalledWith("code/a.py");
+  expect(navigation.openCode).toHaveBeenCalledWith("code/a.py", 1);
 
   await openContextMenu(wrapper.get('[data-review-link-id="lnk_a"]').element as HTMLElement);
   itemByLabel("打开复核").click();
@@ -568,7 +606,7 @@ it("keeps primary toolbar actions visible and moves secondary actions into More"
   const toolbarLabels = f.wrapper
     .findAll(".doc-path-row button")
     .map((button) => button.text().trim());
-  expect(toolbarLabels).toEqual(["关联", "更多"]);
+    expect(toolbarLabels).toEqual(["编辑文档", "关联", "更多"]);
 
   const more = f.wrapper.findAll(".doc-path-row button")
     .find((button) => button.text().trim() === "更多")!;
@@ -586,6 +624,7 @@ it("keeps primary toolbar actions visible and moves secondary actions into More"
     "原理区域 1",
     "关联代码 0",
     "复核关联",
+    "隐藏原文批注",
   ]);
 
   const directory = itemByLabel("目录");
@@ -605,6 +644,11 @@ it("keeps primary toolbar actions visible and moves secondary actions into More"
   expect(itemByLabel("重做").getAttribute("title")).toBe(
     "重做上一步撤销（Ctrl/Cmd+Shift+Z）",
   );
+  itemByLabel("隐藏原文批注").click();
+  await settle();
+  await more.trigger("click");
+  await settle();
+  expect(labels()).toContain("显示原文批注");
 });
 
 it("opens More from the keyboard and restores focus on Escape or selection", async () => {

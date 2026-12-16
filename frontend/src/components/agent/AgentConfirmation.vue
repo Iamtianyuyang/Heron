@@ -71,7 +71,7 @@ function tone(kind: string): "allow" | "reject" | "other" {
   align-items: center;
   gap: 6px;
   color: var(--danger);
-  font-size: 10.5px;
+  font-size: var(--type-meta);
   font-weight: 650;
 }
 
@@ -87,7 +87,7 @@ function tone(kind: string): "allow" | "reject" | "other" {
 .agent-confirmation-title {
   margin: 7px 0 3px;
   color: var(--ink);
-  font-size: 12px;
+  font-size: var(--type-meta);
   font-weight: 600;
   overflow-wrap: anywhere;
 }
@@ -95,7 +95,7 @@ function tone(kind: string): "allow" | "reject" | "other" {
 .agent-confirmation-copy {
   margin: 0 0 8px;
   color: #6a4a44;
-  font-size: 10px;
+  font-size: var(--type-meta);
   line-height: 1.5;
 }
 
@@ -115,13 +115,13 @@ function tone(kind: string): "allow" | "reject" | "other" {
   border-radius: 6px;
   background: var(--canvas);
   color: var(--body);
-  font-size: 11px;
+  font-size: var(--type-meta);
   text-align: left;
 }
 
 .agent-confirmation-option small {
   color: var(--faint);
-  font: 8.5px var(--mono);
+  font: var(--type-meta) var(--mono);
 }
 
 .agent-confirmation-option:hover:not(:disabled) {

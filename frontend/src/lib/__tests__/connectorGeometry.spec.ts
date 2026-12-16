@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import {
   codeAnchor,
   connectorPath,
+  railHintGaps,
+  wireAtMargin,
   pickRegionAnchor,
   planConnectors,
   type AnchorPoint,
@@ -9,6 +11,24 @@ import {
   type LineAnchor,
   type RectLike,
 } from "../connectorGeometry";
+
+describe("vertical controls in the divider",()=>{
+  it("keeps a clear arrow in place and moves the file button past the crossing",()=>{
+    expect(railHintGaps(2,900,[[36,66]])).toEqual([0,34]);
+    expect(railHintGaps(2,900,[[45,51],[34,46],[61,68]])).toEqual([0,36]);
+    expect(railHintGaps(1,900,[[20,40]])).toEqual([40]);
+  });
+
+  it("keeps the rail reachable in a very short pane or a dense fan",()=>{
+    expect(railHintGaps(2,94,[[30,50]])).toEqual([0,0]);
+    expect(railHintGaps(3,850,[[2,840]])).toEqual([0,0,0]);
+    expect(railHintGaps(0,850,[[0,10]])).toEqual([]);
+  });
+
+  it("keeps three controls clear when the wire crosses just below the top third",()=>{
+    expect(railHintGaps(3,530,[[54.1183,168.3852]])).toEqual([0,137,0]);
+  });
+});
 
 function rect(
   left: number,
@@ -134,6 +154,29 @@ describe("connectorPath", () => {
   it("keeps both control points inside the rail", () => {
     const d = connectorPath(visible(180, 120), visible(260, 300), 200, 240);
     expect(d).toBe("M 180 120 C 212.8 120 227.2 300 260 300");
+  });
+
+  it("turns in the divider, not through the formula or identifier", () => {
+    const letter = {...visible(24,50), inline:{top:45,bottom:55}};
+    const name = {...visible(480,210), inline:{top:200,bottom:220}};
+    const d = connectorPath(letter,name,200,240);
+    expect(d).toBe("M 24 50 Q 27 50 28 52.5 T 33 55 L 170 55 C 212.8 55 227.2 200 270 200 L 471 200 Q 475 200 476 205 T 480 210");
+    expect(connectorPath({...letter,x:185},name,200,240)).toContain("M 185 50 C 212.8 50 227.2 200");
+    const reversed = connectorPath({...letter,y:350,inline:{top:346,bottom:354}},name,200,240);
+    expect(reversed).toContain("L 170 346 C 212.8 346 227.2 220 270 220 L 471 220");
+    expect(connectorPath({...letter,inline:{top:25,bottom:90}},visible(480,210),200,240)).not.toContain("Q");
+  });
+
+  it("reserves the interval occupied by a block curve at the number column", () => {
+    const from=visible(100,100), to=visible(300,300);
+    expect(wireAtMargin(from,to,220,240,50,8)).toBeUndefined();
+    const [a,b]=wireAtMargin(from,to,220,240,185,12)!;
+    expect(a).toBeGreaterThan(100);
+    expect(b).toBeGreaterThan(a);
+    expect(b).toBeLessThan(300);
+    const letter={...visible(65,80),inline:{top:76,bottom:84}};
+    expect(wireAtMargin(letter,to,220,240,155,10)).toEqual([84,84]);
+    expect(wireAtMargin(letter,visible(300,20),220,240,155,10)).toEqual([76,76]);
   });
 
   it("clamps endpoints out of the rail", () => {

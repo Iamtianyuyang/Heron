@@ -36,6 +36,7 @@ export default async function run({ page, setViewport, shot, sleep }) {
   await sleep(400);
   await selectPair(page);
   await revealRegion(page, "reg_forward");
+  await page.mouse.move(20, 20);
   await page.waitForSelector('.region-frame.is-theory[data-region-id="reg_forward"]', { timeout: 15000 });
   await page.waitForSelector('.region-frame.is-code[data-link-id="lnk_forward"]', { timeout: 15000 });
   await sleep(350);
@@ -47,6 +48,10 @@ export default async function run({ page, setViewport, shot, sleep }) {
   assert.ok(first.theory.tint.a > 0 && first.theory.tint.a < 0.2, `frame tint stays translucent: ${JSON.stringify(first.theory.tint)}`);
   assert.ok(first.code.tint.a > 0 && first.code.tint.a < 0.2, `code tint stays translucent: ${JSON.stringify(first.code.tint)}`);
   assert.ok(first.connectors >= 1, "a live pair should draw a connector");
+  assert.deepEqual(first.brackets, [["0px", "2px"], ["2px", "0px"]], "block facing edges use the 2px visual standard");
+  assert.ok(first.theory.tone);
+  assert.equal(first.code.tone, first.theory.tone, "a connected pair shares one tone");
+  assert.equal(first.grip, "0", "selection alone should not show resize controls");
   results.steps.push({ step: "frames", ...first });
   save();
 
@@ -59,6 +64,8 @@ export default async function run({ page, setViewport, shot, sleep }) {
     undefined,
     { timeout: 5000 },
   );
+  await sleep(250);
+  assert.equal((await frameState(page)).grip, "1");
   await shot(path.join(shots, "region-frames-hover.png"));
   results.steps.push({ step: "hover", active: await page.evaluate(() => document.querySelectorAll(".unified-connectors path.is-active").length) });
   save();
@@ -232,11 +239,16 @@ async function frameState(page) {
     const codeStyle = code ? getComputedStyle(code) : null;
     return {
       viewport: { width: innerWidth, height: innerHeight, dpr: devicePixelRatio },
+      brackets: [theory, code].filter(Boolean).map(frame => {
+        const bracket = getComputedStyle(frame, "::after");
+        return [bracket.borderLeftWidth, bracket.borderRightWidth];
+      }),
+      grip: theory && getComputedStyle(theory.querySelector(".region-frame-handle")).opacity,
       theory: theory
         ? {
             box: box(theory),
             classes: [...theory.classList],
-            tone: style.getPropertyValue("--frame-tone").trim(),
+            tone: style.getPropertyValue("--block-tone").trim(),
             tint: { color: style.backgroundColor, a: alpha(style.backgroundColor) },
             border: style.borderTopColor,
             handles: theory.querySelectorAll(".region-frame-handle").length,
@@ -246,6 +258,7 @@ async function frameState(page) {
         ? {
             box: box(code),
             classes: [...code.classList],
+            tone: codeStyle.getPropertyValue("--block-tone").trim(),
             tint: { color: codeStyle.backgroundColor, a: alpha(codeStyle.backgroundColor) },
             handles: code.querySelectorAll(".region-frame-handle").length,
           }

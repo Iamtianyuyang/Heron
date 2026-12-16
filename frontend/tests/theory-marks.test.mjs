@@ -52,6 +52,24 @@ test("wraps and clears a region without changing the text", () => {
   assert.equal(container.textContent, "alpha beta gamma");
 });
 
+test("PDF cleanup preserves overlay fragment anchors outside the text layer", () => {
+  for (const clear of [true,false]) {
+    const container=root('<div class="pdf-page"><div class="pdf-text"><span>alpha beta</span></div></div>');
+    container.className="pdf-pages";
+    const page=container.firstElementChild;
+    const start=page.appendChild(container.ownerDocument.createTextNode(""));
+    page.appendChild(container.ownerDocument.createElement("div"));
+    const end=page.appendChild(container.ownerDocument.createTextNode(""));
+    applyRegionMarks(container,[region("r","alpha","beta")],null);
+    assert.ok(container.querySelector(".theory-region-mark"));
+    if(clear)clearRegionMarks(container);
+    else applyRegionMarks(container,[],null);
+    assert.equal(start.parentNode,page);
+    assert.equal(end.parentNode,page);
+    assert.equal(container.querySelector(".pdf-text span").childNodes.length,1);
+  }
+});
+
 test("keeps existing marks when a region is added", () => {
   const container = root("<p>alpha beta gamma</p><p>delta epsilon</p>");
   applyRegionMarks(container, [region("a", "alpha beta", "beta gamma")], null);

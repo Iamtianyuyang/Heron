@@ -22,6 +22,8 @@ serde_json.workspace = true
 specta = { version = "=2.0.0-rc.28", features = ["derive"] }
 specta-typescript = "0.0.15"
 tauri-specta = { version = "=2.0.0-rc.29", features = ["derive", "typescript"] }
+chardetng = "1"
+encoding_rs = "0.8"
 heron-domain = { path = "../crates/heron-domain" }
 heron-index = { path = "../crates/heron-index" }
 heron-store = { path = "../crates/heron-store" }
@@ -35,6 +37,7 @@ tauri-plugin-single-instance = "2"
 tauri-plugin-dialog = "2"
 tauri-plugin-clipboard-manager = "2"
 tempfile = "3"
+flate2 = "1"
 
 [target.'cfg(unix)'.dependencies]
 # `kill(pid, 0)` checks whether a lock record's process still exists on macOS.

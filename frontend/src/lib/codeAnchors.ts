@@ -1,5 +1,8 @@
+import { folderFrom } from "./sourceFolders";
 import type { CodeAnchor, CodeSelection } from "./types";
 import { quoteHash } from "./theoryAnchors";
+import { resolveCodeRange, type ResolvedCodeRange } from "./resolveCodeRange";
+export { resolveCodeRange, type ResolvedCodeRange } from "./resolveCodeRange";
 
 function utf8Slice(text: string, maxBytes: number): string {
   const bytes = new TextEncoder().encode(text);
@@ -53,81 +56,6 @@ export async function codeAnchorFromSelection(selection: CodeSelection): Promise
   };
 }
 
-export interface ResolvedCodeRange {
-  start: number;
-  end: number;
-  /** exact: stored range still matches; moved: snippet found elsewhere; stale: cannot locate. */
-  status: "exact" | "moved" | "stale";
-}
-
-/** Compares full lines except the last, which only has to match its stored prefix. */
-function matchesSelectionColumns(
-  lines: string[],
-  start: number,
-  end: number,
-  startColumn: number,
-  endColumn: number,
-  snippetLines: string[],
-): boolean {
-  const first = lines[start - 1].slice(startColumn - 1);
-  if (snippetLines.length === 1) {
-    const selected = endColumn === 1 ? first : first.slice(0, endColumn - startColumn);
-    return selected === snippetLines[0];
-  }
-  if (first !== snippetLines[0]) return false;
-  for (let index = 1; index < snippetLines.length - 1; index += 1) {
-    if (lines[start - 1 + index] !== snippetLines[index]) return false;
-  }
-  const storedLast = snippetLines[snippetLines.length - 1];
-  const last = lines[end - 1];
-  return endColumn > 1 ? last.slice(0, endColumn - 1) === storedLast : last.trim() === storedLast.trim();
-}
-
-/**
- * Locate a stored code anchor in the current file text. The stored range is
- * tried first; when lines shifted, a unique snippet match gives the new range.
- * Ambiguous snippets are stale instead of guessing.
- *
- * Anchors written without columns keep the whole-line comparison. Their unique
- * snippet match is `exact` when it lands on the stored lines (or, for anchors
- * written before #17, on the line above the stored end that the buggy range
- * counted); the file is not rewritten.
- */
-export function resolveCodeRange(
-  content: string,
-  code: Pick<CodeAnchor, "start" | "end" | "snippet"> &
-    Partial<Pick<CodeAnchor, "startColumn" | "endColumn">>,
-): ResolvedCodeRange {
-  const text = content.replace(/\r\n?/g, "\n");
-  const lines = text.split("\n");
-  const start = Math.max(1, Math.min(code.start, lines.length));
-  const end = Math.max(start, Math.min(code.end, lines.length));
-  const snippet = (code.snippet ?? "").replace(/\r\n?/g, "\n");
-  const snippetLines = snippet.split("\n");
-  const columns = code.startColumn != null && code.endColumn != null;
-  if (snippet.trim() && code.start === start && code.end === end) {
-    const exact = columns
-      ? matchesSelectionColumns(lines, start, end, code.startColumn!, code.endColumn!, snippetLines)
-      : lines.slice(start - 1, end).join("\n").trim() === snippet.trim();
-    if (exact) {
-      return { start, end, status: "exact" };
-    }
-  }
-  if (snippet.trim()) {
-    const first = text.indexOf(snippet);
-    const unique = first !== -1 && text.indexOf(snippet, first + 1) === -1;
-    if (unique) {
-      const line = text.slice(0, first).split("\n").length;
-      const movedEnd = line + snippetLines.length - 1;
-      if (!columns && line === code.start && (movedEnd === code.end || movedEnd === code.end - 1)) {
-        return { start: line, end: movedEnd, status: "exact" };
-      }
-      return { start: line, end: movedEnd, status: "moved" };
-    }
-  }
-  return { start, end, status: "stale" };
-}
-
 export type CodeResolution = ResolvedCodeRange | { status: "missing" | "unavailable" };
 
 /** A failed read is not evidence that a file is missing. */
@@ -136,7 +64,7 @@ export async function resolveCodeFile(
   read: (path: string) => Promise<{ content: string }>,
   tree?: { truncated: boolean; entries: { kind: string; path: string }[] } | null,
 ): Promise<CodeResolution> {
-  if (tree && !tree.truncated && !tree.entries.some((entry) => entry.kind === "file" && entry.path === code.path)) {
+  if (tree && !tree.truncated && !folderFrom(code.path) && !tree.entries.some((entry) => entry.kind === "file" && entry.path === code.path)) {
     return { status: "missing" };
   }
   try {

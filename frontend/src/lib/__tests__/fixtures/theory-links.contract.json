@@ -1,0 +1,41 @@
+{
+  "empty": {
+    "path": "theory/links.yaml", "exists": false, "hash": "",
+    "file": { "schema": 3, "regions": [], "links": [], "evidence": [] },
+    "warnings": [], "skipped_records": 0
+  },
+  "file": {
+    "schema": 3,
+    "regions": [{
+      "id": "reg_noise", "parent_id": null,
+      "theory": {
+        "path": "theory/ddpm.md", "heading": ["Training"],
+        "start": { "text": "predict", "prefix": "", "suffix": " noise", "ordinal": 1, "hash": "sha256:8e9afe9d1df3927e713c246259f2e697abc1daeee11b8f7ed14ee4181f2f474f" },
+        "end": { "text": "noise", "prefix": "predict ", "suffix": "", "ordinal": 1, "hash": "sha256:efe2a5c09e6d49d7eb735c9875f77404be5b887bb3f56378038968d4e3ff8198" }
+      },
+      "kind": "objective", "label": "预测噪声", "summary": "", "color": 0,
+      "source": "agent", "review": "confirmed", "muted": false, "created_at": "", "updated_at": ""
+    }],
+    "links": [{
+      "id": "lnk_noise", "region_id": "reg_noise", "role": "implements",
+      "theory": {
+        "path": "theory/ddpm.md", "heading": ["Training"],
+        "quote": { "text": "predict noise", "prefix": "", "suffix": "", "ordinal": 1, "hash": "sha256:764b091cd22c371533579060254acc4bc02a71d17f8a1f25f4bc35384eec2828" }
+      },
+      "code": {
+        "path": "src/train.py", "symbol": null, "language": "python",
+        "start": 10, "end": 10, "start_column": 5, "end_column": 15,
+        "snippet": "model(x,t)", "hash": "sha256:5881eb48da913dec7a5e2081fe65a67ef9506e92c037d294968b2d8c1624758f"
+      },
+      "note": "", "source": "user", "review": "confirmed", "muted": false, "created_at": "", "updated_at": ""
+    }],
+    "evidence": [{
+      "id": "ev_loss", "link_id": "lnk_noise", "region_id": null,
+      "path": "experiments/loss.json", "note": "loss", "created_at": ""
+    }]
+  },
+  "conflict": {
+    "code": "command_failed",
+    "message": "theory/links.yaml changed outside Heron; reload before saving"
+  }
+}

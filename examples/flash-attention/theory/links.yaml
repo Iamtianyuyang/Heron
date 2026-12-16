@@ -1,0 +1,1428 @@
+schema: 4
+regions:
+  - id: reg_io_aware
+    parent_id: null
+    theory:
+      path: papers/flash-attention.pdf
+      heading: []
+      start:
+        text: "aware—accounting for reads and writes between levels of GPU "
+        prefix: rgue that a missing principle is making attention algorithms IO-
+        suffix: memory. We propose FlashAttention,an IO-aware exact attention al
+        ordinal: 1
+        hash: sha256:064efa1196fa306634c8eada77876dea335d30f24c9f47d5582ccbe090a9b1aa
+      end:
+        text: ory (HBM) and GPU on-chip SRAM. We analyze the IO complexity
+        prefix: " the number of memory reads/writesbetween GPU high bandwidth mem"
+        suffix: of FlashAttention, showing that it requires fewer HBM accesses t
+        ordinal: 1
+        hash: sha256:2e5b0b8988bbcfd118f0fe5510755a6d3a43eb3b50f0e88edcbeaf557f457ed3
+      area:
+        page: 1
+        left: 152309
+        top: 451210
+        right: 848534
+        bottom: 497784
+        digest: ca7f9fda10b90fc05dd291a3accc85e9c1a4a860b99b31928dab03ed3fcb14e4
+    kind: derivation
+    label: IO-aware 分块注意力
+    summary: 用 tiling 把 Q/K/V 分块搬入片上 SRAM，避免物化 N×N 注意力矩阵。
+    source: import
+    review: confirmed
+    muted: false
+    color: 0
+    created_at: ""
+    updated_at: ""
+  - id: reg_hbm_bottleneck
+    parent_id: null
+    theory:
+      path: papers/flash-attention.pdf
+      heading: []
+      start:
+        text: "Standard attention implementations materialize the matrices "
+        prefix: "2 R𝑁 \x02𝑁 \u0096 O = PV 2 R𝑁 \x02𝑑 \u0096where softmax is applied row-wise."
+        suffix: "S and P to HBM, which takes 𝑂 ¹𝑁2º memory.Often 𝑁 \x1d 𝑑 (e.g.,"
+        ordinal: 1
+        hash: sha256:74ece7c5f4b6c3621526fd357a57bb368858dd77a14b6ae90cffc85176d46f5f
+      end:
+        text: number ofmemory accesses translates to slow wall-clock time.
+        prefix: "t of the operations are memory-bound (e.g., softmax), the large "
+        suffix: This problem is exacerbated by other elementwise operations appl
+        ordinal: 1
+        hash: sha256:53968beb07704fd93d4c490cb811a688c123b7329d25d0d6937b87864b119ae0
+      area:
+        page: 4
+        left: 112710
+        top: 248319
+        right: 890339
+        bottom: 315234
+        digest: ca7f9fda10b90fc05dd291a3accc85e9c1a4a860b99b31928dab03ed3fcb14e4
+    kind: other
+    label: 标准注意力的 HBM 瓶颈
+    summary: 标准实现将 S、P 物化到 HBM，显存与访存随 N² 增长；反向只保存 O(N) 状态。
+    source: import
+    review: confirmed
+    muted: false
+    color: 1
+    created_at: ""
+    updated_at: ""
+  - id: reg_tiling_blocks
+    parent_id: null
+    theory:
+      path: papers/flash-attention.pdf
+      heading: []
+      start:
+        text: "We apply two established techniques (tiling, recomputation) "
+        prefix: s to reduce the amount of HBM accesses (to sub-quadratic in 𝑁).
+        suffix: "to overcome the technical challenge ofcomputing exact attention "
+        ordinal: 1
+        hash: sha256:0d7ed6c82b835b0488fa17498d6842f042c655f563a16e5537ac3b7401d1df2c
+      end:
+        text: before adding them up, we get the correct result at the end.
+        prefix: "aling the output of each block by the right normalizationfactor "
+        suffix: "Tiling. We compute attention by blocks. Softmax couples columns "
+        ordinal: 1
+        hash: sha256:db2137ec17b5208a0b55477af5e3783356f8cd43aeb96fb1429c0792f0baff2f
+      area:
+        page: 4
+        left: 112710
+        top: 734002
+        right: 887279
+        bottom: 814530
+        digest: ca7f9fda10b90fc05dd291a3accc85e9c1a4a860b99b31928dab03ed3fcb14e4
+    kind: derivation
+    label: Tiling：分块与合并
+    summary: 按 B_r、B_c 分块加载 Q/K/V 到 SRAM，逐块计算 QKᵀ 与 PV 后再正确合并。
+    source: import
+    review: confirmed
+    muted: false
+    color: 2
+    created_at: ""
+    updated_at: ""
+  - id: reg_online_softmax
+    parent_id: null
+    theory:
+      path: papers/flash-attention.pdf
+      heading: []
+      start:
+        text: "Therefore if we keep track of some extra statistics (𝑚¹𝑥º\u0096"
+        prefix: " 𝑒𝑚¹ 𝑥 ¹2º º\0𝑚¹ 𝑥º ℓ¹𝑥 ¹2º º\u0096 softmax¹𝑥º = 𝑓 ¹𝑥ºℓ¹𝑥º \u0095"
+        suffix: " ℓ¹𝑥º), we can compute softmax one block at a time.2We thus spl"
+        ordinal: 1
+        hash: sha256:77676ee12718a15d45e10d122952cdf760783a3e2809b1326645807d640cb3b9
+      end:
+        text: m 1 line 10), and combine the results (Algorithm 1 line 12).
+        prefix: " compute the softmax values along withextra statistics (Algorith"
+        suffix: Recomputation. One of our goals is to not store 𝑂 ¹𝑁2º interme
+        ordinal: 1
+        hash: sha256:3e9ae79f071a96b8777195de4e54e8e4736b5a97ac9833eb8717c936e7411ad6
+      area:
+        page: 5
+        left: 111893
+        top: 178518
+        right: 887262
+        bottom: 230341
+        digest: ca7f9fda10b90fc05dd291a3accc85e9c1a4a860b99b31928dab03ed3fcb14e4
+    kind: algorithm
+    label: Online softmax 增量更新
+    summary: 逐块更新 m 与 ℓ，用 exp(m_i−m_ij) 重缩放累计输出，块内即可精确归一化。
+    source: import
+    review: confirmed
+    muted: false
+    color: 3
+    created_at: ""
+    updated_at: ""
+  - id: reg_recomputation
+    parent_id: null
+    theory:
+      path: papers/flash-attention.pdf
+      heading: []
+      start:
+        text: Recomputation. One of our goals is to not store 𝑂 ¹𝑁2º int
+        prefix: rithm 1 line 10), and combine the results (Algorithm 1 line 12).
+        suffix: ermediate values for the backward pass. Thebackward pass typical
+        ordinal: 1
+        hash: sha256:3a64a2e119f79dde1b23a1ab71b38af10f119ee00045785c26cfc187e0fd96f5
+      end:
+        text: ig. 2). The full backward pass description is in Appendix B.
+        prefix: tation speeds up the backward pass due toreduced HBM accesses (F
+        suffix: "Implementation details: Kernel fusion. Tiling enables us to impl"
+        ordinal: 1
+        hash: sha256:d51786dab7a3951a503be3fbf0d1c47890113351c085c73f118ed1221e053ceb
+      area:
+        page: 5
+        left: 112710
+        top: 223816
+        right: 890507
+        bottom: 351140
+        digest: ca7f9fda10b90fc05dd291a3accc85e9c1a4a860b99b31928dab03ed3fcb14e4
+    kind: algorithm
+    label: 反向重计算：不存 N² 矩阵
+    summary: 不保存 S/P，反向用保留的 O、LSE 与 QKV 在片上重算注意力并求梯度。
+    source: import
+    review: confirmed
+    muted: false
+    color: 4
+    created_at: ""
+    updated_at: ""
+  - id: reg_checkpoint_stats
+    parent_id: reg_recomputation
+    theory:
+      path: papers/flash-attention.pdf
+      heading: []
+      start:
+        text: However, by storing the output O and the softmax normalizati
+        prefix: "S\u0096 P 2 R𝑁 \x02𝑁 to compute the gradients with respect to Q\u0096 K\u0096 V."
+        suffix: "on statistics ¹𝑚\u0096 ℓº, we can recompute theattention matrix S an"
+        ordinal: 1
+        hash: sha256:bd414bb9708b3896aad03cd1f72a94910af2ce5db70b6ef59b2ee24d0b0e2832
+      end:
+        text: "d pass from blocks of Q\u0096 K\u0096 V in SRAM. This can be seen as a"
+        prefix: " can recompute theattention matrix S and P easily in the backwar"
+        suffix: form of selective gradient checkpointing [10, 34]. While gradien
+        ordinal: 1
+        hash: sha256:71e59c78404642f3be45c1f095943536ce900f73811f7565b998f908d89dd970
+      area:
+        page: 5
+        left: 112710
+        top: 255520
+        right: 887225
+        bottom: 290731
+        digest: ca7f9fda10b90fc05dd291a3accc85e9c1a4a860b99b31928dab03ed3fcb14e4
+    kind: definition
+    label: 选择性重计算：只留 LSE 与 O
+    summary: 选择性检查点：前向只写出每行 LSE，反向据此重算 P=exp(S−LSE)。
+    source: import
+    review: confirmed
+    muted: false
+    color: 5
+    created_at: ""
+    updated_at: ""
+  - id: reg_kernel_fusion
+    parent_id: null
+    theory:
+      path: papers/flash-attention.pdf
+      heading: []
+      start:
+        text: "Implementation details: Kernel fusion. Tiling enables us to "
+        prefix: s (Fig. 2). The full backward pass description is in Appendix B.
+        suffix: implement our algorithm in oneCUDA kernel, loading input from HB
+        ordinal: 1
+        hash: sha256:ee155e4bb3e4316d22ed9d15490628c413e770a392a9b5c24b631656d04c77dc
+      end:
+        text: y reading and writing of inputs and outputs from and to HBM.
+        prefix: to HBM (masking and dropoutin Appendix B). This avoids repeatedl
+        suffix: "Algorithm 1 FlashAttentionRequire: Matrices Q\u0096 K\u0096 V 2 R𝑁 \x02𝑑 in"
+        ordinal: 1
+        hash: sha256:5b420284217509218ca412e0140291a1642da4ce9cef6b2aaeffa1ec46000c14
+      area:
+        page: 5
+        left: 112710
+        top: 346114
+        right: 889467
+        bottom: 411530
+        digest: ca7f9fda10b90fc05dd291a3accc85e9c1a4a860b99b31928dab03ed3fcb14e4
+    kind: algorithm
+    label: Kernel fusion：单内核融合
+    summary: 同一 CUDA 内核内完成 QKᵀ、softmax、dropout 与 PV，S/P 不写回 HBM。
+    source: import
+    review: confirmed
+    muted: false
+    color: 6
+    created_at: ""
+    updated_at: ""
+  - id: reg_theorem_exact
+    parent_id: null
+    theory:
+      path: papers/flash-attention.pdf
+      heading: []
+      start:
+        text: Theorem 1. Algorithm 1 returns O = softmax¹QK>ºV with 𝑂 ¹𝑁
+        prefix: rectness, runtime, and memory requirement (proof in Appendix C).
+        suffix: "2 𝑑º FLOPs and requires 𝑂 ¹𝑁º additionalmemory beyond inputs "
+        ordinal: 1
+        hash: sha256:2025c99ec4113e7594c2c96657b1b07e61675e5f5cceb2a42378885a88dc85ab
+      end:
+        text: " requires 𝑂 ¹𝑁º additionalmemory beyond inputs and output."
+        prefix: Algorithm 1 returns O = softmax¹QK>ºV with 𝑂 ¹𝑁2 𝑑º FLOPs and
+        suffix: "3.2 Analysis: IO Complexity of FlashAttentionWe analyze the IO c"
+        ordinal: 1
+        hash: sha256:a1ad2ad4ca76b2b173cc4f28b8770889b6f868065f05b0e1499e799816836a4e
+      area:
+        page: 5
+        left: 111689
+        top: 786402
+        right: 886801
+        bottom: 823428
+        digest: ca7f9fda10b90fc05dd291a3accc85e9c1a4a860b99b31928dab03ed3fcb14e4
+    kind: definition
+    label: 定理 1：精确性与 O(N) 显存
+    summary: 精确计算 softmax(QKᵀ)V，只需 O(N²d) FLOPs 与 O(N) 额外显存。
+    source: import
+    review: confirmed
+    muted: false
+    color: 7
+    created_at: ""
+    updated_at: ""
+  - id: reg_theorem_io
+    parent_id: null
+    theory:
+      path: papers/flash-attention.pdf
+      heading: []
+      start:
+        text: Theorem 2. Let 𝑁 be the sequence length, 𝑑 be the head dim
+        prefix: e on HBM accesses over all SRAM sizes. Proofs are in Appendix C.
+        suffix: "ension, and 𝑀 be size of SRAM with 𝑑 \x14 𝑀 \x14 𝑁 𝑑.Standard att"
+        ordinal: 1
+        hash: sha256:913d22620dcf841baa08bd1ef7521abbf959720bc5fd83c073753bd4786c3a57
+      end:
+        text: "ttention (Algorithm 1)requires Θ¹𝑁2 𝑑2 𝑀\01º HBM accesses."
+        prefix: (Algorithm 0) requires Θ¹𝑁 𝑑 ¸ 𝑁2º HBM accesses, while FlashA
+        suffix: "For typical values of 𝑑 (64-128) and 𝑀 (around 100KB), 𝑑2 is "
+        ordinal: 1
+        hash: sha256:93ff80a60c49af55d1a23f8704a807480bf4295dc5098a3b723e31dca72d4ae2
+      area:
+        page: 6
+        left: 111689
+        top: 296812
+        right: 889384
+        bottom: 347135
+        digest: ca7f9fda10b90fc05dd291a3accc85e9c1a4a860b99b31928dab03ed3fcb14e4
+    kind: definition
+    label: 定理 2：HBM 访问复杂度
+    summary: 标准注意力 Θ(Nd+N²) 次 HBM 访问；分块后降为 Θ(N²d²/M)。
+    source: import
+    review: confirmed
+    muted: false
+    color: 0
+    created_at: ""
+    updated_at: ""
+  - id: reg_block_sparse
+    parent_id: null
+    theory:
+      path: papers/flash-attention.pdf
+      heading: []
+      start:
+        text: "Given a predefined block sparsity mask M 2 f0\u0096 1g𝑁 \u009d𝐵𝑟 \x02�"
+        prefix: "𝐵𝑟 c\u0096 𝑗 = b𝑙\u009d𝐵𝑐 c for some M 2 f0\u0096 1g𝑁 \u009d𝐵𝑟 \x02𝑁 \u009d𝐵𝑐 .6"
+        suffix: "� \u009d𝐵𝑐 we can easily adapt Algorithm 1 to onlycompute the nonze"
+        ordinal: 1
+        hash: sha256:82367fd04114e42ad520761bfde1315a95b5b51236fb0ec68f3157f827dfd8fd
+      end:
+        text: duce the algorithm description in Algorithm 5 in Appendix B.
+        prefix: is identical to Algorithm 1, except weskip zero blocks. We repro
+        suffix: We also analyze the IO complexity of block-sparse FlashAttention
+        ordinal: 1
+        hash: sha256:ee750893c95ed08b493f306765afb3d904486931c59fd60286a0684b6db7009e
+      area:
+        page: 7
+        left: 112710
+        top: 88910
+        right: 887826
+        bottom: 141127
+        digest: ca7f9fda10b90fc05dd291a3accc85e9c1a4a860b99b31928dab03ed3fcb14e4
+    kind: algorithm
+    label: Block-sparse 块稀疏扩展
+    summary: 按 0/1 块掩码只计算非零块，跳过零块以降低计算与 IO。
+    source: import
+    review: confirmed
+    muted: false
+    color: 1
+    created_at: ""
+    updated_at: ""
+code_blocks: []
+links:
+  - id: lnk_01_flashattntritonpy_139
+    region_id: reg_io_aware
+    role: implements
+    theory:
+      path: papers/flash-attention.pdf
+      heading: []
+      quote:
+        text: "aware—accounting for reads and writes between levels of GPU "
+        prefix: rgue that a missing principle is making attention algorithms IO-
+        suffix: memory. We propose FlashAttention,an IO-aware exact attention al
+        ordinal: 1
+        hash: sha256:064efa1196fa306634c8eada77876dea335d30f24c9f47d5582ccbe090a9b1aa
+    code:
+      path: code/flash_attn/flash_attn_triton.py
+      symbol: _fwd_kernel
+      language: python
+      start: 139
+      end: 162
+      start_column: null
+      end_column: null
+      snippet: |2-
+            # initialize pointer to m and l
+            t_ptrs = TMP + off_hb * seqlen_q_rounded + offs_m
+            lse_i = tl.zeros([BLOCK_M], dtype=tl.float32) - float("inf")
+            m_i = tl.zeros([BLOCK_M], dtype=tl.float32) - float("inf")
+            acc_o = tl.zeros([BLOCK_M, BLOCK_HEADDIM], dtype=tl.float32)
+            # load q: it will stay in SRAM throughout
+            # [2022-10-30] TD: Triton bug - in the case of EVEN_M=True and EVEN_N=False, if we just call
+            # tl.load(q_ptrs), we get the wrong output!
+            if EVEN_M & EVEN_N:
+                if EVEN_HEADDIM:
+                    q = tl.load(q_ptrs)
+                else:
+                    q = tl.load(q_ptrs, mask=offs_d[None, :] < headdim, other=0.0)
+            else:
+                if EVEN_HEADDIM:
+                    q = tl.load(q_ptrs, mask=offs_m[:, None] < seqlen_q, other=0.0)
+                else:
+                    q = tl.load(
+                        q_ptrs, mask=(offs_m[:, None] < seqlen_q) & (offs_d[None, :] < headdim), other=0.0
+                    )
+            # loop over k, v and update accumulator
+            end_n = seqlen_k if not IS_CAUSAL else tl.minimum((start_m + 1) * BLOCK_M, seqlen_k)
+            for start_n in range(0, end_n, BLOCK_N):
+                start_n = tl.multiple_of(start_n, BLOCK_N)
+      hash: sha256:455611f5fe173b5a60c19fe47254c528a9a4ee295873705ab380ceffcfab90ed
+    note: Q 只加载一次并常驻片上，随后按 BLOCK_N 遍历 K/V 块；没有物化整张 N×N 分数矩阵。
+    source: import
+    review: confirmed
+    muted: false
+    created_at: ""
+    updated_at: ""
+  - id: lnk_02_flashattntritonpy_843
+    region_id: reg_io_aware
+    role: implements
+    theory:
+      path: papers/flash-attention.pdf
+      heading: []
+      quote:
+        text: "aware—accounting for reads and writes between levels of GPU "
+        prefix: rgue that a missing principle is making attention algorithms IO-
+        suffix: memory. We propose FlashAttention,an IO-aware exact attention al
+        ordinal: 1
+        hash: sha256:064efa1196fa306634c8eada77876dea335d30f24c9f47d5582ccbe090a9b1aa
+    code:
+      path: code/flash_attn/flash_attn_triton.py
+      symbol: _flash_attn_forward
+      language: python
+      start: 843
+      end: 852
+      start_column: null
+      end_column: null
+      snippet: |2-
+            seqlen_q_rounded = math.ceil(seqlen_q / 128) * 128
+            lse = torch.empty((batch, nheads, seqlen_q_rounded), device=q.device, dtype=torch.float32)
+            tmp = torch.empty((batch, nheads, seqlen_q_rounded), device=q.device, dtype=torch.float32)
+            o = torch.empty_like(q)
+
+            BLOCK_HEADDIM = max(triton.next_power_of_2(d), 16)
+            BLOCK = 128
+            num_warps = 4 if d <= 64 else 8
+            grid = lambda META: (triton.cdiv(seqlen_q, META["BLOCK_M"]), batch * nheads)
+            _fwd_kernel[grid](
+      hash: sha256:75c3d56f6cdee001030507792809b57b2158f8575ea0aa95443cb1b05f6c1959
+    note: 只分配 LSE、TMP 与输出 O（O(N) 量级），BLOCK=128；grid 把 Q 分块与 batch×heads 映射到并行内核。
+    source: import
+    review: confirmed
+    muted: false
+    created_at: ""
+    updated_at: ""
+  - id: lnk_03_flashattninterfacepy_98
+    region_id: reg_io_aware
+    role: implements
+    theory:
+      path: papers/flash-attention.pdf
+      heading: []
+      quote:
+        text: "aware—accounting for reads and writes between levels of GPU "
+        prefix: rgue that a missing principle is making attention algorithms IO-
+        suffix: memory. We propose FlashAttention,an IO-aware exact attention al
+        ordinal: 1
+        hash: sha256:064efa1196fa306634c8eada77876dea335d30f24c9f47d5582ccbe090a9b1aa
+    code:
+      path: code/flash_attn/flash_attn_interface.py
+      symbol: _flash_attn_forward
+      language: python
+      start: 98
+      end: 114
+      start_column: null
+      end_column: null
+      snippet: |2-
+            q, k, v = [maybe_contiguous(x) for x in (q, k, v)]
+            out, softmax_lse, S_dmask, rng_state = flash_attn_gpu.fwd(
+                q,
+                k,
+                v,
+                None,
+                alibi_slopes,
+                dropout_p,
+                softmax_scale,
+                causal,
+                window_size_left,
+                window_size_right,
+                softcap,
+                return_softmax,
+                None,  # unused generator slot, kept for backwards-compat arg positioning
+            )
+            return out, softmax_lse, S_dmask, rng_state
+      hash: sha256:63633c345ae0089d68a94a0edb66f28987d34b971a5805772e4976a103d5f788
+    note: 生产接口直接用单次编译内核调用 flash_attn_gpu.fwd，返回 out、softmax_lse、可选 S_dmask 与 RNG。
+    source: import
+    review: confirmed
+    muted: false
+    created_at: ""
+    updated_at: ""
+  - id: lnk_04_flashattntritonpy_1025
+    region_id: reg_hbm_bottleneck
+    role: implements
+    theory:
+      path: papers/flash-attention.pdf
+      heading: []
+      quote:
+        text: "Standard attention implementations materialize the matrices "
+        prefix: "2 R𝑁 \x02𝑁 \u0096 O = PV 2 R𝑁 \x02𝑑 \u0096where softmax is applied row-wise."
+        suffix: "S and P to HBM, which takes 𝑂 ¹𝑁2º memory.Often 𝑁 \x1d 𝑑 (e.g.,"
+        ordinal: 1
+        hash: sha256:74ece7c5f4b6c3621526fd357a57bb368858dd77a14b6ae90cffc85176d46f5f
+    code:
+      path: code/flash_attn/flash_attn_triton.py
+      symbol: FlashAttnQKVPackedFunc
+      language: python
+      start: 1025
+      end: 1039
+      start_column: null
+      end_column: null
+      snippet: |2-
+                o, lse, ctx.softmax_scale = _flash_attn_forward(
+                    qkv[:, :, 0],
+                    qkv[:, :, 1],
+                    qkv[:, :, 2],
+                    bias=bias,
+                    causal=causal,
+                    softmax_scale=softmax_scale,
+                )
+                ctx.save_for_backward(qkv, o, lse, bias)
+                ctx.causal = causal
+                return o
+
+            @staticmethod
+            def backward(ctx, do):
+                qkv, o, lse, bias = ctx.saved_tensors
+      hash: sha256:4f560affac0fff46b0ca02481a0c6affd2140468bdda3e019729a4bc1b55fee6
+    note: autograd 前向只缓存 qkv、输出 o、lse 与 bias；反向不读取也不保存 N×N 的 S/P，而用这些 O(N) 状态重算。
+    source: import
+    review: confirmed
+    muted: false
+    created_at: ""
+    updated_at: ""
+  - id: lnk_05_flashattninterfacepy_855
+    region_id: reg_hbm_bottleneck
+    role: implements
+    theory:
+      path: papers/flash-attention.pdf
+      heading: []
+      quote:
+        text: "Standard attention implementations materialize the matrices "
+        prefix: "2 R𝑁 \x02𝑁 \u0096 O = PV 2 R𝑁 \x02𝑑 \u0096where softmax is applied row-wise."
+        suffix: "S and P to HBM, which takes 𝑂 ¹𝑁2º memory.Often 𝑁 \x1d 𝑑 (e.g.,"
+        ordinal: 1
+        hash: sha256:74ece7c5f4b6c3621526fd357a57bb368858dd77a14b6ae90cffc85176d46f5f
+    code:
+      path: code/flash_attn/flash_attn_interface.py
+      symbol: FlashAttnFunc
+      language: python
+      start: 855
+      end: 878
+      start_column: null
+      end_column: null
+      snippet: |2-
+                out_padded, softmax_lse, S_dmask, rng_state = _wrapped_flash_attn_forward(
+                    q,
+                    k,
+                    v,
+                    dropout_p,
+                    softmax_scale,
+                    causal=causal,
+                    window_size_left=window_size[0],
+                    window_size_right=window_size[1],
+                    softcap=softcap,
+                    alibi_slopes=alibi_slopes,
+                    return_softmax=return_softmax and dropout_p > 0,
+                )
+                if is_grad:
+                    ctx.save_for_backward(q, k, v, out_padded, softmax_lse, rng_state)
+                    ctx.dropout_p = dropout_p
+                    ctx.softmax_scale = softmax_scale
+                    ctx.causal = causal
+                    ctx.window_size = window_size
+                    ctx.softcap = softcap
+                    ctx.alibi_slopes = alibi_slopes
+                    ctx.deterministic = deterministic
+                out = out_padded[..., :head_size_og]
+                return out if not return_softmax else (out, softmax_lse, S_dmask)
+      hash: sha256:4935d042f2132b1af91e36a844ab285061ad42b5073ed89efd3107eaeed34bfd
+    note: 前向返回 out 与 softmax_lse；需要梯度时仅保存 q,k,v,out_padded,softmax_lse,rng_state，S_dmask 只是测试开关下的可选项。
+    source: import
+    review: confirmed
+    muted: false
+    created_at: ""
+    updated_at: ""
+  - id: lnk_06_mainloopfwdsm90tmagmmawshpp_63
+    region_id: reg_tiling_blocks
+    role: reference
+    theory:
+      path: papers/flash-attention.pdf
+      heading: []
+      quote:
+        text: "We apply two established techniques (tiling, recomputation) "
+        prefix: s to reduce the amount of HBM accesses (to sub-quadratic in 𝑁).
+        suffix: "to overcome the technical challenge ofcomputing exact attention "
+        ordinal: 1
+        hash: sha256:0d7ed6c82b835b0488fa17498d6842f042c655f563a16e5537ac3b7401d1df2c
+    code:
+      path: code/hopper/mainloop_fwd_sm90_tma_gmma_ws.hpp
+      symbol: null
+      language: cpp
+      start: 63
+      end: 73
+      start_column: null
+      end_column: null
+      snippet: |2-
+            static_assert(ArchTag::kMinComputeCapability >= 90);
+
+            static constexpr cute::GMMA::Major MmaMajorV = !Is_FP8 && !V_colmajor ? GMMA::Major::MN : GMMA::Major::K;
+            static constexpr cute::GMMA::Major TmaMajorV = !V_colmajor ? GMMA::Major::MN : GMMA::Major::K;
+
+            static constexpr int kBlockM = get<0>(TileShape_MNK{});
+            static constexpr int kBlockN = get<1>(TileShape_MNK{});
+            static constexpr int kHeadDim = get<2>(TileShape_MNK{});
+
+            using SeqlenInfo_t = flash::SeqlenInfoQKNewK<Varlen, AppendKV>;
+            using BlockMN_t = flash::BlockMN<SeqlenInfo_t, kBlockM, kBlockN, Is_causal, Is_local, PackGQA, Split>;
+      hash: sha256:270baafb268c136133eb96a0f440f349a1e5f10511026ddff16ad1fc46fc656e
+    note: Hopper 主循环以 TileShape_MNK 的 (kBlockM, kBlockN, kHeadDim) 显式分块，并据此选择 TMA/GMMA 布局与 BlockMN。
+    source: import
+    review: confirmed
+    muted: false
+    created_at: ""
+    updated_at: ""
+  - id: lnk_07_flashattntritonpy_159
+    region_id: reg_tiling_blocks
+    role: implements
+    theory:
+      path: papers/flash-attention.pdf
+      heading: []
+      quote:
+        text: "We apply two established techniques (tiling, recomputation) "
+        prefix: s to reduce the amount of HBM accesses (to sub-quadratic in 𝑁).
+        suffix: "to overcome the technical challenge ofcomputing exact attention "
+        ordinal: 1
+        hash: sha256:0d7ed6c82b835b0488fa17498d6842f042c655f563a16e5537ac3b7401d1df2c
+    code:
+      path: code/flash_attn/flash_attn_triton.py
+      symbol: _fwd_kernel
+      language: python
+      start: 159
+      end: 162
+      start_column: null
+      end_column: null
+      snippet: |2-
+            # loop over k, v and update accumulator
+            end_n = seqlen_k if not IS_CAUSAL else tl.minimum((start_m + 1) * BLOCK_M, seqlen_k)
+            for start_n in range(0, end_n, BLOCK_N):
+                start_n = tl.multiple_of(start_n, BLOCK_N)
+      hash: sha256:d10a73809100c43d4d122a5edc0b3c93476c30fb1889be10f8195821ff469cdc
+    note: K/V 按 BLOCK_N 分块循环；因果时 end_n 只遍历到当前 Q 块对应范围，控制 HBM 读取量。
+    source: import
+    review: confirmed
+    muted: false
+    created_at: ""
+    updated_at: ""
+  - id: lnk_08_flashattntritonpy_211
+    region_id: reg_online_softmax
+    role: implements
+    theory:
+      path: papers/flash-attention.pdf
+      heading: []
+      quote:
+        text: "Therefore if we keep track of some extra statistics (𝑚¹𝑥º\u0096"
+        prefix: " 𝑒𝑚¹ 𝑥 ¹2º º\0𝑚¹ 𝑥º ℓ¹𝑥 ¹2º º\u0096 softmax¹𝑥º = 𝑓 ¹𝑥ºℓ¹𝑥º \u0095"
+        suffix: " ℓ¹𝑥º), we can compute softmax one block at a time.2We thus spl"
+        ordinal: 1
+        hash: sha256:77676ee12718a15d45e10d122952cdf760783a3e2809b1326645807d640cb3b9
+    code:
+      path: code/flash_attn/flash_attn_triton.py
+      symbol: _fwd_kernel
+      language: python
+      start: 211
+      end: 226
+      start_column: null
+      end_column: null
+      snippet: |2-
+                    qk = qk * softmax_scale + bias
+                    m_ij = tl.maximum(tl.max(qk, 1), lse_i)
+                    p = tl.exp(qk - m_ij[:, None])
+                else:
+                    m_ij = tl.maximum(tl.max(qk, 1) * softmax_scale, lse_i)
+                    p = tl.exp(qk * softmax_scale - m_ij[:, None])
+                l_ij = tl.sum(p, 1)
+
+                # scale acc_o
+                acc_o_scale = tl.exp(m_i - m_ij)
+
+                # # -- update output accumulator --
+                # BUG: have to store and immediately load
+                tl.store(t_ptrs, acc_o_scale)
+                acc_o_scale = tl.load(t_ptrs)
+                acc_o = acc_o * acc_o_scale[:, None]
+      hash: sha256:1378139979d1c0a3843a165310ce49c2a8fe803d71d3b8b1eede69541d66767c
+    note: 当前 K/V 块算 qk、m_ij 与未归一化 p、l_ij，并按 exp(m_i−m_ij) 重缩放已累计的 acc_o。
+    source: import
+    review: confirmed
+    muted: false
+    created_at: ""
+    updated_at: ""
+  - id: lnk_09_flashattntritonpy_246
+    region_id: reg_online_softmax
+    role: implements
+    theory:
+      path: papers/flash-attention.pdf
+      heading: []
+      quote:
+        text: "Therefore if we keep track of some extra statistics (𝑚¹𝑥º\u0096"
+        prefix: " 𝑒𝑚¹ 𝑥 ¹2º º\0𝑚¹ 𝑥º ℓ¹𝑥 ¹2º º\u0096 softmax¹𝑥º = 𝑓 ¹𝑥ºℓ¹𝑥º \u0095"
+        suffix: " ℓ¹𝑥º), we can compute softmax one block at a time.2We thus spl"
+        ordinal: 1
+        hash: sha256:77676ee12718a15d45e10d122952cdf760783a3e2809b1326645807d640cb3b9
+    code:
+      path: code/flash_attn/flash_attn_triton.py
+      symbol: _fwd_kernel
+      language: python
+      start: 246
+      end: 264
+      start_column: null
+      end_column: null
+      snippet: |2-
+                p = p.to(v.dtype)
+                acc_o += tl.dot(p, v)
+
+                # -- update statistics
+                m_i = m_ij
+                l_i_new = tl.exp(lse_i - m_ij) + l_ij
+                lse_i = m_ij + tl.log(l_i_new)
+
+            o_scale = tl.exp(m_i - lse_i)
+            # BUG: have to store and immediately load
+            tl.store(t_ptrs, o_scale)
+            o_scale = tl.load(t_ptrs)
+            acc_o = acc_o * o_scale[:, None]
+            # rematerialize offsets to save registers
+            start_m = tl.program_id(0)
+            offs_m = start_m * BLOCK_M + tl.arange(0, BLOCK_M)
+            # write back l and m
+            lse_ptrs = Lse + off_hb * seqlen_q_rounded + offs_m
+            tl.store(lse_ptrs, lse_i)
+      hash: sha256:af7837f8f8f267f5902bbf10f7a7ebe0ab1afaf816ed99b56871082a53af6422
+    note: p·V 累加到 acc_o 后合并 m_i 与 l_i_new（把旧 LSE 和当前块贡献合并）；循环结束用 o_scale 归一化并写回 LSE。
+    source: import
+    review: confirmed
+    muted: false
+    created_at: ""
+    updated_at: ""
+  - id: lnk_10_softmaxh_136
+    region_id: reg_online_softmax
+    role: implements
+    theory:
+      path: papers/flash-attention.pdf
+      heading: []
+      quote:
+        text: "Therefore if we keep track of some extra statistics (𝑚¹𝑥º\u0096"
+        prefix: " 𝑒𝑚¹ 𝑥 ¹2º º\0𝑚¹ 𝑥º ℓ¹𝑥 ¹2º º\u0096 softmax¹𝑥º = 𝑓 ¹𝑥ºℓ¹𝑥º \u0095"
+        suffix: " ℓ¹𝑥º), we can compute softmax one block at a time.2We thus spl"
+        ordinal: 1
+        hash: sha256:77676ee12718a15d45e10d122952cdf760783a3e2809b1326645807d640cb3b9
+    code:
+      path: code/csrc/flash_attn/src/softmax.h
+      symbol: Softmax::softmax_rescale_o
+      language: cpp
+      start: 136
+      end: 167
+      start_column: null
+      end_column: null
+      snippet: |2-
+            template<bool Is_first, bool Check_inf=false, typename Tensor0, typename Tensor1>
+            __forceinline__ __device__ void softmax_rescale_o(Tensor0 &acc_s, Tensor1 &acc_o, float softmax_scale_log2) {
+                // Reshape acc_s from (MMA=4, MMA_M, MMA_N) to (nrow=(2, MMA_M), ncol=(2, MMA_N))
+                Tensor scores = make_tensor(acc_s.data(), FLASH_NAMESPACE::convert_layout_acc_rowcol(acc_s.layout()));
+                static_assert(decltype(size<0>(scores))::value == kNRows);
+                if (Is_first) {
+                    FLASH_NAMESPACE::template reduce_max</*zero_init=*/true>(scores, row_max);
+                    FLASH_NAMESPACE::scale_apply_exp2(scores, row_max, softmax_scale_log2);
+                    FLASH_NAMESPACE::reduce_sum</*zero_init=*/true>(scores, row_sum);
+                } else {
+                    Tensor scores_max_prev = make_fragment_like(row_max);
+                    cute::copy(row_max, scores_max_prev);
+                    FLASH_NAMESPACE::template reduce_max</*zero_init=*/false>(scores, row_max);
+                    // Reshape acc_o from (MMA=4, MMA_M, MMA_K) to (nrow=(2, MMA_M), ncol=(2, MMA_K))
+                    Tensor acc_o_rowcol = make_tensor(acc_o.data(), FLASH_NAMESPACE::convert_layout_acc_rowcol(acc_o.layout()));
+                    static_assert(decltype(size<0>(acc_o_rowcol))::value == kNRows);
+                    #pragma unroll
+                    for (int mi = 0; mi < size(row_max); ++mi) {
+                        float scores_max_cur = !Check_inf
+                            ? row_max(mi)
+                            : (row_max(mi) == -INFINITY ? 0.0f : row_max(mi));
+                        float scores_scale = exp2f((scores_max_prev(mi) - scores_max_cur) * softmax_scale_log2);
+                        row_sum(mi) *= scores_scale;
+                        #pragma unroll
+                        for (int ni = 0; ni < size<1>(acc_o_rowcol); ++ni) { acc_o_rowcol(mi, ni) *= scores_scale; }
+                    }
+                    FLASH_NAMESPACE::scale_apply_exp2(scores, row_max, softmax_scale_log2);
+                    // We don't do the reduce across threads here since we don't need to use the row_sum.
+                    // We do that reduce at the end when we need to normalize the softmax.
+                    FLASH_NAMESPACE::reduce_sum</*zero_init=*/false>(scores, row_sum);
+                }
+            };
+      hash: sha256:5a5a693b64a5d8318e62e18db5d69991308f6c8cb675f3288b52247e66a0520d
+    note: CUDA 内核的在线 softmax：非首块先保存旧 row_max，更新当前最大值后用 exp2 缩放因子同时缩放 row_sum 与 acc_o，再计算当前块 exp 与和。
+    source: import
+    review: confirmed
+    muted: false
+    created_at: ""
+    updated_at: ""
+  - id: lnk_11_flashattntritonpy_305
+    region_id: reg_recomputation
+    role: implements
+    theory:
+      path: papers/flash-attention.pdf
+      heading: []
+      quote:
+        text: Recomputation. One of our goals is to not store 𝑂 ¹𝑁2º int
+        prefix: rithm 1 line 10), and combine the results (Algorithm 1 line 12).
+        suffix: ermediate values for the backward pass. Thebackward pass typical
+        ordinal: 1
+        hash: sha256:3a64a2e119f79dde1b23a1ab71b38af10f119ee00045785c26cfc187e0fd96f5
+    code:
+      path: code/flash_attn/flash_attn_triton.py
+      symbol: _bwd_preprocess_do_o_dot
+      language: python
+      start: 305
+      end: 330
+      start_column: null
+      end_column: null
+      snippet: |2
+            start_m = tl.program_id(0)
+            off_hb = tl.program_id(1)
+            off_b = off_hb // nheads
+            off_h = off_hb % nheads
+            # initialize offsets
+            offs_m = start_m * BLOCK_M + tl.arange(0, BLOCK_M)
+            offs_d = tl.arange(0, BLOCK_HEADDIM)
+            # load
+            o = tl.load(
+                Out + off_b * stride_ob + off_h * stride_oh + offs_m[:, None] * stride_om + offs_d[None, :],
+                mask=(offs_m[:, None] < seqlen_q) & (offs_d[None, :] < headdim),
+                other=0.0,
+            ).to(tl.float32)
+            do = tl.load(
+                DO
+                + off_b * stride_dob
+                + off_h * stride_doh
+                + offs_m[:, None] * stride_dom
+                + offs_d[None, :],
+                mask=(offs_m[:, None] < seqlen_q) & (offs_d[None, :] < headdim),
+                other=0.0,
+            ).to(tl.float32)
+            delta = tl.sum(o * do, axis=1)
+            # write-back
+            tl.store(Delta + off_hb * seqlen_q_rounded + offs_m, delta)
+      hash: sha256:61625b71c1ab0a6a095624577754e1d7f17c66c30d05665a849621e8047bedbf
+    note: 反向预处理用前向保存的 O 与上游 dO 算出每行 delta=Σ O⊙dO 并写入 O(N) 缓冲，无需读取 N×N 中间矩阵。
+    source: import
+    review: confirmed
+    muted: false
+    created_at: ""
+    updated_at: ""
+  - id: lnk_12_flashattninterfacepy_880
+    region_id: reg_recomputation
+    role: implements
+    theory:
+      path: papers/flash-attention.pdf
+      heading: []
+      quote:
+        text: Recomputation. One of our goals is to not store 𝑂 ¹𝑁2º int
+        prefix: rithm 1 line 10), and combine the results (Algorithm 1 line 12).
+        suffix: ermediate values for the backward pass. Thebackward pass typical
+        ordinal: 1
+        hash: sha256:3a64a2e119f79dde1b23a1ab71b38af10f119ee00045785c26cfc187e0fd96f5
+    code:
+      path: code/flash_attn/flash_attn_interface.py
+      symbol: FlashAttnFunc
+      language: python
+      start: 880
+      end: 907
+      start_column: null
+      end_column: null
+      snippet: |2-
+            @staticmethod
+            def backward(ctx, dout, *args):
+                q, k, v, out, softmax_lse, rng_state = ctx.saved_tensors
+                dq, dk, dv = torch.empty_like(q), torch.empty_like(k), torch.empty_like(v)
+                head_size_og = dout.size(3)
+                dout_padded = dout
+                if head_size_og % 8 != 0:
+                    dout_padded = torch.nn.functional.pad(dout, [0, 8 - head_size_og % 8])
+                _wrapped_flash_attn_backward(
+                    dout_padded,
+                    q,
+                    k,
+                    v,
+                    out,
+                    softmax_lse,
+                    dq,
+                    dk,
+                    dv,
+                    ctx.dropout_p,
+                    ctx.softmax_scale,
+                    ctx.causal,
+                    ctx.window_size[0],
+                    ctx.window_size[1],
+                    ctx.softcap,
+                    ctx.alibi_slopes,
+                    ctx.deterministic,
+                    rng_state=rng_state,
+                )
+      hash: sha256:35b52f7ce4a9e70388c2959a1f323c06ecbbc53beddf007edae90e4eec1187d1
+    note: 反向从 ctx 恢复 q,k,v,out,softmax_lse,rng_state，为 dQ/dK/dV 分配缓冲并调用编译内核 bwd；没有保存注意力概率矩阵。
+    source: import
+    review: confirmed
+    muted: false
+    created_at: ""
+    updated_at: ""
+  - id: lnk_13_flashattntritonpy_480
+    region_id: reg_checkpoint_stats
+    role: implements
+    theory:
+      path: papers/flash-attention.pdf
+      heading: []
+      quote:
+        text: However, by storing the output O and the softmax normalizati
+        prefix: "S\u0096 P 2 R𝑁 \x02𝑁 to compute the gradients with respect to Q\u0096 K\u0096 V."
+        suffix: "on statistics ¹𝑚\u0096 ℓº, we can recompute theattention matrix S an"
+        ordinal: 1
+        hash: sha256:bd414bb9708b3896aad03cd1f72a94910af2ce5db70b6ef59b2ee24d0b0e2832
+    code:
+      path: code/flash_attn/flash_attn_triton.py
+      symbol: _bwd_kernel_one_col_block
+      language: python
+      start: 480
+      end: 512
+      start_column: null
+      end_column: null
+      snippet: |2-
+                qk = tl.dot(q, k, trans_b=True)
+                # Trying to combine the two masks seem to make the result wrong
+                if not EVEN_N:  # Need to mask out otherwise the softmax is wrong
+                    qk = tl.where(offs_n[None, :] < seqlen_k, qk, float("-inf"))
+                if IS_CAUSAL:
+                    qk = tl.where(offs_m_curr[:, None] >= (offs_n[None, :]), qk, float("-inf"))
+                if BIAS_TYPE != "none":
+                    tl.debug_barrier()  # Race condition otherwise
+                    if BIAS_TYPE == "vector":
+                        if EVEN_N:
+                            bias = tl.load(b_ptrs).to(tl.float32)
+                        else:
+                            bias = tl.load(b_ptrs, mask=offs_n < seqlen_k, other=0.0).to(tl.float32)
+                        bias = bias[None, :]
+                    elif BIAS_TYPE == "matrix":
+                        if EVEN_M & EVEN_N:
+                            bias = tl.load(b_ptrs).to(tl.float32)
+                        else:
+                            bias = tl.load(
+                                b_ptrs,
+                                mask=(offs_m_curr[:, None] < seqlen_q) & (offs_n[None, :] < seqlen_k),
+                                other=0.0,
+                            ).to(tl.float32)
+                    qk = qk * softmax_scale + bias
+                # There seems to be a race condition when headdim=48/96, and dq, dk, dv are wrong.
+                # Also wrong for headdim=64.
+                if not (EVEN_M & EVEN_HEADDIM):
+                    tl.debug_barrier()
+                lse_i = tl.load(LSE + offs_m_curr)
+                if BIAS_TYPE == "none":
+                    p = tl.exp(qk * softmax_scale - lse_i[:, None])
+                else:
+                    p = tl.exp(qk - lse_i[:, None])
+      hash: sha256:454e19976ae3d4626602028dfa80f0c97dd073ba504d01afda537810e38812b6
+    note: 反向列块内重算 qk=QKᵀ，并按行读取前向保存的 LSE：直接用 p=exp(qk·scale−lse_i) 恢复 P，不保存也不载入 N×N 的 S/P。
+    source: import
+    review: confirmed
+    muted: false
+    created_at: ""
+    updated_at: ""
+  - id: lnk_14_softmaxh_169
+    region_id: reg_checkpoint_stats
+    role: reference
+    theory:
+      path: papers/flash-attention.pdf
+      heading: []
+      quote:
+        text: However, by storing the output O and the softmax normalizati
+        prefix: "S\u0096 P 2 R𝑁 \x02𝑁 to compute the gradients with respect to Q\u0096 K\u0096 V."
+        suffix: "on statistics ¹𝑚\u0096 ℓº, we can recompute theattention matrix S an"
+        ordinal: 1
+        hash: sha256:bd414bb9708b3896aad03cd1f72a94910af2ce5db70b6ef59b2ee24d0b0e2832
+    code:
+      path: code/csrc/flash_attn/src/softmax.h
+      symbol: Softmax::normalize_softmax_lse
+      language: cpp
+      start: 169
+      end: 186
+      start_column: null
+      end_column: null
+      snippet: |2-
+            template<bool Is_dropout=false, bool Split=false, typename Tensor0>
+            __forceinline__ __device__ TensorT normalize_softmax_lse(Tensor0 &acc_o, float softmax_scale, float rp_dropout=1.0) {
+                SumOp<float> sum_op;
+                quad_allreduce_(row_sum, row_sum, sum_op);
+                TensorT lse = make_fragment_like(row_sum);
+                Tensor acc_o_rowcol = make_tensor(acc_o.data(), FLASH_NAMESPACE::convert_layout_acc_rowcol(acc_o.layout()));
+                static_assert(decltype(size<0>(acc_o_rowcol))::value == kNRows);
+                #pragma unroll
+                for (int mi = 0; mi < size<0>(acc_o_rowcol); ++mi) {
+                    float sum = row_sum(mi);
+                    float inv_sum = (sum == 0.f || sum != sum) ? 1.f : 1.f / sum;
+                    lse(mi) = (sum == 0.f || sum != sum) ? (Split ? -INFINITY : INFINITY) : row_max(mi) * softmax_scale + __logf(sum);
+                    float scale = !Is_dropout ? inv_sum : inv_sum * rp_dropout;
+                    #pragma unroll
+                    for (int ni = 0; ni < size<1>(acc_o_rowcol); ++ni) { acc_o_rowcol(mi, ni) *= scale; }
+                }
+                return lse;
+            };
+      hash: sha256:3c67f89ef3961cf407311ee8c19c36e966a4448cb613c990dac3f388809f89cf
+    note: 前向归一化阶段计算 lse = row_max·scale + log(row_sum) 并缩放 acc_o；这个 O(N) 的 LSE 正是反向重算 P 所需的统计量。
+    source: import
+    review: confirmed
+    muted: false
+    created_at: ""
+    updated_at: ""
+  - id: lnk_15_flashfwdkernelh_350
+    region_id: reg_kernel_fusion
+    role: implements
+    theory:
+      path: papers/flash-attention.pdf
+      heading: []
+      quote:
+        text: "Implementation details: Kernel fusion. Tiling enables us to "
+        prefix: s (Fig. 2). The full backward pass description is in Appendix B.
+        suffix: implement our algorithm in oneCUDA kernel, loading input from HB
+        ordinal: 1
+        hash: sha256:ee155e4bb3e4316d22ed9d15490628c413e770a392a9b5c24b631656d04c77dc
+    code:
+      path: code/csrc/flash_attn/src/flash_fwd_kernel.h
+      symbol: flash::flash_fwd_kernel
+      language: cpp
+      start: 350
+      end: 377
+      start_column: null
+      end_column: null
+      snippet: |2-
+                // TODO: when we have key_padding_mask we'll need to Check_inf
+                masking_step == 0
+                    ? softmax.template softmax_rescale_o</*Is_first=*/true,  /*Check_inf=*/Is_causal || Is_local>(acc_s, acc_o, params.scale_softmax_log2)
+                    : softmax.template softmax_rescale_o</*Is_first=*/false, /*Check_inf=*/Is_causal || Is_local>(acc_s, acc_o, params.scale_softmax_log2);
+
+                // Convert acc_s from fp32 to fp16/bf16
+                Tensor rP = FLASH_NAMESPACE::convert_type<Element>(acc_s);
+                int block_row_idx = m_block * (kBlockM / 16) + tidx / 32;
+                int block_col_idx = n_block * (kBlockN / 32);
+                if (Return_softmax) {
+                    Tensor rP_drop = make_fragment_like(rP);
+                    cute::copy(rP, rP_drop);
+                    dropout.template apply_dropout</*encode_dropout_in_sign_bit=*/true>(
+                        rP_drop, block_row_idx, block_col_idx, kNWarps
+                    );
+                    cute::copy(rP_drop, tSgS);
+                    tSgS.data() = tSgS.data() + (-kBlockN);
+                }
+                if (Is_dropout) {
+                    dropout.apply_dropout(rP, block_row_idx, block_col_idx, kNWarps);
+                }
+
+                // Reshape rP from (MMA=4, MMA_M, MMA_N) to ((4, 2), MMA_M, MMA_N / 2)
+                // if using m16n8k16 or (4, MMA_M, MMA_N) if using m16n8k8.
+                Tensor tOrP = make_tensor(rP.data(), FLASH_NAMESPACE::convert_layout_acc_Aregs<typename Kernel_traits::TiledMma>(rP.layout()));
+                // if (cute::thread0()) { print(tOrP); }
+                FLASH_NAMESPACE::gemm_rs(acc_o, tOrP, tOrVt, tOsVt, tiled_mma, smem_tiled_copy_V, smem_thr_copy_V);
+                // if (cute::thread0()) { print(scores); }
+      hash: sha256:6da2321597766292e279d328ab09f5bc80207aa826057757e9df30e8744954d4
+    note: 同一个前向 CUDA 内核的 n_block 循环内，QKᵀ 结果直接做在线 softmax 与可选 dropout，再与 V 做 GEMM 累加到 acc_o；S/P 全程留在片上，不写回 HBM。
+    source: import
+    review: confirmed
+    muted: false
+    created_at: ""
+    updated_at: ""
+  - id: lnk_16_flashattninterfacepy_1208
+    region_id: reg_theorem_exact
+    role: implements
+    theory:
+      path: papers/flash-attention.pdf
+      heading: []
+      quote:
+        text: Theorem 1. Algorithm 1 returns O = softmax¹QK>ºV with 𝑂 ¹𝑁
+        prefix: rectness, runtime, and memory requirement (proof in Appendix C).
+        suffix: "2 𝑑º FLOPs and requires 𝑂 ¹𝑁º additionalmemory beyond inputs "
+        ordinal: 1
+        hash: sha256:2025c99ec4113e7594c2c96657b1b07e61675e5f5cceb2a42378885a88dc85ab
+    code:
+      path: code/flash_attn/flash_attn_interface.py
+      symbol: flash_attn_func
+      language: python
+      start: 1208
+      end: 1216
+      start_column: null
+      end_column: null
+      snippet: |2-
+            Return:
+                out: (batch_size, seqlen, nheads, headdim).
+                softmax_lse [optional, if return_attn_probs=True]: (batch_size, nheads, seqlen). The
+                    logsumexp of each row of the matrix QK^T * scaling (e.g., log of the softmax
+                    normalization factor).
+                S_dmask [optional, if return_attn_probs=True]: (batch_size, nheads, seqlen, seqlen).
+                    The output of softmax (possibly with different scaling). It also encodes the dropout
+                    pattern (negative means that location was dropped, nonnegative means it was kept).
+            """
+      hash: sha256:c5f70bfffef68a04965b75ac5f0b6df13a711897ed969731819e6c5779badab5
+    note: 公开接口返回 out (batch, seqlen, nheads, headdim) 与可选的 softmax_lse (batch, nheads, seqlen)；每行 LSE 是 O(N) 额外状态，S_dmask 只在测试时可选返回。
+    source: import
+    review: confirmed
+    muted: false
+    created_at: ""
+    updated_at: ""
+  - id: lnk_17_flashh_47
+    region_id: reg_theorem_exact
+    role: reference
+    theory:
+      path: papers/flash-attention.pdf
+      heading: []
+      quote:
+        text: Theorem 1. Algorithm 1 returns O = softmax¹QK>ºV with 𝑂 ¹𝑁
+        prefix: rectness, runtime, and memory requirement (proof in Appendix C).
+        suffix: "2 𝑑º FLOPs and requires 𝑂 ¹𝑁º additionalmemory beyond inputs "
+        ordinal: 1
+        hash: sha256:2025c99ec4113e7594c2c96657b1b07e61675e5f5cceb2a42378885a88dc85ab
+    code:
+      path: code/csrc/flash_attn/src/flash.h
+      symbol: Flash_fwd_params
+      language: cpp
+      start: 47
+      end: 70
+      start_column: null
+      end_column: null
+      snippet: |-
+        struct Flash_fwd_params : public Qkv_params {
+
+            // The O matrix (output).
+            void * __restrict__ o_ptr;
+            void * __restrict__ oaccum_ptr;
+
+            // The stride between rows of O.
+            index_t o_batch_stride;
+            index_t o_row_stride;
+            index_t o_head_stride;
+
+            // The pointer to the P matrix.
+            void * __restrict__ p_ptr;
+
+            // The pointer to the softmax sum.
+            void * __restrict__ softmax_lse_ptr;
+            void * __restrict__ softmax_lseaccum_ptr;
+
+            // The dimensions.
+            int b, seqlen_q, seqlen_k, seqlen_knew, d, seqlen_q_rounded, seqlen_k_rounded, d_rounded, rotary_dim, total_q;
+
+            // The scaling factors for the kernel.
+            float scale_softmax;
+            float scale_softmax_log2;
+      hash: sha256:3fd30e3028ea27af9b5849a044b95d0b6d87d1c4c8754e62edac37b37169c906
+    note: 前向内核参数结构列出输出 O、softmax LSE 指针与 softmax 缩放因子；LSE 是除输入输出外新增的主要 O(N) 内存。
+    source: import
+    review: confirmed
+    muted: false
+    created_at: ""
+    updated_at: ""
+  - id: lnk_18_flashattninterfacepy_31
+    region_id: reg_theorem_io
+    role: implements
+    theory:
+      path: papers/flash-attention.pdf
+      heading: []
+      quote:
+        text: Theorem 2. Let 𝑁 be the sequence length, 𝑑 be the head dim
+        prefix: e on HBM accesses over all SRAM sizes. Proofs are in Appendix C.
+        suffix: "ension, and 𝑀 be size of SRAM with 𝑑 \x14 𝑀 \x14 𝑁 𝑑.Standard att"
+        ordinal: 1
+        hash: sha256:913d22620dcf841baa08bd1ef7521abbf959720bc5fd83c073753bd4786c3a57
+    code:
+      path: code/flash_attn/flash_attn_interface.py
+      symbol: _get_block_size_n
+      language: python
+      start: 31
+      end: 55
+      start_column: null
+      end_column: null
+      snippet: |
+        def _get_block_size_n(device, head_dim, is_dropout, is_causal):
+            # This should match the block sizes in the CUDA kernel
+            assert head_dim <= 256
+            major, minor = torch.cuda.get_device_capability(device)
+            is_sm8x = major == 8 and minor > 0  # Only include sm86 and sm89, exclude sm80 (A100)
+            is_sm80 = major == 8 and minor == 0
+            is_sm90 = major == 9 and minor == 0
+            if head_dim <= 32:
+                return 128
+            if head_dim <= 64:
+                return 128 if not is_dropout else 64
+            elif head_dim <= 96:
+                return 64
+            elif head_dim <= 128:
+                if is_sm8x:
+                    return 64 if (not is_dropout and is_causal) else 32
+                else:
+                    return 64 if not is_dropout else 32
+            elif head_dim <= 192:
+                return 64
+            elif head_dim <= 224:
+                return 64
+            elif head_dim <= 256:
+                return 64
+      hash: sha256:15ad7e4c7c31e2442ebd4e8801c8057fa80c3dbe60bfb71bc79baead43885aa6
+    note: 生产接口根据 GPU capability、head_dim、dropout/causal 选择 K/V 块大小（32/64/128），在 SRAM 容量、寄存器压力与并行度之间平衡 IO 复杂度。
+    source: import
+    review: confirmed
+    muted: false
+    created_at: ""
+    updated_at: ""
+  - id: lnk_19_flashattntritonpy_49
+    region_id: reg_theorem_io
+    role: reference
+    theory:
+      path: papers/flash-attention.pdf
+      heading: []
+      quote:
+        text: Theorem 2. Let 𝑁 be the sequence length, 𝑑 be the head dim
+        prefix: e on HBM accesses over all SRAM sizes. Proofs are in Appendix C.
+        suffix: "ension, and 𝑀 be size of SRAM with 𝑑 \x14 𝑀 \x14 𝑁 𝑑.Standard att"
+        ordinal: 1
+        hash: sha256:913d22620dcf841baa08bd1ef7521abbf959720bc5fd83c073753bd4786c3a57
+    code:
+      path: code/flash_attn/flash_attn_triton.py
+      symbol: _fwd_kernel
+      language: python
+      start: 49
+      end: 64
+      start_column: null
+      end_column: null
+      snippet: |-
+        # Disabling autotune for now, set num_warps=4 if headdim=64 and num_warps=8 if headdim=128
+        # @triton.autotune(
+        #     configs=[
+        #         triton.Config({"BLOCK_M": 128, "BLOCK_N": 128}, num_warps=4, num_stages=1),
+        #         # This config has a race condition when EVEN_M == False, disabling it for now.
+        #         # triton.Config({"BLOCK_M": 64, "BLOCK_N": 64}, num_warps=4, num_stages=1),
+        #     ],
+        #     key=['CACHE_KEY_SEQLEN_Q', 'CACHE_KEY_SEQLEN_K', 'BIAS_TYPE', 'IS_CAUSAL', 'BLOCK_HEADDIM']
+        # )
+        @triton.heuristics(
+            {
+                "EVEN_M": lambda args: args["seqlen_q"] % args["BLOCK_M"] == 0,
+                "EVEN_N": lambda args: args["seqlen_k"] % args["BLOCK_N"] == 0,
+                "EVEN_HEADDIM": lambda args: args["headdim"] == args["BLOCK_HEADDIM"],
+            }
+        )
+      hash: sha256:e08c677f766942e93a553d3c3ddc26259249abd31da473a246d5b0f397a6055a
+    note: Triton 实现通过 triton.heuristics/autotune 配置 BLOCK_M、BLOCK_N 与 num_warps（部分 autotune 配置因竞态被注释）；块大小是控制 SRAM 占用与 HBM 访存的核心旋钮。
+    source: import
+    review: confirmed
+    muted: false
+    created_at: ""
+    updated_at: ""
+  - id: lnk_20_flashblocksparseattninterfacepy_7
+    region_id: reg_block_sparse
+    role: implements
+    theory:
+      path: papers/flash-attention.pdf
+      heading: []
+      quote:
+        text: "Given a predefined block sparsity mask M 2 f0\u0096 1g𝑁 \u009d𝐵𝑟 \x02�"
+        prefix: "𝐵𝑟 c\u0096 𝑗 = b𝑙\u009d𝐵𝑐 c for some M 2 f0\u0096 1g𝑁 \u009d𝐵𝑟 \x02𝑁 \u009d𝐵𝑐 .6"
+        suffix: "� \u009d𝐵𝑐 we can easily adapt Algorithm 1 to onlycompute the nonze"
+        ordinal: 1
+        hash: sha256:82367fd04114e42ad520761bfde1315a95b5b51236fb0ec68f3157f827dfd8fd
+    code:
+      path: code/flash_attn/flash_blocksparse_attn_interface.py
+      symbol: convert_blockmask
+      language: python
+      start: 7
+      end: 39
+      start_column: null
+      end_column: null
+      snippet: |-
+        def convert_blockmask(blockmask, causal):
+            """Convert from the 0-1 format to the format used by the CUDA code.
+            0 means the block is skipped.
+            nonzero means the block is not skipped.
+            Argument:
+                blockmask: (row, col): a 0-1 tensor
+            Return:
+                blockmask_converted: (col, row), dtype torch.int32: for each column, it contains the row
+                    indices of the nonzero blocks, padded with -1 to reach length @row.
+                    The indices are multiplied by 4, with the smallest bit used to encode whether
+                    it is the first nonzero in its row, and the 2nd smallest bit to encode whether it is
+                    the last nonzero in its row..
+            """
+            assert not causal
+            # TD [2022-05-13]: The indexing and sorting is very tricky
+            nrow, ncol = blockmask.shape
+            # Sort does not support bool on CUDA
+            blockmask = blockmask.to(dtype=torch.uint8)
+            nonzero_val, nonzero_sorted_rowidx = blockmask.sort(dim=0, stable=True, descending=True)
+            nonzero_unsorted_rowidx = nonzero_sorted_rowidx.argsort(dim=0)
+            last_nonzero_col_per_row = blockmask.sort(dim=-1, stable=True).indices[:, -1]
+            last_nonzero_col_per_row_after_sort = nonzero_unsorted_rowidx[
+                torch.arange(nrow, device=blockmask.device), last_nonzero_col_per_row
+            ]
+            first_nonzero_col_per_row = blockmask.sort(dim=-1, stable=True, descending=True).indices[:, 0]
+            first_nonzero_col_per_row_after_sort = nonzero_unsorted_rowidx[
+                torch.arange(nrow, device=blockmask.device), first_nonzero_col_per_row
+            ]
+            nonzero_idx = nonzero_sorted_rowidx * 4
+            nonzero_idx[last_nonzero_col_per_row_after_sort, last_nonzero_col_per_row] += 2
+            nonzero_idx[first_nonzero_col_per_row_after_sort, first_nonzero_col_per_row] += 1
+            nonzero_idx[nonzero_val == 0] = -1
+            return nonzero_idx.T.contiguous().to(dtype=torch.int32)
+      hash: sha256:d5673e7e3bb6fdacac10941aa8de8452ad2424d31f6a11f8dcbdad9742e75252
+    note: 将 0/1 块稀疏掩码转换为 CUDA 内核使用的列压缩索引：只保留非零块行号（0 块置 -1 跳过），并用低位标记每行首个/最后一个非零块。
+    source: import
+    review: confirmed
+    muted: false
+    created_at: ""
+    updated_at: ""
+  - id: lnk_21_flashblocksparseattninterfacepy_42
+    region_id: reg_block_sparse
+    role: implements
+    theory:
+      path: papers/flash-attention.pdf
+      heading: []
+      quote:
+        text: "Given a predefined block sparsity mask M 2 f0\u0096 1g𝑁 \u009d𝐵𝑟 \x02�"
+        prefix: "𝐵𝑟 c\u0096 𝑗 = b𝑙\u009d𝐵𝑐 c for some M 2 f0\u0096 1g𝑁 \u009d𝐵𝑟 \x02𝑁 \u009d𝐵𝑐 .6"
+        suffix: "� \u009d𝐵𝑐 we can easily adapt Algorithm 1 to onlycompute the nonze"
+        ordinal: 1
+        hash: sha256:82367fd04114e42ad520761bfde1315a95b5b51236fb0ec68f3157f827dfd8fd
+    code:
+      path: code/flash_attn/flash_blocksparse_attn_interface.py
+      symbol: _flash_blocksparse_attn_forward
+      language: python
+      start: 42
+      end: 51
+      start_column: null
+      end_column: null
+      snippet: |-
+        def _flash_blocksparse_attn_forward(
+            qkv, cu_seqlens, blockmask, dropout_p, max_s, softmax_scale, causal, return_softmax
+        ):
+            context, softmax_lse, *rest = flash_attn_cuda.fwd_block(
+                qkv, cu_seqlens, blockmask, dropout_p, max_s, softmax_scale, causal, return_softmax, None
+            )
+            # if context.isnan().any() or softmax_lse.isnan().any():
+            #     breakpoint()
+            S_dmask = rest[0] if return_softmax else None
+            return context, softmax_lse, S_dmask
+      hash: sha256:a9672364cd8ae9843ab4b0009b23de640af814a85511284962c397e141995865
+    note: 前向把 qkv、cu_seqlens 与 blockmask 传给 flash_attn_cuda.fwd_block，内核只遍历掩码允许的非零块。
+    source: import
+    review: confirmed
+    muted: false
+    created_at: ""
+    updated_at: ""
+  - id: lnk_22_flashblocksparseattentionpy_40
+    region_id: reg_block_sparse
+    role: implements
+    theory:
+      path: papers/flash-attention.pdf
+      heading: []
+      quote:
+        text: "Given a predefined block sparsity mask M 2 f0\u0096 1g𝑁 \u009d𝐵𝑟 \x02�"
+        prefix: "𝐵𝑟 c\u0096 𝑗 = b𝑙\u009d𝐵𝑐 c for some M 2 f0\u0096 1g𝑁 \u009d𝐵𝑟 \x02𝑁 \u009d𝐵𝑐 .6"
+        suffix: "� \u009d𝐵𝑐 we can easily adapt Algorithm 1 to onlycompute the nonze"
+        ordinal: 1
+        hash: sha256:82367fd04114e42ad520761bfde1315a95b5b51236fb0ec68f3157f827dfd8fd
+    code:
+      path: code/flash_attn/flash_blocksparse_attention.py
+      symbol: FlashBlocksparseAttention
+      language: python
+      start: 40
+      end: 45
+      start_column: null
+      end_column: null
+      snippet: |2-
+                # initialize sparse layout and register as buffer
+                max_seq_length = ((max_seq_length + 256 - 1) // 256) * 256
+                layout = self.sparsity_config.make_layout(max_seq_length)
+                self.register_buffer("layout", layout)
+                blockmask_converted = convert_blockmask(self.layout, causal=False)
+                self.register_buffer("blockmask_converted", blockmask_converted)
+      hash: sha256:a58778debfc429cddcc089d4beecbda8c9d1472b91afee2bddc8c38fea9cc2fa
+    note: 注意力模块初始化时把稀疏布局注册为 buffer，并提前调用 convert_blockmask 生成 blockmask_converted 供前向复用。
+    source: import
+    review: confirmed
+    muted: false
+    created_at: ""
+    updated_at: ""
+  - id: lnk_23_flashblocksparseattninterfacepy_86
+    region_id: reg_block_sparse
+    role: implements
+    theory:
+      path: papers/flash-attention.pdf
+      heading: []
+      quote:
+        text: "Given a predefined block sparsity mask M 2 f0\u0096 1g𝑁 \u009d𝐵𝑟 \x02�"
+        prefix: "𝐵𝑟 c\u0096 𝑗 = b𝑙\u009d𝐵𝑐 c for some M 2 f0\u0096 1g𝑁 \u009d𝐵𝑟 \x02𝑁 \u009d𝐵𝑐 .6"
+        suffix: "� \u009d𝐵𝑐 we can easily adapt Algorithm 1 to onlycompute the nonze"
+        ordinal: 1
+        hash: sha256:82367fd04114e42ad520761bfde1315a95b5b51236fb0ec68f3157f827dfd8fd
+    code:
+      path: code/flash_attn/flash_blocksparse_attn_interface.py
+      symbol: FlashBlocksparseAttnFun
+      language: python
+      start: 86
+      end: 108
+      start_column: null
+      end_column: null
+      snippet: |-
+        class FlashBlocksparseAttnFun(torch.autograd.Function):
+            @staticmethod
+            def forward(ctx, qkv, cu_seqlens, blockmask, dropout_p, max_s, softmax_scale, causal):
+                # Save rng_state because the backward pass will regenerate the dropout mask
+                rng_state = torch.cuda.get_rng_state() if dropout_p > 0 else None
+                if softmax_scale is None:
+                    softmax_scale = qkv.shape[-1] ** (-0.5)
+                context, softmax_lse, S_dmask = _flash_blocksparse_attn_forward(
+                    qkv,
+                    cu_seqlens,
+                    blockmask,
+                    dropout_p,
+                    max_s,
+                    softmax_scale,
+                    causal=causal,
+                    return_softmax=False,
+                )
+                ctx.save_for_backward(qkv, context, S_dmask, softmax_lse, cu_seqlens, blockmask, rng_state)
+                ctx.dropout_p = dropout_p
+                ctx.max_s = max_s
+                ctx.softmax_scale = softmax_scale
+                ctx.causal = causal
+                return context
+      hash: sha256:1422a9b6adb5fe4e3b01212fb8a893f3e8d58fb1c35efed226de0a19aa57863a
+    note: 自定义 autograd 在 forward 中保存 blockmask、LSE、qkv 与 RNG，反向调用 bwd_block 继续跳过零块。
+    source: import
+    review: confirmed
+    muted: false
+    created_at: ""
+    updated_at: ""
+evidence: []

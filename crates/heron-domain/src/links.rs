@@ -4,7 +4,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::paths::is_safe_relative;
 
+/// Keep plain quote-based registries compatible with the v3 reader.
 pub const LINKS_SCHEMA: u32 = 3;
+pub const DRAWING_SCHEMA: u32 = 4;
 pub const LINKS_SCHEMA_V1: u32 = 1;
 const LINKS_SCHEMA_V2: u32 = 2;
 pub const LINKS_PATH: &str = "theory/links.yaml";
@@ -23,6 +25,10 @@ pub struct LinksFile {
     pub schema: u32,
     #[serde(default)]
     pub regions: Vec<Region>,
+    /// Independently drawn source endpoints. A link embeds the same anchor,
+    /// so removing the last connection preserves the original block and color.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub code_blocks: Vec<CodeBlock>,
     #[serde(default)]
     pub links: Vec<Link>,
     #[serde(default)]
@@ -34,6 +40,7 @@ impl Default for LinksFile {
         Self {
             schema: LINKS_SCHEMA,
             regions: Vec::new(),
+            code_blocks: Vec::new(),
             links: Vec::new(),
             evidence: Vec::new(),
         }
@@ -71,6 +78,29 @@ pub struct TheoryRange {
     pub heading: Vec<String>,
     pub start: QuoteAnchor,
     pub end: QuoteAnchor,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub area: Option<PageArea>,
+}
+
+/// One-based PDF page. Coordinates are millionths of the page after rotation.
+/// Never reuse an area on a different revision of a paper.
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct PageArea {
+    pub page: u32,
+    pub left: u32,
+    pub top: u32,
+    pub right: u32,
+    pub bottom: u32,
+    pub digest: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct CodeBlock {
+    pub id: String,
+    pub color: u8,
+    pub code: CodeAnchor,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, specta::Type, PartialEq, Eq)]
@@ -214,7 +244,21 @@ impl Role {
 }
 
 impl LinksFile {
+    pub fn canonical_schema(&self) -> u32 {
+        if self.schema == DRAWING_SCHEMA
+            || !self.code_blocks.is_empty()
+            || self.regions.iter().any(|r| r.theory.area.is_some())
+        {
+            DRAWING_SCHEMA
+        } else {
+            LINKS_SCHEMA
+        }
+    }
+
     pub fn sort(&mut self) {
+        self.code_blocks.sort_by(|a, b| {
+            (&a.code.path, a.code.start, &a.id).cmp(&(&b.code.path, b.code.start, &b.id))
+        });
         self.regions.sort_by(|left, right| {
             left.theory
                 .path
@@ -242,19 +286,34 @@ impl LinksFile {
     pub fn validate(&self) -> Result<(), String> {
         if !matches!(
             self.schema,
-            LINKS_SCHEMA_V1 | LINKS_SCHEMA_V2 | LINKS_SCHEMA
+            LINKS_SCHEMA_V1 | LINKS_SCHEMA_V2 | LINKS_SCHEMA | DRAWING_SCHEMA
         ) {
             return Err(format!(
-                "unsupported theory/links.yaml schema {}, expected {LINKS_SCHEMA}",
+                "unsupported theory/links.yaml schema {}, expected 1 through {DRAWING_SCHEMA}",
                 self.schema
             ));
         }
         if self.schema == LINKS_SCHEMA_V1 && !self.evidence.is_empty() {
             return Err("schema 1 cannot carry evidence entries".to_string());
         }
-        if self.regions.len() > 10_000 || self.links.len() > 100_000 || self.evidence.len() > 10_000
+        if self.regions.len() > 10_000
+            || self.links.len() > 100_000
+            || self.evidence.len() > 10_000
+            || self.code_blocks.len() > 10_000
         {
             return Err("theory/links.yaml is too large".to_string());
+        }
+        let mut code_ids = HashSet::new();
+        for block in &self.code_blocks {
+            if let Some(issue) = block_issue(block) {
+                return Err(format!(
+                    "theory/links.yaml：代码块 `{}` 的{issue}",
+                    block.id
+                ));
+            }
+            if !code_ids.insert(&block.id) {
+                return Err(format!("duplicate code block id `{}`", block.id));
+            }
         }
         let mut region_ids = HashSet::new();
         for region in &self.regions {
@@ -309,6 +368,9 @@ impl LinksFile {
             if let Some(issue) = link_issue(link) {
                 return Err(format!("theory/links.yaml：关联 `{}` 的{issue}", link.id));
             }
+            if code_ids.contains(&link.id) {
+                return Err(format!("conflicting code block and link id `{}`", link.id));
+            }
             if !link_ids.insert(link.id.as_str()) {
                 return Err(format!("duplicate link id `{}`", link.id));
             }
@@ -362,7 +424,7 @@ pub fn parse_links(text: &str) -> Result<LinksFile, String> {
     let mut file: LinksFile = serde_norway::from_str(text)
         .map_err(|error| format!("invalid theory/links.yaml: {error}"))?;
     file.validate()?;
-    file.schema = LINKS_SCHEMA;
+    file.schema = file.canonical_schema();
     Ok(file)
 }
 
@@ -379,6 +441,8 @@ pub fn parse_links_lenient(text: &str) -> Result<(LinksFile, Vec<String>, usize)
         schema: u32,
         #[serde(default)]
         regions: Vec<serde_norway::Value>,
+        #[serde(default)]
+        code_blocks: Vec<serde_norway::Value>,
         #[serde(default)]
         links: Vec<serde_norway::Value>,
         #[serde(default)]
@@ -407,23 +471,50 @@ pub fn parse_links_lenient(text: &str) -> Result<(LinksFile, Vec<String>, usize)
 
     let records: RegistryRecords = serde_norway::from_str(text)
         .map_err(|error| format!("theory/links.yaml 格式或结构无效：{error}"))?;
-    let record_count = records.regions.len() + records.links.len() + records.evidence.len();
+    let record_count = records.regions.len()
+        + records.links.len()
+        + records.evidence.len()
+        + records.code_blocks.len();
     let mut warnings = Vec::new();
     let mut file = LinksFile {
         schema: records.schema,
         regions: read_records(records.regions, "regions", &mut warnings),
+        code_blocks: read_records(records.code_blocks, "code_blocks", &mut warnings),
         links: read_records(records.links, "links", &mut warnings),
         evidence: read_records(records.evidence, "evidence", &mut warnings),
     };
     if !matches!(
         file.schema,
-        LINKS_SCHEMA_V1 | LINKS_SCHEMA_V2 | LINKS_SCHEMA
+        LINKS_SCHEMA_V1 | LINKS_SCHEMA_V2 | LINKS_SCHEMA | DRAWING_SCHEMA
     ) {
         return Err(format!(
-            "theory/links.yaml 的 schema {} 不受支持，应为 {LINKS_SCHEMA}",
+            "theory/links.yaml 的 schema {} 不受支持，应为 1 至 {DRAWING_SCHEMA}",
             file.schema
         ));
     }
+
+    if file.code_blocks.len() > 10_000 {
+        warnings.push("theory/links.yaml：代码块数量超过 10000，多余的记录已跳过。".to_string());
+        file.code_blocks.truncate(10_000);
+    }
+    let mut seen_blocks = HashSet::new();
+    file.code_blocks.retain(|block| {
+        if let Some(issue) = block_issue(block) {
+            warnings.push(format!(
+                "theory/links.yaml：代码块 `{}` 的{issue}，已跳过。",
+                block.id
+            ));
+            return false;
+        }
+        if !seen_blocks.insert(block.id.clone()) {
+            warnings.push(format!(
+                "theory/links.yaml：代码块 `{}` 重复，已跳过。",
+                block.id
+            ));
+            return false;
+        }
+        true
+    });
 
     if file.regions.len() > 10_000 {
         warnings.push("theory/links.yaml：区域数量超过 10000，多余的记录已跳过。".to_string());
@@ -489,7 +580,7 @@ pub fn parse_links_lenient(text: &str) -> Result<(LinksFile, Vec<String>, usize)
             ));
             continue;
         }
-        if !link_ids.insert(link.id.clone()) {
+        if seen_blocks.contains(&link.id) || !link_ids.insert(link.id.clone()) {
             warnings.push(format!(
                 "theory/links.yaml：关联 id `{}` 重复，后一条已跳过。",
                 link.id
@@ -558,10 +649,14 @@ pub fn parse_links_lenient(text: &str) -> Result<(LinksFile, Vec<String>, usize)
     file.regions = regions;
     file.links = links;
     file.evidence = evidence;
-    file.schema = LINKS_SCHEMA;
+    file.schema = file.canonical_schema();
     file.validate()
         .map_err(|error| format!("theory/links.yaml 结构无效：{error}"))?;
-    let skipped = record_count - file.regions.len() - file.links.len() - file.evidence.len();
+    let skipped = record_count
+        - file.regions.len()
+        - file.links.len()
+        - file.evidence.len()
+        - file.code_blocks.len();
     Ok((file, warnings, skipped))
 }
 
@@ -594,18 +689,47 @@ fn invalid_region_parents(regions: &[Region]) -> HashMap<String, &'static str> {
         .collect()
 }
 
+// The same formula or variable may occur in distinct paper or source blocks.
 fn association_identity(link: &Link) -> String {
     format!(
-        "{}|{}|{}|{}|{}",
+        "{:?}|{:?}|{:?}|{:?}|{:?}|{}:{}:{:?}:{:?}|{}",
+        link.region_id,
         link.theory.path,
         link.theory.quote.hash,
         link.code.path,
         link.code.hash,
+        link.code.start,
+        link.code.end,
+        link.code.start_column,
+        link.code.end_column,
         link.role.as_str()
     )
 }
 
+fn block_issue(block: &CodeBlock) -> Option<String> {
+    if !valid_id(&block.id) || block.color > MAX_REGION_TONE {
+        return Some("id 或 color 无效".into());
+    }
+    if !code_path(&block.code.path) {
+        return Some("code.path 不是安全的项目路径".into());
+    }
+    validate_code(&block.code, &block.id).err()
+}
+
 fn region_issue(region: &Region) -> Option<String> {
+    if let Some(area) = &region.theory.area {
+        if !region.theory.path.to_ascii_lowercase().ends_with(".pdf")
+            || area.page == 0
+            || area.left >= area.right
+            || area.top >= area.bottom
+            || area.right > 1_000_000
+            || area.bottom > 1_000_000
+            || area.digest.len() != 64
+            || !area.digest.bytes().all(|b| b.is_ascii_hexdigit())
+        {
+            return Some("字段 theory.area 无效".to_owned());
+        }
+    }
     if !valid_id(&region.id) {
         return Some("id 无效".to_string());
     }
@@ -676,7 +800,7 @@ fn evidence_issue(item: &Evidence) -> Option<String> {
 pub fn links_yaml(file: &LinksFile) -> Result<String, String> {
     let mut file = file.clone();
     file.validate()?;
-    file.schema = LINKS_SCHEMA;
+    file.schema = file.canonical_schema();
     file.sort();
     serde_norway::to_string(&file)
         .map_err(|error| format!("cannot write theory/links.yaml: {error}"))
@@ -824,6 +948,81 @@ links:
             file.regions[0].theory.path = path.to_string();
             assert!(file.validate().is_err(), "{path} should be rejected");
         }
+    }
+
+    fn drawing() -> LinksFile {
+        let mut file = parse_links(&YAML.replace("theory/ddpm.md", "papers/ddpm.pdf")).unwrap();
+        file.regions[0].theory.area = Some(PageArea {
+            page: 4,
+            left: 500_000,
+            top: 10_000,
+            right: 900_000,
+            bottom: 80_000,
+            digest: "ab".repeat(32),
+        });
+        file.code_blocks.push(CodeBlock {
+            id: "code_one".into(),
+            color: 3,
+            code: file.links[0].code.clone(),
+        });
+        file
+    }
+
+    #[test]
+    fn drawing_schema_keeps_both_endpoints_after_detaching_the_last_wire() {
+        let mut file = drawing();
+        file.links.clear();
+        let text = links_yaml(&file).unwrap();
+        assert!(text.contains("schema: 4"));
+        let (loaded, warnings, _) = parse_links_lenient(&text).unwrap();
+        assert!(warnings.is_empty());
+        assert_eq!(loaded.code_blocks, file.code_blocks);
+        assert_eq!(loaded.regions, file.regions);
+        assert!(loaded.links.is_empty());
+        assert_eq!(links_yaml(&parse_links(&text).unwrap()).unwrap(), text);
+    }
+
+    #[test]
+    fn invalid_drawing_data_cannot_silently_overwrite_the_registry() {
+        let file = drawing();
+        for field in ["page", "digest", "width", "bottom", "path", "tone", "id"] {
+            let mut broken = file.clone();
+            let area = broken.regions[0].theory.area.as_mut().unwrap();
+            match field {
+                "page" => area.page = 0,
+                "digest" => area.digest = "z".repeat(64),
+                "width" => area.right = area.left,
+                "bottom" => area.bottom = 1_000_001,
+                "path" => broken.code_blocks[0].code.path = "../unsafe".into(),
+                "tone" => broken.code_blocks[0].color = 8,
+                "id" => broken.code_blocks[0].id = broken.links[0].id.clone(),
+                _ => unreachable!(),
+            }
+            assert!(links_yaml(&broken).is_err(), "{field}");
+            let raw = serde_norway::to_string(&broken).unwrap();
+            let (_, warnings, _) = parse_links_lenient(&raw).unwrap();
+            assert!(!warnings.is_empty(), "{field}");
+        }
+    }
+
+    #[test]
+    fn identical_excerpts_at_different_positions_have_distinct_edges() {
+        let mut file = drawing();
+        let mut second = file.links[0].clone();
+        second.id = "lnk_two".to_string();
+        second.code.start += 10;
+        second.code.end += 10;
+        file.links.push(second);
+        let mut child = file.regions[0].clone();
+        child.id = "reg_child".into();
+        child.parent_id = Some(file.regions[0].id.clone());
+        let mut third = file.links[0].clone();
+        third.id = "lnk_child".into();
+        third.region_id = Some(child.id.clone());
+        file.regions.push(child);
+        file.links.push(third);
+        let text = links_yaml(&file).unwrap();
+        assert_eq!(parse_links(&text).unwrap().links.len(), 3);
     }
 
     #[test]
@@ -1065,9 +1264,9 @@ links:
 
     #[test]
     fn rejects_unsupported_schema_and_invalid_ids() {
-        assert!(parse_links(&YAML.replace("schema: 1", "schema: 4"))
+        assert!(parse_links(&YAML.replace("schema: 1", "schema: 5"))
             .unwrap_err()
-            .contains("unsupported theory/links.yaml schema 4"));
+            .contains("unsupported theory/links.yaml schema 5"));
 
         let mut file = parse_links(YAML).unwrap();
         file.links[0].id = "bad id".to_string();
@@ -1178,7 +1377,7 @@ links:
     #[test]
     fn lenient_load_still_rejects_unparseable_yaml_and_unknown_schema() {
         assert!(parse_links_lenient("regions: [").is_err());
-        assert!(parse_links_lenient(&YAML.replace("schema: 1", "schema: 4")).is_err());
+        assert!(parse_links_lenient(&YAML.replace("schema: 1", "schema: 5")).is_err());
     }
 
     #[test]

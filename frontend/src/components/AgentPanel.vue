@@ -435,7 +435,7 @@ watch(
   max-width: 150px;
   overflow: hidden;
   color: var(--muted);
-  font: 11px var(--sans);
+  font: var(--type-meta) var(--sans);
   white-space: nowrap;
   text-overflow: ellipsis;
 }
@@ -447,7 +447,7 @@ watch(
   gap: 4px;
   margin-left: auto;
   color: var(--muted);
-  font-size: 10.5px;
+  font-size: var(--type-meta);
   white-space: nowrap;
 }
 
@@ -498,7 +498,7 @@ watch(
   border-bottom: 1px solid var(--line);
   background: var(--canvas);
   color: var(--body);
-  font-size: 10.5px;
+  font-size: var(--type-meta);
 }
 
 .agent-clear-confirm span {
@@ -547,7 +547,7 @@ watch(
   min-width: 0;
   margin: 0;
   color: var(--danger);
-  font-size: 10.5px;
+  font-size: var(--type-meta);
   line-height: 1.5;
   overflow-wrap: anywhere;
 }
@@ -587,7 +587,7 @@ watch(
 .agent-empty h2 {
   margin: 0 0 7px;
   color: var(--ink);
-  font-size: 14px;
+  font-size: var(--type-label);
   font-weight: 650;
 }
 
@@ -595,7 +595,7 @@ watch(
   max-width: 280px;
   margin: 0;
   color: var(--muted);
-  font-size: 12.5px;
+  font-size: var(--type-ui);
   line-height: 1.65;
 }
 
@@ -617,7 +617,7 @@ watch(
   border-radius: 8px;
   background: var(--canvas);
   color: var(--body);
-  font-size: 12px;
+  font-size: var(--type-meta);
   text-align: left;
   transition:
     border-color var(--motion-hover, 160ms) var(--ease-out, ease),
@@ -640,14 +640,14 @@ watch(
 
 .agent-failure-head {
   color: var(--danger);
-  font-size: 11px;
+  font-size: var(--type-meta);
   font-weight: 650;
 }
 
 .agent-failure p {
   margin: 5px 0 8px;
   color: var(--danger);
-  font-size: 10.5px;
+  font-size: var(--type-meta);
   line-height: 1.5;
   overflow-wrap: anywhere;
 }

@@ -15,12 +15,15 @@ import (
 )
 
 type request struct {
-	ID         json.RawMessage `json:"id"`
-	Method     string          `json:"method"`
-	Query      string          `json:"query"`
-	Repository string          `json:"repository"`
-	SkillPath  string          `json:"skillPath"`
-	Commit     string          `json:"commit"`
+	EmbeddingKey string          `json:"embeddingKey"`
+	Input        []string        `json:"input"`
+	Offset       int             `json:"offset"`
+	ID           json.RawMessage `json:"id"`
+	Method       string          `json:"method"`
+	Query        string          `json:"query"`
+	Repository   string          `json:"repository"`
+	SkillPath    string          `json:"skillPath"`
+	Commit       string          `json:"commit"`
 }
 
 type response struct {
@@ -186,6 +189,8 @@ func discardRequestLine(reader *bufio.Reader) error {
 func serve(in io.Reader, out io.Writer, client *http.Client, baseURL string, registryURL string, libraryRoot string) error {
 	reader := bufio.NewReader(in)
 	encoder := json.NewEncoder(out)
+	var cache researchCache
+	defer cache.close()
 	for {
 		line, oversize, err := readRequestLine(reader, maxRequestLine)
 		if errors.Is(err, io.EOF) {
@@ -208,6 +213,31 @@ func serve(in io.Reader, out io.Writer, client *http.Client, baseURL string, reg
 				result.ID = json.RawMessage("null")
 			}
 			switch req.Method {
+			case "zotero.read", "zotero.change":
+				operation := zRead
+				if req.Method == "zotero.change" {
+					operation = zWrite
+				}
+				value, err := operation(client, req.Query)
+				if err != nil {
+					result.Error = err.Error()
+				} else {
+					result.Result = value
+				}
+			case "research.embeddings":
+				item, err := remoteVectors(client, req.EmbeddingKey, req.Input)
+				if err != nil {
+					result.Error = err.Error()
+				} else {
+					result.Result = item
+				}
+			case "research.lookup":
+				item, err := cache.lookup(client, req.Query, req.Offset)
+				if err != nil {
+					result.Error = err.Error()
+				} else {
+					result.Result = item
+				}
 			case "skills.search":
 				items, err := searchSkills(client, baseURL, req.Query)
 				if err != nil {

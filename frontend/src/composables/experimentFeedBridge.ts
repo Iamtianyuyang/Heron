@@ -156,20 +156,16 @@ export function applyExperimentFeed(
     });
   }
 
-  if (feed.stdout.length < cursor.stdout) {
-    cursor.stdout = 0;
-  }
-  if (feed.stdout.length > cursor.stdout) {
-    store.appendStream("stdout", feed.stdout.slice(cursor.stdout), stamp);
-    cursor.stdout = feed.stdout.length;
-  }
-
-  if (feed.stderr.length < cursor.stderr) {
-    cursor.stderr = 0;
-  }
-  if (feed.stderr.length > cursor.stderr) {
-    store.appendStream("stderr", feed.stderr.slice(cursor.stderr), stamp);
-    cursor.stderr = feed.stderr.length;
+  for (const stream of ["stdout", "stderr"] as const) {
+    // A failed read publishes empty text. Keep the last successful offset so
+    // a retry does not replay lines that are still visible in the drawer.
+    if (feed[`${stream}Error`] != null) continue;
+    const text = feed[stream];
+    const start = text.length < cursor[stream] ? 0 : cursor[stream];
+    if (text.length > start) {
+      store.appendStream(stream, text.slice(start), stamp);
+    }
+    cursor[stream] = text.length;
   }
 
   if (feed.artifacts.length > 0 || store.state.artifacts.length > 0) {

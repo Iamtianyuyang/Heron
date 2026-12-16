@@ -69,6 +69,20 @@ it("running run shows progress copy instead of the terminal empty copy", () => {
   expect(text).toContain("运行结束后生成");
 });
 
+it("offers quick image previews for the selected run and keeps other artifacts for export", () => {
+  const wrapper = mountPanel({
+    run: { ...makeRun("succeeded"), validationStatus: "passed" },
+    artifacts: [
+      { name: "fig", path: "plots/fig.png", format: "png", size: 5 },
+      { name: "data", path: "metrics.json", format: "json", size: 5 },
+    ],
+  });
+  expect(wrapper.get(".exp-sticky-controls").text()).toContain("查看结果");
+  expect(wrapper.findAll(".exp-image-choice").map(button => button.text())).toEqual(["fig"]);
+  expect(wrapper.get(".exp-run-head").text()).not.toContain("验证 验证");
+  expect(wrapper.findAll(".exp-artifact")).toHaveLength(2);
+});
+
 it("retry button only appears when detail errors are present", () => {
   const clean = mountPanel();
   expect(clean.findAll("button").some((item) => item.text() === "重新读取详情")).toBe(false);

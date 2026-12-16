@@ -19,12 +19,14 @@ const fake = vi.hoisted(() => {
   const createModel = vi.fn((content: string) => { const target = modelIndex++ % 2 === 0 ? original : modified; target.value = content; return target; });
   const setModelLanguage = vi.fn();
   const setModel = vi.fn();
-  const editor = { setModel, dispose: vi.fn() };
+  const releaseDiff = vi.fn();
+  const createViewModel=vi.fn((model:unknown)=>({model,dispose:releaseDiff}));
+  const editor = { setModel, createViewModel, dispose: vi.fn() };
   const plainSetModel = vi.fn();
   const plainEditor = { setModel: plainSetModel, dispose: vi.fn() };
   const create = vi.fn((_host: HTMLElement, options: { model: unknown }) => { void options; return plainEditor; });
   const createDiffEditor = vi.fn(() => editor);
-  return { original, modified, createModel, resetModels() { modelIndex = 0; }, create, plainSetModel, plainEditor, createDiffEditor, setModelLanguage, setModel, editor };
+  return { original, modified, releaseDiff, createModel, resetModels() { modelIndex = 0; }, create, plainSetModel, plainEditor, createDiffEditor, setModelLanguage, setModel, editor };
 });
 vi.mock("../../lib/monaco", () => ({ MONACO_THEME: "heron-workbench", monaco: { editor: {
   createModel: fake.createModel,
@@ -39,6 +41,8 @@ beforeEach(() => {
   fake.original.dispose.mockClear();
   fake.modified.dispose.mockClear();
   fake.editor.dispose.mockClear();
+  fake.releaseDiff.mockClear();
+  fake.editor.createViewModel.mockClear();
   fake.plainEditor.dispose.mockClear();
   fake.createModel.mockClear();
   fake.resetModels();
@@ -47,6 +51,15 @@ beforeEach(() => {
   fake.plainSetModel.mockClear();
   fake.setModelLanguage.mockClear();
   fake.setModel.mockClear();
+});
+
+it("cancels the worker comparison before disposing its text models",()=>{
+  const wrapper = mount(DiffViewer, { props: { path:"a.py",original:"x = 1",modified:"x = 2" } });
+  wrapper.unmount();
+  expect(fake.editor.createViewModel).toHaveBeenCalledWith({original:fake.original,modified:fake.modified});
+  expect(fake.releaseDiff).toHaveBeenCalledOnce();
+  expect(fake.releaseDiff.mock.invocationCallOrder[0]).toBeLessThan(fake.original.dispose.mock.invocationCallOrder[0]);
+  expect(fake.releaseDiff.mock.invocationCallOrder[0]).toBeLessThan(fake.modified.dispose.mock.invocationCallOrder[0]);
 });
 
 it("renders a new file as added content without a deleted original pane", () => {

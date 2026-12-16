@@ -1,3 +1,49 @@
+import type { CodeSymbolKind } from "./codeSymbols";
+
+export interface CodeMemoryStatus {
+  available: boolean;
+  binary: string | null;
+  version: string | null;
+  indexed: boolean;
+  indexing: boolean;
+  project: string | null;
+  error: string | null;
+}
+
+export interface CodeMemoryOutlineSymbol {
+  name: string;
+  kind: CodeSymbolKind;
+  line: number;
+  endLine: number;
+  depth: number;
+  parent: string | null;
+}
+
+export interface CodeMemoryOutline {
+  symbols: CodeMemoryOutlineSymbol[];
+  truncated: boolean;
+}
+
+export interface CodeLocation {
+  path: string;
+  startLine: number;
+  endLine: number;
+  symbol: string;
+  kind: string;
+  reason: string;
+  score: number;
+}
+
+export interface WorktreePreview {
+  id: number;
+  root: string;
+  head: string;
+  branch: string | null;
+  changed: boolean;
+  untracked: boolean;
+  recent: [string, string][];
+}
+
 export interface ProjectInfo {
   name: string;
   description: string | null;
@@ -7,6 +53,19 @@ export interface ProjectInfo {
   dirty: boolean;
   missingDirs: string[];
   codeRoots: string[];
+}
+
+export interface LibraryIndex {
+  id:string;
+  content:string;
+  path:string;
+  version:string;
+}
+export interface OriginalPaper {id:string;name:string;path:string;digest:string}
+export interface ProjectSnapshot extends Pick<ProjectInfo,"branch"|"revision"|"dirty"> {
+  id:string;
+  files: Record<string,string>;
+  bytes:number;
 }
 
 export interface ProjectEntry {
@@ -20,9 +79,42 @@ export interface ProjectTree {
   truncated: boolean;
 }
 
+export interface ProjectDirectory {
+  path: string;
+  entries: ProjectEntry[];
+  offset: number;
+  total: number;
+  hasMore: boolean;
+  truncated: boolean;
+}
+
+export interface ProjectPathSearch {
+  entries: ProjectEntry[];
+  scanned: number;
+  truncated: boolean;
+}
+
+export interface SourceFolder {
+  id: string;
+  name: string;
+  path: string;
+  available: boolean;
+}
+
+export interface SourceListing {
+  entries: { name: string; directory: boolean }[];
+  truncated: boolean;
+}
+
+export interface SourceText {
+  version: string;
+  content: string | null;
+}
+
 export interface ProjectFile {
   path: string;
   content: string;
+  referenceVersion?: string;
 }
 
 export interface ProjectBinaryFile {
@@ -184,7 +276,18 @@ export interface TheoryQuoteAnchor {
   hash: string;
 }
 
+/** A PDF rectangle lives in document space, independent of zoom and window size. */
+export interface PageArea {
+  page: number;
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+  digest: string;
+}
+
 export interface TheoryRange {
+  area?: PageArea;
   path: string;
   heading: string[];
   start: TheoryQuoteAnchor;
@@ -201,6 +304,18 @@ export interface TheoryAnchor {
   path: string;
   heading: string[];
   quote: TheoryQuoteAnchor;
+}
+
+export interface ImportedCall {module:string;member:string;local:string}
+export interface ReviewPart {
+  references?: ImportedCall[];
+  path?:string;
+  member?:string;
+  name: string;
+  level: number;
+  start: number;
+  end: number;
+  fingerprint: string;
 }
 
 export interface CodeAnchor {
@@ -274,7 +389,14 @@ export interface TheoryEvidence {
   createdAt: string;
 }
 
+export interface CodeBlock {
+  id: string;
+  color: number;
+  code: CodeAnchor;
+}
+
 export interface TheoryLinksFile {
+  codeBlocks?: CodeBlock[];
   schema: number;
   regions: TheoryRegion[];
   links: TheoryLink[];
@@ -332,10 +454,52 @@ export interface CloseStateInfo {
 
 export interface Bridge {
   mode: "tauri" | "unavailable";
+  windowControls?: {
+    minimize(): Promise<void>;
+    toggleMaximize(): Promise<void>;
+    isMaximized(): Promise<boolean>;
+    close(): Promise<void>;
+    onResized(handler: () => void): Promise<() => void>;
+  };
   openProject(): Promise<ProjectInfo | null>;
   openProjectAt(root: string): Promise<ProjectInfo>;
+  openExampleProject(): Promise<ProjectInfo>;
+  lookupResearch?(query: string, offset: number): Promise<string>;
+  zoteroRead?(payload:string):Promise<string>;
+  zoteroChange?(payload:string):Promise<string|null>;
+  selectZoteroPdf?(group:string,server:string,key:string,parent:string):Promise<OriginalPaper|null>;
+  openZoteroItem?(group:string,key:string,pdf:boolean):Promise<void>;
+  importSourceCommit?(root:string, repository:string, commit:string):Promise<[string,number,number,[string,string][]?]>;
+  captureProjectSnapshot?(root:string,preview:boolean):Promise<ProjectSnapshot>;
+  selectKnowledgeLibrary?(action:"local"|"create"|"open",name:string):Promise<LibraryIndex|null>;
+  selectEmbeddingKey?(expected:string,session:string):Promise<boolean>;
+  forgetEmbeddingKey?(session:string):Promise<void>;
+  externalEmbeddings?(expected:string,session:string,input:string[]):Promise<string>;
+  exchangeMcpChannel?(expected:string,address:string,reply:string|null):Promise<string>;
+  readKnowledgeLibrary?(id:string):Promise<LibraryIndex>;
+  writeKnowledgeLibrary?(id:string,expected:string,content:string):Promise<boolean>;
+  putKnowledgePdf?(id:string,digest:string,content:string):Promise<void>;
+  readKnowledgePdf?(id:string,digest:string):Promise<string>;
+  selectOriginalPdf?(expected:string|null):Promise<OriginalPaper|null>;
+  readOriginalPdf?(id:string,digest:string):Promise<string>;
+  listSourceFolders?(project: string): Promise<SourceFolder[]>;
+  chooseSourceFolder?(project: string): Promise<SourceFolder | null>;
+  forgetSourceFolder?(project: string, id: string): Promise<void>;
+  browseSourceFolder?(project: string, id: string, path: string): Promise<SourceListing>;
+  readSourceReference?(project: string, id: string, path: string, known: string | null): Promise<SourceText>;
+  forkProjectSnapshot?(root:string,id:string,name:string,local:boolean):Promise<string|null>;
+  readArchiveRecords?(root:string):Promise<{records:string;changed:boolean;checksum:string}|null>;
+  exportProjectArchive?(root:string,id:string,name:string,local:boolean,previous:string|null,records:string):Promise<string|null>;
+  readSnapshotText?(root:string,id:string,path:string):Promise<string>;
+  pickResearchEvidence?():Promise<string|null>;
+  researchCopy?(root:string|null,name:string,importSource:boolean,snapshot:[string,string]|null):Promise<string|null>;
+  createPaperProject?(title:string, digest:string): Promise<ProjectInfo>;
+  attachLibraryPdf?(projectRoot: string, digest: string, content: string): Promise<string>;
+  attachWritingImage?(projectRoot: string, digest: string, content: string): Promise<string>;
   createProject(name: string): Promise<ProjectInfo | null>;
   importProject(): Promise<ProjectInfo | null>;
+  previewCheckout?(): Promise<WorktreePreview | null>;
+  createCheckout?(id: number, name: string, commit: string): Promise<ProjectInfo | null>;
   copyText?(text: string): Promise<void>;
   applyAgentChange?(
     projectRoot: string,
@@ -350,7 +514,21 @@ export interface Bridge {
   getOpenProject(): Promise<ProjectInfo | null>;
   closeProject(): Promise<void>;
   getProjectTree(): Promise<ProjectTree>;
+  /** Native builds list one directory at a time; test bridges may omit it. */
+  getProjectDirectory?(
+    path: string,
+    offset?: number,
+    limit?: number,
+  ): Promise<ProjectDirectory>;
+  /** Searches previewable paths on disk without loading the whole tree. */
+  searchProjectPaths?(
+    query: string,
+    directory?: string | null,
+    limit?: number,
+  ): Promise<ProjectPathSearch>;
   readProjectFile(path: string): Promise<ProjectFile>;
+  inspectImplementation?(extension: string, source: string, start: number, end: number, depth: number): Promise<ReviewPart[]>;
+  inspectMember?(extension:string,source:string,member:string,depth:number):Promise<ReviewPart[]>;
   readProjectBinaryFile?(path: string): Promise<ProjectBinaryFile>;
   getSettings(): Promise<AppSettings>;
   updateSettings(input: {
@@ -388,6 +566,7 @@ export interface Bridge {
   runProjectAgent(
     prompt: string,
     onEvent: (event: AgentEvent) => void,
+    fresh?: boolean,
   ): Promise<AgentResult>;
   cancelAgent(): Promise<void>;
   respondPermission(id: string, optionId: string): Promise<void>;
@@ -404,6 +583,10 @@ export interface Bridge {
   memoryInstallPi?(): Promise<string>;
   memoryRecent?(limit?: number): Promise<MemoryObservation[]>;
   memorySearch?(query: string, limit?: number): Promise<MemoryObservation[]>;
+  codeMemoryPrepare?(): Promise<CodeMemoryStatus>;
+  codeMemoryRefresh?(): Promise<CodeMemoryStatus>;
+  codeMemoryOutline?(path: string): Promise<CodeMemoryOutline>;
+  codeMemoryLocate?(query: string, limit?: number): Promise<CodeLocation[]>;
   loadTheoryLinks?(): Promise<TheoryLinksView>;
   saveTheoryLinks?(
     file: TheoryLinksFile,

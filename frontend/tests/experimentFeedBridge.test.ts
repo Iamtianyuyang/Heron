@@ -28,6 +28,11 @@ function feed(
     eventsEpoch: 0,
     stdout: "",
     stderr: "",
+    stdoutError: null,
+    stderrError: null,
+    startedAt: null,
+    eventsTruncated: false,
+    eventsDropped: 0,
     artifacts: [],
     parametersJson: null,
     environmentJson: null,
@@ -126,6 +131,24 @@ test("applies new chunks once and finishes the same run", () => {
   store.flushNow();
   assert.equal(store.state.run?.status, "succeeded");
   assert.equal(store.state.run?.finishedAt, 2_000);
+});
+
+test("retrying either log stream keeps the existing output and appends only new lines", () => {
+  for (const stream of ["stdout", "stderr"] as const) {
+    const store = makeStore();
+    const cursor = createExperimentFeedCursor();
+    const state = feed({ status: "succeeded", runId: "retry" });
+    const publish = (text: string, error: string | null) => {
+      state[stream] = text;
+      state[`${stream}Error`] = error;
+      applyExperimentFeed(store, state, cursor);
+      store.flushNow();
+      return store.state.logs.filter((line) => line.source === stream).map((line) => line.text);
+    };
+    assert.deepEqual(publish("first\n", null), ["first"]);
+    assert.deepEqual(publish("", "read failed"), ["first"]);
+    assert.deepEqual(publish("first\nsecond\n", null), ["first", "second"], stream);
+  }
 });
 
 test("maps the backend cancel spelling and failure message", () => {

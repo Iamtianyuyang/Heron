@@ -4,6 +4,14 @@
 
 Persist run records and artifact metadata in SQLite, migrate older schemas, establish the plugin revision for provenance, and compute content and artifact hashes. File-system run directories hold the evidence; the database is an index over them.
 
+## Local research snapshots
+
+The desktop checkpoint commands lock project transitions, verify the open root and use the bounded workcopy scanner in `crates/heron-store/src/workcopy/snapshot.rs`. One SQLite file per canonical root lives in `research-snapshots/` under the local data directory. A sorted map of percent-encoded paths and SHA-256 content hashes describes a tree, including empty directories. The transaction reuses file bodies by hash and scans again before commit. A mismatch rejects the checkpoint. Capturing Git metadata never checks out a branch or executes a repository hook.
+
+The scanner rejects links and skips hidden entries, runtime folders and common build output. Limits are 10,000 entries, 40 levels, 64 MiB per file and 256 MiB for the tree. Normal text previews have a separate 16 MiB limit. Excluded paths and unsaved edits are outside a snapshot. Preserve both the profile's WebView storage (research records) and this SQLite directory (source trees) before moving or clearing the profile. JSON reports alone cannot restore the file tree.
+
+Before copying, the store validates the project-specific inventory and file contents. It only publishes to a new directory and writes the project manifest last. An interrupted output stays available for inspection. Local independent projects live under `research-copies/`. Reopening a copy uses the same recent-project gate as a normal open. Authorization and unrelated profile data stay with the original project.
+
 ## Boundaries
 
 - `heron-store` does not execute plugins or decide validation outcomes. It stores what the command layer records.

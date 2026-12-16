@@ -85,7 +85,7 @@ function mountSearch() {
       },
     },
   });
-  return { wrapper, navigation };
+  return { wrapper, navigation, bridge, workspace };
 }
 
 describe("GlobalSearch paper PDFs", () => {
@@ -156,6 +156,42 @@ describe("GlobalSearch paper PDFs", () => {
     expect(navigation.openCode).toHaveBeenCalledWith("code/ddpm.py", 3);
   });
 
+  it("keeps the first explicitly chosen file when code matches arrive above it", async () => {
+    const { wrapper, bridge, navigation } = mountSearch();
+    const hit = deferred<{ path: string; line: number; text: string }[]>();
+    bridge.searchProject.mockReturnValueOnce(hit.promise);
+    const input = wrapper.get("input");
+    await input.setValue("ddpm");
+    await input.trigger("keydown", {key:"ArrowDown"});
+    await input.trigger("keydown", {key:"ArrowUp"});
+    const before = wrapper.get("[aria-selected=true]").text();
+    await vi.waitFor(() => expect(bridge.searchProject).toHaveBeenCalledWith("ddpm",40));
+    hit.resolve([{ path:"code/ddpm.py", line:33, text:"class DDPM:" }]);
+    await flushPromises();
+    expect(wrapper.get("[aria-selected=true]").text()).toBe(before);
+    expect(input.attributes("aria-activedescendant")).toBe("project-option-1");
+    await input.trigger("keydown", {key:"Enter"});
+    expect(navigation.openCode).toHaveBeenCalledWith("code/ddpm.py");
+  });
+
+  it("drops old hits while a new query is waiting and keeps experiments out of the desk", async () => {
+    const { wrapper, navigation, bridge, workspace } = mountSearch();
+    workspace.state.tree.entries.push({ path:"experiments/solve.py", kind:"file", size:10 });
+    bridge.searchProject.mockResolvedValueOnce([
+      { path:"experiments/solve.py", line:2, text:"def solve():" },
+      { path:"code/ddpm.py", line:3, text:"def solve():" },
+    ]);
+    const input = wrapper.get("input");
+    await input.setValue("solve");
+    await vi.waitFor(() => expect(wrapper.text()).toContain("code/ddpm.py:3"));
+    expect(wrapper.text()).not.toContain("experiments/");
+    await input.setValue("unrelated");
+    await input.trigger("keydown", {key:"Enter"});
+    expect(wrapper.findAll(".search-result")).toHaveLength(0);
+    expect(navigation.openCode).not.toHaveBeenCalled();
+    expect(wrapper.emitted("close")).toBeUndefined();
+  });
+
   it("discards a region load that resolves after the project switched", async () => {
     const navigation = {
       openTheory: vi.fn(),
@@ -205,5 +241,76 @@ describe("GlobalSearch paper PDFs", () => {
     await flushPromises();
     expect(wrapper.findAll(".search-result")[0].text()).toContain("B region");
     expect(wrapper.text()).not.toContain("A region");
+  });
+});
+
+describe("GlobalSearch quick open on large repositories", () => {
+  it("uses the disk path index for a deep file instead of the truncated project tree", async () => {
+    const navigation = { openTheory: vi.fn(), openExperiment: vi.fn(), openCode: vi.fn() };
+    const workspace = reactive({
+      state: { project: { root: "/work/vllm" }, tree: { entries: [], truncated: true } },
+    });
+    const bridge = {
+      searchProjectPaths: vi.fn(async () => ({
+        entries: [{
+          path: "vllm/v1/attention/backends/flash.py",
+          kind: "file",
+          size: 100,
+        }],
+        scanned: 2841,
+        truncated: false,
+      })),
+    };
+    const wrapper = mount(GlobalSearch, {
+      props: { open: true, mode: "files" },
+      global: {
+        provide: {
+          [WorkspaceKey]: workspace,
+          [NavigationKey]: navigation,
+          [BridgeKey]: bridge,
+        },
+      },
+    });
+    await wrapper.get("input").setValue("flash");
+    await new Promise((resolve) => setTimeout(resolve, 190));
+    await flushPromises();
+    expect(bridge.searchProjectPaths).toHaveBeenCalledWith("flash", null, 80);
+    expect(wrapper.text()).toContain("vllm/v1/attention/backends/flash.py");
+    await wrapper.get(".search-result").trigger("click");
+    expect(navigation.openCode).toHaveBeenCalledWith("vllm/v1/attention/backends/flash.py");
+  });
+
+  it("filters the current source's declarations and jumps to the exact line", async () => {
+    const navigation = { openTheory: vi.fn(), openExperiment: vi.fn(), openCode: vi.fn() };
+    const workspace = reactive({
+      state: {
+        project: { root: "/work/vllm" },
+        selectedPath: "vllm/attention/layer.py",
+        fileLoading: false,
+        file: {
+          path: "vllm/attention/layer.py",
+          content: "class Attention:\n    def forward(self):\n        pass\n\ndef build():\n    pass\n",
+        },
+        tree: { entries: [], truncated: false },
+      },
+    });
+    const wrapper = mount(GlobalSearch, {
+      props: { open: true, mode: "symbols" },
+      global: {
+        provide: {
+          [WorkspaceKey]: workspace,
+          [NavigationKey]: navigation,
+          [BridgeKey]: {},
+        },
+      },
+    });
+    expect(wrapper.text()).toContain("当前文件");
+    await wrapper.get("input").setValue("Attention.forward");
+    const result = wrapper.findAll(".search-result");
+    expect(result).toHaveLength(1);
+    expect(result[0].text()).toContain("Attention.forward");
+    expect(result[0].text()).toContain("方法");
+    await result[0].trigger("click");
+    expect(navigation.openCode).toHaveBeenCalledWith("vllm/attention/layer.py", 2);
   });
 });

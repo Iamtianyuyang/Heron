@@ -188,7 +188,8 @@ it("draws one line per code link and tracks theory and code scroll", async () =>
   expect(paths).toHaveLength(2);
   // The region frame wraps the mark (right edge 450) plus its 12px padding,
   // and the connector leaves from that frame edge instead of the old gutter.
-  expect(paths[0].attributes("d")).toContain("M 462 102 ");
+  // Both lines leave from the same port at the center of the visible frame.
+  for (const line of paths) expect(line.attributes("d")).toMatch(/^M 462 106 /);
   expect(paths[0].attributes("d")).toContain("530 130");
   expect(paths[1].attributes("d")).toContain("530 150");
   expect(source.calls).toEqual(expect.arrayContaining([1, 2]));
@@ -201,7 +202,9 @@ it("draws one line per code link and tracks theory and code scroll", async () =>
   vi.spyOn(mark, "getBoundingClientRect").mockReturnValue(new DOMRect(300, 200, 150, 20));
   mark.dispatchEvent(new Event("scroll", { bubbles: false }));
   await settle();
-  expect(wrapper.findAll(".unified-connectors path")[0].attributes("d")).toContain("M 462 202 ");
+  const shifted = wrapper.findAll(".unified-connectors path");
+  expect(shifted).toHaveLength(2);
+  for (const line of shifted) expect(line.attributes("d")).toMatch(/^M 462 206 /);
 });
 
 it("maps a shared formula to every real owner link without fabricating a third", async () => {
@@ -295,6 +298,98 @@ it("updates hover as formula owners return and clears it when the mark detaches"
   repainted.dispatchEvent(new Event("pointerover", { bubbles: true }));
   await settle();
   expect(wrapper.findAll(".unified-connectors path.is-active")).toHaveLength(2);
+});
+
+it("waits for restored PDF geometry before choosing the first visible implementation", async () => {
+  const { wrapper } = mountWorkspace();
+  await flushPromises();
+  const { theory } = rects(wrapper);
+  const reader = document.createElement("div");
+  reader.className = "theory-scroll pdf-reader";
+  reader.dataset.textReady = "false";
+  theory.append(reader);
+  addRegion(reader, 90);
+  await settle();
+  await settle();
+  expect(wrapper.getComponent(SourcePanel).props("revealTarget")).toBeFalsy();
+  reader.dataset.textReady = "true";
+  await settle();
+  await settle();
+  expect(wrapper.getComponent(SourcePanel).props("revealTarget")).toMatchObject({ path: "code/ddpm.py", start: 1 });
+});
+
+it("aligns the first visible link at the top even when scrolling has nowhere to go", async () => {
+  const { wrapper } = mountWorkspace();
+  await flushPromises();
+  const { theory } = rects(wrapper);
+  const reader = document.createElement("div");
+  reader.className = "theory-scroll";
+  theory.append(reader);
+  addRegion(reader, 90);
+  await settle();
+  await settle();
+  expect(wrapper.getComponent(SourcePanel).props("revealTarget")).toMatchObject({ path: "code/ddpm.py", start: 1 });
+});
+
+it("offers every target for one mark, searches paths and jumps to a moved implementation", async () => {
+  const { wrapper, workspace } = mountWorkspace({
+    regions: followRegions,
+    links: [followLinks[0], { ...followLinks[1], regionId: "reg_a", code: { ...followLinks[1].code, path: "lib/other/b.py" } }],
+    files: { "lib/other/b.py": "# moved\nbeta" },
+  });
+  await flushPromises();
+  const { theory } = rects(wrapper);
+  const mark = addRegion(theory, 90);
+  mark.click();
+  await nextTick();
+  expect(wrapper.findAll(".pair-choice")).toHaveLength(2);
+  expect(workspace.selectCode).not.toHaveBeenCalled();
+  const search = wrapper.get('.pair-picker input');
+  await search.setValue("alpha other/b");
+  expect(wrapper.findAll(".pair-choice")).toHaveLength(1);
+  await search.trigger("keydown", { key: "Enter" });
+  await flushPromises();
+  expect(workspace.selectCode).toHaveBeenCalledWith("lib/other/b.py");
+  expect(wrapper.getComponent(SourcePanel).props("revealTarget")).toMatchObject({ path: "lib/other/b.py", start: 2 });
+});
+
+it("honors a direct click while the reader finishes scrolling to the mark", async () => {
+  let finish!: (value: { path: string; content: string }) => void;
+  const held = new Promise<{ path: string; content: string }>(resolve => { finish = resolve; });
+  const { wrapper, workspace } = mountWorkspace({
+    regions: followRegions, links: followLinks,
+    readProjectFile: path => path === "code/b.py" ? held : Promise.resolve({ path, content: "alpha" }),
+  });
+  await flushPromises();
+  const { theory } = rects(wrapper);
+  addRegion(theory, 180);
+  const chosen = addRegion(theory, 350);
+  chosen.dataset.regionId = "reg_b";
+  chosen.click();
+  theory.dispatchEvent(new Event("scroll"));
+  await settle();
+  finish({ path: "code/b.py", content: "beta" });
+  await settle();
+  expect(workspace.selectCode.mock.calls).toEqual([["code/b.py"]]);
+});
+
+it("keeps an explicit jump while another region passes through the reading band", async () => {
+  const { wrapper, workspace } = mountFollowWorkspace();
+  await flushPromises();
+  const { theory } = rects(wrapper);
+  addRegion(theory, 200);
+  const destination = addRegion(theory, 740);
+  destination.dataset.regionId = "reg_b";
+  await wrapper.get(".pair-browse").trigger("click");
+  await wrapper.findAll(".pair-choice")[1].trigger("click");
+  await settle();
+  theory.dispatchEvent(new Event("scroll"));
+  await settle();
+  expect(workspace.selectCode.mock.calls).toEqual([["code/b.py"]]);
+  theory.dispatchEvent(new WheelEvent("wheel", { deltaY: -120 }));
+  theory.dispatchEvent(new Event("scroll"));
+  await settle();
+  expect(workspace.selectCode).toHaveBeenLastCalledWith("code/a.py");
 });
 
 it("follows the visible owner of a shared formula first", async () => {
@@ -495,6 +590,7 @@ it("shows the split hint once and remembers its dismissal", async () => {
   const { wrapper } = mountWorkspace();
   await settle();
   expect(wrapper.get(".unified-hint").text()).toContain("拖动中间分隔条");
+  expect(wrapper.get(".unified-hint").text()).toMatch(/方柄.*圆点.*配对变量.*笔记/);
   await wrapper.get('button[aria-label="关闭分栏使用提示"]').trigger("click");
   expect(wrapper.find(".unified-hint").exists()).toBe(false);
 

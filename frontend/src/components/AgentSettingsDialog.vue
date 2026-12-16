@@ -1070,7 +1070,7 @@ watch(
   border-bottom: 2px solid transparent;
   background: transparent;
   color: var(--muted);
-  font-size: 11.5px;
+  font-size: var(--type-meta);
   cursor: pointer;
 }
 
@@ -1092,7 +1092,7 @@ watch(
 .capability-line {
   margin: 4px 0 8px;
   color: var(--muted);
-  font-size: 10.5px;
+  font-size: var(--type-meta);
 }
 
 .model-search {
@@ -1123,7 +1123,7 @@ watch(
   min-width: 0;
   margin: 0;
   overflow-wrap: anywhere;
-  font-size: 10.5px;
+  font-size: var(--type-meta);
 }
 
 .model-state.is-error {
@@ -1164,7 +1164,7 @@ watch(
 .model-option-name {
   overflow: hidden;
   color: var(--ink);
-  font-size: 11.5px;
+  font-size: var(--type-meta);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -1173,7 +1173,7 @@ watch(
   overflow: hidden;
   color: var(--muted);
   font-family: var(--mono);
-  font-size: 9.5px;
+  font-size: var(--type-meta);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -1184,7 +1184,7 @@ watch(
   border-radius: 999px;
   background: var(--shell);
   color: var(--muted);
-  font-size: 9px;
+  font-size: var(--type-meta);
   white-space: nowrap;
 }
 
@@ -1300,14 +1300,14 @@ watch(
 
 .memory-item-meta {
   color: var(--muted);
-  font-size: 10px;
+  font-size: var(--type-meta);
 }
 
 .memory-item-preview {
   display: -webkit-box;
   overflow: hidden;
   color: var(--body);
-  font-size: 10.5px;
+  font-size: var(--type-meta);
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
 }
@@ -1355,7 +1355,7 @@ watch(
   border-radius: 4px;
   background: var(--shell);
   color: var(--ink);
-  font-size: 10.5px;
+  font-size: var(--type-meta);
   line-height: 1.5;
   white-space: pre-wrap;
 }

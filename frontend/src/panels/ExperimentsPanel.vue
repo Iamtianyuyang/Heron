@@ -3,6 +3,8 @@ import {
   computed,
   defineAsyncComponent,
   inject,
+  nextTick,
+  ref,
   onBeforeUnmount,
   onMounted,
   watch,
@@ -107,19 +109,54 @@ const capabilityClass = computed(() => {
   return "";
 });
 
-const configLabel = computed(() => {
-  switch (state.configState) {
-    case "ready":
-      return "已加载";
-    case "loading":
-      return "读取中";
-    case "missing":
-      return "未注册";
-    case "error":
-      return "读取失败";
-    default:
-      return "未接入";
+const viewport = ref<HTMLElement>();
+const controls = ref<HTMLElement>();
+const results = ref<HTMLElement>();
+const gallery = ref<HTMLElement>();
+const images = computed(() => state.artifacts.filter(isPreviewableArtifact));
+const runDate = new Intl.DateTimeFormat("zh-CN", {
+  year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false,
+});
+function when(run: ExperimentRun) {
+  const time = run.startedAt ?? run.createdAt;
+  return time == null || !Number.isFinite(new Date(time).valueOf()) ? "时间未知" : runDate.format(time);
+}
+
+function scrollToSection(section?: HTMLElement) {
+  const panel = viewport.value;
+  if (!panel || !controls.value) return;
+  panel.scrollTop = section
+    ? panel.scrollTop + section.getBoundingClientRect().top - controls.value.getBoundingClientRect().bottom - 8
+    : 0;
+}
+
+function showResults() {
+  scrollToSection(results.value);
+  results.value?.focus({ preventScroll: true });
+}
+
+async function startRun() {
+  const root = state.projectRoot;
+  const previous = state.run?.id;
+  await experiments.submit();
+  await nextTick();
+  if (root === state.projectRoot && state.run && state.run.id !== previous && state.run.id === state.runs[0]?.id) showResults();
+}
+
+async function preview(artifact: ExperimentArtifact) {
+  const request = experiments.previewArtifact(artifact);
+  await nextTick();
+  scrollToSection(gallery.value);
+  await request;
+}
+
+const fileNames = computed(() => {
+  const counts = new Map<string, number>();
+  for (const path of experimentPaths.value) {
+    const name = basename(path);
+    counts.set(name, (counts.get(name) ?? 0) + 1);
   }
+  return counts;
 });
 
 const resultsEmptyNote = computed(() => {
@@ -321,10 +358,7 @@ function inputValue(parameter: ExperimentParameter): string {
 <template>
   <section class="center-view experiments-view" aria-label="实验">
     <header class="view-head exp-head">
-      <div>
-        <h1>实验</h1>
-        <p>{{ workspace.state.project?.name ?? "当前项目" }} · 参数、执行与结果证据分开呈现</p>
-      </div>
+      <h1>{{ state.config?.experimentName || workspace.state.project?.name || "实验" }}</h1>
       <span class="exp-chip exp-capability" :class="capabilityClass">
         {{ capabilityLabel }}
       </span>
@@ -352,20 +386,21 @@ function inputValue(parameter: ExperimentParameter): string {
         :title="path"
         @click="openInfo(path)"
       >
-        {{ basename(path) }}
+        {{ (fileNames.get(basename(path)) ?? 0) > 1 ? path : basename(path) }}
       </button>
     </div>
 
-    <div class="exp-body" data-testid="experiment-result-viewport">
+    <div ref="viewport" class="exp-body" data-testid="experiment-result-viewport">
       <div v-if="state.tab === 'run'" class="exp-view">
-            <div class="exp-sticky-controls">
-            <div class="exp-section-head">
-              <h2 id="exp-run-title">执行控制</h2>
-              <span class="exp-chip" :class="statusClass(state.run?.status ?? 'idle')">
-                {{ statusLabel(state.run?.status ?? "idle") }}
+        <div ref="controls" class="exp-sticky-controls">
+          <div class="exp-section-head">
+            <div class="exp-run-row">
+              <button type="button" class="text-button" @click="scrollToSection()">调整参数</button>
+              <button type="button" class="secondary-button" :disabled="!state.runs.length" @click="showResults">查看结果</button>
+              <span class="exp-chip" :class="statusClass(runningRun?.status ?? state.run?.status ?? 'idle')">
+                {{ statusLabel(runningRun?.status ?? state.run?.status ?? "idle") }}
               </span>
             </div>
-
             <div class="exp-run-row">
               <button
                 class="primary-button"
@@ -373,7 +408,7 @@ function inputValue(parameter: ExperimentParameter): string {
                 :disabled="!canRun"
                 :title="runDisabledReason ?? '运行实验'"
                 :aria-describedby="runDisabledReason ? 'exp-run-reason' : undefined"
-                @click="experiments.submit"
+                @click="startRun"
               >
                 运行实验
               </button>
@@ -395,36 +430,20 @@ function inputValue(parameter: ExperimentParameter): string {
                 刷新
               </button>
             </div>
-            <p :id="runDisabledReason ? 'exp-run-reason' : undefined" class="exp-run-note exp-run-status-note">
-              <template v-if="runningRun && state.run?.id !== runningRun.id">
-                运行 {{ runningRun.id }} 正在进行；当前查看历史运行 {{ state.run?.id }}。{{ runDisabledReason ?? "" }}
-              </template>
-              <template v-else-if="runDisabledReason">{{ runDisabledReason }}</template>
-              <template v-else-if="runningRun && latestProgress !== null">
-                进度 {{ latestProgress }}% · 运行 ID {{ runningRun.id }}
-              </template>
-              <template v-else-if="state.run">
-                运行 ID {{ state.run.id }} · {{ validationLabel(state.run.validationStatus) }}
-              </template>
-              <template v-else>尚未开始运行。</template>
-            </p>
-            </div>
-
-
-        <p v-if="state.error" class="inline-error" role="alert">
-          {{ state.error }}
-          <button class="text-button" type="button" @click="experiments.clearError">
-            关闭
-          </button>
-        </p>
-
-        <div class="exp-facts" aria-label="实验运行能力">
-          <span>实验文件 <strong>{{ experimentPaths.length }}</strong></span>
-          <span>参数 <strong>{{ parameters.length }}</strong></span>
-          <span>运行配置 <strong>{{ configLabel }}</strong></span>
-          <span v-if="adapter.kind !== 'tauri'">执行器 <strong>未接入</strong></span>
-          <span v-else-if="state.config?.runnerKind === 'python'">运行环境 <strong>{{ environmentSummaryLabel }}</strong></span>
-          <span v-else>运行方式 <strong>可执行文件运行器</strong></span>
+          </div>
+          <p v-if="runningRun || runDisabledReason" id="exp-run-reason" class="exp-run-note exp-run-status-note" role="status">
+            <template v-if="runningRun && state.run?.id !== runningRun.id">
+              当前查看历史运行 {{ state.run?.id }}。取消操作只影响正在执行的 {{ runningRun.id }}。
+            </template>
+            <template v-else-if="runningRun && latestProgress !== null">
+              进度 {{ latestProgress }}% · {{ runningRun.id }}
+            </template>
+            <template v-else>{{ runDisabledReason }}</template>
+          </p>
+          <p v-if="state.error" class="inline-error" role="alert">
+            {{ state.error }}
+            <button class="text-button" type="button" @click="experiments.clearError">关闭</button>
+          </p>
         </div>
 
         <div class="exp-operation">
@@ -441,11 +460,7 @@ function inputValue(parameter: ExperimentParameter): string {
             <div v-else-if="state.configState === 'ready'" class="exp-config-ready">
               <dl class="exp-meta is-compact">
                 <div>
-                  <dt>实验</dt>
-                  <dd>{{ state.config?.experimentName }}</dd>
-                </div>
-                <div>
-                  <dt>Runner</dt>
+                  <dt :title="runnerHelp">运行入口</dt>
                   <dd>{{ state.config?.runnerKind }} · {{ state.config?.entry }}</dd>
                 </div>
                 <div v-if="state.config?.timeoutSeconds">
@@ -575,7 +590,7 @@ function inputValue(parameter: ExperimentParameter): string {
             :pick="pickInterpreter"
           />
 
-          <section class="exp-section" aria-labelledby="exp-run-title">
+          <section v-if="adapter.kind === 'unavailable' || interfaceMissing.length" class="exp-section" aria-label="运行环境说明">
             <div v-if="adapter.kind === 'unavailable'" class="exp-blocker">
               <p>
                 <strong>执行器未接入。</strong>
@@ -595,11 +610,9 @@ function inputValue(parameter: ExperimentParameter): string {
                 </li>
               </ul>
             </details>
-
-            <span class="exp-runner-help" :title="runnerHelp" aria-label="Runner help">?</span>
           </section>
 
-          <section class="exp-section exp-results" aria-labelledby="exp-results-title">
+          <section ref="results" class="exp-section exp-results" tabindex="-1" aria-labelledby="exp-results-title">
             <div class="exp-section-head">
               <h2 id="exp-results-title">结果概览</h2>
               <span class="exp-section-note">{{ state.runs.length }} 次运行</span>
@@ -613,8 +626,12 @@ function inputValue(parameter: ExperimentParameter): string {
                   class="exp-history-row"
                   :class="{ 'is-active': state.run?.id === item.id }"
                   type="button"
-                  @click="experiments.selectRun(item)"
+                  :title="item.id"
+                  :aria-pressed="state.run?.id === item.id"
+                  :disabled="state.submitting || state.historyLoading"
+                  @click="experiments.selectRun(item); scrollToSection(results)"
                 >
+                  <time>{{ when(item) }}</time>
                   <span class="exp-history-id">{{ item.id }}</span>
                   <span class="exp-history-meta">
                     {{ statusLabel(item.status) }} · {{ validationLabel(item.validationStatus) }}
@@ -631,7 +648,7 @@ function inputValue(parameter: ExperimentParameter): string {
                     class="exp-chip"
                     :class="validationClass(state.run.validationStatus)"
                   >
-                    验证 {{ validationLabel(state.run.validationStatus) }}
+                    {{ validationLabel(state.run.validationStatus) }}
                   </span>
                   <span
                     v-if="durationLabel(state.run)"
@@ -639,6 +656,21 @@ function inputValue(parameter: ExperimentParameter): string {
                   >
                     耗时 {{ durationLabel(state.run) }}
                   </span>
+                </div>
+
+                <div v-if="images.length" ref="gallery" class="exp-gallery">
+                  <div class="exp-gallery-tools" role="group" aria-label="查看本次运行的图片">
+                    <button v-for="image in images" :key="image.name" type="button" class="exp-image-choice"
+                      :aria-pressed="state.preview?.name === image.name" :title="image.path" @click="preview(image)">
+                      <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="2" y="3" width="16" height="14" rx="2"/><circle cx="7" cy="8" r="1.5"/><path d="m3 15 4-4 3 3 4-5 4 5"/></svg>
+                      <span>{{ image.name }}</span>
+                    </button>
+                    <button v-if="state.preview || state.previewLoading" type="button" class="text-button" @click="experiments.closePreview">关闭预览</button>
+                  </div>
+                  <div v-if="state.preview" class="exp-preview">
+                    <img :key="state.preview.name" :src="state.preview.dataUrl" :alt="state.preview.name" />
+                  </div>
+                  <p v-else-if="state.previewLoading" role="status" class="exp-muted">正在读取图片…</p>
                 </div>
 
                 <dl class="exp-meta">
@@ -739,8 +771,7 @@ function inputValue(parameter: ExperimentParameter): string {
                           v-if="canPreview(artifact)"
                           class="secondary-button is-small"
                           type="button"
-                          :disabled="state.previewLoading"
-                          @click="experiments.previewArtifact(artifact)"
+                          @click="preview(artifact)"
                         >
                           预览
                         </button>
@@ -757,19 +788,6 @@ function inputValue(parameter: ExperimentParameter): string {
 
                   <p v-if="state.exportedPath" class="exp-muted">
                     已导出：{{ state.exportedPath }}
-                  </p>
-
-                  <div v-if="state.preview" class="exp-preview">
-                    <div class="exp-preview-head">
-                      <span>{{ state.preview.name }}</span>
-                      <button class="text-button" type="button" @click="experiments.closePreview">
-                        关闭
-                      </button>
-                    </div>
-                    <img :src="state.preview.dataUrl" :alt="state.preview.name" />
-                  </div>
-                  <p v-else-if="state.previewLoading" class="exp-muted">
-                    正在读取产物…
                   </p>
                 </div>
 
@@ -865,9 +883,12 @@ function inputValue(parameter: ExperimentParameter): string {
 
 .exp-head {
   flex: none;
-  padding: 18px 22px 12px;
-  background: var(--canvas);
+  align-items: center;
+  gap: 12px;
+  padding: 14px 22px;
+  background: var(--surface);
 }
+.exp-head h1 { margin: 0; font-size: var(--type-section); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 .exp-capability {
   flex: none;
@@ -892,7 +913,7 @@ function inputValue(parameter: ExperimentParameter): string {
   border-bottom: 2px solid transparent;
   background: transparent;
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--type-meta);
   white-space: nowrap;
   text-overflow: ellipsis;
 }
@@ -929,59 +950,25 @@ function inputValue(parameter: ExperimentParameter): string {
   padding-bottom: 8px;
   border-bottom: 1px solid var(--line);
   color: var(--muted);
-  font-size: 10.5px;
-}
-
-.exp-facts {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px 16px;
-  margin-bottom: 12px;
-  color: var(--muted);
-  font-size: 10.5px;
-}
-
-.exp-facts strong {
-  color: var(--body);
-  font-weight: 600;
+  font-size: var(--type-meta);
 }
 
 .exp-operation {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  border-top: 1px solid var(--line);
-  border-bottom: 1px solid var(--line);
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+  column-gap: clamp(24px, 4cqw, 64px);
+  align-items: start;
 }
-
-.exp-section {
-  min-width: 0;
-  padding: 14px 16px 18px;
+.exp-section { min-width: 0; padding: 18px 0 24px; }
+.exp-section:only-child, .exp-results, .exp-operation:not(:has(.exp-environment)) > .exp-section { grid-column: 1 / -1; }
+.exp-results { border-top: 1px solid var(--line-strong); outline: none; }
+.exp-results:focus-visible h2 { text-decoration: underline; text-underline-offset: 4px; text-decoration-color: var(--accent); }
+@container exp (max-width: 680px) {
+  .exp-operation { grid-template-columns: minmax(0, 1fr); }
+  .exp-environment { border-top: 1px solid var(--line); }
 }
-
-.exp-section + .exp-section {
-  border-left: 1px solid var(--line);
-}
-
-.exp-results {
-  grid-column: 1 / -1;
-  border-top: 1px solid var(--line);
-  border-left: 0;
-}
-
-@container exp (max-width: 620px) {
-  .exp-operation {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  .exp-section + .exp-section {
-    border-top: 1px solid var(--line);
-    border-left: 0;
-  }
-
-  .exp-results {
-    border-top: 1px solid var(--line);
-  }
-}
+.exp-view button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.exp-view button:enabled { cursor: pointer; }
 
 .exp-section-head {
   display: flex;
@@ -995,36 +982,27 @@ function inputValue(parameter: ExperimentParameter): string {
   position: sticky;
   top: 0;
   z-index: 5;
-  background: var(--panel, var(--canvas));
+  background: var(--canvas);
   border-bottom: 1px solid var(--line);
-  padding: 6px 0 8px;
-  margin: -6px 0 8px;
+  padding: 10px 0;
+  margin-top: -14px;
+  overflow-wrap: anywhere;
 }
-
-.exp-runner-help {
-  align-self: center;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 16px;
-  height: 16px;
-  border: 1px solid var(--line);
-  border-radius: 50%;
-  color: var(--muted);
-  font: 10px var(--mono);
-  cursor: help;
-}
+.exp-sticky-controls .exp-section-head { flex-wrap: wrap; margin-bottom: 0; }
+.exp-sticky-controls .inline-error { max-height: 14vh; overflow: auto; }
+.exp-sticky-controls button { min-height: 32px; }
+.exp-sticky-controls .exp-run-row { align-items: center; gap: 10px; }
 
 .exp-section-head h2 {
   margin: 0;
   color: var(--ink-strong);
-  font-size: 12.5px;
-  font-weight: 650;
+  font-size: var(--type-prose);
+  font-weight: 600;
 }
 
 .exp-section-note {
   color: var(--muted);
-  font-size: 10.5px;
+  font-size: var(--type-meta);
   white-space: nowrap;
 }
 
@@ -1036,7 +1014,7 @@ function inputValue(parameter: ExperimentParameter): string {
   border-radius: 999px;
   background: var(--shell);
   color: var(--muted);
-  font-size: 10px;
+  font-size: var(--type-meta);
   line-height: 1.5;
   white-space: nowrap;
 }
@@ -1057,7 +1035,7 @@ function inputValue(parameter: ExperimentParameter): string {
 .exp-muted {
   margin: 0;
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--type-meta);
   line-height: 1.6;
 }
 
@@ -1068,7 +1046,7 @@ function inputValue(parameter: ExperimentParameter): string {
   border-radius: 5px;
   background: var(--shell);
   color: var(--body);
-  font-size: 11px;
+  font-size: var(--type-meta);
   line-height: 1.6;
 }
 
@@ -1091,13 +1069,18 @@ function inputValue(parameter: ExperimentParameter): string {
 
 .exp-fields {
   display: grid;
-  gap: 11px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 196px), 1fr));
+  gap: 16px;
+  margin-top: 6px;
 }
-
 .exp-field {
+  min-width: 0;
   display: grid;
-  gap: 4px;
+  align-content: start;
+  gap: 6px;
+  overflow-wrap: anywhere;
 }
+.exp-field:has(.exp-file) { grid-column: 1 / -1; }
 
 .exp-field-label {
   display: flex;
@@ -1108,12 +1091,12 @@ function inputValue(parameter: ExperimentParameter): string {
 
 .exp-field-name {
   color: var(--ink);
-  font: 11.5px var(--mono);
+  font: var(--type-meta) var(--mono);
 }
 
 .exp-field-hint {
-  color: var(--faint);
-  font-size: 10px;
+  color: var(--muted);
+  font-size: var(--type-meta);
   text-align: right;
 }
 
@@ -1127,7 +1110,7 @@ function inputValue(parameter: ExperimentParameter): string {
   outline: none;
   background: var(--canvas);
   color: var(--ink);
-  font-size: 12px;
+  font-size: var(--type-meta);
 }
 
 .exp-input:focus {
@@ -1144,7 +1127,7 @@ function inputValue(parameter: ExperimentParameter): string {
   align-items: center;
   gap: 6px;
   color: var(--body);
-  font-size: 11.5px;
+  font-size: var(--type-meta);
 }
 
 .exp-file {
@@ -1159,7 +1142,7 @@ function inputValue(parameter: ExperimentParameter): string {
   min-width: 0;
   overflow: hidden;
   color: var(--muted);
-  font-size: 10.5px;
+  font-size: var(--type-meta);
   white-space: nowrap;
   text-overflow: ellipsis;
 }
@@ -1167,7 +1150,7 @@ function inputValue(parameter: ExperimentParameter): string {
 .exp-field-error {
   margin: 0;
   color: var(--danger);
-  font-size: 10px;
+  font-size: var(--type-meta);
 }
 
 .exp-run-row {
@@ -1186,7 +1169,7 @@ function inputValue(parameter: ExperimentParameter): string {
 .exp-run-note {
   margin: 8px 0 0;
   color: var(--muted);
-  font-size: 10.5px;
+  font-size: var(--type-meta);
   line-height: 1.55;
 }
 
@@ -1195,7 +1178,7 @@ function inputValue(parameter: ExperimentParameter): string {
   padding-top: 8px;
   border-top: 1px dashed var(--line);
   color: var(--muted);
-  font-size: 10.5px;
+  font-size: var(--type-meta);
   line-height: 1.6;
 }
 
@@ -1215,20 +1198,32 @@ function inputValue(parameter: ExperimentParameter): string {
 
 .exp-details code {
   color: var(--body);
-  font: 10px var(--mono);
+  font: var(--type-meta) var(--mono);
 }
 
 .exp-results-grid {
   display: grid;
-  grid-template-columns: 168px minmax(0, 1fr);
-  gap: 16px;
+  grid-template-columns: clamp(172px, 20cqw, 228px) minmax(0, 1fr);
+  gap: 24px;
+  align-items: start;
 }
 
 .exp-history {
   display: grid;
-  align-content: start;
-  gap: 3px;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px;
   min-width: 0;
+  position: sticky;
+  top: 96px;
+  max-height: max(140px, calc(100vh - 320px));
+  overflow-y: auto;
+  padding: 3px;
+}
+.exp-history time { font-size: var(--type-meta); font-weight: 600; color: var(--ink); font-variant-numeric: tabular-nums; }
+@container exp (max-width: 586px) {
+  .exp-results-grid { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+  .exp-history { position: static; display: flex; overflow: auto; }
+  .exp-history-row { flex: 0 0 174px; }
 }
 
 .exp-history-row {
@@ -1253,14 +1248,14 @@ function inputValue(parameter: ExperimentParameter): string {
 .exp-history-id {
   overflow: hidden;
   color: var(--ink);
-  font: 10.5px var(--mono);
+  font: var(--type-meta) var(--mono);
   white-space: nowrap;
   text-overflow: ellipsis;
 }
 
 .exp-history-meta {
   color: var(--muted);
-  font-size: 10px;
+  font-size: var(--type-meta);
 }
 
 .exp-detail-state {
@@ -1293,26 +1288,27 @@ function inputValue(parameter: ExperimentParameter): string {
   margin: 0;
 }
 
-.exp-meta.is-compact {
-  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
-}
+.exp-meta.is-compact { gap: 6px; }
+.exp-meta.is-compact div { grid-template-columns: 56px minmax(0, 1fr); }
+.exp-meta.is-compact dt, .exp-meta.is-compact dd { font-size: var(--type-meta); }
+.exp-meta dd { user-select: text; }
 
 .exp-meta div {
   display: grid;
   grid-template-columns: 64px minmax(0, 1fr);
   gap: 8px;
-  font-size: 10.5px;
+  font-size: var(--type-meta);
 }
 
 .exp-meta dt {
-  color: var(--faint);
+  color: var(--muted);
 }
 
 .exp-meta dd {
   margin: 0;
   color: var(--body);
   font-family: var(--mono);
-  font-size: 10px;
+  font-size: var(--type-meta);
   overflow-wrap: anywhere;
 }
 
@@ -1333,7 +1329,7 @@ function inputValue(parameter: ExperimentParameter): string {
   border-radius: 4px;
   background: var(--danger-soft);
   color: var(--danger);
-  font-size: 10.5px;
+  font-size: var(--type-meta);
   line-height: 1.5;
 }
 
@@ -1356,7 +1352,7 @@ function inputValue(parameter: ExperimentParameter): string {
 .exp-subsection h3 {
   margin: 0 0 6px;
   color: var(--ink);
-  font-size: 11px;
+  font-size: var(--type-meta);
   font-weight: 650;
 }
 
@@ -1369,7 +1365,7 @@ function inputValue(parameter: ExperimentParameter): string {
   border-radius: 4px;
   background: var(--shell);
   color: var(--body);
-  font: 10px/1.6 var(--mono);
+  font: var(--type-meta)/1.6 var(--mono);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
@@ -1407,19 +1403,19 @@ function inputValue(parameter: ExperimentParameter): string {
 
 .exp-artifact-name {
   color: var(--ink);
-  font: 10.5px var(--mono);
+  font: var(--type-meta) var(--mono);
 }
 
 .exp-artifact-meta {
   color: var(--muted);
-  font-size: 10px;
+  font-size: var(--type-meta);
 }
 
 .exp-artifact-path {
   min-width: 0;
   overflow: hidden;
-  color: var(--faint);
-  font: 9.5px var(--mono);
+  color: var(--muted);
+  font: var(--type-meta) var(--mono);
   white-space: nowrap;
   text-overflow: ellipsis;
 }
@@ -1430,31 +1426,30 @@ function inputValue(parameter: ExperimentParameter): string {
   gap: 5px;
 }
 
-.exp-preview {
-  margin-top: 10px;
-  border: 1px solid var(--line);
-  border-radius: 5px;
-  overflow: hidden;
-}
-
-.exp-preview-head {
-  display: flex;
+.exp-gallery { margin: 12px 0 16px; }
+.exp-gallery-tools { display: flex; align-items: center; gap: 8px; overflow-x: auto; padding: 3px 2px; }
+.exp-gallery-tools button { flex: none; white-space: nowrap; min-height: 32px; }
+.exp-gallery-tools .text-button { margin-left: auto; }
+.exp-image-choice {
+  display: inline-flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 5px 8px;
-  border-bottom: 1px solid var(--line);
-  background: var(--shell);
+  gap: 6px;
+  max-width: min(70%, 320px);
+  padding: 5px 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: 5px;
+  background: var(--surface);
   color: var(--body);
-  font: 10px var(--mono);
+  font-size: var(--type-meta);
 }
-
-.exp-preview img {
-  display: block;
-  max-width: 100%;
-  height: auto;
-  background: var(--canvas);
+.exp-image-choice span { overflow: hidden; text-overflow: ellipsis; }
+.exp-image-choice[aria-pressed=true], .exp-image-choice:hover {
+  background: var(--accent-soft);
+  border-color: var(--accent-line);
+  color: var(--accent);
 }
+.exp-preview { margin-top: 8px; background: var(--surface); border: 1px solid var(--line); }
+.exp-preview img { display: block; width: 100%; height: clamp(160px, calc(100vh - 367px), 570px); object-fit: contain; }
 
 .exp-events {
   display: grid;
@@ -1471,18 +1466,18 @@ function inputValue(parameter: ExperimentParameter): string {
   grid-template-columns: 28px 58px minmax(0, 1fr);
   gap: 6px;
   padding: 2px 0;
-  font-size: 10px;
+  font-size: var(--type-meta);
 }
 
 .exp-event-seq {
-  color: var(--faint);
-  font: 9.5px var(--mono);
+  color: var(--muted);
+  font: var(--type-meta) var(--mono);
   text-align: right;
 }
 
 .exp-event-type {
   color: var(--muted);
-  font: 9.5px var(--mono);
+  font: var(--type-meta) var(--mono);
 }
 
 .exp-event-type.is-error {
@@ -1498,7 +1493,7 @@ function inputValue(parameter: ExperimentParameter): string {
 .exp-empty {
   padding: 6px 0 2px;
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--type-meta);
   line-height: 1.6;
 }
 

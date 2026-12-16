@@ -8,7 +8,7 @@ Turn plugin source into symbols that the desktop shell can browse, and resolve t
 
 - Python symbols come from tree-sitter parsing. Line ranges are display locations, not stable identity.
 - Theory and validation checks verify that a referenced file, heading, or test function exists. They do not prove that the theory describes the code or that the test covers the behavior.
-- C/C++/CUDA indexing is a library capability. No current Tauri command consumes it.
+- Plugin-wide C/C++/CUDA indexing is a library capability. A separate desktop command uses the same grammars for an individual implementation review.
 - One unreadable, undecodable, oversized, or unparsable source file is skipped and reported as a diagnostic; it does not fail the index for that plugin. Directory-enumeration errors and exceeded discovered-file, discovered-directory, aggregate-read, depth, or AST bounds fail the index with one error that names the limit and path.
 
 ## Source of truth
@@ -18,6 +18,12 @@ Turn plugin source into symbols that the desktop shell can browse, and resolve t
 - GitHub-compatible heading slugs and the shared inline-heading text (see [Reference and slug contract](#reference-and-slug-contract)): [`heading_slugs`/`heading_text`](../../crates/heron-index/src/slug.rs) and [`headingSlugs`/`headingText`](../../frontend/src/lib/headingSlugs.ts); the document renderer derives its heading IDs through the same `headingText`.
 - C-family functions: [`index_c_family`](../../crates/heron-index/src/c_family.rs).
 - Command-facing stable IDs and caching: [`commands/plugins.rs`](../../src-tauri/src/commands/plugins.rs).
+
+## Reviewing a single implementation
+
+The [implementation inspector](../../crates/heron-index/src/implementation.rs) takes a language extension, supplied file text, inclusive line range and requested depth. It opens no files and runs no project code. The [desktop adapter](../../src-tauri/src/commands/implementation.rs) performs this work off the UI thread. It returns SHA-256 fingerprints, display ranges, helper names and call depth. The syntax representation includes tree nesting, operators, leaf lengths and literal text. It excludes comments and positions. A duplicate definition or suspected shadowing rules out a named helper. Python self calls stay inside the enclosing class. Dynamic dispatch and cross-file imports are outside this check.
+
+The inspector accepts at most 1 MiB of text, three levels of calls and 32 helpers. One traversal budget covers the initial index and all selected ranges. Parsing errors, excessive nesting, invalid ranges and exhausted limits prevent approval. See [the research desk](../research-desk.md) for the user-facing workflow.
 
 ## Runtime path
 
@@ -65,5 +71,6 @@ The plugin indexer (`heron-index`) and the desktop algorithm view (`frontend/src
 
 ## Related
 
+- [Code memory](code-memory.md)
 - [Plugins](plugins.md)
 - [Plugin protocol](../plugin-spec.md)

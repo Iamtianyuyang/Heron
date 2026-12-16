@@ -26,17 +26,22 @@ function wideValue(value: string): boolean {
 <style scoped>
 .exp-metrics {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr));
-  gap: 4px 14px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 326px), 1fr));
+  gap: 0 24px;
   margin: 0;
 }
 
 .exp-metric {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, auto);
-  gap: 4px 8px;
+  gap: 4px 12px;
   min-width: 0;
-  font-size: 10.5px;
+  padding: 7px 0;
+  border-bottom: 1px solid var(--line);
+  font-size: var(--type-meta);
+  line-height: 1.55;
+  font-variant-numeric: tabular-nums;
+  user-select: text;
 }
 
 .exp-metric dt,

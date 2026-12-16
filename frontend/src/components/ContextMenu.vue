@@ -668,7 +668,7 @@ onBeforeUnmount(() => {
   background: transparent;
   color: var(--ink);
   font: inherit;
-  font-size: 13px;
+  font-size: var(--type-ui);
   text-align: left;
   cursor: default;
 }
@@ -711,21 +711,21 @@ onBeforeUnmount(() => {
 
 .context-menu-chevron {
   color: var(--faint);
-  font-size: 14px;
+  font-size: var(--type-label);
   line-height: 1;
   white-space: nowrap;
 }
 
 .context-menu-shortcut {
   color: var(--faint);
-  font: 12px var(--mono);
+  font: var(--type-meta) var(--mono);
   white-space: nowrap;
 }
 
 .context-menu-reason {
   grid-column: 1 / -1;
   color: var(--ink-2, var(--muted));
-  font-size: 12px;
+  font-size: var(--type-meta);
   line-height: 1.35;
 }
 

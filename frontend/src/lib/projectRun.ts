@@ -2,9 +2,8 @@ import { Channel } from "@tauri-apps/api/core";
 import {
   commands,
   type ArtifactView,
-  type EventView_Serialize,
-  type MetricView,
-  type ParameterView_Serialize,
+  type EventView_Deserialize,
+  type ProjectRunConfigView_Serialize,
   type ParamValue,
   type RunView_Serialize,
   type ExperimentEnvironmentView_Serialize,
@@ -23,7 +22,7 @@ export type RunStatus =
   | "interrupted"
   | "unknown";
 
-export type EnvironmentState = "not_configured" | "path_invalid" | "not_runnable" | "version_unsupported" | "dependencies_missing" | "ready" | "check_failed" | "not_applicable";
+export type EnvironmentState = ExperimentEnvironmentView_Serialize["state"];
 export interface ExperimentEnvironment {
   experimentId: string;
   runnerKind: string;
@@ -101,23 +100,6 @@ export interface ProjectRunInput {
   size: number;
 }
 
-interface ProjectRunInputView {
-  value: string;
-  file_name: string;
-  sha256: string;
-  size: number | null;
-}
-
-interface ProjectRunConfigView {
-  experiment_id: string;
-  experiment_name: string;
-  runner_kind: string;
-  entry: string;
-  timeout_seconds: number | null;
-  parameters: ParameterView_Serialize[];
-  outputs: ProjectRunOutput[];
-}
-
 export interface StartRunInput {
   parameters: Record<string, ParamValue>;
   onEvent: (event: ExperimentEvent) => void;
@@ -144,8 +126,6 @@ export interface ProjectRunAdapter {
   pickInterpreter(): Promise<string | null>;
 }
 
-export type CommandRegistry = Record<string, unknown>;
-
 export const PROJECT_RUN_COMMANDS = [
   "getProjectRunConfig",
   "selectProjectRunInput",
@@ -162,7 +142,10 @@ export const PROJECT_RUN_COMMANDS = [
   "checkExperimentEnvironment",
   "setPythonInterpreter",
   "selectPythonInterpreter",
-] as const;
+] as const satisfies readonly (keyof typeof commands)[];
+
+// Older backends can lack commands, but a present command must use the real ABI.
+export type CommandRegistry = Partial<Pick<typeof commands, (typeof PROJECT_RUN_COMMANDS)[number]>>;
 
 export interface ProjectRunInterfaceProbe {
   available: boolean;
@@ -216,7 +199,7 @@ export function formatRunDuration(run: ExperimentRun): string | null {
 }
 
 export function probeProjectRunInterface(
-  registry: CommandRegistry = commands as unknown as CommandRegistry,
+  registry: CommandRegistry = commands,
 ): ProjectRunInterfaceProbe {
   const missing = PROJECT_RUN_COMMANDS.filter(
     (name) => typeof registry[name] !== "function",
@@ -229,53 +212,32 @@ export function projectRunCommandName(functionName: string): string {
 }
 
 export function createProjectRunAdapter(
-  registry: CommandRegistry = commands as unknown as CommandRegistry,
+  registry: CommandRegistry = commands,
 ): ProjectRunAdapter {
   const probe = probeProjectRunInterface(registry);
   if (!probe.available) {
     return createUnavailableProjectRunAdapter(probe.missing);
   }
 
-  const getConfig = registry.getProjectRunConfig as () => Promise<ProjectRunConfigView | null>;
-  const selectInput = registry.selectProjectRunInput as (
-    parameter: string,
-  ) => Promise<ProjectRunInputView | null>;
-  const startRun = registry.startProjectRun as (
-    parameters: Record<string, ParamValue>,
-    onEvent: Channel<EventView_Serialize>,
-  ) => Promise<RunView_Serialize>;
-  const getRun = registry.getProjectRun as (runId: string) => Promise<RunView_Serialize>;
-  const listRuns = registry.listProjectRuns as () => Promise<RunView_Serialize[]>;
-  const cancelRun = registry.cancelProjectRun as (runId: string) => Promise<unknown>;
-  const getEvents = registry.getProjectRunEvents as (
-    runId: string,
-    from: number,
-  ) => Promise<EventView_Serialize[]>;
-  const listArtifacts = registry.listProjectRunArtifacts as (
-    runId: string,
-  ) => Promise<ArtifactView[]>;
-  const getMetrics = registry.getProjectRunMetrics as (
-    runId: string,
-  ) => Promise<MetricView[]>;
-  const readLog = registry.readProjectRunLog as (
-    runId: string,
-    stream: string,
-  ) => Promise<string>;
-  const readArtifact = registry.readProjectRunArtifact as (
-    runId: string,
-    name: string,
-  ) => Promise<string>;
-  const exportArtifact = registry.exportProjectRunArtifact as (
-    runId: string,
-    name: string,
-  ) => Promise<string | null>;
-  const checkEnvironment = registry.checkExperimentEnvironment as (
-    candidate: string | null,
-  ) => Promise<ExperimentEnvironmentView_Serialize>;
-  const setInterpreter = registry.setPythonInterpreter as (
-    python: string | null,
-  ) => Promise<unknown>;
-  const pickInterpreter = registry.selectPythonInterpreter as () => Promise<string | null>;
+  // The probe checked every key above. Preserve the generated parameter and
+  // result types instead of asserting a second copy of each signature.
+  const {
+    getProjectRunConfig: getConfig,
+    selectProjectRunInput: selectInput,
+    startProjectRun: startRun,
+    getProjectRun: getRun,
+    listProjectRuns: listRuns,
+    cancelProjectRun: cancelRun,
+    getProjectRunEvents: getEvents,
+    listProjectRunArtifacts: listArtifacts,
+    getProjectRunMetrics: getMetrics,
+    readProjectRunLog: readLog,
+    readProjectRunArtifact: readArtifact,
+    exportProjectRunArtifact: exportArtifact,
+    checkExperimentEnvironment: checkEnvironment,
+    setPythonInterpreter: setInterpreter,
+    selectPythonInterpreter: pickInterpreter,
+  } = registry as Required<CommandRegistry>;
 
   return {
     kind: "tauri",
@@ -297,7 +259,7 @@ export function createProjectRunAdapter(
         : null;
     },
     async startRun({ parameters, onEvent }) {
-      const channel = new Channel<EventView_Serialize>();
+      const channel = new Channel<EventView_Deserialize>();
       channel.onmessage = (event) => onEvent(toExperimentEvent(event));
       return toExperimentRun(await startRun(parameters, channel));
     },
@@ -371,7 +333,7 @@ export function createUnavailableProjectRunAdapter(
   };
 }
 
-function toProjectRunConfig(view: ProjectRunConfigView): ProjectRunConfig {
+function toProjectRunConfig(view: ProjectRunConfigView_Serialize): ProjectRunConfig {
   return {
     experimentId: view.experiment_id,
     experimentName: view.experiment_name,
@@ -420,13 +382,13 @@ function normalizeStatus(status: string): RunStatus {
   }
 }
 
-function toExperimentEvent(view: EventView_Serialize): ExperimentEvent {
+function toExperimentEvent(view: EventView_Deserialize): ExperimentEvent {
   return {
     seq: view.seq,
     ts: view.ts,
     type: view.event_type,
-    progress: view.progress,
-    message: view.message,
+    progress: view.progress ?? null,
+    message: view.message ?? null,
     synthetic: view.synthetic,
   };
 }
@@ -435,7 +397,7 @@ export function toExperimentEnvironment(view: ExperimentEnvironmentView_Serializ
   return {
     experimentId: view.experiment_id,
     runnerKind: view.runner_kind,
-    state: view.state as EnvironmentState,
+    state: view.state,
     interpreter: view.interpreter ? { path: view.interpreter.path, source: view.interpreter.source, version: view.interpreter.version ?? null, implementation: view.interpreter.implementation ?? null } : null,
     requiredDependencies: view.required_dependencies.map((item) => ({ name: item.name, present: item.present ?? null })),
     missingDependencies: view.missing_dependencies,

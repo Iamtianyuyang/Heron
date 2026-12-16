@@ -246,7 +246,7 @@ export function classifyLink(
   }
 
   const lower = target.toLowerCase();
-  const isDoc = lower.endsWith(".md") || lower.endsWith(".markdown");
+  const isDoc = lower.endsWith(".md") || lower.endsWith(".markdown") || lower.endsWith(".pdf");
   const isCode = target.startsWith("code/");
   const exists = knownPaths.has(target);
   const lines = isCode ? parseLineAnchor(fragment) : null;
@@ -538,6 +538,39 @@ function createMarkdown(docs: boolean, breaks = false): MarkdownItInstance {
 const md = createMarkdown(false);
 const docMd = createMarkdown(true);
 const agentMd = createMarkdown(false, true);
+const writingMd = createMarkdown(false);
+
+// Consume only the standalone markers emitted by the writer. The block
+// parser already protects fenced code and keeps subsequent line numbers.
+for (const instance of [docMd,writingMd,md]) {
+  instance.block.ruler.before("paragraph","heron_metadata",(state,start,_end,silent)=>{
+    if(state.tShift[start]!==0)return false;
+    const line=state.src.slice(state.bMarks[start],state.eMarks[start]);
+    if(!/^<!-- heron:(?:refs [0-9a-f]{64}|block [0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}) -->$/.test(line))return false;
+    if(!silent)state.line=start+1;
+    return true;
+  });
+}
+
+// Resolve the writer's immutable project figures after rendering. Never put
+// a path from Markdown into the network loader when opening a writing draft.
+for (const renderer of [docMd, writingMd]) {
+  const fallback = renderer.renderer.rules.image;
+  renderer.renderer.rules.image = (tokens, index, options, env, self) => {
+    const token = tokens[index];
+    const src = String(token.attrGet("src") ?? "");
+    const alt = escapeAttribute(token.content || "图片");
+    if (/^media\/figure-[a-f0-9]{64}\.(?:png|jpg|webp)$/.test(src)) {
+      return `<img class="writing-figure" data-figure="${src}" alt="${alt}" loading="lazy" />`;
+    }
+    if (renderer === writingMd || !fallback) return `<span class="unavailable-image">图片 · ${alt}</span>`;
+    return fallback(tokens, index, options, env, self);
+  };
+}
+
+export function renderWriting(source: string): string {
+  return writingMd.render(source);
+}
 
 export function renderMarkdown(source: string): string {
   return md.render(source);

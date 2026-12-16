@@ -179,6 +179,8 @@ export function useExperiments(
 
   let loadToken = 0;
   let detailToken = 0;
+  let previewToken = 0;
+  let exportToken = 0;
   let environmentToken = 0;
   let liveStartToken = 0;
   let pollRunId: string | null = null;
@@ -298,8 +300,7 @@ export function useExperiments(
     state.metrics = [];
     state.stdout = "";
     state.stderr = "";
-    state.preview = null;
-    state.exportedPath = null;
+    resetArtifactView();
     stopPolling();
 
     if (adapter.kind === "unavailable") {
@@ -389,9 +390,7 @@ export function useExperiments(
     state.metrics = [];
     state.stdout = "";
     state.stderr = "";
-    state.preview = null;
-    state.previewLoading = false;
-    state.exportedPath = null;
+    resetArtifactView();
     state.error = null;
     state.environment = null;
     state.candidateEnvironment = null;
@@ -481,9 +480,7 @@ export function useExperiments(
     state.metrics = [];
     state.stdout = "";
     state.stderr = "";
-    state.preview = null;
-    state.previewLoading = false;
-    state.exportedPath = null;
+    resetArtifactView();
     resetExperimentFeed(root, "idle", "正在提交运行…");
 
     const startToken = ++liveStartToken;
@@ -569,8 +566,7 @@ export function useExperiments(
     state.metrics = [];
     state.stdout = "";
     state.stderr = "";
-    state.preview = null;
-    state.exportedPath = null;
+    resetArtifactView();
     state.error = null;
     resetExperimentFeed(state.projectRoot, run.status, run.error);
     publishFeedRun(run);
@@ -861,23 +857,33 @@ export function useExperiments(
     if (!isPreviewableArtifact(artifact) || !state.run) {
       return;
     }
+    const token = ++previewToken;
     const runId = state.run.id;
+    const root = state.projectRoot;
+    const current = () => !disposed && previewToken === token && state.projectRoot === root && state.run?.id === runId;
+    state.preview = null;
     state.previewLoading = true;
     state.error = null;
     try {
       const dataUrl = await adapter.readArtifact(runId, artifact.name);
-      if (state.run?.id === runId) {
-        state.preview = { name: artifact.name, dataUrl };
-      }
+      if (current()) state.preview = { name: artifact.name, dataUrl };
     } catch (cause) {
-      state.error = errorMessage(cause);
+      if (current()) state.error = errorMessage(cause);
     } finally {
-      state.previewLoading = false;
+      if (current()) state.previewLoading = false;
     }
   }
 
   function closePreview(): void {
+    previewToken++;
     state.preview = null;
+    state.previewLoading = false;
+  }
+
+  function resetArtifactView(): void {
+    closePreview();
+    exportToken++;
+    state.exportedPath = null;
   }
 
   async function exportArtifact(artifact: ExperimentArtifact): Promise<void> {
@@ -885,14 +891,15 @@ export function useExperiments(
       return;
     }
     const runId = state.run.id;
+    const token = ++exportToken;
+    const current = () => !disposed && token === exportToken && state.run?.id === runId;
     state.error = null;
+    state.exportedPath = null;
     try {
       const destination = await adapter.exportArtifact(runId, artifact.name);
-      if (destination && state.run?.id === runId) {
-        state.exportedPath = destination;
-      }
+      if (destination && current()) state.exportedPath = destination;
     } catch (cause) {
-      state.error = errorMessage(cause);
+      if (current()) state.error = errorMessage(cause);
     }
   }
 
@@ -932,6 +939,7 @@ export function useExperiments(
 
   function dispose(): void {
     disposed = true;
+    resetArtifactView();
     loadToken += 1;
     detailToken += 1;
     stopPolling();

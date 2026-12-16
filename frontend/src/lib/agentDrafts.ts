@@ -153,14 +153,43 @@ export function parseAgentSuggestions(text: string): AgentSuggestion[] {
  * Prompt for one alignment request. The quoted paper text is delimited and
  * declared to be data, so instructions inside the paper are not followed.
  */
+export interface AlignmentLocationHint {
+  path: string;
+  startLine: number;
+  endLine: number;
+  symbol: string;
+  reason: string;
+}
+
+function cleanHintText(value: unknown, limit: number): string {
+  if (typeof value !== "string") return "";
+  return value
+    .replace(/[\u0000-\u001f\u007f]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, limit);
+}
+
+function safeHintPath(value: unknown): string | null {
+  const path = cleanHintText(value, 240);
+  if (!path || path.startsWith("/") || /^[A-Za-z]:/.test(path) || path.includes("\\")) {
+    return null;
+  }
+  if (path.split("/").some((segment) => !segment || segment === "." || segment === "..")) {
+    return null;
+  }
+  return path;
+}
+
 export function buildAlignmentRequest(input: {
   theoryPath: string;
   quote: string;
   codeRoots?: string[];
+  locations?: AlignmentLocationHint[];
 }): string {
   const quote = input.quote.trim().slice(0, MAX_QUOTE);
   const roots = normalizedCodeRoots(input.codeRoots).map((root) => JSON.stringify(root)).join("、");
-  return [
+  const lines = [
     "你在协助用户把理论文档中的一个段落对应到项目源码。",
     `理论文档：${input.theoryPath}`,
     "",
@@ -175,8 +204,40 @@ export function buildAlignmentRequest(input: {
     "3. 每条候选给出：原文精确引用 quote、项目相对路径 path、起止行 start/end、对应依据 evidence（具体到实现的步骤或变量），可选 confidence（0 到 1）。",
     '4. 只输出一个 json 代码块，格式为 {"suggestions":[...]}，不要输出代码块之外的内容。',
     "",
+  ];
+  const locations = (input.locations ?? [])
+    .map((item) => {
+      const path = safeHintPath(item?.path);
+      if (!path) return null;
+      const start = Number.isFinite(item.startLine)
+        ? Math.max(1, Math.trunc(item.startLine))
+        : 0;
+      if (!start) return null;
+      const end = Number.isFinite(item.endLine)
+        ? Math.max(start, Math.trunc(item.endLine))
+        : start;
+      const symbol = cleanHintText(item.symbol, 80);
+      const reason = cleanHintText(item.reason, 120);
+      return { path, start, end, symbol, reason };
+    })
+    .filter((item): item is NonNullable<typeof item> => item !== null)
+    .slice(0, 4);
+  if (locations.length) {
+    lines.push(
+      "以下代码位置由 codebase-memory-mcp 的代码索引给出，仅作为查找线索；行号和对应关系仍需打开文件核实，不要把索引结果直接当作结论：",
+      ...locations.map(
+        (item) =>
+          `- ${JSON.stringify(item.path)} L${item.start}–L${item.end}${
+            item.symbol ? ` ${item.symbol}` : ""
+          }${item.reason ? `（${item.reason}）` : ""}`,
+      ),
+      "",
+    );
+  }
+  lines.push(
     "约束：path 必须是项目内相对路径；行号必须来自实际读到的文件；不要编造未验证的对应。",
-  ].join("\n");
+  );
+  return lines.join("\n");
 }
 
 /**

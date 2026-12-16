@@ -27,6 +27,10 @@ else:
         event(0, f"start seed={seed}")
         seq = 1
         if seed == 2:
+            for fields in ({}, {"progress": 0, "message": ""}):
+                handle.write(json.dumps({"seq": seq, "ts": time.time(), "type": "progress", **fields}) + "\n")
+                handle.flush()
+                seq += 1
             for index in range(1, 21):
                 time.sleep(0.3)
                 event(seq, f"A-extra seed=2 {index}")
@@ -93,6 +97,11 @@ export default async function run({ page, setViewport, shot }) {
     }, previous, { timeout: 30000 });
     return (await rows.first().locator(".exp-history-id").innerText()).trim();
   };
+  const checkProgress = async () => {
+    const messages = detail.locator(".exp-event-message");
+    assert.deepEqual((await messages.allTextContents()).slice(1, 3), ["—", "0%"]);
+    await messages.nth(2).scrollIntoViewIfNeeded();
+  };
   const waitOutputCount = (count) =>
     page.waitForFunction((expected) => {
       const hint = (document.querySelector(".out-hint")?.textContent ?? "").trim();
@@ -132,8 +141,9 @@ export default async function run({ page, setViewport, shot }) {
   await detail.getByText("start seed=2", { exact: false }).waitFor({ timeout: 30000 });
   await detail.getByText("A-extra seed=2 20", { exact: false }).waitFor({ timeout: 30000 });
   assert.equal((await detail.innerText()).includes("complete seed=2"), true);
-  // A stores 22 events including sequence 0, plus one stdout line.
-  await waitOutputCount(23);
+  // A stores 24 events including the absent and zero progress cases, plus one stdout line.
+  await waitOutputCount(25);
+  await checkProgress();
   await shot(`${shots}/experiment-crosstalk-a-1440.png`);
 
   // Active-run controls while a historical run is selected.
@@ -188,9 +198,29 @@ export default async function run({ page, setViewport, shot }) {
   await page.waitForFunction((id) => (document.querySelector(".exp-run-detail")?.innerText ?? "").includes(id), failId, { timeout: 30000 });
   await detail.getByText("complete seed=4", { exact: false }).waitFor({ timeout: 30000 });
   await waitOutputCount(3);
+  // Retry is only available after an error. Fail an unrelated resource on a
+  // fresh selection so the same run still has its events and stdout to clear.
+  const runDir = path.join(process.env.HERON_DATA_DIR, "runs", failId);
+  const prepareRetry = async () => {
+    const stderr = path.join(runDir, "stderr.log");
+    await rows.filter({ hasText: bId }).click();
+    await detail.getByText("complete seed=1", { exact: false }).waitFor();
+    renameSync(stderr, `${stderr}.hidden`);
+    try {
+      mkdirSync(stderr);
+      await rows.filter({ hasText: failId }).click();
+      await detail.getByText("stderr 读取失败", { exact: false }).waitFor({ state: "attached" });
+      await detail.getByText("complete seed=4", { exact: false }).waitFor();
+      await waitOutputCount(3);
+    } finally {
+      if (existsSync(stderr)) rmdirSync(stderr);
+      renameSync(`${stderr}.hidden`, stderr);
+    }
+  };
   // A failed events read must drop the event logs mirrored in the drawer and
-  // keep the stdout line; restoring the file and retrying adds them back.
-  const eventsPath = path.join(process.env.HERON_DATA_DIR, "runs", failId, "events.jsonl");
+  // keep the stdout line. Restoring the file and retrying adds them back.
+  await prepareRetry();
+  const eventsPath = path.join(runDir, "events.jsonl");
   assert.equal(existsSync(eventsPath), true, `target ${eventsPath}`);
   renameSync(eventsPath, `${eventsPath}.hidden`);
   mkdirSync(eventsPath);
@@ -203,7 +233,8 @@ export default async function run({ page, setViewport, shot }) {
   renameSync(`${eventsPath}.hidden`, eventsPath);
   await detail.getByRole("button", { name: "重新读取详情" }).click();
   await waitOutputCount(3);
-  const stdoutPath = path.join(process.env.HERON_DATA_DIR, "runs", failId, "stdout.log");
+  await prepareRetry();
+  const stdoutPath = path.join(runDir, "stdout.log");
   assert.equal(existsSync(stdoutPath), true, `target ${stdoutPath}`);
   renameSync(stdoutPath, `${stdoutPath}.hidden`);
   mkdirSync(stdoutPath);
@@ -240,6 +271,12 @@ export default async function run({ page, setViewport, shot }) {
   await failure960.evaluate((element) => { const details = element.closest("details"); if (details) details.open = true; });
   await failure960.waitFor({ timeout: 30000 });
   await shot(`${shots}/experiment-detail-failure-960.png`);
+  rmdirSync(stdoutPath);
+  renameSync(`${stdoutPath}.hidden`, stdoutPath);
+  await detail.getByRole("button", { name: "重新读取详情" }).click();
+  await detail.getByText("stdout seed=4", { exact: false }).waitFor();
+  await waitOutputCount(3);
+  assert.equal(await detail.getByRole("button", { name: "重新读取详情" }).count(), 0);
   await rows.filter({ hasText: emptyId }).click();
   await detail.getByText("没有登记指标", { exact: false }).waitFor({ timeout: 30000 });
   await detail.getByText("没有登记产物", { exact: false }).waitFor({ timeout: 30000 });
@@ -258,7 +295,8 @@ export default async function run({ page, setViewport, shot }) {
   await detail.getByText("start seed=2", { exact: false }).waitFor({ timeout: 30000 });
   await detail.getByText("A-extra seed=2 20", { exact: false }).waitFor({ timeout: 30000 });
   assert.equal((await detail.innerText()).includes("complete seed=2"), true);
-  await waitOutputCount(23);
+  await waitOutputCount(25);
+  await checkProgress();
   await shot(`${shots}/experiment-crosstalk-a-960.png`);
 
   const active960Id = await waitRun(5);
@@ -298,6 +336,8 @@ export default async function run({ page, setViewport, shot }) {
     checks: {
       bIsolatedWhileARuns: true,
       aProgressRetained: true,
+      absentAndZeroProgressDistinguished: true,
+      stdoutRetryDoesNotDuplicateLines: true,
       emptyStates: true,
       stdoutFailureShowsReason: true,
       detailLoadingSeen: true,

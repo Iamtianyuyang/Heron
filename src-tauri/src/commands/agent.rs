@@ -781,7 +781,7 @@ pub async fn run_acp(
         }
         None => state.data_dir.clone(),
     };
-    run_at(state, Runtime::Acp, cwd, prompt, on_event).await
+    run_at(state, Runtime::Acp, cwd, prompt, false, on_event).await
 }
 
 pub async fn run_project_acp(
@@ -792,12 +792,13 @@ pub async fn run_project_acp(
     let cwd = state
         .project_root()
         .ok_or_else(|| "请先打开一个项目".to_string())?;
-    run_at(state, Runtime::Acp, cwd, prompt, on_event).await
+    run_at(state, Runtime::Acp, cwd, prompt, false, on_event).await
 }
 
 pub async fn run_project_session(
     state: &AppState,
     prompt: &str,
+    fresh: bool,
     on_event: Option<tauri::ipc::Channel<AgentEvent>>,
 ) -> Result<AgentAcpView, String> {
     let cwd = state
@@ -806,7 +807,7 @@ pub async fn run_project_session(
     let configured = state.agent_runtime();
     let runtime =
         Runtime::parse(&configured).ok_or_else(|| format!("未知 Agent 运行时: {configured}"))?;
-    run_at(state, runtime, cwd, prompt, on_event).await
+    run_at(state, runtime, cwd, prompt, fresh, on_event).await
 }
 
 const PROBE_PROMPT: &str = "Reply with exactly OK.";
@@ -940,11 +941,46 @@ fn normalize_project_change_path(root: &Path, path: &str) -> String {
     path_clean
 }
 
+// Each launch has its own process. For independent work, refuse session
+// selection arguments instead of silently overriding the user's profile.
+fn task_args(runtime: Runtime, mut args: Vec<String>, fresh: bool) -> Result<Vec<String>, String> {
+    if !fresh {
+        return Ok(args);
+    }
+    for arg in &args {
+        let flag = arg.split('=').next().unwrap_or("").trim();
+        if matches!(
+            flag,
+            "resume"
+                | "continue"
+                | "fork"
+                | "--resume"
+                | "--continue"
+                | "--fork"
+                | "--fork-session"
+                | "--session"
+                | "--session-id"
+                | "--session-dir"
+                | "--conversation-id"
+                | "--thread-id"
+                | "-r"
+        ) || flag == "-c" && runtime != Runtime::Codex
+        {
+            return Err("启动参数已指定旧会话，无法独立启动。请检查参数或复制任务。".into());
+        }
+    }
+    if runtime == Runtime::Pi && !args.iter().any(|a| a == "--no-session") {
+        args.push("--no-session".into());
+    }
+    Ok(args)
+}
+
 async fn run_at(
     state: &AppState,
     runtime: Runtime,
     cwd: PathBuf,
     prompt: &str,
+    fresh: bool,
     on_event: Option<tauri::ipc::Channel<AgentEvent>>,
 ) -> Result<AgentAcpView, String> {
     let settings = state.agent_settings(runtime.as_str());
@@ -957,7 +993,7 @@ async fn run_at(
         state,
         runtime,
         program,
-        settings.args.clone(),
+        task_args(runtime, settings.args.clone(), fresh)?,
         cwd,
         prompt,
         300,
@@ -1123,6 +1159,29 @@ mod tests {
     use super::*;
     use std::path::PathBuf;
     use std::process::Command;
+
+    #[test]
+    fn independent_tasks_never_silently_reuse_configured_sessions() {
+        for flag in [
+            "--session=original",
+            "--session-id",
+            "resume",
+            "--continue",
+            "-r",
+        ] {
+            let args = vec![flag.to_string()];
+            assert!(task_args(Runtime::Pi, args.clone(), true).is_err());
+            assert_eq!(task_args(Runtime::Pi, args.clone(), false).unwrap(), args);
+        }
+        let args = vec!["--no-session".to_string()];
+        assert_eq!(task_args(Runtime::Pi, vec![], true).unwrap(), args);
+        assert_eq!(task_args(Runtime::Pi, args.clone(), true).unwrap(), args);
+        assert_eq!(
+            task_args(Runtime::Codex, vec!["-c".into()], true).unwrap(),
+            vec!["-c"]
+        );
+        assert!(task_args(Runtime::Acp, vec![], true).unwrap().is_empty());
+    }
 
     #[test]
     fn normalizes_absolute_agent_paths_within_the_project() {

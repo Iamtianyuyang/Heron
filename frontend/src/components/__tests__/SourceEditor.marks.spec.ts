@@ -9,6 +9,7 @@ const fake = vi.hoisted(() => {
       content,
       getValue() { return this.content; },
       getLineCount() { return this.content.split("\n").length; },
+      getLineMaxColumn(line: number) { return this.content.split("\n")[line - 1].length + 1; },
       setValue(value: string) {
         this.content = value;
         state.marks = [];
@@ -35,12 +36,18 @@ const fake = vi.hoisted(() => {
     restoreViewState: () => {},
     getSelection: () => null,
     onDidChangeCursorSelection: () => {},
+    onDidChangeModelContent: () => {},
+    updateOptions: vi.fn(),
     onContextMenu: () => ({ dispose() {} }),
     onKeyDown: () => ({ dispose() {} }),
     onDidScrollChange: () => ({ dispose() {} }),
     onDidLayoutChange: () => ({ dispose() {} }),
     getScrolledVisiblePosition: () => ({ top: 30, left: 5, height: 22 }),
-    getLayoutInfo: () => ({ height: 500 }),
+    getLayoutInfo: () => ({ height: 500, contentLeft: 15 }),
+    getTopForLineNumber: () => 210,
+    getBottomForLineNumber: () => 232,
+    getScrollLeft: () => 10,
+    getScrollTop: () => 180,
     getDomNode: () => document.createElement("div"),
     setPosition: () => {},
     setScrollPosition: () => {},
@@ -106,6 +113,31 @@ it("reuses one decorations collection across repeated flushes", async () => {
   expect(fake.state.collectionCreations).toBe(1);
   expect(fake.state.marks).toEqual([2]);
   wrapper.unmount();
+});
+
+it("includes the last wrapped row when measuring a linked code line", () => {
+  const wrapper = mount(SourceEditor, { props: {
+    path: "code/long.py", content: "x".repeat(160), openPaths: ["code/long.py"], projectRoot: "fixture", marks: [],
+  } });
+  const columns = vi.spyOn(fake.editor, "getScrolledVisiblePosition");
+  const bottom = vi.spyOn(fake.editor, "getBottomForLineNumber").mockReturnValue(276);
+  const api = wrapper.vm as unknown as {
+    getLineAnchor(line: number): { height: number };
+    getRangeAnchor(start:number,end:number,code?:{startColumn:number;endColumn:number}): {
+      start: {height:number;top:number}; end: {height:number;top:number};
+    };
+  };
+  try {
+    expect(api.getLineAnchor(1).height).toBe(66);
+    expect(api.getRangeAnchor(1,1).start.height).toBe(66);
+    expect(columns).not.toHaveBeenCalled();
+    api.getRangeAnchor(1,1,{startColumn:11,endColumn:13});
+    expect(columns).toHaveBeenCalledTimes(2);
+  } finally {
+    columns.mockRestore();
+    bottom.mockRestore();
+    wrapper.unmount();
+  }
 });
 
 it("exposes a viewport line anchor for connector tracking", () => {

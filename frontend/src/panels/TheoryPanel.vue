@@ -3,6 +3,9 @@ const scrollMemory = new Map<string, number>();
 </script>
 
 <script setup lang="ts">
+import { measureArea } from "../lib/blockDrawing";
+import type { ReaderPosition } from "../composables/useReadingHistory";
+import { vRevealTab } from "../lib/revealTab";
 import {
   computed,
   inject,
@@ -20,6 +23,10 @@ import ContextMenu, {
   type ContextMenuState,
 } from "../components/ContextMenu.vue";
 import DocReader from "../components/DocReader.vue";
+import { PaperRepositoryKey } from "../composables/sourceActions";
+import CardPins from "../components/CardPins.vue";
+import { useNoteSurface } from "../composables/useNoteSurface";
+import CardLibrary from "../components/CardLibrary.vue";
 import AlignmentOverview from "../components/AlignmentOverview.vue";
 import EvidencePreview from "../components/EvidencePreview.vue";
 import PdfReader from "../components/PdfReader.vue";
@@ -35,6 +42,8 @@ import {
   type TheoryAiIntent,
 } from "../lib/agentDrafts";
 import {
+  memoryCandidates,
+  mergeCodeCandidates,
   suggestCodeCandidates,
   type CandidateFile,
   type CodeCandidate,
@@ -58,20 +67,23 @@ import { NavigationKey } from "../composables/useNavigation";
 import { WorkspaceKey } from "../composables/useWorkspace";
 import { BridgeKey } from "../lib/bridge";
 import { isCodePath } from "../lib/codeRoots";
+import { displaySource, readResearchSource } from "../lib/sourceFolders";
 import { errorMessage } from "../lib/errors";
-import { basename } from "../lib/files";
+import { basename, sourceLabels } from "../lib/files";
+import { usePaperTitles } from "../composables/usePaperTitles";
 import { THEORY_REGISTRY_SAVE, type RegistrySaveRequest } from "../lib/theoryRegistrySave";
 import { latexForSelection } from "../lib/selectionLatex";
-import { monaco } from "../lib/monaco";
 import { currentHeadingId } from "../lib/tocCurrent";
+import { occurrenceRange, type PaperOccurrence } from "../lib/symbolOccurrences";
 import { readTheoryScroll, rememberTheoryScroll } from "../lib/theorySession";
 import { descendantIds, regionEntries } from "../lib/regionTree";
-import { defaultRegionLabel, labelByteLength, REGION_LABEL_MAX_BYTES } from "../lib/regionLabels";
+import { defaultRegionLabel, labelByteLength, REGION_LABEL_MAX_BYTES, REGION_SUMMARY_MAX_BYTES } from "../lib/regionLabels";
 import { mergeRegions } from "../lib/regionMerge";
 import { splitRegion } from "../lib/regionSplit";
 import { pushUndo } from "../lib/undoHistory";
 import type { PdfBookmark } from "../lib/pdfBookmarks";
 import type {
+  CodeLocation,
   CodeSelection,
   LinkRole,
   RegionKind,
@@ -103,6 +115,8 @@ import {
 } from "../lib/markdown";
 
 const workspace = inject(WorkspaceKey)!;
+const paperLibrary = inject(PaperRepositoryKey, null);
+const paperTitles=usePaperTitles(workspace.state);
 const navigation = inject(NavigationKey)!;
 const algorithmIndex = inject(AlgorithmIndexKey, null);
 const agent = inject(AgentSessionKey, null);
@@ -110,6 +124,7 @@ const workMode = inject(WorkModeKey, null);
 const bridge = inject(BridgeKey)!;
 
 const props = withDefaults(defineProps<{
+  compactFeedback?: boolean;
   framesEnabled?: boolean;
   framesAvailable?: boolean;
   workspaceTools?: ContextMenuAction[];
@@ -310,7 +325,7 @@ async function undoLastChange() {
   if (ok) {
     undoStack.value = undoStack.value.slice(0, -1);
     redoStack.value = pushUndo(redoStack.value, current);
-    setLinkNotice("已撤销上一步改动。", "success");
+    acknowledgeEdit("已撤销上一步改动。");
   }
 }
 
@@ -325,7 +340,7 @@ async function redoLastChange() {
   if (ok) {
     redoStack.value = redoStack.value.slice(0, -1);
     undoStack.value = pushUndo(undoStack.value, current);
-    setLinkNotice("已重做上一步改动。", "success");
+    acknowledgeEdit("已重做上一步改动。");
   }
 }
 
@@ -358,6 +373,15 @@ function onRegionMenuKeydown(event: KeyboardEvent) {
 type NoticeTone = "success" | "danger" | "info";
 const linkNotice = ref<string | null>(null);
 const linkNoticeTone = ref<NoticeTone>("info");
+const receipt=ref("");
+let receiptTimer=0;
+function acknowledgeEdit(text:string) {
+  if (!props.compactFeedback || reviewOpen.value) return setLinkNotice(text,"success");
+  if (linkNoticeTone.value==="success") linkNotice.value=null;
+  receipt.value=text;
+  window.clearTimeout(receiptTimer);
+  receiptTimer=window.setTimeout(()=>{receipt.value="";},2400);
+}
 
 function setLinkNotice(text: string, tone: NoticeTone = "info") {
   linkNotice.value = text;
@@ -451,6 +475,52 @@ const registrySummary = computed(() => {
 const theorySelection = ref<TheorySelection | null>(null);
 const selectedRegionId = ref<string | null>(null);
 const regionFormOpen = ref(false);
+const cardMode = ref(false);
+const libraryOpen = ref(false);
+const cardPins = ref<InstanceType<typeof CardPins>>();
+const hideAnnotations = ref(false);
+const zoomTarget = ref<HTMLElement>();
+const cards = computed(() => (linksView.value?.file.regions ?? []).filter(
+  region => !region.muted && (region.summary.trim() || region.source === "user"),
+));
+function openCards() { libraryOpen.value = true; }
+// Code-side comments belong to the connection. Include their paper anchors
+// even for imported regions that have no separate card text.
+const pinRegions = computed(() => {
+  const file = linksView.value?.file;
+  const noted = new Set(file?.links.filter(l=>!l.muted && l.note.trim()).map(l=>l.regionId));
+  return (file?.regions ?? []).filter(r=>!r.muted && r.theory.path === workspace.state.theoryPath &&
+    (r.summary.trim() || noted.has(r.id)));
+});
+const regionSummaryInput = ref<HTMLTextAreaElement>();
+const {editor:cardEditor,style:cardPosition,prepare:anchorCard} = useNoteSurface(() => {
+  const original = currentRegions.value.find(r => r.id === regionEditingId.value);
+  if (quickCard.value && original && !saving.value && !regionError.value &&
+      original.label === regionForm.value.label && original.summary === regionForm.value.summary) {
+    closeRegionForm();
+  }
+});
+const quickCard = ref(false);
+function writeBlockCard(id: string) {
+  if (remark.value) return focusRemark();
+  if (regionFormOpen.value) return cardEditor.value?.querySelector("textarea")?.focus({preventScroll:true});
+  const region = currentRegions.value.find(item => item.id === id);
+  if (!region || saving.value) {
+    setLinkNotice("原文块正在更新，请重新选择后再试。", "info");
+    return;
+  }
+  hideAnnotations.value = false;
+  anchorCard();
+  quickCard.value = true;
+  writeCard(region);
+  void nextTick(() => regionSummaryInput.value?.focus({preventScroll:true}));
+}
+function writeCard(region?: TheoryRegion) {
+  if (region) editRegion(region);
+  else openRegionForm();
+  cardMode.value = true;
+  if (!quickCard.value) void nextTick(() => regionNameInput.value?.select());
+}
 const regionDraft = ref<TheorySelection | null>(null);
 const regionEditingId = ref<string | null>(null);
 const mergeTargetId = ref<string | null>(null);
@@ -461,6 +531,8 @@ const regionForm = ref({
   summary: "",
   parentId: null as string | null,
 });
+const summaryBytes = computed(() => labelByteLength(regionForm.value.summary.trim()));
+const summaryOver = computed(() => summaryBytes.value > REGION_SUMMARY_MAX_BYTES);
 const regionError = ref<string | null>(null);
 const reviewDrawer = ref<HTMLElement | null>(null);
 const reviewTrigger = ref<HTMLButtonElement | null>(null);
@@ -515,7 +587,7 @@ const parentOptions = computed(() => {
 });
 
 const docRegionHighlights = computed(() =>
-  currentRegions.value.map((region) => ({
+  currentRegions.value.filter(region => !region.theory.area).map((region) => ({
     id: region.id,
     tone: regionTone(region.id, region.color),
     start: region.theory.start,
@@ -590,6 +662,7 @@ async function refreshLinks(): Promise<boolean> {
       registryLoadError.value = null;
       registryConflict.value = false;
       registryWriteBlocked.value = false;
+      window.dispatchEvent(new Event("heron:registry-ready"));
       return true;
     }
   } catch (cause) {
@@ -651,6 +724,8 @@ function onTheorySelection(value: TheorySelection | null) {
 }
 
 function closeRegionForm() {
+  quickCard.value = false;
+  cardMode.value = false;
   regionFormOpen.value = false;
   regionDraft.value = null;
   regionEditingId.value = null;
@@ -818,6 +893,7 @@ async function saveRegion() {
   if (!view || !path || (!selection && !regionEditingId.value)) {
     return;
   }
+  if (summaryOver.value) { regionSummaryInput.value?.focus(); return; }
   const label = regionForm.value.label.trim();
   if (!label) {
     regionError.value = "请填写区域名称。";
@@ -859,8 +935,9 @@ async function saveRegion() {
       regionError.value = linksError.value ?? "保存失败。";
       return;
     }
+    if (cardMode.value) void nextTick(() => cardPins.value?.showSaved(editing.id));
     closeRegionForm();
-    setLinkNotice(`已更新区域「${label}」`, "success");
+    acknowledgeEdit(`已更新「${label}」`);
     return;
   }
   if (!selection) {
@@ -901,8 +978,9 @@ async function saveRegion() {
     return;
   }
   selectedRegionId.value = region.id;
+  if (cardMode.value) void nextTick(() => cardPins.value?.showSaved(region.id));
   closeRegionForm();
-  setLinkNotice(`已建立区域「${label}」`, "success");
+  acknowledgeEdit(`已保存「${label}」`);
   document.defaultView?.getSelection()?.removeAllRanges();
 }
 
@@ -930,7 +1008,7 @@ function editRegion(region: TheoryRegion) {
     left: Math.max(12, window.innerWidth / 2 - width / 2),
     top: Math.max(12, Math.min(96, window.innerHeight - 420)),
   };
-  void nextTick(() => regionNameInput.value?.focus());
+  if (!quickCard.value) void nextTick(() => regionNameInput.value?.focus());
 }
 
 const pendingRegionDelete = ref<string | null>(null);
@@ -1038,26 +1116,47 @@ async function findCandidates() {
   }
   candidatesLoading.value = true;
   try {
-    // The algorithm index is built lazily; a first click here is an explicit
-    // request, so wait for it instead of reporting the index as unavailable.
+    const quote = region.theory.start.text;
+    // codebase-memory-mcp is the default locator; the local Python index fills
+    // gaps when the external index is unavailable or excludes a file.
+    const remotePromise = locateCode(quote, 5);
     if (candidateFiles.value.length === 0) {
       await algorithmIndex?.ensure();
     }
-    if (candidateFiles.value.length === 0) {
-      setLinkNotice("算法索引尚未就绪，稍后再试。", "info");
-      return;
-    }
-    candidates.value = suggestCodeCandidates(
-      region.theory.start.text,
-      candidateFiles.value,
-      5,
-    );
+    const remote = memoryCandidates(await remotePromise);
+    const local = suggestCodeCandidates(quote, candidateFiles.value, 5);
+    candidates.value = mergeCodeCandidates(remote, local, 5);
     if (candidates.value.length === 0) {
-      setLinkNotice("没有找到候选实现；可在代码区手动选择区间后关联。", "info");
+      setLinkNotice(
+        candidateFiles.value.length === 0 && !bridge?.codeMemoryLocate
+          ? "算法索引尚未就绪，稍后再试。"
+          : "没有找到候选实现；可在代码区手动选择区间后关联。",
+        "info",
+      );
     }
   } finally {
     candidatesLoading.value = false;
   }
+}
+
+async function locateCode(query: string, limit = 5): Promise<CodeLocation[]> {
+  const locate = bridge?.codeMemoryLocate;
+  if (!locate) return [];
+  try {
+    return await locate.call(bridge, query, limit);
+  } catch {
+    return [];
+  }
+}
+
+async function candidatesForRegion(
+  region: TheoryRegion,
+  limit = 5,
+): Promise<CodeCandidate[]> {
+  const quote = region.theory.start.text;
+  const remote = memoryCandidates(await locateCode(quote, limit));
+  const local = suggestCodeCandidates(quote, candidateFiles.value, limit);
+  return mergeCodeCandidates(remote, local, limit);
 }
 
 function jumpToCandidate(candidate: CodeCandidate) {
@@ -1152,18 +1251,14 @@ async function suggestAllLinks() {
     if (candidateFiles.value.length === 0) {
       await algorithmIndex?.ensure();
     }
-    if (candidateFiles.value.length === 0) {
+    if (candidateFiles.value.length === 0 && !bridge?.codeMemoryLocate) {
       setLinkNotice("算法索引尚未就绪，稍后再试。", "info");
       return;
     }
     const proposals: LinkProposal[] = [];
     let empty = 0;
     for (const region of unboundRegions.value) {
-      const [top] = suggestCodeCandidates(
-        region.theory.start.text,
-        candidateFiles.value,
-        1,
-      );
+      const [top] = await candidatesForRegion(region, 1);
       if (top) {
         proposals.push({ region, candidate: top });
       } else {
@@ -1298,10 +1393,12 @@ async function askAgentForAlignment() {
     return;
   }
   agentBusy.value = true;
+  const locations = await locateCode(region.theory.start.text, 4);
   agent.state.prompt = buildAlignmentRequest({
     theoryPath: region.theory.path,
     quote: region.theory.start.text,
     codeRoots: workspace.state.project?.codeRoots,
+    locations,
   });
   try {
     await agent.send();
@@ -1464,6 +1561,7 @@ function onFindKeydown(event: KeyboardEvent) {
 
 // Later pages append matches, so keep the current index while text arrives.
 function onPdfTextReady() {
+  if (pendingFocusRegion && pdfBinary.value) tryFocusPendingRegion();
   refreshLinkStatus();
   revalidatePartitionDrafts();
   if (findOpen.value && findQuery.value.trim()) runFind(false);
@@ -1954,10 +2052,12 @@ async function askAiForAllUnbound() {
       batchProgress.value = { done: index, total: queue.length };
       setLinkNotice(`AI 正在为 ${queue.length} 个区域找实现（${index + 1}/${queue.length}）：${region.label}`, "info");
       const before = agent.state.messages.length;
+      const locations = await locateCode(region.theory.start.text, 4);
       agent.state.prompt = buildAlignmentRequest({
         theoryPath: region.theory.path,
         quote: region.theory.start.text,
         codeRoots: workspace.state.project?.codeRoots,
+        locations,
       });
       try {
         await agent.send();
@@ -2337,6 +2437,10 @@ function moreMenuItems(): ContextMenuEntry[] {
       select: openLinkReview,
     });
   }
+  if (cards.value.length) items.push({
+    id:"toolbar:notes", label:hideAnnotations.value ? "显示原文批注" : "隐藏原文批注",
+    select:()=>{hideAnnotations.value=!hideAnnotations.value;},
+  });
   if (props.workspaceTools.length) {
     items.push({ kind: "separator", id: "toolbar:workspace-separator" }, ...props.workspaceTools);
   }
@@ -2432,9 +2536,6 @@ function selectionMenuItems(range: Range): ContextMenuEntry[] {
   const findReason = !region
     ? "先在选区上创建理论区域，再查找对应实现"
     : regionReason;
-  const noteReason = !region
-    ? "先为选区创建理论区域，再添加笔记"
-    : regionReason;
   const items: ContextMenuEntry[] = [
     { id: "selection:copy", label: "复制选区", disabledReason: bridge.copyText ? undefined : "当前环境不支持复制", select: copyTheorySelection },
   ];
@@ -2524,13 +2625,9 @@ function selectionMenuItems(range: Range): ContextMenuEntry[] {
     {
       id: "selection:note",
       label: region?.summary.trim() ? "编辑笔记" : "添加笔记",
-      title: "复用区域摘要保存这段选区的笔记",
-      disabledReason: noteReason,
-      select: () => {
-        if (region) {
-          editRegionForSelection(region);
-        }
-      },
+      title: "在这段原文旁贴卡片",
+      disabledReason: regionReason,
+      select: () => writeCard(region ?? undefined),
     },
   );
   return items;
@@ -2769,6 +2866,9 @@ function regionTitle(region: TheoryRegion): string {
     : `${region.label}：尚未绑定代码`;
 }
 
+const readPanelSource = (path:string) => readResearchSource(bridge,workspace.state.project?.root,path);
+const fileCaption = (path:string) => displaySource(path,workspace.state.sourceFolders);
+
 async function openRegistryLink(link: TheoryLink) {
   const view = linksView.value;
   const generation = projectGeneration;
@@ -2779,7 +2879,7 @@ async function openRegistryLink(link: TheoryLink) {
   }
   let line = link.code.start;
   try {
-    const file = await bridge.readProjectFile(link.code.path);
+    const file = await readPanelSource(link.code.path);
     if (!currentLinks(view, generation)) return;
     const resolved = resolveCodeRange(file.content, link.code);
     if (resolved.status === "stale") {
@@ -2958,6 +3058,17 @@ function openRegion(region: TheoryRegion) {
     token = ++scrollRestoreToken;
   }
   const scrollToRegion = async () => {
+    if (region.theory.area) {
+      const viewport = scrollEl.value?.querySelector<HTMLElement>(".pdf-reader");
+      const box = viewport && measureArea(viewport, region.theory.area);
+      if (!viewport || !box) {
+        setLinkNotice("论文版本或页码已变化，请核对原来的框选位置", "danger");
+        return;
+      }
+      viewport.scrollTop += box.top - viewport.getBoundingClientRect().top -
+        Math.max(12, Math.min(100, (viewport.clientHeight - box.height) / 2));
+      return;
+    }
     const located = await reader.value?.scrollToQuote(region.theory.start);
     if (token !== scrollRestoreToken || selectedRegionId.value !== region.id) {
       return;
@@ -2997,7 +3108,7 @@ function tryFocusPendingRegion(attempt = 0) {
   if (!id || !path || !linksView.value) {
     return;
   }
-  if (workspace.state.theoryFile?.path !== path) {
+  if (workspace.state.theoryFile?.path !== path && !pdfBinary.value) {
     return;
   }
   const region = linksView.value.file.regions.find(
@@ -3011,6 +3122,19 @@ function tryFocusPendingRegion(attempt = 0) {
       window.requestAnimationFrame(() => tryFocusPendingRegion(attempt + 1));
     }
     return;
+  }
+  // Area-anchored regions can scroll as soon as the destination sheet exists:
+  // they use the stored page box, not quote resolution across every text layer.
+  // Quote-only regions still wait for textReady (retried by onPdfTextReady).
+  if (pdfBinary.value && "textReady" in reader.value && !reader.value.textReady) {
+    if (!region.theory.area) return;
+    const viewport = scrollEl.value?.querySelector<HTMLElement>(".pdf-reader");
+    if (!viewport || !measureArea(viewport, region.theory.area)) {
+      if (attempt < 300) {
+        window.requestAnimationFrame(() => tryFocusPendingRegion(attempt + 1));
+      }
+      return;
+    }
   }
   pendingFocusRegion = null;
   openRegion(region);
@@ -3052,7 +3176,7 @@ async function onOverviewSelectCode(payload: {
     navigation.openCode(payload.path);
     return;
   }
-  const result = await resolveCodeFile(link.code, bridge.readProjectFile, workspace.state.tree);
+  const result = await resolveCodeFile(link.code, readPanelSource, workspace.state.tree);
   if (!currentLinks(view, generation)) return;
   if (result.status === "exact" || result.status === "moved") {
     navigation.openCode(payload.path, result.start);
@@ -3080,13 +3204,15 @@ function onOverviewSelect(payload: {
 }
 
 watch(
-  [() => workspace.state.theoryPath, () => workspace.state.theoryFile?.path, linksView],
+  [() => workspace.state.theoryPath, () => workspace.state.theoryFile?.path,
+    () => workspace.state.theoryBinary?.path, linksView],
   () => void nextTick(() => tryFocusPendingRegion()),
 );
 
 watch(
   () => workspace.state.project?.root,
   () => {
+    pendingFocusRegion = null;
     undoStack.value = [];
     redoStack.value = [];
     void refreshLinks();
@@ -3172,18 +3298,23 @@ function refreshLinkStatus() {
 const codeResolutions = ref<Record<string, CodeResolution>>({});
 let codeResolutionGeneration = 0;
 watch(
-  [documentLinks, () => workspace.state.tree, () => workspace.state.file],
+  [documentLinks, () => workspace.state.tree, () => workspace.state.file, () => workspace.state.sourceFolders],
   async ([links]) => {
     const generation = ++codeResolutionGeneration;
     const view = linksView.value;
     const project = projectGeneration;
     codeResolutions.value = {};
     if (!currentLinks(view, project)) return;
+    const sources = new Map<string, ReturnType<typeof readPanelSource>>();
+    const read = (path:string) => {
+      if (!sources.has(path)) sources.set(path,readPanelSource(path));
+      return sources.get(path)!;
+    };
     const results = await Promise.all(links.map(async (link) => {
       const file = workspace.state.file;
       const result = file?.path === link.code.path
         ? resolveCodeRange(file.content, link.code)
-        : await resolveCodeFile(link.code, bridge.readProjectFile, workspace.state.tree);
+        : await resolveCodeFile(link.code, read, workspace.state.tree);
       return [link.id, result] as const;
     }));
     if (generation === codeResolutionGeneration && currentLinks(view, project)) codeResolutions.value = Object.fromEntries(results);
@@ -3229,7 +3360,7 @@ function codeLocation(link: TheoryLink): string {
 }
 
 function linkTitle(link: TheoryLink): string {
-  return [linkRoleLabel(link.role), link.code.path, codeLocation(link), ...linkIssues(link)].join(" · ");
+  return [linkRoleLabel(link.role), fileCaption(link.code.path), codeLocation(link), ...linkIssues(link)].join(" · ");
 }
 
 async function setLinkRole(link: TheoryLink, role: LinkRole) {
@@ -3253,15 +3384,103 @@ function onRoleChange(link: TheoryLink, event: Event) {
   void setLinkRole(link, (event.target as HTMLSelectElement).value as LinkRole);
 }
 
+interface RemarkTarget {
+  id:string;
+  label:string;
+  context:string;
+  file:string;
+  text:string;
+}
+const remark = ref<{target:RemarkTarget; choices:RemarkTarget[]; text:string; hash:string; error:string}>();
+const {editor:remarkEditor,style:remarkPosition,prepare:anchorRemark} = useNoteSurface(() => {
+  if (!saving.value && !remarkDirty.value && !remark.value?.error) remark.value=undefined;
+});
+const editingNote = computed(()=>!!remark.value || regionFormOpen.value);
+const LINK_NOTE_LIMIT=4096;
+const remarkBytes=computed(()=>labelByteLength(remark.value?.text.trim() ?? ""));
+const remarkTooLong=computed(()=>remarkBytes.value>LINK_NOTE_LIMIT);
+const remarkDirty=computed(()=>remark.value?.text!==remark.value?.target.text);
+watch([() => workspace.state.project?.root, () => workspace.state.theoryPath], () => { remark.value=undefined; });
+function focusRemark() {
+  void nextTick(()=>remarkEditor.value?.querySelector("textarea")?.focus({preventScroll:true}));
+}
+function editLinkNote(id:string, ids:string[]=[id]) {
+  if (regionFormOpen.value) return regionSummaryInput.value?.focus();
+  if (remark.value) return focusRemark();
+  const view = linksView.value;
+  if (!view || saving.value) return;
+  const group = new Set(ids);
+  const links = view.file.links.filter(l=>group.has(l.id) && !l.muted);
+  const samePaper = links.every(l=>l.regionId===links[0].regionId);
+  const files = sourceLabels(links.map(l=>l.code.path));
+  const choices = links.map(link=>{
+    const region=view.file.regions.find(r=>r.id===link.regionId);
+    const code=link.code;
+    const where=codeResolutions.value[link.id];
+    const line=where?.status==="exact" || where?.status==="moved" ? where.start : code.start;
+    const file=files.get(code.path) || basename(code.path);
+    const name=files.size>1 ? file : code.symbol || fileCaption(code.path);
+    return { id:link.id, text:link.note, label:samePaper ? "L"+line+" · "+name : region?.label || name,
+      file:files.size>1 && code.symbol ? code.symbol+" · "+file : file,
+      context:[region?.label,[code.path,code.symbol,"L"+line].filter(Boolean).join(" · ")].filter(Boolean).join("  ↔  ") };
+  });
+  const target=choices.find(t=>t.id===id);
+  if (!target) return setLinkNotice("关联已变化，请重新选择。","info");
+  hideAnnotations.value=false;
+  anchorRemark();
+  remark.value={target,choices,hash:view.hash,text:target.text,error:""};
+  focusRemark();
+}
+function changeRemarkTarget(target:RemarkTarget) {
+  const draft=remark.value;
+  if (!draft || saving.value || remarkDirty.value) return;
+  draft.target=target;
+  draft.text=target.text;
+  draft.error="";
+  focusRemark();
+}
+function noteKeys(event:KeyboardEvent) {
+  if (event.isComposing || saving.value) return;
+  if (event.key==="Escape") {
+    event.preventDefault();
+    if (remark.value) remark.value=undefined;
+    else closeRegionForm();
+  } else if ((remark.value || cardMode.value) && event.key==="Enter" && (event.ctrlKey || event.metaKey)) {
+    event.preventDefault();
+    if (remark.value) void saveRemark();
+    else void saveRegion();
+  }
+}
+watch(()=>remark.value?.target.id,()=>{
+  void nextTick(()=>{
+    const button=remarkEditor.value?.querySelector<HTMLElement>('[aria-pressed="true"]');
+    button?.scrollIntoView?.({block:"nearest",inline:"nearest"});
+  });
+});
+async function saveRemark() {
+  const draft=remark.value;
+  const view=linksView.value;
+  const link=view?.file.links.find(l=>l.id===draft?.target.id && !l.muted);
+  if (!draft || saving.value || remarkTooLong.value) return;
+  if (!link || view?.hash !== draft.hash) {
+    draft.error="关联已变化，请保留输入，重新打开核对。";
+    return;
+  }
+  const ok=await writeLinkNote(link,draft.text);
+  if (remark.value!==draft) return;
+  if (ok) remark.value=undefined;
+  else draft.error=linksError.value || "未能保存，请重试。";
+}
 async function setLinkNote(link: TheoryLink, event: Event) {
+  return writeLinkNote(link,(event.target as HTMLInputElement).value);
+}
+async function writeLinkNote(link: TheoryLink, value:string) {
   const view = linksView.value;
   if (!view) {
     return;
   }
-  const note = (event.target as HTMLInputElement).value.trim().slice(0, 500);
-  if (note === link.note) {
-    return;
-  }
+  const note = value.trim();
+  if (note === link.note) return true;
   const now = new Date().toISOString();
   const ok = await persistFile(view, {
     ...view.file,
@@ -3270,8 +3489,9 @@ async function setLinkNote(link: TheoryLink, event: Event) {
     ),
   });
   if (ok) {
-    setLinkNotice(note ? "已更新关联备注。" : "已清空关联备注。", "success");
+    acknowledgeEdit(note ? "已更新关联备注。" : "已清空关联备注。");
   }
+  return ok;
 }
 
 const evidencePreview = ref<{
@@ -3378,7 +3598,7 @@ async function alignmentText(view: TheoryLinksView, path: string): Promise<strin
   const links = view.file.links.filter((link) => link.theory.path === path && !link.muted);
   const results = await Promise.all(links.map(async (link) => [
     link.id,
-    await resolveCodeFile(link.code, bridge.readProjectFile, workspace.state.tree),
+    await resolveCodeFile(link.code, readPanelSource, workspace.state.tree),
   ] as const));
   return buildAlignmentMarkdown(view.file, path, Object.fromEntries(results));
 }
@@ -3649,11 +3869,6 @@ let suppressSave = false;
 let pendingRestore: number | null = null;
 let pendingAnchor: string | null = null;
 let pendingAnchorPath: string | null = null;
-let pendingJump: {
-  path: string;
-  line: number;
-  previousEditors: Set<unknown>;
-} | null = null;
 let restoreToken = 0;
 
 function memoryKey(path: string): string {
@@ -3670,8 +3885,7 @@ function saveScroll() {
   const top = scrollEl.value.scrollTop;
   const key = currentKey;
   scrollMemory.set(key, top);
-  // Only Markdown restores to a pixel offset after a restart; PDF pages are
-  // rebuilt asynchronously, so their position stays session-only.
+    // PDF positions are page-relative and handled by PdfReader.
   if (workspace.state.theoryFile?.path !== workspace.state.theoryPath) {
     return;
   }
@@ -3746,9 +3960,88 @@ function jumpToHeading(id: string) {
   }
 }
 
+const outline = computed(() => ({
+  page: pdfPage.value?.page ?? 0,
+  count: pdfPage.value?.count ?? 0,
+  sections: pdfBinary.value
+    ? pdfBookmarks.value.map((item,i)=>({ title:item.title, page:item.page, depth:item.depth, current:i===currentBookmarkIndex.value }))
+    : tocHeadings.value.map(item=>({ title:item.text, page:null, depth:item.level-2, current:item.id===tocCurrentId.value })),
+}));
+function visitSection(index:number) {
+  if (pdfBinary.value) {
+    const bookmark=pdfBookmarks.value[index];
+    if (bookmark) jumpToBookmark(bookmark);
+  } else {
+    const heading=tocHeadings.value[index];
+    if (heading) jumpToHeading(heading.id);
+  }
+}
+function visitOccurrence(hit:PaperOccurrence) {
+  const root=documentContainer();
+  try {
+    const range=root&&occurrenceRange(root,hit);
+    if(range){
+      const support=highlightSupport();
+      clearPartitionPreview();
+      if(support){
+        support.registry.set(PARTITION_HIGHLIGHT,new support.Highlight(range));
+        partitionPreviewTimer=window.setTimeout(clearPartitionPreview,4200);
+      }
+      range.startContainer.parentElement?.scrollIntoView({block:"center",inline:"nearest"});
+      return;
+    }
+  }catch{ /* Zoom or file change while the sheet was open. */ }
+  setLinkNotice("原文位置已变，请重新查找。","danger");
+}
+function visitPage(page:number) {
+  const current=reader.value;
+  if (!current || !("scrollToPageNumber" in current)) return;
+  current.scrollToPageNumber(page);
+}
+function renderDetail(area: import("../lib/types").PageArea, signal: AbortSignal) {
+  const current=reader.value;
+  if (current && "renderDetail" in current) return current.renderDetail(area,signal);
+}
+
+function readingPosition(): ReaderPosition | undefined {
+  const current = reader.value;
+  if (!current || !scrollEl.value) return;
+  if ("scrollAnchor" in current) {
+    const pdf = scrollEl.value.querySelector<HTMLElement>(".pdf-reader");
+    const anchor = current.scrollAnchor();
+    if (!pdf || !anchor || !pdf.dataset.digest) return;
+    return { top: pdf.scrollTop, left: pdf.scrollLeft, pdf: { ...anchor, digest: pdf.dataset.digest } };
+  }
+  return { top: scrollEl.value.scrollTop, left: scrollEl.value.scrollLeft };
+}
+function restoreReadingPosition(position: ReaderPosition): boolean {
+  const current = reader.value;
+  if (!current || !scrollEl.value) return false;
+  if (position.pdf) {
+    const pdf = scrollEl.value.querySelector<HTMLElement>(".pdf-reader");
+    if (!("restorePosition" in current) || !pdf || !current.textReady || pdf.dataset.digest !== position.pdf.digest) return false;
+    current.restorePosition(position.pdf);
+    pdf.scrollLeft = position.left;
+  } else {
+    if ("restorePosition" in current) return false;
+    scrollEl.value.scrollTop = position.top;
+    scrollEl.value.scrollLeft = position.left;
+  }
+  scrollRestoreToken++;
+  pendingFocusRegion = null;
+  return true;
+}
+defineExpose({
+  readingPosition, restoreReadingPosition, writeBlockCard, editLinkNote, editingNote, renderDetail,
+  startStickyNote: () => cardPins.value?.startFreeSticky(),
+  outline, visitPage, visitOccurrence, visitSection, undoLastChange, redoLastChange,
+  canUndo: computed(() => !saving.value && undoStack.value.length > 0),
+  canRedo: computed(() => !saving.value && redoStack.value.length > 0),
+});
+
 function jumpToBookmark(bookmark: PdfBookmark) {
   const current = reader.value;
-  closeToc();
+  if (tocOpen.value) closeToc();
   if (!current || !("scrollToBookmark" in current)) return;
   if (!current.scrollToBookmark(bookmark)) {
     setLinkNotice(`无法跳到书签「${bookmark.title}」所在页。`, "danger");
@@ -3825,71 +4118,18 @@ function selectDoc(path: string, anchor: string | null = null) {
   workspace.selectTheory(path);
 }
 
-function revealInSource(
-  line: number,
-  previousEditors: Set<unknown>,
-  expectedContent: string,
-) {
-  let attempts = 0;
-  const tryReveal = () => {
-    // SourceEditor has no target-line API; use Monaco's registry and scope it
-    // to the source pane so the read-only diff viewer stays put. A same-file
-    // reload keeps its editor; a different file waits for the new instance.
-    const editor = monaco.editor.getEditors().find((candidate) => {
-      if (!candidate.getDomNode()?.closest(".source-code")) {
-        return false;
-      }
-      if (!previousEditors.has(candidate)) {
-        return true;
-      }
-      const model = candidate.getModel();
-      return Boolean(
-        model &&
-        model.getValueLength() === expectedContent.length &&
-        model.getValue() === expectedContent,
-      );
-    });
-    if (editor) {
-      editor.revealLineInCenter(line);
-      editor.setPosition({ lineNumber: line, column: 1 });
-      editor.focus();
-      return;
-    }
-    attempts += 1;
-    if (attempts < 90) {
-      window.requestAnimationFrame(tryReveal);
-    }
-  };
-  tryReveal();
-}
-
 function openCode(path: string, line: number | null) {
-  saveScroll();
-  pendingJump =
-    line === null
-      ? null
-      : {
-          path,
-          line,
-          previousEditors: new Set(monaco.editor.getEditors()),
-        };
-  navigation.openCode(path);
-  if (line !== null) {
-    workspace.setActiveLine(line);
-  }
+  if (line === null) {
+    saveScroll();
+    navigation.openCode(path);
+  } else navigation.openCode(path, line);
 }
 
-watch(
-  () => navigation.codeJump.value,
-  (target) => {
-    if (!target) {
-      return;
-    }
-    navigation.consumeCodeJump();
-    openCode(target.path, target.line);
-  },
-  { immediate: true },
-);
+// Search and source links share one navigation request. The matching editor
+// consumes it once it has mounted with the requested file.
+watch(() => navigation.codeJump.value, target => {
+  if (target) saveScroll();
+});
 
 function openAssociation(association: CodeAssociation) {
   if (association.missing) {
@@ -3925,6 +4165,19 @@ function handleNavigate(link: DocLink) {
     return;
   }
   if (link.kind === "doc") {
+    if (link.anchor?.startsWith("heron-card-")) {
+      const id = link.anchor.slice("heron-card-".length);
+      const card = cards.value.find(item => item.id === id && item.theory.path === link.path);
+      if (card) {
+        window.dispatchEvent(new CustomEvent("heron-focus-region", {
+          detail: { path: card.theory.path, regionId: card.id },
+        }));
+        return;
+      }
+      setLinkNotice("这张卡片已移除或原文位置已变化。", "info");
+      selectDoc(link.path);
+      return;
+    }
     selectDoc(link.path, link.anchor);
     return;
   }
@@ -3969,22 +4222,6 @@ watch(
   { immediate: true },
 );
 
-watch(
-  () => workspace.state.file,
-  async (file) => {
-    if (!pendingJump || file?.path !== pendingJump.path) {
-      return;
-    }
-    const jump = pendingJump;
-    pendingJump = null;
-    await nextTick();
-    await new Promise<void>((resolve) =>
-      window.requestAnimationFrame(() => resolve()),
-    );
-    revealInSource(jump.line, jump.previousEditors, file.content);
-  },
-);
-
 onActivated(() => {
   if (!currentKey) {
     return;
@@ -4025,19 +4262,23 @@ onMounted(() => {
     readingObserver.observe(readingFrame.value);
   }
   window.addEventListener("pdf-text-ready", onPdfTextReady);
+  window.addEventListener("heron-open-cards", openCards);
   window.addEventListener("heron-focus-region", onFocusRegion);
   window.addEventListener(THEORY_REGISTRY_SAVE, onRegistrySaveRequest);
+  if (linksRoot) window.dispatchEvent(new Event("heron:registry-ready"));
   window.addEventListener("keydown", onGlobalKeydown);
   window.addEventListener("pointerdown", onFooterOutside, true);
   window.addEventListener("focusin", onFooterFocusIn);
 });
 onBeforeUnmount(() => {
+  window.clearTimeout(receiptTimer);
   scrollRestoreToken += 1;
   releaseOutputCap();
   readingObserver?.disconnect();
   projectGeneration++;
   linksGeneration++;
   window.removeEventListener("pdf-text-ready", onPdfTextReady);
+  window.removeEventListener("heron-open-cards", openCards);
   window.removeEventListener("heron-focus-region", onFocusRegion);
   window.removeEventListener(THEORY_REGISTRY_SAVE, onRegistrySaveRequest);
   window.removeEventListener("keydown", onGlobalKeydown);
@@ -4064,31 +4305,31 @@ onBeforeUnmount(() => {
     selectionBar = null;
   "
 >
-    <div
-      v-if="workspace.state.theoryPaths.length > 1"
-      class="file-tabs"
-      role="tablist"
-      aria-label="理论文档"
-    >
-      <button
-        v-for="path in workspace.state.theoryPaths"
-        :key="path"
-        class="file-tab-main is-standalone"
-        :class="{ 'is-active': path === workspace.state.theoryPath }"
-        type="button"
-        role="tab"
-        :aria-selected="path === workspace.state.theoryPath"
-        :title="path"
-        @click="selectDoc(path)"
-      >
-        {{ basename(path) }}
-      </button>
-    </div>
-
     <div v-if="workspace.state.theoryPath" class="doc-header">
       <div class="source-path-row doc-path-row panel-head">
-        <span class="source-path-text" :title="workspace.state.theoryPath">
-          {{ workspace.state.theoryPath }}
+        <div
+          v-if="workspace.state.theoryPaths.length > 1"
+          v-reveal-tab="workspace.state.theoryPath + ':' + workspace.state.theoryPaths.length"
+          class="file-tabs"
+          role="tablist"
+          aria-label="理论文档"
+        >
+          <button
+            v-for="path in workspace.state.theoryPaths"
+            :key="path"
+            class="file-tab-main is-standalone"
+            :class="{ 'is-active': path === workspace.state.theoryPath }"
+            type="button"
+            role="tab"
+            :aria-selected="path === workspace.state.theoryPath"
+            :title="path"
+            @click="selectDoc(path)"
+          >
+            {{ paperTitles.get(path) || basename(path) }}
+          </button>
+        </div>
+        <span class="source-path-text" :class="{ 'sr-only': workspace.state.theoryPaths.length > 1 }" :title="workspace.state.theoryPath">
+          {{ paperTitles.get(workspace.state.theoryPath ?? "") || workspace.state.theoryPath }}
         </span>
         <span
           v-if="pdfBinary && pdfPage"
@@ -4097,7 +4338,10 @@ onBeforeUnmount(() => {
         >
           {{ pdfPage.page }} / {{ pdfPage.count }}
         </span>
-        <span class="panel-head-spacer" />
+        <button v-if="rendered && workspace.state.theoryPath" type="button" class="doc-tool panel-action"
+          title="在右侧编辑 Markdown，保存后更新原文" @click="navigation.openCode(workspace.state.theoryPath)">
+          编辑文档
+        </button>
         <button
           v-if="framesAvailable"
           class="doc-tool panel-action"
@@ -4107,7 +4351,7 @@ onBeforeUnmount(() => {
           :title="framesEnabled ? '隐藏区域框与拖动手柄' : '显示区域框与拖动手柄'"
           @click="emit('toggle-frames')"
         >
-          区域框
+          标记
         </button>
         <button
           class="doc-tool panel-action"
@@ -4285,22 +4529,27 @@ onBeforeUnmount(() => {
     </div>
 
     <div ref="readingFrame" class="doc-reading-frame" :class="{ 'is-list-only': listOnly }"
-      :style="{ '--doc-list-budget': `${footerBudget}px`, '--doc-list-gap': `${disclosureGap}px` }">
+      :style="{ '--note-margin': (cardPins?.margin ?? 0) + 'px', '--doc-list-budget': `${footerBudget}px`, '--doc-list-gap': `${disclosureGap}px` }">
     <div
       v-show="!listOnly"
       ref="scrollEl"
       class="theory-scroll"
+      :class="{ 'has-pdf-reader': !!pdfBinary }"
       tabindex="0"
       aria-label="文档正文"
       @scroll.passive="onPanelScroll"
       @contextmenu="onTheoryContextMenu"
     >
-      <p
-        v-if="workspace.state.theoryPaths.length === 0"
-        class="panel-empty-small"
-      >
-        theory/ 与 papers/ 中没有可阅读的文档。
-      </p>
+      <section v-if="workspace.state.theoryPaths.length === 0" class="empty-paper">
+        <svg width="32" height="32" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="1.5"
+          stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M7 3h12l6 6v19H7zM19 3v7h6M12 15h8m-8 4h5"/>
+        </svg>
+        <h2>添加要对照的论文</h2>
+        <p>从论文库选一篇或导入 PDF。框选原文后，从边上的圆点拉线到代码块。</p>
+        <button v-if="paperLibrary" type="button" class="secondary-button" @click="paperLibrary('')">从论文库添加</button>
+        <p v-else>也可以把 PDF 放入 papers/，或把 Markdown 放入 theory/。</p>
+      </section>
       <p v-else-if="workspace.state.theoryLoading" class="panel-loading">
         正在读取理论文档…
       </p>
@@ -4326,6 +4575,8 @@ onBeforeUnmount(() => {
         :key="pdfBinary.path"
         ref="reader"
         :data="pdfBinary.base64"
+        :zoom-target="zoomTarget"
+        :session-key="memoryKey(pdfBinary.path)"
         :name="basename(workspace.state.theoryPath ?? '')"
         :regions="docRegionHighlights"
         @bookmarks="pdfBookmarks = $event"
@@ -4344,6 +4595,11 @@ onBeforeUnmount(() => {
       <p v-else class="panel-empty-small">选择一个理论文档开始阅读。</p>
     </div>
 
+    <CardPins v-if="!listOnly && (rendered || pdfBinary)" ref="cardPins" :reader="scrollEl"
+      :hidden="hideAnnotations" :session-key="workspace.state.project?.root + '::' + workspace.state.theoryPath"
+      :source-folders="workspace.state.sourceFolders"
+      :regions="pinRegions" @remark="editLinkNote"
+      :links="linksView?.file.links ?? []" @select="selectedRegionId = $event" @locate="openRegion" @edit="writeBlockCard($event.id)" @code="openRegistryLink" />
     <footer
       v-if="rendered || pdfBinary"
       class="doc-footer"
@@ -4367,14 +4623,11 @@ onBeforeUnmount(() => {
         :aria-label="`关联代码 ${linkCount} 条，打开列表`"
         @click="toggleFooterDisclosure('links', $event)"
       >关联代码 <span>{{ linkCount }}</span></button>
-      <span class="doc-footer-context">{{ workspace.state.theoryPath }}</span>
-      <button
-        v-if="currentRegions.length"
-        class="doc-region-link"
-        type="button"
-        :disabled="!canLinkCode"
-        @click="createLink"
-      >关联代码</button>
+      <span v-if="receipt" class="doc-edit-receipt" role="status" :title="receipt">{{ receipt }}</span>
+      <span v-else class="doc-footer-context" :title="selectedRegion?.label ?? workspace.state.theoryPath ?? undefined">
+        {{ selectedRegion?.label ?? workspace.state.theoryPath }}
+      </span>
+      <div v-if="pdfBinary" ref="zoomTarget" class="footer-zoom" />
     </footer>
 
     <section
@@ -4950,6 +5203,7 @@ onBeforeUnmount(() => {
     </footer>
   </div>
 
+  <CardLibrary v-if="libraryOpen" :cards="cards" :links="linksView?.file.links ?? []" @close="libraryOpen = false" />
   <RegionPicker
     v-if="regionPickOpen"
     :regions="pickableRegions"
@@ -4980,17 +5234,46 @@ onBeforeUnmount(() => {
   />
 
   <Teleport to="body">
+    <form v-if="remark" ref="remarkEditor" class="link-remark" aria-label="关联备注" :style="remarkPosition"
+      @submit.prevent="saveRemark" @keydown.stop="noteKeys">
+        <header>
+          <strong>关联备注</strong>
+          <span v-if="remark.choices.length===1" class="remark-label" :title="remark.target.context">{{ remark.target.label }}</span>
+          <div v-else class="remark-targets" role="group" aria-label="备注对应的实现">
+            <button v-for="choice in remark.choices" :key="choice.id" type="button" :data-link-id="choice.id"
+              :title="choice.context" :aria-pressed="remark.target.id===choice.id"
+              :disabled="saving || (remarkDirty && remark.target.id!==choice.id)" @click="changeRemarkTarget(choice)">
+              {{ choice.label }}
+            </button>
+          </div>
+        </header>
+        <textarea v-model="remark.text" aria-label="备注内容" :aria-invalid="remarkTooLong" rows="3" :disabled="saving"
+          aria-describedby="remark-context" placeholder="写下这段实现和原文的关系…" />
+        <span v-if="remarkBytes>LINK_NOTE_LIMIT*0.75" :class="{'region-dialog-error':remarkTooLong}" role="status">
+          {{ remarkTooLong ? "超出 "+(remarkBytes-LINK_NOTE_LIMIT)+" 字节，请缩短后再保存" : remarkBytes+" / 4,096 字节" }}
+        </span>
+        <p v-if="remark.error" class="region-dialog-error" role="alert">{{ remark.error }}</p>
+        <footer class="region-dialog-actions">
+          <span id="remark-context" :title="remark.target.context">{{ remark.target.file }}</span>
+          <small class="remark-key">Ctrl + Enter</small>
+          <button type="button" :disabled="saving" title="取消 · Esc" @click="remark=undefined">取消</button>
+          <button class="is-primary" type="submit" :disabled="saving || remarkTooLong" title="保存备注 · Ctrl+Enter"
+            aria-keyshortcuts="Control+Enter Meta+Enter">保存备注</button>
+        </footer>
+    </form>
     <div
       v-if="regionFormOpen"
+      ref="cardEditor"
       class="region-card"
-      :style="regionCardStyle"
+      :class="{ 'is-note': cardMode, 'is-quick':quickCard }"
+      :style="quickCard ? cardPosition : regionCardStyle"
       role="dialog"
       aria-labelledby="region-dialog-title"
-      @keydown.esc="closeRegionForm()"
+      @keydown.stop="noteKeys"
     >
       <header class="region-card-header">
         <h2 id="region-dialog-title">{{
-          regionEditingId ? "编辑原理区域" : "建立原理区域"
+          quickCard ? "原文笔记" : cardMode ? (regionEditingId ? "编辑卡片" : "贴到原文") : regionEditingId ? "编辑原理区域" : "建立原理区域"
         }}</h2>
         <button
           class="region-dialog-close"
@@ -5001,10 +5284,10 @@ onBeforeUnmount(() => {
           ×
         </button>
       </header>
-        <p v-if="regionCardQuote" class="region-dialog-quote">
+        <p v-if="regionCardQuote && !quickCard" class="region-dialog-quote">
           {{ regionCardQuote }}
         </p>
-        <label class="region-field">
+        <label v-if="!cardMode" class="region-field">
           <span>类型</span>
           <select v-model="regionForm.kind">
             <option
@@ -5016,7 +5299,7 @@ onBeforeUnmount(() => {
             </option>
           </select>
         </label>
-        <label v-if="regionEditingId" class="region-field">
+        <label v-if="regionEditingId && !cardMode" class="region-field">
           <span>上级区域</span>
           <select v-model="regionForm.parentId">
             <option :value="null">无（顶层）</option>
@@ -5030,24 +5313,33 @@ onBeforeUnmount(() => {
           </select>
         </label>
         <label class="region-field">
-          <span>名称</span>
+          <span v-if="!quickCard">{{ cardMode ? "卡片标题" : "名称" }}</span>
           <input
             ref="regionNameInput"
             v-model.trim="regionForm.label"
+            :aria-label="quickCard ? '卡片标题':undefined"
             placeholder="例如：前向过程"
           />
-          <span class="region-field-hint">名称会写入 theory/links.yaml，单条不得超过 200 字节。</span>
+          <span v-if="!cardMode" class="region-field-hint">名称会写入 theory/links.yaml，单条不得超过 200 字节。</span>
         </label>
         <label class="region-field">
-          <span>摘要</span>
+          <span v-if="!quickCard || summaryBytes >= REGION_SUMMARY_MAX_BYTES * 0.75" class="region-caption">{{ cardMode ? "我的理解" : "摘要" }}
+            <span v-if="summaryBytes >= REGION_SUMMARY_MAX_BYTES * 0.75" class="region-size"
+              id="region-size" :class="{ 'is-over':summaryOver }" role="status">
+              {{ summaryOver ? '超出 ' + (summaryBytes - REGION_SUMMARY_MAX_BYTES) + ' 字节' : summaryBytes + ' / 2,000 字节' }}
+            </span>
+          </span>
           <textarea
+            ref="regionSummaryInput"
             v-model.trim="regionForm.summary"
-            maxlength="600"
-            rows="3"
-            placeholder="这一段在原理中起什么作用（可选）"
+            :aria-label="cardMode ? '我的理解' : '摘要'"
+            :aria-invalid="summaryOver || undefined"
+            :aria-describedby="summaryBytes >= REGION_SUMMARY_MAX_BYTES * 0.75 ? 'region-size' : undefined"
+            :rows="cardMode && !quickCard ? 5 : 3"
+            :placeholder="cardMode ? '写下推导、疑问，或它与代码的关系…' : '这一段在原理中起什么作用（可选）'"
           />
         </label>
-        <div v-if="regionEditingId && mergeOptions.length" class="region-field region-merge">
+        <div v-if="!cardMode && regionEditingId && mergeOptions.length" class="region-field region-merge">
           <span>合并</span>
           <div class="region-merge-row">
             <select v-model="mergeTargetId" @change="mergeConfirm = false">
@@ -5075,14 +5367,15 @@ onBeforeUnmount(() => {
           {{ regionError }}
         </p>
         <footer class="region-dialog-actions">
-          <button type="button" @click="closeRegionForm()">取消</button>
+          <span v-if="quickCard" class="quick-hint">Ctrl + Enter 保存</span>
+          <button type="button" :disabled="saving" @click="closeRegionForm()">取消</button>
           <button
             class="is-primary"
             type="button"
-            :disabled="saving"
+            :disabled="saving || summaryOver"
             @click="saveRegion"
           >
-            {{ saving ? "保存中…" : "保存区域" }}
+            {{ saving ? "保存中…" : cardMode ? "保存卡片" : "保存区域" }}
           </button>
         </footer>
     </div>
@@ -5314,6 +5607,8 @@ onBeforeUnmount(() => {
     role="toolbar"
     aria-label="选区操作"
   >
+    <button class="selection-bar-action" type="button" :disabled="!canCreateRegion"
+      @mousedown.prevent @click="writeCard()">贴卡片</button>
     <button
       class="selection-bar-action"
       type="button"
@@ -5382,7 +5677,7 @@ onBeforeUnmount(() => {
   border-radius: 5px;
   background: transparent;
   color: var(--muted);
-  font-size: 11.5px;
+  font-size: var(--type-meta);
   transition: background-color var(--motion-hover, 160ms) var(--ease-out, ease), color var(--motion-hover, 160ms) var(--ease-out, ease);
 }
 
@@ -5412,7 +5707,7 @@ onBeforeUnmount(() => {
   border-radius: 999px;
   background: var(--shell-strong);
   color: var(--muted);
-  font: 11px/16px var(--mono);
+  font: var(--type-meta)/16px var(--mono);
   text-align: center;
 }
 
@@ -5438,7 +5733,7 @@ onBeforeUnmount(() => {
   overflow: auto;
   padding: 6px;
   border: 1px solid var(--line);
-  border-radius: 6px;
+  border-radius: var(--radius-control);
   background: var(--canvas);
   box-shadow: 0 10px 28px rgba(20, 32, 38, 0.14);
 }
@@ -5454,7 +5749,7 @@ onBeforeUnmount(() => {
   border-radius: 4px;
   background: transparent;
   color: var(--body);
-  font-size: 11.5px;
+  font-size: var(--type-meta);
   line-height: 1.45;
   text-align: left;
   text-overflow: ellipsis;
@@ -5471,7 +5766,7 @@ onBeforeUnmount(() => {
 .doc-toc-page {
   flex: none;
   color: var(--muted);
-  font-size: 10.5px;
+  font-size: var(--type-meta);
   font-variant-numeric: tabular-nums;
 }
 
@@ -5491,7 +5786,7 @@ onBeforeUnmount(() => {
   gap: 6px;
   padding: 6px 8px;
   border: 1px solid var(--line);
-  border-radius: 6px;
+  border-radius: var(--radius-control);
   background: var(--canvas);
   box-shadow: 0 10px 28px rgba(20, 32, 38, 0.14);
 }
@@ -5503,13 +5798,13 @@ onBeforeUnmount(() => {
   border-radius: 4px;
   background: var(--shell);
   color: var(--body);
-  font-size: 12px;
+  font-size: var(--type-meta);
 }
 
 .doc-find-count {
   min-width: 46px;
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--type-meta);
   font-variant-numeric: tabular-nums;
   text-align: center;
 }
@@ -5521,7 +5816,7 @@ onBeforeUnmount(() => {
   background: none;
   color: var(--muted);
   cursor: pointer;
-  font-size: 11px;
+  font-size: var(--type-meta);
 }
 
 .doc-find-step:hover:not(:disabled),
@@ -5538,7 +5833,7 @@ onBeforeUnmount(() => {
 .doc-page-indicator {
   flex: none;
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--type-meta);
   font-variant-numeric: tabular-nums;
 }
 
@@ -5551,7 +5846,7 @@ onBeforeUnmount(() => {
   border-bottom: 1px solid var(--line);
   background: var(--shell);
   color: var(--body);
-  font-size: 12px;
+  font-size: var(--type-meta);
   line-height: 1.5;
 }
 
@@ -5583,7 +5878,7 @@ onBeforeUnmount(() => {
   border-bottom: 1px solid var(--line);
   background: var(--shell);
   color: var(--body);
-  font-size: 12px;
+  font-size: var(--type-meta);
 }
 
 .doc-registry-status.is-danger {
@@ -5600,6 +5895,7 @@ onBeforeUnmount(() => {
 }
 
 .doc-reading-frame {
+  position: relative;
   display: flex;
   flex: 1;
   flex-direction: column;
@@ -5645,11 +5941,25 @@ onBeforeUnmount(() => {
 
 .theory-scroll {
   overflow-anchor: none;
+  margin-inline-start: var(--note-margin, 0px);
   padding: 28px 28px 40px;
 }
 
+.empty-paper {
+  display: grid;
+  gap: var(--space-3);
+  justify-items: start;
+  max-width: 28em;
+  margin: clamp(32px, 10vh, 108px) auto;
+  padding-inline: var(--space-5);
+  color: var(--muted);
+}
+.empty-paper svg { color: var(--accent-strong); }
+.empty-paper h2 { margin: 0; color: var(--ink); font-size: var(--type-section); line-height: var(--line-section); }
+.empty-paper p { margin: 0; font-size: var(--type-ui); line-height: var(--line-code); }
+.empty-paper button { min-height: var(--control-default); }
 .theory-scroll :deep(.doc-markdown) {
-  max-width: 800px;
+  max-width: var(--reading-measure);
   margin: 0 auto;
 }
 
@@ -5732,7 +6042,7 @@ onBeforeUnmount(() => {
   border-radius: 4px;
   background: var(--canvas);
   color: var(--body);
-  font-size: 11.5px;
+  font-size: var(--type-meta);
   white-space: nowrap;
 }
 
@@ -5748,7 +6058,7 @@ onBeforeUnmount(() => {
 
 .doc-region-kind {
   color: var(--body);
-  font: 11px var(--mono);
+  font: var(--type-meta) var(--mono);
 }
 
 .doc-region-label {
@@ -5757,20 +6067,20 @@ onBeforeUnmount(() => {
 
 .doc-region-count {
   color: var(--accent);
-  font: 11px var(--mono);
+  font: var(--type-meta) var(--mono);
   white-space: nowrap;
 }
 
 .doc-region-unbound {
   color: var(--body);
-  font: 11px var(--mono);
+  font: var(--type-meta) var(--mono);
   white-space: nowrap;
 }
 
 .doc-associations-label {
   flex: none;
   color: var(--muted);
-  font: 9.5px var(--mono);
+  font: var(--type-meta) var(--mono);
   letter-spacing: 0.04em;
   text-transform: uppercase;
 }
@@ -5795,7 +6105,7 @@ onBeforeUnmount(() => {
   border-radius: 4px;
   background: var(--shell);
   color: var(--body);
-  font: 11.5px var(--mono);
+  font: var(--type-meta) var(--mono);
   white-space: nowrap;
 }
 
@@ -5832,17 +6142,17 @@ onBeforeUnmount(() => {
 
 .doc-association-count {
   color: var(--faint);
-  font-size: 9.5px;
+  font-size: var(--type-meta);
 }
 
 .doc-association-missing {
   color: var(--danger);
-  font-size: 9.5px;
+  font-size: var(--type-meta);
 }
 
 .doc-association-empty {
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--type-meta);
   white-space: nowrap;
 }
 
@@ -5850,7 +6160,7 @@ onBeforeUnmount(() => {
   min-width: 0;
   overflow: hidden;
   color: var(--faint);
-  font-size: 9.5px;
+  font-size: var(--type-meta);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -5861,7 +6171,7 @@ onBeforeUnmount(() => {
   }
 
   .doc-associations-label {
-    font-size: 9px;
+    font-size: var(--type-meta);
   }
 
   .doc-association-path {
@@ -5887,7 +6197,7 @@ onBeforeUnmount(() => {
   border-radius: 5px;
   background: var(--shell);
   color: var(--body);
-  font: 12px var(--sans);
+  font: var(--type-meta) var(--sans);
 }
 
 .doc-region-link:hover:not(:disabled) {
@@ -5930,8 +6240,8 @@ onBeforeUnmount(() => {
 
 .doc-footer {
   flex: none;
-  height: 0;
-  display: none;
+  height: 32px;
+  display: flex;
   align-items: center;
   gap: 10px;
   padding: 0 10px;
@@ -5948,7 +6258,7 @@ onBeforeUnmount(() => {
   border-radius: 4px;
   background: var(--shell);
   color: var(--body);
-  font: 12px var(--sans);
+  font: var(--type-meta) var(--sans);
   cursor: pointer;
 }
 
@@ -5963,12 +6273,21 @@ onBeforeUnmount(() => {
   color: var(--accent);
 }
 
+.footer-zoom { flex: none; margin-left: auto; }
+@container (max-width: 520px) {
+  .doc-footer:has(.footer-zoom) .doc-footer-context { display: none; }
+}
+
+.doc-edit-receipt {
+  min-width:0; overflow:hidden; white-space:nowrap; text-overflow:ellipsis;
+  font-size:var(--type-meta); color:var(--accent-strong);
+}
 .doc-footer-context {
   flex: 1;
   min-width: 0;
   overflow: hidden;
   color: #5f666f;
-  font-size: 12px;
+  font-size: var(--type-meta);
   line-height: 1.3;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -5982,7 +6301,7 @@ onBeforeUnmount(() => {
   border-radius: 4px;
   background: var(--shell);
   color: var(--accent);
-  font-size: 12px;
+  font-size: var(--type-meta);
   white-space: nowrap;
 }
 
@@ -5996,7 +6315,7 @@ onBeforeUnmount(() => {
   overflow: auto;
   padding: 6px 10px 10px;
   border: 1px solid var(--line-strong);
-  border-radius: 8px;
+  border-radius: var(--radius-group);
   background: var(--canvas);
 }
 
@@ -6016,13 +6335,13 @@ onBeforeUnmount(() => {
 .doc-footer-panel-head h2 {
   margin: 0;
   color: var(--ink);
-  font-size: 13px;
-  font-weight: 650;
+  font-size: var(--type-ui);
+  font-weight: 600;
 }
 
 .doc-footer-panel-count {
   color: var(--body);
-  font: 11px var(--mono);
+  font: var(--type-meta) var(--mono);
 }
 
 .doc-footer-panel-close {
@@ -6034,7 +6353,7 @@ onBeforeUnmount(() => {
   border-radius: 4px;
   background: transparent;
   color: var(--muted);
-  font: 17px/1 var(--sans);
+  font: var(--type-section)/1 var(--sans);
   cursor: pointer;
 }
 
@@ -6072,7 +6391,7 @@ onBeforeUnmount(() => {
   padding: 0 8px;
   white-space: nowrap;
   text-align: left;
-  font-size: 12px;
+  font-size: var(--type-meta);
 }
 
 .doc-footer-panel .doc-region-label {
@@ -6086,7 +6405,7 @@ onBeforeUnmount(() => {
 .doc-footer > .doc-region-link,
 .doc-footer-panel .doc-region-link {
   height: 28px;
-  font-size: 12px;
+  font-size: var(--type-meta);
 }
 
 .doc-footer-panel .doc-region-link {
@@ -6097,11 +6416,11 @@ onBeforeUnmount(() => {
   min-width: 0;
   max-width: 100%;
   min-height: 28px;
-  font-size: 12px;
+  font-size: var(--type-meta);
 }
 
 .doc-footer-panel :is(.doc-association-count, .doc-association-missing) {
-  font-size: 11px;
+  font-size: var(--type-meta);
 }
 
 .doc-footer-panel .doc-color-picker {
@@ -6119,7 +6438,7 @@ onBeforeUnmount(() => {
   padding: 12px 14px;
   overflow: auto;
   border: 1px solid var(--line-strong);
-  border-radius: 10px;
+  border-radius: var(--radius-sheet);
   background: var(--canvas);
   box-shadow: 0 12px 32px rgb(0 0 0 / 16%);
 }
@@ -6129,12 +6448,23 @@ onBeforeUnmount(() => {
   align-items: center;
   justify-content: space-between;
 }
+.region-card.is-note {
+  padding: 19px 21px;
+  gap: 14px;
+  background: var(--card-paper);
+  border: 1px solid #dce2f4;
+  border-radius: 14px;
+  box-shadow: 0 16px 52px #1a264121, 0 2px 6px #1a26410d;
+}
+.is-note .region-dialog-quote { font: var(--type-ui)/1.6 var(--sans); background: #f1f4fb; padding: 10px 12px; }
+.is-note .region-field { font-size: var(--type-meta); gap: 6px; }
+.is-note .region-field :is(input,textarea) { font-size: var(--type-label); padding: 8px 10px; border-radius: 7px; }
 
 .region-card-header h2 {
   margin: 0;
   color: var(--ink-strong);
-  font-size: 14px;
-  font-weight: 650;
+  font-size: var(--type-label);
+  font-weight: 600;
 }
 
 .region-dialog-backdrop {
@@ -6157,7 +6487,7 @@ onBeforeUnmount(() => {
   overflow: auto;
   padding: 16px;
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: var(--radius-group);
   background: var(--canvas);
   box-shadow: 0 16px 44px rgba(20, 32, 38, 0.22);
 }
@@ -6170,7 +6500,7 @@ onBeforeUnmount(() => {
 
 .region-dialog h2 {
   margin: 0;
-  font-size: 13px;
+  font-size: var(--type-ui);
   font-weight: 600;
 }
 
@@ -6178,7 +6508,7 @@ onBeforeUnmount(() => {
   border: 0;
   background: transparent;
   color: var(--muted);
-  font: 20px/1 var(--sans);
+  font: var(--type-heading)/1 var(--sans);
   cursor: pointer;
 }
 
@@ -6190,7 +6520,7 @@ onBeforeUnmount(() => {
   border-left: 2px solid var(--accent-line);
   background: var(--shell);
   color: var(--muted);
-  font: 11px/1.55 var(--mono);
+  font: var(--type-meta)/1.55 var(--mono);
   white-space: pre-wrap;
 }
 
@@ -6199,7 +6529,7 @@ onBeforeUnmount(() => {
   flex-direction: column;
   gap: 4px;
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--type-meta);
 }
 
 .region-field input,
@@ -6212,23 +6542,29 @@ onBeforeUnmount(() => {
   border-radius: 4px;
   background: var(--canvas);
   color: var(--body);
-  font: 12px/1.5 var(--sans);
+  font: var(--type-meta)/1.5 var(--sans);
 }
 
 .region-field textarea {
   resize: vertical;
+  overscroll-behavior: contain;
 }
+.region-caption { display:flex; align-items:baseline; justify-content:space-between; gap:var(--space-2); }
+.region-size { font-size:var(--type-meta); color:var(--muted); font-variant-numeric:tabular-nums; }
+.region-size.is-over { color:var(--danger); }
+.region-field textarea[aria-invalid=true] { border-color:var(--danger); }
+.region-dialog-actions button:disabled { cursor:default; opacity:.54; }
 
 .region-field-hint {
   color: var(--faint);
-  font-size: 11px;
+  font-size: var(--type-meta);
   line-height: 1.4;
 }
 
 .region-dialog-error {
   margin: 0;
   color: var(--danger);
-  font-size: 11px;
+  font-size: var(--type-meta);
 }
 
 .region-merge-row {
@@ -6250,7 +6586,7 @@ onBeforeUnmount(() => {
   background: var(--canvas);
   color: var(--danger);
   cursor: pointer;
-  font-size: 12px;
+  font-size: var(--type-meta);
 }
 
 .region-merge-row button:disabled {
@@ -6268,10 +6604,10 @@ onBeforeUnmount(() => {
   height: 28px;
   padding: 0 12px;
   border: 1px solid var(--line);
-  border-radius: 6px;
+  border-radius: var(--radius-control);
   background: var(--shell);
   color: var(--body);
-  font: 11.5px var(--sans);
+  font: var(--type-meta) var(--sans);
 }
 
 .region-dialog-actions .is-primary {
@@ -6312,7 +6648,7 @@ onBeforeUnmount(() => {
 .doc-review-header h2 {
   margin: 0 auto 0 0;
   color: var(--ink-2, var(--muted));
-  font-size: 12px;
+  font-size: var(--type-meta);
   font-weight: 600;
   letter-spacing: 0.02em;
 }
@@ -6321,7 +6657,7 @@ onBeforeUnmount(() => {
 .review-quote {
   margin: 0;
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--type-meta);
   overflow-wrap: anywhere;
 }
 
@@ -6338,7 +6674,7 @@ onBeforeUnmount(() => {
   gap: 8px;
   padding: 10px 12px;
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: var(--radius-group);
   background: var(--surface, var(--canvas));
 }
 
@@ -6347,7 +6683,7 @@ onBeforeUnmount(() => {
   flex-wrap: wrap;
   gap: 4px 8px;
   overflow-wrap: anywhere;
-  font-size: 12px;
+  font-size: var(--type-meta);
 }
 
 .review-quote {
@@ -6360,19 +6696,19 @@ onBeforeUnmount(() => {
 .review-actions {
   flex-wrap: wrap;
   align-items: center;
-  font-size: 12px;
+  font-size: var(--type-meta);
 }
 
 .review-all h3 {
   margin: 0 0 8px;
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--type-meta);
   font-weight: 600;
 }
 
 .review-source {
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--type-meta);
 }
 
 .review-role {
@@ -6380,7 +6716,7 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 6px;
   color: var(--muted);
-  font-size: 11.5px;
+  font-size: var(--type-meta);
 }
 
 .review-evidence {
@@ -6397,7 +6733,7 @@ onBeforeUnmount(() => {
   border: 1px solid var(--line);
   border-radius: 999px;
   background: var(--accent-soft);
-  font-size: 11px;
+  font-size: var(--type-meta);
 }
 
 .review-evidence-name {
@@ -6405,7 +6741,7 @@ onBeforeUnmount(() => {
   border: 0;
   background: transparent;
   color: var(--body);
-  font-size: 11px;
+  font-size: var(--type-meta);
   cursor: pointer;
 }
 
@@ -6423,9 +6759,49 @@ onBeforeUnmount(() => {
   border-radius: 5px;
   background: var(--canvas);
   color: var(--body);
-  font-size: 11.5px;
+  font-size: var(--type-meta);
 }
 
+.link-remark, .region-card.is-note.is-quick {
+  position:fixed; z-index:65; width:min(412px,calc(100vw - 16px)); max-height:calc(100vh - 16px);
+  box-sizing:border-box; overflow:auto; overscroll-behavior:contain; margin:0;
+  display:flex; flex-direction:column; gap:var(--space-2); padding:var(--space-3);
+  color:var(--ink); background:var(--surface); border:1px solid var(--line);
+  border-radius:var(--radius-group); box-shadow:var(--shadow-popover);
+  font:var(--type-meta)/var(--line-meta) var(--sans);
+}
+.link-remark header,.link-remark .remark-targets {
+  display:flex; align-items:center; gap:var(--space-2); min-width:0;
+}
+.link-remark header strong { flex:none; font-size:var(--type-ui); }
+.remark-targets { flex-wrap:wrap; max-height:calc(3 * var(--target-min) + 2 * var(--space-2)); overflow-y:auto; scrollbar-width:thin; }
+.remark-targets button,.remark-label {
+  flex:0 1 auto; min-width:0; max-width:100%; min-height:var(--target-min); padding:2px 6px;
+  border-radius:var(--radius-control); background:none; font:var(--type-meta)/var(--line-ui) var(--mono);
+  text-overflow:ellipsis; white-space:nowrap; overflow:hidden; color:var(--muted); border:none;
+}
+.remark-targets button { cursor:pointer; }
+.remark-targets button:disabled { opacity:.6; cursor:default; }
+.remark-targets button[aria-pressed=true],.remark-label,.remark-targets button:enabled:hover {
+  color:var(--accent-strong); background:var(--accent-soft);
+}
+.link-remark textarea,.is-note.is-quick .region-field textarea {
+  display:block; width:100%; box-sizing:border-box; resize:vertical; min-height:78px; max-height:42vh;
+  background:var(--canvas); color:var(--ink); padding:var(--space-2);
+  border:1px solid var(--line-strong); border-radius:var(--radius-control);
+  font:var(--type-ui)/var(--line-ui) var(--sans);
+}
+.link-remark textarea:focus,.is-note.is-quick .region-field textarea:focus {
+  border-color:var(--accent); outline:2px solid var(--accent-soft);
+}
+.link-remark footer,.is-note.is-quick footer {align-items:center;}
+.link-remark footer button {flex:none;}
+.link-remark .remark-key {flex:none; font:inherit; color:var(--muted);}
+.link-remark footer span,.quick-hint {
+  overflow:hidden; text-overflow:ellipsis; color:var(--muted); margin-right:auto;
+  font-size:var(--type-meta); white-space:nowrap;
+}
+.is-note.is-quick .region-field input {padding:var(--space-1) var(--space-2);}
 .review-note {
   height: 26px;
   padding: 0 8px;
@@ -6433,7 +6809,7 @@ onBeforeUnmount(() => {
   border-radius: 5px;
   background: var(--canvas);
   color: var(--body);
-  font-size: 11.5px;
+  font-size: var(--type-meta);
 }
 
 .review-role select {
@@ -6443,7 +6819,7 @@ onBeforeUnmount(() => {
   border-radius: 5px;
   background: var(--canvas);
   color: var(--body);
-  font-size: 11.5px;
+  font-size: var(--type-meta);
 }
 
 .review-actions .is-danger {
@@ -6467,7 +6843,7 @@ onBeforeUnmount(() => {
 .doc-region-menu-count {
   margin-left: auto;
   color: var(--faint);
-  font-size: 11px;
+  font-size: var(--type-meta);
 }
 
 .doc-candidates {
@@ -6476,7 +6852,7 @@ onBeforeUnmount(() => {
   gap: 6px;
   padding: 6px 8px;
   border: 1px solid var(--line);
-  border-radius: 6px;
+  border-radius: var(--radius-control);
   background: var(--canvas);
 }
 
@@ -6484,7 +6860,9 @@ onBeforeUnmount(() => {
   display: flex;
   flex-direction: column;
   gap: 2px;
+  flex: 1;
   min-width: 0;
+  overflow: hidden;
 }
 
 .doc-candidate {
@@ -6498,13 +6876,15 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: baseline;
   gap: 8px;
+  flex: 1;
   min-width: 0;
+  overflow: hidden;
   padding: 3px 6px;
   border: 0;
   border-radius: 4px;
   background: transparent;
   color: var(--ink);
-  font-size: 12px;
+  font-size: var(--type-meta);
   text-align: left;
   cursor: pointer;
 }
@@ -6514,23 +6894,30 @@ onBeforeUnmount(() => {
 }
 
 .doc-candidate-symbol {
+  flex: none;
   font-family: var(--mono);
-  font-size: 11.5px;
+  font-size: var(--type-meta);
   color: var(--ink-strong);
 }
 
 .doc-candidate-path {
+  flex: none;
+  max-width: 55%;
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-family: var(--mono);
-  font-size: 11px;
+  font-size: var(--type-meta);
   color: var(--muted);
   white-space: nowrap;
 }
 
 .doc-candidate-reason {
+  flex: 1;
+  min-width: 0;
   overflow: hidden;
-  max-width: 260px;
+  text-overflow: ellipsis;
   color: var(--faint);
-  font-size: 11px;
+  font-size: var(--type-meta);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -6543,7 +6930,7 @@ onBeforeUnmount(() => {
   border-radius: 4px;
   background: var(--canvas);
   color: var(--ink);
-  font-size: 11.5px;
+  font-size: var(--type-meta);
   cursor: pointer;
 }
 
@@ -6584,20 +6971,20 @@ onBeforeUnmount(() => {
 
 .doc-draft-confidence {
   color: var(--accent);
-  font-size: 11px;
+  font-size: var(--type-meta);
 }
 
 .doc-draft-quote {
   overflow: hidden;
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--type-meta);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .doc-partition-issue {
   color: var(--danger);
-  font-size: 11px;
+  font-size: var(--type-meta);
 }
 
 .doc-partition-preview {
@@ -6607,7 +6994,7 @@ onBeforeUnmount(() => {
   background: transparent;
   color: var(--accent);
   cursor: pointer;
-  font-size: 11px;
+  font-size: var(--type-meta);
 }
 
 .doc-candidate-link:disabled {
@@ -6618,7 +7005,7 @@ onBeforeUnmount(() => {
 .doc-draft-evidence {
   overflow: hidden;
   color: var(--faint);
-  font-size: 11px;
+  font-size: var(--type-meta);
   text-overflow: ellipsis;
   white-space: nowrap;
 }

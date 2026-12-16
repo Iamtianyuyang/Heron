@@ -6,6 +6,7 @@ import type { InvokeOptions } from "@tauri-apps/api/core";
 /** Commands */
 export const commands = {
 	getAppInfo: (options?: InvokeOptions) => __TAURI_INVOKE<AppInfo>("get_app_info", undefined, options),
+	lookupResearch: (query: string, offset: number, options?: InvokeOptions) => __TAURI_INVOKE<string>("lookup_research", { query, offset }, options),
 	searchSkillsMarket: (query: string, options?: InvokeOptions) => __TAURI_INVOKE<string>("search_skills_market", { query }, options),
 	searchMcpMarket: (query: string, options?: InvokeOptions) => __TAURI_INVOKE<string>("search_mcp_market", { query }, options),
 	listLibrary: (options?: InvokeOptions) => __TAURI_INVOKE<string>("list_library", undefined, options),
@@ -52,11 +53,49 @@ export const commands = {
 	openExternalUrl: (url: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("open_external_url", { url }, options),
 	searchProject: (query: string, limit: number | null, options?: InvokeOptions) => __TAURI_INVOKE<SearchHit[]>("search_project", { query, limit }, options),
 	openExampleProject: (options?: InvokeOptions) => __TAURI_INVOKE<ProjectView_Serialize>("open_example_project", undefined, options),
+	openFlashAttentionExample: (options?: InvokeOptions) => __TAURI_INVOKE<ProjectView_Serialize>("open_flash_attention_example", undefined, options),
+	createPaperProject: (title: string, digest: string, options?: InvokeOptions) => __TAURI_INVOKE<ProjectView_Serialize>("create_paper_project", { title, digest }, options),
+	attachLibraryPdf: (projectRoot: string, digest: string, content: string, options?: InvokeOptions) => __TAURI_INVOKE<string>("attach_library_pdf", { projectRoot, digest, content }, options),
+	attachWritingImage: (projectRoot: string, digest: string, content: string, options?: InvokeOptions) => __TAURI_INVOKE<string>("attach_writing_image", { projectRoot, digest, content }, options),
+	selectEmbeddingKey: (expected: string, session: string, options?: InvokeOptions) => __TAURI_INVOKE<boolean>("select_embedding_key", { expected, session }, options),
+	forgetEmbeddingKey: (session: string, options?: InvokeOptions) => __TAURI_INVOKE<void>("forget_embedding_key", { session }, options),
+	externalEmbeddings: (expected: string, session: string, input: string[], options?: InvokeOptions) => __TAURI_INVOKE<string>("external_embeddings", { expected, session, input }, options),
+	exchangeMcpChannel: (expected: string, address: string, reply: string | null, options?: InvokeOptions) => __TAURI_INVOKE<string>("exchange_mcp_channel", { expected, address, reply }, options),
+	selectKnowledgeLibrary: (action: string, name: string, options?: InvokeOptions) => __TAURI_INVOKE<LibraryIndex | null>("select_knowledge_library", { action, name }, options),
+	readKnowledgeLibrary: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<LibraryIndex>("read_knowledge_library", { id }, options),
+	writeKnowledgeLibrary: (id: string, expected: string, content: string, options?: InvokeOptions) => __TAURI_INVOKE<boolean>("write_knowledge_library", { id, expected, content }, options),
+	putKnowledgePdf: (id: string, digest: string, content: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("put_knowledge_pdf", { id, digest, content }, options),
+	readKnowledgePdf: (id: string, digest: string, options?: InvokeOptions) => __TAURI_INVOKE<string>("read_knowledge_pdf", { id, digest }, options),
+	selectOriginalPdf: (expected: string | null, options?: InvokeOptions) => __TAURI_INVOKE<Original | null>("select_original_pdf", { expected }, options),
+	readOriginalPdf: (id: string, digest: string, options?: InvokeOptions) => __TAURI_INVOKE<string>("read_original_pdf", { id, digest }, options),
+	listSourceFolders: (project: string, options?: InvokeOptions) => __TAURI_INVOKE<SourceFolder[]>("list_source_folders", { project }, options),
+	chooseSourceFolder: (project: string, options?: InvokeOptions) => __TAURI_INVOKE<SourceFolder | null>("choose_source_folder", { project }, options),
+	forgetSourceFolder: (project: string, id: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("forget_source_folder", { project, id }, options),
+	browseSourceFolder: (project: string, id: string, path: string, options?: InvokeOptions) => __TAURI_INVOKE<SourceListing>("browse_source_folder", { project, id, path }, options),
+	readSourceReference: (project: string, id: string, path: string, known: string | null, options?: InvokeOptions) => __TAURI_INVOKE<SourceText_Serialize>("read_source_reference", { project, id, path, known }, options),
+	zoteroRead: (payload: string, options?: InvokeOptions) => __TAURI_INVOKE<string>("zotero_read", { payload }, options),
+	zoteroChange: (payload: string, options?: InvokeOptions) => __TAURI_INVOKE<string | null>("zotero_change", { payload }, options),
+	selectZoteroPdf: (group: string, server: string, key: string, parent: string, options?: InvokeOptions) => __TAURI_INVOKE<Original | null>("select_zotero_pdf", { group, server, key, parent }, options),
+	openZoteroItem: (group: string, key: string, pdf: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("open_zotero_item", { group, key, pdf }, options),
+	previewCheckout: (options?: InvokeOptions) => __TAURI_INVOKE<WorktreePreview_Serialize | null>("preview_checkout", undefined, options),
+	createCheckout: (id: number, name: string, commit: string, options?: InvokeOptions) => __TAURI_INVOKE<ProjectView_Serialize | null>("create_checkout", { id, name, commit }, options),
+	researchCopy: (projectRoot: string | null, name: string, importSource: boolean, snapshot: [string, string] | null, options?: InvokeOptions) => __TAURI_INVOKE<string | null>("research_copy", { projectRoot, name, importSource, snapshot }, options),
+	captureProjectSnapshot: (projectRoot: string, preview: boolean, options?: InvokeOptions) => __TAURI_INVOKE<ProjectSnapshot_Serialize>("capture_project_snapshot", { projectRoot, preview }, options),
+	readSnapshotText: (projectRoot: string, id: string, path: string, options?: InvokeOptions) => __TAURI_INVOKE<string>("read_snapshot_text", { projectRoot, id, path }, options),
+	forkProjectSnapshot: (projectRoot: string, id: string, name: string, local: boolean, options?: InvokeOptions) => __TAURI_INVOKE<string | null>("fork_project_snapshot", { projectRoot, id, name, local }, options),
+	readArchiveRecords: (projectRoot: string, options?: InvokeOptions) => __TAURI_INVOKE<ArchiveRecords | null>("read_archive_records", { projectRoot }, options),
+	exportProjectArchive: (projectRoot: string, id: string, name: string, local: boolean, previous: string | null, records: string, options?: InvokeOptions) => __TAURI_INVOKE<string | null>("export_project_archive", { projectRoot, id, name, local, previous, records }, options),
+	/**  A user-selected reference, never a grant to read the external file. */
+	pickResearchEvidence: (options?: InvokeOptions) => __TAURI_INVOKE<string | null>("pick_research_evidence", undefined, options),
+	importSourceCommit: (projectRoot: string, repository: string, commit: string, options?: InvokeOptions) => __TAURI_INVOKE<[string, number, number, ([string, string])[]]>("import_source_commit", { projectRoot, repository, commit }, options),
 	applyAgentChange: (projectRoot: string, relativePath: string, oldText: string | null, newText: string, options?: InvokeOptions) => __TAURI_INVOKE<AppliedAgentChange>("apply_agent_change", { projectRoot, relativePath, oldText, newText }, options),
 	getOpenProject: (options?: InvokeOptions) => __TAURI_INVOKE<ProjectView_Serialize | null>("get_open_project", undefined, options),
 	closeProject: (options?: InvokeOptions) => __TAURI_INVOKE<null>("close_project", undefined, options),
 	getProjectTree: (options?: InvokeOptions) => __TAURI_INVOKE<ProjectTree_Serialize>("get_project_tree", undefined, options),
+	getProjectDirectory: (relativePath: string, offset: number | null, limit: number | null, options?: InvokeOptions) => __TAURI_INVOKE<ProjectDirectory_Serialize>("get_project_directory", { relativePath, offset, limit }, options),
+	searchProjectPaths: (query: string, directory: string | null, limit: number | null, options?: InvokeOptions) => __TAURI_INVOKE<ProjectPathSearch_Serialize>("search_project_paths", { query, directory, limit }, options),
 	readProjectFile: (relativePath: string, options?: InvokeOptions) => __TAURI_INVOKE<ProjectFile>("read_project_file", { relativePath }, options),
+	inspectImplementation: (extension: string, source: string, start: number, end: number, depth: number, member: string | null, options?: InvokeOptions) => __TAURI_INVOKE<ReviewPart[]>("inspect_implementation", { extension, source, start, end, depth, member }, options),
 	readProjectBinaryFile: (relativePath: string, options?: InvokeOptions) => __TAURI_INVOKE<ProjectBinaryFile>("read_project_binary_file", { relativePath }, options),
 	listRecentProjects: (options?: InvokeOptions) => __TAURI_INVOKE<RecentProjectView[]>("list_recent_projects", undefined, options),
 	listLocalAgents: (scan: boolean, options?: InvokeOptions) => __TAURI_INVOKE<LocalAgentView[]>("list_local_agents", { scan }, options),
@@ -68,11 +107,15 @@ export const commands = {
 	probeAgent: (runtime: string, program: string | null, args: string[], model: string | null, options?: InvokeOptions) => __TAURI_INVOKE<AgentProbeView_Serialize>("probe_agent", { runtime, program, args, model }, options),
 	runAgentAcp: (pluginId: string | null, prompt: string, onEvent: Channel<AgentEvent>, options?: InvokeOptions) => __TAURI_INVOKE<AgentAcpView_Serialize>("run_agent_acp", { pluginId, prompt, onEvent }, options),
 	runProjectAgentAcp: (prompt: string, onEvent: Channel<AgentEvent>, options?: InvokeOptions) => __TAURI_INVOKE<AgentAcpView_Serialize>("run_project_agent_acp", { prompt, onEvent }, options),
-	runProjectAgent: (prompt: string, onEvent: Channel<AgentEvent>, options?: InvokeOptions) => __TAURI_INVOKE<AgentAcpView_Serialize>("run_project_agent", { prompt, onEvent }, options),
+	runProjectAgent: (prompt: string, fresh: boolean | null, onEvent: Channel<AgentEvent>, options?: InvokeOptions) => __TAURI_INVOKE<AgentAcpView_Serialize>("run_project_agent", { prompt, fresh, onEvent }, options),
 	resetAgentSession: (options?: InvokeOptions) => __TAURI_INVOKE<boolean>("reset_agent_session", undefined, options),
 	memoryStatus: (options?: InvokeOptions) => __TAURI_INVOKE<MemoryStatusView_Serialize>("memory_status", undefined, options),
 	memoryStart: (options?: InvokeOptions) => __TAURI_INVOKE<MemoryStatusView_Serialize>("memory_start", undefined, options),
 	memoryStop: (options?: InvokeOptions) => __TAURI_INVOKE<MemoryStatusView_Serialize>("memory_stop", undefined, options),
+	codeMemoryPrepare: (options?: InvokeOptions) => __TAURI_INVOKE<CodeMemoryStatusView_Serialize>("code_memory_prepare", undefined, options),
+	codeMemoryRefresh: (options?: InvokeOptions) => __TAURI_INVOKE<CodeMemoryStatusView_Serialize>("code_memory_refresh", undefined, options),
+	codeMemoryOutline: (path: string, options?: InvokeOptions) => __TAURI_INVOKE<CodeMemoryOutlineView_Serialize>("code_memory_outline", { path }, options),
+	codeMemoryLocate: (query: string, limit: number | null, options?: InvokeOptions) => __TAURI_INVOKE<CodeLocationView[]>("code_memory_locate", { query, limit }, options),
 	memoryInstallPi: (options?: InvokeOptions) => __TAURI_INVOKE<string>("memory_install_pi", undefined, options),
 	memoryRecent: (limit: number | null, options?: InvokeOptions) => __TAURI_INVOKE<MemoryObservationView[]>("memory_recent", { limit }, options),
 	memorySearch: (query: string, limit: number | null, options?: InvokeOptions) => __TAURI_INVOKE<MemoryObservationView[]>("memory_search", { query, limit }, options),
@@ -309,6 +352,12 @@ export type AppliedAgentChange = {
 	created: boolean,
 };
 
+export type ArchiveRecords = {
+	records: string,
+	changed: boolean,
+	checksum: string,
+};
+
 export type ArtifactView = {
 	name: string,
 	path: string,
@@ -360,6 +409,84 @@ export type CodeAnchor_Serialize = {
 	end_column?: number,
 	snippet: string,
 	hash: string,
+};
+
+export type CodeBlock = CodeBlock_Serialize | CodeBlock_Deserialize;
+
+export type CodeBlock_Deserialize = {
+	id: string,
+	color: number,
+	code: CodeAnchor_Deserialize,
+};
+
+export type CodeBlock_Serialize = {
+	id: string,
+	color: number,
+	code: CodeAnchor_Serialize,
+};
+
+export type CodeLocationView = {
+	path: string,
+	start_line: number,
+	end_line: number,
+	symbol: string,
+	kind: string,
+	reason: string,
+	score: number | null,
+};
+
+export type CodeMemoryOutlineView = CodeMemoryOutlineView_Serialize | CodeMemoryOutlineView_Deserialize;
+
+export type CodeMemoryOutlineView_Deserialize = {
+	symbols: CodeOutlineSymbolView_Deserialize[],
+	truncated: boolean,
+};
+
+export type CodeMemoryOutlineView_Serialize = {
+	symbols: CodeOutlineSymbolView_Serialize[],
+	truncated: boolean,
+};
+
+export type CodeMemoryStatusView = CodeMemoryStatusView_Serialize | CodeMemoryStatusView_Deserialize;
+
+export type CodeMemoryStatusView_Deserialize = {
+	available: boolean,
+	binary?: string | null,
+	version?: string | null,
+	indexed: boolean,
+	indexing: boolean,
+	project?: string | null,
+	error?: string | null,
+};
+
+export type CodeMemoryStatusView_Serialize = {
+	available: boolean,
+	binary: string | null,
+	version: string | null,
+	indexed: boolean,
+	indexing: boolean,
+	project: string | null,
+	error: string | null,
+};
+
+export type CodeOutlineSymbolView = CodeOutlineSymbolView_Serialize | CodeOutlineSymbolView_Deserialize;
+
+export type CodeOutlineSymbolView_Deserialize = {
+	name: string,
+	kind: string,
+	line: number,
+	end_line: number,
+	depth: number,
+	parent?: string | null,
+};
+
+export type CodeOutlineSymbolView_Serialize = {
+	name: string,
+	kind: string,
+	line: number,
+	end_line: number,
+	depth: number,
+	parent: string | null,
 };
 
 export type CommandError = CommandError_Serialize | CommandError_Deserialize;
@@ -500,6 +627,12 @@ export type ExperimentEnvironmentView_Serialize = {
 	failure: EnvironmentFailureView_Serialize | null,
 };
 
+export type ImportedCall = {
+	module: string,
+	member: string,
+	local: string,
+};
+
 export type InputSelectionView = {
 	value: string,
 	file_name: string,
@@ -523,6 +656,13 @@ export type InterpreterView_Serialize = {
 	source: InterpreterSource,
 	version: string | null,
 	implementation: string | null,
+};
+
+export type LibraryIndex = {
+	id: string,
+	path: string,
+	version: string,
+	content: string,
 };
 
 export type Link = Link_Serialize | Link_Deserialize;
@@ -560,6 +700,11 @@ export type LinksFile = LinksFile_Serialize | LinksFile_Deserialize;
 export type LinksFile_Deserialize = {
 	schema: number,
 	regions?: Region_Deserialize[],
+	/**
+	 *  Independently drawn source endpoints. A link embeds the same anchor,
+	 *  so removing the last connection preserves the original block and color.
+	 */
+	code_blocks?: CodeBlock_Deserialize[],
 	links?: Link_Deserialize[],
 	evidence?: Evidence_Deserialize[],
 };
@@ -567,6 +712,11 @@ export type LinksFile_Deserialize = {
 export type LinksFile_Serialize = {
 	schema: number,
 	regions: Region_Serialize[],
+	/**
+	 *  Independently drawn source endpoints. A link embeds the same anchor,
+	 *  so removing the last connection preserves the original block and color.
+	 */
+	code_blocks?: CodeBlock_Serialize[],
 	links: Link_Serialize[],
 	evidence: Evidence_Serialize[],
 };
@@ -637,6 +787,26 @@ export type MemoryStatusView_Serialize = {
 export type MetricView = {
 	name: string,
 	value: string,
+};
+
+export type Original = {
+	id: string,
+	digest: string,
+	path: string,
+	name: string,
+};
+
+/**
+ *  One-based PDF page. Coordinates are millionths of the page after rotation.
+ *  Never reuse an area on a different revision of a paper.
+ */
+export type PageArea = {
+	page: number,
+	left: number,
+	top: number,
+	right: number,
+	bottom: number,
+	digest: string,
 };
 
 export type ParamValue = number | null | boolean | string;
@@ -712,6 +882,41 @@ export type ProjectBinaryFile = {
 	base64: string,
 };
 
+/**
+ *  One directory page for the lazy source explorer. Paths are project-relative
+ *  in the same encoded form as [`ProjectTree`], so they can be passed straight
+ *  back to this command or to `read_project_file`.
+ */
+export type ProjectDirectory = ProjectDirectory_Serialize | ProjectDirectory_Deserialize;
+
+/**
+ *  One directory page for the lazy source explorer. Paths are project-relative
+ *  in the same encoded form as [`ProjectTree`], so they can be passed straight
+ *  back to this command or to `read_project_file`.
+ */
+export type ProjectDirectory_Deserialize = {
+	path: string,
+	entries: ProjectEntry_Deserialize[],
+	offset: number,
+	total: number,
+	has_more: boolean,
+	truncated: boolean,
+};
+
+/**
+ *  One directory page for the lazy source explorer. Paths are project-relative
+ *  in the same encoded form as [`ProjectTree`], so they can be passed straight
+ *  back to this command or to `read_project_file`.
+ */
+export type ProjectDirectory_Serialize = {
+	path: string,
+	entries: ProjectEntry_Serialize[],
+	offset: number,
+	total: number,
+	has_more: boolean,
+	truncated: boolean,
+};
+
 export type ProjectEntry = ProjectEntry_Serialize | ProjectEntry_Deserialize;
 
 export type ProjectEntry_Deserialize = {
@@ -729,6 +934,20 @@ export type ProjectEntry_Serialize = {
 export type ProjectFile = {
 	path: string,
 	content: string,
+};
+
+export type ProjectPathSearch = ProjectPathSearch_Serialize | ProjectPathSearch_Deserialize;
+
+export type ProjectPathSearch_Deserialize = {
+	entries: ProjectEntry_Deserialize[],
+	scanned: number,
+	truncated: boolean,
+};
+
+export type ProjectPathSearch_Serialize = {
+	entries: ProjectEntry_Serialize[],
+	scanned: number,
+	truncated: boolean,
 };
 
 export type ProjectRunConfigView = ProjectRunConfigView_Serialize | ProjectRunConfigView_Deserialize;
@@ -756,6 +975,26 @@ export type ProjectRunConfigView_Serialize = {
 export type ProjectRunOutputView = {
 	name: string,
 	format: string,
+};
+
+export type ProjectSnapshot = ProjectSnapshot_Serialize | ProjectSnapshot_Deserialize;
+
+export type ProjectSnapshot_Deserialize = {
+	id: string,
+	files: { [key in string]: string },
+	bytes: number,
+	branch?: string | null,
+	revision?: string | null,
+	dirty: boolean,
+};
+
+export type ProjectSnapshot_Serialize = {
+	id: string,
+	files: { [key in string]: string },
+	bytes: number,
+	branch: string | null,
+	revision: string | null,
+	dirty: boolean,
 };
 
 export type ProjectTree = ProjectTree_Serialize | ProjectTree_Deserialize;
@@ -855,6 +1094,15 @@ export type Region_Serialize = {
 };
 
 export type Review = "draft" | "confirmed";
+
+export type ReviewPart = {
+	references: ImportedCall[],
+	name: string,
+	start: number,
+	end: number,
+	level: number,
+	fingerprint: string,
+};
 
 export type Role = "implements" | "assumes" | "validates" | "caveat" | "reference";
 
@@ -956,6 +1204,11 @@ export type SettingsView_Serialize = {
 
 export type Source = "user" | "agent" | "import";
 
+export type SourceEntry = {
+	name: string,
+	directory: boolean,
+};
+
 export type SourceFile = SourceFile_Serialize | SourceFile_Deserialize;
 
 export type SourceFile_Deserialize = {
@@ -970,6 +1223,30 @@ export type SourceFile_Serialize = {
 	content: string,
 	start_line: number | null,
 	end_line: number | null,
+};
+
+export type SourceFolder = {
+	id: string,
+	name: string,
+	path: string,
+	available: boolean,
+};
+
+export type SourceListing = {
+	entries: SourceEntry[],
+	truncated: boolean,
+};
+
+export type SourceText = SourceText_Serialize | SourceText_Deserialize;
+
+export type SourceText_Deserialize = {
+	version: string,
+	content?: string | null,
+};
+
+export type SourceText_Serialize = {
+	version: string,
+	content: string | null,
 };
 
 export type SymbolDiagnostic = {
@@ -1046,6 +1323,7 @@ export type TheoryRange_Deserialize = {
 	heading?: string[],
 	start: QuoteAnchor_Deserialize,
 	end: QuoteAnchor_Deserialize,
+	area?: PageArea | null,
 };
 
 export type TheoryRange_Serialize = {
@@ -1053,4 +1331,27 @@ export type TheoryRange_Serialize = {
 	heading: string[],
 	start: QuoteAnchor_Serialize,
 	end: QuoteAnchor_Serialize,
+	area?: PageArea,
+};
+
+export type WorktreePreview = WorktreePreview_Serialize | WorktreePreview_Deserialize;
+
+export type WorktreePreview_Deserialize = {
+	id: number,
+	root: string,
+	branch?: string | null,
+	head: string,
+	changed: boolean,
+	untracked: boolean,
+	recent: ([string, string])[],
+};
+
+export type WorktreePreview_Serialize = {
+	id: number,
+	root: string,
+	branch: string | null,
+	head: string,
+	changed: boolean,
+	untracked: boolean,
+	recent: ([string, string])[],
 };

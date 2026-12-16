@@ -233,7 +233,7 @@ header {
 .close-eyebrow {
   margin: 0;
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--type-meta);
   font-weight: 600;
   letter-spacing: 0.08em;
   text-transform: uppercase;
@@ -242,7 +242,7 @@ header {
 h1 {
   margin: 0;
   color: var(--ink-strong);
-  font-size: 20px;
+  font-size: var(--type-heading);
   line-height: 1.3;
 }
 
@@ -251,7 +251,7 @@ h1 {
   gap: 8px;
   margin: 0;
   color: var(--body);
-  font-size: 14px;
+  font-size: var(--type-label);
   line-height: 1.6;
 }
 
@@ -273,7 +273,7 @@ h1 {
   align-items: center;
   gap: 8px;
   color: var(--accent);
-  font-size: 13px;
+  font-size: var(--type-ui);
 }
 
 .close-spinner {
@@ -304,7 +304,7 @@ h1 {
   padding: 7px 14px;
   border-radius: 6px;
   font: inherit;
-  font-size: 13px;
+  font-size: var(--type-ui);
   cursor: pointer;
 }
 
