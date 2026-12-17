@@ -19,7 +19,7 @@
     "dompurify": "3.5.1",
     "katex": "^0.19.1",
     "markdown-it": "^15.0.3",
-    "monaco-editor": "^0.56.0",
+    "monaco-editor": "^0.58.0",
     "pdfjs-dist": "^6.5.438",
     "vue": "^3.5.47"
   },
