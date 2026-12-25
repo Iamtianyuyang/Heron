@@ -25,6 +25,7 @@ heron-mcp = { path = "../heron-mcp" }
 heron-pdf = { path = "../heron-pdf" }
 heron-store = { path = "../heron-store" }
 image = { version = "0.25.10", default-features = false }
+raw-window-handle = "0.6"
 ropey = "1.6.1"
 serde.workspace = true
 serde_json.workspace = true

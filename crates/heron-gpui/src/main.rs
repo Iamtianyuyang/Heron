@@ -42,6 +42,12 @@ fn sync_motion_preference(cx: &mut gpui::App) {
 fn main() {
     let data_dir = default_data_dir();
     let project = initial_project(&data_dir);
+    // 标题栏样式在建窗参数阶段就要定，晚了会先闪一下另一种模式。
+    // 默认自绘（不显示系统标题栏）；设置页可切回系统，重启后生效。
+    let title_bar_style = heron_app::settings::load_ui_settings(&data_dir)
+        .map(|loaded| loaded.settings.title_bar_style)
+        .unwrap_or_default();
+    let custom_chrome = title_bar_style == heron_app::settings::TitleBarStyle::Custom;
     application().run(move |cx: &mut gpui::App| {
         let bounds = Bounds::centered(None, size(px(1440.), px(900.)), cx);
         cx.open_window(
@@ -50,6 +56,9 @@ fn main() {
                 window_min_size: Some(size(px(960.), px(640.))),
                 titlebar: Some(TitlebarOptions {
                     title: Some("Heron".into()),
+                    // Windows 上这个开关的效果：不自绘系统标题栏、客户区顶到窗口顶边，
+                    // 由外壳顶栏自己做窗口条（拖动/最小化/最大化/关闭/边缘缩放）。
+                    appears_transparent: custom_chrome,
                     ..Default::default()
                 }),
                 ..Default::default()
@@ -75,9 +84,9 @@ fn main() {
                         })
                         .detach();
                     });
-                    // P3 之前窗口固定带系统标题栏；设置页据此显示「重启后生效」。
+                    // 告诉 app 这个窗口实际用的是哪种标题栏，设置页据此判断要不要标「重启后生效」。
                     app.update(cx, |app, _| {
-                        app.note_live_title_bar_style(heron_app::settings::TitleBarStyle::System);
+                        app.note_live_title_bar_style(title_bar_style);
                     });
                     let root_focus = app.read(cx).root_focus().clone();
                     root_focus.focus(window, cx);

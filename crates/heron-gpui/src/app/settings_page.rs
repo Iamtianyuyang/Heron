@@ -29,6 +29,11 @@ impl HeronApp {
         self.ui_settings.reduce_motion.is_none()
     }
 
+    /// 当前窗口是否用自绘窗口条（决定顶栏要不要画拖动区与最小化/最大化/关闭）。
+    pub(super) fn custom_title_bar(&self) -> bool {
+        self.window_title_bar_style == TitleBarStyle::Custom
+    }
+
     /// 顶栏/面板共用：MCP 外部连接是否被设置页停用。
     pub(super) fn mcp_connection_allowed(&self) -> bool {
         self.ui_settings.mcp_connection_allowed

@@ -26,6 +26,7 @@ mod algorithms;
 mod canvas;
 mod canvas_input;
 mod canvas_ui;
+mod chrome;
 mod code_outline;
 mod design;
 mod editor;
@@ -5010,6 +5011,9 @@ impl HeronApp {
                             .child(project_name),
                     ),
             )
+            .when(self.custom_title_bar(), |bar| {
+                bar.child(chrome::drag_region("window-drag"))
+            })
             .child(
                 div()
                     .flex()
@@ -5112,6 +5116,9 @@ impl HeronApp {
                         cx,
                     )),
             )
+            .when(self.custom_title_bar(), |bar| {
+                bar.child(chrome::window_controls())
+            })
             .into_any_element()
     }
 
@@ -8248,6 +8255,10 @@ impl Render for HeronApp {
             .child(content)
             .children(self.render_checkpoint_summary(cx))
             .child(self.render_status_bar(cx))
+            .children(chrome::window_resize_handles(
+                window,
+                self.custom_title_bar(),
+            ))
             .children(self.render_inline_actions(window, cx))
             .children(self.render_pair_menu(window.viewport_size().width, cx))
             .children(self.render_sidebar_context_menu(window, cx))

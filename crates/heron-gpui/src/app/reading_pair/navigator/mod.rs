@@ -159,6 +159,9 @@ impl HeronApp {
                         },
                     ),
             )
+            .when(self.custom_title_bar(), |row| {
+                row.child(crate::app::chrome::drag_strip("window-drag"))
+            })
             .child(
                 div()
                     .flex_1()
@@ -188,6 +191,9 @@ impl HeronApp {
                             .when(self.pair_menu_open(), |item| item.text_color(rgb(ACCENT))),
                     ),
             )
+            .when(self.custom_title_bar(), |row| {
+                row.child(crate::app::chrome::window_controls())
+            })
             .into_any_element()
     }
 }

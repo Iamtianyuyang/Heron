@@ -172,3 +172,135 @@ fn corrupt_config_shows_defaults_and_a_notice(cx: &mut TestAppContext) {
         assert!(view.debug_bounds(selector).is_some(), "{selector} missing");
     }
 }
+
+#[gpui::test]
+fn window_controls_exist_only_with_the_custom_title_bar(cx: &mut TestAppContext) {
+    let (_temp, _data, app, view) = open_without_project(cx);
+    // 测试窗口默认报「系统标题栏」：这时最小化/最大化/关闭属于 OS，我们一个都不画。
+    assert!(view.debug_bounds("window-controls").is_none());
+
+    app.update(view, |app, cx| {
+        app.note_live_title_bar_style(heron_app::settings::TitleBarStyle::Custom);
+        cx.notify();
+    });
+    view.run_until_parked();
+
+    for selector in [
+        "window-controls",
+        "window-drag",
+        "window-minimize",
+        "window-maximize",
+        "window-close",
+    ] {
+        let bounds = view
+            .debug_bounds(selector)
+            .unwrap_or_else(|| panic!("missing bounds for {selector}"));
+        assert!(bounds.size.width > px(0.), "{selector} has zero width");
+        assert!(bounds.size.height > px(0.), "{selector} has zero height");
+    }
+    // 窗口条与外壳顶栏是同一条：原有按钮没有被顶掉。
+    assert!(view.debug_bounds("btn-view-settings").is_some());
+    assert!(view.debug_bounds("btn-search").is_some());
+
+    // 最小宽度 960 下，关闭按钮仍然完整落在窗口内（不能被按钮挤到画面外）。
+    view.simulate_resize(size(px(960.), px(640.)));
+    view.run_until_parked();
+    let root = view.debug_bounds("heron-root").expect("root");
+    let close = view.debug_bounds("window-close").expect("close button");
+    assert!(close.right() <= root.right(), "关闭按钮越出窗口右边界");
+    assert!(close.left() >= root.left(), "关闭按钮越出窗口左边界");
+    assert!(close.size.width >= px(32.), "关闭按钮被压得太窄");
+}
+
+#[gpui::test]
+fn resize_hot_zones_never_cover_the_window_controls(cx: &mut TestAppContext) {
+    let (_temp, _data, app, view) = open_without_project(cx);
+    app.update(view, |app, cx| {
+        app.note_live_title_bar_style(heron_app::settings::TitleBarStyle::Custom);
+        cx.notify();
+    });
+    view.run_until_parked();
+
+    // 五个热区都在（顶边与左上/右上由平台处理，不画浮层）。
+    let mut zones = Vec::new();
+    for zone in [
+        "win-resize-left",
+        "win-resize-right",
+        "win-resize-bottom",
+        "win-resize-bottom-left",
+        "win-resize-bottom-right",
+    ] {
+        zones.push((
+            zone,
+            view.debug_bounds(zone)
+                .unwrap_or_else(|| panic!("missing resize zone {zone}")),
+        ));
+    }
+    // Designer 裁定：热区一律从顶栏下沿起，且不得与任何窗口控制按钮相交，
+    // 否则右上角那 12×12 会把关闭按钮的点击变成拉缩放。
+    let topbar = px(crate::app::design::tokens::TOPBAR_HEIGHT);
+    for (zone, bounds) in &zones {
+        assert!(
+            bounds.top() >= topbar,
+            "{zone} starts at {:?}, above the {topbar:?} top bar",
+            bounds.top()
+        );
+        for button in ["window-minimize", "window-maximize", "window-close"] {
+            let control = view
+                .debug_bounds(button)
+                .unwrap_or_else(|| panic!("missing control {button}"));
+            assert!(
+                !bounds.intersects(&control),
+                "{zone} covers {button}: zone {bounds:?} control {control:?}"
+            );
+        }
+    }
+}
+
+#[gpui::test]
+fn reading_desk_more_menu_reaches_the_same_settings_page(cx: &mut TestAppContext) {
+    let fixture = setup_project();
+    let project = fixture.project.clone();
+    let data = fixture.data.clone();
+    let (app, view) = cx.add_window_view(move |_, cx| HeronApp::new(Some(project), data, cx));
+    view.simulate_resize(size(px(1920.), px(1080.)));
+    view.run_until_parked();
+    click(view, "link-lnk_noise");
+    click(view, "desk-edit-source");
+    pump_visual_until(view, &app, |app| app.reading_pair.is_some());
+
+    click(view, "desk-more");
+    assert!(
+        view.debug_bounds("desk-more-menu").is_some(),
+        "更多菜单没打开"
+    );
+    assert!(
+        view.debug_bounds("menu-view-settings").is_some(),
+        "阅读台「更多」里没有设置入口"
+    );
+    click(view, "menu-view-settings");
+    assert_eq!(
+        app.read_with(&*view, |app, _| app.center_view),
+        CenterView::Settings
+    );
+    assert!(view.debug_bounds("settings-page").is_some());
+}
+
+#[gpui::test]
+fn settings_page_only_claims_restart_when_the_live_bar_differs(cx: &mut TestAppContext) {
+    let (_temp, _data, app, view) = open_without_project(cx);
+    app.update(view, |app, cx| {
+        app.note_live_title_bar_style(heron_app::settings::TitleBarStyle::Custom);
+        cx.notify();
+    });
+    view.run_until_parked();
+    click(view, "btn-view-settings");
+    // 设置里是自绘、当前窗口也是自绘 → 不该出现「重启后生效」。
+    assert!(app.read_with(&*view, |app, _| {
+        app.ui_settings.title_bar_style == app.window_title_bar_style
+    }));
+    click(view, "settings-titlebar-system");
+    assert!(app.read_with(&*view, |app, _| {
+        app.ui_settings.title_bar_style != app.window_title_bar_style
+    }));
+}

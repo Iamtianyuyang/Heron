@@ -2922,6 +2922,7 @@ dependencies = [
  "heron-pdf",
  "heron-store",
  "image",
+ "raw-window-handle",
  "ropey 1.6.1",
  "serde",
  "serde_json",

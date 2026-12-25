@@ -64,6 +64,10 @@ impl HeronApp {
             bar = bar
                 .child(button("编辑原文", "btn-edit", Self::start_editing_action, cx).w(px(68.)));
         }
+        if self.custom_title_bar() {
+            // 论文簇之后留一条可拖动区（HTCAPTION），不挤动居中的路由 chip。
+            bar = bar.child(super::super::chrome::drag_strip("window-drag"));
+        }
         bar = bar
             .child(self.pair_hint(pair, cx))
             .children(self.pair_context(cx))
@@ -79,6 +83,9 @@ impl HeronApp {
                 .aria_label("搜索项目内容"),
             )
             .child(self.pair_actions(cx));
+        if self.custom_title_bar() {
+            bar = bar.child(super::super::chrome::window_controls());
+        }
         bar.into_any_element()
     }
 

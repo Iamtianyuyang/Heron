@@ -17,7 +17,7 @@ enum Action {
     Command(fn(&mut HeronApp, &mut Context<HeronApp>)),
 }
 
-const ITEMS: [Item; 7] = [
+const ITEMS: [Item; 8] = [
     (
         "算法",
         "btn-view-algorithms",
@@ -52,6 +52,12 @@ const ITEMS: [Item; 7] = [
         "刷新",
         "btn-reload",
         Action::Command(HeronApp::reload_action),
+    ),
+    // P2 硬要求②：阅读台「更多」里必须能进设置，和外壳第 8 项进的是同一页。
+    (
+        "设置",
+        "menu-view-settings",
+        Action::View(CenterView::Settings),
     ),
 ];
 
