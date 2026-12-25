@@ -145,7 +145,7 @@ fn custom_ports_round_trip_undo_redo_branch_and_restart() {
 #[test]
 fn owner_removal_and_rewire_keep_bindings_valid_and_reversible() {
     let (temp, root) = setup_project();
-    let database = Database::open(&temp.path().join("data/heron.db")).unwrap();
+    let database = Database::open(temp.path().join("data/heron.db")).unwrap();
     let key = database.ensure_project(&root).unwrap().project_key;
     let mut file = sample_file();
     let code = file.code_blocks[0].code.clone();
@@ -295,7 +295,7 @@ fn owner_removal_and_rewire_keep_bindings_valid_and_reversible() {
 #[test]
 fn shared_code_frame_resize_updates_all_records_and_keeps_ports_in_one_group() {
     let (temp, root) = setup_project();
-    let database = Database::open(&temp.path().join("data/heron.db")).unwrap();
+    let database = Database::open(temp.path().join("data/heron.db")).unwrap();
     let key = database.ensure_project(&root).unwrap().project_key;
     let mut file = sample_file();
     let old_code = file.code_blocks[0].code.clone();
@@ -599,7 +599,7 @@ fn exported_yaml_round_trips_custom_ports_into_a_fresh_database() {
     assert_eq!(links_yaml(&parsed).unwrap(), text);
     drop(database);
 
-    let second = Database::open(&temp.path().join("data/second.db")).unwrap();
+    let second = Database::open(temp.path().join("data/second.db")).unwrap();
     let second_key = second.ensure_project(&root).unwrap().project_key;
     let imported = second.import_links_yaml(&second_key, None).unwrap();
     assert_eq!(imported.state.registry_schema, 5);
@@ -688,7 +688,7 @@ fn frame_links_round_trip_yaml_undo_restart_and_region_delete() {
     assert_eq!(links_yaml(&parsed).unwrap(), text);
     drop(database);
 
-    let second = Database::open(&temp.path().join("data/second.db")).unwrap();
+    let second = Database::open(temp.path().join("data/second.db")).unwrap();
     let second_key = second.ensure_project(&root).unwrap().project_key;
     let imported = second.import_links_yaml(&second_key, None).unwrap();
     assert_eq!(imported.state.registry_schema, 6);

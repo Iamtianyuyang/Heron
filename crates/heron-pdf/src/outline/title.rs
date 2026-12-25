@@ -11,7 +11,7 @@ pub(super) fn decode(raw: &[u8], truncated: &mut bool) -> String {
             } else {
                 u16::from_le_bytes
             };
-            let words = body.chunks_exact(2).map(|pair| decode([pair[0], pair[1]]));
+            let words = body.as_chunks::<2>().0.iter().map(|pair| decode(*pair));
             char::decode_utf16(words)
                 .map(|value| value.unwrap_or(char::REPLACEMENT_CHARACTER))
                 .collect()
