@@ -96,7 +96,6 @@ fn standalone_menu_routes_commands_and_restores_component_focus(cx: &mut TestApp
         "btn-view-snapshots",
         "btn-view-writing",
         "btn-view-experiments",
-        "btn-agent",
         "btn-import",
         "btn-export",
         "btn-reload",

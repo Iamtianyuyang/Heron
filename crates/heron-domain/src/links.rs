@@ -2018,9 +2018,15 @@ links:
 
     #[test]
     fn rejects_unsupported_schema_and_invalid_ids() {
-        assert!(parse_links(&YAML.replace("schema: 1", "schema: 6"))
+        // Derive the unsupported version from the current maximum so this test
+        // cannot silently go stale when a schema is added (as it did for schema 6).
+        let unsupported = FRAME_LINKS_SCHEMA + 1;
+        let yaml = YAML.replace("schema: 1", &format!("schema: {unsupported}"));
+        assert!(parse_links(&yaml)
             .unwrap_err()
-            .contains("unsupported theory/links.yaml schema 6"));
+            .contains(&format!(
+                "unsupported theory/links.yaml schema {unsupported}"
+            )));
 
         let mut file = parse_links(YAML).unwrap();
         file.links[0].id = "bad id".to_string();
@@ -2131,7 +2137,9 @@ links:
     #[test]
     fn lenient_load_still_rejects_unparseable_yaml_and_unknown_schema() {
         assert!(parse_links_lenient("regions: [").is_err());
-        assert!(parse_links_lenient(&YAML.replace("schema: 1", "schema: 6")).is_err());
+        let unsupported = FRAME_LINKS_SCHEMA + 1;
+        let yaml = YAML.replace("schema: 1", &format!("schema: {unsupported}"));
+        assert!(parse_links_lenient(&yaml).is_err());
     }
 
     #[test]
