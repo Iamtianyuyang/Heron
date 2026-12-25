@@ -27,7 +27,7 @@ impl HeronApp {
         let title = file::filename(&paper.path).to_owned();
         let tip = format!("{} · {} 字节 · 快速打开", paper.path, paper.bytes);
         let mut bar = self
-            .desk_row(self.pdf_sidebar_visible(budget), cx)
+            .desk_row(self.pdf_sidebar_visible(width), cx)
             .child(self.file_button(title, None, tip, file_width, false, "desk-paper-path", cx));
         if let Some(pdf) = &paper.pdf {
             bar = bar
@@ -38,7 +38,7 @@ impl HeronApp {
             }
         }
         let linked = self.can_pair_source() && paper.pdf.is_some() && self.pdf_excerpt_available();
-        let expanded = self.pdf_context_visible(budget);
+        let expanded = self.pdf_context_visible(width);
         bar.children(self.render_draft_switch(cx))
             .children(self.render_checkpoint_resume(cx))
             .child(
