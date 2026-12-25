@@ -51,6 +51,20 @@ impl<'a> From<&'a CodeAnchor> for CodeKey<'a> {
     }
 }
 
+impl HeronApp {
+    /// 某点是否落在本帧任一启用端口的裁边 hit_area 内（seam_core 让位判定用）。
+    pub(in crate::app) fn port_hit_at(&self, position: Point<Pixels>) -> bool {
+        self.reading_pair.as_ref().is_some_and(|pair| {
+            pair.anchors
+                .blocks
+                .painted_port_hits
+                .borrow()
+                .iter()
+                .any(|area| area.contains(&position))
+        })
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Blocks {
     /// 最近一帧每条线的绘制几何。测试用它找点击点；S3b 的断线回缩要拿它当
@@ -58,6 +72,8 @@ pub(super) struct Blocks {
     painted_routes: RefCell<HashMap<String, Route>>,
     /// 与 `painted_routes` 同帧的线色，回缩动画要按原色画。
     painted_tones: RefCell<HashMap<String, u32>>,
+    /// 本帧已启用端口裁边后的 hit_area（不含计数徽标），给 seam_core 让位用。
+    painted_port_hits: RefCell<Vec<Bounds<Pixels>>>,
     planner: RefCell<planner::Cache>,
     pub(super) selected_port: Cell<Option<Point<Pixels>>>,
     regions: Vec<usize>,

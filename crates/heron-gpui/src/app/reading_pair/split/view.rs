@@ -203,7 +203,11 @@ impl Split {
             .hover(|style| style.bg(rgba(0x2563eb22)))
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(|app, event, window, cx| {
+                cx.listener(|app, event: &gpui::MouseDownEvent, window, cx| {
+                    // 端口命中热区内让位给端口：不 start_split、不 stop_propagation，事件冒泡到端口层。
+                    if app.port_hit_at(event.position) {
+                        return;
+                    }
                     app.start_split(event, None, window, cx);
                 }),
             )

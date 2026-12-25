@@ -22,6 +22,7 @@ pub(in crate::app::reading_pair::anchors) struct Overlay {
     pub(super) wires: Vec<Wire>,
     detours: HashMap<(PortKey, PortKey), Route>,
     pub(super) handles: Vec<(usize, Hitbox)>,
+    port_hit_areas: Vec<Bounds<Pixels>>,
     pub(super) strip: Option<Hitbox>,
     pub(super) wire_tool: bool,
     pub(super) offer_sides: bool,
@@ -760,6 +761,7 @@ impl Overlay {
                     );
                 }
                 overlay.handles.push((index, hitbox));
+                overlay.port_hit_areas.push(area);
             }
         }
         if !shared.is_empty() {
@@ -813,8 +815,11 @@ impl Overlay {
         if let Some(pair) = &entity.read(cx).reading_pair {
             let mut routes = pair.anchors.blocks.painted_routes.borrow_mut();
             let mut tones = pair.anchors.blocks.painted_tones.borrow_mut();
+            let mut port_hits = pair.anchors.blocks.painted_port_hits.borrow_mut();
             routes.clear();
             tones.clear();
+            port_hits.clear();
+            port_hits.extend(self.port_hit_areas.iter().copied());
             for wire in &self.wires {
                 routes.insert(wire.id.clone(), self.route(wire));
                 tones.insert(wire.id.clone(), self.ports[wire.paper].color);

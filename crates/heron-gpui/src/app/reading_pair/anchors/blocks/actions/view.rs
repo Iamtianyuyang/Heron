@@ -294,7 +294,7 @@ impl HeronApp {
             let press_key: ElementId = (&focus).into();
             let keyboard_focused = window.last_input_was_keyboard() && focus.is_focused(window);
             let highlighted = highlighted(item, menu.target, current_exit, keyboard_focused);
-            panel = panel.child(
+            body = body.child(
                 button(
                     label.clone(),
                     selector,

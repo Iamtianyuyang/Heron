@@ -64,17 +64,28 @@ fn cancelled_port_at_the_seam_does_not_label_the_next_split_drag(cx: &mut TestAp
     app.read_with(&*view, |app, _| {
         assert!(app.status.tone == Tone::PaperCancelled);
     });
-    let split_start = view.debug_bounds("desk-split").unwrap().center();
-    view.simulate_mouse_down(split_start, MouseButton::Left, Modifiers::none());
-    let moved = split_start - at(96., 0.);
+    // 压点必须同时满足：在 seam_core 内（|x - seam| < 2）且不在任何端口 hit_area 内；找不到直接 panic 不 fallback。
+    let press = app.read_with(&*view, |app, _| {
+        (0..=80)
+            .map(|i| -2.0 + i as f32 * 0.05)
+            .map(|dx| point(seam + px(dx), source_line(app, 10).y))
+            .find(|p| (p.x - seam).abs() < px(2.) && !app.port_hit_at(*p))
+            .expect("seam_core ±2px 内找不到不在端口热区里的压点")
+    });
+    app.read_with(&*view, |app, _| {
+        assert!((press.x - seam).abs() < px(2.));
+        assert!(!app.port_hit_at(press));
+    });
+    view.simulate_mouse_down(press, MouseButton::Left, Modifiers::none());
+    let moved = press - at(96., 0.);
     view.simulate_mouse_move(moved, MouseButton::Left, Modifiers::none());
     view.run_until_parked();
     let guide = view.debug_bounds("desk-split-guide").unwrap();
-    assert_eq!(guide.center().x, split_start.x - px(96.));
+    assert_eq!(guide.center().x, seam - px(96.));
     view.executor().advance_clock(Duration::from_millis(281));
     view.run_until_parked();
     let preview = view.debug_bounds("desk-split").unwrap();
-    assert_eq!(preview.center().x, split_start.x - px(96.));
+    assert_eq!(preview.center().x, seam - px(96.));
     app.read_with(&*view, |app, _| {
         assert!(app.wire_drag().is_none());
         assert!(app.status.tone == Tone::Info);
@@ -86,6 +97,63 @@ fn cancelled_port_at_the_seam_does_not_label_the_next_split_drag(cx: &mut TestAp
     let restored = view.debug_bounds("desk-split").unwrap();
     assert_eq!(restored.center().x, seam);
     app.read_with(&*view, |app, _| assert_eq!(revision(app), initial));
+}
+
+#[gpui::test]
+fn port_center_at_seam_core_takes_port_instead_of_split(cx: &mut TestAppContext) {
+    let fixture = setup_pdf_project(false);
+    let (app, view, _) = locked::paired(cx, &fixture);
+    click(view, "desk-toggle-sidebar");
+    click(view, "desk-toggle-inspector");
+    let seam = view.debug_bounds("desk-split").unwrap().center().x;
+    drag_box(view);
+    click(view, "desk-connect");
+    wait_saved(view, &app);
+    view.run_until_parked();
+
+    // 接缝中心点必须落在端口现有 hit_area 内（否则本测试前提不成立），压它必须由端口接管。
+    let center = app.read_with(&*view, |app, _| {
+        let hits = app
+            .reading_pair
+            .as_ref()
+            .unwrap()
+            .anchors
+            .blocks
+            .painted_port_hits
+            .borrow();
+        (-2..=20)
+            .map(|step| seam + px(step as f32 * 0.1))
+            .filter(|x| (*x - seam).abs() < px(2.))
+            .find_map(|x| {
+                let y = hits
+                    .iter()
+                    .map(|r| r.center().y)
+                    .find(|y| app.port_hit_at(point(x, *y)));
+                y.map(|y| point(x, y))
+            })
+            .expect("前提：seam_core ±2px 与端口 hit_area 没有重叠点")
+    });
+    app.read_with(&*view, |app, _| {
+        assert!((center.x - seam).abs() < px(2.));
+        assert!(app.port_hit_at(center));
+    });
+    view.simulate_mouse_down(center, MouseButton::Left, Modifiers::none());
+    view.run_until_parked();
+    let moved = center + at(28., 8.);
+    view.simulate_mouse_move(moved, MouseButton::Left, Modifiers::none());
+    view.run_until_parked();
+    let after_split_x = view.debug_bounds("desk-split").unwrap().center().x;
+    app.read_with(&*view, |app, _| {
+        assert!(
+            app.wire_drag().is_some(),
+            "压接缝上的端口圆心应起连线拖动而不是分栏：{}",
+            app.status.message
+        );
+        assert_eq!(after_split_x, seam, "分栏不能被拖动");
+    });
+    view.simulate_keystrokes("escape");
+    view.simulate_mouse_up(moved, MouseButton::Left, Modifiers::none());
+    view.run_until_parked();
 }
 
 #[gpui::test]
