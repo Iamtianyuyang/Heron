@@ -393,7 +393,7 @@ mod panel_tests {
             });
         }
         app.update_in(view, |app, _, _| app.editor_marked_range = Some(0..1));
-        click(view, "desk-toggle-inspector");
+        click(view, "desk-associations");
         click(view, "desk-toggle-sidebar");
         assert_eq!(divider(view), px(928.));
         app.update_in(view, |app, window, _| {

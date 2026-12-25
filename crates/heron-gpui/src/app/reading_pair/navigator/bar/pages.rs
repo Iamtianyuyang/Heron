@@ -100,7 +100,10 @@ impl HeronApp {
         Some(pages.into_any_element())
     }
 
-    pub(super) fn zoom_group(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(in crate::app::reading_pair::navigator) fn zoom_group(
+        &self,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         self.document.as_ref()?.pdf.as_ref()?;
         Some(
             tokens::surface()
@@ -118,7 +121,10 @@ impl HeronApp {
         )
     }
 
-    pub(super) fn view_group(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(in crate::app::reading_pair::navigator) fn view_group(
+        &self,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         let control = self.stroke_button(cx)?;
         Some(
             tokens::surface()

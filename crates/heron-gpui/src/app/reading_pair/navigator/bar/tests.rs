@@ -36,6 +36,7 @@ fn grouped_row_keeps_every_group_in_one_row_and_moves_low_frequency_actions(
         view.run_until_parked();
         let bar = view.debug_bounds("desk-top-bar").unwrap();
         assert_eq!(bar.size.height, px(tokens::TOPBAR_HEIGHT));
+        // 左簇：论文 + 文件名，页码与翻页是一个紧凑控件。
         let mut edge = bar.left() + px(INSET);
         let mut selectors = vec![
             "desk-toggle-sidebar",
@@ -43,22 +44,9 @@ fn grouped_row_keeps_every_group_in_one_row_and_moves_low_frequency_actions(
             "pdf-prev",
             "pdf-page-indicator",
             "pdf-next",
-            "pdf-zoom-out",
-            "pdf-zoom-reset",
-            "pdf-zoom-in",
-        ];
-        if width >= layout::COMPACT_TOOLS {
-            selectors.push("desk-view-tools");
-        }
-        selectors.extend([
             "desk-paper-tools",
-            "desk-route-paper",
-            "desk-place-note",
-            "btn-save",
-            "desk-toggle-inspector",
-            "desk-more",
-        ]);
-        for selector in selectors {
+        ];
+        for selector in selectors.drain(..) {
             let item = view.debug_bounds(selector).unwrap();
             assert!(
                 item.left() >= edge && item.size.width > px(0.),
@@ -70,53 +58,100 @@ fn grouped_row_keeps_every_group_in_one_row_and_moves_low_frequency_actions(
             );
             edge = item.right();
         }
-        assert_eq!(edge, bar.right() - px(INSET));
         let pages = view.debug_bounds("desk-page-tools").unwrap();
-        let zoom = view.debug_bounds("desk-zoom-tools").unwrap();
         assert!((pages.size.width - px(layout::PAGE_GROUP)).abs() <= px(2.));
-        assert!((zoom.size.width - px(layout::ZOOM_GROUP)).abs() <= px(2.));
-        assert_eq!(zoom.left() - pages.right(), px(tokens::GRID));
+        // 中簇：框选 / 连线 / 选字 是一个互斥单选的胶囊。
         let mode = view.debug_bounds("desk-mode-group").unwrap();
         assert_eq!(mode.size.width, px(3. * controls::TOOL_WIDTH));
-        assert!(view.debug_bounds("pdf-mode-wire").is_some());
-        assert_eq!(
-            view.debug_bounds("desk-annotate-group").is_some(),
-            width >= 1000.
-        );
-        if width >= 1000. {
-            let divider = view.debug_bounds("desk-tools-divider").unwrap();
-            assert!(divider.left() > mode.right());
-            assert_eq!(divider.size.width, px(1.));
-            let annotate = view.debug_bounds("desk-annotate-group").unwrap();
-            assert!(annotate.left() > divider.right());
+        for selector in ["pdf-mode-wire", "pdf-mode-box", "pdf-mode-text"] {
+            let item = view.debug_bounds(selector).unwrap();
+            assert_eq!(mode.intersect(&item), item, "{selector}");
         }
-        assert_eq!(view.debug_bounds("btn-undo").is_none(), true);
-        assert_eq!(view.debug_bounds("btn-redo").is_none(), true);
-        assert_eq!(view.debug_bounds("desk-return").is_none(), true);
-        assert_eq!(view.debug_bounds("desk-code-block").is_none(), true);
-        assert_eq!(
-            view.debug_bounds("desk-lines").is_some(),
-            width >= layout::COMPACT_TOOLS
-        );
-        assert_eq!(view.debug_bounds("desk-wire-target").is_none(), true);
-        assert_eq!(
-            view.debug_bounds("btn-search").is_some(),
-            width >= layout::SEARCH_FROM
-        );
+        assert!(view.debug_bounds("pdf-mode-wire").is_some());
+        // 页码组之后直接接模式分段：原来夹在中间的缩放组已经收进「⋯」，
+        // 常驻行里再没有别的东西隔开左簇与中簇。
+        assert!(pages.right() < mode.left());
+        // 右簇：关联入口 + 搜索 + 更多，贴着右端收尾。
+        let more = view.debug_bounds("desk-more").unwrap();
+        let search = view.debug_bounds("btn-search").unwrap();
+        let associations = view.debug_bounds("desk-associations").unwrap();
+        assert_eq!(more.right(), bar.right() - px(INSET));
+        assert_eq!(search.right() + px(tokens::GRID), more.left());
+        assert_eq!(associations.right() + px(tokens::GRID), search.left());
+        assert!(associations.left() > mode.right());
+        for item in [associations, search, more] {
+            assert!(item.top() >= bar.top() && item.bottom() <= bar.bottom());
+        }
         let region = view.debug_bounds("desk-current-pair").unwrap();
         let chip = view.debug_bounds("desk-route-chip").unwrap();
         assert!(chip.size.width <= px(layout::ROUTE_MAX));
         assert_eq!(region.intersect(&chip), chip);
+        assert!(chip.right() <= associations.left());
+        // 低频项一律不在常驻行里。
+        for selector in [
+            "btn-undo",
+            "btn-redo",
+            "desk-return",
+            "desk-code-block",
+            "desk-lines",
+            "desk-zoom-tools",
+            "desk-view-tools",
+            "desk-annotate-group",
+            "desk-place-note",
+            "btn-save",
+            "desk-toggle-inspector",
+            "pdf-zoom-out",
+            "pdf-zoom-in",
+            "pdf-zoom-reset",
+            "desk-wire-target",
+        ] {
+            assert!(
+                view.debug_bounds(selector).is_none(),
+                "{selector} should live in the more menu at {width}"
+            );
+        }
+        // `desk-lines`（自动显示）：常驻行里没有，菜单里有。
+        assert!(view.debug_bounds("desk-lines").is_none());
+        assert!(view.debug_bounds("pdf-zoom-in").is_none());
         click(view, "desk-more");
         let menu = view.debug_bounds("desk-more-menu").unwrap();
         assert_eq!(menu.right(), bar.right() - px(INSET));
-        for selector in ["btn-undo", "btn-redo", "desk-code-block"] {
+        assert!(view.debug_bounds("desk-lines").is_some());
+        for selector in [
+            "btn-undo",
+            "btn-redo",
+            "desk-code-block",
+            "desk-lines",
+            "desk-zoom-tools",
+            "desk-view-tools",
+            "desk-annotate-group",
+            "desk-place-note",
+            "btn-save",
+            "desk-toggle-inspector",
+            "pdf-zoom-out",
+            "pdf-zoom-reset",
+            "pdf-zoom-in",
+            "desk-more-dev-info",
+        ] {
             let item = view.debug_bounds(selector).unwrap();
             assert_eq!(menu.intersect(&item), item, "{selector}");
         }
+        let zoom = view.debug_bounds("desk-zoom-tools").unwrap();
+        assert!((zoom.size.width - px(layout::ZOOM_GROUP)).abs() <= px(2.));
+        // 原来夹在中簇与标注组之间的分隔条随标注组一起离开了常驻行；
+        // 低频块内部三组仍要按行堆叠、互不重叠，并且整体落在菜单里。
+        let low = view.debug_bounds("desk-more-low-frequency").unwrap();
+        assert_eq!(menu.intersect(&low), low);
+        let annotate = view.debug_bounds("desk-annotate-group").unwrap();
+        let lines = view.debug_bounds("desk-view-tools").unwrap();
+        assert_eq!(low.intersect(&annotate), annotate);
+        assert!(annotate.size.width > px(0.) && lines.size.width > px(0.));
+        assert!(annotate.bottom() <= zoom.top() || annotate.right() <= zoom.left());
+        assert!(zoom.bottom() <= lines.top() || zoom.right() <= lines.left());
         view.simulate_keystrokes("escape");
         view.run_until_parked();
         assert!(view.debug_bounds("desk-more-menu").is_none());
+        assert!(view.debug_bounds("desk-lines").is_none());
     }
 }
 

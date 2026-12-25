@@ -18,7 +18,15 @@ impl HeronApp {
         let tip = format!("{} · {} 字节 · 快速打开", paper.path, paper.bytes);
         let mut bar = self
             .desk_row(self.pdf_sidebar_visible(width), cx)
-            .child(self.file_button(title, tip, file_width, false, "desk-paper-path", cx));
+            .child(self.file_button(
+                title,
+                None,
+                tip,
+                file_width,
+                false,
+                "desk-paper-path",
+                cx,
+            ));
         if let Some(pdf) = &paper.pdf {
             bar = bar
                 .children(self.desk_pages(cx))

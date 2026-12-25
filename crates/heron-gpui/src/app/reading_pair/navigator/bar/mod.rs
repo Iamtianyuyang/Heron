@@ -2,7 +2,7 @@ use super::*;
 use crate::app::design::{controls::panel_button, tokens};
 
 mod file;
-mod layout;
+pub(super) mod layout;
 mod pages;
 mod paper;
 mod tools;
@@ -43,6 +43,8 @@ impl HeronApp {
             .child(navigation)
     }
 
+    /// 阅读台顶栏：左簇（论文 + 页码）、中簇（框选 / 连线 / 选字）、右簇（关联入口 / 搜索 / 更多）。
+    /// 低频控件（标注工具、缩放、自动显示、贴签、保存、检视）收进「⋯」，上下文操作条保持按需出现。
     pub(in crate::app) fn render_pair_bar(
         &self,
         pair: &ReadingPair,
@@ -54,111 +56,111 @@ impl HeronApp {
         let slots = self.pair_slots(width);
         let mut bar = self
             .desk_row(pair.sidebar_visible(), cx)
+            // 左簇：论文 + 文件名，页码与翻页合并成一个紧凑控件。
             .child(self.pair_file(pair, slots, cx))
             .children(self.render_draft_switch(cx))
             .children(self.desk_pages(cx));
         if pdf {
-            bar = bar
-                .children(self.zoom_group(cx))
-                .children(self.view_group(cx).filter(|_| slots.density))
-                .children(self.pair_tools(slots, cx));
+            // 中簇：框选 / 连线 / 选字，互斥单选的分段控件。
+            bar = bar.children(self.pair_tools(cx));
         } else if paper.is_some_and(|document| !document.is_pdf && document.error.is_none()) {
             bar = bar
                 .child(button("编辑原文", "btn-edit", Self::start_editing_action, cx).w(px(68.)));
         }
         bar = bar
+            .child(self.pair_hint(pair, cx))
+            .children(self.pair_context(cx))
+            // 右簇：关联入口 + 搜索 + 更多。
+            .children(self.pair_associations(pair, cx))
+            .child(
+                button(
+                    if slots.search { "搜索" } else { "⌕" },
+                    "btn-search",
+                    Self::pair_search,
+                    cx,
+                )
+                .aria_label("搜索项目内容"),
+            )
+            .child(self.pair_actions(cx));
+        bar.into_any_element()
+    }
+
+    fn pair_hint(&self, pair: &ReadingPair, cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .flex_1()
+            .min_w(px(0.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .overflow_hidden()
+            .debug_selector(|| "desk-current-pair".into())
             .child(
                 div()
                     .flex_1()
                     .min_w(px(0.))
+                    .max_w(px(layout::ROUTE_MAX))
                     .flex()
                     .items_center()
-                    .justify_center()
                     .overflow_hidden()
-                    .debug_selector(|| "desk-current-pair".into())
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w(px(0.))
-                            .max_w(px(layout::ROUTE_MAX))
-                            .flex()
-                            .items_center()
-                            .overflow_hidden()
-                            .debug_selector(|| "desk-route-chip".into())
-                            .child(self.render_pair_route(pair, cx)),
-                    ),
+                    .debug_selector(|| "desk-route-chip".into())
+                    .child(self.render_pair_route(pair, cx)),
             )
-            .children(self.pair_context(cx));
-        if slots.search {
-            bar = bar.child(button("搜索", "btn-search", Self::pair_search, cx));
-        }
-        bar.child(self.pair_actions(pair, cx)).into_any_element()
     }
 
-    fn pair_actions(&self, pair: &ReadingPair, cx: &mut Context<Self>) -> impl IntoElement {
-        let dirty = self.editor.as_ref().is_some_and(EditorDocument::dirty);
-        div()
-            .flex_none()
-            .flex()
-            .items_center()
-            .child(
-                button(
-                    if self.sticky_hit_needed() {
-                        "取消"
-                    } else {
-                        "贴签"
-                    },
-                    "desk-place-note",
-                    Self::toggle_sticky,
-                    cx,
-                )
-                .w(px(layout::STICKY))
-                .aria_label(if self.sticky_hit_needed() {
-                    "取消放置便签"
-                } else {
-                    "在论文或源码上放置便签"
-                })
-                .when(self.sticky_hit_needed(), |item| {
-                    item.bg(rgb(tokens::ACCENT_SOFT))
-                        .text_color(rgb(tokens::ACCENT))
-                }),
+    /// `<N> 处关联 ▾`：只读统计当前论文已保存的关联，点开复用检视器里的关联列表。
+    fn pair_associations(
+        &self,
+        pair: &ReadingPair,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        self.session.as_ref()?;
+        self.document.as_ref()?;
+        let count = self.paper_link_count();
+        let expanded = pair.inspector_visible();
+        Some(
+            button(
+                format!("{count} 处关联 ▾"),
+                "desk-associations",
+                Self::toggle_pair_inspector,
+                cx,
             )
-            .child(
-                button("保存", "btn-save", Self::save_editor_action, cx)
-                    .w(px(9. * tokens::GRID))
-                    .aria_label(if dirty {
-                        "保存更改，有未保存的修改"
-                    } else {
-                        "保存更改，当前没有未保存的修改"
+            .w(px(21. * tokens::GRID))
+            .aria_label(format!("{count} 处关联，点开显示关联列表"))
+            .aria_expanded(expanded)
+            .when(expanded, |item| {
+                item.bg(rgb(tokens::ACCENT_SOFT))
+                    .text_color(rgb(tokens::ACCENT))
+            })
+            .into_any_element(),
+        )
+    }
+
+    fn paper_link_count(&self) -> usize {
+        let (Some(session), Some(paper)) = (&self.session, &self.document) else {
+            return 0;
+        };
+        let file = &session.registry().file;
+        file.links
+            .iter()
+            .filter(|link| {
+                !link.muted
+                    && file.regions.iter().any(|region| {
+                        !region.muted
+                            && region.theory.path == paper.path
+                            && link.region_id.as_ref() == Some(&region.id)
                     })
-                    .when(dirty, |item| {
-                        item.bg(rgb(tokens::ACCENT_SOFT))
-                            .text_color(rgb(tokens::ACCENT))
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                    })
-                    .when(!dirty, |item| item.text_color(rgb(tokens::MUTED))),
-            )
-            .child(
-                button(
-                    "检视",
-                    "desk-toggle-inspector",
-                    Self::toggle_pair_inspector,
-                    cx,
-                )
-                .w(px(9. * tokens::GRID))
-                .aria_label("显示或收起关联检视器")
-                .aria_expanded(pair.inspector_visible())
-                .when(pair.inspector_visible(), |item| {
-                    item.bg(rgb(tokens::ACCENT_SOFT))
-                        .text_color(rgb(tokens::ACCENT))
-                }),
-            )
-            .child(self.desk_more(cx))
+            })
+            .count()
+    }
+
+    fn pair_actions(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        div().flex_none().flex().items_center().child(self.desk_more(cx))
     }
 
     fn desk_more(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        button("更多", "desk-more", Self::open_pair_menu, cx)
+        button("⋯", "desk-more", Self::open_pair_menu, cx)
             .w(px(8. * tokens::GRID))
+            .aria_label("更多操作")
             .aria_expanded(self.pair_menu_open())
             .when(self.pair_menu_open(), |item| {
                 item.bg(rgb(tokens::ACCENT_SOFT))

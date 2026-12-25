@@ -4,9 +4,7 @@ use super::*;
 fn docked_inspector_keeps_the_note_and_shifted_frame_grip_across_reopen(cx: &mut TestAppContext) {
     let fixture = setup_pdf_project(false);
     let (app, view, _) = paired(cx, &fixture);
-    let toggle = view.debug_bounds("desk-toggle-inspector").unwrap().center();
-    view.simulate_click(toggle, Modifiers::none());
-    view.run_until_parked();
+    click(view, "desk-toggle-inspector");
     let page = view.debug_bounds("pdf-page").unwrap();
     let start = page.origin + point(px(238.), px(121.));
     let end = start + point(px(306.), px(150.));

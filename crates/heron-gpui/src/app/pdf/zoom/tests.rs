@@ -251,6 +251,8 @@ fn paired_zoom_preserves_input_and_allows_drawing_over_the_scaled_page(cx: &mut 
     pump_visual_until(view, &app, |app| page_loaded(app, 0));
     click(view, "desk-edit-source");
     view.simulate_input("# draft ");
+    // 缩放现在住在「⋯」里：先打开菜单，再在选字进行中缩放。
+    click(view, "desk-more");
     let selection = app.update_in(view, |app, window, cx| {
         app.replace_and_mark_text_in_range(None, "初稿", Some(2..2), window, cx);
         assert!(app.editor_marked_range.is_some());
@@ -270,13 +272,21 @@ fn paired_zoom_preserves_input_and_allows_drawing_over_the_scaled_page(cx: &mut 
         view.simulate_resize(size(px(width), px(height)));
         view.run_until_parked();
         let indicator = view.debug_bounds("pdf-page-indicator").unwrap();
-        let smaller = view.debug_bounds("pdf-zoom-out").unwrap();
-        let larger = view.debug_bounds("pdf-zoom-in").unwrap();
         let next = view.debug_bounds("pdf-next").unwrap();
         assert!(indicator.right() <= next.left());
-        assert_close(smaller.left() - next.right(), px(10.));
+        // 页码组之外，缩放整套收在「⋯」里，六个宽度下都不挤占常驻行。
+        assert!(view.debug_bounds("pdf-zoom-out").is_none());
+        click(view, "desk-more");
+        let menu = view.debug_bounds("desk-more-menu").unwrap();
+        let smaller = view.debug_bounds("pdf-zoom-out").unwrap();
+        let larger = view.debug_bounds("pdf-zoom-in").unwrap();
+        assert!(menu.contains(&smaller.center()) && menu.contains(&larger.center()));
         assert!(smaller.right() <= larger.left());
-        assert_close(larger.center().y, next.center().y);
+        // 原来断言缩放组与页码组上下对齐；现在它们分居菜单与常驻行，
+        // 组内 −/+ 仍然同在一行、垂直居中对齐。
+        assert_close(larger.center().y, smaller.center().y);
+        view.simulate_keystrokes("escape");
+        view.run_until_parked();
     }
     let scroll = view.debug_bounds("pdf-scroll").unwrap();
     let start = scroll.origin + point(px(65.), px(120.));

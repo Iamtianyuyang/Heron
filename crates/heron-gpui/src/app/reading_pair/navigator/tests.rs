@@ -72,7 +72,7 @@ fn route_follows_the_selected_box_and_refuses_unverified_code(cx: &mut TestAppCo
         let lines = view.debug_bounds("desk-route-lines").unwrap();
         let tools = view.debug_bounds("desk-paper-tools").unwrap();
         let chip = view.debug_bounds("desk-route-chip").unwrap();
-        let note = view.debug_bounds("desk-place-note").unwrap();
+        let note = view.debug_bounds("desk-associations").unwrap();
         let navigation = view.debug_bounds("desk-toggle-sidebar").unwrap();
         assert_eq!(bar.size.height, px(48.));
         assert_eq!(navigation.center().x, bar.left() + px(24.));
@@ -85,27 +85,24 @@ fn route_follows_the_selected_box_and_refuses_unverified_code(cx: &mut TestAppCo
         assert!(view.debug_bounds("desk-return").is_none());
         click(view, "desk-more");
         let menu = view.debug_bounds("desk-more-menu").unwrap();
-        let mut items = vec![
+        let items = vec![
             "btn-undo",
             "btn-redo",
             "desk-code-block",
             "desk-lines",
             "desk-return",
+            "desk-place-note",
+            "btn-save",
+            "pdf-zoom-in",
         ];
-        if width < 1120. {
-            items.push("btn-search");
-        }
         for selector in items {
             assert!(menu.contains(&view.debug_bounds(selector).unwrap().center()));
         }
         view.simulate_keystrokes("escape");
         view.run_until_parked();
-        if width >= 1120. {
-            let search = view.debug_bounds("btn-search").unwrap();
-            assert!(right.right() <= search.left() && bar.contains(&search.center()));
-        } else {
-            assert!(view.debug_bounds("btn-search").is_none());
-        }
+        let search = view.debug_bounds("btn-search").unwrap();
+        assert!(right.right() <= search.left() && bar.contains(&search.center()));
+        assert!(note.right() <= search.left());
     }
     click(view, "pdf-next");
     pump_visual_until(view, &app, |app| page_loaded(app, 1));

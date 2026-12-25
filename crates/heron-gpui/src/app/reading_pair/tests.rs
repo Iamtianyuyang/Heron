@@ -181,13 +181,12 @@ fn opens_matching_code_and_switches_from_tree(cx: &mut TestAppContext) {
     let path = cx.debug_bounds("desk-source-path").unwrap();
     let slot = cx.debug_bounds("btn-quick-open").unwrap();
     let inset = px(crate::app::design::tokens::GRID);
-    assert_eq!(path.left(), slot.left() + inset);
+    assert!(path.left() > slot.left() + inset && path.left() < path.right());
     assert_eq!(path.right(), slot.right() - inset);
     let drafts = cx.debug_bounds("desk-drafts").unwrap();
-    let save = cx.debug_bounds("btn-save").unwrap();
     let more = cx.debug_bounds("desk-more").unwrap();
     assert!(path.size.width >= px(120.) && path.right() <= drafts.left());
-    assert!(drafts.right() <= save.left() && save.right() <= more.left());
+    assert!(drafts.right() <= more.left());
     assert!(more.right() <= px(960.));
     click(cx, "desk-toggle-sidebar");
     click(cx, "tree-code/扩散模型反向采样与预测噪声的完整计算过程.py");
@@ -203,7 +202,8 @@ fn opens_matching_code_and_switches_from_tree(cx: &mut TestAppContext) {
     assert!(dirty.left() > path.left() && dirty.size.width >= px(120.));
     assert_eq!(dirty.right(), path.right());
     assert_eq!(cx.debug_bounds("desk-drafts"), Some(drafts));
-    assert_eq!(cx.debug_bounds("btn-save"), Some(save));
+    // 「保存」已收进「⋯」：源码变脏后它也不回到常驻行，也不挤动右簇。
+    assert!(cx.debug_bounds("btn-save").is_none());
     assert_eq!(cx.debug_bounds("desk-more"), Some(more));
     click(cx, "btn-quick-open");
     assert!(cx.debug_bounds("search-input").is_some());

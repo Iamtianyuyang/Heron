@@ -96,6 +96,7 @@ impl HeronApp {
         div()
             .flex_none()
             .flex()
+            .items_center()
             .relative()
             .debug_selector(|| "desk-mode-group".into())
             .rounded(px(tokens::CONTROL_RADIUS))
@@ -103,7 +104,11 @@ impl HeronApp {
             .text_size(px(tokens::CAPTION))
             .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
             .on_key_down(traverse_modes)
-            .child(controls::tool_slider(selected, visible.len()))
+            .child(controls::tinted_tool_slider(
+                selected,
+                visible.len(),
+                tokens::ACCENT,
+            ))
             .children(visible.iter().copied().map(|(value, label, id, hint)| {
                 let active = tool == Some(value);
                 div()
@@ -136,7 +141,7 @@ impl HeronApp {
                     .w(px(controls::TOOL_WIDTH))
                     .h(px(controls::TOOL_HEIGHT))
                     .text_color(rgb(if active {
-                        tokens::ACCENT
+                        tokens::PANEL
                     } else {
                         tokens::MUTED
                     }))

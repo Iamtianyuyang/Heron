@@ -1,4 +1,4 @@
-use super::bar::{Slots, INSET};
+use super::bar::{layout, Slots, INSET};
 use super::*;
 use crate::app::design::tokens;
 
@@ -108,20 +108,16 @@ impl HeronApp {
         cx.notify();
     }
 
-    fn menu_items(&self, width: Pixels) -> Vec<Item> {
+    fn menu_items(&self, _width: Pixels) -> Vec<Item> {
         let mut items = ITEMS.to_vec();
         if self.reading_pair.is_none() {
             return items;
         }
-        let slots = self.pair_slots(width);
         items.push((
             "打开项目",
             "btn-open-project",
             Action::Command(Self::open_project_action),
         ));
-        if !slots.search {
-            items.push(("搜索", "btn-search", Action::Window(Self::pair_search)));
-        }
         items.push(("撤销", "btn-undo", Action::Window(Self::undo_toolbar)));
         items.push(("重做", "btn-redo", Action::Window(Self::redo_toolbar)));
         if self
@@ -218,12 +214,132 @@ impl HeronApp {
                 row.children(self.render_checkpoint_resume(cx))
             })
             .children(self.render_file_revert(cx))
-            .when(
-                self.document
-                    .as_ref()
-                    .is_some_and(|paper| paper.pdf.is_some()),
-                |row| row.children(self.stroke_button(cx)),
+    }
+
+    /// 低频控件：标注工具、缩放、自动显示、贴签、保存、检视都收在这一屏里。
+    fn pair_low_frequency(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let pdf = self
+            .document
+            .as_ref()
+            .is_some_and(|paper| paper.pdf.is_some());
+        let dirty = self.editor.as_ref().is_some_and(EditorDocument::dirty);
+        div()
+            .id("desk-more-low-frequency")
+            .debug_selector(|| "desk-more-low-frequency".into())
+            .w_full()
+            .mt(px(tokens::GRID))
+            .pt(px(tokens::GRID))
+            .border_t_1()
+            .border_color(rgba(tokens::BORDER_RGBA))
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(px(tokens::GRID))
+            .on_mouse_down(gpui::MouseButton::Left, |_, window, _| {
+                window.prevent_default()
+            })
+            // 点这里的控件等于「用完了 ⋯」：捕获阶段先收起菜单，控件自己的点击照常执行，
+            // 这样贴签、缩放、标注仍然看到的是「菜单已关闭」的状态。
+            .capture_any_mouse_up(cx.listener(|app, _, window, cx| {
+                if app.desk.menu.is_some() {
+                    app.close_pair_menu(window, cx);
+                }
+            }))
+            .when(pdf, |row| {
+                row.child(self.pdf_annotate_controls(cx))
+                    .children(self.zoom_group(cx))
+                    .children(self.view_group(cx))
+            })
+            .child(
+                button(
+                    if self.sticky_hit_needed() {
+                        "取消"
+                    } else {
+                        "贴签"
+                    },
+                    "desk-place-note",
+                    Self::toggle_sticky,
+                    cx,
+                )
+                .w(px(layout::STICKY))
+                .aria_label(if self.sticky_hit_needed() {
+                    "取消放置便签"
+                } else {
+                    "在论文或源码上放置便签"
+                })
+                .when(self.sticky_hit_needed(), |item| {
+                    item.bg(rgb(tokens::ACCENT_SOFT))
+                        .text_color(rgb(tokens::ACCENT))
+                }),
             )
+            .child(
+                button("保存", "btn-save", Self::save_editor_action, cx)
+                    .w(px(9. * tokens::GRID))
+                    .aria_label(if dirty {
+                        "保存更改，有未保存的修改"
+                    } else {
+                        "保存更改，当前没有未保存的修改"
+                    })
+                    .when(dirty, |item| {
+                        item.bg(rgb(tokens::ACCENT_SOFT))
+                            .text_color(rgb(tokens::ACCENT))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                    })
+                    .when(!dirty, |item| item.text_color(rgb(tokens::MUTED))),
+            )
+            .child(
+                button(
+                    "检视",
+                    "desk-toggle-inspector",
+                    Self::toggle_pair_inspector,
+                    cx,
+                )
+                .w(px(9. * tokens::GRID))
+                .aria_label("显示或收起关联检视器")
+                .aria_expanded(
+                    self.reading_pair
+                        .as_ref()
+                        .is_some_and(|pair| pair.inspector_visible()),
+                )
+                .when(
+                    self.reading_pair
+                        .as_ref()
+                        .is_some_and(|pair| pair.inspector_visible()),
+                    |item| {
+                        item.bg(rgb(tokens::ACCENT_SOFT))
+                            .text_color(rgb(tokens::ACCENT))
+                    },
+                ),
+            )
+    }
+
+    /// 顶栏只留结论，`SQLite · rev N` 这类开发者信息放到更多里。
+    fn pair_dev_info(&self) -> impl IntoElement {
+        let (revision, regions, links) = self
+            .session
+            .as_ref()
+            .map(|session| {
+                (
+                    session.state().registry_revision,
+                    session.registry().file.regions.len(),
+                    session.registry().file.links.len(),
+                )
+            })
+            .unwrap_or((0, 0, 0));
+        div()
+            .debug_selector(|| "desk-more-dev-info".into())
+            .w_full()
+            .mt(px(tokens::GRID))
+            .pt(px(tokens::GRID))
+            .border_t_1()
+            .border_color(rgba(tokens::BORDER_RGBA))
+            .px(px(INSET))
+            .text_size(px(tokens::CAPTION))
+            .text_color(rgb(tokens::MUTED))
+            .font_features(self.numerals.features())
+            .child(format!(
+                "SQLite · rev {revision} · {regions} 区域 · {links} 关联"
+            ))
     }
 
     pub(in crate::app) fn render_pair_menu(
@@ -263,7 +379,7 @@ impl HeronApp {
             ))
             .top(top)
             .w(px(if self.reading_pair.is_some() {
-                228.
+                248.
             } else {
                 180.
             }))
@@ -299,8 +415,11 @@ impl HeronApp {
             );
         }
         if self.reading_pair.is_some() {
-            panel = panel.child(self.pair_secondary(self.pair_slots(width), cx));
+            panel = panel
+                .child(self.pair_secondary(self.pair_slots(width), cx))
+                .child(self.pair_low_frequency(cx));
         }
+        panel = panel.child(self.pair_dev_info());
         Some(
             div()
                 .id("desk-more-mask")

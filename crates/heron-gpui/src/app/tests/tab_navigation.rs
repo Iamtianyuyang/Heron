@@ -68,7 +68,7 @@ fn root_tab_continues_across_buttons_reverses_and_activates_inspector(cx: &mut T
         let label = focused_element_id(view);
         let is_inspector = label
             .as_deref()
-            .is_some_and(|name| name.contains("desk-toggle-inspector"));
+            .is_some_and(|name| name.contains("desk-associations"));
         reached = is_inspector;
         let cycled = sequence[..sequence.len() - 1].contains(&next);
         sequence.push(next);
@@ -78,7 +78,7 @@ fn root_tab_continues_across_buttons_reverses_and_activates_inspector(cx: &mut T
     }
     assert!(
         reached,
-        "Tab did not reach desk-toggle-inspector; visited {sequence:?}"
+        "Tab did not reach the association list button; visited {sequence:?}"
     );
     let mut distinct_non_root: Vec<&FocusHandle> = Vec::new();
     for handle in sequence

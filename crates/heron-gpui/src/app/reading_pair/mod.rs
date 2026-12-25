@@ -134,34 +134,98 @@ impl HeronApp {
         self.reload_code_outline(cx);
     }
 
+    /// 启动即进入阅读台：论文旁边有可用源码时直接左右对照，没有才落回工作台外壳。
     pub(super) fn open_initial_pair(&mut self, cx: &mut Context<Self>) {
-        let (Some(session), Some(paper)) = (&self.session, &self.document) else {
+        let Some(source) = self.initial_pair_source() else {
             return;
         };
+        match source {
+            StartupSource::Link { id, path } => {
+                if self.load_paired_source(&path, None, cx) {
+                    self.quiet_pair_sidebar();
+                    self.focus_pdf_target(&id, None, cx);
+                }
+            }
+            StartupSource::Code(code) => {
+                if self.load_paired_source(&code.path, None, cx) {
+                    self.quiet_pair_sidebar();
+                    if self.matches_code_anchor(&code) {
+                        self.jump_to_source_line(code.start, cx);
+                    }
+                }
+            }
+            StartupSource::Path(path) => {
+                if self
+                    .switch_checked_source(&path, drafts::Request::Linked(None), None, cx)
+                    .is_some()
+                {
+                    self.quiet_pair_sidebar();
+                }
+            }
+        }
+    }
+
+    fn quiet_pair_sidebar(&mut self) {
+        if let Some(pair) = &mut self.reading_pair {
+            pair.sidebar_open = false;
+        }
+    }
+
+    /// 启动时右侧源码的候选顺序，全部取自已有数据：已保存的对照与最近阅读选中的关联
+    /// 交给 `restore_pdf_choice` / `resume_pdf_pair` 恢复（它们还会跳到对应代码行），
+    /// 这里只补它们不覆盖的情况 —— 这篇论文的第一条关联、已有代码块，
+    /// 最后才是 `code/` 目录里的唯一同名源码。
+    fn initial_pair_source(&self) -> Option<StartupSource> {
+        let (session, paper) = (self.session.as_ref()?, self.document.as_ref()?);
         if !self.can_pair_source()
-            || !session.registry().file.regions.is_empty()
+            || self.reading_pair.is_some()
             || session.has_reading_choice(&paper.path)
         {
-            return;
+            return None;
         }
-        let Ok(listing) = session.list_directory("code") else {
-            return;
+        let file = &session.registry().file;
+        if !paper.is_pdf {
+            if !file.regions.is_empty() {
+                return None;
+            }
+            return directory_sources(session, &paper.path)
+                .into_iter()
+                .find(|path| session.root().join(path).is_file())
+                .map(StartupSource::Path);
+        }
+        let region_of = |region_id: Option<&String>| {
+            file.regions.iter().any(|region| {
+                Some(&region.id) == region_id && !region.muted && region.theory.path == paper.path
+            })
         };
-        if listing.truncated {
-            return;
+        let readable = |path: &String| session.root().join(path).is_file();
+        if file.links.iter().any(|link| {
+            self.selected_link.as_ref() == Some(&link.id)
+                && !link.muted
+                && region_of(link.region_id.as_ref())
+        }) {
+            return None;
         }
-        let sources: Vec<_> = listing
-            .entries
-            .iter()
-            .filter(|entry| !entry.is_dir && heron_app::has_cbm_source_extension(&entry.path))
-            .collect();
-        let stem = Path::new(&paper.path).file_stem();
-        let mut matches = sources
-            .iter()
-            .filter(|entry| sources.len() == 1 || Path::new(&entry.path).file_stem() == stem);
-        if let (Some(source), None) = (matches.next(), matches.next()) {
-            self.switch_checked_source(&source.path, drafts::Request::Linked(None), None, cx);
+        if let Some(link) = file.links.iter().find(|link| {
+            !link.muted && region_of(link.region_id.as_ref()) && readable(&link.code.path)
+        }) {
+            return Some(StartupSource::Link {
+                id: link.id.clone(),
+                path: link.code.path.clone(),
+            });
         }
+        if let Some(code) = file
+            .code_blocks
+            .iter()
+            .map(|block| block.code.clone())
+            .find(|code| readable(&code.path))
+        {
+            return Some(StartupSource::Code(code));
+        }
+        directory_sources(session, &paper.path)
+            .into_iter()
+            .find(|path| session.root().join(path).is_file())
+            .map(StartupSource::Path)
     }
 
     pub(super) fn open_paired_source(
@@ -198,6 +262,37 @@ impl HeronApp {
         self.editor_marked_range = None;
         self.ensure_editor_line_visible(line);
         cx.notify();
+    }
+}
+
+/// 启动时选中的右侧源码：已有保存在论文上的关联、已有代码块，或 `code/` 目录推断出的文件。
+enum StartupSource {
+    Link { id: String, path: String },
+    Code(heron_domain::links::CodeAnchor),
+    Path(String),
+}
+
+/// `code/` 目录里唯一可读的源码（同名优先）；没有把握时返回空。
+fn directory_sources(session: &ProjectSession, paper: &str) -> Vec<String> {
+    let Ok(listing) = session.list_directory("code") else {
+        return Vec::new();
+    };
+    if listing.truncated {
+        return Vec::new();
+    }
+    let sources: Vec<_> = listing
+        .entries
+        .iter()
+        .filter(|entry| !entry.is_dir && heron_app::has_cbm_source_extension(&entry.path))
+        .collect();
+    let stem = Path::new(paper).file_stem();
+    let matches: Vec<_> = sources
+        .iter()
+        .filter(|entry| sources.len() == 1 || Path::new(&entry.path).file_stem() == stem)
+        .collect();
+    match matches.as_slice() {
+        [only] => vec![only.path.clone()],
+        _ => Vec::new(),
     }
 }
 

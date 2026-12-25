@@ -47,6 +47,10 @@ fn open_snapshot_window<'a>(
     let (app, cx) = cx.add_window_view(move |_, cx| HeronApp::new(Some(project), data, cx));
     cx.simulate_resize(size(px(1440.), px(900.)));
     cx.run_until_parked();
+    // 启动会优先打开 `papers/` 下的 PDF（这里是只有文件头的占位 PDF），
+    // 这组测试验证的是外壳顶栏里的快照面板，所以显式回到 Markdown 文档。
+    app.update(&mut *cx, |app, cx| app.open_document("theory/note.md", cx));
+    cx.run_until_parked();
     (app, cx)
 }
 

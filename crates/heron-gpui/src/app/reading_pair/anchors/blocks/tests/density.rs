@@ -105,17 +105,12 @@ fn choosing_line_visibility_keeps_the_page_controls_and_note_keyboard(cx: &mut T
         view.run_until_parked();
         let prev = view.debug_bounds("pdf-prev").unwrap();
         let next = view.debug_bounds("pdf-next").unwrap();
-        let zoom = view.debug_bounds("pdf-zoom-in").unwrap();
         let indicator = view.debug_bounds("pdf-page-indicator").unwrap();
         assert!(prev.right() <= indicator.left() && indicator.right() <= next.left());
-        assert!(next.right() < zoom.left());
         let bar = view.debug_bounds("desk-top-bar").unwrap();
-        if width == 1920. {
-            let options = view.debug_bounds("desk-lines").unwrap();
-            assert!(zoom.right() < options.left() && bar.contains(&options.center()));
-        } else {
-            assert!(view.debug_bounds("desk-lines").is_none());
-        }
+        // 缩放与连线显示方式都收在「⋯」里；常驻行只留页码与模式分段。
+        assert!(view.debug_bounds("pdf-zoom-in").is_none());
+        assert!(view.debug_bounds("desk-lines").is_none());
         let page = view.debug_bounds("pdf-page").unwrap();
         for (mode, button) in [
             (StrokeMode::Hidden, "desk-lines-hidden"),
@@ -123,12 +118,12 @@ fn choosing_line_visibility_keeps_the_page_controls_and_note_keyboard(cx: &mut T
             (StrokeMode::Auto, "desk-lines-auto"),
             (StrokeMode::All, "desk-lines-all"),
         ] {
-            if width == 960. {
-                click(view, "desk-more");
-                let menu = view.debug_bounds("desk-more-menu").unwrap();
-                let options = view.debug_bounds("desk-lines").unwrap();
-                assert!(menu.contains(&options.center()));
-            }
+            click(view, "desk-more");
+            let menu = view.debug_bounds("desk-more-menu").unwrap();
+            let options = view.debug_bounds("desk-lines").unwrap();
+            assert!(menu.contains(&options.center()));
+            let zoom = view.debug_bounds("pdf-zoom-in").unwrap();
+            assert!(menu.contains(&zoom.center()));
             click(view, "desk-lines");
             assert!(view.debug_bounds("desk-more-menu").is_none());
             let choice = view.debug_bounds(button).unwrap();
@@ -142,14 +137,18 @@ fn choosing_line_visibility_keeps_the_page_controls_and_note_keyboard(cx: &mut T
             });
         }
     }
-    click(view, "desk-note-edit");
-    view.simulate_input("原文");
     click(view, "desk-lines");
     view.simulate_keystrokes("escape");
     view.run_until_parked();
-    assert!(view.debug_bounds("desk-lines").is_some());
-    click(view, "desk-lines");
-    click(view, "desk-lines-focus");
+    assert!(view.debug_bounds("desk-density-menu").is_none());
+    click(view, "desk-note-edit");
+    view.simulate_input("原文");
+    // 批注有未保存内容时「⋯」被 `guard_paper_note` 挡住：菜单不打开，
+    // 也不会把焦点从批注输入框拿走，接着输入的字仍然进同一条批注。
+    click(view, "desk-more");
+    view.run_until_parked();
+    assert!(view.debug_bounds("desk-more-menu").is_none());
+    assert!(view.debug_bounds("desk-lines").is_none());
     view.simulate_input("批注");
     wait_for_stroke(view, &app);
     click(view, "desk-note-save");

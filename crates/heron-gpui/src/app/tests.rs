@@ -3666,12 +3666,18 @@ fn assert_link_draft(
     });
 }
 
-const MENU_ACTIONS: [&str; 5] = [
+const MENU_ACTIONS: [&str; 11] = [
     "desk-code-block",
     "desk-return",
     "btn-undo",
     "btn-redo",
     "desk-lines",
+    "desk-place-note",
+    "btn-save",
+    "desk-toggle-inspector",
+    "pdf-zoom-out",
+    "pdf-zoom-in",
+    "pdf-zoom-reset",
 ];
 
 const INLINE_ACTIONS: [(&str, &str); 4] = [

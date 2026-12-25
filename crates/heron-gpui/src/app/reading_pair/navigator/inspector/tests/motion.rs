@@ -21,7 +21,7 @@ fn slider_left(view: &mut VisualTestContext) -> f32 {
         let mut left = None;
         for quad in window.painted_quads() {
             let bounds = quad.bounds;
-            if quad.background == gpui::Background::from(rgb(tokens::ACCENT_SOFT))
+            if quad.background == gpui::Background::from(rgb(tokens::ACCENT))
                 && bounds.size == start.size
                 && bounds.top() == start.top()
                 && bounds.left() >= start.left()

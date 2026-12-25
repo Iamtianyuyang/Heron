@@ -1011,6 +1011,7 @@ impl HeronApp {
                     .filter(|path| !path.trim().is_empty()),
                 None => reading_progress::recent_document(session, &self.reading_positions),
             })
+            .or_else(|| paper_pdf(session))
             .or_else(|| theory_markdown(session));
         if let Some(path) = candidate {
             self.open_document(&path, cx);
@@ -8265,6 +8266,36 @@ fn resolve_pdf_path(session: Option<&ProjectSession>, path: &str) -> Result<Path
         return Err(format!("PDF 路径不在当前项目内：{path}"));
     }
     Ok(full_path)
+}
+
+/// 启动首屏优先打开的论文：`papers/` 下第一份存在的 PDF。
+/// `theory/links.yaml` 里已有区域的那份优先（说明它是被用过的论文），其余按文件名排序。
+fn paper_pdf(session: &ProjectSession) -> Option<String> {
+    let listing = session.list_directory("papers").ok()?;
+    if listing.truncated {
+        return None;
+    }
+    let mut papers: Vec<String> = listing
+        .entries
+        .into_iter()
+        .filter(|entry| {
+            !entry.is_dir
+                && entry.name.to_ascii_lowercase().ends_with(".pdf")
+                && session.root().join(&entry.path).is_file()
+        })
+        .map(|entry| entry.path)
+        .collect();
+    papers.sort();
+    let regions = &session.registry().file.regions;
+    papers
+        .iter()
+        .find(|path| {
+            regions
+                .iter()
+                .any(|region| !region.muted && &region.theory.path == *path)
+        })
+        .or_else(|| papers.first())
+        .cloned()
 }
 
 fn theory_markdown(session: &ProjectSession) -> Option<String> {

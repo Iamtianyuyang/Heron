@@ -5,31 +5,41 @@ pub(super) fn filename(path: &str) -> &str {
 }
 
 impl HeronApp {
+    /// 左簇：`论文 <文件名>`。点开仍是现成的快速打开，不改点击语义。
     pub(super) fn pair_file(
         &self,
         pair: &ReadingPair,
         slots: Slots,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let path = &pair.path;
+        let source = &pair.path;
         let paper = self
             .document
             .as_ref()
             .map(|document| document.path.as_str())
             .unwrap_or_default();
-        let title = if slots.file >= px(160.) && !paper.is_empty() {
-            format!("{} · {}", filename(paper), filename(path))
+        let title = if paper.is_empty() {
+            filename(source).to_owned()
         } else {
-            filename(path).to_owned()
+            filename(paper).to_owned()
         };
-        let tip = format!("{paper} · {path} · 快速打开");
+        let tip = format!("{paper} · {source} · 快速打开");
         let dirty = self.editor.as_ref().is_some_and(EditorDocument::dirty);
-        self.file_button(title, tip, slots.file, dirty, "desk-source-path", cx)
+        self.file_button(
+            title,
+            Some("论文"),
+            tip,
+            slots.file,
+            dirty,
+            "desk-source-path",
+            cx,
+        )
     }
 
     pub(super) fn file_button(
         &self,
         title: String,
+        lead: Option<&'static str>,
         tip: String,
         width: Pixels,
         dirty: bool,
@@ -56,6 +66,15 @@ impl HeronApp {
             .hover(|style| style.bg(rgb(SIDEBAR)))
             .when(dirty, |item| {
                 item.child(div().flex_none().text_color(rgb(WARN)).child("● "))
+            })
+            .when_some(lead, |item, lead| {
+                item.child(
+                    div()
+                        .flex_none()
+                        .pr(px(tokens::GRID))
+                        .text_color(rgb(tokens::MUTED))
+                        .child(lead),
+                )
             })
             .child(
                 div()

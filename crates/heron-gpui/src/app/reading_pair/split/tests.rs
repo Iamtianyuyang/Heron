@@ -132,7 +132,7 @@ fn keyboard_and_release_preserve_dirty_source_through_collapse_and_temporary_swi
     view.simulate_keystrokes("home");
     view.run_until_parked();
     assert!(view.debug_bounds("markdown-view").is_none());
-    assert!(view.debug_bounds("btn-save").is_some());
+    assert!(view.debug_bounds("desk-more").is_some());
     view.simulate_keystrokes("enter");
     view.run_until_parked();
     let expected = divider(view);
@@ -311,7 +311,7 @@ fn hidden_pdf_wires_still_allow_drag_and_preserve_page_anchor(cx: &mut TestAppCo
     assert_eq!(divider(view), target);
     assert_eq!(view.debug_bounds("pdf-page").unwrap().size.width, px(991.));
     assert_eq!(view.debug_bounds("editor-scroll").unwrap().left(), target.x);
-    assert!(view.debug_bounds("btn-save").unwrap().right() < px(2560.));
+    assert!(view.debug_bounds("desk-more").unwrap().right() < px(2560.));
     wait_saved(view, &app);
 }
 
