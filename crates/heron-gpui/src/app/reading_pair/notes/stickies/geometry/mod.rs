@@ -26,7 +26,6 @@ struct Frame {
     paper_width: Pixels,
     sidebar: bool,
     inspector: bool,
-    agent: bool,
     paper: Option<Paper>,
     source: Option<Source>,
     obstacles: Vec<Bounds<Pixels>>,
@@ -94,7 +93,6 @@ impl Frame {
             paper_width: pair.map(|pair| pair.split.paper_width).unwrap_or_default(),
             sidebar: pair.is_some_and(|pair| pair.sidebar_visible()),
             inspector: pair.is_some_and(|pair| pair.inspector_visible()),
-            agent: app.agent_ui.open,
             collecting: app.sticky_hit_needed(),
             paper: None,
             source: None,
@@ -108,7 +106,6 @@ impl Frame {
         self.ready
             && app.center_view == CenterView::Document
             && !app.canvas.active
-            && self.agent == app.agent_ui.open
             && self.document == app.pdf_generation
             && app
                 .document

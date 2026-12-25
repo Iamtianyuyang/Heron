@@ -26,7 +26,7 @@ impl HeronApp {
             || self.center_view != CenterView::Document
             || self.inspector_edit.is_some()
             || self.search_open
-            || self.agent_ui.active_field.is_some()
+            || self.mcp_ui.field.active.is_some()
         {
             return false;
         }

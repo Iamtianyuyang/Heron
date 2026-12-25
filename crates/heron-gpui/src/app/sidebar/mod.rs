@@ -133,8 +133,8 @@ impl HeronApp {
         let mut limit = (viewport * 0.42).round();
         if self.center_view == CenterView::Document && self.reading_pair.is_none() {
             let mut available = viewport - px(204.);
-            if self.agent_ui.open {
-                available -= px(agent::AGENT_DOCK_WIDTH);
+            if self.mcp_ui.open {
+                available -= px(mcp::MCP_DOCK_WIDTH);
             }
             if self.show_document_inspector(viewport) {
                 available -= self.document_inspector_width();

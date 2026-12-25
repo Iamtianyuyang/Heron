@@ -1,4 +1,3 @@
-pub mod agent;
 pub mod algorithms;
 pub mod code_memory;
 pub mod code_symbols;
@@ -14,12 +13,6 @@ pub mod settings;
 pub mod snapshots;
 pub mod writing;
 
-pub use agent::{
-    apply_agent_change, detect_local_agents, normalize_change_path, runtime_def, AgentContext,
-    AgentEvent, AgentRunRequest, AgentRunToken, AppliedAgentChange, LocalAgent, PermissionPolicy,
-    Runtime, RuntimeDef, SessionConfigSelection, AGENT_FINISHED_EVENT, AGENT_STARTED_EVENT,
-    MAX_AGENT_TEXT_FILE_BYTES, RUNTIME_DEFS,
-};
 pub use algorithms::{
     build_algorithm_index_from_entries, build_project_algorithm_index,
     build_project_algorithm_index_with_options, candidate_terms, filter_modules, load_code_roots,

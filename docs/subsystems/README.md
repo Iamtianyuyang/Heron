@@ -11,7 +11,6 @@ These pages describe current backend responsibilities, runtime paths, state, and
 | Run lifecycle, Runner contract, cancellation, validation | [Execution](execution.md) |
 | Project experiment manifests, project-scoped runs, run markers, recovery | [Project experiment runs](project-runs.md) |
 | SQLite records, migrations, revisions, hashes, artifacts | [Storage](storage.md) |
-| Local CLI and ACP agent integration | [Agent](agent.md) |
 | Cross-agent long-term memory through Engram | [Memory](memory.md) |
 | codebase-memory-mcp code structure and AI code location lookup | [Code memory](code-memory.md) |
 | Go network sidecar, market search, skill library | [Network](network.md) |

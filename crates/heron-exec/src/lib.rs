@@ -80,8 +80,8 @@ pub const MAX_EVENTS_BYTES: usize = 32 * 1024 * 1024;
 
 /// Maximum size of a single event line, excluding its newline.
 ///
-/// Mirrors `heron_agent::EVENT_LINE_LIMIT`, the per-line bound used by the
-/// native agent stream readers; keep the two values in step.
+/// 8 MiB is the per-line bound the retired agent stream readers used and the
+/// cap this module keeps for one `events.jsonl` record.
 pub const EVENT_LINE_LIMIT: usize = 8 * 1024 * 1024;
 
 /// Maximum number of appended bytes a single `EventTail` poll reads.

@@ -6164,146 +6164,72 @@ fn writing_editor_native_input_undo_redo_selection_and_ctrl_s(cx: &mut TestAppCo
     close_writing_app(cx, &app);
 }
 
-const FAKE_ACP_AGENT: &str = include_str!("../../../heron-agent/tests/fixtures/fake_acp_agent.py");
-
-fn setup_agent_project() -> (Fixture, PathBuf) {
-    let fixture = setup_project();
-    fs::create_dir_all(&fixture.data).unwrap();
-    fs::write(fixture.project.join("src/numerics.py"), "a = 1\n").unwrap();
-    let script = fixture.data.join("fake_acp_agent.py");
-    fs::write(&script, FAKE_ACP_AGENT).unwrap();
-    (fixture, script)
-}
-
-fn pump_agent_until(
-    cx: &mut VisualTestContext,
-    app: &Entity<HeronApp>,
-    mut predicate: impl FnMut(&HeronApp) -> bool,
-) {
-    let deadline = Instant::now() + Duration::from_secs(30);
-    loop {
-        cx.run_until_parked();
-        if app.read_with(&*cx, |app, _| predicate(app)) {
-            return;
-        }
-        assert!(
-            Instant::now() < deadline,
-            "timed out waiting for Agent background work"
-        );
-        cx.executor().advance_clock(Duration::from_millis(150));
-        std::thread::sleep(Duration::from_millis(20));
-    }
-}
-
-fn close_agent_app(cx: &mut VisualTestContext, app: &Entity<HeronApp>) {
+fn close_mcp_app(cx: &mut VisualTestContext, app: &Entity<HeronApp>) {
     app.update(cx, |app, _| {
-        app.agent_ui.clear_input_focus();
+        app.mcp_ui.field.clear_input_focus();
         if let Some(mut session) = app.session.take() {
-            session.close().expect("close agent session");
+            session.close().expect("close mcp session");
         }
     });
-}
-
-fn assert_agent_bounds(cx: &mut VisualTestContext, width: f32, height: f32) {
-    let root = cx.debug_bounds("heron-root").expect("root bounds");
-    assert_eq!(root.size.width, px(width));
-    assert_eq!(root.size.height, px(height));
-    for selector in [
-        "btn-agent",
-        "agent-dock",
-        "agent-header",
-        "agent-status",
-        "agent-prompt-input",
-        "agent-send",
-        "agent-config-toggle",
-        "agent-history-toggle",
-        "agent-clear",
-        "agent-close",
-    ] {
-        let bounds = cx
-            .debug_bounds(selector)
-            .unwrap_or_else(|| panic!("missing bounds for {selector} at {width}x{height}"));
-        assert!(bounds.size.width > px(0.), "{selector} has zero width");
-        assert!(bounds.size.height > px(0.), "{selector} has zero height");
-        assert!(bounds.origin.x >= root.origin.x, "{selector} escapes left");
-        assert!(bounds.origin.y >= root.origin.y, "{selector} escapes top");
-        assert!(bounds.right() <= root.right(), "{selector} escapes right");
-        assert!(
-            bounds.bottom() <= root.bottom(),
-            "{selector} escapes bottom"
-        );
-    }
 }
 
 #[gpui::test]
-fn agent_dock_renders_at_both_window_sizes(cx: &mut TestAppContext) {
-    let (fixture, _script) = setup_agent_project();
+fn mcp_dock_renders_at_both_window_sizes(cx: &mut TestAppContext) {
+    let fixture = setup_project();
     let (app, cx) = open_experiment_window(cx, &fixture);
-    assert!(cx.debug_bounds("agent-dock").is_none());
-    click(cx, "btn-agent");
-    app.read_with(&*cx, |app, _| {
-        assert!(app.agent_ui.open);
-        assert!(app.agent_ui.config_open);
-    });
-    assert_agent_bounds(cx, 1440., 900.);
-
+    assert!(cx.debug_bounds("mcp-dock").is_none());
+    click(cx, "btn-mcp");
+    app.read_with(&*cx, |app, _| assert!(app.mcp_ui.open));
+    assert!(cx.debug_bounds("mcp-dock").is_some());
+    assert!(cx.debug_bounds("mcp-access").is_some());
     cx.simulate_resize(size(px(960.), px(640.)));
     cx.run_until_parked();
-    assert_agent_bounds(cx, 960., 640.);
-
-    click(cx, "agent-config-toggle");
-    app.read_with(&*cx, |app, _| assert!(!app.agent_ui.config_open));
+    assert!(cx.debug_bounds("mcp-dock").is_some());
+    click(cx, "mcp-close");
+    app.read_with(&*cx, |app, _| assert!(!app.mcp_ui.open));
     cx.run_until_parked();
-    assert!(cx.debug_bounds("agent-config-panel").is_none());
-    click(cx, "agent-history-toggle");
-    app.read_with(&*cx, |app, _| assert!(app.agent_ui.history_open));
-    cx.run_until_parked();
-    assert!(cx.debug_bounds("agent-history").is_some());
-    click(cx, "agent-close");
-    app.read_with(&*cx, |app, _| assert!(!app.agent_ui.open));
-    cx.run_until_parked();
-    assert!(cx.debug_bounds("agent-dock").is_none());
-    close_agent_app(cx, &app);
+    assert!(cx.debug_bounds("mcp-dock").is_none());
+    close_mcp_app(cx, &app);
 }
 
 #[gpui::test]
-fn agent_input_composition_search_and_focus_use_agent_target(cx: &mut TestAppContext) {
-    let (fixture, _script) = setup_agent_project();
+fn mcp_input_composition_search_and_focus_use_mcp_target(cx: &mut TestAppContext) {
+    let fixture = setup_project();
     let (app, cx) = open_experiment_window(cx, &fixture);
-    click(cx, "btn-agent");
-    click(cx, "agent-prompt-input");
+    click(cx, "btn-mcp");
+    click(cx, "mcp-receipt-input");
     app.update_in(cx, |app, window, cx| {
-        assert_eq!(app.active_input_target(window), Some(InputTarget::Agent));
-        assert!(app.agent_focus.is_focused(window));
+        assert_eq!(app.active_input_target(window), Some(InputTarget::Mcp));
+        assert!(app.mcp_focus.is_focused(window));
         app.replace_and_mark_text_in_range(None, "注意🙂", Some(4..4), window, cx);
-        assert_eq!(app.agent_ui.prompt, "注意🙂");
-        assert_eq!(app.agent_ui.marked_range, Some(0..10));
-        assert_eq!(app.agent_marked_text_range(), Some(0..4));
+        assert_eq!(app.mcp_ui.receipt, "注意🙂");
+        assert_eq!(app.mcp_ui.field.marked_range, Some(0..10));
+        assert_eq!(app.mcp_marked_text_range(), Some(0..4));
         assert_eq!(app.text_length_utf16(window, cx), Some(4));
         assert_eq!(
-            app.agent_selection_for_input()
+            app.mcp_selection_for_input()
                 .map(|selection| selection.range),
             Some(4..4)
         );
         app.replace_and_mark_text_in_range(None, "", Some(0..0), window, cx);
-        assert_eq!(app.agent_ui.prompt, "");
-        assert_eq!(app.agent_ui.marked_range, None);
-        assert_eq!(app.agent_marked_text_range(), None);
-        app.replace_text_in_range(Some(0..0), "draft prompt", window, cx);
+        assert_eq!(app.mcp_ui.receipt, "");
+        assert_eq!(app.mcp_ui.field.marked_range, None);
+        assert_eq!(app.mcp_marked_text_range(), None);
+        app.replace_text_in_range(Some(0..0), "draft receipt", window, cx);
     });
     cx.run_until_parked();
     app.read_with(&*cx, |app, _| {
-        assert_eq!(app.agent_ui.prompt, "draft prompt");
+        assert_eq!(app.mcp_ui.receipt, "draft receipt");
         assert_eq!(
-            app.agent_ui.active_field,
-            Some(super::agent::AgentField::Prompt)
+            app.mcp_ui.field.active,
+            Some(super::mcp::McpField::Receipt)
         );
     });
 
     cx.simulate_keystrokes("ctrl-p");
     app.read_with(&*cx, |app, _| {
         assert!(app.search_open);
-        assert_eq!(app.agent_ui.prompt, "draft prompt");
+        assert_eq!(app.mcp_ui.receipt, "draft receipt");
     });
     app.update_in(cx, |app, window, _cx| {
         assert_eq!(app.active_input_target(window), Some(InputTarget::Search));
@@ -6313,338 +6239,30 @@ fn agent_input_composition_search_and_focus_use_agent_target(cx: &mut TestAppCon
     cx.run_until_parked();
     app.update_in(cx, |app, window, _cx| {
         assert!(!app.search_open);
-        assert_eq!(app.active_input_target(window), Some(InputTarget::Agent));
-        assert!(app.agent_focus.is_focused(window));
+        assert_eq!(app.active_input_target(window), Some(InputTarget::Mcp));
+        assert!(app.mcp_focus.is_focused(window));
     });
     cx.simulate_input("!");
     app.read_with(&*cx, |app, _| {
-        assert_eq!(app.agent_ui.prompt, "draft prompt!");
+        assert_eq!(app.mcp_ui.receipt, "draft receipt!");
     });
-    close_agent_app(cx, &app);
+    close_mcp_app(cx, &app);
 }
 
-fn configure_fake_agent(
-    cx: &mut VisualTestContext,
-    app: &Entity<HeronApp>,
-    python: &Path,
-    script: &Path,
-) {
-    click(cx, "agent-program-input");
-    let python = python.to_string_lossy().to_string();
-    app.update_in(cx, |app, window, cx| {
-        app.replace_text_in_range(Some(0..0), &python, window, cx);
-    });
-    cx.run_until_parked();
-    click(cx, "agent-args-input");
-    let args = format!("\"{}\"", script.display());
-    app.update_in(cx, |app, window, cx| {
-        app.replace_text_in_range(Some(0..0), &args, window, cx);
-    });
-    cx.run_until_parked();
-    app.read_with(&*cx, |app, _| {
-        assert_eq!(app.agent_ui.program, python);
-        assert_eq!(app.agent_ui.args, args);
-    });
-}
-
-fn send_agent_prompt(cx: &mut VisualTestContext, app: &Entity<HeronApp>, prompt: &str) {
-    click(cx, "agent-prompt-input");
-    app.update_in(cx, |app, window, cx| {
-        if !app.agent_ui.prompt.is_empty() {
-            app.agent_replace_input_range(Some(0..app.agent_ui.prompt.len()), "", window, cx);
-        }
-        app.replace_text_in_range(Some(0..0), prompt, window, cx);
-    });
-    cx.run_until_parked();
-    app.read_with(&*cx, |app, _| assert_eq!(app.agent_ui.prompt, prompt));
-    click(cx, "agent-send");
-}
-
-#[gpui::test]
-fn agent_dock_runs_permission_change_and_history_flow(cx: &mut TestAppContext) {
-    let Some(python) = find_experiment_python() else {
-        return;
-    };
-    let (fixture, script) = setup_agent_project();
-    let (app, cx) = open_experiment_window(cx, &fixture);
-    click(cx, "btn-agent");
-    configure_fake_agent(cx, &app, &python, &script);
-    send_agent_prompt(cx, &app, "ask permission");
-
-    pump_agent_until(cx, &app, |app| {
-        app.agent_ui.detail.as_ref().is_some_and(|detail| {
-            detail
-                .permissions
-                .iter()
-                .any(|permission| permission.status == heron_store::AgentPermissionStatus::Pending)
-        })
-    });
-    let (token, permission_id) = app.read_with(&*cx, |app, _| {
-        let token = app.agent_ui.active_token.clone().expect("active token");
-        let permission = app
-            .agent_ui
-            .detail
-            .as_ref()
-            .unwrap()
-            .permissions
-            .iter()
-            .find(|permission| permission.status == heron_store::AgentPermissionStatus::Pending)
-            .expect("pending permission");
-        (token, permission.id.clone())
-    });
-    cx.run_until_parked();
-    assert!(cx.debug_bounds("agent-dock").is_some());
-    app.update(cx, |app, cx| {
-        app.agent_respond_permission(token, permission_id, "allow_once".to_string(), cx);
-    });
-    pump_agent_until(cx, &app, |app| {
-        let resolved = app.agent_ui.detail.as_ref().is_some_and(|detail| {
-            detail.run.status == heron_store::AgentRunStatus::Succeeded
-                && detail.permissions.iter().all(|permission| {
-                    permission.status == heron_store::AgentPermissionStatus::Resolved
-                })
-                && detail.file_changes.len() == 1
-        });
-        resolved && app.agent_ui.active_token.is_none() && app.agent_ui.cleanup_run_id.is_none()
-    });
-    let (run_id, change_id, answer) = app.read_with(&*cx, |app, _| {
-        let detail = app.agent_ui.detail.as_ref().unwrap();
-        let answer = detail
-            .messages
-            .iter()
-            .filter(|message| message.role == heron_store::AgentMessageRole::Assistant)
-            .map(|message| message.text.as_str())
-            .collect::<String>();
-        (
-            detail.run.id.clone(),
-            detail.file_changes[0].id.clone(),
-            answer,
-        )
-    });
-    assert!(answer.contains("permission: allow_once"), "{answer}");
-    app.update_in(cx, |app, window, cx| {
-        app.open_document("theory/ddpm.md", cx);
-        assert!(app.open_tree_source("src/numerics.py", window, cx));
-        app.editor
-            .as_mut()
-            .unwrap()
-            .replace_selection("draft ")
-            .unwrap();
-        assert!(app.open_tree_source("src/train.py", window, cx));
-        assert!(app.has_parked_source_draft("src/numerics.py"));
-        app.agent_apply_change(run_id.clone(), change_id.clone(), cx);
-        assert!(app.status.message.contains("草稿"));
-        assert_eq!(
-            fs::read_to_string(fixture.project.join("src/numerics.py")).unwrap(),
-            "a = 1\n"
-        );
-        assert!(app.open_tree_source("src/numerics.py", window, cx));
-        assert!(app.editor.as_mut().unwrap().undo().unwrap());
-        app.stop_editing(window, cx);
-    });
-    app.update(cx, |app, cx| {
-        app.agent_apply_change(run_id.clone(), change_id, cx);
-    });
-    pump_agent_until(cx, &app, |app| {
-        app.agent_ui.detail.as_ref().is_some_and(|detail| {
-            detail.file_changes.len() == 1
-                && detail.file_changes[0].status == heron_store::AgentFileChangeStatus::Applied
-        })
-    });
-    assert_eq!(
-        fs::read_to_string(fixture.project.join("src/numerics.py")).unwrap(),
-        "a = 2\n"
-    );
-
-    send_agent_prompt(cx, &app, "create file");
-    pump_agent_until(cx, &app, |app| {
-        app.agent_ui.detail.as_ref().is_some_and(|detail| {
-            detail.run.id != run_id
-                && detail.run.status == heron_store::AgentRunStatus::Succeeded
-                && detail.file_changes.len() == 1
-                && detail.file_changes[0].status == heron_store::AgentFileChangeStatus::Pending
-        }) && app.agent_ui.active_token.is_none()
-            && app.agent_ui.cleanup_run_id.is_none()
-    });
-    let (create_run_id, create_change_id) = app.read_with(&*cx, |app, _| {
-        let detail = app.agent_ui.detail.as_ref().unwrap();
-        (detail.run.id.clone(), detail.file_changes[0].id.clone())
-    });
-    app.update(cx, |app, cx| {
-        app.agent_reject_change(create_run_id, create_change_id, cx);
-    });
-    pump_agent_until(cx, &app, |app| {
-        app.agent_ui.detail.as_ref().is_some_and(|detail| {
-            detail.file_changes.len() == 1
-                && detail.file_changes[0].status == heron_store::AgentFileChangeStatus::Rejected
-        })
-    });
-    assert!(!fixture.project.join("src/agent_created.py").exists());
-
-    click(cx, "agent-clear");
-    app.read_with(&*cx, |app, _| assert!(app.agent_ui.confirm_clear));
-    cx.run_until_parked();
-    assert!(cx.debug_bounds("agent-clear-confirm").is_some());
-    click(cx, "agent-clear-confirm-yes");
-    pump_agent_until(cx, &app, |app| {
-        app.agent_ui.runs.is_empty() && app.agent_ui.detail.is_none()
-    });
-    app.read_with(&*cx, |app, _| {
-        assert!(app.status.message.contains("清空"));
-        assert!(app
-            .session
-            .as_ref()
-            .unwrap()
-            .agent_context()
-            .list_runs(10)
-            .unwrap()
-            .is_empty());
-    });
-    close_agent_app(cx, &app);
-}
-
-#[gpui::test]
-fn agent_unconfirmed_cleanup_banner_retry_and_ack(cx: &mut TestAppContext) {
-    let (fixture, _script) = setup_agent_project();
-    fs::create_dir_all(&fixture.data).unwrap();
-    {
-        let database = heron_store::Database::open(fixture.data.join("heron.db")).unwrap();
-        let state = database.ensure_project(&fixture.project).unwrap();
-        database
-            .create_agent_run(
-                &state.project_key,
-                &heron_store::NewAgentRun {
-                    id: "unconfirmed-run".to_string(),
-                    runtime: "acp".to_string(),
-                    permission_policy: heron_store::AgentPermissionPolicy::Ask,
-                    prompt: "interrupted session".to_string(),
-                },
-            )
-            .unwrap();
-        database
-            .mark_agent_run_running(&state.project_key, "unconfirmed-run")
-            .unwrap();
-        database
-            .finish_agent_run(
-                &state.project_key,
-                "unconfirmed-run",
-                &heron_store::AgentFinish {
-                    status: heron_store::AgentRunStatus::Interrupted,
-                    error: Some("interrupted".to_string()),
-                    cleanup_confirmed: false,
-                },
-            )
-            .unwrap();
-    }
-    let (app, cx) = open_experiment_window(cx, &fixture);
-    pump_agent_until(cx, &app, |app| {
-        app.agent_ui.open && app.agent_ui.cleanup_run_id.as_deref() == Some("unconfirmed-run")
-    });
-    assert!(cx.debug_bounds("agent-cleanup-banner").is_some());
-    click(cx, "agent-cleanup-retry");
-    app.read_with(&*cx, |app, _| {
-        assert!(app.agent_ui.cleanup_error.is_some());
-        assert!(!app.agent_ui.cleanup_in_memory);
-    });
-    cx.run_until_parked();
-    assert!(cx.debug_bounds("agent-cleanup-error").is_some());
-    click(cx, "agent-cleanup-ack");
-    app.read_with(&*cx, |app, _| assert!(app.agent_ui.confirm_cleanup_ack));
-    cx.run_until_parked();
-    assert!(cx.debug_bounds("agent-cleanup-ack-confirm").is_some());
-    click(cx, "agent-cleanup-ack-confirm");
-    pump_agent_until(cx, &app, |app| app.agent_ui.cleanup_run_id.is_none());
-    app.read_with(&*cx, |app, _| {
-        let run = app
-            .session
-            .as_ref()
-            .unwrap()
-            .agent_context()
-            .get_run("unconfirmed-run")
-            .unwrap()
-            .expect("cleanup run");
-        assert!(run.cleanup_confirmed);
-        assert!(app
-            .session
-            .as_ref()
-            .unwrap()
-            .agent_context()
-            .ensure_can_close()
-            .is_ok());
-    });
-    assert_eq!(
-        super::agent::classify_agent_close(false, false, false, false),
-        super::agent::AgentCloseAction::Allow
-    );
-    assert_eq!(
-        super::agent::classify_agent_close(true, false, true, false),
-        super::agent::AgentCloseAction::WaitForCleanup
-    );
-    assert_eq!(
-        super::agent::classify_agent_close(false, true, false, false),
-        super::agent::AgentCloseAction::BlockedCleanup
-    );
-    close_agent_app(cx, &app);
-}
 
 #[test]
-fn agent_argument_and_external_link_helpers_enforce_boundaries() {
+fn window_close_waits_only_for_a_running_experiment() {
     assert_eq!(
-        super::agent::split_agent_args(
-            r#"--full-auto --profile "research mode" --label='a b' --path "C:\Program Files\Python\python.exe""#,
-        ),
-        vec![
-            "--full-auto",
-            "--profile",
-            "research mode",
-            "--label=a b",
-            "--path",
-            r"C:\Program Files\Python\python.exe",
-        ]
+        super::window_close::classify_close(false, false),
+        super::window_close::CloseAction::Allow
     );
     assert_eq!(
-        super::agent::split_agent_args(r#"  "" 'single' --prefix="two words" trailing "#),
-        vec!["", "single", "--prefix=two words", "trailing"]
+        super::window_close::classify_close(true, true),
+        super::window_close::CloseAction::WaitForCleanup
     );
     assert_eq!(
-        super::agent::split_agent_args("  --unclosed 'still open"),
-        vec!["--unclosed", "still open"]
-    );
-
-    assert_eq!(
-        super::agent::validate_agent_external_url("  https://example.com/docs?q=1  "),
-        Ok("https://example.com/docs?q=1")
-    );
-    assert_eq!(
-        super::agent::validate_agent_external_url("HTTP://EXAMPLE.COM"),
-        Ok("HTTP://EXAMPLE.COM")
-    );
-    assert_eq!(
-        super::agent::validate_agent_external_url("mailto:author@example.com"),
-        Ok("mailto:author@example.com")
-    );
-    for rejected in [
-        "",
-        "   ",
-        "file:///C:/secret.txt",
-        "javascript:alert(1)",
-        "ftp://example.com",
-        "data:text/plain,hello",
-    ] {
-        assert!(
-            super::agent::validate_agent_external_url(rejected).is_err(),
-            "{rejected:?} should be rejected"
-        );
-    }
-    let too_long = format!("https://example.com/{}", "a".repeat(2048));
-    assert!(super::agent::validate_agent_external_url(&too_long).is_err());
-
-    assert_eq!(
-        super::agent::extract_agent_external_links(
-            "See (https://example.com/docs), mailto:author@example.com; also \
-             https://example.com/docs and file:///C:/secret.txt plus javascript:alert(1)."
-        ),
-        vec!["https://example.com/docs", "mailto:author@example.com",]
+        super::window_close::classify_close(true, false),
+        super::window_close::CloseAction::BlockedCleanup
     );
 }
 
@@ -8771,29 +8389,28 @@ fn mcp_desktop_pairing_approval_decline_audit_and_disconnect(cx: &mut TestAppCon
     )
     .unwrap();
 
-    click(cx, "btn-agent");
-    click(cx, "mcp-toggle");
+    click(cx, "btn-mcp");
     assert!(cx.debug_bounds("mcp-access").is_some());
-    click_inside(cx, "mcp-receipt-input", "agent-config-panel");
+    click_inside(cx, "mcp-receipt-input", "mcp-panel");
     app.update_in(cx, |app, window, cx| {
         app.replace_text_in_range(Some(0..0), "{}", window, cx);
     });
     cx.run_until_parked();
-    click_inside(cx, "mcp-identify", "agent-config-panel");
+    click_inside(cx, "mcp-identify", "mcp-panel");
     pump_mcp_until(cx, &app, |app| app.mcp_ui.error.is_some());
     app.read_with(&*cx, |app, _| {
         assert!(app.mcp_ui.checked.is_none());
         assert!(app.mcp_ui.error.as_deref().unwrap().contains("配对凭据"));
     });
 
-    click_inside(cx, "mcp-receipt-input", "agent-config-panel");
+    click_inside(cx, "mcp-receipt-input", "mcp-panel");
     app.update_in(cx, |app, window, cx| {
         let length = app.mcp_ui.receipt.len();
-        app.agent_replace_input_range(Some(0..length), "", window, cx);
+        app.mcp_replace_input_range(Some(0..length), "", window, cx);
         app.replace_text_in_range(Some(0..0), &receipt, window, cx);
     });
     cx.run_until_parked();
-    click_inside(cx, "mcp-identify", "agent-config-panel");
+    click_inside(cx, "mcp-identify", "mcp-panel");
     pump_mcp_until(cx, &app, |app| app.mcp_ui.checked.is_some());
     app.read_with(&*cx, |app, _| {
         let checked = app.mcp_ui.checked.as_ref().unwrap();
@@ -8802,12 +8419,12 @@ fn mcp_desktop_pairing_approval_decline_audit_and_disconnect(cx: &mut TestAppCon
         assert!(app.mcp_ui.error.is_none());
     });
 
-    click_inside(cx, "mcp-name-input", "agent-config-panel");
+    click_inside(cx, "mcp-name-input", "mcp-panel");
     app.update_in(cx, |app, window, cx| {
         app.replace_text_in_range(Some(0..0), "测试客户端", window, cx);
     });
     cx.run_until_parked();
-    click_inside(cx, "mcp-connect", "agent-config-panel");
+    click_inside(cx, "mcp-connect", "mcp-panel");
     pump_mcp_until(cx, &app, |app| {
         app.mcp_ui.connected.is_some() && app.mcp_ui.heartbeat > 0
     });
@@ -8827,7 +8444,7 @@ fn mcp_desktop_pairing_approval_decline_audit_and_disconnect(cx: &mut TestAppCon
             .as_ref()
             .is_some_and(|request| request.id == request_id)
     });
-    click_inside(cx, "mcp-review", "agent-config-panel");
+    click_inside(cx, "mcp-review", "mcp-panel");
     pump_mcp_until(cx, &app, |app| app.mcp_ui.choices.is_some());
     app.read_with(&*cx, |app, _| {
         let choices = app.mcp_ui.choices.as_ref().unwrap();
@@ -8836,9 +8453,9 @@ fn mcp_desktop_pairing_approval_decline_audit_and_disconnect(cx: &mut TestAppCon
         assert_eq!(choices.rows[0].title, "预测噪声");
         assert_eq!(choices.rows[0].source, "theory/ddpm.md");
     });
-    click_inside(cx, "mcp-material-0", "agent-config-panel");
+    click_inside(cx, "mcp-material-0", "mcp-panel");
     app.read_with(&*cx, |app, _| assert_eq!(app.mcp_ui.selected_count(), 1));
-    click_inside(cx, "mcp-share", "agent-config-panel");
+    click_inside(cx, "mcp-share", "mcp-panel");
     pump_mcp_until(cx, &app, |app| {
         app.mcp_ui.request.is_none()
             && app
@@ -8873,13 +8490,13 @@ fn mcp_desktop_pairing_approval_decline_audit_and_disconnect(cx: &mut TestAppCon
             .as_ref()
             .is_some_and(|request| request.id == declined_id)
     });
-    click_inside(cx, "mcp-decline", "agent-config-panel");
+    click_inside(cx, "mcp-decline", "mcp-panel");
     pump_mcp_until(cx, &app, |app| {
         app.mcp_ui.request.is_none() && app.mcp_ui.status.as_deref() == Some("本次未分享资料。")
     });
     assert!(server.channel().result(&declined_id).is_err());
 
-    click_inside(cx, "mcp-disconnect", "agent-config-panel");
+    click_inside(cx, "mcp-disconnect", "mcp-panel");
     pump_mcp_until(cx, &app, |app| {
         app.mcp_ui.connected.is_none() && !app.mcp_ui.has_worker()
     });
@@ -8888,5 +8505,5 @@ fn mcp_desktop_pairing_approval_decline_audit_and_disconnect(cx: &mut TestAppCon
         assert!(app.mcp_ui.audit.len() >= 1);
     });
     assert!(server.channel().result(&request_id).is_err());
-    close_agent_app(cx, &app);
+    close_mcp_app(cx, &app);
 }

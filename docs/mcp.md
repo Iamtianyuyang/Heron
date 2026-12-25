@@ -86,7 +86,7 @@ When narrowing searches, pass `excludeRoots` to each search, notes or context re
 
 ## Send a task to an existing session
 
-Pair this exact local stdio client using **权限管理** below. Open **研究 → Agent 审阅 → 查找实现**. Pick a card or a document, check the displayed prompt including any explicit supplements, then choose **交给当前会话 → 确认发送任务**. A paired client is preferred when available. Pairing by itself never dispatches work. The client must call `heron_take_task` to receive it. Heron cannot wake a dormant coding agent.
+Pair this exact local stdio client using **权限管理** below. Open **MCP** in the top bar to show the MCP client panel, then use its material-request card. Pick a card or a document, check the displayed prompt including any explicit supplements, then choose **交给当前会话 → 确认发送任务**. A paired client is preferred when available. Pairing by itself never dispatches work. The client must call `heron_take_task` to receive it. Heron cannot wake a dormant coding agent.
 
 A job expires in 30 minutes or on disconnect. Repeat retrieval returns the same job. Pass the returned `id` to `heron_submit_result` as `taskId`. Use the JSON-serialized result of `heron_propose_links` or `heron_prepare_draft` as `result`. For several saved cards, use a single `heron-batch-v1` object with a `groups` array of up to 24 complete proposal packets and an optional `report` of up to 8,192 characters. A report alone may have an empty array. The combined limit is 64 KiB of UTF-8. Include open questions in `uncertainty` and optional proposed improvements in `suggestion`. A task ID, pairing or ordinary response never serves as a signing challenge for direct writes.
 

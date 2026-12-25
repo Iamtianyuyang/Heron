@@ -1,5 +1,5 @@
 use super::*;
-use crate::app::agent::{dialog_button, AgentButtonKind};
+use crate::app::widgets::{dialog_button, ButtonKind};
 use crate::app::window_toolbar_button;
 
 impl HeronApp {
@@ -152,7 +152,7 @@ impl HeronApp {
                             .child(dialog_button(
                                 if draft { "放弃草稿" } else { "取消" },
                                 "desk-checkpoint-cancel",
-                                AgentButtonKind::Secondary,
+                                ButtonKind::Secondary,
                                 &dialog.cancel,
                                 |app, window, cx| app.cancel_checkpoint(true, window, cx),
                                 cx,
@@ -160,7 +160,7 @@ impl HeronApp {
                             .child(dialog_button(
                                 "保存断点",
                                 "desk-checkpoint-save",
-                                AgentButtonKind::Primary,
+                                ButtonKind::Primary,
                                 &dialog.confirm,
                                 Self::save_checkpoint,
                                 cx,

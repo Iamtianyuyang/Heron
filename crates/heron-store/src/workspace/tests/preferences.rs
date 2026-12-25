@@ -23,7 +23,7 @@ fn populated_v8_adds_empty_source_drafts_without_changing_sidebar_or_history() {
 }
 
 fn verify_preference_migration(previous_version: i32) {
-    assert_eq!(WORKSPACE_SCHEMA_VERSION, 13);
+    assert_eq!(WORKSPACE_SCHEMA_VERSION, 15);
     let (temp, root) = setup_project();
     let path = temp.path().join("data/heron.db");
     let database = Database::open(&path).unwrap();

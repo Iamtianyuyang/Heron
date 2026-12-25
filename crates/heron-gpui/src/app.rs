@@ -22,7 +22,6 @@ use heron_markdown::MarkdownModel;
 use heron_pdf::{NormalizedRect, PageText, PdfDocument, RenderOptions, RenderedPage};
 use heron_store::{Database, HistoryEntityKind, HistoryEntry, ReadingPosition, ReadingSelection};
 
-mod agent;
 mod algorithms;
 mod canvas;
 mod canvas_input;
@@ -39,9 +38,10 @@ mod reading_pair;
 mod reading_progress;
 mod sidebar;
 mod snapshots;
+mod widgets;
+mod window_close;
 mod writing;
 
-use agent::AgentUiState;
 use algorithms::AlgorithmUiState;
 use canvas::{CanvasSavedPosition, CanvasState};
 use code_outline::{OutlineUiState, SidebarMode};
@@ -264,7 +264,7 @@ enum InputTarget {
     CanvasNote,
     Experiment,
     Writing,
-    Agent,
+    Mcp,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -462,9 +462,8 @@ pub struct HeronApp {
     experiment_generation: u64,
     experiment_focus: FocusHandle,
     experiment_ui: ExperimentUiState,
-    agent_generation: u64,
-    agent_focus: FocusHandle,
-    agent_ui: AgentUiState,
+    mcp_generation: u64,
+    mcp_focus: FocusHandle,
     mcp_ui: McpUiState,
     code_memory: Arc<CodeMemory>,
     window_close_confirming: bool,
@@ -638,9 +637,8 @@ impl HeronApp {
             experiment_generation: 0,
             experiment_focus: cx.focus_handle(),
             experiment_ui: ExperimentUiState::default(),
-            agent_generation: 0,
-            agent_focus: cx.focus_handle(),
-            agent_ui: AgentUiState::default(),
+            mcp_generation: 0,
+            mcp_focus: cx.focus_handle(),
             mcp_ui: McpUiState::default(),
             code_memory,
             window_close_confirming: false,
@@ -862,8 +860,6 @@ impl HeronApp {
         self.reset_snapshots_for_project();
         self.experiment_generation = self.experiment_generation.wrapping_add(1);
         self.experiment_ui = ExperimentUiState::default();
-        self.agent_generation = self.agent_generation.wrapping_add(1);
-        self.agent_ui = AgentUiState::default();
         self.reset_mcp_for_project();
         self.window_close_confirming = false;
         self.window_close_waiting = false;
@@ -922,7 +918,6 @@ impl HeronApp {
         self.refresh_tree(cx);
         self.auto_open_document(cx);
         self.on_project_loaded_experiments(cx);
-        self.on_project_loaded_agent(cx);
         self.on_project_loaded_writing(cx);
         self.restore_reading_selection(cx);
         self.open_initial_pair(cx);
@@ -3016,11 +3011,11 @@ impl HeronApp {
         if self.search_open {
             return Some(InputTarget::Search);
         }
-        if self.agent_ui.open
-            && self.agent_ui.active_field.is_some()
-            && self.agent_focus.is_focused(window)
+        if self.mcp_ui.open
+            && self.mcp_ui.field.active.is_some()
+            && self.mcp_focus.is_focused(window)
         {
-            return Some(InputTarget::Agent);
+            return Some(InputTarget::Mcp);
         }
         if self.code_outline.filter_active && self.outline_focus.is_focused(window) {
             return Some(InputTarget::Outline);
@@ -3422,11 +3417,10 @@ impl HeronApp {
         self.search_loading = false;
         self.search_generation = self.search_generation.wrapping_add(1);
         if let Some(window) = window {
-            if self.agent_ui.open && self.agent_ui.active_field.is_some() && self.session.is_some()
-            {
-                window.focus(&self.agent_focus, cx);
-                window.notify_text_input_changed(&self.agent_focus);
-                window.notify_text_selection_changed(&self.agent_focus);
+            if self.mcp_ui.open && self.mcp_ui.field.active.is_some() && self.session.is_some() {
+                window.focus(&self.mcp_focus, cx);
+                window.notify_text_input_changed(&self.mcp_focus);
+                window.notify_text_selection_changed(&self.mcp_focus);
             } else if self.center_view == CenterView::Experiments
                 && self.experiment_ui.active_field.is_some()
             {
@@ -4855,9 +4849,9 @@ impl HeronApp {
                         cx,
                     ))
                     .child(toolbar_button(
-                        "Agent",
-                        "btn-agent",
-                        Self::toggle_agent_dock,
+                        "MCP",
+                        "btn-mcp",
+                        Self::toggle_mcp_dock,
                         cx,
                     ))
                     .child(toolbar_button(
@@ -5928,7 +5922,7 @@ impl HeronApp {
         if self.standalone_pdf() {
             return self.pdf_context_visible(viewport);
         }
-        self.show_desk_context() && (!self.agent_ui.open || viewport >= px(1280.))
+        self.show_desk_context() && (!self.mcp_ui.open || viewport >= px(1280.))
     }
 
     fn render_inspector(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -6913,8 +6907,8 @@ impl EntityInputHandler for HeronApp {
             Some(InputTarget::Writing) => {
                 return self.writing_text_for_range(range_utf16, actual_range);
             }
-            Some(InputTarget::Agent) => {
-                return self.agent_text_for_range(range_utf16, actual_range);
+            Some(InputTarget::Mcp) => {
+                return self.mcp_text_for_range(range_utf16, actual_range);
             }
             Some(InputTarget::Outline) => {
                 return self.outline_text_for_range(range_utf16, actual_range);
@@ -6944,7 +6938,7 @@ impl EntityInputHandler for HeronApp {
             Some(InputTarget::CanvasNote) => return self.canvas_note_selection_for_input(),
             Some(InputTarget::Experiment) => return self.experiment_selection_for_input(),
             Some(InputTarget::Writing) => return self.writing_selection_for_input(),
-            Some(InputTarget::Agent) => return self.agent_selection_for_input(),
+            Some(InputTarget::Mcp) => return self.mcp_selection_for_input(),
             Some(InputTarget::Outline) => return self.outline_selection_for_input(),
             Some(InputTarget::Search) => {}
             None => return None,
@@ -6971,7 +6965,7 @@ impl EntityInputHandler for HeronApp {
             Some(InputTarget::CanvasNote) => return self.canvas_note_marked_text_range(),
             Some(InputTarget::Experiment) => return self.experiment_marked_text_range(),
             Some(InputTarget::Writing) => return self.writing_marked_text_range(),
-            Some(InputTarget::Agent) => return self.agent_marked_text_range(),
+            Some(InputTarget::Mcp) => return self.mcp_marked_text_range(),
             Some(InputTarget::Outline) => return self.outline_marked_text_range(),
             Some(InputTarget::Search) => {}
             None => return None,
@@ -7014,8 +7008,8 @@ impl EntityInputHandler for HeronApp {
             self.writing_unmark_text(window, cx);
             return;
         }
-        if self.active_input_target(window) == Some(InputTarget::Agent) {
-            self.agent_unmark_text(window, cx);
+        if self.active_input_target(window) == Some(InputTarget::Mcp) {
+            self.mcp_unmark_text(window, cx);
             return;
         }
         if self.active_input_target(window) == Some(InputTarget::Outline) {
@@ -7063,8 +7057,8 @@ impl EntityInputHandler for HeronApp {
             self.writing_replace_input_range(range_utf16, new_text, window, cx);
             return;
         }
-        if self.active_input_target(window) == Some(InputTarget::Agent) {
-            self.agent_replace_input_range(range_utf16, new_text, window, cx);
+        if self.active_input_target(window) == Some(InputTarget::Mcp) {
+            self.mcp_replace_input_range(range_utf16, new_text, window, cx);
             return;
         }
         if self.active_input_target(window) == Some(InputTarget::Outline) {
@@ -7167,8 +7161,8 @@ impl EntityInputHandler for HeronApp {
             );
             return;
         }
-        if self.active_input_target(window) == Some(InputTarget::Agent) {
-            self.agent_replace_and_mark_input_range(
+        if self.active_input_target(window) == Some(InputTarget::Mcp) {
+            self.mcp_replace_and_mark_input_range(
                 range_utf16,
                 new_text,
                 new_selected_range_utf16,
@@ -7244,8 +7238,8 @@ impl EntityInputHandler for HeronApp {
         if self.active_input_target(window) == Some(InputTarget::Writing) {
             return self.writing_bounds_for_range(range_utf16, bounds);
         }
-        if self.active_input_target(window) == Some(InputTarget::Agent) {
-            return self.agent_bounds_for_range(range_utf16, bounds);
+        if self.active_input_target(window) == Some(InputTarget::Mcp) {
+            return self.mcp_bounds_for_range(range_utf16, bounds);
         }
         if self.active_input_target(window) == Some(InputTarget::Outline) {
             return self.outline_bounds_for_range(range_utf16, bounds);
@@ -7289,8 +7283,8 @@ impl EntityInputHandler for HeronApp {
         if self.active_input_target(window) == Some(InputTarget::Writing) {
             return self.writing_character_index_for_point(point);
         }
-        if self.active_input_target(window) == Some(InputTarget::Agent) {
-            return self.agent_character_index_for_point(point);
+        if self.active_input_target(window) == Some(InputTarget::Mcp) {
+            return self.mcp_character_index_for_point(point);
         }
         if self.active_input_target(window) == Some(InputTarget::Outline) {
             return self.outline_character_index_for_point(point);
@@ -7328,8 +7322,8 @@ impl EntityInputHandler for HeronApp {
             Some(InputTarget::Writing) => {
                 return Some(self.writing_text_length_utf16());
             }
-            Some(InputTarget::Agent) => {
-                return Some(self.agent_text_length_utf16());
+            Some(InputTarget::Mcp) => {
+                return Some(self.mcp_text_length_utf16());
             }
             Some(InputTarget::Outline) => {
                 return Some(self.outline_text_length_utf16());
@@ -7375,8 +7369,8 @@ impl EntityInputHandler for HeronApp {
             self.writing_set_selected_text_range(range_utf16, window, cx);
             return;
         }
-        if self.active_input_target(window) == Some(InputTarget::Agent) {
-            self.agent_set_selected_text_range(range_utf16, window, cx);
+        if self.active_input_target(window) == Some(InputTarget::Mcp) {
+            self.mcp_set_selected_text_range(range_utf16, window, cx);
             return;
         }
         if self.active_input_target(window) == Some(InputTarget::Outline) {
@@ -7401,7 +7395,7 @@ impl EntityInputHandler for HeronApp {
             Some(InputTarget::CanvasNote) => self.canvas_note_accepts_text_input(),
             Some(InputTarget::Experiment) => self.experiment_accepts_text_input(),
             Some(InputTarget::Writing) => self.writing_accepts_text_input(),
-            Some(InputTarget::Agent) => self.agent_accepts_text_input(),
+            Some(InputTarget::Mcp) => self.mcp_accepts_text_input(),
             Some(InputTarget::Outline) => self.outline_accepts_text_input(),
             None => false,
         }
@@ -7973,8 +7967,8 @@ impl Render for HeronApp {
                     }
                 }
             }
-            if self.agent_ui.open {
-                main = main.child(self.render_agent_dock(cx));
+            if self.mcp_ui.open {
+                main = main.child(self.render_mcp_dock(cx));
             }
             main.into_any_element()
         } else {
@@ -8064,22 +8058,15 @@ impl Drop for HeronApp {
             return;
         };
         let experiments = session.experiment_context();
-        let agent = session.agent_context();
         experiments.shutdown();
-        agent.shutdown();
         let deadline =
             Instant::now() + heron_exec::CANCEL_CLEANUP_WORST_CASE + Duration::from_secs(2);
         loop {
             let experiments_error = experiments.ensure_can_close().err();
-            let agent_error = agent.ensure_can_close().err();
-            if experiments_error.is_none() && agent_error.is_none() {
+            if experiments_error.is_none() {
                 break;
             }
-            let experiments_waitable = experiments_error.is_some() && experiments.has_active_run();
-            let agent_waitable = agent_error.is_some()
-                && agent.active_token().is_some()
-                && agent.cleanup_pending_token().is_none();
-            if !experiments_waitable && !agent_waitable {
+            if !experiments.has_active_run() {
                 break;
             }
             if Instant::now() >= deadline {
@@ -8087,7 +8074,7 @@ impl Drop for HeronApp {
             }
             std::thread::sleep(Duration::from_millis(25));
         }
-        if experiments.ensure_can_close().is_ok() && agent.ensure_can_close().is_ok() {
+        if experiments.ensure_can_close().is_ok() {
             let _ = session.close();
         } else {
             std::mem::forget(session);

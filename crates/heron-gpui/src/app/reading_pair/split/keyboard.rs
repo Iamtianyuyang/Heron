@@ -35,7 +35,7 @@ impl HeronApp {
             && !self.editing_paper_note()
             && self.editor_marked_range.is_none()
             && self.outline_marked_text_range().is_none()
-            && self.agent_ui.marked_range.is_none()
+            && self.mcp_ui.field.marked_range.is_none()
             && !self.panel_gesture_active()
         {
             if pair.split.drawer {

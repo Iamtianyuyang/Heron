@@ -16,7 +16,6 @@ use heron_store::{
     ReadingSelection, ReadingState, StrokeMode, WorkspaceError, YamlExportResult, YamlImportResult,
 };
 
-use crate::agent::AgentContext;
 use crate::error::AppError;
 use crate::experiments::ExperimentContext;
 use crate::files::{self, DirectoryListing, TextDocument};
@@ -91,7 +90,6 @@ pub struct ProjectSession {
     warnings: Vec<String>,
     skipped_records: u32,
     experiments: ExperimentContext,
-    agent: AgentContext,
 }
 
 pub fn open_project(root: &Path, data_dir: &Path) -> Result<ProjectSession, AppError> {
@@ -136,14 +134,6 @@ pub fn open_project(root: &Path, data_dir: &Path) -> Result<ProjectSession, AppE
         initial.project_key.clone(),
         generation,
     );
-    let agent = AgentContext::new(
-        canonical.clone(),
-        data_dir.to_path_buf(),
-        database.clone(),
-        initial.project_key.clone(),
-        generation,
-    )?;
-    agent.recover_interrupted_runs()?;
     Ok(ProjectSession {
         root: canonical,
         data_dir: data_dir.to_path_buf(),
@@ -163,7 +153,6 @@ pub fn open_project(root: &Path, data_dir: &Path) -> Result<ProjectSession, AppE
         warnings,
         skipped_records,
         experiments,
-        agent,
     })
 }
 
@@ -212,14 +201,6 @@ impl ProjectSession {
 
     pub fn experiment_context(&self) -> ExperimentContext {
         self.experiments.clone()
-    }
-
-    pub fn agent_context(&self) -> AgentContext {
-        self.agent.clone()
-    }
-
-    pub fn recovered_agent_runs(&self) -> Vec<String> {
-        self.agent.recovered_runs()
     }
 
     pub fn accept_generation(&self, generation: u64) -> Result<(), AppError> {
@@ -635,7 +616,6 @@ impl ProjectSession {
             ));
         }
         self.experiments.ensure_can_close()?;
-        self.agent.close()?;
         self.experiments.shutdown();
         if let Some((lock, lifetime)) = self.lock.take() {
             match Arc::try_unwrap(lock) {
@@ -665,7 +645,6 @@ impl ProjectSession {
 impl Drop for ProjectSession {
     fn drop(&mut self) {
         self.experiments.shutdown();
-        self.agent.shutdown();
     }
 }
 

@@ -68,15 +68,15 @@ impl HeronApp {
         if self.desk.sidebar_hidden {
             self.code_outline.clear_input_focus();
         }
-        if self.editing && self.inspector_edit.is_none() && self.agent_ui.active_field.is_none() {
+        if self.editing && self.inspector_edit.is_none() && self.mcp_ui.field.active.is_none() {
             self.focus_source(window, cx);
         }
         cx.notify();
     }
 
     fn pdf_room_for_both(&self, width: Pixels) -> bool {
-        let dock = if self.agent_ui.open {
-            agent::AGENT_DOCK_WIDTH
+        let dock = if self.mcp_ui.open {
+            mcp::MCP_DOCK_WIDTH
         } else {
             0.
         };

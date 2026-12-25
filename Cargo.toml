@@ -7,7 +7,6 @@ members = [
   "crates/heron-process",
   "crates/heron-store",
   "crates/heron-app",
-  "crates/heron-agent",
   "crates/heron-network",
   "crates/heron-gpui",
   "crates/heron-pdf",

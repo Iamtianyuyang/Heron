@@ -98,21 +98,11 @@ impl HeronApp {
             cx.notify();
             return false;
         }
-        let Some(session) = &self.session else {
-            return false;
-        };
-        if self.reading_pair.is_none() && !self.snapshot_ui.research.checkpoint.available {
+        if self.session.is_none() {
             return false;
         }
-        if original {
-            if let Err(error) = session.agent_context().ensure_can_close() {
-                self.status = Status {
-                    tone: Tone::Warn,
-                    message: error.to_string(),
-                };
-                cx.notify();
-                return false;
-            }
+        if self.reading_pair.is_none() && !self.snapshot_ui.research.checkpoint.available {
+            return false;
         }
         let dialog = Dialog {
             stage: Stage::Loading,

@@ -22,14 +22,14 @@ Target dependency direction:
 ```text
 GPUI views/input → GPUI desktop shell → heron-app → heron-domain, heron-store,
                                                         heron-index, heron-exec,
-                                                        heron-agent, heron-network
+                                                        heron-mcp, heron-network
 ```
 
 The legacy baseline graph (`Vue → desktop adapters → generated commands → heron-desktop`) and the `workspace_layers` test that read Cargo metadata for it were removed with the Tauri shell, so the target graph above is the only dependency contract left. The two shared crates (`heron-domain` and `heron-process`) have no workspace dependencies. Other reusable crates can use those shared crates. Compose peer services in `heron-app` and keep the GPUI shell a thin desktop adapter; keep GPUI types out of reusable crates. Test-only dependencies are outside this rule.
 
 - `heron-domain` defines `plugin.yaml`, project manifests, parameters, Runner I/O, and validation rules. It has no internal crate dependencies.
-- `heron-agent` defines data-driven runtime definitions, the generic session engine, ACP/native/Pi RPC transports, detection, and model discovery.
-- `heron-process` owns the platform process-containment primitive: a Windows Job Object or a Unix process group, with termination and empty-confirmation helpers. `heron-agent` and `heron-exec` share its Job Object operations; neither crate introduces a second Job implementation.
+- The embedded coding-agent runtime (`crates/heron-agent/`, its GPUI dock, and its four SQLite tables) retired on 2026-12-25. Its conversation data was dropped with the v15 schema migration and not exported. External agents now read context through `crates/heron-mcp/`.
+- `heron-process` owns the platform process-containment primitive: a Windows Job Object or a Unix process group, with termination and empty-confirmation helpers. `heron-exec` uses its Job Object operations and does not introduce a second Job implementation.
 - `heron-index` parses Python and C/C++/CUDA with tree-sitter; link validation performs static checks only.
 - `heron-exec` launches a single Runner subprocess and manages timeouts, cancellation, and result validation; `heron-store` handles state persistence.
 - `heron-store` maintains SQLite data, plugin revisions (Git or content hashes), artifact hashes, export verification, and project Git state read through git2 without spawning `git`.

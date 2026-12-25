@@ -1,5 +1,5 @@
 use super::*;
-use crate::app::agent::{dialog_button, AgentButtonKind};
+use crate::app::widgets::{dialog_button, ButtonKind};
 use crate::app::window_toolbar_button;
 
 fn destination_label(path: &std::path::Path) -> String {
@@ -196,7 +196,7 @@ impl HeronApp {
                                 "关闭"
                             },
                             "desk-copy-cancel",
-                            AgentButtonKind::Secondary,
+                            ButtonKind::Secondary,
                             &dialog.cancel,
                             Self::dismiss_research_copy,
                             cx,
@@ -205,7 +205,7 @@ impl HeronApp {
                             actions.child(dialog_button(
                                 "创建并打开",
                                 "desk-copy-confirm",
-                                AgentButtonKind::Primary,
+                                ButtonKind::Primary,
                                 &dialog.confirm,
                                 Self::confirm_research_copy,
                                 cx,

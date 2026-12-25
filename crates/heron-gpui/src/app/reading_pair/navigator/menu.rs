@@ -17,7 +17,7 @@ enum Action {
     Command(fn(&mut HeronApp, &mut Context<HeronApp>)),
 }
 
-const ITEMS: [Item; 8] = [
+const ITEMS: [Item; 7] = [
     (
         "算法",
         "btn-view-algorithms",
@@ -37,11 +37,6 @@ const ITEMS: [Item; 8] = [
         "实验",
         "btn-view-experiments",
         Action::View(CenterView::Experiments),
-    ),
-    (
-        "Agent",
-        "btn-agent",
-        Action::Command(HeronApp::toggle_agent_dock),
     ),
     (
         "导入 YAML",

@@ -36,12 +36,12 @@ struct Panels {
 impl Panels {
     fn resolve(
         viewport: Pixels,
-        agent: bool,
+        dock: bool,
         sidebar: Option<Pixels>,
         inspector: Option<bool>,
     ) -> Self {
-        let reserved = if agent {
-            px(agent::AGENT_DOCK_WIDTH)
+        let reserved = if dock {
+            px(crate::app::mcp::MCP_DOCK_WIDTH)
         } else {
             px(0.)
         };
@@ -74,7 +74,7 @@ impl Panels {
 impl Geometry {
     pub(super) fn workspace(
         view: gpui::Size<Pixels>,
-        agent: bool,
+        dock: bool,
         pair: &mut ReadingPair,
         sidebar: Option<Pixels>,
         dragging: bool,
@@ -88,7 +88,7 @@ impl Geometry {
         };
         let panels = Panels::resolve(
             view.width,
-            agent,
+            dock,
             pair.sidebar_open.then_some(preferred),
             inspector,
         );
@@ -195,7 +195,7 @@ mod panel_tests {
 
     #[test]
     fn docking_boundaries_account_for_real_panel_widths_once() {
-        for (threshold, agent_open, sidebar) in [
+        for (threshold, dock, sidebar) in [
             (1184., false, None),
             (1408., false, Some(px(224.))),
             (1788., true, Some(px(224.))),
@@ -203,10 +203,10 @@ mod panel_tests {
         ] {
             for delta in [-1., 0., 1.] {
                 let viewport = px(threshold + delta);
-                let auto = Panels::resolve(viewport, agent_open, sidebar, None);
-                let forced = Panels::resolve(viewport, agent_open, sidebar, Some(true));
-                let closed = Panels::resolve(viewport, agent_open, sidebar, Some(false));
-                let available = viewport - if agent_open { px(380.) } else { px(0.) };
+                let auto = Panels::resolve(viewport, dock, sidebar, None);
+                let forced = Panels::resolve(viewport, dock, sidebar, Some(true));
+                let closed = Panels::resolve(viewport, dock, sidebar, Some(false));
+                let available = viewport - if dock { px(380.) } else { px(0.) };
                 let reserved = if delta < 0. { px(0.) } else { px(288.) };
                 assert_eq!(auto.geometry, closed.geometry);
                 assert_eq!(auto.inspector, Inspector::Hidden);
@@ -249,14 +249,14 @@ mod panel_tests {
 
     #[test]
     fn drawers_never_shrink_the_reading_area() {
-        for (viewport, agent, left, width, inspector) in [
+        for (viewport, dock, left, width, inspector) in [
             (960., false, 0., 960., Inspector::Drawer),
             (1366., false, 224., 1142., Inspector::Drawer),
             (1920., false, 224., 1408., Inspector::Docked),
             (1920., true, 224., 1028., Inspector::Docked),
             (960., true, 0., 580., Inspector::Drawer),
         ] {
-            let panels = Panels::resolve(px(viewport), agent, Some(px(224.)), Some(true));
+            let panels = Panels::resolve(px(viewport), dock, Some(px(224.)), Some(true));
             assert_eq!(panels.geometry.left, px(left));
             assert_eq!(panels.geometry.width, px(width));
             assert_eq!(panels.inspector, inspector);

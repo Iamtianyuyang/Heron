@@ -1694,8 +1694,8 @@ impl HeronApp {
         let paint_entity = entity.clone();
         let bounds_cell = self.canvas.bounds.clone();
         let viewport_size = window.viewport_size();
-        let agent_hidden = self.agent_ui.open && viewport_size.width < px(1280.);
-        let inspector_width = if agent_hidden { 0.0 } else { 352.0 };
+        let dock_hidden = self.mcp_ui.open && viewport_size.width < px(1280.);
+        let inspector_width = if dock_hidden { 0.0 } else { 352.0 };
         let estimated_width = (f32::from(viewport_size.width) - 284.0 - inspector_width).max(160.0);
         let estimated_height = (f32::from(viewport_size.height) - 46.0 - 26.0 - 36.0).max(120.0);
         let captured = self.canvas.bounds.get();

@@ -51,8 +51,8 @@ The following inventory describes the legacy project and its retained tools. Use
 - An existing folder can be opened, a plain folder can be imported in place by adding `project.yaml`, and a new project can be scaffolded. Remote-repository cloning is not implemented. Heron never reads or stores repository passwords.
 - Text PDFs support quotations. Image-only pages can use manually drawn regions bound to a page and document digest. A geometric link requires no OCR and supplies no inferred quotation.
 - Experiment files under `experiments/` can be browsed in the Experiments surface. A project experiment declares its Runner, parameter schema, outputs, and validation in `experiments/experiment.yaml`; one project run can be active at a time. Run records, logs, metrics, and registered artifacts are project-scoped. Select a run to preview its PNG and GIF images and export registered files. Multi-experiment scheduling, comparisons and automatic run-to-evidence linking remain outside this flow.
-- Coding agents run locally: Codex, Codex app-server, Claude Code, Pi, and ACP runtimes for OpenCode, Kimi, Gemini CLI, Qwen Code, GitHub Copilot CLI, Goose, Factory Droid, Cline, and Cursor CLI, plus a custom ACP entry for any other adapter. Detection is best effort; Heron does not install, log in to, or configure the agent. The user chooses the agent per project, and Heron keeps its conversation history locally.
-- Optional Engram long-term memory is managed from the Coding Agent settings; Engram owns capture, storage, retrieval, and injection.
+- Coding agents stay outside Heron and connect over MCP (see [MCP](mcp.md)). The embedded runtime and its 11 selectable runtimes (Codex, Codex app-server, Claude Code, Pi, and the ACP adapters) retired on 2026-12-25: Heron no longer installs, launches, or records agent conversations, and the per-project conversation data was deleted with the v15 schema migration instead of being exported.
+- Optional Engram long-term memory was configured from the now-retired Coding Agent settings; Heron no longer configures it.
 - Heron reports Git branch, revision, and dirty state only when the project root is its own repository. It does not initialize, commit, or rewrite repositories.
 - The source editor explicitly saves supported project text files. The legacy registry checks for conflicts before saving `theory/links.yaml`. Drawing and disconnecting leave source and PDF bytes untouched.
 - Only one Heron instance may write a project at a time; the project lock records machine, process, and start information.
@@ -79,7 +79,7 @@ The legacy desktop includes the reading desk and retained tools from earlier lay
 - Theory regions and code links backed by `theory/links.yaml`: create from selections, choose a color, edit, nest, merge, split, delete, link from code or theory, follow the active pane, review stale or muted links, attach evidence, preview image evidence, undo/redo, copy an alignment summary, and export it to a file.
 - Global project search across file paths, theory regions, and file contents, with code hits opening at their line.
 - An algorithm surface derived from Python files under `code_roots`, top-level functions and class methods, and `Theory:`/`Validation:` docstring references, with local filtering and static reference status.
-- A Coding Agent panel with runtime/model selection, connection states, permission choices, streamed replies, tool cards, read-only Monaco diffs, per-project history, detected-agent suggestions, settings, and Engram memory controls.
+- An MCP client panel that pairs an external agent, shows the incoming material request, lets the user pick cards, and audits what was shared. The retired Coding Agent panel (runtime/model selection, streamed replies, permission cards, diffs, per-project history) is gone with the runtime.
 - An Experiments surface with experiment tabs, the manifest's parameter schema, execution control, project-scoped run history, bounded logs, validation, metrics, and artifact paths. The adapter uses the real backend commands; missing manifests or invalid configurations show a blocker instead of invented runs.
 
 Legacy features with partial desktop access include the following.
@@ -87,7 +87,7 @@ Legacy features with partial desktop access include the following.
 - Plugin browsing, plugin parameter forms, plugin-run history, and plugin artifact export have backend commands but no desktop UI.
 - Skills/MCP market search and skill installation have a backend sidecar but no dedicated frontend surface.
 - Project experiments support execution, history, image previews and file export. Multi-experiment scheduling and automatic run-to-evidence linking remain open.
-- ACP tool cards receive notices and diffs but not adapter tool parameters, outputs, or structured success/failure details.
+- The ACP tool cards that could not carry adapter tool parameters, outputs, or structured success/failure details were removed with the retired agent panel.
 - Experiment artifacts can be attached to a link as a manual evidence path; automatic run-to-evidence linking does not exist.
 
 Gaps recorded for earlier desktop surfaces included the following.

@@ -2,7 +2,6 @@ use super::*;
 use drawing::Emphasis;
 use heron_app::StrokeMode;
 use overlay::Wire;
-use ports::Port;
 
 mod control;
 #[cfg(test)]

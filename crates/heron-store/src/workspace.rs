@@ -42,7 +42,7 @@ pub use source_drafts::{SourceDraft, SourceDraftPath};
 mod stickies;
 pub use stickies::{StickyAnchor, StickyChange, StickyNote};
 
-pub const WORKSPACE_SCHEMA_VERSION: i32 = 14;
+pub const WORKSPACE_SCHEMA_VERSION: i32 = 15;
 const MAX_LINKS_BYTES: u64 = 1024 * 1024;
 const MAX_READING_POSITIONS: usize = 512;
 const MAX_MARGIN_NOTE_KEY_BYTES: usize = 512;
@@ -284,85 +284,6 @@ CREATE TABLE IF NOT EXISTS workspace_margin_positions (
         OR (page > 0 AND y BETWEEN 0 AND 1000000)
     )
 );
-CREATE TABLE IF NOT EXISTS agent_runs (
-    project_key TEXT NOT NULL,
-    id TEXT NOT NULL,
-    runtime TEXT NOT NULL,
-    permission_policy TEXT NOT NULL DEFAULT 'ask'
-        CHECK (permission_policy IN ('ask', 'auto', 'readonly')),
-    prompt TEXT NOT NULL,
-    status TEXT NOT NULL
-        CHECK (status IN ('queued', 'running', 'succeeded', 'failed', 'canceled', 'interrupted')),
-    error TEXT,
-    cleanup_confirmed INTEGER NOT NULL DEFAULT 0 CHECK (cleanup_confirmed IN (0, 1)),
-    created_at INTEGER NOT NULL,
-    started_at INTEGER,
-    finished_at INTEGER,
-    PRIMARY KEY (project_key, id),
-    FOREIGN KEY (project_key) REFERENCES workspace_projects (project_key) ON DELETE CASCADE,
-    CHECK (
-        (status IN ('queued', 'running') AND finished_at IS NULL)
-        OR (status IN ('succeeded', 'failed', 'canceled', 'interrupted') AND finished_at IS NOT NULL)
-    )
-);
-CREATE UNIQUE INDEX IF NOT EXISTS agent_runs_one_active_per_project
-    ON agent_runs (project_key)
-    WHERE status IN ('queued', 'running');
-CREATE INDEX IF NOT EXISTS agent_runs_by_project_created
-    ON agent_runs (project_key, created_at DESC, id DESC);
-CREATE TABLE IF NOT EXISTS agent_messages (
-    project_key TEXT NOT NULL,
-    run_id TEXT NOT NULL,
-    seq INTEGER NOT NULL CHECK (seq > 0),
-    role TEXT NOT NULL CHECK (role IN ('user', 'assistant', 'system', 'tool')),
-    kind TEXT NOT NULL CHECK (kind IN ('text', 'notice', 'tool', 'permission', 'diff')),
-    text TEXT NOT NULL,
-    payload_json TEXT,
-    created_at INTEGER NOT NULL,
-    PRIMARY KEY (project_key, run_id, seq),
-    FOREIGN KEY (project_key, run_id) REFERENCES agent_runs (project_key, id) ON DELETE CASCADE
-);
-CREATE TABLE IF NOT EXISTS agent_permission_requests (
-    project_key TEXT NOT NULL,
-    run_id TEXT NOT NULL,
-    seq INTEGER NOT NULL CHECK (seq > 0),
-    id TEXT NOT NULL,
-    title TEXT NOT NULL,
-    options_json TEXT NOT NULL,
-    status TEXT NOT NULL CHECK (status IN ('pending', 'resolved', 'canceled')),
-    selected_option_id TEXT,
-    created_at INTEGER NOT NULL,
-    resolved_at INTEGER,
-    PRIMARY KEY (project_key, run_id, id),
-    FOREIGN KEY (project_key, run_id) REFERENCES agent_runs (project_key, id) ON DELETE CASCADE,
-    CHECK (
-        (status = 'pending' AND selected_option_id IS NULL AND resolved_at IS NULL)
-        OR (status = 'resolved' AND selected_option_id IS NOT NULL AND resolved_at IS NOT NULL)
-        OR (status = 'canceled' AND selected_option_id IS NULL AND resolved_at IS NOT NULL)
-    )
-);
-CREATE UNIQUE INDEX IF NOT EXISTS agent_permission_requests_by_seq
-    ON agent_permission_requests (project_key, run_id, seq);
-CREATE TABLE IF NOT EXISTS agent_file_changes (
-    project_key TEXT NOT NULL,
-    run_id TEXT NOT NULL,
-    seq INTEGER NOT NULL CHECK (seq > 0),
-    id TEXT NOT NULL,
-    path TEXT NOT NULL,
-    old_text TEXT,
-    new_text TEXT NOT NULL,
-    status TEXT NOT NULL CHECK (status IN ('pending', 'applied', 'rejected', 'failed')),
-    created_at INTEGER NOT NULL,
-    applied_at INTEGER,
-    PRIMARY KEY (project_key, run_id, id),
-    FOREIGN KEY (project_key, run_id) REFERENCES agent_runs (project_key, id) ON DELETE CASCADE,
-    CHECK (
-        (status = 'applied' AND applied_at IS NOT NULL)
-        OR (status <> 'applied' AND applied_at IS NULL)
-    )
-);
-CREATE UNIQUE INDEX IF NOT EXISTS agent_file_changes_by_seq
-    ON agent_file_changes (project_key, run_id, seq);
 "#;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -557,6 +478,10 @@ pub(crate) fn migrate_workspace(connection: &Connection, db_path: &Path) -> Resu
         let _ = connection.execute_batch("ROLLBACK");
         return Err(error.to_string());
     }
+    if let Err(error) = drop_retired_agent_tables(connection) {
+        let _ = connection.execute_batch("ROLLBACK");
+        return Err(error.to_string());
+    }
     if let Err(error) = connection.pragma_update(None, "user_version", WORKSPACE_SCHEMA_VERSION) {
         let _ = connection.execute_batch("ROLLBACK");
         return Err(error.to_string());
@@ -566,6 +491,18 @@ pub(crate) fn migrate_workspace(connection: &Connection, db_path: &Path) -> Resu
         return Err(error.to_string());
     }
     Ok(())
+}
+
+/// The embedded agent runtime is retired: its four tables and every row in them
+/// are dropped instead of migrated, and the data is not exported anywhere.
+/// Children go first because they reference `agent_runs`.
+fn drop_retired_agent_tables(connection: &Connection) -> rusqlite::Result<()> {
+    connection.execute_batch(
+        "DROP TABLE IF EXISTS agent_messages;
+         DROP TABLE IF EXISTS agent_permission_requests;
+         DROP TABLE IF EXISTS agent_file_changes;
+         DROP TABLE IF EXISTS agent_runs;",
+    )
 }
 
 fn ensure_workspace_columns(connection: &Connection) -> rusqlite::Result<()> {
@@ -3704,6 +3641,81 @@ mod tests {
             })
             .count();
         assert_eq!(backups_after_reopen, 1);
+    }
+
+    #[test]
+    fn agent_tables_are_dropped_when_a_v14_database_upgrades() {
+        let temp = tempdir().unwrap();
+        let data = temp.path().join("data");
+        fs::create_dir_all(&data).unwrap();
+        let path = data.join("heron.db");
+        {
+            let legacy = Connection::open(&path).unwrap();
+            legacy
+                .execute_batch(
+                    "CREATE TABLE agent_runs (
+                        project_key TEXT NOT NULL, id TEXT NOT NULL,
+                        PRIMARY KEY (project_key, id)
+                    );
+                    CREATE TABLE agent_messages (
+                        project_key TEXT NOT NULL, run_id TEXT NOT NULL,
+                        seq INTEGER NOT NULL, text TEXT NOT NULL
+                    );
+                    CREATE TABLE agent_permission_requests (
+                        project_key TEXT NOT NULL, run_id TEXT NOT NULL,
+                        id TEXT NOT NULL, PRIMARY KEY (project_key, run_id, id)
+                    );
+                    CREATE TABLE agent_file_changes (
+                        project_key TEXT NOT NULL, run_id TEXT NOT NULL,
+                        id TEXT NOT NULL, PRIMARY KEY (project_key, run_id, id)
+                    );
+                    INSERT INTO agent_runs VALUES ('proj', 'run-1');
+                    INSERT INTO agent_messages VALUES ('proj', 'run-1', 1, 'hi');
+                    INSERT INTO agent_permission_requests VALUES ('proj', 'run-1', 'perm-1');
+                    INSERT INTO agent_file_changes VALUES ('proj', 'run-1', 'change-1');
+                    CREATE TABLE preserved_records (
+                        id TEXT PRIMARY KEY, value TEXT NOT NULL
+                    );
+                    INSERT INTO preserved_records VALUES ('keep', 'row');
+                    PRAGMA user_version = 14;",
+                )
+                .unwrap();
+        }
+
+        let database = Database::open(&path).unwrap();
+        assert_sqlite_integrity(&database);
+        let connection = database.connect().unwrap();
+        let version: i32 = connection
+            .query_row("PRAGMA user_version", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(version, WORKSPACE_SCHEMA_VERSION);
+        let agent_tables: i64 = connection
+            .query_row(
+                "SELECT count(*) FROM sqlite_master
+                 WHERE type = 'table' AND name IN (
+                     'agent_runs', 'agent_messages',
+                     'agent_permission_requests', 'agent_file_changes'
+                 )",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(agent_tables, 0);
+        let preserved: String = connection
+            .query_row("SELECT value FROM preserved_records WHERE id = 'keep'", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert_eq!(preserved, "row");
+        let workspace_tables: i64 = connection
+            .query_row(
+                "SELECT count(*) FROM sqlite_master
+                 WHERE type = 'table' AND name LIKE 'workspace_%'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(workspace_tables >= 6);
     }
 
     #[test]

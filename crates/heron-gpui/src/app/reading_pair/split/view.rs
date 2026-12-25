@@ -20,17 +20,13 @@ impl HeronApp {
     ) -> AnyElement {
         let sidebar = self.sidebar_width(window);
         let dragging = self.panel_gesture_active();
+        let dock = self.mcp_ui.open;
         let Some(pair) = &mut self.reading_pair else {
             return div().into_any_element();
         };
         let previous = pair.split.inspector;
-        let geometry = Geometry::workspace(
-            window.viewport_size(),
-            self.agent_ui.open,
-            pair,
-            sidebar,
-            dragging,
-        );
+        let geometry =
+            Geometry::workspace(window.viewport_size(), dock, pair, sidebar, dragging);
         let lost_sidebar = !pair.sidebar_visible()
             && (self.outline_focus.is_focused(window) || self.sidebar.handle_focused(window));
         let lost_inspector = previous != Inspector::Hidden

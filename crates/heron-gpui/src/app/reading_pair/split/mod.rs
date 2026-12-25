@@ -77,7 +77,7 @@ impl HeronApp {
         self.panel_gesture_active()
             || self.canvas.note_marked_range.is_some()
             || self.outline_marked_text_range().is_some()
-            || self.agent_ui.marked_range.is_some()
+            || self.mcp_ui.field.marked_range.is_some()
             || self.guard_file_composition(cx)
     }
 
