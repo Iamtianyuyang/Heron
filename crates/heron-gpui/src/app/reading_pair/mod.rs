@@ -1,6 +1,7 @@
 use super::*;
 
 mod anchors;
+pub(in crate::app) use anchors::PaperDraftSnapshot;
 pub(in crate::app) mod annotate;
 mod drafts;
 mod excerpt;
@@ -37,6 +38,15 @@ fn legacy_source_line(link: &Link) -> Option<u32> {
         value.len() == 64 && value.bytes().all(|byte| byte.is_ascii_hexdigit())
     });
     (!complete).then_some(link.code.start)
+}
+
+impl ReadingPair {
+    /// The in-progress paper rectangle, for the read-only MCP selection
+    /// sampler. This module owns the drafting state; the snapshot is geometry
+    /// plus two lifecycle flags and nothing else.
+    pub(in crate::app) fn draft_snapshot(&self) -> Option<PaperDraftSnapshot> {
+        self.anchors.draft_snapshot()
+    }
 }
 
 impl HeronApp {

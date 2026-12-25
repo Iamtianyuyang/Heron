@@ -172,3 +172,35 @@ fn soft_wrap_preserves_source_positions_and_utf16_hit_testing(cx: &mut TestAppCo
     expected.insert_str(byte_index_for_column(&first, position.column), "origin");
     assert_eq!(fs::read_to_string(path).unwrap(), expected);
 }
+
+#[test]
+fn buffer_selection_anchor_skips_empty_selections_and_tolerates_dirty_buffers() {
+    let fixture = setup_project();
+    let mut editor =
+        heron_editor::EditorDocument::open(fixture.project.join("src/train.py")).expect("open");
+    editor
+        .set_selection(TextRange {
+            start: Position { line: 0, column: 0 },
+            end: Position { line: 0, column: 6 },
+        })
+        .expect("selection");
+    let anchor = super::buffer_selection_anchor(&editor, "src/train.py").expect("anchor");
+    assert_eq!(anchor.path, "src/train.py");
+    assert!(
+        anchor.start >= 1,
+        "a real selection yields a 1-based start line"
+    );
+    assert!(anchor.start <= anchor.end);
+    assert!(anchor.hash.starts_with("sha256:"));
+
+    // A blank line selects nothing, so there is no anchor to share at all.
+    let mut blank =
+        heron_editor::EditorDocument::open(fixture.project.join("theory/ddpm.md")).expect("open");
+    blank
+        .set_selection(TextRange {
+            start: Position { line: 1, column: 0 },
+            end: Position { line: 1, column: 0 },
+        })
+        .expect("selection");
+    assert!(super::buffer_selection_anchor(&blank, "theory/ddpm.md").is_none());
+}

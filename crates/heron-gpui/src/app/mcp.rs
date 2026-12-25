@@ -13,8 +13,10 @@ use gpui::{
     Style, TextRun, UTF16Selection, Window,
 };
 use heron_domain::links::{Region, Review};
+use heron_domain::selection::{encode_selection_material, CurrentSelectionSnapshot};
 use heron_mcp::desktop::{inspect_pairing, DesktopChannel, DesktopMaterial, DesktopSnapshot};
 
+use super::mcp_selection::{code_origin_label, link_origin_label, theory_origin_label};
 use super::widgets::{action_button, ButtonKind};
 use super::{
     next_char_boundary, offset_from_utf16, offset_to_utf16, previous_char_boundary, HeronApp,
@@ -36,6 +38,7 @@ pub(super) struct McpRequestView {
     pub(super) text: String,
     pub(super) method: String,
     pub(super) region_id: Option<String>,
+    pub(super) include_selected: bool,
     pub(super) expires: u64,
 }
 
@@ -123,6 +126,13 @@ impl McpWorker {
     }
 }
 
+pub(super) struct SelectionPreview {
+    pub(super) snapshot: Option<CurrentSelectionSnapshot>,
+    pub(super) encoded: Result<(String, String), String>,
+    /// A paper box or code selection is still growing under the pointer.
+    pub(super) dragging: bool,
+}
+
 #[derive(Default)]
 pub(super) struct McpUiState {
     pub(super) open: bool,
@@ -136,6 +146,7 @@ pub(super) struct McpUiState {
     pub(super) choices: Option<McpChoicesView>,
     pub(super) selected: HashSet<String>,
     pub(super) grant: Option<McpGrantView>,
+    pub(super) selection: Option<SelectionPreview>,
     pub(super) audit: Vec<McpAuditView>,
     pub(super) field: McpFieldState,
     pub(super) heartbeat: u64,
@@ -198,6 +209,7 @@ fn method_label(method: &str) -> &'static str {
         "keyword" => "关键词检索",
         "related" => "关联检索",
         "semantic" => "语义检索",
+        "current_selection" => "当前框选读取",
         _ => "资料检索",
     }
 }
@@ -356,7 +368,8 @@ fn mcp_worker_loop(
             Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => break,
         }
-        match channel.poll() {
+        let polled = channel.poll();
+        match polled {
             Ok(Some(snapshot)) => push_mcp_event(&events, McpEvent::Snapshot { runtime, snapshot }),
             Ok(None) => {}
             Err(error) => {
@@ -798,7 +811,220 @@ impl HeronApp {
             .into_any_element()
     }
 
+    /// The review card for a read-only selection request. It lists what would
+    /// be sent and never sends anything on its own.
+    fn render_selection_request(
+        &self,
+        request: &McpRequestView,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let mut card = mcp_card("mcp-request")
+            .child(
+                div()
+                    .text_size(px(10.5))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(rgb(ERROR))
+                    .child(format!(
+                        "框选请求 · {} · {}",
+                        method_label(&request.method),
+                        format_remaining(request.expires)
+                    )),
+            )
+            .child(
+                div()
+                    .w_full()
+                    .p_2()
+                    .rounded_md()
+                    .bg(rgb(SIDEBAR))
+                    .text_size(px(10.5))
+                    .text_color(rgb(TEXT))
+                    .whitespace_normal()
+                    .child(request.text.clone()),
+            )
+            .child(
+                div()
+                    .text_size(px(10.))
+                    .text_color(rgb(MUTED))
+                    .whitespace_normal()
+                    .child(if request.include_selected {
+                        "包含你已选中的已保存区域、关联与 frame link。"
+                    } else {
+                        "只读取当前未保存的框选。已保存的条目需要在客户端参数里显式要求。"
+                    }),
+            );
+        let mut can_share = false;
+        match self.mcp_ui.selection.as_ref() {
+            None => {
+                card = card.child(
+                    div()
+                        .text_size(px(10.5))
+                        .text_color(rgb(MUTED))
+                        .child("正在读取当前框选…"),
+                );
+            }
+            Some(preview) => {
+                if let Some(snapshot) = preview.snapshot.as_ref() {
+                    if let Some(paper) = snapshot.paper.as_ref() {
+                        let page = paper
+                            .page
+                            .map(|page| format!(" · p.{page}"))
+                            .unwrap_or_default();
+                        card = card.child(
+                            div()
+                                .text_size(px(10.))
+                                .text_color(rgb(TEXT))
+                                .child(format!("论文 {}{page}", paper.path)),
+                        );
+                    }
+                    let mut rows: Vec<AnyElement> = Vec::new();
+                    for item in snapshot.theory_ranges.iter().take(4) {
+                        let excerpt = selection_excerpt(&item.quote.text);
+                        rows.push(selection_row(
+                            "论文",
+                            theory_origin_label(item.origin),
+                            &item.label,
+                            &item.path,
+                            &excerpt,
+                        ));
+                    }
+                    for item in snapshot.code_ranges.iter().take(4) {
+                        let excerpt = selection_excerpt(&item.snippet);
+                        rows.push(selection_row(
+                            "代码",
+                            code_origin_label(item.origin),
+                            &item.label,
+                            &item.path,
+                            &excerpt,
+                        ));
+                    }
+                    for link in snapshot.links.iter().take(4) {
+                        rows.push(selection_row(
+                            "关联",
+                            link_origin_label(link.origin),
+                            &link.label,
+                            &link.code.path,
+                            &link.note,
+                        ));
+                    }
+                    for link in snapshot.frame_links.iter().take(4) {
+                        rows.push(selection_row(
+                            "Frame",
+                            "框架连线",
+                            &link.label,
+                            &link.from_region_id,
+                            &link.to_region_id,
+                        ));
+                    }
+                    if rows.is_empty() {
+                        card = card.child(
+                            div()
+                                .text_size(px(10.5))
+                                .text_color(rgb(MUTED))
+                                .whitespace_normal()
+                                .child("当前没有可分享的未保存框选。先在论文里拖出框或在代码里选中几行。"),
+                        );
+                    } else {
+                        card = card.child(
+                            div()
+                                .id("mcp-selection-list")
+                                .w_full()
+                                .max_h(px(180.))
+                                .min_h(px(0.))
+                                .overflow_y_scroll()
+                                .flex()
+                                .flex_col()
+                                .gap_1()
+                                .children(rows),
+                        );
+                    }
+                    match preview.encoded.as_ref() {
+                        Ok((title, text)) => {
+                            can_share = request.expires > now_ms() && !preview.dragging;
+                            card = card.child(
+                                div()
+                                    .text_size(px(10.))
+                                    .text_color(rgb(MUTED))
+                                    .whitespace_normal()
+                                    .child(format!(
+                                        "{title} · 约 {} 字节 · 只含路径、位置与引用原句，不含论文或代码正文。",
+                                        text.len()
+                                    )),
+                            );
+                            if preview.dragging {
+                                card = card.child(
+                                    div()
+                                        .text_size(px(10.))
+                                        .text_color(rgb(WARN))
+                                        .child("框选还在进行中，松开鼠标后再分享。"),
+                                );
+                            }
+                        }
+                        Err(reason) => {
+                            card = card.child(
+                                div()
+                                    .text_size(px(10.5))
+                                    .text_color(rgb(ERROR))
+                                    .whitespace_normal()
+                                    .child(reason.clone()),
+                            );
+                        }
+                    }
+                }
+                if preview.snapshot.is_none() {
+                    if let Err(reason) = preview.encoded.as_ref() {
+                        card = card.child(
+                            div()
+                                .text_size(px(10.5))
+                                .text_color(rgb(ERROR))
+                                .whitespace_normal()
+                                .child(reason.clone()),
+                        );
+                    }
+                }
+            }
+        }
+        card.child(
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap_2()
+                .child(action_button(
+                    "重新读取当前框选",
+                    "mcp-review",
+                    ButtonKind::Secondary,
+                    !self.mcp_ui.busy,
+                    |this, cx| this.mcp_resample_selection(cx),
+                    cx,
+                ))
+                .child(action_button(
+                    if can_share {
+                        "分享当前框选"
+                    } else {
+                        "没有可分享的框选"
+                    },
+                    "mcp-share",
+                    ButtonKind::Primary,
+                    !self.mcp_ui.busy && can_share,
+                    |this, cx| this.mcp_share_selection(cx),
+                    cx,
+                ))
+                .child(action_button(
+                    "拒绝本次",
+                    "mcp-decline",
+                    ButtonKind::Secondary,
+                    !self.mcp_ui.busy,
+                    |this, cx| this.mcp_decline(cx),
+                    cx,
+                )),
+        )
+        .into_any_element()
+    }
+
     fn render_mcp_request(&self, request: &McpRequestView, cx: &mut Context<Self>) -> AnyElement {
+        if request.method == "current_selection" {
+            return self.render_selection_request(request, cx);
+        }
         let mut card = mcp_card("mcp-request")
             .child(
                 div()
@@ -1238,6 +1464,7 @@ impl HeronApp {
         self.mcp_ui.connected = None;
         self.mcp_ui.request = None;
         self.mcp_ui.choices = None;
+        self.mcp_ui.selection = None;
         self.mcp_ui.selected.clear();
         self.mcp_ui.grant = None;
         self.mcp_ui.heartbeat = 0;
@@ -1254,18 +1481,29 @@ impl HeronApp {
             text: request.text,
             method: request.method,
             region_id: request.region_id,
+            include_selected: request.include_selected,
             expires: request.expires,
         });
         let request_changed = request.as_ref().map(|item| item.id.as_str())
             != self.mcp_ui.request.as_ref().map(|item| item.id.as_str());
         if request_changed {
             self.mcp_ui.choices = None;
+            self.mcp_ui.selection = None;
             self.mcp_ui.selected.clear();
             if self.mcp_ui.request.is_some() {
                 self.mcp_ui.status = None;
             }
         }
         self.mcp_ui.request = request;
+        if request_changed
+            && self
+                .mcp_ui
+                .request
+                .as_ref()
+                .is_some_and(|request| request.method == "current_selection")
+        {
+            self.mcp_sample_selection();
+        }
         if self.mcp_ui.status.as_deref() == Some("等待客户端确认连接…") {
             self.mcp_ui.status = None;
         }
@@ -1491,6 +1729,15 @@ impl HeronApp {
         if self.mcp_ui.busy {
             return;
         }
+        if self
+            .mcp_ui
+            .request
+            .as_ref()
+            .is_some_and(|request| request.method == "current_selection")
+        {
+            self.mcp_resample_selection(cx);
+            return;
+        }
         let Some(request) = self
             .mcp_ui
             .request
@@ -1598,6 +1845,104 @@ impl HeronApp {
             .collect()
     }
 
+    /// Re-read the selection for the review card without sending anything.
+    fn mcp_sample_selection(&mut self) {
+        let include_selected = self
+            .mcp_ui
+            .request
+            .as_ref()
+            .is_some_and(|request| request.include_selected);
+        self.mcp_ui.selection = Some(match self.current_selection_snapshot(include_selected) {
+            Ok(snapshot) => SelectionPreview {
+                encoded: encode_selection_material(&snapshot),
+                dragging: self.selection_is_dragging(),
+                snapshot: Some(snapshot),
+            },
+            Err(reason) => SelectionPreview {
+                snapshot: None,
+                dragging: self.selection_is_dragging(),
+                encoded: Err(reason),
+            },
+        });
+    }
+
+    /// A drag still in progress is not a selection the user has finished.
+    fn selection_is_dragging(&self) -> bool {
+        self.editor_selecting
+            || self
+                .reading_pair
+                .as_ref()
+                .and_then(|pair| pair.draft_snapshot())
+                .is_some_and(|draft| draft.dragging)
+    }
+
+    fn mcp_resample_selection(&mut self, cx: &mut Context<Self>) {
+        if self.mcp_ui.busy {
+            return;
+        }
+        self.mcp_sample_selection();
+        self.mcp_ui.error = None;
+        cx.notify();
+    }
+
+    fn mcp_share_selection(&mut self, cx: &mut Context<Self>) {
+        if self.mcp_ui.busy {
+            return;
+        }
+        let Some(request) = self
+            .mcp_ui
+            .request
+            .as_ref()
+            .filter(|request| {
+                request.method == "current_selection"
+                    && request.expires > now_ms()
+                    && !self.selection_is_dragging()
+            })
+            .cloned()
+        else {
+            self.mcp_ui.error = Some(
+                if self.selection_is_dragging() {
+                    "松开鼠标、结束框选后再分享。"
+                } else {
+                    "框选请求已过期，请等待客户端重新发起。"
+                }
+                .to_string(),
+            );
+            cx.notify();
+            return;
+        };
+        let encoded = match self.mcp_ui.selection.as_ref() {
+            Some(preview) => preview.encoded.clone(),
+            None => Err("请先重新读取当前框选。".to_string()),
+        };
+        let (title, text) = match encoded {
+            Ok(encoded) => encoded,
+            Err(reason) => {
+                self.mcp_ui.error = Some(reason);
+                cx.notify();
+                return;
+            }
+        };
+        if text.len() > 65_536 {
+            self.mcp_ui.error = Some("本次框选超过 64 KiB，请缩小框选范围。".to_string());
+            cx.notify();
+            return;
+        }
+        let message = format!("已分享当前框选：{title}");
+        self.mcp_ui.busy = true;
+        self.mcp_ui.error = None;
+        self.mcp_ui.status = Some("正在发送当前框选…".to_string());
+        self.mcp_send_command(
+            McpCommand::Share {
+                request_id: request.id,
+                rows: vec![DesktopMaterial { title, text }],
+                message,
+            },
+            cx,
+        );
+        cx.notify();
+    }
+
     fn mcp_share_selected(&mut self, cx: &mut Context<Self>) {
         if self.mcp_ui.busy {
             return;
@@ -1700,6 +2045,70 @@ impl HeronApp {
         self.mcp_ui.status = Some("目录授权已撤销，恢复逐次确认。".to_string());
         cx.notify();
     }
+}
+
+fn selection_excerpt(text: &str) -> String {
+    let collapsed = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if collapsed.chars().count() > 60 {
+        let mut clipped = collapsed.chars().take(60).collect::<String>();
+        clipped.push('…');
+        clipped
+    } else {
+        collapsed
+    }
+}
+
+fn selection_row(kind: &str, origin: &str, label: &str, path: &str, excerpt: &str) -> AnyElement {
+    div()
+        .w_full()
+        .p_2()
+        .flex()
+        .flex_col()
+        .gap(px(2.))
+        .rounded_md()
+        .bg(rgb(PANEL))
+        .border_1()
+        .border_color(rgb(BORDER))
+        .child(
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap_1()
+                .child(
+                    div()
+                        .text_size(px(9.5))
+                        .text_color(rgb(ACCENT))
+                        .child(format!("{kind} · {origin}")),
+                )
+                .child(
+                    div()
+                        .min_w(px(0.))
+                        .flex_1()
+                        .text_size(px(10.5))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(rgb(TEXT))
+                        .whitespace_normal()
+                        .child(label.to_string()),
+                ),
+        )
+        .child(
+            div()
+                .text_size(px(9.5))
+                .text_color(rgb(MUTED))
+                .whitespace_normal()
+                .child(path.to_string()),
+        )
+        .when(!excerpt.trim().is_empty(), |this| {
+            this.child(
+                div()
+                    .text_size(px(10.))
+                    .text_color(rgb(TEXT))
+                    .whitespace_normal()
+                    .child(excerpt.to_string()),
+            )
+        })
+        .into_any_element()
 }
 
 fn mcp_region_material(region: &Region) -> Option<McpMaterialView> {
@@ -2451,5 +2860,22 @@ impl Element for McpInputElement {
                 app.mcp_ui.field.marked_range = None;
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::method_label;
+
+    #[test]
+    fn every_method_has_its_own_readable_label() {
+        assert_eq!(method_label("keyword"), "关键词检索");
+        assert_eq!(method_label("related"), "关联检索");
+        assert_eq!(method_label("semantic"), "语义检索");
+        // Lead decision: the selection card must not fall back to a library label.
+        assert_eq!(method_label("current_selection"), "当前框选读取");
+        assert_ne!(method_label("current_selection"), method_label("keyword"));
+        assert_ne!(method_label("current_selection"), "资料检索");
+        assert_eq!(method_label("something-else"), "资料检索");
     }
 }

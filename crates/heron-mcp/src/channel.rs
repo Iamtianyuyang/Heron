@@ -14,7 +14,15 @@ use crate::crypto::{
 };
 use crate::identity::SigningIdentity;
 
-const WAITING: &str = "Desktop approval required. No material available.";
+pub const WAITING: &str = "Desktop approval required. No material available.";
+const NOT_CONNECTED: &str = "MCP desktop session is not connected";
+const INVALID_SELECTION: &str = "The desktop shared a selection payload this server cannot read.";
+/// Distinct from [`WAITING`] so a client can tell "not connected" from "busy".
+pub const SLOT_BUSY: &str = "Another desktop request is awaiting review or pickup";
+/// Wire `method` of the read-only current-selection request.
+pub const METHOD_CURRENT_SELECTION: &str = "current_selection";
+const SELECTION_REQUEST_WAIT: u64 = 120_000;
+const TERMINAL_RECEIPT_TTL: u64 = 60_000;
 const NO_TASK: &str = "No active desktop task for this connection.";
 const INVALID_RESULT: &str =
     "Return an unmodified proposal, review draft or a short heron-batch-v1 report for this task.";
@@ -126,6 +134,7 @@ impl ChannelManager {
             audit: Vec::new(),
             request: None,
             result: None,
+            terminal: None,
             jobs: JobsState::default(),
             failures: 0,
             dirty: false,
@@ -147,28 +156,85 @@ impl ChannelManager {
         method: &str,
         region_id: Option<&str>,
     ) -> Result<Value, String> {
+        self.request_with_ttl(query, method, region_id, false, REQUEST_WAIT)
+    }
+
+    /// Ask the desktop for a material request with an explicit lifetime.
+    ///
+    /// `include_selected` is only meaningful for [`METHOD_CURRENT_SELECTION`]
+    /// and adds the `includeSelected` wire key the desktop reads.
+    pub fn request_with_ttl(
+        &self,
+        query: &str,
+        method: &str,
+        region_id: Option<&str>,
+        include_selected: bool,
+        ttl_ms: u64,
+    ) -> Result<Value, String> {
         let now = now_ms();
         let mut guard = self.lock()?;
         let live = guard.as_mut().ok_or_else(|| WAITING.to_string())?;
         live.expire(now);
-        if !live.connected(now) || live.request.is_some() || live.result.is_some() {
+        if !live.connected(now) {
             return Err(WAITING.into());
+        }
+        if live.request.is_some() || live.result.is_some() {
+            return Err(SLOT_BUSY.into());
         }
         let id = random_uuid_v4()?;
         let mut request = json!({
             "id": id,
             "text": query,
             "method": method,
-            "expires": now + REQUEST_WAIT
+            "expires": now.saturating_add(ttl_ms)
         });
         if let Some(region_id) = region_id {
             if let Some(object) = request.as_object_mut() {
                 object.insert("regionId".into(), json!(region_id));
             }
         }
+        if include_selected {
+            if let Some(object) = request.as_object_mut() {
+                object.insert("includeSelected".into(), json!(true));
+            }
+        }
+        live.terminal = None;
         live.request = Some(request);
         live.dirty = true;
-        Ok(json!({ "status": "pending", "requestId": id }))
+        // The library tools keep their exact two-key receipt (an existing test
+        // pins that key set); only the selection ticket also names its expiry.
+        let mut receipt = json!({ "status": "pending", "requestId": id });
+        if method == METHOD_CURRENT_SELECTION {
+            receipt["expires"] = json!(now.saturating_add(ttl_ms));
+        }
+        Ok(receipt)
+    }
+
+    /// Read-only request for the desktop's current unsaved selection.
+    pub fn request_selection(&self, note: &str, include_selected: bool) -> Result<Value, String> {
+        self.request_selection_with_ttl(note, include_selected, SELECTION_REQUEST_WAIT)
+    }
+
+    /// Same as [`ChannelManager::request_selection`] with a caller-chosen
+    /// lifetime, so integration tests do not have to wait two minutes.
+    pub fn request_selection_with_ttl(
+        &self,
+        note: &str,
+        include_selected: bool,
+        ttl_ms: u64,
+    ) -> Result<Value, String> {
+        let text = if note.trim().is_empty() {
+            "读取当前未保存框选".to_string()
+        } else {
+            format!("读取当前未保存框选：{}", note.trim())
+        };
+        self.request_with_ttl(
+            &text,
+            METHOD_CURRENT_SELECTION,
+            None,
+            include_selected,
+            ttl_ms,
+        )
     }
 
     pub fn result(&self, request_id: &str) -> Result<Value, String> {
@@ -179,6 +245,11 @@ impl ChannelManager {
         let Some(result) = live.result.as_ref() else {
             return Err(WAITING.into());
         };
+        // A selection ticket is only reachable through `selection_result`; the
+        // library tool must not consume or expose it.
+        if result.method == METHOD_CURRENT_SELECTION {
+            return Err(WAITING.into());
+        }
         if result.id != request_id || result.expires <= now {
             return Err(WAITING.into());
         }
@@ -186,6 +257,94 @@ impl ChannelManager {
             return Err(WAITING.into());
         };
         Ok(json!({ "materials": result.rows }))
+    }
+
+    /// Six-state read of a selection ticket. Unlike [`ChannelManager::result`]
+    /// it names the terminal outcome, because a selection request is not a
+    /// library enumeration guess: the desktop already showed it to the user.
+    pub fn selection_result(&self, request_id: &str) -> Result<Value, String> {
+        let now = now_ms();
+        let mut guard = self.lock().map_err(|_| NOT_CONNECTED.to_string())?;
+        let Some(live) = guard.as_mut() else {
+            return Err(NOT_CONNECTED.into());
+        };
+        live.expire(now);
+        if !live.connected(now) {
+            return Ok(json!({ "requestId": request_id, "status": "not_found" }));
+        }
+        if live.result.as_ref().is_some_and(|result| {
+            result.id == request_id && result.method == METHOD_CURRENT_SELECTION
+        }) {
+            let result = live.result.take().expect("checked above");
+            if result.expires <= now {
+                return Ok(json!({ "requestId": request_id, "status": "not_found" }));
+            }
+            let Some(row) = result.rows.first() else {
+                return Err(INVALID_SELECTION.into());
+            };
+            let Some(text) = row.get("text").and_then(Value::as_str) else {
+                return Err(INVALID_SELECTION.into());
+            };
+            let selection: Value = serde_json::from_str(text).map_err(|_| INVALID_SELECTION)?;
+            if selection.get("format").and_then(Value::as_str)
+                != Some(heron_domain::SELECTION_FORMAT)
+            {
+                return Err(INVALID_SELECTION.into());
+            }
+            live.terminal = Some(TerminalReceipt {
+                id: request_id.to_string(),
+                outcome: "consumed",
+                expires: now.saturating_add(TERMINAL_RECEIPT_TTL),
+            });
+            let mut out = json!({
+                "requestId": request_id,
+                "status": "shared",
+                "finishedAt": now,
+                "selection": selection
+            });
+            let items = selection_audit_items(&selection);
+            if !items.is_empty() {
+                out["items"] = Value::Array(items);
+            }
+            return Ok(out);
+        }
+        if live
+            .request
+            .as_ref()
+            .filter(|request| {
+                request.get("method").and_then(Value::as_str) == Some(METHOD_CURRENT_SELECTION)
+            })
+            .and_then(|request| request.get("id").and_then(Value::as_str))
+            == Some(request_id)
+        {
+            let expires = live
+                .request
+                .as_ref()
+                .and_then(|request| request.get("expires").and_then(Value::as_u64))
+                .unwrap_or(now);
+            return Ok(json!({
+                "requestId": request_id,
+                "status": "pending",
+                "expires": expires
+            }));
+        }
+        if live
+            .terminal
+            .as_ref()
+            .is_some_and(|receipt| receipt.id == request_id && receipt.expires > now)
+        {
+            let outcome = live
+                .terminal
+                .as_ref()
+                .map(|receipt| receipt.outcome)
+                .unwrap_or("expired");
+            return Ok(json!({
+                "requestId": request_id,
+                "status": outcome,
+                "finishedAt": now
+            }));
+        }
+        Ok(json!({ "requestId": request_id, "status": "not_found" }))
     }
 
     pub fn take_task(&self) -> Result<Value, String> {
@@ -328,6 +487,8 @@ struct ChannelSession {
     audit: Vec<Value>,
     request: Option<Value>,
     result: Option<LibraryResult>,
+    /// Last terminal outcome of a selection ticket. Scalars only: never data.
+    terminal: Option<TerminalReceipt>,
     jobs: JobsState,
     failures: u32,
     dirty: bool,
@@ -335,7 +496,17 @@ struct ChannelSession {
 
 struct LibraryResult {
     id: String,
+    /// Wire `method` of the request this result satisfied.
+    method: String,
     rows: Vec<Value>,
+    expires: u64,
+}
+
+/// A selection ticket that ended without (or after) delivering data.
+struct TerminalReceipt {
+    id: String,
+    /// `declined`, `expired` or `consumed`.
+    outcome: &'static str,
     expires: u64,
 }
 
@@ -352,13 +523,32 @@ impl ChannelSession {
             self.close();
             return;
         }
+        self.clear_expired(now);
+    }
+
+    /// Drop the pending request, result and receipt that outlived their TTL.
+    /// A selection request leaves a scalar-only terminal receipt so the client
+    /// can distinguish "nobody answered" from "never asked".
+    fn clear_expired(&mut self, now: u64) {
         if self
             .request
             .as_ref()
             .and_then(|request| request.get("expires").and_then(Value::as_u64))
             .is_some_and(|expires| expires <= now)
         {
-            self.request = None;
+            if let Some(request) = self.request.take() {
+                let selection =
+                    request.get("method").and_then(Value::as_str) == Some(METHOD_CURRENT_SELECTION);
+                if selection {
+                    if let Some(id) = request.get("id").and_then(Value::as_str) {
+                        self.terminal = Some(TerminalReceipt {
+                            id: id.to_string(),
+                            outcome: "expired",
+                            expires: now.saturating_add(TERMINAL_RECEIPT_TTL),
+                        });
+                    }
+                }
+            }
             self.dirty = true;
         }
         if self
@@ -367,6 +557,13 @@ impl ChannelSession {
             .is_some_and(|result| result.expires <= now)
         {
             self.result = None;
+        }
+        if self
+            .terminal
+            .as_ref()
+            .is_some_and(|receipt| receipt.expires <= now)
+        {
+            self.terminal = None;
         }
     }
 
@@ -379,22 +576,7 @@ impl ChannelSession {
             self.close();
             return;
         }
-        if self
-            .request
-            .as_ref()
-            .and_then(|request| request.get("expires").and_then(Value::as_u64))
-            .is_some_and(|expires| expires <= now)
-        {
-            self.request = None;
-            self.dirty = true;
-        }
-        if self
-            .result
-            .as_ref()
-            .is_some_and(|result| result.expires <= now)
-        {
-            self.result = None;
-        }
+        self.clear_expired(now);
         match self.read_response_value() {
             Ok(value) => {
                 self.failures = 0;
@@ -513,7 +695,19 @@ impl ChannelSession {
             }
             "decline" if !first_connection => {
                 if self.request_id_matches(body.get("id")) {
-                    self.request = None;
+                    if let Some(request) = self.request.take() {
+                        let selection = request.get("method").and_then(Value::as_str)
+                            == Some(METHOD_CURRENT_SELECTION);
+                        if selection {
+                            if let Some(id) = request.get("id").and_then(Value::as_str) {
+                                self.terminal = Some(TerminalReceipt {
+                                    id: id.to_string(),
+                                    outcome: "declined",
+                                    expires: now.saturating_add(TERMINAL_RECEIPT_TTL),
+                                });
+                            }
+                        }
+                    }
                     self.dirty = true;
                 }
             }
@@ -525,15 +719,29 @@ impl ChannelSession {
                         .and_then(|request| request.get("id").and_then(Value::as_str))
                         .unwrap_or_default()
                         .to_string();
+                    let method = self
+                        .request
+                        .as_ref()
+                        .and_then(|request| request.get("method").and_then(Value::as_str))
+                        .unwrap_or_default()
+                        .to_string();
                     let request_expires = self
                         .request
                         .as_ref()
                         .and_then(|request| request.get("expires").and_then(Value::as_u64))
                         .unwrap_or(now);
+                    // A selection result keeps its own one-minute pickup window
+                    // instead of shrinking to the request's remainder.
+                    let expires = if method == METHOD_CURRENT_SELECTION {
+                        now.saturating_add(RESULT_WAIT)
+                    } else {
+                        now.saturating_add(RESULT_WAIT).min(request_expires)
+                    };
                     self.result = Some(LibraryResult {
                         id: request_id,
+                        method,
                         rows,
-                        expires: now.saturating_add(RESULT_WAIT).min(request_expires),
+                        expires,
                     });
                     self.request = None;
                     self.dirty = true;
@@ -917,6 +1125,80 @@ fn public_rows(value: Option<&Value>) -> Option<Vec<Value>> {
     }
     let size = serde_json::to_vec(&output).ok()?.len();
     (size <= 65_536).then_some(output)
+}
+
+/// Paths a successful selection share touched, in the shape `Server::record_tool`
+/// already collects. Only `shared` results carry this, so a declined, expired or
+/// consumed ticket never writes a path into the desktop audit list.
+fn selection_audit_items(selection: &Value) -> Vec<Value> {
+    let path_of = |value: &Value| {
+        value
+            .get("path")
+            .and_then(Value::as_str)
+            .map(str::to_string)
+    };
+    let theory = selection.get("theoryRanges").and_then(Value::as_array);
+    let code = selection.get("codeRanges").and_then(Value::as_array);
+    let mut rows: Vec<(Option<String>, Option<String>)> = Vec::new();
+    let mut paired_theory = HashSet::new();
+    let mut paired_code = HashSet::new();
+    for pairing in selection
+        .get("pairings")
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+        .unwrap_or_default()
+    {
+        let theory_index = pairing
+            .get("theoryIndex")
+            .and_then(Value::as_u64)
+            .map(|index| index as usize);
+        let code_index = pairing
+            .get("codeIndex")
+            .and_then(Value::as_u64)
+            .map(|index| index as usize);
+        let document = theory_index
+            .and_then(|index| theory.and_then(|rows| rows.get(index)))
+            .and_then(path_of);
+        let path = code_index
+            .and_then(|index| code.and_then(|rows| rows.get(index)))
+            .and_then(path_of);
+        paired_theory.extend(theory_index);
+        paired_code.extend(code_index);
+        rows.push((path, document));
+    }
+    for (index, item) in theory
+        .map(Vec::as_slice)
+        .unwrap_or_default()
+        .iter()
+        .enumerate()
+    {
+        if !paired_theory.contains(&index) {
+            rows.push((None, path_of(item)));
+        }
+    }
+    for (index, item) in code
+        .map(Vec::as_slice)
+        .unwrap_or_default()
+        .iter()
+        .enumerate()
+    {
+        if !paired_code.contains(&index) {
+            rows.push((path_of(item), None));
+        }
+    }
+    rows.into_iter()
+        .filter(|(path, document)| path.is_some() || document.is_some())
+        .map(|(path, document)| {
+            let mut object = serde_json::Map::new();
+            if let Some(path) = path {
+                object.insert("path".into(), json!(path));
+            }
+            if let Some(document) = document {
+                object.insert("document".into(), json!(document));
+            }
+            Value::Object(object)
+        })
+        .collect()
 }
 
 pub(crate) fn safely_relative_path(path: &str) -> bool {

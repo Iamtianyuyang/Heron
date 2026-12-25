@@ -7,6 +7,7 @@ pub mod parameters;
 pub mod paths;
 pub mod project;
 pub mod protocol;
+pub mod selection;
 
 pub mod yaml_guard;
 
@@ -32,6 +33,13 @@ pub use project::{parse_project_manifest, ProjectManifest, PROJECT_DIRS, PROJECT
 pub use protocol::{
     validate_event_sequence, ArtifactRef, EventLine, EventType, ResultManifest, RunConfig,
     PROTOCOL_SCHEMA_VERSION,
+};
+pub use selection::{
+    code_anchor_label, encode_selection_material, link_pair_label, snapshot_title,
+    theory_item_label, CodeAnchorView, CodeOrigin, CodeRangeItem, CurrentSelectionSnapshot,
+    FrameLinkItem, LinkItem, LinkOrigin, QuoteView, SelectionCodeRef, SelectionPairing,
+    SelectionPaperRef, TheoryAnchorView, TheoryOrigin, TheoryRangeItem, MAX_SELECTION_TEXT,
+    SELECTION_FORMAT,
 };
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
