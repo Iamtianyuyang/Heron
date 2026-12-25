@@ -18,12 +18,15 @@ fn placement(menu: &Menu, viewport: Bounds<Pixels>) -> (Bounds<Pixels>, bool) {
         .items
         .windows(2)
         .any(|pair| !pair[0].dangerous() && pair[1].dangerous());
+    let has_colors = menu.target == Target::FrameWire;
+    let colors_height = px(18.) + spacing;
+    let colors_width = px(18. * 9. + 6. * 8.);
     let children = menu.items.len() + usize::from(separator);
     let total = menu.items.iter().copied().map(button_width).sum::<Pixels>()
         + if separator { px(1.) } else { px(0.) }
         + spacing * children.saturating_sub(1) as f32
         + padding;
-    let vertical = menu.context || total > viewport.size.width;
+    let vertical = menu.context || total > viewport.size.width || has_colors;
     let widest = menu
         .items
         .iter()
@@ -32,11 +35,15 @@ fn placement(menu: &Menu, viewport: Bounds<Pixels>) -> (Bounds<Pixels>, bool) {
         .max()
         .unwrap_or_default();
     let width = if vertical {
-        px(32. * GRID).max(widest + padding)
+        px(32. * GRID).max(widest + padding).max(if has_colors {
+            colors_width + padding
+        } else {
+            px(0.)
+        })
     } else {
         total
     };
-    let height = if vertical {
+    let rows_height = if vertical {
         button_height * menu.items.len() as f32
             + if separator { px(1.) } else { px(0.) }
             + spacing * children.saturating_sub(1) as f32
@@ -44,6 +51,7 @@ fn placement(menu: &Menu, viewport: Bounds<Pixels>) -> (Bounds<Pixels>, bool) {
     } else {
         button_height + padding
     };
+    let height = rows_height + if has_colors { colors_height } else { px(0.) };
     let gap = px(if menu.context { GRID } else { 2. * GRID });
     let anchor = if menu.context {
         pointer_frame(menu.position)
@@ -75,6 +83,115 @@ fn placement(menu: &Menu, viewport: Bounds<Pixels>) -> (Bounds<Pixels>, bool) {
         top.min(viewport.bottom() - height).max(viewport.top()),
     );
     (Bounds::new(origin, size(width, height)), vertical)
+}
+
+const FRAME_COLOR_DEFAULT_ID: &str = "desk-frame-color-default";
+
+fn frame_color_id(index: usize) -> String {
+    if index == 0 {
+        FRAME_COLOR_DEFAULT_ID.to_owned()
+    } else {
+        format!("desk-frame-color-{}", index - 1)
+    }
+}
+
+fn frame_color_selector(index: usize) -> String {
+    frame_color_id(index)
+}
+
+impl HeronApp {
+    fn render_frame_wire_colors(&self, menu: &Menu, cx: &mut Context<Self>) -> gpui::Div {
+        let current = menu
+            .stamp
+            .frame_link
+            .as_deref()
+            .and_then(|id| self.frame_link_color(id));
+        let palette = crate::app::PALETTE;
+        let mut row = div()
+            .debug_selector(|| "desk-frame-colors".into())
+            .flex()
+            .flex_row()
+            .flex_none()
+            .items_center()
+            .gap(px(6.));
+        for index in 0..COLOR_CHOICE_COUNT {
+            let tone = if index == 0 {
+                None
+            } else {
+                Some((index - 1) as u8)
+            };
+            let selected = current == tone;
+            let selector = frame_color_selector(index);
+            let label = match tone {
+                None => "线色：默认".to_owned(),
+                Some(t) => format!("线色 {t}"),
+            };
+            let fill = tone
+                .map(|t| palette[t as usize % palette.len()])
+                .unwrap_or(tokens::MUTED);
+            let focus = menu.color_focus(index).cloned();
+            let link_id = menu.stamp.frame_link.clone();
+            let link_id_key = link_id.clone();
+            let mut chip = div()
+                .id(selector.clone())
+                .debug_selector(move || selector.clone())
+                .role(gpui::Role::Button)
+                .aria_label(label)
+                .aria_selected(selected)
+                .w(px(18.))
+                .h(px(18.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded_full()
+                .border_1()
+                .border_color(rgb(if selected { tokens::TEXT } else { fill }))
+                .bg(rgb(fill))
+                .cursor_pointer()
+                .hover(|style| style.bg(rgba(0xEEF4FFFF)))
+                .focus_visible(|style| {
+                    style.shadow(vec![gpui::BoxShadow::new(
+                        px(0.),
+                        px(0.),
+                        rgb(tokens::ACCENT).into(),
+                    )
+                    .spread_radius(px(2.))
+                    .inset()])
+                })
+                .on_click(cx.listener(move |app, _, _, cx| {
+                    cx.stop_propagation();
+                    if let Some(id) = link_id.as_deref() {
+                        app.set_frame_link_color(id, tone, cx);
+                    }
+                }))
+                .on_key_down(
+                    cx.listener(move |app, event: &gpui::KeyDownEvent, window, cx| {
+                        let key = event.keystroke.key.as_str();
+                        if matches!(key, "enter" | "space") {
+                            if let Some(id) = link_id_key.as_deref() {
+                                app.set_frame_link_color(id, tone, cx);
+                            }
+                            cx.stop_propagation();
+                            window.prevent_default();
+                        }
+                    }),
+                );
+            if let Some(focus) = focus {
+                chip = chip.focusable().tab_stop(true).track_focus(&focus);
+            }
+            if tone.is_none() {
+                chip = chip.child(
+                    div()
+                        .w(px(8.))
+                        .h(px(1.5))
+                        .bg(gpui::rgb(0xFFFFFF))
+                        .into_any_element(),
+                );
+            }
+            row = row.child(chip);
+        }
+        row
+    }
 }
 
 pub(super) fn highlighted(
@@ -156,6 +273,11 @@ impl HeronApp {
             .region
             .as_ref()
             .and_then(|id| self.desk.paper_exits.get(id).copied());
+        let mut body = div()
+            .flex()
+            .when(vertical, |row| row.flex_col())
+            .gap(px(GRID * 0.5))
+            .w_full();
         for (index, &item) in menu.items.iter().enumerate() {
             if index > 0 && item.dangerous() && !menu.items[index - 1].dangerous() {
                 let divider = if vertical {
@@ -164,7 +286,7 @@ impl HeronApp {
                     div().flex_none().w(px(1.)).h(px(4. * GRID))
                 };
                 let divider = divider.debug_selector(|| "desk-inline-actions-separator".into());
-                panel = panel.child(divider.bg(rgba(tokens::BORDER_RGBA)).rounded(px(1.)));
+                body = body.child(divider.bg(rgba(tokens::BORDER_RGBA)).rounded(px(1.)));
             }
             let target = menu.clone();
             let (label, selector) = item.control();
@@ -205,6 +327,10 @@ impl HeronApp {
                 .when(item.dangerous(), |row| row.text_color(rgb(tokens::DANGER))),
             );
         }
+        if menu.target == Target::FrameWire {
+            panel = panel.child(self.render_frame_wire_colors(&menu, cx));
+        }
+        panel = panel.child(body);
         Some(panel.into_any_element())
     }
 }

@@ -1386,6 +1386,10 @@ fn sanitize_frame_links(file: &mut LinksFile, warnings: &mut Vec<String>) {
             .color
             .is_some_and(|color| color > MAX_REGION_TONE)
         {
+            warnings.push(format!(
+                "theory/links.yaml：框间关联 `{}` 的颜色档超出 0–7，已回退为默认色。",
+                frame_link.id
+            ));
             frame_link.color = None;
         }
         let mut cleared = false;
@@ -2417,5 +2421,34 @@ links:
         assert!(anchor(2, 3, Some(3), Some(6)).overlaps(&anchor(3, 4, Some(5), None)));
         assert!(!anchor(2, 3, Some(3), Some(4)).overlaps(&anchor(3, 4, Some(4), None)));
         assert!(anchor(2, 2, Some(3), Some(1)).overlaps(&left));
+    }
+
+    #[test]
+    fn out_of_range_frame_link_color_falls_back_with_warning_on_lenient_load() {
+        let mut file = parse_links(YAML).unwrap();
+        let mut second = file.regions[0].clone();
+        second.id = "reg_two".to_string();
+        let (from_id, to_id) = (file.regions[0].id.clone(), second.id.clone());
+        file.regions.push(second);
+        file.frame_links.push(FrameLink {
+            id: "flk_tone".to_string(),
+            from_region_id: from_id,
+            to_region_id: to_id,
+            from_port: None,
+            to_port: None,
+            color: Some(9),
+            created_at: String::new(),
+            updated_at: String::new(),
+        });
+        file.schema = file.canonical_schema();
+        let text = serde_norway::to_string(&file).unwrap();
+        assert!(parse_links(&text).is_err(), "严格解析必须拒绝越界 color");
+        let (loaded, warnings, _) = parse_links_lenient(&text).unwrap();
+        assert_eq!(loaded.frame_links.len(), 1);
+        assert_eq!(loaded.frame_links[0].color, None, "宽松回退应为默认色");
+        assert!(
+            warnings.iter().any(|w| w.contains("颜色档超出")),
+            "{warnings:?}"
+        );
     }
 }

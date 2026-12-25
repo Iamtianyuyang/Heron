@@ -26,6 +26,7 @@ fn scene(rows: &[(f32, f32)], selected: Option<usize>) -> Overlay {
             code: index * 2 + 1,
             active,
             stroke: Full,
+            color: 0x2563EB,
         });
     }
     overlay
