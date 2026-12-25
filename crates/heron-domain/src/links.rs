@@ -1,12 +1,17 @@
+use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 
 use crate::paths::is_safe_relative;
 
+mod parameters;
+
 /// Keep plain quote-based registries compatible with the v3 reader.
 pub const LINKS_SCHEMA: u32 = 3;
 pub const DRAWING_SCHEMA: u32 = 4;
+pub const CUSTOM_PORTS_SCHEMA: u32 = 5;
+pub const FRAME_LINKS_SCHEMA: u32 = 6;
 pub const LINKS_SCHEMA_V1: u32 = 1;
 const LINKS_SCHEMA_V2: u32 = 2;
 pub const LINKS_PATH: &str = "theory/links.yaml";
@@ -18,6 +23,8 @@ const MAX_LABEL: usize = 200;
 const MAX_SUMMARY: usize = 2000;
 const MAX_ID: usize = 128;
 const MAX_REGION_TONE: u8 = 7;
+pub const MAX_FRAME_PORTS_PER_OWNER: usize = 32;
+pub const MAX_FRAME_PORTS: usize = 4096;
 
 #[derive(Debug, Clone, Serialize, Deserialize, specta::Type, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -33,6 +40,12 @@ pub struct LinksFile {
     pub links: Vec<Link>,
     #[serde(default)]
     pub evidence: Vec<Evidence>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub frame_ports: Vec<FramePortSet>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub port_bindings: Vec<PortBinding>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub frame_links: Vec<FrameLink>,
 }
 
 impl Default for LinksFile {
@@ -43,7 +56,136 @@ impl Default for LinksFile {
             code_blocks: Vec::new(),
             links: Vec::new(),
             evidence: Vec::new(),
+            frame_ports: Vec::new(),
+            port_bindings: Vec::new(),
+            frame_links: Vec::new(),
         }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct FrameLink {
+    pub id: String,
+    pub from_region_id: String,
+    pub to_region_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from_port: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to_port: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<u8>,
+    #[serde(default)]
+    pub created_at: String,
+    #[serde(default)]
+    pub updated_at: String,
+}
+
+#[derive(
+    Debug, Clone, Copy, Serialize, Deserialize, specta::Type, PartialEq, Eq, PartialOrd, Ord, Hash,
+)]
+#[serde(rename_all = "lowercase")]
+pub enum FrameSide {
+    Top,
+    Right,
+    Bottom,
+    Left,
+}
+
+#[derive(
+    Debug, Clone, Serialize, Deserialize, specta::Type, PartialEq, Eq, PartialOrd, Ord, Hash,
+)]
+#[serde(deny_unknown_fields)]
+pub struct FramePort {
+    pub id: String,
+    pub side: FrameSide,
+    pub offset_milli: u16,
+}
+
+#[derive(
+    Debug, Clone, Serialize, Deserialize, specta::Type, PartialEq, Eq, PartialOrd, Ord, Hash,
+)]
+#[serde(tag = "kind", rename_all = "lowercase", deny_unknown_fields)]
+pub enum FrameOwner {
+    Region {
+        id: String,
+    },
+    Code {
+        path: String,
+        start: u32,
+        end: u32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        start_column: Option<u32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        end_column: Option<u32>,
+        hash: String,
+    },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct FramePortSet {
+    pub owner: FrameOwner,
+    pub ports: Vec<FramePort>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct PortBinding {
+    pub link_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub paper_port: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code_port: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FrameEndpoint {
+    Region(String),
+    Code(String),
+}
+
+impl FrameOwner {
+    pub fn region(id: impl Into<String>) -> Self {
+        Self::Region { id: id.into() }
+    }
+
+    pub fn code(code: &CodeAnchor) -> Self {
+        Self::Code {
+            path: code.path.clone(),
+            start: code.start,
+            end: code.end,
+            start_column: code.start_column,
+            end_column: code.end_column,
+            hash: code.hash.clone(),
+        }
+    }
+
+    pub fn matches_code(&self, code: &CodeAnchor) -> bool {
+        match self {
+            Self::Region { .. } => false,
+            Self::Code {
+                path,
+                start,
+                end,
+                start_column,
+                end_column,
+                hash,
+            } => {
+                path == &code.path
+                    && start == &code.start
+                    && end == &code.end
+                    && start_column == &code.start_column
+                    && end_column == &code.end_column
+                    && hash == &code.hash
+            }
+        }
+    }
+}
+
+impl From<&CodeAnchor> for FrameOwner {
+    fn from(code: &CodeAnchor) -> Self {
+        Self::code(code)
     }
 }
 
@@ -93,6 +235,18 @@ pub struct PageArea {
     pub right: u32,
     pub bottom: u32,
     pub digest: String,
+}
+
+impl PageArea {
+    pub fn strictly_contains(&self, inner: &Self) -> bool {
+        self.page == inner.page
+            && self.digest == inner.digest
+            && self.left <= inner.left
+            && self.top <= inner.top
+            && self.right >= inner.right
+            && self.bottom >= inner.bottom
+            && self != inner
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, specta::Type, PartialEq, Eq)]
@@ -178,7 +332,7 @@ pub struct CodeAnchor {
     /// 1-based inclusive column of the first selected character. Absent on anchors written before columns were stored.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub start_column: Option<u32>,
-    /// 1-based column where the selection ends on the last line; 1 means it stopped at that line's start.
+    /// Exclusive UTF-16 column. A value of 1 includes the remainder of the last stored line.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub end_column: Option<u32>,
     #[serde(default)]
@@ -245,7 +399,14 @@ impl Role {
 
 impl LinksFile {
     pub fn canonical_schema(&self) -> u32 {
-        if self.schema == DRAWING_SCHEMA
+        if self.schema == FRAME_LINKS_SCHEMA || !self.frame_links.is_empty() {
+            FRAME_LINKS_SCHEMA
+        } else if self.schema == CUSTOM_PORTS_SCHEMA
+            || !self.frame_ports.is_empty()
+            || !self.port_bindings.is_empty()
+        {
+            CUSTOM_PORTS_SCHEMA
+        } else if self.schema == DRAWING_SCHEMA
             || !self.code_blocks.is_empty()
             || self.regions.iter().any(|r| r.theory.area.is_some())
         {
@@ -256,50 +417,102 @@ impl LinksFile {
     }
 
     pub fn sort(&mut self) {
-        self.code_blocks.sort_by(|a, b| {
-            (&a.code.path, a.code.start, &a.id).cmp(&(&b.code.path, b.code.start, &b.id))
-        });
-        self.regions.sort_by(|left, right| {
-            left.theory
-                .path
-                .cmp(&right.theory.path)
-                .then_with(|| left.theory.heading.cmp(&right.theory.heading))
-                .then_with(|| left.theory.start.text.cmp(&right.theory.start.text))
-                .then_with(|| left.id.cmp(&right.id))
-        });
-        self.evidence.sort_by(|left, right| {
-            left.path
-                .cmp(&right.path)
-                .then_with(|| left.id.cmp(&right.id))
-        });
-        self.links.sort_by(|left, right| {
-            left.theory
-                .path
-                .cmp(&right.theory.path)
-                .then_with(|| left.theory.heading.cmp(&right.theory.heading))
-                .then_with(|| left.code.path.cmp(&right.code.path))
-                .then_with(|| left.code.start.cmp(&right.code.start))
-                .then_with(|| left.id.cmp(&right.id))
-        });
+        self.code_blocks.sort_by(compare_code_blocks);
+        self.regions.sort_by(compare_regions);
+        self.evidence.sort_by(compare_evidence);
+        self.links.sort_by(compare_links);
+        for set in &mut self.frame_ports {
+            set.ports.sort();
+        }
+        self.frame_ports.sort_by(compare_frame_ports);
+        self.port_bindings.sort_by(compare_port_bindings);
+        self.frame_links.sort_by(compare_frame_links);
+    }
+
+    pub fn frame_owner(&self, endpoint: &FrameEndpoint) -> Option<FrameOwner> {
+        match endpoint {
+            FrameEndpoint::Region(id) => self
+                .regions
+                .iter()
+                .find(|region| &region.id == id)
+                .map(|region| FrameOwner::region(&region.id)),
+            FrameEndpoint::Code(id) => self
+                .code_blocks
+                .iter()
+                .find(|block| &block.id == id)
+                .map(|block| FrameOwner::code(&block.code))
+                .or_else(|| {
+                    self.links
+                        .iter()
+                        .find(|link| &link.id == id && !link.muted)
+                        .map(|link| FrameOwner::code(&link.code))
+                }),
+        }
+    }
+
+    pub fn frame_ports_for_owner(&self, owner: &FrameOwner) -> &[FramePort] {
+        self.frame_ports
+            .iter()
+            .find(|set| &set.owner == owner)
+            .map_or(&[], |set| set.ports.as_slice())
+    }
+
+    pub fn frame_ports_for_endpoint(&self, endpoint: &FrameEndpoint) -> Option<&[FramePort]> {
+        let owner = self.frame_owner(endpoint)?;
+        Some(self.frame_ports_for_owner(&owner))
+    }
+
+    pub fn frame_port(&self, owner: &FrameOwner, port_id: &str) -> Option<&FramePort> {
+        self.frame_ports_for_owner(owner)
+            .iter()
+            .find(|port| port.id == port_id)
+    }
+
+    pub fn port_binding(&self, link_id: &str) -> Option<&PortBinding> {
+        self.port_bindings
+            .iter()
+            .find(|binding| binding.link_id == link_id)
     }
 
     pub fn validate(&self) -> Result<(), String> {
         if !matches!(
             self.schema,
-            LINKS_SCHEMA_V1 | LINKS_SCHEMA_V2 | LINKS_SCHEMA | DRAWING_SCHEMA
+            LINKS_SCHEMA_V1
+                | LINKS_SCHEMA_V2
+                | LINKS_SCHEMA
+                | DRAWING_SCHEMA
+                | CUSTOM_PORTS_SCHEMA
+                | FRAME_LINKS_SCHEMA
         ) {
             return Err(format!(
-                "unsupported theory/links.yaml schema {}, expected 1 through {DRAWING_SCHEMA}",
+                "unsupported theory/links.yaml schema {}, expected 1 through {FRAME_LINKS_SCHEMA}",
+                self.schema,
+            ));
+        }
+        if self.schema < FRAME_LINKS_SCHEMA && !self.frame_links.is_empty() {
+            return Err(format!(
+                "schema {} cannot carry frame links",
                 self.schema
             ));
         }
         if self.schema == LINKS_SCHEMA_V1 && !self.evidence.is_empty() {
             return Err("schema 1 cannot carry evidence entries".to_string());
         }
+        if self.schema < CUSTOM_PORTS_SCHEMA
+            && (!self.frame_ports.is_empty() || !self.port_bindings.is_empty())
+        {
+            return Err(format!(
+                "schema {} cannot carry custom frame ports or port bindings",
+                self.schema
+            ));
+        }
         if self.regions.len() > 10_000
             || self.links.len() > 100_000
             || self.evidence.len() > 10_000
             || self.code_blocks.len() > 10_000
+            || self.frame_ports.len() > MAX_FRAME_PORTS
+            || self.port_bindings.len() > 100_000
+            || self.frame_links.len() > 100_000
         {
             return Err("theory/links.yaml is too large".to_string());
         }
@@ -415,7 +628,248 @@ impl LinksFile {
                 }
             }
         }
+        let mut frame_link_ids = HashSet::new();
+        let mut frame_link_pairs = HashSet::new();
+        for frame_link in &self.frame_links {
+            if !valid_id(&frame_link.id) {
+                return Err(format!(
+                    "theory/links.yaml：框间关联 `{}` 的 id 无效",
+                    frame_link.id
+                ));
+            }
+            if !frame_link_ids.insert(frame_link.id.as_str()) {
+                return Err(format!("duplicate frame link id `{}`", frame_link.id));
+            }
+            if !region_ids.contains(frame_link.from_region_id.as_str())
+                || !region_ids.contains(frame_link.to_region_id.as_str())
+            {
+                return Err(format!(
+                    "frame link `{}` references a missing region",
+                    frame_link.id
+                ));
+            }
+            if frame_link.from_region_id == frame_link.to_region_id {
+                return Err(format!(
+                    "frame link `{}` connects a frame to itself",
+                    frame_link.id
+                ));
+            }
+            if !frame_link_pairs.insert(frame_link_pair(frame_link)) {
+                return Err(format!("duplicate frame link `{}`", frame_link.id));
+            }
+            if frame_link.color.is_some_and(|color| color > MAX_REGION_TONE) {
+                return Err(format!(
+                    "frame link `{}` color is out of range",
+                    frame_link.id
+                ));
+            }
+        }
+        self.validate_custom_ports(&link_ids)?;
         Ok(())
+    }
+
+    fn validate_custom_ports(&self, link_ids: &HashSet<&str>) -> Result<(), String> {
+        let mut seen_port_ids: HashMap<&str, &FrameOwner> = HashMap::new();
+        let mut total_ports = 0usize;
+        let mut seen_owners = HashSet::new();
+        for set in &self.frame_ports {
+            if !seen_owners.insert(&set.owner) {
+                return Err("duplicate custom frame port owner".to_string());
+            }
+            if set.ports.is_empty() {
+                return Err("custom frame port set cannot be empty".to_string());
+            }
+            if set.ports.len() > MAX_FRAME_PORTS_PER_OWNER {
+                return Err(format!(
+                    "custom frame has more than {MAX_FRAME_PORTS_PER_OWNER} ports"
+                ));
+            }
+            let owner_exists = match &set.owner {
+                FrameOwner::Region { id } => self.regions.iter().any(|region| &region.id == id),
+                FrameOwner::Code { .. } => self
+                    .code_blocks
+                    .iter()
+                    .map(|block| &block.code)
+                    .chain(self.links.iter().map(|link| &link.code))
+                    .any(|code| set.owner.matches_code(code)),
+            };
+            if !owner_exists {
+                return Err("custom frame port owner does not exist".to_string());
+            }
+            let mut positions = HashSet::new();
+            for port in &set.ports {
+                if !valid_id(&port.id) {
+                    return Err(format!("invalid custom frame port id `{}`", port.id));
+                }
+                if port.offset_milli > 1000 {
+                    return Err(format!(
+                        "custom frame port `{}` offset must be between 0 and 1000",
+                        port.id
+                    ));
+                }
+                if !positions.insert((port.side, port.offset_milli)) {
+                    return Err(format!(
+                        "duplicate custom frame port position on `{}`",
+                        port.id
+                    ));
+                }
+                if seen_port_ids.insert(&port.id, &set.owner).is_some() {
+                    return Err(format!("duplicate custom frame port id `{}`", port.id));
+                }
+                total_ports += 1;
+                if total_ports > MAX_FRAME_PORTS {
+                    return Err(format!(
+                        "custom frame ports exceed the total limit of {MAX_FRAME_PORTS}"
+                    ));
+                }
+            }
+        }
+        for frame_link in &self.frame_links {
+            for (port_id, region_id, label) in [
+                (&frame_link.from_port, &frame_link.from_region_id, "from"),
+                (&frame_link.to_port, &frame_link.to_region_id, "to"),
+            ] {
+                let Some(port_id) = port_id else {
+                    continue;
+                };
+                let owner = seen_port_ids
+                    .get(port_id.as_str())
+                    .copied()
+                    .ok_or_else(|| {
+                        format!(
+                            "frame link `{}` {label} port `{port_id}` does not exist",
+                            frame_link.id
+                        )
+                    })?;
+                if !matches!(owner, FrameOwner::Region { id } if id == region_id) {
+                    return Err(format!(
+                        "frame link `{}` {label} port `{port_id}` belongs to another frame",
+                        frame_link.id
+                    ));
+                }
+            }
+        }
+        if self.port_bindings.is_empty() {
+            return Ok(());
+        }
+
+        let mut seen_links = HashSet::new();
+        for binding in &self.port_bindings {
+            if !seen_links.insert(binding.link_id.as_str()) {
+                return Err(format!(
+                    "duplicate port binding for link `{}`",
+                    binding.link_id
+                ));
+            }
+            if !link_ids.contains(binding.link_id.as_str()) {
+                return Err(format!(
+                    "port binding references missing link `{}`",
+                    binding.link_id
+                ));
+            }
+            let link = self
+                .links
+                .iter()
+                .find(|link| link.id == binding.link_id)
+                .ok_or_else(|| "validated link disappeared".to_string())?;
+            if binding.paper_port.is_none() && binding.code_port.is_none() {
+                return Err(format!(
+                    "port binding for link `{}` has no selected port",
+                    binding.link_id
+                ));
+            }
+            if let Some(port_id) = &binding.paper_port {
+                let owner = seen_port_ids
+                    .get(port_id.as_str())
+                    .copied()
+                    .ok_or_else(|| format!("port binding references missing port `{port_id}`"))?;
+                let matches_region = matches!(
+                    owner,
+                    FrameOwner::Region { id } if link.region_id.as_deref() == Some(id.as_str())
+                );
+                if !matches_region {
+                    return Err(format!(
+                        "link `{}` paper port `{port_id}` belongs to another frame",
+                        link.id
+                    ));
+                }
+            }
+            if let Some(port_id) = &binding.code_port {
+                let owner = seen_port_ids
+                    .get(port_id.as_str())
+                    .copied()
+                    .ok_or_else(|| format!("port binding references missing port `{port_id}`"))?;
+                if !owner.matches_code(&link.code) {
+                    return Err(format!(
+                        "link `{}` code port `{port_id}` belongs to another frame",
+                        link.id
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+pub fn compare_code_blocks(left: &CodeBlock, right: &CodeBlock) -> Ordering {
+    (&left.code.path, left.code.start, &left.id).cmp(&(
+        &right.code.path,
+        right.code.start,
+        &right.id,
+    ))
+}
+
+pub fn compare_regions(left: &Region, right: &Region) -> Ordering {
+    left.theory
+        .path
+        .cmp(&right.theory.path)
+        .then_with(|| left.theory.heading.cmp(&right.theory.heading))
+        .then_with(|| left.theory.start.text.cmp(&right.theory.start.text))
+        .then_with(|| left.id.cmp(&right.id))
+}
+
+pub fn compare_evidence(left: &Evidence, right: &Evidence) -> Ordering {
+    left.path
+        .cmp(&right.path)
+        .then_with(|| left.id.cmp(&right.id))
+}
+
+pub fn compare_links(left: &Link, right: &Link) -> Ordering {
+    left.theory
+        .path
+        .cmp(&right.theory.path)
+        .then_with(|| left.theory.heading.cmp(&right.theory.heading))
+        .then_with(|| left.code.path.cmp(&right.code.path))
+        .then_with(|| left.code.start.cmp(&right.code.start))
+        .then_with(|| left.id.cmp(&right.id))
+}
+
+pub fn compare_frame_ports(left: &FramePortSet, right: &FramePortSet) -> Ordering {
+    left.owner.cmp(&right.owner)
+}
+
+pub fn compare_port_bindings(left: &PortBinding, right: &PortBinding) -> Ordering {
+    left.link_id.cmp(&right.link_id)
+}
+
+pub fn compare_frame_links(left: &FrameLink, right: &FrameLink) -> Ordering {
+    left.from_region_id
+        .cmp(&right.from_region_id)
+        .then_with(|| left.to_region_id.cmp(&right.to_region_id))
+        .then_with(|| left.id.cmp(&right.id))
+}
+
+fn frame_link_pair(frame_link: &FrameLink) -> (String, String) {
+    if frame_link.from_region_id <= frame_link.to_region_id {
+        (
+            frame_link.from_region_id.clone(),
+            frame_link.to_region_id.clone(),
+        )
+    } else {
+        (
+            frame_link.to_region_id.clone(),
+            frame_link.from_region_id.clone(),
+        )
     }
 }
 
@@ -447,6 +901,12 @@ pub fn parse_links_lenient(text: &str) -> Result<(LinksFile, Vec<String>, usize)
         links: Vec<serde_norway::Value>,
         #[serde(default)]
         evidence: Vec<serde_norway::Value>,
+        #[serde(default)]
+        frame_ports: Vec<serde_norway::Value>,
+        #[serde(default)]
+        port_bindings: Vec<serde_norway::Value>,
+        #[serde(default)]
+        frame_links: Vec<serde_norway::Value>,
     }
 
     fn read_records<T: serde::de::DeserializeOwned>(
@@ -474,22 +934,36 @@ pub fn parse_links_lenient(text: &str) -> Result<(LinksFile, Vec<String>, usize)
     let record_count = records.regions.len()
         + records.links.len()
         + records.evidence.len()
-        + records.code_blocks.len();
+        + records.code_blocks.len()
+        + records.frame_ports.len()
+        + records.port_bindings.len()
+        + records.frame_links.len();
     let mut warnings = Vec::new();
+    let frame_ports = read_records(records.frame_ports, "frame_ports", &mut warnings);
+    let port_bindings = read_records(records.port_bindings, "port_bindings", &mut warnings);
+    let frame_links = read_records(records.frame_links, "frame_links", &mut warnings);
     let mut file = LinksFile {
         schema: records.schema,
         regions: read_records(records.regions, "regions", &mut warnings),
         code_blocks: read_records(records.code_blocks, "code_blocks", &mut warnings),
         links: read_records(records.links, "links", &mut warnings),
         evidence: read_records(records.evidence, "evidence", &mut warnings),
+        frame_ports: Vec::new(),
+        port_bindings: Vec::new(),
+        frame_links: Vec::new(),
     };
     if !matches!(
         file.schema,
-        LINKS_SCHEMA_V1 | LINKS_SCHEMA_V2 | LINKS_SCHEMA | DRAWING_SCHEMA
+        LINKS_SCHEMA_V1
+            | LINKS_SCHEMA_V2
+            | LINKS_SCHEMA
+            | DRAWING_SCHEMA
+            | CUSTOM_PORTS_SCHEMA
+            | FRAME_LINKS_SCHEMA
     ) {
         return Err(format!(
-            "theory/links.yaml 的 schema {} 不受支持，应为 1 至 {DRAWING_SCHEMA}",
-            file.schema
+            "theory/links.yaml 的 schema {} 不受支持，应为 1 至 {FRAME_LINKS_SCHEMA}",
+            file.schema,
         ));
     }
 
@@ -649,6 +1123,25 @@ pub fn parse_links_lenient(text: &str) -> Result<(LinksFile, Vec<String>, usize)
     file.regions = regions;
     file.links = links;
     file.evidence = evidence;
+    if file.schema < CUSTOM_PORTS_SCHEMA && (!frame_ports.is_empty() || !port_bindings.is_empty()) {
+        warnings.push(format!(
+            "theory/links.yaml：schema {} 不支持自定义连线点，相关记录已跳过。",
+            file.schema
+        ));
+    } else {
+        file.frame_ports = frame_ports;
+        file.port_bindings = port_bindings;
+        sanitize_custom_ports(&mut file, &mut warnings);
+    }
+    if file.schema < FRAME_LINKS_SCHEMA && !frame_links.is_empty() {
+        warnings.push(format!(
+            "theory/links.yaml：schema {} 不支持框间关联，相关记录已跳过。",
+            file.schema
+        ));
+    } else {
+        file.frame_links = frame_links;
+        sanitize_frame_links(&mut file, &mut warnings);
+    }
     file.schema = file.canonical_schema();
     file.validate()
         .map_err(|error| format!("theory/links.yaml 结构无效：{error}"))?;
@@ -656,7 +1149,10 @@ pub fn parse_links_lenient(text: &str) -> Result<(LinksFile, Vec<String>, usize)
         - file.regions.len()
         - file.links.len()
         - file.evidence.len()
-        - file.code_blocks.len();
+        - file.code_blocks.len()
+        - file.frame_ports.len()
+        - file.port_bindings.len()
+        - file.frame_links.len();
     Ok((file, warnings, skipped))
 }
 
@@ -689,8 +1185,234 @@ fn invalid_region_parents(regions: &[Region]) -> HashMap<String, &'static str> {
         .collect()
 }
 
+fn sanitize_custom_ports(file: &mut LinksFile, warnings: &mut Vec<String>) {
+    if file.frame_ports.is_empty() && file.port_bindings.is_empty() {
+        return;
+    }
+    let region_ids: HashSet<String> = file.regions.iter().map(|r| r.id.clone()).collect();
+    let code_anchors: Vec<CodeAnchor> = file
+        .code_blocks
+        .iter()
+        .map(|block| &block.code)
+        .chain(file.links.iter().map(|link| &link.code))
+        .cloned()
+        .collect();
+    let links: HashMap<String, (Option<String>, CodeAnchor)> = file
+        .links
+        .iter()
+        .map(|link| (link.id.clone(), (link.region_id.clone(), link.code.clone())))
+        .collect();
+
+    let raw_sets = std::mem::take(&mut file.frame_ports);
+    let mut kept_sets = Vec::new();
+    let mut seen_owners = HashSet::new();
+    let mut port_owners: HashMap<String, FrameOwner> = HashMap::new();
+    let mut total_ports = 0usize;
+    for raw in raw_sets {
+        let owner = raw.owner;
+        let owner_exists = match &owner {
+            FrameOwner::Region { id } => region_ids.contains(id),
+            FrameOwner::Code { .. } => code_anchors.iter().any(|code| owner.matches_code(code)),
+        };
+        if !owner_exists {
+            warnings
+                .push("theory/links.yaml：自定义连线点的框或代码身份不存在，已跳过。".to_string());
+            continue;
+        }
+        if !seen_owners.insert(owner.clone()) {
+            warnings.push(
+                "theory/links.yaml：同一框存在重复的自定义连线点集合，后一条已跳过。".to_string(),
+            );
+            continue;
+        }
+        let mut positions = HashSet::new();
+        let mut ports = Vec::new();
+        let mut dropped_ports = 0usize;
+        for port in raw.ports {
+            if ports.len() >= MAX_FRAME_PORTS_PER_OWNER {
+                dropped_ports += 1;
+                continue;
+            }
+            if !valid_id(&port.id) || port.offset_milli > 1000 {
+                warnings.push(format!(
+                    "theory/links.yaml：自定义连线点 `{}` 的标识或位置无效，已跳过。",
+                    port.id
+                ));
+                continue;
+            }
+            if !positions.insert((port.side, port.offset_milli)) {
+                warnings.push(format!(
+                    "theory/links.yaml：自定义连线点 `{}` 位置重复，已跳过。",
+                    port.id
+                ));
+                continue;
+            }
+            if port_owners.contains_key(&port.id) {
+                warnings.push(format!(
+                    "theory/links.yaml：自定义连线点 `{}` 标识重复，已跳过。",
+                    port.id
+                ));
+                continue;
+            }
+            if total_ports >= MAX_FRAME_PORTS {
+                dropped_ports += 1;
+                continue;
+            }
+            total_ports += 1;
+            port_owners.insert(port.id.clone(), owner.clone());
+            ports.push(port);
+        }
+        if dropped_ports > 0 {
+            warnings.push(format!(
+                "theory/links.yaml：自定义连线点超过数量上限，已跳过 {dropped_ports} 个。"
+            ));
+        }
+        if ports.is_empty() {
+            warnings.push("theory/links.yaml：自定义连线点集合为空，已跳过。".to_string());
+            continue;
+        }
+        kept_sets.push(FramePortSet { owner, ports });
+    }
+    file.frame_ports = kept_sets;
+
+    let raw_bindings = std::mem::take(&mut file.port_bindings);
+    let mut kept_bindings = Vec::new();
+    let mut seen_links = HashSet::new();
+    for binding in raw_bindings {
+        let Some((region_id, code)) = links.get(&binding.link_id) else {
+            warnings.push(format!(
+                "theory/links.yaml：连线点绑定引用的关联 `{}` 不存在，已跳过。",
+                binding.link_id
+            ));
+            continue;
+        };
+        if !seen_links.insert(binding.link_id.clone()) {
+            warnings.push(format!(
+                "theory/links.yaml：关联 `{}` 的连线点绑定重复，后一条已跳过。",
+                binding.link_id
+            ));
+            continue;
+        }
+        let mut kept = binding.clone();
+        if kept.paper_port.as_ref().is_some_and(|port_id| {
+            !port_owners.get(port_id).is_some_and(|owner| {
+                matches!(
+                    owner,
+                    FrameOwner::Region { id } if region_id.as_deref() == Some(id.as_str())
+                )
+            })
+        }) {
+            kept.paper_port = None;
+        }
+        if kept.code_port.as_ref().is_some_and(|port_id| {
+            !port_owners
+                .get(port_id)
+                .is_some_and(|owner| owner.matches_code(code))
+        }) {
+            kept.code_port = None;
+        }
+        if kept.paper_port.is_none() && kept.code_port.is_none() {
+            warnings.push(format!(
+                "theory/links.yaml：关联 `{}` 的连线点绑定为空，已跳过。",
+                kept.link_id
+            ));
+            continue;
+        }
+        if kept.paper_port != binding.paper_port || kept.code_port != binding.code_port {
+            warnings.push(format!(
+                "theory/links.yaml：关联 `{}` 的连线点绑定包含不属于对应框的端点，已清除。",
+                kept.link_id
+            ));
+        }
+        kept_bindings.push(kept);
+    }
+    file.port_bindings = kept_bindings;
+}
+
+fn sanitize_frame_links(file: &mut LinksFile, warnings: &mut Vec<String>) {
+    if file.frame_links.is_empty() {
+        return;
+    }
+    let region_ids: HashSet<String> = file.regions.iter().map(|r| r.id.clone()).collect();
+    let port_owners: HashMap<String, FrameOwner> = file
+        .frame_ports
+        .iter()
+        .flat_map(|set| {
+            set.ports
+                .iter()
+                .map(move |port| (port.id.clone(), set.owner.clone()))
+        })
+        .collect();
+    let raw = std::mem::take(&mut file.frame_links);
+    if raw.len() > 100_000 {
+        warnings.push("theory/links.yaml：框间关联数量超过 100000，多余的记录已跳过。".to_string());
+    }
+    let mut kept = Vec::new();
+    let mut seen_ids = HashSet::new();
+    let mut seen_pairs = HashSet::new();
+    for mut frame_link in raw.into_iter().take(100_000) {
+        if !valid_id(&frame_link.id) {
+            warnings.push(format!(
+                "theory/links.yaml：框间关联 `{}` 的 id 无效，已跳过。",
+                frame_link.id
+            ));
+            continue;
+        }
+        if !seen_ids.insert(frame_link.id.clone()) {
+            warnings.push(format!(
+                "theory/links.yaml：框间关联 `{}` 重复，已跳过。",
+                frame_link.id
+            ));
+            continue;
+        }
+        if !region_ids.contains(&frame_link.from_region_id)
+            || !region_ids.contains(&frame_link.to_region_id)
+            || frame_link.from_region_id == frame_link.to_region_id
+        {
+            warnings.push(format!(
+                "theory/links.yaml：框间关联 `{}` 的端点区域不存在或指向自身，已跳过。",
+                frame_link.id
+            ));
+            continue;
+        }
+        if !seen_pairs.insert(frame_link_pair(&frame_link)) {
+            warnings.push(format!(
+                "theory/links.yaml：框间关联 `{}` 与已有记录重复，已跳过。",
+                frame_link.id
+            ));
+            continue;
+        }
+        if frame_link.color.is_some_and(|color| color > MAX_REGION_TONE) {
+            frame_link.color = None;
+        }
+        let mut cleared = false;
+        for (port, region_id) in [
+            (&mut frame_link.from_port, &frame_link.from_region_id),
+            (&mut frame_link.to_port, &frame_link.to_region_id),
+        ] {
+            let invalid = port.as_ref().is_some_and(|port_id| {
+                !port_owners.get(port_id).is_some_and(
+                    |owner| matches!(owner, FrameOwner::Region { id } if id == region_id),
+                )
+            });
+            if invalid {
+                *port = None;
+                cleared = true;
+            }
+        }
+        if cleared {
+            warnings.push(format!(
+                "theory/links.yaml：框间关联 `{}` 的连线点不属于对应框，已清除。",
+                frame_link.id
+            ));
+        }
+        kept.push(frame_link);
+    }
+    file.frame_links = kept;
+}
+
 // The same formula or variable may occur in distinct paper or source blocks.
-fn association_identity(link: &Link) -> String {
+pub fn association_identity(link: &Link) -> String {
     format!(
         "{:?}|{:?}|{:?}|{:?}|{:?}|{}:{}:{:?}:{:?}|{}",
         link.region_id,
@@ -804,6 +1526,38 @@ pub fn links_yaml(file: &LinksFile) -> Result<String, String> {
     file.sort();
     serde_norway::to_string(&file)
         .map_err(|error| format!("cannot write theory/links.yaml: {error}"))
+}
+
+impl CodeBlock {
+    pub fn validate(&self) -> Result<(), String> {
+        block_issue(self).map_or(Ok(()), |issue| {
+            Err(format!("theory/links.yaml：代码块 `{}` 的{issue}", self.id))
+        })
+    }
+}
+
+impl Region {
+    pub fn validate(&self) -> Result<(), String> {
+        region_issue(self).map_or(Ok(()), |issue| {
+            Err(format!("theory/links.yaml：区域 `{}` 的{issue}", self.id))
+        })
+    }
+}
+
+impl Link {
+    pub fn validate(&self) -> Result<(), String> {
+        link_issue(self).map_or(Ok(()), |issue| {
+            Err(format!("theory/links.yaml：关联 `{}` 的{issue}", self.id))
+        })
+    }
+}
+
+impl Evidence {
+    pub fn validate(&self) -> Result<(), String> {
+        evidence_issue(self).map_or(Ok(()), |issue| {
+            Err(format!("theory/links.yaml：证据 `{}` 的{issue}", self.id))
+        })
+    }
 }
 
 fn valid_id(id: &str) -> bool {
@@ -1264,9 +2018,9 @@ links:
 
     #[test]
     fn rejects_unsupported_schema_and_invalid_ids() {
-        assert!(parse_links(&YAML.replace("schema: 1", "schema: 5"))
+        assert!(parse_links(&YAML.replace("schema: 1", "schema: 6"))
             .unwrap_err()
-            .contains("unsupported theory/links.yaml schema 5"));
+            .contains("unsupported theory/links.yaml schema 6"));
 
         let mut file = parse_links(YAML).unwrap();
         file.links[0].id = "bad id".to_string();
@@ -1377,7 +2131,7 @@ links:
     #[test]
     fn lenient_load_still_rejects_unparseable_yaml_and_unknown_schema() {
         assert!(parse_links_lenient("regions: [").is_err());
-        assert!(parse_links_lenient(&YAML.replace("schema: 1", "schema: 5")).is_err());
+        assert!(parse_links_lenient(&YAML.replace("schema: 1", "schema: 6")).is_err());
     }
 
     #[test]
@@ -1401,5 +2155,258 @@ links:
             Err(error) => error,
         };
         assert!(error.contains("锚点/别名"), "{error}");
+    }
+
+    fn ported_drawing() -> LinksFile {
+        let mut file = drawing();
+        file.schema = CUSTOM_PORTS_SCHEMA;
+        file.frame_ports = vec![
+            FramePortSet {
+                owner: FrameOwner::region("reg_one"),
+                ports: vec![
+                    FramePort {
+                        id: "port_paper_top".into(),
+                        side: FrameSide::Top,
+                        offset_milli: 250,
+                    },
+                    FramePort {
+                        id: "port_paper_right".into(),
+                        side: FrameSide::Right,
+                        offset_milli: 750,
+                    },
+                ],
+            },
+            FramePortSet {
+                owner: FrameOwner::code(&file.code_blocks[0].code),
+                ports: vec![FramePort {
+                    id: "port_code_left".into(),
+                    side: FrameSide::Left,
+                    offset_milli: 500,
+                }],
+            },
+        ];
+        file.port_bindings = vec![PortBinding {
+            link_id: "lnk_one".into(),
+            paper_port: Some("port_paper_top".into()),
+            code_port: Some("port_code_left".into()),
+        }];
+        file.sort();
+        file
+    }
+
+    #[test]
+    fn round_trips_custom_ports_bindings_and_endpoint_lookup() {
+        let file = ported_drawing();
+        let text = links_yaml(&file).unwrap();
+        assert!(text.contains("schema: 5"));
+        assert!(text.contains("frame_ports:"));
+        assert!(text.contains("port_bindings:"));
+        let loaded = parse_links(&text).unwrap();
+        assert_eq!(loaded, file);
+        assert_eq!(links_yaml(&loaded).unwrap(), text);
+        let code = FrameEndpoint::Code(file.code_blocks[0].id.clone());
+        assert_eq!(
+            file.frame_owner(&code),
+            Some(FrameOwner::code(&file.code_blocks[0].code))
+        );
+        assert_eq!(
+            file.frame_ports_for_endpoint(&code).unwrap()[0].id,
+            "port_code_left"
+        );
+        assert_eq!(
+            file.frame_ports_for_endpoint(&FrameEndpoint::Region("reg_one".into()))
+                .unwrap()
+                .len(),
+            2
+        );
+        assert_eq!(
+            file.frame_port(&FrameOwner::region("reg_one"), "port_paper_top")
+                .unwrap()
+                .offset_milli,
+            250
+        );
+        assert_eq!(
+            file.port_binding("lnk_one").unwrap().paper_port.as_deref(),
+            Some("port_paper_top")
+        );
+
+        let mut legacy = drawing();
+        legacy.schema = legacy.canonical_schema();
+        let legacy_text = links_yaml(&legacy).unwrap();
+        assert!(!legacy_text.contains("frame_ports"));
+        assert!(!legacy_text.contains("port_bindings"));
+        let loaded = parse_links(&legacy_text).unwrap();
+        assert_eq!(loaded, legacy);
+        assert_eq!(links_yaml(&loaded).unwrap(), legacy_text);
+    }
+
+    #[test]
+    fn rejects_invalid_custom_ports_and_bindings() {
+        fn paper_ports_mut(file: &mut LinksFile) -> &mut Vec<FramePort> {
+            file.frame_ports
+                .iter_mut()
+                .find(|set| set.owner == FrameOwner::region("reg_one"))
+                .map(|set| &mut set.ports)
+                .unwrap()
+        }
+
+        fn paper_port_mut<'a>(file: &'a mut LinksFile, id: &str) -> &'a mut FramePort {
+            paper_ports_mut(file)
+                .iter_mut()
+                .find(|port| port.id == id)
+                .unwrap()
+        }
+
+        let base = ported_drawing();
+
+        let mut file = base.clone();
+        file.schema = DRAWING_SCHEMA;
+        assert!(file.validate().unwrap_err().contains("schema 4"));
+
+        let mut file = base.clone();
+        paper_ports_mut(&mut file).clear();
+        assert!(file.validate().unwrap_err().contains("cannot be empty"));
+
+        let mut file = base.clone();
+        file.frame_ports
+            .iter_mut()
+            .find(|set| set.owner == FrameOwner::region("reg_one"))
+            .unwrap()
+            .owner = FrameOwner::region("missing");
+        assert!(file
+            .validate()
+            .unwrap_err()
+            .contains("owner does not exist"));
+
+        let mut file = base.clone();
+        let duplicate = file
+            .frame_ports
+            .iter()
+            .find(|set| set.owner == FrameOwner::region("reg_one"))
+            .unwrap()
+            .clone();
+        file.frame_ports.push(duplicate);
+        assert!(file.validate().unwrap_err().contains("duplicate"));
+
+        let mut file = base.clone();
+        let port = paper_port_mut(&mut file, "port_paper_right");
+        port.side = FrameSide::Top;
+        port.offset_milli = 250;
+        assert!(file.validate().unwrap_err().contains("position"));
+
+        let mut file = base.clone();
+        paper_port_mut(&mut file, "port_paper_right").id = "port_paper_top".into();
+        assert!(file.validate().unwrap_err().contains("port id"));
+
+        let mut file = base.clone();
+        paper_port_mut(&mut file, "port_paper_top").offset_milli = 1001;
+        assert!(file.validate().unwrap_err().contains("offset"));
+
+        let mut file = base.clone();
+        let mut extra = paper_port_mut(&mut file, "port_paper_right").clone();
+        for index in 0..MAX_FRAME_PORTS_PER_OWNER {
+            extra.id = format!("overflow_{index}");
+            extra.side = FrameSide::Bottom;
+            extra.offset_milli = index as u16;
+            paper_ports_mut(&mut file).push(extra.clone());
+        }
+        assert!(file.validate().unwrap_err().contains("more than"));
+
+        let mut file = base.clone();
+        file.port_bindings[0].link_id = "missing".into();
+        assert!(file.validate().unwrap_err().contains("missing link"));
+
+        let mut file = base.clone();
+        file.port_bindings[0].code_port = Some("port_paper_top".into());
+        assert!(file.validate().unwrap_err().contains("another frame"));
+
+        let mut file = base.clone();
+        file.port_bindings[0].code_port = None;
+        file.port_bindings[0].paper_port = None;
+        assert!(file.validate().unwrap_err().contains("no selected port"));
+
+        let mut file = base.clone();
+        file.port_bindings[0].paper_port = Some("missing".into());
+        assert!(file.validate().unwrap_err().contains("missing port"));
+
+        let mut file = base.clone();
+        file.port_bindings.push(file.port_bindings[0].clone());
+        assert!(file
+            .validate()
+            .unwrap_err()
+            .contains("duplicate port binding"));
+    }
+
+    #[test]
+    fn strict_and_lenient_loaders_handle_malformed_custom_ports() {
+        let mut file = ported_drawing();
+        file.frame_ports
+            .iter_mut()
+            .find(|set| set.owner == FrameOwner::region("reg_one"))
+            .unwrap()
+            .ports
+            .iter_mut()
+            .find(|port| port.id == "port_paper_top")
+            .unwrap()
+            .offset_milli = 1001;
+        let text = serde_norway::to_string(&file).unwrap();
+        assert!(parse_links(&text).is_err());
+        let (loaded, warnings, skipped) = parse_links_lenient(&text).unwrap();
+        assert_eq!(loaded.regions.len(), 1);
+        assert_eq!(loaded.links.len(), 1);
+        assert_eq!(
+            loaded
+                .frame_ports
+                .iter()
+                .find(|set| set.owner == FrameOwner::region("reg_one"))
+                .unwrap()
+                .ports
+                .len(),
+            1
+        );
+        assert_eq!(loaded.port_bindings[0].paper_port.as_deref(), None);
+        assert_eq!(
+            loaded.port_bindings[0].code_port.as_deref(),
+            Some("port_code_left")
+        );
+        assert_eq!(skipped, 0);
+        assert!(warnings.iter().any(|warning| warning.contains("已清除")));
+
+        let unknown = format!(
+            "{}frame_ports:\n  - owner:\n      kind: region\n      id: reg_one\n      extra: 1\n    ports: []\n",
+            YAML.replace("schema: 1", "schema: 5")
+        );
+        let error = parse_links(&unknown).unwrap_err();
+        assert!(
+            error.contains("extra") || error.contains("unknown field"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn anchor_overlap_respects_columns_and_line_boundaries() {
+        let anchor = |start, end, start_column, end_column| CodeAnchor {
+            path: "src/model.py".into(),
+            symbol: None,
+            language: Some("python".into()),
+            start,
+            end,
+            start_column,
+            end_column,
+            snippet: String::new(),
+            hash: "sha256:aaaa".into(),
+        };
+        let left = anchor(2, 2, Some(3), Some(6));
+        let touching = anchor(2, 2, Some(6), Some(9));
+        let overlapping = anchor(2, 2, Some(5), Some(8));
+        let next_line = anchor(3, 3, None, None);
+        assert!(!left.overlaps(&touching));
+        assert!(left.overlaps(&overlapping));
+        assert!(!left.overlaps(&next_line));
+        assert!(anchor(2, 2, None, None).overlaps(&left));
+        assert!(!anchor(1, 1, None, None).overlaps(&left));
+        assert!(anchor(2, 3, Some(3), Some(6)).overlaps(&anchor(3, 4, Some(5), None)));
+        assert!(!anchor(2, 3, Some(3), Some(4)).overlaps(&anchor(3, 4, Some(4), None)));
+        assert!(anchor(2, 2, Some(3), Some(1)).overlaps(&left));
     }
 }

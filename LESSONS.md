@@ -1,6 +1,12 @@
 <!-- reviewed-through: 2026-12-16 -->
 # Lessons from project work
 
+> **Migration note (2026-12-25):** new lessons are written in the outer workspace
+> under `../lessons/`, using `../templates/lesson.md`. This file is kept as the
+> historical record of corrections made before the framework migration and is
+> still worth reading before changing code here; it is no longer the place to add
+> new lessons.
+
 This file records corrections that changed how work is done here. Read it before changing code. Each lesson states the rule, why it exists, and the evidence. When a lesson repeats across three separate tasks, move it into [docs/code-standards.md](docs/code-standards.md). Periodic audits supplement the merge gate; they do not replace pre-merge review.
 
 ## A research example is not a plugin
@@ -417,3 +423,163 @@ A reviewed patch can also fail the same comparison when `main` advanced in a fil
 **Why:** A manifest can declare a new major while the tool that consumes the package still resolves the old one from another location. The bump then lands unexercised and becomes a latent break on the next lockfile re-resolution.
 
 **Evidence:** On 2026-12-11 PR #156 bumped `typescript` from 5.9.3 to 7.0.2. CI passed `npm run typecheck` and `npm run build`, but `vue-tsc` resolves `typescript` from `node_modules/vue-tsc`'s path, which is the root `node_modules/typescript` still at 5.9.3, kept there as a peer. TypeScript 7 ships no compiler API, so the real compiler could not have run and the green check proved nothing about TypeScript 7; the bump was held.
+
+## Verify GPUI drag previews before release
+
+**Rule** Register page-level move capture before mouse-down. In one frame, call `dispatch_event` for the press and several moves before drawing. In the native window, send the same burst without intermediate screenshots, then inspect the preview with the button still held.
+
+**Why** GPUI dispatches to listeners from the last painted frame. Installing a listener on the first repaint after mouse-down misses earlier moves. The release coordinates can still produce a correct drop.
+
+**Evidence** On 2026-12-18 both [margin drag regressions](crates/heron-gpui/src/app/reading_pair/margins/tests/first_frame.rs) measured zero displacement on the first 8 × 6 px move. With page capture, both tracked all eight moves before the first repaint.
+
+## Check PDF colors at the GPUI image boundary
+
+**Rule** Keep `heron-pdf` output in RGBA. Validate the exact byte count and swap red and blue once in place before caching a GPUI page. Check unequal red and blue values, green and alpha in the [adapter tests](crates/heron-gpui/src/app/pdf/tests.rs) and keep the real window's color assertions.
+
+**Why** [GPUI 0.3.0 `RenderImage`](https://docs.rs/gpui/0.3.0/src/gpui/assets.rs.html#42) reads BGRA bytes even though the frame uses `RgbaImage`. Passing RGBA through unchanged swaps red and blue. Grayscale text still looks correct.
+
+**Evidence** On 2026-12-21 the [PDF recovery run on `02AE04DF`](docs/migration/parity.md#workbench-verification-on-02ae04df) reached `ready` after a retry. The [fixture](tests/migration/reading-desk/assertions/editor/workbench/recovery/paper.mjs) paints blue on the left and red on the right. `readySample2.png` showed red at (118, 186) and blue at (489, 186).
+
+## Measure button bounds from the rendered surface
+
+**Rule** Derive a button crop from its visible bounds. Preserve the original captures, timing and thresholds when checking a corrected crop.
+
+**Why** A valid click may be off center. Using it as the center can put a moving edge in the neighboring control's sample.
+
+**Evidence** In the [E1 page-arrow check](docs/migration/parity.md#workbench-verification-on-61fd8845), the click at (360, 24) was one row below the center of the 24×28 surface at (348, 9). Replaying all 94 samples with the measured bounds kept all 768 neighboring pixels unchanged.
+
+## Preserve process identity through startup failures
+
+**Rule** Keep the native creation handle until the launcher has verified the process ID, creation time and executable against the managed handle. Retain enough identity to verify ownership before cleanup if handoff fails.
+
+**Why** A newly created process can outlive a failed handoff. Reading `Process.MainModule` immediately risks dereferencing a missing module during initialization.
+
+**Evidence** The [E2 launcher](docs/migration/parity.md#workbench-verification-on-61fd8845) reported a null reference before returning a process. The window remained open and closed normally after ownership checks. No inner C# stack was recorded, so the failing dereference remains unconfirmed. E3 verified both handles before collecting the first list samples.
+
+## Check the whole wire against the rendered page
+
+**Rule** Check the swept stroke against PDF ink, other frames and margin cards. Use the resulting path for drawing, pointer selection and drag feedback. In the native window, select a different link first, then click the visible detour and verify which link becomes active.
+
+**Why** A clear departure row says nothing about where a curve bends. Conversely, moving the port a few rows cannot clear a neighboring frame that spans the entire side of the source block. The two endpoints can stay fixed while the path between them changes.
+
+**Evidence** On DDPM page 4 the line from Algorithm 1 crossed Algorithm 2 on its way to source line 199. Only three clear pixels remained between the rule and the next frame. The [regression](crates/heron-gpui/src/app/reading_pair/anchors/blocks/planner/tests.rs) checks that gap and the clear space above the algorithms. In the 1920 × 1080 Windows run, clicking the upper segment at (620, 168) selected Algorithm 1 after Algorithm 2 had been active. Cancelling the repeat drag kept both links.
+
+## Escape must unwind each interaction layer before leaving the tool
+
+**Rule** Handle Escape in the order the user experiences it: close an inline card or active menu, cancel the current drag or drawing gesture, then leave **连线** and restore the mode recorded on entry (default **框选**). Escape from a ready Draft action card must also cancel that unconfirmed draft; Paper and Code cards close while preserving their selection and draft. Record the return tool when entering **连线**, and keep the first Escape during a wire drag inside Wire.
+
+**Why** An inline card captures keys before the root tool handler. Closing only the card leaves unexpected state behind, so the user must press Escape again and can mistake the remaining draft for a failed cancel. Hard-coding **框选** on exit silently loses a previous **选字** selection; cancelling a drag must not change tools.
+
+**Evidence** On 2026-12-22 `connects_real_pdf_and_source_then_reopens_from_sqlite` failed because the Draft card's Escape closed the card but left the ready draft. `inline_actions_key` now checks `Draft` plus `paper_draft_ready`, closes the card and calls `cancel_paper_box`. [`escape_cancels_wire_drag_before_leaving_wire_mode`](crates/heron-gpui/src/app/reading_pair/anchors/blocks/tests/actions.rs) covers drag cancellation and return order, while [`leaving_wire_restores_the_mode_that_was_active_before_it`](crates/heron-gpui/src/app/pdf/selection/tests.rs) covers restoring **选字** and **框选**.
+
+## Keep alternate-side clicks separate from drag-to-connect persistence
+
+**Rule** A short click on a hollow paper candidate changes only that region's current-session exit. Clicking a real port still opens block actions. Once pointer travel reaches 4 px the gesture is a wire drag, and its dragged side is stored only after a new connection commits. Candidate hit testing must yield to real ports, counts and handles, exclude disabled/glyph spots and obstacles, and keep the old exit on Escape, lost focus, missed or returned drags, refusal and disconnection.
+
+**Why** Candidates share space with real ports, resize handles, notes and curves. Treating a click and a drag as one operation either saves an orientation after a failed connection or turns an accidental short click into a registry edit. The threshold must also prevent a near-miss drag returning to its origin from committing a side choice.
+
+**Evidence** [`alternate_exit_latches_only_after_connect_and_reverse_drag_preserves_it`](crates/heron-gpui/src/app/reading_pair/anchors/blocks/tests/connect/sides.rs), [`hollow_click_only_moves_the_exit_and_solid_click_still_opens_actions`](crates/heron-gpui/src/app/reading_pair/anchors/blocks/tests/connect/sides.rs) and [`hollow_click_rejects_near_miss_returned_drag_and_late_release`](crates/heron-gpui/src/app/reading_pair/anchors/blocks/tests/connect/sides.rs) separate short clicks, real-port clicks and 4 px drags. `drag/port.rs` records session exit on short click, while `commit/link.rs` stores the dragged side only on a successful connection.
+
+## Canvas Delete must be eligible-only and respect text focus
+
+**Rule** Only unmodified Delete/Backspace on a selected standalone code block may invoke block removal. Gate it on workspace focus and reject text inputs, IME composition, overlays, active gestures, pending writes, parked drafts and linked or protected blocks. The shortcut must not become a global delete action and must share the undoable removal path with the menu action.
+
+**Why** Backspace is destructive text input. Swallowing it while an editor, note or inspector is active edits or blocks typing, while letting it reach the canvas during a drag or pending write can remove the wrong object. Linked code blocks require explicit link removal first; removing a block must leave source text and other annotations untouched.
+
+**Evidence** On 2026-12-22 [`delete_key_does_not_remove_a_linked_code_block`](crates/heron-gpui/src/app/canvas_input/tests.rs), [`selected_standalone_block_deletes_and_restores_without_editing_source`](crates/heron-gpui/src/app/canvas_input/tests.rs) and `delete_key_leaves_editor_text_selection_and_dirty_block_alone` all pass through `handle_selected_code_block_delete_key`; `validate_selected_code_block_removal` also rejects pending or dirty states and preserves one undo step.
+
+## A compiled test or an earlier binary is not a passed verification
+
+**Rule** State exactly what ran and which revision it exercised. Compiling a new test binary is not executing the new test, and a frozen desktop executable built before the final source edit cannot verify that edit. Report executed counts, unexecuted new tests and pending desktop/window checks separately.
+
+**Why** A green test count and a valid executable can coexist with an untested final path. The mismatched evidence leaves a real regression hidden behind build success and makes later maintainers trust acceptance that never occurred.
+
+**Evidence** On 2026-12-22 the local verification recorded 523 compiled unit tests, 142 selected tests executed and passed, and `paper_and_code_inline_escape_preserve_selection` compiled but `executed: false` because it was outside the rerun list. The frozen desktop binary SHA `0DD5…` predated the final modification to `blocks/actions/mod.rs`; README therefore reports source-level regression only and keeps final desktop-window acceptance pending.
+
+## Handle non-text Tab globally instead of only at root focus
+
+**Rule** Handle plain Tab and Shift+Tab across ordinary non-text buttons at the workspace root after focused widgets and capture-phase overlays have had their chance. Skip text inputs (the source editor must still insert Tab indentation), skip disabled buttons, paint a visible focus ring only for keyboard navigation and activate with Enter or Space. Inline cards, context menus, the pair menu and dialogs must cycle focus inside themselves in capture phase before root handling.
+
+**Why** Handling Tab only when `root_focus` is focused advances exactly one step to the first button and then drops every subsequent Tab. Focus stays trapped on that first button while `Enter`/`Space` still work, which looks like a working keyboard path until more than one button is needed.
+
+**Evidence** On 2026-12-23 the bare GPUI test window without a Tauri Root wrapper reproduced the one-step trap. After the root traversal fix, `root_tab_continues_across_buttons_reverses_and_activates_inspector`, `editor_tab_inserts_spaces_without_global_focus_escape` and the inline-card non-escape Tab test passed 3/3 in `tab-first3-attempt-08i-outcomes.json`, and 91 prior keyboard/menu regressions passed in `tab-rest-attempt-08i-outcomes.json` (94/94 total, not a full 550-test single run). In the isolated InspectorSidebar desktop run, the 24th global Tab from the prior focus reached the Inspector button (accent focus pixels 27→251), Space opened the inspector and Enter closed it (`tmp/dev/migration/inplace-4a59eec002084399b531e5f28f6a8689`).
+
+## Test toolbar keyboard activation through Tab when mousedown preserves editor focus
+
+**Rule** When toolbar buttons use `prevent_default()` on left mouse down to keep source caret or editor focus, verify keyboard activation by reaching the button through Tab (or its focus handle) first, then sending Space or Enter. Never assume `simulate_click(button)` followed by `simulate_keystrokes("space")` targets that button, and assert the focus ring handle or `is_focused` state before activating.
+
+**Why** `prevent_default()` intentionally suppresses the focus transfer on mouse click so the editor does not lose selection or IME state. A subsequent Space or Enter after a click is still delivered to the previously focused editor or workspace control, producing a false negative for the button or a false edit to the editor.
+
+**Evidence** In the 2026-12-23 frozen debug private-desktop run, Tab moved focus to the top-bar **检视** button with a visible accent ring before Space opened the inspector and Enter closed it (`tmp/dev/migration/inplace-4a59eec002084399b531e5f28f6a8689/inspector-open-by-space.png`, scenario `InspectorSidebar` in `summary-20261223-003728.json`).
+
+## Close failed isolated private desktops by verified PID and exit code, never by sleeping
+
+**Rule** In isolated private-desktop harnesses, every cleanup path—including failure and timeout branches—must re-verify the tracked PID's executable path, window handle and isolation desktop before sending `WM_CLOSE`, then call `WaitForExit` with a bounded timeout and assert exit code 0 and no surviving process. Derive `closedCleanly` from those checks. Never hard-code `closedCleanly = true` or treat `Start-Sleep` as proof of shutdown, and never touch unrelated user preview processes.
+
+**Why** Sleeping after `WM_CLOSE` can leave a hung or modal-blocked preview process running while the script reports success. Later runs then attach to or screenshot the stale window, and unverified cleanup risks killing a user's real preview window by PID reuse or window title match.
+
+**Evidence** On 2026-12-23 all four unified isolated runs on frozen SHA `23d173a973e6195d7946ca7b9084083be343b6c1e2e3d7d79f0cebc64d68a146` (`InspectorSidebar`, `Ports`, `Resize`, `Wires`) recorded `passed=true`, `closedCleanly=true` and `sessionExit=0` in `tmp/dev/custom-ports-native/summary-20261223-003728.json` across 108 frames, 31 SQLite states and 86 assertions without changing source or PDF hashes.
+
+## Handle tool Escape in root capture before text-selection bubble handlers
+
+**Rule** Handle PDF annotation Escape in the root element's capture-phase key chain before the root's bubble `.on_key_down` handler, calling `stop_propagation()` only when the annotation handler consumes the key. Preserve the strict unwind order: menus and inline or sticky overlays first, then an uncommitted ink or highlight draft stroke (clear the stroke, keep the tool), then leaving the active annotation tool, then clearing annotation selection, then clearing the PDF text selection. Guard out of IME composition and text-input or menu contexts.
+
+**Why** When `pdf_text` has focus and its bubble-phase `on_key_down` clears the selection on Escape and calls `stop_propagation()`, any key listener registered on a sibling canvas node is not on the focus dispatch path, and a root bubble `on_key_down` runs too late because propagation already stopped. Toolbar buttons call `window.prevent_default()` on left mouse down to preserve text selection or editor caret state, so clicking a toolbar tool button never moves focus away from `pdf_text`. Reproduced by selecting PDF text, clicking `pdf-annot-highlight` or `pdf-annot-ink` and pressing Escape: the tool remained `Some(...)` after Escape, and in the ink test a subsequent `mouse_up` then committed the still-present stroke, making a post-release `ink.is_none()` assertion pass for the wrong reason.
+
+**Evidence** On 2026-12-23 `selection_bar_highlights_in_one_step_and_supports_undo_redo` and `ink_tool_draws_without_box_selection_and_esc_cancels_uncommitted_stroke` failed for exactly this dispatch path reason. Moving annotation Escape into root capture and asserting `ink.is_none()` immediately after Escape and `run_until_parked()` *before* sending `mouse_up` fixed both without stealing Escape from search, menus or IME composition. Both tests passed in the `r3` regression batch (`tmp/dev/ux-round-2/receipts/r3-outcomes.json`).
+
+## Require current pointer displacement for port drag promotion
+
+**Rule** In port drag release handling (`finish_port_drag`), a release that is not on a wire target may move or promote an automatic port only when the pointer is currently displaced from its press origin (`drag.moved(position)`). Promoting an automatic dot into a custom port and binding its links must happen in one transactional store write (`place_frame_port_and_bind`) so a single Undo reverts the promotion and its bindings together.
+
+**Why** Once pointer travel exceeds `crossed_threshold` (4 px), release skips the short-click branch. If the user then drags back to the original dot position and releases, it lands in the move/promote branch; an automatic port had no unchanged-position deduplication, so returning to the exact starting point promoted the dot and wrote a new registry revision in place even though the dot never moved net.
+
+**Evidence** On 2026-12-23 auto-dot promotion regression coverage verified that a drag out past threshold followed by a return to origin leaves the dot `auto` with no revision or row change, while a real edge move promotes and binds links with one `rev + 1` and one Undo step. The port and block suites passed in `r3` (Store 128, App 177, blocks 132).
+
+## Update nested-frame tests when plain interior drag moves the frame
+
+**Rule** When creating a nested frame programmatically in a GPUI test or native desktop driver, hold Shift on the interior drag. When testing new-box drawing near saved boxes, start the box-selection drag in blank paper space outside existing frames rather than inside an existing frame's interior. When a native scenario fails, read `result.json` and its action log before changing product code to tell a stale script coordinate apart from a real product defect.
+
+**Why** Changing the interaction contract from "drag inside a saved box creates a child" to "plain interior drag (>= 4 px) moves the existing frame; Shift + interior drag creates a nested child" silently turned unmodified test drags inside an existing frame into frame-move gestures. The expected nested frame never appeared, so subsequent box-local buttons and selectors were missing and looked like a rendering regression.
+
+**Evidence** On 2026-12-23 several box and `diag` scenarios failed after the move/nested semantic split until their second-box creation gestures added Shift (and box-creation coordinates avoided existing frame interiors). After aligning script and test gestures, the GPUI annotation, selection and adjustment batch (29 tests) and block batch (132 tests) passed in `r3`.
+
+## Use physical fullscreen pixels and real DPI in native private-desktop drivers
+
+**Rule** Compute screenshot sizes, pixel scans and mouse coordinates in the isolated private-desktop harness from the actual fullscreen client/window bounds and recorded DPI and scale factor. Never hard-code `dpi = 96` or 1920×1080 in capture or pixel-check helpers, and never change Windows display scaling to fit a harness assumption.
+
+**Why** `DeskWindow::Mouse` injects client-area physical pixels into the non-input private desktop while GPUI converts them to logical DIP by dividing by `scale_factor`. On a 150% display (2560×1600 physical, 144 DPI, scale 1.5), a capture helper assuming 96 DPI and 1920×1080 fails its own screen or frame checks, and script coordinates computed in DIP without multiplying by scale click the wrong physical positions.
+
+**Evidence** On 2026-12-23 earlier 1920×1080@96 assertions rejected the machine's native 2560×1600@150% (144 DPI) private desktop before scenarios ran. After switching capture and geometry math to real physical dimensions with recorded `dpi = 144` and `scale = 1.5`, all five isolated private-desktop scenarios passed at native F11 fullscreen against frozen desktop SHA `f08ec88cf99cf108b015d6fcf489021161fe2b068269222020dd818e0d48f6d9` without modifying system scaling.
+
+## Sweep sub-DIP gap columns and assert pixel wire connectivity
+
+**Rule** When routing from a port inside a narrow gap between two boxes, do not rely only on fixed port offsets or geometric frame bounds for ink clearance. Sweep fine offset columns (0.1 DIP steps) across the local gap and pre-filter every candidate leg before truncating scored candidates. In native scenarios, assert both port positions and actual line-pixel connectivity to the target.
+
+**Why** A left custom port can sit only ~4.4 DIP from the neighboring frame while PDF rule ink overhangs the neighbor bounds, leaving a clean pixel channel around 3 DIP wide whose center is only ~1.1–1.7 DIP from the port. Fixed offsets starting at 1.8 DIP all clipped rule pixels and returned `Route::hidden()`. A database binding assertion and port-dot check still passed while no blue wire was painted at all. Conversely, coarse corridor candidates that cross the source frame or body text can occupy the top-120 score cutoff and crowd out valid top-margin routes.
+
+**Evidence** On 2026-12-23 diagnostic run `inplace-bf50cc7471504b3d87e338eaef7e03c7` showed `from.x=426.442` with neighbor `right=422.01972` and every coarse vertical rail failing `ink_ok`. A 2px/DIP synthetic raster with rule overhang reproduced `at(0)=None` red before the fix (`gap-window-red`). Fine 0.1 DIP offsets plus leg pre-filtering and open-corridor scoring produced frozen build `4e9db0b5…` with planner 16/16, targeted regression 491/491 and private-desktop 5/5 including pixel BFS connectivity (`targetHits=178`).
+
+## Re-derive private-desktop calibration from the live display
+
+**Rule** Read the frame size, DPI, scale factor and page rectangle from the first captured frame of the isolated private desktop, and express every selector point, menu rectangle and capture size in DIP multiplied by the recorded scale. Never pin a scenario to the physical screen a previous round ran on, and never change the system display settings to satisfy a harness.
+
+**Why** A harness that asserts one exact physical size turns a display change into a red scenario that says nothing about the product, and every later step then measures stale coordinates. Deriving geometry from the live frame keeps the same assertions meaningful at any scale, while the recorded DPI still proves the injection is in physical client pixels.
+
+**Evidence** On 2026-12-24 the display had changed from 2560x1600 at 150 percent (144 DPI) to 1920x1080 at 96 DPI. `run.ps1 -Scenario Topbar` failed before any scenario step with `Private desk is not native 2560x1600 physical fullscreen`, and the selector table still pointed at 1.5x coordinates. After `Assert-ExpectedFrameSize` compared against the first frame instead of a literal, `Get-DeskScale`/`Get-DeskDipWidth` were added, selectors moved to a DIP table plus right-anchored offsets, and `Measure-PageGeometry` fitted the page rectangle from paper-white pixels (measured `16,64,942,1053` and 927 x 1199.65), the same four captures passed at 1920x1080 scale 1.0 in `tmp/dev/ux-round-2/desk/summary-20261223-231537.json`. A colour-only menu check was also rejected: at tolerance 8 the page white matched the overlay hex and reported 91322 false pixels, so the check became a frame-to-frame diff (9052 pixels inside the menu rect, 66 far away).
+
+## Park focus so the keyboard is never dead
+
+**Rule** Keep a focused handle alive at all times. When an action unmounts the focused element, move focus to a live element in the same action, and let the root focus itself once on the first paint when nothing else holds focus.
+
+**Why** A window with no focused element delivers no key events at all, so global shortcuts, Tab traversal and Escape silently stop working until the user clicks something. The failure looks like a broken shortcut rather than a focus bug.
+
+**Evidence** On 2026-12-24 `app::tests::symbol_search_ctrl_t_only_searches_current_file` failed with `search_open == false`; a probe showed no `heron-root` key dispatch at all and no focused handle after clicking `btn-sidebar-outline`, which unmounts the file tree that held focus. `sidebar_mode_button` now parks focus on `root_focus` for non-files modes and `HeronApp::render` focuses `root_focus` once through `boot_focus`; the full 572-test suite then passed.
+
+## One host owns contextual commands
+
+**Rule** Render a contextual command set in exactly one visible host. When the floating card or a docked panel can show it, the bar shows at most one entry that opens the same menu, and that entry disappears as soon as the menu appears. Never keep a second copy of the commands in a permanent row.
+
+**Why** Two copies drift: the bar copy cannot know the state checks the card applies, so it either offers an action the product refuses or hides one the product allows, and users see the same commands twice in different states.
+
+**Evidence** On 2026-12-23 the reading bar carried 写批注 / 改接 / 断开 beside the inline card and the inspector. After those buttons were removed, `navigator/inspector/tests/commands.rs` proved the inline card offers no 改接 for a wire that already carries content, because `choose_wire_command(replace)` refuses it with 这条线有批注、位置或证据，请先保留到原文并断开. The single `desk-actions` 操作 entry now opens the same menu through `open_selected_actions`, and the test asserts its contents match the card rule instead of a fixed list.

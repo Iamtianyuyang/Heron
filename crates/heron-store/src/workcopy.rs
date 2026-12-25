@@ -232,7 +232,26 @@ pub fn source_parent(root: &Path) -> Result<PathBuf, String> {
 }
 
 fn publish(dest: PathBuf, plan: Plan) -> Result<PathBuf, String> {
-    fs::create_dir(&dest).map_err(|error| {
+    publish_files(&dest, &plan.dirs, &plan.files)?;
+    Ok(dest)
+}
+
+fn publish_file(dest: &Path, path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let path = dest.join(path);
+    if path.parent().unwrap().canonicalize()? != path.parent().unwrap() {
+        return Err(std::io::Error::other("目标目录已变化"));
+    }
+    let mut file = fs::File::create_new(path)?;
+    file.write_all(bytes)?;
+    file.sync_all()
+}
+
+fn publish_files(
+    dest: &Path,
+    dirs: &[PathBuf],
+    files: &[(PathBuf, Vec<u8>)],
+) -> Result<(), String> {
+    fs::create_dir(dest).map_err(|error| {
         if error.kind() == std::io::ErrorKind::AlreadyExists {
             "同名目录已存在，未覆盖原有文件。".to_string()
         } else {
@@ -240,26 +259,19 @@ fn publish(dest: PathBuf, plan: Plan) -> Result<PathBuf, String> {
         }
     })?;
     let create = || -> std::io::Result<()> {
-        for dir in &plan.dirs {
+        for dir in dirs {
             let path = dest.join(dir);
             if path.parent().unwrap().canonicalize()? != path.parent().unwrap() {
                 return Err(std::io::Error::other("目标目录已变化"));
             }
             fs::create_dir(path)?;
         }
-        for (path, bytes) in &plan.files {
-            let path = dest.join(path);
-            if path.parent().unwrap().canonicalize()? != path.parent().unwrap() {
-                return Err(std::io::Error::other("目标目录已变化"));
-            }
-            let mut f = fs::File::create_new(path)?;
-            f.write_all(bytes)?;
-            f.sync_all()?;
+        for (path, bytes) in files {
+            publish_file(dest, path, bytes)?;
         }
         Ok(())
     };
-    create().map_err(|e| format!("副本未完成，已保留 {} 供核对：{e}", dest.display()))?;
-    Ok(dest)
+    create().map_err(|e| format!("副本未完成，已保留 {} 供核对：{e}", dest.display()))
 }
 
 #[cfg(test)]

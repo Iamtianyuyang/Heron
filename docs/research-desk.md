@@ -1,10 +1,12 @@
 # Research desk
 
+This guide describes the legacy desktop and the product interview decisions. See [current priorities](PRODUCT.md#reading-desk-priority) and [native coverage](migration/parity.md) before using it to plan GPUI work.
+
 Use the library from the start screen to import, annotate or compare local papers before opening a project. Choose **开始复现** to select the target. In a project the same entry adds to the current project. **研究** opens history, associations, goals, writing and draft review. Escape closes the sheet and leaves both main panes mounted.
 
 ## First connection
 
-On the start screen, drag the dot beside **生成高斯噪声** to the assignment on line 173, or select both steps with Tab and Enter. **重来** resets this exercise. Only **打开 DDPM 二维扩散示例** creates a copy of the bundled project on first use.
+On the start screen, drag the dot beside **在线 softmax 概率** to the assignment on line 213, or select both endpoints with the keyboard. Choose **打开 FlashAttention 论文与源码示例** to open the bundled example. DDPM is a separate research and recovery test fixture.
 
 Choose **对照目录** to see the current paper, its page index and each passage with its implementations. Choose **全部文件** to browse the repository. Expand a passage with Right, move among functions with Up and Down and return with Left. Filter by function or line number to jump to one implementation directly.
 
@@ -98,7 +100,7 @@ See [network boundaries](subsystems/network.md) and [desktop MCP approvals](mcp.
 
 ## Decision coverage
 
-IDs match the 48-question product interview. This is an implementation ledger. A working path does not imply all options are accepted.
+IDs match the 48-question product interview. This ledger records legacy implementation and remaining acceptance, not GPUI completion. A working path does not imply all options are accepted.
 
 | ID | Working path | Remaining acceptance |
 | --- | --- | --- |

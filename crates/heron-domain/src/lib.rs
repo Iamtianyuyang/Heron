@@ -14,8 +14,10 @@ pub use discovery::{discover_plugins, DiscoveredPlugin, DiscoveryReport, PluginL
 pub use exclusions::{is_index_excluded_dir, is_runtime_dir, INDEX_ONLY_DIRS, RUNTIME_DIRS};
 pub use experiment::{project_manifest_id, ProjectExperimentManifest, EXPERIMENT_PATH};
 pub use links::{
-    links_yaml, parse_links, parse_links_lenient, CodeAnchor, Link, LinksFile, QuoteAnchor, Region,
-    RegionKind, Review, Role, Source, TheoryAnchor, TheoryRange, LINKS_PATH, LINKS_SCHEMA,
+    links_yaml, parse_links, parse_links_lenient, CodeAnchor, FrameEndpoint, FrameOwner, FramePort,
+    FramePortSet, FrameSide, Link, LinksFile, PortBinding, QuoteAnchor, Region, RegionKind, Review,
+    Role, Source, TheoryAnchor, TheoryRange, CUSTOM_PORTS_SCHEMA, LINKS_PATH, LINKS_SCHEMA,
+    MAX_FRAME_PORTS, MAX_FRAME_PORTS_PER_OWNER,
 };
 pub use manifest::{
     CheckOp, CheckSpec, OutputSpec, PluginManifest, Runner, Science, ValidationIssue,

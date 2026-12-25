@@ -1,0 +1,35 @@
+name: Maintainer queue
+
+on:
+  schedule:
+    - cron: '17 */2 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: read
+  pull-requests: read
+
+concurrency:
+  group: maintainer-queue
+  cancel-in-progress: false
+
+jobs:
+  snapshot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Inventory open work without reading or running contributor code
+        shell: bash
+        run: |
+          set -euo pipefail
+          {
+            printf '## Heron maintainer queue\n\n'
+            gh api --paginate "repos/$GITHUB_REPOSITORY/issues?state=open&per_page=100" \
+              --jq '.[] | select(has("pull_request") | not) | "- Issue [#\(.number)](\(.html_url))"'
+            gh api --paginate "repos/$GITHUB_REPOSITORY/pulls?state=open&per_page=100" \
+              --jq '.[] | "- PR [#\(.number)](\(.html_url)) — head `\(.head.sha)`"'
+            printf '\nInventory only. No approval, merge, comment, release, or code execution.\n'
+          } >> "$GITHUB_STEP_SUMMARY"

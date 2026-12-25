@@ -165,6 +165,45 @@ panel switches documents when needed, waits for the document and registry, then
 selects the region and scrolls to its quote. Region rows show the label, the
 document path, and a 区域 tag.
 
+## Native association search
+
+In the GPUI document workspace, open project search with Ctrl/Cmd+Shift+F
+and press Tab once, or choose 关联 in the same palette. Shift+Tab cycles
+backwards. An empty query lists all unmuted project links with a live,
+unmuted region on the same paper. The pair inspector keeps its local
+paper and source filter. Independent sticky notes have their own editor
+and storage and stay outside this search.
+
+[The session index](../../crates/heron-app/src/session/associations.rs)
+loads a registry projection on a worker and reuses it across queries for
+the open mode, project generation and registry revision. Each whitespace
+term must match the same association, ignoring case. Fields include the
+region label and summary, both relative paths, the saved code symbol
+(snippet fallback), the displayed role and the link note. Both slash
+styles work. A decimal term also matches any one-based line in the stored
+source range. Use `L13` for a line-only match. Queries over 200 Unicode
+characters report an error. Preview clipping leaves the search text intact.
+
+[The navigator](../../crates/heron-gpui/src/app/reading_pair/navigator/associations/mod.rs)
+renders visible rows with GPUI's uniform list. Each row shows both paths,
+the line range and the link ID. Use Up and Down to scroll the selection,
+then Enter or click to open the pair. The automation selectors are
+`btn-search`, `search-mode-associations`, `search-input` and
+`association-<link-id>`. Search generations invalidate old replies and
+mouse presses even when a filter returns to its previous value. Activation
+checks the original link and region IDs against the current session.
+
+[Navigation](../../crates/heron-gpui/src/app/reading_pair/navigator/associations/activate.rs)
+uses the existing verified pair route. Markdown uses the highlighted
+passage. PDF areas require a matching digest and a valid page. A pending
+PDF choice expires on a newer search, document, selection or registry
+revision. The source cursor follows a verified route. A stale source
+anchor requires review. Commit IME text before choosing a row. Complete
+independent sticky edits and saves before opening search. Dirty buffers,
+parked drafts, pending backups and conflicts block navigation even when
+the destination uses the current source path. A refused choice keeps the
+palette open so Escape can return to the editor.
+
 ## Drawing and resizing the reading desk
 
 The divider tracks the pointer in screen coordinates. Keep its proposed width
@@ -355,7 +394,31 @@ text, anchor excerpts and links back to the source passage and saved code lines.
 An existing file is never replaced during creation. `编辑文档` opens the
 Markdown source in the editor. Saving refreshes the preview.
 
+## Independent blocks in the native reading desk
+
+The [session](../../crates/heron-app/src/session/blocks/mod.rs) accepts separate actions for creating blocks and connecting them. `plan_pdf_block` saves the geometry and document digest without requiring a code selection. It uses the [same nesting rules](storage.md#responsibilities) as drawing a box and its first link together. `plan_code_block` preserves a saved whole-line or UTF-16 selection, its snippet, digest and color. Both drag directions produce the same `plan_block_link(region_id, code_id, link_id, file_hash)` call. A code endpoint can be an independent block ID or the ID of a previous link containing the anchor.
+
+As in [the legacy block map](../../frontend/src/lib/blockMap.ts), the source identity comprises the path, start and end lines, both optional columns and selected text hash. A new `implements` link copies that anchor and the paper quote without rewriting either block. A region may have many code endpoints and a code endpoint may serve many regions. The same pair cannot be added twice, even with a different link ID. Removing the last link leaves independently created blocks intact.
+
+[Remove code block](../../crates/heron-gpui/src/app/reading_pair/anchors/blocks/removal.rs) calls `ProjectSession::remove_code_block` for one explicit block. The [SQLite writer](../../crates/heron-store/src/workspace.rs) rejects removal if any link in the project shares that exact source identity, including muted and off-page links. Disconnect or unpair those links separately. Overlapping and nested ranges have their own records, so removing an enclosing block neither removes nor reparents them. Only the selected record enters the `remove_code_block` undo group. The source file and its editor history do not change.
+
+Plan once on an explicit action, not during paint or pointer motion. Run `BlockEdit::verify` off-thread against project-local regular files. It checks the PDF digest and the saved source file hash as applicable, and verifies the [exact range](../../crates/heron-app/src/session/blocks/selection.rs) including the full selected text hash when the stored preview is truncated. `commit_block_edit` rejects unverified plans, closed or replaced sessions, changed file stamps and revision conflicts. Each [paper creation](../../crates/heron-store/src/workspace/region_link.rs), [code creation or connection](../../crates/heron-store/src/workspace/blocks.rs) is one SQLite transaction, revision and undo group (`create_pdf_block`, `create_code_block`, `connect_blocks`). Only committed changes enter the session registry. These actions do not write YAML or source files.
+
+### Changing a connection
+
+[Dragging a port](../../crates/heron-gpui/src/app/reading_pair/anchors/blocks/drag/port.rs) back to its partner in GPUI resolves the unique wire by both endpoints, not by the selected link. Release uses the same disconnect command and content-transfer prompt as the inspector. A stale gesture or multiple matching wires cannot disconnect a link. The session still rejects duplicate connection requests; only this pointer gesture chooses a different command.
+
+The [reading desk actions](../../crates/heron-app/src/session/blocks/wire.rs) use the same verification and commit steps. `plan_rewire` changes one endpoint on the same PDF page and version or in the same source file. It preserves the link ID and rejects an unchanged or duplicate pair. `plan_disconnect` removes one link. Both preserve existing blocks. If the old source anchor would lose its last reference, the transaction creates a standalone block with the old range, columns, hash and paper tone. Each action has one undo group, `rewire_link` or `disconnect_blocks`.
+
+A note, saved position or evidence blocks either action by default. Only an explicit disconnect with `keep_on_paper` can [transfer the content](../../crates/heron-store/src/workspace/blocks/disconnect.rs). A different note follows the existing summary after a blank line. Evidence moves to the original region. PDF keys change from `pdf-link-note:<link>` to `pdf-region-note:<region>` and canvas keys from `link-note:<link>` to `<region>`. Each key change journals a removal and insertion with unchanged geometry and timestamp. An occupied destination, incompatible owner, invalid position or summary over 2,000 UTF-8 bytes cancels the transaction.
+
+Only confirmed, unmuted `implements` wires with a matching paper anchor are eligible. Inline parameter pairs and links referenced by any saved checkpoint in the research copy stay protected. A checkpoint saved during verification invalidates the plan. For a local source edit, [`preview_checkpoint_range`](../../crates/heron-app/src/session/research_copy/checkpoint/mod.rs) checks the saved file and paper against the same baseline or previous checkpoint as an explicit save. Preview never writes a checkpoint or changes the link. See the [transaction tests](../../crates/heron-app/src/session/tests/pdf_area/blocks/wire.rs) and [checkpoint tests](../../crates/heron-app/src/session/tests/research_copy/checkpoint.rs).
+
 ## Region frames
+
+The native editor derives [parameter pairs](../../crates/heron-editor/src/document/parameters/mod.rs) from unmuted associations for the active paper and source in registry order across all pages. Rebuild on document, saved hash, revision, dirty state or registry changes. Painting uses the resulting link-index lookup. [Single-line columns](../../crates/heron-domain/src/links/parameters/mod.rs) are one-based UTF-16 positions with an exclusive end. The next-line sentinel `1` resolves to the physical line end before classifying the selection. A whole line keeps its wire unless the exact snippet also names a complete identifier. Identical resolved occurrences share the first number and tone. Separate occurrences of a name receive separate numbers, regardless of paper nesting.
+
+The native lookup checks only the addressed rope slices and returns zero-based editor character ranges. A dirty buffer, an invalid UTF-16 boundary, a mismatched snippet or trimmed SHA-256, or an invalid named identifier makes a single-line column anchor stale. A stale parameter cannot fall back to another occurrence or a normal wire. No surrounding line is stored for a bare name, so its movement cannot be inferred safely. Anchors without columns and multi-line ranges stay on the ordinary connection path.
 
 The `区域框` toolbar toggle draws frames around the current theory regions and
 their linked code ranges. Visibility and frame padding are local preferences.
@@ -770,6 +833,16 @@ added or changed regions, which keeps adoption responsive on long papers
 and re-resolves marks. The text-layer CSS is unscoped on purpose: PDF.js creates
 the spans imperatively, outside Vue's scope attributes.
 
+### Native PDF outline
+
+The native reader opens the file once on its background worker. [`PdfDocument::source_bytes`](../../crates/heron-pdf/src/lib.rs) borrows the bytes Hayro parsed, so the paper digest, rendered pages and outline describe the same revision even if the file changes during opening. Call [`outline`](../../crates/heron-pdf/src/outline/mod.rs) once per open document and cache the result outside the paint loop. A missing outline returns an empty list. A failed outline read leaves the document available for page navigation.
+
+The [resolver](../../crates/heron-pdf/src/outline/destinations.rs) visits embedded bookmarks in document order. It accepts local `Dest` and `GoTo` targets, resolves names through the destination name tree before the older catalog dictionary, and matches page object numbers and generations against Hayro’s existing ordered pages. Entries use zero-based depth and page indices. Unresolved or ambiguous targets have no page. External actions are skipped and their children retain the nearest visible ancestor’s indentation. No action is executed. Page numbers in the UI start at one.
+
+Traversal is iterative and cycle-checked. Each tree permits 32 levels and 2,048 nodes. The name tree permits 16,384 pairs and destination keys up to 512 bytes. An incomplete name-tree traversal disables named jumps. Titles use PDFDocEncoding or BOM-marked Unicode, limited to 256 characters. The `truncated` flag reports cycles and limit hits. [Regression cases](../../crates/heron-pdf/src/outline/tests.rs) include indirect targets, malformed data, source replacement and the FlashAttention paper.
+
+### Legacy PDF bookmarks
+
 The 更多 menu's 目录 action shows embedded PDF bookmarks in document order with nested
 indentation and one-based page numbers. The reader uses PDF.js `getOutline`,
 `getDestination`, and `getPageIndex` to resolve internal targets once when the
@@ -971,7 +1044,18 @@ directory and the size cap.
 
 ## File format
 
-`theory/links.yaml` is the single registry. It is readable, diffable, and travels
+### Native SQLite and portability limits
+
+The native desktop edits the project registry in [SQLite](../../crates/heron-store/src/workspace.rs). Incremental block and link edits validate individual records. Reopening a loaded workspace reads its SQLite rows, not `theory/links.yaml`. Neither operation serializes the registry or checks the aggregate limits below.
+
+- **YAML exchange.** Import and export cap `theory/links.yaml` at 1 MiB. Strict [registry validation](../../crates/heron-domain/src/links.rs) allows up to 10,000 regions, 10,000 independent code blocks, 100,000 links and 10,000 evidence records. Imports can recover a subset with warnings and a skipped-record count. Export checks the whole registry and then the serialized size before replacing the file. A project within the record limits can still exceed the byte limit.
+- **Research copy.** [`seed_research_copy`](../../crates/heron-store/src/workspace/research_copy.rs) loads the source registry and calls the same `LinksFile::validate` before copying its records to the new project key. It enforces the record limits but does not serialize that registry to YAML or apply the 1 MiB exchange limit to it. The [file snapshot limits](storage.md#local-research-snapshots) are separate.
+
+A successful SQLite edit or reopen therefore does not establish that a registry is exportable or can seed a research copy. For example, adding a region to 10,000 existing regions crosses the validation boundary for both operations. This is a code-path constraint, not a measured export or copy result from the [drag benchmark](../migration/rust-gpui-sqlite.md#acceptance-gates).
+
+### Legacy desktop and exchange format
+
+On the legacy desktop, `theory/links.yaml` is the single registry. It is readable, diffable, and travels
 with the project. Schema 2 introduced optional `evidence` entries. Schema 3
 adds optional code selection columns. Schemas 1 and 2 load as schema 3 in memory.
 Schema 1 files must not carry evidence. Opening a registry leaves it unchanged.
@@ -1000,8 +1084,9 @@ reader that supports version 4.
 - A link points to the paper region through `region_id`. Nesting uses
   `parent_id` for passages and range containment for code. The reader chooses
   the smallest enclosing block when selecting inside nested frames.
-  Removing a wire preserves its blocks. Attached evidence and notes block
-  quick detachment. **细分** projects a single-page quote into the detail
+  The [legacy block editor](../../frontend/src/lib/blockMap.ts) preserves both
+  blocks when removing a wire. Attached evidence and notes block quick
+  detachment there. **细分** projects a single-page quote into the detail
   view only. Saving a child leaves the parent quotation intact.
   Resizing updates the selected block's stored anchor through the same
   guarded save and undo path. A legacy line link can own its own code

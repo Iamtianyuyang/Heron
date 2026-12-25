@@ -1,0 +1,35 @@
+[package]
+name = "heron-gpui"
+version.workspace = true
+edition.workspace = true
+
+[features]
+default = []
+performance-probe = ["dep:hdrhistogram", "gpui/profiler"]
+
+[[bin]]
+name = "heron-gpui"
+path = "src/main.rs"
+
+[dependencies]
+gpui = "0.3.0"
+gpui-component = { version = "=1.0.0", features = ["tree-sitter-python"] }
+gpui_platform = "0.3.0"
+hdrhistogram = { version = "7.6.0", optional = true }
+heron-app = { path = "../heron-app" }
+heron-domain = { path = "../heron-domain" }
+heron-editor = { path = "../heron-editor" }
+heron-exec = { path = "../heron-exec" }
+heron-markdown = { path = "../heron-markdown" }
+heron-mcp = { path = "../heron-mcp" }
+heron-pdf = { path = "../heron-pdf" }
+heron-store = { path = "../heron-store" }
+image = { version = "0.25.10", default-features = false }
+ropey = "1.6.1"
+serde.workspace = true
+serde_json.workspace = true
+tree-sitter = "0.27.2"
+
+[dev-dependencies]
+gpui = { version = "0.3.0", features = ["test-support"] }
+tempfile = "3"

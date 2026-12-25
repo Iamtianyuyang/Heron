@@ -1,0 +1,86 @@
+mod anchors;
+mod component;
+pub(in crate::app) mod drag;
+mod preview;
+mod recovery;
+mod syntax;
+#[cfg(test)]
+mod tests;
+mod wrap;
+
+pub(super) use component::Component;
+pub(super) use syntax::{Guides, Syntax};
+pub(super) use wrap::WrapMap;
+
+use super::*;
+
+pub(super) fn open_file(
+    session: &ProjectSession,
+    path: &str,
+) -> Result<(String, EditorDocument), String> {
+    let editor = EditorDocument::open_project(session, path).map_err(|error| error.to_string())?;
+    let resolved = editor
+        .path()
+        .ok_or_else(|| format!("无效的文件路径：{path}"))?;
+    Ok((
+        heron_domain::paths::relative_path(session.root(), resolved),
+        editor,
+    ))
+}
+
+pub(super) fn document_lines(editor: &EditorDocument) -> Vec<String> {
+    let mut lines = Vec::with_capacity(editor.len_lines());
+    editor.visit_lines(0..editor.len_lines(), |_, text| {
+        lines.push(text.to_string())
+    });
+    lines
+}
+
+impl HeronApp {
+    pub(super) fn refresh_editor_wrap(
+        &mut self,
+        width: Pixels,
+        font: gpui::Font,
+        size: Pixels,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(editor) = &self.editor else { return };
+        let available = (width - px(EDITOR_GUTTER_WIDTH + 12.)).max(px(40.));
+        let old_count = self.editor_wrap.row_count(editor.len_lines());
+        let old_scroll = self.editor_scroll.offset();
+        let cursor = cursor_position_for(editor, self.editor_anchor);
+        let old_row = self.editor_wrap.row_for(cursor);
+        let viewport = self.editor_scroll.bounds();
+        let old_height = self.editor_last_bounds.unwrap_or(viewport).size.height;
+        let first =
+            ((f32::from(-old_scroll.y) - EDITOR_TOP_PADDING) / EDITOR_LINE_HEIGHT).floor() as usize;
+        let anchor = self.editor_wrap.row(first).start;
+        let cursor_top =
+            old_scroll.y + px(EDITOR_TOP_PADDING + old_row as f32 * EDITOR_LINE_HEIGHT);
+        let visible = cursor_top < old_height && cursor_top + px(EDITOR_LINE_HEIGHT) > px(0.);
+        let rewrapped = self
+            .editor_wrap
+            .refresh(editor, cx.text_system(), font, size, available);
+        if !self.align_source_after_layout(cursor, visible) {
+            if !rewrapped && old_height == viewport.size.height {
+                return;
+            }
+            if visible
+                || (self.editor_visible_layouts.is_empty()
+                    && (self.reading_pair.is_none() || old_scroll.y == px(0.)))
+            {
+                self.ensure_editor_line_visible(cursor.line);
+            } else {
+                let new_first = self.editor_wrap.row_for(anchor);
+                let shift = (new_first as f32 - first as f32) * EDITOR_LINE_HEIGHT;
+                self.editor_scroll
+                    .set_offset(point(px(0.), (old_scroll.y - px(shift)).min(px(0.))));
+            }
+        }
+        if old_count != self.editor_wrap.row_count(editor.len_lines())
+            || old_scroll != self.editor_scroll.offset()
+        {
+            cx.notify();
+        }
+    }
+}

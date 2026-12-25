@@ -1,0 +1,12 @@
+[package]
+name = "heron-markdown"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+heron-domain = { path = "../heron-domain" }
+pulldown-cmark = { version = "0.13.6", default-features = false }
+thiserror = "2"
+
+[dev-dependencies]
+serde_json = { workspace = true }

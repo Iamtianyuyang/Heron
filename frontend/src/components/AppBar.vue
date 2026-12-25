@@ -11,13 +11,20 @@ import {
 } from "vue";
 import { NavigationKey } from "../composables/useNavigation";
 import { WorkspaceKey } from "../composables/useWorkspace";
+import PrimaryNav from "./PrimaryNav.vue";
 import WindowControls from "./WindowControls.vue";
+
+const props = defineProps<{
+  legacyExperiments?: boolean;
+}>();
 
 const emit = defineEmits<{
   "toggle-nav": [];
+  "toggle-agent": [];
   "open-search": [];
   "open-papers": [];
   "open-study": [];
+  "open-settings": [];
   "reset-layout": [];
 }>();
 
@@ -230,7 +237,7 @@ function closeProject() {
         <img class="brand-mark" :src="logo" width="32" height="32" alt="" data-tauri-drag-region />
         <span class="brand-name" data-tauri-drag-region>Heron</span>
       </div>
-      <div v-if="state.project && history" class="reading-history" role="group" aria-label="阅读位置历史">
+      <div v-if="!props.legacyExperiments && state.project && history" class="reading-history" role="group" aria-label="阅读位置历史">
         <button type="button" class="icon-button" title="后退到上一个阅读位置 · Alt+←"
           aria-label="阅读后退" aria-keyshortcuts="Alt+ArrowLeft"
           :disabled="!history.back || history.restoring" @click="history.go(-1)">
@@ -380,7 +387,8 @@ function closeProject() {
     </div>
 
     <div class="app-bar-center" data-tauri-drag-region>
-      <button v-if="state.project" type="button" class="desk-search" aria-label="搜索项目文件"
+      <PrimaryNav v-if="props.legacyExperiments && state.project" />
+      <button v-else-if="!props.legacyExperiments && state.project" type="button" class="desk-search" aria-label="搜索项目文件"
         aria-keyshortcuts="Control+Shift+F Meta+Shift+F" title="搜索论文、代码和卡片 · Ctrl+Shift+F" @click="$emit('open-search')">
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="10" cy="10" r="6"/><path d="m15 15 5 5"/></svg>
         搜索项目 <kbd>Ctrl Shift F</kbd>
@@ -389,18 +397,44 @@ function closeProject() {
 
     <div class="app-bar-right" data-tauri-drag-region>
       <template v-if="state.project">
-        <button class="desk-papers" type="button" @click="$emit('open-papers')">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4v16M8 4v16m4-16v16m3-15 5 14"/></svg>
-          论文库
-        </button>
-        <button class="desk-papers desk-study" type="button" @click="$emit('open-study')">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3h12a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5zm4 0v18m3-13h4m-4 4h3"/></svg>
-          研究
-        </button>
-        <button class="desk-cards" type="button" @click="openCards">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="6" y="4" width="15" height="14" rx="2"/><path d="M3 8v11a2 2 0 0 0 2 2h12M10 9h7m-7 4h4"/></svg>
-          我的卡片
-        </button>
+        <template v-if="props.legacyExperiments">
+          <button class="icon-button" type="button" title="搜索项目文件 (Ctrl+K)" aria-label="搜索项目文件"
+            @click="$emit('open-search')">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true">
+              <circle cx="10.5" cy="10.5" r="5.5" />
+              <path d="m15 15 4 4" />
+            </svg>
+          </button>
+          <button class="icon-button has-label" type="button" title="显示或隐藏 Coding Agent"
+            aria-label="显示或隐藏 Coding Agent" @click="$emit('toggle-agent')">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M4.75 5.75h14.5v9.5h-8.1L6.4 18.4v-3.15H4.75z" />
+              <path d="M8.5 9.5h.01M12 9.5h.01M15.5 9.5h.01" stroke-width="2.2" />
+            </svg>
+            <span class="icon-button-label">Agent</span>
+          </button>
+          <button class="icon-button" type="button" title="设置" aria-label="设置"
+            @click="$emit('open-settings')">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="2.4" />
+              <path d="M12 4.5v2M12 17.5v2M4.5 12h2M17.5 12h2M6.7 6.7l1.4 1.4M15.9 15.9l1.4 1.4M17.3 6.7l-1.4 1.4M8.1 15.9l-1.4 1.4" />
+            </svg>
+          </button>
+        </template>
+        <template v-else>
+          <button class="desk-papers" type="button" @click="$emit('open-papers')">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4v16M8 4v16m4-16v16m3-15 5 14"/></svg>
+            论文库
+          </button>
+          <button class="desk-papers desk-study" type="button" @click="$emit('open-study')">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3h12a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5zm4 0v18m3-13h4m-4 4h3"/></svg>
+            研究
+          </button>
+          <button class="desk-cards" type="button" @click="openCards">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="6" y="4" width="15" height="14" rx="2"/><path d="M3 8v11a2 2 0 0 0 2 2h12M10 9h7m-7 4h4"/></svg>
+            我的卡片
+          </button>
+        </template>
       </template>
       <button v-if="!state.project" class="primary-button" type="button" :disabled="state.busy" @click="openProject">
         打开项目

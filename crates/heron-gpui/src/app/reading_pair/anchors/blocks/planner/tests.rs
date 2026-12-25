@@ -1,0 +1,175 @@
+use super::*;
+
+mod clearance;
+mod sides;
+
+fn at(left: f32, top: f32) -> Pos {
+    point(px(left), px(top))
+}
+
+fn rect(left: f32, top: f32, width: f32, height: f32) -> Rect {
+    Rect::new(at(left, top), size(px(width), px(height)))
+}
+
+fn image(ink: &[Rect]) -> RenderImage {
+    let mut page = image::RgbaImage::from_pixel(944, 480, image::Rgba([255; 4]));
+    for area in ink {
+        for row in f32::from(area.top()) as u32..f32::from(area.bottom()) as u32 {
+            for column in f32::from(area.left()) as u32..f32::from(area.right()) as u32 {
+                page.put_pixel(column, row, image::Rgba([0, 0, 0, 255]));
+            }
+        }
+    }
+    RenderImage::new([image::Frame::new(page)])
+}
+
+fn layout() -> PageLayout {
+    PageLayout {
+        page: rect(0., 0., 944., 480.),
+        visible: rect(0., 48., 960., 432.),
+    }
+}
+
+fn route(ink: &[Rect], frames: &[Rect], target: Pos) -> Route {
+    let raster = image(ink);
+    let mut mask = routing::InkRows::default();
+    let mut scene = Scene::new(layout(), Some(&raster), &mut mask, frames, Some(frames[0]));
+    scene.route(at(475., 260.), target)
+}
+
+fn source() -> Rect {
+    rect(180., 185., 295., 149.)
+}
+
+fn samples(route: &Route) -> impl Iterator<Item = Option<Pos>> + '_ {
+    (0..=1024).map(|step| route.at(step as f32 / 1024.))
+}
+
+#[test]
+fn neighboring_algorithm_uses_the_three_clear_pixels_then_the_top_margin() {
+    let neighbor = rect(480., 185., 307., 150.);
+    let ink = [
+        rect(180., 191., 297., 2.),
+        rect(180., 330., 297., 1.),
+        rect(180., 342., 609., 48.),
+    ];
+    let target = at(972., 260.);
+    let wire = route(&ink, &[source(), neighbor], target);
+    let path = samples(&wire).map(Option::unwrap).collect::<Vec<_>>();
+    assert_eq!(path[0], at(475., 260.));
+    assert_eq!(*path.last().unwrap(), target);
+    assert!(path.iter().any(|position| {
+        position.x > px(478.) && position.x < px(479.) && position.y < px(200.)
+    }));
+    assert!(path.iter().any(|position| {
+        position.y < px(180.) && position.x > px(500.) && position.x < px(760.)
+    }));
+    for position in path {
+        assert!(!neighbor.dilate(px(1.)).contains(&position));
+        assert!(!ink
+            .iter()
+            .any(|area| area.dilate(px(1.)).contains(&position)));
+    }
+}
+
+#[test]
+fn actual_curve_not_just_the_departure_row_must_be_clear() {
+    let target = at(972., 100.);
+    let direct = Route::direct(at(475., 260.), target);
+    let frames = [source(), rect(30., 70., 760., 320.)];
+    assert_eq!(route(&[], &frames, target), direct);
+    let ink = rect(680., 154., 88., 54.);
+    assert!(samples(&direct).flatten().any(|point| ink.contains(&point)));
+    let wire = route(&[ink], &frames, target);
+    assert_ne!(wire, direct);
+    for position in samples(&wire).map(Option::unwrap) {
+        assert!(!ink.dilate(px(1.)).contains(&position));
+        assert!(position.y >= layout().visible.top());
+    }
+}
+
+#[test]
+fn clipped_top_edge_routes_below_a_block_and_a_sealed_page_keeps_the_seam() {
+    let target = at(972., 260.);
+    let touching = rect(489., 48., 260., 236.);
+    let bend = route(&[], &[source(), touching], target);
+    assert!(samples(&bend)
+        .map(Option::unwrap)
+        .any(|position| position.y > touching.bottom() && position.x > touching.left()));
+    let wall = rect(520., 0., 300., 480.);
+    let partial = route(&[wall], &[source()], target);
+    assert_eq!(partial.at(0.), Some(at(475., 260.)));
+    assert_eq!(partial.at(1.), Some(target));
+    assert!(!samples(&partial)
+        .flatten()
+        .any(|point| wall.contains(&point)));
+    if samples(&partial).any(|position| position.is_none()) {
+        assert!(samples(&partial)
+            .flatten()
+            .any(|position| (position.x - px(960.)).abs() <= px(1.)));
+    } else {
+        assert!(samples(&partial).flatten().all(|position| {
+            position.y >= layout().visible.top() - px(16.)
+                && position.y <= layout().visible.bottom() + px(16.)
+        }));
+    }
+}
+
+#[test]
+fn horizontal_text_and_margin_card_leave_a_continuous_path_above_both() {
+    let text = rect(540., 240., 116., 68.);
+    let card = rect(719., 232., 110., 128.);
+    let raster = image(&[text]);
+    let mut mask = routing::InkRows::default();
+    let mut scene = Scene::new(layout(), Some(&raster), &mut mask, &[], Some(source()));
+    scene.obstacles.push(card);
+    let wire = scene.route(at(475., 260.), at(972., 260.));
+    for position in samples(&wire).map(Option::unwrap) {
+        assert!(!text.dilate(px(1.)).contains(&position));
+        assert!(!card.dilate(px(1.)).contains(&position));
+    }
+}
+
+#[test]
+fn cache_reuses_unaffected_routes_but_checks_old_and_new_obstacles_and_page() {
+    let mut cache = Cache::default();
+    let from = at(475., 260.);
+    let to = at(972., 260.);
+    let key = (
+        PortKey::auto(ports::FrameKey::Region("paper-a".to_owned())),
+        PortKey::auto(ports::FrameKey::Region("paper-b".to_owned())),
+    );
+    let add = |cache: &mut Cache| {
+        cache.routes.insert(
+            key.clone(),
+            Cached {
+                endpoints: (from, to, source()),
+                watch: rect(473., 258., 501., 4.),
+                route: Route::direct(from, to),
+            },
+        );
+    };
+    let away = rect(520., 60., 64., 48.);
+    let near = rect(520., 250., 64., 48.);
+    cache.prepare(layout(), None, vec![away], vec![away]);
+    add(&mut cache);
+    cache.prepare(layout(), None, vec![rect(518., 62., 64., 48.)], vec![away]);
+    assert_eq!(cache.routes.len(), 1);
+    cache.prepare(layout(), None, vec![near], vec![away]);
+    assert!(cache.routes.is_empty());
+    add(&mut cache);
+    cache.prepare(layout(), None, vec![away], vec![away]);
+    assert!(cache.routes.is_empty());
+    add(&mut cache);
+    cache.prepare(layout(), None, vec![away], vec![near]);
+    assert!(cache.routes.is_empty());
+    add(&mut cache);
+    let id = Some(image(&[]).id);
+    cache.prepare(layout(), id, vec![away], vec![near]);
+    assert!(cache.routes.is_empty());
+    add(&mut cache);
+    let mut moved = layout();
+    moved.page.origin.y -= px(1.);
+    cache.prepare(moved, id, vec![away], vec![near]);
+    assert!(cache.routes.is_empty());
+}

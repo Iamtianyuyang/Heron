@@ -1,8 +1,31 @@
+pub mod agent;
 pub mod db;
 pub mod paper;
 pub mod workcopy;
+pub mod workspace;
 
-pub use db::{ArtifactRecord, Database, NewRun, RunRecord};
+pub use agent::{
+    AgentFileChangeRecord, AgentFileChangeStatus, AgentFinish, AgentMessageKind,
+    AgentMessageRecord, AgentMessageRole, AgentPermissionOption, AgentPermissionPolicy,
+    AgentPermissionRequestRecord, AgentPermissionStatus, AgentRunDetail, AgentRunRecord,
+    AgentRunStatus, NewAgentFileChange, NewAgentMessage, NewAgentPermissionRequest, NewAgentRun,
+    AGENT_RUNTIMES, MAX_AGENT_ERROR_BYTES, MAX_AGENT_FILE_CHANGES_PER_RUN,
+    MAX_AGENT_FILE_PATH_BYTES, MAX_AGENT_FILE_TEXT_BYTES, MAX_AGENT_LIST_LIMIT,
+    MAX_AGENT_MESSAGES_PER_RUN, MAX_AGENT_MESSAGE_BYTES, MAX_AGENT_OPTION_BYTES,
+    MAX_AGENT_PAYLOAD_BYTES, MAX_AGENT_PERMISSIONS_PER_RUN, MAX_AGENT_PERMISSION_OPTIONS,
+    MAX_AGENT_PERMISSION_TITLE_BYTES, MAX_AGENT_PROMPT_BYTES, MAX_AGENT_RUNTIME_BYTES,
+    MAX_AGENT_RUN_ID_BYTES,
+};
+pub use db::{ArtifactRecord, Database, NewRun, RunFinish, RunLifecycleError, RunRecord};
+pub use workspace::{
+    AnnotationChange, AnnotationColor, AnnotationPoint, AnnotationRect, AnnotationShape,
+    CollapsedPane, HistoryEntity, HistoryEntityKind, HistoryEntry, LoadedRegistry, MarginPosition,
+    PdfAnnotation, PdfAnnotationDraft, ProjectState, ReadingPairPreference, ReadingPosition,
+    ReadingPreferences, ReadingSelection, ReadingState, SidebarLayout, SourceDraft,
+    SourceDraftPath, SplitLayout, StickyAnchor, StickyChange, StickyNote, StrokeMode,
+    WorkspaceConflict, WorkspaceError, YamlExportResult, YamlImportResult, ANNOTATION_PPM,
+    WORKSPACE_SCHEMA_VERSION,
+};
 
 use std::fs;
 use std::io::Read;
@@ -441,6 +464,7 @@ mod tests {
     #[test]
     fn content_hash_tracks_file_changes() {
         let temp = tempfile::tempdir().unwrap();
+        git(temp.path(), &["init", "-q", "-b", "main"]);
         fs::write(temp.path().join("a.txt"), "one").unwrap();
         let first = content_hash(temp.path()).unwrap();
         fs::write(temp.path().join("a.txt"), "two").unwrap();
@@ -449,6 +473,7 @@ mod tests {
         let revision = revision(temp.path()).unwrap();
         assert_eq!(revision.kind, RevisionKind::ContentHash);
         assert_eq!(revision.id.len(), 64);
+        assert_eq!(revision.id, second);
     }
 
     #[test]
@@ -1031,6 +1056,7 @@ mod tests {
     #[test]
     fn project_revision_allows_more_files_than_the_plugin_limit() {
         let temp = tempfile::tempdir().unwrap();
+        git(temp.path(), &["init", "-q", "-b", "main"]);
         for index in 0..8_200 {
             fs::write(temp.path().join(format!("f{index}.txt")), "").unwrap();
         }

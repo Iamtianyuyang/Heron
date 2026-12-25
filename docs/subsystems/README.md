@@ -1,6 +1,6 @@
 # Subsystem design references
 
-These pages describe current backend responsibilities, runtime paths, state, and contracts. Start with the subsystem relevant to your task, then follow its source links to verify the implementation you change.
+These pages describe current backend responsibilities, runtime paths, state, and contracts. The target desktop stack is Rust + GPUI + SQLite; see [the migration reference](../migration/rust-gpui-sqlite.md). During migration, pages that name Tauri, Vue, or WebView describe the legacy baseline until their subsystem is ported. Start with the subsystem relevant to your task, then follow its source links to verify the implementation you change.
 
 | Subsystem | Reference |
 | --- | --- |
@@ -15,9 +15,9 @@ These pages describe current backend responsibilities, runtime paths, state, and
 | Cross-agent long-term memory through Engram | [Memory](memory.md) |
 | codebase-memory-mcp code structure and AI code location lookup | [Code memory](code-memory.md) |
 | Go network sidecar, market search, skill library | [Network](network.md) |
-| Tauri shell, command registration, state, settings, close behavior | [Desktop shell](desktop-shell.md) |
+| Desktop shell, window lifecycle, state, settings, close behavior (target: GPUI; current page: legacy Tauri baseline) | [Desktop shell](desktop-shell.md) |
 
-A subsystem can span several crates, the Tauri shell, and the Go sidecar. Its reference describes the behavior those parts provide together; it does not need to list every function.
+A subsystem can span several crates, the desktop shell (GPUI after migration; Tauri in the legacy baseline), and the Go sidecar. Its reference describes the behavior those parts provide together; it does not need to list every function.
 
 ## Maintain a reference
 

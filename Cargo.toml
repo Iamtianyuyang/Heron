@@ -7,8 +7,14 @@ members = [
   "crates/heron-exec",
   "crates/heron-process",
   "crates/heron-store",
+  "crates/heron-app",
   "crates/heron-agent",
   "crates/heron-network",
+  "crates/heron-gpui",
+  "crates/heron-pdf",
+  "crates/heron-editor",
+  "crates/heron-markdown",
+  "crates/heron-mcp",
 ]
 
 [workspace.package]

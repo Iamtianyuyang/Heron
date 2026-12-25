@@ -1,0 +1,97 @@
+use super::*;
+
+pub(super) fn filename(path: &str) -> &str {
+    path.rsplit(['/', '\\']).next().unwrap_or(path)
+}
+
+impl HeronApp {
+    pub(super) fn pair_file(
+        &self,
+        pair: &ReadingPair,
+        slots: Slots,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let path = &pair.path;
+        let paper = self
+            .document
+            .as_ref()
+            .map(|document| document.path.as_str())
+            .unwrap_or_default();
+        let title = if slots.file >= px(160.) && !paper.is_empty() {
+            format!("{} · {}", filename(paper), filename(path))
+        } else {
+            filename(path).to_owned()
+        };
+        let tip = format!("{paper} · {path} · 快速打开");
+        let dirty = self.editor.as_ref().is_some_and(EditorDocument::dirty);
+        self.file_button(title, tip, slots.file, dirty, "desk-source-path", cx)
+    }
+
+    pub(super) fn file_button(
+        &self,
+        title: String,
+        tip: String,
+        width: Pixels,
+        dirty: bool,
+        selector: &'static str,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let button = div()
+            .id("btn-quick-open")
+            .debug_selector(|| "btn-quick-open".into())
+            .role(gpui::Role::Button)
+            .aria_label(tip.clone())
+            .tooltip(move |_, cx| cx.new(|_| sidebar::NavigationTip(tip.clone())).into())
+            .flex_none()
+            .w(width)
+            .h(px(30.))
+            .px(px(tokens::GRID))
+            .flex()
+            .items_center()
+            .rounded_md()
+            .on_mouse_down(gpui::MouseButton::Left, |_, window, _| {
+                window.prevent_default()
+            })
+            .cursor_pointer()
+            .hover(|style| style.bg(rgb(SIDEBAR)))
+            .when(dirty, |item| {
+                item.child(div().flex_none().text_color(rgb(WARN)).child("● "))
+            })
+            .child(
+                div()
+                    .debug_selector(move || selector.into())
+                    .flex_1()
+                    .min_w(px(0.))
+                    .truncate()
+                    .text_ellipsis_start()
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .child(title),
+            );
+        controls::press_button(
+            button,
+            cx.listener(|app, _: &gpui::ClickEvent, window, cx| {
+                app.search_from_bar(SearchMode::QuickOpen, window, cx)
+            }),
+        )
+    }
+
+    pub(in crate::app::reading_pair::navigator) fn pair_search(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.search_from_bar(SearchMode::Content, window, cx);
+    }
+
+    pub(in crate::app::reading_pair::navigator) fn search_from_bar(
+        &mut self,
+        mode: SearchMode,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.guard_file_composition(cx) && self.open_search(mode) {
+            self.focus_search(window, cx);
+        }
+        cx.notify();
+    }
+}

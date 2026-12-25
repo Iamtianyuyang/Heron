@@ -1,0 +1,326 @@
+use super::bar::{Slots, INSET};
+use super::*;
+use crate::app::design::tokens;
+
+type Item = (&'static str, &'static str, Action);
+
+pub(super) struct Menu {
+    previous: FocusHandle,
+    focus: FocusHandle,
+    selected: Option<&'static str>,
+}
+
+#[derive(Clone, Copy)]
+enum Action {
+    Window(fn(&mut HeronApp, &mut Window, &mut Context<HeronApp>)),
+    View(CenterView),
+    Command(fn(&mut HeronApp, &mut Context<HeronApp>)),
+}
+
+const ITEMS: [Item; 8] = [
+    (
+        "算法",
+        "btn-view-algorithms",
+        Action::View(CenterView::Algorithms),
+    ),
+    (
+        "快照",
+        "btn-view-snapshots",
+        Action::View(CenterView::Snapshots),
+    ),
+    (
+        "写作",
+        "btn-view-writing",
+        Action::View(CenterView::Writing),
+    ),
+    (
+        "实验",
+        "btn-view-experiments",
+        Action::View(CenterView::Experiments),
+    ),
+    (
+        "Agent",
+        "btn-agent",
+        Action::Command(HeronApp::toggle_agent_dock),
+    ),
+    (
+        "导入 YAML",
+        "btn-import",
+        Action::Command(HeronApp::import_action),
+    ),
+    (
+        "导出 YAML",
+        "btn-export",
+        Action::Command(HeronApp::export_action),
+    ),
+    (
+        "刷新",
+        "btn-reload",
+        Action::Command(HeronApp::reload_action),
+    ),
+];
+
+impl HeronApp {
+    fn can_show_desk_menu(&self) -> bool {
+        self.uses_desk_bar()
+            && !self.window_close_confirming
+            && !self.window_close_waiting
+            && self.window_close_error.is_none()
+    }
+
+    pub(in crate::app) fn pair_menu_open(&self) -> bool {
+        self.desk.menu.is_some() && self.can_show_desk_menu()
+    }
+
+    pub(super) fn open_pair_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.panel_gesture_active()
+            || self.guard_paper_note("打开更多操作", cx)
+            || self.guard_file_composition(cx)
+        {
+            return;
+        }
+        self.close_stroke_menu(cx);
+        let menu = Menu {
+            previous: window
+                .focused(cx)
+                .unwrap_or_else(|| self.root_focus.clone()),
+            focus: cx.focus_handle(),
+            selected: None,
+        };
+        window.focus(&menu.focus, cx);
+        self.desk.menu = Some(menu);
+        cx.notify();
+    }
+
+    fn close_pair_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(menu) = self.desk.menu.take() {
+            window.focus(&menu.previous, cx);
+            cx.notify();
+        }
+    }
+
+    pub(in crate::app::reading_pair) fn leave_pair(&mut self, cx: &mut Context<Self>) {
+        if self.guard_paper_box(cx)
+            || self.guard_paper_note("返回原文", cx)
+            || self.guard_source_draft(cx)
+        {
+            cx.notify();
+            return;
+        }
+        self.restore_paper_editor(cx);
+        self.editing = false;
+        self.remember_pdf_choice(cx);
+        cx.notify();
+    }
+
+    fn menu_items(&self, width: Pixels) -> Vec<Item> {
+        let mut items = ITEMS.to_vec();
+        if self.reading_pair.is_none() {
+            return items;
+        }
+        let slots = self.pair_slots(width);
+        items.push((
+            "打开项目",
+            "btn-open-project",
+            Action::Command(Self::open_project_action),
+        ));
+        if !slots.search {
+            items.push(("搜索", "btn-search", Action::Window(Self::pair_search)));
+        }
+        items.push(("撤销", "btn-undo", Action::Window(Self::undo_toolbar)));
+        items.push(("重做", "btn-redo", Action::Window(Self::redo_toolbar)));
+        if self
+            .document
+            .as_ref()
+            .is_some_and(|paper| paper.pdf.is_some())
+        {
+            items.push((
+                "建代码块",
+                "desk-code-block",
+                Action::Command(Self::save_code_block),
+            ));
+        }
+        items.push(("返回原文", "desk-return", Action::Command(Self::leave_pair)));
+        items
+    }
+
+    fn run_pair_command(&mut self, action: Action, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_pair_menu(window, cx);
+        match action {
+            Action::Window(command) => command(self, window, cx),
+            Action::View(view) => self.switch_center_view(view, window, cx),
+            Action::Command(command) => command(self, cx),
+        }
+    }
+
+    pub(in crate::app) fn on_pair_menu_key(
+        &mut self,
+        event: &gpui::KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let items = self.menu_items(window.viewport_size().width);
+        let Some(menu) = self.desk.menu.as_mut() else {
+            return;
+        };
+        cx.stop_propagation();
+        let count = items.len();
+        let selected = items.iter().position(|item| Some(item.1) == menu.selected);
+        match event.keystroke.key.as_str() {
+            "escape" if !event.is_held => self.close_pair_menu(window, cx),
+            "home" if !event.is_held => {
+                menu.selected = items.first().map(|item| item.1);
+                cx.notify();
+            }
+            "end" if !event.is_held => {
+                menu.selected = items.last().map(|item| item.1);
+                cx.notify();
+            }
+            "down" | "up" => {
+                let next = if event.keystroke.key == "down" {
+                    selected.map_or(0, |current| (current + 1) % count)
+                } else {
+                    selected.map_or(count - 1, |current| (current + count - 1) % count)
+                };
+                menu.selected = Some(items[next].1);
+                cx.notify();
+            }
+            "enter" | "space" if !event.is_held => {
+                if let Some(index) = selected {
+                    self.run_pair_command(items[index].2, window, cx);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn pair_secondary(&self, slots: Slots, cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .id("desk-file-actions")
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(px(tokens::GRID))
+            .on_mouse_down(
+                gpui::MouseButton::Left,
+                cx.listener(|app, _, window, cx| {
+                    window.prevent_default();
+                    if let Some(menu) = &app.desk.menu {
+                        window.focus(&menu.previous, cx);
+                    }
+                }),
+            )
+            .on_click(cx.listener(|app, _, _, cx| {
+                app.desk.menu = None;
+                cx.stop_propagation();
+                cx.notify();
+            }))
+            .when(!self.has_parked_source_drafts(), |row| {
+                row.children(self.render_checkpoint_action(cx))
+                    .child(self.render_research_copy_action(cx))
+            })
+            .when(!slots.inline_resume, |row| {
+                row.children(self.render_checkpoint_resume(cx))
+            })
+            .children(self.render_file_revert(cx))
+            .when(
+                self.document
+                    .as_ref()
+                    .is_some_and(|paper| paper.pdf.is_some()),
+                |row| row.children(self.stroke_button(cx)),
+            )
+    }
+
+    pub(in crate::app) fn render_pair_menu(
+        &self,
+        width: Pixels,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        if !self.can_show_desk_menu() {
+            return None;
+        }
+        let top = px(tokens::TOPBAR_HEIGHT + tokens::GRID);
+        if let Some(menu) = self.stroke_menu(cx) {
+            return Some(
+                tokens::overlay()
+                    .debug_selector(|| "desk-density-menu".into())
+                    .absolute()
+                    .top(top)
+                    .right(px(INSET))
+                    .w(px(356.))
+                    .p(px(INSET))
+                    .occlude()
+                    .child(menu)
+                    .into_any_element(),
+            );
+        }
+        let menu = self.desk.menu.as_ref()?;
+        let mut panel = tokens::overlay()
+            .id("desk-more-menu")
+            .debug_selector(|| "desk-more-menu".into())
+            .absolute()
+            .right(px(
+                if self.reading_pair.is_some() || self.standalone_pdf() {
+                    INSET
+                } else {
+                    2. * INSET
+                },
+            ))
+            .top(top)
+            .w(px(if self.reading_pair.is_some() {
+                228.
+            } else {
+                180.
+            }))
+            .p(px(INSET))
+            .occlude()
+            .flex()
+            .flex_col()
+            .on_click(|_, _, cx| cx.stop_propagation());
+        for (label, selector, action) in self.menu_items(width) {
+            panel = panel.child(
+                div()
+                    .id(selector)
+                    .debug_selector(move || selector.to_owned())
+                    .role(gpui::Role::Button)
+                    .aria_label(label)
+                    .w_full()
+                    .h(px(30.))
+                    .px(px(INSET))
+                    .flex()
+                    .items_center()
+                    .text_size(px(tokens::CAPTION))
+                    .cursor_pointer()
+                    .rounded(px(tokens::CONTROL_RADIUS))
+                    .when(menu.selected == Some(selector), |row| {
+                        row.bg(rgb(ACCENT_SOFT))
+                    })
+                    .hover(|style| style.bg(rgb(0xEEF2F7)))
+                    .on_click(cx.listener(move |app, _, window, cx| {
+                        cx.stop_propagation();
+                        app.run_pair_command(action, window, cx);
+                    }))
+                    .child(label),
+            );
+        }
+        if self.reading_pair.is_some() {
+            panel = panel.child(self.pair_secondary(self.pair_slots(width), cx));
+        }
+        Some(
+            div()
+                .id("desk-more-mask")
+                .track_focus(&menu.focus)
+                .absolute()
+                .top(px(0.))
+                .left(px(0.))
+                .size_full()
+                .occlude()
+                .on_click(cx.listener(|app, _, window, cx| {
+                    cx.stop_propagation();
+                    app.close_pair_menu(window, cx);
+                }))
+                .child(panel)
+                .into_any_element(),
+        )
+    }
+}

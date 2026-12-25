@@ -1,5 +1,7 @@
 # Adding a feature
 
+> **Migration target:** Rust + GPUI + SQLite. This guide currently documents the legacy Tauri 2 + Vue 3 baseline until each path is ported. Start target work from [the migration reference](migration/rust-gpui-sqlite.md) and the Desktop rules in [code standards](code-standards.md). Do not add new legacy-only UI paths.
+
 Start with one sentence describing an action a researcher can take and what they should see. Locate the closest existing action and its test. Identify who owns the state, what can fail, and whether any project data must change. Choose the smallest matching row below.
 
 ## Where to change code

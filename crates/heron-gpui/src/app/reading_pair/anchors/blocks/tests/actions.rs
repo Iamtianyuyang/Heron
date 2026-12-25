@@ -1,0 +1,798 @@
+use super::*;
+
+fn open(
+    cx: &mut TestAppContext,
+) -> (
+    crate::app::tests::Fixture,
+    Entity<HeronApp>,
+    &mut VisualTestContext,
+) {
+    let fixture = setup_pdf_project(false);
+    let project = fixture.project.clone();
+    let data = fixture.data.clone();
+    let (app, view) = cx.add_window_view(move |_, cx| HeronApp::new(Some(project), data, cx));
+    view.simulate_resize(size(px(1920.), px(1080.)));
+    app.update_in(view, |app, _, cx| {
+        app.open_document("papers/fixture.pdf", cx)
+    });
+    pump_visual_until(view, &app, |app| page_loaded(app, 0));
+    click(view, "desk-edit-source");
+    (fixture, app, view)
+}
+
+fn right_click(view: &mut VisualTestContext, position: Point<Pixels>) {
+    view.simulate_mouse_down(position, MouseButton::Right, Modifiers::none());
+    view.simulate_mouse_up(position, MouseButton::Right, Modifiers::none());
+    view.run_until_parked();
+}
+
+fn focused_inline_action(app: &Entity<HeronApp>, view: &mut VisualTestContext) -> Option<usize> {
+    view.update(|window, cx| {
+        let app = app.read(cx);
+        let menu = app.reading_pair.as_ref()?.anchors.blocks.actions.as_ref()?;
+        (0..8).find(|index| {
+            menu.focus(*index)
+                .is_some_and(|focus| focus.is_focused(window))
+        })
+    })
+}
+
+fn press_key(view: &mut VisualTestContext, key: &'static str) {
+    let keystroke = gpui::Keystroke::parse(key).unwrap();
+    view.simulate_event(gpui::KeyDownEvent {
+        keystroke: keystroke.clone(),
+        is_held: false,
+        prefer_character_input: false,
+    });
+    view.simulate_event(gpui::KeyUpEvent { keystroke });
+    view.run_until_parked();
+}
+
+fn draft_actions(view: &mut VisualTestContext, inline: bool) -> Bounds<Pixels> {
+    let menu = view.debug_bounds("desk-inline-actions");
+    let fallback = view.debug_bounds("desk-draft-fallback");
+    assert_eq!(menu.is_some(), inline);
+    assert_eq!(fallback.is_some(), !inline);
+    let panel = menu.or(fallback).unwrap();
+    for selector in [
+        "desk-paper-block",
+        "desk-connect",
+        "desk-parameter",
+        "desk-cancel",
+    ] {
+        let bounds = view.debug_bounds(selector).unwrap();
+        assert!(
+            bounds.left() >= panel.left()
+                && bounds.top() >= panel.top()
+                && bounds.right() <= panel.right()
+                && bounds.bottom() <= panel.bottom(),
+            "{selector}: {bounds:?} outside {panel:?}"
+        );
+        assert!(
+            bounds.size.width >= px(30.) && bounds.size.height >= px(28.),
+            "{selector}: {bounds:?}"
+        );
+    }
+    panel
+}
+
+#[gpui::test]
+fn inline_actions_tab_focus_keeps_text_keys_and_escape_restores_focus(cx: &mut TestAppContext) {
+    let (_fixture, app, view) = open(cx);
+    drag_box(view);
+    assert!(view.debug_bounds("desk-inline-actions").is_some());
+    assert_eq!(focused_inline_action(&app, view), None);
+
+    view.simulate_keystrokes("tab");
+    view.run_until_parked();
+    assert_eq!(focused_inline_action(&app, view), Some(0));
+    view.simulate_keystrokes("tab");
+    view.run_until_parked();
+    assert_eq!(focused_inline_action(&app, view), Some(1));
+    view.simulate_keystrokes("shift-tab");
+    view.run_until_parked();
+    assert_eq!(focused_inline_action(&app, view), Some(0));
+
+    view.simulate_keystrokes("x");
+    view.run_until_parked();
+    assert!(view.debug_bounds("desk-inline-actions").is_some());
+    assert_eq!(focused_inline_action(&app, view), Some(0));
+
+    view.simulate_keystrokes("escape");
+    view.run_until_parked();
+    assert!(view.debug_bounds("desk-inline-actions").is_none());
+    app.read_with(&*view, |app, _| {
+        assert!(!app.paper_box_active());
+        assert!(!app.paper_draft_ready());
+        assert!(app.reading_pair.as_ref().unwrap().anchors.draft.is_none());
+    });
+    view.update(|window, cx| {
+        assert!(app.read(cx).root_focus.is_focused(window));
+    });
+}
+
+#[gpui::test]
+fn inline_actions_tab_never_escapes_to_top_bar_buttons(cx: &mut TestAppContext) {
+    let (_fixture, app, view) = open(cx);
+    drag_box(view);
+    assert!(view.debug_bounds("desk-inline-actions").is_some());
+
+    for key in ["tab", "shift-tab"] {
+        for _ in 0..12 {
+            view.simulate_keystrokes(key);
+            view.run_until_parked();
+            assert!(
+                focused_inline_action(&app, view).is_some(),
+                "{key} escaped inline card focus"
+            );
+            assert!(app.read_with(&*view, |app, _| app.inline_actions_open()));
+        }
+    }
+}
+
+#[gpui::test]
+fn inline_actions_activate_the_focused_button_from_enter_or_space(cx: &mut TestAppContext) {
+    let (_fixture, app, view) = open(cx);
+    for key in ["enter", "space"] {
+        drag_box(view);
+        let frame = app.read_with(&*view, |app, _| {
+            let anchors = &app.reading_pair.as_ref().unwrap().anchors;
+            let draft = anchors.draft.unwrap();
+            anchors.layout.get().unwrap().rect(draft.start, draft.end)
+        });
+        right_click(view, frame.center());
+        for _ in 0..4 {
+            view.simulate_keystrokes("tab");
+            view.run_until_parked();
+        }
+        assert_eq!(focused_inline_action(&app, view), Some(3), "{key}");
+        press_key(view, key);
+        assert!(view.debug_bounds("desk-inline-actions").is_none(), "{key}");
+        app.read_with(&*view, |app, _| {
+            assert!(!app.paper_box_active(), "{key}: {}", app.status.message);
+        });
+    }
+}
+
+#[gpui::test]
+fn escape_cancels_wire_drag_before_leaving_wire_mode(cx: &mut TestAppContext) {
+    let (_fixture, app, view) = open(cx);
+    drag_box(view);
+    click(view, "desk-connect");
+    wait_saved(view, &app);
+    let initial = app.read_with(&*view, |app, _| app.reading_pair.as_ref().unwrap().tool);
+    click(view, "pdf-mode-wire");
+    let port = app.read_with(&*view, |app, _| {
+        let layout = app
+            .reading_pair
+            .as_ref()
+            .unwrap()
+            .anchors
+            .layout
+            .get()
+            .unwrap();
+        let frame = paper_frame(app);
+        let (_, link, _) = app.page_links().next().unwrap();
+        point(frame.right(), app.paper_port(layout, frame, link))
+    });
+    app.read_with(&*view, |app, _| {
+        assert!(app.reading_pair.as_ref().unwrap().tool == PdfTool::Wire);
+    });
+    view.simulate_mouse_down(port, MouseButton::Left, Modifiers::none());
+    view.simulate_mouse_move(
+        port + at(36., 8.),
+        Some(MouseButton::Left),
+        Modifiers::none(),
+    );
+    view.run_until_parked();
+    app.read_with(&*view, |app, _| {
+        assert!(app.wire_drag().is_some());
+    });
+
+    view.simulate_keystrokes("escape");
+    view.run_until_parked();
+    app.read_with(&*view, |app, _| {
+        assert!(app.wire_drag().is_none());
+        assert!(app.reading_pair.as_ref().unwrap().tool == PdfTool::Wire);
+    });
+    view.simulate_mouse_up(port + at(36., 8.), MouseButton::Left, Modifiers::none());
+    view.run_until_parked();
+    view.simulate_keystrokes("escape");
+    view.run_until_parked();
+    app.read_with(&*view, |app, _| {
+        assert!(app.reading_pair.as_ref().unwrap().tool == initial);
+    });
+}
+
+#[gpui::test]
+fn pdf_draft_actions_follow_the_box_and_do_not_consume_the_next_drag(cx: &mut TestAppContext) {
+    let (_fixture, app, view) = open(cx);
+    drag_box(view);
+    let frame = app.read_with(&*view, |app, _| {
+        let anchors = &app.reading_pair.as_ref().unwrap().anchors;
+        let draft = anchors.draft.unwrap();
+        anchors.layout.get().unwrap().rect(draft.start, draft.end)
+    });
+    let menu = draft_actions(view, true);
+    assert!(!menu.intersects(&frame));
+    assert!((menu.top() - frame.bottom()).abs() <= px(12.));
+    right_click(view, frame.center());
+    let context = draft_actions(view, true);
+    assert!((context.left() - frame.center().x).abs() <= px(12.));
+    assert!((context.top() - frame.center().y).abs() <= px(12.));
+    view.simulate_keystrokes("escape");
+    view.run_until_parked();
+    assert!(view.debug_bounds("desk-inline-actions").is_none());
+    app.read_with(&*view, |app, _| {
+        assert!(!app.paper_box_active());
+        assert!(app.reading_pair.as_ref().unwrap().anchors.draft.is_none());
+    });
+    drag_box(view);
+    drag_box(view);
+    click(view, "desk-paper-block");
+    wait_saved(view, &app);
+    let stored = app.read_with(&*view, |app, _| paper_frame(app));
+    view.simulate_click(stored.center(), Modifiers::none());
+    view.run_until_parked();
+    assert!(view.debug_bounds("desk-inline-note").is_some());
+    right_click(view, stored.center());
+    click(view, "desk-inline-note");
+    app.read_with(&*view, |app, _| assert!(app.editing_paper_note()));
+}
+
+#[gpui::test]
+fn paper_and_code_inline_escape_preserve_selection(cx: &mut TestAppContext) {
+    let (_fixture, app, view) = open(cx);
+    drag_box(view);
+    click(view, "desk-paper-block");
+    wait_saved(view, &app);
+    let stored = app.read_with(&*view, |app, _| paper_frame(app));
+    view.simulate_click(stored.center(), Modifiers::none());
+    view.run_until_parked();
+    assert!(view.debug_bounds("desk-inline-note").is_some());
+    let paper_selection = app.read_with(&*view, |app, _| {
+        (app.selected_region.clone(), app.selected_link.clone())
+    });
+    view.simulate_keystrokes("escape");
+    view.run_until_parked();
+    assert!(view.debug_bounds("desk-inline-actions").is_none());
+    app.read_with(&*view, |app, _| {
+        assert_eq!(
+            (app.selected_region.clone(), app.selected_link.clone()),
+            paper_selection
+        );
+    });
+
+    app.update_in(view, |app, _, cx| app.jump_to_source_line(4, cx));
+    view.run_until_parked();
+    click(view, "desk-code-block");
+    wait_saved(view, &app);
+    let gutter = app.read_with(&*view, |app, _| {
+        source_line(app, 4) - at(EDITOR_GUTTER_WIDTH - 4., 0.)
+    });
+    view.simulate_click(gutter, Modifiers::none());
+    view.run_until_parked();
+    assert!(view.debug_bounds("desk-inline-remove-code").is_some());
+    let code_selection = app.read_with(&*view, |app, _| app.selected_code_id().map(str::to_owned));
+    assert!(code_selection.is_some());
+    view.simulate_keystrokes("escape");
+    view.run_until_parked();
+    assert!(view.debug_bounds("desk-inline-actions").is_none());
+    app.read_with(&*view, |app, _| {
+        assert_eq!(app.selected_code_id(), code_selection.as_deref());
+    });
+}
+
+#[gpui::test]
+fn draft_scroll_restores_toolbar_and_multiline_context_connects_once(cx: &mut TestAppContext) {
+    let (_fixture, app, view) = open(cx);
+    drag_box(view);
+    draft_actions(view, true);
+    let (start, end) = app.read_with(&*view, |app, _| {
+        (source_line(app, 3), source_line(app, 7) + at(20., 0.))
+    });
+    view.simulate_event(gpui::ScrollEvent {
+        position: start,
+        delta: gpui::ScrollDelta::Pixels(point(px(0.), px(36.))),
+        modifiers: Modifiers::none(),
+        touch_phase: gpui::TouchPhase::Moved,
+        source: gpui::ScrollSource::Pointer,
+    });
+    view.run_until_parked();
+    draft_actions(view, false);
+    view.simulate_mouse_down(start, MouseButton::Left, Modifiers::none());
+    view.simulate_mouse_move(end, Some(MouseButton::Left), Modifiers::none());
+    view.simulate_mouse_up(end, MouseButton::Left, Modifiers::none());
+    view.run_until_parked();
+    let expected = app.read_with(&*view, |app, _| app.active_code_anchor().unwrap());
+    assert!(expected.end > expected.start);
+    right_click(view, start + at(0., EDITOR_LINE_HEIGHT));
+    let menu = view.debug_bounds("desk-inline-actions").unwrap();
+    assert!(view.debug_bounds("desk-draft-fallback").is_none());
+    assert!(view
+        .debug_bounds("desk-connect")
+        .unwrap()
+        .is_contained_within(&menu));
+    click(view, "desk-connect");
+    wait_saved(view, &app);
+    app.read_with(&*view, |app, _| {
+        assert_eq!(revision(app), 2, "{}", app.status.message);
+        assert_eq!(app.page_links().count(), 1);
+        assert_eq!(app.page_links().next().unwrap().1.code, expected);
+    });
+}
+
+#[gpui::test]
+fn code_actions_hide_on_scroll_and_reject_a_changed_selection(cx: &mut TestAppContext) {
+    let (_fixture, app, view) = open(cx);
+    let position = app.read_with(&*view, |app, _| source_line(app, 10));
+    right_click(view, position);
+    assert!(view.debug_bounds("desk-inline-save-code").is_some());
+    view.simulate_event(gpui::ScrollEvent {
+        position,
+        delta: gpui::ScrollDelta::Pixels(point(px(0.), px(36.))),
+        modifiers: Modifiers::none(),
+        touch_phase: gpui::TouchPhase::Moved,
+        source: gpui::ScrollSource::Pointer,
+    });
+    view.run_until_parked();
+    assert!(view.debug_bounds("desk-inline-actions").is_none());
+    right_click(view, position);
+    let save = view.debug_bounds("desk-inline-save-code").unwrap();
+    let before = app.update_in(view, |app, _, _| {
+        let editor = app.editor.as_mut().unwrap();
+        editor
+            .set_selection(TextRange::cursor(Position::default()))
+            .unwrap();
+        revision(app)
+    });
+    view.simulate_click(save.center(), Modifiers::none());
+    wait_saved(view, &app);
+    app.read_with(&*view, |app, _| assert_eq!(revision(app), before));
+}
+
+#[gpui::test]
+fn shared_endpoints_cycle_in_place_and_disconnect_only_the_chosen_wire(cx: &mut TestAppContext) {
+    let (_fixture, app, view) = open(cx);
+    let origin = view.debug_bounds("pdf-page").unwrap().origin;
+    let regions = [120., 280.].map(|top| {
+        let start = origin + at(110., top);
+        let end = start + at(170., 60.);
+        view.simulate_mouse_down(start, MouseButton::Left, Modifiers::none());
+        view.simulate_mouse_move(end, Some(MouseButton::Left), Modifiers::none());
+        view.simulate_mouse_up(end, MouseButton::Left, Modifiers::none());
+        view.run_until_parked();
+        click(view, "desk-paper-block");
+        wait_saved(view, &app);
+        app.read_with(&*view, |app, _| app.selected_region.clone().unwrap())
+    });
+    let blocks = [3, 7].map(|line| {
+        app.update_in(view, |app, _, cx| app.jump_to_source_line(line, cx));
+        view.run_until_parked();
+        click(view, "desk-code-block");
+        wait_saved(view, &app);
+        app.read_with(&*view, |app, _| app.selected_code_id().unwrap().to_owned())
+    });
+    for (paper, code) in [(0, 0), (0, 1), (1, 0)] {
+        app.update_in(view, |app, _, cx| {
+            app.connect_blocks(&regions[paper], &blocks[code], cx)
+        });
+        wait_saved(view, &app);
+    }
+    let (before, gutter) = app.read_with(&*view, |app, _| {
+        assert_eq!(app.page_links().count(), 3, "{}", app.status.message);
+        let gutter = source_line(app, 3) - at(EDITOR_GUTTER_WIDTH - 4., 0.);
+        (revision(app), gutter)
+    });
+    for position in [origin + at(180., 145.), gutter] {
+        right_click(view, position);
+        let bounds = view.debug_bounds("desk-inline-actions").unwrap();
+        let first = app.read_with(&*view, |app, _| app.selected_link.clone().unwrap());
+        click(view, "desk-inline-cycle");
+        assert_eq!(view.debug_bounds("desk-inline-actions"), Some(bounds));
+        app.read_with(&*view, |app, _| {
+            assert_ne!(app.selected_link.as_ref(), Some(&first));
+            assert_eq!(revision(app), before);
+            assert_eq!(app.page_links().count(), 3);
+        });
+    }
+    let selected = app.read_with(&*view, |app, _| app.selected_link.clone().unwrap());
+    click(view, "desk-inline-disconnect");
+    wait_saved(view, &app);
+    app.read_with(&*view, |app, _| {
+        assert_eq!(revision(app), before + 1, "{}", app.status.message);
+        assert_eq!(app.page_links().count(), 2);
+        assert!(app.page_links().all(|(_, link, _)| link.id != selected));
+    });
+}
+
+fn painted_point(app: &Entity<HeronApp>, view: &mut VisualTestContext, id: &str) -> Point<Pixels> {
+    view.run_until_parked();
+    app.read_with(&*view, |app, _| {
+        let anchors = &app.reading_pair.as_ref().unwrap().anchors;
+        let routes = anchors.blocks.painted_routes.borrow();
+        let route = routes
+            .get(id)
+            .unwrap_or_else(|| panic!("wire was not painted: {id}"));
+        [64, 56, 72, 48, 80, 40, 84, 36, 88, 32, 92, 28]
+            .into_iter()
+            .find_map(|step| route.at(step as f32 / 100.))
+            .unwrap_or_else(|| panic!("wire has no visible interior sample: {id}"))
+    })
+}
+
+#[gpui::test]
+fn wire_context_uses_the_clicked_wire_and_waits_for_an_explicit_action(cx: &mut TestAppContext) {
+    let (_fixture, app, view) = open(cx);
+    drag_box(view);
+    click(view, "desk-connect");
+    wait_saved(view, &app);
+    let (id, before) = app.read_with(&*view, |app, _| {
+        let (_, link, _) = app.page_links().next().unwrap();
+        (link.id.clone(), revision(app))
+    });
+    let position = painted_point(&app, view, &id);
+    app.update_in(view, |app, _, cx| {
+        assert!(app.clear_block_selection(cx));
+    });
+    view.run_until_parked();
+    let after_clear = app.read_with(&*view, |app, _| revision(app));
+    assert_eq!(after_clear, before);
+
+    right_click(view, position);
+    assert!(view.debug_bounds("desk-inline-actions").is_some());
+    assert!(view.debug_bounds("desk-inline-note").is_some());
+    assert!(view.debug_bounds("desk-inline-disconnect").is_some());
+    assert!(view.debug_bounds("desk-inline-sticky").is_none());
+    assert!(view.debug_bounds("desk-inline-direction").is_none());
+    let note = view.debug_bounds("desk-inline-note").unwrap();
+    let separator = view.debug_bounds("desk-inline-actions-separator").unwrap();
+    let disconnect = view.debug_bounds("desk-inline-disconnect").unwrap();
+    assert!(note.bottom() <= separator.top(), "{note:?} {separator:?}");
+    assert!(
+        separator.bottom() <= disconnect.top(),
+        "{separator:?} {disconnect:?}"
+    );
+    app.read_with(&*view, |app, _| {
+        assert_eq!(app.selected_link.as_deref(), Some(id.as_str()));
+        assert_eq!(revision(app), after_clear);
+        assert_eq!(app.page_links().count(), 1);
+    });
+
+    view.simulate_keystrokes("escape");
+    view.run_until_parked();
+    assert!(view.debug_bounds("desk-inline-actions").is_none());
+    app.read_with(&*view, |app, _| {
+        assert_eq!(revision(app), after_clear);
+        assert_eq!(app.page_links().count(), 1);
+    });
+
+    right_click(view, position);
+    click(view, "desk-inline-disconnect");
+    wait_saved(view, &app);
+    app.read_with(&*view, |app, _| {
+        assert_eq!(revision(app), after_clear + 1, "{}", app.status.message);
+        assert_eq!(app.page_links().count(), 0);
+    });
+}
+
+#[gpui::test]
+fn code_removal_is_hidden_while_linked_and_returns_after_disconnect(cx: &mut TestAppContext) {
+    let (_fixture, app, view) = open(cx);
+    drag_box(view);
+    click(view, "desk-paper-block");
+    wait_saved(view, &app);
+    let region = app.read_with(&*view, |app, _| app.selected_region.clone().unwrap());
+    app.update_in(view, |app, _, cx| app.jump_to_source_line(4, cx));
+    view.run_until_parked();
+    click(view, "desk-code-block");
+    wait_saved(view, &app);
+    let (code, position, before) = app.read_with(&*view, |app, _| {
+        let code = app.session.as_ref().unwrap().registry().file.code_blocks[0]
+            .id
+            .clone();
+        (code, source_line(app, 4), revision(app))
+    });
+    app.update_in(view, |app, _, cx| app.connect_blocks(&region, &code, cx));
+    wait_saved(view, &app);
+    let linked_revision = app.read_with(&*view, |app, _| {
+        let linked_revision = revision(app);
+        assert_eq!(linked_revision, before + 1, "{}", app.status.message);
+        linked_revision
+    });
+    let link = app.read_with(&*view, |app, _| {
+        app.page_links().next().unwrap().1.id.clone()
+    });
+
+    app.update_in(view, |app, _, cx| {
+        app.select_code_block(Some(code.clone()));
+        app.show_code_actions(Some(&code), position, true, cx);
+    });
+    view.run_until_parked();
+    assert!(view.debug_bounds("desk-inline-actions").is_some());
+    assert!(view.debug_bounds("desk-inline-sticky").is_some());
+    assert!(view.debug_bounds("desk-inline-deselect").is_some());
+    assert!(
+        view.debug_bounds("desk-inline-remove-code").is_none(),
+        "linked code block cannot be removed"
+    );
+    app.read_with(&*view, |app, _| {
+        assert_eq!(revision(app), linked_revision);
+        assert_eq!(app.page_links().count(), 1);
+    });
+    view.simulate_keystrokes("escape");
+    view.run_until_parked();
+
+    app.update_in(view, |app, window, cx| {
+        app.select_link(&link, cx);
+        app.choose_wire_command(false, window, cx);
+    });
+    wait_saved(view, &app);
+    app.read_with(&*view, |app, _| {
+        assert_eq!(app.page_links().count(), 0);
+        assert_eq!(revision(app), linked_revision + 1, "{}", app.status.message);
+    });
+
+    app.update_in(view, |app, _, cx| {
+        app.select_code_block(Some(code.clone()));
+        app.show_code_actions(Some(&code), position, true, cx);
+    });
+    view.run_until_parked();
+    assert!(view.debug_bounds("desk-inline-remove-code").is_some());
+    let before_remove = app.read_with(&*view, |app, _| revision(app));
+    click(view, "desk-inline-remove-code");
+    wait_saved(view, &app);
+    app.read_with(&*view, |app, _| {
+        assert_eq!(revision(app), before_remove + 1, "{}", app.status.message);
+        assert!(app
+            .session
+            .as_ref()
+            .unwrap()
+            .registry()
+            .file
+            .code_blocks
+            .is_empty());
+    });
+}
+
+fn distinct_wire_point(
+    app: &Entity<HeronApp>,
+    view: &mut VisualTestContext,
+    id: &str,
+) -> Point<Pixels> {
+    view.run_until_parked();
+    app.read_with(&*view, |app, _| {
+        let anchors = &app.reading_pair.as_ref().unwrap().anchors;
+        let routes = anchors.blocks.painted_routes.borrow();
+        let route = routes
+            .get(id)
+            .unwrap_or_else(|| panic!("not painted: {id}"));
+        (12..=88)
+            .filter_map(|step| route.at(step as f32 / 100.))
+            .find(|position| {
+                routes.iter().all(|(other, route)| {
+                    other.as_str() == id || route.distance(*position, 6.) > 6.
+                })
+            })
+            .unwrap_or_else(|| panic!("no distinct wire sample: {id}"))
+    })
+}
+
+#[gpui::test]
+fn shared_wire_context_only_disconnects_the_clicked_wire(cx: &mut TestAppContext) {
+    let (_fixture, app, view) = open(cx);
+    drag_box(view);
+    click(view, "desk-paper-block");
+    wait_saved(view, &app);
+    let region = app.read_with(&*view, |app, _| app.selected_region.clone().unwrap());
+    let mut codes = Vec::new();
+    for line in [3, 7] {
+        app.update_in(view, |app, _, cx| app.jump_to_source_line(line, cx));
+        view.run_until_parked();
+        click(view, "desk-code-block");
+        wait_saved(view, &app);
+        let id = app.read_with(&*view, |app, _| app.selected_code_id().unwrap().to_owned());
+        codes.push(id);
+    }
+    for code in &codes {
+        app.update_in(view, |app, _, cx| app.connect_blocks(&region, code, cx));
+        wait_saved(view, &app);
+    }
+    let (first, second, before) = app.read_with(&*view, |app, _| {
+        let mut links = app.page_links().map(|(_, link, _)| link.id.clone());
+        (links.next().unwrap(), links.next().unwrap(), revision(app))
+    });
+    let position = distinct_wire_point(&app, view, &first);
+    right_click(view, position);
+    assert!(view.debug_bounds("desk-inline-actions").is_some());
+    assert!(view.debug_bounds("desk-inline-cycle").is_some());
+    assert!(view.debug_bounds("desk-inline-disconnect").is_some());
+    app.read_with(&*view, |app, _| {
+        assert_eq!(app.selected_link.as_deref(), Some(first.as_str()));
+        assert_eq!(revision(app), before);
+        assert_eq!(app.page_links().count(), 2);
+    });
+    click(view, "desk-inline-disconnect");
+    wait_saved(view, &app);
+    app.read_with(&*view, |app, _| {
+        assert_eq!(revision(app), before + 1, "{}", app.status.message);
+        assert_eq!(app.page_links().count(), 1);
+        assert_eq!(app.page_links().next().unwrap().1.id, second);
+    });
+}
+
+#[gpui::test]
+fn linked_source_delete_warns_without_side_effects_until_disconnected(cx: &mut TestAppContext) {
+    let (fixture, app, view) = open(cx);
+    drag_box(view);
+    click(view, "desk-paper-block");
+    wait_saved(view, &app);
+    let region = app.read_with(&*view, |app, _| app.selected_region.clone().unwrap());
+    app.update_in(view, |app, _, cx| app.jump_to_source_line(4, cx));
+    view.run_until_parked();
+    click(view, "desk-code-block");
+    wait_saved(view, &app);
+    let code = app.read_with(&*view, |app, _| app.selected_code_id().unwrap().to_owned());
+    app.update_in(view, |app, _, cx| app.connect_blocks(&region, &code, cx));
+    wait_saved(view, &app);
+
+    let source = fixture.project.join("src/train.py");
+    let source_before = fs::read(&source).unwrap();
+    let (link, position, file_before) = app.read_with(&*view, |app, _| {
+        let link = app
+            .page_links()
+            .next()
+            .expect("linked code block")
+            .1
+            .id
+            .clone();
+        (
+            link,
+            source_line(app, 4),
+            app.session.as_ref().unwrap().registry().file.clone(),
+        )
+    });
+
+    right_click(view, position);
+    assert!(view.debug_bounds("desk-inline-actions").is_some());
+    assert!(view.debug_bounds("desk-inline-note").is_some());
+    assert!(view.debug_bounds("desk-inline-disconnect").is_some());
+    assert!(view.debug_bounds("desk-inline-remove-code").is_none());
+    app.read_with(&*view, |app, _| {
+        assert_eq!(app.selected_link.as_deref(), Some(link.as_str()));
+        assert_eq!(app.selected_region.as_deref(), Some(region.as_str()));
+        assert_eq!(
+            app.selected_source_code_link_id(),
+            Some(link.as_str()),
+            "the real source context selection must identify the linked end"
+        );
+        assert_eq!(app.selected_code_id(), None);
+    });
+
+    view.simulate_keystrokes("escape");
+    view.run_until_parked();
+    assert!(view.debug_bounds("desk-inline-actions").is_none());
+    view.update(|window, cx| {
+        assert!(
+            app.read(cx).root_focus.is_focused(window),
+            "closing the code menu must leave workspace-root focus intact"
+        );
+    });
+    let selection_before = app.read_with(&*view, |app, _| app.editor.as_ref().unwrap().selection());
+
+    let before_delete = app.read_with(&*view, |app, _| revision(app));
+    view.simulate_keystrokes("delete");
+    view.run_until_parked();
+    app.read_with(&*view, |app, _| {
+        assert_eq!(revision(app), before_delete);
+        assert_eq!(app.session.as_ref().unwrap().registry().file, file_before);
+        assert!(app.status.tone == Tone::Warn);
+        assert_eq!(
+            app.status.message,
+            "此代码块仍有关联，请先断开连线或解除参数配对。"
+        );
+        assert_eq!(app.selected_link.as_deref(), Some(link.as_str()));
+        assert_eq!(app.selected_region.as_deref(), Some(region.as_str()));
+        assert_eq!(app.selected_source_code_link_id(), Some(link.as_str()));
+        assert_eq!(app.selected_code_id(), None);
+        assert_eq!(app.editor.as_ref().unwrap().selection(), selection_before);
+    });
+    assert_eq!(fs::read(&source).unwrap(), source_before);
+
+    view.simulate_keystrokes("backspace");
+    view.run_until_parked();
+    app.read_with(&*view, |app, _| {
+        assert!(app.status.tone == Tone::Warn);
+        assert_eq!(
+            app.status.message,
+            "此代码块仍有关联，请先断开连线或解除参数配对。"
+        );
+        assert_eq!(revision(app), before_delete);
+        assert_eq!(app.session.as_ref().unwrap().registry().file, file_before);
+        assert_eq!(app.selected_source_code_link_id(), Some(link.as_str()));
+        assert_eq!(app.editor.as_ref().unwrap().selection(), selection_before);
+    });
+    assert_eq!(fs::read(&source).unwrap(), source_before);
+
+    let sentinel = "边界检查".to_string();
+    app.update_in(view, |app, window, cx| {
+        app.status = Status {
+            tone: Tone::Info,
+            message: sentinel.clone(),
+        };
+        app.editor
+            .as_mut()
+            .unwrap()
+            .set_selection(TextRange::cursor(Position { line: 0, column: 0 }))
+            .unwrap();
+        window.focus(&app.editor_focus, cx);
+    });
+    view.simulate_keystrokes("backspace");
+    view.run_until_parked();
+    app.read_with(&*view, |app, _| {
+        assert!(app.status.tone == Tone::Info);
+        assert_eq!(app.status.message, sentinel);
+        assert_eq!(revision(app), before_delete);
+        assert_eq!(app.session.as_ref().unwrap().registry().file, file_before);
+        assert_eq!(app.selected_source_code_link_id(), Some(link.as_str()));
+    });
+    assert_eq!(fs::read(&source).unwrap(), source_before);
+
+    let selected_text = TextRange {
+        start: Position { line: 0, column: 0 },
+        end: Position { line: 0, column: 1 },
+    };
+    app.update_in(view, |app, window, cx| {
+        app.status = Status {
+            tone: Tone::Info,
+            message: sentinel.clone(),
+        };
+        app.editor
+            .as_mut()
+            .unwrap()
+            .set_selection(selected_text)
+            .unwrap();
+        window.focus(&app.root_focus, cx);
+    });
+    view.simulate_keystrokes("delete");
+    view.run_until_parked();
+    app.read_with(&*view, |app, _| {
+        assert!(app.status.tone == Tone::Info);
+        assert_eq!(app.status.message, sentinel);
+        assert_eq!(revision(app), before_delete);
+        assert_eq!(app.session.as_ref().unwrap().registry().file, file_before);
+        assert_eq!(app.editor.as_ref().unwrap().selection(), selected_text);
+        assert_eq!(app.selected_source_code_link_id(), Some(link.as_str()));
+    });
+    assert_eq!(fs::read(&source).unwrap(), source_before);
+
+    right_click(view, position);
+    assert!(view.debug_bounds("desk-inline-disconnect").is_some());
+    click(view, "desk-inline-disconnect");
+    wait_saved(view, &app);
+    app.read_with(&*view, |app, _| {
+        assert_eq!(app.page_links().count(), 0, "{}", app.status.message);
+        assert_eq!(revision(app), before_delete + 1);
+        assert_eq!(app.selected_source_code_link_id(), None);
+    });
+
+    right_click(view, position);
+    assert!(view.debug_bounds("desk-inline-remove-code").is_some());
+    click(view, "desk-inline-remove-code");
+    wait_saved(view, &app);
+    app.read_with(&*view, |app, _| {
+        assert!(
+            app.session
+                .as_ref()
+                .unwrap()
+                .registry()
+                .file
+                .code_blocks
+                .iter()
+                .all(|block| block.id != code),
+            "the disconnected code block should now be removable"
+        );
+        assert_eq!(revision(app), before_delete + 2);
+    });
+    assert_eq!(fs::read(&source).unwrap(), source_before);
+}

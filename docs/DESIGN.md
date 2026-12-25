@@ -1,18 +1,20 @@
 # Design
 
-[The desktop visual standard](visual-system.md) is authoritative for typography, dimensions, spacing, interaction targets and review. The examples below describe the current reading desk and historical surfaces.
+Start with the [reading desk priority](PRODUCT.md#reading-desk-priority). The [desktop visual standard](visual-system.md) sets typography, dimensions, spacing, interaction targets and review sizes. The examples below include legacy components and retained surfaces. Check [native coverage](migration/parity.md#status-rules) separately.
 
 ## Surface and stance
 
-The current desktop opens into a single reading desk. A light project outline,
-paper reader and editable source share one window. Search and the card library
-are always available in the project header. Algorithm, experiment, agent and
-output surfaces described below are retained for reference and unmounted.
+Design the workspace around **突出当前对照** (layout option A). A light outline,
+paper reader and editable source share one window. Show the current passage,
+implementation and line range together. Keep project search and the card library
+in the header. Keep algorithm, experiment, Agent and output tools outside the
+primary reading flow.
 
-The owner selected **B 工作台** as the final direction. The earlier **A 纸墨**
-candidate (warm paper, serif body, terracotta accent, theme switch) is retired:
-the token layer and one B value set remain, and there is no second skin, no
-`?theme=` switch, and no serif reading face.
+The earlier palette review selected **工作台** (palette B) and retired **纸墨**
+(palette A, warm paper, serif text and terracotta accents). The later layout
+choice kept a light sidebar and emphasized the current comparison. These option
+letters belong to separate design reviews. The [ledger](research-desk.md#decision-coverage)
+uses A through D for product phases.
 
 The visual reference combines:
 
@@ -26,14 +28,13 @@ adapted; the hero, card stack, pricing rhythm, and CTA bands are not copied.
 
 ## Color
 
-The values below are locked. Components use the variables, never literal
-colors, so a future change touches one layer.
+Use shared color roles. The table names their legacy CSS equivalents for comparison.
 
 | Token | Value | Role |
 | --- | --- | --- |
 | `--canvas` | `#FBFBFC` | Window, reading panes, project rail text surface |
 | `--surface` | `#FFFFFF` | Menus, dialogs, notices, review drawer |
-| Navigation `--canvas` | `#131B2B` | Project tree, navigation masthead and launcher actions |
+| Navigation `--rail-surface` | `#F6F7FA` | Project tree, navigation masthead and launcher actions |
 | `--line` | `#E6E7EB` | Hairlines, panel borders, dividers |
 | `--ink` | `#14161A` | Primary text and active labels |
 | `--ink-2` | `#5C626C` | Secondary labels, paths, menu titles |
@@ -45,11 +46,10 @@ colors, so a future change touches one layer.
 | `--danger` | `#A33B33` | Read failures, destructive actions |
 | `--danger-soft` | `#FBF1EF` | Error surfaces |
 
-Navigation uses the local roles in [visual-system.css](../frontend/src/styles/visual-system.css).
-Use the deep blue surface `#131B2B`, primary text `#F6F8FF`, secondary `#D2DBEC`,
-metadata `#A3B1CA`, separators `#2B364C` and accent `#BDCBFF`. Reserve the
-filled `#364FC1` row, inverted page number and arrow for the current card.
-Checkmarks identify the open document and source.
+Navigation follows the [light rail roles](../frontend/src/styles/visual-system.css)
+and [color and state rules](visual-system.md#color-and-state). Use dark text on
+a cool light surface. Highlight the active row and show the open document and
+source with checkmarks. The dark sidebar from the earlier palette study is retired.
 
 One indigo accent carries navigation, selection, and action. There is no warm
 cream, orange, pastel timeline, gradient, glass, or decorative elevation.
@@ -69,7 +69,7 @@ Use the [shared text roles](visual-system.md#text) in all components. The interf
   subsets (1,034,724 + 1,053,544 bytes), and JetBrains Mono 400 (21,168 bytes):
   **2,157,692 bytes (2.06 MiB)**. MiSans,
   Noto Serif SC, and the `Heron UI` / `Heron Serif` families were removed with
-  A. Licenses remain in `frontend/public/fonts/NOTICE.md`.
+  the 纸墨 palette. Licenses remain in `frontend/public/fonts/NOTICE.md`.
 
 ## Layout and chrome
 
@@ -97,7 +97,7 @@ Use the [shared text roles](visual-system.md#text) in all components. The interf
 
 ## Components
 
-- The header keeps the original heron mark and navigation toggle above the rail.
+- Show the Heron mark and name once in the workspace header beside the navigation toggle.
   Align the project switcher with the reading area. Group project search and
   the card library on the right.
 - On launch, use a full-height left column for opening, creating and importing
@@ -106,7 +106,8 @@ Use the [shared text roles](visual-system.md#text) in all components. The interf
 - Reading navigation groups documents, cards in page order and linked source
   files. Place the chapter list and page shortcuts beside the paper entry. Keep
   the current card visible when the index changes. Filter cards in the current document. Preserve the query and expanded
-  directories in the separate file view. Keep experiments out of both views.
+  directories in the separate file view. Let readers resize the rail and each
+  scrollable group independently. Keep experiments out of both views.
   Show one return target below the list. A pin preserves that target across
   sessions independently of the current viewport.
 - Below 1150px the rail overlays the split. Ctrl+B toggles it. Escape clears
@@ -212,10 +213,9 @@ or heavy shadow. All motion is removed under `prefers-reduced-motion`.
 
 ## Content rules
 
-- Real project data only in Tauri mode; there is no browser preview fixture.
-- Label absent capabilities where they occur: apply/commit, tool logs, project
-  runs, missing association targets, editing. Do not invent experiment status or
-  validation.
+- Real project data only in the desktop app; there is no browser preview fixture.
+- Label unavailable actions and missing association targets where they occur.
+  Show experiment status and validation only from recorded evidence.
 - Chinese interface copy; English project documentation. Errors name the action
   and recovery.
 
@@ -240,8 +240,7 @@ or heavy shadow. All motion is removed under `prefers-reduced-motion`.
 
 ## Not in this slice
 
-Applying Agent changes outside the Diff action, reports, commits, snapshots,
-tool-log streaming, project runs and run history, project creation/import,
-editing, automatic or validated theory-to-code inference beyond explicit
-Markdown links, scanned-PDF OCR, plugin browsing, artifact export, and a dark
-application theme.
+The earlier design slice excluded Agent operations, project creation,
+editing, experiments, inferred associations, OCR, plugin browsing, artifact
+export and a dark theme. Those exclusions describe that historical slice.
+The current reading desk requires editable source.

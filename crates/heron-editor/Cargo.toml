@@ -1,0 +1,14 @@
+[package]
+name = "heron-editor"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+encoding_rs = "0.8"
+heron-app = { path = "../heron-app" }
+ropey = "1.6.1"
+sha2 = "0.10"
+tempfile = "3"
+thiserror = "2"
+
+[dev-dependencies]

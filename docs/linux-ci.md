@@ -1,5 +1,7 @@
 # Linux CI
 
+> **Migration status:** the CI and package jobs below validate the legacy Tauri 2 + Vue 3 baseline. The Rust + GPUI + SQLite target has no Linux CI/package validation recorded yet; add it per [the migration acceptance gates](migration/rust-gpui-sqlite.md#acceptance-gates).
+
 The [CI workflow](../.github/workflows/ci.yml) runs two Linux jobs on GitHub's Ubuntu 24.04 runner, in addition to the existing Windows `check` job. Node, Go, Rust and Python are pinned to the versions used for verification: Node `24.22.3`, Go `1.26.11`, Rust `1.100.1` and Python `3.13.18`. The Rust toolchain action is pinned to a full commit SHA and receives the Rust version explicitly. No job uses `continue-on-error`.
 
 ## Check job

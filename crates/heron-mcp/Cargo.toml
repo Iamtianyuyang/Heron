@@ -1,0 +1,22 @@
+[package]
+name = "heron-mcp"
+version = "0.0.65"
+edition = "2021"
+
+[[bin]]
+name = "heron-mcp"
+path = "src/main.rs"
+
+[dependencies]
+base64 = "0.22"
+heron-exec = { path = "../heron-exec" }
+heron-domain = { path = "../heron-domain" }
+heron-pdf = { path = "../heron-pdf" }
+heron-store = { path = "../heron-store" }
+ring = "0.17.14"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[dev-dependencies]
+sha2 = "0.10"
+tempfile = "3"

@@ -1,0 +1,29 @@
+{
+  "schema": 1,
+  "updatedAt": "2026-12-10T14:37:18Z",
+  "lastSweepAt": "2026-12-10T14:37:18Z",
+  "issues": {
+    "lastScanAt": "2026-12-10T14:37:18Z",
+    "lastSeenNumber": 136
+  },
+  "prs": {
+    "lastScanAt": "2026-12-10T14:37:18Z",
+    "lastSeenNumber": 138
+  },
+  "discord": {
+    "lastScanAt": null,
+    "lastMessageIds": {}
+  },
+  "release": {
+    "latestKnown": "v0.0.64",
+    "prepared": "0.0.65",
+    "lastPublishedAt": null
+  },
+  "cleanup": {
+    "lastRunAt": "2026-12-10T14:37:18Z",
+    "nextRotation": 1
+  },
+  "planning": {
+    "lastRunAt": null
+  }
+}

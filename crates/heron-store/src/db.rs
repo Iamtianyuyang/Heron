@@ -1,7 +1,9 @@
+use std::collections::HashSet;
+use std::fmt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use rusqlite::{params, Connection, OptionalExtension};
+use rusqlite::{params, Connection, OpenFlags, OptionalExtension};
 
 const SCHEMA: &str = r#"
 CREATE TABLE IF NOT EXISTS runs (
@@ -88,6 +90,99 @@ pub struct ArtifactRecord {
     pub sha256: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RunFinish {
+    pub status: String,
+    pub exit_code: Option<i32>,
+    pub error: Option<String>,
+    pub failure_json: Option<String>,
+    pub validation_status: String,
+    pub artifacts: Vec<ArtifactRecord>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RunLifecycleError {
+    Database(String),
+    InvalidInput(String),
+    NotFound {
+        run_id: String,
+    },
+    ProjectMismatch {
+        run_id: String,
+        expected: String,
+        actual: Option<String>,
+    },
+    DuplicateRunId {
+        run_id: String,
+    },
+    RunAlreadyActive {
+        project_root: String,
+        active_run_id: String,
+        active_status: String,
+    },
+    InvalidTransition {
+        run_id: String,
+        from: String,
+        to: String,
+    },
+    InvalidTargetStatus {
+        status: String,
+    },
+    InvalidValidationStatus {
+        status: String,
+    },
+    InvalidArtifact {
+        message: String,
+    },
+}
+
+impl fmt::Display for RunLifecycleError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Database(message) => write!(formatter, "database error: {message}"),
+            Self::InvalidInput(message) => write!(formatter, "invalid run input: {message}"),
+            Self::NotFound { run_id } => write!(formatter, "run `{run_id}` not found"),
+            Self::ProjectMismatch {
+                run_id,
+                expected,
+                actual,
+            } => write!(
+                formatter,
+                "run `{run_id}` belongs to project {actual:?}, expected `{expected}`"
+            ),
+            Self::DuplicateRunId { run_id } => {
+                write!(formatter, "run `{run_id}` already exists")
+            }
+            Self::RunAlreadyActive {
+                project_root,
+                active_run_id,
+                active_status,
+            } => write!(
+                formatter,
+                "project `{project_root}` already has active run `{active_run_id}` ({active_status})"
+            ),
+            Self::InvalidTransition { run_id, from, to } => {
+                write!(
+                    formatter,
+                    "run `{run_id}` cannot transition from `{from}` to `{to}`"
+                )
+            }
+            Self::InvalidTargetStatus { status } => {
+                write!(formatter, "terminal run status `{status}` is not supported")
+            }
+            Self::InvalidValidationStatus { status } => {
+                write!(
+                    formatter,
+                    "validation status `{status}` is not supported"
+                )
+            }
+            Self::InvalidArtifact { message } => write!(formatter, "invalid artifact: {message}"),
+        }
+    }
+}
+
+impl std::error::Error for RunLifecycleError {}
+
 /// Bring an existing `runs` table up to the current schema.
 ///
 /// The transaction starts before the first introspection, so two processes
@@ -161,6 +256,8 @@ fn run_columns(connection: &Connection) -> Result<Vec<String>, String> {
 #[derive(Clone)]
 pub struct Database {
     path: PathBuf,
+    writer: std::sync::Arc<std::sync::Mutex<Option<Connection>>>,
+    read_only: bool,
 }
 
 impl Database {
@@ -169,25 +266,74 @@ impl Database {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
         }
-        let database = Self { path };
-        let connection = database.connect()?;
+        let connection = Self::open_connection(&path, false)?;
+        connection
+            .execute_batch("PRAGMA journal_mode=WAL;")
+            .map_err(|error| error.to_string())?;
         migrate(&connection)?;
         connection
             .execute_batch(SCHEMA)
             .map_err(|error| error.to_string())?;
-        Ok(database)
+        crate::workspace::migrate_workspace(&connection, &path)?;
+        Ok(Self {
+            path,
+            writer: std::sync::Arc::new(std::sync::Mutex::new(Some(connection))),
+            read_only: false,
+        })
     }
 
-    fn connect(&self) -> Result<Connection, String> {
-        let connection = Connection::open(&self.path).map_err(|error| error.to_string())?;
+    pub fn open_read_only(path: impl AsRef<Path>) -> Result<Self, String> {
+        let path = path.as_ref().to_path_buf();
+        drop(Self::open_connection(&path, true)?);
+        Ok(Self {
+            path,
+            writer: std::sync::Arc::new(std::sync::Mutex::new(None)),
+            read_only: true,
+        })
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    pub(crate) fn writer_connection(
+        &self,
+    ) -> Result<std::sync::MutexGuard<'_, Option<Connection>>, String> {
+        let guard = self
+            .writer
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if guard.is_none() {
+            return Err("database connection is read-only".to_string());
+        }
+        Ok(guard)
+    }
+
+    pub(crate) fn connect(&self) -> Result<Connection, String> {
+        Self::open_connection(&self.path, self.read_only)
+    }
+
+    fn open_connection(path: &Path, read_only: bool) -> Result<Connection, String> {
+        let connection = if read_only {
+            Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)
+                .map_err(|error| error.to_string())?
+        } else {
+            Connection::open(path).map_err(|error| error.to_string())?
+        };
         // Pin the wait at this connection instead of relying on rusqlite's own
         // default, so every operation tolerates a competing writer for 5 s.
         connection
             .busy_timeout(Duration::from_secs(5))
             .map_err(|error| error.to_string())?;
-        connection
-            .execute_batch("PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;")
-            .map_err(|error| error.to_string())?;
+        if read_only {
+            connection
+                .execute_batch("PRAGMA foreign_keys=ON; PRAGMA query_only=ON;")
+                .map_err(|error| error.to_string())?;
+        } else {
+            connection
+                .execute_batch("PRAGMA foreign_keys=ON; PRAGMA synchronous=NORMAL;")
+                .map_err(|error| error.to_string())?;
+        }
         Ok(connection)
     }
 
@@ -390,6 +536,357 @@ impl Database {
         Ok(())
     }
 
+    /// Reserve a project run row in `queued` state.
+    ///
+    /// The immediate transaction serializes concurrent claims across
+    /// connections and processes. A project can own at most one active
+    /// (`queued` or `running`) row, so a second launch is rejected before it
+    /// can write any provenance or start a process.
+    pub fn claim_project_run(&self, run: &NewRun) -> Result<RunRecord, RunLifecycleError> {
+        if run.id.trim().is_empty() {
+            return Err(RunLifecycleError::InvalidInput(
+                "run id must not be empty".into(),
+            ));
+        }
+        let project_root = run
+            .project_root
+            .as_deref()
+            .filter(|root| !root.trim().is_empty())
+            .ok_or_else(|| {
+                RunLifecycleError::InvalidInput(
+                    "claim_project_run requires a non-empty project_root".into(),
+                )
+            })?;
+        let guard = self
+            .writer_connection()
+            .map_err(RunLifecycleError::Database)?;
+        let connection = guard.as_ref().ok_or_else(|| {
+            RunLifecycleError::Database("database connection is read-only".into())
+        })?;
+        connection
+            .execute_batch("BEGIN IMMEDIATE")
+            .map_err(db_error)?;
+        let result = (|| -> Result<RunRecord, RunLifecycleError> {
+            let duplicate = connection
+                .query_row(
+                    "SELECT id FROM runs WHERE id = ?1",
+                    params![run.id],
+                    |row| row.get::<_, String>(0),
+                )
+                .optional()
+                .map_err(db_error)?;
+            if duplicate.is_some() {
+                return Err(RunLifecycleError::DuplicateRunId {
+                    run_id: run.id.clone(),
+                });
+            }
+            if let Some((active_run_id, active_status)) = connection
+                .query_row(
+                    "SELECT id, status FROM runs
+                     WHERE project_root = ?1 AND status IN ('queued', 'running')
+                     ORDER BY created_at DESC, id DESC LIMIT 1",
+                    params![project_root],
+                    |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+                )
+                .optional()
+                .map_err(db_error)?
+            {
+                return Err(RunLifecycleError::RunAlreadyActive {
+                    project_root: project_root.to_string(),
+                    active_run_id,
+                    active_status,
+                });
+            }
+            connection
+                .execute(
+                    "INSERT INTO runs (id, plugin_id, plugin_version, revision, revision_kind, dirty, parameters, input_hash, environment, status, validation_status, run_dir, project_root, experiment_id, created_at)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 'queued', 'not_run', ?10, ?11, ?12, ?13)",
+                    params![
+                        run.id,
+                        run.plugin_id,
+                        run.plugin_version,
+                        run.revision,
+                        run.revision_kind,
+                        run.dirty as i64,
+                        run.parameters,
+                        run.input_hash,
+                        run.environment,
+                        run.run_dir,
+                        run.project_root,
+                        run.experiment_id,
+                        now_ms()
+                    ],
+                )
+                .map_err(db_error)?;
+            load_run(connection, &run.id)?.ok_or_else(|| RunLifecycleError::NotFound {
+                run_id: run.id.clone(),
+            })
+        })();
+        finish_write_transaction(connection, result)
+    }
+
+    /// Move a claimed project run from `queued` to `running`.
+    ///
+    /// Only the owning project can start the row, and a legacy database that
+    /// already contains another active row for this project is rejected
+    /// instead of silently creating two active runs.
+    pub fn mark_project_running(
+        &self,
+        id: &str,
+        project_root: &str,
+    ) -> Result<RunRecord, RunLifecycleError> {
+        validate_project_root(project_root)?;
+        let guard = self
+            .writer_connection()
+            .map_err(RunLifecycleError::Database)?;
+        let connection = guard.as_ref().ok_or_else(|| {
+            RunLifecycleError::Database("database connection is read-only".into())
+        })?;
+        connection
+            .execute_batch("BEGIN IMMEDIATE")
+            .map_err(db_error)?;
+        let result = (|| -> Result<RunRecord, RunLifecycleError> {
+            let run = load_run(connection, id)?.ok_or_else(|| RunLifecycleError::NotFound {
+                run_id: id.to_string(),
+            })?;
+            ensure_project_owner(&run, project_root)?;
+            if run.status != "queued" {
+                return Err(RunLifecycleError::InvalidTransition {
+                    run_id: id.to_string(),
+                    from: run.status,
+                    to: "running".into(),
+                });
+            }
+            if let Some((active_run_id, active_status)) = connection
+                .query_row(
+                    "SELECT id, status FROM runs
+                     WHERE project_root = ?1 AND status IN ('queued', 'running') AND id <> ?2
+                     ORDER BY created_at DESC, id DESC LIMIT 1",
+                    params![project_root, id],
+                    |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+                )
+                .optional()
+                .map_err(db_error)?
+            {
+                return Err(RunLifecycleError::RunAlreadyActive {
+                    project_root: project_root.to_string(),
+                    active_run_id,
+                    active_status,
+                });
+            }
+            let changed = connection
+                .execute(
+                    "UPDATE runs SET status = 'running', started_at = ?2
+                     WHERE id = ?1 AND project_root = ?3 AND status = 'queued'",
+                    params![id, now_ms(), project_root],
+                )
+                .map_err(db_error)?;
+            if changed != 1 {
+                return Err(RunLifecycleError::Database(format!(
+                    "run `{id}` changed while it was being started"
+                )));
+            }
+            load_run(connection, id)?.ok_or_else(|| RunLifecycleError::NotFound {
+                run_id: id.to_string(),
+            })
+        })();
+        finish_write_transaction(connection, result)
+    }
+
+    /// Read a project run only when it belongs to `project_root`.
+    pub fn get_project_run(
+        &self,
+        id: &str,
+        project_root: &str,
+    ) -> Result<Option<RunRecord>, RunLifecycleError> {
+        validate_project_root(project_root)?;
+        let connection = self.connect().map_err(RunLifecycleError::Database)?;
+        let Some(run) = load_run(&connection, id)? else {
+            return Ok(None);
+        };
+        ensure_project_owner(&run, project_root)?;
+        Ok(Some(run))
+    }
+
+    /// Return the newest active run owned by this project, if one exists.
+    pub fn active_project_run(
+        &self,
+        project_root: &str,
+    ) -> Result<Option<RunRecord>, RunLifecycleError> {
+        validate_project_root(project_root)?;
+        let connection = self.connect().map_err(RunLifecycleError::Database)?;
+        connection
+            .query_row(
+                "SELECT * FROM runs
+                 WHERE project_root = ?1 AND status IN ('queued', 'running')
+                 ORDER BY created_at DESC, id DESC LIMIT 1",
+                params![project_root],
+                map_run,
+            )
+            .optional()
+            .map_err(db_error)
+    }
+
+    /// Commit a terminal project-run state and all its artifacts in one
+    /// transaction.
+    ///
+    /// The row must still be `queued` or `running`; repeating a finish or
+    /// moving a settled row is rejected without touching it. Any trigger,
+    /// constraint or I/O error rolls back the status, validation and every
+    /// artifact insert together.
+    pub fn finish_project_run(
+        &self,
+        id: &str,
+        project_root: &str,
+        finish: &RunFinish,
+    ) -> Result<RunRecord, RunLifecycleError> {
+        validate_project_root(project_root)?;
+        validate_run_finish(id, finish)?;
+        let guard = self
+            .writer_connection()
+            .map_err(RunLifecycleError::Database)?;
+        let connection = guard.as_ref().ok_or_else(|| {
+            RunLifecycleError::Database("database connection is read-only".into())
+        })?;
+        connection
+            .execute_batch("BEGIN IMMEDIATE")
+            .map_err(db_error)?;
+        let result = (|| -> Result<RunRecord, RunLifecycleError> {
+            let run = load_run(connection, id)?.ok_or_else(|| RunLifecycleError::NotFound {
+                run_id: id.to_string(),
+            })?;
+            ensure_project_owner(&run, project_root)?;
+            if !matches!(run.status.as_str(), "queued" | "running") {
+                return Err(RunLifecycleError::InvalidTransition {
+                    run_id: id.to_string(),
+                    from: run.status,
+                    to: finish.status.clone(),
+                });
+            }
+            let changed = connection
+                .execute(
+                    "UPDATE runs
+                     SET status = ?2, exit_code = ?3, error = ?4, failure_json = ?5,
+                         validation_status = ?6, finished_at = ?7
+                     WHERE id = ?1 AND project_root = ?8 AND status IN ('queued', 'running')",
+                    params![
+                        id,
+                        finish.status,
+                        finish.exit_code,
+                        finish.error,
+                        finish.failure_json,
+                        finish.validation_status,
+                        now_ms(),
+                        project_root
+                    ],
+                )
+                .map_err(db_error)?;
+            if changed != 1 {
+                return Err(RunLifecycleError::Database(format!(
+                    "run `{id}` changed while it was being finished"
+                )));
+            }
+            for artifact in &finish.artifacts {
+                let size = i64::try_from(artifact.size).map_err(|_| {
+                    RunLifecycleError::InvalidArtifact {
+                        message: format!("artifact `{}` size is too large", artifact.name),
+                    }
+                })?;
+                connection
+                    .execute(
+                        "INSERT INTO artifacts (run_id, name, path, size, sha256)
+                         VALUES (?1, ?2, ?3, ?4, ?5)",
+                        params![
+                            artifact.run_id,
+                            artifact.name,
+                            artifact.path,
+                            size,
+                            artifact.sha256
+                        ],
+                    )
+                    .map_err(db_error)?;
+            }
+            load_run(connection, id)?.ok_or_else(|| RunLifecycleError::NotFound {
+                run_id: id.to_string(),
+            })
+        })();
+        finish_write_transaction(connection, result)
+    }
+
+    /// Read artifacts only after checking that the run belongs to the project.
+    pub fn project_run_artifacts(
+        &self,
+        id: &str,
+        project_root: &str,
+    ) -> Result<Vec<ArtifactRecord>, RunLifecycleError> {
+        validate_project_root(project_root)?;
+        let connection = self.connect().map_err(RunLifecycleError::Database)?;
+        let run = load_run(&connection, id)?.ok_or_else(|| RunLifecycleError::NotFound {
+            run_id: id.to_string(),
+        })?;
+        ensure_project_owner(&run, project_root)?;
+        read_artifacts(&connection, id).map_err(db_error)
+    }
+
+    /// Interrupt every active run owned by one project and return their ids.
+    ///
+    /// This is the startup-recovery primitive: rows from another project and
+    /// already-settled rows are untouched.
+    pub fn interrupt_project_runs(
+        &self,
+        project_root: &str,
+        reason: &str,
+    ) -> Result<Vec<String>, RunLifecycleError> {
+        validate_project_root(project_root)?;
+        let message = if reason.trim().is_empty() {
+            "application restarted"
+        } else {
+            reason
+        };
+        let guard = self
+            .writer_connection()
+            .map_err(RunLifecycleError::Database)?;
+        let connection = guard.as_ref().ok_or_else(|| {
+            RunLifecycleError::Database("database connection is read-only".into())
+        })?;
+        connection
+            .execute_batch("BEGIN IMMEDIATE")
+            .map_err(db_error)?;
+        let result = (|| -> Result<Vec<String>, RunLifecycleError> {
+            let ids = {
+                let mut statement = connection
+                    .prepare(
+                        "SELECT id FROM runs
+                         WHERE project_root = ?1 AND status IN ('queued', 'running')
+                         ORDER BY created_at ASC, id ASC",
+                    )
+                    .map_err(db_error)?;
+                let rows = statement
+                    .query_map(params![project_root], |row| row.get::<_, String>(0))
+                    .map_err(db_error)?;
+                rows.collect::<Result<Vec<_>, _>>().map_err(db_error)?
+            };
+            if ids.is_empty() {
+                return Ok(ids);
+            }
+            let changed = connection
+                .execute(
+                    "UPDATE runs SET status = 'interrupted', error = ?2, finished_at = ?3
+                     WHERE project_root = ?1 AND status IN ('queued', 'running')",
+                    params![project_root, message, now_ms()],
+                )
+                .map_err(db_error)?;
+            if changed != ids.len() {
+                return Err(RunLifecycleError::Database(format!(
+                    "interrupted {changed} runs but selected {}",
+                    ids.len()
+                )));
+            }
+            Ok(ids)
+        })();
+        finish_write_transaction(connection, result)
+    }
+
     pub fn add_artifact(&self, artifact: &ArtifactRecord) -> Result<(), String> {
         self.connect()?
             .execute(
@@ -446,6 +943,133 @@ fn map_run(row: &rusqlite::Row<'_>) -> rusqlite::Result<RunRecord> {
     })
 }
 
+fn load_run(connection: &Connection, id: &str) -> Result<Option<RunRecord>, RunLifecycleError> {
+    connection
+        .query_row("SELECT * FROM runs WHERE id = ?1", params![id], map_run)
+        .optional()
+        .map_err(db_error)
+}
+
+fn ensure_project_owner(run: &RunRecord, project_root: &str) -> Result<(), RunLifecycleError> {
+    match run.project_root.as_deref() {
+        Some(actual) if actual == project_root => Ok(()),
+        actual => Err(RunLifecycleError::ProjectMismatch {
+            run_id: run.id.clone(),
+            expected: project_root.to_string(),
+            actual: actual.map(str::to_string),
+        }),
+    }
+}
+
+fn validate_project_root(project_root: &str) -> Result<(), RunLifecycleError> {
+    if project_root.trim().is_empty() {
+        Err(RunLifecycleError::InvalidInput(
+            "project_root must not be empty".into(),
+        ))
+    } else {
+        Ok(())
+    }
+}
+
+fn validate_run_finish(run_id: &str, finish: &RunFinish) -> Result<(), RunLifecycleError> {
+    if !matches!(
+        finish.status.as_str(),
+        "succeeded" | "failed" | "canceled" | "interrupted"
+    ) {
+        return Err(RunLifecycleError::InvalidTargetStatus {
+            status: finish.status.clone(),
+        });
+    }
+    if !matches!(
+        finish.validation_status.as_str(),
+        "not_run" | "passed" | "failed"
+    ) {
+        return Err(RunLifecycleError::InvalidValidationStatus {
+            status: finish.validation_status.clone(),
+        });
+    }
+    let mut names = HashSet::new();
+    for artifact in &finish.artifacts {
+        if artifact.run_id != run_id {
+            return Err(RunLifecycleError::InvalidArtifact {
+                message: format!(
+                    "artifact `{}` belongs to run `{}`, expected `{run_id}`",
+                    artifact.name, artifact.run_id
+                ),
+            });
+        }
+        if artifact.name.trim().is_empty() {
+            return Err(RunLifecycleError::InvalidArtifact {
+                message: "artifact name must not be empty".into(),
+            });
+        }
+        if !names.insert(artifact.name.as_str()) {
+            return Err(RunLifecycleError::InvalidArtifact {
+                message: format!("duplicate artifact name `{}`", artifact.name),
+            });
+        }
+        if artifact.path.trim().is_empty() || !heron_domain::is_safe_relative(&artifact.path) {
+            return Err(RunLifecycleError::InvalidArtifact {
+                message: format!(
+                    "artifact `{}` path must be a safe relative path",
+                    artifact.name
+                ),
+            });
+        }
+        if artifact.sha256.trim().is_empty() {
+            return Err(RunLifecycleError::InvalidArtifact {
+                message: format!("artifact `{}` sha256 must not be empty", artifact.name),
+            });
+        }
+        i64::try_from(artifact.size).map_err(|_| RunLifecycleError::InvalidArtifact {
+            message: format!("artifact `{}` size is too large", artifact.name),
+        })?;
+    }
+    Ok(())
+}
+
+fn read_artifacts(
+    connection: &Connection,
+    run_id: &str,
+) -> Result<Vec<ArtifactRecord>, rusqlite::Error> {
+    let mut statement = connection.prepare(
+        "SELECT run_id, name, path, size, sha256 FROM artifacts WHERE run_id = ?1 ORDER BY name",
+    )?;
+    let rows = statement.query_map(params![run_id], |row| {
+        Ok(ArtifactRecord {
+            run_id: row.get(0)?,
+            name: row.get(1)?,
+            path: row.get(2)?,
+            size: row.get::<_, i64>(3)? as u64,
+            sha256: row.get(4)?,
+        })
+    })?;
+    rows.collect()
+}
+
+fn db_error(error: rusqlite::Error) -> RunLifecycleError {
+    RunLifecycleError::Database(error.to_string())
+}
+
+fn finish_write_transaction<T>(
+    connection: &Connection,
+    result: Result<T, RunLifecycleError>,
+) -> Result<T, RunLifecycleError> {
+    match result {
+        Ok(value) => match connection.execute_batch("COMMIT") {
+            Ok(()) => Ok(value),
+            Err(error) => {
+                let _ = connection.execute_batch("ROLLBACK");
+                Err(db_error(error))
+            }
+        },
+        Err(error) => {
+            let _ = connection.execute_batch("ROLLBACK");
+            Err(error)
+        }
+    }
+}
+
 pub fn now_ms() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -472,6 +1096,47 @@ mod tests {
             project_root: None,
             experiment_id: None,
         }
+    }
+
+    fn project_run(id: &str, project_root: &str) -> NewRun {
+        let mut value = run(id);
+        value.project_root = Some(project_root.to_string());
+        value.experiment_id = Some("demo".to_string());
+        value
+    }
+
+    fn artifact(run_id: &str, name: &str) -> ArtifactRecord {
+        ArtifactRecord {
+            run_id: run_id.to_string(),
+            name: name.to_string(),
+            path: format!("artifacts/{name}.png"),
+            size: 12,
+            sha256: format!("sha-{name}"),
+        }
+    }
+
+    fn finish_fixture(status: &str, artifacts: Vec<ArtifactRecord>) -> RunFinish {
+        RunFinish {
+            status: status.to_string(),
+            exit_code: (status == "succeeded").then_some(0),
+            error: None,
+            failure_json: None,
+            validation_status: if status == "succeeded" {
+                "passed".to_string()
+            } else {
+                "not_run".to_string()
+            },
+            artifacts,
+        }
+    }
+
+    fn assert_integrity(database: &Database) {
+        let result: String = database
+            .connect()
+            .unwrap()
+            .query_row("PRAGMA integrity_check", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(result, "ok");
     }
 
     /// Create the schema the pre-plugin-rename build wrote, with a row in it.
@@ -944,5 +1609,564 @@ mod tests {
         let artifacts = database.artifacts("run-1").unwrap();
         assert_eq!(artifacts.len(), 1);
         assert_eq!(artifacts[0].name, "preview");
+    }
+
+    #[test]
+    fn read_only_open_does_not_create_a_missing_database() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("missing/data/heron.db");
+        assert!(Database::open_read_only(&path).is_err());
+        assert!(!path.exists());
+        assert!(!path.parent().unwrap().exists());
+    }
+
+    #[test]
+    fn read_only_connections_preserve_the_database_and_reject_writes() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("data/heron.db");
+        let project = temp.path().join("project");
+        std::fs::create_dir_all(&project).unwrap();
+        let state = {
+            let database = Database::open(&path).unwrap();
+            let state = database.ensure_project(&project).unwrap();
+            database
+                .initialize_registry(
+                    &state.project_key,
+                    &heron_domain::links::LinksFile::default(),
+                )
+                .unwrap()
+        };
+        let before = crate::sha256_hex(&std::fs::read(&path).unwrap());
+        let database = Database::open_read_only(&path).unwrap();
+        let loaded = database.load_registry(&state.project_key).unwrap();
+        assert_eq!(loaded.state.registry_revision, 1);
+        assert!(database.insert_run(&run("forbidden")).is_err());
+        let after = crate::sha256_hex(&std::fs::read(&path).unwrap());
+        assert_eq!(after, before);
+        assert!(database.get_run("forbidden").unwrap().is_none());
+    }
+
+    #[test]
+    fn claim_project_run_enforces_one_active_run_per_project() {
+        let temp = tempfile::tempdir().unwrap();
+        let database = Database::open(temp.path().join("heron.db")).unwrap();
+        let first = database
+            .claim_project_run(&project_run("run-a1", "/work/a"))
+            .unwrap();
+        assert_eq!(first.status, "queued");
+        assert_eq!(first.validation_status, "not_run");
+        assert_eq!(first.project_root.as_deref(), Some("/work/a"));
+        assert_eq!(first.experiment_id.as_deref(), Some("demo"));
+        assert!(first.started_at.is_none());
+        assert!(first.finished_at.is_none());
+        assert_eq!(
+            database.active_project_run("/work/a").unwrap().unwrap().id,
+            "run-a1"
+        );
+        assert!(database.active_project_run("/work/b").unwrap().is_none());
+        assert!(database.active_project_run(" ").is_err());
+
+        let second = database
+            .claim_project_run(&project_run("run-a2", "/work/a"))
+            .unwrap_err();
+        assert!(
+            matches!(
+                second,
+                RunLifecycleError::RunAlreadyActive {
+                    ref project_root,
+                    ref active_run_id,
+                    ref active_status,
+                } if project_root == "/work/a"
+                    && active_run_id == "run-a1"
+                    && active_status == "queued"
+            ),
+            "{second}"
+        );
+        assert!(database.get_run("run-a2").unwrap().is_none());
+        assert_eq!(database.list_project_runs("/work/a").unwrap().len(), 1);
+
+        let other = database
+            .claim_project_run(&project_run("run-b1", "/work/b"))
+            .unwrap();
+        assert_eq!(other.status, "queued");
+        let duplicate = database
+            .claim_project_run(&project_run("run-a1", "/work/b"))
+            .unwrap_err();
+        assert!(
+            matches!(
+                duplicate,
+                RunLifecycleError::DuplicateRunId { ref run_id } if run_id == "run-a1"
+            ),
+            "{duplicate}"
+        );
+        let missing_root = database
+            .claim_project_run(&run("run-no-project"))
+            .unwrap_err();
+        assert!(matches!(missing_root, RunLifecycleError::InvalidInput(_)));
+
+        let finished = database
+            .finish_project_run(
+                "run-a1",
+                "/work/a",
+                &finish_fixture("succeeded", Vec::new()),
+            )
+            .unwrap();
+        assert_eq!(finished.status, "succeeded");
+        assert!(database.active_project_run("/work/a").unwrap().is_none());
+        let next = database
+            .claim_project_run(&project_run("run-a3", "/work/a"))
+            .unwrap();
+        assert_eq!(next.status, "queued");
+        assert_eq!(
+            database.active_project_run("/work/a").unwrap().unwrap().id,
+            "run-a3"
+        );
+        assert_integrity(&database);
+    }
+
+    #[test]
+    fn mark_project_running_requires_queued_state_and_project_owner() {
+        let temp = tempfile::tempdir().unwrap();
+        let database = Database::open(temp.path().join("heron.db")).unwrap();
+        database
+            .claim_project_run(&project_run("run-a1", "/work/a"))
+            .unwrap();
+
+        let wrong_project = database
+            .mark_project_running("run-a1", "/work/b")
+            .unwrap_err();
+        assert!(
+            matches!(
+                wrong_project,
+                RunLifecycleError::ProjectMismatch {
+                    ref run_id,
+                    ref expected,
+                    ref actual,
+                } if run_id == "run-a1"
+                    && expected == "/work/b"
+                    && actual.as_deref() == Some("/work/a")
+            ),
+            "{wrong_project}"
+        );
+        assert_eq!(
+            database.get_run("run-a1").unwrap().unwrap().status,
+            "queued"
+        );
+
+        let running = database.mark_project_running("run-a1", "/work/a").unwrap();
+        assert_eq!(running.status, "running");
+        assert!(running.started_at.is_some());
+        assert_eq!(
+            running.started_at,
+            database.get_run("run-a1").unwrap().unwrap().started_at
+        );
+
+        let repeated = database
+            .mark_project_running("run-a1", "/work/a")
+            .unwrap_err();
+        assert!(
+            matches!(
+                repeated,
+                RunLifecycleError::InvalidTransition {
+                    ref run_id,
+                    ref from,
+                    ref to,
+                } if run_id == "run-a1" && from == "running" && to == "running"
+            ),
+            "{repeated}"
+        );
+
+        database
+            .insert_run(&project_run("legacy-queued", "/work/a"))
+            .unwrap();
+        let conflict = database
+            .mark_project_running("legacy-queued", "/work/a")
+            .unwrap_err();
+        assert!(
+            matches!(
+                conflict,
+                RunLifecycleError::RunAlreadyActive {
+                    ref active_run_id,
+                    ref active_status,
+                    ..
+                } if active_run_id == "run-a1" && active_status == "running"
+            ),
+            "{conflict}"
+        );
+        let legacy = database.get_run("legacy-queued").unwrap().unwrap();
+        assert_eq!(legacy.status, "queued");
+        assert!(legacy.started_at.is_none());
+
+        let missing = database
+            .mark_project_running("missing", "/work/a")
+            .unwrap_err();
+        assert!(
+            matches!(missing, RunLifecycleError::NotFound { ref run_id } if run_id == "missing")
+        );
+        assert_integrity(&database);
+    }
+
+    #[test]
+    fn finish_project_run_validates_inputs_and_commits_results() {
+        let temp = tempfile::tempdir().unwrap();
+        let database = Database::open(temp.path().join("heron.db")).unwrap();
+        database
+            .claim_project_run(&project_run("run-a1", "/work/a"))
+            .unwrap();
+        database.mark_project_running("run-a1", "/work/a").unwrap();
+
+        let valid = RunFinish {
+            status: "succeeded".into(),
+            exit_code: Some(0),
+            error: None,
+            failure_json: Some("{\"code\":\"ok\"}".into()),
+            validation_status: "passed".into(),
+            artifacts: vec![artifact("run-a1", "plot"), artifact("run-a1", "table")],
+        };
+        let mut invalid = valid.clone();
+        invalid.status = "running".into();
+        let error = database
+            .finish_project_run("run-a1", "/work/a", &invalid)
+            .unwrap_err();
+        assert!(matches!(
+            error,
+            RunLifecycleError::InvalidTargetStatus { .. }
+        ));
+        invalid = valid.clone();
+        invalid.validation_status = "ok".into();
+        let error = database
+            .finish_project_run("run-a1", "/work/a", &invalid)
+            .unwrap_err();
+        assert!(matches!(
+            error,
+            RunLifecycleError::InvalidValidationStatus { .. }
+        ));
+        invalid = valid.clone();
+        invalid.artifacts = vec![artifact("other-run", "plot")];
+        assert!(matches!(
+            database
+                .finish_project_run("run-a1", "/work/a", &invalid)
+                .unwrap_err(),
+            RunLifecycleError::InvalidArtifact { .. }
+        ));
+        invalid = valid.clone();
+        invalid.artifacts = vec![artifact("run-a1", "plot"), artifact("run-a1", "plot")];
+        assert!(matches!(
+            database
+                .finish_project_run("run-a1", "/work/a", &invalid)
+                .unwrap_err(),
+            RunLifecycleError::InvalidArtifact { .. }
+        ));
+        invalid = valid.clone();
+        invalid.artifacts = vec![ArtifactRecord {
+            path: "../escape.png".into(),
+            ..artifact("run-a1", "escape")
+        }];
+        assert!(matches!(
+            database
+                .finish_project_run("run-a1", "/work/a", &invalid)
+                .unwrap_err(),
+            RunLifecycleError::InvalidArtifact { .. }
+        ));
+        let untouched = database.get_run("run-a1").unwrap().unwrap();
+        assert_eq!(untouched.status, "running");
+        assert_eq!(untouched.validation_status, "not_run");
+        assert_eq!(untouched.exit_code, None);
+        assert_eq!(untouched.failure_json, None);
+        assert_eq!(untouched.finished_at, None);
+        assert!(database
+            .project_run_artifacts("run-a1", "/work/a")
+            .unwrap()
+            .is_empty());
+
+        let finished = database
+            .finish_project_run("run-a1", "/work/a", &valid)
+            .unwrap();
+        assert_eq!(finished.status, "succeeded");
+        assert_eq!(finished.exit_code, Some(0));
+        assert_eq!(finished.validation_status, "passed");
+        assert_eq!(finished.failure_json.as_deref(), Some("{\"code\":\"ok\"}"));
+        assert!(finished.started_at.is_some());
+        assert!(finished.finished_at.is_some());
+        let artifacts = database.project_run_artifacts("run-a1", "/work/a").unwrap();
+        assert_eq!(
+            artifacts
+                .iter()
+                .map(|item| item.name.as_str())
+                .collect::<Vec<_>>(),
+            vec!["plot", "table"]
+        );
+        assert_eq!(artifacts[0].size, 12);
+        assert_eq!(artifacts[0].sha256, "sha-plot");
+
+        let repeated = database
+            .finish_project_run("run-a1", "/work/a", &valid)
+            .unwrap_err();
+        assert!(
+            matches!(
+                repeated,
+                RunLifecycleError::InvalidTransition {
+                    ref from,
+                    ref to,
+                    ..
+                } if from == "succeeded" && to == "succeeded"
+            ),
+            "{repeated}"
+        );
+        let wrong_project = database
+            .finish_project_run("run-a1", "/work/b", &valid)
+            .unwrap_err();
+        assert!(matches!(
+            wrong_project,
+            RunLifecycleError::ProjectMismatch { .. }
+        ));
+        assert!(matches!(
+            database
+                .project_run_artifacts("run-a1", "/work/b")
+                .unwrap_err(),
+            RunLifecycleError::ProjectMismatch { .. }
+        ));
+        assert!(matches!(
+            database.get_project_run("run-a1", "/work/b").unwrap_err(),
+            RunLifecycleError::ProjectMismatch { .. }
+        ));
+        assert!(database
+            .get_project_run("run-a1", "/work/a")
+            .unwrap()
+            .is_some());
+        assert!(database
+            .get_project_run("missing", "/work/a")
+            .unwrap()
+            .is_none());
+        let missing = database
+            .finish_project_run("missing", "/work/a", &finish_fixture("failed", Vec::new()))
+            .unwrap_err();
+        assert!(matches!(missing, RunLifecycleError::NotFound { .. }));
+        assert_integrity(&database);
+    }
+
+    #[test]
+    fn finish_project_run_rolls_back_every_write_on_artifact_failure() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("heron.db");
+        let database = Database::open(&path).unwrap();
+        database
+            .claim_project_run(&project_run("run-a1", "/work/a"))
+            .unwrap();
+        database.mark_project_running("run-a1", "/work/a").unwrap();
+        database
+            .connect()
+            .unwrap()
+            .execute_batch(
+                "CREATE TRIGGER reject_blocked_artifact
+                 BEFORE INSERT ON artifacts
+                 WHEN NEW.name = 'blocked'
+                 BEGIN SELECT RAISE(ABORT, 'artifact insert failed'); END;",
+            )
+            .unwrap();
+
+        let finish = RunFinish {
+            status: "succeeded".into(),
+            exit_code: Some(0),
+            error: None,
+            failure_json: Some("{\"code\":\"validation_failed\"}".into()),
+            validation_status: "passed".into(),
+            artifacts: vec![artifact("run-a1", "first"), artifact("run-a1", "blocked")],
+        };
+        let error = database
+            .finish_project_run("run-a1", "/work/a", &finish)
+            .unwrap_err();
+        assert!(
+            matches!(
+                error,
+                RunLifecycleError::Database(ref message) if message.contains("artifact insert failed")
+            ),
+            "{error}"
+        );
+
+        let stored = database.get_run("run-a1").unwrap().unwrap();
+        assert_eq!(stored.status, "running");
+        assert_eq!(stored.validation_status, "not_run");
+        assert_eq!(stored.exit_code, None);
+        assert_eq!(stored.failure_json, None);
+        assert_eq!(stored.finished_at, None);
+        assert!(database
+            .project_run_artifacts("run-a1", "/work/a")
+            .unwrap()
+            .is_empty());
+        assert_eq!(
+            database.active_project_run("/work/a").unwrap().unwrap().id,
+            "run-a1"
+        );
+
+        database
+            .connect()
+            .unwrap()
+            .execute_batch("DROP TRIGGER reject_blocked_artifact;")
+            .unwrap();
+        let finished = database
+            .finish_project_run("run-a1", "/work/a", &finish)
+            .unwrap();
+        assert_eq!(finished.status, "succeeded");
+        assert_eq!(finished.validation_status, "passed");
+        assert_eq!(
+            finished.failure_json.as_deref(),
+            Some("{\"code\":\"validation_failed\"}")
+        );
+        assert_eq!(
+            database
+                .project_run_artifacts("run-a1", "/work/a")
+                .unwrap()
+                .len(),
+            2
+        );
+        drop(database);
+
+        let reopened = Database::open(&path).unwrap();
+        let stored = reopened
+            .get_project_run("run-a1", "/work/a")
+            .unwrap()
+            .unwrap();
+        assert_eq!(stored.status, "succeeded");
+        assert_eq!(
+            reopened
+                .project_run_artifacts("run-a1", "/work/a")
+                .unwrap()
+                .len(),
+            2
+        );
+        assert_integrity(&reopened);
+    }
+
+    #[test]
+    fn interrupt_project_runs_marks_only_active_rows_for_that_project() {
+        let temp = tempfile::tempdir().unwrap();
+        let database = Database::open(temp.path().join("heron.db")).unwrap();
+        database
+            .claim_project_run(&project_run("run-a-active", "/work/a"))
+            .unwrap();
+        database
+            .insert_run(&project_run("run-a-legacy-running", "/work/a"))
+            .unwrap();
+        database.mark_running("run-a-legacy-running").unwrap();
+        database
+            .insert_run(&project_run("run-a-old", "/work/a"))
+            .unwrap();
+        database
+            .finish("run-a-old", "succeeded", Some(0), None)
+            .unwrap();
+        database.set_validation("run-a-old", "passed").unwrap();
+        database
+            .claim_project_run(&project_run("run-b-active", "/work/b"))
+            .unwrap();
+        database
+            .mark_project_running("run-b-active", "/work/b")
+            .unwrap();
+
+        let mut interrupted = database
+            .interrupt_project_runs("/work/a", "host restarted")
+            .unwrap();
+        interrupted.sort();
+        assert_eq!(
+            interrupted,
+            vec![
+                "run-a-active".to_string(),
+                "run-a-legacy-running".to_string()
+            ]
+        );
+        for id in &interrupted {
+            let record = database.get_run(id).unwrap().unwrap();
+            assert_eq!(record.status, "interrupted");
+            assert_eq!(record.error.as_deref(), Some("host restarted"));
+            assert!(record.finished_at.is_some());
+        }
+        assert!(database.active_project_run("/work/a").unwrap().is_none());
+        let old = database.get_run("run-a-old").unwrap().unwrap();
+        assert_eq!(old.status, "succeeded");
+        assert_eq!(old.validation_status, "passed");
+        assert_eq!(old.error, None);
+        let other = database.get_run("run-b-active").unwrap().unwrap();
+        assert_eq!(other.status, "running");
+        assert_eq!(other.error, None);
+        assert_eq!(
+            database.active_project_run("/work/b").unwrap().unwrap().id,
+            "run-b-active"
+        );
+        assert!(database
+            .interrupt_project_runs("/work/a", "again")
+            .unwrap()
+            .is_empty());
+        assert_eq!(
+            database.interrupt_project_runs("/work/b", "").unwrap(),
+            vec!["run-b-active".to_string()]
+        );
+        let other = database.get_run("run-b-active").unwrap().unwrap();
+        assert_eq!(other.status, "interrupted");
+        assert_eq!(other.error.as_deref(), Some("application restarted"));
+        assert_integrity(&database);
+    }
+
+    #[test]
+    fn concurrent_project_run_claims_allow_only_one_active_row() {
+        use std::sync::{mpsc, Arc, Barrier};
+
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("heron.db");
+        drop(Database::open(&path).unwrap());
+        let barrier = Arc::new(Barrier::new(2));
+        let (sender, receiver) = mpsc::channel();
+        let handles = (0..2)
+            .map(|index| {
+                let path = path.clone();
+                let barrier = Arc::clone(&barrier);
+                let sender = sender.clone();
+                std::thread::spawn(move || {
+                    let database = Database::open(&path).unwrap();
+                    let candidate = project_run(&format!("concurrent-{index}"), "/work/a");
+                    barrier.wait();
+                    let result = database.claim_project_run(&candidate);
+                    sender.send((index, result)).unwrap();
+                })
+            })
+            .collect::<Vec<_>>();
+        drop(sender);
+        let results: Vec<_> = receiver.iter().collect();
+        for handle in handles {
+            handle.join().unwrap();
+        }
+        assert_eq!(results.len(), 2);
+        let mut winners = Vec::new();
+        let mut conflicts = 0;
+        for (index, result) in results {
+            match result {
+                Ok(record) => {
+                    assert_eq!(record.id, format!("concurrent-{index}"));
+                    winners.push(record.id);
+                }
+                Err(RunLifecycleError::RunAlreadyActive { .. }) => conflicts += 1,
+                Err(other) => panic!("unexpected claim error: {other}"),
+            }
+        }
+        assert_eq!(winners.len(), 1);
+        assert_eq!(conflicts, 1);
+
+        let database = Database::open(&path).unwrap();
+        assert_eq!(
+            database.active_project_run("/work/a").unwrap().unwrap().id,
+            winners[0]
+        );
+        let active_count: i64 = database
+            .connect()
+            .unwrap()
+            .query_row(
+                "SELECT COUNT(*) FROM runs
+                 WHERE project_root = '/work/a' AND status IN ('queued', 'running')",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(active_count, 1);
+        assert_eq!(database.list_project_runs("/work/a").unwrap().len(), 1);
+        assert_integrity(&database);
     }
 }

@@ -1,0 +1,506 @@
+use hayro::hayro_interpret::font::{Glyph, GlyphRun};
+use hayro::hayro_interpret::hayro_cmap::BfString;
+use hayro::hayro_interpret::{
+    interpret_page, BlendMode, ClipPath, Context, Device, DrawMode, DrawProps, Image,
+    ImageDrawProps, InterpreterCache, InterpreterSettings, SoftMask, TransformExt,
+};
+use hayro::hayro_syntax::Pdf;
+use hayro::kurbo::{BezPath, Point, Rect, Shape};
+use std::sync::OnceLock;
+
+mod selection;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct NormalizedPoint {
+    pub x: f32,
+    pub y: f32,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct NormalizedRect {
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+}
+
+impl NormalizedRect {
+    pub fn right(self) -> f32 {
+        self.x + self.width
+    }
+
+    pub fn bottom(self) -> f32 {
+        self.y + self.height
+    }
+
+    fn center_y(self) -> f32 {
+        self.y + self.height * 0.5
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct TextRun {
+    pub text: String,
+    pub rect: NormalizedRect,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct TextMatch {
+    pub text: String,
+    pub rects: Vec<NormalizedRect>,
+}
+
+#[derive(Clone, Debug)]
+pub struct PageText {
+    runs: Vec<TextRun>,
+    metrics: Vec<GlyphMetrics>,
+    normalized: String,
+    owners: Vec<usize>,
+    selection_index: OnceLock<selection::Index>,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct GlyphMetrics {
+    em_x: f32,
+    em_y: f32,
+    origin_x: f32,
+    advance_x: f32,
+}
+
+impl PageText {
+    #[cfg(test)]
+    fn new(runs: Vec<TextRun>) -> Self {
+        let metrics = runs
+            .iter()
+            .map(|run| {
+                let em = (run.rect.height.max(0.004) / 0.7).max(0.001);
+                GlyphMetrics {
+                    em_x: em,
+                    em_y: em,
+                    origin_x: run.rect.x,
+                    advance_x: run.rect.width,
+                }
+            })
+            .collect::<Vec<_>>();
+        Self::from_metrics(runs, metrics)
+    }
+
+    fn from_metrics(runs: Vec<TextRun>, metrics: Vec<GlyphMetrics>) -> Self {
+        debug_assert_eq!(runs.len(), metrics.len());
+        let mut normalized = String::new();
+        let mut owners = Vec::new();
+        for (run_index, run) in runs.iter().enumerate() {
+            for character in run
+                .text
+                .chars()
+                .filter(|character| !character.is_whitespace())
+            {
+                for lowercase in character.to_lowercase() {
+                    let mut buffer = [0; 4];
+                    normalized.push_str(lowercase.encode_utf8(&mut buffer));
+                    owners.resize(normalized.len(), run_index);
+                }
+            }
+        }
+        Self {
+            runs,
+            metrics,
+            normalized,
+            owners,
+            selection_index: OnceLock::new(),
+        }
+    }
+
+    pub fn runs(&self) -> &[TextRun] {
+        &self.runs
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.runs.is_empty()
+    }
+
+    pub fn text(&self) -> String {
+        self.text_range(0..self.runs.len())
+    }
+
+    pub fn text_in_rect(&self, rect: NormalizedRect) -> Option<String> {
+        let mut first = None;
+        let mut end = 0;
+        let mut gap = false;
+        for (index, run) in self.runs.iter().enumerate() {
+            if run.text.trim().is_empty() {
+                continue;
+            }
+            let center_x = run.rect.x + run.rect.width * 0.5;
+            let center_y = run.rect.center_y();
+            if (rect.x..=rect.right()).contains(&center_x)
+                && (rect.y..=rect.bottom()).contains(&center_y)
+            {
+                if gap {
+                    return None;
+                }
+                first.get_or_insert(index);
+                end = index + 1;
+            } else if first.is_some() {
+                gap = true;
+            }
+        }
+        Some(self.text_range(first?..end))
+    }
+
+    fn text_range(&self, range: std::ops::Range<usize>) -> String {
+        let mut output = String::new();
+        let mut previous: Option<usize> = None;
+        let mut pending_space = false;
+        for index in range {
+            let run = &self.runs[index];
+            if run.text.chars().all(char::is_whitespace) {
+                if !output.is_empty() {
+                    pending_space = true;
+                }
+                continue;
+            }
+            if let Some(previous_index) = previous {
+                let previous_run = &self.runs[previous_index];
+                let previous_metrics = self.metrics[previous_index];
+                let current_metrics = self.metrics[index];
+                let em_x = previous_metrics.em_x.max(current_metrics.em_x).max(0.001);
+                let em_y = previous_metrics.em_y.max(current_metrics.em_y).max(0.001);
+                let line_delta = (run.rect.center_y() - previous_run.rect.center_y()).abs();
+                let x_reset = run.rect.x + em_x * 0.25 < previous_run.rect.x;
+                if line_delta > em_y * 0.78 || (line_delta > em_y * 0.45 && x_reset) {
+                    output.push('\n');
+                } else {
+                    let gap = if previous_metrics.advance_x > 0.0 {
+                        current_metrics.origin_x
+                            - (previous_metrics.origin_x + previous_metrics.advance_x)
+                    } else {
+                        run.rect.x - previous_run.rect.right()
+                    };
+                    if (pending_space || gap > em_x * 0.16)
+                        && !output.ends_with([' ', '\n'])
+                        && !run.text.starts_with(char::is_whitespace)
+                    {
+                        output.push(' ');
+                    }
+                }
+            }
+            pending_space = false;
+            output.push_str(&run.text);
+            previous = Some(index);
+        }
+        output
+    }
+
+    pub fn locate(&self, quote: &str) -> Option<TextMatch> {
+        self.locate_occurrence(quote, 0)
+    }
+
+    pub fn locate_occurrence(&self, quote: &str, occurrence: usize) -> Option<TextMatch> {
+        let needle = normalize_quote(quote);
+        if needle.is_empty() {
+            return None;
+        }
+        let (start, matched) = self.normalized.match_indices(&needle).nth(occurrence)?;
+        let end = start + matched.len();
+        let first = *self.owners.get(start)?;
+        let last = *self.owners.get(end.checked_sub(1)?)?;
+        let runs = self.runs.get(first..=last)?;
+        let mut rects = Vec::new();
+        for run in runs {
+            append_rect(&mut rects, run.rect, f32::INFINITY);
+        }
+        Some(TextMatch {
+            text: runs.iter().map(|run| run.text.as_str()).collect(),
+            rects,
+        })
+    }
+}
+
+fn normalize_quote(quote: &str) -> String {
+    quote
+        .chars()
+        .filter(|character| !character.is_whitespace())
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
+fn same_line(left: NormalizedRect, right: NormalizedRect) -> bool {
+    let threshold = left.height.max(right.height).max(0.004) * 0.65;
+    (left.center_y() - right.center_y()).abs() <= threshold
+}
+
+fn append_rect(rects: &mut Vec<NormalizedRect>, next: NormalizedRect, max_gap: f32) {
+    if let Some(current) = rects.last_mut() {
+        let gap = (next.x - current.right()).max(current.x - next.right());
+        if gap <= max_gap && same_line(*current, next) {
+            let right = current.right().max(next.right());
+            let bottom = current.bottom().max(next.bottom());
+            current.x = current.x.min(next.x);
+            current.y = current.y.min(next.y);
+            current.width = right - current.x;
+            current.height = bottom - current.y;
+            return;
+        }
+    }
+    rects.push(next);
+}
+
+struct Collector {
+    runs: Vec<TextRun>,
+    metrics: Vec<GlyphMetrics>,
+    page_width: f32,
+    page_height: f32,
+}
+
+impl<'a> Device<'a> for Collector {
+    fn draw_path(&mut self, _: &BezPath, _: DrawProps<'a>, _: &DrawMode) {}
+
+    fn push_clip_path(&mut self, _: &ClipPath) {}
+
+    fn push_transparency_group(
+        &mut self,
+        _: f32,
+        _: Option<SoftMask<'a>>,
+        _: BlendMode,
+        _: bool,
+        _: bool,
+    ) {
+    }
+
+    fn draw_image(&mut self, _: Image<'a, '_>, _: ImageDrawProps<'a>) {}
+
+    fn pop_clip(&mut self) {}
+
+    fn pop_transparency_group(&mut self) {}
+
+    fn draw_glyph_run(&mut self, run: &GlyphRun<'_, 'a>, props: DrawProps<'a>, _: &DrawMode) {
+        for glyph in run.glyphs() {
+            self.collect_glyph(glyph, props.transform * glyph.transform());
+        }
+    }
+}
+
+impl Collector {
+    fn collect_glyph(&mut self, glyph: &Glyph<'_>, transform: hayro::kurbo::Affine) {
+        let text = match glyph.as_unicode() {
+            Some(BfString::Char(character)) => character.to_string(),
+            Some(BfString::String(text)) => text,
+            None => return,
+        };
+        let text = normalize_ligatures(&text);
+        if text.is_empty() {
+            return;
+        }
+        let origin = transform * Point::new(0.0, 0.0);
+        let x_axis = transform * Point::new(1.0, 0.0) - origin;
+        let y_axis = transform * Point::new(0.0, 1.0) - origin;
+        let em_x = (x_axis.length() as f32 * 1000.0 / self.page_width).max(0.001);
+        let em_y = (y_axis.length() as f32 * 1000.0 / self.page_height).max(0.001);
+        let advance_x = match glyph {
+            Glyph::Outline(outline) => outline.advance_width(),
+            Glyph::Type3(type3) => type3.advance_width(),
+        }
+        .map(|width| (width as f64 * x_axis.length() / self.page_width as f64) as f32)
+        .unwrap_or(0.0);
+        let bounds = if text.chars().all(char::is_whitespace) {
+            let point = transform.translation();
+            Rect::new(point.x, point.y, point.x + 1.0, point.y + 1.0)
+        } else {
+            match glyph {
+                Glyph::Outline(outline) => {
+                    let bounds = outline.outline().bounding_box();
+                    let corners = [
+                        transform * Point::new(bounds.x0, bounds.y0),
+                        transform * Point::new(bounds.x1, bounds.y0),
+                        transform * Point::new(bounds.x1, bounds.y1),
+                        transform * Point::new(bounds.x0, bounds.y1),
+                    ];
+                    let mut min = corners[0];
+                    let mut max = corners[0];
+                    for corner in &corners[1..] {
+                        min.x = min.x.min(corner.x);
+                        min.y = min.y.min(corner.y);
+                        max.x = max.x.max(corner.x);
+                        max.y = max.y.max(corner.y);
+                    }
+                    Rect::new(min.x, min.y, max.x, max.y)
+                }
+                Glyph::Type3(_) => {
+                    let point = transform.translation();
+                    Rect::new(point.x, point.y - 1.0, point.x + 1.0, point.y)
+                }
+            }
+        };
+        if ![bounds.x0, bounds.y0, bounds.x1, bounds.y1]
+            .iter()
+            .all(|value| value.is_finite())
+        {
+            return;
+        }
+        let x = (bounds.x0 as f32 / self.page_width).clamp(0.0, 1.0);
+        let y = (bounds.y0 as f32 / self.page_height).clamp(0.0, 1.0);
+        let right = (bounds.x1 as f32 / self.page_width).clamp(x, 1.0);
+        let bottom = (bounds.y1 as f32 / self.page_height).clamp(y, 1.0);
+        self.runs.push(TextRun {
+            text: if text.chars().all(char::is_whitespace) {
+                " ".to_string()
+            } else {
+                text
+            },
+            rect: NormalizedRect {
+                x,
+                y,
+                width: right - x,
+                height: bottom - y,
+            },
+        });
+        self.metrics.push(GlyphMetrics {
+            em_x,
+            em_y,
+            origin_x: (origin.x as f32 / self.page_width).clamp(0.0, 1.0),
+            advance_x,
+        });
+    }
+}
+
+fn normalize_ligatures(text: &str) -> String {
+    if !text
+        .chars()
+        .any(|character| ('\u{FB00}'..='\u{FB06}').contains(&character))
+    {
+        return text.to_string();
+    }
+    let mut normalized = String::with_capacity(text.len());
+    for character in text.chars() {
+        match character {
+            '\u{FB00}' => normalized.push_str("ff"),
+            '\u{FB01}' => normalized.push_str("fi"),
+            '\u{FB02}' => normalized.push_str("fl"),
+            '\u{FB03}' => normalized.push_str("ffi"),
+            '\u{FB04}' => normalized.push_str("ffl"),
+            '\u{FB05}' => normalized.push_str("st"),
+            '\u{FB06}' => normalized.push_str("st"),
+            _ => normalized.push(character),
+        }
+    }
+    normalized
+}
+
+pub(crate) fn extract(pdf: &Pdf, index: usize) -> PageText {
+    let page = &pdf.pages()[index];
+    let (page_width, page_height) = page.render_dimensions();
+    let initial = page.initial_transform(true).to_kurbo();
+    let cache = InterpreterCache::new();
+    let mut context = Context::new(
+        initial,
+        Rect::new(0.0, 0.0, page_width as f64, page_height as f64),
+        &cache,
+        page.xref(),
+        InterpreterSettings::default(),
+    );
+    let mut collector = Collector {
+        runs: Vec::new(),
+        metrics: Vec::new(),
+        page_width,
+        page_height,
+    };
+    interpret_page(page, &mut context, &mut collector);
+    PageText::from_metrics(collector.runs, collector.metrics)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn run(text: &str, x: f32, y: f32) -> TextRun {
+        run_with_width(text, x, y, 0.03)
+    }
+
+    fn run_with_width(text: &str, x: f32, y: f32, width: f32) -> TextRun {
+        TextRun {
+            text: text.to_string(),
+            rect: NormalizedRect {
+                x,
+                y,
+                width,
+                height: 0.02,
+            },
+        }
+    }
+
+    #[test]
+    fn pdf_area_extracts_only_contiguous_glyphs_preserving_layout() {
+        let page = PageText::new(vec![
+            run("outside", 0.01, 0.1),
+            run("Flash", 0.1, 0.1),
+            run("Attention", 0.17, 0.1),
+            run("next", 0.1, 0.2),
+            run("outside", 0.7, 0.2),
+            run("column", 0.1, 0.3),
+        ]);
+        let rect = NormalizedRect {
+            x: 0.09,
+            y: 0.09,
+            width: 0.15,
+            height: 0.15,
+        };
+        assert_eq!(
+            page.text_in_rect(rect).as_deref(),
+            Some("Flash Attention\nnext")
+        );
+        assert!(page
+            .text_in_rect(NormalizedRect {
+                height: 0.25,
+                ..rect
+            })
+            .is_none());
+        assert!(page
+            .text_in_rect(NormalizedRect { x: 0.45, ..rect })
+            .is_none());
+    }
+
+    #[test]
+    fn quote_location_ignores_whitespace_and_merges_lines() {
+        let page = PageText::new(vec![
+            run("Flash", 0.1, 0.1),
+            run(" ", 0.13, 0.1),
+            run("Attention", 0.14, 0.1),
+            run("fast", 0.1, 0.2),
+        ]);
+        let found = page.locate("flash attention").expect("title");
+        assert_eq!(found.rects.len(), 1);
+        assert!(found.text.contains("Attention"));
+        assert!(page.locate_occurrence("attention", 1).is_none());
+        assert!(page.locate("   ").is_none());
+    }
+
+    #[test]
+    fn text_reconstructs_word_spacing_and_line_breaks() {
+        let page = PageText::new(vec![
+            run_with_width("F", 0.1, 0.1, 0.01),
+            run_with_width("lash", 0.108, 0.1, 0.04),
+            run_with_width("Attention", 0.17, 0.1, 0.06),
+            run_with_width("next", 0.1, 0.2, 0.04),
+        ]);
+        assert_eq!(page.text(), "Flash Attention\nnext");
+    }
+
+    #[test]
+    fn text_drops_whitespace_before_a_line_break() {
+        let page = PageText::new(vec![
+            run("word", 0.1, 0.1),
+            run(" ", 0.14, 0.1),
+            run("next", 0.1, 0.2),
+        ]);
+        assert_eq!(page.text(), "word\nnext");
+    }
+
+    #[test]
+    fn normalizes_common_presentation_form_ligatures() {
+        assert_eq!(
+            normalize_ligatures("\u{FB00}\u{FB01}\u{FB02}\u{FB03}\u{FB04}\u{FB05}\u{FB06}"),
+            "fffiflffifflstst"
+        );
+    }
+}

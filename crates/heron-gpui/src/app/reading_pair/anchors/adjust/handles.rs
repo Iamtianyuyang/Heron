@@ -1,0 +1,395 @@
+use super::geometry::FrameEdge;
+use super::*;
+use gpui::{CursorStyle, Hitbox, HitboxBehavior};
+
+mod placement;
+#[cfg(test)]
+mod tests;
+
+fn hit(bounds: Bounds<Pixels>) -> Bounds<Pixels> {
+    bounds.dilate(px(2.5))
+}
+
+fn square_at(center: Point<Pixels>, extent: f32) -> Bounds<Pixels> {
+    let half = px(extent * 0.5);
+    Bounds::new(center - point(half, half), size(px(extent), px(extent)))
+}
+
+impl Handle {
+    fn cursor(self, dragging: bool) -> CursorStyle {
+        match self {
+            Self::Move if dragging => CursorStyle::ClosedHand,
+            Self::Move => CursorStyle::OpenHand,
+            Self::Corner { left, top } if left == top => CursorStyle::ResizeUpLeftDownRight,
+            Self::Corner { .. } => CursorStyle::ResizeUpRightDownLeft,
+            Self::Edge {
+                side: FrameEdge::Left | FrameEdge::Right,
+            } => CursorStyle::ResizeLeftRight,
+            Self::Edge {
+                side: FrameEdge::Top | FrameEdge::Bottom,
+            } => CursorStyle::ResizeUpDown,
+        }
+    }
+
+    pub(super) fn controls(
+        app: &HeronApp,
+        frame: Bounds<Pixels>,
+        layout: PageLayout,
+    ) -> Vec<(Self, Bounds<Pixels>)> {
+        let mut controls = Self::base_controls(app, frame, layout);
+        let grip = controls[0].1;
+        let target = hit(grip);
+        if let Some(center) = app
+            .reading_pair
+            .as_ref()
+            .and_then(|pair| pair.anchors.blocks.selected_port.get())
+            .filter(|center| target.dilate(px(6.)).contains(center))
+        {
+            let offset = point(px(6.), px(6.));
+            let mut obstacles = vec![Bounds::from_corners(center - offset, center + offset)];
+            obstacles.extend(controls[1..].iter().map(|(_, bounds)| *bounds));
+            app.reserve_margin_cards(layout.page, &mut obstacles);
+            controls[0].1 = placement::place(grip, frame, layout.visible, &mut obstacles);
+            return controls;
+        }
+        let mut covering = None;
+        let mut count = 0;
+        app.visit_margin_cards(layout.page, |card| {
+            count += 1;
+            if target.intersects(&card) {
+                covering = Some(card);
+            }
+        });
+        let Some(card) = covering else {
+            return controls;
+        };
+        let mut local = controls
+            .iter()
+            .map(|(_, bounds)| *bounds)
+            .collect::<Vec<_>>();
+        local[0] = card;
+        let mut all = Vec::new();
+        let obstacles = if count == 1 {
+            &mut local[..]
+        } else {
+            all.reserve(count + 4);
+            app.reserve_margin_cards(layout.page, &mut all);
+            all.extend_from_slice(&local[1..]);
+            &mut all[..]
+        };
+        controls[0].1 = placement::place(grip, frame, layout.visible, obstacles);
+        controls
+    }
+
+    fn base_controls(
+        app: &HeronApp,
+        frame: Bounds<Pixels>,
+        layout: PageLayout,
+    ) -> Vec<(Self, Bounds<Pixels>)> {
+        let visible = layout.page;
+        let corner = |left: bool, top: bool| {
+            let raw_x = if left { frame.left() } else { frame.right() };
+            let raw_y = if top { frame.top() } else { frame.bottom() };
+            let center = point(
+                raw_x
+                    .max(visible.left() + px(4.))
+                    .min(visible.right() - px(4.)),
+                raw_y
+                    .max(visible.top() + px(4.))
+                    .min(visible.bottom() - px(4.)),
+            );
+            (Self::Corner { left, top }, square_at(center, 7.))
+        };
+        let middle = frame
+            .center()
+            .x
+            .max(visible.left() + px(12.))
+            .min(visible.right() - px(12.));
+        let clearance = if frame.size.width < px(36.) {
+            px(20.)
+        } else {
+            px(13.)
+        };
+        let top = if frame.top() >= visible.top() + clearance {
+            frame.top() - clearance
+        } else {
+            frame.top() + px(2.)
+        };
+        let mut grip = Bounds::new(point(middle - px(12.), top), size(px(24.), px(10.)));
+        if frame.size.height <= px(60.)
+            && frame.size.width >= px(70.)
+            && !app.blank_to_right(layout, grip)
+        {
+            let side = Bounds::new(point(frame.right() - px(36.), top), grip.size);
+            if app.blank_to_right(layout, side) {
+                grip = side;
+            }
+        }
+        let mut controls = vec![
+            (Self::Move, grip),
+            corner(true, true),
+            corner(false, true),
+            corner(true, false),
+            corner(false, false),
+        ];
+        if frame.size.height >= px(64.) {
+            let raw_cy = frame.center().y;
+            let right_y = (raw_cy + px(22.))
+                .max(visible.top() + px(8.))
+                .min(visible.bottom() - px(8.));
+            let left_y = (raw_cy - px(22.))
+                .max(visible.top() + px(8.))
+                .min(visible.bottom() - px(8.));
+            if (right_y - raw_cy).abs() >= px(12.) {
+                let x = frame.right().clamp(visible.left(), visible.right());
+                controls.push((
+                    Self::Edge {
+                        side: FrameEdge::Right,
+                    },
+                    square_at(point(x, right_y), 7.),
+                ));
+            }
+            if (left_y - raw_cy).abs() >= px(12.) {
+                let x = frame.left().clamp(visible.left(), visible.right());
+                controls.push((
+                    Self::Edge {
+                        side: FrameEdge::Left,
+                    },
+                    square_at(point(x, left_y), 7.),
+                ));
+            }
+        }
+        if frame.size.width >= px(120.) {
+            let raw_cx = frame.center().x;
+            let top_x = (raw_cx + px(22.))
+                .max(visible.left() + px(8.))
+                .min(visible.right() - px(8.));
+            let bottom_x = (raw_cx - px(22.))
+                .max(visible.left() + px(8.))
+                .min(visible.bottom() - px(8.));
+            if (top_x - raw_cx).abs() >= px(18.) {
+                let y = frame.top().clamp(visible.top(), visible.bottom());
+                controls.push((
+                    Self::Edge {
+                        side: FrameEdge::Top,
+                    },
+                    square_at(point(top_x, y), 7.),
+                ));
+            }
+            if (bottom_x - raw_cx).abs() >= px(18.) {
+                let y = frame.bottom().clamp(visible.top(), visible.bottom());
+                controls.push((
+                    Self::Edge {
+                        side: FrameEdge::Bottom,
+                    },
+                    square_at(point(bottom_x, y), 7.),
+                ));
+            }
+        }
+        controls
+    }
+}
+
+struct Control {
+    handle: Handle,
+    bounds: Bounds<Pixels>,
+    hitbox: Hitbox,
+    color: u32,
+    pressed: Option<Instant>,
+}
+
+impl Control {
+    fn paint(self, window: &mut Window, now: Instant, reduced: bool) {
+        window.set_cursor_style(self.handle.cursor(false), &self.hitbox);
+        if self.bounds.size.height <= px(3.) {
+            window.paint_quad(fill(self.bounds, rgb(self.color)).corner_radii(px(1.)));
+            return;
+        }
+        let grip = self.handle == Handle::Move;
+        let mut background = rgb(PANEL);
+        let mut ink = rgb(self.color);
+        if let Some(start) = self.pressed {
+            let progress = motion::progress(start, now, motion::PRESS).filter(|_| !reduced);
+            if progress.is_some() {
+                window.request_animation_frame();
+            }
+            let amount = progress.map_or(1., motion::ease);
+            background = rgba((self.color << 8) | (180. + 75. * amount) as u32);
+            ink = rgb(PANEL);
+        } else if self.hitbox.is_hovered(window) {
+            background = rgb(ACCENT_SOFT);
+        }
+        window.paint_quad(
+            fill(self.bounds, background)
+                .border_color(rgb(self.color))
+                .border_widths(px(if grip { 1. } else { 1.5 }))
+                .corner_radii(px(if grip { 4. } else { 1.5 })),
+        );
+        if grip {
+            for offset in [-5., 0., 5.] {
+                let start = self.bounds.center() + point(px(offset - 1.), px(-2.));
+                window.paint_quad(fill(Bounds::new(start, size(px(2.), px(4.))), ink));
+            }
+        }
+    }
+}
+
+pub(in crate::app::reading_pair::anchors) struct FrameControls {
+    controls: Vec<Control>,
+    interrupted: bool,
+}
+
+impl FrameControls {
+    pub(in crate::app::reading_pair::anchors) fn visible(
+        &self,
+        app: &HeronApp,
+        _: &mut Window,
+    ) -> bool {
+        if app.frame_drag().is_some() {
+            return true;
+        }
+        !app.paper_box_active()
+            && !app.paper_gesture_active()
+            && !app.pair_menu_open()
+            && !app.choosing_stroke()
+            && !app.research_copy_open()
+    }
+
+    pub(in crate::app::reading_pair::anchors) fn paint(
+        self,
+        window: &mut Window,
+        now: Instant,
+        reduced: bool,
+    ) {
+        for control in self.controls {
+            control.paint(window, now, reduced || self.interrupted);
+        }
+    }
+}
+
+impl HeronApp {
+    pub(in crate::app::reading_pair::anchors) fn reserve_frame_controls(
+        &self,
+        layout: PageLayout,
+        occupied: &mut Vec<Bounds<Pixels>>,
+    ) {
+        if let Some((area, _, _)) = self.selected_frame(layout) {
+            occupied.extend(
+                Handle::controls(self, layout.area(area), layout)
+                    .into_iter()
+                    .map(|(_, bounds)| bounds.dilate(px(3.))),
+            );
+        }
+    }
+
+    fn selected_frame(&self, layout: PageLayout) -> Option<(&PageArea, &str, u32)> {
+        let selected = self.selected_region.as_deref()?;
+        let anchors = &self.reading_pair.as_ref()?.anchors;
+        if anchors.draft.is_some()
+            || anchors.paper_queue.is_some()
+            || self.editing_paper_note()
+            || self.research_copy_open()
+        {
+            return None;
+        }
+        self.page_frames()
+            .find(|(area, id, _)| *id == selected && layout.area(area).intersects(&layout.visible))
+    }
+
+    pub(in crate::app::reading_pair::anchors) fn hits_adjustment(
+        &self,
+        layout: PageLayout,
+        position: Point<Pixels>,
+    ) -> bool {
+        self.frame_handle_at(layout, position).is_some()
+    }
+
+    pub(in crate::app) fn hits_frame_adjustment(&self, position: Point<Pixels>) -> bool {
+        self.reading_pair
+            .as_ref()
+            .and_then(|pair| pair.anchors.layout.get())
+            .is_some_and(|layout| self.hits_adjustment(layout, position))
+    }
+
+    pub(super) fn frame_handle_at(
+        &self,
+        layout: PageLayout,
+        position: Point<Pixels>,
+    ) -> Option<(Handle, PageArea, String)> {
+        let (area, region, _) = self.selected_frame(layout)?;
+        let targets = Handle::controls(self, layout.area(area), layout);
+        targets
+            .iter()
+            .filter(|(handle, _)| *handle != Handle::Move)
+            .find(|(_, bounds)| hit(*bounds).contains(&position))
+            .or_else(|| {
+                targets
+                    .iter()
+                    .filter(|(handle, _)| *handle == Handle::Move)
+                    .find(|(_, bounds)| hit(*bounds).contains(&position))
+            })
+            .map(|(handle, _)| (*handle, area.clone(), region.to_string()))
+    }
+
+    pub(in crate::app::reading_pair::anchors) fn frame_controls(
+        &self,
+        layout: PageLayout,
+        window: &mut Window,
+    ) -> Option<FrameControls> {
+        let (area, _, color) = self.selected_frame(layout)?;
+        let anchors = &self.reading_pair.as_ref()?.anchors;
+        let edit = anchors.adjustment.as_ref();
+        let interrupted = edit.is_some_and(|edit| edit.epoch != anchors.motion.epoch);
+        let pressed =
+            edit.and_then(|edit| edit.drag().map(|drag| (drag.geometry.handle, edit.pressed)));
+        let frame = layout.area(area);
+        let targets = Handle::controls(self, frame, layout);
+        let check_stickies = self.collecting_sticky_obstacles();
+        let controls = targets
+            .into_iter()
+            .map(|(handle, bounds)| {
+                let hitbox = window.insert_hitbox(hit(bounds), HitboxBehavior::Normal);
+                if check_stickies {
+                    self.record_sticky_obstacle(
+                        hitbox.bounds.intersect(&hitbox.content_mask.bounds),
+                    );
+                }
+                Control {
+                    handle,
+                    bounds,
+                    hitbox,
+                    color,
+                    pressed: pressed
+                        .filter(|(selected, _)| *selected == handle)
+                        .map(|(_, start)| start),
+                }
+            })
+            .collect();
+        Some(FrameControls {
+            controls,
+            interrupted,
+        })
+    }
+
+    pub(in crate::app::reading_pair::anchors) fn set_frame_drag_cursor(&self, window: &mut Window) {
+        if let Some(drag) = self.frame_drag() {
+            window.set_window_cursor_style(drag.geometry.handle.cursor(true));
+            return;
+        }
+        if !self.pdf_wire_mode() && !self.pdf_text_mode() && !self.paper_box_active() {
+            let position = window.mouse_position();
+            if let Some(layout) = self
+                .reading_pair
+                .as_ref()
+                .and_then(|pair| pair.anchors.layout.get())
+                .filter(|layout| layout.visible.contains(&position))
+            {
+                if self.frame_handle_at(layout, position).is_none()
+                    && self.paper_block_at(layout, position).is_some()
+                {
+                    window.set_window_cursor_style(CursorStyle::OpenHand);
+                }
+            }
+        }
+    }
+}

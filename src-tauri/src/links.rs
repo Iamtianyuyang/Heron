@@ -268,6 +268,8 @@ mod tests {
                 created_at: String::new(),
                 updated_at: String::new(),
             }],
+            frame_ports: Vec::new(),
+            port_bindings: Vec::new(),
         }
     }
 

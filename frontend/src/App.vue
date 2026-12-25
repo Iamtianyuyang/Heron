@@ -6,6 +6,7 @@ import {
   onMounted,
   provide,
   ref,
+  type Component,
   watch,
 } from "vue";
 import logo from "../../assets/brand/icons/logo-128.png";
@@ -21,8 +22,11 @@ import { BridgeKey, createBridge } from "./lib/bridge";
 import { useCloseDialog } from "./composables/useCloseDialog";
 import { recordRecentOpen } from "./lib/recentTimes";
 
-const WorkspaceView = defineAsyncComponent(
-  () => import("./components/ReadingDesk.vue"),
+const legacyExperimentsEntry = import.meta.env.VITE_LEGACY_EXPERIMENTS_ENTRY === "1";
+const WorkspaceView = defineAsyncComponent<Component>(() =>
+  legacyExperimentsEntry
+    ? import("./components/WorkspaceView.vue")
+    : import("./components/ReadingDesk.vue"),
 );
 
 const PaperShelf = defineAsyncComponent(() => import("./components/PaperShelf.vue"));
@@ -46,7 +50,7 @@ const {
   retry: retryClose,
   cancel: cancelClose,
 } = useCloseDialog(bridge);
-const workspace = useWorkspace(bridge, { readingDesk: true });
+const workspace = useWorkspace(bridge, { readingDesk: !legacyExperimentsEntry });
 const navigation = createNavigation(workspace);
 const workMode = useWorkMode();
 provide(WorkspaceKey, workspace);
@@ -57,7 +61,9 @@ provide(BridgeKey, bridge);
 const workspaceView = ref<{
   resetLayout: () => void;
   toggleNav: () => void;
-  openStudy: () => void;
+  openStudy?: () => void;
+  toggleAgent?: () => void;
+  openSettings?: () => void;
 } | null>(null);
 const appRoot = ref<HTMLElement | null>(null);
 const searchOpen = ref(false);
@@ -98,6 +104,14 @@ function toggleNav() {
   workspaceView.value?.toggleNav();
 }
 
+function toggleAgent() {
+  workspaceView.value?.toggleAgent?.();
+}
+
+function openSettings() {
+  workspaceView.value?.openSettings?.();
+}
+
 function onKeyDown(event: KeyboardEvent) {
   if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || event.altKey ||
       (!event.ctrlKey && !event.metaKey)) return;
@@ -120,10 +134,18 @@ function onKeyDown(event: KeyboardEvent) {
 </script>
 
 <template>
-  <div ref="appRoot" class="app" :class="{ 'is-start': !workspace.state.project }">
+  <div
+    ref="appRoot"
+    class="app"
+    :class="{ 'is-start': !workspace.state.project }"
+    :data-entry="legacyExperimentsEntry ? 'legacy-experiments-test' : 'reading-desk'"
+  >
     <AppBar
+      :legacy-experiments="legacyExperimentsEntry"
       @toggle-nav="toggleNav"
-      @open-study="workspaceView?.openStudy()"
+      @toggle-agent="toggleAgent"
+      @open-study="workspaceView?.openStudy?.()"
+      @open-settings="openSettings"
       @open-papers="papersOpen = true"
       @open-search="openSearch('all')"
       @reset-layout="resetLayout"

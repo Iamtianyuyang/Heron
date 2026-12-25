@@ -20,6 +20,14 @@ mod scope_recovery;
 #[cfg(windows)]
 mod windows_job;
 
+pub mod environment;
+pub use environment::{
+    evaluate as evaluate_experiment_environment,
+    evaluate_with_setting as evaluate_experiment_environment_with_setting, find_python_on_path,
+    DependencyStatusView, EnvironmentFailureView, EnvironmentState, ExperimentEnvironmentView,
+    InterpreterSource, InterpreterView, PythonSetting, PythonSource, MINIMUM_PYTHON,
+};
+
 #[cfg(target_os = "linux")]
 pub use scope_recovery::{
     stop_previous_scope, stop_previous_scope_with_timeout, SCOPE_RECOVERY_TIMEOUT,

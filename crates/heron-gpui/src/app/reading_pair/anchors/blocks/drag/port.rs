@@ -1,0 +1,233 @@
+use super::*;
+
+pub(super) struct Source {
+    pub(super) endpoint: Endpoint,
+    pub(super) key: ports::PortKey,
+    pub(super) side: Option<Side>,
+    stamp: actions::Stamp,
+    preview: RefCell<Option<commands::PreviewAccess>>,
+}
+
+impl Source {
+    pub(super) fn capture(
+        app: &HeronApp,
+        key: ports::PortKey,
+        endpoint: &Endpoint,
+        side: Option<Side>,
+    ) -> Option<Self> {
+        Some(Self {
+            endpoint: endpoint.clone(),
+            key,
+            side,
+            stamp: actions::Stamp::port(app, endpoint.paper)?,
+            preview: RefCell::default(),
+        })
+    }
+
+    fn current(&self, app: &HeronApp) -> bool {
+        actions::Stamp::port(app, self.endpoint.paper).as_ref() == Some(&self.stamp)
+    }
+}
+
+pub(super) enum DropAction<'a> {
+    Connect,
+    Disconnect(&'a str),
+    Confirm(&'a str),
+    Blocked,
+    Ambiguous,
+}
+
+impl DropAction<'_> {
+    pub(super) fn hint(&self) -> &'static str {
+        match self {
+            Self::Connect => "松开连接 · Esc 取消",
+            Self::Disconnect(_) => "松开断开 · 保留两端的块 · Esc 取消",
+            Self::Confirm(_) => "松开后确认 · 保留到原文并断开 · Esc 取消",
+            Self::Blocked => "此关联受保护，无法断开",
+            Self::Ambiguous => "此处有多条关联，请单独选择连线",
+        }
+    }
+
+    pub(super) fn verb(&self) -> &'static str {
+        match self {
+            Self::Connect => "松开连接",
+            Self::Disconnect(_) => "松开断开",
+            Self::Confirm(_) => "松开后确认",
+            Self::Blocked | Self::Ambiguous => self.hint(),
+        }
+    }
+
+    pub(super) fn refusal(&self) -> Option<&'static str> {
+        matches!(self, Self::Blocked | Self::Ambiguous).then(|| self.hint())
+    }
+}
+
+impl Overlay {
+    pub(super) fn port_move_hint(
+        &self,
+        _app: &HeronApp,
+        position: Point<Pixels>,
+    ) -> Option<&'static str> {
+        let drag = _app.wire_drag()?;
+        let Origin::Port(source) = &drag.origin else {
+            return None;
+        };
+        let index = self.find_port(&source.key)?;
+        self.ports[index]
+            .bounds
+            .dilate(ports::port_move_band())
+            .contains(&position)
+            .then_some("松开移动连线点 · Esc 取消")
+    }
+
+    pub(super) fn port_action(
+        &self,
+        app: &HeronApp,
+        (paper, code): (usize, usize),
+    ) -> DropAction<'_> {
+        let mut matches = self.wires.iter().filter(|wire| {
+            let pair = (wire.paper, wire.code);
+            if self.ports[wire.paper].endpoint.paper && self.ports[wire.code].endpoint.paper {
+                pair == (paper, code) || pair == (code, paper)
+            } else {
+                pair == (paper, code)
+            }
+        });
+        match (matches.next(), matches.next()) {
+            (Some(wire), None) => {
+                if self.is_frame_link(wire) {
+                    return DropAction::Disconnect(&wire.id);
+                }
+                let access = match app.wire_drag().map(|drag| &drag.origin) {
+                    Some(Origin::Port(source)) => {
+                        app.preview_port_access(&wire.id, &source.preview)
+                    }
+                    _ => app.wire_access(&wire.id),
+                };
+                match access {
+                    commands::RedirectAccess::Editable => DropAction::Disconnect(&wire.id),
+                    commands::RedirectAccess::SelectOnly => DropAction::Confirm(&wire.id),
+                    commands::RedirectAccess::Blocked => DropAction::Blocked,
+                }
+            }
+            (None, _) => DropAction::Connect,
+            _ => DropAction::Ambiguous,
+        }
+    }
+
+    pub(super) fn finish_port_drag(
+        &self,
+        app: &mut HeronApp,
+        drag: &WireDrag,
+        position: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<HeronApp>,
+    ) {
+        let Origin::Port(source) = &drag.origin else {
+            return;
+        };
+        if !source.current(app) {
+            return;
+        }
+        let endpoint = &source.endpoint;
+        if !drag.moved(position) && !drag.crossed_threshold {
+            if source.key.port.is_some() {
+                let Some(index) = self.find_port(&source.key) else {
+                    return;
+                };
+                if let Some(selection) = self.port_selection(index) {
+                    app.show_custom_port_actions(&selection, position, true, cx);
+                }
+                return;
+            }
+            if let Some(side) = source.side {
+                if app.pdf_wire_mode()
+                    && self
+                        .alternative_at(position, window)
+                        .is_some_and(|(index, hit)| {
+                            side == hit && self.ports[index].endpoint == *endpoint
+                        })
+                {
+                    app.desk.paper_exits.insert(endpoint.id.clone(), side);
+                    cx.notify();
+                }
+            } else {
+                app.activate_block_port(&endpoint.id, endpoint.paper, position, false, cx);
+            }
+            return;
+        }
+        let Some((paper, code)) = self.target(drag, position) else {
+            if drag.moved(position) {
+                if let Some(index) = self.find_port(&source.key) {
+                    let bounds = self.ports[index].bounds;
+                    if bounds.dilate(ports::port_move_band()).contains(&position) {
+                        if let Some((side, offset)) = ports::snap_frame_port(bounds, position) {
+                            app.move_custom_port(&source.endpoint, &source.key, side, offset, cx);
+                            return;
+                        }
+                    }
+                }
+            }
+            self.refuse_port_move(app, source, position);
+            return;
+        };
+        match self.port_action(app, (paper, code)) {
+            DropAction::Connect => {
+                let paper_key = self.key(paper);
+                let code_key = self.key(code);
+                if self.ports[paper].endpoint.paper && self.ports[code].endpoint.paper {
+                    app.connect_frame_link(
+                        &self.ports[paper].endpoint,
+                        paper_key.port,
+                        &self.ports[code].endpoint,
+                        code_key.port,
+                        cx,
+                    );
+                    return;
+                }
+                app.start_block_change(
+                    commit::Action::Connect(
+                        &self.ports[paper].endpoint.id,
+                        &self.ports[code].endpoint.id,
+                        endpoint.paper,
+                        source.side,
+                        paper_key.port,
+                        code_key.port,
+                    ),
+                    cx,
+                );
+            }
+            DropAction::Disconnect(id) | DropAction::Confirm(id) => {
+                let frame_link = self
+                    .wires
+                    .iter()
+                    .any(|wire| wire.id == id && self.is_frame_link(wire));
+                if frame_link {
+                    app.remove_frame_link_action(id, cx);
+                    return;
+                }
+                if !app.locate_drag_wire(id, cx) {
+                    app.status = Status {
+                        tone: Tone::Warn,
+                        message: "无法断开 · 请检查草稿、参数配对或研究断点".into(),
+                    };
+                    return;
+                }
+                app.choose_wire_command(false, window, cx);
+            }
+            action @ (DropAction::Ambiguous | DropAction::Blocked) => {
+                app.status = Status {
+                    tone: Tone::Warn,
+                    message: action.hint().into(),
+                };
+            }
+        }
+    }
+
+    fn refuse_port_move(&self, app: &mut HeronApp, _source: &Source, _position: Point<Pixels>) {
+        app.status = Status {
+            tone: Tone::PaperCancelled,
+            message: "已取消移动 · 连线点保持原位".into(),
+        };
+    }
+}

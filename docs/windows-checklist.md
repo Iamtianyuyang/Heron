@@ -1,5 +1,7 @@
 # Windows verification checklist
 
+> **Migration status:** this checklist currently covers the legacy Tauri 2 + Vue 3 baseline in its WebView2 window. A Rust + GPUI + SQLite target passes only through real GPUI-window and benchmark checks defined in [the migration gates](migration/rust-gpui-sqlite.md#acceptance-gates); WebView2 results are not GPUI evidence.
+
 Every user-visible feature must be exercised in the real WebView2 window
 before a release claims Windows support. The Linux side is covered by the
 desktop checks in `tmp/dev/README.md` and the automated gates; this page lists

@@ -1,0 +1,259 @@
+use super::*;
+
+pub(in crate::app::reading_pair::anchors) struct Reveal {
+    generation: u64,
+    page: usize,
+    link: String,
+}
+
+impl Reveal {
+    fn current(&self, app: &HeronApp) -> bool {
+        self.generation == app.pdf_generation
+            && app.selected_link.as_ref() == Some(&self.link)
+            && app
+                .document
+                .as_ref()
+                .and_then(|doc| doc.pdf.as_ref())
+                .is_some_and(|pdf| pdf.current_page == self.page)
+    }
+}
+
+pub(super) fn reveal_offset(
+    view: Bounds<Pixels>,
+    frame: Bounds<Pixels>,
+    offset: Point<Pixels>,
+    maximum: Point<Pixels>,
+) -> Point<Pixels> {
+    let mut target = offset;
+    if frame.left() < view.left() || frame.right() > view.right() {
+        target.x = (offset.x + view.center().x - frame.center().x).clamp(-maximum.x, px(0.));
+    }
+    if frame.top() < view.top() || frame.bottom() > view.bottom() {
+        target.y = (offset.y + view.center().y - frame.center().y).clamp(-maximum.y, px(0.));
+    }
+    target
+}
+
+impl HeronApp {
+    pub(in crate::app) fn paired_pdf_scroll(&self) -> Option<&ScrollHandle> {
+        Some(&self.reading_pair.as_ref()?.anchors.scroll)
+    }
+
+    pub(in crate::app) fn picking_parameter(&self) -> bool {
+        self.reading_pair
+            .as_ref()
+            .and_then(|pair| pair.anchors.draft)
+            .is_some_and(|draft| draft.parameter && !draft.dragging)
+    }
+
+    pub(in crate::app::reading_pair::anchors) fn begin_parameter(
+        &mut self,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.paper_draft_ready() || self.guard_paper_queue(cx) {
+            return;
+        }
+        if self.editor_error.is_some() || self.editor.as_ref().is_none_or(EditorDocument::dirty) {
+            self.status = Status {
+                tone: Tone::Warn,
+                message: "请先保存源码，再绑定参数".into(),
+            };
+        } else if let Some(draft) = self
+            .reading_pair
+            .as_mut()
+            .and_then(|pair| pair.anchors.draft.as_mut())
+        {
+            draft.parameter = true;
+            self.status = Status {
+                tone: Tone::Info,
+                message: "点一下变量名完成配对 · Esc 取消".into(),
+            };
+        }
+        cx.notify();
+    }
+
+    fn identifier_under(&self, pointer: Point<Pixels>) -> Option<TextRange> {
+        if self.editor_error.is_some() {
+            return None;
+        }
+        let editor = self.editor.as_ref()?;
+        let viewport = self.editor_scroll.bounds();
+        let offset =
+            pointer.y - viewport.top() + self.editor_scroll_offset - px(EDITOR_TOP_PADDING);
+        if !viewport.contains(&pointer) || offset < px(0.) || editor.dirty() {
+            return None;
+        }
+        let index = (offset / px(EDITOR_LINE_HEIGHT)).floor() as usize;
+        let (_, layout) = self
+            .editor_visible_layouts
+            .iter()
+            .find(|(row, _)| *row == index)?;
+        let row = self.editor_wrap.row(index);
+        let horizontal = pointer.x - viewport.left() - px(EDITOR_GUTTER_WIDTH) - row.indent;
+        if horizontal < px(0.) {
+            return None;
+        }
+        let byte = layout.index_for_x(horizontal)?;
+        let position = Position {
+            line: row.start.line,
+            column: row.start.column + byte_index_to_column(&layout.text, byte),
+        };
+        editor.identifier_at(position)
+    }
+
+    pub(in crate::app) fn pick_parameter(
+        &mut self,
+        pointer: Point<Pixels>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(range) = self.identifier_under(pointer) else {
+            self.status = Status {
+                tone: Tone::Warn,
+                message: "请点在变量名上 · Esc 取消".into(),
+            };
+            cx.notify();
+            return;
+        };
+        self.connect_parameter(range, cx);
+    }
+
+    pub(in crate::app::reading_pair) fn follow_parameter(
+        &mut self,
+        id: &str,
+        to_code: bool,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        self.follow_parameter_in_epoch(id, to_code, None, cx)
+    }
+
+    pub(in crate::app::reading_pair::anchors) fn follow_parameter_in_epoch(
+        &mut self,
+        id: &str,
+        to_code: bool,
+        receipt_epoch: Option<u64>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        self.prepare_paper_anchors();
+        let Some(mark) = self.parameter_mark(id) else {
+            if !self.stale_parameter(id) {
+                return false;
+            }
+            self.status = Status {
+                tone: Tone::Warn,
+                message: "参数位置待核对，请检查源码".into(),
+            };
+            cx.notify();
+            return true;
+        };
+        if self.editing_paper_note()
+            || self.paper_box_active()
+            || self.editor_marked_range.is_some()
+        {
+            return true;
+        }
+        if self.selected_link.as_deref() != Some(id) || !to_code {
+            self.select_link(id, cx);
+            if self.selected_link.as_deref() != Some(id) {
+                return true;
+            }
+            self.prepare_paper_anchors();
+        }
+        self.end_editor_typing_group();
+        let Some(editor) = &mut self.editor else {
+            return true;
+        };
+        if editor.set_selection(mark.range).is_err() {
+            return true;
+        }
+        self.editor_anchor = Some(mark.range.start);
+        if let Some(pair) = &mut self.reading_pair {
+            let anchors = &mut pair.anchors;
+            anchors.alignment.set(alignment::Alignment::Inactive);
+            anchors.reveal.set(None);
+            if receipt_epoch.is_none_or(|epoch| epoch == anchors.motion.epoch) {
+                anchors.cue = (!cx.reduce_motion() && pair.tool != PdfTool::Text)
+                    .then(|| (id.to_owned(), cx.background_executor().now()));
+            }
+        }
+        if to_code {
+            let row = self.editor_wrap.row_for(mark.range.start);
+            let top = px(EDITOR_TOP_PADDING + row as f32 * EDITOR_LINE_HEIGHT)
+                + self.editor_scroll.offset().y;
+            if top < px(0.)
+                || top + px(EDITOR_LINE_HEIGHT) > self.editor_scroll.bounds().size.height
+            {
+                self.ensure_editor_line_visible(mark.range.start.line);
+                self.request_source_alignment();
+            }
+        } else {
+            self.request_paper_reveal();
+            self.save_current_reading_position(false, cx);
+        }
+        self.status = Status {
+            tone: Tone::Success,
+            message: format!(
+                "参数 {} · 第 {} 行，第 {} 列",
+                mark.number,
+                mark.range.start.line + 1,
+                mark.range.start.column + 1
+            ),
+        };
+        cx.notify();
+        true
+    }
+
+    pub(in crate::app::reading_pair) fn request_paper_reveal(&self) {
+        let Some(pair) = &self.reading_pair else {
+            return;
+        };
+        let pdf = self.document.as_ref().and_then(|doc| doc.pdf.as_ref());
+        let request = pdf
+            .zip(self.selected_link.as_ref())
+            .map(|(pdf, link)| Reveal {
+                generation: self.pdf_generation,
+                page: pdf.current_page,
+                link: link.clone(),
+            });
+        pair.anchors.reveal.set(request);
+    }
+
+    pub(in crate::app::reading_pair::anchors) fn discard_stale_reveal(&self) {
+        let Some(pair) = &self.reading_pair else {
+            return;
+        };
+        if let Some(request) = pair.anchors.reveal.take() {
+            if request.current(self) {
+                pair.anchors.reveal.set(Some(request));
+            }
+        }
+    }
+
+    pub(in crate::app::reading_pair::anchors) fn reveal_selected_frame(
+        &self,
+        layout: PageLayout,
+        window: &mut Window,
+    ) {
+        let Some(pair) = &self.reading_pair else {
+            return;
+        };
+        let Some(request) = pair.anchors.reveal.take() else {
+            return;
+        };
+        if !request.current(self) {
+            return;
+        }
+        let Some((area, _, _)) = self
+            .page_links()
+            .find(|(_, link, _)| link.id == request.link)
+        else {
+            return;
+        };
+        let frame = layout.area(area);
+        let scroll = &pair.anchors.scroll;
+        let target = reveal_offset(scroll.bounds(), frame, scroll.offset(), scroll.max_offset());
+        if target != scroll.offset() {
+            scroll.set_offset(target);
+            window.request_animation_frame();
+        }
+    }
+}

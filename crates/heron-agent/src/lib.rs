@@ -311,6 +311,13 @@ pub struct AcpOutcome {
 
 pub type EventCallback = Arc<dyn Fn(&str, &str) + Send + Sync>;
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PermissionRespondError<E> {
+    NotPending,
+    Persist(E),
+    ReceiverClosed,
+}
+
 #[derive(Clone)]
 pub struct PermissionBroker {
     pending: Arc<Mutex<HashMap<u64, oneshot::Sender<String>>>>,
@@ -334,14 +341,37 @@ impl PermissionBroker {
     }
 
     pub fn respond(&self, id: &str, option_id: &str) -> bool {
+        matches!(
+            self.respond_with(id, option_id, || Ok::<(), ()>(())),
+            Ok(())
+        )
+    }
+
+    /// Remove the pending request, run `persist`, and only deliver the
+    /// decision to the waiting Agent after persistence succeeds. If
+    /// persistence fails, the sender is dropped so the Agent receives a
+    /// cancelled outcome instead of a permission grant.
+    pub fn respond_with<E>(
+        &self,
+        id: &str,
+        option_id: &str,
+        persist: impl FnOnce() -> Result<(), E>,
+    ) -> Result<(), PermissionRespondError<E>> {
         let Some(id) = id.parse::<u64>().ok() else {
-            return false;
+            return Err(PermissionRespondError::NotPending);
         };
-        self.pending
+        let sender = self
+            .pending
             .lock()
             .ok()
             .and_then(|mut pending| pending.remove(&id))
-            .is_some_and(|sender| sender.send(option_id.to_string()).is_ok())
+            .ok_or(PermissionRespondError::NotPending)?;
+        match persist() {
+            Ok(()) => sender
+                .send(option_id.to_string())
+                .map_err(|_| PermissionRespondError::ReceiverClosed),
+            Err(error) => Err(PermissionRespondError::Persist(error)),
+        }
     }
 
     async fn ask(
@@ -1925,6 +1955,48 @@ runpy.run_path(sys.argv[0], run_name="__main__")
         assert_eq!(outcome.changes.len(), 1);
         assert!(outcome.changes[0].path.ends_with("numerics.py"));
         assert_eq!(outcome.changes[0].new_text, "a = 2\n");
+    }
+
+    #[tokio::test]
+    async fn permission_is_not_delivered_when_persistence_fails() {
+        let temp = tempfile::tempdir().unwrap();
+        let script = temp.path().join("fake_acp_agent.py");
+        std::fs::write(&script, FAKE).unwrap();
+        let broker = PermissionBroker::default();
+        let responder = broker.clone();
+        let outcome = run_prompt(
+            AcpRequest {
+                program: python(),
+                args: vec![script.display().to_string()],
+                cwd: temp.path().to_path_buf(),
+                prompt: "ask permission".to_string(),
+                timeout_secs: 15,
+                model: None,
+                reasoning: None,
+                config: Vec::new(),
+                permission: PermissionPolicy::Ask,
+            },
+            Arc::new(move |kind, value| {
+                if kind == "permission" {
+                    let prompt: serde_json::Value = serde_json::from_str(value).unwrap();
+                    let id = prompt["id"].as_str().unwrap();
+                    let error = responder
+                        .respond_with(id, "allow_once", || Err::<(), &'static str>("db down"))
+                        .unwrap_err();
+                    assert_eq!(error, PermissionRespondError::Persist("db down"));
+                }
+            }),
+            Arc::new(AtomicBool::new(false)),
+            broker,
+            &mut None,
+        )
+        .await
+        .unwrap();
+        assert!(!outcome.text.contains("permission: allow_once"));
+        assert!(outcome
+            .notices
+            .iter()
+            .any(|notice| notice.contains("已拒绝权限请求")));
     }
 
     #[tokio::test]

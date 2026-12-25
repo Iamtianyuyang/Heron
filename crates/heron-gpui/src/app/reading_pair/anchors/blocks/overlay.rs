@@ -1,0 +1,1010 @@
+use super::*;
+use code_resize::{ResizeBand, ResizeEdge, ResizeHandle};
+use density::Stroke;
+use gpui::{CursorStyle, Hitbox, HitboxBehavior};
+use heron_app::StrokeMode;
+use heron_domain::links::LinksFile;
+use paths::Curve;
+use ports::{CustomPortSelection, Endpoint, FrameKey, Port, PortKey};
+
+mod counts;
+mod feedback;
+mod replay;
+pub(in crate::app::reading_pair::anchors) use feedback::Callout;
+pub(super) use feedback::Snap;
+pub(super) use replay::WireLayer;
+
+#[derive(Default)]
+pub(in crate::app::reading_pair::anchors) struct Overlay {
+    pub(super) ports: Vec<Port>,
+    pub(super) keys: Vec<PortKey>,
+    pub(super) wires: Vec<Wire>,
+    detours: HashMap<(PortKey, PortKey), Route>,
+    pub(super) handles: Vec<(usize, Hitbox)>,
+    pub(super) strip: Option<Hitbox>,
+    pub(super) wire_tool: bool,
+    pub(super) offer_sides: bool,
+    pub(super) side_obstacles: Vec<Bounds<Pixels>>,
+    pub(super) targets: Vec<Hitbox>,
+    pub(super) preview_strokes: bool,
+    pub(super) related: Vec<bool>,
+    crowded: bool,
+    passive_ports: bool,
+    counts: Vec<counts::Label>,
+    code_lines: Vec<u32>,
+    prepared: Option<(Range<usize>, AnyElement)>,
+    pub(super) resize_handles: Vec<ResizeHandle>,
+    pub(super) resize_bands: Vec<ResizeBand>,
+    pub(super) resize_hovered: Option<(FrameKey, ResizeEdge)>,
+}
+
+struct FrameGroup {
+    endpoint: Endpoint,
+    bounds: Bounds<Pixels>,
+    auto: usize,
+    custom: Vec<(String, usize)>,
+    active: bool,
+    color: u32,
+    resize: Option<(CodeAnchor, CodeAnchor)>,
+}
+
+impl FrameGroup {
+    fn port(&self, key: &PortKey) -> usize {
+        key.port
+            .as_ref()
+            .and_then(|port| {
+                self.custom
+                    .iter()
+                    .find_map(|(id, index)| (id == port).then_some(*index))
+            })
+            .unwrap_or(self.auto)
+    }
+
+    fn indices(&self) -> impl Iterator<Item = usize> + '_ {
+        std::iter::once(self.auto).chain(self.custom.iter().map(|(_, index)| *index))
+    }
+}
+
+pub(super) struct Wire {
+    pub(super) id: String,
+    pub(super) paper: usize,
+    pub(super) code: usize,
+    pub(super) active: bool,
+    pub(super) stroke: Stroke,
+}
+
+pub(super) fn stroke_width(active: bool) -> f32 {
+    if active {
+        2.
+    } else {
+        1.5
+    }
+}
+
+impl Overlay {
+    pub(super) fn key(&self, index: usize) -> PortKey {
+        self.keys
+            .get(index)
+            .cloned()
+            .unwrap_or_else(|| PortKey::fallback(&self.ports[index].endpoint))
+    }
+
+    pub(super) fn find_port(&self, key: &PortKey) -> Option<usize> {
+        self.ports
+            .iter()
+            .enumerate()
+            .position(|(index, port)| port.enabled && &self.key(index) == key)
+    }
+
+    pub(super) fn key_pair(&self, wire: &Wire) -> (PortKey, PortKey) {
+        (self.key(wire.paper), self.key(wire.code))
+    }
+
+    pub(super) fn custom_selection(&self, index: usize) -> Option<CustomPortSelection> {
+        let selection = self.port_selection(index)?;
+        selection.key.port.as_ref()?;
+        Some(selection)
+    }
+
+    pub(super) fn port_selection(&self, index: usize) -> Option<CustomPortSelection> {
+        let port = self.ports.get(index)?;
+        Some(CustomPortSelection {
+            key: self.key(index),
+            endpoint: port.endpoint.clone(),
+        })
+    }
+
+    pub(super) fn is_frame_link(&self, wire: &Wire) -> bool {
+        self.ports[wire.paper].endpoint.paper && self.ports[wire.code].endpoint.paper
+    }
+
+    pub(super) fn route(&self, wire: &Wire) -> Route {
+        self.detours
+            .get(&self.key_pair(wire))
+            .cloned()
+            .unwrap_or_else(|| {
+                Route::direct(self.ports[wire.paper].center, self.ports[wire.code].center)
+            })
+    }
+
+    pub(super) fn free_route(
+        &self,
+        app: &HeronApp,
+        source: usize,
+        position: Point<Pixels>,
+    ) -> Route {
+        let Some(layout) = app
+            .reading_pair
+            .as_ref()
+            .and_then(|pair| pair.anchors.layout.get())
+        else {
+            return Route::hidden();
+        };
+        planner::Planner::new(app, layout, &self.ports, &self.keys).plan_free(source, position)
+    }
+
+    fn plan_routes(&mut self, app: &HeronApp, layout: PageLayout) {
+        if self.wires.is_empty() {
+            return;
+        }
+        let mut planner = planner::Planner::new(app, layout, &self.ports, &self.keys);
+        let mut groups: HashMap<usize, Vec<usize>> = HashMap::new();
+        for (index, wire) in self.wires.iter().enumerate() {
+            if !self.is_frame_link(wire) {
+                groups.entry(wire.code).or_default().push(index);
+            }
+        }
+        let mut lanes: HashMap<usize, f32> = HashMap::new();
+        for indices in groups.values() {
+            if indices.len() < 2 {
+                continue;
+            }
+            let mut ordered = indices.clone();
+            ordered.sort_by(|left, right| {
+                let left_center = self.ports[self.wires[*left].paper].bounds.center();
+                let right_center = self.ports[self.wires[*right].paper].bounds.center();
+                f32::from(left_center.y)
+                    .total_cmp(&f32::from(right_center.y))
+                    .then(f32::from(left_center.x).total_cmp(&f32::from(right_center.x)))
+                    .then(self.wires[*left].id.cmp(&self.wires[*right].id))
+            });
+            let middle = (ordered.len() - 1) as f32 * 0.5;
+            for (position, &index) in ordered.iter().enumerate() {
+                lanes.insert(
+                    index,
+                    (position as f32 - middle) * planner::GUTTER_LANE_PITCH,
+                );
+            }
+        }
+        for (index, wire) in self.wires.iter().enumerate() {
+            let route = if self.is_frame_link(wire) {
+                planner.plan_frame(wire.paper, wire.code)
+            } else if let Some(lane) = lanes.get(&index) {
+                planner.plan_gutter(wire.paper, wire.code, *lane)
+            } else {
+                planner.plan(wire.paper, wire.code)
+            };
+            if !route.is_direct() {
+                self.detours.insert(self.key_pair(wire), route);
+            }
+        }
+    }
+
+    fn push_port(
+        &mut self,
+        endpoint: Endpoint,
+        key: PortKey,
+        bounds: Bounds<Pixels>,
+        center: Point<Pixels>,
+        color: u32,
+        active: bool,
+        enabled: bool,
+        line: u32,
+    ) -> usize {
+        let index = self.ports.len();
+        self.keys.push(key);
+        self.code_lines.resize(index, 0);
+        self.code_lines.push(line);
+        self.ports.push(Port {
+            endpoint,
+            bounds,
+            center,
+            color,
+            active,
+            enabled,
+        });
+        index
+    }
+
+    fn add_group(
+        &mut self,
+        file: &LinksFile,
+        frame: FrameKey,
+        endpoint_id: &str,
+        bounds: Bounds<Pixels>,
+        auto_center: Point<Pixels>,
+        color: u32,
+        active: bool,
+        enabled: bool,
+        line: u32,
+    ) -> FrameGroup {
+        let endpoint = Endpoint {
+            id: endpoint_id.to_owned(),
+            paper: frame.paper(),
+        };
+        let auto = self.push_port(
+            endpoint.clone(),
+            PortKey::auto(frame.clone()),
+            bounds,
+            auto_center,
+            color,
+            active,
+            enabled,
+            line,
+        );
+        let mut custom = Vec::new();
+        for port in file.frame_ports_for_owner(&frame.owner()) {
+            let center = ports::custom_port_center(bounds, port);
+            let index = self.push_port(
+                endpoint.clone(),
+                PortKey::custom(frame.clone(), port.id.clone()),
+                bounds,
+                center,
+                color,
+                active,
+                enabled,
+                line,
+            );
+            custom.push((port.id.clone(), index));
+        }
+        FrameGroup {
+            endpoint,
+            bounds,
+            auto,
+            custom,
+            active,
+            color,
+            resize: None,
+        }
+    }
+
+    fn activate_group(&mut self, group: &mut FrameGroup, active: bool) {
+        if active && !group.active {
+            group.active = true;
+            for index in group.indices() {
+                self.ports[index].active = true;
+            }
+        }
+    }
+
+    pub(in crate::app::reading_pair::anchors) fn layout(
+        app: &HeronApp,
+        layout: PageLayout,
+        badges: &mut parameters::Badges,
+        window: &mut Window,
+    ) -> Option<Self> {
+        let anchors = &app.reading_pair.as_ref()?.anchors;
+        let file = &app.session.as_ref()?.registry().file;
+        let editor = app.editor.as_ref()?;
+        let mut overlay = Self::default();
+        let mut code_ports: HashMap<FrameKey, FrameGroup> = HashMap::new();
+        let layouts = &app.editor_visible_layouts;
+        if editor.dirty() || app.editor_error.is_some() || app.editor_marked_range.is_some() {
+            return Some(overlay);
+        }
+        let resize_preview = anchors.blocks.code_resize.as_ref().and_then(|resize| {
+            let preview = resize.preview.as_ref()?;
+            let bounds = app.visible_code_bounds(&preview.code)?;
+            Some((resize.frame.clone(), preview.code.clone(), bounds))
+        });
+        if let (Some((first, _)), Some((last, _))) = (layouts.first(), layouts.last()) {
+            let first = app.editor_wrap.row(*first).start.line as u32 + 1;
+            let last = app.editor_wrap.row(*last).start.line as u32 + 1;
+            let blocks = &anchors.blocks.code;
+            let start = blocks.partition_point(|(_, end, _)| *end < first);
+            for &(_, _, index) in blocks[start..]
+                .iter()
+                .take_while(|(line, _, _)| *line <= last)
+            {
+                let block = file.code_blocks.get(index)?;
+                let color = PALETTE[block.color as usize % PALETTE.len()];
+                let active = anchors.blocks.selected_code.as_ref() == Some(&block.id);
+                let frame = FrameKey::from_anchor(&block.code);
+                if let Some(group) = code_ports.get_mut(&frame) {
+                    overlay.activate_group(group, active);
+                    continue;
+                }
+                if app.cached_code_match(&block.id, &block.code) {
+                    let preview = resize_preview.as_ref().filter(|(key, _, _)| key == &frame);
+                    let display = preview
+                        .map(|(_, code, _)| code.clone())
+                        .unwrap_or_else(|| block.code.clone());
+                    let bounds = preview
+                        .map(|(_, _, bounds)| *bounds)
+                        .or_else(|| app.visible_code_bounds(&block.code));
+                    if let Some(bounds) = bounds {
+                        let center = point(
+                            app.editor_scroll.bounds().left() + px(12.),
+                            bounds.top() + bounds.size.height.min(px(EDITOR_LINE_HEIGHT)) * 0.5,
+                        );
+                        let mut group = overlay.add_group(
+                            file,
+                            frame.clone(),
+                            &block.id,
+                            bounds,
+                            center,
+                            color,
+                            active,
+                            true,
+                            block.code.start,
+                        );
+                        group.resize = Some((block.code.clone(), display));
+                        code_ports.insert(frame, group);
+                    }
+                }
+            }
+        }
+        let mut paper_ports: HashMap<FrameKey, FrameGroup> = HashMap::new();
+        let mut route = app.paper_port_router(layout);
+        for (area, link, color) in app.page_links() {
+            let paper = layout.area(area).intersect(&layout.visible);
+            if paper.is_empty()
+                || app.snapshot_ui.checkpoint_blocks(&link.id)
+                || app.stale_parameter(&link.id)
+            {
+                continue;
+            }
+            if let Some(mark) = app.parameter_mark(&link.id) {
+                badges.paper(link, mark, paper);
+                continue;
+            }
+            let checkpoint =
+                app.snapshot_ui
+                    .checkpoint_source(&link.id, &link.code.path, editor.file_hash());
+            if checkpoint.is_some_and(|(_, verified)| !verified) {
+                continue;
+            }
+            let region = link.region_id.as_deref()?;
+            let paper_frame = FrameKey::Region(region.to_owned());
+            if !paper_ports.contains_key(&paper_frame) {
+                let binding = ports::link_port_key(file, link, true);
+                let center = point(paper.right(), route(paper, link, &binding));
+                let active = app.selected_region.as_deref() == Some(region);
+                let group = overlay.add_group(
+                    file,
+                    paper_frame.clone(),
+                    region,
+                    paper,
+                    center,
+                    color,
+                    active,
+                    true,
+                    0,
+                );
+                paper_ports.insert(paper_frame.clone(), group);
+            } else if app.selected_region.as_deref() == Some(region) {
+                let group = paper_ports
+                    .get_mut(&paper_frame)
+                    .expect("paper frame group exists");
+                overlay.activate_group(group, true);
+            }
+            let paper_key = ports::link_port_key(file, link, true);
+            let paper = paper_ports[&paper_frame].port(&paper_key);
+            let active = app.selected_link.as_ref() == Some(&link.id);
+            let code_key = ports::link_port_key(file, link, false);
+            let (start, end) = app.snapshot_ui.checkpoint_lines(link);
+            let code = if checkpoint.is_some() || app.showing_copy_edit(&link.id) {
+                let moved = CodeAnchor {
+                    start,
+                    end,
+                    ..link.code.clone()
+                };
+                app.visible_code_bounds(&moved).map(|bounds| {
+                    let center = point(
+                        app.editor_scroll.bounds().left() + px(12.),
+                        bounds.top() + bounds.size.height.min(px(EDITOR_LINE_HEIGHT)) * 0.5,
+                    );
+                    let group = overlay.add_group(
+                        file,
+                        code_key.frame.clone(),
+                        &link.id,
+                        bounds,
+                        center,
+                        color,
+                        active,
+                        false,
+                        moved.start,
+                    );
+                    group.port(&code_key)
+                })
+            } else if let Some(group) = code_ports.get_mut(&code_key.frame) {
+                overlay.activate_group(group, active);
+                Some(group.port(&code_key))
+            } else {
+                let preview = resize_preview
+                    .as_ref()
+                    .filter(|(key, _, _)| key == &code_key.frame);
+                if app.cached_code_match(&link.id, &link.code)
+                    && (app.visible_code_bounds(&link.code).is_some() || preview.is_some())
+                {
+                    let display = preview
+                        .map(|(_, code, _)| code.clone())
+                        .unwrap_or_else(|| link.code.clone());
+                    let bounds = preview
+                        .map(|(_, _, bounds)| *bounds)
+                        .or_else(|| app.visible_code_bounds(&link.code));
+                    bounds.map(|bounds| {
+                        let center = point(
+                            app.editor_scroll.bounds().left() + px(12.),
+                            bounds.top() + bounds.size.height.min(px(EDITOR_LINE_HEIGHT)) * 0.5,
+                        );
+                        let mut group = overlay.add_group(
+                            file,
+                            code_key.frame.clone(),
+                            &link.id,
+                            bounds,
+                            center,
+                            color,
+                            active,
+                            true,
+                            link.code.start,
+                        );
+                        group.resize = Some((link.code.clone(), display));
+                        let index = group.port(&code_key);
+                        code_ports.insert(code_key.frame.clone(), group);
+                        index
+                    })
+                } else {
+                    None
+                }
+            };
+            if let Some(code) = code {
+                overlay.ports[paper].active |= active;
+                overlay.ports[code].active |= active;
+                overlay.wires.push(Wire {
+                    id: link.id.clone(),
+                    paper,
+                    code,
+                    active,
+                    stroke: Stroke::Full,
+                });
+            }
+        }
+        for &index in &anchors.blocks.regions {
+            let region = file.regions.get(index)?;
+            let bounds = layout
+                .area(anchors.displayed_area(region)?)
+                .intersect(&layout.visible);
+            if bounds.is_empty() {
+                continue;
+            }
+            let color = PALETTE[region.color.unwrap_or_default() as usize % PALETTE.len()];
+            let frame = FrameKey::Region(region.id.clone());
+            if paper_ports.contains_key(&frame) {
+                let group = paper_ports
+                    .get_mut(&frame)
+                    .expect("paper frame group exists");
+                overlay.activate_group(
+                    group,
+                    app.selected_region.as_deref() == Some(region.id.as_str()),
+                );
+                continue;
+            }
+            let group = overlay.add_group(
+                file,
+                frame.clone(),
+                &region.id,
+                bounds,
+                point(bounds.right(), bounds.center().y),
+                color,
+                app.selected_region.as_deref() == Some(region.id.as_str()),
+                true,
+                0,
+            );
+            paper_ports.insert(frame, group);
+        }
+        for frame_link in &file.frame_links {
+            let from_frame = FrameKey::Region(frame_link.from_region_id.clone());
+            let to_frame = FrameKey::Region(frame_link.to_region_id.clone());
+            let from = paper_ports.contains_key(&from_frame).then(|| {
+                let key = match &frame_link.from_port {
+                    Some(port) => PortKey::custom(from_frame.clone(), port.clone()),
+                    None => PortKey::auto(from_frame.clone()),
+                };
+                overlay
+                    .find_port(&key)
+                    .filter(|index| overlay.ports[*index].enabled)
+            });
+            let to = paper_ports.contains_key(&to_frame).then(|| {
+                let key = match &frame_link.to_port {
+                    Some(port) => PortKey::custom(to_frame.clone(), port.clone()),
+                    None => PortKey::auto(to_frame.clone()),
+                };
+                overlay
+                    .find_port(&key)
+                    .filter(|index| overlay.ports[*index].enabled)
+            });
+            if let (Some(Some(from)), Some(Some(to))) = (from, to) {
+                let active = app.selected_frame_link.as_deref() == Some(frame_link.id.as_str());
+                overlay.ports[from].active |= active;
+                overlay.ports[to].active |= active;
+                overlay.wires.push(Wire {
+                    id: frame_link.id.clone(),
+                    paper: from,
+                    code: to,
+                    active,
+                    stroke: Stroke::Full,
+                });
+            }
+        }
+        overlay.crowded = overlay.ports.len() > 3 && app.crowded_page(layout);
+        ports::spread_code_ports_keyed(
+            &mut overlay.ports,
+            Some(&overlay.keys),
+            app.editor_scroll.bounds(),
+        );
+        let temporary = anchors.blocks.temporary_exit();
+        planner::place(
+            app,
+            layout,
+            &mut overlay.ports,
+            &overlay.keys,
+            &overlay.wires,
+            |port| {
+                temporary
+                    .filter(|(id, _)| *id == port.endpoint.id)
+                    .map(|(_, side)| side)
+                    .or_else(|| app.desk.paper_exits.get(&port.endpoint.id).copied())
+            },
+        );
+        ports::spread_paper_ports_keyed(
+            &mut overlay.ports,
+            &overlay.keys,
+            app.frame_paper_spread(),
+        );
+        if let Some((key, center)) = app
+            .wire_drag()
+            .and_then(|drag| overlay.custom_move_preview(drag))
+        {
+            if let Some(index) = overlay.find_port(&key) {
+                overlay.ports[index].center = center;
+            }
+        }
+        overlay.wires.sort_by_key(|wire| wire.active);
+        let mode = app.session.as_ref()?.stroke_mode();
+        overlay.plan_strokes(
+            mode,
+            app.selected_region.as_deref(),
+            &anchors.blocks.parents,
+        );
+        overlay.plan_routes(app, layout);
+        let enabled = !app.editing_paper_note()
+            && !app.research_copy_open()
+            && !app.pair_menu_open()
+            && anchors.draft.is_none()
+            && anchors.paper_queue.is_none()
+            && anchors.adjustment.is_none()
+            && anchors.blocks.pending.is_none()
+            && (anchors.blocks.operation.is_none()
+                || app.replacing_wire().is_some()
+                || app.pending_port_connect().is_some()
+                || app.frame_rewire_pending().is_some());
+        // Keep the visual endpoints stable while a gesture owns the pointer or
+        // a write is pending. Only enabled ports receive interactive hitboxes.
+        overlay.passive_ports = anchors.adjustment.is_some() || anchors.blocks.pending.is_some();
+        let shared = if enabled || overlay.passive_ports {
+            overlay.shared_ports(&anchors.blocks)
+        } else {
+            Vec::new()
+        };
+        if shared
+            .iter()
+            .any(|&(index, _)| overlay.ports[index].endpoint.paper)
+        {
+            badges.reserve_ports(app, layout, overlay.ports.iter().map(counts::obstacle));
+        }
+        for wire in &overlay.wires {
+            overlay.ports[wire.code].color = overlay.ports[wire.paper].color;
+            let code = &overlay.ports[wire.code];
+            badges.reserve_wire(overlay.route(wire).obstacles(), code.bounds);
+        }
+        overlay.wire_tool = app.pdf_wire_mode();
+        overlay.offer_sides = enabled && overlay.wire_tool && anchors.blocks.offering_sides();
+        if overlay.offer_sides {
+            app.reserve_margin_cards(layout.page, &mut overlay.side_obstacles);
+        }
+        if enabled
+            && (app.replacing_wire().is_some()
+                || app.pending_port_connect().is_some()
+                || app.frame_rewire_pending().is_some()
+                || overlay.wire_tool)
+        {
+            for bounds in [layout.visible, app.editor_scroll.bounds()] {
+                overlay
+                    .targets
+                    .push(window.insert_hitbox(bounds, HitboxBehavior::Normal));
+            }
+        }
+        if enabled && !anchors.blocks.busy() && mode != StrokeMode::Hidden {
+            overlay.preview_strokes = overlay.wires.iter().any(|wire| wire.stroke != Stroke::Full);
+            if overlay
+                .wires
+                .iter()
+                .any(|wire| wire.stroke != Stroke::Omitted)
+            {
+                let viewport = app.editor_scroll.bounds();
+                let strip = if overlay.wire_tool {
+                    Bounds::from_corners(
+                        point(
+                            layout.visible.left(),
+                            layout.visible.top().min(viewport.top()),
+                        ),
+                        point(
+                            viewport.left() + px(24.),
+                            viewport.bottom().max(layout.visible.bottom()),
+                        ),
+                    )
+                } else {
+                    Bounds::new(
+                        viewport.origin - point(px(12.), px(0.)),
+                        size(px(24.), viewport.size.height),
+                    )
+                };
+                overlay.strip = Some(window.insert_hitbox(strip, HitboxBehavior::Normal));
+            }
+        }
+        let check_stickies = enabled && app.collecting_sticky_obstacles();
+        let active_resize = anchors
+            .blocks
+            .code_resize
+            .as_ref()
+            .map(|resize| resize.frame.clone());
+        let resize_ready = enabled
+            && active_resize.is_none()
+            && !app.pdf_wire_mode()
+            && app.port_edit_blocked("调整代码框").is_none();
+        for (frame, group) in &code_ports {
+            let active_here = active_resize.as_ref() == Some(frame);
+            if active_resize.is_some() && !active_here {
+                continue;
+            }
+            if active_resize.is_none() && !resize_ready {
+                continue;
+            }
+            let Some((_, display)) = &group.resize else {
+                continue;
+            };
+            let (top, bottom) = app.code_frame_resize_edges(display);
+            let viewport = app.editor_scroll.bounds();
+            for (edge_y, edge) in [(top, ResizeEdge::Top), (bottom, ResizeEdge::Bottom)] {
+                let Some(edge_y) = edge_y else {
+                    continue;
+                };
+                if let Some((bar, hit)) =
+                    code_resize::code_resize_band(group.bounds, edge_y, edge, viewport)
+                {
+                    overlay.resize_bands.push(ResizeBand {
+                        frame: frame.clone(),
+                        edge,
+                        bar,
+                        hit,
+                    });
+                }
+            }
+        }
+        overlay.resize_hovered = overlay.resize_hover_at(window.mouse_position());
+        for (frame, group) in &code_ports {
+            let Some((original, _)) = &group.resize else {
+                continue;
+            };
+            let active_here = active_resize.as_ref() == Some(frame);
+            let hovered_here = overlay
+                .resize_hovered
+                .as_ref()
+                .is_some_and(|(hovered, _)| hovered == frame);
+            if !(active_here || (resize_ready && (group.active || hovered_here))) {
+                continue;
+            }
+            let bands: Vec<_> = overlay
+                .resize_bands
+                .iter()
+                .filter(|band| band.frame == *frame)
+                .cloned()
+                .collect();
+            for band in bands {
+                let hitbox = window.insert_hitbox(band.hit, HitboxBehavior::Normal);
+                if check_stickies {
+                    app.record_sticky_obstacle(
+                        hitbox.bounds.intersect(&hitbox.content_mask.bounds),
+                    );
+                }
+                overlay.resize_handles.push(ResizeHandle {
+                    endpoint_id: group.endpoint.id.clone(),
+                    anchor: original.clone(),
+                    frame: frame.clone(),
+                    edge: band.edge,
+                    bar: band.bar,
+                    bounds: group.bounds,
+                    hitbox,
+                    color: group.color,
+                });
+            }
+        }
+        for (index, port) in overlay.ports.iter().enumerate() {
+            badges.reserve_frame(port.bounds);
+            if port.enabled && enabled {
+                let mut area = port.hit_area();
+                if port.endpoint.paper {
+                    area = area.intersect(&layout.visible.dilate(px(6.)));
+                } else {
+                    area = area.intersect(&app.editor_scroll.bounds());
+                }
+                let hitbox = window.insert_hitbox(area, HitboxBehavior::Normal);
+                if check_stickies {
+                    app.record_sticky_obstacle(
+                        hitbox.bounds.intersect(&hitbox.content_mask.bounds),
+                    );
+                }
+                overlay.handles.push((index, hitbox));
+            }
+        }
+        if !shared.is_empty() {
+            overlay.place_counts(app, layout, badges, &shared);
+            if enabled {
+                for label in &overlay.counts {
+                    let hitbox = window.insert_hitbox(label.rect, HitboxBehavior::Normal);
+                    if check_stickies {
+                        app.record_sticky_obstacle(label.rect);
+                    }
+                    overlay.handles.push((label.index, hitbox));
+                }
+            }
+        }
+        Some(overlay)
+    }
+
+    pub(in crate::app::reading_pair::anchors) fn paint(
+        mut self,
+        entity: Entity<HeronApp>,
+        badges: &parameters::Badges,
+        window: &mut Window,
+        cx: &mut gpui::App,
+    ) {
+        #[cfg(test)]
+        if let Some(pair) = &entity.read(cx).reading_pair {
+            pair.anchors.blocks.painted_routes.borrow_mut().clear();
+        }
+        let mut painted_frames: Vec<(FrameKey, Bounds<Pixels>)> = Vec::new();
+        for (index, port) in self.ports.iter().enumerate() {
+            if !port.endpoint.paper {
+                let key = self.key(index);
+                if painted_frames
+                    .iter()
+                    .any(|(frame, bounds)| frame == &key.frame && bounds == &port.bounds)
+                {
+                    continue;
+                }
+                painted_frames.push((key.frame, port.bounds));
+                let tone = self.emphasis(index);
+                let frame = tone.reading_frame(port.bounds, port.color);
+                window.paint_quad(frame);
+            }
+        }
+        if let Some((range, mut layer)) = self.prepared.take() {
+            self.paint_wires(0..range.start, entity.read(cx), window, cx);
+            layer.paint(window, cx);
+            #[cfg(test)]
+            if let Some(pair) = &entity.read(cx).reading_pair {
+                pair.anchors.blocks.painted_routes.borrow_mut().extend(
+                    self.wires[range.clone()]
+                        .iter()
+                        .map(|wire| (wire.id.clone(), self.route(wire))),
+                );
+            }
+            #[cfg(debug_assertions)]
+            WireLayer::record_paints(entity.read(cx), cx);
+            self.paint_wires(range.end..self.wires.len(), entity.read(cx), window, cx);
+        } else {
+            self.paint_wires(0..self.wires.len(), entity.read(cx), window, cx);
+        }
+        let (snap, paper_box_active) = {
+            let app = entity.read(cx);
+            if self.offer_sides {
+                self.side_obstacles.extend(badges.label_bounds());
+            }
+            if let Some(pair) = &app.reading_pair {
+                let selected = self
+                    .ports
+                    .iter()
+                    .find(|port| port.endpoint.paper && port.active && port.enabled)
+                    .filter(|port| (port.center.y - port.bounds.top()).abs() < px(12.))
+                    .map(|port| port.center);
+                if pair.anchors.blocks.selected_port.replace(selected) != selected
+                    && pair.anchors.adjustment.is_none()
+                {
+                    window.request_animation_frame();
+                }
+            }
+            let snap = if app.wire_drag().is_some() {
+                self.preview(app, window)
+            } else {
+                self.hover_target(window, app.replacing_wire().is_some())
+            };
+            (snap, app.paper_box_active())
+        };
+        let target = snap
+            .as_ref()
+            .filter(|snap| snap.refused.is_none())
+            .map(|snap| snap.target);
+        let bubble = self.feedback(entity.read(cx), snap, badges, window, cx);
+        if let Some(bubble) = bubble {
+            bubble.paint(window, cx);
+        }
+        let (code_resizing, selected_custom) = {
+            let app = entity.read(cx);
+            self.paint_resize_handles(app, window);
+            (
+                app.code_resizing(),
+                app.reading_pair
+                    .as_ref()
+                    .and_then(|pair| pair.anchors.blocks.selected_custom_port.as_ref())
+                    .map(|selected| selected.key.clone()),
+            )
+        };
+        if code_resizing {
+            window.set_window_cursor_style(CursorStyle::ResizeRow);
+        }
+        let mut labels = self.counts.iter().peekable();
+        let mut handles = self.handles.iter().peekable();
+        let hovered = self.nearest_hovered_port(window);
+        for (index, port) in self.ports.iter().enumerate() {
+            let handle = handles.next_if(|(i, _)| *i == index);
+            if handle.is_none() && !(self.passive_ports && port.enabled) {
+                continue;
+            }
+            let key = self.key(index);
+            let selected = selected_custom.as_ref() == Some(&key);
+            let focused = selected
+                || Some(index) == target
+                || (target.is_none() && hovered == Some(index) && !paper_box_active);
+            let radius = px(ports::PORT_RADIUS);
+            let offset = point(radius, radius);
+            let circle = Bounds::from_corners(port.center - offset, port.center + offset);
+            if let Some((_, hitbox)) = handle {
+                window.set_cursor_style(CursorStyle::Crosshair, hitbox);
+            }
+            let label = labels.next_if(|label| label.index == index);
+            if focused {
+                let halo = px(ports::PORT_RADIUS + 3.);
+                let halo_offset = point(halo, halo);
+                window.paint_quad(
+                    fill(
+                        Bounds::from_corners(port.center - halo_offset, port.center + halo_offset),
+                        rgba(0),
+                    )
+                    .border_color(rgb(port.color))
+                    .border_widths(px(1.25))
+                    .corner_radii(halo),
+                );
+            }
+            window.paint_quad(
+                fill(circle, rgb(port.color))
+                    .border_color(rgb(PANEL))
+                    .border_widths(px(1.5))
+                    .corner_radii(radius),
+            );
+            if let Some(label) = label {
+                label.paint(port, focused, window, cx);
+            }
+        }
+        self.paint_alternative(window);
+        if !self.handles.is_empty()
+            || self.strip.is_some()
+            || !self.targets.is_empty()
+            || !self.resize_handles.is_empty()
+            || !self.resize_bands.is_empty()
+            || entity.read(cx).code_resizing()
+            || entity.read(cx).wire_drag().is_some()
+        {
+            self.capture(entity, window);
+        }
+    }
+
+    fn emphasis(&self, index: usize) -> drawing::Emphasis {
+        let port = &self.ports[index];
+        if port.active {
+            if port.endpoint.paper {
+                drawing::Emphasis::Paper
+            } else {
+                drawing::Emphasis::Code
+            }
+        } else if self.related[index] {
+            drawing::Emphasis::Related
+        } else if self.crowded {
+            drawing::Emphasis::Quiet
+        } else {
+            drawing::Emphasis::Rest
+        }
+    }
+
+    fn paint_wires(
+        &self,
+        range: Range<usize>,
+        app: &HeronApp,
+        window: &mut Window,
+        cx: &gpui::App,
+    ) {
+        if range.is_empty() {
+            return;
+        }
+        let hovered = self.hovered_port(window);
+        let redirect = app.wire_drag().and_then(drag::WireDrag::redirecting);
+        let visible = self.wires[range.clone()].iter().filter_map(|wire| {
+            let stroke = wire.displayed(hovered);
+            (stroke != Stroke::Omitted).then_some(wire)
+        });
+        let mut paths = app
+            .frame_wire_paths()
+            .filter(|_| range.len() != self.wires.len() || visible.clone().nth(3).is_some())
+            .map(RefCell::borrow_mut);
+        #[cfg(debug_assertions)]
+        let probe = app.drag_cache_probe();
+        for (index, wire) in visible.enumerate() {
+            let paper = &self.ports[wire.paper];
+            let width = stroke_width(wire.active);
+            let route = self.route(wire);
+            let shape = Curve::routed(route.clone(), width);
+            let path = match &mut paths {
+                Some(paths) => {
+                    #[cfg(debug_assertions)]
+                    if let Some(probe) = probe {
+                        probe.wire_cached.inc();
+                    }
+                    paths.get_or_build(range.start + index, shape, |curve| {
+                        #[cfg(debug_assertions)]
+                        if let Some(probe) = probe {
+                            probe.wire_builds.inc();
+                        }
+                        curve.build()
+                    })
+                }
+                None => {
+                    #[cfg(debug_assertions)]
+                    if let Some(probe) = probe {
+                        probe.wire_direct.inc();
+                    }
+                    shape.build()
+                }
+            };
+            let Some(path) = path else {
+                #[cfg(debug_assertions)]
+                if let Some(probe) = probe {
+                    probe.wire_failed.inc();
+                }
+                continue;
+            };
+            window.paint_path(path, rgb(paper.color));
+            #[cfg(test)]
+            if let Some(pair) = &app.reading_pair {
+                pair.anchors
+                    .blocks
+                    .painted_routes
+                    .borrow_mut()
+                    .insert(wire.id.clone(), route.clone());
+            }
+            if wire.active && redirect.is_none() && !cx.reduce_motion() {
+                if let Some(t) = app.reading_pair.as_ref().and_then(|pair| {
+                    pair.anchors
+                        .motion
+                        .trace_position(&wire.id, cx.background_executor().now())
+                }) {
+                    feedback::trace(&route, paper.color, t, window);
+                }
+            }
+            #[cfg(debug_assertions)]
+            if let Some(probe) = probe {
+                probe.wire_paints.inc();
+            }
+        }
+    }
+}

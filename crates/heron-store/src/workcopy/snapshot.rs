@@ -1,6 +1,7 @@
 //! A snapshot is a manifest for a complete research copy, scoped to the
 //! canonical project. Short Git revisions are metadata, never restore inputs.
 //! The writer stores normal files once per content hash in a local transaction.
+pub mod research_copy;
 pub mod transfer;
 
 use super::{component, err, publish, Plan, FILE_LIMIT, LIMIT};
@@ -21,6 +22,12 @@ fn database_error(e: rusqlite::Error) -> String {
     format!("本机快照库不可用，请检查空间和权限。{e}")
 }
 
+fn database_path(root: &Path, data: &Path) -> PathBuf {
+    let project = sha256_hex(root.as_os_str().as_encoded_bytes());
+    data.join("research-snapshots")
+        .join(format!("{project}.sqlite3"))
+}
+
 fn open(root: &Path, data: &Path, write: bool) -> Result<Connection, String> {
     let root = root.canonicalize().map_err(err)?;
     let data = data.canonicalize().map_err(err)?;
@@ -39,8 +46,7 @@ fn open(root: &Path, data: &Path, write: bool) -> Result<Connection, String> {
     {
         return Err("本机快照目录不可用。".into());
     }
-    let project = sha256_hex(root.as_os_str().as_encoded_bytes());
-    let path = dir.join(format!("{project}.sqlite3"));
+    let path = database_path(&root, &data);
     match path.symlink_metadata() {
         Ok(m) if m.is_file() && path.canonicalize().map_err(err)? == path => {}
         Err(e) if write && e.kind() == std::io::ErrorKind::NotFound => {}
@@ -168,6 +174,14 @@ pub fn inventory(root: &Path) -> Result<Snapshot, String> {
 }
 
 pub fn capture(root: &Path, data: &Path) -> Result<Snapshot, String> {
+    capture_with(root, data, |_, _, _| Ok(()))
+}
+
+fn capture_with(
+    root: &Path,
+    data: &Path,
+    before_commit: impl FnOnce(&Connection, &str, &Tree) -> Result<(), String>,
+) -> Result<Snapshot, String> {
     let root = root.canonicalize().map_err(err)?;
     let mut db = open(&root, data, true)?;
     let plan = scan(&root)?;
@@ -175,33 +189,14 @@ pub fn capture(root: &Path, data: &Path) -> Result<Snapshot, String> {
     let mut tree = describe(&plan)?;
     let id = identity(&tree);
     let tx = db.transaction().map_err(database_error)?;
-    {
-        let mut write = tx
-            .prepare("INSERT OR IGNORE INTO contents(digest,body) VALUES (?1,?2)")
-            .map_err(database_error)?;
-        for (path, bytes) in plan.files {
-            let digest = &tree[&relative_path(Path::new(""), &path)];
-            let added = write
-                .execute(params![digest, bytes])
-                .map_err(database_error)?;
-            if added == 0 {
-                body(&tx, digest, FILE_LIMIT)?;
-            }
-        }
-        let mut index = tx
-            .prepare("INSERT OR IGNORE INTO entries(snapshot,path,digest) VALUES (?1,?2,?3)")
-            .map_err(database_error)?;
-        for (path, digest) in &tree {
-            index
-                .execute(params![id, path, digest])
-                .map_err(database_error)?;
-        }
-    }
+    store_plan(&tx, &plan, &tree, &id)?;
+    drop(plan);
     // A second scan catches same-size edits, new files and removals during
     // capture. Never advertise a mixed tree as a successful checkpoint.
     if describe(&scan(&root)?)? != tree || load(&tx, &id)? != tree {
         return Err("保存快照时文件已变化，请重新核对。".into());
     }
+    before_commit(&tx, &id, &tree)?;
     tx.commit().map_err(database_error)?;
     tree.retain(|_, v| !v.is_empty());
     Ok(Snapshot {
@@ -209,6 +204,30 @@ pub fn capture(root: &Path, data: &Path) -> Result<Snapshot, String> {
         files: tree,
         total,
     })
+}
+
+fn store_plan(tx: &Connection, plan: &Plan, tree: &Tree, id: &str) -> Result<(), String> {
+    let mut write = tx
+        .prepare("INSERT OR IGNORE INTO contents(digest,body) VALUES (?1,?2)")
+        .map_err(database_error)?;
+    for (path, bytes) in &plan.files {
+        let digest = &tree[&relative_path(Path::new(""), path)];
+        let added = write
+            .execute(params![digest, bytes])
+            .map_err(database_error)?;
+        if added == 0 {
+            body(tx, digest, FILE_LIMIT)?;
+        }
+    }
+    let mut index = tx
+        .prepare("INSERT OR IGNORE INTO entries(snapshot,path,digest) VALUES (?1,?2,?3)")
+        .map_err(database_error)?;
+    for (path, digest) in tree {
+        index
+            .execute(params![id, path, digest])
+            .map_err(database_error)?;
+    }
+    Ok(())
 }
 
 pub fn read_text(root: &Path, data: &Path, id: &str, path: &str) -> Result<String, String> {
@@ -223,6 +242,30 @@ pub fn read_text(root: &Path, data: &Path, id: &str, path: &str) -> Result<Strin
         return Err("无法预览二进制内容。".into());
     }
     String::from_utf8(bytes).map_err(|_| "快照文件不是 UTF-8 文本。".to_string())
+}
+
+/// Reads one file from a verified snapshot without decoding it.
+///
+/// The caller supplies its own content policy and bound; this function still
+/// enforces the snapshot store's hard file cap and verifies the content hash
+/// before returning bytes.
+pub fn read_file_bytes(
+    root: &Path,
+    data: &Path,
+    id: &str,
+    path: &str,
+    max_bytes: u64,
+) -> Result<Vec<u8>, String> {
+    if max_bytes == 0 || max_bytes > FILE_LIMIT {
+        return Err("快照读取上限无效。".into());
+    }
+    let db = open(root, data, false)?;
+    let tree = load(&db, id)?;
+    let hash = tree
+        .get(path)
+        .filter(|digest| !digest.is_empty())
+        .ok_or("快照中没有这个文件。")?;
+    body(&db, hash, max_bytes)
 }
 
 pub fn fork(
