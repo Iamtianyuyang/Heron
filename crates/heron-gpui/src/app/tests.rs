@@ -21,6 +21,7 @@ use super::algorithms::{CandidateLookupResult, CandidateSource};
 use super::code_outline::OutlineProvider;
 use super::*;
 
+mod settings_page;
 mod tab_navigation;
 
 pub(super) struct Fixture {

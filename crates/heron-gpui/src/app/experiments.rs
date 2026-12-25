@@ -624,6 +624,7 @@ impl HeronApp {
                 CenterView::Snapshots => {}
                 CenterView::Experiments => self.on_enter_experiments(cx),
                 CenterView::Writing => self.refresh_writing_drafts(cx),
+                CenterView::Settings => {}
                 CenterView::Document => {}
             }
             cx.notify();
@@ -728,6 +729,26 @@ impl HeronApp {
                 if !self.begin_writing_view(window, cx) {
                     return;
                 }
+            }
+            CenterView::Settings => {
+                if self.center_view == CenterView::Writing && self.guard_dirty_writing("切换到设置")
+                {
+                    cx.notify();
+                    return;
+                }
+                if self.guard_dirty_inspector("切换到设置") {
+                    cx.notify();
+                    return;
+                }
+                if self.center_view == CenterView::Writing {
+                    self.leave_writing_view(CenterView::Settings, cx);
+                }
+                self.center_view = CenterView::Settings;
+                self.experiment_ui.clear_input_focus();
+                self.algorithm_ui.clear_input_focus();
+                self.snapshot_ui.clear_input_focus();
+                self.settings_data_dir_error = None;
+                window.focus(&self.root_focus, cx);
             }
         }
         cx.notify();

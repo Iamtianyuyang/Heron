@@ -59,17 +59,25 @@ fn main() {
                 let data_dir = data_dir.clone();
                 move |window, cx| {
                     let app = cx.new(|cx| {
+                        // 先把系统设置作为基线，HeronApp::new 再按 config.json 的显式偏好覆盖。
                         #[cfg(windows)]
-                        {
-                            sync_motion_preference(cx);
-                            cx.observe_window_activation(window, |_, window, cx| {
-                                if window.is_window_active() {
-                                    sync_motion_preference(cx);
-                                }
-                            })
-                            .detach();
-                        }
+                        sync_motion_preference(cx);
                         HeronApp::new(project.clone(), data_dir.clone(), cx)
+                    });
+                    // 激活时重新采样系统动效，但只在用户没手动改过「减少动效」时才跟系统，
+                    // 否则设置页里的显式偏好在切窗口后会被系统值悄悄覆盖。
+                    #[cfg(windows)]
+                    app.update(cx, |_, cx| {
+                        cx.observe_window_activation(window, |app, window, cx| {
+                            if window.is_window_active() && app.follows_system_motion() {
+                                sync_motion_preference(cx);
+                            }
+                        })
+                        .detach();
+                    });
+                    // P3 之前窗口固定带系统标题栏；设置页据此显示「重启后生效」。
+                    app.update(cx, |app, _| {
+                        app.note_live_title_bar_style(heron_app::settings::TitleBarStyle::System);
                     });
                     let root_focus = app.read(cx).root_focus().clone();
                     root_focus.focus(window, cx);

@@ -463,6 +463,18 @@ impl HeronApp {
             .flex()
             .flex_col()
             .gap_2();
+        if !self.mcp_connection_allowed() {
+            // 设置页停了总闸：这里只说明原因，不另放第二个开关（同一动作只留一个入口）。
+            body = body.child(
+                div()
+                    .debug_selector(|| "mcp-disabled-notice".to_string())
+                    .w_full()
+                    .text_size(px(10.5))
+                    .text_color(rgb(MUTED))
+                    .whitespace_normal()
+                    .child("已在设置中停用 MCP 外部连接。"),
+            );
+        }
         if let Some(error) = &state.error {
             body = body.child(
                 div()
@@ -508,7 +520,9 @@ impl HeronApp {
     }
 
     fn render_mcp_pairing(&self, cx: &mut Context<Self>) -> AnyElement {
-        let can_identify = !self.mcp_ui.busy && !self.mcp_ui.receipt.trim().is_empty();
+        let can_identify = !self.mcp_ui.busy
+            && !self.mcp_ui.receipt.trim().is_empty()
+            && self.mcp_connection_allowed();
         div()
             .flex()
             .flex_col()
@@ -551,7 +565,9 @@ impl HeronApp {
         let Some(peer) = &self.mcp_ui.checked else {
             return div().into_any_element();
         };
-        let can_connect = !self.mcp_ui.busy && !self.mcp_ui.name.trim().is_empty();
+        let can_connect = !self.mcp_ui.busy
+            && !self.mcp_ui.name.trim().is_empty()
+            && self.mcp_connection_allowed();
         let mut card = mcp_card("mcp-checked")
             .child(
                 div()
@@ -1375,6 +1391,13 @@ impl HeronApp {
 
     fn mcp_connect(&mut self, cx: &mut Context<Self>) {
         if self.mcp_ui.busy || self.mcp_ui.worker.is_some() {
+            return;
+        }
+        if !self.mcp_connection_allowed() {
+            self.mcp_ui.busy = false;
+            self.mcp_ui.status = None;
+            self.mcp_ui.error = Some("已在设置中停用 MCP 外部连接。".to_string());
+            cx.notify();
             return;
         }
         let Some(root) = self

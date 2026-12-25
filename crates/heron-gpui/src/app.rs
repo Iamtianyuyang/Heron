@@ -36,6 +36,7 @@ mod mcp;
 mod pdf;
 mod reading_pair;
 mod reading_progress;
+mod settings_page;
 mod sidebar;
 mod snapshots;
 mod widgets;
@@ -274,6 +275,7 @@ pub(super) enum CenterView {
     Snapshots,
     Experiments,
     Writing,
+    Settings,
 }
 
 #[derive(Clone, Debug)]
@@ -468,6 +470,13 @@ pub struct HeronApp {
     mcp_generation: u64,
     mcp_focus: FocusHandle,
     mcp_ui: McpUiState,
+    /// 应用级界面设置（data_dir/config.json 里的三个键），设置页读写的就是它。
+    ui_settings: heron_app::settings::UiSettings,
+    settings_damaged: bool,
+    settings_error: Option<String>,
+    settings_data_dir_error: Option<String>,
+    /// 当前窗口实际使用的标题栏样式（main.rs 建窗时告诉 app），用来判断「重启后生效」。
+    window_title_bar_style: heron_app::settings::TitleBarStyle,
     code_memory: Arc<CodeMemory>,
     window_close_confirming: bool,
     window_close_waiting: bool,
@@ -557,6 +566,19 @@ impl HeronApp {
             let index = event.visible_range.start;
             let _ = scroll_weak.update(cx, |app, cx| app.on_markdown_scroll(index, cx));
         });
+        let (ui_settings, settings_damaged, settings_error) =
+            match heron_app::settings::load_ui_settings(&data_dir) {
+                Ok(loaded) => (loaded.settings, loaded.damaged, None),
+                Err(error) => (
+                    heron_app::settings::UiSettings::default(),
+                    false,
+                    Some(format!("无法读取设置：{error}")),
+                ),
+            };
+        if let Some(reduce_motion) = ui_settings.reduce_motion {
+            // 显式偏好（含 false）优先于系统设置，保证「开关显示 = 实际行为 = 重启后行为」。
+            cx.set_reduce_motion(reduce_motion);
+        }
         let mut app = Self {
             data_dir,
             session: None,
@@ -644,6 +666,11 @@ impl HeronApp {
             mcp_generation: 0,
             mcp_focus: cx.focus_handle(),
             mcp_ui: McpUiState::default(),
+            ui_settings,
+            settings_damaged,
+            settings_error,
+            settings_data_dir_error: None,
+            window_title_bar_style: heron_app::settings::TitleBarStyle::System,
             code_memory,
             window_close_confirming: false,
             window_close_waiting: false,
@@ -3167,6 +3194,8 @@ impl HeronApp {
                     return Some(InputTarget::Editor);
                 }
             }
+            // 设置页只有开关与按钮，没有可输入的文本域。
+            CenterView::Settings => {}
         }
         None
     }
@@ -5029,6 +5058,13 @@ impl HeronApp {
                         "实验",
                         "btn-view-experiments",
                         CenterView::Experiments,
+                        self.center_view,
+                        cx,
+                    ))
+                    .child(view_tab_button(
+                        "设置",
+                        "btn-view-settings",
+                        CenterView::Settings,
                         self.center_view,
                         cx,
                     ))
@@ -8089,7 +8125,10 @@ impl Render for HeronApp {
         self.prepare_pair_motion(window, cx);
         self.prepare_pdf_selection(window, cx);
         self.prepare_paper_index();
-        let content: AnyElement = if self.session.is_some() {
+        let content: AnyElement = if self.center_view == CenterView::Settings {
+            // 设置页不依赖项目：没有 session 也能进。
+            self.render_settings(cx)
+        } else if self.session.is_some() {
             let mut main = div()
                 .relative()
                 .flex()

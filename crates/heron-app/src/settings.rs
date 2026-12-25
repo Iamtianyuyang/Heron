@@ -17,6 +17,7 @@ static NEXT_TEMP_FILE: AtomicU64 = AtomicU64::new(1);
 struct LoadedConfig {
     map: Map<String, Value>,
     corrupt_backup_error: Option<String>,
+    damaged: bool,
 }
 
 fn config_path(data_dir: &Path) -> PathBuf {
@@ -53,6 +54,7 @@ fn load_config(data_dir: &Path) -> Result<LoadedConfig, AppError> {
             return Ok(LoadedConfig {
                 map: Map::new(),
                 corrupt_backup_error: None,
+                damaged: false,
             });
         }
         Err(error) => {
@@ -66,12 +68,14 @@ fn load_config(data_dir: &Path) -> Result<LoadedConfig, AppError> {
         Ok(Value::Object(map)) => Ok(LoadedConfig {
             map,
             corrupt_backup_error: None,
+            damaged: false,
         }),
         Ok(_) | Err(_) => {
             let corrupt_backup_error = backup_corrupt_config(&path).err();
             Ok(LoadedConfig {
                 map: Map::new(),
                 corrupt_backup_error,
+                damaged: true,
             })
         }
     }
@@ -192,4 +196,229 @@ pub fn set_python_interpreter(data_dir: &Path, python: Option<&Path>) -> Result<
         }
     }
     persist_config(data_dir, &loaded.map)
+}
+
+// ---------------------------------------------------------------------------
+// 应用级界面设置（P5 设置页的最小集）
+//
+// 落点：继续用 data_dir 下的 config.json（应用级、未开项目也能读写、切项目不丢），
+// 只加三个键。不新造第二个配置文件，也不放进按项目隔离的 workspace yaml /
+// ReadingPreferences 偏好表（那里写读都需要项目会话，窗口创建时读不到）。
+// ---------------------------------------------------------------------------
+
+const KEY_REDUCE_MOTION: &str = "reduce_motion";
+const KEY_MCP_CONNECTION_ALLOWED: &str = "mcp_connection_allowed";
+const KEY_TITLE_BAR_STYLE: &str = "title_bar_style";
+
+/// 窗口标题栏样式。默认 Custom（不显示系统标题栏、由自绘窗口条负责拖/缩放/关闭）。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TitleBarStyle {
+    #[default]
+    Custom,
+    System,
+}
+
+impl TitleBarStyle {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            TitleBarStyle::Custom => "custom",
+            TitleBarStyle::System => "system",
+        }
+    }
+
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "custom" => Some(TitleBarStyle::Custom),
+            "system" => Some(TitleBarStyle::System),
+            _ => None,
+        }
+    }
+}
+
+/// 界面设置三件。读侧容错：字段缺失/类型不对都退回默认值，不 panic。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct UiSettings {
+    /// None = 用户从未手动改过，跟随系统「减少动效」设置。
+    /// Some(v) = 显式偏好，启动时必须 set_reduce_motion(v)（含 false）。
+    pub reduce_motion: Option<bool>,
+    /// MCP 外部连接总闸，默认允许。
+    pub mcp_connection_allowed: bool,
+    pub title_bar_style: TitleBarStyle,
+}
+
+impl Default for UiSettings {
+    fn default() -> Self {
+        Self {
+            reduce_motion: None,
+            mcp_connection_allowed: true,
+            title_bar_style: TitleBarStyle::Custom,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LoadedUiSettings {
+    pub settings: UiSettings,
+    /// config.json 存在但解析失败（已备份成 config.json.corrupt-*），本次按默认值显示。
+    pub damaged: bool,
+}
+
+pub fn load_ui_settings(data_dir: &Path) -> Result<LoadedUiSettings, AppError> {
+    let loaded = load_config(data_dir)?;
+    let mut settings = UiSettings::default();
+    if let Some(value) = loaded.map.get(KEY_REDUCE_MOTION).and_then(Value::as_bool) {
+        settings.reduce_motion = Some(value);
+    }
+    if let Some(value) = loaded
+        .map
+        .get(KEY_MCP_CONNECTION_ALLOWED)
+        .and_then(Value::as_bool)
+    {
+        settings.mcp_connection_allowed = value;
+    }
+    if let Some(style) = loaded
+        .map
+        .get(KEY_TITLE_BAR_STYLE)
+        .and_then(Value::as_str)
+        .and_then(TitleBarStyle::parse)
+    {
+        settings.title_bar_style = style;
+    }
+    Ok(LoadedUiSettings {
+        settings,
+        damaged: loaded.damaged,
+    })
+}
+
+/// 只写这三个键，config.json 里的其他内容（如 python 解释器路径）原样保留。
+pub fn save_ui_settings(data_dir: &Path, settings: &UiSettings) -> Result<(), AppError> {
+    let mut loaded = load_config(data_dir)?;
+    match settings.reduce_motion {
+        Some(value) => {
+            loaded
+                .map
+                .insert(KEY_REDUCE_MOTION.to_string(), Value::Bool(value));
+        }
+        None => {
+            loaded.map.remove(KEY_REDUCE_MOTION);
+        }
+    }
+    loaded.map.insert(
+        KEY_MCP_CONNECTION_ALLOWED.to_string(),
+        Value::Bool(settings.mcp_connection_allowed),
+    );
+    loaded.map.insert(
+        KEY_TITLE_BAR_STYLE.to_string(),
+        Value::String(settings.title_bar_style.as_str().to_string()),
+    );
+    persist_config(data_dir, &loaded.map)
+}
+
+#[cfg(test)]
+mod ui_settings_tests {
+    use super::*;
+    use tempfile::tempdir;
+
+    #[test]
+    fn defaults_when_file_missing() {
+        let dir = tempdir().unwrap();
+        let loaded = load_ui_settings(dir.path()).unwrap();
+        assert_eq!(loaded.settings, UiSettings::default());
+        assert!(!loaded.damaged);
+        assert_eq!(loaded.settings.reduce_motion, None);
+        assert!(loaded.settings.mcp_connection_allowed);
+        assert_eq!(loaded.settings.title_bar_style, TitleBarStyle::Custom);
+    }
+
+    #[test]
+    fn empty_object_reads_as_defaults() {
+        let dir = tempdir().unwrap();
+        std::fs::write(dir.path().join("config.json"), "{}").unwrap();
+        let loaded = load_ui_settings(dir.path()).unwrap();
+        assert_eq!(loaded.settings, UiSettings::default());
+        assert!(!loaded.damaged);
+    }
+
+    #[test]
+    fn roundtrip_keeps_other_keys() {
+        let dir = tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("config.json"),
+            r#"{"python":"/usr/bin/python3"}"#,
+        )
+        .unwrap();
+        let settings = UiSettings {
+            reduce_motion: Some(true),
+            mcp_connection_allowed: false,
+            title_bar_style: TitleBarStyle::System,
+        };
+        save_ui_settings(dir.path(), &settings).unwrap();
+        let loaded = load_ui_settings(dir.path()).unwrap();
+        assert_eq!(loaded.settings, settings);
+        let raw: Value =
+            serde_json::from_str(&std::fs::read_to_string(dir.path().join("config.json")).unwrap())
+                .unwrap();
+        assert_eq!(
+            raw.get("python").and_then(Value::as_str),
+            Some("/usr/bin/python3")
+        );
+        assert_eq!(
+            raw.get("reduce_motion").and_then(Value::as_bool),
+            Some(true)
+        );
+        assert_eq!(
+            raw.get("title_bar_style").and_then(Value::as_str),
+            Some("system")
+        );
+    }
+
+    #[test]
+    fn corrupt_file_falls_back_to_defaults_without_panic() {
+        let dir = tempdir().unwrap();
+        std::fs::write(dir.path().join("config.json"), "{ not json").unwrap();
+        let loaded = load_ui_settings(dir.path()).unwrap();
+        assert_eq!(loaded.settings, UiSettings::default());
+        assert!(loaded.damaged);
+        // 随后的保存直接覆盖坏文件，读取恢复正常。
+        save_ui_settings(dir.path(), &UiSettings::default()).unwrap();
+        let reloaded = load_ui_settings(dir.path()).unwrap();
+        assert!(!reloaded.damaged);
+        assert_eq!(reloaded.settings, UiSettings::default());
+    }
+
+    #[test]
+    fn wrong_field_types_fall_back_per_field() {
+        let dir = tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("config.json"),
+            r#"{"reduce_motion":"yes","mcp_connection_allowed":3,"title_bar_style":7}"#,
+        )
+        .unwrap();
+        let loaded = load_ui_settings(dir.path()).unwrap();
+        assert_eq!(loaded.settings.reduce_motion, None);
+        assert!(loaded.settings.mcp_connection_allowed);
+        assert_eq!(loaded.settings.title_bar_style, TitleBarStyle::Custom);
+    }
+
+    #[test]
+    fn save_fails_when_data_dir_unusable() {
+        let dir = tempdir().unwrap();
+        let blocker = dir.path().join("blocked");
+        std::fs::write(&blocker, "not a directory").unwrap();
+        let settings = UiSettings {
+            reduce_motion: Some(true),
+            ..UiSettings::default()
+        };
+        assert!(save_ui_settings(&blocker, &settings).is_err());
+    }
+
+    #[test]
+    fn title_bar_style_parses_only_known_values() {
+        assert_eq!(
+            TitleBarStyle::parse(" System "),
+            Some(TitleBarStyle::System)
+        );
+        assert_eq!(TitleBarStyle::parse("CUSTOM"), Some(TitleBarStyle::Custom));
+        assert_eq!(TitleBarStyle::parse("native"), None);
+    }
 }
