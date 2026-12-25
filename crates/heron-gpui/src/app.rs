@@ -4669,11 +4669,7 @@ impl HeronApp {
             Some(Ok(history)) => {
                 let revision = history.state.registry_revision;
                 self.sync_history_positions(&history);
-                self.warnings = self
-                    .session
-                    .as_ref()
-                    .map(|session| session.warnings().to_vec())
-                    .unwrap_or_default();
+                self.sync_session_warnings();
                 self.skipped_records = self
                     .session
                     .as_ref()
@@ -4781,7 +4777,9 @@ impl HeronApp {
         match result {
             Some(Ok(result)) => {
                 self.sync_canvas_positions();
-                self.warnings = result.warnings.clone();
+                // `session.import_yaml` 已经把导入警告和读侧修数警告合到一起，
+                // 这里只取 `result.warnings` 会把 color=9 那类读侧警告丢掉。
+                self.sync_session_warnings();
                 self.skipped_records = result.skipped_records;
                 self.status = Status {
                     tone: if result.skipped_records > 0 {
@@ -4835,6 +4833,16 @@ impl HeronApp {
         cx.notify();
     }
 
+    /// 把 session 侧的警告重新拉进视图。任何重建/重载 registry 的路径都要过这一步，
+    /// 否则状态栏徽标会停留在上一次的列表上（导入、重新载入以前就会丢）。
+    fn sync_session_warnings(&mut self) {
+        self.warnings = self
+            .session
+            .as_ref()
+            .map(|session| session.warnings().to_vec())
+            .unwrap_or_default();
+    }
+
     fn reload_action(&mut self, cx: &mut Context<Self>) {
         if self.guard_paper_queue(cx) || self.guard_preference_write(cx) {
             return;
@@ -4860,6 +4868,7 @@ impl HeronApp {
         match result {
             Some(Ok(())) => {
                 self.sync_canvas_positions();
+                self.sync_session_warnings();
                 self.experiment_generation = self.experiment_generation.wrapping_add(1);
                 self.experiment_ui = ExperimentUiState::default();
                 self.refresh_experiment_config(cx);
@@ -5066,6 +5075,7 @@ impl HeronApp {
                         self.center_view,
                         cx,
                     ))
+                    .child(toolbar_button("MCP", "btn-mcp", Self::toggle_mcp_dock, cx))
                     .child(view_tab_button(
                         "设置",
                         "btn-view-settings",
@@ -5073,7 +5083,6 @@ impl HeronApp {
                         self.center_view,
                         cx,
                     ))
-                    .child(toolbar_button("MCP", "btn-mcp", Self::toggle_mcp_dock, cx))
                     .child(toolbar_button(
                         "打开",
                         "btn-quick-open",
@@ -7034,17 +7043,33 @@ impl HeronApp {
                     .text_color(rgb(self.status.tone.color()))
                     .child(self.status.message.clone()),
             )
-            .child(self.source_recovery_status(cx).unwrap_or_else(|| {
+            // 右侧摘要与本地草稿状态各占一个子元素：以前草稿状态一出现就把
+            // 整块摘要（含「警告 N」徽标）顶掉，同一份库有时看不到警告。
+            .child(
                 div()
+                    .debug_selector(|| "status-summary".to_string())
                     .flex_none()
+                    .flex()
+                    .items_center()
                     .text_size(px(design::tokens::CAPTION))
                     .font_features(self.numerals.features())
                     .text_color(rgb(design::tokens::MUTED))
                     .child(format!(
-                        "SQLite · rev {revision} · {regions} 区域 · {links} 关联{warning_badge}"
+                        "SQLite · rev {revision} · {regions} 区域 · {links} 关联"
                     ))
-                    .into_any_element()
-            }))
+                    .when(!warning_badge.is_empty(), |row| {
+                        row.child(
+                            div()
+                                .debug_selector(|| "status-warning".to_string())
+                                .text_color(rgb(WARN))
+                                .child(warning_badge.clone()),
+                        )
+                    }),
+            )
+            .child(
+                self.source_recovery_status(cx)
+                    .unwrap_or_else(|| div().into_any_element()),
+            )
             .into_any_element()
     }
 

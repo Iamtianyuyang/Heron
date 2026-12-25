@@ -8520,6 +8520,47 @@ fn status_warning_badge_shows_read_side_warnings_without_skips() {
     assert_eq!(super::status_warning_badge(1, 2), " · 警告 1（跳过 2 条）");
 }
 
+#[gpui::test]
+fn warning_badge_stays_visible_while_a_source_draft_is_waiting(cx: &mut TestAppContext) {
+    let fixture = setup_project();
+    // 库里留一份本地草稿：重开时状态栏右侧会被「待恢复 N」占住。
+    {
+        let mut session = open_project(&fixture.project, &fixture.data).unwrap();
+        let editor = EditorDocument::open_project(&session, "src/train.py").unwrap();
+        session
+            .prepare_source_draft("src/train.py")
+            .unwrap()
+            .run(Some(heron_app::SourceDraft {
+                base_hash: editor.file_hash().to_string(),
+                encoding: editor.encoding().name().into(),
+                text: "local edit\n".into(),
+            }))
+            .unwrap();
+        session.close().unwrap();
+    }
+    let project = fixture.project.clone();
+    let data = fixture.data.clone();
+    let (app, view) = cx.add_window_view(move |_, cx| HeronApp::new(Some(project), data, cx));
+    view.simulate_resize(size(px(1280.), px(800.)));
+    view.run_until_parked();
+    app.update_in(view, |app, _, cx| {
+        app.warnings
+            .push("框间关联 `flk` 的颜色档超出 0-7，已回退为默认色。".into());
+        cx.notify();
+    });
+    view.run_until_parked();
+    // 草稿状态确实占住了右侧……
+    assert!(
+        view.debug_bounds("source-draft-available").is_some(),
+        "待恢复草稿提示没渲染，这条测试就没有覆盖到覆盖场景"
+    );
+    // ……警告徽标仍然存在（以前它和摘要一起被顶掉）。
+    let badge = view
+        .debug_bounds("status-warning")
+        .expect("草稿提示出现时警告徽标仍然要渲染");
+    assert!(badge.size.width > px(0.), "警告徽标宽度为 0");
+}
+
 fn select_source_line(
     cx: &mut VisualTestContext,
     app: &Entity<HeronApp>,

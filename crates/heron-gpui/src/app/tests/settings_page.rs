@@ -368,3 +368,20 @@ fn standalone_pdf_bar_also_draws_the_window_controls(cx: &mut TestAppContext) {
     view.run_until_parked();
     assert!(view.debug_bounds("window-controls").is_none());
 }
+
+#[gpui::test]
+fn settings_tab_is_the_last_nav_item_right_of_mcp(cx: &mut TestAppContext) {
+    let (_temp, _data, _app, view) = open_without_project(cx);
+    // 规格（design/settings-page.md §1.2 / §10.1-7）：「设置」是外壳导航第 8 项，
+    // x 必须大于 btn-mcp。以前它排在 MCP 左边，判据不成立。
+    let settings = view
+        .debug_bounds("btn-view-settings")
+        .expect("btn-view-settings");
+    let mcp = view.debug_bounds("btn-mcp").expect("btn-mcp");
+    assert!(
+        settings.origin.x > mcp.origin.x,
+        "设置应在 MCP 右侧：settings.x={} mcp.x={}",
+        f32::from(settings.origin.x),
+        f32::from(mcp.origin.x)
+    );
+}

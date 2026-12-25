@@ -65,8 +65,9 @@ impl HeronApp {
                 .child(button("编辑原文", "btn-edit", Self::start_editing_action, cx).w(px(68.)));
         }
         if self.custom_title_bar() {
-            // 论文簇之后留一条可拖动区（HTCAPTION），不挤动居中的路由 chip。
-            bar = bar.child(super::super::chrome::drag_strip("window-drag"));
+            // 弹性拖动区（HTCAPTION）：与居中路由 chip 平分富余空间，
+            // 顶栏剩下的空白都能拖窗，而不是只有一条 28px 的缝。
+            bar = bar.child(super::super::chrome::drag_region("window-drag"));
         }
         bar = bar
             .child(self.pair_hint(pair, cx))

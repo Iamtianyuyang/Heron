@@ -160,7 +160,7 @@ impl HeronApp {
                     ),
             )
             .when(self.custom_title_bar(), |row| {
-                row.child(crate::app::chrome::drag_strip("window-drag"))
+                row.child(crate::app::chrome::drag_region("window-drag"))
             })
             .child(
                 div()
