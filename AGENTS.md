@@ -1,54 +1,96 @@
 # Notes for coding agents
 
+This repository holds code, its own architecture and its verification rules.
+Product workflow is not duplicated here.
+
 ## Governance boundary
 
 Product direction, roadmap, quality gates and functional areas are owned by the
-outer workspace (`../ORIGIN.md`, `../ROADMAP.md`, `../QUALITY.md`,
-`../areas/MAP.md`). This repository no longer carries product-level rules; the
-sections below keep only what a change inside this repository must know.
+outer workspace: `../ORIGIN.md`, `../ROADMAP.md`, `../QUALITY.md`,
+`../areas/MAP.md`. Acceptance is ranked by the 验收顺序 section of
+`../QUALITY.md`. Migration records are under `../discovery/`.
 
-`maintainer/ROADMAP.md` is a historical planning record. The current plan lives
-in the outer workspace. See `../discovery/002-框架迁移/README.md` for the
-migration record and the retirement list.
+## Environment
 
-## Migration target
+- Windows and Linux desktop. Windows is the primary verification platform;
+  Linux is covered by CI and [the Linux CI note](docs/linux-ci.md).
+- Rust 1.100.1, pinned by `rust-toolchain.toml` with `rustfmt` and `clippy`.
+- No Node, TypeScript, Vite, Tauri or WebView toolchain: no root
+  `package.json`, no frontend install or build step. `node` only runs
+  `maintainer/scripts/`.
+- Go 1.26+ (the `services/heron-network` module directive; the local toolchain
+  is 1.27.4) builds the network sidecar; Python 3.9+ through `uv` runs the
+  experiment runner and `examples/`. Both are independent subprojects and
+  nothing else depends on them.
+- Linux also needs a CJK font (for example `fonts-noto-cjk`).
+- `HERON_DATA_DIR` relocates application data; use it to keep a development or
+  test run away from real user data.
 
-Start with the [reading desk priority](docs/PRODUCT.md#reading-desk-priority) for product requirements and acceptance order, and use the migration checklist for evidence of coverage.
+## Real commands
 
-Heron is migrating its desktop client to **Rust + GPUI + SQLite**. The canonical target architecture, ownership, migration order, and acceptance gates are in [the migration reference](docs/migration/rust-gpui-sqlite.md). New desktop UI, application services, and workspace persistence use Rust, GPUI, and SQLite through `rusqlite`; do not add Vue, TypeScript, Vite, Tauri, or WebView UI features to the target desktop app.
+Only commands that exist here are listed. Do not add a command you have not run.
 
-The legacy migration baseline has been removed. The Vue 3 + TypeScript frontend, the Tauri 2 shell, the root Node package and the Node MCP server no longer exist in this repository; the desktop client is Rust + GPUI only. Do not reintroduce a web frontend, a WebView shell, a Node build step or a TypeScript protocol implementation.
+- `cargo run -p heron-gpui` — start the desktop app.
+- `cargo build --release -p heron-gpui` — build the release binary.
+- `cargo test` — Rust tests; CI and `verify.mjs` run `cargo test --workspace`.
+- `cargo clippy --workspace --all-targets` and `cargo fmt --check` — lint and
+  format.
+- `node maintainer/scripts/verify.mjs` — maintainer gate: mirrors CI plus local
+  checks, and runs the full Rust suite.
+- `go test ./...` in `services/heron-network` — last run: 31 passed, exit 0.
+- `uv run --python 3.13 --with numpy --with matplotlib python -m unittest
+  discover -s code/tests -v` in `examples/ddpm-2d` — last run: 5 tests, OK.
 
-Before changing UI, follow [the visual standard](docs/visual-system.md). Reuse shared metrics, run the visual contract and inspect the desktop in true fullscreen on the primary display first, then at the listed larger and windowed sizes. The [local MCP server](docs/mcp.md) also exposes this document at `heron://design/standards`.
+The cargo rows and `verify.mjs` were not run while this file was rewritten.
+Real-window verification is not a CI job: run the desktop against an isolated
+`HERON_DATA_DIR` under `tmp/dev/`, walk the scenario in the actual GPUI window,
+and keep the screenshots and logs as evidence.
 
-## Adding a feature
+## Technical structure
 
-Start with the [feature guide](docs/feature-guide.md). Identify the user action, the code that owns its state and the test that will prove it works. Follow the linked example for the layers you need. For visible changes use [Design](docs/DESIGN.md).
+- Entry: `crates/heron-gpui` — native shell, reading desk, all interaction.
+- `crates/`: `heron-gpui`, `heron-app` (project session, file I/O, services),
+  `heron-pdf` (parsing, raster, text location), `heron-domain` (manifests,
+  parameters, link registration), `heron-index` (Python and C/C++/CUDA symbols),
+  `heron-editor`, `heron-markdown`, `heron-exec` (runner, timeout, validation),
+  `heron-process` (containment), `heron-store` (SQLite, project Git state),
+  `heron-mcp` (local MCP server), `heron-network` (Go sidecar client).
+- Also `services/heron-network/` (Go sidecar), `plugins/` (nothing bundled),
+  `examples/` (research examples, not plugins), `tests/` (real-window E2E and
+  migration performance harnesses), `maintainer/` (tooling and records).
+- Storage: `rusqlite` through `heron-store`. `WORKSPACE_SCHEMA_VERSION` in
+  `crates/heron-store/src/workspace.rs` is **15**; a schema change needs a
+  migration and proof that an existing project still opens.
+- Must hold: the desktop client is Rust + GPUI + SQLite only. No Vue,
+  TypeScript, Vite, Tauri, WebView shell, Node build step or TypeScript
+  protocol. No third-party API relay or proxy services.
 
-## Code standards
+## Changing the app
 
-Write and review project-owned code against [code standards](docs/code-standards.md), including [project layout and code placement](docs/code-standards.md#project-layout-and-code-placement), the untrusted-input, VCS metadata, UTF-8 tail, and UI interaction rules. Add future code standards there.
+- Read [the migration reference](docs/migration/rust-gpui-sqlite.md) for the
+  target architecture and acceptance gates, [the feature guide](docs/feature-guide.md)
+  for the layers a change touches, and [LESSONS.md](LESSONS.md) before changing
+  code.
+- UI: follow [the visual standard](docs/visual-system.md) — shared metrics, the
+  visual contract, then true fullscreen on the primary display first and the
+  listed larger and windowed sizes after. The [local MCP server](docs/mcp.md)
+  exposes it at `heron://design/standards`. For visible changes read
+  [Design](docs/DESIGN.md) and confirm each one in a running desktop instance.
+- Code: [code standards](docs/code-standards.md), including
+  [project layout and code placement](docs/code-standards.md#project-layout-and-code-placement)
+  and its untrusted-input, VCS metadata, UTF-8 tail and UI interaction rules.
+- Subsystems: read [the subsystem references](docs/subsystems/README.md) and
+  [architecture](docs/architecture.md), and verify the linked source. A page that
+  still names Tauri, Vue or WebView describes the removed legacy baseline; the
+  Rust + GPUI implementation is the only source of truth.
+- Broken behavior: [the bug-fix workflow](docs/bug-fix.md), starting from the
+  affected subsystem reference with a regression test that fails without the fix.
+- Plugins: [the plugin protocol](docs/plugin-spec.md). Plugins add external
+  technologies; the examples under `examples/` are not plugins.
+- Documentation: write project docs in English and update them when behavior or
+  architecture changes.
 
-## Local test window
+## Delivery report
 
-Keep a running desktop instance while changing the app and confirm every visible change in that window before reporting. Run the GPUI desktop binary against an isolated `HERON_DATA_DIR` under `tmp/dev/` and keep its screenshots/logs as interim evidence; see `tmp/dev/README.md` when present.
-
-## Lessons
-
-Before changing code, read [LESSONS.md](LESSONS.md): corrections that changed how this project works.
-
-## Subsystems
-
-Before changing a backend subsystem, read its [design reference](docs/subsystems/README.md) and verify the linked source. A subsystem page that still names Tauri, Vue or WebView is describing the removed legacy baseline; the Rust + GPUI implementation is the only source of truth. Update the relevant reference when behavior or contracts change.
-
-## Bug fixes
-
-Follow the [bug-fix workflow](docs/bug-fix.md) for broken behavior. Start from the affected subsystem reference and add a regression test that fails without the fix.
-
-## Architecture and plugins
-
-Before changing a subsystem, read [architecture](docs/architecture.md) and verify the relevant source. For plugin work, also read the [plugin protocol](docs/plugin-spec.md). Plugins add external technologies; research examples under `examples/` are not plugins.
-
-## Documentation
-
-Write project documentation in English. Update the relevant documentation when behavior or architecture changes.
+Report what changed, the commands actually run, their real output, the precise
+commit and every unverified item. Never claim a behavior that was not executed.

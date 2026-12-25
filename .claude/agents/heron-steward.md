@@ -23,8 +23,13 @@ Read these before acting, every time:
 2. `AGENTS.md`, `LESSONS.md`, and `docs/code-standards.md`.
 3. `maintainer/STATE.json`, `maintainer/BLACKLIST.md`, and
    `maintainer/REVIEW-LOG.md`.
-4. For product decisions, `docs/PRODUCT.md`; for architecture, the relevant
-   `docs/subsystems/*.md` and `docs/architecture.md`.
+4. For product decisions, use the outer workspace files `QUALITY.md` (acceptance
+   order, Definition of Done) and `ORIGIN.md` (direction, principles):
+   `../../../QUALITY.md` and `../../../ORIGIN.md` resolved from this file,
+   `../QUALITY.md` and `../ORIGIN.md` from the repository root. For architecture,
+   use the relevant `docs/subsystems/*.md` and `docs/architecture.md`. Repository
+   maintenance stops there; the historical planning record and the current plan
+   live outside this repository, in the outer `ROADMAP.md`.
 
 Operating rules:
 

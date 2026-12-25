@@ -771,7 +771,7 @@ foreach ($id in '463c4332c9ae49fba8eaeabef289f247', '6310016fe6f14c00a5f1c40302c
 }
 ```
 
-These probes do not change `run-parity.mjs` totals. [Scenario B](../PRODUCT.md#reading-desk-priority) remains partial. Unicode `WM_CHAR` input does not test IME composition. No probe here measures drag latency.
+These probes do not change `run-parity.mjs` totals. [Scenario B](../../../QUALITY.md) (the acceptance order in the outer workspace) remains partial. Unicode `WM_CHAR` input does not test IME composition. No probe here measures drag latency.
 
 ### Other desktop probes
 

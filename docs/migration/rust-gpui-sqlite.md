@@ -1,6 +1,6 @@
 # Rust + GPUI + SQLite migration
 
-Status: implementation in progress on `migration/rust-gpui`. Follow the [reading desk priority](../PRODUCT.md#reading-desk-priority) for product scope and acceptance. The phases below describe technical dependencies, not permission to replace the two-pane desk with separate feature screens.
+Status: implementation in progress on `migration/rust-gpui`. Follow the [acceptance order](../../../QUALITY.md) in the outer workspace for product scope and acceptance. The phases below describe technical dependencies, not permission to replace the two-pane desk with separate feature screens.
 
 This is the canonical migration reference for the desktop client. The Tauri 2 + Vue 3 baseline was deleted on 2026-12-25; this document now records the migration order and the acceptance gates that still apply. Any legacy-frontend or Tauri-shell path elsewhere in the docs describes that removed baseline.
 
@@ -128,7 +128,7 @@ The migration is in progress on `migration/rust-gpui`; the legacy Tauri/Vue base
 ## Open decisions
 
 - **Pending:** Re-evaluate GPUI `0.3.0` before cutover, validate the editor and widgets in the desktop app, and select a full math renderer. Rust, GPUI, and SQLite are settled.
-- **First technical comparison:** Run the 2026-12-16 desktop (`2804177`) and native build against identical FlashAttention copies. Box the upper `P = softmax(S)` on page 4 and connect it in place to `SelfAttention`'s explicit [`torch.softmax`](../../examples/flash-attention/code/flash_attn/modules/mha.py#L276), not the `FlashSelfAttention.forward` entry at line 83. Check alignment through scrolling, wrapping and divider resizing. Annotate, undo, redo and verify recovery after restart. Measure dragging and connecting directly; wheel timings cannot substitute. This comparison does not replace [DDPM scenario B](../PRODUCT.md#reading-desk-priority).
+- **First technical comparison:** Run the 2026-12-16 desktop (`2804177`) and native build against identical FlashAttention copies. Box the upper `P = softmax(S)` on page 4 and connect it in place to `SelfAttention`'s explicit [`torch.softmax`](../../examples/flash-attention/code/flash_attn/modules/mha.py#L276), not the `FlashSelfAttention.forward` entry at line 83. Check alignment through scrolling, wrapping and divider resizing. Annotate, undo, redo and verify recovery after restart. Measure dragging and connecting directly; wheel timings cannot substitute. This comparison does not replace DDPM scenario B in [the acceptance order](../../../QUALITY.md).
 - **Resolved:** the desktop binary/package is `crates/heron-gpui` (`heron-gpui`). The legacy `heron-desktop` package was removed with the Tauri shell.
 - **Resolved for the migration branch:** structured workspace data lives in `heron.db` under the application data directory (`HERON_DATA_DIR` in isolation), with SQLite as the hot store and guarded `theory/links.yaml` import/export; YAML comment preservation beyond canonical snapshots remains a compatibility consideration.
 - **Resolved for the migration branch:** the target MCP transport is native Rust `heron-mcp` over stdio, sharing SQLite/application boundaries; the Node wrapper and Tauri pairing relay remain the legacy baseline until their native parity tools are complete.

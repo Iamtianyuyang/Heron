@@ -1,6 +1,6 @@
 # Research desk
 
-This guide describes the legacy desktop and the product interview decisions. See [current priorities](PRODUCT.md#reading-desk-priority) and [native coverage](migration/parity.md) before using it to plan GPUI work.
+This guide describes the legacy desktop and the product interview decisions. See [the acceptance order](../../QUALITY.md) and [native coverage](migration/parity.md) before using it to plan GPUI work.
 
 Use the library from the start screen to import, annotate or compare local papers before opening a project. Choose **开始复现** to select the target. In a project the same entry adds to the current project. **研究** opens history, associations, goals, writing and draft review. Escape closes the sheet and leaves both main panes mounted.
 

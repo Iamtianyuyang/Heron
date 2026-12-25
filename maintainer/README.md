@@ -2,7 +2,8 @@
 
 > **Status (2026-12-25):** this directory is tracked by git again and kept as
 > tooling. Product direction and the current plan live in the outer workspace
-> (`../../ROADMAP.md`, `../../QUALITY.md`); `ROADMAP.md` here is historical. The
+> (`../../ORIGIN.md`, `../../ROADMAP.md`, `../../QUALITY.md`); the historical
+> planning record was removed from this repository with the planning agent. The
 > "Current snapshot (2026-12-03)" section at the bottom is stale.
 
 This directory turns the repository into a continuously maintained project. It
@@ -16,9 +17,10 @@ implements the operating rules the owner set for Magpie, adapted to Heron:
 - Audit for code rot and malicious code on a rotation, record lessons, and keep
   a contributor blacklist.
 
-The canonical rules are in [PLAYBOOK.md](PLAYBOOK.md). The Steward and Planner
-agent definitions live in `.claude/agents/`; the loop commands live in
-`.claude/commands/`.
+The canonical rules are in [PLAYBOOK.md](PLAYBOOK.md). The Steward agent
+definition lives in `.claude/agents/`; the loop commands live in
+`.claude/commands/`. Roadmapping is not part of this directory any more: the
+current plan and quality gates are in the outer workspace.
 
 ## Quick start
 
@@ -38,7 +40,6 @@ Start the recurring automation in a long-lived Claude Code session:
 ```text
 /loop 20m /heron-maintain all
 /loop 6h  /heron-maintain cleanup
-/loop 24h /heron-plan
 ```
 
 A sweep with no issues, PRs, or messages reports "no change" and stops. The
@@ -103,8 +104,7 @@ The token is never committed; `.env` and `.env.*` are gitignored.
 | Path | Purpose |
 | --- | --- |
 | `PLAYBOOK.md` | Canonical operating protocol |
-| `ROADMAP.md` | Long-term direction and milestone exit criteria |
-| `STATE.json` | Last scans, release state, cleanup/planning cursor |
+| `STATE.json` | Last scans, release state, cleanup cursor |
 | `BLACKLIST.md` | Watchlist and blacklist with evidence |
 | `REVIEW-LOG.md` | Verified PR revisions and verdicts |
 | `templates/` | Chinese public reply templates |
