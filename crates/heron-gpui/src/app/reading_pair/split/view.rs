@@ -25,8 +25,7 @@ impl HeronApp {
             return div().into_any_element();
         };
         let previous = pair.split.inspector;
-        let geometry =
-            Geometry::workspace(window.viewport_size(), dock, pair, sidebar, dragging);
+        let geometry = Geometry::workspace(window.viewport_size(), dock, pair, sidebar, dragging);
         let lost_sidebar = !pair.sidebar_visible()
             && (self.outline_focus.is_focused(window) || self.sidebar.handle_focused(window));
         let lost_inspector = previous != Inspector::Hidden

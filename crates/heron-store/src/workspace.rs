@@ -4,10 +4,9 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
 use heron_domain::links::{
-    association_identity, CodeAnchor, CodeBlock, Evidence, FrameLink, FrameOwner, Link,
-    LinksFile, PageArea, QuoteAnchor, Region, RegionKind, Review, Role, Source,
-    TheoryAnchor, TheoryRange, CUSTOM_PORTS_SCHEMA, DRAWING_SCHEMA, FRAME_LINKS_SCHEMA, LINKS_PATH,
-    LINKS_SCHEMA,
+    association_identity, CodeAnchor, CodeBlock, Evidence, FrameLink, FrameOwner, Link, LinksFile,
+    PageArea, QuoteAnchor, Region, RegionKind, Review, Role, Source, TheoryAnchor, TheoryRange,
+    CUSTOM_PORTS_SCHEMA, DRAWING_SCHEMA, FRAME_LINKS_SCHEMA, LINKS_PATH, LINKS_SCHEMA,
 };
 use heron_domain::paths::is_safe_relative;
 use heron_domain::{links_yaml, parse_links, parse_links_lenient};
@@ -1150,9 +1149,8 @@ impl Database {
         let evidence = statement
             .query_map(params![project_key], evidence_from_row)?
             .collect::<Result<Vec<_>, _>>()?;
-        let mut statement = connection.prepare(
-            "SELECT * FROM workspace_frame_links WHERE project_key = ?1 ORDER BY id",
-        )?;
+        let mut statement = connection
+            .prepare("SELECT * FROM workspace_frame_links WHERE project_key = ?1 ORDER BY id")?;
         let frame_links = statement
             .query_map(params![project_key], frame_link_from_row)?
             .collect::<Result<Vec<_>, _>>()?;
@@ -1480,7 +1478,12 @@ impl Database {
                 rows
             };
             for frame_link in frame_links {
-                delete_entity(connection, project_key, EntityKind::FrameLink, &frame_link.id)?;
+                delete_entity(
+                    connection,
+                    project_key,
+                    EntityKind::FrameLink,
+                    &frame_link.id,
+                )?;
                 rows.push(ChangeRow {
                     kind: EntityKind::FrameLink,
                     id: frame_link.id.clone(),
@@ -3136,7 +3139,10 @@ fn validate_frame_link(
                 continue;
             };
             let owned = ports.frame_ports.iter().any(|set| {
-                set.owner == FrameOwner::Region { id: region_id.clone() }
+                set.owner
+                    == FrameOwner::Region {
+                        id: region_id.clone(),
+                    }
                     && set.ports.iter().any(|port| &port.id == port_id)
             });
             if !owned {
@@ -3702,9 +3708,11 @@ mod tests {
             .unwrap();
         assert_eq!(agent_tables, 0);
         let preserved: String = connection
-            .query_row("SELECT value FROM preserved_records WHERE id = 'keep'", [], |row| {
-                row.get(0)
-            })
+            .query_row(
+                "SELECT value FROM preserved_records WHERE id = 'keep'",
+                [],
+                |row| row.get(0),
+            )
             .unwrap();
         assert_eq!(preserved, "row");
         let workspace_tables: i64 = connection

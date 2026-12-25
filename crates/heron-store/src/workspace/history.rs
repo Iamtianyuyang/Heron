@@ -191,9 +191,11 @@ impl StoredRow<'_> {
             EntityKind::Evidence => {
                 self.record(&mut changes.evidence, |item| &item.id, upsert_evidence_row)
             }
-            EntityKind::FrameLink => {
-                self.record(&mut changes.frame_links, |item| &item.id, upsert_frame_link_row)
-            }
+            EntityKind::FrameLink => self.record(
+                &mut changes.frame_links,
+                |item| &item.id,
+                upsert_frame_link_row,
+            ),
             EntityKind::Sticky => {
                 self.record(&mut changes.stickies, |item| &item.id, stickies::upsert_row)
             }

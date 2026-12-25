@@ -1849,12 +1849,7 @@ impl HeronApp {
         self.focus_mcp_field(fields[next], window, cx);
     }
 
-    fn focus_mcp_field(
-        &mut self,
-        field: McpField,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    fn focus_mcp_field(&mut self, field: McpField, window: &mut Window, cx: &mut Context<Self>) {
         if self.mcp_ui.field.active != Some(field) {
             let length = self.mcp_field_text(field).map_or(0, |text| text.len());
             self.mcp_ui.field.cursor = length;

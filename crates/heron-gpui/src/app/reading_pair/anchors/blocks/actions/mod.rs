@@ -507,17 +507,14 @@ impl HeronApp {
             (true, true) => layout.visible.center().x <= self.editor_scroll.bounds().center().x,
             (false, false) => position.x < self.editor_scroll.bounds().left(),
         };
-        let frame_link = self
-            .session
-            .as_ref()
-            .is_some_and(|session| {
-                session
-                    .registry()
-                    .file
-                    .frame_links
-                    .iter()
-                    .any(|link| link.id == id)
-            });
+        let frame_link = self.session.as_ref().is_some_and(|session| {
+            session
+                .registry()
+                .file
+                .frame_links
+                .iter()
+                .any(|link| link.id == id)
+        });
         if frame_link {
             if self.selected_frame_link.as_deref() != Some(id)
                 && !self.select_frame_link_in_memory(id, cx)
@@ -576,7 +573,10 @@ impl HeronApp {
         };
         let width = area.size.width * 0.48;
         let height = area.size.height * 0.42;
-        let start = point(area.left() + (area.size.width - width) * 0.5, area.top() + (area.size.height - height) * 0.5);
+        let start = point(
+            area.left() + (area.size.width - width) * 0.5,
+            area.top() + (area.size.height - height) * 0.5,
+        );
         let end = point(start.x + width, start.y + height);
         let start = layout.normalized(start);
         let end = layout.normalized(end);

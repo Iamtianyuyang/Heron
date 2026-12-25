@@ -15,10 +15,7 @@ pub(super) enum CloseAction {
     BlockedCleanup,
 }
 
-pub(super) fn classify_close(
-    experiments_blocked: bool,
-    experiments_active: bool,
-) -> CloseAction {
+pub(super) fn classify_close(experiments_blocked: bool, experiments_active: bool) -> CloseAction {
     if !experiments_blocked {
         return CloseAction::Allow;
     }

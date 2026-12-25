@@ -303,12 +303,7 @@ impl Scene<'_> {
                         break;
                     }
                     for exit_x in [to.x - px(24.), to.x - px(56.), to.x - px(112.), to.x] {
-                        let points = vec![
-                            from,
-                            point(from.x, row),
-                            point(exit_x, row),
-                            to,
-                        ];
+                        let points = vec![from, point(from.x, row), point(exit_x, row), to];
                         if points
                             .windows(2)
                             .all(|pair| self.segment_clear(pair[0], pair[1]))

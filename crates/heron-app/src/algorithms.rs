@@ -2372,9 +2372,7 @@ mod tests {
     use std::cell::RefCell;
     use std::rc::Rc;
 
-    const CONTRACT_FIXTURE: &str = include_str!(
-        "../../../fixtures/reference-contract.json"
-    );
+    const CONTRACT_FIXTURE: &str = include_str!("../../../fixtures/reference-contract.json");
 
     struct TestReader {
         files: HashSet<String>,

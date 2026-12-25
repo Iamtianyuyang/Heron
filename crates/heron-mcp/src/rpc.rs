@@ -1872,8 +1872,12 @@ fn visible_file(file: &LinksFile) -> LinksFile {
         .frame_links
         .iter()
         .filter(|frame_link| {
-            regions.iter().any(|region| region.id == frame_link.from_region_id)
-                && regions.iter().any(|region| region.id == frame_link.to_region_id)
+            regions
+                .iter()
+                .any(|region| region.id == frame_link.from_region_id)
+                && regions
+                    .iter()
+                    .any(|region| region.id == frame_link.to_region_id)
         })
         .cloned()
         .collect();

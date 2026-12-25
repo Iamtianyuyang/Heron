@@ -417,9 +417,10 @@ impl ProjectSession {
                 evidence.region_id = None;
             }
         }
-        self.registry.file.frame_links.retain(|frame_link| {
-            frame_link.from_region_id != id && frame_link.to_region_id != id
-        });
+        self.registry
+            .file
+            .frame_links
+            .retain(|frame_link| frame_link.from_region_id != id && frame_link.to_region_id != id);
         blocks::prune_file_ports(&mut self.registry.file);
         Ok(self.finish_mutation(state))
     }

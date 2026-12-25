@@ -12,7 +12,9 @@ fn open(
     let data = fixture.data.clone();
     let (app, view) = cx.add_window_view(move |_, cx| HeronApp::new(Some(project), data, cx));
     view.simulate_resize(size(px(1920.), px(1080.)));
-    app.update_in(view, |app, _, cx| app.open_document("papers/fixture.pdf", cx));
+    app.update_in(view, |app, _, cx| {
+        app.open_document("papers/fixture.pdf", cx)
+    });
     pump_visual_until(view, &app, |app| page_loaded(app, 0));
     click(view, "desk-edit-source");
     (fixture, app, view)
@@ -91,12 +93,7 @@ fn region_parent(app: &Entity<HeronApp>, view: &VisualTestContext, id: &str) -> 
 fn nested_frames_create_three_levels_move_family_undo_redo(cx: &mut TestAppContext) {
     let (_fixture, app, view) = open(cx);
     let origin = view.debug_bounds("pdf-page").unwrap().origin;
-    let outer = draw_box(
-        view,
-        &app,
-        origin + at(110., 120.),
-        origin + at(280., 180.),
-    );
+    let outer = draw_box(view, &app, origin + at(110., 120.), origin + at(280., 180.));
     let outer_bounds = app.read_with(&*view, |app, _| frame_bounds(app, &outer));
     let child_start = outer_bounds.origin + at(30., 15.);
     let child_end = outer_bounds.origin + at(105., 45.);
@@ -117,7 +114,10 @@ fn nested_frames_create_three_levels_move_family_undo_redo(cx: &mut TestAppConte
     wait_saved(view, &app);
     let child = app.read_with(&*view, |app, _| app.selected_region.clone().unwrap());
     assert_ne!(child, outer);
-    assert_eq!(region_parent(&app, view, &child).as_deref(), Some(outer.as_str()));
+    assert_eq!(
+        region_parent(&app, view, &child).as_deref(),
+        Some(outer.as_str())
+    );
     let child_bounds = app.read_with(&*view, |app, _| frame_bounds(app, &child));
     let center = child_bounds.center();
     let grand_start = center - at(14., 6.);
@@ -130,10 +130,19 @@ fn nested_frames_create_three_levels_move_family_undo_redo(cx: &mut TestAppConte
     wait_saved(view, &app);
     let leaf = app.read_with(&*view, |app, _| app.selected_region.clone().unwrap());
     assert_ne!(leaf, child);
-    assert_eq!(region_parent(&app, view, &leaf).as_deref(), Some(child.as_str()));
+    assert_eq!(
+        region_parent(&app, view, &leaf).as_deref(),
+        Some(child.as_str())
+    );
     app.read_with(&*view, |app, _| {
         assert_eq!(app.page_frames().count(), 3);
-        app.session.as_ref().unwrap().registry().file.validate().unwrap();
+        app.session
+            .as_ref()
+            .unwrap()
+            .registry()
+            .file
+            .validate()
+            .unwrap();
     });
 
     click(view, "btn-undo");
@@ -144,7 +153,10 @@ fn nested_frames_create_three_levels_move_family_undo_redo(cx: &mut TestAppConte
     pump_visual_until(view, &app, |app| {
         app.session.as_ref().unwrap().registry().file.regions.len() == 4
     });
-    assert_eq!(region_parent(&app, view, &leaf).as_deref(), Some(child.as_str()));
+    assert_eq!(
+        region_parent(&app, view, &leaf).as_deref(),
+        Some(child.as_str())
+    );
 
     let before = app.read_with(&*view, |app, _| {
         [
@@ -171,7 +183,13 @@ fn nested_frames_create_three_levels_move_family_undo_redo(cx: &mut TestAppConte
     view.simulate_mouse_up(end, MouseButton::Left, alt);
     pump_visual_until(view, &app, move |app| {
         revision(app) > revision_before
-            && app.reading_pair.as_ref().unwrap().anchors.adjustment.is_none()
+            && app
+                .reading_pair
+                .as_ref()
+                .unwrap()
+                .anchors
+                .adjustment
+                .is_none()
     });
     let (after, revision_after_move) = app.read_with(&*view, |app, _| {
         (
@@ -191,13 +209,25 @@ fn nested_frames_create_three_levels_move_family_undo_redo(cx: &mut TestAppConte
         assert!((after.size.width - before.size.width).abs() <= px(0.05));
         assert!((after.size.height - before.size.height).abs() <= px(0.05));
     }
-    assert_eq!(region_parent(&app, view, &child).as_deref(), Some(outer.as_str()));
-    assert_eq!(region_parent(&app, view, &leaf).as_deref(), Some(child.as_str()));
+    assert_eq!(
+        region_parent(&app, view, &child).as_deref(),
+        Some(outer.as_str())
+    );
+    assert_eq!(
+        region_parent(&app, view, &leaf).as_deref(),
+        Some(child.as_str())
+    );
 
     click(view, "btn-undo");
     pump_visual_until(view, &app, move |app| {
         revision(app) > revision_after_move
-            && app.reading_pair.as_ref().unwrap().anchors.adjustment.is_none()
+            && app
+                .reading_pair
+                .as_ref()
+                .unwrap()
+                .anchors
+                .adjustment
+                .is_none()
     });
     let restored = app.read_with(&*view, |app, _| {
         [
@@ -230,7 +260,11 @@ fn frame_links_connect_select_rewire_disconnect_and_escape(cx: &mut TestAppConte
         assert_eq!(link.from_region_id, a);
         assert_eq!(link.to_region_id, b);
         assert_eq!(app.selected_frame_link.as_deref(), Some(link.id.as_str()));
-        assert!(app.status.message.contains("已连接框"), "{}", app.status.message);
+        assert!(
+            app.status.message.contains("已连接框"),
+            "{}",
+            app.status.message
+        );
         (link.id.clone(), revision(app))
     });
 
@@ -246,12 +280,26 @@ fn frame_links_connect_select_rewire_disconnect_and_escape(cx: &mut TestAppConte
     right_click(view, point);
     click(view, "desk-frame-rewire-to");
     app.read_with(&*view, |app, _| {
-        assert!(app.reading_pair.as_ref().unwrap().anchors.blocks.operation.is_some());
+        assert!(app
+            .reading_pair
+            .as_ref()
+            .unwrap()
+            .anchors
+            .blocks
+            .operation
+            .is_some());
     });
     view.simulate_keystrokes("escape");
     view.run_until_parked();
     app.read_with(&*view, |app, _| {
-        assert!(app.reading_pair.as_ref().unwrap().anchors.blocks.operation.is_none());
+        assert!(app
+            .reading_pair
+            .as_ref()
+            .unwrap()
+            .anchors
+            .blocks
+            .operation
+            .is_none());
         assert_eq!(revision(app), revision_before);
         let link = &app.session.as_ref().unwrap().registry().file.frame_links[0];
         assert_eq!(link.to_region_id, b);
@@ -270,7 +318,11 @@ fn frame_links_connect_select_rewire_disconnect_and_escape(cx: &mut TestAppConte
         assert_eq!(link.id, id);
         assert_eq!(link.from_region_id, a);
         assert_eq!(link.to_region_id, c);
-        assert!(app.status.message.contains("已改接"), "{}", app.status.message);
+        assert!(
+            app.status.message.contains("已改接"),
+            "{}",
+            app.status.message
+        );
         assert_eq!(app.selected_frame_link.as_deref(), Some(id.as_str()));
     });
     click(view, "btn-undo");
@@ -286,8 +338,19 @@ fn frame_links_connect_select_rewire_disconnect_and_escape(cx: &mut TestAppConte
     let port_a = drawn_paper_port(view, &app, key_a.clone());
     drag(view, &app, port_a, center_c, false);
     let after_disconnect = app.read_with(&*view, |app, _| {
-        assert!(app.session.as_ref().unwrap().registry().file.frame_links.is_empty());
-        assert!(app.status.message.contains("已断开"), "{}", app.status.message);
+        assert!(app
+            .session
+            .as_ref()
+            .unwrap()
+            .registry()
+            .file
+            .frame_links
+            .is_empty());
+        assert!(
+            app.status.message.contains("已断开"),
+            "{}",
+            app.status.message
+        );
         assert!(app.selected_frame_link.is_none());
         revision(app)
     });
@@ -306,30 +369,66 @@ fn frame_links_connect_select_rewire_disconnect_and_escape(cx: &mut TestAppConte
     assert_eq!(revision_after, after_disconnect + 1);
     click(view, "btn-undo");
     pump_visual_until(view, &app, |app| {
-        app.session.as_ref().unwrap().registry().file.frame_links.is_empty()
+        app.session
+            .as_ref()
+            .unwrap()
+            .registry()
+            .file
+            .frame_links
+            .is_empty()
     });
     click(view, "btn-redo");
     pump_visual_until(view, &app, |app| {
-        app.session.as_ref().unwrap().registry().file.frame_links.len() == 1
+        app.session
+            .as_ref()
+            .unwrap()
+            .registry()
+            .file
+            .frame_links
+            .len()
+            == 1
     });
     let point = painted_point(&app, view, &second);
     right_click(view, point);
     click(view, "desk-frame-disconnect");
     wait_saved(view, &app);
     let disconnected = app.read_with(&*view, |app, _| {
-        assert!(app.session.as_ref().unwrap().registry().file.frame_links.is_empty());
+        assert!(app
+            .session
+            .as_ref()
+            .unwrap()
+            .registry()
+            .file
+            .frame_links
+            .is_empty());
         revision(app)
     });
     click(view, "btn-undo");
     pump_visual_until(view, &app, |app| {
-        app.session.as_ref().unwrap().registry().file.frame_links.len() == 1
+        app.session
+            .as_ref()
+            .unwrap()
+            .registry()
+            .file
+            .frame_links
+            .len()
+            == 1
     });
     let port_a = drawn_paper_port(view, &app, key_a.clone());
     let before_cancel = app.read_with(&*view, |app, _| revision(app));
     drag(view, &app, port_a, center_c, true);
     app.read_with(&*view, |app, _| {
         assert_eq!(revision(app), before_cancel);
-        assert_eq!(app.session.as_ref().unwrap().registry().file.frame_links.len(), 1);
+        assert_eq!(
+            app.session
+                .as_ref()
+                .unwrap()
+                .registry()
+                .file
+                .frame_links
+                .len(),
+            1
+        );
     });
     assert!(disconnected > after_disconnect);
 }
@@ -379,9 +478,7 @@ fn side_by_side_frames_to_one_code_line_keep_separate_gutter_lanes(cx: &mut Test
             points
                 .iter()
                 .copied()
-                .filter(|point| {
-                    point.x >= target.x - px(22.) && point.x <= target.x - px(12.)
-                })
+                .filter(|point| point.x >= target.x - px(22.) && point.x <= target.x - px(12.))
                 .collect()
         };
         let left = in_lane(a);
@@ -396,7 +493,10 @@ fn side_by_side_frames_to_one_code_line_keep_separate_gutter_lanes(cx: &mut Test
     let (b, target_b) = sample(&app, &*view, &ids[1]);
     assert_eq!(target_a, target_b);
     for point in a.iter().chain(b.iter()) {
-        assert!(!frames[0].contains(point) && !frames[1].contains(point), "{point:?}");
+        assert!(
+            !frames[0].contains(point) && !frames[1].contains(point),
+            "{point:?}"
+        );
     }
     let gap = lane_gap(&a, &b, target_a);
     assert!(gap >= px(5.5) && gap <= px(8.5), "lane gap {gap:?}");
@@ -411,7 +511,10 @@ fn side_by_side_frames_to_one_code_line_keep_separate_gutter_lanes(cx: &mut Test
     let (b, target_b) = sample(&app, &*view, &ids[1]);
     assert_eq!(target_a, target_b);
     let gap = lane_gap(&a, &b, target_a);
-    assert!(gap >= px(5.5) && gap <= px(8.5), "lane gap after scroll {gap:?}");
+    assert!(
+        gap >= px(5.5) && gap <= px(8.5),
+        "lane gap after scroll {gap:?}"
+    );
     for point in a.iter().chain(b.iter()) {
         assert!(!frames[0].contains(point) && !frames[1].contains(point));
     }

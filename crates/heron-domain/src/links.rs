@@ -490,10 +490,7 @@ impl LinksFile {
             ));
         }
         if self.schema < FRAME_LINKS_SCHEMA && !self.frame_links.is_empty() {
-            return Err(format!(
-                "schema {} cannot carry frame links",
-                self.schema
-            ));
+            return Err(format!("schema {} cannot carry frame links", self.schema));
         }
         if self.schema == LINKS_SCHEMA_V1 && !self.evidence.is_empty() {
             return Err("schema 1 cannot carry evidence entries".to_string());
@@ -657,7 +654,10 @@ impl LinksFile {
             if !frame_link_pairs.insert(frame_link_pair(frame_link)) {
                 return Err(format!("duplicate frame link `{}`", frame_link.id));
             }
-            if frame_link.color.is_some_and(|color| color > MAX_REGION_TONE) {
+            if frame_link
+                .color
+                .is_some_and(|color| color > MAX_REGION_TONE)
+            {
                 return Err(format!(
                     "frame link `{}` color is out of range",
                     frame_link.id
@@ -1382,7 +1382,10 @@ fn sanitize_frame_links(file: &mut LinksFile, warnings: &mut Vec<String>) {
             ));
             continue;
         }
-        if frame_link.color.is_some_and(|color| color > MAX_REGION_TONE) {
+        if frame_link
+            .color
+            .is_some_and(|color| color > MAX_REGION_TONE)
+        {
             frame_link.color = None;
         }
         let mut cleared = false;
@@ -2022,11 +2025,9 @@ links:
         // cannot silently go stale when a schema is added (as it did for schema 6).
         let unsupported = FRAME_LINKS_SCHEMA + 1;
         let yaml = YAML.replace("schema: 1", &format!("schema: {unsupported}"));
-        assert!(parse_links(&yaml)
-            .unwrap_err()
-            .contains(&format!(
-                "unsupported theory/links.yaml schema {unsupported}"
-            )));
+        assert!(parse_links(&yaml).unwrap_err().contains(&format!(
+            "unsupported theory/links.yaml schema {unsupported}"
+        )));
 
         let mut file = parse_links(YAML).unwrap();
         file.links[0].id = "bad id".to_string();

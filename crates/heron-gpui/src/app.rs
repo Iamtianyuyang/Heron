@@ -4372,7 +4372,8 @@ impl HeronApp {
                             if !frame_link_ids.contains(&entity.id) {
                                 frame_link_ids.push(entity.id.clone());
                             }
-                            for region_id in [&frame_link.from_region_id, &frame_link.to_region_id] {
+                            for region_id in [&frame_link.from_region_id, &frame_link.to_region_id]
+                            {
                                 if file.regions.iter().any(|region| &region.id == region_id)
                                     && !region_ids.contains(region_id)
                                 {
@@ -4849,12 +4850,7 @@ impl HeronApp {
                         self.center_view,
                         cx,
                     ))
-                    .child(toolbar_button(
-                        "MCP",
-                        "btn-mcp",
-                        Self::toggle_mcp_dock,
-                        cx,
-                    ))
+                    .child(toolbar_button("MCP", "btn-mcp", Self::toggle_mcp_dock, cx))
                     .child(toolbar_button(
                         "打开",
                         "btn-quick-open",

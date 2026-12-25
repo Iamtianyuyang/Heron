@@ -108,11 +108,7 @@ impl HeronApp {
     }
 
     /// `<N> 处关联 ▾`：只读统计当前论文已保存的关联，点开复用检视器里的关联列表。
-    fn pair_associations(
-        &self,
-        pair: &ReadingPair,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
+    fn pair_associations(&self, pair: &ReadingPair, cx: &mut Context<Self>) -> Option<AnyElement> {
         self.session.as_ref()?;
         self.document.as_ref()?;
         let count = self.paper_link_count();
@@ -154,7 +150,11 @@ impl HeronApp {
     }
 
     fn pair_actions(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        div().flex_none().flex().items_center().child(self.desk_more(cx))
+        div()
+            .flex_none()
+            .flex()
+            .items_center()
+            .child(self.desk_more(cx))
     }
 
     fn desk_more(&self, cx: &mut Context<Self>) -> impl IntoElement {

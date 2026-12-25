@@ -245,15 +245,19 @@ impl HeronApp {
             let hint = self.session.as_ref().and_then(|session| {
                 let regions = &session.registry().file.regions;
                 let region = regions.iter().find(|region| &region.id == id)?;
-                Some(match region.parent_id.as_deref().and_then(|parent| {
-                    regions.iter().find(|region| region.id == parent)
-                }) {
-                    Some(parent) => format!(
-                        "在「{}」内新建子框 · 按住 Alt 拖动整框（上级：{}）",
-                        region.label, parent.label
-                    ),
-                    None => format!("在「{}」内新建子框 · 按住 Alt 拖动整框", region.label),
-                })
+                Some(
+                    match region
+                        .parent_id
+                        .as_deref()
+                        .and_then(|parent| regions.iter().find(|region| region.id == parent))
+                    {
+                        Some(parent) => format!(
+                            "在「{}」内新建子框 · 按住 Alt 拖动整框（上级：{}）",
+                            region.label, parent.label
+                        ),
+                        None => format!("在「{}」内新建子框 · 按住 Alt 拖动整框", region.label),
+                    },
+                )
             });
             if let Some(hint) = hint {
                 self.status = Status {

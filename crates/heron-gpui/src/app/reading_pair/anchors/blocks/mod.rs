@@ -215,7 +215,10 @@ impl Blocks {
                 "拖动调整代码框 · 松手保存，Esc 取消"
             });
         }
-        if matches!(self.operation, Some(commands::Operation::FrameRewire { .. })) {
+        if matches!(
+            self.operation,
+            Some(commands::Operation::FrameRewire { .. })
+        ) {
             return Some("改接框间关联 · 点击另一个框或圆点 · Esc 取消");
         }
         self.drag.as_ref().map(drag::WireDrag::hint)

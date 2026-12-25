@@ -640,7 +640,10 @@ fn frame_links_round_trip_yaml_undo_restart_and_region_delete() {
         .upsert_frame_link(&key, state.registry_revision, &link)
         .unwrap();
     assert_eq!(state.registry_schema, 6);
-    assert_eq!(database.load_registry(&key).unwrap().file.frame_links, vec![link.clone()]);
+    assert_eq!(
+        database.load_registry(&key).unwrap().file.frame_links,
+        vec![link.clone()]
+    );
     let duplicate = FrameLink {
         id: "flk_2".into(),
         from_region_id: "reg_child".into(),
@@ -706,12 +709,20 @@ fn frame_links_round_trip_yaml_undo_restart_and_region_delete() {
         .unwrap();
     assert_eq!(undo.label, "upsert_frame_link");
     assert_eq!(changes.frame_links.get("flk_1"), Some(&None));
-    assert!(database.load_registry(&key).unwrap().file.frame_links.is_empty());
+    assert!(database
+        .load_registry(&key)
+        .unwrap()
+        .file
+        .frame_links
+        .is_empty());
     let (redo, changes) = database
         .redo_with_changes(&key, undo.state.registry_revision)
         .unwrap();
     assert_eq!(changes.frame_links.get("flk_1"), Some(&Some(link.clone())));
-    assert_eq!(database.load_registry(&key).unwrap().file.frame_links, vec![link.clone()]);
+    assert_eq!(
+        database.load_registry(&key).unwrap().file.frame_links,
+        vec![link.clone()]
+    );
     let removed = database
         .remove_region(&key, redo.state.registry_revision, "reg_child")
         .unwrap();
@@ -724,6 +735,10 @@ fn frame_links_round_trip_yaml_undo_restart_and_region_delete() {
     assert_eq!(changes.frame_links.get("flk_1"), Some(&Some(link.clone())));
     let restored = database.load_registry(&key).unwrap();
     assert_eq!(restored.file.frame_links, vec![link]);
-    assert!(restored.file.regions.iter().any(|region| region.id == "reg_child"));
+    assert!(restored
+        .file
+        .regions
+        .iter()
+        .any(|region| region.id == "reg_child"));
     assert_sqlite_integrity(&database);
 }

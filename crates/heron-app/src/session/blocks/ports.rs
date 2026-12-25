@@ -40,7 +40,11 @@ fn next_port_id(file: &LinksFile) -> String {
 }
 
 impl ProjectSession {
-    fn apply_custom_state(&mut self, state: ProjectState, custom: CustomPortsState) -> ProjectState {
+    fn apply_custom_state(
+        &mut self,
+        state: ProjectState,
+        custom: CustomPortsState,
+    ) -> ProjectState {
         self.registry.file.frame_ports = custom.frame_ports;
         self.registry.file.port_bindings = custom.port_bindings;
         self.finish_mutation(state)

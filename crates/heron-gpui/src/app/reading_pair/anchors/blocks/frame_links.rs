@@ -138,19 +138,15 @@ impl HeronApp {
             self.port_edit_error("无法改接框间关联 · 请选择另一个框".into(), cx);
             return;
         }
-        let Some(mut frame_link) = self
-            .session
-            .as_ref()
-            .and_then(|session| {
-                session
-                    .registry()
-                    .file
-                    .frame_links
-                    .iter()
-                    .find(|link| link.id == id)
-                    .cloned()
-            })
-        else {
+        let Some(mut frame_link) = self.session.as_ref().and_then(|session| {
+            session
+                .registry()
+                .file
+                .frame_links
+                .iter()
+                .find(|link| link.id == id)
+                .cloned()
+        }) else {
             self.port_edit_error("无法改接框间关联 · 关联已不存在".into(), cx);
             return;
         };

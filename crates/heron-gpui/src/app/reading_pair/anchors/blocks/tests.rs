@@ -221,7 +221,14 @@ fn zoomed_wire_follows_the_scrolled_frame_without_moving_the_code(cx: &mut TestA
         let offset = scroll.offset();
         scroll.set_offset(offset - at(22., 80.));
         cx.notify();
-        let region = app.page_links().next().unwrap().1.region_id.clone().unwrap();
+        let region = app
+            .page_links()
+            .next()
+            .unwrap()
+            .1
+            .region_id
+            .clone()
+            .unwrap();
         (
             paper_frame(app),
             app.editor_scroll.offset(),

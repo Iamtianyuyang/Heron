@@ -344,7 +344,9 @@ impl HeronApp {
     ) -> Option<(String, FrameEnd)> {
         let blocks = &self.reading_pair.as_ref()?.anchors.blocks;
         match blocks.operation.as_ref()? {
-            Operation::FrameRewire { id, end } if self.selected_frame_link.as_deref() == Some(id) => {
+            Operation::FrameRewire { id, end }
+                if self.selected_frame_link.as_deref() == Some(id) =>
+            {
                 Some((id.clone(), *end))
             }
             _ => None,

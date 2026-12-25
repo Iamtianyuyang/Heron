@@ -140,11 +140,7 @@ impl HeronApp {
                     .rounded(px(tokens::CONTROL_RADIUS))
                     .w(px(controls::TOOL_WIDTH))
                     .h(px(controls::TOOL_HEIGHT))
-                    .text_color(rgb(if active {
-                        tokens::PANEL
-                    } else {
-                        tokens::MUTED
-                    }))
+                    .text_color(rgb(if active { tokens::PANEL } else { tokens::MUTED }))
                     .when(active, |button| {
                         button.font_weight(gpui::FontWeight::SEMIBOLD)
                     })

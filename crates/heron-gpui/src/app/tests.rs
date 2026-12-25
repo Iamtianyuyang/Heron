@@ -30,8 +30,8 @@ pub(super) struct Fixture {
 }
 
 pub(super) fn legacy_contract_file() -> LinksFile {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../fixtures/theory-links.contract.json");
+    let path =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/theory-links.contract.json");
     let value: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(path).unwrap()).unwrap();
     serde_json::from_value(value["file"].clone()).unwrap()
@@ -6226,10 +6226,7 @@ fn mcp_input_composition_search_and_focus_use_mcp_target(cx: &mut TestAppContext
     cx.run_until_parked();
     app.read_with(&*cx, |app, _| {
         assert_eq!(app.mcp_ui.receipt, "draft receipt");
-        assert_eq!(
-            app.mcp_ui.field.active,
-            Some(super::mcp::McpField::Receipt)
-        );
+        assert_eq!(app.mcp_ui.field.active, Some(super::mcp::McpField::Receipt));
     });
 
     cx.simulate_keystrokes("ctrl-p");
@@ -6254,7 +6251,6 @@ fn mcp_input_composition_search_and_focus_use_mcp_target(cx: &mut TestAppContext
     });
     close_mcp_app(cx, &app);
 }
-
 
 #[test]
 fn window_close_waits_only_for_a_running_experiment() {

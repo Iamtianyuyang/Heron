@@ -1,7 +1,5 @@
 use super::*;
-use heron_domain::links::{
-    links_yaml, parse_links, FrameEndpoint, FrameLink, FrameSide, PageArea,
-};
+use heron_domain::links::{links_yaml, parse_links, FrameEndpoint, FrameLink, FrameSide, PageArea};
 use heron_store::sha256_hex;
 
 const PAPER: &str = "papers/flash-attention.pdf";
@@ -28,8 +26,10 @@ fn area(start: u32, end: u32) -> PageArea {
 fn add(session: &mut ProjectSession, name: &str, start: u32, end: u32) {
     let (mut region, mut link) = region_link::pair(name, &format!("link_{name}"));
     region.theory.start.text.clear();
-    region.theory.start.hash =
-        format!("sha256:{}", sha256_hex(&serde_json::to_vec(&area(start, end)).unwrap()));
+    region.theory.start.hash = format!(
+        "sha256:{}",
+        sha256_hex(&serde_json::to_vec(&area(start, end)).unwrap())
+    );
     region.theory.end = region.theory.start.clone();
     region.theory.area = Some(area(start, end));
     link.theory.quote = region.theory.start.clone();

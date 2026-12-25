@@ -175,8 +175,8 @@ impl Overlay {
         }
         let source = self.find_port(&source.key)?;
         if endpoint.paper {
-            let target = ports::wire_drop_keyed(&self.ports, &self.keys, position, false)
-                .or_else(|| {
+            let target =
+                ports::wire_drop_keyed(&self.ports, &self.keys, position, false).or_else(|| {
                     ports::wire_drop_excluding(
                         &self.ports,
                         &self.keys,
