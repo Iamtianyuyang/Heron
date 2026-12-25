@@ -954,3 +954,181 @@ fn ctrl_z_undoes_source_text_when_source_dirty_and_focused_without_touching_wire
         assert_eq!(revision(app), rev_before, "源码文本撤销不该写 registry");
     });
 }
+
+/// S3b ③：断线不是淡出，是线在 210ms 内回缩进端口（design/s3 §四.2）。
+#[gpui::test]
+fn deleting_a_wire_retracts_it_into_the_port_within_210ms(cx: &mut TestAppContext) {
+    use crate::app::reading_pair::anchors::motion::tests::frame as motion_frame;
+
+    let (_fixture, app, view) = open(cx);
+    drag_box(view);
+    click(view, "desk-connect");
+    wait_saved(view, &app);
+    let id = app.read_with(&*view, |app, _| {
+        app.page_links().next().unwrap().1.id.clone()
+    });
+    let position = painted_point(&app, view, &id);
+    view.simulate_mouse_down(position, MouseButton::Left, Modifiers::none());
+    view.simulate_mouse_up(position, MouseButton::Left, Modifiers::none());
+    view.run_until_parked();
+    view.simulate_keystrokes("delete");
+    pump_visual_until(view, &app, |app| app.page_links().count() == 0);
+
+    let started = app.read_with(&*view, |app, _| {
+        app.reading_pair
+            .as_ref()
+            .unwrap()
+            .anchors
+            .motion
+            .retract
+            .borrow()
+            .as_ref()
+            .map(|retract| (retract.outward, retract.route.is_some()))
+    });
+    assert_eq!(
+        started,
+        Some((false, true)),
+        "断线后应立刻拿起最后一张几何快照开始回缩：{}",
+        app.read_with(&*view, |app, _| app.status.message.clone())
+    );
+    assert!(
+        motion_frame(view, 16) > 0,
+        "回缩动画必须自己请求下一帧，不能等下一次输入"
+    );
+    motion_frame(view, 120);
+    let midway = app.read_with(&*view, |app, _| {
+        app.reading_pair
+            .as_ref()
+            .unwrap()
+            .anchors
+            .motion
+            .retract
+            .borrow()
+            .is_some()
+    });
+    assert!(midway, "210ms 之内回缩动画应仍在跑");
+    motion_frame(view, 120);
+    let finished = app.read_with(&*view, |app, _| {
+        app.reading_pair
+            .as_ref()
+            .unwrap()
+            .anchors
+            .motion
+            .retract
+            .borrow()
+            .is_some()
+    });
+    assert!(!finished, "210ms 之后回缩必须收干净，不留在树上");
+
+    // 撤销方向一致：Ctrl+Z 把线从同一个端口拉出来（design §四.3）。
+    // 这里只断言「翻转被记下来了」这一持久事实；动画本身在 motion 的单元测试里
+    // 逐拍验证（这里再 pump 一次就会把 210ms 走完，属于测时钟不是测行为）。
+    view.simulate_keystrokes("ctrl-z");
+    view.run_until_parked();
+    app.read_with(&*view, |app, _| {
+        assert_eq!(app.page_links().count(), 1, "Ctrl+Z 没把线撤回来");
+        assert_eq!(
+            app.dropped_wire(),
+            Some((id.clone(), true)),
+            "撤销要让「这条线回来了」可被动画读到，方向才对得上"
+        );
+    });
+}
+
+/// S3b ④：接缝 ±2px 是分隔条本体的热区，压在穿过的连线之上——chrome 不参与
+/// 「端口 > 把手 > 框体 > 空白」的内容命中（design/s3 §六，Designer 已裁）。
+#[gpui::test]
+fn seam_core_keeps_the_separator_draggable_under_a_crossing_wire(cx: &mut TestAppContext) {
+    let (_fixture, app, view) = open(cx);
+    drag_box(view);
+    click(view, "desk-connect");
+    wait_saved(view, &app);
+    let id = app.read_with(&*view, |app, _| {
+        app.page_links().next().unwrap().1.id.clone()
+    });
+    let seam = view
+        .debug_bounds("desk-split-core")
+        .expect("分隔条本体热区必须在")
+        .center();
+    let crossing = app.read_with(&*view, |app, _| {
+        let anchors = &app.reading_pair.as_ref().unwrap().anchors;
+        let routes = anchors.blocks.painted_routes.borrow();
+        let route = routes
+            .get(&id)
+            .unwrap_or_else(|| panic!("wire was not painted: {id}"));
+        (0..=400)
+            .filter_map(|step| route.at(step as f32 / 400.))
+            .find(|position| (position.x - seam.x).abs() <= px(1.5))
+            .unwrap_or_else(|| panic!("这条线没有穿过接缝，测不到分层"))
+    });
+    view.simulate_mouse_down(crossing, MouseButton::Left, Modifiers::none());
+    view.run_until_parked();
+    app.read_with(&*view, |app, _| {
+        assert!(
+            app.wire_drag().is_none(),
+            "接缝上压下去不能变成拖线端点：{}",
+            app.status.message
+        );
+    });
+    let moved = crossing + point(px(40.), px(0.));
+    view.simulate_mouse_move(moved, MouseButton::Left, Modifiers::none());
+    view.run_until_parked();
+    assert!(
+        view.debug_bounds("desk-split-guide").is_some(),
+        "接缝 2px 内必须由分隔条接管拖拽"
+    );
+    view.simulate_mouse_up(moved, MouseButton::Left, Modifiers::none());
+    view.run_until_parked();
+}
+
+/// S3b ⑤：代码侧行号栏拖选 = 直接框代码（S1 的唯一入口），不用先选文字。
+#[gpui::test]
+fn gutter_drag_selects_whole_lines_and_offers_the_same_inline_confirm(cx: &mut TestAppContext) {
+    let (_fixture, app, view) = open(cx);
+    let start = app.read_with(&*view, |app, _| {
+        let bounds = app.editor_scroll.bounds();
+        point(
+            bounds.left() + px(6.),
+            bounds.top() + px(EDITOR_TOP_PADDING) + px(EDITOR_LINE_HEIGHT * 0.5),
+        )
+    });
+    let end = start + point(px(0.), px(EDITOR_LINE_HEIGHT * 2.));
+    view.simulate_mouse_move(start, None, Modifiers::none());
+    view.run_until_parked();
+    view.simulate_mouse_down(start, MouseButton::Left, Modifiers::none());
+    view.simulate_mouse_move(end, MouseButton::Left, Modifiers::none());
+    view.run_until_parked();
+    view.simulate_mouse_up(end, MouseButton::Left, Modifiers::none());
+    view.run_until_parked();
+    app.read_with(&*view, |app, _| {
+        let range = app.editor.as_ref().unwrap().selection();
+        assert_eq!((range.start.line, range.start.column), (0, 0));
+        assert_eq!(
+            (range.end.line, range.end.column),
+            (3, 0),
+            "行号栏拖三行应选到第 4 行行首（整行选区）"
+        );
+    });
+    assert!(
+        view.debug_bounds("desk-inline-save-code").is_some(),
+        "行号栏拖选后应就地给出「建代码块」：不动顶栏，也不再要求先选文字"
+    );
+    click(view, "desk-inline-save-code");
+    wait_saved(view, &app);
+    app.read_with(&*view, |app, _| {
+        let block = app
+            .session
+            .as_ref()
+            .unwrap()
+            .registry()
+            .file
+            .code_blocks
+            .last()
+            .expect("gutter drag should create a line box");
+        assert_eq!(
+            (block.code.start, block.code.end),
+            (1, 3),
+            "行框必须按 1 起的行号落库"
+        );
+    });
+}

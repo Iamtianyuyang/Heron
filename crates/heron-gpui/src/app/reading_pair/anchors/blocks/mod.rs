@@ -2,7 +2,7 @@ use super::*;
 use heron_domain::links::{CodeBlock, FrameEndpoint, FrameOwner, LinksFile};
 use ports::{CustomPortSelection, Port};
 pub(in crate::app::reading_pair::anchors) use ports::{FrameKey, PortKey};
-use route::Route;
+pub(in crate::app::reading_pair::anchors) use route::Route;
 
 mod actions;
 mod code_resize;
@@ -53,8 +53,11 @@ impl<'a> From<&'a CodeAnchor> for CodeKey<'a> {
 
 #[derive(Default)]
 pub(super) struct Blocks {
-    #[cfg(test)]
+    /// 最近一帧每条线的绘制几何。测试用它找点击点；S3b 的断线回缩要拿它当
+    /// 「线离场前长什么样」的快照——线一删就没有别的来源了。
     painted_routes: RefCell<HashMap<String, Route>>,
+    /// 与 `painted_routes` 同帧的线色，回缩动画要按原色画。
+    painted_tones: RefCell<HashMap<String, u32>>,
     planner: RefCell<planner::Cache>,
     pub(super) selected_port: Cell<Option<Point<Pixels>>>,
     regions: Vec<usize>,

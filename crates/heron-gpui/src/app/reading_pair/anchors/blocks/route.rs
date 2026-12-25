@@ -19,7 +19,7 @@ fn screen(position: CanvasPoint) -> Point<Pixels> {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub(super) struct Route(Geometry);
+pub(in crate::app::reading_pair::anchors) struct Route(Geometry);
 
 #[derive(Clone, Debug, PartialEq)]
 enum Geometry {
@@ -33,7 +33,10 @@ impl Route {
         Self(Geometry::Hidden)
     }
 
-    pub(super) fn direct(from: Point<Pixels>, to: Point<Pixels>) -> Self {
+    pub(in crate::app::reading_pair::anchors) fn direct(
+        from: Point<Pixels>,
+        to: Point<Pixels>,
+    ) -> Self {
         Self(Geometry::Direct(canvas(from), canvas(to)))
     }
 
@@ -232,6 +235,37 @@ impl Route {
             Geometry::Parts(parts) => parts.iter().any(|part| part.crosses(bounds)),
             Geometry::Hidden => false,
         }
+    }
+
+    /// S3b 断线回缩 / 撤销拉出：只画整条 route 的前 `fraction` 段。
+    /// 0 = 全部收回起点端口（画不出东西），1 = 整条线。起点固定是论文端口，
+    /// 所以断开与撤销的方向天然一致（design/s3-toggle-and-resize.md §四）。
+    pub(in crate::app::reading_pair::anchors) fn up_to(
+        &self,
+        fraction: f32,
+        width: f32,
+    ) -> Option<Path> {
+        let end = fraction.clamp(0., 1.);
+        if end <= 0. {
+            return None;
+        }
+        let parts: Vec<Segment> = match &self.0 {
+            Geometry::Direct(from, to) => vec![Segment::direct(*from, *to)],
+            Geometry::Parts(parts) => parts.to_vec(),
+            Geometry::Hidden => return None,
+        };
+        let mut sliced = Vec::new();
+        for part in parts {
+            let (start, part_end) = part.span();
+            if start >= end {
+                break;
+            }
+            sliced.push(part.slice(start, end.min(part_end)));
+        }
+        if sliced.is_empty() {
+            return None;
+        }
+        Self(Geometry::Parts(sliced.into())).build(width, false)
     }
 
     pub(super) fn build(&self, width: f32, dashed: bool) -> Option<Path> {

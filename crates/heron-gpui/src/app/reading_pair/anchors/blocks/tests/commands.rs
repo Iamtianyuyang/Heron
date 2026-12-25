@@ -52,7 +52,13 @@ fn cancelled_port_at_the_seam_does_not_label_the_next_split_drag(cx: &mut TestAp
         let hit = strip_point(app, 10);
         assert_eq!(app.editor_scroll.bounds().left(), seam);
         assert_eq!(hit.x, seam - px(10.));
-        (point(seam, source_line(app, 10).y), hit, revision(app))
+        // 接缝 ±2px 是分隔条本体热区（S3b，chrome 压在内容之上），所以压端口要落在
+        // 接缝内侧 4px 的点上——端口自己的命中区照样覆盖它。
+        (
+            point(seam + px(4.), source_line(app, 10).y),
+            hit,
+            revision(app),
+        )
     });
     drag(view, &app, edge, edge, true);
     app.read_with(&*view, |app, _| {

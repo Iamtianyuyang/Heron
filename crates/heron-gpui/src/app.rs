@@ -425,6 +425,8 @@ pub struct HeronApp {
     editor_reload: Option<Arc<FileReload>>,
     editor_crlf: bool,
     editor_anchor: Option<Position>,
+    /// 行号栏拖选（S1 的代码侧框选唯一入口）：按下时记起始行，松手画行框。
+    editor_gutter_anchor: Option<usize>,
     editor_marked_range: Option<Range<usize>>,
     editor_last_bounds: Option<Bounds<Pixels>>,
     editor_scroll: ScrollHandle,
@@ -600,6 +602,7 @@ impl HeronApp {
             editor_reload: None,
             editor_crlf: false,
             editor_anchor: None,
+            editor_gutter_anchor: None,
             editor_marked_range: None,
             editor_last_bounds: None,
             editor_scroll: ScrollHandle::new(),
@@ -2912,6 +2915,25 @@ impl HeronApp {
         let Some(position) = self.editor_position_for_window_point(event.position) else {
             return;
         };
+        // 行号栏上按下 = 框代码（S1 的唯一入口：省掉「先选文字再找菜单」这一步）。
+        // 单击仍然是老行为（光标落到该行 → 选中已有块），只有按住换行拖才画行框。
+        if event.position.x < self.editor_scroll.bounds().left() + px(EDITOR_GUTTER_WIDTH) {
+            self.editor_selecting = false;
+            self.editor_anchor = None;
+            self.editor_gutter_anchor = Some(position.line);
+            if let Some(editor) = self.editor.as_mut() {
+                let _ = editor.set_selection(TextRange::cursor(Position {
+                    line: position.line,
+                    column: 0,
+                }));
+            }
+            if let Some(document) = self.editable_document_mut() {
+                document.line = position.line.saturating_add(1) as u32;
+            }
+            window.notify_text_selection_changed(&self.editor_focus);
+            cx.notify();
+            return;
+        }
         self.editor_selecting = true;
         if event.modifiers.shift {
             let anchor = self.editor_anchor.or_else(|| self.editor_cursor_position());
@@ -2952,6 +2974,23 @@ impl HeronApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if let Some(anchor) = self.editor_gutter_anchor {
+            if event.pressed_button != Some(gpui::MouseButton::Left) {
+                return;
+            }
+            let Some(position) = self.editor_position_for_window_point(event.position) else {
+                return;
+            };
+            // 同一行内移动不算拖选：光标留着，跨行才把整行拉成行框。
+            if position.line != anchor {
+                self.set_gutter_selection(anchor, position.line, window, cx);
+            }
+            if let Some(document) = self.editable_document_mut() {
+                document.line = position.line.saturating_add(1) as u32;
+            }
+            cx.notify();
+            return;
+        }
         if !self.editor_selecting || event.pressed_button != Some(gpui::MouseButton::Left) {
             return;
         }
@@ -2988,13 +3027,78 @@ impl HeronApp {
     fn on_editor_mouse_up(
         &mut self,
         event: &gpui::MouseUpEvent,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if let Some(anchor) = self.editor_gutter_anchor.take() {
+            let line = self
+                .editor_position_for_window_point(event.position)
+                .map_or(anchor, |position| position.line);
+            if line != anchor {
+                self.set_gutter_selection(anchor, line, window, cx);
+            }
+            // 跨行拖 = 整行行框，就地给「建代码块」；单击 = 老行为（选中已有块或清选）。
+            if self.reading_pair.is_some() {
+                self.finish_source_selection(event, cx);
+            }
+            cx.notify();
+            return;
+        }
         if std::mem::take(&mut self.editor_selecting) && self.reading_pair.is_some() {
             self.finish_source_selection(event, cx);
             cx.notify();
         }
+    }
+
+    /// 行号栏拖选整行：选区结束在下一行行首（`range_anchor` 按 `through_break`
+    /// 解释成整行），落库就是一条行框；最后一行退到行尾。
+    fn set_gutter_selection(
+        &mut self,
+        first: usize,
+        last: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (first, last) = if first <= last {
+            (first, last)
+        } else {
+            (last, first)
+        };
+        let Some(editor) = self.editor.as_mut() else {
+            return;
+        };
+        let lines = editor.len_lines();
+        if lines == 0 {
+            return;
+        }
+        let last = last.min(lines.saturating_sub(1));
+        let end = if last + 1 < lines {
+            Position {
+                line: last + 1,
+                column: 0,
+            }
+        } else {
+            Position {
+                line: last,
+                column: editor
+                    .line_text(last)
+                    .map(|text| text.trim_end_matches(['\r', '\n']).chars().count())
+                    .unwrap_or_default(),
+            }
+        };
+        let range = TextRange {
+            start: Position {
+                line: first.min(last),
+                column: 0,
+            },
+            end,
+        };
+        self.editor_anchor = Some(range.start);
+        if let Some(editor) = self.editor.as_mut() {
+            let _ = editor.set_selection(range);
+        }
+        window.notify_text_selection_changed(&self.editor_focus);
+        cx.notify();
     }
 
     fn active_input_target(&self, window: &Window) -> Option<InputTarget> {
@@ -4548,6 +4652,8 @@ impl HeronApp {
                     tone: Tone::Success,
                     message: format!("已撤销 · revision {revision}"),
                 };
+                // 撤销断线：同方向从端口把线拉出来（design/s3 §四.3）。
+                self.replay_dropped_wire(true, cx);
                 self.restore_selection_after_history(&history, cx);
             }
             Some(Err(error)) => {
@@ -4586,6 +4692,7 @@ impl HeronApp {
                     tone: Tone::Success,
                     message: format!("已重做 · revision {revision}"),
                 };
+                self.replay_dropped_wire(false, cx);
                 self.restore_selection_after_history(&history, cx);
             }
             Some(Err(error)) => {
@@ -4597,6 +4704,33 @@ impl HeronApp {
             None => {}
         }
         cx.notify();
+    }
+
+    /// 断线动画的撤销/重做方向：撤销把刚断开的那条线从端口拉出来，重做再缩回去。
+    /// 线不在（被别的操作改过）就什么都不做，动画永远跟着真实数据走。
+    fn replay_dropped_wire(&mut self, undo: bool, cx: &mut Context<Self>) {
+        if cx.reduce_motion() {
+            return;
+        }
+        let Some((id, was_present)) = self.dropped_wire() else {
+            return;
+        };
+        // 以 registry 为准：page_links 还带页面/框可见性过滤，撤回来的线可能暂时不满足。
+        let present = self.session.as_ref().is_some_and(|session| {
+            let file = &session.registry().file;
+            file.links.iter().any(|link| link.id == id)
+                || file.frame_links.iter().any(|link| link.id == id)
+        });
+        // 只有「这条线在不在」真的翻转了才播，别的撤销不借用它做动画。
+        if present == was_present {
+            return;
+        }
+        self.mark_dropped_wire_visible(present);
+        match (undo, present) {
+            (true, true) => self.begin_dropped_wire_retract_out(&id, cx),
+            (false, false) => self.begin_wire_retract(&id, cx),
+            _ => {}
+        }
     }
 
     fn import_action(&mut self, cx: &mut Context<Self>) {

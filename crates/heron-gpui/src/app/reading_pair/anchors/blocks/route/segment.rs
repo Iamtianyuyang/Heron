@@ -84,6 +84,11 @@ impl Segment {
         (self.start..=self.end).contains(&fraction)
     }
 
+    /// 本段在整条 route 上占的规范化区间（`pace` 之后才有效）。
+    pub(super) fn span(&self) -> (f32, f32) {
+        (self.start, self.end)
+    }
+
     pub(super) fn sample(&self, fraction: f32) -> CanvasPoint {
         self.at((fraction - self.start) / (self.end - self.start))
     }

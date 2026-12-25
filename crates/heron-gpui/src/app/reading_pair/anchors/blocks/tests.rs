@@ -486,7 +486,7 @@ fn standalone_endpoints_reopen_connect_both_directions_and_cycle_links(cx: &mut 
     view.simulate_mouse_move(first, MouseButton::Left, Modifiers::none());
     view.run_until_parked();
     app.read_with(&*view, |app, _| {
-        assert!(app.wire_drag().unwrap().hint().contains("松开断开"));
+        assert!(app.wire_drag().unwrap().hint().contains("松开即断开"));
         assert_eq!(revision(app), initial + 1);
     });
     view.simulate_keystrokes("escape");

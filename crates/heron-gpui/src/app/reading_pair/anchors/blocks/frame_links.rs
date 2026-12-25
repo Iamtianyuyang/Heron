@@ -106,6 +106,7 @@ impl HeronApp {
             .map_err(|error| error.to_string());
         match outcome {
             Ok(()) => {
+                self.begin_wire_retract(id, cx);
                 if self.selected_frame_link.as_deref() == Some(id) {
                     self.selected_frame_link = None;
                     self.refresh_highlight();

@@ -1,6 +1,32 @@
 use super::*;
 
 impl HeronApp {
+    /// 断线回缩的起点：拿上一帧画出来的几何当快照。线一删就没有别的来源了，
+    /// 所以必须在删掉之前调用（design/s3-toggle-and-resize.md §四.2）。
+    pub(in crate::app) fn begin_wire_retract(&mut self, id: &str, cx: &mut Context<Self>) {
+        if cx.reduce_motion() {
+            return;
+        }
+        let Some(pair) = &mut self.reading_pair else {
+            return;
+        };
+        let route = pair.anchors.blocks.painted_routes.borrow().get(id).cloned();
+        let Some(route) = route else {
+            return;
+        };
+        let tone = pair
+            .anchors
+            .blocks
+            .painted_tones
+            .borrow()
+            .get(id)
+            .copied()
+            .unwrap_or(0x606775);
+        let now = cx.background_executor().now();
+        pair.anchors.motion.begin_retract(id, &route, tone, now);
+        cx.notify();
+    }
+
     pub(in crate::app) fn remove_desk_code_block(&mut self, id: &str, cx: &mut Context<Self>) {
         if self.guard_paper_note("移除代码块", cx)
             || self.guard_paper_queue(cx)

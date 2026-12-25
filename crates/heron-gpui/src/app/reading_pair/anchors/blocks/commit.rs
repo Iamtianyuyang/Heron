@@ -305,6 +305,9 @@ impl HeronApp {
                     };
                     return;
                 }
+                if let Change::Disconnect(id, _) = &*snapshot.change {
+                    app.begin_wire_retract(id, cx);
+                }
                 let message = match &*snapshot.change {
                     Change::Quick(_) | Change::Link(..) => {
                         unreachable!("links use the paper writer")

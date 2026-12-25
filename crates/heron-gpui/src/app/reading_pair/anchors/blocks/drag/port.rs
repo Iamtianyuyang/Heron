@@ -41,7 +41,7 @@ impl DropAction<'_> {
     pub(super) fn hint(&self) -> &'static str {
         match self {
             Self::Connect => "松开连接 · Esc 取消",
-            Self::Disconnect(_) => "松开断开 · 保留两端的块 · Esc 取消",
+            Self::Disconnect(_) => "松开即断开 · 保留两端的块 · Esc 取消",
             Self::Blocked(reason) => reason,
         }
     }

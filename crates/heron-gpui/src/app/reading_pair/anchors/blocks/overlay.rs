@@ -11,6 +11,7 @@ mod counts;
 mod feedback;
 mod replay;
 pub(in crate::app::reading_pair::anchors) use feedback::Callout;
+pub(super) use feedback::Glyph;
 pub(super) use feedback::Snap;
 pub(super) use replay::WireLayer;
 
@@ -771,10 +772,6 @@ impl Overlay {
         window: &mut Window,
         cx: &mut gpui::App,
     ) {
-        #[cfg(test)]
-        if let Some(pair) = &entity.read(cx).reading_pair {
-            pair.anchors.blocks.painted_routes.borrow_mut().clear();
-        }
         let mut painted_frames: Vec<(FrameKey, Bounds<Pixels>)> = Vec::new();
         for (index, port) in self.ports.iter().enumerate() {
             if !port.endpoint.paper {
@@ -794,20 +791,24 @@ impl Overlay {
         if let Some((range, mut layer)) = self.prepared.take() {
             self.paint_wires(0..range.start, entity.read(cx), window, cx);
             layer.paint(window, cx);
-            #[cfg(test)]
-            if let Some(pair) = &entity.read(cx).reading_pair {
-                pair.anchors.blocks.painted_routes.borrow_mut().extend(
-                    self.wires[range.clone()]
-                        .iter()
-                        .map(|wire| (wire.id.clone(), self.route(wire))),
-                );
-            }
             #[cfg(debug_assertions)]
             WireLayer::record_paints(entity.read(cx), cx);
             self.paint_wires(range.end..self.wires.len(), entity.read(cx), window, cx);
         } else {
             self.paint_wires(0..self.wires.len(), entity.read(cx), window, cx);
         }
+        // 本帧几何快照：测试贴点用，也是断线回缩唯一的「线离场前」来源。
+        if let Some(pair) = &entity.read(cx).reading_pair {
+            let mut routes = pair.anchors.blocks.painted_routes.borrow_mut();
+            let mut tones = pair.anchors.blocks.painted_tones.borrow_mut();
+            routes.clear();
+            tones.clear();
+            for wire in &self.wires {
+                routes.insert(wire.id.clone(), self.route(wire));
+                tones.insert(wire.id.clone(), self.ports[wire.paper].color);
+            }
+        }
+        self.paint_retract(entity.read(cx), window, cx);
         let (snap, paper_box_active) = {
             let app = entity.read(cx);
             if self.offer_sides {
@@ -875,6 +876,16 @@ impl Overlay {
                 window.set_cursor_style(CursorStyle::Crosshair, hitbox);
             }
             let label = labels.next_if(|label| label.index == index);
+            // 三态图标只挂在拖拽落点那一个端口上：+ 可新建、− 可断开、拒绝态端口变灰。
+            let glyph = snap
+                .as_ref()
+                .filter(|snap| snap.target == index)
+                .map_or(feedback::Glyph::None, |snap| snap.glyph);
+            let tone = if glyph == feedback::Glyph::Refuse {
+                MUTED
+            } else {
+                port.color
+            };
             if focused {
                 let halo = px(ports::PORT_RADIUS + 3.);
                 let halo_offset = point(halo, halo);
@@ -883,17 +894,38 @@ impl Overlay {
                         Bounds::from_corners(port.center - halo_offset, port.center + halo_offset),
                         rgba(0),
                     )
-                    .border_color(rgb(port.color))
+                    .border_color(rgb(tone))
                     .border_widths(px(1.25))
                     .corner_radii(halo),
                 );
             }
             window.paint_quad(
-                fill(circle, rgb(port.color))
+                fill(circle, rgb(tone))
                     .border_color(rgb(PANEL))
                     .border_widths(px(1.5))
                     .corner_radii(radius),
             );
+            if matches!(glyph, feedback::Glyph::Plus | feedback::Glyph::Minus) {
+                let ink = rgb(PANEL);
+                let thickness = px(1.6);
+                let arm = px(3.4);
+                window.paint_quad(fill(
+                    Bounds::from_corners(
+                        point(port.center.x - arm, port.center.y - thickness * 0.5),
+                        point(port.center.x + arm, port.center.y + thickness * 0.5),
+                    ),
+                    ink,
+                ));
+                if glyph == feedback::Glyph::Plus {
+                    window.paint_quad(fill(
+                        Bounds::from_corners(
+                            point(port.center.x - thickness * 0.5, port.center.y - arm),
+                            point(port.center.x + thickness * 0.5, port.center.y + arm),
+                        ),
+                        ink,
+                    ));
+                }
+            }
             if let Some(label) = label {
                 label.paint(port, focused, window, cx);
             }
@@ -984,6 +1016,12 @@ impl Overlay {
                 continue;
             };
             window.paint_path(path, rgb(paper.color));
+            if let Some(pair) = &app.reading_pair {
+                // 撤销断线时线已经回来了，动画的几何从这一帧的 route 补上。
+                pair.anchors
+                    .motion
+                    .adopt_retract(&wire.id, &route, paper.color);
+            }
             #[cfg(test)]
             if let Some(pair) = &app.reading_pair {
                 pair.anchors

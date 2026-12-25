@@ -1,11 +1,23 @@
 use super::*;
+use crate::app::reading_pair::anchors::blocks::Route;
 use gpui_component::animation::cubic_bezier;
 
 pub(super) const PRESS: Duration = Duration::from_millis(100);
 pub(super) const SETTLE: Duration = Duration::from_millis(155);
 pub(super) const CONFIRM: Duration = Duration::from_millis(190);
 pub(super) const PARAMETER: Duration = Duration::from_millis(340);
-const TRAVEL: Duration = Duration::from_millis(210);
+pub(super) const TRAVEL: Duration = Duration::from_millis(210);
+
+/// 断线回缩 / 撤销拉出的一次性动画：210ms 内把线收进（或从）论文端口拉出。
+/// `route` 为 None 表示撤销方向——线已经在 registry 里了，下一帧绘制时补上几何。
+pub(super) struct Retract {
+    pub(super) id: String,
+    pub(super) route: Option<Route>,
+    pub(super) color: u32,
+    pub(super) start: Instant,
+    /// true = 撤销方向（从端口拉出）；false = 断开方向（回缩进端口）。
+    pub(super) outward: bool,
+}
 
 // Effects belong to one input sequence. A late write may still succeed after an
 // interrupt, but it must never replay feedback over a different selection.
@@ -15,6 +27,10 @@ pub(super) struct Motion {
     observers: Option<[gpui::Subscription; 2]>,
     trace: Option<(String, bool, Instant)>,
     settled: Option<(Arc<str>, Instant)>,
+    pub(super) retract: std::cell::RefCell<Option<Retract>>,
+    /// 最近被动过的那条线 + 动画播放时它是否还在 registry 里：撤销/重做时
+    /// 只有「在线与不在线之间翻转」才播，别的撤销不会借着它乱动（design §四.3）。
+    pub(super) last_dropped: Option<(String, bool)>,
 }
 
 pub(super) fn progress(start: Instant, now: Instant, duration: Duration) -> Option<f32> {
@@ -31,6 +47,7 @@ impl Motion {
         self.epoch = self.epoch.wrapping_add(1);
         self.trace = None;
         self.settled = None;
+        *self.retract.borrow_mut() = None;
     }
 
     pub(super) fn confirm_link(&mut self, epoch: u64, id: &str, from_paper: bool, now: Instant) {
@@ -67,6 +84,43 @@ impl Motion {
         }
         progress(*start, now, SETTLE)
     }
+
+    /// 断开：线已经不在 registry 里了，几何取自它最后一次绘制时的 route。
+    pub(super) fn begin_retract(&mut self, id: &str, route: &Route, color: u32, now: Instant) {
+        *self.retract.borrow_mut() = Some(Retract {
+            id: id.to_owned(),
+            route: Some(route.clone()),
+            color,
+            start: now,
+            outward: false,
+        });
+        self.last_dropped = Some((id.to_owned(), false));
+    }
+
+    /// 撤销断线：线刚回到 registry，几何要等下一帧绘制时补。
+    pub(super) fn begin_retract_out(&mut self, id: &str, now: Instant) {
+        *self.retract.borrow_mut() = Some(Retract {
+            id: id.to_owned(),
+            route: None,
+            color: 0,
+            start: now,
+            outward: true,
+        });
+    }
+
+    /// 撤销方向的几何补全：绘制到自己那条线时把当前 route/色调交给动画。
+    pub(super) fn adopt_retract(&self, id: &str, route: &Route, color: u32) {
+        let Ok(mut slot) = self.retract.try_borrow_mut() else {
+            return;
+        };
+        let Some(retract) = slot.as_mut() else {
+            return;
+        };
+        if retract.outward && retract.route.is_none() && retract.id == id {
+            retract.route = Some(route.clone());
+            retract.color = color;
+        }
+    }
 }
 
 impl PageAnchors {
@@ -80,6 +134,34 @@ impl PageAnchors {
 }
 
 impl HeronApp {
+    /// 最近断开/重做掉的那条线，以及播放时它是否还在（撤销/重做靠这两点判方向）。
+    pub(in crate::app) fn dropped_wire(&self) -> Option<(String, bool)> {
+        self.reading_pair
+            .as_ref()
+            .and_then(|pair| pair.anchors.motion.last_dropped.clone())
+    }
+
+    pub(in crate::app) fn mark_dropped_wire_visible(&mut self, visible: bool) {
+        if let Some(pair) = &mut self.reading_pair {
+            if let Some((id, _)) = pair.anchors.motion.last_dropped.take() {
+                pair.anchors.motion.last_dropped = Some((id, visible));
+            }
+        }
+    }
+
+    /// 撤销断线：把线从论文端口按原方向拉出来（design/s3 §四.3）。
+    pub(in crate::app) fn begin_dropped_wire_retract_out(
+        &mut self,
+        id: &str,
+        cx: &mut Context<Self>,
+    ) {
+        let now = cx.background_executor().now();
+        if let Some(pair) = &mut self.reading_pair {
+            pair.anchors.motion.begin_retract_out(id, now);
+        }
+        cx.notify();
+    }
+
     pub(in crate::app) fn interrupt_pair_motion(&mut self, cx: &mut Context<Self>) {
         if let Some(pair) = &mut self.reading_pair {
             let anchors = &mut pair.anchors;
@@ -182,6 +264,50 @@ pub(super) mod tests {
             motion.interrupt();
             assert_eq!(motion.trace_position("link", now), None);
         }
+    }
+
+    /// S3b ③：断开是从端口回缩，撤销是从同一个端口拉出，两端都受 210ms 与同一张几何约束。
+    #[test]
+    fn retract_runs_both_directions_over_the_same_geometry_and_clears_on_interrupt() {
+        let now = Instant::now();
+        let route = Route::direct(point(px(10.), px(20.)), point(px(300.), px(400.)));
+        let mut motion = Motion::default();
+        motion.begin_retract("lnk", &route, 0x123456, now);
+        {
+            let into = motion.retract.borrow();
+            let into = into.as_ref().expect("disconnect retracts immediately");
+            assert!(!into.outward);
+            assert!(into.route.is_some(), "断开时几何只能来自离线前的快照");
+        }
+        assert_eq!(
+            motion
+                .last_dropped
+                .as_ref()
+                .map(|(id, present)| (id.as_str(), *present)),
+            Some(("lnk", false))
+        );
+
+        // 撤销方向：线回来了，几何等下一帧补。
+        motion.begin_retract_out("lnk", now);
+        assert!(motion.retract.borrow().as_ref().unwrap().route.is_none());
+        assert!(motion.retract.borrow().as_ref().unwrap().outward);
+        motion.adopt_retract("other", &route, 1);
+        assert!(
+            motion.retract.borrow().as_ref().unwrap().route.is_none(),
+            "别的线不许把几何塞进来"
+        );
+        motion.adopt_retract("lnk", &route, 0x654321);
+        assert_eq!(
+            motion.retract.borrow().as_ref().unwrap().color,
+            0x654321,
+            "撤销方向要用当前线色补上几何与色调"
+        );
+        // 半程也要画得出来（回缩比例 0.5 时有内容），到头则什么都不画。
+        assert!(route.up_to(0.5, 1.25).is_some());
+        assert!(route.up_to(0., 1.25).is_none());
+        assert!(route.up_to(1., 1.25).is_some());
+        motion.interrupt();
+        assert!(motion.retract.borrow().is_none(), "新输入要打断回缩");
     }
 
     #[test]

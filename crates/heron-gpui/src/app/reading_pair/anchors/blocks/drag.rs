@@ -11,6 +11,16 @@ enum Origin {
     Curve(Box<redirect::Redirect>),
 }
 
+/// 端口三态图标（design/s3-toggle-and-resize.md §一）：落点上会新建就画加号，
+/// 会断线就画减号，被拒绝就把端口描成灰。
+fn port_glyph(action: &port::DropAction<'_>) -> overlay::Glyph {
+    match action {
+        port::DropAction::Connect => overlay::Glyph::Plus,
+        port::DropAction::Disconnect(_) => overlay::Glyph::Minus,
+        port::DropAction::Blocked(_) => overlay::Glyph::Refuse,
+    }
+}
+
 pub(super) struct WireDrag {
     origin: Origin,
     start: Point<Pixels>,
@@ -219,6 +229,7 @@ impl Overlay {
         }
         if let Some((paper, code)) = self.target(drag, drag.position) {
             let action = self.port_action(app, (paper, code));
+            let glyph = port_glyph(&action);
             return Some(overlay::Snap {
                 target: if endpoint.paper { code } else { paper },
                 paper,
@@ -226,6 +237,7 @@ impl Overlay {
                 color: self.ports[paper].color,
                 verb: action.verb(),
                 refused: action.refusal(),
+                glyph,
             });
         }
         if self.ports[source]
@@ -538,5 +550,27 @@ impl Overlay {
                 cx.stop_propagation();
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod glyph_tests {
+    use super::*;
+
+    /// 端口三态图标（design/s3-toggle-and-resize.md §一）：新建画 +、断开画 −、
+    /// 被拒绝（含注释的跨区 Link）端口描灰。三种态各自对应一个真实的 DropAction。
+    #[test]
+    fn port_glyph_maps_three_states_to_plus_minus_and_refuse() {
+        assert_eq!(port_glyph(&port::DropAction::Connect), overlay::Glyph::Plus);
+        assert_eq!(
+            port_glyph(&port::DropAction::Disconnect("lnk_1")),
+            overlay::Glyph::Minus
+        );
+        assert_eq!(
+            port_glyph(&port::DropAction::Blocked(WIRE_CONTENT_REFUSAL)),
+            overlay::Glyph::Refuse
+        );
+        // 拒绝态的理由就是设计里那句，而不是「已有关联」。
+        assert_eq!(WIRE_CONTENT_REFUSAL, "含注释 · 先清除再断开");
     }
 }

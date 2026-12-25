@@ -5,7 +5,14 @@ use gpui::{Modifiers, TestAppContext, VisualTestContext};
 #[track_caller]
 fn divider(view: &mut VisualTestContext) -> Point<Pixels> {
     view.run_until_parked();
-    view.debug_bounds("desk-split").unwrap().center()
+    // 起拖点用分隔条本体（接缝 ±2px 的最上层热区）：S3b 之后 chrome 压在线与端口之上，
+    // 用底层 6px 热区的中心点起拖证明不了「分隔条能抓住」。
+    let core = view
+        .debug_bounds("desk-split-core")
+        .expect("分隔条本体热区必须在");
+    let handle = view.debug_bounds("desk-split").unwrap();
+    assert_eq!(core.center().x, handle.center().x, "本体热区要压在接缝上");
+    point(core.center().x, handle.center().y)
 }
 
 fn stored(view: &VisualTestContext, app: &Entity<HeronApp>) -> SplitLayout {

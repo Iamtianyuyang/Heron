@@ -7,6 +7,16 @@ mod tests;
 
 type Rect = Bounds<Pixels>;
 
+/// 端口三态图标（design/s3-toggle-and-resize.md §一）：可新建描加号、可断开描减号、
+/// 拒绝态端口变灰。改接（redirect）不描，避免与「松开改接」混淆。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::app::reading_pair::anchors::blocks) enum Glyph {
+    Plus,
+    Minus,
+    Refuse,
+    None,
+}
+
 #[derive(Clone, Copy)]
 pub(in crate::app::reading_pair::anchors::blocks) struct Snap {
     pub(in crate::app::reading_pair::anchors::blocks) target: usize,
@@ -15,6 +25,7 @@ pub(in crate::app::reading_pair::anchors::blocks) struct Snap {
     pub(in crate::app::reading_pair::anchors::blocks) color: u32,
     pub(in crate::app::reading_pair::anchors::blocks) verb: &'static str,
     pub(in crate::app::reading_pair::anchors::blocks) refused: Option<&'static str>,
+    pub(in crate::app::reading_pair::anchors::blocks) glyph: Glyph,
 }
 
 pub(super) fn trace(route: &Route, color: u32, fraction: f32, window: &mut Window) {
@@ -54,6 +65,7 @@ impl Overlay {
             color: self.ports[paper].color,
             verb: "松开改接",
             refused,
+            glyph: Glyph::None,
         }
     }
 
@@ -188,6 +200,49 @@ impl Snap {
                     .border_widths(px(1.5))
                     .border_color(rgba((self.color << 8) | (190. * (1. - t)) as u32))
                     .corner_radii(radius),
+            );
+        }
+    }
+}
+
+impl Overlay {
+    /// 断线回缩 / 撤销拉出（design/s3-toggle-and-resize.md §四.2、§四.3）。
+    /// 断开：整条线在 210ms 内从论文端口那头往回缩；撤销：同方向从端口拉出。
+    pub(super) fn paint_retract(&self, app: &HeronApp, window: &mut Window, cx: &gpui::App) {
+        let Some(pair) = &app.reading_pair else {
+            return;
+        };
+        let mut slot = pair.anchors.motion.retract.borrow_mut();
+        let Some(retract) = slot.as_ref() else {
+            return;
+        };
+        let now = cx.background_executor().now();
+        let Some(t) = progress(retract.start, now, motion::TRAVEL) else {
+            *slot = None;
+            return;
+        };
+        let (Some(route), color) = (retract.route.as_ref(), retract.color) else {
+            window.request_animation_frame();
+            return;
+        };
+        window.request_animation_frame();
+        let eased = ease(t);
+        let fraction = if retract.outward { eased } else { 1. - eased };
+        if fraction <= 0. {
+            return;
+        }
+        if let Some(path) = route.up_to(fraction, 1.25) {
+            window.paint_path(path, rgb(color));
+        }
+        // 线头跟着走：回缩时收进端口，拉出时从端口探出来。
+        if let Some(tip) = route.at(fraction) {
+            let radius = px(2.6);
+            window.paint_quad(
+                fill(
+                    Rect::new(tip - point(radius, radius), size(radius * 2., radius * 2.)),
+                    rgb(color),
+                )
+                .corner_radii(radius),
             );
         }
     }

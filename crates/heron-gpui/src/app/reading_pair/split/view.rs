@@ -105,7 +105,8 @@ impl HeronApp {
                     )
                     .absolute()
                     .size_full(),
-                );
+                )
+                .child(split.seam_core(columns.paper, cx));
         }
         let paper_visible = columns.hidden != Some(CollapsedPane::Paper);
         let right = if split.inspector == Inspector::Drawer {
@@ -187,6 +188,27 @@ impl HeronApp {
 }
 
 impl Split {
+    /// 分隔条可拖热区：接缝 ±2px 始终最上层。分隔条是界面 chrome，不参与
+    /// 「端口 > 把手 > 框体 > 空白」这套内容命中（design/s3 §六，PM 已裁）。
+    fn seam_core(&self, width: Pixels, cx: &mut Context<HeronApp>) -> impl IntoElement {
+        div()
+            .id("desk-split-core")
+            .debug_selector(|| "desk-split-core".into())
+            .absolute()
+            .left(self.geometry.left + width - px(2.))
+            .top(px(0.))
+            .w(px(4.))
+            .h_full()
+            .cursor_col_resize()
+            .hover(|style| style.bg(rgba(0x2563eb22)))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|app, event, window, cx| {
+                    app.start_split(event, None, window, cx);
+                }),
+            )
+    }
+
     fn handle(
         &self,
         width: Pixels,
