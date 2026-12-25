@@ -8,6 +8,7 @@ mod syntax;
 mod tests;
 mod wrap;
 
+pub(in crate::app) use anchors::buffer_selection_anchor;
 pub(super) use component::Component;
 pub(super) use syntax::{Guides, Syntax};
 pub(super) use wrap::WrapMap;

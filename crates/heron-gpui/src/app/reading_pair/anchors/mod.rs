@@ -43,6 +43,34 @@ pub(super) struct PageAnchors {
     motion: motion::Motion,
 }
 
+/// What the MCP sampler may see of the in-progress paper rectangle. Geometry in
+/// document coordinates plus two lifecycle flags; no pointer state, no ids.
+pub(in crate::app) struct PaperDraftSnapshot {
+    pub left: u32,
+    pub top: u32,
+    pub right: u32,
+    pub bottom: u32,
+    /// The rectangle was dragged on a parameter name (`Draft::records` would
+    /// name it after the parameter instead of the page).
+    pub parameter: bool,
+    /// The user is still holding the mouse button.
+    pub dragging: bool,
+}
+
+impl PageAnchors {
+    pub(in crate::app) fn draft_snapshot(&self) -> Option<PaperDraftSnapshot> {
+        let draft = self.draft?;
+        Some(PaperDraftSnapshot {
+            left: draft.start.x.min(draft.end.x),
+            top: draft.start.y.min(draft.end.y),
+            right: draft.start.x.max(draft.end.x),
+            bottom: draft.start.y.max(draft.end.y),
+            parameter: draft.parameter,
+            dragging: draft.dragging,
+        })
+    }
+}
+
 pub(super) fn extract_text(page: &PageText, area: &PageArea) -> Option<String> {
     page.text_in_rect(NormalizedRect {
         x: area.left as f32 / UNIT,

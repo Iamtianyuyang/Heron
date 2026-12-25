@@ -228,8 +228,10 @@ fn stdio_snapshot_tracks_revisions_without_touching_project_files() {
 
     let tools = client.call("tools/list", json!({}));
     let definitions = tools["result"]["tools"].as_array().unwrap();
-    assert_eq!(definitions.len(), 18);
+    assert_eq!(definitions.len(), 20);
     let session_tools = [
+        "heron_current_selection",
+        "heron_current_selection_result",
         "heron_library_result",
         "heron_library_search",
         "heron_pair_desktop",
@@ -258,6 +260,28 @@ fn stdio_snapshot_tracks_revisions_without_touching_project_files() {
         tool["name"] == "heron_registry_update_link"
             || tool["name"] == "heron_registry_update_region"
     }));
+    let selection = definitions
+        .iter()
+        .find(|tool| tool["name"] == "heron_current_selection")
+        .expect("current selection tool");
+    assert_eq!(selection["inputSchema"]["additionalProperties"], false);
+    assert_eq!(
+        selection["inputSchema"].get("required"),
+        None,
+        "the note and includeSelected arguments are optional"
+    );
+    let selection_result = definitions
+        .iter()
+        .find(|tool| tool["name"] == "heron_current_selection_result")
+        .expect("current selection result tool");
+    assert_eq!(
+        selection_result["inputSchema"]["additionalProperties"],
+        false
+    );
+    assert_eq!(
+        selection_result["inputSchema"]["required"],
+        json!(["requestId"])
+    );
     let resources = client.call("resources/list", json!({}));
     assert_eq!(
         resources["result"]["resources"][0]["uri"],
@@ -901,7 +925,7 @@ fn registry_writes_require_allow_write_and_atomic_expected_revision() {
             .as_array()
             .unwrap()
             .len(),
-        18
+        20
     );
     let denied = reader.tool(
         "heron_registry_update_link",
@@ -925,7 +949,7 @@ fn registry_writes_require_allow_write_and_atomic_expected_revision() {
         .as_array()
         .unwrap()
         .clone();
-    assert_eq!(tools.len(), 20);
+    assert_eq!(tools.len(), 22);
     for name in ["heron_registry_update_link", "heron_registry_update_region"] {
         let definition = tools.iter().find(|tool| tool["name"] == name).unwrap();
         assert_eq!(definition["annotations"]["readOnlyHint"], false);
@@ -1724,4 +1748,250 @@ fn persistent_signing_key_is_reused_and_unsafe_locations_are_rejected() {
         .output()
         .unwrap();
     assert!(!relative.status.success());
+}
+
+fn selection_payload(sentinel: &str) -> Value {
+    json!({
+        "format": "heron-current-selection-v1",
+        "capturedAt": now_ms(),
+        "registryRevision": 1,
+        "paper": {
+            "path": "papers/paper.pdf",
+            "pdfDigest": "sha256:paper",
+            "page": 4
+        },
+        "code": {
+            "path": "code/sub/main.py",
+            "bufferDirty": true,
+            "revision": 7
+        },
+        "theoryRanges": [{
+            "origin": "unsaved_draft",
+            "path": "papers/paper.pdf",
+            "start": { "text": sentinel },
+            "end": { "text": sentinel },
+            "quote": { "text": sentinel },
+            "area": {
+                "page": 4,
+                "left": 100,
+                "top": 200,
+                "right": 300,
+                "bottom": 400,
+                "digest": "sha256:paper"
+            },
+            "label": "p.4"
+        }],
+        "codeRanges": [{
+            "origin": "editor_selection",
+            "path": "code/sub/main.py",
+            "start": 41,
+            "end": 58,
+            "snippet": "def train():",
+            "hash": "sha256:code",
+            "bufferDirty": true,
+            "label": "main.py:41-58"
+        }],
+        "links": [{
+            "origin": "unsaved_draft_link",
+            "role": "implements",
+            "theory": { "path": "papers/paper.pdf", "quote": { "text": sentinel } },
+            "code": {
+                "path": "code/sub/main.py",
+                "start": 41,
+                "end": 58,
+                "snippet": "def train():",
+                "hash": "sha256:code"
+            },
+            "label": "p.4 → main.py:41-58"
+        }],
+        "frameLinks": [{
+            "id": "frl_one",
+            "fromRegionId": "reg_a",
+            "toRegionId": "reg_b",
+            "fromLabel": "region",
+            "toLabel": "region",
+            "label": "region → region"
+        }],
+        "pairings": [{ "theoryIndex": 0, "codeIndex": 0, "label": "p.4 → main.py:41-58" }],
+        "empty": false
+    })
+}
+
+#[test]
+fn desktop_current_selection_round_trip_names_every_terminal_state() {
+    let fixture = compat_fixture();
+    let mut client = RpcClient::spawn(&fixture.root, &fixture.data);
+    initialize_client(&mut client);
+
+    let receipt =
+        client.tool("heron_pair_desktop", json!({}))["result"]["structuredContent"].clone();
+    let mut desktop = DesktopSimulator::from_receipt(&receipt);
+    desktop.reply(json!({ "kind": "connect" }));
+    desktop.wait_for("connected snapshot", |snapshot| {
+        snapshot["sequence"].as_u64().unwrap_or(0) > 0
+    });
+
+    let sentinel = "SENTINEL_UNSAVED_7c9e";
+    let started = client.tool(
+        "heron_current_selection",
+        json!({ "note": "冒烟", "includeSelected": true }),
+    );
+    let started = &started["result"]["structuredContent"];
+    assert_eq!(started["status"], "pending");
+    let request_id = started["requestId"].as_str().unwrap().to_string();
+    let expires = started["expires"].as_u64().unwrap();
+    assert!(expires > now_ms(), "expires is ahead of now");
+
+    let frame = desktop.wait_for("current selection request", |snapshot| {
+        snapshot["request"]["id"] == request_id
+    });
+    let request = &frame["request"];
+    assert_eq!(request["method"], "current_selection");
+    assert_eq!(request["includeSelected"], true);
+    assert!(request.get("regionId").is_none());
+    let wire_text = request["text"].as_str().unwrap();
+    assert!(wire_text.contains("冒烟"), "{wire_text}");
+    assert!(wire_text.encode_utf16().count() <= 240);
+    let wire_expires = request["expires"].as_u64().unwrap();
+    let remaining = wire_expires.saturating_sub(now_ms());
+    assert!(
+        (115_000..=120_000).contains(&remaining),
+        "unexpected selection window {remaining}"
+    );
+
+    // The library tool must not see or consume a selection ticket.
+    let library_view = client.tool(
+        "heron_current_selection_result",
+        json!({ "requestId": request_id }),
+    );
+    assert_eq!(
+        library_view["result"]["structuredContent"]["status"],
+        "pending"
+    );
+    let old_tool = client.tool("heron_library_result", json!({ "requestId": request_id }));
+    assert_eq!(old_tool["result"]["isError"], true);
+
+    // A pending ticket still occupies the single slot.
+    let busy = client.tool("heron_current_selection", json!({}));
+    assert_eq!(busy["result"]["isError"], true);
+    assert!(busy["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap()
+        .contains("Another desktop request is awaiting review or pickup"));
+
+    desktop.reply(json!({
+        "kind": "share",
+        "id": request_id,
+        "rows": [{
+            "title": "p.4 → main.py:41-58",
+            "text": selection_payload(sentinel).to_string()
+        }]
+    }));
+    desktop.wait_for("selection request cleared", |snapshot| {
+        snapshot.get("request").is_none()
+    });
+
+    let shared = client.tool(
+        "heron_current_selection_result",
+        json!({ "requestId": request_id }),
+    )["result"]["structuredContent"]
+        .clone();
+    assert_eq!(shared["status"], "shared");
+    assert_eq!(shared["selection"]["format"], "heron-current-selection-v1");
+    assert_eq!(shared["selection"]["empty"], false);
+    assert_eq!(shared["selection"]["theoryRanges"][0]["label"], "p.4");
+    assert_eq!(
+        shared["selection"]["codeRanges"][0]["label"],
+        "main.py:41-58"
+    );
+    assert_eq!(
+        shared["selection"]["links"][0]["label"],
+        "p.4 → main.py:41-58"
+    );
+    assert_eq!(shared["selection"]["pairings"][0]["theoryIndex"], 0);
+    assert_eq!(
+        shared["selection"]["frameLinks"][0]["label"],
+        "region → region"
+    );
+    assert_eq!(shared["items"][0]["path"], "code/sub/main.py");
+    assert_eq!(shared["items"][0]["document"], "papers/paper.pdf");
+
+    desktop.wait_for("selection audit", |snapshot| {
+        snapshot["audit"].as_array().is_some_and(|rows| {
+            rows.iter().any(|row| {
+                row["tool"] == "heron_current_selection_result"
+                    && row["paths"]
+                        .as_array()
+                        .is_some_and(|paths| paths.iter().any(|path| path == "code/sub/main.py"))
+            })
+        })
+    });
+
+    let consumed = client.tool(
+        "heron_current_selection_result",
+        json!({ "requestId": request_id }),
+    );
+    let consumed = &consumed["result"]["structuredContent"];
+    assert_eq!(consumed["status"], "consumed");
+    assert!(consumed.get("selection").is_none());
+    assert!(consumed.get("items").is_none());
+    assert!(!consumed.to_string().contains(sentinel));
+
+    // A second request can be declined, and a refusal never carries data.
+    let second =
+        client.tool("heron_current_selection", json!({}))["result"]["structuredContent"].clone();
+    let second_id = second["requestId"].as_str().unwrap().to_string();
+    desktop.wait_for("second selection request", |snapshot| {
+        snapshot["request"]["id"] == second_id
+    });
+    desktop.reply(json!({ "kind": "decline", "id": second_id }));
+    desktop.wait_for("second request cleared", |snapshot| {
+        snapshot.get("request").is_none()
+    });
+    let declined = client.tool(
+        "heron_current_selection_result",
+        json!({ "requestId": second_id }),
+    );
+    let declined = &declined["result"];
+    assert_eq!(declined["structuredContent"]["status"], "declined");
+    assert!(declined["structuredContent"].get("selection").is_none());
+    assert!(declined["structuredContent"].get("items").is_none());
+    assert!(!declined.to_string().contains(sentinel));
+
+    // The slot is free again, and library tickets stay invisible to G2.
+    let library = client.tool("heron_library_search", json!({ "query": "private-query" }))
+        ["result"]["structuredContent"]
+        .clone();
+    let library_id = library["requestId"].as_str().unwrap().to_string();
+    let wrong_tool = client.tool(
+        "heron_current_selection_result",
+        json!({ "requestId": library_id }),
+    );
+    assert_eq!(
+        wrong_tool["result"]["structuredContent"]["status"],
+        "not_found"
+    );
+    desktop.wait_for("library request", |snapshot| {
+        snapshot["request"]["id"] == library_id
+    });
+    desktop.reply(json!({ "kind": "decline", "id": library_id }));
+    desktop.wait_for("library request cleared", |snapshot| {
+        snapshot.get("request").is_none()
+    });
+    let still_waiting = client.tool("heron_library_result", json!({ "requestId": library_id }));
+    assert_eq!(still_waiting["result"]["isError"], true);
+    assert!(still_waiting["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap()
+        .contains("Desktop approval required"));
+
+    let unknown = client.tool(
+        "heron_current_selection_result",
+        json!({ "requestId": random_uuid_v4().unwrap() }),
+    );
+    assert_eq!(
+        unknown["result"]["structuredContent"]["status"],
+        "not_found"
+    );
+    client.close();
 }

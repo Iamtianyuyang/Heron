@@ -72,6 +72,14 @@ pub struct DesktopRequest {
     pub expires: u64,
     #[serde(default, rename = "regionId", skip_serializing_if = "Option::is_none")]
     pub region_id: Option<String>,
+    /// Ask the desktop to also expand the saved region/link/frame-link the user
+    /// currently has selected. Only meaningful for `current_selection`.
+    #[serde(default, rename = "includeSelected", skip_serializing_if = "is_false")]
+    pub include_selected: bool,
+}
+
+fn is_false(value: &bool) -> bool {
+    !value
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -681,10 +689,18 @@ fn validate_request(value: &Value) -> Result<(), String> {
         .ok_or_else(|| "Invalid MCP request".to_string())?;
     if text.trim().is_empty()
         || utf16_len(text) > 240
-        || !matches!(method, "keyword" | "semantic" | "related")
+        || !matches!(
+            method,
+            "keyword" | "semantic" | "related" | "current_selection"
+        )
         || safe_u64(object.get("expires")).is_none()
     {
         return Err("Invalid MCP request".into());
+    }
+    if let Some(include_selected) = object.get("includeSelected") {
+        if !include_selected.is_boolean() {
+            return Err("Invalid MCP request".into());
+        }
     }
     if let Some(region) = object.get("regionId") {
         let region = region

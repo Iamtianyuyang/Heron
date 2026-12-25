@@ -8519,3 +8519,65 @@ fn status_warning_badge_shows_read_side_warnings_without_skips() {
     assert_eq!(super::status_warning_badge(1, 0), " · 警告 1");
     assert_eq!(super::status_warning_badge(1, 2), " · 警告 1（跳过 2 条）");
 }
+
+fn select_source_line(
+    cx: &mut VisualTestContext,
+    app: &Entity<HeronApp>,
+    start: (usize, usize),
+    end: (usize, usize),
+) {
+    app.update_in(cx, |app, _, cx| {
+        let editor = app.editor.as_mut().expect("an open source file");
+        let _ = editor.set_selection(TextRange {
+            start: Position {
+                line: start.0,
+                column: start.1,
+            },
+            end: Position {
+                line: end.0,
+                column: end.1,
+            },
+        });
+        cx.notify();
+    });
+    cx.run_until_parked();
+}
+
+#[gpui::test]
+fn mcp_current_selection_expands_saved_region_only_on_request(cx: &mut TestAppContext) {
+    let fixture = setup_project();
+    let (app, cx) = open_experiment_window(cx, &fixture);
+    click(cx, "tree-src");
+    click(cx, "tree-src/train.py");
+    pump_mcp_until(cx, &app, |app| {
+        app.reading_pair.is_some() && app.editor.is_some()
+    });
+    select_source_line(cx, &app, (0, 0), (0, 6));
+    app.update(cx, |app, cx| {
+        app.selected_region = Some("reg_noise".to_string());
+        cx.notify();
+    });
+    cx.run_until_parked();
+
+    let hidden = app
+        .read_with(cx, |app, _| app.current_selection_snapshot(false))
+        .expect("snapshot");
+    assert!(hidden.theory_ranges.is_empty());
+    assert!(hidden.has_selected_saved_items);
+    assert_eq!(hidden.code_ranges.len(), 1);
+
+    let expanded = app
+        .read_with(cx, |app, _| app.current_selection_snapshot(true))
+        .expect("snapshot");
+    assert_eq!(expanded.theory_ranges.len(), 1);
+    assert_eq!(
+        expanded.theory_ranges[0].origin,
+        heron_domain::selection::TheoryOrigin::SavedRegion
+    );
+    assert_eq!(
+        expanded.theory_ranges[0].saved_region_id.as_deref(),
+        Some("reg_noise")
+    );
+    assert!(!expanded.has_selected_saved_items);
+    close_mcp_app(cx, &app);
+}

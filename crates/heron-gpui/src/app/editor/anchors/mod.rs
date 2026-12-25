@@ -221,8 +221,28 @@ pub(super) fn selection_anchor(editor: &EditorDocument, path: &str) -> Option<Co
     range_anchor(editor, path, editor.selection())
 }
 
+/// Same anchor, but computed from the in-memory buffer even when the editor has
+/// unsaved changes. Only the read-only MCP selection sampler uses this: it must
+/// show the user what they are looking at, while a draft that will be saved must
+/// keep waiting for a clean buffer.
+pub(in crate::app) fn buffer_selection_anchor(
+    editor: &EditorDocument,
+    path: &str,
+) -> Option<CodeAnchor> {
+    anchor_from_range(editor, path, editor.selection(), true)
+}
+
 fn range_anchor(editor: &EditorDocument, path: &str, range: TextRange) -> Option<CodeAnchor> {
-    if editor.dirty() {
+    anchor_from_range(editor, path, range, false)
+}
+
+fn anchor_from_range(
+    editor: &EditorDocument,
+    path: &str,
+    range: TextRange,
+    allow_dirty: bool,
+) -> Option<CodeAnchor> {
+    if editor.dirty() && !allow_dirty {
         return None;
     }
     let TextRange { start, end } = range;

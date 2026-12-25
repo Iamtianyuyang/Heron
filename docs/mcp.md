@@ -55,6 +55,8 @@ Ask your agent to find the card for reverse sampling, cite the original passage 
 | `heron_library_search` | `query`, optional `method` of `keyword`, `related` or `semantic` | Opaque ticket for an approval request |
 | `heron_symbol_lookup` | `regionId`, `query` | Ticket for one exact symbol or variable on one confirmed project region. Requires manual approval even during a directory grant. |
 | `heron_library_result` | `requestId` | A single approved response containing the selected card excerpts or dictionary entries |
+| `heron_current_selection` | optional `note` (up to 120 characters), `includeSelected` | Opaque ticket for the paired desktop's current unsaved selection. Posts a manual-approval card on the desktop; writes nothing to project files or registry. |
+| `heron_current_selection_result` | `requestId` | Read a current-selection ticket once: `pending`, `shared`, `declined`, `expired`, `consumed` or `not_found`. Only `shared` carries selection data, and only while the frozen preview is inside its one-minute pickup window. |
 | `heron_take_task` | none | Read the current user-approved job on this connection |
 | `heron_submit_result` | `taskId`, `result` (JSON string) | Return suggestions to the review queue. This cannot apply changes. |
 | `heron_identity` | None | This server process's public key, fingerprint, project digest and connection identifier. |

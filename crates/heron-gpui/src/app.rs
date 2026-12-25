@@ -34,6 +34,7 @@ mod experiments;
 mod explorer;
 mod inspector_edit;
 mod mcp;
+mod mcp_selection;
 mod pdf;
 mod reading_pair;
 mod reading_progress;

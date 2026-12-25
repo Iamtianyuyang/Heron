@@ -15,11 +15,11 @@ Both directories must be absolute and already exist; the data directory must con
 
 ## Tool catalog
 
-The default process exposes 18 tools; `--allow-write` adds two more:
+The default process exposes 20 tools; `--allow-write` adds two more:
 
 - SQLite registry snapshot: `heron_registry_snapshot`, `heron_registry_region`, `heron_registry_link`.
 - Legacy project compatibility: `heron_project`, `heron_search`, `heron_notes`, `heron_context`, `heron_lookup_line`, `heron_read_document`, `heron_propose_links`, `heron_prepare_draft`.
-- Desktop session and approved material: `heron_identity`, `heron_pair_desktop`, `heron_library_search`, `heron_symbol_lookup`, `heron_library_result`, `heron_take_task`, `heron_submit_result`.
+- Desktop session and approved material: `heron_identity`, `heron_pair_desktop`, `heron_library_search`, `heron_symbol_lookup`, `heron_library_result`, `heron_take_task`, `heron_submit_result`, `heron_current_selection`, `heron_current_selection_result`.
 - Write mode only: `heron_registry_update_link`, `heron_registry_update_region`.
 
 Snapshot reads open SQLite read-only. They never create a missing database, acquire `.heron.lock`, or write `theory/links.yaml`. Read-only registry tools return the same visible view as the legacy server: muted records, links on muted regions, and `.heron-ref/` targets are omitted, while code blocks and evidence entries are not exposed; hidden records behave like missing IDs. Compatibility project tools read bounded Markdown/PDF/source files with project-root containment, hidden-path, symlink/reparse-point, hard-link, size, and change-during-read checks; muted records and `.heron-ref/` sources stay hidden, and `excludeRoots` applies per lookup. Python anchors also retain the legacy whitespace-only layout fallback, while duplicate or protected quoted/multiline text is never guessed.

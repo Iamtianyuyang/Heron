@@ -4,6 +4,7 @@ use std::io::{self, BufRead, Write};
 use heron_domain::links::{Link, LinksFile, Region, Review, Role};
 use serde_json::{json, Map, Value};
 
+use crate::channel::WAITING as CHANNEL_WAITING;
 use crate::crypto::is_uuid_format;
 use crate::project::{
     is_code_path, is_review_source, keeps_outside_selection, project_path_parts, utf16_len,
@@ -386,6 +387,32 @@ fn tool_definitions(allow_write: bool) -> Vec<Value> {
             "annotations": annotations(false)
         }),
         json!({
+            "name": "heron_current_selection",
+            "description": "Ask the paired desktop for its current unsaved selection snapshot. Posts a manual-approval card on the paired desktop; writes nothing to project files or registry. Poll heron_current_selection_result with the ticket.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "note": { "type": "string", "maxLength": 120 },
+                    "includeSelected": { "type": "boolean" }
+                },
+                "additionalProperties": false
+            },
+            "annotations": annotations(false)
+        }),
+        json!({
+            "name": "heron_current_selection_result",
+            "description": "Read a current-selection ticket once: pending, shared, declined, expired, consumed or not_found. Only shared carries selection data, and only while the frozen preview is still inside its one-minute pickup window.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "requestId": { "type": "string", "format": "uuid" }
+                },
+                "required": ["requestId"],
+                "additionalProperties": false
+            },
+            "annotations": annotations(false)
+        }),
+        json!({
             "name": "heron_identity",
             "description": "Return this connection's public pairing receipt. Desktop grants require explicit separate authorization.",
             "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false },
@@ -648,6 +675,8 @@ fn execute_tool(
         "heron_library_search" => Ok(library_search_tool(arguments, server)),
         "heron_symbol_lookup" => Ok(symbol_lookup_tool(arguments, server)),
         "heron_library_result" => Ok(library_result_tool(arguments, server)),
+        "heron_current_selection" => Ok(current_selection_tool(arguments, server)),
+        "heron_current_selection_result" => Ok(current_selection_result_tool(arguments, server)),
         "heron_take_task" => Ok(take_task_tool(arguments, server)),
         "heron_submit_result" => Ok(submit_result_tool(arguments, server)),
         "heron_prepare_draft" => prepare_draft_tool(arguments, server),
@@ -710,6 +739,53 @@ fn library_result_tool(arguments: &Map<String, Value>, server: &Server) -> Resul
     expect_keys(arguments, &["requestId"]).map_err(tool_input_error)?;
     let request_id = required_uuid(arguments, "requestId").map_err(tool_input_error)?;
     server.channel().result(&request_id)
+}
+
+fn current_selection_tool(
+    arguments: &Map<String, Value>,
+    server: &Server,
+) -> Result<Value, String> {
+    expect_keys(arguments, &["note", "includeSelected"]).map_err(tool_input_error)?;
+    let note = match arguments.get("note") {
+        None => String::new(),
+        Some(value) => {
+            let note = value
+                .as_str()
+                .ok_or_else(|| "note must be a string".to_string())?;
+            if utf16_len(note) > 120 || note.chars().any(char::is_control) {
+                return Err(
+                    "note must be at most 120 characters without control characters".into(),
+                );
+            }
+            note.trim().to_string()
+        }
+    };
+    let include_selected = match arguments.get("includeSelected") {
+        None => false,
+        Some(value) => value
+            .as_bool()
+            .ok_or_else(|| "includeSelected must be a boolean".to_string())?,
+    };
+    server
+        .channel()
+        .request_selection(&note, include_selected)
+        .map_err(|error| {
+            if error == CHANNEL_WAITING {
+                "Desktop is not paired or connected. Pair and connect the MCP panel first."
+                    .to_string()
+            } else {
+                error
+            }
+        })
+}
+
+fn current_selection_result_tool(
+    arguments: &Map<String, Value>,
+    server: &Server,
+) -> Result<Value, String> {
+    expect_keys(arguments, &["requestId"]).map_err(tool_input_error)?;
+    let request_id = required_uuid(arguments, "requestId").map_err(tool_input_error)?;
+    server.channel().selection_result(&request_id)
 }
 
 fn take_task_tool(arguments: &Map<String, Value>, server: &Server) -> Result<Value, String> {
