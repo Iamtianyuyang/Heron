@@ -68,6 +68,11 @@ impl HeronApp {
         if self.hits_frame_adjustment(event.position) {
             return;
         }
+        // 无模式：选字降级为修饰键（Alt 拖动）。单栏通读 PDF 时页面没有框选手势，
+        // 仍然允许直接拖选文字。
+        if !event.modifiers.alt && !self.pdf_text_drag_ready() {
+            return;
+        }
         window.prevent_default();
         cx.stop_propagation();
         if self.guard_paper_navigation(cx) || self.pair_menu_open() || self.research_copy_open() {

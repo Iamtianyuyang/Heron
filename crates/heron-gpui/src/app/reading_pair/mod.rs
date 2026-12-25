@@ -19,18 +19,9 @@ mod split;
 #[cfg(test)]
 mod tests;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum PdfTool {
-    Wire,
-    Box,
-    Text,
-}
-
 pub(super) struct ReadingPair {
     pub(super) path: String,
     pub(super) sidebar_open: bool,
-    pub(super) tool: PdfTool,
-    wire_return: Option<PdfTool>,
     split: split::Split,
     paper_editor: Option<EditorDocument>,
     paper_crlf: bool,
@@ -38,23 +29,6 @@ pub(super) struct ReadingPair {
     anchors: anchors::PageAnchors,
     navigator: navigator::Navigator,
     pub(super) margins: margins::MarginCards,
-}
-
-impl ReadingPair {
-    pub(super) fn set_tool(&mut self, tool: PdfTool) {
-        if tool == PdfTool::Wire {
-            if self.tool != PdfTool::Wire {
-                self.wire_return = Some(self.tool);
-            }
-        } else if self.tool == PdfTool::Wire {
-            self.wire_return = None;
-        }
-        self.tool = tool;
-    }
-
-    pub(super) fn leave_wire(&mut self) {
-        self.tool = self.wire_return.take().unwrap_or(PdfTool::Box);
-    }
 }
 
 fn legacy_source_line(link: &Link) -> Option<u32> {

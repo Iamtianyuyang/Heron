@@ -191,6 +191,7 @@ impl Overlay {
         Some((target, source))
     }
 
+    #[allow(dead_code)]
     pub(super) fn connected(&self, (paper, code): (usize, usize)) -> bool {
         let keys = (self.key(paper), self.key(code));
         let frame_pair = self.ports[paper].endpoint.paper && self.ports[code].endpoint.paper;

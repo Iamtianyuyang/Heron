@@ -100,6 +100,7 @@ impl Overlay {
         (self.key(wire.paper), self.key(wire.code))
     }
 
+    #[allow(dead_code)]
     pub(super) fn custom_selection(&self, index: usize) -> Option<CustomPortSelection> {
         let selection = self.port_selection(index)?;
         selection.key.port.as_ref()?;
@@ -190,6 +191,7 @@ impl Overlay {
         }
     }
 
+    #[allow(clippy::too_many_arguments)] // debt: 参数聚合后再去掉
     fn push_port(
         &mut self,
         endpoint: Endpoint,
@@ -216,6 +218,7 @@ impl Overlay {
         index
     }
 
+    #[allow(clippy::too_many_arguments)] // debt: 参数聚合后再去掉
     fn add_group(
         &mut self,
         file: &LinksFile,
@@ -608,7 +611,7 @@ impl Overlay {
             let code = &overlay.ports[wire.code];
             badges.reserve_wire(overlay.route(wire).obstacles(), code.bounds);
         }
-        overlay.wire_tool = app.pdf_wire_mode();
+        overlay.wire_tool = app.wire_ready();
         overlay.offer_sides = enabled && overlay.wire_tool && anchors.blocks.offering_sides();
         if overlay.offer_sides {
             app.reserve_margin_cards(layout.page, &mut overlay.side_obstacles);
@@ -659,10 +662,8 @@ impl Overlay {
             .code_resize
             .as_ref()
             .map(|resize| resize.frame.clone());
-        let resize_ready = enabled
-            && active_resize.is_none()
-            && !app.pdf_wire_mode()
-            && app.port_edit_blocked("调整代码框").is_none();
+        let resize_ready =
+            enabled && active_resize.is_none() && app.port_edit_blocked("调整代码框").is_none();
         for (frame, group) in &code_ports {
             let active_here = active_resize.as_ref() == Some(frame);
             if active_resize.is_some() && !active_here {
@@ -939,10 +940,9 @@ impl Overlay {
         }
         let hovered = self.hovered_port(window);
         let redirect = app.wire_drag().and_then(drag::WireDrag::redirecting);
-        let visible = self.wires[range.clone()].iter().filter_map(|wire| {
-            let stroke = wire.displayed(hovered);
-            (stroke != Stroke::Omitted).then_some(wire)
-        });
+        let visible = self.wires[range.clone()]
+            .iter()
+            .filter(|wire| wire.displayed(hovered) != Stroke::Omitted);
         let mut paths = app
             .frame_wire_paths()
             .filter(|_| range.len() != self.wires.len() || visible.clone().nth(3).is_some())

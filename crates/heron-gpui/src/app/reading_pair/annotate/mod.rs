@@ -167,10 +167,12 @@ impl HeronApp {
         })
     }
 
+    #[allow(dead_code)]
     pub(in crate::app) fn pdf_annotations_busy(&self) -> bool {
         self.pdf_annotations.active_write.is_some() || !self.pdf_annotations.queued.is_empty()
     }
 
+    #[allow(dead_code)]
     pub(in crate::app) fn pdf_annotation_tool(&self) -> Option<AnnotateTool> {
         self.pdf_annotations.tool
     }

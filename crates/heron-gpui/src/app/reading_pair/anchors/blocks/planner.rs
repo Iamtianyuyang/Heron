@@ -304,7 +304,7 @@ impl<'a> Scene<'a> {
         source: Option<Rect>,
         destination: Option<Rect>,
     ) -> Self {
-        let mut obstacles: Vec<_> = frames
+        let obstacles: Vec<_> = frames
             .iter()
             .copied()
             .filter(|frame| {
@@ -366,7 +366,7 @@ impl<'a> Scene<'a> {
             (Side::Left, (from.x - frame.left()).abs()),
             (Side::Right, (from.x - frame.right()).abs()),
         ];
-        edges.sort_unstable_by(|left, right| left.1.cmp(&right.1));
+        edges.sort_unstable_by_key(|left| left.1);
         (edges[0].1 <= px(0.5)).then(|| edges[0].0)
     }
 

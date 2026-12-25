@@ -17,12 +17,12 @@ fn edits_link_notes_without_leaving_the_paper_or_losing_drafts(cx: &mut TestAppC
         let bytes = fs::read(&path).unwrap();
         (path, bytes)
     });
-    let (app, mut view) = cx.add_window_view(move |_, cx| HeronApp::new(Some(project), data, cx));
+    let (app, view) = cx.add_window_view(move |_, cx| HeronApp::new(Some(project), data, cx));
     view.simulate_resize(size(px(1440.), px(900.)));
     app.update_in(view, |app, _, cx| {
         app.open_document("papers/fixture.pdf", cx)
     });
-    pump_visual_until(&mut view, &app, |app| page_loaded(app, 0));
+    pump_visual_until(view, &app, |app| page_loaded(app, 0));
     click(view, "desk-edit-source");
     drag_box(view);
     click(view, "desk-connect");
@@ -114,11 +114,11 @@ fn edits_link_notes_without_leaving_the_paper_or_losing_drafts(cx: &mut TestAppC
         app.session.take().unwrap().close().unwrap()
     });
 
-    let (app, mut view) = cx.add_window_view(move |_, cx| {
+    let (app, view) = cx.add_window_view(move |_, cx| {
         HeronApp::new(Some(fixture.project.clone()), fixture.data.clone(), cx)
     });
     view.simulate_resize(size(px(960.), px(640.)));
-    pump_visual_until(&mut view, &app, |app| page_loaded(app, 0));
+    pump_visual_until(view, &app, |app| page_loaded(app, 0));
     app.update_in(view, |app, window, cx| {
         assert_eq!(app.page_links().next().unwrap().1, &saved);
         window.focus(&app.editor_focus, cx);

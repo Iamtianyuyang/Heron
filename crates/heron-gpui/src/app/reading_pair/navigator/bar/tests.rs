@@ -4,11 +4,11 @@ use crate::app::reading_pair::{drag_box, page_loaded};
 use crate::app::tests::{click, pump_visual_until, setup_pdf_project};
 use gpui::{TestAppContext, VisualTestContext};
 
-fn open_pair<'a>(
-    cx: &'a mut TestAppContext,
+fn open_pair(
+    cx: &mut TestAppContext,
     width: f32,
     height: f32,
-) -> (gpui::Entity<HeronApp>, &'a mut VisualTestContext) {
+) -> (gpui::Entity<HeronApp>, &mut VisualTestContext) {
     let fixture = setup_pdf_project(false);
     let (app, view) =
         cx.add_window_view(move |_, cx| HeronApp::new(Some(fixture.project), fixture.data, cx));

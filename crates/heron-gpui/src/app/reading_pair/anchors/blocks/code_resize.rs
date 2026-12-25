@@ -211,9 +211,6 @@ impl HeronApp {
             self.port_edit_error(message, cx);
             return;
         }
-        if self.pdf_wire_mode() {
-            return;
-        }
         let Some(editor) = self.editor.as_ref() else {
             return;
         };

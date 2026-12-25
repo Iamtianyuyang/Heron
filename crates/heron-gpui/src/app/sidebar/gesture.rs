@@ -139,7 +139,6 @@ impl HeronApp {
         } else if (position.x - press.start.x).abs() >= px(4.)
             || (position.y - press.start.y).abs() >= px(4.)
         {
-            return;
         } else if press.reset {
             self.set_sidebar_size(press.edge, None, cx);
         } else {

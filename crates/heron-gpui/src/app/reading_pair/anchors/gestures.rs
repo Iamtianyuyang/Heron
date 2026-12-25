@@ -169,8 +169,6 @@ impl HeronApp {
             self.guard_paper_queue(cx);
             return;
         }
-        let preserve_ready_draft = self.paper_draft_ready();
-        let _restore_actions = preserve_ready_draft && self.inline_actions_open();
         if self
             .reading_pair
             .as_ref()
@@ -186,37 +184,8 @@ impl HeronApp {
         else {
             return;
         };
-        if self.pdf_text_mode() {
-            if !self.paper_gesture_active() && !self.pair_menu_open() {
-                if self.begin_adjustment(layout, event.position, window, cx) {
-                    cx.stop_propagation();
-                } else if event.modifiers.alt
-                    && self.paper_block_at(layout, event.position).is_some()
-                    && self.begin_frame_move(layout, event.position, window, cx)
-                {
-                    cx.stop_propagation();
-                }
-            }
-            return;
-        }
-        if self.pdf_wire_mode() {
-            if self.begin_adjustment(layout, event.position, window, cx) {
-                cx.stop_propagation();
-                return;
-            }
-            if self
-                .reading_pair
-                .as_ref()
-                .is_some_and(|pair| pair.anchors.blocks.busy())
-            {
-                return;
-            }
-            if !self.paper_gesture_active()
-                && self.paper_block_at(layout, event.position).is_some()
-                && self.begin_frame_move(layout, event.position, window, cx)
-            {
-                cx.stop_propagation();
-            }
+        // 选字降级为修饰键：Alt 拖动交给文字层（selectable_pdf_page），这里让路。
+        if event.modifiers.alt {
             return;
         }
         if let Some(pair) = &mut self.reading_pair {
@@ -229,19 +198,22 @@ impl HeronApp {
         {
             return;
         }
+        // 命中优先级（design/s1-verb-list.md）：端口由 overlay 在捕获阶段先拿走，
+        // 这里剩下 角/边把手 > 框体 > 空白，谁在上面谁赢、不再有模式可切。
         if self.begin_adjustment(layout, event.position, window, cx) {
             cx.stop_propagation();
             return;
         }
         let preserve_ready_draft = self.paper_draft_ready();
         let inside = self.paper_block_at(layout, event.position);
-        if inside.is_some() && !event.modifiers.alt {
-            if self.begin_frame_move(layout, event.position, window, cx) {
-                cx.stop_propagation();
-            }
-            return;
-        }
         if let Some(id) = &inside {
+            if !event.modifiers.shift {
+                // 压框体拖 = 移动整框（连同子框），松手保存、Esc 撤销。
+                if self.begin_frame_move(layout, event.position, window, cx) {
+                    cx.stop_propagation();
+                }
+                return;
+            }
             let hint = self.session.as_ref().and_then(|session| {
                 let regions = &session.registry().file.regions;
                 let region = regions.iter().find(|region| &region.id == id)?;
@@ -252,10 +224,10 @@ impl HeronApp {
                         .and_then(|parent| regions.iter().find(|region| region.id == parent))
                     {
                         Some(parent) => format!(
-                            "在「{}」上拖动整框 · 按住 Alt 新建子框（上级：{}）",
+                            "在「{}」内新建子框（上级：{}）· 直接拖框体是移动",
                             region.label, parent.label
                         ),
-                        None => format!("在「{}」上拖动整框 · 按住 Alt 新建子框", region.label),
+                        None => format!("在「{}」内新建子框 · 直接拖框体是移动", region.label),
                     },
                 )
             });
@@ -310,9 +282,6 @@ impl HeronApp {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.pdf_text_mode() {
-            return;
-        }
         let pending = self.reading_pair.as_ref().and_then(|pair| {
             let layout = pair.anchors.layout.get()?;
             pair.anchors.paper_pending.map(|pending| (pending, layout))
@@ -374,9 +343,6 @@ impl HeronApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.pdf_text_mode() {
-            return;
-        }
         if self
             .reading_pair
             .as_ref()
@@ -625,7 +591,7 @@ impl HeronApp {
                     .w(px(8. * crate::app::design::tokens::GRID)),
                 );
             hint = hint.or_else(|| Some(self.draft_source()));
-        } else if self.pdf_text_mode() {
+        } else if self.pdf_text.show_hint() {
             hint = Some(self.pdf_text.hint().to_owned());
         } else if let Some(queue) = queue {
             hint = Some(queue.hint());
@@ -658,16 +624,12 @@ impl HeronApp {
             row = row.children(self.render_checkpoint_resume(cx));
             hint =
                 self.selected_margin_fallback().or_else(|| {
-                    if self.pdf_wire_mode() {
-                        if self.selected_link.is_some() {
-                            Some("拖动圆点连线或移动位置 · 同点重拖断开 · Esc 退出".to_string())
-                        } else {
-                            Some("拖动圆点连线或移动位置 · Esc 退出".to_string())
-                        }
-                    } else if self.selected_link.as_deref().is_some_and(|id| {
+                    if self.selected_link.as_deref().is_some_and(|id| {
                         self.checkpoint_needs_review(id) || self.stale_parameter(id)
                     }) {
                         Some("源码位置待核对".to_string())
+                    } else if self.selected_link.is_some() && self.wire_ready() {
+                        Some("拖动圆点改接 · 压框体拖动整框 · Esc 取消".to_string())
                     } else {
                         self.selected_link
                             .as_deref()
@@ -703,7 +665,6 @@ impl HeronApp {
         (self.selected_link.is_some() || self.selected_region.is_some())
             && !self.inline_actions_open()
             && !self.inspector_owns_actions()
-            && !self.pdf_text_mode()
     }
 
     fn open_selected_actions(&mut self, window: &mut Window, cx: &mut Context<Self>) {

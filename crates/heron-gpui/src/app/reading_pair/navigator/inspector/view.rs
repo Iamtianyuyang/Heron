@@ -248,7 +248,7 @@ impl HeronApp {
             body = body.child(controls.summary(details, cx));
             if failure.is_none() && !loading {
                 body = body.children(controls.status(details, cx));
-                if self.pdf_text_mode() && commands.is_none() {
+                if commands.is_none() {
                     body = body.children(controls.commands(details, cx));
                 }
             }

@@ -1217,7 +1217,7 @@ fn outline_empty_state(selector: &'static str, title: &str, detail: Option<&str>
                 .max_w(px(260.))
                 .whitespace_normal()
                 .text_size(px(10.5))
-                .line_height(px(17.850000381469727))
+                .line_height(px(17.85))
                 .text_color(rgb(MUTED))
                 .child(detail.to_string()),
         );

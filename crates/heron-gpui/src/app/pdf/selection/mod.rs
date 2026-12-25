@@ -1,5 +1,4 @@
 use super::*;
-use crate::app::reading_pair::PdfTool;
 use gpui::{MouseButton, Point};
 use heron_pdf::{NormalizedPoint, TextMatch};
 use std::cell::Cell;
@@ -105,46 +104,19 @@ impl HeronApp {
         Some((matched.rects, matched.text))
     }
 
-    pub(in crate::app) fn pdf_text_mode(&self) -> bool {
-        self.reading_pair
-            .as_ref()
-            .is_none_or(|pair| pair.tool == PdfTool::Text)
+    /// 文字层在无模式交互里只为「Alt 拖动选字」服务；单栏通读整篇 PDF 时
+    /// 没有代码区的框选手势，此时 plain 拖动也能选字。
+    pub(in crate::app) fn pdf_text_drag_ready(&self) -> bool {
+        self.reading_pair.is_none()
     }
 
-    pub(in crate::app) fn pdf_wire_mode(&self) -> bool {
-        self.reading_pair
-            .as_ref()
-            .is_some_and(|pair| pair.tool == PdfTool::Wire)
-            && self.both_panes_visible()
-    }
-
-    pub(in crate::app) fn exit_wire_tool(
-        &mut self,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        if !self.pdf_wire_mode()
-            || self.center_view != CenterView::Document
-            || !self.root_focus.is_focused(window)
-            || self.editing_paper_note()
-            || self.choosing_stroke()
-            || self.pair_menu_open()
-            || self.search_open
-            || self.project_prompt_open
-            || self.paper_box_active()
-            || self.paper_gesture_active()
-        {
-            return false;
-        }
-        if let Some(pair) = &mut self.reading_pair {
-            pair.leave_wire();
-            cx.notify();
-        }
-        true
+    /// 无模式：连线手势不再由顶栏模式决定，只看对侧代码区在不在。
+    pub(in crate::app) fn wire_ready(&self) -> bool {
+        self.both_panes_visible()
     }
 
     fn selection_target(&self) -> Option<Target> {
-        if self.center_view != CenterView::Document || !self.pdf_text_mode() {
+        if self.center_view != CenterView::Document {
             return None;
         }
         let pdf = self.document.as_ref()?.pdf.as_ref()?;

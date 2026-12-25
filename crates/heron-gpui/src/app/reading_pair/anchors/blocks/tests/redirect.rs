@@ -21,7 +21,8 @@ fn setup(view: &mut VisualTestContext, app: &Entity<HeronApp>) -> (String, Point
     view.run_until_parked();
     click(view, "desk-code-block");
     wait_saved(view, app);
-    assert!(view.debug_bounds("pdf-mode-wire").is_some());
+    // 无模式：顶栏不再有连线/框选/选字的分段控件。
+    assert!(view.debug_bounds("desk-mode-segment").is_none());
     (id, code)
 }
 
@@ -99,7 +100,6 @@ fn unrelated_key_keeps_a_held_socket_static_until_release(cx: &mut TestAppContex
     let fixture = setup_pdf_project(false);
     let (app, view, _) = paired(cx, &fixture);
     let (id, code) = setup(view, &app);
-    click(view, "pdf-mode-wire");
     frame(view, 1000);
     let before = app.read_with(&*view, |app, _| revision(app));
     preview(view, &app, &id, code, "松开改接代码端");
@@ -141,7 +141,6 @@ fn reduced_motion_keeps_the_committed_link_static(cx: &mut TestAppContext) {
     let fixture = setup_pdf_project(false);
     let (app, view, _) = paired(cx, &fixture);
     let (id, code) = setup(view, &app);
-    click(view, "pdf-mode-wire");
     let before = app.read_with(&*view, |app, _| revision(app));
     preview(view, &app, &id, code, "松开改接代码端");
     app.read_with(&*view, |app, _| {
@@ -175,7 +174,6 @@ fn drag_curve_to_either_endpoint_preserves_identity(cx: &mut TestAppContext) {
         assert_ne!(app.selected_link.as_ref(), Some(&id));
         (app.selected_region.clone(), revision(app))
     });
-    click(view, "pdf-mode-wire");
     preview(view, &app, &id, code, "松开改接代码端");
     assert_eq!(guide(view, &app, &id), None);
     release(view, &app, code);
@@ -219,7 +217,6 @@ fn invalid_drop_and_escape_keep_the_original_wire(cx: &mut TestAppContext) {
     let fixture = setup_pdf_project(false);
     let (app, view, _) = paired(cx, &fixture);
     let (id, code) = setup(view, &app);
-    click(view, "pdf-mode-wire");
     let (paper, saved) = app.read_with(&*view, |app, _| (paper_frame(app), revision(app)));
     preview(view, &app, &id, paper.center(), "当前端点");
     release(view, &app, paper.center());
@@ -277,7 +274,6 @@ fn protected_and_changed_sources_cannot_redirect(cx: &mut TestAppContext) {
     let fixture = setup_pdf_project(false);
     let (app, view, _) = paired(cx, &fixture);
     let (id, _) = setup(view, &app);
-    click(view, "pdf-mode-wire");
     let hit = app.read_with(&*view, |app, _| curve(app, &id));
     view.simulate_click(hit, Modifiers::none());
     view.run_until_parked();
@@ -309,11 +305,10 @@ fn protected_and_changed_sources_cannot_redirect(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn wire_tool_is_limited_to_the_visible_pair(cx: &mut TestAppContext) {
+fn wire_redirects_only_when_the_pair_is_visible(cx: &mut TestAppContext) {
     let fixture = setup_pdf_project(false);
     let (app, view, _) = paired(cx, &fixture);
     let (id, code) = setup(view, &app);
-    click(view, "pdf-mode-wire");
     let (hit, saved) = app.read_with(&*view, |app, _| (curve(app, &id), revision(app)));
     click(view, "desk-lines");
     click(view, "desk-lines-hidden");
@@ -322,23 +317,15 @@ fn wire_tool_is_limited_to_the_visible_pair(cx: &mut TestAppContext) {
     app.read_with(&*view, |app, _| assert!(app.wire_drag().is_none()));
     view.simulate_keystrokes("escape");
     release(view, &app, code);
-    app.read_with(&*view, |app, _| assert!(!app.pdf_wire_mode()));
+    app.read_with(&*view, |app, _| assert!(!app.wire_ready()));
     click(view, "desk-lines");
     click(view, "desk-lines-all");
-    click(view, "pdf-mode-wire");
     preview(view, &app, &id, code, "松开改接代码端");
     view.simulate_resize(size(px(960.), px(640.)));
     view.run_until_parked();
     release(view, &app, code);
-    let wire = view.debug_bounds("pdf-mode-wire").unwrap();
-    let boxes = view.debug_bounds("pdf-mode-box").unwrap();
-    assert!(wire.right() <= boxes.left());
-    assert_eq!(
-        wire.size.width,
-        px(crate::app::design::controls::TOOL_WIDTH)
-    );
+    assert!(view.debug_bounds("desk-mode-segment").is_none());
     view.simulate_resize(size(px(840.), px(640.)));
     view.run_until_parked();
-    assert!(view.debug_bounds("pdf-mode-wire").is_none());
     app.read_with(&*view, |app, _| assert_eq!(revision(app), saved));
 }

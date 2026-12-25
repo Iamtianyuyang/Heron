@@ -1321,7 +1321,7 @@ fn normalize_project_path(value: &str) -> Option<String> {
         .split('/')
         .filter(|segment| !segment.is_empty() && *segment != ".")
         .collect::<Vec<_>>();
-    if segments.iter().any(|segment| *segment == "..") {
+    if segments.contains(&"..") {
         return None;
     }
     if segments.is_empty() {

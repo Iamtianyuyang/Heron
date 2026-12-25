@@ -72,18 +72,18 @@ fn connects_real_pdf_and_source_then_reopens_from_sqlite(cx: &mut TestAppContext
     let source_before = fs::read(&source).unwrap();
     let digest = heron_store::sha256_hex(&fs::read(&paper).unwrap());
     let snapshot = fs::read(&yaml).unwrap();
-    let (app, mut view) = cx.add_window_view(move |_, cx| {
+    let (app, view) = cx.add_window_view(move |_, cx| {
         let mut app = HeronApp::new(None, data, cx);
         app.initial_document = Some("papers/fixture.pdf".to_string());
         app.load_project(project, cx);
         app
     });
     view.simulate_resize(size(px(1440.), px(900.)));
-    pump_visual_until(&mut view, &app, |app| page_loaded(app, 0));
+    pump_visual_until(view, &app, |app| page_loaded(app, 0));
     for _ in 0..3 {
         click(view, "pdf-next");
     }
-    pump_visual_until(&mut view, &app, |app| page_loaded(app, 3));
+    pump_visual_until(view, &app, |app| page_loaded(app, 3));
     drag_box(view);
     view.simulate_keystrokes("escape");
     view.run_until_parked();
@@ -206,16 +206,16 @@ fn connects_real_pdf_and_source_then_reopens_from_sqlite(cx: &mut TestAppContext
     });
     click(view, "pdf-prev");
     click(view, "pdf-prev");
-    pump_visual_until(&mut view, &app, |app| page_loaded(app, 1));
+    pump_visual_until(view, &app, |app| page_loaded(app, 1));
     app.update_in(view, |app, _, _| {
         assert_eq!(app.editor_cursor_position().unwrap().line, 275);
         app.session.take().unwrap().close().unwrap();
     });
-    let (app, mut view) = cx.add_window_view(move |_, cx| {
+    let (app, view) = cx.add_window_view(move |_, cx| {
         HeronApp::new(Some(fixture.project.clone()), fixture.data.clone(), cx)
     });
     view.simulate_resize(size(px(960.), px(640.)));
-    pump_visual_until(&mut view, &app, |app| page_loaded(app, 1));
+    pump_visual_until(view, &app, |app| page_loaded(app, 1));
     app.read_with(&*view, |app, _| {
         assert!(app.page_links().next().is_none());
         assert_eq!(app.reading_pair.as_ref().unwrap().path, "code/mha.py");
@@ -224,7 +224,7 @@ fn connects_real_pdf_and_source_then_reopens_from_sqlite(cx: &mut TestAppContext
     view.simulate_resize(size(px(1920.), px(1080.)));
     view.run_until_parked();
     click(view, "desk-revisit");
-    pump_visual_until(&mut view, &app, |app| page_loaded(app, 3));
+    pump_visual_until(view, &app, |app| page_loaded(app, 3));
     app.read_with(&*view, |app, _| {
         assert_eq!(app.reading_pair.as_ref().unwrap().path, "code/mha.py");
         let (area, link, _) = app.page_links().next().unwrap();
@@ -260,12 +260,12 @@ fn rejects_dirty_anchor_without_dropping_box_or_source(cx: &mut TestAppContext) 
     let fixture = setup_pdf_project(false);
     let project = fixture.project.clone();
     let data = fixture.data.clone();
-    let (app, mut view) = cx.add_window_view(move |_, cx| HeronApp::new(Some(project), data, cx));
+    let (app, view) = cx.add_window_view(move |_, cx| HeronApp::new(Some(project), data, cx));
     view.simulate_resize(size(px(960.), px(640.)));
     app.update_in(view, |app, _, cx| {
         app.open_document("papers/fixture.pdf", cx)
     });
-    pump_visual_until(&mut view, &app, |app| {
+    pump_visual_until(view, &app, |app| {
         page_loaded(app, 0)
             && app
                 .document

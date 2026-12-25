@@ -63,7 +63,6 @@ fn alternate_exit_latches_only_after_connect_and_reverse_drag_preserves_it(
         (paper_frame(app), source_line(app, 4), revision(app))
     });
     choose(view, frame, "desk-inline-exit-right");
-    click(view, "pdf-mode-wire");
     let upper = Side::Top.center(frame);
     view.simulate_mouse_move(upper, None, Modifiers::none());
     view.run_until_parked();
@@ -72,9 +71,6 @@ fn alternate_exit_latches_only_after_connect_and_reverse_drag_preserves_it(
         assert_eq!(revision(app), before);
         assert_eq!(app.desk.paper_exits.get(&region), Some(&Side::Right));
     });
-    if !app.read_with(&*view, |app, _| app.pdf_wire_mode()) {
-        click(view, "pdf-mode-wire");
-    }
     view.simulate_mouse_move(upper, None, Modifiers::none());
     view.run_until_parked();
     drag(view, &app, upper, line, false);
@@ -133,7 +129,6 @@ fn hollow_click_only_moves_the_exit_and_solid_click_still_opens_actions(cx: &mut
         (paper_frame(app), revision(app), app.selected_link.clone())
     });
     choose(view, frame, "desk-inline-exit-right");
-    click(view, "pdf-mode-wire");
     for side in [Side::Top, Side::Left, Side::Bottom, Side::Right] {
         let socket = side.center(frame);
         view.simulate_mouse_move(socket, None, Modifiers::none());
@@ -162,7 +157,6 @@ fn hollow_click_rejects_near_miss_returned_drag_and_late_release(cx: &mut TestAp
     let (region, _) = endpoints(&app, view);
     let (frame, before) = app.read_with(&*view, |app, _| (paper_frame(app), revision(app)));
     choose(view, frame, "desk-inline-exit-right");
-    click(view, "pdf-mode-wire");
     let upper = Side::Top.center(frame);
     for (start, end, deactivate) in [
         (upper + at(9., 0.), upper + at(11., 0.), false),

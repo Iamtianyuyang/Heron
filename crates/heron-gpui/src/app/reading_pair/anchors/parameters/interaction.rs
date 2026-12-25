@@ -171,8 +171,8 @@ impl HeronApp {
             anchors.alignment.set(alignment::Alignment::Inactive);
             anchors.reveal.set(None);
             if receipt_epoch.is_none_or(|epoch| epoch == anchors.motion.epoch) {
-                anchors.cue = (!cx.reduce_motion() && pair.tool != PdfTool::Text)
-                    .then(|| (id.to_owned(), cx.background_executor().now()));
+                anchors.cue =
+                    (!cx.reduce_motion()).then(|| (id.to_owned(), cx.background_executor().now()));
             }
         }
         if to_code {

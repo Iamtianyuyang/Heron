@@ -266,9 +266,7 @@ impl HeronApp {
             }
             return self.annotate_paper_pin(anchor);
         }
-        let Some(frame) = slot.as_ref().filter(|frame| frame.current(self)) else {
-            return None;
-        };
+        let frame = slot.as_ref().filter(|frame| frame.current(self))?;
         frame.source.as_ref()?.pin(self, anchor, cx)
     }
 

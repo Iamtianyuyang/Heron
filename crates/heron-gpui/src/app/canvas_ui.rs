@@ -44,6 +44,7 @@ struct CanvasPrepaint {
     feedback: Option<CanvasPaintText>,
 }
 
+#[allow(clippy::too_many_arguments)] // debt: 参数聚合后再去掉
 fn shape_canvas_text(
     window: &Window,
     family: &'static str,
@@ -538,6 +539,7 @@ fn build_prepaint(bounds: Bounds<Pixels>, window: &mut Window, app: &HeronApp) -
     }
 }
 
+#[allow(clippy::if_same_then_else)] // debt: 悬停态样式接入后分叉
 fn paint_scene(
     bounds: Bounds<Pixels>,
     prepaint: &CanvasPrepaint,

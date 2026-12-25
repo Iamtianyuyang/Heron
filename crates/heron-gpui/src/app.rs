@@ -291,6 +291,7 @@ struct OutlineSearchHit {
     qualified_name: String,
     kind: CodeSymbolKind,
     line: u32,
+    #[allow(dead_code)]
     language: String,
     detail: String,
 }
@@ -3886,10 +3887,7 @@ impl HeronApp {
             cx.notify();
             return;
         }
-        if key == "escape"
-            && !note_focused
-            && (self.cancel_paper_box(cx) || self.exit_wire_tool(window, cx))
-        {
+        if key == "escape" && !note_focused && self.cancel_paper_box(cx) {
             cx.stop_propagation();
             return;
         }
@@ -5790,11 +5788,7 @@ impl HeronApp {
                     page.child(self.paper_sticky_probe(cx))
                 });
             let page = self.interactive_paper_page(page, cx);
-            if self.pdf_text_mode() {
-                self.selectable_pdf_page(page, cx).into_any_element()
-            } else {
-                page.into_any_element()
-            }
+            self.selectable_pdf_page(page, cx).into_any_element()
         } else {
             let dimensions = pdf.document.pages()[current_page];
             div()

@@ -376,7 +376,7 @@ impl HeronApp {
             window.set_window_cursor_style(drag.geometry.handle.cursor(true));
             return;
         }
-        if !self.pdf_wire_mode() && !self.pdf_text_mode() && !self.paper_box_active() {
+        if !self.paper_box_active() {
             let position = window.mouse_position();
             if let Some(layout) = self
                 .reading_pair

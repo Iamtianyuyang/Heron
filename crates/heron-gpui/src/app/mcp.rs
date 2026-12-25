@@ -81,6 +81,7 @@ enum McpCommand {
     Shutdown,
 }
 
+#[allow(clippy::large_enum_variant)] // debt: 变体装箱评估
 enum McpEvent {
     Snapshot {
         runtime: u64,
@@ -122,6 +123,7 @@ impl McpWorker {
     }
 }
 
+#[derive(Default)]
 pub(super) struct McpUiState {
     pub(super) open: bool,
     pub(super) receipt: String,
@@ -144,34 +146,6 @@ pub(super) struct McpUiState {
     operation: u64,
     runtime_token: u64,
     worker: Option<McpWorker>,
-}
-
-impl Default for McpUiState {
-    fn default() -> Self {
-        Self {
-            open: false,
-            receipt: String::new(),
-            checked_receipt: String::new(),
-            name: String::new(),
-            busy: false,
-            checked: None,
-            connected: None,
-            request: None,
-            choices: None,
-            selected: HashSet::new(),
-            grant: None,
-            audit: Vec::new(),
-            field: McpFieldState::default(),
-            heartbeat: 0,
-            last_sequence: 0,
-            last_audit_seq: 0,
-            status: None,
-            error: None,
-            operation: 0,
-            runtime_token: 0,
-            worker: None,
-        }
-    }
 }
 
 impl McpUiState {
@@ -206,6 +180,7 @@ impl McpUiState {
             .count()
     }
 
+    #[allow(dead_code)]
     pub(super) fn has_worker(&self) -> bool {
         self.worker.is_some()
     }
@@ -232,7 +207,7 @@ fn format_remaining(expires: u64) -> String {
     if expires <= now {
         return "已过期".to_string();
     }
-    let seconds = (expires - now + 999) / 1000;
+    let seconds = (expires - now).div_ceil(1000);
     if seconds < 60 {
         format!("{seconds} 秒内有效")
     } else {
@@ -1270,6 +1245,7 @@ impl HeronApp {
         self.mcp_ui.last_audit_seq = 0;
     }
 
+    #[allow(clippy::unnecessary_sort_by)] // debt: 与 Reverse 等价改写后再去掉
     fn mcp_apply_snapshot(&mut self, snapshot: DesktopSnapshot) {
         self.mcp_ui.heartbeat = snapshot.time.max(1);
         self.mcp_ui.last_sequence = snapshot.sequence;

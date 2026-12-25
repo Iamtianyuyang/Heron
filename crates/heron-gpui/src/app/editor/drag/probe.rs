@@ -64,8 +64,7 @@ impl Counts {
                 .bytes()
                 .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
             || env::var("HERON_DESK_CACHE_PERMIT").ok()? != run
-            || PathBuf::from(env::var_os("HERON_DATA_DIR")?)
-                != env::current_dir().ok()?.join("data")
+            || env::var_os("HERON_DATA_DIR")? != env::current_dir().ok()?.join("data")
         {
             return None;
         }

@@ -104,7 +104,7 @@ impl HeronApp {
         let Some(pair) = &mut self.reading_pair else {
             return;
         };
-        if self.center_view != CenterView::Document || pair.tool == PdfTool::Text {
+        if self.center_view != CenterView::Document {
             pair.anchors.interrupt_motion();
             return;
         }

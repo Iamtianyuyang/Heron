@@ -65,7 +65,6 @@ fn shared_paper_keeps_the_noted_wire_selectable_but_not_rewirable(cx: &mut TestA
         }));
         (noted, moved, revision(app), file.clone())
     });
-    click(view, "pdf-mode-wire");
     let parent = origin + at(185., 160.);
     preview(view, &app, &moved.id, parent, "松开改接论文端");
     release(view, &app, parent);

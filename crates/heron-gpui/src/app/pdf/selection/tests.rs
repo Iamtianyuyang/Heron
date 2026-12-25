@@ -1,10 +1,17 @@
 use super::*;
-use crate::app::design::controls::TOOL_WIDTH;
 use crate::app::reading_pair::{drag_box, page_loaded};
 use crate::app::tests::{click, pump_visual_until, setup_pdf_project, Fixture};
 use gpui::{ClipboardItem, Modifiers, TestAppContext, VisualTestContext};
 
 const TITLE: &str = "FlashAttention: Fast and Memory-Efficient Exact Attention\nwith IO-Awareness";
+
+/// 无模式：选字只由 Alt 拖动进入，键位与 S1 动词清单一致。
+fn alt() -> Modifiers {
+    Modifiers {
+        alt: true,
+        ..Modifiers::none()
+    }
+}
 
 fn open<'a>(
     cx: &'a mut TestAppContext,
@@ -54,34 +61,32 @@ fn select_title(view: &mut VisualTestContext, app: &Entity<HeronApp>, reverse: b
     if reverse {
         std::mem::swap(&mut start, &mut end);
     }
-    view.simulate_mouse_down(start, MouseButton::Left, Modifiers::none());
-    view.simulate_mouse_move(end, MouseButton::Left, Modifiers::none());
-    view.simulate_mouse_up(end, MouseButton::Left, Modifiers::none());
+    view.simulate_mouse_down(start, MouseButton::Left, alt());
+    view.simulate_mouse_move(end, MouseButton::Left, alt());
+    view.simulate_mouse_up(end, MouseButton::Left, alt());
     app.update_in(view, |app, window, _| {
         assert!(app.pdf_text.focus.is_focused(window));
         assert!(app.active_input_target(window).is_none());
         let (_, selected) = app.pdf_text.selected.as_ref().unwrap();
         assert_eq!(selected.text, TITLE);
         assert!(selected.rects.len() >= 2);
-        assert!(!app.paper_box_active());
+        assert!(
+            !app.paper_box_active(),
+            "Alt 拖动选字不能顺手开一个框：{}",
+            app.status.message
+        );
     });
 }
 
 #[gpui::test]
-fn pdf_text_copies_both_directions_and_clears_on_page_change(cx: &mut TestAppContext) {
+fn pdf_text_alt_drag_copies_both_directions_and_clears_on_page_change(cx: &mut TestAppContext) {
     let fixture = setup_pdf_project(false);
     let (app, view) = open(cx, &fixture);
-    let text = view.debug_bounds("pdf-mode-text").unwrap();
-    let sticky = view.debug_bounds("desk-place-note").unwrap();
-    assert_eq!(text.size.width, px(TOOL_WIDTH));
-    assert_eq!(sticky.size, text.size);
-    assert_eq!(sticky.left(), text.right());
+    // 顶栏不再有模式按钮：三个 id 都不该存在。
+    assert!(view.debug_bounds("pdf-mode-text").is_none());
     assert!(view.debug_bounds("pdf-mode-box").is_none());
     assert!(view.debug_bounds("pdf-mode-wire").is_none());
-    click(view, "desk-place-note");
-    app.read_with(&*view, |app, _| assert!(app.sticky_hit_needed()));
-    click(view, "pdf-mode-text");
-    app.read_with(&*view, |app, _| assert!(!app.sticky_hit_needed()));
+    assert!(view.debug_bounds("desk-mode-segment").is_none());
     select_title(view, &app, false);
     view.simulate_keystrokes("ctrl-c");
     assert_eq!(view.read_from_clipboard().unwrap().text().unwrap(), TITLE);
@@ -110,18 +115,12 @@ fn pdf_text_copies_both_directions_and_clears_on_page_change(cx: &mut TestAppCon
 }
 
 #[gpui::test]
-fn pdf_text_mode_protects_boxes_and_respects_editor_copy(cx: &mut TestAppContext) {
+fn alt_drag_keeps_boxes_and_respects_editor_copy(cx: &mut TestAppContext) {
     let fixture = setup_pdf_project(false);
     let (app, view) = open(cx, &fixture);
     click(view, "desk-edit-source");
-    let next = view.debug_bounds("pdf-next").unwrap();
     drag_box(view);
-    click(view, "pdf-mode-text");
-    assert!(view.debug_bounds("desk-connect").is_some());
-    view.simulate_keystrokes("escape");
-    click(view, "pdf-mode-text");
-    pump_visual_until(view, &app, ready);
-    assert_eq!(view.debug_bounds("pdf-next"), Some(next));
+    // 框选之后 Alt 拖动仍然只选字，不新建 region。
     select_title(view, &app, true);
     view.simulate_keystrokes("ctrl-c");
     assert_eq!(view.read_from_clipboard().unwrap().text().unwrap(), TITLE);
@@ -134,29 +133,25 @@ fn pdf_text_mode_protects_boxes_and_respects_editor_copy(cx: &mut TestAppContext
         view.read_from_clipboard().unwrap().text().unwrap(),
         "    return model(x, t)"
     );
-    app.read_with(&*view, |app, _| assert!(app.pdf_text.selected.is_none()));
     select_title(view, &app, false);
-    click(view, "pdf-mode-box");
+    view.simulate_keystrokes("escape");
     app.update_in(view, |app, window, _| {
         assert!(!app.pdf_text.focus.is_focused(window));
         assert!(app.pdf_text.selected.is_none());
         assert!(!app.editor.as_ref().unwrap().dirty());
         assert_eq!(app.session.as_ref().unwrap().state().registry_revision, 1);
     });
+    // 窄窗口顶栏：模式分段消失后，翻页控件仍在顶栏里。
     view.simulate_resize(size(px(960.), px(640.)));
     view.run_until_parked();
-    drag_box(view);
     let bar = view.debug_bounds("desk-top-bar").unwrap();
-    let text = view.debug_bounds("pdf-mode-text").unwrap();
     let next = view.debug_bounds("pdf-next").unwrap();
-    assert!(next.is_contained_within(&bar) && text.is_contained_within(&bar));
-    assert!(next.right() <= text.left());
-    assert_eq!(text.size.width, px(TOOL_WIDTH));
-    assert_eq!(next.center().y, text.center().y);
+    assert!(next.is_contained_within(&bar));
+    assert!(view.debug_bounds("desk-paper-tools").is_none());
 }
 
 #[gpui::test]
-fn text_mode_keeps_saved_frames_and_wires_visible_and_copyable(cx: &mut TestAppContext) {
+fn text_selection_keeps_saved_frames_and_wires_visible_and_copyable(cx: &mut TestAppContext) {
     let fixture = setup_pdf_project(false);
     let (app, view) = open(cx, &fixture);
     click(view, "desk-edit-source");
@@ -173,23 +168,12 @@ fn text_mode_keeps_saved_frames_and_wires_visible_and_copyable(cx: &mut TestAppC
             app.session.as_ref().unwrap().state().registry_revision,
         )
     });
-    click(view, "pdf-mode-text");
-    view.run_until_parked();
-    app.update_in(view, |app, _, cx| {
-        assert!(app.pdf_text_mode());
-        assert!(app.render_pair_wires(cx).is_some());
-        assert!(app.page_links().next().is_some());
-        assert!(app.page_frames().any(|(_, id, _)| id == region.as_str()));
-        assert_eq!(app.session.as_ref().unwrap().state().registry_revision, rev);
-    });
     select_title(view, &app, false);
     view.simulate_keystrokes("ctrl-c");
     assert_eq!(view.read_from_clipboard().unwrap().text().unwrap(), TITLE);
-    app.read_with(&*view, |app, _| {
-        assert!(app
-            .page_links()
-            .next()
-            .is_some_and(|(_, current, _)| current.id == link));
+    app.update_in(view, |app, _, cx| {
+        assert!(app.render_pair_wires(cx).is_some());
+        assert!(app.page_links().any(|(_, current, _)| current.id == link));
         assert!(app.page_frames().any(|(_, id, _)| id == region.as_str()));
         assert_eq!(app.session.as_ref().unwrap().state().registry_revision, rev);
     });
@@ -217,8 +201,8 @@ fn pdf_text_deferred_drag_and_document_replacement(cx: &mut TestAppContext) {
                 page.size.height * (rect.y + rect.height * 0.5),
             )
     };
-    view.simulate_mouse_down(center(0), MouseButton::Left, Modifiers::none());
-    view.simulate_mouse_up(center(4), MouseButton::Left, Modifiers::none());
+    view.simulate_mouse_down(center(0), MouseButton::Left, alt());
+    view.simulate_mouse_up(center(4), MouseButton::Left, alt());
     app.update_in(view, |app, _, cx| {
         let reader = &mut app.pdf_text;
         assert!(reader.drag.as_ref().unwrap().released);
@@ -232,29 +216,5 @@ fn pdf_text_deferred_drag_and_document_replacement(cx: &mut TestAppContext) {
     app.update_in(view, |app, window, _| {
         assert!(app.pdf_text.target.is_none() && app.pdf_text.selected.is_none());
         assert!(!app.pdf_text.focus.is_focused(window));
-    });
-}
-
-#[gpui::test]
-fn leaving_wire_restores_the_mode_that_was_active_before_it(cx: &mut TestAppContext) {
-    let fixture = setup_pdf_project(false);
-    let (app, view) = open(cx, &fixture);
-    click(view, "desk-edit-source");
-    click(view, "pdf-mode-wire");
-    app.read_with(&*view, |app, _| {
-        assert!(app.pdf_wire_mode());
-    });
-    view.simulate_keystrokes("escape");
-    view.run_until_parked();
-    app.read_with(&*view, |app, _| {
-        assert!(app.reading_pair.as_ref().unwrap().tool == PdfTool::Box);
-    });
-
-    click(view, "pdf-mode-text");
-    click(view, "pdf-mode-wire");
-    view.simulate_keystrokes("escape");
-    view.run_until_parked();
-    app.read_with(&*view, |app, _| {
-        assert!(app.reading_pair.as_ref().unwrap().tool == PdfTool::Text);
     });
 }

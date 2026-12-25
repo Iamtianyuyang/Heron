@@ -296,6 +296,7 @@ pub(super) struct CanvasBaseScene {
 }
 
 impl CanvasBaseScene {
+    #[allow(clippy::too_many_arguments)] // debt: 参数聚合后再去掉
     pub fn build(
         document_path: &str,
         regions: &[Region],
@@ -399,7 +400,7 @@ impl CanvasBaseScene {
                 page_number,
             ));
             if let Some(position) = saved_position {
-                apply_saved_position(&mut rect, auto_rect, *position, width, height);
+                apply_saved_position(&mut rect, auto_rect, position, width, height);
             }
             let has_saved_height = saved_position.is_some_and(|position| position.height.is_some());
             let max_lines = if has_saved_height {
@@ -471,7 +472,7 @@ impl CanvasBaseScene {
             let saved_position =
                 position_map.get(&(normalized_document.clone(), note_key.clone(), page_number));
             if let Some(position) = saved_position {
-                apply_saved_position(&mut rect, auto_rect, *position, width, height);
+                apply_saved_position(&mut rect, auto_rect, position, width, height);
             }
             let has_saved_height = saved_position.is_some_and(|position| position.height.is_some());
             let max_lines = if has_saved_height {
@@ -1791,7 +1792,7 @@ mod tests {
             &[pdf_region],
             &[],
             &[],
-            &[saved.clone()],
+            std::slice::from_ref(&saved),
             Some(1),
             None,
             viewport,

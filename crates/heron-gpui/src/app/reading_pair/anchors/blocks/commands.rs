@@ -1,12 +1,11 @@
 use super::*;
-use crate::app::design::tokens;
-use crate::app::reading_pair::navigator::button;
 use commit::Action;
 use heron_app::BlockTarget;
 
 mod unpair;
 pub(super) use unpair::Unpair;
 
+#[allow(clippy::large_enum_variant)] // debt: 变体装箱评估
 pub(super) enum Operation {
     Replace(String),
     Transfer(String),
@@ -75,7 +74,7 @@ impl HeronApp {
     }
 
     pub(super) fn redirect_access(&self, id: &str) -> RedirectAccess {
-        if !self.pdf_wire_mode() {
+        if !self.wire_ready() {
             return RedirectAccess::Blocked;
         }
         self.wire_access(id)
@@ -179,6 +178,7 @@ impl HeronApp {
         }
     }
 
+    #[allow(dead_code)]
     pub(in crate::app) fn selected_wire_has_content(&self) -> bool {
         self.page_links()
             .find(|(_, link, _)| self.selected_link.as_deref() == Some(link.id.as_str()))

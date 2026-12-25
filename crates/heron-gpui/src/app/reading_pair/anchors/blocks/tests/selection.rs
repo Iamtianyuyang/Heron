@@ -1,7 +1,7 @@
 use super::*;
 
 #[gpui::test]
-fn text_mode_reveals_zoomed_link_before_switching_back_to_boxes(cx: &mut TestAppContext) {
+fn zoomed_link_is_revealed_before_the_click_selects_it(cx: &mut TestAppContext) {
     let fixture = setup_pdf_project(false);
     let (app, view) =
         cx.add_window_view(move |_, cx| HeronApp::new(Some(fixture.project), fixture.data, cx));
@@ -18,7 +18,6 @@ fn text_mode_reveals_zoomed_link_before_switching_back_to_boxes(cx: &mut TestApp
         let (area, link, _) = app.page_links().next().unwrap();
         (area.clone(), link.clone(), revision(app))
     });
-    click(view, "pdf-mode-text");
     for _ in 0..5 {
         click(view, "pdf-zoom-in");
     }
@@ -41,18 +40,11 @@ fn text_mode_reveals_zoomed_link_before_switching_back_to_boxes(cx: &mut TestApp
         "still clipped: {frame:?}"
     );
     app.read_with(&*view, |app, _| {
-        assert!(app.pdf_text_mode());
         assert_eq!(paper_frame(app), frame);
         let anchors = &app.reading_pair.as_ref().unwrap().anchors;
         assert!(anchors.reveal.take().is_none());
     });
     app.update_in(view, |app, _, cx| app.jump_to_source_line(1, cx));
-    view.simulate_click(frame.center(), Modifiers::none());
-    assert!(view.debug_bounds("desk-connect").is_none());
-    app.read_with(&*view, |app, _| {
-        assert_eq!(app.editor_cursor_position().unwrap().line, 0);
-    });
-    click(view, "pdf-mode-box");
     assert_eq!(view.debug_bounds("pdf-page"), Some(page));
     view.simulate_click(frame.center(), Modifiers::none());
     app.read_with(&*view, |app, _| {

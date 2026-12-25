@@ -189,8 +189,6 @@ impl HeronApp {
             self.reading_pair = Some(ReadingPair {
                 path: buffer.path,
                 sidebar_open: !self.restoring_reading,
-                tool: PdfTool::Box,
-                wire_return: None,
                 split: split::Split::new(cx),
                 paper_editor: self.editor.take(),
                 paper_crlf: self.editor_crlf,

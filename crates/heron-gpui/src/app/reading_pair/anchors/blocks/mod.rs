@@ -135,6 +135,7 @@ impl Blocks {
         self.cancel();
     }
 
+    #[allow(dead_code)]
     pub(super) fn shared_count(&self, id: &str, paper: bool) -> usize {
         self.connections.shared_count(id, paper)
     }

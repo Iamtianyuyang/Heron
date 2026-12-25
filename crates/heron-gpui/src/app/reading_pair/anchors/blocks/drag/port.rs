@@ -141,12 +141,11 @@ impl Overlay {
                 return;
             }
             if let Some(side) = source.side {
-                if app.pdf_wire_mode()
-                    && self
-                        .alternative_at(position, window)
-                        .is_some_and(|(index, hit)| {
-                            side == hit && self.ports[index].endpoint == *endpoint
-                        })
+                if self
+                    .alternative_at(position, window)
+                    .is_some_and(|(index, hit)| {
+                        side == hit && self.ports[index].endpoint == *endpoint
+                    })
                 {
                     app.desk.paper_exits.insert(endpoint.id.clone(), side);
                     cx.notify();

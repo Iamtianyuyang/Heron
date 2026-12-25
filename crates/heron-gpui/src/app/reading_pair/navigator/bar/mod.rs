@@ -5,7 +5,6 @@ mod file;
 pub(super) mod layout;
 mod pages;
 mod paper;
-mod tools;
 
 #[cfg(test)]
 mod tests;
@@ -43,7 +42,8 @@ impl HeronApp {
             .child(navigation)
     }
 
-    /// 阅读台顶栏：左簇（论文 + 页码）、中簇（框选 / 连线 / 选字）、右簇（关联入口 / 搜索 / 更多）。
+    /// 阅读台顶栏：左簇（论文 + 页码）、右簇（关联入口 / 搜索 / 更多）。
+    /// 没有模式按钮：框选/连线/选字由手势起点与修饰键判定（见 design/s1-verb-list.md）。
     /// 低频控件（标注工具、缩放、自动显示、贴签、保存、检视）收进「⋯」，上下文操作条保持按需出现。
     pub(in crate::app) fn render_pair_bar(
         &self,
@@ -60,10 +60,7 @@ impl HeronApp {
             .child(self.pair_file(pair, slots, cx))
             .children(self.render_draft_switch(cx))
             .children(self.desk_pages(cx));
-        if pdf {
-            // 中簇：框选 / 连线 / 选字，互斥单选的分段控件。
-            bar = bar.children(self.pair_tools(cx));
-        } else if paper.is_some_and(|document| !document.is_pdf && document.error.is_none()) {
+        if !pdf && paper.is_some_and(|document| !document.is_pdf && document.error.is_none()) {
             bar = bar
                 .child(button("编辑原文", "btn-edit", Self::start_editing_action, cx).w(px(68.)));
         }

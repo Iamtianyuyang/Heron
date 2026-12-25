@@ -36,6 +36,7 @@ impl HeronApp {
         )
     }
 
+    #[allow(clippy::too_many_arguments)] // debt: 参数聚合后再去掉
     pub(super) fn file_button(
         &self,
         title: String,

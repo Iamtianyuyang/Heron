@@ -32,10 +32,11 @@ impl HeronApp {
         };
         if range.start != range.end {
             self.show_code_actions(None, event.position, false, cx);
-        } else if !self.paper_box_active() && self.editor_anchor.is_none() {
-            if !self.show_source_block_at(event.position, range.start, false, cx) {
-                self.clear_block_selection(cx);
-            }
+        } else if !self.paper_box_active()
+            && self.editor_anchor.is_none()
+            && !self.show_source_block_at(event.position, range.start, false, cx)
+        {
+            self.clear_block_selection(cx);
         }
     }
 

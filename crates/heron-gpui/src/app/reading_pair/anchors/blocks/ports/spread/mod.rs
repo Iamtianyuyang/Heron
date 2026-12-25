@@ -12,6 +12,7 @@ pub(in crate::app::reading_pair::anchors) struct SpreadCache {
 }
 
 impl SpreadCache {
+    #[allow(dead_code)]
     pub(super) fn apply(&mut self, ports: &mut [Port]) -> usize {
         self.apply_inner(ports, None)
     }

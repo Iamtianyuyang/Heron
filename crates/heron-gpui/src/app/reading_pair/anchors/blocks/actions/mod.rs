@@ -48,7 +48,6 @@ pub(super) struct Stamp {
     registry: u64,
     paper: u64,
     page: usize,
-    tool: PdfTool,
     source: String,
     revision: u64,
     dirty: bool,
@@ -116,7 +115,6 @@ impl Stamp {
                 registry: session.state().registry_revision,
                 paper: app.pdf_generation,
                 page: pdf.current_page,
-                tool: pair.map(|pair| pair.tool).unwrap_or(PdfTool::Text),
                 source: pair.map(|pair| pair.path.clone()).unwrap_or_default(),
                 revision: editor.map(EditorDocument::revision).unwrap_or(0),
                 dirty: editor.is_some_and(EditorDocument::dirty),
@@ -137,13 +135,6 @@ impl Stamp {
         }
         let pair = pair?;
         let editor = editor?;
-        if matches!(
-            target,
-            Target::Draft | Target::Paper | Target::Direction | Target::Blank
-        ) && app.pdf_text_mode()
-        {
-            return None;
-        }
         let (viewport, offset) = if matches!(target, Target::Wire { .. }) {
             let layout = pair.anchors.layout.get()?;
             let editor = app.editor_scroll.bounds();
@@ -169,7 +160,6 @@ impl Stamp {
             registry: session.state().registry_revision,
             paper: app.pdf_generation,
             page: pdf.current_page,
-            tool: pair.tool,
             source: pair.path.clone(),
             revision: editor.revision(),
             dirty: editor.dirty(),
@@ -210,6 +200,7 @@ impl Menu {
         self.focuses.get(index)
     }
 
+    #[allow(dead_code)]
     pub(super) fn return_focus(&self) -> &FocusHandle {
         &self.return_focus
     }
@@ -307,10 +298,10 @@ impl HeronApp {
                 }
             }
             cx.stop_propagation();
-            return;
         }
     }
 
+    #[allow(clippy::arc_with_non_send_sync)] // debt: gpui 视图句柄按现状持有
     fn show_inline_actions(
         &mut self,
         target: Target,

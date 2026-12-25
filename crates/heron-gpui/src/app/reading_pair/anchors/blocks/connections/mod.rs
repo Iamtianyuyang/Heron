@@ -47,6 +47,7 @@ impl Index {
         self.key = Some(key);
     }
 
+    #[allow(dead_code)]
     pub(super) fn shared_count(&self, id: &str, paper: bool) -> usize {
         let key = if paper {
             PortKey::auto(FrameKey::Region(id.to_owned()))

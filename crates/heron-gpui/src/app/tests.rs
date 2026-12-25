@@ -4722,6 +4722,7 @@ fn experiment_partial_detail_errors_preserve_other_resources_and_recover(cx: &mu
 }
 
 #[test]
+#[allow(clippy::field_reassign_with_default)] // debt
 fn experiment_detail_clear_invalidates_pending_request_and_partial_snapshot_recovers() {
     let mut ui = ExperimentUiState::default();
     ui.selected_run_id = Some("run-1".to_string());
@@ -6272,7 +6273,7 @@ fn window_close_waits_only_for_a_running_experiment() {
 fn canvas_note_edit_cancel_undo_save_limits_and_restart(cx: &mut TestAppContext) {
     let fixture = setup_project();
     let yaml_before = fs::read(fixture.project.join(LINKS_PATH)).unwrap();
-    let (app, mut cx) = cx.add_window_view({
+    let (app, cx) = cx.add_window_view({
         let project = fixture.project.clone();
         let data = fixture.data.clone();
         move |_, cx| HeronApp::new(Some(project), data, cx)
@@ -6283,8 +6284,8 @@ fn canvas_note_edit_cancel_undo_save_limits_and_restart(cx: &mut TestAppContext)
         app.session.as_ref().unwrap().state().registry_revision
     });
 
-    click(&mut cx, "region-reg_noise");
-    click(&mut cx, "btn-canvas-mode");
+    click(cx, "region-reg_noise");
+    click(cx, "btn-canvas-mode");
     app.read_with(&*cx, |app, _| {
         assert!(app.canvas.active);
         assert_eq!(app.selected_region.as_deref(), Some("reg_noise"));
@@ -6362,7 +6363,7 @@ fn canvas_note_edit_cancel_undo_save_limits_and_restart(cx: &mut TestAppContext)
     app.read_with(&*cx, |app, _| {
         assert!(app.canvas.menu.is_some(), "canvas action menu did not open");
     });
-    click(&mut cx, "canvas-menu-edit");
+    click(cx, "canvas-menu-edit");
     app.read_with(&*cx, |app, _| {
         assert_eq!(
             app.canvas.note_edit.as_ref().map(|edit| edit.text.as_str()),
@@ -6399,7 +6400,7 @@ fn canvas_note_edit_cancel_undo_save_limits_and_restart(cx: &mut TestAppContext)
 
     cx.simulate_keystrokes("shift-f10");
     cx.run_until_parked();
-    click(&mut cx, "canvas-menu-edit");
+    click(cx, "canvas-menu-edit");
     cx.simulate_input("训练目标对应预测噪声");
     cx.simulate_keystrokes("enter");
     cx.simulate_input("第二行 🚀 换行保留");
@@ -6426,7 +6427,7 @@ fn canvas_note_edit_cancel_undo_save_limits_and_restart(cx: &mut TestAppContext)
         );
     });
 
-    click(&mut cx, "btn-undo");
+    click(cx, "btn-undo");
     app.read_with(&*cx, |app, _| {
         assert!(app.session.as_ref().unwrap().registry().file.regions[0]
             .summary
@@ -6436,7 +6437,7 @@ fn canvas_note_edit_cancel_undo_save_limits_and_restart(cx: &mut TestAppContext)
             revision_before + 2
         );
     });
-    click(&mut cx, "btn-redo");
+    click(cx, "btn-redo");
     app.read_with(&*cx, |app, _| {
         assert_eq!(
             app.session.as_ref().unwrap().registry().file.regions[0].summary,
@@ -6452,12 +6453,12 @@ fn canvas_note_edit_cancel_undo_save_limits_and_restart(cx: &mut TestAppContext)
         yaml_before
     );
 
-    click(&mut cx, "btn-canvas-mode");
-    click(&mut cx, "link-lnk_noise");
-    click(&mut cx, "btn-canvas-mode");
+    click(cx, "btn-canvas-mode");
+    click(cx, "link-lnk_noise");
+    click(cx, "btn-canvas-mode");
     cx.simulate_keystrokes("shift-f10");
     cx.run_until_parked();
-    click(&mut cx, "canvas-menu-edit");
+    click(cx, "canvas-menu-edit");
     let oversized = "x".repeat(4_097);
     app.update_in(cx, |app, window, cx| {
         app.replace_text_in_range(None, &oversized, window, cx);
@@ -6492,7 +6493,7 @@ fn canvas_note_edit_cancel_undo_save_limits_and_restart(cx: &mut TestAppContext)
             revision_before + 3
         );
     });
-    click(&mut cx, "canvas-note-cancel");
+    click(cx, "canvas-note-cancel");
     app.read_with(&*cx, |app, _| {
         assert!(app.canvas.note_edit.is_none());
         assert!(app.session.as_ref().unwrap().registry().file.links[0]
@@ -6717,20 +6718,20 @@ fn canvas_wire_creation_cancel_duplicate_and_undo(cx: &mut TestAppContext) {
     file.schema = file.canonical_schema();
     fs::write(fixture.project.join(LINKS_PATH), links_yaml(&file).unwrap()).unwrap();
     let yaml_before = fs::read(fixture.project.join(LINKS_PATH)).unwrap();
-    let (app, mut cx) = cx.add_window_view({
+    let (app, cx) = cx.add_window_view({
         let project = fixture.project.clone();
         let data = fixture.data.clone();
         move |_, cx| HeronApp::new(Some(project), data, cx)
     });
     cx.simulate_resize(size(px(1440.), px(900.)));
     cx.run_until_parked();
-    click(&mut cx, "region-reg_noise");
-    click(&mut cx, "btn-canvas-mode");
+    click(cx, "region-reg_noise");
+    click(cx, "btn-canvas-mode");
     let revision_before = app.read_with(&*cx, |app, _| {
         assert!(app.canvas.active);
         app.session.as_ref().unwrap().state().registry_revision
     });
-    let (from_extra, from_noise, to, blank) = canvas_scene_points(&app, &cx);
+    let (from_extra, from_noise, to, blank) = canvas_scene_points(&app, cx);
 
     cx.simulate_mouse_down(from_extra, MouseButton::Left, Modifiers::none());
     cx.simulate_mouse_move(blank, Some(MouseButton::Left), Modifiers::none());
@@ -6808,7 +6809,7 @@ fn canvas_wire_creation_cancel_duplicate_and_undo(cx: &mut TestAppContext) {
         yaml_before
     );
 
-    click(&mut cx, "btn-undo");
+    click(cx, "btn-undo");
     app.read_with(&*cx, |app, _| {
         assert_eq!(
             app.session.as_ref().unwrap().state().registry_revision,
@@ -6816,7 +6817,7 @@ fn canvas_wire_creation_cancel_duplicate_and_undo(cx: &mut TestAppContext) {
         );
         assert_eq!(app.session.as_ref().unwrap().registry().file.links.len(), 1);
     });
-    click(&mut cx, "btn-redo");
+    click(cx, "btn-redo");
     app.read_with(&*cx, |app, _| {
         assert_eq!(
             app.session.as_ref().unwrap().state().registry_revision,
@@ -6843,19 +6844,19 @@ fn canvas_reverse_wire_creation_from_code_port_cancel_duplicate_and_success(
     file.schema = file.canonical_schema();
     fs::write(fixture.project.join(LINKS_PATH), links_yaml(&file).unwrap()).unwrap();
     let yaml_before = fs::read(fixture.project.join(LINKS_PATH)).unwrap();
-    let (app, mut cx) = cx.add_window_view({
+    let (app, cx) = cx.add_window_view({
         let project = fixture.project.clone();
         let data = fixture.data.clone();
         move |_, cx| HeronApp::new(Some(project), data, cx)
     });
     cx.simulate_resize(size(px(1440.), px(900.)));
     cx.run_until_parked();
-    click(&mut cx, "region-reg_noise");
-    click(&mut cx, "btn-canvas-mode");
+    click(cx, "region-reg_noise");
+    click(cx, "btn-canvas-mode");
     let revision_before = app.read_with(&*cx, |app, _| {
         app.session.as_ref().unwrap().state().registry_revision
     });
-    let (from_extra, from_noise, code_port, blank) = canvas_scene_points(&app, &cx);
+    let (from_extra, from_noise, code_port, blank) = canvas_scene_points(&app, cx);
 
     cx.simulate_mouse_down(code_port, MouseButton::Left, Modifiers::none());
     cx.simulate_mouse_move(blank, Some(MouseButton::Left), Modifiers::none());
@@ -6936,7 +6937,7 @@ fn canvas_reverse_wire_creation_from_code_port_cancel_duplicate_and_success(
 fn canvas_wire_creation_rejects_stale_pdf_region(cx: &mut TestAppContext) {
     let fixture = setup_pdf_project(true);
     let yaml_before = fs::read(fixture.project.join(LINKS_PATH)).unwrap();
-    let (app, mut cx) = cx.add_window_view({
+    let (app, cx) = cx.add_window_view({
         let project = fixture.project.clone();
         let data = fixture.data.clone();
         move |_, cx| HeronApp::new(Some(project), data, cx)
@@ -6946,7 +6947,7 @@ fn canvas_wire_creation_rejects_stale_pdf_region(cx: &mut TestAppContext) {
     app.update_in(cx, |app, _, cx| {
         app.open_document("papers/fixture.pdf", cx);
     });
-    pump_visual_until(&mut cx, &app, |app| {
+    pump_visual_until(cx, &app, |app| {
         app.document
             .as_ref()
             .and_then(|document| document.pdf.as_ref())
@@ -6954,7 +6955,7 @@ fn canvas_wire_creation_rejects_stale_pdf_region(cx: &mut TestAppContext) {
                 !pdf.pages.is_empty() && app.document.as_ref().unwrap().pdf_digest.is_some()
             })
     });
-    click(&mut cx, "btn-canvas-mode");
+    click(cx, "btn-canvas-mode");
     let (from, code_port, revision_before) = app.read_with(&*cx, |app, _| {
         let bounds = app.canvas.bounds.get();
         let scene = app.canvas_scene(super::canvas::CanvasViewport {
@@ -7043,22 +7044,22 @@ fn canvas_rewire_region_and_code_endpoints_preserve_identity_and_undo_atomically
     file.schema = file.canonical_schema();
     fs::write(fixture.project.join(LINKS_PATH), links_yaml(&file).unwrap()).unwrap();
     let yaml_before = fs::read(fixture.project.join(LINKS_PATH)).unwrap();
-    let (app, mut cx) = cx.add_window_view({
+    let (app, cx) = cx.add_window_view({
         let project = fixture.project.clone();
         let data = fixture.data.clone();
         move |_, cx| HeronApp::new(Some(project), data, cx)
     });
     cx.simulate_resize(size(px(1440.), px(900.)));
     cx.run_until_parked();
-    click(&mut cx, "region-reg_noise");
-    click(&mut cx, "btn-canvas-mode");
+    click(cx, "region-reg_noise");
+    click(cx, "btn-canvas-mode");
     cx.run_until_parked();
     let revision_before = app.read_with(&*cx, |app, _| {
         app.session.as_ref().unwrap().state().registry_revision
     });
 
-    let (_, _, wire_midpoint, _) = canvas_wire_points(&app, &cx, "lnk_noise");
-    let target_region = canvas_region_point(&app, &cx, "reg_extra");
+    let (_, _, wire_midpoint, _) = canvas_wire_points(&app, cx, "lnk_noise");
+    let target_region = canvas_region_point(&app, cx, "reg_extra");
     cx.simulate_mouse_down(wire_midpoint, MouseButton::Left, Modifiers::none());
     cx.simulate_mouse_move(target_region, Some(MouseButton::Left), Modifiers::none());
     app.read_with(&*cx, |app, _| match app.canvas.drag.as_ref() {
@@ -7095,7 +7096,7 @@ fn canvas_rewire_region_and_code_endpoints_preserve_identity_and_undo_atomically
         yaml_before
     );
 
-    click(&mut cx, "btn-undo");
+    click(cx, "btn-undo");
     app.read_with(&*cx, |app, _| {
         let session = app.session.as_ref().unwrap();
         assert_eq!(session.state().registry_revision, revision_before + 2);
@@ -7108,7 +7109,7 @@ fn canvas_rewire_region_and_code_endpoints_preserve_identity_and_undo_atomically
             .unwrap();
         assert_eq!(link.region_id.as_deref(), Some("reg_noise"));
     });
-    click(&mut cx, "btn-redo");
+    click(cx, "btn-redo");
     app.read_with(&*cx, |app, _| {
         let session = app.session.as_ref().unwrap();
         assert_eq!(session.state().registry_revision, revision_before + 3);
@@ -7122,9 +7123,9 @@ fn canvas_rewire_region_and_code_endpoints_preserve_identity_and_undo_atomically
         assert_eq!(link.region_id.as_deref(), Some("reg_extra"));
     });
 
-    let (_, _, wire_midpoint, _) = canvas_wire_points(&app, &cx, "lnk_noise");
+    let (_, _, wire_midpoint, _) = canvas_wire_points(&app, cx, "lnk_noise");
     let other_code_key = super::canvas::code_key(&other_code);
-    let target_code = canvas_code_point(&app, &cx, &other_code_key);
+    let target_code = canvas_code_point(&app, cx, &other_code_key);
     cx.simulate_mouse_down(wire_midpoint, MouseButton::Left, Modifiers::none());
     cx.simulate_mouse_move(target_code, Some(MouseButton::Left), Modifiers::none());
     app.read_with(&*cx, |app, _| match app.canvas.drag.as_ref() {
@@ -7166,7 +7167,7 @@ fn canvas_rewire_region_and_code_endpoints_preserve_identity_and_undo_atomically
         yaml_before
     );
 
-    click(&mut cx, "btn-undo");
+    click(cx, "btn-undo");
     app.read_with(&*cx, |app, _| {
         let session = app.session.as_ref().unwrap();
         assert_eq!(session.state().registry_revision, revision_before + 5);
@@ -7200,16 +7201,16 @@ fn canvas_menu_rewire_cancel_and_disconnect_actions(cx: &mut TestAppContext) {
     file.schema = file.canonical_schema();
     fs::write(fixture.project.join(LINKS_PATH), links_yaml(&file).unwrap()).unwrap();
     let yaml_before = fs::read(fixture.project.join(LINKS_PATH)).unwrap();
-    let (app, mut cx) = cx.add_window_view({
+    let (app, cx) = cx.add_window_view({
         let project = fixture.project.clone();
         let data = fixture.data.clone();
         move |_, cx| HeronApp::new(Some(project), data, cx)
     });
     cx.simulate_resize(size(px(1440.), px(900.)));
     cx.run_until_parked();
-    click(&mut cx, "region-reg_noise");
-    click(&mut cx, "link-lnk_noise");
-    click(&mut cx, "btn-canvas-mode");
+    click(cx, "region-reg_noise");
+    click(cx, "link-lnk_noise");
+    click(cx, "btn-canvas-mode");
     cx.run_until_parked();
     let revision_before = app.read_with(&*cx, |app, _| {
         assert_eq!(app.selected_link.as_deref(), Some("lnk_noise"));
@@ -7224,7 +7225,7 @@ fn canvas_menu_rewire_cancel_and_disconnect_actions(cx: &mut TestAppContext) {
             Some(super::canvas::CanvasMenuSubject::Link { link_id }) if link_id == "lnk_noise"
         ));
     });
-    click(&mut cx, "canvas-menu-rewire");
+    click(cx, "canvas-menu-rewire");
     app.read_with(&*cx, |app, _| {
         assert_eq!(app.canvas.pending_rewire.as_deref(), Some("lnk_noise"));
         assert!(app.canvas.menu.is_none());
@@ -7242,8 +7243,8 @@ fn canvas_menu_rewire_cancel_and_disconnect_actions(cx: &mut TestAppContext) {
 
     cx.simulate_keystrokes("shift-f10");
     cx.run_until_parked();
-    click(&mut cx, "canvas-menu-rewire");
-    let target_region = canvas_region_point(&app, &cx, "reg_extra");
+    click(cx, "canvas-menu-rewire");
+    let target_region = canvas_region_point(&app, cx, "reg_extra");
     cx.simulate_click(target_region, Modifiers::none());
     cx.run_until_parked();
     app.read_with(&*cx, |app, _| {
@@ -7268,7 +7269,7 @@ fn canvas_menu_rewire_cancel_and_disconnect_actions(cx: &mut TestAppContext) {
 
     cx.simulate_keystrokes("shift-f10");
     cx.run_until_parked();
-    click(&mut cx, "canvas-menu-disconnect");
+    click(cx, "canvas-menu-disconnect");
     app.read_with(&*cx, |app, _| {
         assert!(app.selected_link.is_none());
         let session = app.session.as_ref().unwrap();
@@ -7276,7 +7277,7 @@ fn canvas_menu_rewire_cancel_and_disconnect_actions(cx: &mut TestAppContext) {
         assert_eq!(session.state().registry_revision, revision_before + 2);
         assert!(app.status.message.contains("已断开关联"));
     });
-    click(&mut cx, "btn-undo");
+    click(cx, "btn-undo");
     app.read_with(&*cx, |app, _| {
         assert_eq!(app.session.as_ref().unwrap().registry().file.links.len(), 1);
         assert_eq!(app.selected_link.as_deref(), Some("lnk_noise"));
@@ -7309,23 +7310,23 @@ fn canvas_rewire_cancel_escape_refuses_invalid_targets_and_receipts(cx: &mut Tes
     file.sort();
     file.schema = file.canonical_schema();
     fs::write(fixture.project.join(LINKS_PATH), links_yaml(&file).unwrap()).unwrap();
-    let (app, mut cx) = cx.add_window_view({
+    let (app, cx) = cx.add_window_view({
         let project = fixture.project.clone();
         let data = fixture.data.clone();
         move |_, cx| HeronApp::new(Some(project), data, cx)
     });
     cx.simulate_resize(size(px(1440.), px(900.)));
     cx.run_until_parked();
-    click(&mut cx, "region-reg_noise");
-    click(&mut cx, "btn-canvas-mode");
+    click(cx, "region-reg_noise");
+    click(cx, "btn-canvas-mode");
     cx.run_until_parked();
     let revision_before = app.read_with(&*cx, |app, _| {
         app.session.as_ref().unwrap().state().registry_revision
     });
-    let (_, _, wire_midpoint, blank) = canvas_wire_points(&app, &cx, "lnk_noise");
-    let original_region = canvas_region_point(&app, &cx, "reg_noise");
-    let occupied_region = canvas_region_point(&app, &cx, "reg_extra");
-    let free_region = canvas_region_point(&app, &cx, "reg_free");
+    let (_, _, wire_midpoint, blank) = canvas_wire_points(&app, cx, "lnk_noise");
+    let original_region = canvas_region_point(&app, cx, "reg_noise");
+    let occupied_region = canvas_region_point(&app, cx, "reg_extra");
+    let free_region = canvas_region_point(&app, cx, "reg_free");
 
     cx.simulate_mouse_down(wire_midpoint, MouseButton::Left, Modifiers::none());
     cx.simulate_mouse_move(free_region, Some(MouseButton::Left), Modifiers::none());
@@ -7418,7 +7419,7 @@ fn canvas_rewire_cancel_escape_refuses_invalid_targets_and_receipts(cx: &mut Tes
     let revision_with_note = app.read_with(&*cx, |app, _| {
         app.session.as_ref().unwrap().state().registry_revision
     });
-    let (_, _, wire_midpoint, _) = canvas_wire_points(&app, &cx, "lnk_noise");
+    let (_, _, wire_midpoint, _) = canvas_wire_points(&app, cx, "lnk_noise");
     cx.simulate_mouse_down(wire_midpoint, MouseButton::Left, Modifiers::none());
     cx.simulate_mouse_move(free_region, Some(MouseButton::Left), Modifiers::none());
     app.read_with(&*cx, |app, _| match app.canvas.drag.as_ref() {
@@ -7468,7 +7469,7 @@ fn canvas_rewire_cancel_escape_refuses_invalid_targets_and_receipts(cx: &mut Tes
     let revision_with_evidence = app.read_with(&*cx, |app, _| {
         app.session.as_ref().unwrap().state().registry_revision
     });
-    let (_, _, wire_midpoint, _) = canvas_wire_points(&app, &cx, "lnk_noise");
+    let (_, _, wire_midpoint, _) = canvas_wire_points(&app, cx, "lnk_noise");
     cx.simulate_mouse_down(wire_midpoint, MouseButton::Left, Modifiers::none());
     cx.simulate_mouse_move(free_region, Some(MouseButton::Left), Modifiers::none());
     app.read_with(&*cx, |app, _| match app.canvas.drag.as_ref() {
@@ -7532,7 +7533,7 @@ fn canvas_rewire_rejects_stale_pdf_region(cx: &mut TestAppContext) {
     file.schema = file.canonical_schema();
     fs::write(fixture.project.join(LINKS_PATH), links_yaml(&file).unwrap()).unwrap();
     let yaml_before = fs::read(fixture.project.join(LINKS_PATH)).unwrap();
-    let (app, mut cx) = cx.add_window_view({
+    let (app, cx) = cx.add_window_view({
         let project = fixture.project.clone();
         let data = fixture.data.clone();
         move |_, cx| HeronApp::new(Some(project), data, cx)
@@ -7542,7 +7543,7 @@ fn canvas_rewire_rejects_stale_pdf_region(cx: &mut TestAppContext) {
     app.update_in(cx, |app, _, cx| {
         app.open_document("papers/fixture.pdf", cx);
     });
-    pump_visual_until(&mut cx, &app, |app| {
+    pump_visual_until(cx, &app, |app| {
         app.document
             .as_ref()
             .and_then(|document| document.pdf.as_ref())
@@ -7550,7 +7551,7 @@ fn canvas_rewire_rejects_stale_pdf_region(cx: &mut TestAppContext) {
                 !pdf.pages.is_empty() && app.document.as_ref().unwrap().pdf_digest.is_some()
             })
     });
-    click(&mut cx, "btn-canvas-mode");
+    click(cx, "btn-canvas-mode");
     cx.run_until_parked();
     let revision_before = app.read_with(&*cx, |app, _| {
         let bounds = app.canvas.bounds.get();
@@ -7562,8 +7563,8 @@ fn canvas_rewire_rejects_stale_pdf_region(cx: &mut TestAppContext) {
         assert!(scene.region("reg_stale").unwrap().stale);
         app.session.as_ref().unwrap().state().registry_revision
     });
-    let (_, _, wire_midpoint, _) = canvas_wire_points(&app, &cx, "lnk_noise");
-    let stale_region = canvas_region_point(&app, &cx, "reg_stale");
+    let (_, _, wire_midpoint, _) = canvas_wire_points(&app, cx, "lnk_noise");
+    let stale_region = canvas_region_point(&app, cx, "reg_stale");
     cx.simulate_mouse_down(wire_midpoint, MouseButton::Left, Modifiers::none());
     cx.simulate_mouse_move(stale_region, Some(MouseButton::Left), Modifiers::none());
     app.read_with(&*cx, |app, _| match app.canvas.drag.as_ref() {
@@ -7620,15 +7621,15 @@ fn canvas_nested_region_move_moves_children_atomically_and_rejects_escape(cx: &m
     file.schema = file.canonical_schema();
     fs::write(fixture.project.join(LINKS_PATH), links_yaml(&file).unwrap()).unwrap();
     let yaml_before = fs::read(fixture.project.join(LINKS_PATH)).unwrap();
-    let (app, mut cx) = cx.add_window_view({
+    let (app, cx) = cx.add_window_view({
         let project = fixture.project.clone();
         let data = fixture.data.clone();
         move |_, cx| HeronApp::new(Some(project), data, cx)
     });
     cx.simulate_resize(size(px(1440.), px(900.)));
     cx.run_until_parked();
-    click(&mut cx, "region-reg_child");
-    click(&mut cx, "btn-canvas-mode");
+    click(cx, "region-reg_child");
+    click(cx, "btn-canvas-mode");
     app.update(&mut *cx, |app, cx| {
         let bounds = app.canvas.bounds.get();
         let viewport = super::canvas::CanvasViewport {
@@ -7778,7 +7779,7 @@ fn canvas_nested_region_move_moves_children_atomically_and_rejects_escape(cx: &m
         fs::read(fixture.project.join(LINKS_PATH)).unwrap(),
         yaml_before
     );
-    click(&mut cx, "btn-undo");
+    click(cx, "btn-undo");
     app.read_with(&*cx, |app, _| {
         let bounds = app.canvas.bounds.get();
         let scene = app.canvas_scene(super::canvas::CanvasViewport {
@@ -7790,7 +7791,7 @@ fn canvas_nested_region_move_moves_children_atomically_and_rejects_escape(cx: &m
         assert!((parent_after.x - parent_rect.x).abs() < 0.5);
         assert!((child_after.x - child_rect.x).abs() < 0.5);
     });
-    click(&mut cx, "btn-redo");
+    click(cx, "btn-redo");
     app.read_with(&*cx, |app, _| {
         let bounds = app.canvas.bounds.get();
         let scene = app.canvas_scene(super::canvas::CanvasViewport {
@@ -7840,15 +7841,15 @@ fn canvas_long_note_scroll_stays_under_pointer_until_cursor_moves(cx: &mut TestA
         .join("\n");
     file.schema = file.canonical_schema();
     fs::write(fixture.project.join(LINKS_PATH), links_yaml(&file).unwrap()).unwrap();
-    let (app, mut cx) = cx.add_window_view({
+    let (app, cx) = cx.add_window_view({
         let project = fixture.project.clone();
         let data = fixture.data.clone();
         move |_, cx| HeronApp::new(Some(project), data, cx)
     });
     cx.simulate_resize(size(px(1440.), px(900.)));
     cx.run_until_parked();
-    click(&mut cx, "region-reg_noise");
-    click(&mut cx, "btn-canvas-mode");
+    click(cx, "region-reg_noise");
+    click(cx, "btn-canvas-mode");
     let edit_point = app.read_with(&*cx, |app, _| {
         let bounds = app.canvas.bounds.get();
         let scene = app.canvas_scene(super::canvas::CanvasViewport {
@@ -7901,7 +7902,7 @@ fn canvas_long_note_scroll_stays_under_pointer_until_cursor_moves(cx: &mut TestA
             app.canvas.note_scroll_y
         );
     });
-    click(&mut cx, "canvas-note-cancel");
+    click(cx, "canvas-note-cancel");
     app.update(&mut *cx, |app, _| {
         app.session.take().unwrap().close().unwrap();
     });
@@ -7911,15 +7912,15 @@ fn canvas_long_note_scroll_stays_under_pointer_until_cursor_moves(cx: &mut TestA
 fn canvas_two_dimensional_resize_persists_height_across_restart(cx: &mut TestAppContext) {
     let fixture = setup_project();
     let yaml_before = fs::read(fixture.project.join(LINKS_PATH)).unwrap();
-    let (app, mut cx) = cx.add_window_view({
+    let (app, cx) = cx.add_window_view({
         let project = fixture.project.clone();
         let data = fixture.data.clone();
         move |_, cx| HeronApp::new(Some(project), data, cx)
     });
     cx.simulate_resize(size(px(1440.), px(900.)));
     cx.run_until_parked();
-    click(&mut cx, "region-reg_noise");
-    click(&mut cx, "btn-canvas-mode");
+    click(cx, "region-reg_noise");
+    click(cx, "btn-canvas-mode");
 
     let (bounds, project_key, revision_before, region_rect, region_handle) =
         app.read_with(&*cx, |app, _| {
@@ -8087,7 +8088,7 @@ fn canvas_two_dimensional_resize_persists_height_across_restart(cx: &mut TestApp
     );
     drop(database);
 
-    click(&mut cx, "btn-undo");
+    click(cx, "btn-undo");
     app.read_with(&*cx, |app, _| {
         assert_eq!(
             app.session.as_ref().unwrap().state().registry_revision,
@@ -8107,7 +8108,7 @@ fn canvas_two_dimensional_resize_persists_height_across_restart(cx: &mut TestApp
         let note = scene.note("link-note:lnk_noise").unwrap();
         assert!((note.rect.height - note.auto_rect.height).abs() < 0.5);
     });
-    click(&mut cx, "btn-redo");
+    click(cx, "btn-redo");
     app.read_with(&*cx, |app, _| {
         assert_eq!(
             app.session.as_ref().unwrap().state().registry_revision,
@@ -8129,15 +8130,15 @@ fn canvas_two_dimensional_resize_persists_height_across_restart(cx: &mut TestApp
         app.session.take().unwrap().close().unwrap();
     });
 
-    let (reopened, mut cx) = cx.add_window_view({
+    let (reopened, cx) = cx.add_window_view({
         let project = fixture.project.clone();
         let data = fixture.data.clone();
         move |_, cx| HeronApp::new(Some(project), data, cx)
     });
     cx.simulate_resize(size(px(1440.), px(900.)));
     cx.run_until_parked();
-    click(&mut cx, "region-reg_noise");
-    click(&mut cx, "btn-canvas-mode");
+    click(cx, "region-reg_noise");
+    click(cx, "btn-canvas-mode");
     reopened.read_with(&*cx, |app, _| {
         assert_eq!(app.session.as_ref().unwrap().margin_positions().len(), 2);
         let bounds = app.canvas.bounds.get();
@@ -8176,15 +8177,15 @@ fn canvas_nested_region_resize_requires_vertical_containment(cx: &mut TestAppCon
     file.sort();
     file.schema = file.canonical_schema();
     fs::write(fixture.project.join(LINKS_PATH), links_yaml(&file).unwrap()).unwrap();
-    let (app, mut cx) = cx.add_window_view({
+    let (app, cx) = cx.add_window_view({
         let project = fixture.project.clone();
         let data = fixture.data.clone();
         move |_, cx| HeronApp::new(Some(project), data, cx)
     });
     cx.simulate_resize(size(px(1440.), px(900.)));
     cx.run_until_parked();
-    click(&mut cx, "region-reg_child");
-    click(&mut cx, "btn-canvas-mode");
+    click(cx, "region-reg_child");
+    click(cx, "btn-canvas-mode");
     app.update(&mut *cx, |app, cx| {
         let bounds = app.canvas.bounds.get();
         let viewport = super::canvas::CanvasViewport {
@@ -8327,7 +8328,7 @@ fn canvas_nested_region_resize_requires_vertical_containment(cx: &mut TestAppCon
         assert!((parent_after.height - (parent_rect.height + 46.0)).abs() < 1.0);
         assert!(super::canvas::rect_contains_rect(parent_after, child_after));
     });
-    click(&mut cx, "btn-undo");
+    click(cx, "btn-undo");
     app.read_with(&*cx, |app, _| {
         let scene = app.canvas_scene(super::canvas::CanvasViewport {
             width: bounds.width.round() as u32,
@@ -8336,7 +8337,7 @@ fn canvas_nested_region_resize_requires_vertical_containment(cx: &mut TestAppCon
         let parent_after = scene.region("reg_parent").unwrap().rect;
         assert!((parent_after.height - parent_rect.height).abs() < 1.0);
     });
-    click(&mut cx, "btn-redo");
+    click(cx, "btn-redo");
     app.update(&mut *cx, |app, _| {
         app.session.take().unwrap().close().unwrap();
     });
@@ -8504,7 +8505,7 @@ fn mcp_desktop_pairing_approval_decline_audit_and_disconnect(cx: &mut TestAppCon
     });
     app.read_with(&*cx, |app, _| {
         assert_eq!(app.mcp_ui.status.as_deref(), Some("已断开资料连接。"));
-        assert!(app.mcp_ui.audit.len() >= 1);
+        assert!(!app.mcp_ui.audit.is_empty());
     });
     assert!(server.channel().result(&request_id).is_err());
     close_mcp_app(cx, &app);

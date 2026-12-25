@@ -70,10 +70,10 @@ fn pdf_navigation_preserves_draft_and_detects_conflicts(cx: &mut TestAppContext)
     let project = fixture.project.clone();
     let data = fixture.data.clone();
     let source = project.join("src/train.py");
-    let (app, mut cx) = cx.add_window_view(move |_, cx| HeronApp::new(Some(project), data, cx));
+    let (app, cx) = cx.add_window_view(move |_, cx| HeronApp::new(Some(project), data, cx));
     cx.simulate_resize(size(px(1440.), px(900.)));
     app.update_in(cx, |app, _, cx| app.open_document("papers/fixture.pdf", cx));
-    pump_visual_until(&mut cx, &app, |app| {
+    pump_visual_until(cx, &app, |app| {
         app.document
             .as_ref()
             .and_then(|document| document.pdf.as_ref())
@@ -82,7 +82,7 @@ fn pdf_navigation_preserves_draft_and_detects_conflicts(cx: &mut TestAppContext)
     click(cx, "desk-edit-source");
     cx.simulate_input("# draft");
     click(cx, "pdf-next");
-    pump_visual_until(&mut cx, &app, |app| {
+    pump_visual_until(cx, &app, |app| {
         app.document
             .as_ref()
             .and_then(|document| document.pdf.as_ref())

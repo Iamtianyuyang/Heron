@@ -20,10 +20,9 @@ impl HeronApp {
                         .get(row)
                         .and_then(|chapter| chapter.location)
                         == Some(location)
+                        && app.visit_paper_location(location, cx)
                     {
-                        if app.visit_paper_location(location, cx) {
-                            window.focus(&app.root_focus, cx);
-                        }
+                        window.focus(&app.root_focus, cx);
                     }
                 },
             ));
@@ -80,10 +79,8 @@ impl HeronApp {
                         .as_ref()
                         .and_then(|document| document.pdf.as_ref())
                         .is_some_and(|pdf| page >= 1 && page <= pdf.document.page_count());
-                    if valid {
-                        if app.visit_paper_location(page, cx) {
-                            window.focus(&app.root_focus, cx);
-                        }
+                    if valid && app.visit_paper_location(page, cx) {
+                        window.focus(&app.root_focus, cx);
                     }
                 },
             ));

@@ -155,13 +155,12 @@ fn inline_actions_activate_the_focused_button_from_enter_or_space(cx: &mut TestA
 }
 
 #[gpui::test]
-fn escape_cancels_wire_drag_before_leaving_wire_mode(cx: &mut TestAppContext) {
+fn escape_cancels_wire_drag_without_touching_the_selection(cx: &mut TestAppContext) {
     let (_fixture, app, view) = open(cx);
     drag_box(view);
     click(view, "desk-connect");
     wait_saved(view, &app);
-    let initial = app.read_with(&*view, |app, _| app.reading_pair.as_ref().unwrap().tool);
-    click(view, "pdf-mode-wire");
+    // 无模式：不点顶栏任何按钮，直接压圆点起拖。
     let port = app.read_with(&*view, |app, _| {
         let layout = app
             .reading_pair
@@ -174,9 +173,6 @@ fn escape_cancels_wire_drag_before_leaving_wire_mode(cx: &mut TestAppContext) {
         let frame = paper_frame(app);
         let (_, link, _) = app.page_links().next().unwrap();
         point(frame.right(), app.paper_port(layout, frame, link))
-    });
-    app.read_with(&*view, |app, _| {
-        assert!(app.reading_pair.as_ref().unwrap().tool == PdfTool::Wire);
     });
     view.simulate_mouse_down(port, MouseButton::Left, Modifiers::none());
     view.simulate_mouse_move(
@@ -193,14 +189,14 @@ fn escape_cancels_wire_drag_before_leaving_wire_mode(cx: &mut TestAppContext) {
     view.run_until_parked();
     app.read_with(&*view, |app, _| {
         assert!(app.wire_drag().is_none());
-        assert!(app.reading_pair.as_ref().unwrap().tool == PdfTool::Wire);
+        // Esc 只收手势：选中的关联还在，可以直接重拖。
+        assert!(app.selected_link.is_some());
     });
     view.simulate_mouse_up(port + at(36., 8.), MouseButton::Left, Modifiers::none());
     view.run_until_parked();
-    view.simulate_keystrokes("escape");
-    view.run_until_parked();
     app.read_with(&*view, |app, _| {
-        assert!(app.reading_pair.as_ref().unwrap().tool == initial);
+        assert!(app.wire_drag().is_none());
+        assert_eq!(app.session.as_ref().unwrap().state().registry_revision, 1);
     });
 }
 

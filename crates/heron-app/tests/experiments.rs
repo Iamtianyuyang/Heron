@@ -145,11 +145,23 @@ fn setup_project(label: &str, runner: &str) -> (TempDir, PathBuf, PathBuf) {
     (temp, project, data)
 }
 
+fn wait_cleanup_idle(context: &heron_app::ExperimentContext) {
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while context.cleanup_pending() {
+        assert!(
+            Instant::now() < deadline,
+            "timed out waiting for run-marker cleanup"
+        );
+        thread::sleep(Duration::from_millis(25));
+    }
+}
+
 fn wait_terminal(context: &heron_app::ExperimentContext, run_id: &str) -> ExperimentRunView {
     let deadline = Instant::now() + Duration::from_secs(20);
     loop {
         let run = context.get_run(run_id).unwrap();
         if !matches!(run.status.as_str(), "queued" | "running") {
+            wait_cleanup_idle(context);
             return run;
         }
         assert!(
@@ -269,6 +281,7 @@ fn experiment_runs_end_to_end_persists_atomic_artifacts_and_restart_state() {
         "experiment stderr"
     );
 
+    wait_cleanup_idle(&context);
     assert_eq!(context.active_run().unwrap(), None);
     let markers = data.join("run-markers");
     if markers.exists() {

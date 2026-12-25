@@ -260,7 +260,6 @@ impl HeronApp {
             || self.pair_menu_open()
             || self.choosing_stroke()
             || self.confirming_file_reload()
-            || self.pdf_text_mode()
             || self.picking_parameter()
             || self.editing_paper_note()
             || self.inspector_edit.is_some()
@@ -1512,7 +1511,6 @@ impl HeronApp {
                 };
                 self.create_canvas_link(&region_id, &code_key_string, cx);
                 cx.notify();
-                return;
             }
             CanvasDrag::Move {
                 target,
@@ -2303,6 +2301,7 @@ impl HeronApp {
         cx.notify();
     }
 
+    #[allow(clippy::too_many_arguments)] // debt: 参数聚合后再去掉
     fn apply_canvas_note_range(
         &mut self,
         start: usize,

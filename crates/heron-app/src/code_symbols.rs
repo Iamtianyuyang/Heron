@@ -47,21 +47,25 @@ impl CodeSymbolKind {
             Self::Macro => "macro",
         }
     }
+}
 
-    pub fn from_str(value: &str) -> Option<Self> {
+impl std::str::FromStr for CodeSymbolKind {
+    type Err = ();
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
         match value {
-            "class" => Some(Self::Class),
-            "function" => Some(Self::Function),
-            "method" => Some(Self::Method),
-            "interface" => Some(Self::Interface),
-            "trait" => Some(Self::Trait),
-            "struct" => Some(Self::Struct),
-            "enum" => Some(Self::Enum),
-            "type" => Some(Self::Type),
-            "constant" => Some(Self::Constant),
-            "variable" => Some(Self::Variable),
-            "macro" => Some(Self::Macro),
-            _ => None,
+            "class" => Ok(Self::Class),
+            "function" => Ok(Self::Function),
+            "method" => Ok(Self::Method),
+            "interface" => Ok(Self::Interface),
+            "trait" => Ok(Self::Trait),
+            "struct" => Ok(Self::Struct),
+            "enum" => Ok(Self::Enum),
+            "type" => Ok(Self::Type),
+            "constant" => Ok(Self::Constant),
+            "variable" => Ok(Self::Variable),
+            "macro" => Ok(Self::Macro),
+            _ => Err(()),
         }
     }
 }
@@ -581,7 +585,8 @@ pub fn filter_code_symbols(symbols: &[CodeSymbol], query: &str) -> Vec<CodeSymbo
     symbols
         .iter()
         .zip(visible)
-        .filter_map(|(symbol, visible)| visible.then(|| symbol.clone()))
+        .filter(|(_, visible)| *visible)
+        .map(|(symbol, _)| symbol.clone())
         .collect()
 }
 
@@ -714,7 +719,7 @@ pub fn outline_report_from_memory(
     let line_count = lines.len().max(1);
     let mut symbols = Vec::new();
     for item in &outline.symbols {
-        let Some(kind) = CodeSymbolKind::from_str(&item.kind) else {
+        let Ok(kind) = item.kind.parse::<CodeSymbolKind>() else {
             continue;
         };
         let name = item.name.trim();

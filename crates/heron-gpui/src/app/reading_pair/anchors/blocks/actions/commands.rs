@@ -436,7 +436,7 @@ impl HeronApp {
             selected.region_id.as_deref()?;
         }
         let file = &self.session.as_ref()?.registry().file;
-        if anchors.blocks.shared_count_link(file, selected, paper) < 2 || self.pdf_text_mode() {
+        if anchors.blocks.shared_count_link(file, selected, paper) < 2 {
             return None;
         }
         let selected_key = ports::link_port_key(file, selected, paper);

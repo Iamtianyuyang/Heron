@@ -11,6 +11,7 @@ pub(in crate::app::reading_pair::anchors::blocks) fn port_move_band() -> Pixels 
     px(PORT_MOVE_BAND)
 }
 
+#[allow(dead_code)]
 pub(in crate::app::reading_pair::anchors::blocks) fn port_dot_at(
     ports: &[Port],
     position: Point<Pixels>,
@@ -217,6 +218,7 @@ pub(super) fn snap_frame_port(
     Some((side, (along * 1000.).round() as u16))
 }
 
+#[allow(dead_code)]
 pub(super) fn frame_port_side(side: FrameSide) -> Side {
     match side {
         FrameSide::Top => Side::Top,
@@ -259,6 +261,7 @@ fn distance(first: Point<Pixels>, second: Point<Pixels>) -> f32 {
     f32::from(first.x - second.x).hypot(f32::from(first.y - second.y))
 }
 
+#[allow(dead_code)]
 pub(super) fn wire_drop(ports: &[Port], position: Point<Pixels>, paper: bool) -> Option<usize> {
     wire_drop_keyed(ports, &[], position, paper)
 }
@@ -370,6 +373,7 @@ fn ordered_paper_indices(ports: &[Port], keys: Option<&[PortKey]>) -> Vec<usize>
     ordered
 }
 
+#[allow(dead_code)]
 pub(super) fn spread_paper_ports(ports: &mut [Port], cache: Option<&RefCell<SpreadCache>>) {
     if let Some(cache) = cache {
         cache.borrow_mut().apply(ports);
@@ -392,6 +396,7 @@ pub(super) fn spread_paper_ports_keyed(
     }
 }
 
+#[allow(dead_code)]
 pub(super) fn spread_ports(ports: &mut [Port]) {
     let indices = ordered_paper_indices(ports, None);
     let mut placed = Vec::with_capacity(indices.len());
@@ -442,6 +447,7 @@ fn spread_ordered_indices(ports: &mut [Port], ordered: &[usize], placed: &mut Ve
     }
 }
 
+#[allow(dead_code)]
 pub(super) fn spread_code_ports(ports: &mut [Port], viewport: Bounds<Pixels>) {
     spread_code_ports_keyed(ports, None, viewport);
 }

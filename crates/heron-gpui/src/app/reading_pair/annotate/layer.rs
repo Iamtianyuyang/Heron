@@ -191,7 +191,7 @@ fn register_layer_events(
     {
         let entity = entity.clone();
         window.on_mouse_event(move |event: &gpui::MouseDownEvent, phase, window, cx| {
-            if !phase.capture() || !visible_page(&entity.read(cx)).contains(&event.position) {
+            if !phase.capture() || !visible_page(entity.read(cx)).contains(&event.position) {
                 return;
             }
             let blocked = {
@@ -199,7 +199,7 @@ fn register_layer_events(
                 app.editing_paper_note()
                     || app.sticky_hit_needed()
                     || app.sidebar_context_menu_open()
-                    || on_bar(&app, event.position)
+                    || on_bar(app, event.position)
             };
             if blocked {
                 return;
@@ -272,10 +272,6 @@ fn register_layer_events(
                     });
                 }
                 (MouseButton::Left, None) => {
-                    let text_mode = entity.read(cx).pdf_text_mode();
-                    if text_mode {
-                        return;
-                    }
                     entity.update(cx, |app, cx| {
                         let hit = app.hit_pdf_annotation(event.position);
                         if let Some(note) = hit {

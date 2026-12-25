@@ -41,10 +41,6 @@ impl HeronApp {
         let columns = pair
             .split
             .columns(session.split_layout(), self.editor_focus.is_focused(window));
-        if columns.hidden.is_some() && pair.tool == PdfTool::Wire {
-            pair.cancel_wire_drag();
-            pair.leave_wire();
-        }
         let paper_width = if columns.hidden.is_none() {
             columns.paper - px(1.)
         } else {

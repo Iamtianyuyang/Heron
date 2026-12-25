@@ -1063,12 +1063,12 @@ impl HeronApp {
                     .rounded_md()
                     .border_1()
                     .border_color(if selected {
-                        rgb(ACCENT).into()
+                        rgb(ACCENT)
                     } else {
                         rgba(0x00000000)
                     })
                     .bg(if selected {
-                        rgb(ACCENT_SOFT).into()
+                        rgb(ACCENT_SOFT)
                     } else {
                         rgba(0x00000000)
                     })
@@ -2536,15 +2536,11 @@ fn algorithm_filter_button(
         .rounded_md()
         .border_1()
         .border_color(if active {
-            rgb(BORDER).into()
+            rgb(BORDER)
         } else {
             rgba(0x00000000)
         })
-        .bg(if active {
-            rgb(PANEL).into()
-        } else {
-            rgba(0x00000000)
-        })
+        .bg(if active { rgb(PANEL) } else { rgba(0x00000000) })
         .cursor_pointer()
         .hover(|style| style.bg(rgb(0xEEF2F7)))
         .text_size(px(10.5))

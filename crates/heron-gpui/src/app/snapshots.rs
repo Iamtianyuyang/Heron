@@ -1078,9 +1078,7 @@ impl HeronApp {
         range_utf16: Range<usize>,
         actual_range: &mut Option<Range<usize>>,
     ) -> Option<String> {
-        if self.snapshot_ui.active_field.is_none() {
-            return None;
-        }
+        self.snapshot_ui.active_field?;
         let text = self.snapshot_field_text();
         let start = offset_from_utf16(text, range_utf16.start).min(text.len());
         let end = offset_from_utf16(text, range_utf16.end)
@@ -1473,7 +1471,7 @@ impl HeronApp {
                     ""
                 }
             ),
-            (None, Some(revision)) => format!("{revision}"),
+            (None, Some(revision)) => revision.to_string(),
             _ => "非 Git 项目或没有可用提交信息".to_string(),
         };
         body = body.child(

@@ -259,9 +259,7 @@ impl HeronApp {
             self.pdf_annotations.dismissed_selection.borrow_mut().take();
             return None;
         };
-        let Some(token) = super::selection_token(self) else {
-            return None;
-        };
+        let token = super::selection_token(self)?;
         if self
             .pdf_annotations
             .dismissed_selection

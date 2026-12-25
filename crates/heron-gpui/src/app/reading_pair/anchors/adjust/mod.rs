@@ -134,18 +134,18 @@ impl HeronApp {
         else {
             return false;
         };
-        if self.selected_region.as_deref() != Some(id.as_str()) || self.selected_link.is_some() {
-            if !self.select_region_in_memory(&id, cx)
-                && (self.selected_region.as_deref() != Some(id.as_str())
-                    || self.selected_link.is_some())
-            {
-                return true;
-            }
+        if (self.selected_region.as_deref() != Some(id.as_str()) || self.selected_link.is_some())
+            && !self.select_region_in_memory(&id, cx)
+            && (self.selected_region.as_deref() != Some(id.as_str())
+                || self.selected_link.is_some())
+        {
+            return true;
         }
         self.start_adjustment(layout, Handle::Move, area, id, position, true, window, cx);
         true
     }
 
+    #[allow(clippy::too_many_arguments)] // debt: 参数聚合后再去掉
     fn start_adjustment(
         &mut self,
         layout: PageLayout,

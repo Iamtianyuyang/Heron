@@ -74,93 +74,91 @@ impl HeronApp {
         }
         let entity = cx.entity();
         let layout_entity = entity.clone();
-        page.cursor(if self.pdf_text_mode() {
-            gpui::CursorStyle::IBeam
-        } else {
-            gpui::CursorStyle::Crosshair
-        })
-        .on_mouse_down(MouseButton::Left, cx.listener(Self::start_paper_box))
-        .on_mouse_down(MouseButton::Right, cx.listener(Self::paper_context_actions))
-        .on_mouse_move(cx.listener(Self::move_paper_box))
-        .on_mouse_up(MouseButton::Left, cx.listener(Self::finish_paper_box))
-        .on_mouse_up_out(MouseButton::Left, cx.listener(Self::finish_paper_box))
-        .child(
-            gpui::canvas(
-                move |page, window, cx| {
-                    let app = layout_entity.read(cx);
-                    let layout = app.update_paper_layout(page, window);
-                    (layout, app.frame_controls(layout, window))
-                },
-                move |_, (layout, controls), window, cx| {
-                    let app = entity.read(cx);
-                    let Some(pair) = &app.reading_pair else {
-                        return;
-                    };
-                    let crowded = app.crowded_page(layout);
-                    let now = cx.background_executor().now();
-                    let controls = controls.filter(|controls| controls.visible(app, window));
-                    let mut frames: Vec<_> = app
-                        .page_frames()
-                        .map(|(area, region, color)| {
-                            let size = u64::from(area.right.saturating_sub(area.left))
-                                * u64::from(area.bottom.saturating_sub(area.top));
-                            (size, area, region, color)
-                        })
-                        .collect();
-                    frames.sort_by(|left, right| right.0.cmp(&left.0));
-                    for (_, area, region, color) in frames {
-                        let bounds = layout.area(area);
-                        if bounds.intersects(&layout.visible) {
-                            let emphasis = pair.anchors.blocks.paper_emphasis(
-                                region,
-                                app.selected_region.as_deref(),
-                                crowded,
-                            );
-                            let quad = emphasis.reading_frame(bounds, color);
-                            window.paint_quad(quad);
-                            if emphasis == Emphasis::Paper {
-                                if let Some(t) = pair.anchors.motion.settle(region, now) {
-                                    let fade = (128. / 255.) * (1. - motion::ease(t));
-                                    let edge = gpui::Hsla::from(rgb(color)).opacity(fade);
-                                    window.paint_quad(
-                                        fill(bounds.dilate(px(1.5)), rgba(0))
-                                            .border_color(edge)
-                                            .border_widths(px(1.5))
-                                            .corner_radii(px(4.5)),
-                                    );
-                                    window.request_animation_frame();
+        // 无模式：页面本体是框选画布，指针就是十字；框体与把手的形状由
+        // set_frame_drag_cursor 在悬停时覆盖。
+        page.cursor(gpui::CursorStyle::Crosshair)
+            .on_mouse_down(MouseButton::Left, cx.listener(Self::start_paper_box))
+            .on_mouse_down(MouseButton::Right, cx.listener(Self::paper_context_actions))
+            .on_mouse_move(cx.listener(Self::move_paper_box))
+            .on_mouse_up(MouseButton::Left, cx.listener(Self::finish_paper_box))
+            .on_mouse_up_out(MouseButton::Left, cx.listener(Self::finish_paper_box))
+            .child(
+                gpui::canvas(
+                    move |page, window, cx| {
+                        let app = layout_entity.read(cx);
+                        let layout = app.update_paper_layout(page, window);
+                        (layout, app.frame_controls(layout, window))
+                    },
+                    move |_, (layout, controls), window, cx| {
+                        let app = entity.read(cx);
+                        let Some(pair) = &app.reading_pair else {
+                            return;
+                        };
+                        let crowded = app.crowded_page(layout);
+                        let now = cx.background_executor().now();
+                        let controls = controls.filter(|controls| controls.visible(app, window));
+                        let mut frames: Vec<_> = app
+                            .page_frames()
+                            .map(|(area, region, color)| {
+                                let size = u64::from(area.right.saturating_sub(area.left))
+                                    * u64::from(area.bottom.saturating_sub(area.top));
+                                (size, area, region, color)
+                            })
+                            .collect();
+                        frames.sort_by_key(|item| std::cmp::Reverse(item.0));
+                        for (_, area, region, color) in frames {
+                            let bounds = layout.area(area);
+                            if bounds.intersects(&layout.visible) {
+                                let emphasis = pair.anchors.blocks.paper_emphasis(
+                                    region,
+                                    app.selected_region.as_deref(),
+                                    crowded,
+                                );
+                                let quad = emphasis.reading_frame(bounds, color);
+                                window.paint_quad(quad);
+                                if emphasis == Emphasis::Paper {
+                                    if let Some(t) = pair.anchors.motion.settle(region, now) {
+                                        let fade = (128. / 255.) * (1. - motion::ease(t));
+                                        let edge = gpui::Hsla::from(rgb(color)).opacity(fade);
+                                        window.paint_quad(
+                                            fill(bounds.dilate(px(1.5)), rgba(0))
+                                                .border_color(edge)
+                                                .border_widths(px(1.5))
+                                                .corner_radii(px(4.5)),
+                                        );
+                                        window.request_animation_frame();
+                                    }
                                 }
                             }
                         }
-                    }
-                    if let Some(queue) = &pair.anchors.paper_queue {
-                        for (area, color) in queue.previews() {
-                            let bounds = layout.area(area);
-                            if bounds.intersects(&layout.visible) {
-                                frame(window, bounds, color, false);
+                        if let Some(queue) = &pair.anchors.paper_queue {
+                            for (area, color) in queue.previews() {
+                                let bounds = layout.area(area);
+                                if bounds.intersects(&layout.visible) {
+                                    frame(window, bounds, color, false);
+                                }
                             }
                         }
-                    }
-                    if let Some(draft) = pair.anchors.draft {
-                        let bounds = layout.rect(draft.start, draft.end);
-                        if !bounds.is_empty() {
-                            frame(window, bounds, ACCENT, true);
+                        if let Some(draft) = pair.anchors.draft {
+                            let bounds = layout.rect(draft.start, draft.end);
+                            if !bounds.is_empty() {
+                                frame(window, bounds, ACCENT, true);
+                            }
                         }
-                    }
-                    if let Some(controls) = controls {
-                        controls.paint(window, now, cx.reduce_motion());
-                    }
-                    app.set_frame_drag_cursor(window);
-                    Self::capture_motion_scroll(entity.clone(), window);
-                    Self::capture_page_drag(entity.clone(), window);
-                },
+                        if let Some(controls) = controls {
+                            controls.paint(window, now, cx.reduce_motion());
+                        }
+                        app.set_frame_drag_cursor(window);
+                        Self::capture_motion_scroll(entity.clone(), window);
+                        Self::capture_page_drag(entity.clone(), window);
+                    },
+                )
+                .absolute()
+                .left(px(0.))
+                .top(px(0.))
+                .size_full(),
             )
-            .absolute()
-            .left(px(0.))
-            .top(px(0.))
-            .size_full(),
-        )
-        .children(self.render_margin_cards(cx))
+            .children(self.render_margin_cards(cx))
     }
 
     pub(in crate::app) fn render_pair_wires(&self, cx: &mut Context<Self>) -> Option<AnyElement> {

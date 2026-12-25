@@ -248,6 +248,7 @@ impl HeronApp {
                 .is_some_and(|now| event.matches(&now))
     }
 
+    #[allow(dead_code)]
     pub(super) fn run_toolbar_action(
         &mut self,
         event: &Event,
@@ -255,10 +256,7 @@ impl HeronApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.pdf_text_mode()
-            && self.paper_action_current(event)
-            && !self.inspector_owns_actions()
-        {
+        if self.paper_action_current(event) && !self.inspector_owns_actions() {
             self.apply_paper_action(event, action, window, cx);
         }
     }
@@ -271,7 +269,7 @@ impl HeronApp {
         cx: &mut Context<Self>,
     ) {
         if !self.inspector_event_current(event)
-            || (action.is_command() && !self.pdf_text_mode() && !self.inspector_owns_actions())
+            || (action.is_command() && !self.inspector_owns_actions())
         {
             return;
         }

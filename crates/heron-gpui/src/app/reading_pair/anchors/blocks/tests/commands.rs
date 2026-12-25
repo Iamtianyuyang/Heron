@@ -49,7 +49,6 @@ fn cancelled_port_at_the_seam_does_not_label_the_next_split_drag(cx: &mut TestAp
     click(view, "desk-connect");
     wait_saved(view, &app);
     let (edge, hit, initial) = app.read_with(&*view, |app, _| {
-        assert!(!app.pdf_wire_mode());
         let hit = strip_point(app, 10);
         assert_eq!(app.editor_scroll.bounds().left(), seam);
         assert_eq!(hit.x, seam - px(10.));
