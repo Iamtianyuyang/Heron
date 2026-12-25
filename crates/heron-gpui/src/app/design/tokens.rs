@@ -12,6 +12,24 @@ pub(in crate::app) const CARD_RADIUS: f32 = 3. * GRID;
 pub(in crate::app) const CAPTION: f32 = 12.;
 pub(in crate::app) const BODY: f32 = 13.;
 pub(in crate::app) const TITLE: f32 = 16.;
+// 等宽代码正文与行高成对，是字号阶梯的唯一例外（p4-slice-plan.md §3.4）。
+#[allow(dead_code)] // S0 只定义；调用点随 S1 迁移
+pub(in crate::app) const CODE: f32 = 12.5;
+pub(in crate::app) const CODE_LINE: f32 = 20.;
+pub(in crate::app) const CODE_GUTTER: f32 = 60.;
+// 行高 / 页内页头 / 状态栏，全部是 GRID(4) 的倍数。
+#[allow(dead_code)] // S0 只定义；调用点随 S2/S8 迁移
+pub(in crate::app) const ROW_COMPACT: f32 = 6. * GRID;
+#[allow(dead_code)] // S0 只定义；调用点随 S2/S3 迁移
+pub(in crate::app) const ROW: f32 = 8. * GRID;
+#[allow(dead_code)] // S0 只定义；调用点随 S3/S8 迁移
+pub(in crate::app) const BAR: f32 = 10. * GRID;
+#[allow(dead_code)] // S0 只定义；调用点随 S3 迁移
+pub(in crate::app) const PAGE_PAD: f32 = 4. * GRID;
+#[allow(dead_code)] // S0 只定义；调用点随 S3 迁移
+pub(in crate::app) const SECTION_GAP: f32 = 3. * GRID;
+#[allow(dead_code)] // S0 只定义；调用点随 S8 迁移
+pub(in crate::app) const STATUS_BAR: f32 = 7. * GRID;
 
 pub(in crate::app) const BG: u32 = 0xF6F7F9;
 pub(in crate::app) const PANEL: u32 = 0xFFFFFF;
@@ -22,8 +40,21 @@ pub(in crate::app) const DISABLED: u32 = 0x939BA9;
 pub(in crate::app) const ACCENT: u32 = 0x245BD7;
 pub(in crate::app) const ACCENT_SOFT: u32 = 0xE8EEFF;
 pub(in crate::app) const DANGER: u32 = 0xB42331;
+// 状态色与 DANGER 同族深色；只用于状态文字与左缘标记，不做大色块。
+pub(in crate::app) const WARN: u32 = 0xB45309;
+pub(in crate::app) const OK: u32 = 0x0F766E;
 pub(in crate::app) const BORDER_RGBA: u32 = 0x14213D1F;
 pub(in crate::app) const OVERLAY_RGBA: u32 = 0xFCFDFEFA;
+// 八位 RRGGBBAA：warn 8% / 墨色 6% hover / 编辑器当前行 / diff 增删底。
+#[allow(dead_code)] // S0 只定义；调用点随 S1 迁移
+pub(in crate::app) const WARN_SOFT: u32 = 0xB4530914;
+#[allow(dead_code)] // S0 只定义；调用点随 S1/S2 迁移
+pub(in crate::app) const HOVER_RGBA: u32 = 0x14213D0F;
+pub(in crate::app) const CURRENT_LINE: u32 = 0xF7FAFF;
+#[allow(dead_code)] // S0 只定义；调用点随 S4 迁移
+pub(in crate::app) const DIFF_ADD_RGBA: u32 = 0x0F766E14;
+#[allow(dead_code)] // S0 只定义；调用点随 S4 迁移
+pub(in crate::app) const DIFF_DEL_RGBA: u32 = 0xB4233114;
 
 fn sheet(background: gpui::Rgba, shadows: Vec<BoxShadow>) -> Div {
     div()

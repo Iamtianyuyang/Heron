@@ -1,4 +1,5 @@
 use super::*;
+use crate::app::design::tokens;
 use crate::app::tests::{click, pump_visual_until, setup_project};
 use gpui::{Modifiers, TestAppContext, VisualTestContext};
 
@@ -43,7 +44,7 @@ fn limits_nudges_and_independent_reset_without_a_python_editor(cx: &mut TestAppC
     let (app, view) =
         cx.add_window_view(move |_, cx| HeronApp::new(Some(fixture.project), fixture.data, cx));
     view.simulate_resize(size(px(1440.), px(900.)));
-    assert_eq!(dimensions(view), (px(284.), px(256.)));
+    assert_eq!(dimensions(view), (px(tokens::SIDEBAR_WIDTH), px(256.)));
     let end = drag(view, "sidebar-width", point(px(-240.), px(0.)));
     assert_eq!(dimensions(view), (px(204.), px(256.)));
     assert_eq!(stored(view, &app), SidebarLayout::default());
@@ -93,7 +94,7 @@ fn limits_nudges_and_independent_reset_without_a_python_editor(cx: &mut TestAppC
     release(view, position);
     wait_saved(view, &app);
     assert_eq!(stored(view, &app), SidebarLayout::default());
-    assert_eq!(dimensions(view), (px(284.), px(256.)));
+    assert_eq!(dimensions(view), (px(tokens::SIDEBAR_WIDTH), px(256.)));
 }
 
 #[gpui::test]

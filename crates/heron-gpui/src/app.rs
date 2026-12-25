@@ -48,33 +48,36 @@ mod writing;
 use algorithms::AlgorithmUiState;
 use canvas::{CanvasSavedPosition, CanvasState};
 use code_outline::{OutlineUiState, SidebarMode};
+use design::tokens;
 use experiments::ExperimentUiState;
 use inspector_edit::{inspector_danger_button, inspector_secondary_button, InspectorEdit};
 use mcp::McpUiState;
 use snapshots::SnapshotUiState;
 use writing::{SavedDocumentEditor, WritingUiState};
 
-const BG: u32 = 0xF3F5F8;
-const PANEL: u32 = 0xFFFFFF;
-const SIDEBAR: u32 = 0xF7F8FA;
+// S0：旧色板降级为 `design::tokens` 的别名（唯一定义点在 tokens.rs）。
+// `BORDER`（旧实色 0xDDE2E8）与 `PALETTE` 按规格保留原定义（p4-slice-plan.md §4 S0）。
+const BG: u32 = tokens::BG;
+const PANEL: u32 = tokens::PANEL;
+const SIDEBAR: u32 = tokens::SIDEBAR;
 const BORDER: u32 = 0xDDE2E8;
-const TEXT: u32 = 0x1F2328;
-const MUTED: u32 = 0x6B7280;
-const FAINT: u32 = 0x9AA3AF;
-const ACCENT: u32 = 0x2563EB;
-const ACCENT_SOFT: u32 = 0xE8EEFF;
-const HIGHLIGHT: u32 = 0xE6EEFF;
-const ERROR: u32 = 0xB91C1C;
-const WARN: u32 = 0xB45309;
-const OK: u32 = 0x0F766E;
+const TEXT: u32 = tokens::TEXT;
+const MUTED: u32 = tokens::MUTED;
+const FAINT: u32 = tokens::DISABLED;
+const ACCENT: u32 = tokens::ACCENT;
+const ACCENT_SOFT: u32 = tokens::ACCENT_SOFT;
+const HIGHLIGHT: u32 = tokens::ACCENT_SOFT;
+const ERROR: u32 = tokens::DANGER;
+const WARN: u32 = tokens::WARN;
+const OK: u32 = tokens::OK;
 const PDF_CACHE_LIMIT: usize = 3;
-const EDITOR_CURRENT_LINE: u32 = 0xF7FAFF;
-const EDITOR_LINE_HEIGHT: f32 = 20.0;
-const EDITOR_GUTTER_WIDTH: f32 = 60.0;
+const EDITOR_CURRENT_LINE: u32 = tokens::CURRENT_LINE;
+const EDITOR_LINE_HEIGHT: f32 = tokens::CODE_LINE;
+const EDITOR_GUTTER_WIDTH: f32 = tokens::CODE_GUTTER;
 const EDITOR_TOP_PADDING: f32 = 6.0;
 const EDITOR_BOTTOM_PADDING: f32 = 12.0;
-const SIDEBAR_WIDTH: f32 = 284.;
-const INSPECTOR_WIDTH: f32 = 352.;
+const SIDEBAR_WIDTH: f32 = tokens::SIDEBAR_WIDTH;
+const INSPECTOR_WIDTH: f32 = tokens::INSPECTOR_WIDTH;
 const PALETTE: [u32; 8] = [
     0x2563EB, 0x0D9488, 0x7C3AED, 0xC026D3, 0xEA580C, 0xCA8A04, 0x16A34A, 0xDC2626,
 ];
