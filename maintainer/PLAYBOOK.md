@@ -100,7 +100,7 @@ An issue is worth implementing when all of these are true:
 - The scope is small enough to verify end to end in one change, or can be split
   into independently verifiable slices.
 - It has acceptance criteria that can be tested in code and, for UI, in a real
-  Tauri window.
+  GPUI window.
 - It does not add a third-party relay/proxy service or an unmaintainable
   dependency.
 
@@ -116,8 +116,8 @@ change it. Do not silently close.
 4. Implement the smallest complete change. Add a regression test that fails
    before the fix. Update docs and `LESSONS.md` when behavior or contracts
    change.
-5. Run `node maintainer/scripts/verify.mjs`. For UI work, run the real desktop
-   scenario (see `tests/e2e/README.md`) and inspect the screenshot.
+5. Run `node maintainer/scripts/verify.mjs`. For UI work, run the real GPUI
+   desktop scenario and inspect the screenshot.
 6. Open a PR or commit with a report: problem, change, evidence, and what was
    not verified. Merge only after the gate is green.
 7. Release when the change is user-visible and the release gate passes. Reply
@@ -161,16 +161,13 @@ Read every hunk. Look for:
 
 1. Create an isolated worktree at the PR head:
    `git worktree add tmp/review/pr-<number> <head-sha>`.
-2. Inspect `package.json`, lockfiles, build scripts, and any new binary before
-   installing or running.
+2. Inspect `Cargo.toml`, `Cargo.lock`, build scripts, and any new binary before
+   building or running.
 3. Run `node maintainer/scripts/verify.mjs` in that worktree with an isolated
-   `HERON_DATA_DIR` under `tmp/maintainer/`. The gate covers frontend
-   typecheck/tests/build, Rust fmt/clippy/tests, Go fmt/vet/tests, and the
-   Python example tests.
-4. If the PR changes anything visible, run the relevant real-window scenario.
-   `npm run test:e2e` alone is only the Agent smoke; it is not coverage for a
-   layout, theory, PDF, or experiment change. Add or run the scenario that
-   exercises the changed surface, and inspect the screenshot.
+   `HERON_DATA_DIR` under `tmp/maintainer/`. The gate covers Rust
+   fmt/clippy/tests, Go fmt/vet/tests, and the Python example tests.
+4. If the PR changes anything visible, build and run the GPUI binary and
+   exercise the changed surface in that real window; inspect the screenshot.
 5. Compare the verified head SHA with the current PR head SHA immediately
    before merging. If it changed, restart verification.
 6. Record the verdict in `maintainer/REVIEW-LOG.md` with the SHA, commands,
@@ -195,20 +192,17 @@ only after verification, and release if the change is user-visible.
 Heron uses `0.0.<build>` versions. A release is:
 
 1. A verified `main` with a clean working tree.
-2. A release commit that bumps `Cargo.toml` (`[workspace.package]`),
-   `frontend/package.json`, root `package.json`, and
-   `src-tauri/tauri.conf.json`, and adds a `CHANGELOG.md` section.
+2. A release commit that bumps `Cargo.toml` (`[workspace.package]`) and
+   `Cargo.lock`, and adds a `CHANGELOG.md` section. That is the only version
+   source: the legacy frontend and Tauri manifests are gone.
 3. A tag `v<version>` on that commit.
 4. Artifacts built from that tag commit.
 5. A GitHub release with notes and checksums.
 
-Use `node maintainer/scripts/release.mjs status` to see the latest tag, version
-files, and whether a version is merely prepared. Use
-`node maintainer/scripts/release.mjs prepare --version <next> --notes <file>`
-to prepare metadata, then rerun the full gate. Build with
-`npm run tauri build -- --bundles nsis,msi` on Windows (and `deb,appimage` on
-Linux when available). Publish with
-`node maintainer/scripts/release.mjs publish --version <next> --notes <file> --yes`.
+Use `node maintainer/scripts/release.mjs status` to see the latest tag, the
+`Cargo.toml` version, and whether a version is merely prepared. The installer
+bundling commands were Tauri-driven and are gone with the Tauri shell; there is
+no GPUI packaging pipeline yet, so a release currently ships source only.
 
 Stop and report instead of publishing when:
 
@@ -266,7 +260,7 @@ Run a rotating audit; do not attempt a whole-repository rewrite in one pass.
 | 1 | Dead code, unused exports, duplicate helpers, orphaned files |
 | 2 | Oversized modules, mixed responsibilities, stale docs, TODO/FIXME age |
 | 3 | Error handling, `unwrap`/`expect` in production paths, silent failures |
-| 4 | Dependency risk: `npm audit`, `cargo tree -d`, unmaintained crates, licenses |
+| 4 | Dependency risk: `cargo audit`, `cargo tree -d`, `go mod graph`, unmaintained crates, licenses |
 | 5 | Test gaps: untested commands, UI flows without real-window scenarios |
 | 6 | Security: path escapes, command execution, network calls, secrets, binaries |
 | 7 | Performance: indexing, search, startup, bundle size, memory |

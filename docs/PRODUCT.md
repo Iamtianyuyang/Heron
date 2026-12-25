@@ -29,7 +29,7 @@ The legacy Tauri 2 baseline uses WebView2 on Windows and WebKitGTK on Linux. Pac
 
 The target stack is **Rust + GPUI + SQLite**. GPUI owns native windows, input and rendering. Rust services manage structured workspace data in SQLite. See the [target stack](migration/rust-gpui-sqlite.md#target-stack) for component choices and open validation work.
 
-The legacy baseline uses Vue 3, TypeScript and Vite in `frontend/`, Monaco, Markdown/KaTeX and pdf.js, with Tauri 2 in `src-tauri/`. Dockview belongs to an earlier workspace layout. The feature inventory below records migration context.
+The legacy baseline — Vue 3, TypeScript and Vite with Monaco, Markdown/KaTeX and pdf.js, plus a Tauri 2 shell — was deleted on 2026-12-25. Dockview belonged to an earlier workspace layout. The feature inventory below records migration context only.
 
 ## Users
 

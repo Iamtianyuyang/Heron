@@ -28,8 +28,8 @@ struct Fixture {
 }
 
 fn contract_file() -> LinksFile {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../frontend/src/lib/__tests__/fixtures/theory-links.contract.json");
+    let path =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/theory-links.contract.json");
     let value: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
     serde_json::from_value(value["file"].clone()).unwrap()
 }
@@ -1260,94 +1260,6 @@ impl Drop for DesktopSimulator {
     }
 }
 
-struct LegacyDesktopDriver {
-    child: Child,
-    stdin: Option<ChildStdin>,
-    responses: Receiver<String>,
-}
-
-impl LegacyDesktopDriver {
-    fn spawn(receipt_path: &Path, project_root: &str) -> Self {
-        let script = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("tests")
-            .join("legacy_channel_driver.mjs");
-        let mut child = Command::new("node")
-            .arg("--no-warnings")
-            .arg(script)
-            .arg(receipt_path)
-            .arg(project_root)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::inherit())
-            .spawn()
-            .expect("Node.js is required to run the legacy channel interoperability test");
-        let stdin = child.stdin.take().unwrap();
-        let stdout = child.stdout.take().unwrap();
-        let (sender, responses) = mpsc::channel();
-        thread::spawn(move || {
-            let mut reader = BufReader::new(stdout);
-            let mut line = String::new();
-            loop {
-                line.clear();
-                match reader.read_line(&mut line) {
-                    Ok(0) | Err(_) => break,
-                    Ok(_) => {
-                        if sender.send(line.trim_end().to_string()).is_err() {
-                            break;
-                        }
-                    }
-                }
-            }
-        });
-        Self {
-            child,
-            stdin: Some(stdin),
-            responses,
-        }
-    }
-
-    fn next(&mut self, description: &str) -> Value {
-        let line = self
-            .responses
-            .recv_timeout(Duration::from_secs(15))
-            .unwrap_or_else(|_| panic!("timed out waiting for legacy driver: {description}"));
-        serde_json::from_str(&line)
-            .unwrap_or_else(|_| panic!("invalid legacy driver response for {description}: {line}"))
-    }
-
-    fn command(&mut self, command: Value) -> Value {
-        let name = command["cmd"].as_str().unwrap_or_default().to_string();
-        let stdin = self.stdin.as_mut().unwrap();
-        stdin
-            .write_all(serde_json::to_string(&command).unwrap().as_bytes())
-            .unwrap();
-        stdin.write_all(b"\n").unwrap();
-        stdin.flush().unwrap();
-        let response = self.next(&name);
-        assert_eq!(
-            response["ok"], true,
-            "legacy driver command {name} failed: {response}"
-        );
-        response
-    }
-
-    fn close(mut self) {
-        let response = self.command(json!({ "cmd": "quit" }));
-        assert_eq!(response["quit"], true);
-        drop(self.stdin.take());
-        let status = self.child.wait().unwrap();
-        assert!(status.success(), "legacy driver exited with {status}");
-    }
-}
-
-impl Drop for LegacyDesktopDriver {
-    fn drop(&mut self) {
-        self.stdin.take();
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-    }
-}
-
 fn submit_tool(client: &mut RpcClient, task_id: &str, result: &Value) -> Value {
     client.tool(
         "heron_submit_result",
@@ -1709,112 +1621,6 @@ fn handshake_bad_packets_are_retryable_and_do_not_pin_client() {
         json!({ "materials": [{ "title": "Recovered", "text": "Channel accepted the valid client" }] })
     );
     client.close();
-}
-
-#[test]
-fn legacy_typescript_desktop_channel_interoperates_with_native_mcp() {
-    if Command::new("node")
-        .arg("--version")
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .is_err()
-    {
-        eprintln!("skipping legacy TypeScript channel interoperability: node is unavailable");
-        return;
-    }
-    let fixture = compat_fixture();
-    let (line, _, _) = source_line();
-    let yaml_before = hash(&fixture.root.join(LINKS_PATH));
-    let source_before = hash(&fixture.root.join("code/sub/main.py"));
-    let mut client = RpcClient::spawn(&fixture.root, &fixture.data);
-    initialize_client(&mut client);
-
-    let receipt =
-        client.tool("heron_pair_desktop", json!({}))["result"]["structuredContent"].clone();
-    let receipt_path = fixture.root.parent().unwrap().join("pairing-receipt.json");
-    fs::write(&receipt_path, receipt.to_string()).unwrap();
-    let project_root = display_path(&fs::canonicalize(&fixture.root).unwrap());
-    let mut desktop = LegacyDesktopDriver::spawn(&receipt_path, &project_root);
-    assert_eq!(desktop.next("initial handshake")["ready"], true);
-
-    desktop.command(json!({ "cmd": "reply", "body": { "kind": "connect" } }));
-    let connected = desktop.command(json!({ "cmd": "wait_sequence", "min": 1 }));
-    assert!(connected["sequence"].as_u64().unwrap() >= 1);
-
-    let context = client.tool("heron_context", json!({ "regionId": "reg_noise" }));
-    assert_eq!(
-        context["result"]["structuredContent"]["card"]["id"],
-        "reg_noise"
-    );
-    desktop.command(json!({
-        "cmd": "wait_audit",
-        "tool": "heron_context",
-        "path": "code/sub/main.py"
-    }));
-
-    let challenge = random_uuid_v4().unwrap();
-    let ticket_id = random_uuid_v4().unwrap();
-    let ticket_created = now_ms();
-    let signed = client.tool(
-        "heron_prepare_draft",
-        json!({
-            "challenge": challenge,
-            "purpose": "legacy interop",
-            "evidence": "Eq. 1",
-            "changes": [{
-                "linkId": "lnk_noise",
-                "before": line,
-                "after": "v = f('🌊', iterations, bias)"
-            }]
-        }),
-    )["result"]["structuredContent"]
-        .clone();
-    assert_eq!(signed["format"], "heron-signed-v1");
-    let verified = desktop.command(json!({
-        "cmd": "verify_reply",
-        "reply": signed.to_string(),
-        "peer": receipt["peer"],
-        "challenge": challenge,
-        "ticketId": ticket_id,
-        "created": ticket_created
-    }));
-    assert_eq!(verified["format"], "heron-draft-v1");
-    assert_eq!(verified["file"], "code/sub/main.py");
-
-    let queued = client.tool("heron_library_search", json!({ "query": "private-query" }));
-    let request_id = queued["result"]["structuredContent"]["requestId"]
-        .as_str()
-        .unwrap()
-        .to_string();
-    let request = desktop.command(json!({ "cmd": "wait_request", "id": request_id }));
-    assert_eq!(request["request"]["text"], "private-query");
-    assert_eq!(request["request"]["method"], "keyword");
-    desktop.command(json!({
-        "cmd": "reply",
-        "body": {
-            "kind": "share",
-            "id": request_id,
-            "rows": [{ "title": "Allowed", "text": "Legacy TypeScript response" }]
-        }
-    }));
-    desktop.command(json!({ "cmd": "wait_no_request" }));
-    let released = client.tool("heron_library_result", json!({ "requestId": request_id }));
-    assert_eq!(
-        released["result"]["structuredContent"],
-        json!({ "materials": [{ "title": "Allowed", "text": "Legacy TypeScript response" }] })
-    );
-
-    desktop.command(json!({ "cmd": "reply", "body": { "kind": "disconnect" } }));
-    desktop.command(json!({ "cmd": "wait_closed" }));
-    let after_disconnect = client.tool("heron_library_search", json!({ "query": "private-query" }));
-    assert_eq!(after_disconnect["result"]["isError"], true);
-    desktop.close();
-    client.close();
-
-    assert_eq!(hash(&fixture.root.join(LINKS_PATH)), yaml_before);
-    assert_eq!(hash(&fixture.root.join("code/sub/main.py")), source_before);
-    assert!(!fixture.root.join(".heron.lock").exists());
 }
 
 #[test]

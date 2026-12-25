@@ -14,8 +14,8 @@ Discover on-disk plugins, validate their manifests and required files, and expos
 ## Source of truth
 
 - Manifest, parameter, and discovery rules: [`PluginManifest`](../../crates/heron-domain/src/manifest.rs), [`discover_plugins`](../../crates/heron-domain/src/discovery.rs), [`ParameterSpec`](../../crates/heron-domain/src/parameters.rs), [`is_safe_relative`](../../crates/heron-domain/src/paths.rs).
-- Read commands and symbol summaries: [`commands/plugins.rs`](../../src-tauri/src/commands/plugins.rs).
-- Plugins root resolution and state: [`default_paths`](../../src-tauri/src/lib.rs), [`AppState`](../../src-tauri/src/state.rs).
+- Read commands and symbol summaries: the Rust plugin service in `crates/heron-app`; the Tauri command module `commands/plugins.rs` was removed.
+- Plugins root resolution and state: the data-directory resolution in `heron-app` and the GPUI shell's session state; the legacy `default_paths` in the removed Tauri `lib.rs` is gone.
 - Protocol details: [Plugin protocol](../plugin-spec.md).
 
 ## Runtime path

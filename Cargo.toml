@@ -1,7 +1,6 @@
 [workspace]
 resolver = "2"
 members = [
-  "src-tauri",
   "crates/heron-domain",
   "crates/heron-index",
   "crates/heron-exec",

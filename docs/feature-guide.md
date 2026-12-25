@@ -26,25 +26,24 @@ If a change needs a new field on disk, describe how old files load, what the fir
 
 Suppose a keyboard action should open the implementation of a confirmed link from a focused review row. This is a practice change. The example does not assign a shortcut in Heron.
 
-1. Start with the review-row menu test in [`TheoryPanel.context.spec.ts`](../frontend/src/panels/__tests__/TheoryPanel.context.spec.ts). Trigger the key on a focusable control. Expect `navigation.openCode` to receive the file and `workspace.setActiveLine` to receive the resolved line. Assert that `saveTheoryLinks` stays untouched. Run the test before implementing the shortcut.
-2. Find `定位关联代码` in [`TheoryPanel.vue`](../frontend/src/panels/TheoryPanel.vue). It calls `openRegistryLink`, which already resolves moved and missing code. Find both rows with `data-review-link-id` and handle the key where it bubbles from the control. Ignore text editors, handled events and unconfirmed links. Pass the selected link to the existing action.
-3. Run `npm exec --workspace frontend -- vitest run src/panels/__tests__/TheoryPanel.context.spec.ts src/panels/__tests__/TheoryPanel.races.spec.ts`. The [race tests](../frontend/src/panels/__tests__/TheoryPanel.races.spec.ts) check that a project switch during the read prevents navigation. Before shipping a shortcut, check keyboard focus and editing in the real window.
+1. This walkthrough was written against the removed Vue panel. The same keyboard path now lives in the GPUI review-row view under `crates/heron-gpui/src/app/`: write the failing GPUI test first, then implement the shortcut there.
+2. Resolve the selected link through the existing `heron-app` action so moved and missing code is handled once. Ignore text editors, handled events and unconfirmed links.
+3. Re-run the focused test with `cargo test -p heron-gpui <filter>`, then confirm keyboard focus and editing in a real GPUI window before shipping the shortcut.
 
 For a change that **writes** a link, follow the [shared JSON example and save path](subsystems/theory-code.md#links-contract-example).
 
 ## Verify the result
 
-Run from the repository root using the versions in `package.json` and the Rust toolchain used by CI. For a bug, reproduce the failure first and follow [the repair workflow](bug-fix.md).
+Run from the repository root using the Rust toolchain pinned by `rust-toolchain.toml`, Python and Go versions used by CI. For a bug, reproduce the failure first and follow [the repair workflow](bug-fix.md).
 
 | Change | Focused check | What a failure means |
 | --- | --- | --- |
-| Desktop import in a panel or new utility | `node frontend/tests/run-node-tests.mjs tests/desktop-imports.test.mjs` | Follow the reported file and line. Use `BridgeKey` or the project run adapter. Keep generated commands inside their adapters. |
-| Rust workspace dependency | `cargo test -p heron-desktop --test workspace_layers` | Inspect the reported dependency direction. Compose peer services in `src-tauri` and keep reusable crates independent of Tauri. |
-| Link read or write | `npm exec --workspace frontend -- vitest run src/lib/__tests__/theoryLinks.contract.spec.ts` and `cargo test -p heron-desktop --lib theory_links_wire_contract` | Compare the request, returned DTO and the saved file with the same sample. Check field names and the base hash before changing expectations. |
-| Project experiment event | `npm exec --workspace frontend -- vitest run src/lib/__tests__/projectRun.contract.spec.ts` and `npm run typecheck` | Compare the generated channel input with the stored result. Normalize optional fields at the adapter. |
+| Rust workspace dependency | `cargo metadata --no-deps --format-version 1` plus the crate boundaries in [architecture](architecture.md#processes-and-dependencies) | Inspect the reported dependency direction. Compose peer services in `heron-app` and keep reusable crates independent of the desktop shell. |
+| Link read or write | `cargo test -p heron-app` (link contract tests) | Compare the returned DTO and the saved file with the same sample. Check field names and the base hash before changing expectations. |
+| Project experiment event | `cargo test -p heron-app` (project run tests) | Compare the stored result with the run input. Normalize optional fields where the value is read. |
 
-Run `npm run typecheck`, `npm test` and `npm run build` for frontend work. For backend work run `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings` and `cargo test --workspace`. For a cross-language change run both sets. Follow the [desktop procedure](subsystems/desktop-shell.md#adding-a-desktop-command) to regenerate changed bindings. Review the diff for unrelated files and generated churn.
+There is no frontend, Node or binding-regeneration step left: run `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings` and `cargo test --workspace`. For a cross-language change also run the Go and Python checks below. Review the diff for unrelated files and generated churn.
 
-Verify visible changes in the [isolated desktop window](../tests/e2e/README.md). On Windows, `pwsh -File tests/e2e/run-desktop.ps1 -Scenario tests/e2e/import-links.mjs` checks actual command registration, project identity, save, reload and stale-write rejection. Use `tests/e2e/experiment-runs.mjs` for the experiment panel with `HERON_PYTHON` pointing to an interpreter satisfying the example manifest. Both scenarios use disposable data.
+Verify visible changes in the real GPUI window: run `cargo run -p heron-gpui` with an isolated `HERON_DATA_DIR` under `tmp/dev/`, walk the changed surface, and keep the screenshots and logs. The old WebView2/Playwright scenarios went with the removed frontend and are not GPUI evidence.
 
 In the handoff, state the user-visible result, changed modules, checks and observed failures, any untested paths and how to revert. Distinguish automated tests from real window observations. Include the viewport sizes and evidence for visible changes.

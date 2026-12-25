@@ -2,7 +2,7 @@
 
 This document is the source of project-wide code standards. Add future standards here, with their scope and any references. Write project documentation in English.
 
-> **Migration target:** Rust + GPUI + SQLite. The target architecture, migration order, and acceptance gates are in [the migration reference](migration/rust-gpui-sqlite.md). Rules for `frontend/` and `src-tauri/` apply only to the remaining legacy baseline until those directories are removed.
+> **Migration target:** Rust + GPUI + SQLite. The target architecture, migration order, and acceptance gates are in [the migration reference](migration/rust-gpui-sqlite.md). The legacy frontend and Tauri shell directories were removed on 2026-12-25, so the rules below apply to Rust code only.
 
 ## Scope and principles
 
@@ -33,11 +33,9 @@ This section is the canonical placement standard for new and moved code. Put a f
 | `crates/heron-exec/` | Single Runner execution | Process launch, timeout, cancellation, scope recovery and result validation | Agent conversation or experiment UI state |
 | `crates/heron-agent/` | Coding-agent integration | Detection, runtime definitions, ACP/native/Pi transports and sessions | Desktop widgets, project persistence |
 | `crates/heron-network/`, `services/heron-network/` | Network sidecar | Go JSON-lines protocol, Skills/MCP market queries and GitHub skill installation | Commands unrelated to the sidecar protocol |
-| `src-tauri/` | Legacy Tauri shell (migration baseline; remove after GPUI parity) | Only thin command adapters and parity fixes until ported | New features, new Vue/Tauri paths, domain logic that belongs in a crate, direct UI state |
 | `plugins/` | Third-party technology plugins | Plugin manifests and plugin-owned integrations | Research examples |
 | `examples/<name>/` | Self-contained research example | `project.yaml`, `code/`, `papers/`, `theory/`, `experiments/`, `research/` and example-local tests | Plugin registration, Heron app code |
 | `docs/` | Current project contracts | Architecture, subsystem references, design/visual/interaction standards, feature and repair guides, protocols | Scratch notes, outdated branch handoffs or one-off experiment logs |
-| `frontend/tests/`, `tests/e2e/` | Legacy frontend contract and real-window tests | Node/Vitest boundary contract tests and Playwright desktop scenarios while the Tauri baseline remains | Production code, fixture data used as real evidence, or GPUI verification evidence |
 | `scripts/`, `tools/` | Repository tooling | Maintainer scripts and the local MCP package | Runtime UI/domain code |
 | `assets/` | Shipped static assets | Fonts, brand images and icons | User data or generated caches |
 | `tmp/` | Ignored local intermediates | Disposable E2E data, logs and screenshots | Any source, fixture or committed documentation |
@@ -75,10 +73,10 @@ Keep unit/component tests beside their owner (`src/**/__tests__/<owner>.spec.ts`
 
 - New pure rules and shared DTO/protocol types go in `crates/heron-domain/`; Tauri/GPUI-independent application use cases go in `crates/heron-app/` once extracted; persistence, migrations, backups, locks and Git/workspace operations go in `crates/heron-store/`; parsing/indexing goes in `crates/heron-index/`; process containment goes in `crates/heron-process/`; runner lifecycle goes in `crates/heron-exec/`; agent transports/sessions go in `crates/heron-agent/`.
 - Target desktop shell code (Rust + GPUI) owns window/input/IME, rendering composition, dialogs, shortcuts, and close integration. It calls `heron-app`; it must not own domain rules or open SQLite directly.
-- Legacy Tauri command modules in `src-tauri/src/commands/<area>.rs` only deserialize input, call the owning crate/service and map errors until they are replaced by `heron-app` + the GPUI shell. Do not add new business logic there. Shared protocol DTOs belong in `heron-domain`.
-- Legacy desktop-shell glue (session, lock, window, sidecar, file-snapshot and navigation) stays in `src-tauri/src/*.rs` only until the corresponding responsibility moves to `heron-app` or the GPUI shell; do not spread it into domain crates or duplicate it into the target shell.
+- The removed Tauri command modules only deserialized input, called the owning crate/service and mapped errors. That job belongs to `heron-app` + the GPUI shell now. Do not put business logic in the shell. Shared protocol DTOs belong in `heron-domain`.
+- Desktop-shell glue (session, lock, window, sidecar, file-snapshot and navigation) belongs to the GPUI shell and `heron-app`; do not spread it into domain crates or duplicate it into the target shell.
 - A new backend subsystem gets its own crate only when it has a clear reusable responsibility and passes the workspace dependency direction test. Update [architecture.md](architecture.md) and the relevant `docs/subsystems/*.md` page with the contract change.
-- Rust unit tests stay in the owning module (`#[cfg(test)]`); cross-crate integration tests stay in the owning crate's `tests/`. Legacy Tauri integration tests stay under `src-tauri/tests/` until ported. Example-local tests stay beside the example; do not add them to app tests as substitutes for app coverage.
+- Rust unit tests stay in the owning module (`#[cfg(test)]`); cross-crate integration tests stay in the owning crate's `tests/`. The legacy Tauri integration tests went with that directory; port them into the owning crate's `tests/` instead of recreating the shell. Example-local tests stay beside the example; do not add them to app tests as substitutes for app coverage.
 
 ### Legacy frontend dependency direction and naming
 
@@ -116,7 +114,7 @@ Heron is distributed software. Code must work on another machine, from another i
 
 References: [GPUI](https://github.com/zed-industries/gpui), [SQLite](https://www.sqlite.org/), and [the migration reference](migration/rust-gpui-sqlite.md).
 
-- The target desktop shell is Rust + GPUI. Do not add Vue, TypeScript, Vite, Tauri, Monaco, pdf.js, KaTeX, or WebView rendering to the target path. The legacy stack remains only in `frontend/` and `src-tauri/` until its surfaces are ported and removed.
+- The target desktop shell is Rust + GPUI. Do not add Vue, TypeScript, Vite, Tauri, Monaco, pdf.js, KaTeX, or WebView rendering to the target path. The legacy stack was removed on 2026-12-25; nothing of it remains.
 - Pin the GPUI and component versions used by the shell. Keep direct GPUI/UI dependencies inside the desktop shell crate so `heron-domain`, `heron-store`, `heron-app`, and support crates remain UI-framework-independent.
 - Dense overlays (connections, frames, handles, badges, canvas gestures) render in a batched scene layer. Use viewport culling, a spatial index for hit testing, cached text/layout/glyph data, and bounded visible-object rendering. Do not create one GPUI view/entity per block, link, handle, or badge.
 - Keep the UI/event loop free of blocking work. PDF parsing and rendering, indexing/search, file I/O, SQLite transactions, snapshot exports, and subprocess waits run on background workers. Requests/results carry revision or generation checks and support cancellation so stale results cannot modify newer state.
@@ -129,7 +127,7 @@ References: [GPUI](https://github.com/zed-industries/gpui), [SQLite](https://www
 References: [Cargo](https://github.com/rust-lang/cargo) and [Rust API Guidelines](https://github.com/rust-lang/api-guidelines).
 
 - Use the Cargo workspace for related crates. Keep each crate focused and declare its dependencies in Cargo; do not introduce circular dependencies.
-- Follow the [workspace dependencies](architecture.md#processes-and-dependencies). Keep `heron-domain` independent of other workspace crates. Target: compose subsystems in `heron-app` and keep the GPUI shell thin. Until migration completes, the legacy baseline composes them in `src-tauri`. Keep Tauri/GPUI types and desktop state out of the reusable crates.
+- Follow the [workspace dependencies](architecture.md#processes-and-dependencies). Keep `heron-domain` independent of other workspace crates. Target: compose subsystems in `heron-app` and keep the GPUI shell thin. Until migration completes, `heron-app` composes them. Keep Tauri/GPUI types and desktop state out of the reusable crates.
 - Keep legacy Tauri commands thin: deserialize input, call the appropriate crate, and map errors. Keep business logic out of shell/command layers. Target use cases belong in `heron-app`, callable from GPUI without Tauri.
 - Define shared DTOs and protocol types in `heron-domain` using serde. `specta`/generated TypeScript bindings are legacy-only and must not be introduced into target crates.
 - Default crate-internal modules and items to the narrowest appropriate visibility, typically `pub(crate)`. Expose the public API explicitly from `lib.rs`; do not use glob re-exports.
@@ -183,7 +181,7 @@ References: [Vue 3](https://vuejs.org/), [Dockview](https://dockview.dev/), [Mon
 - The Coding Agent prompt and UI must separate behavior directly provable from source from unverified theoretical inference. Show reported changes in a read-only diff; never apply, commit, or claim verification on the user's behalf.
 - Label unavailable product capabilities in the interface instead of simulating them. A disabled or empty state must name the gap and the recovery.
 - Give every control an accessible name, preserve keyboard focus visibility, and honor `prefers-reduced-motion`.
-- TypeScript runs in strict mode. Run `npm run typecheck`, `npm run build`, and `npm run test`; component and SSR tests use Vitest, Vue Test Utils, and Node's test runner.
+- There is no TypeScript, Node build or browser test suite left in the repository; the removed frontend rules that covered them are historical.
 - Frontend evidence must come from Playwright driving the real Tauri window. Playwright attaches to the running WebView2 over CDP (`chromium.connectOverCDP`); it does not launch Heron, and a plain browser page without Tauri IPC is not valid evidence. Start the app with `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=<port>`, an isolated `HERON_DATA_DIR`, a separate identifier, and a non-default Vite port, then run `CDP_URL=http://127.0.0.1:<port> npm run test:e2e`. Extend `tests/e2e/` for each changed frontend flow and drive real project state and real Agent replies, not fixtures. When no local coding agent is available, report the Agent check as not run instead of substituting a web-only page.
 - Inspect the real window at 1440 and 960 CSS pixels, and keep the Playwright run's screenshots or logs as evidence. Unit, SSR, and jsdom tests supplement the real-window check; they do not replace it.
 

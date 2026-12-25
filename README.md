@@ -2,7 +2,7 @@
 
 Heron 是一款本地科研工作台。你可以把论文和源码并排打开，将公式连到具体的代码行，写下批注，下次打开项目时继续阅读。
 
-**新版桌面端采用 Rust + GPUI + SQLite**，目前优先迁移阅读与编辑工作流。原版采用 Tauri 2 + Vue 3 + TypeScript，保留在 `src-tauri/` 和 `frontend/`，供[迁移对照](docs/migration/rust-gpui-sqlite.md)使用。原版章节保留了历史截图和安装包命令。
+**新版桌面端采用 Rust + GPUI + SQLite**，目前优先迁移阅读与编辑工作流。原版 Tauri 2 + Vue 3 + TypeScript 桌面端已于 2026-12-25 整体移除（前端、Tauri 壳、根 `package.json`、旧 Node MCP server 都不在仓库里），现在只有 Rust + GPUI。下面标注"原版"的章节保留为历史记录与[迁移对照](docs/migration/rust-gpui-sqlite.md)，其中的命令和路径均已失效。
 
 ## 新版阅读工作台
 
@@ -169,19 +169,17 @@ Heron 把连接变成项目的一部分：
 
 ## 原版快速开始
 
-> 以下环境、命令与路径用于 Tauri + Vue 原版。启动新版请看[新版阅读工作台](#新版阅读工作台)。
+> **本节是历史记录。** Tauri + Vue 原版已移除，下面的 `npm` 命令、WebView 运行时依赖和前端目录都不再存在。启动桌面端请直接 `cargo run -p heron-gpui`，或看[新版阅读工作台](#新版阅读工作台)。
 
 环境要求（以仓库配置为准）：
 
 - **Rust** 1.100.1（`rust-toolchain.toml` 固定，含 `rustfmt`、`clippy` 组件）。
-- **Node.js**：`package.json` 的 `engines` 为 `^24.15.0 || >=26.0.0`（CI 固定 24.22.3）。
 - **Go** 1.26.x（构建 `heron-network` sidecar 必需，桌面构建脚本会自动调用；CI 固定 1.26.11）。
 - **Python** 3.9 或更高（实验 Runner 用，CI 验证 3.13.18）。项目实验的解释器在应用设置里选择，或用 `HERON_PYTHON` 指向；缺依赖只提示，不自动安装。
-- **原版系统依赖**：**Windows** 需要 WebView2 运行时；**Linux** 需要 WebKitGTK 4.1（运行时 `libwebkit2gtk-4.1-0`，本机构建还需 `-dev` 与 GTK3 等库，见 [Linux CI 说明](docs/linux-ci.md)）与中文字体（如 `fonts-noto-cjk`，缺字体时中文显示成方框）。Linux 项目实验还要求可用的 `systemd --user` 会话，没有时实验明确报错。
+- **原版系统依赖（已随原版移除）**：原版 Windows 需要 WebView2 运行时，Linux 需要 WebKitGTK 4.1 与中文字体。现在的 Rust + GPUI 桌面端不需要 WebView2 或 WebKitGTK；Linux 仍需中文字体（如 `fonts-noto-cjk`，缺字体时中文显示成方框），Linux 项目实验还要求可用的 `systemd --user` 会话，没有时实验明确报错。
 
 ```bash
-npm install
-npm run tauri dev      # 启动当前 Tauri + Vue 迁移基线（Vite + Rust）
+cargo run -p heron-gpui        # 启动 Rust + GPUI 桌面端
 ```
 
 打开一个含 `project.yaml` 的本地文件夹即可；开始界面也可以：
@@ -196,43 +194,28 @@ npm run tauri dev      # 启动当前 Tauri + Vue 迁移基线（Vite + Rust）
 3. 选中一段原文，保存为卡片，再从**我的卡片**生成文档。
 4. 点击**编辑文档**修改新生成的 Markdown 文件，按 `Ctrl/Cmd+S` 保存并刷新预览。
 
-## 构建原版安装包
+## 构建安装包
 
-```bash
-npm ci
-npm run tauri build -- --bundles nsis,msi        # Windows
-npm run tauri build -- --bundles deb,appimage    # Linux
-```
-
-默认输出到工作区根目录 `target/release/bundle/`；设置了 `CARGO_TARGET_DIR` 时输出到 `$CARGO_TARGET_DIR/release/bundle/`。`dist/` 被 Git 忽略，新克隆的仓库不包含本地构建的安装包。Windows 运行 `Heron_<version>_x64-setup.exe` 或 `.msi`；Linux 用 `sudo apt install ./Heron_<version>_amd64.deb`，AppImage 先 `chmod +x` 再运行。
-
-GitHub Actions 在手动触发或推送 `v*` 标签、且 Windows 与 Linux 检查都通过后构建 deb 与 AppImage 并上传到该次运行的 Artifacts；只上传 artifact，不创建 Release 或发布安装包，下载后仍需在目标环境安装验收。版本号以 `package.json`、`Cargo.toml` 与 `src-tauri/tauri.conf.json` 为准，细节见 [Linux CI 说明](docs/linux-ci.md)。
+原版用 `npm run tauri build` 打包 NSIS/MSI/deb/AppImage，随 Tauri 壳一起移除。当前 Rust + GPUI 桌面端只有 `cargo build --release -p heron-gpui`，还没有 deb/AppImage/NSIS 打包流水线；CI 也只做 Windows 与 Linux 的格式、lint 和测试，不再产出安装包。版本号只有一个来源：`Cargo.toml` 的 `[workspace.package] version`，细节见 [Linux CI 说明](docs/linux-ci.md)。
 
 ## 常用命令
 
-以下保留原版根目录脚本与工作区命令（脚本定义见 `package.json`，Go 命令在 `services/heron-network/` 下执行）。新版验证命令见[迁移检查](docs/migration/parity.md#running-migration-checks)。
+下表列出仍然有效的命令（Go 命令在 `services/heron-network/` 下执行）。原版根目录 `npm` 脚本已随 `package.json` 删除，不再列出。新版验证命令见[迁移检查](docs/migration/parity.md#running-migration-checks)。
 
 | 命令 | 用途 |
 | --- | --- |
-| `npm run typecheck` | 前端类型检查（`vue-tsc`） |
-| `npm test` | 前端测试套件（Vitest + Node 测试）及窗口关闭辅助测试 |
-| `npm run build` | 类型检查 + 前端生产构建 |
-| `npm run tauri dev` | 启动桌面开发版（Vite + Rust + Go sidecar） |
-| `npm run tauri build -- --bundles <…>` | 构建安装包（平台 bundle 见上） |
-| `npm run bench:align` | 论文段落→代码候选召回基线；两组对照 fixture 为本地克隆，缺席时跳过 |
+| `cargo run -p heron-gpui` | 启动桌面端（Rust + GPUI + Go sidecar） |
+| `cargo build --release -p heron-gpui` | 构建桌面端 release 二进制 |
 | `cargo fmt --all -- --check` | Rust 格式检查 |
 | `cargo clippy --workspace --all-targets -- -D warnings` | Rust lint |
 | `cargo test --workspace` | Rust 工作区测试 |
-| `cargo run -p heron-desktop --bin export_bindings` | 重新生成 `frontend/src/lib/bindings.ts`（不要手改） |
 | `gofmt -l .` / `go vet ./...` / `go test ./...` | Go sidecar 格式、vet 与测试 |
 
-当前基线的真实窗口 E2E 是手动检查，不是 CI 任务：先以隔离数据目录和 WebView2 远程调试端口启动桌面应用，再设置 `CDP_URL` 运行 `npm run test:e2e`（冒烟场景）；Windows 隔离启动脚本与各场景说明见 [tests/e2e/README.md](tests/e2e/README.md)。GPUI 目标使用真实 GPUI 窗口和迁移基准数据集验证，WebView/Playwright 结果不能作为 GPUI 证据。
+真实窗口验证是手动检查，不是 CI 任务：用隔离的数据目录（`HERON_DATA_DIR`）启动 `heron-gpui`，在真实 GPUI 窗口里走一遍场景并保存截图与日志。原版基于 WebView2 远程调试端口（`CDP_URL`）和 Playwright 的脚本随原版移除，这类结果也不能作为 GPUI 证据。
 
 ## 项目结构
 
 ```text
-frontend/                 Vue 3 + TypeScript 前端（迁移基线：Vite、Dockview、Monaco、pdf.js；最终移除）
-src-tauri/                Tauri 2 桌面壳与命令层（迁移基线；最终由 Rust + GPUI 壳替换）
 crates/
   heron-gpui/             新版原生桌面壳、阅读工作台和交互
   heron-app/              项目会话、文件读写和应用服务

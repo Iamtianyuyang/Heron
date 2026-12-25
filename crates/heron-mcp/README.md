@@ -1,6 +1,6 @@
 # Heron MCP stdio server (Rust migration)
 
-`heron-mcp` is the native Rust implementation of Heron's newline-delimited JSON-RPC 2.0 MCP server for the Rust + GPUI + SQLite desktop target. The legacy Node server in `tools/heron-mcp/` remains the compatibility baseline for full desktop workflows and the legacy Tauri/Vue application. The crate's stdio server and native desktop channel pass 26 tests (13 unit, 2 `desktop_channel`, 11 `stdio`), and the GPUI Agent dock now consumes `desktop.rs` for an initial pairing/approval slice.
+`heron-mcp` is the native Rust implementation of Heron's newline-delimited JSON-RPC 2.0 MCP server for the Rust + GPUI + SQLite desktop. It is the only server: the legacy Node server that used to live in `tools/heron-mcp/`, and the Vue/Tauri desktop it paired with, have been removed from this repository. The crate had 26 passing tests (13 unit, 2 `desktop_channel`, 11 `stdio`) when that baseline was removed; those numbers are not re-verified since (see [Verification](#verification)). The GPUI Agent dock consumes `desktop.rs` for an initial pairing/approval slice.
 
 ## Run
 
@@ -61,10 +61,12 @@ cargo clippy -p heron-mcp --all-targets --offline -- -D warnings
 cargo test -p heron-mcp --offline -- --test-threads=1
 ```
 
-The suite passes 26 tests: 13 library unit tests, 2 `desktop_channel` integration tests and 11 `stdio` integration tests. It covers SQLite snapshots and revision conflicts, project containment and encoding boundaries, PDF extraction, write gating, pairing/handshake audit and approvals, task progress, signed drafts, persistent signing-key safety, cleanup safety, receipt/offer/tamper rejection, desktop approval/task flows and legacy channel interoperability. `tests/legacy_channel_driver.mjs` imports the legacy `frontend/src/lib/mcpChannel.ts` and `mcpGrants.ts` verbatim and drives a real native MCP process; it requires Node 24.14+ (the test skips only when `node` is not installed).
+The suite covers SQLite snapshots and revision conflicts, project containment and encoding boundaries, PDF extraction, write gating, pairing/handshake audit and approvals, task progress, signed drafts, persistent signing-key safety, cleanup safety, receipt/offer/tamper rejection and desktop approval/task flows.
+
+The old-versus-new channel comparison is gone: `tests/legacy_channel_driver.mjs` imported the legacy `frontend/src/lib/mcpChannel.ts` and `mcpGrants.ts` verbatim and drove a real native MCP process, and both the driver and the TypeScript reference implementation were removed with the legacy frontend. The Rust interoperability test that spawned that driver has no reference implementation left to compare against.
 
 ## Remaining gaps
 
 - The GPUI Agent dock hosts an initial pairing, connection, heartbeat, audit and per-request card share/decline flow, but directory and semantic-processing grants, dictionary/symbol definitions, task dispatch/approval UI, signed-draft/write flows and real-window MCP E2E are still missing. Full desktop-to-MCP transaction parity and old-versus-new visible comparison are therefore not established; `mcp.compatibility` remains partial.
 - Shared SQLite writes are verified against the same database from the desktop-storage boundary, not through a running GPUI application process.
-- The legacy Node server and [MCP user guide](../../docs/mcp.md) remain the baseline for the legacy Tauri/Vue desktop and for the unported native workflows.
+- The legacy Node server is gone with the legacy frontend; the [MCP user guide](../../docs/mcp.md) documents this native server and the workflows that are still unported.

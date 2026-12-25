@@ -7,11 +7,11 @@ Status: accepted; implementation starts on `migration/rust-gpui` (2026-12-16). T
 - **Desktop UI:** Rust + GPUI owns the native window, input/IME, shortcuts, dialogs, close flow, and rendering. Dense overlays use a batched scene layer with viewport culling; PDF, code, Markdown, and math surfaces use native GPUI/Rust components.
 - **Application layer:** Tauri-independent use cases move into `heron-app`; shared domain rules stay in `heron-domain`; the GPUI shell contains only desktop adaptation and presentation state.
 - **Persistence:** `heron-store` owns SQLite through `rusqlite` (WAL, one serialized writer, migrations, backups). Project-scoped blocks, links, notes, pins, and revisions are stored incrementally; readable YAML/Markdown files remain import/export boundaries with revision/hash conflict checks.
-- **Legacy boundary:** `frontend/` (Vue 3 + TypeScript + Vite) and `src-tauri/` (Tauri 2 shell and commands) remain the runnable migration baseline until each surface is ported and removed. Do not treat them as the target architecture.
+- **Removed legacy baseline:** the Vue 3 + TypeScript + Vite frontend and the Tauri 2 shell and command layer were deleted on 2026-12-25. The desktop client is Rust + GPUI only; there is no web frontend, WebView shell, Node build step or generated TypeScript binding left in this repository.
 
-The optional [MCP server](mcp.md) runs as a separate local stdio process. It reads one saved project. In the legacy baseline it shares `frontend/src/lib/resolveCodeRange.ts` with Monaco navigation; during migration that anchor and column-resolution logic moves into Rust domain/application APIs so MCP and the GPUI app use one contract. The server has no write or execution capability. Its draft tool returns a review packet. Only an explicit desktop approval invokes the guarded writer.
+The optional [MCP server](mcp.md) runs as a separate local stdio process. It reads one saved project. The anchor and column-resolution logic that the removed TypeScript frontend used to share with Monaco navigation now lives in Rust (`heron-mcp/src/project.rs`), so MCP and the GPUI app use one contract. The server has no write or execution capability. Its draft tool returns a review packet. Only an explicit desktop approval invokes the guarded writer.
 
-The desktop draft reviewer and MCP share [column verification](../frontend/src/lib/linkColumns.ts). The server reads saved region and link annotations from the project registry on each request. Preferred note positions stay in the desktop profile. Run the [stdio check](../tools/heron-mcp/check.mjs) against a saved project to verify a client round trip without changing it.
+Column verification is Rust-only now; the legacy TypeScript `linkColumns.ts` went with the frontend. The server reads saved region and link annotations from the project registry on each request. Preferred note positions stay in the desktop profile. The legacy Node `check.mjs` round-trip client went with `tools/heron-mcp/`; `cargo run -p heron-mcp -- --project <dir> --data-dir <dir>` is the remaining way to exercise a client round trip.
 
 Backend subsystem references are indexed in [subsystems/README.md](subsystems/README.md).
 
@@ -25,18 +25,7 @@ GPUI views/input → GPUI desktop shell → heron-app → heron-domain, heron-st
                                                         heron-agent, heron-network
 ```
 
-Legacy baseline graph (until migration completes):
-
-```text
-Vue → desktop adapters → generated commands → heron-desktop (src-tauri)
-
-heron-desktop → heron-domain, heron-process, heron-network
-              → heron-index, heron-store → heron-domain
-              → heron-exec → heron-domain, heron-process
-              → heron-agent → heron-process
-```
-
-The [workspace dependency test](../src-tauri/tests/workspace_layers.rs) reads Cargo metadata for normal and build dependencies, including target-specific declarations. The two shared crates (`heron-domain` and `heron-process`) have no workspace dependencies. Other reusable crates can use those shared crates. Target: compose peer services in `heron-app` and keep the GPUI shell a thin desktop adapter. Until the GPUI shell lands, the legacy baseline composes them in `src-tauri`; keep Tauri and GPUI types out of reusable crates. Test-only dependencies are outside this check.
+The legacy baseline graph (`Vue → desktop adapters → generated commands → heron-desktop`) and the `workspace_layers` test that read Cargo metadata for it were removed with the Tauri shell, so the target graph above is the only dependency contract left. The two shared crates (`heron-domain` and `heron-process`) have no workspace dependencies. Other reusable crates can use those shared crates. Compose peer services in `heron-app` and keep the GPUI shell a thin desktop adapter; keep GPUI types out of reusable crates. Test-only dependencies are outside this rule.
 
 - `heron-domain` defines `plugin.yaml`, project manifests, parameters, Runner I/O, and validation rules. It has no internal crate dependencies.
 - `heron-agent` defines data-driven runtime definitions, the generic session engine, ACP/native/Pi RPC transports, detection, and model discovery.
@@ -44,11 +33,11 @@ The [workspace dependency test](../src-tauri/tests/workspace_layers.rs) reads Ca
 - `heron-index` parses Python and C/C++/CUDA with tree-sitter; link validation performs static checks only.
 - `heron-exec` launches a single Runner subprocess and manages timeouts, cancellation, and result validation; `heron-store` handles state persistence.
 - `heron-store` maintains SQLite data, plugin revisions (Git or content hashes), artifact hashes, export verification, and project Git state read through git2 without spawning `git`.
-- `src-tauri` is the legacy Tauri shell: it handles command adaptation, state assembly, single-instance behavior, dialogs, and close interception. Those responsibilities move to the GPUI desktop shell and `heron-app`.
-- `src-tauri` also owns the legacy open-project session: it validates `project.yaml`, reads the project tree and text files, records recent projects, and holds `.heron.lock` in the project root. The target moves session rules to `heron-app` with SQLite records owned by `heron-store`.
-- `src-tauri/src/memory.rs` detects the local Engram binary and daemon, reports the Pi package, and exposes explicit start, stop, and install commands; Engram owns memory content and injection.
+- The removed Tauri shell handled command adaptation, state assembly, single-instance behavior, dialogs, and close interception; those responsibilities now belong to the GPUI desktop shell and `heron-app`.
+- The open-project session lives in `heron-app`: it validates `project.yaml`, reads the project tree and text files, records recent projects, and holds `.heron.lock` in the project root, with SQLite records owned by `heron-store`. The removed Tauri shell used to own those rules.
+- Engram memory lives in Rust: it detects the local Engram binary and daemon, reports the Pi package, and exposes explicit start, stop, and install commands; Engram owns memory content and injection.
 - `heron-network` starts a Go sidecar on demand and exchanges JSON lines over standard input and output. The sidecar queries the Skills and MCP markets and installs GitHub skills at explicit commit IDs.
-- [`src-tauri/src/code_memory.rs`](../src-tauri/src/code_memory.rs) integrates the local `codebase-memory-mcp` MCP server as the default provider for the source file's code structure outline (including C/C++/CUDA) and for AI-facing code location lookup. It keeps one stdio session per open project, reuses or starts a fast external index, maps outlines and code locations, and falls back to the local outline and Python candidate engine when the tool is unavailable. See [Code memory](subsystems/code-memory.md).
+- [`crates/heron-app/src/code_memory.rs`](../crates/heron-app/src/code_memory.rs) integrates the local `codebase-memory-mcp` MCP server as the default provider for the source file's code structure outline (including C/C++/CUDA) and for AI-facing code location lookup. It keeps one stdio session per open project, reuses or starts a fast external index, maps outlines and code locations, and falls back to the local outline and Python candidate engine when the tool is unavailable. See [Code memory](subsystems/code-memory.md).
 
 ## Frontend
 
@@ -58,7 +47,7 @@ The Vue 3 + TypeScript + Vite workspace still in `frontend/`, with Dockview and 
 
 ### Legacy frontend baseline (Vue 3 + TypeScript + Vite)
 
-The legacy desktop frontend is a Vue 3 + TypeScript + Vite workspace in `frontend/`, using Dockview for the dockable research workbench and Monaco for source and diff reading. Directory ownership and import direction are defined in [code standards](code-standards.md#project-layout-and-code-placement). `src-tauri/tauri.conf.json` starts Vite on port 1420 and packages `frontend/dist`.
+The legacy desktop frontend is a Vue 3 + TypeScript + Vite workspace in `frontend/`, using Dockview for the dockable research workbench and Monaco for source and diff reading. Directory ownership and import direction are defined in [code standards](code-standards.md#project-layout-and-code-placement). Its dev server, bundle configuration and Tauri manifest were removed with that baseline.
 
 Source files are opened by content rather than by an extension allowlist: any UTF-8, UTF-16-BOM or legacy-encoded text file up to 16 MiB opens in Monaco, including extensionless files and ordinary dotfiles; images open in a read-only preview and other binaries report a binary-file error. Monaco loads the package's built-in language registrations and JSON worker plus find, folding, bracket matching, comment and word/line operations. Protected app state (`.heron*`, `.git`, project metadata) remains hidden and read-only in the editor.
 

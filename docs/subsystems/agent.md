@@ -65,8 +65,8 @@ Run the user's locally configured coding agent from the desktop shell through on
 - Batch-safe process launch: [`launch.rs`](../../crates/heron-agent/src/launch.rs).
 - Shared process-tree containment: [`heron-process`](../../crates/heron-process/src/lib.rs).
 - Local agent registry and detection: [`detect.rs`](../../crates/heron-agent/src/detect.rs).
-- Command layer, working directory selection, catalog capture, and model discovery: [`commands/agent.rs`](../../src-tauri/src/commands/agent.rs).
-- Saved program, arguments, and runtime: [`AppState`](../../src-tauri/src/state.rs), [Desktop shell](desktop-shell.md).
+- Command layer, working directory selection, catalog capture, and model discovery: the Rust agent service in `crates/heron-app`; the Tauri command adapter that used to sit in front of it was removed.
+- Saved program, arguments, and runtime: the `heron-app` session state, [Desktop shell](desktop-shell.md).
 
 ## Runtime path
 

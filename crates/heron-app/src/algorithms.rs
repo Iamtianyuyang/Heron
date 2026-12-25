@@ -2373,7 +2373,7 @@ mod tests {
     use std::rc::Rc;
 
     const CONTRACT_FIXTURE: &str = include_str!(
-        "../../../frontend/src/features/algorithms/__tests__/fixtures/reference-contract.json"
+        "../../../fixtures/reference-contract.json"
     );
 
     struct TestReader {

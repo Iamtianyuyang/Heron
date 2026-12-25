@@ -110,11 +110,11 @@ validation instead of being repaired.
 ## Source of truth
 
 - Registry schema, validation, canonical YAML: [`links.rs`](../../crates/heron-domain/src/links.rs).
-- Project file load, atomic save, conflict detection: [`links.rs`](../../src-tauri/src/links.rs).
-- Commands and registration: [`commands/mod.rs`](../../src-tauri/src/commands/mod.rs), [`lib.rs`](../../src-tauri/src/lib.rs).
+- Project file load, atomic save, conflict detection: the Rust links service in `crates/heron-app`; the Tauri `links.rs` was removed.
+- Commands and registration: the GPUI shell and `heron-app`; the Tauri command registry was removed.
 - Theory document lists and loading: [`useWorkspace.ts`](../../frontend/src/composables/useWorkspace.ts) (`theory/*.md`, `theory/*.pdf`, `papers/*.pdf`). Theory and experiment reads track their latest requests independently. Content, errors, and loading completion require the same project root and selected path. Switching roots or closing the project clears both channels and discards their pending responses.
 - Markdown link rendering and routing: [`markdown.ts`](../../frontend/src/lib/markdown.ts), [`DocReader.vue`](../../frontend/src/components/DocReader.vue), and [`TheoryPanel.vue`](../../frontend/src/panels/TheoryPanel.vue). The reader forwards external clicks to the theory panel, which opens them through the same `open_external_url` desktop command used for PDF links.
-- PDF reader: [`PdfReader.vue`](../../frontend/src/components/PdfReader.vue), binary project file read in [`project.rs`](../../src-tauri/src/commands/project.rs) (`read_project_binary_file`: PDFs up to 64 MiB and png/jpg/webp images up to 20 MiB, base64 over IPC).
+- PDF reader: the removed Vue `PdfReader.vue`, binary project file read in the Rust project service (`read_project_binary_file`: PDFs up to 64 MiB and png/jpg/webp images up to 20 MiB, base64 over IPC).
 - Region marking shared by both readers: [`theoryMarks.ts`](../../frontend/src/lib/theoryMarks.ts) (resolves quote anchors; wraps `.theory-region-mark` spans for prose and decorates the existing `.katex` root with `.theory-formula-mark` plus the multi-owner `data-region-ids`/`data-region-tones`/visible `data-region-id` contract for formulas; tone comes from `regionTone` in [`regionColors.ts`](../../frontend/src/lib/regionColors.ts)).
 - Split layout, toolbar, first-use hint, and connector overlay: [`UnifiedWorkspace.vue`](../../frontend/src/components/UnifiedWorkspace.vue); pure anchor and curve planning in [`connectorGeometry.ts`](../../frontend/src/lib/connectorGeometry.ts).
 - Code line geometry for connectors: `getLineAnchor` in [`SourceEditor.vue`](../../frontend/src/components/SourceEditor.vue), forwarded by [`SourcePanel.vue`](../../frontend/src/panels/SourcePanel.vue).
@@ -126,7 +126,7 @@ Follow an existing association through [`TheoryPanel.vue`](../../frontend/src/pa
 
 For an edit, trace `linkCandidate` or `adoptProposal` to `persistFile`. The user confirms the candidate. The panel passes the captured project root and the hash of the base view, using `null` for an absent file. A partial read blocks saving. [`tauriBridge.ts`](../../frontend/src/lib/tauriBridge.ts) converts the view to the wire format, including `startColumn` → `start_column`. `save_links` verifies the displayed root against the open project and writes with the backend's canonical root. The file adapter checks the hash and existing records, validates the new file and atomically replaces it. Only a current successful response updates the view and undo history. On conflict, reload before reapplying the change.
 
-The [shared example](../../frontend/src/lib/__tests__/fixtures/theory-links.contract.json) covers an empty registry, a confirmed region with a column range and linked evidence, and a stale write. [`theoryLinks.contract.spec.ts`](../../frontend/src/lib/__tests__/theoryLinks.contract.spec.ts) executes the generated calls with only the window transport replaced. `theory_links_wire_contract` in [`commands/mod.rs`](../../src-tauri/src/commands/mod.rs) reads and writes a temporary project. [`import-links.mjs`](../../tests/e2e/import-links.mjs) checks the registered commands in a real desktop instance. [`TheoryPanel.races.spec.ts`](../../frontend/src/panels/__tests__/TheoryPanel.races.spec.ts) covers late responses and project switches.
+The shared JSON example that used to live in the removed frontend covers an empty registry, a confirmed region with a column range and linked evidence, and a stale write. [`theoryLinks.contract.spec.ts`](../../frontend/src/lib/__tests__/theoryLinks.contract.spec.ts) executes the generated calls with only the window transport replaced. `theory_links_wire_contract` in the Rust application layer reads and writes a temporary project. [`import-links.mjs`](../../tests/e2e/import-links.mjs) checks the registered commands in a real desktop instance. [`TheoryPanel.races.spec.ts`](../../frontend/src/panels/__tests__/TheoryPanel.races.spec.ts) covers late responses and project switches.
 
 ## Baselines
 
@@ -1030,7 +1030,7 @@ native save dialog with a default name of `<document>·对齐摘要.md` and a
 Markdown filter. The chosen path is written atomically (temporary file plus
 rename, at most 5 MiB) and reported as `已导出对齐摘要：<path>`; cancelling
 reports `已取消导出。`. The write path lives in
-[`write_export`](../../src-tauri/src/commands/project.rs) and is reached only
+`write_export` in the Rust project service and is reached only
 through that dialog; the path-taking `export_alignment_at` IPC command was
 removed because it let the WebView write outside any dialog choice.
 
@@ -1039,7 +1039,7 @@ Verified in the real window: 导出摘要 opened a Save File dialog showing
 beginning `# 对齐摘要：theory/ddpm.md` and the drawer reported the path.
 Escape cancelled the dialog with `已取消导出。`. The unit test
 `writes_alignment_exports_and_rejects_missing_dirs`
-([`project.rs`](../../src-tauri/src/commands/project.rs)) covers a missing
+(the Rust project service) covers a missing
 directory and the size cap.
 
 ## File format

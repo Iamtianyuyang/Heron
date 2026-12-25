@@ -1,11 +1,10 @@
-# Rust / Tauri
+# Rust
 target/
 **/target/
 
 # Node
 node_modules/
 dist/
-.vitest/
 
 # Python
 __pycache__/

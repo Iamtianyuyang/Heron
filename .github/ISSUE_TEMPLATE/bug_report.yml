@@ -16,7 +16,7 @@ body:
     attributes:
       label: Where
       options:
-        - Desktop shell or Tauri command
+        - Desktop shell (GPUI) or Rust command
         - Plugin discovery or source reading
         - Experiment run or validation
         - Local agent (CLI or ACP)

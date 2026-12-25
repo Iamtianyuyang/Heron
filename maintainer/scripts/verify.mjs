@@ -6,8 +6,7 @@
 // repository root from this file.
 //
 // Usage:
-//   node maintainer/scripts/verify.mjs [--quick] [--install] [--e2e]
-//        [--safe-install] [--only <id,id>] [--json <path>]
+//   node maintainer/scripts/verify.mjs [--quick] [--only <id,id>] [--json <path>]
 //
 // Exit code 0 only when every required step passes.
 
@@ -24,15 +23,10 @@ const valueAfter = (name) => {
 };
 
 const quick = flags.has("--quick");
-const install = flags.has("--install");
-const safeInstall = flags.has("--safe-install");
-const e2e = flags.has("--e2e");
 const only = valueAfter("--only")?.split(",").map((item) => item.trim()).filter(Boolean);
 const jsonPath = valueAfter("--json");
 
 const isWindows = process.platform === "win32";
-const node = process.execPath;
-const npm = isWindows ? "npm.cmd" : "npm";
 const cargo = "cargo";
 const go = "go";
 const gofmt = "gofmt";
@@ -86,36 +80,6 @@ function runStep(step) {
 }
 
 const steps = [
-  {
-    id: "npm-install",
-    name: "Install frontend dependencies",
-    cmd: npm,
-    args: ["ci", ...(safeInstall ? ["--ignore-scripts"] : [])],
-    enabled: install || safeInstall,
-    timeoutMs: 20 * 60 * 1000,
-  },
-  {
-    id: "typecheck",
-    name: "Frontend typecheck (vue-tsc)",
-    cmd: npm,
-    args: ["run", "typecheck"],
-    timeoutMs: 15 * 60 * 1000,
-  },
-  {
-    id: "frontend-tests",
-    name: "Frontend tests (vitest + node:test)",
-    cmd: npm,
-    args: ["run", "test"],
-    timeoutMs: 20 * 60 * 1000,
-  },
-  {
-    id: "frontend-build",
-    name: "Frontend build (vue-tsc + vite)",
-    cmd: npm,
-    args: ["run", "build"],
-    enabled: !quick,
-    timeoutMs: 20 * 60 * 1000,
-  },
   {
     id: "rust-fmt",
     name: "Rust format check",
@@ -175,14 +139,6 @@ const steps = [
     enabled: !quick,
     timeoutMs: 15 * 60 * 1000,
   },
-  {
-    id: "e2e",
-    name: "Desktop E2E smoke (CDP)",
-    cmd: node,
-    args: ["tests/e2e/run.mjs", "tests/e2e/agent-smoke.mjs"],
-    enabled: e2e,
-    timeoutMs: 20 * 60 * 1000,
-  },
 ];
 
 const selected = steps.filter((step) => {
@@ -190,11 +146,6 @@ const selected = steps.filter((step) => {
   if (only?.length && !only.includes(step.id)) return false;
   return true;
 });
-
-if (install && safeInstall) {
-  console.error("Use either --install or --safe-install, not both.");
-  process.exit(2);
-}
 
 if (only?.length) {
   const unknown = only.filter((id) => !steps.some((step) => step.id === id));
@@ -214,8 +165,8 @@ const status = git(["status", "--porcelain"]);
 const startedAt = new Date();
 const started = Date.now();
 
-if (!existsSync(path.join(root, "node_modules")) && !install && !safeInstall) {
-  console.error("node_modules is missing. Re-run with --install (or --safe-install after inspecting the lockfile).");
+if (!existsSync(env.HERON_DATA_DIR)) {
+  console.error("The verification data directory could not be created.");
   process.exit(2);
 }
 
@@ -242,7 +193,6 @@ const record = {
   finishedAt: finishedAt.toISOString(),
   durationMs: Date.now() - started,
   quick,
-  e2e,
   ok,
   steps: results,
 };

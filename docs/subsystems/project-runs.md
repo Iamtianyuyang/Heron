@@ -17,8 +17,8 @@ Turn an experiment declared inside a project into a reproducible run: read `expe
 ## Source of truth
 
 - Manifest parsing, validation, synthetic plugin identity: [`crates/heron-domain/src/experiment.rs`](../../crates/heron-domain/src/experiment.rs).
-- Project run commands, staging, ownership, artifact access: [`src-tauri/src/commands/project_runs.rs`](../../src-tauri/src/commands/project_runs.rs).
-- Project transition, active-run state, run markers: [`src-tauri/src/state.rs`](../../src-tauri/src/state.rs).
+- Project run commands, staging, ownership, artifact access: the Rust project-run service in `crates/heron-app`; the Tauri command module `commands/project_runs.rs` was removed.
+- Project transition, active-run state, run markers: the `heron-app` session; the legacy `AppState` in the removed Tauri `state.rs` is gone.
 - SQLite columns, indexes, and project-run queries: [`crates/heron-store/src/db.rs`](../../crates/heron-store/src/db.rs).
 - Process execution and verification: [`crates/heron-exec/src/lib.rs`](../../crates/heron-exec/src/lib.rs).
 - Frontend adapter and command names: [`frontend/src/lib/projectRun.ts`](../../frontend/src/lib/projectRun.ts), [`frontend/src/composables/useExperiments.ts`](../../frontend/src/composables/useExperiments.ts).

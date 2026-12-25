@@ -452,7 +452,7 @@ fn ordered_list_marker(value: &str) -> bool {
 
 #[cfg(test)]
 pub(crate) const CONTRACT_FIXTURE: &str = include_str!(
-    "../../../frontend/src/features/algorithms/__tests__/fixtures/reference-contract.json"
+    "../../../fixtures/reference-contract.json"
 );
 
 #[cfg(test)]

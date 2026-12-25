@@ -85,8 +85,8 @@ Before copying, the store validates the project-specific inventory and file cont
 
 - SQLite schema, migrations, and run records: [`Database`](../../crates/heron-store/src/db.rs).
 - Git revision, dirty detection, plugin and project content hashing, and SHA-256: [`revision`, `project_revision`](../../crates/heron-store/src/lib.rs).
-- Run persistence and artifact verification: [`commands/runs.rs`](../../src-tauri/src/commands/runs.rs).
-- Data directory resolution: [`default_paths`](../../src-tauri/src/lib.rs).
+- Run persistence and artifact verification: the Rust run service in `crates/heron-app`; the Tauri command module `commands/runs.rs` was removed.
+- Data directory resolution: the data-directory resolution in `heron-app`; the legacy `default_paths` in the removed Tauri `lib.rs` is gone.
 
 ## Data layout
 

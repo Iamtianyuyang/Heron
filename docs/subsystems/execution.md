@@ -23,8 +23,8 @@ Validate a plugin run, prepare its inputs and provenance, launch the Runner subp
 
 ## Source of truth
 
-- Plugin run commands, staging, persistence, and server-side validation: [`commands/runs.rs`](../../src-tauri/src/commands/runs.rs).
-- Project experiment startup, project-owned runs, marker handling, and artifact access: [`commands/project_runs.rs`](../../src-tauri/src/commands/project_runs.rs).
+- Plugin run commands, staging, persistence, and server-side validation: the Rust run service in `crates/heron-app`; the Tauri command module `commands/runs.rs` was removed.
+- Project experiment startup, project-owned runs, marker handling, and artifact access: the Rust project-run service in `crates/heron-app`; the Tauri command module `commands/project_runs.rs` was removed.
 - Subprocess lifecycle and result verification: [`heron-exec`](../../crates/heron-exec/src/lib.rs).
 - Shared platform containment primitives: [`heron-process`](../../crates/heron-process/src/lib.rs).
 - Run protocol types: [`protocol.rs`](../../crates/heron-domain/src/protocol.rs).

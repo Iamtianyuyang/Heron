@@ -51,19 +51,17 @@ when the local session is off.
 `verify.mjs` runs the same checks as CI plus the local evidence the project
 requires:
 
-- Frontend: typecheck, vitest/node tests, production build.
 - Rust: `cargo fmt --check`, `cargo clippy -D warnings`, workspace tests.
 - Go sidecar: `gofmt -l`, `go vet`, `go test`.
 - Python example: DDPM 2D unittest suite via `uv`.
-- Optional `--e2e`: the Playwright Agent smoke against a running Tauri window.
 
 Results are written to `tmp/maintainer/verify-<sha>-<time>.json` and `.md`.
-`--install` runs `npm ci`; `--safe-install` uses `--ignore-scripts` (inspect the
-lockfile first). `--quick` skips the build, Rust tests, and Python example.
+`--quick` skips the Rust workspace tests and the Python example. There is no
+frontend install step: the desktop client is Rust + GPUI only.
 
 The gate does not replace the real-window requirement. A UI change needs the
-scenario that exercises that surface, in the actual Tauri window; see
-[tests/e2e/README.md](../tests/e2e/README.md).
+scenario that exercises that surface in the actual GPUI window, with the
+screenshots and logs kept as evidence.
 
 ## Releases
 
@@ -74,12 +72,12 @@ node maintainer/scripts/release.mjs build
 node maintainer/scripts/release.mjs publish --version 0.0.66 --notes tmp/notes.md --yes
 ```
 
-`prepare` updates `Cargo.toml`, both `package.json` files, `tauri.conf.json`,
-`CHANGELOG.md`, and the lockfiles. It never commits or tags. `build` produces
-Windows NSIS/MSI artifacts (or Linux deb/AppImage when run there), copies them
-to `dist/releases/<version>/`, and writes `SHA256SUMS.txt`. `publish` refuses
-to run without `--yes`, a clean `main`, matching versions, an unused tag, and
-real artifacts.
+`prepare` updates `Cargo.toml`, `CHANGELOG.md`, and `Cargo.lock`; that is the
+only version source now that the legacy frontend and Tauri manifest are gone.
+It never commits or tags. The installer bundling step was Tauri-driven and has
+been removed with the Tauri shell; `dist/releases/<version>/` is only produced
+when a GPUI packaging path exists. `publish` refuses to run without `--yes`, a
+clean `main`, matching versions, an unused tag, and real artifacts.
 
 A version prepared in files is not a release. Check `git tag` and
 `gh release list`; never claim artifacts that were not built and checked.

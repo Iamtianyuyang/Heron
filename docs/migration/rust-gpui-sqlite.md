@@ -2,7 +2,7 @@
 
 Status: implementation in progress on `migration/rust-gpui`. Follow the [reading desk priority](../PRODUCT.md#reading-desk-priority) for product scope and acceptance. The phases below describe technical dependencies, not permission to replace the two-pane desk with separate feature screens.
 
-This is the canonical migration reference for the desktop client. Until a surface is explicitly marked migrated, the existing Tauri 2 + Vue 3 implementation remains the runnable baseline, and links to `frontend/` or `src-tauri/` in other documents describe that baseline.
+This is the canonical migration reference for the desktop client. The Tauri 2 + Vue 3 baseline was deleted on 2026-12-25; this document now records the migration order and the acceptance gates that still apply. Any legacy-frontend or Tauri-shell path elsewhere in the docs describes that removed baseline.
 
 ## Target stack
 
@@ -18,8 +18,8 @@ This is the canonical migration reference for the desktop client. Until a surfac
 
 ## Current baseline and hard boundaries
 
-- **Legacy baseline:** `frontend/` is Vue 3 + TypeScript + Vite with Dockview, Monaco, KaTeX, and pdf.js; `src-tauri/` is the Tauri 2 shell, command layer, and generated TypeScript bindings. These directories are migration inputs, not the target architecture.
-- **Legacy-only changes:** While a surface is unported, changes in `frontend/` or `src-tauri/` are limited to preserving behavior, adding migration/parity cases, or fixing a blocker that prevents porting. Do not add new features or another web UI framework to the legacy frontend once a target path exists.
+- **Removed legacy baseline:** the Vue 3 + TypeScript + Vite frontend (Dockview, Monaco, KaTeX, pdf.js) and the Tauri 2 shell with its command layer and generated TypeScript bindings were deleted on 2026-12-25. They are no longer migration inputs; the Rust + GPUI crates are the only implementation.
+- **No legacy changes:** the legacy directories no longer exist, so there is nothing to change there. Do not reintroduce a web UI framework, a WebView surface or a generated TypeScript binding.
 - **No Tauri dependency in shared target code:** `heron-domain`, `heron-store`, and extracted application services must not depend on Tauri or GPUI types. Compose desktop state and window behavior in the GPUI shell.
 - **No parallel writable stores:** A record moves to SQLite with a tested one-way import and explicit export. Do not keep SQLite and `theory/links.yaml` as independently editable stores without revision/conflict handling.
 - **Keep existing safety contracts:** Bounded reads, path containment, untrusted YAML guards, no shell interpolation, process containment, lock handling, and cleanup timeouts remain mandatory in the GPUI shell and services.
@@ -28,8 +28,8 @@ This is the canonical migration reference for the desktop client. Until a surfac
 
 | Responsibility | Target owner | Legacy location |
 | --- | --- | --- |
-| Native window, input, IME, shortcuts, close flow, dialogs | GPUI desktop shell crate | `src-tauri/` |
-| Application use cases and transaction boundaries | Tauri/GPUI-independent `heron-app` crate (to extract) | business logic under `src-tauri/src/commands/` |
+| Native window, input, IME, shortcuts, close flow, dialogs | GPUI desktop shell crate | removed Tauri shell |
+| Application use cases and transaction boundaries | Tauri/GPUI-independent `heron-app` crate | business logic that used to live in the removed Tauri command layer |
 | Domain types, validation, anchors, protocol types | `heron-domain` | unchanged |
 | SQLite schemas, migrations, backup, workspace and run records | `heron-store` | extended from current run/artifact storage |
 | Dense overlays and scene rendering | GPUI scene layer in the desktop shell | `UnifiedWorkspace.vue`, `CardPins.vue`, `PdfReader.vue` |
@@ -39,7 +39,7 @@ This is the canonical migration reference for the desktop client. Until a surfac
 ## Phased migration
 
 1. **Documentation baseline (this branch):** declare Rust + GPUI + SQLite as the target, record legacy boundaries, and point architecture and coding rules at this plan.
-2. **Service and storage extraction:** move Tauri-independent use cases out of `src-tauri/src/commands/` into `heron-app`; define SQLite schema, migrations, backups, and `theory/links.yaml` import/export with round-trip and conflict tests. Keep the Tauri baseline runnable.
+2. **Service and storage extraction:** Tauri-independent use cases live in `heron-app` now that the removed Tauri command layer is gone; define SQLite schema, migrations, backups, and `theory/links.yaml` import/export with round-trip and conflict tests.
 3. **GPUI performance spike:** implement the heavy reading-desk slice in an isolated GPUI binary using real project data. Validate PDF/editor parity, Chinese input, high DPI, selection/clipboard, and the performance gates below before porting the whole app.
 4. **Reading-desk vertical slice:** port project open/lock, file tree, PDF/Markdown reader, code editor, blocks, connections, notes, undo/redo, and database persistence. Run both apps against disposable projects during parity checks.
 5. **Remaining surfaces:** port search/indexing, algorithm view, experiments, Agent UI, settings, and network integration with parity checks for each existing safety and failure path.
@@ -129,7 +129,7 @@ The migration is in progress on `migration/rust-gpui`; the legacy Tauri/Vue base
 
 - **Pending:** Re-evaluate GPUI `0.3.0` before cutover, validate the editor and widgets in the desktop app, and select a full math renderer. Rust, GPUI, and SQLite are settled.
 - **First technical comparison:** Run the 2026-12-16 desktop (`2804177`) and native build against identical FlashAttention copies. Box the upper `P = softmax(S)` on page 4 and connect it in place to `SelfAttention`'s explicit [`torch.softmax`](../../examples/flash-attention/code/flash_attn/modules/mha.py#L276), not the `FlashSelfAttention.forward` entry at line 83. Check alignment through scrolling, wrapping and divider resizing. Annotate, undo, redo and verify recovery after restart. Measure dragging and connecting directly; wheel timings cannot substitute. This comparison does not replace [DDPM scenario B](../PRODUCT.md#reading-desk-priority).
-- **Resolved for the migration branch:** the target uses `crates/heron-gpui` with binary/package `heron-gpui`; the legacy `src-tauri` package keeps `heron-desktop` until cutover.
+- **Resolved:** the desktop binary/package is `crates/heron-gpui` (`heron-gpui`). The legacy `heron-desktop` package was removed with the Tauri shell.
 - **Resolved for the migration branch:** structured workspace data lives in `heron.db` under the application data directory (`HERON_DATA_DIR` in isolation), with SQLite as the hot store and guarded `theory/links.yaml` import/export; YAML comment preservation beyond canonical snapshots remains a compatibility consideration.
 - **Resolved for the migration branch:** the target MCP transport is native Rust `heron-mcp` over stdio, sharing SQLite/application boundaries; the Node wrapper and Tauri pairing relay remain the legacy baseline until their native parity tools are complete.
 - Linux GPU/display packaging requirements and Windows signing/update details for the GPUI build.
