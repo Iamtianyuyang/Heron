@@ -5,6 +5,9 @@ mod tests;
 
 const MIN_TITLE: f32 = 24. * tokens::GRID;
 const TOOL_BUDGET: f32 = 960. - MIN_TITLE;
+/// 自绘窗口条吃掉的顶栏宽度：拖动条 7 格 + 最小化/最大化/关闭 3×44
+/// （宽度以 `crate::app::chrome::drag_strip` / `window_controls` 为准）。
+const CHROME_BUDGET: f32 = 7. * tokens::GRID + 3. * 44.;
 
 impl HeronApp {
     pub(in crate::app::reading_pair::navigator) fn pdf_bar(
@@ -13,11 +16,18 @@ impl HeronApp {
         width: Pixels,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let file_width = (width - px(TOOL_BUDGET)).clamp(px(MIN_TITLE), px(tokens::SIDEBAR_WIDTH));
+        // 窗口 chrome 占的是顶栏预算，不是凭空多出来的宽度：先扣掉再分给文件名。
+        let chrome = if self.custom_title_bar() {
+            px(CHROME_BUDGET)
+        } else {
+            px(0.)
+        };
+        let budget = width - chrome;
+        let file_width = (budget - px(TOOL_BUDGET)).clamp(px(MIN_TITLE), px(tokens::SIDEBAR_WIDTH));
         let title = file::filename(&paper.path).to_owned();
         let tip = format!("{} · {} 字节 · 快速打开", paper.path, paper.bytes);
         let mut bar = self
-            .desk_row(self.pdf_sidebar_visible(width), cx)
+            .desk_row(self.pdf_sidebar_visible(budget), cx)
             .child(self.file_button(title, None, tip, file_width, false, "desk-paper-path", cx));
         if let Some(pdf) = &paper.pdf {
             bar = bar
@@ -28,7 +38,7 @@ impl HeronApp {
             }
         }
         let linked = self.can_pair_source() && paper.pdf.is_some() && self.pdf_excerpt_available();
-        let expanded = self.pdf_context_visible(width);
+        let expanded = self.pdf_context_visible(budget);
         bar.children(self.render_draft_switch(cx))
             .children(self.render_checkpoint_resume(cx))
             .child(
