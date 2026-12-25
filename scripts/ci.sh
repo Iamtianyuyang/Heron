@@ -57,7 +57,10 @@ stage_workspace() {
     "$cand" -c "import sys" >/dev/null 2>&1 && { py="$cand"; break; }
   done
   if [ -z "$py" ]; then
-    echo "跳过：PATH 里没有 python（此阶段非阻塞）"; return 0
+    if command -v uv >/dev/null 2>&1; then
+      uv run --no-project --python 3.12 python "$checker" "$WORKSPACE_ROOT"; return
+    fi
+    printf "\033[33m跳过 workspace 检查：无可用 python 且无 uv（此阶段未验证，非阻塞）\033[0m\n"; return 0
   fi
   "$py" "$checker" "$WORKSPACE_ROOT"
 }
