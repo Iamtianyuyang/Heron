@@ -28,23 +28,35 @@ adapted; the hero, card stack, pricing rhythm, and CTA bands are not copied.
 
 ## Color
 
-Use shared color roles. The table names their legacy CSS equivalents for comparison.
+Use shared color roles. The `Value` column is copied from
+`crates/heron-gpui/src/app/design/tokens.rs`; the `Rust constant` column names the
+constant that has to be used, so this table and the code cannot drift apart. A
+`—` row has no constant yet: use the fallback in its note rather than inventing a
+color.
 
-| Token | Value | Role |
-| --- | --- | --- |
-| `--canvas` | `#FBFBFC` | Window, reading panes, project rail text surface |
-| `--surface` | `#FFFFFF` | Menus, dialogs, notices, review drawer |
-| Navigation `--rail-surface` | `#F6F7FA` | Project tree, navigation masthead and launcher actions |
-| `--line` | `#E6E7EB` | Hairlines, panel borders, dividers |
-| `--ink` | `#14161A` | Primary text and active labels |
-| `--ink-2` | `#5C626C` | Secondary labels, paths, menu titles |
-| `--ink-3` | `#9AA0AA` | Tertiary metadata and counts |
-| `--accent` | `#3157D5` | Primary actions, selection, focus |
-| `--accent-hover` | `#2746B0` | Pressed and hovered primary actions |
-| `--accent-soft` | `#EBEFFB` | Quiet selected chrome and tinted actions |
-| `--accent-line` | `#C7D3F4` | Focus borders, links, active chips |
-| `--danger` | `#A33B33` | Read failures, destructive actions |
-| `--danger-soft` | `#FBF1EF` | Error surfaces |
+| Token | Rust constant | Value | Role |
+| --- | --- | --- | --- |
+| `--canvas` | `BG` | `#F6F7F9` | Window, reading panes, project rail text surface |
+| `--surface` | `PANEL` | `#FFFFFF` | Menus, dialogs, notices, review drawer |
+| Navigation `--rail-surface` | `SIDEBAR` | `#F9FAFB` | Project tree, navigation masthead and launcher actions |
+| `--line` | `BORDER_RGBA` | `#14213D1F` | Hairlines, panel borders, dividers |
+| `--overlay` | `OVERLAY_RGBA` | `#FCFDFEFA` | Menus, search and floating panels fill |
+| `--ink` | `TEXT` | `#181B21` | Primary text and active labels |
+| `--ink-2` | `MUTED` | `#606775` | Secondary labels, paths, menu titles |
+| `--ink-3` | `DISABLED` | `#939BA9` | Tertiary metadata and counts |
+| `--accent` | `ACCENT` | `#245BD7` | Primary actions, selection, focus |
+| `--accent-hover` | — | — | Pressed and hovered primary actions |
+| `--accent-soft` | `ACCENT_SOFT` | `#E8EEFF` | Quiet selected chrome and tinted actions |
+| `--accent-line` | — | — | Focus borders, links, active chips |
+| `--danger` | `DANGER` | `#B42331` | Read failures, destructive actions |
+| `--danger-soft` | — | — | Error surfaces |
+
+Three roles are in this table but not in the code yet, so they must not be
+invented per page: pressed and hovered accents change surface (`ACCENT_SOFT`) or
+background instead of adding a darker accent; focus rings and links use `ACCENT`;
+destructive surfaces keep `PANEL` with a `DANGER` border until a `DANGER_SOFT`
+constant lands. `--ink-3` reuses `DISABLED`, the only tertiary gray in code — the
+constant is named for the disabled state and serves both.
 
 Navigation follows the `light rail roles`（`../frontend/src/styles/visual-system.css`）
 and [color and state rules](visual-system.md#color-and-state). Use dark text on
