@@ -168,5 +168,8 @@ fn selected_pair_shows_persistent_controls_until_selection_clears(cx: &mut TestA
         assert!(app.clear_block_selection(cx));
     });
     view.run_until_parked();
+    // S3：未选中的框在悬停时也出把手，所以指针还压在把手上时它是可见的。
+    assert!(grip_visible(view, grip));
+    view.simulate_mouse_move(code.center(), None, Modifiers::none());
     assert!(!grip_visible(view, grip));
 }

@@ -47,6 +47,11 @@ impl Adjustment {
         self.drag().is_some()
     }
 
+    /// 正在被拖的那个框：把手要跟着它画，而不是跟着选中项。
+    pub(super) fn region(&self) -> &str {
+        &self.region
+    }
+
     pub(super) fn saving(&self) -> bool {
         matches!(self.phase, Phase::Saving)
     }

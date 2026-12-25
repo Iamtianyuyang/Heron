@@ -6,6 +6,9 @@ mod placement;
 #[cfg(test)]
 mod tests;
 
+/// 悬停判定的外扩量：把手方块本身 7px，再给指针一点余量。
+const HANDLE_HALO: f32 = 8.;
+
 fn hit(bounds: Bounds<Pixels>) -> Bounds<Pixels> {
     bounds.dilate(px(2.5))
 }
@@ -195,6 +198,8 @@ struct Control {
     bounds: Bounds<Pixels>,
     hitbox: Hitbox,
     color: u32,
+    /// 只是悬停出来的把手，不是选中态：描边用 hover 色，不上选中色。
+    hover: bool,
     pressed: Option<Instant>,
 }
 
@@ -208,6 +213,7 @@ impl Control {
         let grip = self.handle == Handle::Move;
         let mut background = rgb(PANEL);
         let mut ink = rgb(self.color);
+        let mut border = rgb(self.color);
         if let Some(start) = self.pressed {
             let progress = motion::progress(start, now, motion::PRESS).filter(|_| !reduced);
             if progress.is_some() {
@@ -218,10 +224,14 @@ impl Control {
             ink = rgb(PANEL);
         } else if self.hitbox.is_hovered(window) {
             background = rgb(ACCENT_SOFT);
+        } else if self.hover {
+            // 悬停出来的把手：描边用 hover 色，不上选中色、不抢当前选中项。
+            border = rgb(ACCENT);
+            ink = rgb(MUTED);
         }
         window.paint_quad(
             fill(self.bounds, background)
-                .border_color(rgb(self.color))
+                .border_color(border)
                 .border_widths(px(if grip { 1. } else { 1.5 }))
                 .corner_radii(px(if grip { 4. } else { 1.5 })),
         );
@@ -284,16 +294,67 @@ impl HeronApp {
 
     fn selected_frame(&self, layout: PageLayout) -> Option<(&PageArea, &str, u32)> {
         let selected = self.selected_region.as_deref()?;
-        let anchors = &self.reading_pair.as_ref()?.anchors;
-        if anchors.draft.is_some()
-            || anchors.paper_queue.is_some()
-            || self.editing_paper_note()
-            || self.research_copy_open()
-        {
+        if !self.frame_handles_ready() {
             return None;
         }
         self.page_frames()
             .find(|(area, id, _)| *id == selected && layout.area(area).intersects(&layout.visible))
+    }
+
+    /// 把手什么时候可以出现：草稿、待写队列、批注编辑、研究复制这些会吃掉指针的
+    /// 状态里不给把手，否则拖角会跟它们抢手势。
+    fn frame_handles_ready(&self) -> bool {
+        let Some(anchors) = self.reading_pair.as_ref().map(|pair| &pair.anchors) else {
+            return false;
+        };
+        anchors.draft.is_none()
+            && anchors.paper_queue.is_none()
+            && !self.editing_paper_note()
+            && !self.research_copy_open()
+    }
+
+    /// 指针附近能拿到把手的框，最内层优先（S3 规格：悬停优先、选中兜底）。
+    fn hovered_frames(
+        &self,
+        layout: PageLayout,
+        position: Point<Pixels>,
+    ) -> Vec<(&PageArea, &str, u32)> {
+        if !layout.visible.contains(&position) || !self.frame_handles_ready() {
+            return Vec::new();
+        }
+        let mut frames: Vec<_> = self
+            .page_frames()
+            .filter(|(area, _, _)| {
+                let bounds = layout.area(area);
+                bounds.intersects(&layout.visible)
+                    && bounds.dilate(px(HANDLE_HALO)).contains(&position)
+            })
+            .collect();
+        frames.sort_by_key(|(area, _, _)| {
+            u64::from(area.right.saturating_sub(area.left))
+                * u64::from(area.bottom.saturating_sub(area.top))
+        });
+        frames
+    }
+
+    fn handle_at(
+        &self,
+        layout: PageLayout,
+        area: &PageArea,
+        position: Point<Pixels>,
+    ) -> Option<Handle> {
+        let targets = Handle::controls(self, layout.area(area), layout);
+        targets
+            .iter()
+            .filter(|(handle, _)| *handle != Handle::Move)
+            .find(|(_, bounds)| hit(*bounds).contains(&position))
+            .or_else(|| {
+                targets
+                    .iter()
+                    .filter(|(handle, _)| *handle == Handle::Move)
+                    .find(|(_, bounds)| hit(*bounds).contains(&position))
+            })
+            .map(|(handle, _)| *handle)
     }
 
     pub(in crate::app::reading_pair::anchors) fn hits_adjustment(
@@ -311,24 +372,45 @@ impl HeronApp {
             .is_some_and(|layout| self.hits_adjustment(layout, position))
     }
 
+    /// 悬停优先、选中兜底：未选中的框在指针靠近时也有把手，最内层赢。
     pub(super) fn frame_handle_at(
         &self,
         layout: PageLayout,
         position: Point<Pixels>,
     ) -> Option<(Handle, PageArea, String)> {
+        let hovered = self.hovered_frames(layout, position);
+        for (area, region, _) in hovered {
+            if let Some(handle) = self.handle_at(layout, area, position) {
+                return Some((handle, area.clone(), region.to_owned()));
+            }
+        }
         let (area, region, _) = self.selected_frame(layout)?;
-        let targets = Handle::controls(self, layout.area(area), layout);
-        targets
-            .iter()
-            .filter(|(handle, _)| *handle != Handle::Move)
-            .find(|(_, bounds)| hit(*bounds).contains(&position))
-            .or_else(|| {
-                targets
-                    .iter()
-                    .filter(|(handle, _)| *handle == Handle::Move)
-                    .find(|(_, bounds)| hit(*bounds).contains(&position))
-            })
-            .map(|(handle, _)| (*handle, area.clone(), region.to_string()))
+        self.handle_at(layout, area, position)
+            .map(|handle| (handle, area.clone(), region.to_string()))
+    }
+
+    /// 画哪一副把手：正在拖的框 > 指针悬停的框 > 选中的框。
+    fn controls_frame(
+        &self,
+        layout: PageLayout,
+        window: &mut Window,
+    ) -> Option<(&PageArea, &str, u32)> {
+        if let Some(region) = self
+            .reading_pair
+            .as_ref()
+            .and_then(|pair| pair.anchors.adjustment.as_ref())
+            .map(|adjustment| adjustment.region())
+        {
+            if let Some(frame) = self.page_frames().find(|(_, id, _)| *id == region) {
+                return Some(frame);
+            }
+        }
+        let hovered = self
+            .hovered_frames(layout, window.mouse_position())
+            .into_iter()
+            .next();
+        let selected = self.selected_frame(layout);
+        hovered.or(selected)
     }
 
     pub(in crate::app::reading_pair::anchors) fn frame_controls(
@@ -336,7 +418,8 @@ impl HeronApp {
         layout: PageLayout,
         window: &mut Window,
     ) -> Option<FrameControls> {
-        let (area, _, color) = self.selected_frame(layout)?;
+        let (area, region, color) = self.controls_frame(layout, window)?;
+        let is_selected = self.selected_region.as_deref() == Some(region);
         let anchors = &self.reading_pair.as_ref()?.anchors;
         let edit = anchors.adjustment.as_ref();
         let interrupted = edit.is_some_and(|edit| edit.epoch != anchors.motion.epoch);
@@ -359,6 +442,7 @@ impl HeronApp {
                     bounds,
                     hitbox,
                     color,
+                    hover: !is_selected,
                     pressed: pressed
                         .filter(|(selected, _)| *selected == handle)
                         .map(|(_, start)| start),

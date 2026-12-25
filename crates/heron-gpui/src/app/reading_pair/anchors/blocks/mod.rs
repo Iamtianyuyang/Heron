@@ -25,6 +25,9 @@ mod source_hit;
 #[cfg(test)]
 mod tests;
 
+/// 含注释 / 含证据的线不许就地断开：拒绝，不走确认框。
+pub(super) const WIRE_CONTENT_REFUSAL: &str = "含注释 · 先清除再断开";
+
 pub(super) use frame_links::FrameEnd;
 pub(super) use overlay::Overlay;
 pub(super) use paths::WirePaths;

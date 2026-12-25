@@ -299,6 +299,20 @@ impl HeronApp {
         if !selected_block_delete_input_allowed(Some(key), state) {
             return false;
         }
+        // 选中的是连线时先断线：线留着框、框留着线，两个动词不许混。
+        // 只有「在画布上选中了这条线」才走断线：源码里选中的行、选中的代码块
+        // 都还是走各自的删除路径，删键不许改语义。
+        let handled = if selected_id.is_none() && source_link_id.is_none() {
+            self.delete_selected_wire(cx)
+        } else {
+            None
+        };
+        if let Some(handled) = handled {
+            if handled {
+                cx.stop_propagation();
+            }
+            return handled;
+        }
         let Some(id) = selected_id else {
             if let Some(message) = refusal {
                 if apply_selected_block_delete_warning(&mut self.status, message) {

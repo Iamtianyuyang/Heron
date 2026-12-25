@@ -27,6 +27,25 @@ pub(super) struct PreviewAccess {
     access: RedirectAccess,
 }
 
+/// 两条线的代码端是不是同一处：两边都有列号才比列号，否则退到
+/// path + start..end + 选中文本（S3 规格 B）。
+pub(super) fn same_code_anchor(left: &CodeAnchor, right: &CodeAnchor) -> bool {
+    if left.path != right.path || left.start != right.start || left.end != right.end {
+        return false;
+    }
+    match (
+        left.start_column,
+        left.end_column,
+        right.start_column,
+        right.end_column,
+    ) {
+        (Some(left_start), Some(left_end), Some(right_start), Some(right_end)) => {
+            left_start == right_start && left_end == right_end
+        }
+        _ => left.snippet.trim() == right.snippet.trim(),
+    }
+}
+
 fn columns(code: &CodeAnchor) -> Option<String> {
     let (first, end) = (code.start_column?, code.end_column?);
     (code.start == code.end && end > first).then(|| {
@@ -183,6 +202,36 @@ impl HeronApp {
         self.page_links()
             .find(|(_, link, _)| self.selected_link.as_deref() == Some(link.id.as_str()))
             .is_some_and(|(_, link, _)| self.wire_has_content(link))
+    }
+
+    /// 端点 id → 代码锚点：代码块看块本身，跨区连线看它自己记录的锚点。
+    pub(super) fn endpoint_code_anchor(&self, id: &str) -> Option<&CodeAnchor> {
+        let file = &self.session.as_ref()?.registry().file;
+        file.code_blocks
+            .iter()
+            .find(|block| block.id == id)
+            .map(|block| &block.code)
+            .or_else(|| {
+                file.links
+                    .iter()
+                    .find(|link| link.id == id)
+                    .map(|link| &link.code)
+            })
+    }
+
+    /// 连线的创建时间：连线和框间关联两本账都要查。
+    pub(super) fn wire_created_at(&self, id: &str) -> Option<&str> {
+        let file = &self.session.as_ref()?.registry().file;
+        file.links
+            .iter()
+            .find(|link| link.id == id)
+            .map(|link| link.created_at.as_str())
+            .or_else(|| {
+                file.frame_links
+                    .iter()
+                    .find(|link| link.id == id)
+                    .map(|link| link.created_at.as_str())
+            })
     }
 
     fn wire_has_content(&self, link: &Link) -> bool {

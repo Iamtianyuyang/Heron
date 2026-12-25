@@ -805,3 +805,71 @@ fn linked_source_delete_warns_without_side_effects_until_disconnected(cx: &mut T
     });
     assert_eq!(fs::read(&source).unwrap(), source_before);
 }
+
+#[gpui::test]
+fn selected_wire_delete_key_disconnects_only_the_wire(cx: &mut TestAppContext) {
+    let (_fixture, app, view) = open(cx);
+    drag_box(view);
+    click(view, "desk-connect");
+    wait_saved(view, &app);
+    let (id, before, regions_before, blocks_before) = app.read_with(&*view, |app, _| {
+        let (_, link, _) = app.page_links().next().unwrap();
+        let file = &app.session.as_ref().unwrap().registry().file;
+        (
+            link.id.clone(),
+            revision(app),
+            file.regions.len(),
+            file.code_blocks.len(),
+        )
+    });
+    let position = painted_point(&app, view, &id);
+    app.update_in(view, |app, _, cx| {
+        assert!(app.clear_block_selection(cx));
+    });
+    view.run_until_parked();
+    view.simulate_mouse_down(position, MouseButton::Left, Modifiers::none());
+    view.simulate_mouse_up(position, MouseButton::Left, Modifiers::none());
+    view.run_until_parked();
+    app.read_with(&*view, |app, _| {
+        assert_eq!(
+            app.selected_link.as_deref(),
+            Some(id.as_str()),
+            "点线没有选中它：{}",
+            app.status.message
+        );
+        assert_eq!(revision(app), before);
+    });
+
+    view.simulate_keystrokes("delete");
+    view.run_until_parked();
+    let after_delete = app.read_with(&*view, |app, _| {
+        assert_eq!(app.page_links().count(), 0, "{}", app.status.message);
+        assert_eq!(
+            app.session.as_ref().unwrap().registry().file.regions.len(),
+            regions_before,
+            "Delete 连线不许带走框"
+        );
+        // 断线会把源码那端留成独立代码块，所以这里只要求不减少。
+        assert!(
+            app.session
+                .as_ref()
+                .unwrap()
+                .registry()
+                .file
+                .code_blocks
+                .len()
+                >= blocks_before,
+            "Delete 连线把代码块带走了"
+        );
+        revision(app)
+    });
+    assert!(after_delete > before, "断线没有进历史时间线");
+
+    click(view, "btn-undo");
+    pump_visual_until(view, &app, |app| app.page_links().count() == 1);
+    app.read_with(&*view, |app, _| {
+        assert_eq!(app.page_links().next().unwrap().1.id, id);
+    });
+    click(view, "btn-redo");
+    pump_visual_until(view, &app, |app| app.page_links().count() == 0);
+}

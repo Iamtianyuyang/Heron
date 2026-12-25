@@ -1,3 +1,4 @@
+use super::super::overlay::Wire;
 use super::*;
 
 pub(super) struct Source {
@@ -32,9 +33,8 @@ impl Source {
 pub(super) enum DropAction<'a> {
     Connect,
     Disconnect(&'a str),
-    Confirm(&'a str),
-    Blocked,
-    Ambiguous,
+    /// 拒绝：给理由、不动那条线、不弹确认框。
+    Blocked(&'static str),
 }
 
 impl DropAction<'_> {
@@ -42,9 +42,7 @@ impl DropAction<'_> {
         match self {
             Self::Connect => "松开连接 · Esc 取消",
             Self::Disconnect(_) => "松开断开 · 保留两端的块 · Esc 取消",
-            Self::Confirm(_) => "松开后确认 · 保留到原文并断开 · Esc 取消",
-            Self::Blocked => "此关联受保护，无法断开",
-            Self::Ambiguous => "此处有多条关联，请单独选择连线",
+            Self::Blocked(reason) => reason,
         }
     }
 
@@ -52,13 +50,15 @@ impl DropAction<'_> {
         match self {
             Self::Connect => "松开连接",
             Self::Disconnect(_) => "松开断开",
-            Self::Confirm(_) => "松开后确认",
-            Self::Blocked | Self::Ambiguous => self.hint(),
+            Self::Blocked(_) => "无法断开",
         }
     }
 
     pub(super) fn refusal(&self) -> Option<&'static str> {
-        matches!(self, Self::Blocked | Self::Ambiguous).then(|| self.hint())
+        match self {
+            Self::Blocked(reason) => Some(reason),
+            _ => None,
+        }
     }
 }
 
@@ -80,38 +80,74 @@ impl Overlay {
             .then_some("松开移动连线点 · Esc 取消")
     }
 
+    /// 落点与既有连线是不是同一条：按端点身份比，不按端口索引比。
+    ///
+    /// 同区（框↔框）用排序后的 region id 对；跨区用「框 + 归一化代码锚点」，
+    /// 落点是同一个块的另一个端口也算同一条线。
+    fn matches_target(&self, app: &HeronApp, wire: &Wire, paper: usize, code: usize) -> bool {
+        let wire_paper = &self.ports[wire.paper].endpoint;
+        let wire_code = &self.ports[wire.code].endpoint;
+        let target_paper = &self.ports[paper].endpoint;
+        let target_code = &self.ports[code].endpoint;
+        if self.is_frame_link(wire) && target_paper.paper && target_code.paper {
+            let mut existing = [wire_paper.id.as_str(), wire_code.id.as_str()];
+            existing.sort_unstable();
+            let mut wanted = [target_paper.id.as_str(), target_code.id.as_str()];
+            wanted.sort_unstable();
+            return existing == wanted;
+        }
+        if wire_paper.id != target_paper.id || wire_paper.paper != target_paper.paper {
+            return false;
+        }
+        if wire_code.id == target_code.id {
+            return true;
+        }
+        let (Some(existing), Some(wanted)) = (
+            app.endpoint_code_anchor(&wire_code.id),
+            app.endpoint_code_anchor(&target_code.id),
+        ) else {
+            return false;
+        };
+        commands::same_code_anchor(existing, wanted)
+    }
+
     pub(super) fn port_action(
         &self,
         app: &HeronApp,
         (paper, code): (usize, usize),
     ) -> DropAction<'_> {
-        let mut matches = self.wires.iter().filter(|wire| {
-            let pair = (wire.paper, wire.code);
-            if self.ports[wire.paper].endpoint.paper && self.ports[wire.code].endpoint.paper {
-                pair == (paper, code) || pair == (code, paper)
-            } else {
-                pair == (paper, code)
+        let mut matches: Vec<&Wire> = self
+            .wires
+            .iter()
+            .filter(|wire| self.matches_target(app, wire, paper, code))
+            .collect();
+        // 同一对端点存了多条时不给选择框：断最旧的那条（S3 规格 C）。
+        // 有创建时间就比时间；没有打戳的按文件里的写入顺序（稳定排序保留原序）。
+        matches.sort_by(|left, right| {
+            match (
+                app.wire_created_at(&left.id),
+                app.wire_created_at(&right.id),
+            ) {
+                (Some(left), Some(right)) if !left.is_empty() && !right.is_empty() => {
+                    left.cmp(right)
+                }
+                _ => std::cmp::Ordering::Equal,
             }
         });
-        match (matches.next(), matches.next()) {
-            (Some(wire), None) => {
-                if self.is_frame_link(wire) {
-                    return DropAction::Disconnect(&wire.id);
-                }
-                let access = match app.wire_drag().map(|drag| &drag.origin) {
-                    Some(Origin::Port(source)) => {
-                        app.preview_port_access(&wire.id, &source.preview)
-                    }
-                    _ => app.wire_access(&wire.id),
-                };
-                match access {
-                    commands::RedirectAccess::Editable => DropAction::Disconnect(&wire.id),
-                    commands::RedirectAccess::SelectOnly => DropAction::Confirm(&wire.id),
-                    commands::RedirectAccess::Blocked => DropAction::Blocked,
-                }
-            }
-            (None, _) => DropAction::Connect,
-            _ => DropAction::Ambiguous,
+        let Some(&wire) = matches.first() else {
+            return DropAction::Connect;
+        };
+        if self.is_frame_link(wire) {
+            return DropAction::Disconnect(&wire.id);
+        }
+        let access = match app.wire_drag().map(|drag| &drag.origin) {
+            Some(Origin::Port(source)) => app.preview_port_access(&wire.id, &source.preview),
+            _ => app.wire_access(&wire.id),
+        };
+        match access {
+            commands::RedirectAccess::Editable => DropAction::Disconnect(&wire.id),
+            commands::RedirectAccess::SelectOnly => DropAction::Blocked(WIRE_CONTENT_REFUSAL),
+            commands::RedirectAccess::Blocked => DropAction::Blocked("此关联受保护，无法断开"),
         }
     }
 
@@ -196,7 +232,7 @@ impl Overlay {
                     cx,
                 );
             }
-            DropAction::Disconnect(id) | DropAction::Confirm(id) => {
+            DropAction::Disconnect(id) => {
                 let frame_link = self
                     .wires
                     .iter()
@@ -214,7 +250,7 @@ impl Overlay {
                 }
                 app.choose_wire_command(false, window, cx);
             }
-            action @ (DropAction::Ambiguous | DropAction::Blocked) => {
+            action @ DropAction::Blocked(_) => {
                 app.status = Status {
                     tone: Tone::Warn,
                     message: action.hint().into(),

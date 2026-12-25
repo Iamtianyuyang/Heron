@@ -24,6 +24,40 @@ impl HeronApp {
         cx.notify();
     }
 
+    /// 选中连线后按 Delete：只断线，不碰两端挂着的框或代码块。
+    ///
+    /// 返回 Some(true) 表示这次按键已经被连线吃掉；None 表示没有选中的连线，
+    /// 交回给原有的代码块删除路径。
+    pub(in crate::app) fn delete_selected_wire(&mut self, cx: &mut Context<Self>) -> Option<bool> {
+        if let Some(id) = self.selected_frame_link.clone() {
+            self.remove_frame_link_action(&id, cx);
+            return Some(true);
+        }
+        let id = self.selected_link.clone()?;
+        Some(match self.wire_access(&id) {
+            commands::RedirectAccess::Editable => {
+                self.start_block_change(commit::Action::Disconnect(&id, false), cx);
+                true
+            }
+            commands::RedirectAccess::SelectOnly => {
+                self.status = Status {
+                    tone: Tone::Warn,
+                    message: WIRE_CONTENT_REFUSAL.into(),
+                };
+                cx.notify();
+                true
+            }
+            commands::RedirectAccess::Blocked => {
+                self.status = Status {
+                    tone: Tone::Warn,
+                    message: "此关联已变化 · 无法断开".into(),
+                };
+                cx.notify();
+                true
+            }
+        })
+    }
+
     pub(in crate::app) fn selected_code_block_delete_ready(&self) -> bool {
         self.selected_code_id()
             .is_some_and(|id| self.selected_code_block_delete_refusal(id).is_none())

@@ -347,29 +347,32 @@ fn transfer_note(cx: &mut TestAppContext, second_source: bool) {
             paper_frame(app),
         )
     });
+    // 再连一次含注释的线：拒绝，不弹确认框、不动那条线（S3 规格二.A）。
+    let refusal = "含注释 · 先清除再断开";
     view.simulate_mouse_down(gutter, MouseButton::Left, Modifiers::none());
     view.simulate_mouse_move(paper.center(), MouseButton::Left, Modifiers::none());
     view.run_until_parked();
     app.read_with(&*view, |app, _| {
-        let hint = app.wire_drag().unwrap().hint();
-        assert!(hint.contains("松开后确认"), "{hint}");
-        assert!(hint.contains("保留到原文"), "{hint}");
-        assert!(!hint.contains("松开断开"));
+        assert_eq!(app.wire_drag().unwrap().hint(), refusal);
         assert_eq!(revision(app), initial);
     });
     view.simulate_mouse_up(paper.center(), MouseButton::Left, Modifiers::none());
     view.run_until_parked();
     app.read_with(&*view, |app, _| {
         assert!(app.wire_drag().is_none());
+        assert_eq!(app.status.message, refusal);
         assert_eq!(revision(app), initial);
         assert_eq!(app.page_links().next().unwrap().1.note, "留在原文旁边");
         let blocks = &app.reading_pair.as_ref().unwrap().anchors.blocks;
+        assert!(blocks.operation.is_none());
+    });
+    assert!(view.debug_bounds("desk-wire-transfer").is_none());
+    // 明确选择「保留到原文并断开」仍然走确认，这条动词没有被砍。
+    click(view, "pair-inspector-disconnect");
+    app.read_with(&*view, |app, _| {
+        let blocks = &app.reading_pair.as_ref().unwrap().anchors.blocks;
         assert!(matches!(&blocks.operation, Some(Operation::Transfer(wire)) if wire == &id));
     });
-    assert!(view.debug_bounds("desk-wire-transfer").is_some());
-    click(view, "desk-wire-cancel");
-    app.read_with(&*view, |app, _| assert_eq!(revision(app), initial));
-    click(view, "pair-inspector-disconnect");
     click(view, "desk-wire-transfer");
     wait_saved(view, &app);
     app.read_with(&*view, |app, _| {
