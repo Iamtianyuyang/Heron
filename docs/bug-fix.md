@@ -73,4 +73,4 @@ For a run, plugin, agent, or network bug, also use the real entry point and insp
 ## Current constraints
 
 - The default branch has no required PR review gate. Check its effective branch rules instead of assuming that CI blocks merges. Do not merge a change that widens write, process, or network permissions without negative tests for the boundary it changes. Review new workflows, build scripts, and dependency sources before running candidate code; use disposable state without credentials.
-- CI runs backend, frontend, and example checks; it does not build an installer or run the real-window scenarios in [tests/e2e](../tests/e2e/README.md). The default desktop smoke command runs only the Agent smoke scenario; run the scenario for the changed behavior explicitly.
+- CI runs backend, frontend, and example checks; it does not build an installer or run the real-window scenarios in `tests/e2e`（`../tests/e2e/README.md`）. The default desktop smoke command runs only the Agent smoke scenario; run the scenario for the changed behavior explicitly.

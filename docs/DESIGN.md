@@ -46,7 +46,7 @@ Use shared color roles. The table names their legacy CSS equivalents for compari
 | `--danger` | `#A33B33` | Read failures, destructive actions |
 | `--danger-soft` | `#FBF1EF` | Error surfaces |
 
-Navigation follows the [light rail roles](../frontend/src/styles/visual-system.css)
+Navigation follows the `light rail roles`（`../frontend/src/styles/visual-system.css`）
 and [color and state rules](visual-system.md#color-and-state). Use dark text on
 a cool light surface. Highlight the active row and show the open document and
 source with checkmarks. The dark sidebar from the earlier palette study is retired.

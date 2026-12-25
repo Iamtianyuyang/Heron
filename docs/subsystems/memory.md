@@ -208,4 +208,4 @@ that does not create a Pi session.
   [DOCS.md](https://github.com/Gentleman-Programming/engram/blob/main/DOCS.md).
 - [Pi package](https://github.com/Gentleman-Programming/engram/tree/main/plugin/pi)
   and [agent setup](https://github.com/Gentleman-Programming/engram/blob/main/docs/AGENT-SETUP.md).
-- [Agent](agent.md) for the Pi session and RPC work.
+- `Agent`（`agent.md`） for the Pi session and RPC work.

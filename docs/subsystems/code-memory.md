@@ -1,5 +1,7 @@
 # Code memory
 
+> 注：本文中部分路径指向 2026-12-25 已删除的 legacy 目录（frontend/、src-tauri/、tests/、tmp/），仅作历史记录，已改为路径文本。
+
 > **Migration status (2026-12-17):** The native Rust service now lives in [`crates/heron-app/src/code_memory.rs`](../../crates/heron-app/src/code_memory.rs) and exports `prepare`, `refresh`, `outline`, `locate`, and `stop`. `heron-gpui` starts it in the background after project load and stops it on reset/close. The native shell uses `CodeMemory::outline` for the 文件/代码结构 sidebar and current-file `Ctrl+T` symbol search, and `CodeMemory::locate` for the algorithm-detail candidate list, with local fallback and stale-response rejection. AI alignment hint injection is not yet wired into GPUI; the Tauri/Vue paths below document the legacy baseline where they still differ.
 
 ## Responsibilities
@@ -28,9 +30,9 @@ Heron does not parse, store or modify project source for this integration. The e
 - MCP discovery, lifecycle, index reuse/refresh, outline mapping and location ranking: [`crates/heron-app/src/code_memory.rs`](../../crates/heron-app/src/code_memory.rs).
 - Desktop adapters and DTOs: the Rust service in `heron-app`, called by the GPUI shell. The Tauri command module, `lib.rs` registration, generated `bindings.ts` and `tauriBridge.ts` that used to front it were removed with the legacy desktop.
 - Lifecycle ownership: the `heron-app` session stops `code_memory` on `open_project` (project switch) and `release_project` (close/exit); the legacy `AppState` field that held it is gone.
-- Legacy shared outline state, local fallback and provider labels: [`useCodeOutline.ts`](../../frontend/src/composables/useCodeOutline.ts), [`codeSymbols.ts`](../../frontend/src/lib/codeSymbols.ts).
-- Legacy code structure and symbol search UI: [`CodeOutline.vue`](../../frontend/src/features/explorer/CodeOutline.vue) and [`GlobalSearch.vue`](../../frontend/src/components/GlobalSearch.vue).
-- Legacy candidate normalization/merging: [`candidates.ts`](../../frontend/src/features/algorithms/candidates.ts); AI alignment prompt hints: [`agentDrafts.ts`](../../frontend/src/lib/agentDrafts.ts); callers: [`TheoryPanel.vue`](../../frontend/src/panels/TheoryPanel.vue); project-open warm-up and save refresh: [`ReadingDesk.vue`](../../frontend/src/components/ReadingDesk.vue).
+- Legacy shared outline state, local fallback and provider labels: `useCodeOutline.ts`（`../../frontend/src/composables/useCodeOutline.ts`）, `codeSymbols.ts`（`../../frontend/src/lib/codeSymbols.ts`）.
+- Legacy code structure and symbol search UI: `CodeOutline.vue`（`../../frontend/src/features/explorer/CodeOutline.vue`） and `GlobalSearch.vue`（`../../frontend/src/components/GlobalSearch.vue`）.
+- Legacy candidate normalization/merging: `candidates.ts`（`../../frontend/src/features/algorithms/candidates.ts`）; AI alignment prompt hints: `agentDrafts.ts`（`../../frontend/src/lib/agentDrafts.ts`）; callers: `TheoryPanel.vue`（`../../frontend/src/panels/TheoryPanel.vue`）; project-open warm-up and save refresh: `ReadingDesk.vue`（`../../frontend/src/components/ReadingDesk.vue`）.
 
 ## Native GPUI path
 
@@ -71,11 +73,11 @@ Heron does not parse, store or modify project source for this integration. The e
 - Real-window GPUI evidence: `run-gpui-desktop.mjs` opens `code/ddpm.py` through `Ctrl+P`, runs `Ctrl+T` for `cosine_schedule`, and verifies navigation to `code/ddpm.py:52` with SQLite reading-state persistence; `run-gpui-algorithms.mjs` verifies the source outline requests (`check_index_coverage` and `get_file_outline` for `code/ddpm.py`) against the injected stdio MCP fixture. Both reports require fresh source/binary fingerprints.
 - `cargo test -p heron-desktop code_memory` covers binary discovery paths, line-range/label parsing, nesting and same-line sibling depth/parent rules, code-root filtering, test/documentation filtering, result deduplication, literal term extraction, manifest `code_roots`, Windows verbatim paths, MCP stdio initialization and tool calls against a local fake server, asynchronous index polling, stale/new/excluded/missing path handling, existing-index reuse, refresh, tool-error recovery, process stop/restart and cleanup, and missing-binary fallback. The fake server is a temporary Node script; the test reports a documented skip only when Node is unavailable.
 - Legacy frontend tests: `codeSymbols.spec.ts` (remote outline conversion and language labels), `candidates.spec.ts` (external candidate normalization/merge), `agentDrafts.spec.ts` (sanitized location hints), `CodeOutline.memory.spec.ts` (external outline render, fallback, late-response race, unsaved draft local fallback), and `GlobalSearch.symbols.spec.ts` (Ctrl+T C/C++ symbol search).
-- The legacy Windows scenario [`tests/e2e/code-memory.mjs`](../../tests/e2e/code-memory.mjs) opens a disposable project in the real desktop window. On 2026-12-15 it was run against the isolated FlashAttention project copy with `codebase-memory-mcp` 0.12.1: the Python `mha.py` outline listed 28 declarations from `结构来自 codebase-memory-mcp`, the C++ header `flash_fwd_kernel.h` listed six including `compute_attn_1rowblock`, `Ctrl+T` located `FlashSelfAttention.forward` and `compute_attn_1rowblock`, 找实现 returned `codebase-memory-mcp` candidates with `mha.py` and C++ paths, a disk edit to `mha.py` refreshed the outline with the new function, and a normal window close left no Heron or `codebase-memory-mcp` process running. A fallback run with an invalid `HERON_CODE_MEMORY_BIN` showed `本地解析 · codebase-memory-mcp 暂不可用` with local Python rows and the C/C++/CUDA explanation; both runs had zero browser console errors.
+- The legacy Windows scenario `tests/e2e/code-memory.mjs`（`../../tests/e2e/code-memory.mjs`） opens a disposable project in the real desktop window. On 2026-12-15 it was run against the isolated FlashAttention project copy with `codebase-memory-mcp` 0.12.1: the Python `mha.py` outline listed 28 declarations from `结构来自 codebase-memory-mcp`, the C++ header `flash_fwd_kernel.h` listed six including `compute_attn_1rowblock`, `Ctrl+T` located `FlashSelfAttention.forward` and `compute_attn_1rowblock`, 找实现 returned `codebase-memory-mcp` candidates with `mha.py` and C++ paths, a disk edit to `mha.py` refreshed the outline with the new function, and a normal window close left no Heron or `codebase-memory-mcp` process running. A fallback run with an invalid `HERON_CODE_MEMORY_BIN` showed `本地解析 · codebase-memory-mcp 暂不可用` with local Python rows and the C/C++/CUDA explanation; both runs had zero browser console errors.
 
 ## Related
 
 - [Indexing](indexing.md)
 - [Theory and code binding](theory-code.md)
-- [Agent](agent.md)
+- `Agent`（`agent.md`）
 - [Workspace project](project.md)

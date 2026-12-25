@@ -15,7 +15,7 @@ Turn plugin source into symbols that the desktop shell can browse, and resolve t
 
 - Walk bounds, bounded reads, and file discovery: [`walk`](../../crates/heron-index/src/walk.rs). Percent-encoded relative paths, shared with the project tree/search and the content hash: [`paths`](../../crates/heron-domain/src/paths.rs).
 - Python symbols and link resolution: [`index_plugin`](../../crates/heron-index/src/symbols.rs).
-- GitHub-compatible heading slugs and the shared inline-heading text (see [Reference and slug contract](#reference-and-slug-contract)): [`heading_slugs`/`heading_text`](../../crates/heron-index/src/slug.rs) and [`headingSlugs`/`headingText`](../../frontend/src/lib/headingSlugs.ts); the document renderer derives its heading IDs through the same `headingText`.
+- GitHub-compatible heading slugs and the shared inline-heading text (see [Reference and slug contract](#reference-and-slug-contract)): [`heading_slugs`/`heading_text`](../../crates/heron-index/src/slug.rs) and `headingSlugs`/`headingText`（`../../frontend/src/lib/headingSlugs.ts`）; the document renderer derives its heading IDs through the same `headingText`.
 - C-family functions: [`index_c_family`](../../crates/heron-index/src/c_family.rs).
 - Command-facing stable IDs and caching: the Rust plugin service in `crates/heron-app`; the Tauri command module `commands/plugins.rs` was removed.
 
@@ -49,7 +49,7 @@ The inspector accepts at most 1 MiB of text, three levels of calls and 32 helper
 
 ## Reference and slug contract
 
-The plugin indexer (`heron-index`) and the desktop algorithm view (`frontend/src/features/algorithms`) implement one contract. Both test suites read the same cases in [`reference-contract.json`](../../frontend/src/features/algorithms/__tests__/fixtures/reference-contract.json), so a rule changed on one side fails the other.
+The plugin indexer (`heron-index`) and the desktop algorithm view (`frontend/src/features/algorithms`) implement one contract. Both test suites read the same cases in [`reference-contract.json`](../../fixtures/reference-contract.json), so a rule changed on one side fails the other.
 
 - **Syntax.** A docstring reference is a project-relative path with `/` separators only. `.` segments are normalized and empty segments are ignored; absolute paths, `..`, and any backslash are rejected. A backslash is never converted to `/`: the indexer reports the link as unlinked ("must be safe and relative") and the algorithm view reports `unsafe` ("路径不安全"). This matches the domain's registry shape, which requires a literal `theory/` or `papers/` prefix with `/`.
 - **Theory reference.** A path plus an optional `#anchor`. A Markdown file is read as UTF-8 with the 2 MiB cap, and the anchor must match one heading slug or the literal anchor. A `.pdf` path (case-insensitive) is a valid theory document resolved by existence only: it must be a regular file inside the root, it is never decoded as text, and an anchor written on it is not checked. The algorithm view answers the existence check from the project tree and does not call `read_project_file` for a PDF; opening a linked PDF uses the binary reader like any other theory PDF.

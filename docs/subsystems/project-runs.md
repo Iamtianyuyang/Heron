@@ -21,7 +21,7 @@ Turn an experiment declared inside a project into a reproducible run: read `expe
 - Project transition, active-run state, run markers: the `heron-app` session; the legacy `AppState` in the removed Tauri `state.rs` is gone.
 - SQLite columns, indexes, and project-run queries: [`crates/heron-store/src/db.rs`](../../crates/heron-store/src/db.rs).
 - Process execution and verification: [`crates/heron-exec/src/lib.rs`](../../crates/heron-exec/src/lib.rs).
-- Frontend adapter and command names: [`frontend/src/lib/projectRun.ts`](../../frontend/src/lib/projectRun.ts), [`frontend/src/composables/useExperiments.ts`](../../frontend/src/composables/useExperiments.ts).
+- Frontend adapter and command names: `frontend/src/lib/projectRun.ts`（`../../frontend/src/lib/projectRun.ts`）, `frontend/src/composables/useExperiments.ts`（`../../frontend/src/composables/useExperiments.ts`）.
 - Example manifest and Runner: [`examples/ddpm-2d/experiments/experiment.yaml`](../../examples/ddpm-2d/experiments/experiment.yaml), [`examples/ddpm-2d/experiments/runner.py`](../../examples/ddpm-2d/experiments/runner.py).
 
 ## Runtime path
@@ -66,7 +66,7 @@ The selected run lists PNG and GIF choices above the metadata. Only a chosen ima
 
 ## Verification
 
-- [`projectRun.contract.spec.ts`](../../frontend/src/lib/__tests__/projectRun.contract.spec.ts) checks missing commands and live events. `npm run typecheck` checks the generated signatures. The desktop [experiment scenario](../../tests/e2e/experiment-runs.mjs) exercises display of omitted and zero progress after switching runs.
+- `projectRun.contract.spec.ts`（`../../frontend/src/lib/__tests__/projectRun.contract.spec.ts`） checks missing commands and live events. `npm run typecheck` checks the generated signatures. The desktop `experiment scenario`（`../../tests/e2e/experiment-runs.mjs`） exercises display of omitted and zero progress after switching runs.
 
 - `cargo test -p heron-domain -p heron-store` covers manifest parsing, path rejection, identity, migration, and project-run queries.
 - `cargo test -p heron-exec` covers fake runners, result/artifact validation, cancellation, timeout, descendant cleanup, the incremental event tail, the Linux scope lifecycle, and persisted-scope recovery.

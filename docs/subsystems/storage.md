@@ -52,7 +52,7 @@ The [session preference queue](../../crates/heron-app/src/session/preferences.rs
 
 ## Reading preferences
 
-[`workspace_reading_preferences`](../../crates/heron-store/src/workspace.rs) stores one optional row per project in the local profile. Schema 6 introduced `stroke_mode` with the [legacy values](../../frontend/src/lib/readingPreferences.ts) `auto`, `focus`, `all` and `hidden`. Schema 7 added `split_ratio` (paper share, 0.1–0.9) and `collapsed_pane` (`paper`, `source` or null). The ratio retains the last expanded layout when a pane collapses. New projects and separate research copies default to automatic density and an even split with both panes visible. Opening a project leaves an absent preference row absent.
+[`workspace_reading_preferences`](../../crates/heron-store/src/workspace.rs) stores one optional row per project in the local profile. Schema 6 introduced `stroke_mode` with the `legacy values`（`../../frontend/src/lib/readingPreferences.ts`） `auto`, `focus`, `all` and `hidden`. Schema 7 added `split_ratio` (paper share, 0.1–0.9) and `collapsed_pane` (`paper`, `source` or null). The ratio retains the last expanded layout when a pane collapses. New projects and separate research copies default to automatic density and an even split with both panes visible. Opening a project leaves an absent preference row absent.
 
 Schema 8 adds nullable integer sizes in logical pixels: `sidebar_width` (204–540) and `regions_height` (96–620). Null selects the default for that dimension. The migration backs up populated v5, v6 and v7 databases before upgrading and preserves existing preferences. A v7 named-column upsert changes only the wire and split fields, leaving the two new columns intact. Opening an older backup read-only does not migrate it.
 

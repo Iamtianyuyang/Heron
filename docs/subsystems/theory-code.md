@@ -1,5 +1,7 @@
 # Theory and code binding
 
+> 注：本文中部分路径指向 2026-12-25 已删除的 legacy 目录（frontend/、src-tauri/、tests/、tmp/），仅作历史记录，已改为路径文本。
+
 The reading desk keeps a per-project follow mode and persistent lock. Locking pauses automatic scrolling in both directions while explicit navigation remains available. Opening a project can restore the last viewport, offer the pinned passage in addition, or try to return directly to the pinned passage on the current document. The project setting is under research history. Automatic return waits for the reader's anchors and uses the same saved-version checks as the explicit action.
 
 The [research desk](../research-desk.md) supports registry schemas 3 and 4, the guarded registry save channel and undo history for attachment, many-to-many pairing and explicit note appends. A library import waits for a matching ready panel only before the first dispatch is claimed. A rejected write is never retried automatically. Revision snapshots, goals, reading preferences, definitions and document metadata have separate owners.
@@ -112,21 +114,21 @@ validation instead of being repaired.
 - Registry schema, validation, canonical YAML: [`links.rs`](../../crates/heron-domain/src/links.rs).
 - Project file load, atomic save, conflict detection: the Rust links service in `crates/heron-app`; the Tauri `links.rs` was removed.
 - Commands and registration: the GPUI shell and `heron-app`; the Tauri command registry was removed.
-- Theory document lists and loading: [`useWorkspace.ts`](../../frontend/src/composables/useWorkspace.ts) (`theory/*.md`, `theory/*.pdf`, `papers/*.pdf`). Theory and experiment reads track their latest requests independently. Content, errors, and loading completion require the same project root and selected path. Switching roots or closing the project clears both channels and discards their pending responses.
-- Markdown link rendering and routing: [`markdown.ts`](../../frontend/src/lib/markdown.ts), [`DocReader.vue`](../../frontend/src/components/DocReader.vue), and [`TheoryPanel.vue`](../../frontend/src/panels/TheoryPanel.vue). The reader forwards external clicks to the theory panel, which opens them through the same `open_external_url` desktop command used for PDF links.
+- Theory document lists and loading: `useWorkspace.ts`（`../../frontend/src/composables/useWorkspace.ts`） (`theory/*.md`, `theory/*.pdf`, `papers/*.pdf`). Theory and experiment reads track their latest requests independently. Content, errors, and loading completion require the same project root and selected path. Switching roots or closing the project clears both channels and discards their pending responses.
+- Markdown link rendering and routing: `markdown.ts`（`../../frontend/src/lib/markdown.ts`）, `DocReader.vue`（`../../frontend/src/components/DocReader.vue`）, and `TheoryPanel.vue`（`../../frontend/src/panels/TheoryPanel.vue`）. The reader forwards external clicks to the theory panel, which opens them through the same `open_external_url` desktop command used for PDF links.
 - PDF reader: the removed Vue `PdfReader.vue`, binary project file read in the Rust project service (`read_project_binary_file`: PDFs up to 64 MiB and png/jpg/webp images up to 20 MiB, base64 over IPC).
-- Region marking shared by both readers: [`theoryMarks.ts`](../../frontend/src/lib/theoryMarks.ts) (resolves quote anchors; wraps `.theory-region-mark` spans for prose and decorates the existing `.katex` root with `.theory-formula-mark` plus the multi-owner `data-region-ids`/`data-region-tones`/visible `data-region-id` contract for formulas; tone comes from `regionTone` in [`regionColors.ts`](../../frontend/src/lib/regionColors.ts)).
-- Split layout, toolbar, first-use hint, and connector overlay: [`UnifiedWorkspace.vue`](../../frontend/src/components/UnifiedWorkspace.vue); pure anchor and curve planning in [`connectorGeometry.ts`](../../frontend/src/lib/connectorGeometry.ts).
-- Code line geometry for connectors: `getLineAnchor` in [`SourceEditor.vue`](../../frontend/src/components/SourceEditor.vue), forwarded by [`SourcePanel.vue`](../../frontend/src/panels/SourcePanel.vue).
-- Regression tests: [`connectorGeometry.spec.ts`](../../frontend/src/lib/__tests__/connectorGeometry.spec.ts), [`UnifiedWorkspace.connectors.spec.ts`](../../frontend/src/components/__tests__/UnifiedWorkspace.connectors.spec.ts), and the real-window [`issue4-connectors.mjs`](../../tests/e2e/issue4-connectors.mjs).
+- Region marking shared by both readers: `theoryMarks.ts`（`../../frontend/src/lib/theoryMarks.ts`） (resolves quote anchors; wraps `.theory-region-mark` spans for prose and decorates the existing `.katex` root with `.theory-formula-mark` plus the multi-owner `data-region-ids`/`data-region-tones`/visible `data-region-id` contract for formulas; tone comes from `regionTone` in `regionColors.ts`（`../../frontend/src/lib/regionColors.ts`）).
+- Split layout, toolbar, first-use hint, and connector overlay: `UnifiedWorkspace.vue`（`../../frontend/src/components/UnifiedWorkspace.vue`）; pure anchor and curve planning in `connectorGeometry.ts`（`../../frontend/src/lib/connectorGeometry.ts`）.
+- Code line geometry for connectors: `getLineAnchor` in `SourceEditor.vue`（`../../frontend/src/components/SourceEditor.vue`）, forwarded by `SourcePanel.vue`（`../../frontend/src/panels/SourcePanel.vue`）.
+- Regression tests: `connectorGeometry.spec.ts`（`../../frontend/src/lib/__tests__/connectorGeometry.spec.ts`）, `UnifiedWorkspace.connectors.spec.ts`（`../../frontend/src/components/__tests__/UnifiedWorkspace.connectors.spec.ts`）, and the real-window `issue4-connectors.mjs`（`../../tests/e2e/issue4-connectors.mjs`）.
 
 ## Links contract example
 
-Follow an existing association through [`TheoryPanel.vue`](../../frontend/src/panels/TheoryPanel.vue). The `定位关联代码` action calls `openRegistryLink`. It resolves a moved snippet against the current source, refuses a stale target and discards a read that finishes after a project switch. Reuse this action for another way of navigating to the same link. Navigation does not write the registry.
+Follow an existing association through `TheoryPanel.vue`（`../../frontend/src/panels/TheoryPanel.vue`）. The `定位关联代码` action calls `openRegistryLink`. It resolves a moved snippet against the current source, refuses a stale target and discards a read that finishes after a project switch. Reuse this action for another way of navigating to the same link. Navigation does not write the registry.
 
-For an edit, trace `linkCandidate` or `adoptProposal` to `persistFile`. The user confirms the candidate. The panel passes the captured project root and the hash of the base view, using `null` for an absent file. A partial read blocks saving. [`tauriBridge.ts`](../../frontend/src/lib/tauriBridge.ts) converts the view to the wire format, including `startColumn` → `start_column`. `save_links` verifies the displayed root against the open project and writes with the backend's canonical root. The file adapter checks the hash and existing records, validates the new file and atomically replaces it. Only a current successful response updates the view and undo history. On conflict, reload before reapplying the change.
+For an edit, trace `linkCandidate` or `adoptProposal` to `persistFile`. The user confirms the candidate. The panel passes the captured project root and the hash of the base view, using `null` for an absent file. A partial read blocks saving. `tauriBridge.ts`（`../../frontend/src/lib/tauriBridge.ts`） converts the view to the wire format, including `startColumn` → `start_column`. `save_links` verifies the displayed root against the open project and writes with the backend's canonical root. The file adapter checks the hash and existing records, validates the new file and atomically replaces it. Only a current successful response updates the view and undo history. On conflict, reload before reapplying the change.
 
-The shared JSON example that used to live in the removed frontend covers an empty registry, a confirmed region with a column range and linked evidence, and a stale write. [`theoryLinks.contract.spec.ts`](../../frontend/src/lib/__tests__/theoryLinks.contract.spec.ts) executes the generated calls with only the window transport replaced. `theory_links_wire_contract` in the Rust application layer reads and writes a temporary project. [`import-links.mjs`](../../tests/e2e/import-links.mjs) checks the registered commands in a real desktop instance. [`TheoryPanel.races.spec.ts`](../../frontend/src/panels/__tests__/TheoryPanel.races.spec.ts) covers late responses and project switches.
+The shared JSON example that used to live in the removed frontend covers an empty registry, a confirmed region with a column range and linked evidence, and a stale write. `theoryLinks.contract.spec.ts`（`../../frontend/src/lib/__tests__/theoryLinks.contract.spec.ts`） executes the generated calls with only the window transport replaced. `theory_links_wire_contract` in the Rust application layer reads and writes a temporary project. `import-links.mjs`（`../../tests/e2e/import-links.mjs`） checks the registered commands in a real desktop instance. `TheoryPanel.races.spec.ts`（`../../frontend/src/panels/__tests__/TheoryPanel.races.spec.ts`） covers late responses and project switches.
 
 ## Baselines
 
@@ -221,7 +223,7 @@ For each layout pass, measure each PDF sheet once for its marked fragments.
 Reuse the page-relative offsets while the sheet size, text node and parent
 stay the same. Markdown must be remeasured as its lines can reflow. A new
 paper geometry updates connectors and note positions without emitting a
-new document load. See [desktop regression scenarios](../../tests/e2e/README.md).
+new document load. See `desktop regression scenarios`（`../../tests/e2e/README.md`）.
 
 ## Cross-pane following
 Both panes follow each other, with the active mode choosing the master:
@@ -311,7 +313,7 @@ aggregated file hint instead of a fake line.
 The divider paints underneath the curves. The rail shares the pane stacking
 context so transparent wire hit paths can sit above the visible SVG without
 masking its strokes. Keep the divider and the wire targets independently
-operable. [The continuity check](../../tests/e2e/block-continuity.mjs)
+operable. `The continuity check`（`../../tests/e2e/block-continuity.mjs`）
 compares WebView pixels with and without the path layer across the split.
 
 A line renders only when both endpoints are inside their scroll viewports.
@@ -351,36 +353,36 @@ Project metadata and the link registry remain read-only in this editor.
 `贴卡片` uses a schema 3 region with a title, summary and quote anchors.
 CardPins tracks visible quote marks and digest-matched page rectangles.
 It places summaries and connection notes in whitespace measured from the
-page raster. A connection note edits its own link. [Block actions](../../frontend/src/components/BlockActions.vue)
+page raster. A connection note edits its own link. `Block actions`（`../../frontend/src/components/BlockActions.vue`）
 pass the current link and the identifiers of its alternatives to TheoryPanel.
 The comparison bar, selected wire and page text also open the editor directly.
-[Moving a margin note](../../frontend/src/composables/useMarginMove.ts)
+`Moving a margin note`（`../../frontend/src/composables/useMarginMove.ts`）
 captures the pointer on the pressed control. A click still edits. The drop
-uses [the placement helper](../../frontend/src/lib/notePlacement.ts)
+uses `the placement helper`（`../../frontend/src/lib/notePlacement.ts`）
 with the same cached page ink, links and occupied rectangles as automatic
 placement. Page fractions and Markdown offsets live in the existing
 project/document layout preference. A region ID and a link note ID have
 separate positions. Only explicit moves or resets change these preferences.
 Keep the preferred position when the note temporarily falls back below a
-narrow page. [The desktop test](../../tests/e2e/block-note-move.mjs)
+narrow page. `The desktop test`（`../../tests/e2e/block-note-move.mjs`）
 checks that moving a note leaves the paper, registry and source unchanged.
 Compute the compact height from a single 18px title, 3px gap, 6px total
 padding and 18px per visible line. A saved position uses the same fit test
 as the live preview, including a two-line fallback at that exact position.
 The restart fixture also checks the page-relative location after reopening.
-[Margin persistence](../../frontend/src/lib/marginPersistence.ts) mirrors
+`Margin persistence`（`../../frontend/src/lib/marginPersistence.ts`） mirrors
 position changes and explicit resets in the local study store. Only read a
 newer revision for the same project and paper. Ignore a late load after
 navigation or another user move. The stored list has no note text.
 
 The [MCP interface](../mcp.md) exposes the saved note text and the original
 PDF anchor. Its reverse lookup and the desktop draft reviewer share
-[column verification](../../frontend/src/lib/linkColumns.ts). A reviewed
+`column verification`（`../../frontend/src/lib/linkColumns.ts`）. A reviewed
 parameter change must preserve its surrounding text. The
-[desktop and stdio test](../../tests/e2e/mcp-block-notes.mjs) reads a saved
+`desktop and stdio test`（`../../tests/e2e/mcp-block-notes.mjs`） reads a saved
 parameter note and then verifies its removal through desktop undo in the same session.
 
-[Note placement](../../frontend/src/composables/useNoteSurface.ts) captures the
+`Note placement`（`../../frontend/src/composables/useNoteSurface.ts`） captures the
 trigger before the toolbar unmounts and keeps the editor within the window.
 The draft retains the original registry hash, locks the destination after a
 change, and uses the same guarded save and undo as other edits. Scans can use rectangles
@@ -398,7 +400,7 @@ Markdown source in the editor. Saving refreshes the preview.
 
 The [session](../../crates/heron-app/src/session/blocks/mod.rs) accepts separate actions for creating blocks and connecting them. `plan_pdf_block` saves the geometry and document digest without requiring a code selection. It uses the [same nesting rules](storage.md#responsibilities) as drawing a box and its first link together. `plan_code_block` preserves a saved whole-line or UTF-16 selection, its snippet, digest and color. Both drag directions produce the same `plan_block_link(region_id, code_id, link_id, file_hash)` call. A code endpoint can be an independent block ID or the ID of a previous link containing the anchor.
 
-As in [the legacy block map](../../frontend/src/lib/blockMap.ts), the source identity comprises the path, start and end lines, both optional columns and selected text hash. A new `implements` link copies that anchor and the paper quote without rewriting either block. A region may have many code endpoints and a code endpoint may serve many regions. The same pair cannot be added twice, even with a different link ID. Removing the last link leaves independently created blocks intact.
+As in `the legacy block map`（`../../frontend/src/lib/blockMap.ts`）, the source identity comprises the path, start and end lines, both optional columns and selected text hash. A new `implements` link copies that anchor and the paper quote without rewriting either block. A region may have many code endpoints and a code endpoint may serve many regions. The same pair cannot be added twice, even with a different link ID. Removing the last link leaves independently created blocks intact.
 
 [Remove code block](../../crates/heron-gpui/src/app/reading_pair/anchors/blocks/removal.rs) calls `ProjectSession::remove_code_block` for one explicit block. The [SQLite writer](../../crates/heron-store/src/workspace.rs) rejects removal if any link in the project shares that exact source identity, including muted and off-page links. Disconnect or unpair those links separately. Overlapping and nested ranges have their own records, so removing an enclosing block neither removes nor reparents them. Only the selected record enters the `remove_code_block` undo group. The source file and its editor history do not change.
 
@@ -424,8 +426,8 @@ The `区域框` toolbar toggle draws frames around the current theory regions an
 their linked code ranges. Visibility and frame padding are local preferences.
 A block uses a light wash with a thin border. Its linked code shares the tone.
 The active connection gains a stronger curve and endpoints. Exact variable
-matches use [matching numbers](../../frontend/src/lib/parameterPairs.ts)
-with underlines. [Badge layout](../../frontend/src/lib/badgeLayout.ts) checks
+matches use `matching numbers`（`../../frontend/src/lib/parameterPairs.ts`）
+with underlines. `Badge layout`（`../../frontend/src/lib/badgeLayout.ts`） checks
 local gaps near each occurrence before using the clear gutter lane. Use the exact occurrence to recover the missing side on activation. Parent block curves stay in place. The reading
 index exposes the active reader's headings, PDF bookmarks and page count.
 Jumping via the index changes the page independently of the selected pair.
@@ -450,19 +452,19 @@ Hover reveals the corners in reading mode. Selecting a block in **框选**
 keeps its grips available. Drag a square to resize or use a mid-edge grip
 to constrain the change to one axis. Round ports connect whole blocks.
 Small glyphs have a transparent center and a draggable underline.
-[BlockGesture](../../frontend/src/components/BlockGesture.vue) draws a live
+`BlockGesture`（`../../frontend/src/components/BlockGesture.vue`） draws a live
 preview on a temporary Konva layer with pointer handling left to the panes.
-The [drawing surface](../../frontend/src/lib/gestureCanvas.ts) grows in
+The `drawing surface`（`../../frontend/src/lib/gestureCanvas.ts`） grows in
 128px increments for a box. Pure translations reuse its bitmap. When a wire
 stays over the same target, reuse the path and still check the final pointer
-position on release. The [route planner](../../frontend/src/lib/dragRoutes.ts)
+position on release. The `route planner`（`../../frontend/src/lib/dragRoutes.ts`）
 indexes related PDF children and shared endpoints once per gesture.
-[Hit testing](../../frontend/src/lib/wireHit.ts) chooses the nearest stroke
+`Hit testing`（`../../frontend/src/lib/wireHit.ts`） chooses the nearest stroke
 in overlapping hit areas, in either reading or connection mode. Use the same
-wire validation for preview and release. See [the movement checks](../../tests/e2e/block-fluidity.mjs)
-and [the close-curve test](../../tests/e2e/wire-proximity.mjs).
+wire validation for preview and release. See `the movement checks`（`../../tests/e2e/block-fluidity.mjs`）
+and `the close-curve test`（`../../tests/e2e/wire-proximity.mjs`）.
 
-[The block editor](../../frontend/src/composables/useBlockEditor.ts) saves
+`The block editor`（`../../frontend/src/composables/useBlockEditor.ts`） saves
 a changed anchor once on release. A single-page PDF quote gains page
 coordinates on first resize or move. Moving a PDF parent updates the child
 anchors and every linked quotation in one replacement. Guided symbol binding
@@ -556,7 +558,7 @@ tab or the document review drawer offers 打开代码, 打开复核, 忽略/恢�
 pending-delete state, and only the subsequent 确认删除 removes the link.
 Shift+F10 and the Menu key open the same menus for a focused row or selection;
 Escape, arrows, viewport clamping, and focus restoration come from the shared
-[ContextMenu](../../frontend/src/components/ContextMenu.vue).
+`ContextMenu`（`../../frontend/src/components/ContextMenu.vue`）.
 
 An AI intent sends the selected quote and the existing code context with a
 task-specific instruction (explain, derive, symbols, pseudocode, or compare);
@@ -569,7 +571,7 @@ confirmation leaves the registry untouched and reports that nothing was saved.
 
 The code editor keeps Monaco's native menu for an empty selection and
 intercepts only a non-empty right-click, Shift+F10, or the ContextMenu key for
-the shared keyboard [ContextMenu](../../frontend/src/components/ContextMenu.vue).
+the shared keyboard `ContextMenu`（`../../frontend/src/components/ContextMenu.vue`）.
 The code selection menu copies code alone or code with its project-relative
 path and line range; locates an intersecting resolved theory link
 (定位对应理论); edits it (编辑关联); or deletes it after confirmation
@@ -581,8 +583,8 @@ offers 解释代码, 还原数学公式, 分析算法流程, 时间与空间复�
 under the same read-only rules, and 发送至 Agent fills the prompt without
 sending it. 添加笔记 opens the intersecting link's editor with its note
 prefilled and is disabled with a named reason when the selection has no link.
-[CodeContextMenu.vue](../../frontend/src/components/CodeContextMenu.vue) sends
-registry changes to [TheoryPanel.vue](../../frontend/src/panels/TheoryPanel.vue)
+`CodeContextMenu.vue`（`../../frontend/src/components/CodeContextMenu.vue`） sends
+registry changes to `TheoryPanel.vue`（`../../frontend/src/panels/TheoryPanel.vue`）
 through the typed `heron:theory-registry-save` request, so code-side changes
 reuse the existing hash/root generation checks, atomic backend save, undo stack,
 and `heron-links-changed` refresh. The menu freezes the project root and the
@@ -610,13 +612,13 @@ snapshot before the asynchronous anchor and abort if it changed before saving. A
 ready theory panel for that project; other panels and panels for another project
 reject it without writing. A missing theory-panel handler also fails without
 writing. New links use the same
-[codeAnchorFromSelection](../../frontend/src/lib/codeAnchors.ts)
+`codeAnchorFromSelection`（`../../frontend/src/lib/codeAnchors.ts`）
 helper as theory-side creation, including UTF-8-bounded snippets and SHA-256 hashes.
 They revalidate the project and active file after the anchor resolves and discard
 the link if either changed.
 Monaco retains its generation-guarded 复制代码位置 keyboard action and Ctrl+C.
-The original editor integration is in [SourceEditor.vue](../../frontend/src/components/SourceEditor.vue)
-and [SourcePanel.vue](../../frontend/src/panels/SourcePanel.vue).
+The original editor integration is in `SourceEditor.vue`（`../../frontend/src/components/SourceEditor.vue`）
+and `SourcePanel.vue`（`../../frontend/src/panels/SourcePanel.vue`）.
 
 Both selection menus support one level of nested actions. A row with children
 shows a chevron and reports `aria-haspopup="menu"` plus its expanded state. Its
@@ -640,7 +642,7 @@ evidence move to the target, child regions reparent to it, and the source region
 is removed in a single save. The target keeps its label, summary, and kind. A
 region that no longer resolves reports `区域「…」在正文中无法定位，无法合并。`
 and nothing is written; different documents are refused.
-`mergeRegions` ([regionMerge.ts](../../frontend/src/lib/regionMerge.ts)) applies
+`mergeRegions` (`regionMerge.ts`（`../../frontend/src/lib/regionMerge.ts`）) applies
 the registry transformation.
 
 Verified in the real window: merging 测试覆盖与验证边界 into 噪声预测目标 asked
@@ -658,7 +660,7 @@ labeled `<label>（续）` takes the right range with a fresh color and empty
 summary under the same parent. The boundary must lie strictly inside the
 region's resolved range and both halves must be non-empty, otherwise a notice
 explains why nothing was written; the registry changes in one save and can be
-undone. `splitRegion` ([regionSplit.ts](../../frontend/src/lib/regionSplit.ts))
+undone. `splitRegion` (`regionSplit.ts`（`../../frontend/src/lib/regionSplit.ts`）)
 applies the transformation.
 
 Verified in the real window: selecting one character in the middle of
@@ -674,7 +676,7 @@ Regions can nest. The edit card adds 上级区域 listing the current document's
 other regions (the region itself and its descendants are excluded, so the
 parent chain cannot cycle); 无（顶层） clears the parent. The registry stores
 `parent_id`. The 区域 menu orders parents before children and indents a child by
-14px per level, using [regionTree.ts](../../frontend/src/lib/regionTree.ts); a
+14px per level, using `regionTree.ts`（`../../frontend/src/lib/regionTree.ts`）; a
 missing or cyclic parent renders as a root so malformed data still shows every
 region once. Deleting a region that still has children is refused with
 `该区域包含子区域，请先删除子区域` before any confirmation step. Coverage and
@@ -696,7 +698,7 @@ dispatches `heron-focus-region`, which opens the region's document if needed and
 scrolls/selects that region — the reverse of the theory-to-code chips. Loose
 links without a region do not appear, duplicate regions are collapsed, and the
 list follows the editor's active line, so moving the cursor updates it. The
-lookup uses [codeLineRegions.ts](../../frontend/src/lib/codeLineRegions.ts).
+lookup uses `codeLineRegions.ts`（`../../frontend/src/lib/codeLineRegions.ts`）.
 
 Verified in the real window: opening the `code/ddpm.py` L44–51 link from the
 区域内 footer listed 前向加噪与终点近似, 反向采样, and 复现范围 in the source
@@ -723,7 +725,7 @@ links.
 
 ## Candidate suggestions
 
-`suggestCodeCandidates` ([candidates.ts](../../frontend/src/features/algorithms/candidates.ts))
+`suggestCodeCandidates` (`candidates.ts`（`../../frontend/src/features/algorithms/candidates.ts`）)
 ranks public Python interfaces for a theory selection using explainable term
 overlap: name matches weigh 2, file-path matches 2, signature/docstring matches
 1, and a docstring that shares at least three distinct terms earns a +2
@@ -769,7 +771,7 @@ is ignored, the last block wins):
 ]}
 ```
 
-`parseAgentSuggestions` ([agentDrafts.ts](../../frontend/src/lib/agentDrafts.ts))
+`parseAgentSuggestions` (`agentDrafts.ts`（`../../frontend/src/lib/agentDrafts.ts`）)
 accepts the last fenced JSON block, or, when the agent omits the fence, the
 last balanced `{"suggestions": …}` object (braces inside strings are matched).
 It validates the payload: the quote must be non-empty and at most 2000 characters,
@@ -803,7 +805,7 @@ evidence as the link note; × drops one suggestion. An empty or malformed reply
 leaves the list empty and tells the user to fall back to local candidates or a
 manual link.
 
-The reverse lookup in [theoryCandidates.ts](../../frontend/src/lib/theoryCandidates.ts)
+The reverse lookup in `theoryCandidates.ts`（`../../frontend/src/lib/theoryCandidates.ts`）
 uses the same term normalization against non-muted saved regions. It shows the
 matched identifiers and exact region quote, never creates a relationship before
 a click, and reports an empty result instead of guessing from weak CJK-only
@@ -889,7 +891,7 @@ unchanged, and the 撤销 button performed the same restore.
 
 The last opened theory document is remembered per project root, and Markdown
 scroll offsets are stored for each `project::document` key in localStorage
-through [theorySession.ts](../../frontend/src/lib/theorySession.ts). Opening a
+through `theorySession.ts`（`../../frontend/src/lib/theorySession.ts`）. Opening a
 project restores that document and switching to it restores the offset; PDFs
 keep their position only for the session because pages and text layers are
 rebuilt asynchronously. Missing or invalid values are ignored, and blocked
@@ -913,7 +915,7 @@ selects its region when one remains. Muted rows offer 恢复, which writes
 删除 that removes the link and its evidence. Stale detection still requires the
 document to be rendered, so stale links stay in the per-document review drawer,
 where muting and rebinding live. `reviewBuckets` in
-[`reviewLinks.ts`](../../frontend/src/lib/reviewLinks.ts) builds the lists.
+`reviewLinks.ts`（`../../frontend/src/lib/reviewLinks.ts`） builds the lists.
 
 Verified on a copy with one muted link and one link with no region: the dialog
 showed 原理 / 代码 2 / 复核 2, the two rows carried their badges and code
@@ -924,7 +926,7 @@ the muted row removed it and cleared `muted`; deleting the loose row through
 ## Markdown current section
 
 The Markdown 目录 highlights the section containing the reading position. On
-open and on panel scroll (one animation frame), [tocCurrent.ts](../../frontend/src/lib/tocCurrent.ts)
+open and on panel scroll (one animation frame), `tocCurrent.ts`（`../../frontend/src/lib/tocCurrent.ts`）
 picks the last h2/h3 whose top has reached 24px below the panel's top edge. No
 entry is highlighted while the reader is above the first heading, and the list
 scrolls the current entry into view when it opens, matching the PDF bookmark
@@ -937,7 +939,7 @@ reopening highlighted Training objective.
 ## Finding text
 
 Ctrl/Cmd+F or 查找 in the 更多 menu opens a find bar over the rendered document.
-`findTextRanges` in [`theoryAnchors.ts`](../../frontend/src/lib/theoryAnchors.ts)
+`findTextRanges` in `theoryAnchors.ts`（`../../frontend/src/lib/theoryAnchors.ts`）
 walks the same visible text nodes as quote resolution (hidden math excluded),
 matches case-insensitively across element boundaries with whitespace runs
 folded (line breaks and non-breaking spaces included) and hyphenated words
@@ -971,7 +973,7 @@ Each page gets transparent hit areas over its Link annotations, inside a
 `.pdf-links` layer above the text layer; text selection still works everywhere
 outside those rectangles. Internal destinations are resolved lazily on click
 with `getDestination`/`getPageIndex` through
-[`bookmarkPageIndex`](../../frontend/src/lib/pdfBookmarks.ts); when the
+`bookmarkPageIndex`（`../../frontend/src/lib/pdfBookmarks.ts`）; when the
 destination is an XYZ target, its top coordinate is converted through the
 page viewport so the reader lands at that line inside the page (clamped to the
 scroll range) instead of the page top, and the page flashes briefly. Bookmarks
@@ -999,7 +1001,7 @@ Ctrl+wheel over the paper zooms in 10% steps. A zoom change rebuilds the page
 wrappers after 120ms and restores the first page under the viewport together
 with its offset, so the reading position survives. Text layers, region marks,
 bookmark pages, the page counter, and find are rebuilt from the new scale;
-`clampPdfZoom` ([pdfZoom.ts](../../frontend/src/lib/pdfZoom.ts)) enforces the
+`clampPdfZoom` (`pdfZoom.ts`（`../../frontend/src/lib/pdfZoom.ts`）) enforces the
 range. The last zoom is remembered for the session, so switching documents and
 returning keeps it.
 
@@ -1014,7 +1016,7 @@ On the attention paper, 120% came back after switching to Markdown and back
 
 复核 includes 复制对齐摘要: it builds a deterministic Markdown summary from the
 loaded registry for the current document (`buildAlignmentMarkdown` in
-[alignmentExport.ts](../../frontend/src/lib/alignmentExport.ts)) and writes it to
+`alignmentExport.ts`（`../../frontend/src/lib/alignmentExport.ts`）) and writes it to
 the system clipboard through the `copy_text` command
 (`tauri-plugin-clipboard-manager`). Every non-muted region appears with its
 summary and quote; its non-muted links follow with path, line range, and role
@@ -1084,7 +1086,7 @@ reader that supports version 4.
 - A link points to the paper region through `region_id`. Nesting uses
   `parent_id` for passages and range containment for code. The reader chooses
   the smallest enclosing block when selecting inside nested frames.
-  The [legacy block editor](../../frontend/src/lib/blockMap.ts) preserves both
+  The `legacy block editor`（`../../frontend/src/lib/blockMap.ts`） preserves both
   blocks when removing a wire. Attached evidence and notes block quick
   detachment there. **细分** projects a single-page quote into the detail
   view only. Saving a child leaves the parent quotation intact.
@@ -1094,7 +1096,7 @@ reader that supports version 4.
 - Editing a card on a drawn block writes its existing region. Keep the
   same anchor, parent and link IDs. Rectangles with a nonempty summary get
   a page-margin pin from the measured area and the current PDF fingerprint.
-  [Margin placement](../../frontend/src/lib/marginNotes.ts) uses a local
+  `Margin placement`（`../../frontend/src/lib/marginNotes.ts`） uses a local
   scan of the rendered page, avoids printed content and links, and reserves
   the inner margin for wires. A note that cannot fit goes into the footer.
   Clicking its text opens the editor directly. The overflow action opens
@@ -1104,8 +1106,8 @@ reader that supports version 4.
   page list, and check the render generation after awaiting a page. Concurrent
   layouts previously duplicated the first page and lost the table of contents.
   Use the page with the greatest visible height for the current-page control.
-  [Resize tests](../../frontend/src/components/__tests__/PdfReader.refresh.spec.ts)
-  and [desktop tests](../../tests/e2e/block-cards.mjs) cover these transitions.
+  `Resize tests`（`../../frontend/src/components/__tests__/PdfReader.refresh.spec.ts`）
+  and `desktop tests`（`../../tests/e2e/block-cards.mjs`） cover these transitions.
 - `useBlockEditor` stages references while navigating. Before saving direct
   or grouped links, check the source against the on-disk content and any
   open draft. Existing pairings are read-only in the matrix. One registry
@@ -1137,7 +1139,7 @@ reader that supports version 4.
   determines attribution, even when jumping to an earlier page. No inference
   changes the mapping file, and a project switch clears the old preview.
 - See [the interaction contract](../visual-system.md#blocks-and-wires) and
-  [desktop verification](../../tests/e2e/block-connections.mjs).
+  `desktop verification`（`../../tests/e2e/block-connections.mjs`）.
 
 ### Schema 3 example
 
@@ -1259,7 +1261,7 @@ both boundaries resolve, `stale` when they no longer match, and `missing` when t
 document is gone. Nesting is validated when writing and when boundaries move.
 
 **Code.** The frontend resolves a code anchor against the file text
-(`resolveCodeRange` in [codeAnchors.ts](../../frontend/src/lib/codeAnchors.ts)).
+(`resolveCodeRange` in `codeAnchors.ts`（`../../frontend/src/lib/codeAnchors.ts`）).
 `normalizeCodeSelection` stores selections ending at column 1 of the next
 line as ending on the preceding line. The selected text retains any blank last
 line before the boundary. The stored `end` equals `start + selected line count - 1`
@@ -1372,7 +1374,7 @@ document is an explicit option.
   writing. Markdown and text-PDF documents use rendered-text anchors, and the
   preview uses the CSS Highlight API without changing formula layout. The reply
   contract is `{"regions":[{"quote","end_quote","kind","label","summary","confidence"}]}`;
-  `parsePartitionDrafts` ([partitionDrafts.ts](../../frontend/src/lib/partitionDrafts.ts))
+  `parsePartitionDrafts` (`partitionDrafts.ts`（`../../frontend/src/lib/partitionDrafts.ts`）)
   drops entries with an unknown kind, a missing boundary, an empty label, or an
   oversized quote, deduplicates, and caps the list at 12.
 - **Explain** (问原理 on the selection bar) sends the selected passage, fenced
@@ -1578,5 +1580,5 @@ Still planned:
 
 - [Workspace project](project.md) for the write lock and project ownership.
 - [Indexing](indexing.md) for symbol and evidence-link behavior.
-- [Agent](agent.md) for the coding-agent session used by AI assistance.
+- `Agent`（`agent.md`） for the coding-agent session used by AI assistance.
 - [Memory](memory.md) for the other cross-session context feature.
