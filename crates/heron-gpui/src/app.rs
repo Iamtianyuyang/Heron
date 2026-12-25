@@ -3826,6 +3826,65 @@ impl HeronApp {
         opened
     }
 
+    /// S3b：desk 层全局撤销/重做快捷键。挂在 root 的 capture 阶段（先于编辑器 KeyBinding），
+    /// 与 btn-undo 按钮共用同一入口 undo_toolbar / redo_toolbar。
+    /// 归属：非源码文本控件（搜索框/便签/inspector 输入等）内让渡给控件；
+    /// 其余由 undo_toolbar 内部 dispatch_source_history 按「源码聚焦且 dirty」分流。
+    fn on_desk_history_key_down(
+        &mut self,
+        event: &gpui::KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let key = event.keystroke.key.to_ascii_lowercase();
+        let modifiers = event.keystroke.modifiers;
+        if key != "z" || modifiers.alt {
+            return;
+        }
+        let secondary = if cx.platform_info().is_mac() {
+            modifiers.platform
+        } else {
+            modifiers.control
+        };
+        if !secondary {
+            return;
+        }
+        if self.center_view != CenterView::Document
+            || self.search_open
+            || self.project_prompt_open
+            || self.pair_menu_open()
+            || self.window_close_confirming
+            || self.research_copy_open()
+        {
+            return;
+        }
+        // 焦点在非源码的文本控件内（便签、inspector 输入等）→ 交还控件自身撤销。
+        if self
+            .active_input_target(window)
+            .is_some_and(|target| target != InputTarget::Editor)
+            || self.canvas.note_edit.is_some()
+            || self.pdf_text.focus.is_focused(window)
+        {
+            return;
+        }
+        let source_focused = self.editor_focus.is_focused(window)
+            || self
+                .component
+                .as_ref()
+                .is_some_and(|c| c.state.read(cx).focus_handle(cx).is_focused(window));
+        let source_dirty = self.editor.as_ref().is_some_and(|e| e.dirty());
+        if source_focused && source_dirty {
+            // 让渡给源码编辑器自己的 Ctrl+Z（KeyBinding 路径撤源码文本）。
+            return;
+        }
+        if modifiers.shift {
+            self.redo_action(cx);
+        } else {
+            self.undo_action(cx);
+        }
+        cx.stop_propagation();
+    }
+
     fn on_root_key_down(
         &mut self,
         event: &gpui::KeyDownEvent,
@@ -3961,15 +4020,6 @@ impl HeronApp {
             self.save_writing(window, cx);
             cx.stop_propagation();
             cx.notify();
-            return;
-        }
-        if self.center_view == CenterView::Document && secondary && key == "z" {
-            if modifiers.shift {
-                self.redo_action(cx);
-            } else {
-                self.undo_action(cx);
-            }
-            cx.stop_propagation();
         }
     }
 
@@ -7982,6 +8032,7 @@ impl Render for HeronApp {
             })
             .capture_key_down(cx.listener(|app, _, _, cx| app.interrupt_pair_motion(cx)))
             .capture_key_down(cx.listener(Self::inline_actions_key))
+            .capture_key_down(cx.listener(Self::on_desk_history_key_down))
             .capture_key_down(cx.listener(Self::on_sticky_key))
             .capture_key_down(cx.listener(Self::on_sidebar_drag_key))
             .capture_key_down(cx.listener(Self::on_split_key))

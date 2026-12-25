@@ -99,6 +99,10 @@ impl Overlay {
         {
             return false;
         }
+        // 角/边 resize 把手热区内不响应线段命中（线端点常落在框角附近，压角不能变成改端点）。
+        if entity.read(cx).hits_resize_handle(position) {
+            return false;
+        }
         let Some(strip) = &self.strip else {
             return false;
         };

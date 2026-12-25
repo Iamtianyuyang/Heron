@@ -365,6 +365,18 @@ impl HeronApp {
         self.frame_handle_at(layout, position).is_some()
     }
 
+    /// 角/边 resize 把手（不含框体移动把手 Move）：用于线命中让位，符合「线 > 框体」。
+    pub(in crate::app::reading_pair::anchors) fn hits_resize_handle(
+        &self,
+        position: Point<Pixels>,
+    ) -> bool {
+        self.reading_pair
+            .as_ref()
+            .and_then(|pair| pair.anchors.layout.get())
+            .and_then(|layout| self.frame_handle_at(layout, position))
+            .is_some_and(|(handle, _, _)| !matches!(handle, Handle::Move))
+    }
+
     pub(in crate::app) fn hits_frame_adjustment(&self, position: Point<Pixels>) -> bool {
         self.reading_pair
             .as_ref()

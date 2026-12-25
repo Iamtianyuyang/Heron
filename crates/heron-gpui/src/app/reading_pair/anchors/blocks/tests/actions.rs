@@ -873,3 +873,84 @@ fn selected_wire_delete_key_disconnects_only_the_wire(cx: &mut TestAppContext) {
     click(view, "btn-redo");
     pump_visual_until(view, &app, |app| app.page_links().count() == 0);
 }
+
+#[gpui::test]
+fn ctrl_z_undoes_desk_wire_delete_with_clean_source_and_ctrl_shift_z_redoes(
+    cx: &mut TestAppContext,
+) {
+    let (_fixture, app, view) = open(cx);
+    drag_box(view);
+    click(view, "desk-connect");
+    wait_saved(view, &app);
+    let id = app.read_with(&*view, |app, _| {
+        assert!(!app.editor.as_ref().unwrap().dirty(), "前置：源码应干净");
+        app.page_links().next().unwrap().1.id.clone()
+    });
+    let position = painted_point(&app, view, &id);
+    view.simulate_mouse_down(position, MouseButton::Left, Modifiers::none());
+    view.simulate_mouse_up(position, MouseButton::Left, Modifiers::none());
+    view.run_until_parked();
+    assert_eq!(
+        app.read_with(&*view, |app, _| app.selected_link.clone()),
+        Some(id.clone())
+    );
+
+    view.simulate_keystrokes("delete");
+    view.run_until_parked();
+    assert_eq!(
+        app.read_with(&*view, |app, _| app.page_links().count()),
+        0,
+        "前置：Delete 已断线"
+    );
+
+    // 真实按键 Ctrl+Z（源码干净）→ 撤 registry 时间线，断线回退。
+    view.simulate_keystrokes("ctrl-z");
+    view.run_until_parked();
+    app.read_with(&*view, |app, _| {
+        assert_eq!(
+            app.page_links().count(),
+            1,
+            "Ctrl+Z 没撤回断线：{}",
+            app.status.message
+        );
+    });
+
+    view.simulate_keystrokes("ctrl-shift-z");
+    view.run_until_parked();
+    assert_eq!(
+        app.read_with(&*view, |app, _| app.page_links().count()),
+        0,
+        "Ctrl+Shift+Z 没重做断线"
+    );
+}
+
+#[gpui::test]
+fn ctrl_z_undoes_source_text_when_source_dirty_and_focused_without_touching_wire(
+    cx: &mut TestAppContext,
+) {
+    let (_fixture, app, view) = open(cx);
+    drag_box(view);
+    click(view, "desk-connect");
+    wait_saved(view, &app);
+    let (original_text, rev_before) = app.read_with(&*view, |app, _| {
+        (app.editor.as_ref().unwrap().text(), revision(app))
+    });
+    app.update_in(view, |app, window, cx| app.focus_source(window, cx));
+    view.simulate_keystrokes("q");
+    view.run_until_parked();
+    app.read_with(&*view, |app, _| {
+        assert!(app.editor.as_ref().unwrap().dirty(), "敲键后源码应 dirty")
+    });
+
+    view.simulate_keystrokes("ctrl-z");
+    view.run_until_parked();
+    app.read_with(&*view, |app, _| {
+        assert_eq!(
+            app.editor.as_ref().unwrap().text(),
+            original_text,
+            "dirty 时 Ctrl+Z 应撤源码文本"
+        );
+        assert_eq!(app.page_links().count(), 1, "源码文本撤销不该撤掉连线");
+        assert_eq!(revision(app), rev_before, "源码文本撤销不该写 registry");
+    });
+}

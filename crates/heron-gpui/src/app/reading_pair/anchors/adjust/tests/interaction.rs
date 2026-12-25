@@ -138,6 +138,89 @@ fn box_body_drag_moves_once_and_undo_esc_restore(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn four_corner_handles_resize_even_with_wire_connected(cx: &mut TestAppContext) {
+    let fixture = setup_pdf_project(false);
+    let (app, view, _) = paired(cx, &fixture);
+    crate::app::reading_pair::drag_box(view);
+    click(view, "desk-connect");
+    pump_visual_until(view, &app, |app| {
+        app.page_links().count() == 1 && !app.paper_box_active()
+    });
+    let id = app.read_with(&*view, |app, _| {
+        app.selected_region.clone().expect("已连线的框处于选中")
+    });
+    let (links_before, blocks_before) = app.read_with(&*view, |app, _| {
+        (
+            app.page_links().count(),
+            app.session
+                .as_ref()
+                .unwrap()
+                .registry()
+                .file
+                .code_blocks
+                .len(),
+        )
+    });
+    for (left, top, delta) in [
+        (true, true, at(-24., -20.)),
+        (false, true, at(24., -20.)),
+        (true, false, at(-24., 20.)),
+        (false, false, at(24., 20.)),
+    ] {
+        // 悬停框体让把手出现（S3 语义），再移到角上按下。
+        let hover_center = app.read_with(&*view, |app, _| screen_bounds(app, &id).center());
+        view.simulate_mouse_move(hover_center, None, Modifiers::none());
+        view.run_until_parked();
+        let handle_center = app.read_with(&*view, |app, _| {
+            let layout = app
+                .reading_pair
+                .as_ref()
+                .unwrap()
+                .anchors
+                .layout
+                .get()
+                .unwrap();
+            let frame = screen_bounds(app, &id);
+            Handle::controls(app, frame, layout)
+                .into_iter()
+                .find(|(handle, _)| *handle == Handle::Corner { left, top })
+                .map(|(_, bounds)| bounds.center())
+                .expect("corner handle present")
+        });
+        assert!(
+            app.read_with(&*view, |app, _| app.hits_resize_handle(handle_center)),
+            "角点应命中 resize 把手"
+        );
+        let before = app.read_with(&*view, |app, _| region_area(app, &id));
+        let end = handle_center + delta;
+        drag(view, handle_center, end);
+        app.read_with(&*view, |app, _| {
+            assert!(
+                app.selected_link.is_some(),
+                "压角不应动连线选中：{left},{top}"
+            );
+        });
+        release(view, end);
+        pump_visual_until(view, &app, |app| !app.paper_box_active());
+        app.read_with(&*view, |app, _| {
+            let after = region_area(app, &id);
+            assert_ne!(after, before, "压角拖动必须改 area：{left},{top}");
+            assert_eq!(app.page_links().count(), links_before, "压角改大小不能断线");
+            assert_eq!(
+                app.session
+                    .as_ref()
+                    .unwrap()
+                    .registry()
+                    .file
+                    .code_blocks
+                    .len(),
+                blocks_before
+            );
+        });
+    }
+}
+
+#[gpui::test]
 fn edge_handles_resize_single_axis_without_touching_other_edges(cx: &mut TestAppContext) {
     let fixture = setup_pdf_project(false);
     let (app, view, _) = paired(cx, &fixture);
