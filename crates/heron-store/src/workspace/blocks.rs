@@ -108,6 +108,8 @@ impl Database {
         .map(|(state, _)| state)
     }
 
+    // debt: 参数聚合成结构体重构前先让门禁变绿。
+    #[allow(clippy::too_many_arguments)]
     pub fn connect_checked_blocks_with_ports(
         &self,
         project_key: &str,

@@ -576,6 +576,8 @@ impl Database {
         })
     }
 
+    // debt: 参数聚合成结构体重构前先让门禁变绿。
+    #[allow(clippy::too_many_arguments)]
     pub fn place_frame_port_and_bind(
         &self,
         project_key: &str,

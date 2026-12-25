@@ -235,7 +235,7 @@ impl HeronApp {
         }
         let preserve_ready_draft = self.paper_draft_ready();
         let inside = self.paper_block_at(layout, event.position);
-        if inside.is_some() && event.modifiers.alt {
+        if inside.is_some() && !event.modifiers.alt {
             if self.begin_frame_move(layout, event.position, window, cx) {
                 cx.stop_propagation();
             }
@@ -252,10 +252,10 @@ impl HeronApp {
                         .and_then(|parent| regions.iter().find(|region| region.id == parent))
                     {
                         Some(parent) => format!(
-                            "在「{}」内新建子框 · 按住 Alt 拖动整框（上级：{}）",
+                            "在「{}」上拖动整框 · 按住 Alt 新建子框（上级：{}）",
                             region.label, parent.label
                         ),
-                        None => format!("在「{}」内新建子框 · 按住 Alt 拖动整框", region.label),
+                        None => format!("在「{}」上拖动整框 · 按住 Alt 新建子框", region.label),
                     },
                 )
             });

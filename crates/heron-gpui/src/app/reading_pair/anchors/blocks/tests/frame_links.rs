@@ -97,8 +97,8 @@ fn nested_frames_create_three_levels_move_family_undo_redo(cx: &mut TestAppConte
     let outer_bounds = app.read_with(&*view, |app, _| frame_bounds(app, &outer));
     let child_start = outer_bounds.origin + at(30., 15.);
     let child_end = outer_bounds.origin + at(105., 45.);
-    view.simulate_mouse_down(child_start, MouseButton::Left, Modifiers::none());
-    view.simulate_mouse_move(child_end, Some(MouseButton::Left), Modifiers::none());
+    view.simulate_mouse_down(child_start, MouseButton::Left, Modifiers { alt: true, ..Modifiers::none() });
+    view.simulate_mouse_move(child_end, Some(MouseButton::Left), Modifiers { alt: true, ..Modifiers::none() });
     view.run_until_parked();
     app.read_with(&*view, |app, _| {
         assert!(
@@ -108,7 +108,7 @@ fn nested_frames_create_three_levels_move_family_undo_redo(cx: &mut TestAppConte
         );
         assert!(app.reading_pair.as_ref().unwrap().anchors.draft.is_some());
     });
-    view.simulate_mouse_up(child_end, MouseButton::Left, Modifiers::none());
+    view.simulate_mouse_up(child_end, MouseButton::Left, Modifiers { alt: true, ..Modifiers::none() });
     view.run_until_parked();
     click(view, "desk-paper-block");
     wait_saved(view, &app);
@@ -122,9 +122,9 @@ fn nested_frames_create_three_levels_move_family_undo_redo(cx: &mut TestAppConte
     let center = child_bounds.center();
     let grand_start = center - at(14., 6.);
     let grand_end = center + at(14., 6.);
-    view.simulate_mouse_down(grand_start, MouseButton::Left, Modifiers::none());
-    view.simulate_mouse_move(grand_end, Some(MouseButton::Left), Modifiers::none());
-    view.simulate_mouse_up(grand_end, MouseButton::Left, Modifiers::none());
+    view.simulate_mouse_down(grand_start, MouseButton::Left, Modifiers { alt: true, ..Modifiers::none() });
+    view.simulate_mouse_move(grand_end, Some(MouseButton::Left), Modifiers { alt: true, ..Modifiers::none() });
+    view.simulate_mouse_up(grand_end, MouseButton::Left, Modifiers { alt: true, ..Modifiers::none() });
     view.run_until_parked();
     click(view, "desk-paper-block");
     wait_saved(view, &app);
