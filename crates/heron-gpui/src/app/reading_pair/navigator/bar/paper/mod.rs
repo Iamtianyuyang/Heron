@@ -63,6 +63,11 @@ impl HeronApp {
                 )
             })
             .child(self.desk_more(cx))
+            // P3：单开一篇 PDF 时这条顶栏也是窗口条——否则没有拖动区，也没有最小化/关闭。
+            .when(self.custom_title_bar(), |row| {
+                row.child(crate::app::chrome::drag_strip("window-drag"))
+                    .child(crate::app::chrome::window_controls())
+            })
             .into_any_element()
     }
 

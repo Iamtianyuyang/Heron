@@ -304,3 +304,43 @@ fn settings_page_only_claims_restart_when_the_live_bar_differs(cx: &mut TestAppC
         app.ui_settings.title_bar_style != app.window_title_bar_style
     }));
 }
+
+#[gpui::test]
+fn standalone_pdf_bar_also_draws_the_window_controls(cx: &mut TestAppContext) {
+    // 单开一篇 PDF 时走的是 pdf_bar（desk_row 的另一条分支）：它也得是窗口条，
+    // 否则这个视图下窗口既不能拖、也没有最小化/关闭按钮。
+    let fixture = setup_pdf_project(false);
+    let project = fixture.project.clone();
+    let data = fixture.data.clone();
+    let (app, view) = cx.add_window_view(move |_, cx| HeronApp::new(Some(project), data, cx));
+    view.simulate_resize(size(px(1280.), px(800.)));
+    app.update(view, |app, cx| {
+        app.note_live_title_bar_style(heron_app::settings::TitleBarStyle::Custom);
+        app.open_document("papers/fixture.pdf", cx);
+        cx.notify();
+    });
+    pump_visual_until(view, &app, |app| app.standalone_pdf());
+    view.run_until_parked();
+    assert!(
+        view.debug_bounds("desk-top-bar").is_some(),
+        "独立 PDF 顶栏没渲染"
+    );
+    for selector in [
+        "window-controls",
+        "window-drag",
+        "window-minimize",
+        "window-close",
+    ] {
+        assert!(
+            view.debug_bounds(selector).is_some(),
+            "独立 PDF 顶栏缺 {selector}"
+        );
+    }
+    // 系统标题栏模式下这条顶栏同样不该画窗口按钮。
+    app.update(view, |app, cx| {
+        app.note_live_title_bar_style(heron_app::settings::TitleBarStyle::System);
+        cx.notify();
+    });
+    view.run_until_parked();
+    assert!(view.debug_bounds("window-controls").is_none());
+}
