@@ -190,7 +190,7 @@ impl HeronApp {
             .when(focused || current, |line| line.bg(rgb(ACCENT_SOFT)))
             .when(self.tree.selectable(row), |line| {
                 line.cursor_pointer()
-                    .hover(|style| style.bg(rgb(0xEDF1F6)))
+                    .hover(|style| style.bg(rgba(crate::app::design::tokens::HOVER_RGBA)))
                     .on_click(cx.listener(move |app, _, window, cx| {
                         if app.tree.rows.get(index) == Some(&target) {
                             app.activate_tree_row(index, window, cx);

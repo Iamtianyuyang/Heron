@@ -5321,12 +5321,12 @@ impl HeronApp {
                     .flex_row()
                     .items_center()
                     .gap_2()
-                    .h(px(30.))
+                    .h(px(design::tokens::ROW))
                     .w_full()
                     .px_2()
                     .cursor_pointer()
                     .bg(rgb(if selected { ACCENT_SOFT } else { SIDEBAR }))
-                    .hover(|style| style.bg(rgb(0xEDF1F6)))
+                    .hover(|style| style.bg(rgba(design::tokens::HOVER_RGBA)))
                     .on_mouse_down(gpui::MouseButton::Left, |_, window, _| {
                         window.prevent_default()
                     })
@@ -5367,7 +5367,10 @@ impl HeronApp {
                             .overflow_hidden()
                             .whitespace_nowrap()
                             .truncate()
-                            .text_size(px(12.))
+                            .text_size(px(design::tokens::BODY))
+                            .when(selected, |label| {
+                                label.font_weight(gpui::FontWeight::SEMIBOLD)
+                            })
                             .text_color(rgb(if selected { ACCENT } else { TEXT }))
                             .child(region.label.clone()),
                     )
@@ -5425,7 +5428,7 @@ impl HeronApp {
                     .flex_row()
                     .items_center()
                     .gap(px(design::tokens::GRID))
-                    .h(px(32.))
+                    .h(px(design::tokens::ROW))
                     .px(px(design::tokens::GRID))
                     .flex_none()
                     .border_b_1()
@@ -5498,8 +5501,8 @@ impl HeronApp {
                 .child(
                     div()
                         .flex_none()
-                        .h(px(32.))
-                        .px_3()
+                        .h(px(design::tokens::ROW))
+                        .px(px(design::tokens::SECTION_GAP))
                         .flex()
                         .flex_row()
                         .items_center()
@@ -5525,14 +5528,14 @@ impl HeronApp {
                                             .aria_label("切换画布")
                                             .aria_selected(self.canvas.active)
                                             .px_2()
-                                            .h(px(6. * design::tokens::GRID))
+                                            .h(px(design::tokens::ROW_COMPACT))
                                             .flex()
                                             .items_center()
                                             .rounded(px(design::tokens::CONTROL_RADIUS))
                                             .bg(rgb(if self.canvas.active {
                                                 ACCENT
                                             } else {
-                                                0xDBEAFE
+                                                ACCENT_SOFT
                                             }))
                                             .text_color(rgb(if self.canvas.active {
                                                 PANEL
@@ -5565,9 +5568,23 @@ impl HeronApp {
                         .min_h(px(sidebar::REGIONS_MIN))
                         .h(self.sidebar_regions_height())
                         .w_full()
-                        .child(
-                            uniform_list("region-list", region_count, region_processor).size_full(),
-                        ),
+                        .children({
+                            let mut items: Vec<AnyElement> = Vec::new();
+                            if region_count == 0 {
+                                items.push(design::controls::empty_state(
+                                    "region-empty",
+                                    "还没有区域",
+                                    Some("在论文或源码上拖框，松手后选「保留为块」"),
+                                ));
+                            } else {
+                                items.push(
+                                    uniform_list("region-list", region_count, region_processor)
+                                        .size_full()
+                                        .into_any_element(),
+                                );
+                            }
+                            items
+                        }),
                 );
         }
         sidebar
@@ -8351,7 +8368,7 @@ fn toolbar_button(
             .border_1()
             .border_color(rgba(design::tokens::BORDER_RGBA))
             .bg(rgb(PANEL))
-            .hover(|style| style.bg(rgb(0xEEF2F7)))
+            .hover(|style| style.bg(rgba(design::tokens::HOVER_RGBA)))
             .on_mouse_down(gpui::MouseButton::Left, |_, window, _| {
                 window.prevent_default()
             })
@@ -8395,7 +8412,7 @@ fn sidebar_mode_button(
         .border_color(rgba(design::tokens::BORDER_RGBA))
         .when(active, |button| button.border_color(rgb(ACCENT)))
         .bg(rgb(if active { ACCENT_SOFT } else { PANEL }))
-        .hover(|style| style.bg(rgb(0xEEF2F7)))
+        .hover(|style| style.bg(rgba(design::tokens::HOVER_RGBA)))
         .cursor_pointer()
         .text_size(px(design::tokens::CAPTION))
         .line_height(px(17.))
@@ -8445,7 +8462,7 @@ fn view_tab_button(
             .border_color(rgba(design::tokens::BORDER_RGBA))
             .when(active, |button| button.border_color(rgb(ACCENT)))
             .bg(rgb(if active { ACCENT_SOFT } else { PANEL }))
-            .hover(|style| style.bg(rgb(0xEEF2F7)))
+            .hover(|style| style.bg(rgba(design::tokens::HOVER_RGBA)))
             .on_mouse_down(gpui::MouseButton::Left, |_, window, _| {
                 window.prevent_default()
             })
@@ -8483,7 +8500,7 @@ fn window_toolbar_button(
             .border_1()
             .border_color(rgba(design::tokens::BORDER_RGBA))
             .bg(rgb(PANEL))
-            .hover(|style| style.bg(rgb(0xEEF2F7)))
+            .hover(|style| style.bg(rgba(design::tokens::HOVER_RGBA)))
             .on_mouse_down(gpui::MouseButton::Left, |_, window, _| {
                 window.prevent_default()
             })

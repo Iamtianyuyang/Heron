@@ -135,7 +135,7 @@ impl HeronApp {
                     .flex()
                     .items_center()
                     .px(px(8.))
-                    .h(px(32.))
+                    .h(px(tokens::ROW))
                     .text_size(px(tokens::CAPTION))
                     .line_height(px(17.))
                     .text_color(rgb(MUTED))
@@ -186,7 +186,7 @@ impl HeronApp {
             for start in range.clone().step_by(columns) {
                 let row = div()
                     .flex_none()
-                    .h(px(40.))
+                    .h(px(tokens::BAR))
                     .flex()
                     .px(px(8.))
                     .gap(px(tokens::GRID))
@@ -252,7 +252,11 @@ impl HeronApp {
             .items_center()
             .gap(px(tokens::GRID))
             .w_full()
-            .h(px(28.))
+            .h(px(if location.is_some() {
+                tokens::ROW
+            } else {
+                tokens::ROW_COMPACT
+            }))
             .pl(px(8. + 8. * chapter.depth.min(3) as f32))
             .pr_2()
             .text_size(px(tokens::BODY))
@@ -350,7 +354,7 @@ impl Index {
             .justify_center()
             .size(px(24.))
             .rounded(px(tokens::CONTROL_RADIUS))
-            .text_size(px(16.))
+            .text_size(px(tokens::TITLE))
             .on_mouse_down(gpui::MouseButton::Left, |_, window, _| {
                 window.prevent_default()
             })

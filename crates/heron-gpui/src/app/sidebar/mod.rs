@@ -15,7 +15,8 @@ use gesture::Press;
 
 pub(super) const TREE_MIN: f32 = 96.;
 pub(super) const REGIONS_MIN: f32 = 96.;
-const HEADER: f32 = 32.;
+// 段头（模式条 / 「区域」标题条）高度：单源于 tokens。
+const HEADER: f32 = crate::app::design::tokens::ROW;
 const REGIONS_DEFAULT: u16 = 256;
 
 pub(super) struct NavigationTip(pub(super) String);
@@ -25,7 +26,7 @@ impl Render for NavigationTip {
         div()
             .bg(rgb(PANEL))
             .text_color(rgb(TEXT))
-            .text_size(px(12.))
+            .text_size(px(crate::app::design::tokens::CAPTION))
             .border_1()
             .border_color(rgb(BORDER))
             .rounded_md()
