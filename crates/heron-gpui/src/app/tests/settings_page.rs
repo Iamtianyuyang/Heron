@@ -336,6 +336,30 @@ fn standalone_pdf_bar_also_draws_the_window_controls(cx: &mut TestAppContext) {
             "独立 PDF 顶栏缺 {selector}"
         );
     }
+    // 最小窗口宽度 960 下，这条顶栏也必须把关闭按钮完整留在窗口里（不能被论文簇挤出去）。
+    view.simulate_resize(size(px(960.), px(640.)));
+    view.run_until_parked();
+    let root = view.debug_bounds("heron-root").expect("root");
+    let close = view.debug_bounds("window-close").expect("close button");
+    assert!(
+        close.right() <= root.right(),
+        "独立 PDF 顶栏：关闭按钮越出右边界"
+    );
+    assert!(
+        close.left() >= root.left(),
+        "独立 PDF 顶栏：关闭按钮越出左边界"
+    );
+    assert!(
+        close.size.width >= px(32.),
+        "独立 PDF 顶栏：关闭按钮被压得太窄"
+    );
+    for selector in ["window-drag", "window-minimize"] {
+        let bounds = view
+            .debug_bounds(selector)
+            .unwrap_or_else(|| panic!("独立 PDF 顶栏在 960 下缺 {selector}"));
+        assert!(bounds.size.width > px(0.), "{selector} 在 960 下宽度为 0");
+    }
+
     // 系统标题栏模式下这条顶栏同样不该画窗口按钮。
     app.update(view, |app, cx| {
         app.note_live_title_bar_style(heron_app::settings::TitleBarStyle::System);
