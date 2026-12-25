@@ -60,12 +60,10 @@ fn numbered_pair_detaches_without_rewiring(cx: &mut TestAppContext) {
         view.run_until_parked();
         let bar = view.debug_bounds("desk-top-bar").unwrap();
         let actions = view.debug_bounds("desk-actions").unwrap();
-        let mode = view.debug_bounds("pdf-mode-box").unwrap();
         assert_eq!(actions.size, size(px(32.), px(28.)));
-        assert_eq!(actions.center().y, mode.center().y);
         assert!(
-            mode.right() <= actions.left() && bar.contains(&actions.center()),
-            "{width} × {height}: mode={mode:?}, actions={actions:?}, bar={bar:?}"
+            bar.contains(&actions.center()),
+            "{width} × {height}: actions={actions:?}, bar={bar:?}"
         );
         assert!(
             actions.size.width >= px(32.)

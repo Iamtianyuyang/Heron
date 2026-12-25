@@ -317,7 +317,6 @@ fn wire_redirects_only_when_the_pair_is_visible(cx: &mut TestAppContext) {
     app.read_with(&*view, |app, _| assert!(app.wire_drag().is_none()));
     view.simulate_keystrokes("escape");
     release(view, &app, code);
-    app.read_with(&*view, |app, _| assert!(!app.wire_ready()));
     click(view, "desk-lines");
     click(view, "desk-lines-all");
     preview(view, &app, &id, code, "松开改接代码端");

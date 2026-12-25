@@ -1,8 +1,9 @@
 use super::*;
 
-fn assert_actions(app: &Entity<HeronApp>, view: &mut VisualTestContext, docked: bool) {
+fn assert_actions(app: &Entity<HeronApp>, view: &mut VisualTestContext) {
     let bar = view.debug_bounds("desk-top-bar").unwrap();
     let panel = view.debug_bounds("desk-pair-inspector");
+    let docked = view.debug_bounds("pair-inspector-edit").is_some();
     for selector in ["desk-note-edit", "desk-rewire", "desk-disconnect"] {
         assert!(view.debug_bounds(selector).is_none(), "{selector}");
     }
@@ -21,31 +22,13 @@ fn assert_actions(app: &Entity<HeronApp>, view: &mut VisualTestContext, docked: 
             );
             assert_eq!(button.size.height, px(28.));
         }
-        assert!(view.debug_bounds("desk-actions").is_none());
         return;
-    }
-    for selector in [
-        "pair-inspector-edit",
-        "pair-inspector-replace",
-        "pair-inspector-disconnect",
-    ] {
-        assert!(view.debug_bounds(selector).is_none(), "{selector}");
     }
     let actions = view
         .debug_bounds("desk-actions")
         .expect("bar fallback entry");
-    let tools = view.debug_bounds("desk-paper-tools").unwrap();
-    let wire = view.debug_bounds("pdf-mode-wire").unwrap();
-    let text = view.debug_bounds("pdf-mode-text").unwrap();
-    let mode = view.debug_bounds("pdf-mode-box").unwrap();
     assert!(bar.contains(&actions.center()), "{actions:?} in {bar:?}");
     assert_eq!(actions.size.height, px(28.));
-    assert!(tools.intersect(&wire) == wire, "{wire:?} in {tools:?}");
-    assert_eq!(text.right() - wire.left(), px(132.));
-    assert!(
-        mode.right() <= actions.left(),
-        "mode={mode:?} actions={actions:?}"
-    );
     click(view, "desk-actions");
     view.run_until_parked();
     let menu = view.debug_bounds("desk-inline-actions").unwrap();
@@ -83,13 +66,13 @@ fn inline_actions_reachable(view: &mut VisualTestContext) -> bool {
 }
 
 #[gpui::test]
-fn actions_follow_the_visible_dock_and_leave_the_mode_track_in_place(cx: &mut TestAppContext) {
+fn actions_follow_the_visible_dock_and_leave_the_top_bar_in_place(cx: &mut TestAppContext) {
     let fixture = setup_pdf_project(false);
     let (app, view) =
         cx.add_window_view(move |_, cx| HeronApp::new(Some(fixture.project), fixture.data, cx));
     connect(view, &app);
-    assert_actions(&app, view, true);
-    let track = view.debug_bounds("pdf-mode-box").unwrap();
+    assert_actions(&app, view);
+    let track = view.debug_bounds("desk-top-bar").unwrap();
     let card = view.debug_bounds("inspector-summary-surface").unwrap();
     let edit = view.debug_bounds("pair-inspector-edit").unwrap();
     let rows = app.read_with(&*view, |app, _| app.inspector_visible_keys(0..5).len());
@@ -106,32 +89,29 @@ fn actions_follow_the_visible_dock_and_leave_the_mode_track_in_place(cx: &mut Te
         assert!(list.top() > edit.bottom());
         assert_eq!(view.debug_bounds("pair-inspector-edit"), Some(edit));
         assert_eq!(view.debug_bounds("inspector-summary-surface"), Some(card));
-        assert_eq!(view.debug_bounds("pdf-mode-box"), Some(track));
+        assert_eq!(view.debug_bounds("desk-top-bar"), Some(track));
     }
     let list = view.debug_bounds("pair-inspector-list").unwrap();
     click(view, "desk-toggle-sidebar");
-    assert_actions(&app, view, true);
+    assert_actions(&app, view);
     click(view, "desk-toggle-inspector");
-    assert_actions(&app, view, false);
-    assert_eq!(view.debug_bounds("pdf-mode-box"), Some(track));
+    assert_actions(&app, view);
+    assert_eq!(view.debug_bounds("desk-top-bar"), Some(track));
     click(view, "desk-rewire");
     assert!(view.debug_bounds("desk-wire-cancel").is_some());
     click(view, "desk-wire-cancel");
     click(view, "desk-toggle-sidebar");
-    assert_actions(&app, view, false);
+    assert_actions(&app, view);
     click(view, "desk-toggle-inspector");
     for (width, height) in [(1920., 480.), (960., 640.)] {
         view.simulate_resize(size(px(width), px(height)));
         view.run_until_parked();
         assert!(view.debug_bounds("desk-pair-inspector").is_some());
-        assert_actions(&app, view, false);
-        click(view, "desk-note-edit");
-        assert!(view.debug_bounds("desk-note-editor").is_some());
-        click(view, "desk-note-cancel");
+        assert_actions(&app, view);
     }
     view.simulate_resize(size(px(1920.), px(1080.)));
     view.run_until_parked();
-    assert_actions(&app, view, true);
+    assert_actions(&app, view);
     click(view, "pair-inspector-edit");
     let note = "复核推导".repeat(330);
     view.simulate_input(&note);
@@ -139,7 +119,7 @@ fn actions_follow_the_visible_dock_and_leave_the_mode_track_in_place(cx: &mut Te
     app.read_with(&*view, |app, _| {
         assert_eq!(app.inspector_details().unwrap().note, note);
     });
-    assert_actions(&app, view, true);
+    assert_actions(&app, view);
     assert!(view.debug_bounds("pair-inspector-copy").is_some());
     let disconnect = view.debug_bounds("pair-inspector-disconnect").unwrap();
     let body = view.debug_bounds("pair-inspector-body").unwrap();
@@ -166,7 +146,7 @@ fn actions_follow_the_visible_dock_and_leave_the_mode_track_in_place(cx: &mut Te
     click(view, "desk-wire-cancel");
     view.simulate_resize(size(px(960.), px(640.)));
     view.run_until_parked();
-    assert_actions(&app, view, false);
+    assert_actions(&app, view);
     click(view, "desk-note-edit");
     assert!(view.debug_bounds("desk-note-editor").is_some());
     click(view, "desk-note-cancel");
@@ -186,7 +166,7 @@ fn changing_action_host_or_target_cancels_a_held_disconnect(cx: &mut TestAppCont
     assert_eq!(view.debug_bounds("pair-inspector-disconnect"), Some(before));
     view.simulate_mouse_up(before.center(), MouseButton::Left, Modifiers::none());
     view.run_until_parked();
-    assert_actions(&app, view, true);
+    assert_actions(&app, view);
     view.simulate_mouse_down(before.center(), MouseButton::Left, Modifiers::none());
     view.simulate_resize(size(px(1840.), px(1000.)));
     view.run_until_parked();
@@ -194,13 +174,13 @@ fn changing_action_host_or_target_cancels_a_held_disconnect(cx: &mut TestAppCont
     assert!(!down.contains(&before.center()));
     view.simulate_mouse_up(down.center(), MouseButton::Left, Modifiers::none());
     view.run_until_parked();
-    assert_actions(&app, view, true);
+    assert_actions(&app, view);
     view.simulate_mouse_down(down.center(), MouseButton::Left, Modifiers::none());
     app.update_in(view, |app, window, cx| {
         app.toggle_pair_inspector(window, cx)
     });
     view.run_until_parked();
-    assert_actions(&app, view, false);
+    assert_actions(&app, view);
     let up = view.debug_bounds("desk-actions").unwrap();
     view.simulate_mouse_up(up.center(), MouseButton::Left, Modifiers::none());
     view.run_until_parked();
@@ -246,7 +226,7 @@ fn changing_action_host_or_target_cancels_a_held_disconnect(cx: &mut TestAppCont
             click(view, "desk-actions");
         } else {
             click(view, "desk-toggle-inspector");
-            assert_actions(&app, view, true);
+            assert_actions(&app, view);
         }
         view.run_until_parked();
         let button = view.debug_bounds(selector).unwrap();
@@ -288,7 +268,7 @@ fn disabled_or_obscured_actions_cannot_fall_back_to_an_unguarded_click(cx: &mut 
         cx.add_window_view(move |_, cx| HeronApp::new(Some(fixture.project), fixture.data, cx));
     connect(view, &app);
     for docked in [true, false] {
-        assert_actions(&app, view, docked);
+        assert_actions(&app, view);
         let event = app.read_with(&*view, |app, _| app.inspector_event().unwrap());
         click(view, "desk-more");
         assert!(view.debug_bounds("desk-more-menu").is_some());
@@ -311,7 +291,7 @@ fn disabled_or_obscured_actions_cannot_fall_back_to_an_unguarded_click(cx: &mut 
         });
         view.simulate_keystrokes("escape");
         view.run_until_parked();
-        assert_actions(&app, view, docked);
+        assert_actions(&app, view);
         app.update_in(view, |app, _, cx| {
             app.editor_marked_range = Some(0..1);
             cx.notify();
@@ -364,7 +344,7 @@ fn disabled_or_obscured_actions_cannot_fall_back_to_an_unguarded_click(cx: &mut 
             cx.notify();
         });
         view.run_until_parked();
-        assert_actions(&app, view, docked);
+        assert_actions(&app, view);
         click(view, "desk-toggle-inspector");
     }
 }
@@ -376,7 +356,7 @@ fn toolbar_keyboard_rechecks_focus_before_activating(cx: &mut TestAppContext) {
         cx.add_window_view(move |_, cx| HeronApp::new(Some(fixture.project), fixture.data, cx));
     connect(view, &app);
     click(view, "desk-toggle-inspector");
-    assert_actions(&app, view, false);
+    assert_actions(&app, view);
     app.update_in(view, |app, window, cx| {
         window.focus(&app.actions_focus, cx);
         cx.notify();

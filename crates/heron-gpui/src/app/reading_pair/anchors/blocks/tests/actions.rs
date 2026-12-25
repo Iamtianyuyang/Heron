@@ -174,7 +174,13 @@ fn escape_cancels_wire_drag_without_touching_the_selection(cx: &mut TestAppConte
         let (_, link, _) = app.page_links().next().unwrap();
         point(frame.right(), app.paper_port(layout, frame, link))
     });
+    let rev_before_down = app.read_with(&*view, |app, _| {
+        app.session.as_ref().unwrap().state().registry_revision
+    });
     view.simulate_mouse_down(port, MouseButton::Left, Modifiers::none());
+    let rev_after_down = app.read_with(&*view, |app, _| {
+        app.session.as_ref().unwrap().state().registry_revision
+    });
     view.simulate_mouse_move(
         port + at(36., 8.),
         Some(MouseButton::Left),
@@ -196,7 +202,14 @@ fn escape_cancels_wire_drag_without_touching_the_selection(cx: &mut TestAppConte
     view.run_until_parked();
     app.read_with(&*view, |app, _| {
         assert!(app.wire_drag().is_none());
-        assert_eq!(app.session.as_ref().unwrap().state().registry_revision, 1);
+        assert_eq!(
+            app.session.as_ref().unwrap().state().registry_revision,
+            rev_before_down,
+            "Esc 取消连线手势后 revision 不应变化：down={rev_after_down} links={} frames={} msg={}",
+            app.page_links().count(),
+            app.page_frames().count(),
+            app.status.message
+        );
     });
 }
 

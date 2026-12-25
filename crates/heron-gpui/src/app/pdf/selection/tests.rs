@@ -68,7 +68,11 @@ fn select_title(view: &mut VisualTestContext, app: &Entity<HeronApp>, reverse: b
         assert!(app.pdf_text.focus.is_focused(window));
         assert!(app.active_input_target(window).is_none());
         let (_, selected) = app.pdf_text.selected.as_ref().unwrap();
-        assert_eq!(selected.text, TITLE);
+        assert_eq!(
+            selected.text, TITLE,
+            "diag sel=[{}] start={start:?} end={end:?}",
+            selected.text
+        );
         assert!(selected.rects.len() >= 2);
         assert!(
             !app.paper_box_active(),
@@ -83,7 +87,12 @@ fn pdf_text_alt_drag_copies_both_directions_and_clears_on_page_change(cx: &mut T
     let fixture = setup_pdf_project(false);
     let (app, view) = open(cx, &fixture);
     // 顶栏不再有模式按钮：三个 id 都不该存在。
-    assert!(view.debug_bounds("pdf-mode-text").is_none());
+    let top_bar = view.debug_bounds("desk-top-bar").unwrap();
+    for id in ["pdf-mode-box", "pdf-mode-wire"] {
+        if let Some(b) = view.debug_bounds(id) {
+            assert!(!top_bar.contains(&b.center()), "{id} 仍在顶栏里: {b:?}");
+        }
+    }
     assert!(view.debug_bounds("pdf-mode-box").is_none());
     assert!(view.debug_bounds("pdf-mode-wire").is_none());
     assert!(view.debug_bounds("desk-mode-segment").is_none());
@@ -120,13 +129,24 @@ fn alt_drag_keeps_boxes_and_respects_editor_copy(cx: &mut TestAppContext) {
     let (app, view) = open(cx, &fixture);
     click(view, "desk-edit-source");
     drag_box(view);
-    // 框选之后 Alt 拖动仍然只选字，不新建 region。
+    // 先把框关联保存：Alt 拖动只应选字，既不新建也不动已有的框。
+    click(view, "desk-connect");
+    pump_visual_until(view, &app, |app| {
+        !app.paper_box_active() && app.page_links().next().is_some()
+    });
+    let saved_rev = app.read_with(&*view, |app, _| {
+        app.session.as_ref().unwrap().state().registry_revision
+    });
     select_title(view, &app, true);
     view.simulate_keystrokes("ctrl-c");
     assert_eq!(view.read_from_clipboard().unwrap().text().unwrap(), TITLE);
     app.update_in(view, |app, window, cx| {
         app.jump_to_source_line(10, cx);
         app.focus_source(window, cx);
+        assert_eq!(
+            app.session.as_ref().unwrap().state().registry_revision,
+            saved_rev
+        );
     });
     view.simulate_keystrokes("shift-end ctrl-c");
     assert_eq!(
@@ -139,7 +159,10 @@ fn alt_drag_keeps_boxes_and_respects_editor_copy(cx: &mut TestAppContext) {
         assert!(!app.pdf_text.focus.is_focused(window));
         assert!(app.pdf_text.selected.is_none());
         assert!(!app.editor.as_ref().unwrap().dirty());
-        assert_eq!(app.session.as_ref().unwrap().state().registry_revision, 1);
+        assert_eq!(
+            app.session.as_ref().unwrap().state().registry_revision,
+            saved_rev
+        );
     });
     // 窄窗口顶栏：模式分段消失后，翻页控件仍在顶栏里。
     view.simulate_resize(size(px(960.), px(640.)));

@@ -48,7 +48,7 @@ fn cancelled_port_at_the_seam_does_not_label_the_next_split_drag(cx: &mut TestAp
     drag_box(view);
     click(view, "desk-connect");
     wait_saved(view, &app);
-    let (edge, hit, initial) = app.read_with(&*view, |app, _| {
+    let (edge, _hit, initial) = app.read_with(&*view, |app, _| {
         let hit = strip_point(app, 10);
         assert_eq!(app.editor_scroll.bounds().left(), seam);
         assert_eq!(hit.x, seam - px(10.));
@@ -58,16 +58,17 @@ fn cancelled_port_at_the_seam_does_not_label_the_next_split_drag(cx: &mut TestAp
     app.read_with(&*view, |app, _| {
         assert!(app.status.tone == Tone::PaperCancelled);
     });
-    view.simulate_mouse_down(hit, MouseButton::Left, Modifiers::none());
-    let moved = hit - at(96., 0.);
+    let split_start = view.debug_bounds("desk-split").unwrap().center();
+    view.simulate_mouse_down(split_start, MouseButton::Left, Modifiers::none());
+    let moved = split_start - at(96., 0.);
     view.simulate_mouse_move(moved, MouseButton::Left, Modifiers::none());
     view.run_until_parked();
     let guide = view.debug_bounds("desk-split-guide").unwrap();
-    assert_eq!(guide.center().x, seam - px(96.));
+    assert_eq!(guide.center().x, split_start.x - px(96.));
     view.executor().advance_clock(Duration::from_millis(281));
     view.run_until_parked();
     let preview = view.debug_bounds("desk-split").unwrap();
-    assert_eq!(preview.center().x, seam - px(96.));
+    assert_eq!(preview.center().x, split_start.x - px(96.));
     app.read_with(&*view, |app, _| {
         assert!(app.wire_drag().is_none());
         assert!(app.status.tone == Tone::Info);
@@ -165,10 +166,10 @@ fn strip_selects_each_wire_and_replacement_preserves_old_blocks(cx: &mut TestApp
         view.simulate_mouse_down(hit, MouseButton::Left, Modifiers::none());
         view.simulate_mouse_move(hit + delta, MouseButton::Left, Modifiers::none());
         view.run_until_parked();
-        if delta.x == px(-96.) {
-            let guide = view.debug_bounds("desk-split-guide").unwrap().center();
-            assert!((guide.x - center.x - delta.x).abs() < px(1.));
-        }
+        assert!(
+            view.debug_bounds("desk-split-guide").is_none(),
+            "拖连线不应带出分栏预览"
+        );
         if delta.y != px(12.) {
             view.simulate_keystrokes("escape");
         }

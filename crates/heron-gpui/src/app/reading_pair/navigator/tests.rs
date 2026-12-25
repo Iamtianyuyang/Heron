@@ -70,7 +70,8 @@ fn route_follows_the_selected_box_and_refuses_unverified_code(cx: &mut TestAppCo
         let left = view.debug_bounds("desk-route-paper").unwrap();
         let right = view.debug_bounds("desk-route-code").unwrap();
         let lines = view.debug_bounds("desk-route-lines").unwrap();
-        let tools = view.debug_bounds("desk-paper-tools").unwrap();
+        assert!(view.debug_bounds("desk-paper-tools").is_none());
+        let tools = view.debug_bounds("desk-page-tools").unwrap();
         let chip = view.debug_bounds("desk-route-chip").unwrap();
         let note = view.debug_bounds("desk-associations").unwrap();
         let navigation = view.debug_bounds("desk-toggle-sidebar").unwrap();

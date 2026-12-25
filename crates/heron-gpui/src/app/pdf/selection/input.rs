@@ -65,7 +65,7 @@ impl HeronApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.hits_frame_adjustment(event.position) {
+        if !event.modifiers.alt && self.hits_frame_adjustment(event.position) {
             return;
         }
         // 无模式：选字降级为修饰键（Alt 拖动）。单栏通读 PDF 时页面没有框选手势，
@@ -75,7 +75,10 @@ impl HeronApp {
         }
         window.prevent_default();
         cx.stop_propagation();
-        if self.guard_paper_navigation(cx) || self.pair_menu_open() || self.research_copy_open() {
+        if self.guard_component_composition(cx)
+            || self.pair_menu_open()
+            || self.research_copy_open()
+        {
             return;
         }
         let reader = &mut self.pdf_text;

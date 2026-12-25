@@ -1,5 +1,4 @@
 use super::*;
-use crate::app::design::controls;
 use crate::app::reading_pair::{drag_box, page_loaded};
 use crate::app::tests::{click, pump_visual_until, setup_pdf_project};
 use gpui::{TestAppContext, VisualTestContext};
@@ -44,7 +43,6 @@ fn grouped_row_keeps_every_group_in_one_row_and_moves_low_frequency_actions(
             "pdf-prev",
             "pdf-page-indicator",
             "pdf-next",
-            "desk-paper-tools",
         ];
         for selector in selectors.drain(..) {
             let item = view.debug_bounds(selector).unwrap();
@@ -60,17 +58,13 @@ fn grouped_row_keeps_every_group_in_one_row_and_moves_low_frequency_actions(
         }
         let pages = view.debug_bounds("desk-page-tools").unwrap();
         assert!((pages.size.width - px(layout::PAGE_GROUP)).abs() <= px(2.));
-        // 中簇：框选 / 连线 / 选字 是一个互斥单选的胶囊。
-        let mode = view.debug_bounds("desk-mode-group").unwrap();
-        assert_eq!(mode.size.width, px(3. * controls::TOOL_WIDTH));
-        for selector in ["pdf-mode-wire", "pdf-mode-box", "pdf-mode-text"] {
-            let item = view.debug_bounds(selector).unwrap();
-            assert_eq!(mode.intersect(&item), item, "{selector}");
+        // 无模式：顶栏不再有框选/连线/选字单选胶囊。
+        assert!(view.debug_bounds("desk-mode-group").is_none());
+        for id in ["pdf-mode-wire", "pdf-mode-box", "pdf-mode-text"] {
+            if let Some(b) = view.debug_bounds(id) {
+                assert!(!bar.contains(&b.center()), "{id} 仍在顶栏里");
+            }
         }
-        assert!(view.debug_bounds("pdf-mode-wire").is_some());
-        // 页码组之后直接接模式分段：原来夹在中间的缩放组已经收进「⋯」，
-        // 常驻行里再没有别的东西隔开左簇与中簇。
-        assert!(pages.right() < mode.left());
         // 右簇：关联入口 + 搜索 + 更多，贴着右端收尾。
         let more = view.debug_bounds("desk-more").unwrap();
         let search = view.debug_bounds("btn-search").unwrap();
@@ -78,7 +72,7 @@ fn grouped_row_keeps_every_group_in_one_row_and_moves_low_frequency_actions(
         assert_eq!(more.right(), bar.right() - px(INSET));
         assert_eq!(search.right() + px(tokens::GRID), more.left());
         assert_eq!(associations.right() + px(tokens::GRID), search.left());
-        assert!(associations.left() > mode.right());
+        assert!(associations.left() > pages.right());
         for item in [associations, search, more] {
             assert!(item.top() >= bar.top() && item.bottom() <= bar.bottom());
         }
