@@ -153,6 +153,7 @@ fn shared_frame_uses_the_same_target_even_when_selection_reorders_wires() {
         code,
         active: false,
         stroke: density::Stroke::Full,
+        color: 0x2563EB,
     });
     let targets = placement::destinations(&ports, &wires);
     assert_eq!(targets[0], Some(ports[1].center));

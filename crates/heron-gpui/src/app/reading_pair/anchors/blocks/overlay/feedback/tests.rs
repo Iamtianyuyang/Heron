@@ -60,6 +60,7 @@ fn both_rejected_and_valid_drops_snap_to_the_existing_port() {
         code: 1,
         active: true,
         stroke: Stroke::Full,
+        color: 0x2563EB,
     };
     for reason in [None, Some("已有关联")] {
         let snap = scene.redirect_snap(&wire, 2, reason);

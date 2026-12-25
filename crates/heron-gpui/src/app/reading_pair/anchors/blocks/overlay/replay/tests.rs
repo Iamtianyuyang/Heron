@@ -39,6 +39,7 @@ fn dense() -> Overlay {
             code,
             active: index == 99,
             stroke: if family { Stroke::Full } else { Stroke::Faint },
+            color: 0x2563EB,
         });
     }
     overlay
@@ -145,6 +146,7 @@ fn keeps_runs_separate_and_rejects_interaction_omissions_and_overflow() {
         code: 1,
         active: false,
         stroke: Stroke::Faint,
+        color: 0x2563EB,
     });
     assert_eq!(overlay.faint_run(), None);
     overlay.wires.truncate(4);

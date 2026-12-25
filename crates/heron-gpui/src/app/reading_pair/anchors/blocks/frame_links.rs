@@ -123,6 +123,67 @@ impl HeronApp {
         }
     }
 
+    pub(in crate::app::reading_pair::anchors) fn frame_link_color(&self, id: &str) -> Option<u8> {
+        self.session
+            .as_ref()?
+            .registry()
+            .file
+            .frame_links
+            .iter()
+            .find(|link| link.id == id)
+            .and_then(|link| link.color)
+    }
+
+    pub(in crate::app::reading_pair::anchors) fn set_frame_link_color(
+        &mut self,
+        id: &str,
+        color: Option<u8>,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(message) = self.frame_link_blocked("改线色") {
+            self.port_edit_error(message, cx);
+            return;
+        }
+        if color.is_some_and(|t| t >= 8) {
+            self.port_edit_error("无法改线色 · 颜色档超出范围".into(), cx);
+            return;
+        }
+        let Some(mut frame_link) = self.session.as_ref().and_then(|session| {
+            session
+                .registry()
+                .file
+                .frame_links
+                .iter()
+                .find(|link| link.id == id)
+                .cloned()
+        }) else {
+            return;
+        };
+        if frame_link.color == color {
+            return;
+        }
+        frame_link.color = color;
+        let outcome = self
+            .session
+            .as_mut()
+            .expect("checked session")
+            .upsert_frame_link(frame_link)
+            .map(|_| ())
+            .map_err(|error| error.to_string());
+        match outcome {
+            Ok(()) => {
+                // 卡片不关、选中不变：写库推进了 registry_revision，把菜单 stamp 同步到新 revision。
+                self.refresh_frame_wire_card(cx);
+                self.status = Status {
+                    tone: Tone::Success,
+                    message: "已改线色（可撤销）".into(),
+                };
+                self.sync_frame_link_edit(cx);
+            }
+            Err(message) => self.port_edit_error(format!("无法改线色 · {message}"), cx),
+        }
+    }
+
     pub(super) fn rewire_frame_link_action(
         &mut self,
         id: &str,

@@ -834,3 +834,132 @@ fn unselected_frame_corner_drag_resizes_region_without_creating_one(cx: &mut Tes
         assert_eq!(app.page_frames().count(), before_frames);
     });
 }
+
+#[gpui::test]
+fn frame_link_color_card_undo_and_reopen_persist_color_only(cx: &mut TestAppContext) {
+    use super::super::overlay::frame_wire_color;
+    assert_eq!(frame_wire_color(None), crate::app::design::tokens::MUTED);
+    assert_eq!(crate::app::design::tokens::MUTED, 0x606775);
+    assert_eq!(frame_wire_color(Some(2)), 0x7C3AED);
+
+    let (fixture, app, view) = open(cx);
+    let origin = view.debug_bounds("pdf-page").unwrap().origin;
+    let a = draw_box(view, &app, origin + at(110., 120.), origin + at(280., 180.));
+    let b = draw_box(view, &app, origin + at(110., 280.), origin + at(280., 340.));
+    let key_a = PortKey::auto(FrameKey::Region(a.clone()));
+    let port_a = drawn_paper_port(view, &app, key_a);
+    let center_b = app.read_with(&*view, |app, _| frame_bounds(app, &b).center());
+    drag(view, &app, port_a, center_b, false);
+    let (id, regions_before) = app.read_with(&*view, |app, _| {
+        let file = &app.session.as_ref().unwrap().registry().file;
+        assert_eq!(file.frame_links.len(), 1);
+        (
+            file.frame_links[0].id.clone(),
+            file.regions
+                .iter()
+                .map(|r| (r.id.clone(), r.theory.area.clone()))
+                .collect::<Vec<_>>(),
+        )
+    });
+    assert_eq!(
+        app.read_with(&*view, |app, _| app.frame_link_color(&id)),
+        None
+    );
+
+    let wire_point = painted_point(&app, view, &id);
+    right_click(view, wire_point);
+    assert!(
+        view.debug_bounds("desk-inline-actions").is_some(),
+        "选中框间线应打开动作卡"
+    );
+    assert!(view.debug_bounds("desk-frame-colors").is_some());
+    assert!(view.debug_bounds("desk-frame-color-default").is_some());
+    const CHIPS: [&str; 8] = [
+        "desk-frame-color-0",
+        "desk-frame-color-1",
+        "desk-frame-color-2",
+        "desk-frame-color-3",
+        "desk-frame-color-4",
+        "desk-frame-color-5",
+        "desk-frame-color-6",
+        "desk-frame-color-7",
+    ];
+    for selector in CHIPS {
+        assert!(view.debug_bounds(selector).is_some(), "缺少色点 {selector}");
+    }
+
+    // 第 4 个色点 = 默认后面的第 3 档 = tone 2 = 紫 0x7C3AED。
+    click(view, "desk-frame-color-2");
+    app.read_with(&*view, |app, _| {
+        assert_eq!(app.frame_link_color(&id), Some(2));
+        assert_eq!(app.selected_frame_link.as_deref(), Some(id.as_str()));
+    });
+    assert!(
+        view.debug_bounds("desk-inline-actions").is_some(),
+        "点色点后卡片不应关闭"
+    );
+    app.read_with(&*view, |app, _| {
+        let regions: Vec<_> = app
+            .session
+            .as_ref()
+            .unwrap()
+            .registry()
+            .file
+            .regions
+            .iter()
+            .map(|r| (r.id.clone(), r.theory.area.clone()))
+            .collect();
+        assert_eq!(regions, regions_before, "改线色不能新建或移动 region");
+    });
+
+    // Ctrl+Z 一步回灰（默认）。
+    click(view, "btn-undo");
+    view.run_until_parked();
+    assert_eq!(
+        app.read_with(&*view, |app, _| app.frame_link_color(&id)),
+        None
+    );
+
+    // 重新打开卡片，8 档 + 默认逐一点一遍，最后停在紫档用于重开验证。
+    let wire_point = painted_point(&app, view, &id);
+    right_click(view, wire_point);
+    for (tone, selector) in CHIPS.iter().enumerate() {
+        let tone = tone as u8;
+        click(view, selector);
+        assert_eq!(
+            app.read_with(&*view, |app, _| app.frame_link_color(&id)),
+            Some(tone)
+        );
+        assert!(view.debug_bounds("desk-inline-actions").is_some());
+    }
+    click(view, "desk-frame-color-2");
+    assert_eq!(
+        app.read_with(&*view, |app, _| app.frame_link_color(&id)),
+        Some(2)
+    );
+
+    // 不撤销直接关项目重开 → 仍是紫。
+    app.update_in(view, |app, _, _| {
+        app.session.take().unwrap().close().unwrap()
+    });
+    let (reopened, reopened_view) = cx.add_window_view({
+        let project = fixture.project.clone();
+        let data = fixture.data.clone();
+        move |_, cx| HeronApp::new(Some(project), data, cx)
+    });
+    reopened_view.simulate_resize(size(px(1920.), px(1080.)));
+    reopened.update_in(reopened_view, |app, _, cx| {
+        app.open_document("papers/fixture.pdf", cx)
+    });
+    pump_visual_until(reopened_view, &reopened, |app| page_loaded(app, 0));
+    reopened.read_with(reopened_view, |app, _| {
+        assert_eq!(app.frame_link_color(&id), Some(2), "重开后线色没保住");
+        let file = &app.session.as_ref().unwrap().registry().file;
+        let regions: Vec<_> = file
+            .regions
+            .iter()
+            .map(|r| (r.id.clone(), r.theory.area.clone()))
+            .collect();
+        assert_eq!(regions, regions_before);
+    });
+}

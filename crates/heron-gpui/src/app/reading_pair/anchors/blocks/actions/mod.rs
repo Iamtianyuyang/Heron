@@ -188,11 +188,22 @@ pub(super) struct Menu {
     context: bool,
     items: Vec<commands::Item>,
     focuses: Vec<FocusHandle>,
+    color_focuses: Vec<FocusHandle>,
     return_focus: FocusHandle,
 }
 
+pub(super) const COLOR_CHOICE_COUNT: usize = 9;
+
 impl Menu {
     fn current(&self, app: &HeronApp) -> bool {
+        if self.target == Target::FrameWire {
+            // 改线色会推进 registry_revision：忽略它，只按选中与文档身份判断卡片是否仍在目标上。
+            let Some(mut current) = Stamp::read(app, self.target) else {
+                return false;
+            };
+            current.registry = self.stamp.registry;
+            return current == self.stamp;
+        }
         Stamp::read(app, self.target).as_ref() == Some(&self.stamp)
     }
 
@@ -200,9 +211,58 @@ impl Menu {
         self.focuses.get(index)
     }
 
+    pub(super) fn color_focus(&self, index: usize) -> Option<&FocusHandle> {
+        self.color_focuses.get(index)
+    }
+
+    fn has_focus(&self, focus: &FocusHandle) -> bool {
+        self.color_focuses.iter().any(|h| h == focus) || self.focuses.iter().any(|h| h == focus)
+    }
+
+    fn all_focuses(&self) -> Vec<FocusHandle> {
+        self.color_focuses
+            .iter()
+            .chain(self.focuses.iter())
+            .cloned()
+            .collect()
+    }
+
     #[allow(dead_code)]
     pub(super) fn return_focus(&self) -> &FocusHandle {
         &self.return_focus
+    }
+}
+
+impl HeronApp {
+    #[allow(clippy::arc_with_non_send_sync)]
+    pub(super) fn refresh_frame_wire_card(&mut self, cx: &mut Context<Self>) {
+        let updated = {
+            let Some(pair) = self.reading_pair.as_ref() else {
+                return;
+            };
+            let Some(menu) = &pair.anchors.blocks.actions else {
+                return;
+            };
+            if menu.target != Target::FrameWire {
+                return;
+            }
+            let stamp = Stamp::read(self, Target::FrameWire).unwrap_or_else(|| menu.stamp.clone());
+            Menu {
+                target: menu.target,
+                stamp,
+                frame: menu.frame,
+                position: menu.position,
+                context: menu.context,
+                items: menu.items.clone(),
+                focuses: menu.focuses.clone(),
+                color_focuses: menu.color_focuses.clone(),
+                return_focus: menu.return_focus.clone(),
+            }
+        };
+        if let Some(pair) = self.reading_pair.as_mut() {
+            pair.anchors.blocks.actions = Some(Arc::new(updated));
+        }
+        cx.notify();
     }
 }
 
@@ -219,7 +279,7 @@ impl HeronApp {
         self.inline_actions().is_some_and(|menu| {
             window
                 .focused(cx)
-                .is_some_and(|focused| menu.focuses.iter().any(|handle| handle == &focused))
+                .is_some_and(|focused| menu.has_focus(&focused))
         })
     }
 
@@ -248,9 +308,7 @@ impl HeronApp {
             return;
         };
         let focused = window.focused(cx);
-        let inside = focused
-            .as_ref()
-            .is_some_and(|focus| menu.focuses.iter().any(|handle| handle == focus));
+        let inside = focused.as_ref().is_some_and(|focus| menu.has_focus(focus));
         if inside || focused.is_none() {
             window.focus(&menu.return_focus, cx);
         }
@@ -282,19 +340,20 @@ impl HeronApp {
         }
         if key == "tab" && !modifiers.control && !modifiers.platform && !modifiers.alt {
             if let Some(menu) = self.inline_actions() {
-                let count = menu.focuses.len();
+                let handles = menu.all_focuses();
+                let count = handles.len();
                 if count > 0 {
                     let focused = window.focused(cx);
                     let current = focused
                         .as_ref()
-                        .and_then(|focus| menu.focuses.iter().position(|handle| handle == focus));
+                        .and_then(|focus| handles.iter().position(|handle| handle == focus));
                     let next = match (current, modifiers.shift) {
                         (Some(index), false) => (index + 1) % count,
                         (Some(index), true) => (index + count - 1) % count,
                         (None, false) => 0,
                         (None, true) => count - 1,
                     };
-                    window.focus(&menu.focuses[next], cx);
+                    window.focus(&handles[next], cx);
                 }
             }
             cx.stop_propagation();
@@ -344,6 +403,13 @@ impl HeronApp {
                 frame,
                 position,
                 context,
+                color_focuses: if target == Target::FrameWire {
+                    (0..COLOR_CHOICE_COUNT)
+                        .map(|_| cx.focus_handle().tab_stop(true))
+                        .collect()
+                } else {
+                    Vec::new()
+                },
                 items,
                 focuses,
                 return_focus,

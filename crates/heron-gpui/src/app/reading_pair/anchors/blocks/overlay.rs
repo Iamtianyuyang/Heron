@@ -72,6 +72,14 @@ pub(super) struct Wire {
     pub(super) code: usize,
     pub(super) active: bool,
     pub(super) stroke: Stroke,
+    pub(super) color: u32,
+}
+
+/// 框间线色：None = 默认钢灰（tokens::MUTED 0x606775），Some(tone) = 8 档调色板。
+/// 解析在渲染时进行，不写回数据库——默认色以后调整时，没选过色的线也跟着变是对的。
+pub(super) fn frame_wire_color(tone: Option<u8>) -> u32 {
+    tone.map(|t| crate::app::PALETTE[t as usize % crate::app::PALETTE.len()])
+        .unwrap_or(crate::app::design::tokens::MUTED)
 }
 
 pub(super) fn stroke_width(active: bool) -> f32 {
@@ -465,12 +473,14 @@ impl Overlay {
             if let Some(code) = code {
                 overlay.ports[paper].active |= active;
                 overlay.ports[code].active |= active;
+                let wire_color = overlay.ports[paper].color;
                 overlay.wires.push(Wire {
                     id: link.id.clone(),
                     paper,
                     code,
                     active,
                     stroke: Stroke::Full,
+                    color: wire_color,
                 });
             }
         }
@@ -532,12 +542,14 @@ impl Overlay {
                 let active = app.selected_frame_link.as_deref() == Some(frame_link.id.as_str());
                 overlay.ports[from].active |= active;
                 overlay.ports[to].active |= active;
+                let wire_color = frame_wire_color(frame_link.color);
                 overlay.wires.push(Wire {
                     id: frame_link.id.clone(),
                     paper: from,
                     code: to,
                     active,
                     stroke: Stroke::Full,
+                    color: wire_color,
                 });
             }
         }
@@ -982,7 +994,6 @@ impl Overlay {
         #[cfg(debug_assertions)]
         let probe = app.drag_cache_probe();
         for (index, wire) in visible.enumerate() {
-            let paper = &self.ports[wire.paper];
             let width = stroke_width(wire.active);
             let route = self.route(wire);
             let shape = Curve::routed(route.clone(), width);
@@ -1015,12 +1026,12 @@ impl Overlay {
                 }
                 continue;
             };
-            window.paint_path(path, rgb(paper.color));
+            window.paint_path(path, rgb(wire.color));
             if let Some(pair) = &app.reading_pair {
-                // 撤销断线时线已经回来了，动画的几何从这一帧的 route 补上。
+                // 撤销断线时线已经回来了，动画的几何从这一帧的 route 补上；颜色与线色一致。
                 pair.anchors
                     .motion
-                    .adopt_retract(&wire.id, &route, paper.color);
+                    .adopt_retract(&wire.id, &route, wire.color);
             }
             #[cfg(test)]
             if let Some(pair) = &app.reading_pair {
@@ -1036,7 +1047,7 @@ impl Overlay {
                         .motion
                         .trace_position(&wire.id, cx.background_executor().now())
                 }) {
-                    feedback::trace(&route, paper.color, t, window);
+                    feedback::trace(&route, wire.color, t, window);
                 }
             }
             #[cfg(debug_assertions)]
