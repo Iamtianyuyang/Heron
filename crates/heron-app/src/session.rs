@@ -118,6 +118,9 @@ pub fn open_project(root: &Path, data_dir: &Path) -> Result<ProjectSession, AppE
         skipped_records = imported.skipped_records;
     }
     let registry = database.load_registry(&initial.project_key)?;
+    // 打开已存在的项目不会重新导入 YAML，读侧修数（如越界连线色回退）
+    // 的 warning 只能从 registry 带上来，和导入警告共用同一个通道。
+    warnings.extend(registry.warnings.iter().cloned());
     let margin_positions = database.load_margin_positions(&initial.project_key)?;
     let stickies =
         database.load_stickies(&initial.project_key, registry.state.registry_revision)?;
@@ -307,6 +310,11 @@ impl ProjectSession {
         let annotations = self
             .database
             .load_annotations(&self.project_key, loaded.state.registry_revision)?;
+        for warning in &loaded.warnings {
+            if !self.warnings.contains(warning) {
+                self.warnings.push(warning.clone());
+            }
+        }
         self.state = loaded.state.clone();
         self.registry = loaded;
         self.margin_positions = margin_positions;
@@ -588,12 +596,17 @@ impl ProjectSession {
         let annotations = self
             .database
             .load_annotations(&self.project_key, loaded.state.registry_revision)?;
+        self.warnings = result
+            .warnings
+            .iter()
+            .chain(loaded.warnings.iter())
+            .cloned()
+            .collect();
         self.state = loaded.state.clone();
         self.registry = loaded;
         self.margin_positions = margin_positions;
         self.stickies = stickies;
         self.annotations = annotations;
-        self.warnings = result.warnings.clone();
         self.skipped_records = result.skipped_records;
         Ok(result)
     }

@@ -1382,15 +1382,11 @@ fn sanitize_frame_links(file: &mut LinksFile, warnings: &mut Vec<String>) {
             ));
             continue;
         }
-        if frame_link
-            .color
-            .is_some_and(|color| color > MAX_REGION_TONE)
-        {
+        if sanitize_frame_link_color(&mut frame_link) {
             warnings.push(format!(
                 "theory/links.yaml：框间关联 `{}` 的颜色档超出 0–7，已回退为默认色。",
                 frame_link.id
             ));
-            frame_link.color = None;
         }
         let mut cleared = false;
         for (port, region_id) in [
@@ -1416,6 +1412,20 @@ fn sanitize_frame_links(file: &mut LinksFile, warnings: &mut Vec<String>) {
         kept.push(frame_link);
     }
     file.frame_links = kept;
+}
+
+/// 框间关联线基因越界归一到默认色：YAML 导入与 SQLite 读取共用同一口径，
+/// 避免两份实现漂移。返回是否发生了回退（`color` 被清成 `None`）。
+pub fn sanitize_frame_link_color(frame_link: &mut FrameLink) -> bool {
+    if frame_link
+        .color
+        .is_some_and(|color| color > MAX_REGION_TONE)
+    {
+        frame_link.color = None;
+        true
+    } else {
+        false
+    }
 }
 
 // The same formula or variable may occur in distinct paper or source blocks.

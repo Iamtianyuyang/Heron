@@ -8510,3 +8510,11 @@ fn mcp_desktop_pairing_approval_decline_audit_and_disconnect(cx: &mut TestAppCon
     assert!(server.channel().result(&request_id).is_err());
     close_mcp_app(cx, &app);
 }
+
+#[test]
+fn status_warning_badge_shows_read_side_warnings_without_skips() {
+    assert_eq!(super::status_warning_badge(0, 0), String::new());
+    // 读侧修数（越界连线色回退）不跳过记录，但 warning 必须可见。
+    assert_eq!(super::status_warning_badge(1, 0), " · 警告 1");
+    assert_eq!(super::status_warning_badge(1, 2), " · 警告 1（跳过 2 条）");
+}

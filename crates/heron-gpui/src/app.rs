@@ -6966,15 +6966,7 @@ impl HeronApp {
                 )
             })
             .unwrap_or((0, 0, 0));
-        let warning_badge = if self.skipped_records > 0 {
-            format!(
-                " · 警告 {}（跳过 {} 条）",
-                self.warnings.len(),
-                self.skipped_records
-            )
-        } else {
-            String::new()
-        };
+        let warning_badge = status_warning_badge(self.warnings.len(), self.skipped_records);
         div()
             .flex_none()
             .h(px(26.))
@@ -8625,6 +8617,19 @@ fn source_label(source: heron_domain::Source) -> &'static str {
         heron_domain::Source::User => "用户",
         heron_domain::Source::Agent => "Agent",
         heron_domain::Source::Import => "导入",
+    }
+}
+
+/// 状态栏警告徽标：只要存在 warning 就显示，跳过条数仅在确实跳过了记录时附带。
+/// 读侧修数（如越界连线色回退）不会跳过记录，但它必须可见。
+fn status_warning_badge(warnings: usize, skipped: u32) -> String {
+    if warnings == 0 && skipped == 0 {
+        return String::new();
+    }
+    if skipped > 0 {
+        format!(" · 警告 {}（跳过 {} 条）", warnings, skipped)
+    } else {
+        format!(" · 警告 {warnings}")
     }
 }
 

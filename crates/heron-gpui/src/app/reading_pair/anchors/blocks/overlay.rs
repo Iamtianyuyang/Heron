@@ -78,8 +78,9 @@ pub(super) struct Wire {
 
 /// 框间线色：None = 默认钢灰（tokens::MUTED 0x606775），Some(tone) = 8 档调色板。
 /// 解析在渲染时进行，不写回数据库——默认色以后调整时，没选过色的线也跟着变是对的。
+/// 越界档位（库里脏数据、或未来调色板变短）一律走默认色，绝不环绕到别的颜色。
 pub(super) fn frame_wire_color(tone: Option<u8>) -> u32 {
-    tone.map(|t| crate::app::PALETTE[t as usize % crate::app::PALETTE.len()])
+    tone.and_then(|t| crate::app::PALETTE.get(usize::from(t)).copied())
         .unwrap_or(crate::app::design::tokens::MUTED)
 }
 

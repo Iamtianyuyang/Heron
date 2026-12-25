@@ -4,9 +4,10 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
 use heron_domain::links::{
-    association_identity, CodeAnchor, CodeBlock, Evidence, FrameLink, FrameOwner, Link, LinksFile,
-    PageArea, QuoteAnchor, Region, RegionKind, Review, Role, Source, TheoryAnchor, TheoryRange,
-    CUSTOM_PORTS_SCHEMA, DRAWING_SCHEMA, FRAME_LINKS_SCHEMA, LINKS_PATH, LINKS_SCHEMA,
+    association_identity, sanitize_frame_link_color, CodeAnchor, CodeBlock, Evidence, FrameLink,
+    FrameOwner, Link, LinksFile, PageArea, QuoteAnchor, Region, RegionKind, Review, Role, Source,
+    TheoryAnchor, TheoryRange, CUSTOM_PORTS_SCHEMA, DRAWING_SCHEMA, FRAME_LINKS_SCHEMA, LINKS_PATH,
+    LINKS_SCHEMA,
 };
 use heron_domain::paths::is_safe_relative;
 use heron_domain::{links_yaml, parse_links, parse_links_lenient};
@@ -353,6 +354,9 @@ pub struct ProjectState {
 pub struct LoadedRegistry {
     pub state: ProjectState,
     pub file: LinksFile,
+    /// 读取时修复过的数据（例如越界的连线色回退为默认色）。
+    /// 打开已存在的项目不会重新导入 YAML，所以这些警告只能从读侧产生。
+    pub warnings: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1127,7 +1131,11 @@ impl Database {
             let mut file = LinksFile::default();
             file.schema = state.registry_schema;
             file.schema = file.canonical_schema();
-            return Ok(LoadedRegistry { state, file });
+            return Ok(LoadedRegistry {
+                state,
+                file,
+                warnings: Vec::new(),
+            });
         }
         let mut statement = connection
             .prepare("SELECT * FROM workspace_regions WHERE project_key = ?1 ORDER BY id")?;
@@ -1151,9 +1159,18 @@ impl Database {
             .collect::<Result<Vec<_>, _>>()?;
         let mut statement = connection
             .prepare("SELECT * FROM workspace_frame_links WHERE project_key = ?1 ORDER BY id")?;
-        let frame_links = statement
+        let mut frame_links = statement
             .query_map(params![project_key], frame_link_from_row)?
             .collect::<Result<Vec<_>, _>>()?;
+        let mut warnings = Vec::new();
+        for frame_link in &mut frame_links {
+            if sanitize_frame_link_color(frame_link) {
+                warnings.push(format!(
+                    "框间关联 `{}` 的颜色档超出 0–7，已回退为默认色。",
+                    frame_link.id
+                ));
+            }
+        }
         let custom_ports = ports::read_custom_ports(&connection, project_key)?;
         let mut file = LinksFile {
             schema: state.registry_schema,
@@ -1167,7 +1184,11 @@ impl Database {
         };
         file.schema = file.canonical_schema();
         file.sort();
-        Ok(LoadedRegistry { state, file })
+        Ok(LoadedRegistry {
+            state,
+            file,
+            warnings,
+        })
     }
 
     pub fn initialize_registry(
@@ -3032,7 +3053,11 @@ fn frame_link_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<FrameLink> {
         to_region_id: row.get("to_region_id")?,
         from_port: row.get("from_port")?,
         to_port: row.get("to_port")?,
-        color: row.get::<_, Option<i64>>("color")?.map(|value| value as u8),
+        // 越界或超出 u8 的整数折成 u8::MAX，交给读侧 sanitize 归一为默认色并告警；
+        // 不能直接 `as u8`，否则 256 会环绕成 0 被当成合法色。
+        color: row
+            .get::<_, Option<i64>>("color")?
+            .map(|value| u8::try_from(value).unwrap_or(u8::MAX)),
         created_at: row.get("created_at")?,
         updated_at: row.get("updated_at")?,
     })
@@ -3079,13 +3104,16 @@ fn load_frame_link_by_id(
     project_key: &str,
     id: &str,
 ) -> Result<Option<FrameLink>, WorkspaceError> {
-    let frame_link = connection
+    let mut frame_link = connection
         .query_row(
             "SELECT * FROM workspace_frame_links WHERE project_key = ?1 AND id = ?2",
             params![project_key, id],
             frame_link_from_row,
         )
         .optional()?;
+    if let Some(frame_link) = frame_link.as_mut() {
+        sanitize_frame_link_color(frame_link);
+    }
     Ok(frame_link)
 }
 

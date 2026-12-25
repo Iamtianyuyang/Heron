@@ -742,3 +742,63 @@ fn frame_links_round_trip_yaml_undo_restart_and_region_delete() {
         .any(|region| region.id == "reg_child"));
     assert_sqlite_integrity(&database);
 }
+
+#[test]
+fn out_of_range_frame_link_color_loads_as_default_with_warning() {
+    let (temp, root) = setup_project();
+    let path = temp.path().join("data/heron.db");
+    let database = Database::open(&path).unwrap();
+    let key = database.ensure_project(&root).unwrap().project_key;
+    let state = database.initialize_registry(&key, &sample_file()).unwrap();
+    let link = FrameLink {
+        id: "flk_bad_color".into(),
+        from_region_id: "reg_parent".into(),
+        to_region_id: "reg_child".into(),
+        from_port: None,
+        to_port: None,
+        color: Some(2),
+        created_at: "t8".into(),
+        updated_at: "t9".into(),
+    };
+    database
+        .upsert_frame_link(&key, state.registry_revision, &link)
+        .unwrap();
+
+    let set_color = |value: i64| {
+        database
+            .connect()
+            .unwrap()
+            .execute(
+                "UPDATE workspace_frame_links SET color = ?3
+                 WHERE project_key = ?1 AND id = ?2",
+                params![&key, &link.id, value],
+            )
+            .unwrap();
+    };
+
+    // 人工改库把合法色 2 改成越界的 9：读侧必须回退默认色并留下可见的 warning。
+    set_color(9);
+    let loaded = database.load_registry(&key).unwrap();
+    assert_eq!(loaded.file.frame_links.len(), 1);
+    assert_eq!(loaded.file.frame_links[0].color, None);
+    assert_eq!(loaded.warnings.len(), 1);
+    assert!(
+        loaded.warnings[0].contains(&link.id),
+        "warning 应能识别出具体连线：{:?}",
+        loaded.warnings
+    );
+    assert!(loaded.file.validate().is_ok());
+
+    // 256 不能因为 `as u8` 环绕成 0 而被当成合法色。
+    set_color(256);
+    let wrapped = database.load_registry(&key).unwrap();
+    assert_eq!(wrapped.file.frame_links[0].color, None);
+    assert_eq!(wrapped.warnings.len(), 1);
+
+    // 合法档位 0..=7 一个都不动，也不产生 warning。
+    set_color(2);
+    let valid = database.load_registry(&key).unwrap();
+    assert_eq!(valid.file.frame_links[0].color, Some(2));
+    assert!(valid.warnings.is_empty());
+    assert_sqlite_integrity(&database);
+}

@@ -545,3 +545,15 @@ fn standalone_endpoints_reopen_connect_both_directions_and_cycle_links(cx: &mut 
     app.read_with(&*view, |app, _| assert_linked_frame(app, 1));
     assert_eq!(fs::read(source).unwrap(), original);
 }
+
+#[test]
+fn frame_wire_color_never_wraps_out_of_range_tones() {
+    let muted = crate::app::design::tokens::MUTED;
+    assert_eq!(muted, 0x606775);
+    assert_eq!(overlay::frame_wire_color(None), muted);
+    // 合法档位保持原样：2 = 紫 0x7C3AED。
+    assert_eq!(overlay::frame_wire_color(Some(2)), 0x7C3AED);
+    // 越界档位不再 % 8 环绕成别的颜色，一律默认钢灰。
+    assert_eq!(overlay::frame_wire_color(Some(9)), muted);
+    assert_eq!(overlay::frame_wire_color(Some(u8::MAX)), muted);
+}
