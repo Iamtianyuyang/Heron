@@ -32,8 +32,8 @@ impl HeronApp {
             .flex_col()
             .overflow_hidden()
             .border_l_1()
-            .border_color(rgb(BORDER))
-            .bg(rgb(PANEL))
+            .border_color(rgba(design::tokens::BORDER_RGBA))
+            .bg(rgb(design::tokens::PANEL))
             .child(self.render_editor(cx))
             .into_any_element()
     }

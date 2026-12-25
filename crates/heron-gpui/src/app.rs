@@ -71,11 +71,14 @@ const ERROR: u32 = tokens::DANGER;
 const WARN: u32 = tokens::WARN;
 const OK: u32 = tokens::OK;
 const PDF_CACHE_LIMIT: usize = 3;
+// S1：编辑器行几何 / 当前行不再持有页面局部数值定义，全部指向 `tokens`。
+// 名称保留为别名，因为 editor/、阅读台命中测试、粘纸几何与写作页共 80 处引用
+// （p4-slice-plan.md §4 S0「被外部引用时保留别名而非删引用」）。
 const EDITOR_CURRENT_LINE: u32 = tokens::CURRENT_LINE;
 const EDITOR_LINE_HEIGHT: f32 = tokens::CODE_LINE;
 const EDITOR_GUTTER_WIDTH: f32 = tokens::CODE_GUTTER;
-const EDITOR_TOP_PADDING: f32 = 6.0;
-const EDITOR_BOTTOM_PADDING: f32 = 12.0;
+const EDITOR_TOP_PADDING: f32 = tokens::CODE_TOP_PAD;
+const EDITOR_BOTTOM_PADDING: f32 = tokens::CODE_BOTTOM_PAD;
 const SIDEBAR_WIDTH: f32 = tokens::SIDEBAR_WIDTH;
 const INSPECTOR_WIDTH: f32 = tokens::INSPECTOR_WIDTH;
 const PALETTE: [u32; 8] = [
@@ -1245,7 +1248,7 @@ impl HeronApp {
                 }));
                 self.editor_crlf = editor.contains_crlf();
                 let target_top =
-                    ((saved_line.saturating_sub(1) as f32) * EDITOR_LINE_HEIGHT - 40.).max(0.);
+                    ((saved_line.saturating_sub(1) as f32) * tokens::CODE_LINE - 40.).max(0.);
                 self.editor_scroll
                     .set_offset(point(px(0.), px(-target_top)));
                 self.document = Some(DocumentState::text(
@@ -1943,14 +1946,14 @@ impl HeronApp {
             column: 0,
         });
         let (first, after) =
-            if px((after - first) as f32 * EDITOR_LINE_HEIGHT + 20.) <= viewport_height {
+            if px((after - first) as f32 * tokens::CODE_LINE + 20.) <= viewport_height {
                 (first, after)
             } else {
                 let cursor = self.editor_wrap.row_for(position);
                 (cursor, cursor + 1)
             };
-        let target_top = px(EDITOR_TOP_PADDING + first as f32 * EDITOR_LINE_HEIGHT);
-        let target_bottom = px(EDITOR_TOP_PADDING + after as f32 * EDITOR_LINE_HEIGHT);
+        let target_top = px(tokens::CODE_TOP_PAD + first as f32 * tokens::CODE_LINE);
+        let target_bottom = px(tokens::CODE_TOP_PAD + after as f32 * tokens::CODE_LINE);
         let mut next_top = scroll_top;
         if target_top < scroll_top + px(10.) {
             next_top = (target_top - px(10.)).max(px(0.));
@@ -2424,7 +2427,7 @@ impl HeronApp {
         } else {
             px(520.)
         };
-        let rows = ((height / px(EDITOR_LINE_HEIGHT)).floor() as isize).max(1) - 1;
+        let rows = ((height / px(tokens::CODE_LINE)).floor() as isize).max(1) - 1;
         self.move_editor_vertical(rows.max(1) * direction, extend, window, cx);
     }
 
@@ -2899,8 +2902,8 @@ impl HeronApp {
             self.editor_last_bounds?
         };
         let scroll_top = -self.editor_scroll.offset().y;
-        let y = position.y - viewport.top() + scroll_top - px(EDITOR_TOP_PADDING);
-        let index = ((f32::from(y) / EDITOR_LINE_HEIGHT).floor() as usize).min(
+        let y = position.y - viewport.top() + scroll_top - px(tokens::CODE_TOP_PAD);
+        let index = ((f32::from(y) / tokens::CODE_LINE).floor() as usize).min(
             self.editor_wrap
                 .row_count(editor.len_lines())
                 .saturating_sub(1),
@@ -2908,7 +2911,7 @@ impl HeronApp {
         let row = self.editor_wrap.row(index);
         let line = editor.line_text(row.start.line)?;
         let text = row.text(&line);
-        let x = position.x - viewport.left() - px(EDITOR_GUTTER_WIDTH) - row.indent;
+        let x = position.x - viewport.left() - px(tokens::CODE_GUTTER) - row.indent;
         let column = if x <= px(0.) || text.is_empty() {
             0
         } else if let Some((_, layout)) = self
@@ -2949,7 +2952,7 @@ impl HeronApp {
         };
         // 行号栏上按下 = 框代码（S1 的唯一入口：省掉「先选文字再找菜单」这一步）。
         // 单击仍然是老行为（光标落到该行 → 选中已有块），只有按住换行拖才画行框。
-        if event.position.x < self.editor_scroll.bounds().left() + px(EDITOR_GUTTER_WIDTH) {
+        if event.position.x < self.editor_scroll.bounds().left() + px(tokens::CODE_GUTTER) {
             self.editor_selecting = false;
             self.editor_anchor = None;
             self.editor_gutter_anchor = Some(position.line);
@@ -3460,16 +3463,16 @@ impl HeronApp {
         } else {
             layout.text.len()
         };
-        let origin = bounds.left() + px(EDITOR_GUTTER_WIDTH) + row.indent;
+        let origin = bounds.left() + px(tokens::CODE_GUTTER) + row.indent;
         let x_start = origin + layout.x_for_index(start_byte);
         let x_end = origin + layout.x_for_index(end_byte);
         let scroll_top = -self.editor_scroll.offset().y;
         let y =
-            bounds.top() + px(EDITOR_TOP_PADDING + index as f32 * EDITOR_LINE_HEIGHT) - scroll_top;
+            bounds.top() + px(tokens::CODE_TOP_PAD + index as f32 * tokens::CODE_LINE) - scroll_top;
         let _ = window;
         Some(Bounds::from_corners(
             point(x_start, y),
-            point(x_end.max(x_start + px(1.)), y + px(EDITOR_LINE_HEIGHT - 2.)),
+            point(x_end.max(x_start + px(1.)), y + px(tokens::CODE_LINE - 2.)),
         ))
     }
 
@@ -5673,7 +5676,7 @@ impl HeronApp {
                             .flex()
                             .flex_row()
                             .items_center()
-                            .h(px(EDITOR_LINE_HEIGHT))
+                            .h(px(tokens::CODE_LINE))
                             .w_full()
                             .bg(rgb(this.preview_line_color(number)))
                             .child(
@@ -5697,7 +5700,7 @@ impl HeronApp {
                                     .whitespace_nowrap()
                                     .pr_4()
                                     .font_family(code_font())
-                                    .text_size(px(12.5))
+                                    .text_size(px(tokens::CODE))
                                     .text_color(rgb(TEXT))
                                     .child(line),
                             )
@@ -5857,8 +5860,8 @@ impl HeronApp {
                 .flex()
                 .items_center()
                 .justify_center()
-                .text_size(px(12.))
-                .text_color(rgb(ERROR))
+                .text_size(px(tokens::CAPTION))
+                .text_color(rgb(tokens::DANGER))
                 .child("编辑器尚未初始化")
                 .into_any_element();
         };
@@ -5924,9 +5927,9 @@ impl HeronApp {
                     .overflow_y_scroll()
                     .cursor(gpui::CursorStyle::IBeam)
                     .font_family(code_font())
-                    .text_size(px(12.5))
+                    .text_size(px(tokens::CODE))
                     .text_color(rgb(TEXT))
-                    .line_height(px(EDITOR_LINE_HEIGHT))
+                    .line_height(px(tokens::CODE_LINE))
                     .on_key_down(cx.listener(Self::on_editor_key_down))
                     .on_scroll(move |_, _, app| {
                         scroll_entity.update(app, |this, cx| {
@@ -7817,7 +7820,7 @@ impl Element for EditorTextElement {
         style.size.width = relative(1.).into();
         let rows = self.app.read(cx).editor_wrap.row_count(self.line_count);
         style.size.height =
-            px(EDITOR_TOP_PADDING + rows as f32 * EDITOR_LINE_HEIGHT + EDITOR_BOTTOM_PADDING)
+            px(tokens::CODE_TOP_PAD + rows as f32 * tokens::CODE_LINE + tokens::CODE_BOTTOM_PAD)
                 .into();
         (window.request_layout(style, [], cx), ())
     }
@@ -7916,10 +7919,10 @@ impl EditorTextElement {
         } else {
             px(520.)
         };
-        let first = (((f32::from(scroll_top) - EDITOR_TOP_PADDING) / EDITOR_LINE_HEIGHT).floor())
+        let first = (((f32::from(scroll_top) - tokens::CODE_TOP_PAD) / tokens::CODE_LINE).floor())
             .max(0.) as usize;
         let visible_count =
-            ((f32::from(viewport_height) / EDITOR_LINE_HEIGHT).ceil() as usize).saturating_add(2);
+            ((f32::from(viewport_height) / tokens::CODE_LINE).ceil() as usize).saturating_add(2);
         let end = first.saturating_add(visible_count).min(line_count);
         let text_color = style.color;
         let cursor_position = cursor_position_for(editor, app.editor_anchor);
@@ -7949,9 +7952,10 @@ impl EditorTextElement {
             bounds.top()
         };
         for index in first..end {
-            let line_top = content_top + px(EDITOR_TOP_PADDING + index as f32 * EDITOR_LINE_HEIGHT);
+            let line_top =
+                content_top + px(tokens::CODE_TOP_PAD + index as f32 * tokens::CODE_LINE);
             let row = app.editor_wrap.row(index);
-            let code_x = bounds.left() + px(EDITOR_GUTTER_WIDTH) + row.indent;
+            let code_x = bounds.left() + px(tokens::CODE_GUTTER) + row.indent;
             if index == first || row.start_byte == 0 {
                 source = editor.line_text(row.start.line).unwrap_or_default();
             }
@@ -7995,9 +7999,9 @@ impl EditorTextElement {
                 fill(
                     Bounds::new(
                         point(bounds.left(), line_top),
-                        size(bounds.size.width, px(EDITOR_LINE_HEIGHT)),
+                        size(bounds.size.width, px(tokens::CODE_LINE)),
                     ),
-                    rgb(EDITOR_CURRENT_LINE),
+                    rgb(tokens::CURRENT_LINE),
                 )
             });
             let row_end = Position {
@@ -8021,7 +8025,7 @@ impl EditorTextElement {
                 Some(fill(
                     Bounds::from_corners(
                         point(start_x, line_top + px(2.)),
-                        point(end_x, line_top + px(EDITOR_LINE_HEIGHT - 2.)),
+                        point(end_x, line_top + px(tokens::CODE_LINE - 2.)),
                     ),
                     rgba(0x2563EB33),
                 ))
@@ -8035,7 +8039,7 @@ impl EditorTextElement {
                 cursor = Some(fill(
                     Bounds::new(
                         point(x, line_top + px(2.)),
-                        size(px(1.5), px(EDITOR_LINE_HEIGHT - 4.)),
+                        size(px(1.5), px(tokens::CODE_LINE - 4.)),
                     ),
                     rgb(ACCENT),
                 ));
@@ -8085,8 +8089,8 @@ impl EditorTextElement {
         window: &mut Window,
         cx: &mut gpui::App,
     ) {
-        let code_x = bounds.left() + px(EDITOR_GUTTER_WIDTH);
-        let gutter_width = px(EDITOR_GUTTER_WIDTH - 10.);
+        let code_x = bounds.left() + px(tokens::CODE_GUTTER);
+        let gutter_width = px(tokens::CODE_GUTTER - 10.);
         let style = window.text_style();
         let font = window.text_system().resolve_font(&style.font());
         let space = window.text_system().layout_width(
@@ -8100,7 +8104,7 @@ impl EditorTextElement {
             if let Some(input_bounds) = prepaint.input_bounds {
                 let expected = input_bounds.top()
                     + _entity.read(cx).editor_scroll.offset().y
-                    + px(EDITOR_TOP_PADDING + line.index as f32 * EDITOR_LINE_HEIGHT);
+                    + px(tokens::CODE_TOP_PAD + line.index as f32 * tokens::CODE_LINE);
                 assert!(
                     (line_top - expected).abs() < px(1.),
                     "glyph row {} painted at {line_top:?} instead of {expected:?}",
@@ -8118,7 +8122,7 @@ impl EditorTextElement {
             line.number
                 .paint(
                     point(number_x, line_top),
-                    px(EDITOR_LINE_HEIGHT),
+                    px(tokens::CODE_LINE),
                     gpui::TextAlign::Left,
                     None,
                     window,
@@ -8128,7 +8132,7 @@ impl EditorTextElement {
             line.layout
                 .paint(
                     point(code_x + line.indent, line_top),
-                    px(EDITOR_LINE_HEIGHT),
+                    px(tokens::CODE_LINE),
                     gpui::TextAlign::Left,
                     None,
                     window,

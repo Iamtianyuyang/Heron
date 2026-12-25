@@ -13,10 +13,12 @@ pub(in crate::app) const CAPTION: f32 = 12.;
 pub(in crate::app) const BODY: f32 = 13.;
 pub(in crate::app) const TITLE: f32 = 16.;
 // 等宽代码正文与行高成对，是字号阶梯的唯一例外（p4-slice-plan.md §3.4）。
-#[allow(dead_code)] // S0 只定义；调用点随 S1 迁移
 pub(in crate::app) const CODE: f32 = 12.5;
 pub(in crate::app) const CODE_LINE: f32 = 20.;
 pub(in crate::app) const CODE_GUTTER: f32 = 60.;
+// 编辑器上下内边距：值照抄旧 EDITOR_*，S1 只搬位置。
+pub(in crate::app) const CODE_TOP_PAD: f32 = 6.;
+pub(in crate::app) const CODE_BOTTOM_PAD: f32 = 12.;
 // 行高 / 页内页头 / 状态栏，全部是 GRID(4) 的倍数。
 #[allow(dead_code)] // S0 只定义；调用点随 S2/S8 迁移
 pub(in crate::app) const ROW_COMPACT: f32 = 6. * GRID;
@@ -48,6 +50,8 @@ pub(in crate::app) const OVERLAY_RGBA: u32 = 0xFCFDFEFA;
 // 八位 RRGGBBAA：warn 8% / 墨色 6% hover / 编辑器当前行 / diff 增删底。
 #[allow(dead_code)] // S0 只定义；调用点随 S1 迁移
 pub(in crate::app) const WARN_SOFT: u32 = 0xB4530914;
+// 未保存徽标 hover（WARN 12%）。
+pub(in crate::app) const WARN_HOVER: u32 = 0xB453091F;
 #[allow(dead_code)] // S0 只定义；调用点随 S1/S2 迁移
 pub(in crate::app) const HOVER_RGBA: u32 = 0x14213D0F;
 pub(in crate::app) const CURRENT_LINE: u32 = 0xF7FAFF;
