@@ -369,14 +369,18 @@ impl HeronApp {
                         this.snapshot_ui.clear_pair();
                         this.snapshot_ui.confirming_restore = false;
                         this.snapshot_ui.error = None;
-                        this.status = Status {
-                            tone: Tone::Info,
-                            message: if count == 0 {
-                                "磁盘上的项目文件与快照一致".to_string()
-                            } else {
-                                format!("已核对 {count} 项项目变化")
-                            },
-                        };
+                        // Keep the diff for a return visit. A late comparison must not
+                        // replace feedback on the page the user has switched to.
+                        if this.center_view == CenterView::Snapshots {
+                            this.status = Status {
+                                tone: Tone::Success,
+                                message: if count == 0 {
+                                    "磁盘上的项目文件与快照一致".to_string()
+                                } else {
+                                    format!("已核对 {count} 项项目变化")
+                                },
+                            };
+                        }
                     }
                     Err(error) => {
                         this.snapshot_ui.error = Some(error.clone());

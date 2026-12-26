@@ -146,6 +146,62 @@ fn close_snapshot_app(cx: &mut TestAppContext, app: &Entity<HeronApp>) {
 }
 
 #[gpui::test]
+fn snapshot_comparison_results_stay_on_the_snapshot_page(cx: &mut TestAppContext) {
+    let fixture = setup_snapshot_project();
+    let (app, view) = open_snapshot_window(cx, &fixture);
+    click_snapshot(view, "btn-view-snapshots");
+    click_snapshot(view, "snapshot-capture");
+    pump_snapshot_until(view, &app, |app| {
+        !app.snapshot_ui.capturing && app.snapshot_ui.base.is_some()
+    });
+
+    for changes in 0..=1 {
+        if changes == 1 {
+            fs::write(fixture.project.join("code/a.py"), "print('changed')\n").unwrap();
+        }
+        click_snapshot(view, "snapshot-inspect");
+        pump_snapshot_until(view, &app, |app| !app.snapshot_ui.inspecting);
+        app.read_with(&*view, |app, _| {
+            assert_eq!(
+                app.snapshot_ui.diff.as_ref().unwrap().changes.len(),
+                changes
+            );
+            assert_eq!(
+                app.status.message,
+                if changes == 0 {
+                    "磁盘上的项目文件与快照一致"
+                } else {
+                    "已核对 1 项项目变化"
+                }
+            );
+        });
+        click_snapshot(view, "btn-view-settings");
+        app.read_with(&*view, |app, _| {
+            assert_eq!(app.center_view, CenterView::Settings);
+            assert_eq!(app.status.message, Status::ready().message);
+        });
+        click_snapshot(view, "btn-view-snapshots");
+    }
+
+    // Deliver a late comparison while Settings has its own feedback.
+    app.update_in(view, |app, window, cx| {
+        app.inspect_project_changes(window, cx);
+        assert!(app.snapshot_ui.inspecting);
+        app.switch_center_view(CenterView::Settings, window, cx);
+        app.status = Status {
+            tone: Tone::Warn,
+            message: "设置未保存".into(),
+        };
+    });
+    pump_snapshot_until(view, &app, |app| !app.snapshot_ui.inspecting);
+    app.read_with(&*view, |app, _| {
+        assert_eq!(app.status.message, "设置未保存");
+        assert_eq!(app.snapshot_ui.diff.as_ref().unwrap().changes.len(), 1);
+    });
+    close_snapshot_app(view, &app);
+}
+
+#[gpui::test]
 fn snapshot_capture_diff_restore_and_open_fork(cx: &mut TestAppContext) {
     let fixture = setup_snapshot_project();
     let (app, cx) = open_snapshot_window(cx, &fixture);
