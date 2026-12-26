@@ -62,6 +62,21 @@ impl HeronApp {
         true
     }
 
+    pub(in crate::app) fn external_change_path(&self) -> Option<&str> {
+        if !self.editing || !self.standalone_source() {
+            return None;
+        }
+        let path = self.editor.as_ref()?.path()?;
+        let relative = &self.document.as_ref()?.path;
+        let changed = self
+            .editor_error
+            .as_deref()?
+            .strip_prefix("文件已被外部修改，未覆盖：")?;
+        (changed == path.to_str()?
+            && path.strip_prefix(self.session.as_ref()?.root()).ok()? == Path::new(relative))
+        .then_some(relative)
+    }
+
     fn can_revert_source(&self) -> bool {
         self.editing
             && self.uses_desk_bar()

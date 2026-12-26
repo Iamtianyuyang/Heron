@@ -31,7 +31,13 @@ impl HeronApp {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let generation = self.pdf_generation;
-        let message = error.to_owned();
+        let message = if request.is_none() && error.starts_with("invalid PDF: ") {
+            "文件可能已损坏或格式不正确，请检查文件后重试。"
+        } else {
+            error
+        }
+        .to_owned();
+        let detail = error.to_owned();
         let (label, selector) = if request.is_some() {
             ("重新渲染", "pdf-page-retry")
         } else {
@@ -122,9 +128,9 @@ impl HeronApp {
                     .when(request.is_none(), |message| {
                         message.text_size(px(tokens::BODY))
                     })
-                    .child(message.clone())
+                    .child(message)
                     .tooltip(move |_, cx| {
-                        cx.new(|_| sidebar::NavigationTip(message.clone())).into()
+                        cx.new(|_| sidebar::NavigationTip(detail.clone())).into()
                     }),
             )
             .child(retry)

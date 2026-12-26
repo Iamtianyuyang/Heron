@@ -5703,7 +5703,15 @@ impl HeronApp {
                             .truncate()
                             .text_size(px(design::tokens::CAPTION))
                             .text_color(rgb(color))
-                            .child(message),
+                            .id(selector)
+                            .map(|label| match self.external_change_path() {
+                                Some(path) => label
+                                    .child(format!("{path} 已被外部修改，未覆盖"))
+                                    .tooltip(move |_, cx| {
+                                        cx.new(|_| sidebar::NavigationTip(message.clone())).into()
+                                    }),
+                                None => label.child(message),
+                            }),
                     )
                     .child(self.file_reload_controls(cx)),
             );

@@ -470,9 +470,32 @@ impl HeronApp {
             ).into_any_element()
     }
 
+    pub(super) fn status_bar_message(&self) -> Option<&str> {
+        let status = Some(self.status.message.as_str());
+        if self.status.tone != Tone::Error
+            || self.session.is_none()
+            || self.center_view != CenterView::Document
+            || self.canvas.active
+        {
+            return status;
+        }
+        let recovery = match &self.document {
+            Some(doc)
+                if doc.is_pdf
+                    && (self.reading_pair.is_none()
+                        || self.hidden_pair_pane() != Some(heron_app::CollapsedPane::Paper)) =>
+            {
+                doc.error.as_deref()
+            }
+            _ if self.external_change_path().is_some() => self.editor_error.as_deref(),
+            _ => None,
+        };
+        status.filter(|message| Some(*message) != recovery)
+    }
+
     pub(super) fn render_status_bar(&self, cx: &mut Context<Self>) -> AnyElement {
         let warning = status_warning_badge(self.warnings.len(), self.skipped_records);
-        let message = self.status.message.clone();
+        let message = self.status_bar_message().map(str::to_owned);
         let tone = self.status.tone.color();
         div()
             .debug_selector(|| "status-bar".into())
@@ -497,9 +520,10 @@ impl HeronApp {
                     .min_w(px(0.))
                     .truncate()
                     .text_color(rgb(tone))
-                    .child(message.clone())
-                    .tooltip(move |_, cx| {
-                        cx.new(|_| sidebar::NavigationTip(message.clone())).into()
+                    .when_some(message, |host, message| {
+                        host.child(message.clone()).tooltip(move |_, cx| {
+                            cx.new(|_| sidebar::NavigationTip(message.clone())).into()
+                        })
                     }),
             )
             .children(self.source_recovery_status(cx))

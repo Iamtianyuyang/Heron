@@ -111,12 +111,15 @@ impl HeronApp {
         cx.notify();
     }
 
-    fn restore_pair_edit_focus(&self, window: &mut Window, cx: &mut Context<Self>) {
-        let hidden = self
-            .reading_pair
+    pub(in crate::app) fn hidden_pair_pane(&self) -> Option<CollapsedPane> {
+        self.reading_pair
             .as_ref()
             .and_then(|pair| pair.split.fallback)
-            .or_else(|| self.session.as_ref()?.split_layout().collapsed);
+            .or_else(|| self.session.as_ref()?.split_layout().collapsed)
+    }
+
+    fn restore_pair_edit_focus(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let hidden = self.hidden_pair_pane();
         if self.editing_paper_note() && hidden != Some(CollapsedPane::Paper) {
             window.focus(&self.canvas_focus, cx);
         } else if self.editing && self.editor.is_some() && hidden != Some(CollapsedPane::Source) {

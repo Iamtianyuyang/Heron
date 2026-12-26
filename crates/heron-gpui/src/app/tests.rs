@@ -122,6 +122,33 @@ pub(super) fn pump_visual_until(
 }
 
 #[gpui::test]
+fn recovery_status_pdf_open_failure(cx: &mut TestAppContext) {
+    let fixture = setup_pdf_project(false);
+    fs::write(fixture.project.join("papers/broken.pdf"), b"broken").unwrap();
+    let (app, view) = open_project_window(cx, &fixture);
+    app.update(view, |app, cx| app.open_document("papers/broken.pdf", cx));
+    pump_visual_until(view, &app, |app| {
+        app.document.as_ref().unwrap().error.is_some()
+    });
+    assert!(view.debug_bounds("pdf-open-retry").is_some());
+    assert!(view.debug_bounds("status-message").is_some());
+    assert!(view.debug_bounds("status-summary").is_some());
+    app.update(view, |app, _| {
+        let error = app.document.as_ref().unwrap().error.clone().unwrap();
+        assert_eq!(app.status.message, error);
+        assert_eq!(app.status_bar_message(), None);
+        app.center_view = CenterView::Settings;
+        assert_eq!(app.status_bar_message(), Some(error.as_str()));
+        app.center_view = CenterView::Document;
+        app.canvas.active = true;
+        assert_eq!(app.status_bar_message(), Some(error.as_str()));
+        app.canvas.active = false;
+        app.status.tone = Tone::Warn;
+        assert_eq!(app.status_bar_message(), Some(error.as_str()));
+    });
+}
+
+#[gpui::test]
 fn standalone_pdf_history_uses_the_local_menu(cx: &mut TestAppContext) {
     let fixture = setup_pdf_project(false);
     let (app, view) = open_project_window(cx, &fixture);

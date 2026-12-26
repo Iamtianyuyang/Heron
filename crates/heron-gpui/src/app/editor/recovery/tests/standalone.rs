@@ -28,6 +28,32 @@ fn dirty<'a>(
 }
 
 #[gpui::test]
+fn recovery_status_external_change(cx: &mut TestAppContext) {
+    let fixture = setup_project();
+    let (app, view) = dirty(cx, &fixture, PYTHON);
+    fs::write(fixture.project.join(SOURCE), "external\n").unwrap();
+    view.simulate_keystrokes("ctrl-s");
+    view.run_until_parked();
+    assert!(view.debug_bounds("editor-error").is_some());
+    assert!(view.debug_bounds("btn-reload-file").is_some());
+    app.update(view, |app, _| {
+        let error = app.editor_error.clone().unwrap();
+        assert_eq!(app.status.message, error);
+        assert_eq!(app.status_bar_message(), None);
+        assert_eq!(app.external_change_path(), Some(SOURCE));
+        assert!(app.editor.as_ref().unwrap().dirty());
+        app.editing = false;
+        assert_eq!(app.status_bar_message(), Some(error.as_str()));
+        app.editing = true;
+        app.status.message.push('!');
+        assert_eq!(app.status_bar_message(), Some(app.status.message.as_str()));
+        app.editor_error = Some(app.status.message.clone());
+        assert_eq!(app.external_change_path(), None);
+        assert_eq!(app.status_bar_message(), Some(app.status.message.as_str()));
+    });
+}
+
+#[gpui::test]
 fn component_cancel_keeps_history_then_reverts_latest_disk(cx: &mut TestAppContext) {
     let fixture = setup_project();
     let path = fixture.project.join(SOURCE);
