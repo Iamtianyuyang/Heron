@@ -36,7 +36,9 @@ impl Segment {
     }
 
     pub(super) fn bend(from: CanvasPoint, corner: CanvasPoint, to: CanvasPoint) -> Self {
-        let controls = [lerp(from, corner, 2. / 3.), lerp(to, corner, 2. / 3.)];
+        // Cubic approximation of a quarter circle, tangent to both legs.
+        const HANDLE: f32 = 0.552_284_8;
+        let controls = [lerp(from, corner, HANDLE), lerp(to, corner, HANDLE)];
         Self::new(from, Some(controls), to)
     }
 

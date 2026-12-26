@@ -236,7 +236,7 @@ impl<'app, 'ports, 'keys> Planner<'app, 'ports, 'keys> {
             Some(destination),
         );
         scene.obstacles.extend_from_slice(&cache.cards);
-        let route = scene.route(origin.center, target);
+        let route = scene.frame_route(origin.center, target, destination);
         if cache.routes.len() < paths::MAX_PATHS || cache.routes.contains_key(&key) {
             cache.routes.insert(
                 key,
@@ -400,7 +400,7 @@ impl<'a> Scene<'a> {
         {
             return None;
         }
-        for radius in [18., 12., 8., 4., 2., 1., 0.] {
+        for radius in [48., 32., 18., 12., 8., 4., 2., 1., 0.] {
             let route = Route::polyline(&clean, radius);
             if self.verified_route(&route, clean[0], *clean.last().unwrap()) {
                 return Some(route);
@@ -443,6 +443,9 @@ impl<'a> Scene<'a> {
             previous = Some(current);
         }
         let steps = (coarse / 0.8).ceil().clamp(512., 4096.) as usize;
+        // A broad fillet can cut back through the source corner even when
+        // both straight legs cleared it. Allow only subpixel rounding error.
+        let interior = self.source.map(|frame| frame.inset(px(0.01)));
         let mut prior = route.at(0.);
         for step in 1..=steps {
             let Some(current) = route.at(step as f32 / steps as f32) else {
@@ -451,9 +454,7 @@ impl<'a> Scene<'a> {
             let Some(from) = prior else {
                 return false;
             };
-            if self
-                .source_interior
-                .is_some_and(|interior| segment_hits_rect(from, current, interior))
+            if interior.is_some_and(|area| segment_hits_rect(from, current, area))
                 || !self.clear(lanes::band(from, current))
             {
                 return false;
@@ -490,9 +491,6 @@ impl<'a> Scene<'a> {
                 return route;
             }
             return Route::hidden();
-        }
-        if to.x - from.x < px(42.) && self.clear(lanes::band(from, to)) {
-            return Route::rounded(&[from, to], 0.);
         }
         let direct = curve::Cubic::new(from, to);
         if direct.clear(self) {

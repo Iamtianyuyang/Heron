@@ -94,13 +94,35 @@ impl Scene<'_> {
         })
     }
 
+    // Keep the departure through the verified whitespace, then replace the
+    // last dogleg with one tangent curve and a short run into the code dot.
+    pub(super) fn smooth_tail(&mut self, lead: &[Pos], to: Pos) -> Option<Route> {
+        let start = *lead.last()?;
+        if start.x >= to.x || (start.y - to.y).abs() <= px(4.) {
+            return None;
+        }
+        let landing = point(to.x - px(8.), to.y);
+        let mut path = lead.to_vec();
+        path.push(self.tail(start, landing)?);
+        let route = Route::via(&path, landing, 32.).converge_lane(to, to);
+        self.verified_route(&route, lead[0], to).then_some(route)
+    }
+
     pub(super) fn tail(&mut self, start: Pos, to: Pos) -> Option<Pos> {
         if start.y == to.y {
             return self.clear(band(start, to)).then_some(to);
         }
         let span = to.x - start.x;
-        let first = (span * 0.6).min(px(160.));
-        for length in [first, px(88.), px(48.)] {
+        let first = (span * 0.8).min(px(240.));
+        for length in [
+            first,
+            px(160.),
+            px(112.),
+            px(88.),
+            px(64.),
+            px(48.),
+            px(32.),
+        ] {
             if span <= length + px(8.) {
                 continue;
             }

@@ -1304,13 +1304,14 @@ pub(super) fn wire_curve_control_points(
     narrow: bool,
 ) -> (CanvasPoint, CanvasPoint) {
     if narrow {
-        let bend = ((to.y - from.y).abs() * 0.45).max(34.0);
+        let bend = (to.y - from.y) * 0.42;
         (
             CanvasPoint::new(from.x, from.y + bend),
             CanvasPoint::new(to.x, to.y - bend),
         )
     } else {
-        let bend = ((to.x - from.x).abs() * 0.48).max(42.0);
+        // Signed, proportional handles keep even short or reversed curves monotone.
+        let bend = (to.x - from.x) * 0.38;
         (
             CanvasPoint::new(from.x + bend, from.y),
             CanvasPoint::new(to.x - bend, to.y),

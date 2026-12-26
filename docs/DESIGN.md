@@ -171,7 +171,7 @@ External clients connect through the local MCP server. Show the requested operat
 
 ## Assets
 
-Keep the application icon under `assets/brand/icons`. Use the compact connection mark beside the application name on the native project bar.
+Use the full-color heron from `assets/brand/icons` beside the application name on the native project bar and on the welcome screen. Embed the PNG so the mark is available when the executable is launched outside the repository.
 
 ## Accessibility
 

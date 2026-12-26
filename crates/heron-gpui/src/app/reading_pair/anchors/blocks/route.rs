@@ -190,6 +190,13 @@ impl Route {
         matches!(self.0, Geometry::Direct(..))
     }
 
+    pub(super) fn is_sweep(&self) -> bool {
+        self.is_direct()
+            || matches!(&self.0, Geometry::Parts(parts)
+            if matches!(parts.as_ref(), [line, curve]
+                if line.from.y == line.to.y && line.controls.is_none() && curve.controls.is_some()))
+    }
+
     pub(super) fn at(&self, fraction: f32) -> Option<Point<Pixels>> {
         let position = match &self.0 {
             Geometry::Direct(from, to) => Segment::direct(*from, *to).at(fraction),

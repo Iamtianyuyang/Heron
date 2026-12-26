@@ -2,7 +2,48 @@ use super::*;
 use lanes::{band, Candidate};
 
 impl Scene<'_> {
-    fn route_cost(&self, route: &Route, from: Pos, to: Pos, side: Side) -> Option<f32> {
+    // Ports on the same edge can share one outside rail instead of
+    // stair-stepping between the two frames.
+    pub(super) fn frame_route(&mut self, from: Pos, to: Pos, destination: Rect) -> Route {
+        if let Some(side) = self.source.and_then(|frame| self.port_side(frame, from)) {
+            if self.port_side(destination, to) == Some(side) && from != to {
+                self.watch = destination;
+                for gap in [18., 12., 8., 4.] {
+                    let a = normal_point(side, from, gap);
+                    let b = normal_point(side, to, gap);
+                    let (first, last) = match side {
+                        Side::Left | Side::Right if from.y != to.y => {
+                            let x = if side == Side::Left {
+                                a.x.min(b.x)
+                            } else {
+                                a.x.max(b.x)
+                            };
+                            (point(x, from.y), point(x, to.y))
+                        }
+                        Side::Top | Side::Bottom if from.x != to.x => {
+                            let y = if side == Side::Top {
+                                a.y.min(b.y)
+                            } else {
+                                a.y.max(b.y)
+                            };
+                            (point(from.x, y), point(to.x, y))
+                        }
+                        _ => break,
+                    };
+                    if self.layout.visible.contains(&first) && self.layout.visible.contains(&last) {
+                        if let Some(route) = self.polyline_route(&[from, first, last, to]) {
+                            if !route.crosses(destination.inset(px(2.5))) {
+                                return route;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        self.route(from, to)
+    }
+
+    fn route_cost(&self, route: &Route, from: Pos, to: Pos) -> Option<f32> {
         if route.at(0.) != Some(from) || route.at(1.) != Some(to) {
             return None;
         }
@@ -13,14 +54,7 @@ impl Scene<'_> {
             length += f32::from(current.x - previous.x).hypot(f32::from(current.y - previous.y));
             previous = current;
         }
-        let bias = match side {
-            Side::Right if route.is_direct() => 0.,
-            Side::Right => 40.,
-            Side::Top => 0.,
-            Side::Bottom => 32.,
-            Side::Left => 40.,
-        };
-        Some(length + bias + if route.is_direct() { 0. } else { 12. })
+        Some(length)
     }
 
     pub(super) fn automatic(&mut self, frame: Rect, _right: Pos, to: Pos) -> Side {
@@ -28,32 +62,37 @@ impl Scene<'_> {
         if self.image.is_none() {
             return Side::Right;
         }
-        let mut best: Option<(f32, Side, Rect)> = None;
-        let mut fallback: Option<(f32, Side, Rect)> = None;
+        let mut best: Option<(f32, Side)> = None;
+        let mut watch = frame;
         for side in [Side::Right, Side::Top, Side::Bottom, Side::Left] {
-            self.watch = frame;
             let from = side.center(frame);
+            // A clear straight line is the lower bound for this exit.
+            let distance = f32::from(to.x - from.x).hypot(f32::from(to.y - from.y));
+            if best.is_some_and(|(length, _)| distance >= length) {
+                continue;
+            }
             let route = self.route(from, to);
-            let Some(cost) = self.route_cost(&route, from, to, side) else {
+            // A previously blocked shortcut may become free when a frame moves.
+            watch = watch.union(&self.watch);
+            let Some(cost) = self.route_cost(&route, from, to) else {
                 continue;
             };
-            if side == Side::Right && !route.is_direct() {
-                if fallback.is_none_or(|(saved, _, _)| cost < saved) {
-                    fallback = Some((cost, side, self.watch));
-                }
+            // Don't squeeze around a blocked right edge when a clean exit
+            // exists. A straight lead followed by one sweep is still clear.
+            if side == Side::Right && !route.is_sweep() {
                 continue;
             }
-            if best.is_none_or(|(saved, _, _)| cost < saved) {
-                best = Some((cost, side, self.watch));
+            // Keep a tight exit available, but prefer room for a round turn
+            // when the alternative costs only a few more pixels.
+            let clear_lead = self.clear(band(from, normal_point(side, from, 8.)));
+            watch = watch.union(&self.watch);
+            let cost = cost + if clear_lead { 0. } else { 16. };
+            if best.is_none_or(|(saved, _)| cost < saved) {
+                best = Some((cost, side));
             }
         }
-        match best.or(fallback) {
-            Some((_, side, watch)) => {
-                self.watch = watch;
-                side
-            }
-            None => Side::Right,
-        }
+        self.watch = watch;
+        best.map_or(Side::Right, |(_, side)| side)
     }
 
     fn escape(&mut self, frame: Rect, side: Side, from: Pos, to: Pos) -> Option<Candidate> {
@@ -332,6 +371,15 @@ impl Scene<'_> {
         candidates.sort_by(|left, right| left.0.total_cmp(&right.0));
         candidates.truncate(240);
         for (_, points) in candidates {
+            if to.x >= view.right() {
+                let lead = match side {
+                    Side::Top | Side::Bottom => &points[..2],
+                    Side::Left | Side::Right => &points[..3],
+                };
+                if let Some(route) = self.smooth_tail(lead, to) {
+                    return Some(route);
+                }
+            }
             if let Some(route) = self.polyline_route(&points) {
                 return Some(route);
             }

@@ -1371,9 +1371,12 @@ impl HeronApp {
                     .cloned()
             });
             if let Some(original) = original {
-                let body_grab = start_pointer.distance(*original_from)
-                    > CANVAS_WIRE_ENDPOINT_GRAB_RADIUS
-                    && start_pointer.distance(*original_to) > CANVAS_WIRE_ENDPOINT_GRAB_RADIUS;
+                // Even on a short, nearly straight wire, leave the middle
+                // fifth available for dragging either end to a new card.
+                let grab_radius = CANVAS_WIRE_ENDPOINT_GRAB_RADIUS
+                    .min(original_from.distance(*original_to) * 0.4);
+                let body_grab = start_pointer.distance(*original_from) > grab_radius
+                    && start_pointer.distance(*original_to) > grab_radius;
                 let region_hit = scene
                     .hit_region_endpoint(pointer, scroll_y)
                     .map(CanvasWireEnd::Region);

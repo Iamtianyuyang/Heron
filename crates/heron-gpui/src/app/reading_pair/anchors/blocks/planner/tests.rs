@@ -46,6 +46,52 @@ fn samples(route: &Route) -> impl Iterator<Item = Option<Pos>> + '_ {
 }
 
 #[test]
+fn short_and_reversed_curves_stay_between_the_ports() {
+    for dx in [24., 50., -64.] {
+        let wire = Route::direct(at(300., 90.), at(300. + dx, 400.));
+        let mut previous = px(300.);
+        for current in samples(&wire).map(Option::unwrap) {
+            assert!(f32::from(current.x - previous) * dx.signum() >= -0.001);
+            previous = current.x;
+        }
+    }
+}
+
+#[test]
+fn aligned_side_ports_share_one_rounded_return_outside_both_frames() {
+    let first = rect(150., 120., 160., 45.);
+    let second = rect(150., 320., 160., 45.);
+    let raster = image(&[]);
+    let mut mask = routing::InkRows::default();
+    let mut scene = Scene::new(layout(), Some(&raster), &mut mask, &[], Some(first));
+    let start = Side::Left.center(first);
+    let end = Side::Left.center(second);
+    let wire = scene.frame_route(start, end, second);
+    assert_eq!(wire.at(0.), Some(start));
+    assert_eq!(wire.at(1.), Some(end));
+    let middle = wire.at(0.5).unwrap();
+    assert!(middle.x < first.left());
+    for step in 2..=8 {
+        let point = wire.at(step as f32 / 10.).unwrap();
+        assert_eq!(point.x, middle.x);
+        assert!(wire.distance(point, 6.) < 0.1);
+    }
+}
+
+#[test]
+fn long_detour_enters_the_code_port_horizontally() {
+    let raster = image(&[rect(150., 190., 720., 140.)]);
+    let mut ink = routing::InkRows::default();
+    let mut scene = Scene::new(layout(), Some(&raster), &mut ink, &[], Some(source()));
+    let end = at(972., 80.);
+    let wire = scene.route(Side::Bottom.center(source()), end);
+    assert_eq!(wire.at(1.), Some(end));
+    let approach = wire.at(0.995).unwrap();
+    assert!(approach.x < end.x && (approach.y - end.y).abs() < px(0.1));
+    assert!(wire.distance(approach, 6.) < 0.5);
+}
+
+#[test]
 fn neighboring_algorithm_uses_the_three_clear_pixels_then_the_top_margin() {
     let neighbor = rect(480., 185., 307., 150.);
     let ink = [

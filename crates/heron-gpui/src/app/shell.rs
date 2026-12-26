@@ -5,7 +5,16 @@ use design::controls;
 mod workspace;
 pub(super) use workspace::{rail, toolbar, Workspace};
 
-const MARK: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3H4v18h4m8-18h4v18h-4M7 9c6 0 4 6 10 6"/><circle cx="7" cy="9" r="1.2"/><circle cx="17" cy="15" r="1.2"/></svg>"#;
+fn brand_mark() -> Arc<gpui::Image> {
+    static MARK: std::sync::OnceLock<Arc<gpui::Image>> = std::sync::OnceLock::new();
+    MARK.get_or_init(|| {
+        Arc::new(gpui::Image::from_bytes(
+            gpui::ImageFormat::Png,
+            include_bytes!("../../../../assets/brand/icons/logo-64.png").to_vec(),
+        ))
+    })
+    .clone()
+}
 const SEARCH: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="none" stroke="black" stroke-width="1.7" stroke-linecap="round"><circle cx="8.3" cy="8.3" r="5.7"/><path d="m12.6 12.6 4.6 4.6"/></svg>"#;
 const CHEVRON: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="black" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="m4 6 4 4 4-4"/></svg>"#;
 
@@ -114,12 +123,7 @@ impl HeronApp {
                     .items_center()
                     .gap(px(tokens::GRID))
                     .flex_none()
-                    .child(
-                        gpui::svg()
-                            .data(MARK)
-                            .size(px(22.))
-                            .text_color(rgb(tokens::ACCENT)),
-                    )
+                    .child(gpui::img(brand_mark()).size(px(28.)).flex_none())
                     .child(
                         div()
                             .font_weight(gpui::FontWeight::BOLD)
@@ -459,7 +463,7 @@ impl HeronApp {
         div().debug_selector(|| "welcome".into()).flex_1().min_h(px(0.)).flex().items_center()
             .justify_center().bg(rgb(tokens::PANEL)).child(
                 div().w(px(440.)).flex().flex_col().items_start().gap(px(tokens::SECTION_GAP))
-                    .child(gpui::svg().data(MARK).size(px(tokens::BAR)).text_color(rgb(tokens::ACCENT)))
+                    .child(gpui::img(brand_mark()).size(px(tokens::BAR)))
                     .child(div().font_weight(gpui::FontWeight::SEMIBOLD).text_size(px(tokens::TITLE)).child("对照论文和代码"))
                     .child(div().text_size(px(tokens::BODY)).text_color(rgb(tokens::MUTED)).line_height(px(22.))
                         .child("打开项目文件夹，选中论文段落和对应的代码，再把两处连起来。下次打开项目时，可以沿着连线回到原文。"))
