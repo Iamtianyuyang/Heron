@@ -253,9 +253,7 @@ impl HeronApp {
             || self.search_open
             || self.project_prompt_open
             || self.editor_error.is_some()
-            || self.window_close_confirming
-            || self.window_close_waiting
-            || self.window_close_error.is_some()
+            || self.shell_menu_open()
             || self.research_copy_open()
             || self.pair_menu_open()
             || self.choosing_stroke()
@@ -270,10 +268,8 @@ impl HeronApp {
             || self.canvas.note_edit.is_some()
             || self.canvas.drag.is_some()
             || self.canvas.pending_rewire.is_some();
-        let pending_write = self.paper_box_active()
-            || self.sticky_pending()
-            || self.pdf_render_busy
-            || self.window_close_waiting;
+        let pending_write =
+            self.paper_box_active() || self.sticky_pending() || self.pdf_render_busy;
         let selected_id = self.selected_code_id().map(str::to_owned);
         let source_link_id = if selected_id.is_none() {
             self.selected_source_code_link_id().map(str::to_owned)

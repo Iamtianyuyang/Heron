@@ -65,15 +65,18 @@ fn grouped_row_keeps_every_group_in_one_row_and_moves_low_frequency_actions(
                 assert!(!bar.contains(&b.center()), "{id} 仍在顶栏里");
             }
         }
-        // 右簇：关联入口 + 搜索 + 更多，贴着右端收尾。
         let more = view.debug_bounds("desk-more").unwrap();
         let search = view.debug_bounds("btn-search").unwrap();
         let associations = view.debug_bounds("desk-associations").unwrap();
-        assert_eq!(more.right(), bar.right() - px(INSET));
-        assert_eq!(search.right() + px(tokens::GRID), more.left());
-        assert_eq!(associations.right() + px(tokens::GRID), search.left());
+        let mcp = view.debug_bounds("btn-mcp").unwrap();
+        let files = view.debug_bounds("btn-shell-more").unwrap();
+        assert_eq!(files.right(), bar.right() - px(INSET));
+        assert_eq!(more.right() + px(tokens::GRID), search.left());
+        assert_eq!(search.right() + px(tokens::GRID), mcp.left());
+        assert_eq!(mcp.right() + px(tokens::GRID), files.left());
+        assert_eq!(associations.right() + px(tokens::GRID), more.left());
         assert!(associations.left() > pages.right());
-        for item in [associations, search, more] {
+        for item in [associations, more, search, mcp, files] {
             assert!(item.top() >= bar.top() && item.bottom() <= bar.bottom());
         }
         let region = view.debug_bounds("desk-current-pair").unwrap();

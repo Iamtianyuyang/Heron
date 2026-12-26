@@ -58,10 +58,14 @@ impl MarginCards {
             .debug_selector(move || label.clone())
             .flex_none()
             .size(px(TARGET))
-            .rounded_sm()
+            .rounded(px(tokens::GRID))
             .text_color(rgba(0))
-            .group_hover("margin-card", |style| style.text_color(rgb(MUTED)))
-            .hover(|style| style.bg(rgb(BORDER)))
+            .group_hover("margin-card", |style| style.text_color(rgb(tokens::MUTED)))
+            .hover(|style| {
+                style
+                    .bg(rgb(tokens::ACCENT_SOFT))
+                    .text_color(rgb(tokens::ACCENT))
+            })
             .when_some(focus, |item, grip| {
                 item.track_focus(&grip.focus)
                     .on_key_down(cx.listener(HeronApp::on_margin_key))
@@ -88,14 +92,14 @@ fn dots(handle: Option<FocusHandle>) -> impl IntoElement {
                 .is_some_and(|focus| focus.is_focused(window));
             let color = if active {
                 window.paint_quad(
-                    fill(bounds, rgb(ACCENT_SOFT))
-                        .border_color(rgb(ACCENT))
+                    fill(bounds, rgb(tokens::ACCENT_SOFT))
+                        .border_color(rgb(tokens::ACCENT))
                         .border_widths(px(2.))
                         .corner_radii(px(3.)),
                 );
-                rgb(ACCENT).into()
+                rgb(tokens::ACCENT).into()
             } else if window.last_input_was_touch() {
-                rgb(MUTED).into()
+                rgb(tokens::MUTED).into()
             } else {
                 window.text_style().color
             };

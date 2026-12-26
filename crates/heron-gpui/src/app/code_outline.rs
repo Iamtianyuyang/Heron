@@ -13,9 +13,10 @@ use heron_app::{
     Outline,
 };
 
+use super::design::tokens::{self, ACCENT, ACCENT_SOFT, DISABLED as FAINT, MUTED, PANEL, TEXT};
 use super::{
     code_font, next_char_boundary, offset_from_utf16, offset_to_utf16, previous_char_boundary,
-    CenterView, HeronApp, ACCENT, ACCENT_SOFT, BORDER, FAINT, MUTED, PANEL, TEXT,
+    CenterView, HeronApp,
 };
 
 const OUTLINE_FILTER_PLACEHOLDER: &str = "筛选类、函数、方法…";
@@ -860,7 +861,19 @@ impl HeronApp {
             .w_full()
             .flex()
             .flex_col()
-            .bg(rgb(PANEL));
+            .bg(rgb(tokens::SIDEBAR))
+            .child(
+                div()
+                    .flex_none()
+                    .h(px(tokens::BAR))
+                    .px(px(tokens::SECTION_GAP))
+                    .flex()
+                    .items_center()
+                    .text_size(px(tokens::TITLE))
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .text_color(rgb(TEXT))
+                    .child("代码结构"),
+            );
 
         let Some(source_path) = source_path else {
             return panel
@@ -888,10 +901,10 @@ impl HeronApp {
                 .flex_col()
                 .gap(px(7.))
                 .px(px(10.))
-                .pt(px(9.))
+                .pt(px(tokens::GRID))
                 .pb(px(8.))
                 .border_b_1()
-                .border_color(rgb(BORDER))
+                .border_color(rgba(tokens::BORDER_RGBA))
                 .child(
                     div()
                         .flex()
@@ -906,7 +919,7 @@ impl HeronApp {
                                 .overflow_hidden()
                                 .whitespace_nowrap()
                                 .truncate()
-                                .text_size(px(11.5))
+                                .text_size(px(tokens::CAPTION))
                                 .font_weight(gpui::FontWeight::SEMIBOLD)
                                 .text_color(rgb(TEXT))
                                 .child(file_name),
@@ -915,7 +928,7 @@ impl HeronApp {
                             div()
                                 .flex_none()
                                 .font_family(code_font())
-                                .text_size(px(10.))
+                                .text_size(px(tokens::CAPTION))
                                 .text_color(rgb(MUTED))
                                 .child(format!("{language_label} · {symbol_count} 个声明")),
                         ),
@@ -928,7 +941,7 @@ impl HeronApp {
                         .whitespace_nowrap()
                         .truncate()
                         .font_family(code_font())
-                        .text_size(px(10.))
+                        .text_size(px(tokens::CAPTION))
                         .text_color(rgb(provider_color))
                         .child(provider_text),
                 )
@@ -945,15 +958,23 @@ impl HeronApp {
                                 this.focus_outline_filter(window, cx);
                             }),
                         )
-                        .h(px(28.))
+                        .h(px(tokens::ROW))
                         .px_2()
                         .flex()
                         .items_center()
                         .rounded_md()
                         .border_1()
-                        .border_color(rgb(if filter_active { ACCENT } else { 0xCBD5E1 }))
-                        .bg(rgb(if filter_active { 0xFAFBFD } else { PANEL }))
-                        .text_size(px(11.))
+                        .border_color(if filter_active {
+                            rgb(ACCENT)
+                        } else {
+                            rgba(tokens::BORDER_RGBA)
+                        })
+                        .bg(rgb(if filter_active {
+                            tokens::CURRENT_LINE
+                        } else {
+                            PANEL
+                        }))
+                        .text_size(px(tokens::CAPTION))
                         .text_color(rgb(TEXT))
                         .cursor(CursorStyle::IBeam)
                         .child(OutlineFilterInputElement { app: cx.entity() }),
@@ -1023,14 +1044,14 @@ impl HeronApp {
                     });
                     let context_line = line;
                     let context_name = symbol.name.clone();
-                    let (glyph, glyph_bg, glyph_color) = symbol_visuals(symbol.kind);
+                    let glyph = symbol_visuals(symbol.kind);
                     let mut row = div()
                         .id(("outline-row", index))
                         .debug_selector(move || format!("outline-row-{index}"))
                         .role(gpui::Role::Button)
                         .aria_label(symbol.name.clone())
                         .aria_selected(active || selected_row)
-                        .h(px(27.))
+                        .h(px(tokens::ROW))
                         .w_full()
                         .pl(px(9. + symbol.depth as f32 * 14.))
                         .pr(px(7.))
@@ -1038,15 +1059,16 @@ impl HeronApp {
                         .flex_row()
                         .items_center()
                         .gap(px(4.))
-                        .rounded(px(5.))
                         .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
                         .cursor(CursorStyle::PointingHand)
                         .bg(rgb(if active || selected_row {
                             ACCENT_SOFT
                         } else {
-                            PANEL
+                            tokens::SIDEBAR
                         }))
-                        .hover(|style| style.bg(rgb(0xF1F5F9)))
+                        .when(!active && !selected_row, |row| {
+                            row.hover(|style| style.bg(rgba(tokens::HOVER_RGBA)))
+                        })
                         .child(
                             div()
                                 .w(px(17.))
@@ -1056,11 +1078,19 @@ impl HeronApp {
                                 .items_center()
                                 .justify_center()
                                 .rounded(px(4.))
-                                .bg(rgb(glyph_bg))
+                                .bg(rgb(if active || selected_row {
+                                    PANEL
+                                } else {
+                                    tokens::BG
+                                }))
                                 .font_family(code_font())
-                                .text_size(px(9.5))
+                                .text_size(px(tokens::CAPTION))
                                 .font_weight(gpui::FontWeight::SEMIBOLD)
-                                .text_color(rgb(glyph_color))
+                                .text_color(rgb(if active || selected_row {
+                                    ACCENT
+                                } else {
+                                    MUTED
+                                }))
                                 .child(glyph),
                         )
                         .child(
@@ -1071,9 +1101,9 @@ impl HeronApp {
                                 .whitespace_nowrap()
                                 .truncate()
                                 .font_family(code_font())
-                                .text_size(px(11.))
+                                .text_size(px(tokens::CODE))
                                 .font_weight(gpui::FontWeight::MEDIUM)
-                                .text_color(rgb(TEXT))
+                                .text_color(rgb(if active || selected_row { ACCENT } else { TEXT }))
                                 .child(symbol.name),
                         )
                         .child(
@@ -1082,7 +1112,7 @@ impl HeronApp {
                                 .min_w(px(24.))
                                 .text_right()
                                 .font_family(code_font())
-                                .text_size(px(9.5))
+                                .text_size(px(tokens::CAPTION))
                                 .text_color(rgb(if active { ACCENT } else { MUTED }))
                                 .child(format!("L{}", symbol.line)),
                         );
@@ -1184,7 +1214,7 @@ impl HeronApp {
                         .px(px(9.))
                         .pb(px(8.))
                         .font_family(code_font())
-                        .text_size(px(10.))
+                        .text_size(px(tokens::CAPTION))
                         .text_color(rgb(MUTED))
                         .child("文件声明超过 3000 个，仅列出前面的声明。"),
                 );
@@ -1206,7 +1236,7 @@ fn outline_empty_state(selector: &'static str, title: &str, detail: Option<&str>
         .gap(px(5.))
         .child(
             div()
-                .text_size(px(11.5))
+                .text_size(px(tokens::CAPTION))
                 .font_weight(gpui::FontWeight::SEMIBOLD)
                 .text_color(rgb(TEXT))
                 .child(title.to_string()),
@@ -1216,7 +1246,7 @@ fn outline_empty_state(selector: &'static str, title: &str, detail: Option<&str>
             div()
                 .max_w(px(260.))
                 .whitespace_normal()
-                .text_size(px(10.5))
+                .text_size(px(tokens::CAPTION))
                 .line_height(px(17.85))
                 .text_color(rgb(MUTED))
                 .child(detail.to_string()),
@@ -1225,18 +1255,18 @@ fn outline_empty_state(selector: &'static str, title: &str, detail: Option<&str>
     empty.into_any_element()
 }
 
-fn symbol_visuals(kind: CodeSymbolKind) -> (&'static str, u32, u32) {
+fn symbol_visuals(kind: CodeSymbolKind) -> &'static str {
     match kind {
         CodeSymbolKind::Class
         | CodeSymbolKind::Struct
         | CodeSymbolKind::Interface
-        | CodeSymbolKind::Trait => ("C", 0xF7EFE2, 0x885715),
-        CodeSymbolKind::Enum => ("E", 0xF0ECF8, 0x6747A0),
-        CodeSymbolKind::Type => ("T", 0xF0ECF8, 0x6747A0),
-        CodeSymbolKind::Constant | CodeSymbolKind::Macro => ("K", 0xF0ECF8, 0x6747A0),
-        CodeSymbolKind::Variable => ("V", 0xF0ECF8, 0x6747A0),
-        CodeSymbolKind::Method => ("M", 0xE7F3F1, 0x11675D),
-        CodeSymbolKind::Function => ("ƒ", 0xE8EEFF, ACCENT),
+        | CodeSymbolKind::Trait => "C",
+        CodeSymbolKind::Enum => "E",
+        CodeSymbolKind::Type => "T",
+        CodeSymbolKind::Constant | CodeSymbolKind::Macro => "K",
+        CodeSymbolKind::Variable => "V",
+        CodeSymbolKind::Method => "M",
+        CodeSymbolKind::Function => "ƒ",
     }
 }
 
@@ -1365,7 +1395,7 @@ impl Element for OutlineFilterInputElement {
                                 point(bounds.left() + start_x, bounds.top() + px(2.)),
                                 point(bounds.left() + end_x, bounds.bottom() - px(2.)),
                             ),
-                            rgba(0x2563EB33),
+                            rgb(ACCENT_SOFT),
                         )
                     })
                 })

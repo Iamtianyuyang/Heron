@@ -122,8 +122,11 @@ impl HeronApp {
                     let height = placement::height(text, placement::width(viewport), window);
                     let placed = placement::place(viewport, anchor, height);
                     let bounds = placed.bounds;
-                    let tone = if error.is_some() {
+                    let failed = error.is_some();
+                    let tone = if failed {
                         tokens::DANGER
+                    } else if placed.fallback {
+                        tokens::WARN
                     } else {
                         tokens::MUTED
                     };
@@ -138,6 +141,7 @@ impl HeronApp {
                     });
                     let footer = div()
                         .id("desk-note-footer")
+                        .aria_label(label.clone())
                         .debug_selector(|| "desk-note-footer".into())
                         .absolute()
                         .bottom(px(0.))
@@ -148,7 +152,11 @@ impl HeronApp {
                         .flex()
                         .items_center()
                         .gap(px(tokens::GRID))
-                        .bg(rgb(tokens::SIDEBAR))
+                        .bg(rgb(if failed {
+                            tokens::DANGER_SOFT
+                        } else {
+                            tokens::BG
+                        }))
                         .border_t_1()
                         .border_color(rgba(tokens::BORDER_RGBA))
                         .occlude()
@@ -166,7 +174,7 @@ impl HeronApp {
                                 .child(label),
                         )
                         .child(actions);
-                    let mut card = tokens::surface()
+                    let mut card = tokens::overlay()
                         .id("desk-note-editor")
                         .debug_selector(|| "desk-note-editor".into())
                         .relative()
@@ -174,8 +182,13 @@ impl HeronApp {
                         .h(bounds.size.height)
                         .overflow_hidden()
                         .occlude()
-                        .border_color(rgb(tokens::ACCENT))
-                        .shadow_md()
+                        .bg(rgb(tokens::PANEL))
+                        .rounded(px(tokens::CONTROL_RADIUS))
+                        .border_color(rgb(if failed {
+                            tokens::DANGER
+                        } else {
+                            tokens::ACCENT
+                        }))
                         .child(input)
                         .child(footer)
                         .into_any_element();
@@ -221,7 +234,8 @@ impl HeronApp {
                     },
                     cx,
                 )
-                .w(px(40.)),
+                .w(px(10. * tokens::GRID))
+                .text_color(rgb(tokens::MUTED)),
             )
             .child(
                 button_base(
@@ -241,12 +255,9 @@ impl HeronApp {
                     },
                     cx,
                 )
-                .bg(rgb(if marked {
-                    tokens::DISABLED
-                } else {
-                    tokens::ACCENT
-                }))
-                .text_color(rgb(tokens::PANEL)),
+                .bg(rgb(if marked { tokens::LINE } else { tokens::ACCENT }))
+                .text_color(rgb(if marked { tokens::TEXT } else { tokens::PANEL }))
+                .on_accent(),
             )
             .into_any_element()
     }

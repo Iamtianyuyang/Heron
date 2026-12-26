@@ -234,25 +234,38 @@ impl HeronApp {
         } else {
             text.line_clamp(2).text_ellipsis().child(card.note.clone())
         };
+        let active = selected || drag.is_some();
         let content = div()
             .debug_selector(move || label.clone())
             .group("margin-card")
             .flex()
             .items_center()
-            .pr_2()
-            .rounded(px(6.))
-            .bg(rgb(if selected { ACCENT_SOFT } else { SIDEBAR }))
+            .pr(px(2. * tokens::GRID))
+            .rounded(px(tokens::GRID))
+            .bg(rgb(if active {
+                tokens::ACCENT_SOFT
+            } else {
+                tokens::PANEL
+            }))
             .border_l_2()
             .border_color(rgb(card.color))
-            .text_size(px(12.))
+            .text_size(px(tokens::BODY))
             .line_height(px(18.))
-            .text_color(rgb(TEXT))
+            .text_color(rgb(tokens::TEXT))
             .overflow_hidden();
         let grip = margins.render_grip(card, page, origin, cx);
         let heading = div()
             .flex_none()
-            .mr_1()
-            .text_color(rgb(card.color))
+            .mr(px(tokens::GRID))
+            .text_size(px(tokens::CAPTION))
+            .font_weight(gpui::FontWeight::SEMIBOLD)
+            .text_color(rgb(if active {
+                tokens::ACCENT
+            } else {
+                tokens::MUTED
+            }))
+            .border_b_2()
+            .border_color(rgb(card.color))
             .debug_selector(move || heading_label.clone())
             .child(heading);
         let render = move |show_grip| {

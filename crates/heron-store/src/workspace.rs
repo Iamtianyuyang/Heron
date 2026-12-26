@@ -3629,16 +3629,15 @@ mod tests {
                          parameters, input_hash, environment, status, validation_status,
                          run_dir, created_at)
                     VALUES ('legacy-run', 'test.plugin', '0.0.1', 'abc', 'git', 0,
-                         '{}', 'hash', '{}', 'succeeded', 'passed', 'runs/legacy-run', 1);",
+                         '{}', 'hash', '{}', 'succeeded', 'passed', 'runs/legacy-run', 1);
+                    INSERT INTO artifacts (run_id, name, path, size, sha256)
+                    VALUES ('legacy-run', 'report', 'report.txt', 42, 'digest');",
                 )
                 .unwrap();
         }
 
         let database = Database::open(&path).unwrap();
-        assert_eq!(
-            database.get_run("legacy-run").unwrap().unwrap().status,
-            "succeeded"
-        );
+        let project = database.ensure_project(temp.path()).unwrap();
         let backups: Vec<PathBuf> = fs::read_dir(&data)
             .unwrap()
             .filter_map(|entry| entry.ok().map(|entry| entry.path()))
@@ -3666,7 +3665,24 @@ mod tests {
         drop(database);
         drop(connection);
 
-        Database::open(&path).unwrap();
+        let reopened = Database::open(&path).unwrap();
+        assert_eq!(
+            reopened.project_state_by_root(temp.path()).unwrap(),
+            Some(project)
+        );
+        let preserved: bool = reopened
+            .connect()
+            .unwrap()
+            .query_row(
+                "SELECT r.status = 'succeeded' AND r.validation_status = 'passed'
+                     AND a.path = 'report.txt' AND a.size = 42 AND a.sha256 = 'digest'
+                 FROM runs r JOIN artifacts a ON a.run_id = r.id
+                 WHERE r.id = 'legacy-run' AND a.name = 'report'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(preserved);
         let backups_after_reopen = fs::read_dir(&data)
             .unwrap()
             .filter_map(|entry| entry.ok().map(|entry| entry.path()))

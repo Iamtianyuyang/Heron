@@ -1,4 +1,6 @@
-# Plugin protocol
+# Plugin protocol (archived)
+
+> This is the former runner contract. Research examples have their own tests and require no desktop plugin.
 
 Plugins add external technologies to Heron. A plugin directory contains at least `plugin.yaml`, a theory document, and a Runner entry point. `plugin.yaml` is untrusted input: it is limited to 256 KiB, an oversized manifest is reported as a plugin load error, and YAML anchors and aliases are rejected from the parser event stream before deserialization. No plugins are bundled with the repository.
 

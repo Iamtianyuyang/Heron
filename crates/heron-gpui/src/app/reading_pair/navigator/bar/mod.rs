@@ -12,7 +12,7 @@ mod tests;
 pub(super) use layout::{Slots, INSET};
 
 impl HeronApp {
-    fn desk_row(&self, expanded: bool, cx: &mut Context<Self>) -> gpui::Div {
+    pub(super) fn desk_row(&self, expanded: bool, cx: &mut Context<Self>) -> gpui::Div {
         let navigation = panel_button(
             "desk-toggle-sidebar",
             !self.panel_gesture_active(),
@@ -65,25 +65,22 @@ impl HeronApp {
                 .child(button("编辑原文", "btn-edit", Self::start_editing_action, cx).w(px(68.)));
         }
         if self.custom_title_bar() {
-            // 弹性拖动区（HTCAPTION）：与居中路由 chip 平分富余空间，
-            // 顶栏剩下的空白都能拖窗，而不是只有一条 28px 的缝。
-            bar = bar.child(super::super::chrome::drag_region("window-drag"));
+            // At narrow widths keep both location controls clickable.
+            bar = bar.child(if width < px(1200.) || pair.navigator.current.is_some() {
+                super::super::chrome::drag_strip("window-drag")
+            } else {
+                super::super::chrome::drag_region("window-drag")
+            });
         }
         bar = bar
             .child(self.pair_hint(pair, cx))
-            .children(self.pair_context(cx))
-            // 右簇：关联入口 + 搜索 + 更多。
+            .children(self.pair_context(width, cx))
+            .when(width >= px(1200.), |row| {
+                row.children(self.render_checkpoint_resume(cx))
+            })
             .children(self.pair_associations(pair, cx))
-            .child(
-                button(
-                    if slots.search { "搜索" } else { "⌕" },
-                    "btn-search",
-                    Self::pair_search,
-                    cx,
-                )
-                .aria_label("搜索项目内容"),
-            )
-            .child(self.pair_actions(cx));
+            .child(self.pair_actions(cx))
+            .child(self.project_actions(cx));
         if self.custom_title_bar() {
             bar = bar.child(super::super::chrome::window_controls());
         }
@@ -162,7 +159,7 @@ impl HeronApp {
             .child(self.desk_more(cx))
     }
 
-    fn desk_more(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    pub(super) fn desk_more(&self, cx: &mut Context<Self>) -> impl IntoElement {
         button("⋯", "desk-more", Self::open_pair_menu, cx)
             .w(px(8. * tokens::GRID))
             .aria_label("更多操作")

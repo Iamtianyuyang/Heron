@@ -196,8 +196,9 @@ fn paired_preview_preserves_draft_focus_and_preference_across_drawer(cx: &mut Te
         assert_eq!(editor.selection(), selected);
     });
     view.simulate_resize(size(px(1150.), px(640.)));
-    let sidebar_height = px(640. - crate::app::design::tokens::TOPBAR_HEIGHT - 26.);
-    let regions_height = sidebar_height - px(TREE_MIN + 2. * HEADER);
+    use crate::app::design::tokens;
+    let sidebar_height = px(640. - tokens::TOPBAR_HEIGHT - tokens::STATUS_BAR);
+    let regions_height = sidebar_height - px(TREE_MIN + tokens::BAR + tokens::ROW);
     assert_eq!(dimensions(view), (px(254.), regions_height));
     assert_eq!(
         view.debug_bounds("sidebar").unwrap().size.height,
@@ -263,7 +264,7 @@ fn context_menu_flips_inside_viewport_skips_disabled_and_restores_focus(cx: &mut
             .unwrap()
             .size
             .height,
-        px(30.)
+        px(crate::app::design::tokens::ROW)
     );
     app.update_in(view, |app, window, _| {
         let menu = app.desk.sidebar_menu.as_ref().unwrap();

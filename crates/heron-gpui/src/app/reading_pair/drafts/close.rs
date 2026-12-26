@@ -21,9 +21,6 @@ impl HeronApp {
                 .component
                 .as_ref()
                 .is_some_and(|component| component.state.read(cx).is_composing())
-            && !self.window_close_confirming
-            && !self.window_close_waiting
-            && self.window_close_error.is_none()
     }
 
     pub(in crate::app) fn guard_window_buffers(&mut self, cx: &mut Context<Self>) -> bool {

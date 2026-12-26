@@ -200,7 +200,7 @@ impl Split {
             .w(px(4.))
             .h_full()
             .cursor_col_resize()
-            .hover(|style| style.bg(rgba(0x2563eb22)))
+            .hover(|style| style.bg(rgba((tokens::ACCENT << 8) | 0x22)))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|app, event: &gpui::MouseDownEvent, window, cx| {
@@ -247,7 +247,7 @@ impl Split {
             .justify_center()
             .track_focus(&self.focus)
             .cursor_col_resize()
-            .hover(|style| style.bg(rgba(0x2563eb22)))
+            .hover(|style| style.bg(rgba((tokens::ACCENT << 8) | 0x22)))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|app, event, window, cx| {
@@ -255,9 +255,9 @@ impl Split {
                 }),
             )
             .child(div().w(px(3.)).h(px(26.)).rounded_full().bg(rgb(if active {
-                0x494c50
+                tokens::ACCENT
             } else {
-                BORDER
+                tokens::DISABLED
             })))
     }
 
@@ -287,13 +287,17 @@ impl Split {
             .flex_col()
             .items_center()
             .justify_center()
-            .gap_1()
+            .gap(px(tokens::GRID))
             .cursor_pointer()
-            .bg(rgb(SIDEBAR))
-            .text_size(px(12.))
-            .text_color(rgb(ACCENT))
-            .hover(|style| style.bg(rgb(ACCENT_SOFT)))
-            .child(div().text_size(px(17.)).child(arrow))
+            .bg(rgb(tokens::BG))
+            .text_size(px(tokens::CAPTION))
+            .text_color(rgb(tokens::MUTED))
+            .hover(|style| {
+                style
+                    .bg(rgb(tokens::ACCENT_SOFT))
+                    .text_color(rgb(tokens::ACCENT))
+            })
+            .child(div().text_size(px(tokens::TITLE)).child(arrow))
             .children(name);
         crate::app::design::controls::press_button(
             button,
@@ -330,7 +334,7 @@ impl Split {
                 .debug_selector(|| "desk-split-guide".into())
                 .h_full()
                 .w(px(2.))
-                .bg(rgb(0x494c50))
+                .bg(rgb(tokens::ACCENT))
                 .child(
                     div()
                         .absolute()
@@ -341,10 +345,10 @@ impl Split {
                         .flex()
                         .items_center()
                         .justify_center()
-                        .rounded_md()
-                        .bg(rgb(TEXT))
-                        .text_color(rgb(PANEL))
-                        .text_size(px(12.))
+                        .rounded(px(tokens::CONTROL_RADIUS))
+                        .bg(rgb(tokens::TEXT))
+                        .text_color(rgb(tokens::PANEL))
+                        .text_size(px(tokens::CAPTION))
                         .child(label),
                 )
                 .into_any_element(),

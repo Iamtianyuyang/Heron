@@ -73,6 +73,7 @@ fn nest_pdf_box(regions: &[Region], region: &mut Region) -> Result<Vec<usize>, A
 
 impl ProjectSession {
     pub(super) fn prepare_paper_region(&self, region: &mut Region) -> Result<Vec<usize>, AppError> {
+        self.check_region_kind(region)?;
         region
             .validate()
             .map_err(heron_store::WorkspaceError::Validation)?;

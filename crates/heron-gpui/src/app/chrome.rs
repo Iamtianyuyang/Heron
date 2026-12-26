@@ -11,13 +11,22 @@
 //!   WM_NCLBUTTONDOWN 进入系统原生缩放循环（Windows 未实现 start_window_resize）。
 
 use gpui::{
-    div, prelude::*, px, rgb, AnyElement, CursorStyle, MouseButton, ResizeEdge, Window,
+    div, prelude::*, px, rgb, rgba, AnyElement, CursorStyle, MouseButton, ResizeEdge, Window,
     WindowControlArea,
 };
 
 use super::design::tokens;
 
-const CONTROL_WIDTH: f32 = 44.;
+pub(super) const CONTROL_WIDTH: f32 = 44.;
+pub(super) const CONTROLS_WIDTH: f32 = 3. * CONTROL_WIDTH;
+
+pub(super) const PRIMARY_NAV: [(&str, &str, super::CenterView); 5] = [
+    ("文档", "btn-view-document", super::CenterView::Document),
+    ("算法", "btn-view-algorithms", super::CenterView::Algorithms),
+    ("快照", "btn-view-snapshots", super::CenterView::Snapshots),
+    ("写作", "btn-view-writing", super::CenterView::Writing),
+    ("设置", "btn-view-settings", super::CenterView::Settings),
+];
 
 /// 缩放热区宽度。顶栏那 48px 是拖动区与按钮的地盘，热区一律从它下面起，
 /// 否则右上角 12×12 会盖住 44×48 的关闭按钮（Designer 23:13 裁定）。
@@ -235,4 +244,68 @@ fn control_button(
         })
         .child(glyph)
         .into_any_element()
+}
+
+pub(super) fn primary_nav(
+    current: super::CenterView,
+    has_project: bool,
+    cx: &mut gpui::Context<super::HeronApp>,
+) -> AnyElement {
+    use super::CenterView;
+    let mut row = div()
+        .debug_selector(|| "shell-nav".into())
+        .flex()
+        .items_center()
+        .flex_none();
+    for (label, id, view) in PRIMARY_NAV {
+        let active = view == current;
+        let enabled = has_project || matches!(view, CenterView::Document | CenterView::Settings);
+        let tab = div()
+            .id(id)
+            .debug_selector(move || id.to_owned())
+            .role(gpui::Role::Button)
+            .aria_label(label)
+            .aria_selected(active)
+            .flex_none()
+            .w(px(13. * tokens::GRID))
+            .h(px(7. * tokens::GRID))
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_between()
+            .text_size(px(tokens::BODY))
+            .text_color(rgb(if active {
+                tokens::ACCENT
+            } else {
+                tokens::MUTED
+            }))
+            .when(active, |b| b.font_weight(gpui::FontWeight::SEMIBOLD))
+            .child(div().h(px(2.)))
+            .child(label)
+            .child(
+                div()
+                    .w(px(7. * tokens::GRID))
+                    .h(px(2.))
+                    .when(active, |b| b.bg(rgb(tokens::ACCENT))),
+            );
+        row = if enabled {
+            row.child(super::design::controls::press_button(
+                tab.cursor_pointer()
+                    .rounded(px(tokens::CONTROL_RADIUS))
+                    .hover(|s| s.bg(rgba(tokens::HOVER_RGBA)))
+                    .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default()),
+                cx.listener(move |app, _, window, cx| app.switch_center_view(view, window, cx)),
+            ))
+        } else {
+            row.child(
+                tab.text_color(rgb(tokens::DISABLED))
+                    .aria_description("请先打开项目")
+                    .tooltip(|_, cx| {
+                        cx.new(|_| super::sidebar::NavigationTip("请先打开项目".into()))
+                            .into()
+                    }),
+            )
+        };
+    }
+    row.into_any_element()
 }

@@ -97,8 +97,8 @@ fn pin_card(
         } else {
             rgba(tokens::BORDER_RGBA)
         })
-        .shadow_md()
-        .text_size(px(tokens::CAPTION))
+        .when(selected, |pin| pin.shadow_md())
+        .text_size(px(tokens::BODY))
         .on_mouse_down(MouseButton::Right, context)
         .child(
             div()
@@ -109,8 +109,12 @@ fn pin_card(
                 .justify_center()
                 .w(px(6. * tokens::GRID))
                 .h_full()
-                .bg(rgb(tokens::ACCENT_SOFT))
-                .text_color(rgb(tokens::ACCENT))
+                .bg(rgb(if selected { tokens::ACCENT } else { tokens::BG }))
+                .text_color(rgb(if selected {
+                    tokens::PANEL
+                } else {
+                    tokens::MUTED
+                }))
                 .cursor(gpui::CursorStyle::OpenHand)
                 .on_mouse_down(MouseButton::Left, action(true))
                 .child("⠿"),
@@ -122,7 +126,7 @@ fn pin_card(
                 .h_full()
                 .flex()
                 .items_center()
-                .px(px(tokens::GRID))
+                .px(px(2. * tokens::GRID))
                 .cursor_pointer()
                 .on_mouse_down(MouseButton::Left, action(false))
                 .child(
@@ -230,6 +234,7 @@ impl HeronApp {
                     .id(format!("sticky-ghost-{}", note.id))
                     .debug_selector(|| "desk-note-ghost".into())
                     .rounded(px(tokens::CONTROL_RADIUS))
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
                     .bg(rgb(tokens::ACCENT_SOFT))
                     .text_color(rgb(tokens::ACCENT))
                     .text_size(px(tokens::CAPTION))

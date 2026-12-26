@@ -3,14 +3,7 @@ use serde::Deserialize;
 use crate::paths::is_safe_relative;
 
 pub const PROJECT_SCHEMA_VERSION: &str = "0.1";
-pub const PROJECT_DIRS: [&str; 6] = [
-    "code",
-    "papers",
-    "theory",
-    "experiments",
-    "research",
-    "data",
-];
+pub const PROJECT_DIRS: [&str; 5] = ["code", "papers", "theory", "research", "data"];
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]

@@ -3,7 +3,7 @@ pub mod paper;
 pub mod workcopy;
 pub mod workspace;
 
-pub use db::{ArtifactRecord, Database, NewRun, RunFinish, RunLifecycleError, RunRecord};
+pub use db::Database;
 pub use workspace::{
     AnnotationChange, AnnotationColor, AnnotationPoint, AnnotationRect, AnnotationShape,
     CollapsedPane, HistoryEntity, HistoryEntityKind, HistoryEntry, LoadedRegistry, MarginPosition,

@@ -14,7 +14,7 @@ use super::design::tokens;
 use super::sidebar::NavigationTip;
 use super::HeronApp;
 
-const PAGE_MAX_WIDTH: f32 = 680.;
+const PAGE_MAX_WIDTH: f32 = 840.;
 const ROW_MIN_HEIGHT: f32 = 44.;
 
 impl HeronApp {
@@ -115,23 +115,9 @@ impl HeronApp {
     }
 
     pub(super) fn render_settings(&self, cx: &mut Context<Self>) -> AnyElement {
-        let mut column = div()
-            .flex()
-            .flex_col()
-            .w(px(PAGE_MAX_WIDTH))
-            .py(px(6. * tokens::GRID))
-            .px(px(8. * tokens::GRID))
-            .gap(px(5. * tokens::GRID))
-            .child(
-                div()
-                    .text_size(px(tokens::TITLE))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(rgb(tokens::TEXT))
-                    .child("设置"),
-            );
-
+        let mut notices = div().flex_none().flex().flex_col().w_full();
         if let Some(error) = &self.settings_error {
-            column = column.child(
+            notices = notices.child(
                 div()
                     .debug_selector(|| "settings-save-error".to_string())
                     .w_full()
@@ -148,7 +134,7 @@ impl HeronApp {
             );
         }
         if self.settings_damaged {
-            column = column.child(
+            notices = notices.child(
                 div()
                     .debug_selector(|| "settings-load-damaged".to_string())
                     .w_full()
@@ -160,10 +146,11 @@ impl HeronApp {
             );
         }
 
+        let mut groups = Vec::new();
         // 组一：通用
         let reduce_motion = self.reduce_motion_display(cx);
         let mcp_allowed = self.ui_settings.mcp_connection_allowed;
-        column = column.child(settings_group(
+        groups.push((
             "通用",
             vec![
                 settings_row(
@@ -206,7 +193,7 @@ impl HeronApp {
         } else {
             format!("{style_detail}重启后生效。")
         };
-        column = column.child(settings_group(
+        groups.push((
             "窗口",
             vec![settings_row(
                 "标题栏",
@@ -253,6 +240,7 @@ impl HeronApp {
                     .flex()
                     .flex_row()
                     .items_center()
+                    .truncate()
                     .text_size(px(tokens::CAPTION))
                     .text_color(rgb(tokens::MUTED))
                     .font_family(super::code_font())
@@ -275,10 +263,10 @@ impl HeronApp {
                     .into_any_element(),
             );
         }
-        column = column.child(settings_group("数据", data_card));
+        groups.push(("数据", data_card));
 
         // 组四：关于
-        column = column.child(settings_group(
+        groups.push((
             "关于",
             vec![settings_row(
                 "版本",
@@ -293,49 +281,135 @@ impl HeronApp {
             )],
         ));
 
+        SettingsPage { notices, groups }.into_any_element()
+    }
+}
+
+#[derive(gpui::IntoElement)]
+struct SettingsPage {
+    notices: gpui::Div,
+    groups: Vec<(&'static str, Vec<AnyElement>)>,
+}
+
+impl gpui::RenderOnce for SettingsPage {
+    fn render(self, window: &mut gpui::Window, cx: &mut gpui::App) -> impl IntoElement {
+        let selection = window.use_keyed_state("settings-selection", cx, |_, _| 0usize);
+        let active = *selection.read(cx);
+        let scroll =
+            window.use_keyed_state("settings-scroll", cx, |_, _| gpui::ScrollHandle::new());
+        let scroll = scroll.read(cx).clone();
+        let mut nav = div()
+            .flex_none()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .w_full()
+            .min_h(px(tokens::BAR))
+            .bg(rgb(tokens::SIDEBAR))
+            .border_b_1()
+            .border_color(rgba(tokens::BORDER_RGBA))
+            .child(
+                div()
+                    .px(px(tokens::PAGE_PAD))
+                    .text_size(px(tokens::TITLE))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child("设置"),
+            );
+        let mut sections = div()
+            .id("settings-sections")
+            .flex_1()
+            .min_h(px(0.))
+            .w_full()
+            .flex()
+            .flex_col()
+            .overflow_y_scroll()
+            .track_scroll(&scroll);
+        for (index, (title, rows)) in self.groups.into_iter().enumerate() {
+            let selected = index == active;
+            let selection = selection.clone();
+            let scroll = scroll.clone();
+            nav = nav.child(
+                div()
+                    .id(("settings-nav", index))
+                    .debug_selector(move || format!("settings-nav-{index}"))
+                    .role(Role::Button)
+                    .aria_label(title)
+                    .aria_selected(selected)
+                    .flex_none()
+                    .h(px(tokens::BAR))
+                    .px(px(tokens::SECTION_GAP))
+                    .flex()
+                    .items_center()
+                    .cursor_pointer()
+                    .text_size(px(tokens::BODY))
+                    .text_color(rgb(if selected {
+                        tokens::ACCENT
+                    } else {
+                        tokens::MUTED
+                    }))
+                    .when(selected, |tab| {
+                        tab.border_b_2()
+                            .border_color(rgb(tokens::ACCENT))
+                            .font_weight(FontWeight::SEMIBOLD)
+                    })
+                    .hover(|tab| tab.bg(rgba(tokens::HOVER_RGBA)))
+                    .on_click(move |_, _, cx| {
+                        scroll.scroll_to_top_of_item(index);
+                        selection.update(cx, |value, cx| {
+                            *value = index;
+                            cx.notify();
+                        });
+                    })
+                    .child(title),
+            );
+            sections = sections.child(
+                div()
+                    .flex_none()
+                    .w_full()
+                    .flex()
+                    .flex_col()
+                    .child(
+                        div()
+                            .h(px(tokens::BAR))
+                            .px(px(tokens::PAGE_PAD))
+                            .flex()
+                            .items_center()
+                            .text_size(px(tokens::TITLE))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(rgb(if selected {
+                                tokens::ACCENT
+                            } else {
+                                tokens::TEXT
+                            }))
+                            .child(title),
+                    )
+                    .children(rows),
+            );
+        }
         div()
             .id("settings-page")
             .debug_selector(|| "settings-page".to_string())
             .flex_1()
             .min_w(px(0.))
-            .h_full()
+            .min_h(px(0.))
             .w_full()
-            .overflow_y_scroll()
             .flex()
-            .flex_col()
-            .items_center()
-            .bg(rgb(tokens::BG))
-            .child(column)
-            .into_any_element()
+            .justify_center()
+            .bg(rgb(tokens::PANEL))
+            .text_color(rgb(tokens::TEXT))
+            .child(
+                div()
+                    .w_full()
+                    .max_w(px(PAGE_MAX_WIDTH))
+                    .min_w(px(0.))
+                    .h_full()
+                    .flex()
+                    .flex_col()
+                    .child(nav)
+                    .child(self.notices)
+                    .child(sections),
+            )
     }
-}
-
-fn settings_group(title: &'static str, rows: Vec<AnyElement>) -> AnyElement {
-    div()
-        .flex()
-        .flex_col()
-        .gap(px(2. * tokens::GRID))
-        .child(
-            div()
-                .pl(px(tokens::GRID))
-                .text_size(px(tokens::BODY))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(rgb(tokens::TEXT))
-                .child(title),
-        )
-        .child(
-            div()
-                .w_full()
-                .flex()
-                .flex_col()
-                .py(px(tokens::GRID))
-                .bg(rgb(tokens::PANEL))
-                .border_1()
-                .border_color(rgba(tokens::BORDER_RGBA))
-                .rounded(px(tokens::CARD_RADIUS))
-                .children(rows),
-        )
-        .into_any_element()
 }
 
 fn settings_row(label: &'static str, detail: Option<String>, control: AnyElement) -> AnyElement {
@@ -361,6 +435,8 @@ fn settings_row_element(
     div()
         .w_full()
         .min_h(px(ROW_MIN_HEIGHT))
+        .border_b_1()
+        .border_color(rgba(tokens::BORDER_RGBA))
         .px(px(4. * tokens::GRID))
         .py(px(2.5 * tokens::GRID))
         .flex()
@@ -400,7 +476,7 @@ fn settings_switch(
         .role(Role::Button)
         .aria_label(label)
         .flex_none()
-        .h(px(7. * tokens::GRID))
+        .h(px(tokens::ROW))
         .min_w(px(11. * tokens::GRID))
         .px(px(tokens::GRID))
         .flex()
@@ -444,7 +520,7 @@ fn settings_segment(
         .aria_label(label)
         .aria_selected(active)
         .flex_none()
-        .h(px(6.5 * tokens::GRID))
+        .h(px(tokens::ROW))
         .min_w(px(14. * tokens::GRID))
         .px(px(3. * tokens::GRID))
         .flex()
@@ -476,6 +552,9 @@ fn data_dir_open_button(cx: &mut Context<HeronApp>) -> AnyElement {
         .debug_selector(|| "settings-open-data-dir".to_string())
         .role(Role::Button)
         .aria_label("打开文件夹")
+        .min_h(px(tokens::ROW))
+        .flex()
+        .items_center()
         .flex_none()
         .px(px(3. * tokens::GRID))
         .py(px(tokens::GRID))

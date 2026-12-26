@@ -70,13 +70,22 @@ impl HeronApp {
             region.theory.path, code.path, link.id
         );
         let selector = format!("association-{}", link.id);
-        let path = |text: &str| {
+        let path = |kind: &'static str, text: &str| {
             div()
                 .w_full()
-                .truncate()
-                .text_ellipsis_middle()
+                .min_w(px(0.))
+                .flex()
+                .gap(px(2. * tokens::GRID))
                 .text_color(rgb(tokens::MUTED))
-                .child(text.to_owned())
+                .child(div().flex_none().child(kind))
+                .child(
+                    div()
+                        .min_w(px(0.))
+                        .flex_1()
+                        .truncate()
+                        .text_ellipsis_middle()
+                        .child(text.to_owned()),
+                )
         };
         // GPUI retains a pending mouse-down by element ID across renders.
         let identity = format!(
@@ -99,20 +108,31 @@ impl HeronApp {
             }
         });
         let heading = div()
+            .min_w(px(0.))
             .flex()
+            .items_center()
             .gap(px(2. * tokens::GRID))
             .child(
                 div()
+                    .text_size(px(tokens::BODY))
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
                     .min_w(px(0.))
                     .flex_1()
                     .truncate()
                     .text_ellipsis_middle()
                     .child(title),
             )
-            .child(div().flex_none().child(lines))
             .child(
                 div()
-                    .max_w(relative(0.3))
+                    .max_w(relative(0.4))
+                    .truncate()
+                    .font_features(self.numerals.features())
+                    .child(lines),
+            )
+            .child(
+                div()
+                    .text_color(rgb(tokens::MUTED))
+                    .max_w(relative(0.2))
                     .truncate()
                     .text_ellipsis_middle()
                     .child(link.id.clone()),
@@ -131,7 +151,9 @@ impl HeronApp {
             .w_full()
             .h(px(HEIGHT))
             .px(px(3. * tokens::GRID))
-            .rounded(px(tokens::CONTROL_RADIUS))
+            .bg(rgb(tokens::PANEL))
+            .border_b_1()
+            .border_color(rgba(tokens::BORDER_RGBA))
             .flex()
             .flex_col()
             .justify_center()
@@ -143,14 +165,16 @@ impl HeronApp {
                 item.bg(rgb(tokens::ACCENT_SOFT))
                     .text_color(rgb(tokens::ACCENT))
             })
-            .hover(|style| style.bg(rgb(tokens::ACCENT_SOFT)))
+            .when(!current, |item| {
+                item.hover(|style| style.bg(rgb(tokens::BG)))
+            })
             .cursor_pointer()
             .on_mouse_down(gpui::MouseButton::Left, |_, window, _| {
                 window.prevent_default()
             })
             .child(heading)
-            .child(path(&region.theory.path))
-            .child(path(&code.path));
+            .child(path("原文", &region.theory.path))
+            .child(path("源码", &code.path));
         Some(crate::app::design::controls::press_button(row, select).into_any_element())
     }
 }

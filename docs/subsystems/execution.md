@@ -1,4 +1,6 @@
-# Execution
+# Execution (archived)
+
+> This protocol and its checks retired with the runner. `heron-exec` now provides file identity, link counts and bounded reads.
 
 ## Responsibilities
 

@@ -3,10 +3,10 @@ use std::path::Path;
 use std::sync::Arc;
 
 use gpui::{
-    div, fill, point, prelude::*, px, relative, rgb, rgba, size, AnyElement, Bounds, Context,
-    CursorStyle, Element, ElementId, ElementInputHandler, Entity, GlobalElementId,
-    InspectorElementId, IntoElement, LayoutId, MouseButton, PaintQuad, ShapedLine, SharedString,
-    Style, TextRun, UTF16Selection, Window,
+    div, fill, point, prelude::*, px, relative, rgb, rgba, size, AnyElement, Bounds, Context, Div,
+    Element, ElementId, ElementInputHandler, Entity, GlobalElementId, InspectorElementId,
+    IntoElement, LayoutId, MouseButton, PaintQuad, ShapedLine, SharedString, Style, TextRun,
+    UTF16Selection, Window,
 };
 use heron_app::{
     build_project_algorithm_index, filter_modules, memory_candidates, merge_code_candidates,
@@ -15,14 +15,13 @@ use heron_app::{
     ParameterKind, Status as CodeMemoryStatus, TheoryReference, ValidationReference,
 };
 
+use super::design::{controls, tokens};
 use super::{
     code_font, next_char_boundary, normalize_path, offset_from_utf16, offset_to_utf16,
-    previous_char_boundary, HeronApp, ACCENT, ACCENT_SOFT, BG, BORDER, ERROR, FAINT, MUTED, PANEL,
-    SIDEBAR, TEXT, WARN,
+    previous_char_boundary, HeronApp,
 };
 
-const MODULE_PANE_WIDTH: f32 = 252.0;
-const FACT_CARD_WIDTH: f32 = 168.0;
+const MODULE_PANE_WIDTH: f32 = 66. * tokens::GRID;
 const SEARCH_PLACEHOLDER: &str = "搜索模块、接口、理论或测试…";
 const CANDIDATE_LIMIT: usize = 5;
 
@@ -735,20 +734,6 @@ impl HeronApp {
 
 impl HeronApp {
     pub(super) fn render_algorithms(&self, cx: &mut Context<Self>) -> AnyElement {
-        let summary = if let Some(index) = self.algorithm_ui.index.as_ref() {
-            let mut value = format!(
-                "{} 个模块 · {} 个已关联",
-                index.counts.modules, index.counts.linked
-            );
-            if self.algorithm_ui.loading {
-                value.push_str(" · 正在重新索引…");
-            }
-            value
-        } else if self.algorithm_ui.loading {
-            "正在索引…".to_string()
-        } else {
-            "未索引".to_string()
-        };
         let mut notices = Vec::new();
         if let Some(index) = self.algorithm_ui.index.as_ref() {
             for (position, notice) in index.notices.iter().enumerate() {
@@ -757,75 +742,17 @@ impl HeronApp {
                     div()
                         .debug_selector(move || selector.clone())
                         .flex_none()
-                        .px_4()
-                        .py_1()
-                        .bg(rgb(0xFFF9EC))
-                        .border_b_1()
-                        .border_color(rgb(0xF1E2BC))
-                        .text_size(px(10.5))
-                        .text_color(rgb(WARN))
+                        .w_full()
+                        .px(px(tokens::PAGE_PAD))
+                        .py(px(tokens::GRID))
+                        .bg(rgba(tokens::WARN_SOFT))
+                        .text_size(px(tokens::CAPTION))
+                        .text_color(rgb(tokens::WARN))
                         .child(notice.clone())
                         .into_any_element(),
                 );
             }
         }
-        let body =
-            if self.algorithm_ui.loading && self.algorithm_ui.index.is_none() {
-                algorithm_message("algorithm-loading", "正在索引 code/ 与理论引用…", MUTED)
-            } else if let Some(error) = self.algorithm_ui.error.clone() {
-                div()
-                    .id("algorithm-error")
-                    .debug_selector(|| "algorithm-error".to_string())
-                    .flex_1()
-                    .min_h(px(0.))
-                    .w_full()
-                    .p_4()
-                    .flex()
-                    .flex_col()
-                    .items_start()
-                    .gap_2()
-                    .child(div().text_size(px(12.)).text_color(rgb(ERROR)).child(error))
-                    .child(algorithm_action_button(
-                        "重新索引",
-                        "algorithm-retry",
-                        true,
-                        false,
-                        Self::reload_algorithms_action,
-                        cx,
-                    ))
-                    .into_any_element()
-            } else if self
-                .algorithm_ui
-                .index
-                .as_ref()
-                .is_some_and(|index| index.modules.is_empty())
-            {
-                div()
-                    .id("algorithm-empty")
-                    .debug_selector(|| "algorithm-empty".to_string())
-                    .flex_1()
-                    .min_h(px(0.))
-                    .w_full()
-                    .p_4()
-                    .flex()
-                    .flex_col()
-                    .gap_2()
-                    .child(
-                        div()
-                            .text_size(px(12.))
-                            .text_color(rgb(MUTED))
-                            .child("code/ 中还没有可索引的 Python 实现文件。"),
-                    )
-                    .child(div().text_size(px(10.5)).text_color(rgb(FAINT)).child(
-                        "算法模块来自 code/ 的 .py 文件；测试目录与包初始化文件不计入模块。",
-                    ))
-                    .into_any_element()
-            } else if self.algorithm_ui.index.is_some() {
-                self.render_algorithm_columns(cx)
-            } else {
-                algorithm_message("algorithm-waiting", "打开算法视图后建立索引。", MUTED)
-            };
-
         div()
             .id("algorithms-panel")
             .debug_selector(|| "algorithms-panel".to_string())
@@ -835,58 +762,80 @@ impl HeronApp {
             .overflow_hidden()
             .flex()
             .flex_col()
-            .bg(rgb(BG))
+            .bg(rgb(tokens::PANEL))
+            .child(self.render_algorithm_header(cx))
+            .when(!notices.is_empty(), |panel| {
+                panel.child(
+                    div()
+                        .id("algorithm-notices")
+                        .flex_none()
+                        .max_h(px(3. * tokens::ROW))
+                        .overflow_y_scroll()
+                        .children(notices),
+                )
+            })
+            .child(self.render_algorithm_body(cx))
+            .into_any_element()
+    }
+
+    /// 一条 40px 上下文条：左标题 + 摘要，右搜索 / 筛选 / 未登记 / 重新索引。
+    fn render_algorithm_header(&self, cx: &mut Context<Self>) -> AnyElement {
+        let (modules, linked) = self
+            .algorithm_ui
+            .index
+            .as_ref()
+            .map_or((0, 0), |index| (index.counts.modules, index.counts.linked));
+        let mut summary = format!("{modules} 个模块 · {linked} 个已关联");
+        if self.algorithm_ui.index.is_some() && self.algorithm_ui.loading {
+            summary.push_str(" · 正在重新索引…");
+        }
+        div()
+            .debug_selector(|| "algorithm-header".to_string())
+            .flex_none()
+            .min_h(px(tokens::BAR))
+            .py(px(tokens::GRID))
+            .px(px(tokens::PAGE_PAD))
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(tokens::SECTION_GAP))
+            .bg(rgb(tokens::PANEL))
+            .border_b_1()
+            .border_color(rgba(tokens::BORDER_RGBA))
             .child(
                 div()
-                    .debug_selector(|| "algorithm-header".to_string())
-                    .flex_none()
-                    .h(px(42.))
-                    .px_4()
+                    .min_w(px(14. * tokens::GRID))
+                    .max_w(relative(0.32))
                     .flex()
                     .flex_row()
                     .items_center()
-                    .justify_between()
-                    .gap_3()
-                    .bg(rgb(PANEL))
-                    .border_b_1()
-                    .border_color(rgb(BORDER))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .min_w(px(0.))
-                            .gap(px(1.))
-                            .child(
-                                div()
-                                    .text_size(px(13.))
-                                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                                    .text_color(rgb(TEXT))
-                                    .child("算法模块"),
-                            )
-                            .child(
-                                div()
-                                    .overflow_hidden()
-                                    .whitespace_nowrap()
-                                    .truncate()
-                                    .text_size(px(10.5))
-                                    .text_color(rgb(MUTED))
-                                    .child("从 code_roots 下的实现与函数 docstring 索引；入口只校验文件、标题和测试函数存在。"),
-                            ),
-                    )
+                    .gap(px(tokens::SECTION_GAP))
                     .child(
                         div()
                             .flex_none()
-                            .text_size(px(10.5))
-                            .text_color(rgb(MUTED))
+                            .text_size(px(tokens::TITLE))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(rgb(tokens::TEXT))
+                            .child("算法模块"),
+                    )
+                    .child(
+                        div()
+                            .min_w(px(0.))
+                            .max_w(px(40. * tokens::GRID))
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .truncate()
+                            .font_features(tokens::tnum(&gpui::FontFeatures::default()))
+                            .text_size(px(tokens::CAPTION))
+                            .text_color(rgb(tokens::MUTED))
                             .child(summary),
                     ),
             )
             .child(self.render_algorithm_toolbar(cx))
-            .children(notices)
-            .child(body)
             .into_any_element()
     }
 
+    /// 上下文条右簇：搜索 → 三个筛选 → 未登记文件开关 → 重新索引。
     fn render_algorithm_toolbar(&self, cx: &mut Context<Self>) -> AnyElement {
         let counts = self
             .algorithm_ui
@@ -894,49 +843,87 @@ impl HeronApp {
             .as_ref()
             .map(|index| index.counts)
             .unwrap_or_default();
-        div()
+        let unregistered = self
+            .algorithm_ui
+            .index
+            .as_ref()
+            .map(|index| index.unregistered_total)
+            .unwrap_or_default();
+        let mut toolbar = div()
             .debug_selector(|| "algorithm-toolbar".to_string())
-            .flex_none()
-            .h(px(42.))
-            .px_4()
+            .flex_1()
+            .min_w(px(0.))
             .flex()
             .flex_row()
             .items_center()
-            .gap_2()
-            .bg(rgb(PANEL))
-            .border_b_1()
-            .border_color(rgb(BORDER))
+            .flex_wrap()
+            .justify_end()
+            .gap(px(tokens::GRID))
             .child(self.render_algorithm_search_input(cx))
-            .child(div().flex_1().min_w(px(0.)))
             .child(
                 div()
                     .flex_none()
                     .flex()
                     .flex_row()
                     .items_center()
-                    .gap_1()
+                    .gap(px(tokens::GRID))
                     .child(algorithm_filter_button(
-                        format!("全部 {}", counts.modules),
+                        "全部",
+                        counts.modules,
                         "algorithm-filter-all",
                         AlgorithmStatusFilter::All,
                         self.algorithm_ui.filter == AlgorithmStatusFilter::All,
                         cx,
                     ))
                     .child(algorithm_filter_button(
-                        format!("已关联 {}", counts.linked),
+                        "已关联",
+                        counts.linked,
                         "algorithm-filter-linked",
                         AlgorithmStatusFilter::Linked,
                         self.algorithm_ui.filter == AlgorithmStatusFilter::Linked,
                         cx,
                     ))
                     .child(algorithm_filter_button(
-                        format!("待补充 {}", counts.attention()),
+                        "待补充",
+                        counts.attention(),
                         "algorithm-filter-attention",
                         AlgorithmStatusFilter::Attention,
                         self.algorithm_ui.filter == AlgorithmStatusFilter::Attention,
                         cx,
                     )),
-            )
+            );
+        if unregistered > 0 {
+            let open = self.algorithm_ui.unregistered_open;
+            toolbar = toolbar.child(
+                div()
+                    .id("algorithm-unregistered-toggle")
+                    .debug_selector(|| "algorithm-unregistered-toggle".to_string())
+                    .role(gpui::Role::Button)
+                    .flex_none()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(tokens::GRID))
+                    .h(px(controls::INPUT_HEIGHT))
+                    .px(px(2. * tokens::GRID))
+                    .rounded(px(tokens::CONTROL_RADIUS))
+                    .cursor_pointer()
+                    .hover(|style| style.bg(rgba(tokens::HOVER_RGBA)))
+                    .text_size(px(tokens::CAPTION))
+                    .text_color(rgb(tokens::MUTED))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.toggle_algorithm_unregistered(cx);
+                    }))
+                    .child(
+                        div()
+                            .font_features(tokens::tnum(&gpui::FontFeatures::default()))
+                            .child(format!("{unregistered} 未登记")),
+                    )
+                    .child(if open { "▾" } else { "▸" }),
+            );
+        }
+        toolbar
             .child(algorithm_action_button(
                 if self.algorithm_ui.loading {
                     "索引中…"
@@ -945,7 +932,7 @@ impl HeronApp {
                 },
                 "algorithm-reload",
                 !self.algorithm_ui.loading,
-                false,
+                self.algorithm_ui.index.is_none() && self.algorithm_ui.error.is_none(),
                 Self::reload_algorithms_action,
                 cx,
             ))
@@ -955,23 +942,10 @@ impl HeronApp {
     fn render_algorithm_search_input(&self, cx: &mut Context<Self>) -> AnyElement {
         let active = self.algorithm_ui.search_active;
         let value = self.algorithm_ui.query.clone();
-        let mut input = div()
-            .id("algorithm-search-input")
-            .debug_selector(|| "algorithm-search-input".to_string())
+        let mut input = controls::input("algorithm-search-input", active)
             .flex_1()
-            .min_w(px(160.))
-            .max_w(px(340.))
-            .h(px(26.))
-            .px_2()
-            .flex()
-            .items_center()
-            .rounded_md()
-            .border_1()
-            .border_color(rgb(if active { ACCENT } else { BORDER }))
-            .bg(rgb(if active { 0xFAFBFD } else { PANEL }))
-            .text_size(px(11.))
-            .text_color(rgb(TEXT))
-            .cursor(CursorStyle::IBeam)
+            .min_w(px(28. * tokens::GRID))
+            .max_w(px(60. * tokens::GRID))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, _, window, cx| {
@@ -985,28 +959,81 @@ impl HeronApp {
                 .on_key_down(cx.listener(Self::on_algorithm_search_key_down))
                 .child(AlgorithmSearchInputElement { app: cx.entity() });
         } else if value.is_empty() {
-            input = input.child(
-                div()
-                    .overflow_hidden()
-                    .whitespace_nowrap()
-                    .truncate()
-                    .text_size(px(10.5))
-                    .text_color(rgb(FAINT))
-                    .child(SEARCH_PLACEHOLDER),
-            );
+            input = input.child(controls::placeholder(SEARCH_PLACEHOLDER));
         } else {
-            input = input.child(
-                div()
-                    .min_w(px(0.))
-                    .overflow_hidden()
-                    .whitespace_nowrap()
-                    .truncate()
-                    .text_size(px(11.))
-                    .text_color(rgb(TEXT))
-                    .child(single_line_display(&value)),
-            );
+            input = input.child(controls::value(single_line_display(&value)));
         }
         input.into_any_element()
+    }
+
+    fn render_algorithm_body(&self, cx: &mut Context<Self>) -> AnyElement {
+        if self.algorithm_ui.loading && self.algorithm_ui.index.is_none() {
+            return controls::loading_rows("algorithm-loading", "正在索引 code/ 与理论引用…");
+        }
+        if let Some(error) = self.algorithm_ui.error.clone() {
+            return div()
+                .id("algorithm-error")
+                .debug_selector(|| "algorithm-error".to_string())
+                .overflow_y_scroll()
+                .flex_1()
+                .min_h(px(0.))
+                .w_full()
+                .p(px(tokens::PAGE_PAD))
+                .flex()
+                .flex_col()
+                .items_start()
+                .gap(px(tokens::SECTION_GAP))
+                .child(
+                    div()
+                        .w_full()
+                        .p(px(tokens::PAGE_PAD))
+                        .bg(rgb(tokens::DANGER).opacity(0.08))
+                        .text_size(px(tokens::BODY))
+                        .line_height(px(5. * tokens::GRID))
+                        .text_color(rgb(tokens::DANGER))
+                        .child(error),
+                )
+                .child(algorithm_action_button(
+                    "重新索引",
+                    "algorithm-retry",
+                    true,
+                    true,
+                    Self::reload_algorithms_action,
+                    cx,
+                ))
+                .into_any_element();
+        }
+        if self.algorithm_ui.index.as_ref().is_some_and(|index| {
+            index.modules.is_empty()
+                && !(index.unregistered_total > 0 && self.algorithm_ui.unregistered_open)
+        }) {
+            return controls::empty_state_action(
+                "algorithm-empty",
+                "还没有可索引的 Python 模块",
+                Some("算法模块来自 code/ 下的 .py 实现文件；测试目录与包初始化文件不计入。"),
+                Some(algorithm_action_button(
+                    "重新索引",
+                    "algorithm-retry",
+                    !self.algorithm_ui.loading,
+                    true,
+                    Self::reload_algorithms_action,
+                    cx,
+                )),
+            );
+        }
+        if self.algorithm_ui.index.is_some() {
+            return self.render_algorithm_columns(cx);
+        }
+        div()
+            .debug_selector(|| "algorithm-waiting".to_string())
+            .flex_1()
+            .min_h(px(0.))
+            .w_full()
+            .p(px(tokens::PAGE_PAD))
+            .text_size(px(tokens::BODY))
+            .text_color(rgb(tokens::MUTED))
+            .child("打开算法视图后建立索引。")
+            .into_any_element()
     }
 
     fn render_algorithm_columns(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -1036,116 +1063,87 @@ impl HeronApp {
             let selected = self.algorithm_ui.selected_id.as_deref() == Some(module.id.as_str());
             let id = module.id.clone();
             let selector = format!("algorithm-module-{position}");
-            let summary = if module.summary.trim().is_empty() {
-                "无模块说明".to_string()
+            let linked = module.resolved_theory() + module.resolved_validation();
+            let mut row = div()
+                .id(("algorithm-module", position))
+                .debug_selector(move || selector.clone())
+                .w_full()
+                .flex_none()
+                .h(px(tokens::ROW))
+                .px(px(2. * tokens::GRID))
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(tokens::GRID))
+                .border_l_2()
+                .border_color(rgb(if selected {
+                    tokens::ACCENT
+                } else {
+                    tokens::SIDEBAR
+                }))
+                .cursor_pointer()
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.select_algorithm_module(&id, cx);
+                }))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w(px(0.))
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(2. * tokens::GRID))
+                        .child(
+                            div()
+                                .min_w(px(0.))
+                                .overflow_hidden()
+                                .whitespace_nowrap()
+                                .truncate()
+                                .font_family(code_font())
+                                .text_size(px(tokens::BODY))
+                                .font_weight(if selected {
+                                    gpui::FontWeight::MEDIUM
+                                } else {
+                                    gpui::FontWeight::NORMAL
+                                })
+                                .text_color(rgb(tokens::TEXT))
+                                .child(module.name.clone()),
+                        )
+                        .child(algorithm_status_chip(module.status)),
+                )
+                .child(
+                    div()
+                        .flex_none()
+                        .w(px(6. * tokens::GRID))
+                        .flex()
+                        .justify_end()
+                        .font_features(tokens::tnum(&gpui::FontFeatures::default()))
+                        .text_size(px(tokens::CAPTION))
+                        .text_color(rgb(tokens::MUTED))
+                        .child(linked.to_string()),
+                );
+            if selected {
+                row = row.bg(rgb(tokens::ACCENT_SOFT));
             } else {
-                module.summary.clone()
-            };
-            let meta = format!(
-                "接口 {} · 理论 {}/{} · 验证 {}/{}",
-                module.interfaces.len(),
-                module.resolved_theory(),
-                module.theory.len(),
-                module.resolved_validation(),
-                module.validation.len()
-            );
-            rows.push(
-                div()
-                    .id(("algorithm-module", position))
-                    .debug_selector(move || selector.clone())
-                    .w_full()
-                    .overflow_hidden()
-                    .flex()
-                    .flex_col()
-                    .gap(px(3.))
-                    .px_2()
-                    .py_2()
-                    .rounded_md()
-                    .border_1()
-                    .border_color(if selected {
-                        rgb(ACCENT)
-                    } else {
-                        rgba(0x00000000)
-                    })
-                    .bg(if selected {
-                        rgb(ACCENT_SOFT)
-                    } else {
-                        rgba(0x00000000)
-                    })
-                    .cursor_pointer()
-                    .hover(|style| style.bg(rgb(if selected { ACCENT_SOFT } else { 0xEDF1F6 })))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        cx.stop_propagation();
-                        this.select_algorithm_module(&id, cx);
-                    }))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_row()
-                            .items_center()
-                            .justify_between()
-                            .gap_2()
-                            .child(
-                                div()
-                                    .min_w(px(0.))
-                                    .overflow_hidden()
-                                    .whitespace_nowrap()
-                                    .truncate()
-                                    .font_family(code_font())
-                                    .text_size(px(11.5))
-                                    .text_color(rgb(TEXT))
-                                    .child(module.name.clone()),
-                            )
-                            .child(algorithm_status_chip(module.status)),
-                    )
-                    .child(
-                        div()
-                            .overflow_hidden()
-                            .whitespace_nowrap()
-                            .truncate()
-                            .font_family(code_font())
-                            .text_size(px(10.))
-                            .text_color(rgb(MUTED))
-                            .child(module.path.clone()),
-                    )
-                    .child(
-                        div()
-                            .max_h(px(34.))
-                            .overflow_hidden()
-                            .whitespace_normal()
-                            .line_height(px(17.))
-                            .text_size(px(10.5))
-                            .text_color(rgb(0x4B5563))
-                            .child(summary),
-                    )
-                    .child(
-                        div()
-                            .font_family(code_font())
-                            .text_size(px(9.5))
-                            .text_color(rgb(FAINT))
-                            .child(meta),
-                    )
-                    .into_any_element(),
-            );
+                row = row.hover(|style| style.bg(rgba(tokens::HOVER_RGBA)));
+            }
+            rows.push(row.into_any_element());
         }
-        if visible.is_empty() {
-            rows.push(
-                div()
-                    .debug_selector(|| "algorithm-filter-empty".to_string())
-                    .p_2()
-                    .text_size(px(11.))
-                    .text_color(rgb(MUTED))
-                    .child(
-                        if self.algorithm_ui.query.trim().is_empty()
-                            && self.algorithm_ui.filter == AlgorithmStatusFilter::All
-                        {
-                            "code/ 下还没有模块。"
-                        } else {
-                            "没有匹配的算法模块。"
-                        },
-                    )
-                    .into_any_element(),
-            );
+        if visible.is_empty() && !index.modules.is_empty() {
+            rows.push(controls::empty_state_action(
+                "algorithm-filter-empty",
+                "没有匹配的算法模块",
+                None,
+                Some(algorithm_action_button(
+                    "重置筛选",
+                    "algorithm-reset-filters",
+                    true,
+                    false,
+                    Self::clear_algorithm_filters,
+                    cx,
+                )),
+            ));
         }
 
         let mut content = div()
@@ -1155,145 +1153,159 @@ impl HeronApp {
             .min_h(px(0.))
             .w_full()
             .overflow_y_scroll()
-            .p_2()
             .flex()
             .flex_col()
-            .gap_1()
             .children(rows);
         if index.truncated_files > 0 {
             content = content.child(
                 div()
                     .debug_selector(|| "algorithm-truncated-note".to_string())
-                    .px_2()
-                    .py_1()
-                    .text_size(px(10.))
-                    .text_color(rgb(FAINT))
+                    .px(px(2. * tokens::GRID))
+                    .py(px(tokens::GRID))
+                    .text_size(px(tokens::CAPTION))
+                    .text_color(rgb(tokens::MUTED))
                     .child(format!(
                         "已索引前 {} 个实现文件，另有 {} 个超出上限未读取。",
                         index.counts.modules, index.truncated_files
                     )),
             );
         }
-        if index.unregistered_total > 0 {
+        if index.unregistered_total > 0 && self.algorithm_ui.unregistered_open {
             let mut unregistered = div()
-                .flex()
-                .flex_col()
-                .gap_1()
-                .mt_2()
-                .pt_2()
+                .w_full()
+                .flex_none()
+                .mt(px(tokens::GRID))
+                .pt(px(tokens::GRID))
                 .border_t_1()
-                .border_color(rgb(BORDER))
-                .child(
+                .border_color(rgba(tokens::BORDER_RGBA))
+                .flex()
+                .flex_col();
+            for (position, file) in index.unregistered.iter().enumerate() {
+                let path = file.path.clone();
+                let selector = format!("algorithm-unregistered-{position}");
+                unregistered = unregistered.child(
                     div()
-                        .id("algorithm-unregistered-toggle")
-                        .debug_selector(|| "algorithm-unregistered-toggle".to_string())
-                        .px_2()
-                        .py_1()
-                        .rounded_md()
+                        .id(("algorithm-unregistered", position))
+                        .debug_selector(move || selector.clone())
+                        .w_full()
+                        .flex_none()
+                        .h(px(tokens::ROW))
+                        .px(px(2. * tokens::GRID))
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(tokens::GRID))
+                        .rounded(px(tokens::CONTROL_RADIUS))
                         .cursor_pointer()
-                        .hover(|style| style.bg(rgb(0xEDF1F6)))
-                        .text_size(px(10.5))
-                        .text_color(rgb(MUTED))
-                        .on_click(cx.listener(|this, _, _, cx| {
+                        .hover(|style| style.bg(rgba(tokens::HOVER_RGBA)))
+                        .on_click(cx.listener(move |this, _, _, cx| {
                             cx.stop_propagation();
-                            this.toggle_algorithm_unregistered(cx);
+                            this.open_algorithm_source(&path, None, cx);
                         }))
-                        .child(format!(
-                            "{} 未登记文件 {}",
-                            if self.algorithm_ui.unregistered_open {
-                                "▾"
-                            } else {
-                                "▸"
-                            },
-                            index.unregistered_total
-                        )),
+                        .child(
+                            div()
+                                .min_w(px(0.))
+                                .overflow_hidden()
+                                .whitespace_nowrap()
+                                .truncate()
+                                .font_family(code_font())
+                                .text_size(px(tokens::CAPTION))
+                                .text_color(rgb(tokens::ACCENT))
+                                .child(file.path.clone()),
+                        )
+                        .child(
+                            div()
+                                .flex_none()
+                                .text_size(px(tokens::CAPTION))
+                                .text_color(rgb(tokens::MUTED))
+                                .max_w(relative(0.5))
+                                .truncate()
+                                .child(file.reason.clone()),
+                        ),
                 );
-            if self.algorithm_ui.unregistered_open {
-                for (position, file) in index.unregistered.iter().enumerate() {
-                    let path = file.path.clone();
-                    let selector = format!("algorithm-unregistered-{position}");
-                    unregistered = unregistered.child(
-                        div()
-                            .id(("algorithm-unregistered", position))
-                            .debug_selector(move || selector.clone())
-                            .w_full()
-                            .px_2()
-                            .py_1()
-                            .rounded_md()
-                            .cursor_pointer()
-                            .hover(|style| style.bg(rgb(0xEDF1F6)))
-                            .flex()
-                            .flex_col()
-                            .gap(px(1.))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                cx.stop_propagation();
-                                this.open_algorithm_source(&path, None, cx);
-                            }))
-                            .child(
-                                div()
-                                    .overflow_hidden()
-                                    .whitespace_nowrap()
-                                    .truncate()
-                                    .font_family(code_font())
-                                    .text_size(px(10.))
-                                    .text_color(rgb(ACCENT))
-                                    .child(file.path.clone()),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(9.5))
-                                    .text_color(rgb(FAINT))
-                                    .child(file.reason.clone()),
-                            ),
-                    );
-                }
-                if index.unregistered_total > index.unregistered.len() {
-                    unregistered = unregistered.child(
-                        div()
-                            .px_2()
-                            .text_size(px(10.))
-                            .text_color(rgb(FAINT))
-                            .child(format!("仅显示前 {} 个。", index.unregistered.len())),
-                    );
-                }
+            }
+            if index.unregistered_total > index.unregistered.len() {
+                unregistered = unregistered.child(
+                    div()
+                        .px(px(2. * tokens::GRID))
+                        .text_size(px(tokens::CAPTION))
+                        .text_color(rgb(tokens::MUTED))
+                        .child(format!("仅显示前 {} 个。", index.unregistered.len())),
+                );
             }
             content = content.child(unregistered);
         }
 
         div()
             .w(px(MODULE_PANE_WIDTH))
+            .max_w(relative(0.4))
             .flex_none()
             .h_full()
             .min_h(px(0.))
             .flex()
             .flex_col()
-            .bg(rgb(SIDEBAR))
+            .bg(rgb(tokens::SIDEBAR))
             .border_r_1()
-            .border_color(rgb(BORDER))
+            .border_color(rgba(tokens::BORDER_RGBA))
+            .child(
+                div()
+                    .flex_none()
+                    .w_full()
+                    .h(px(tokens::BAR))
+                    .px(px(2. * tokens::GRID))
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(tokens::GRID))
+                    .border_b_1()
+                    .border_color(rgba(tokens::BORDER_RGBA))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(0.))
+                            .text_size(px(tokens::CAPTION))
+                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .text_color(rgb(tokens::MUTED))
+                            .child("名称"),
+                    )
+                    .child(
+                        div()
+                            .flex_none()
+                            .w(px(6. * tokens::GRID))
+                            .flex()
+                            .justify_end()
+                            .text_size(px(tokens::CAPTION))
+                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .text_color(rgb(tokens::MUTED))
+                            .child("关联"),
+                    ),
+            )
             .child(content)
             .into_any_element()
     }
 
     fn render_algorithm_detail(&self, cx: &mut Context<Self>) -> AnyElement {
         let selected = self.selected_algorithm_module();
-        let mut children = Vec::new();
+        let mut children: Vec<AnyElement> = Vec::new();
         if let Some(module) = selected {
             children.push(
                 div()
                     .flex()
                     .flex_col()
-                    .gap_1()
+                    .gap(px(tokens::GRID))
                     .child(
                         div()
                             .flex()
                             .flex_row()
                             .items_center()
-                            .gap_2()
+                            .gap(px(2. * tokens::GRID))
                             .child(
                                 div()
-                                    .text_size(px(15.))
+                                    .min_w(px(0.))
+                                    .text_size(px(tokens::TITLE))
                                     .font_weight(gpui::FontWeight::SEMIBOLD)
-                                    .text_color(rgb(TEXT))
+                                    .text_color(rgb(tokens::TEXT))
+                                    .truncate()
                                     .child(module.name.clone()),
                             )
                             .child(algorithm_status_chip(module.status)),
@@ -1303,7 +1315,9 @@ impl HeronApp {
                             .flex()
                             .flex_row()
                             .items_center()
-                            .gap_2()
+                            .gap(px(tokens::GRID))
+                            .text_size(px(tokens::CAPTION))
+                            .text_color(rgb(tokens::MUTED))
                             .child({
                                 let path = module.path.clone();
                                 div()
@@ -1313,273 +1327,206 @@ impl HeronApp {
                                     .overflow_hidden()
                                     .whitespace_nowrap()
                                     .truncate()
-                                    .rounded_md()
                                     .cursor_pointer()
                                     .font_family(code_font())
-                                    .text_size(px(10.5))
-                                    .text_color(rgb(ACCENT))
+                                    .text_color(rgb(tokens::ACCENT))
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         cx.stop_propagation();
                                         this.open_algorithm_source(&path, None, cx);
                                     }))
                                     .child(module.path.clone())
                             })
-                            .children(module.size.map(|size| {
-                                div()
-                                    .flex_none()
-                                    .font_family(code_font())
-                                    .text_size(px(10.))
-                                    .text_color(rgb(MUTED))
-                                    .child(format!("· {}", format_bytes(size)))
-                                    .into_any_element()
-                            }))
                             .child(
                                 div()
                                     .flex_none()
-                                    .font_family(code_font())
-                                    .text_size(px(10.))
-                                    .text_color(rgb(MUTED))
+                                    .font_features(tokens::tnum(&gpui::FontFeatures::default()))
                                     .child(format!("· {} 行", module.line_count)),
-                            ),
+                            )
+                            .children(module.size.map(|size| {
+                                div()
+                                    .flex_none()
+                                    .font_features(tokens::tnum(&gpui::FontFeatures::default()))
+                                    .child(format!("· {}", format_bytes(size)))
+                                    .into_any_element()
+                            })),
                     )
                     .child(
                         div()
                             .whitespace_normal()
-                            .line_height(px(20.))
-                            .text_size(px(11.5))
-                            .text_color(rgb(0x4B5563))
+                            .line_height(px(5. * tokens::GRID))
+                            .text_size(px(tokens::BODY))
+                            .text_color(rgb(if module.summary.trim().is_empty() {
+                                tokens::MUTED
+                            } else {
+                                tokens::TEXT
+                            }))
                             .child(if module.summary.trim().is_empty() {
                                 "该文件没有模块说明。".to_string()
                             } else {
                                 module.summary.clone()
                             }),
                     )
+                    .child(algorithm_fact_line(&module))
                     .into_any_element(),
             );
             if let Some(error) = module.error.clone() {
                 children.push(
                     div()
                         .debug_selector(|| "algorithm-module-error".to_string())
-                        .p_2()
-                        .rounded_md()
-                        .border_1()
-                        .border_color(rgb(0xF0D0D0))
-                        .bg(rgb(0xFFF7F7))
-                        .text_size(px(10.5))
-                        .text_color(rgb(ERROR))
+                        .w_full()
+                        .p(px(2. * tokens::GRID))
+                        .rounded(px(tokens::CONTROL_RADIUS))
+                        .bg(rgb(tokens::DANGER).opacity(0.08))
+                        .text_size(px(tokens::BODY))
+                        .line_height(px(5. * tokens::GRID))
+                        .text_color(rgb(tokens::DANGER))
                         .child(error)
                         .into_any_element(),
                 );
             }
-            children.push(
-                div()
-                    .flex()
-                    .flex_row()
-                    .flex_wrap()
-                    .gap_2()
-                    .child(algorithm_fact(
-                        "领域",
-                        "未标注 · project.yaml 0.1 不包含领域字段",
-                    ))
-                    .child(algorithm_fact(
-                        "理论主题",
-                        module
-                            .theory_title
-                            .clone()
-                            .unwrap_or_else(|| "未解析到理论文档标题".to_string()),
-                    ))
-                    .child(algorithm_fact(
-                        "接口",
-                        format!(
-                            "{} 个公开 · {} 个内部",
-                            module.public_interface_count(),
-                            module.private_interface_count()
-                        ),
-                    ))
-                    .child(algorithm_fact(
-                        "理论参考",
-                        format!(
-                            "{}/{} 可解析",
-                            module.resolved_theory(),
-                            module.theory.len()
-                        ),
-                    ))
-                    .child(algorithm_fact(
-                        "验证入口",
-                        format!(
-                            "{}/{} 可解析",
-                            module.resolved_validation(),
-                            module.validation.len()
-                        ),
-                    ))
-                    .into_any_element(),
-            );
-            children.push(self.render_algorithm_candidates(&module, cx));
+            children.extend(self.render_algorithm_candidates(&module, cx));
             if !module.missing.is_empty() {
                 let mut gaps = div()
                     .debug_selector(|| "algorithm-gaps".to_string())
-                    .p_3()
-                    .rounded_md()
-                    .border_1()
-                    .border_color(rgb(BORDER))
-                    .bg(rgb(SIDEBAR))
+                    .w_full()
+                    .p(px(2. * tokens::GRID))
+                    .rounded(px(tokens::CONTROL_RADIUS))
+                    .bg(rgba(tokens::WARN_SOFT))
                     .flex()
                     .flex_col()
-                    .gap_1()
+                    .gap(px(tokens::GRID))
                     .child(
                         div()
-                            .text_size(px(11.))
+                            .text_size(px(tokens::CAPTION))
                             .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .text_color(rgb(TEXT))
+                            .text_color(rgb(tokens::WARN))
                             .child("待补充"),
                     );
                 for gap in &module.missing {
                     gaps = gaps.child(
                         div()
-                            .text_size(px(10.5))
-                            .text_color(rgb(MUTED))
+                            .text_size(px(tokens::CAPTION))
+                            .line_height(px(5. * tokens::GRID))
+                            .text_color(rgb(tokens::MUTED))
                             .child(format!("· {gap}")),
                     );
                 }
                 gaps = gaps
                     .child(
                         div()
-                            .pt_1()
-                            .text_size(px(10.))
-                            .text_color(rgb(FAINT))
+                            .pt(px(tokens::GRID))
+                            .text_size(px(tokens::CAPTION))
+                            .text_color(rgb(tokens::MUTED))
                             .child("依据现有 docstring 约定填写以下引用后重新索引："),
                     )
                     .child(
                         div()
                             .font_family(code_font())
-                            .text_size(px(10.))
-                            .text_color(rgb(MUTED))
+                            .text_size(px(tokens::CODE))
+                            .line_height(px(tokens::CODE_LINE))
+                            .text_color(rgb(tokens::MUTED))
                             .child("Theory: theory/…"),
                     )
                     .child(
                         div()
                             .font_family(code_font())
-                            .text_size(px(10.))
-                            .text_color(rgb(MUTED))
+                            .text_size(px(tokens::CODE))
+                            .line_height(px(tokens::CODE_LINE))
+                            .text_color(rgb(tokens::MUTED))
                             .child("Validation: code/tests/…::test_name"),
                     );
                 children.push(gaps.into_any_element());
             }
 
-            let mut interfaces = vec![algorithm_section_heading("接口", module.interfaces.len())];
-            if module.showing_private_only() {
-                interfaces.push(
-                    div()
-                        .text_size(px(10.))
-                        .text_color(rgb(FAINT))
-                        .child("该文件没有公开接口，以下为内部函数。")
-                        .into_any_element(),
-                );
-            }
             let displayed = module.displayed_interfaces();
             if displayed.is_empty() {
-                interfaces.push(
-                    div()
-                        .debug_selector(|| "algorithm-interfaces-empty".to_string())
-                        .text_size(px(10.5))
-                        .text_color(rgb(MUTED))
-                        .child("未发现顶层函数或类方法。")
-                        .into_any_element(),
-                );
+                if module.error.is_none() {
+                    children.push(
+                        div()
+                            .debug_selector(|| "algorithm-interfaces-empty".to_string())
+                            .child(controls::hint("未发现顶层函数或类方法。"))
+                            .into_any_element(),
+                    );
+                }
             } else {
+                let mut interfaces = div().flex().flex_col().gap(px(tokens::GRID));
+                if module.showing_private_only() {
+                    interfaces =
+                        interfaces.child(controls::hint("该文件没有公开接口，以下为内部函数。"));
+                }
                 for (position, interface) in displayed.iter().enumerate() {
-                    interfaces.push(self.render_algorithm_interface(
+                    interfaces = interfaces.child(self.render_algorithm_interface(
                         &module.path,
                         interface,
                         position,
                         cx,
                     ));
                 }
+                children.extend(controls::section(
+                    "algorithm-section-interfaces",
+                    "接口",
+                    Some(controls::section_count(displayed.len())),
+                    Some(interfaces.into_any_element()),
+                ));
             }
-            children.push(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_2()
-                    .children(interfaces)
-                    .into_any_element(),
-            );
 
-            if !module.theory.is_empty() {
-                let mut references =
-                    vec![algorithm_section_heading("理论参考", module.theory.len())];
-                for (position, reference) in module.theory.iter().enumerate() {
-                    references
-                        .push(self.render_algorithm_theory_reference(reference, position, cx));
-                }
-                children.push(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap_1()
-                        .children(references)
-                        .into_any_element(),
-                );
+            let mut theory = div().flex().flex_col().gap(px(tokens::GRID));
+            for (position, reference) in module.theory.iter().enumerate() {
+                theory =
+                    theory.child(self.render_algorithm_theory_reference(reference, position, cx));
             }
-            if !module.validation.is_empty() {
-                let mut references = vec![algorithm_section_heading(
-                    "验证入口",
-                    module.validation.len(),
-                )];
-                for (position, reference) in module.validation.iter().enumerate() {
-                    references
-                        .push(self.render_algorithm_validation_reference(reference, position, cx));
+            let theory_meta = {
+                let mut meta = div()
+                    .min_w(px(0.))
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(tokens::SECTION_GAP));
+                if let Some(title) = module.theory_title.clone() {
+                    meta = meta.child(controls::section_note(title));
                 }
-                children.push(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap_1()
-                        .children(references)
-                        .into_any_element(),
-                );
+                meta.child(controls::section_count(module.theory.len()))
+                    .into_any_element()
+            };
+            children.extend(controls::section(
+                "algorithm-section-theory",
+                "理论引用",
+                Some(theory_meta),
+                (!module.theory.is_empty()).then(|| theory.into_any_element()),
+            ));
+
+            let mut validation = div().flex().flex_col().gap(px(tokens::GRID));
+            for (position, reference) in module.validation.iter().enumerate() {
+                validation = validation
+                    .child(self.render_algorithm_validation_reference(reference, position, cx));
             }
+            children.extend(controls::section(
+                "algorithm-section-validation",
+                "验证",
+                Some(controls::section_count(module.validation.len())),
+                (!module.validation.is_empty()).then(|| validation.into_any_element()),
+            ));
+
             children.push(
                 div()
                     .debug_selector(|| "algorithm-evidence-note".to_string())
-                    .mt_1()
-                    .pt_2()
+                    .w_full()
+                    .pt(px(tokens::SECTION_GAP))
                     .border_t_1()
-                    .border_color(rgb(BORDER))
-                    .text_size(px(10.))
-                    .line_height(px(17.))
-                    .text_color(rgb(FAINT))
+                    .border_color(rgba(tokens::BORDER_RGBA))
+                    .text_size(px(tokens::CAPTION))
+                    .line_height(px(5. * tokens::GRID))
+                    .text_color(rgb(tokens::MUTED))
                     .child("证据边界：这里只校验理论文件、标题和测试函数是否存在；Heron 未运行测试，也不判断实现是否符合理论。")
                     .into_any_element(),
             );
         } else {
-            let filter_active = !self.algorithm_ui.query.trim().is_empty()
-                || self.algorithm_ui.filter != AlgorithmStatusFilter::All;
-            let mut placeholder = div()
-                .debug_selector(|| "algorithm-detail-placeholder".to_string())
-                .p_4()
-                .flex()
-                .flex_col()
-                .items_start()
-                .gap_2()
-                .text_size(px(11.5))
-                .text_color(rgb(MUTED))
-                .child(if filter_active {
-                    "没有匹配的算法模块。"
-                } else {
-                    "当前筛选结果中没有选中模块，从结果中选择一个模块。"
-                });
-            if filter_active {
-                placeholder = placeholder.child(algorithm_action_button(
-                    "清除搜索 / 重置筛选",
-                    "algorithm-reset-filters",
-                    true,
-                    false,
-                    |this, cx| this.clear_algorithm_filters(cx),
-                    cx,
-                ));
-            }
-            children.push(placeholder.into_any_element());
+            children.push(controls::empty_state_action(
+                "algorithm-detail-placeholder",
+                "还没有选择模块",
+                Some("从左侧选择模块，或调整搜索和筛选条件。"),
+                None,
+            ));
         }
 
         div()
@@ -1590,192 +1537,127 @@ impl HeronApp {
             .h_full()
             .min_h(px(0.))
             .overflow_y_scroll()
-            .p_4()
+            .p(px(tokens::PAGE_PAD))
             .flex()
             .flex_col()
-            .gap_3()
-            .bg(rgb(PANEL))
+            .gap(px(tokens::SECTION_GAP))
+            .bg(rgb(tokens::PANEL))
             .children(children)
             .into_any_element()
     }
-}
 
-impl HeronApp {
     fn render_algorithm_candidates(
         &self,
         module: &AlgorithmModule,
         cx: &mut Context<Self>,
-    ) -> AnyElement {
+    ) -> Option<AnyElement> {
         let lookup = &self.algorithm_ui.candidates;
         let selected = lookup.module_id.as_deref() == Some(module.id.as_str());
         let loading = selected && lookup.loading;
         let completed = selected && lookup.completed;
-        let count = if completed {
-            lookup.candidates.len().to_string()
-        } else {
-            String::new()
-        };
         let action_label = if selected {
             "重新查找"
         } else {
             "查找相关代码"
         };
-        let mut section = div()
-            .debug_selector(|| "algorithm-candidates".to_string())
-            .mt_2()
-            .pt_2()
-            .border_t_1()
-            .border_color(rgb(BORDER))
+        let mut meta = div()
             .flex()
-            .flex_col()
-            .gap_2()
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .justify_between()
-                    .gap_2()
-                    .child(
-                        div()
-                            .flex()
-                            .flex_row()
-                            .items_baseline()
-                            .gap_2()
-                            .child(
-                                div()
-                                    .text_size(px(11.))
-                                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                                    .text_color(rgb(TEXT))
-                                    .child("相关代码位置"),
-                            )
-                            .child(
-                                div()
-                                    .font_family(code_font())
-                                    .text_size(px(10.))
-                                    .text_color(rgb(FAINT))
-                                    .child(count),
-                            ),
-                    )
-                    .child(algorithm_action_button(
-                        action_label,
-                        "algorithm-candidates-find",
-                        true,
-                        false,
-                        |this, cx| this.lookup_algorithm_candidates(cx),
-                        cx,
-                    )),
-            );
+            .flex_row()
+            .items_center()
+            .gap(px(tokens::SECTION_GAP));
+        if completed {
+            meta = meta.child(controls::section_count(lookup.candidates.len()));
+        }
+        meta = meta.child(algorithm_action_button(
+            action_label,
+            "algorithm-candidates-find",
+            !loading,
+            false,
+            Self::lookup_algorithm_candidates,
+            cx,
+        ));
 
+        let mut body = div().flex().flex_col().gap(px(2. * tokens::GRID));
         if !selected {
-            return section
-                .child(
-                    div()
-                        .text_size(px(10.))
-                        .line_height(px(17.))
-                        .text_color(rgb(FAINT))
-                        .child("按当前模块摘要与接口查找相关实现；优先使用 codebase-memory-mcp，缺失或未命中时由本地 Python 索引补齐。"),
-                )
-                .into_any_element();
-        }
-        if loading {
-            return section
-                .child(
-                    div()
-                        .debug_selector(|| "algorithm-candidates-loading".to_string())
-                        .text_size(px(10.5))
-                        .text_color(rgb(MUTED))
-                        .child("正在用 codebase-memory-mcp 查找相关代码位置…"),
-                )
-                .into_any_element();
-        }
-
-        if let Some(error) = lookup.provider_error.as_ref() {
-            let detail = if lookup.candidates.is_empty() {
-                format!(
-                    "codebase-memory-mcp 暂不可用：{error}。本地 Python 索引也没有找到匹配接口。"
-                )
-            } else {
-                format!("codebase-memory-mcp 暂不可用：{error}。以下仅来自本地 Python 候选。")
-            };
-            section = section.child(
+            body = body.child(controls::hint("按当前模块摘要与接口查找相关实现。"));
+        } else if loading {
+            body = body.child(
                 div()
-                    .debug_selector(|| "algorithm-candidates-error".to_string())
-                    .p_2()
-                    .rounded_md()
-                    .border_1()
-                    .border_color(rgb(0xF1E2BC))
-                    .bg(rgb(0xFFF9EC))
-                    .text_size(px(10.))
-                    .line_height(px(17.))
-                    .text_color(rgb(WARN))
-                    .child(detail),
+                    .debug_selector(|| "algorithm-candidates-loading".to_string())
+                    .text_size(px(tokens::CAPTION))
+                    .text_color(rgb(tokens::MUTED))
+                    .child("正在用 codebase-memory-mcp 查找相关代码位置…"),
             );
-        } else if lookup.memory_hits == 0 && lookup.local_hits > 0 {
-            section = section.child(
-                div()
-                    .debug_selector(|| "algorithm-candidates-source-note".to_string())
-                    .text_size(px(10.))
-                    .text_color(rgb(MUTED))
-                    .child("codebase-memory-mcp 没有返回命中，当前显示本地 Python 候选。"),
-            );
-        }
-
-        if lookup.candidates.is_empty() {
-            return section
-                .child(
+        } else {
+            if let Some(error) = lookup.provider_error.as_ref() {
+                let detail = if lookup.candidates.is_empty() {
+                    format!("codebase-memory-mcp 暂不可用：{error}。本地 Python 索引也没有找到匹配接口。")
+                } else {
+                    format!("codebase-memory-mcp 暂不可用：{error}。以下仅来自本地 Python 候选。")
+                };
+                body = body.child(
+                    div()
+                        .debug_selector(|| "algorithm-candidates-error".to_string())
+                        .w_full()
+                        .p(px(2. * tokens::GRID))
+                        .rounded(px(tokens::CONTROL_RADIUS))
+                        .bg(rgba(tokens::WARN_SOFT))
+                        .text_size(px(tokens::CAPTION))
+                        .line_height(px(5. * tokens::GRID))
+                        .text_color(rgb(tokens::WARN))
+                        .child(detail),
+                );
+            } else if lookup.memory_hits == 0 && lookup.local_hits > 0 {
+                body = body.child(
+                    div()
+                        .debug_selector(|| "algorithm-candidates-source-note".to_string())
+                        .text_size(px(tokens::CAPTION))
+                        .text_color(rgb(tokens::MUTED))
+                        .child("codebase-memory-mcp 没有返回命中，当前显示本地 Python 候选。"),
+                );
+            }
+            if lookup.candidates.is_empty() {
+                body = body.child(
                     div()
                         .debug_selector(|| "algorithm-candidates-empty".to_string())
-                        .text_size(px(10.5))
-                        .text_color(rgb(MUTED))
+                        .text_size(px(tokens::CAPTION))
+                        .text_color(rgb(tokens::MUTED))
                         .child("没有找到相关代码位置；可打开上方源码手动核对。"),
-                )
-                .into_any_element();
-        }
-
-        for (position, item) in lookup.candidates.iter().enumerate() {
-            let candidate = &item.candidate;
-            let path = candidate.path.clone();
-            let line = candidate.start;
-            let selector = format!("algorithm-candidate-{position}");
-            let range = if candidate.end > candidate.start {
-                format!("L{}–{}", candidate.start, candidate.end)
+                );
             } else {
-                format!("L{}", candidate.start)
-            };
-            section = section.child(
-                div()
-                    .id(selector.clone())
-                    .debug_selector(move || selector.clone())
-                    .px_2()
-                    .py_1()
-                    .rounded_md()
-                    .border_1()
-                    .border_color(rgb(BORDER))
-                    .bg(rgb(SIDEBAR))
-                    .flex()
-                    .flex_col()
-                    .gap(px(2.))
-                    .cursor_pointer()
-                    .hover(|style| style.bg(rgb(0xEEF2F7)))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        cx.stop_propagation();
-                        this.open_algorithm_source(&path, Some(line), cx);
-                    }))
-                    .child(
+                for (position, item) in lookup.candidates.iter().enumerate() {
+                    let candidate = &item.candidate;
+                    let path = candidate.path.clone();
+                    let line = candidate.start;
+                    let selector = format!("algorithm-candidate-{position}");
+                    let range = if candidate.end > candidate.start {
+                        format!("L{}–{}", candidate.start, candidate.end)
+                    } else {
+                        format!("L{}", candidate.start)
+                    };
+                    body = body.child(
                         div()
+                            .id(selector.clone())
+                            .debug_selector(move || selector.clone())
+                            .w_full()
+                            .px(px(2. * tokens::GRID))
+                            .py(px(2. * tokens::GRID))
+                            .rounded(px(tokens::CONTROL_RADIUS))
+                            .cursor_pointer()
+                            .hover(|style| style.bg(rgba(tokens::HOVER_RGBA)))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                cx.stop_propagation();
+                                this.open_algorithm_source(&path, Some(line), cx);
+                            }))
                             .flex()
-                            .flex_row()
-                            .items_center()
-                            .justify_between()
-                            .gap_2()
+                            .flex_col()
+                            .gap(px(tokens::GRID))
                             .child(
                                 div()
-                                    .min_w(px(0.))
                                     .flex()
                                     .flex_row()
                                     .items_center()
-                                    .gap_2()
+                                    .gap(px(2. * tokens::GRID))
                                     .child(
                                         div()
                                             .min_w(px(0.))
@@ -1783,39 +1665,55 @@ impl HeronApp {
                                             .whitespace_nowrap()
                                             .truncate()
                                             .font_family(code_font())
-                                            .text_size(px(10.5))
+                                            .text_size(px(tokens::CODE))
+                                            .line_height(px(tokens::CODE_LINE))
                                             .font_weight(gpui::FontWeight::SEMIBOLD)
-                                            .text_color(rgb(TEXT))
+                                            .text_color(rgb(tokens::TEXT))
                                             .child(candidate.symbol.clone()),
                                     )
-                                    .child(algorithm_candidate_source_chip(item.source)),
+                                    .child(algorithm_candidate_source_chip(item.source))
+                                    .child(div().flex_1().min_w(px(0.)))
+                                    .child(
+                                        div()
+                                            .flex_none()
+                                            .font_family(code_font())
+                                            .font_features(tokens::tnum(
+                                                &gpui::FontFeatures::default(),
+                                            ))
+                                            .text_size(px(tokens::CAPTION))
+                                            .text_color(rgb(tokens::MUTED))
+                                            .child(range),
+                                    ),
                             )
                             .child(
                                 div()
-                                    .flex_none()
+                                    .min_w(px(0.))
+                                    .overflow_hidden()
+                                    .whitespace_nowrap()
+                                    .truncate()
                                     .font_family(code_font())
-                                    .text_size(px(9.5))
-                                    .text_color(rgb(MUTED))
-                                    .child(range),
+                                    .text_size(px(tokens::CAPTION))
+                                    .text_color(rgb(tokens::ACCENT))
+                                    .child(candidate.path.clone()),
+                            )
+                            .child(
+                                div()
+                                    .whitespace_normal()
+                                    .line_height(px(5. * tokens::GRID))
+                                    .text_size(px(tokens::CAPTION))
+                                    .text_color(rgb(tokens::MUTED))
+                                    .child(candidate.reason.clone()),
                             ),
-                    )
-                    .child(
-                        div()
-                            .font_family(code_font())
-                            .text_size(px(9.5))
-                            .text_color(rgb(ACCENT))
-                            .child(candidate.path.clone()),
-                    )
-                    .child(
-                        div()
-                            .whitespace_normal()
-                            .text_size(px(9.5))
-                            .text_color(rgb(FAINT))
-                            .child(candidate.reason.clone()),
-                    ),
-            );
+                    );
+                }
+            }
         }
-        section.into_any_element()
+        controls::section(
+            "algorithm-candidates",
+            "相关代码",
+            Some(meta.into_any_element()),
+            Some(body.into_any_element()),
+        )
     }
 
     fn render_algorithm_interface(
@@ -1825,71 +1723,76 @@ impl HeronApp {
         position: usize,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let mut content = vec![div()
-            .flex()
-            .flex_row()
-            .items_center()
-            .justify_between()
-            .gap_2()
-            .child(
-                div()
-                    .min_w(px(0.))
-                    .font_family(code_font())
-                    .text_size(px(11.))
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .text_color(rgb(TEXT))
-                    .child(interface.name.clone()),
-            )
-            .child({
-                let path = module_path.to_string();
-                let line = interface.line;
-                let selector = format!("algorithm-interface-line-{position}");
-                div()
-                    .id(selector.clone())
-                    .debug_selector(move || selector.clone())
-                    .flex_none()
-                    .rounded_md()
-                    .cursor_pointer()
-                    .hover(|style| style.text_color(rgb(ACCENT)))
-                    .font_family(code_font())
-                    .text_size(px(10.))
-                    .text_color(rgb(MUTED))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        cx.stop_propagation();
-                        this.open_algorithm_source(&path, Some(line), cx);
-                    }))
-                    .child(format!("第 {line} 行"))
-            })
-            .into_any_element()];
+        let interface_selector = format!("algorithm-interface-{position}");
+        let mut content = div().flex().flex_col().gap(px(tokens::GRID)).child(
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(2. * tokens::GRID))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w(px(0.))
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .truncate()
+                        .font_family(code_font())
+                        .text_size(px(tokens::CODE))
+                        .line_height(px(tokens::CODE_LINE))
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_color(rgb(tokens::TEXT))
+                        .child(interface.name.clone()),
+                )
+                .child({
+                    let path = module_path.to_string();
+                    let line = interface.line;
+                    let selector = format!("algorithm-interface-line-{position}");
+                    div()
+                        .id(selector.clone())
+                        .debug_selector(move || selector.clone())
+                        .role(gpui::Role::Button)
+                        .flex_none()
+                        .cursor_pointer()
+                        .hover(|style| style.text_color(rgb(tokens::ACCENT)))
+                        .font_family(code_font())
+                        .font_features(tokens::tnum(&gpui::FontFeatures::default()))
+                        .text_size(px(tokens::CAPTION))
+                        .text_color(rgb(tokens::MUTED))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            cx.stop_propagation();
+                            this.open_algorithm_source(&path, Some(line), cx);
+                        }))
+                        .child(format!("第 {line} 行"))
+                }),
+        );
         if !interface.summary.is_empty() {
-            content.push(
+            content = content.child(
                 div()
                     .whitespace_normal()
-                    .line_height(px(18.))
-                    .text_size(px(10.5))
-                    .text_color(rgb(0x4B5563))
-                    .child(interface.summary.clone())
-                    .into_any_element(),
+                    .line_height(px(5. * tokens::GRID))
+                    .text_size(px(tokens::CAPTION))
+                    .text_color(rgb(tokens::MUTED))
+                    .child(interface.summary.clone()),
             );
         }
-        content.push(
+        content = content.child(
             div()
                 .debug_selector({
                     let selector = format!("algorithm-interface-signature-{position}");
                     move || selector.clone()
                 })
-                .p_2()
-                .rounded_md()
-                .border_1()
-                .border_color(rgb(BORDER))
-                .bg(rgb(SIDEBAR))
+                .w_full()
+                .px(px(2. * tokens::GRID))
+                .py(px(tokens::GRID))
+                .rounded(px(tokens::CONTROL_RADIUS))
+                .bg(rgba(tokens::HOVER_RGBA))
                 .font_family(code_font())
-                .text_size(px(10.5))
-                .line_height(px(18.))
+                .text_size(px(tokens::CODE))
+                .line_height(px(tokens::CODE_LINE))
                 .whitespace_normal()
-                .text_color(rgb(TEXT))
-                .child(interface.signature.clone())
-                .into_any_element(),
+                .text_color(rgb(tokens::TEXT))
+                .child(interface.signature.clone()),
         );
 
         let mut parameters = div()
@@ -1898,12 +1801,12 @@ impl HeronApp {
             .flex()
             .flex_row()
             .flex_wrap()
-            .gap_1();
+            .gap(px(tokens::GRID));
         if interface.parameters.is_empty() {
             parameters = parameters.child(
                 div()
-                    .text_size(px(10.))
-                    .text_color(rgb(MUTED))
+                    .text_size(px(tokens::CAPTION))
+                    .text_color(rgb(tokens::MUTED))
                     .child("无参数"),
             );
         } else {
@@ -1915,55 +1818,58 @@ impl HeronApp {
                     .collect::<Vec<_>>(),
             );
         }
-        content.push(
-            div()
-                .flex()
-                .flex_row()
-                .gap_2()
-                .child(
-                    div()
-                        .w(px(34.))
-                        .flex_none()
-                        .pt(px(2.))
-                        .text_size(px(10.))
-                        .text_color(rgb(FAINT))
-                        .child("输入"),
-                )
-                .child(parameters)
-                .into_any_element(),
-        );
-        content.push(
-            div()
-                .flex()
-                .flex_row()
-                .gap_2()
-                .child(
-                    div()
-                        .w(px(34.))
-                        .flex_none()
-                        .text_size(px(10.))
-                        .text_color(rgb(FAINT))
-                        .child("输出"),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w(px(0.))
-                        .font_family(code_font())
-                        .text_size(px(10.))
-                        .text_color(rgb(MUTED))
-                        .child(
-                            interface
-                                .returns
-                                .clone()
-                                .unwrap_or_else(|| "未标注".to_string()),
-                        ),
-                )
-                .into_any_element(),
-        );
+        content = content
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .gap(px(tokens::GRID))
+                    .child(
+                        div()
+                            .w(px(tokens::ROW))
+                            .flex_none()
+                            .text_size(px(tokens::CAPTION))
+                            .text_color(rgb(tokens::MUTED))
+                            .child("输入"),
+                    )
+                    .child(parameters),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .gap(px(tokens::GRID))
+                    .child(
+                        div()
+                            .w(px(tokens::ROW))
+                            .flex_none()
+                            .text_size(px(tokens::CAPTION))
+                            .text_color(rgb(tokens::MUTED))
+                            .child("输出"),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(0.))
+                            .font_family(code_font())
+                            .text_size(px(tokens::CAPTION))
+                            .text_color(rgb(tokens::MUTED))
+                            .child(
+                                interface
+                                    .returns
+                                    .clone()
+                                    .unwrap_or_else(|| "未标注".to_string()),
+                            ),
+                    ),
+            );
 
         if !interface.theory.is_empty() || !interface.validation.is_empty() {
-            let mut links = div().flex().flex_row().flex_wrap().gap_1();
+            let mut links = div()
+                .flex()
+                .flex_row()
+                .flex_wrap()
+                .items_center()
+                .gap(px(tokens::GRID));
             for (reference_index, reference) in interface.theory.iter().enumerate() {
                 let selector = format!("algorithm-interface-{position}-theory-{reference_index}");
                 if reference.state == LinkState::Resolved {
@@ -1973,17 +1879,17 @@ impl HeronApp {
                         div()
                             .id(selector.clone())
                             .debug_selector(move || selector.clone())
-                            .px(px(6.))
+                            .role(gpui::Role::Button)
+                            .flex_none()
+                            .px(px(tokens::GRID))
                             .py(px(1.))
-                            .rounded_md()
-                            .border_1()
-                            .border_color(rgb(0xBFD0FA))
-                            .bg(rgb(ACCENT_SOFT))
+                            .rounded(px(tokens::CONTROL_RADIUS))
+                            .bg(rgb(tokens::ACCENT_SOFT))
                             .cursor_pointer()
-                            .hover(|style| style.border_color(rgb(ACCENT)))
+                            .hover(|style| style.bg(rgb(tokens::ACCENT_SOFT)))
                             .font_family(code_font())
-                            .text_size(px(9.5))
-                            .text_color(rgb(ACCENT))
+                            .text_size(px(tokens::CAPTION))
+                            .text_color(rgb(tokens::ACCENT))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 cx.stop_propagation();
                                 this.open_algorithm_source(&path, None, cx);
@@ -2012,17 +1918,17 @@ impl HeronApp {
                         div()
                             .id(selector.clone())
                             .debug_selector(move || selector.clone())
-                            .px(px(6.))
+                            .role(gpui::Role::Button)
+                            .flex_none()
+                            .px(px(tokens::GRID))
                             .py(px(1.))
-                            .rounded_md()
-                            .border_1()
-                            .border_color(rgb(0xBFD0FA))
-                            .bg(rgb(ACCENT_SOFT))
+                            .rounded(px(tokens::CONTROL_RADIUS))
+                            .bg(rgb(tokens::ACCENT_SOFT))
                             .cursor_pointer()
-                            .hover(|style| style.border_color(rgb(ACCENT)))
+                            .hover(|style| style.bg(rgb(tokens::ACCENT_SOFT)))
                             .font_family(code_font())
-                            .text_size(px(9.5))
-                            .text_color(rgb(ACCENT))
+                            .text_size(px(tokens::CAPTION))
+                            .text_color(rgb(tokens::ACCENT))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 cx.stop_propagation();
                                 this.open_algorithm_source(&path, line, cx);
@@ -2040,22 +1946,18 @@ impl HeronApp {
                     ));
                 }
             }
-            content.push(links.into_any_element());
+            content = content.child(links);
         }
 
         div()
             .id(("algorithm-interface", position))
-            .debug_selector({
-                let selector = format!("algorithm-interface-{position}");
-                move || selector.clone()
-            })
-            .py_2()
-            .border_b_1()
-            .border_color(rgb(0xECF0F4))
-            .flex()
-            .flex_col()
-            .gap_2()
-            .children(content)
+            .debug_selector(move || interface_selector.clone())
+            .w_full()
+            .px(px(2. * tokens::GRID))
+            .py(px(2. * tokens::GRID))
+            .rounded(px(tokens::CONTROL_RADIUS))
+            .hover(|style| style.bg(rgba(tokens::HOVER_RGBA)))
+            .child(content)
             .into_any_element()
     }
 
@@ -2066,7 +1968,12 @@ impl HeronApp {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let resolved = reference.state == LinkState::Resolved;
-        let mut row = div().flex().flex_row().flex_wrap().items_center().gap_2();
+        let mut row = div()
+            .flex()
+            .flex_row()
+            .flex_wrap()
+            .items_center()
+            .gap(px(tokens::GRID));
         if resolved {
             let path = reference.path.clone();
             let click_path = path.clone();
@@ -2075,14 +1982,14 @@ impl HeronApp {
                 div()
                     .id(selector.clone())
                     .debug_selector(move || selector.clone())
+                    .role(gpui::Role::Button)
                     .flex_1()
-                    .min_w(px(120.))
+                    .min_w(px(30. * tokens::GRID))
                     .whitespace_normal()
-                    .rounded_md()
                     .cursor_pointer()
                     .font_family(code_font())
-                    .text_size(px(10.))
-                    .text_color(rgb(ACCENT))
+                    .text_size(px(tokens::CAPTION))
+                    .text_color(rgb(tokens::ACCENT))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         cx.stop_propagation();
                         this.open_algorithm_source(&click_path, None, cx);
@@ -2094,13 +2001,18 @@ impl HeronApp {
                 div()
                     .id(action_selector.clone())
                     .debug_selector(move || action_selector.clone())
+                    .role(gpui::Role::Button)
                     .flex_none()
-                    .px_1()
-                    .rounded_md()
+                    .px(px(tokens::GRID))
+                    .rounded(px(tokens::CONTROL_RADIUS))
                     .cursor_pointer()
-                    .text_size(px(10.))
-                    .text_color(rgb(MUTED))
-                    .hover(|style| style.text_color(rgb(ACCENT)))
+                    .text_size(px(tokens::CAPTION))
+                    .text_color(rgb(tokens::MUTED))
+                    .hover(|style| {
+                        style
+                            .text_color(rgb(tokens::ACCENT))
+                            .bg(rgba(tokens::HOVER_RGBA))
+                    })
                     .on_click(cx.listener(move |this, _, _, cx| {
                         cx.stop_propagation();
                         this.open_algorithm_source(&path, None, cx);
@@ -2113,35 +2025,45 @@ impl HeronApp {
                 div()
                     .debug_selector(move || selector.clone())
                     .flex_1()
-                    .min_w(px(120.))
+                    .min_w(px(30. * tokens::GRID))
                     .whitespace_normal()
                     .font_family(code_font())
-                    .text_size(px(10.))
-                    .text_color(rgb(ERROR))
+                    .text_size(px(tokens::CAPTION))
+                    .text_color(rgb(tokens::DANGER))
                     .child(reference.reference.clone()),
             );
         }
         row = row.child(algorithm_link_state_chip(reference.state));
         let mut content = div()
-            .py_2()
-            .border_b_1()
-            .border_color(rgb(0xECF0F4))
+            .w_full()
             .flex()
             .flex_col()
-            .gap_1()
+            .gap(px(tokens::GRID))
             .child(row);
         if let Some(title) = reference.title.clone() {
-            content = content.child(div().text_size(px(10.)).text_color(rgb(FAINT)).child(title));
+            content = content.child(
+                div()
+                    .text_size(px(tokens::CAPTION))
+                    .text_color(rgb(tokens::MUTED))
+                    .child(title),
+            );
         }
         if let Some(detail) = reference.detail.clone() {
             content = content.child(
                 div()
-                    .text_size(px(10.))
-                    .text_color(rgb(ERROR))
+                    .text_size(px(tokens::CAPTION))
+                    .text_color(rgb(tokens::DANGER))
                     .child(detail),
             );
         }
-        content.into_any_element()
+        div()
+            .w_full()
+            .px(px(2. * tokens::GRID))
+            .py(px(2. * tokens::GRID))
+            .rounded(px(tokens::CONTROL_RADIUS))
+            .hover(|style| style.bg(rgba(tokens::HOVER_RGBA)))
+            .child(content)
+            .into_any_element()
     }
 
     fn render_algorithm_validation_reference(
@@ -2151,7 +2073,12 @@ impl HeronApp {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let resolved = reference.state == LinkState::Resolved;
-        let mut row = div().flex().flex_row().flex_wrap().items_center().gap_2();
+        let mut row = div()
+            .flex()
+            .flex_row()
+            .flex_wrap()
+            .items_center()
+            .gap(px(tokens::GRID));
         if resolved {
             let path = reference.path.clone();
             let click_path = path.clone();
@@ -2161,14 +2088,14 @@ impl HeronApp {
                 div()
                     .id(selector.clone())
                     .debug_selector(move || selector.clone())
+                    .role(gpui::Role::Button)
                     .flex_1()
-                    .min_w(px(120.))
+                    .min_w(px(30. * tokens::GRID))
                     .whitespace_normal()
-                    .rounded_md()
                     .cursor_pointer()
                     .font_family(code_font())
-                    .text_size(px(10.))
-                    .text_color(rgb(ACCENT))
+                    .text_size(px(tokens::CAPTION))
+                    .text_color(rgb(tokens::ACCENT))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         cx.stop_propagation();
                         this.open_algorithm_source(&click_path, line, cx);
@@ -2180,13 +2107,18 @@ impl HeronApp {
                 div()
                     .id(action_selector.clone())
                     .debug_selector(move || action_selector.clone())
+                    .role(gpui::Role::Button)
                     .flex_none()
-                    .px_1()
-                    .rounded_md()
+                    .px(px(tokens::GRID))
+                    .rounded(px(tokens::CONTROL_RADIUS))
                     .cursor_pointer()
-                    .text_size(px(10.))
-                    .text_color(rgb(MUTED))
-                    .hover(|style| style.text_color(rgb(ACCENT)))
+                    .text_size(px(tokens::CAPTION))
+                    .text_color(rgb(tokens::MUTED))
+                    .hover(|style| {
+                        style
+                            .text_color(rgb(tokens::ACCENT))
+                            .bg(rgba(tokens::HOVER_RGBA))
+                    })
                     .on_click(cx.listener(move |this, _, _, cx| {
                         cx.stop_propagation();
                         this.open_algorithm_source(&path, line, cx);
@@ -2199,40 +2131,46 @@ impl HeronApp {
                 div()
                     .debug_selector(move || selector.clone())
                     .flex_1()
-                    .min_w(px(120.))
+                    .min_w(px(30. * tokens::GRID))
                     .whitespace_normal()
                     .font_family(code_font())
-                    .text_size(px(10.))
-                    .text_color(rgb(ERROR))
+                    .text_size(px(tokens::CAPTION))
+                    .text_color(rgb(tokens::DANGER))
                     .child(reference.reference.clone()),
             );
         }
         row = row.child(algorithm_link_state_chip(reference.state));
         let mut content = div()
-            .py_2()
-            .border_b_1()
-            .border_color(rgb(0xECF0F4))
+            .w_full()
             .flex()
             .flex_col()
-            .gap_1()
+            .gap(px(tokens::GRID))
             .child(row);
         if let Some(line) = reference.line {
             content = content.child(
                 div()
-                    .text_size(px(10.))
-                    .text_color(rgb(FAINT))
+                    .font_features(tokens::tnum(&gpui::FontFeatures::default()))
+                    .text_size(px(tokens::CAPTION))
+                    .text_color(rgb(tokens::MUTED))
                     .child(format!("测试函数位于第 {line} 行")),
             );
         }
         if let Some(detail) = reference.detail.clone() {
             content = content.child(
                 div()
-                    .text_size(px(10.))
-                    .text_color(rgb(ERROR))
+                    .text_size(px(tokens::CAPTION))
+                    .text_color(rgb(tokens::DANGER))
                     .child(detail),
             );
         }
-        content.into_any_element()
+        div()
+            .w_full()
+            .px(px(2. * tokens::GRID))
+            .py(px(2. * tokens::GRID))
+            .rounded(px(tokens::CONTROL_RADIUS))
+            .hover(|style| style.bg(rgba(tokens::HOVER_RGBA)))
+            .child(content)
+            .into_any_element()
     }
 }
 
@@ -2336,6 +2274,142 @@ fn lookup_code_candidates(
     }
 }
 
+/// 「全部 / 已关联 / 待补充」筛选按钮：与搜索框同高，选中态用浅底而不是边框。
+fn algorithm_filter_button(
+    label: &'static str,
+    count: usize,
+    selector: &'static str,
+    filter: AlgorithmStatusFilter,
+    active: bool,
+    cx: &mut Context<HeronApp>,
+) -> AnyElement {
+    let mut button = div()
+        .id(selector)
+        .debug_selector(move || selector.to_owned())
+        .role(gpui::Role::Button)
+        .flex_none()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(px(tokens::GRID))
+        .h(px(controls::INPUT_HEIGHT))
+        .px(px(2. * tokens::GRID))
+        .rounded(px(tokens::CONTROL_RADIUS))
+        .cursor_pointer()
+        .text_size(px(tokens::CAPTION))
+        .on_click(cx.listener(move |this, _, _, cx| {
+            cx.stop_propagation();
+            this.set_algorithm_filter(filter, cx);
+        }))
+        .child(label)
+        .child(
+            div()
+                .font_features(tokens::tnum(&gpui::FontFeatures::default()))
+                .text_color(rgb(if active {
+                    tokens::ACCENT
+                } else {
+                    tokens::DISABLED
+                }))
+                .child(count.to_string()),
+        );
+    if active {
+        button = button
+            .bg(rgb(tokens::ACCENT_SOFT))
+            .text_color(rgb(tokens::ACCENT));
+    } else {
+        button = button
+            .text_color(rgb(tokens::MUTED))
+            .hover(|style| style.bg(rgba(tokens::HOVER_RGBA)));
+    }
+    button.into_any_element()
+}
+
+/// 页面级动作按钮。`primary` 只给首个可执行动作（索引为空时的重新索引）。
+fn algorithm_action_button(
+    label: &'static str,
+    selector: &'static str,
+    enabled: bool,
+    primary: bool,
+    action: fn(&mut HeronApp, &mut Context<HeronApp>),
+    cx: &mut Context<HeronApp>,
+) -> AnyElement {
+    let frame = div()
+        .id(selector)
+        .debug_selector(move || selector.to_owned())
+        .role(gpui::Role::Button)
+        .flex_none()
+        .flex()
+        .items_center()
+        .h(px(controls::INPUT_HEIGHT))
+        .px(px(2. * tokens::GRID))
+        .rounded(px(tokens::CONTROL_RADIUS))
+        .text_size(px(tokens::CAPTION));
+    if !enabled {
+        return frame
+            .text_color(rgb(tokens::DISABLED))
+            .child(label)
+            .into_any_element();
+    }
+    let frame = if primary {
+        frame
+            .bg(rgb(tokens::ACCENT))
+            .text_color(rgb(tokens::PANEL))
+            .cursor_pointer()
+    } else {
+        frame
+            .text_color(rgb(tokens::ACCENT))
+            .cursor_pointer()
+            .hover(|style| style.bg(rgba(tokens::HOVER_RGBA)))
+    };
+    let button = controls::text_button(
+        frame,
+        label,
+        cx.listener(move |this, _, _, cx| {
+            cx.stop_propagation();
+            action(this, cx);
+        }),
+    );
+    if primary { button.on_accent() } else { button }.into_any_element()
+}
+
+fn algorithm_chip(text: impl Into<SharedString>, background: gpui::Rgba, foreground: u32) -> Div {
+    div()
+        .flex_none()
+        .px(px(tokens::GRID))
+        .rounded(px(tokens::GRID))
+        .bg(background)
+        .text_size(px(tokens::CAPTION))
+        .text_color(rgb(foreground))
+        .child(text.into())
+}
+
+fn algorithm_status_chip(status: ModuleStatus) -> AnyElement {
+    let (background, foreground) = match status {
+        ModuleStatus::Linked => (rgb(tokens::ACCENT_SOFT), tokens::ACCENT),
+        ModuleStatus::Partial | ModuleStatus::Pending => (rgba(tokens::WARN_SOFT), tokens::WARN),
+        ModuleStatus::Unreadable => (rgb(tokens::DANGER).opacity(0.08), tokens::DANGER),
+    };
+    algorithm_chip(status.label(), background, foreground).into_any_element()
+}
+
+fn algorithm_link_state_chip(state: LinkState) -> AnyElement {
+    let (background, foreground) = if state == LinkState::Resolved {
+        (rgba(tokens::HOVER_RGBA), tokens::OK)
+    } else {
+        (rgb(tokens::DANGER).opacity(0.08), tokens::DANGER)
+    };
+    algorithm_chip(state.label(), background, foreground).into_any_element()
+}
+
+fn algorithm_candidate_source_chip(source: CandidateSource) -> AnyElement {
+    let (background, foreground) = match source {
+        CandidateSource::CodeMemory => (rgb(tokens::ACCENT_SOFT), tokens::ACCENT),
+        CandidateSource::Local => (rgba(tokens::HOVER_RGBA), tokens::MUTED),
+    };
+    algorithm_chip(source.label(), background, foreground).into_any_element()
+}
+
+/// 参数药丸：`name: annotation = default · 可选`，等宽字体、无边框。
 fn algorithm_parameter_chip(parameter: &InterfaceParameter) -> AnyElement {
     let mut text = parameter.name.clone();
     if let Some(annotation) = parameter.annotation.as_deref() {
@@ -2349,15 +2423,15 @@ fn algorithm_parameter_chip(parameter: &InterfaceParameter) -> AnyElement {
     text.push_str(" · ");
     text.push_str(parameter_flag(parameter));
     div()
-        .px(px(5.))
-        .py(px(1.))
-        .rounded_md()
-        .border_1()
-        .border_color(rgb(BORDER))
-        .bg(rgb(PANEL))
+        .max_w(relative(1.))
+        .whitespace_normal()
+        .px(px(tokens::GRID))
+        .rounded(px(tokens::GRID))
+        .bg(rgba(tokens::HOVER_RGBA))
         .font_family(code_font())
-        .text_size(px(9.5))
-        .text_color(rgb(MUTED))
+        .text_size(px(tokens::CODE))
+        .line_height(px(tokens::CODE_LINE))
+        .text_color(rgb(tokens::MUTED))
         .child(text)
         .into_any_element()
 }
@@ -2366,27 +2440,23 @@ fn parameter_flag(parameter: &InterfaceParameter) -> &'static str {
     match parameter.kind {
         ParameterKind::Variadic => "可变位置",
         ParameterKind::KeywordVariadic => "可变关键字",
-        ParameterKind::KeywordOnly => "仅关键字",
-        ParameterKind::Positional => {
-            if parameter.required {
-                "必填"
-            } else {
-                "可选"
-            }
-        }
+        ParameterKind::KeywordOnly if parameter.required => "仅关键字 · 必填",
+        ParameterKind::KeywordOnly => "仅关键字 · 可选",
+        ParameterKind::Positional if parameter.required => "必填",
+        ParameterKind::Positional => "可选",
     }
 }
 
 fn theory_reference_text(reference: &TheoryReference) -> String {
     match reference.anchor.as_deref() {
-        Some(anchor) => format!("{}#{anchor}", reference.path),
+        Some(anchor) => format!("{}#{}", reference.path, anchor),
         None => reference.path.clone(),
     }
 }
 
 fn validation_reference_text(reference: &ValidationReference) -> String {
     match reference.test.as_deref() {
-        Some(test) => format!("{}::{test}", reference.path),
+        Some(test) => format!("{}::{}", reference.path, test),
         None => reference.path.clone(),
     }
 }
@@ -2394,224 +2464,49 @@ fn validation_reference_text(reference: &ValidationReference) -> String {
 fn algorithm_broken_reference_chip(selector: String, label: String) -> AnyElement {
     div()
         .debug_selector(move || selector.clone())
-        .px(px(6.))
-        .py(px(1.))
-        .rounded_md()
-        .border_1()
-        .border_color(rgb(0xF0D0D0))
-        .bg(rgb(0xFFF7F7))
+        .max_w(relative(1.))
+        .whitespace_normal()
+        .px(px(tokens::GRID))
+        .rounded(px(tokens::GRID))
+        .bg(rgb(tokens::DANGER).opacity(0.08))
         .font_family(code_font())
-        .text_size(px(9.5))
-        .text_color(rgb(ERROR))
+        .text_size(px(tokens::CAPTION))
+        .text_color(rgb(tokens::DANGER))
         .child(label)
         .into_any_element()
 }
 
-fn algorithm_link_state_chip(state: LinkState) -> AnyElement {
-    let resolved = state == LinkState::Resolved;
+/// 详情首页的一行事实：接口数（公开 / 内部）、理论、验证的关联进度。
+fn algorithm_fact_line(module: &AlgorithmModule) -> AnyElement {
+    let numbers = tokens::tnum(&gpui::FontFeatures::default());
     div()
-        .flex_none()
-        .px(px(4.))
-        .py(px(1.))
-        .rounded_md()
-        .border_1()
-        .border_color(rgb(if resolved { 0xBFD0FA } else { 0xF0D0D0 }))
-        .bg(rgb(if resolved { ACCENT_SOFT } else { 0xFFF7F7 }))
-        .text_size(px(9.5))
-        .text_color(rgb(if resolved { ACCENT } else { ERROR }))
-        .child(state.label())
-        .into_any_element()
-}
-
-fn algorithm_status_chip(status: ModuleStatus) -> AnyElement {
-    let (border, background, color) = match status {
-        ModuleStatus::Linked => (0xBFD0FA, ACCENT_SOFT, ACCENT),
-        ModuleStatus::Partial => (BORDER, PANEL, 0x374151),
-        ModuleStatus::Pending => (0xF1E2BC, 0xFFF9EC, WARN),
-        ModuleStatus::Unreadable => (0xF0D0D0, 0xFFF7F7, ERROR),
-    };
-    div()
-        .flex_none()
-        .px(px(5.))
-        .py(px(1.))
-        .rounded_md()
-        .border_1()
-        .border_color(rgb(border))
-        .bg(rgb(background))
-        .text_size(px(9.5))
-        .text_color(rgb(color))
-        .child(status.label())
-        .into_any_element()
-}
-
-fn algorithm_candidate_source_chip(source: CandidateSource) -> AnyElement {
-    let (border, background, color) = match source {
-        CandidateSource::CodeMemory => (0xBFD0FA, ACCENT_SOFT, ACCENT),
-        CandidateSource::Local => (BORDER, PANEL, MUTED),
-    };
-    div()
-        .flex_none()
-        .px(px(5.))
-        .py(px(1.))
-        .rounded_md()
-        .border_1()
-        .border_color(rgb(border))
-        .bg(rgb(background))
-        .text_size(px(9.))
-        .text_color(rgb(color))
-        .child(source.label())
-        .into_any_element()
-}
-
-fn algorithm_section_heading(label: &str, count: usize) -> AnyElement {
-    div()
-        .mt_2()
-        .pt_2()
-        .border_t_1()
-        .border_color(rgb(BORDER))
         .flex()
         .flex_row()
-        .items_baseline()
-        .gap_2()
-        .child(
-            div()
-                .text_size(px(11.))
-                .font_weight(gpui::FontWeight::SEMIBOLD)
-                .text_color(rgb(TEXT))
-                .child(label.to_string()),
-        )
-        .child(
-            div()
-                .font_family(code_font())
-                .text_size(px(10.))
-                .text_color(rgb(FAINT))
-                .child(count.to_string()),
-        )
-        .into_any_element()
-}
-
-fn algorithm_fact(label: &str, value: impl Into<String>) -> AnyElement {
-    div()
-        .w(px(FACT_CARD_WIDTH))
-        .min_h(px(48.))
-        .px_2()
-        .py(px(6.))
-        .rounded_md()
-        .border_1()
-        .border_color(rgb(BORDER))
-        .bg(rgb(SIDEBAR))
-        .flex()
-        .flex_col()
-        .gap(px(2.))
-        .child(
-            div()
-                .text_size(px(9.5))
-                .text_color(rgb(FAINT))
-                .child(label.to_string()),
-        )
-        .child(
-            div()
-                .whitespace_normal()
-                .text_size(px(10.5))
-                .text_color(rgb(TEXT))
-                .child(value.into()),
-        )
-        .into_any_element()
-}
-
-fn algorithm_filter_button(
-    label: String,
-    selector: &'static str,
-    filter: AlgorithmStatusFilter,
-    active: bool,
-    cx: &mut Context<HeronApp>,
-) -> AnyElement {
-    div()
-        .id(selector)
-        .debug_selector(move || selector.to_string())
-        .h(px(24.))
-        .px_2()
-        .flex()
+        .flex_wrap()
         .items_center()
-        .rounded_md()
-        .border_1()
-        .border_color(if active {
-            rgb(BORDER)
-        } else {
-            rgba(0x00000000)
-        })
-        .bg(if active { rgb(PANEL) } else { rgba(0x00000000) })
-        .cursor_pointer()
-        .hover(|style| style.bg(rgb(0xEEF2F7)))
-        .text_size(px(10.5))
-        .text_color(rgb(if active { TEXT } else { MUTED }))
-        .on_click(cx.listener(move |this, _, _, cx| {
-            cx.stop_propagation();
-            this.set_algorithm_filter(filter, cx);
-        }))
-        .child(label)
-        .into_any_element()
-}
-
-fn algorithm_action_button(
-    label: impl Into<SharedString>,
-    selector: &'static str,
-    enabled: bool,
-    primary: bool,
-    action: fn(&mut HeronApp, &mut Context<HeronApp>),
-    cx: &mut Context<HeronApp>,
-) -> AnyElement {
-    let label = label.into();
-    let (border, background, color) = if primary {
-        (
-            if enabled { ACCENT } else { 0xCBD5E1 },
-            if enabled { ACCENT } else { 0xCBD5E1 },
-            PANEL,
-        )
-    } else {
-        (BORDER, PANEL, if enabled { 0x374151 } else { FAINT })
-    };
-    let mut button = div()
-        .id(selector)
-        .debug_selector(move || selector.to_string())
-        .h(px(26.))
-        .px_2()
-        .flex()
-        .items_center()
-        .rounded_md()
-        .border_1()
-        .border_color(rgb(border))
-        .bg(rgb(background))
-        .cursor(if enabled {
-            CursorStyle::PointingHand
-        } else {
-            CursorStyle::Arrow
-        })
-        .text_size(px(10.5))
-        .text_color(rgb(color))
-        .child(label);
-    if enabled {
-        button = button
-            .hover(|style| style.bg(rgb(0xEEF2F7)))
-            .on_click(cx.listener(move |this, _, _, cx| {
-                cx.stop_propagation();
-                action(this, cx);
-            }));
-    }
-    button.into_any_element()
-}
-
-fn algorithm_message(selector: &'static str, text: &str, color: u32) -> AnyElement {
-    div()
-        .id(selector)
-        .debug_selector(move || selector.to_string())
-        .flex_1()
-        .min_h(px(0.))
-        .w_full()
-        .p_4()
-        .text_size(px(12.))
-        .text_color(rgb(color))
-        .child(text.to_string())
+        .gap(px(2. * tokens::GRID))
+        .font_features(numbers)
+        .text_size(px(tokens::CAPTION))
+        .text_color(rgb(tokens::MUTED))
+        .child(format!("{} 个接口", module.interfaces.len()))
+        .child("·")
+        .child(format!(
+            "公开 {} / 内部 {}",
+            module.public_interface_count(),
+            module.private_interface_count()
+        ))
+        .child("·")
+        .child(format!(
+            "理论 {}/{}",
+            module.resolved_theory(),
+            module.theory.len()
+        ))
+        .child("·")
+        .child(format!(
+            "验证 {}/{}",
+            module.resolved_validation(),
+            module.validation.len()
+        ))
         .into_any_element()
 }
 
@@ -2700,7 +2595,7 @@ impl Element for AlgorithmSearchInputElement {
             single_line_display(&text).into()
         };
         let display_color = if text.is_empty() {
-            rgb(FAINT).into()
+            rgb(tokens::DISABLED).into()
         } else {
             style.color
         };
@@ -2734,7 +2629,7 @@ impl Element for AlgorithmSearchInputElement {
                 point(bounds.left() + visible_cursor_x, bounds.top() + px(2.)),
                 size(px(1.5), bounds.size.height - px(4.)),
             ),
-            rgb(ACCENT),
+            rgb(tokens::ACCENT),
         );
         let selection = if text.is_empty() {
             None
@@ -2750,7 +2645,7 @@ impl Element for AlgorithmSearchInputElement {
                                 point(bounds.left() + start_x, bounds.top() + px(2.)),
                                 point(bounds.left() + end_x, bounds.bottom() - px(2.)),
                             ),
-                            rgba(0x2563EB33),
+                            rgb(tokens::ACCENT).opacity(0.2),
                         )
                     })
                 })

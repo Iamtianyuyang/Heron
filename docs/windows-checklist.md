@@ -2,6 +2,10 @@
 
 > **Migration status:** this checklist currently covers the legacy Tauri 2 + Vue 3 baseline in its WebView2 window. A Rust + GPUI + SQLite target passes only through real GPUI-window and benchmark checks defined in [the migration gates](migration/rust-gpui-sqlite.md#acceptance-gates); WebView2 results are not GPUI evidence.
 
+For current GPUI acceptance, box a paper passage and source lines, connect them, reopen the project and follow the saved link in both directions.
+
+## Historical WebView2 checks
+
 Every user-visible feature must be exercised in the real WebView2 window
 before a release claims Windows support. The Linux side is covered by the
 desktop checks in `tmp/dev/README.md` and the automated gates; this page lists
@@ -24,7 +28,7 @@ dialog) in the result table at the end.
 ## 1. Workspace shell
 
 - [ ] Start screen 新建项目: enter a name, choose a parent folder, and confirm the
-      new project opens with `project.yaml` and the six fixed directories. An
+      new project opens with `project.yaml` and the five directories in `PROJECT_DIRS`. An
       empty name, an existing folder, or a name with path separators shows an
       error and creates nothing.
 - [ ] Clicking 新建项目 without a folder picker selection (Cancel) returns to the
@@ -219,24 +223,7 @@ dialog) in the result table at the end.
       deletion).
 - [ ] Recent projects open; the project switcher lists them with paths.
 
-## 7. Project experiments
-
-- [ ] Open the DDPM example and 实验: parameters, runner, timeout, and outputs
-      come from `examples/ddpm-2d/experiments/experiment.yaml`; the control
-      says 执行器已接入.
-- [ ] Run with small parameters: the run reaches 成功, 验证通过, a non-zero
-      duration, metrics, logs, and registered artifacts; `result.json` and
-      artifacts exist under the run directory and hashes match.
-- [ ] Cancel a long run: it reaches 已取消 within seconds, no runner or child
-      process remains, and the project can be closed and reopened.
-- [ ] Kill the app during a run, restart, and reopen the project: the app
-      reports the interrupted/blocked state and never silently resumes the
-      project run. If cleanup is unconfirmed, the recovery path names the run
-      and marker.
-- [ ] Start a second run while one is active: it is refused with a clear
-      message; switching projects during a run is refused until cleanup.
-
-## 8. Installer
+## 7. Installer
 
 - [ ] `npm run tauri build` produces an installer; installing and launching
       keeps the plugin/sidecar paths working; uninstalling leaves project
@@ -253,5 +240,4 @@ dialog) in the result table at the end.
 | 4 Links/AI | | | |
 | 5 Following | | | |
 | 6 Session | | | |
-| 7 Experiments | | | |
-| 8 Installer | | | |
+| 7 Installer | | | |

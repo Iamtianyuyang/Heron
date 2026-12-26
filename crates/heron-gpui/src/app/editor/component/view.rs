@@ -65,7 +65,7 @@ impl Component {
             .appearance(false)
             .bordered(false)
             .font_family(code_font())
-            .text_size(px(12.5))
+            .text_size(px(crate::app::design::tokens::CODE))
             .line_height(px(EDITOR_LINE_HEIGHT))
             .h(relative(1.))
             .context_menu(move |menu, _, cx| {

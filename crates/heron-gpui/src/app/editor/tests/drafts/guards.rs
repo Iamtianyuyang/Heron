@@ -115,7 +115,7 @@ fn parked_draft_blocks_leaving_clean_editor(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn async_close_rechecks_parked_drafts(cx: &mut TestAppContext) {
+fn close_protects_parked_drafts(cx: &mut TestAppContext) {
     let fixture = setup_project();
     let (app, view) = workspace(cx, &fixture);
     view.simulate_input("# pending ");
@@ -123,12 +123,9 @@ fn async_close_rechecks_parked_drafts(cx: &mut TestAppContext) {
     app.update_in(view, |app, window, cx| {
         assert_eq!(app.document.as_ref().unwrap().path, TEXT);
         assert!(!app.editor.as_ref().unwrap().dirty());
-        app.start_window_close_cleanup_with_timeout(window, cx, Duration::from_secs(1));
-        assert!(app.window_close_waiting);
+        assert!(!app.on_window_should_close(window, cx));
     });
     view.run_until_parked();
-    view.executor().advance_clock(Duration::from_millis(100));
-    pump_visual_until(view, &app, |app| !app.window_close_waiting);
     app.read_with(&*view, |app, _| {
         assert!(app.status.message.contains("草稿"));
         assert!(app.has_parked_source_draft(SOURCE));

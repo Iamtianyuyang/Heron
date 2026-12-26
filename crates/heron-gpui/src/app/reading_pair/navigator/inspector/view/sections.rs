@@ -19,18 +19,26 @@ impl Controls<'_> {
             format!("{} 条关联", details.count)
         };
         let mut surface = tokens::surface()
+            .border_color(rgba(0))
+            .rounded(px(0.))
+            .shadow(Vec::new())
             .id("inspector-summary-surface")
             .debug_selector(|| "inspector-summary-surface".into())
             .flex_none()
             .w_full()
             .min_w(px(0.))
-            .p(px(3. * GRID))
+            .py(px(GRID))
             .flex()
             .flex_col()
             .gap(px(2. * GRID))
             .child(
                 row()
-                    .child(caption(page.clone()).flex_1())
+                    .child(
+                        caption(page.clone())
+                            .text_color(rgb(tokens::ACCENT))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .flex_1(),
+                    )
                     .child(caption(count)),
             );
         if let Some(region) = details.region {
@@ -65,7 +73,9 @@ impl Controls<'_> {
             let target = Target::new(code, self.app.inspector_route());
             let name = format!("定位源码，{}", target.description(&code.path));
             let endpoint = section()
-                .text_color(rgb(tokens::ACCENT))
+                .bg(rgb(tokens::SIDEBAR))
+                .px(px(2. * GRID))
+                .child(caption("源码"))
                 .child(
                     row()
                         .child(
@@ -73,7 +83,11 @@ impl Controls<'_> {
                                 .flex_1()
                                 .text_ellipsis_middle(),
                         )
-                        .child(label(target.range).flex_none()),
+                        .child(
+                            label(target.range)
+                                .text_color(rgb(tokens::ACCENT))
+                                .max_w(relative(0.45)),
+                        ),
                 )
                 .when(target.name != target.file, |block| {
                     block.child(caption(target.file.to_owned()).text_ellipsis_middle())
@@ -106,6 +120,8 @@ impl Controls<'_> {
             (false, false) => "编辑摘要",
         };
         let buttons = row()
+            .gap(px(GRID))
+            .flex_wrap()
             .when(edit, |buttons| {
                 buttons.child(self.control(Action::Note, title, cx))
             })
@@ -149,7 +165,7 @@ impl Controls<'_> {
             _ if self.guard.is_some() => None,
             _ => Some(
                 row()
-                    .child(caption("位置待核对").flex_1().text_color(rgb(WARN)))
+                    .child(caption("位置待核对").flex_1().text_color(rgb(tokens::WARN)))
                     .child(self.control(Action::Retry, "重新核对", cx)),
             ),
         }
@@ -189,6 +205,7 @@ impl Controls<'_> {
                         .flex_none()
                         .overflow_hidden()
                         .whitespace_normal()
+                        .text_color(rgb(tokens::TEXT))
                         .text_size(px(tokens::BODY))
                         .line_height(px(5. * GRID))
                         .child(note),

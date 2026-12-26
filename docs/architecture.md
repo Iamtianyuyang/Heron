@@ -1,8 +1,8 @@
 # Architecture
 
-## Migration target
+## Desktop
 
-Status: accepted; implementation starts on `migration/rust-gpui` (2026-12-16). The target desktop stack is **Rust + GPUI + SQLite**. The canonical scope, ownership map, migration order, and acceptance gates are in [the migration reference](migration/rust-gpui-sqlite.md).
+Heron uses **Rust + GPUI + SQLite**. The main views are 文档, 算法, 快照, 写作 and 设置. 文件 offers 打开项目, 快速打开, 导入, 导出 and 刷新. On the reading desk, users box a paper passage and a source range, connect them, and navigate in either direction after reopening the project.
 
 - **Desktop UI:** Rust + GPUI owns the native window, input/IME, shortcuts, dialogs, close flow, and rendering. Dense overlays use a batched scene layer with viewport culling; PDF, code, Markdown, and math surfaces use native GPUI/Rust components.
 - **Application layer:** Tauri-independent use cases move into `heron-app`; shared domain rules stay in `heron-domain`; the GPUI shell contains only desktop adaptation and presentation state.
@@ -27,12 +27,12 @@ GPUI views/input → GPUI desktop shell → heron-app → heron-domain, heron-st
 
 The legacy baseline graph (`Vue → desktop adapters → generated commands → heron-desktop`) and the `workspace_layers` test that read Cargo metadata for it were removed with the Tauri shell, so the target graph above is the only dependency contract left. The two shared crates (`heron-domain` and `heron-process`) have no workspace dependencies. Other reusable crates can use those shared crates. Compose peer services in `heron-app` and keep the GPUI shell a thin desktop adapter; keep GPUI types out of reusable crates. Test-only dependencies are outside this rule.
 
-- `heron-domain` defines `plugin.yaml`, project manifests, parameters, Runner I/O, and validation rules. It has no internal crate dependencies.
+- `heron-domain` defines project manifests, path checks, selections and link rules. It has no internal crate dependencies.
 - The embedded coding-agent runtime (`crates/heron-agent/`, its GPUI dock, and its four SQLite tables) retired on 2026-12-25. Its conversation data was dropped with the v15 schema migration and not exported. External agents now read context through `crates/heron-mcp/`.
-- `heron-process` owns the platform process-containment primitive: a Windows Job Object or a Unix process group, with termination and empty-confirmation helpers. `heron-exec` uses its Job Object operations and does not introduce a second Job implementation.
+- `heron-process` owns the platform process-containment primitive: a Windows Job Object or a Unix process group, with termination and empty-confirmation helpers.
 - `heron-index` parses Python and C/C++/CUDA with tree-sitter; link validation performs static checks only.
-- `heron-exec` launches a single Runner subprocess and manages timeouts, cancellation, and result validation; `heron-store` handles state persistence.
-- `heron-store` maintains SQLite data, plugin revisions (Git or content hashes), artifact hashes, export verification, and project Git state read through git2 without spawning `git`.
+- `heron-exec` provides file identity, hard-link counts and bounded reads.
+- `heron-store` maintains the SQLite workspace, research snapshots and project Git state.
 - The removed Tauri shell handled command adaptation, state assembly, single-instance behavior, dialogs, and close interception; those responsibilities now belong to the GPUI desktop shell and `heron-app`.
 - The open-project session lives in `heron-app`: it validates `project.yaml`, reads the project tree and text files, records recent projects, and holds `.heron.lock` in the project root, with SQLite records owned by `heron-store`. The removed Tauri shell used to own those rules.
 - Engram memory lives in Rust: it detects the local Engram binary and daemon, reports the Pi package, and exposes explicit start, stop, and install commands; Engram owns memory content and injection.
@@ -43,9 +43,9 @@ The legacy baseline graph (`Vue → desktop adapters → generated commands → 
 
 Target: the desktop UI is a native Rust + GPUI application, not a web frontend. It uses a single batched scene layer for high-density overlays, virtualizes visible content, keeps background work off the UI thread, and writes SQLite incrementally; the required architecture and gates are in [the migration reference](migration/rust-gpui-sqlite.md).
 
-The Vue 3 + TypeScript + Vite workspace still in `frontend/`, with Dockview and Monaco, is the **legacy migration baseline**. Its behavior, layout, and tests define parity targets until each surface is ported; do not add new target features there. The legacy baseline details follow.
-
 ### Legacy frontend baseline (Vue 3 + TypeScript + Vite)
+
+> The navigation and commands below describe the removed frontend. They are retained for historical reference only.
 
 The legacy desktop frontend is a Vue 3 + TypeScript + Vite workspace in `frontend/`, using Dockview for the dockable research workbench and Monaco for source and diff reading. Directory ownership and import direction are defined in [code standards](code-standards.md#project-layout-and-code-placement). Its dev server, bundle configuration and Tauri manifest were removed with that baseline.
 
@@ -67,30 +67,14 @@ Source files are opened by content rather than by an extension allowlist: any UT
 - Project creation, in-place import, and recent-project reopening are implemented. The reader shows explicit Markdown links, local code candidates and AI alignment drafts. Users choose which associations to save through the [links workflow](subsystems/theory-code.md#links-contract-example). File editing beyond confirmed Agent proposals, Agent report/commit, and tool-log streaming are not implemented. The Experiments surface runs project experiments. Multi-experiment scheduling and automatic run-to-evidence linking are not implemented.
 
 
-## Run lifecycle
-
-1. `start_run` validates parameters and the plugin revision, creates `data/runs/<id>` and `provenance.json`, and records the run as `queued`.
-2. A worker thread acquires the run gate in sequence, changes the state to `running`, and starts the Runner through `heron-exec`, collecting `events.jsonl` and logs.
-3. The Runner must write `result.json`. The platform checks that artifacts exist, that their formats match, and that their SHA-256 hashes can be recomputed; a failed check prevents a success status.
-4. The platform evaluates `validation_status` separately against `validation.checks`, and displays it separately from the execution status.
-5. On startup, `running` runs become `interrupted` and `queued` runs resume automatically. Closing the window during a run requires confirmation.
-
-## Project experiment runs
-
-A project can declare one experiment in `experiments/experiment.yaml`. `get_project_run_config` returns the Runner, timeout, parameter specifications, and outputs; `start_project_run` validates parameters, creates a queued row, writes a pending marker under the application data directory, and launches the Runner through the plugin protocol. Only one project run can be active. Starting another, switching projects, or closing the project while it is active is refused. A project run holds the project's active-run slot until process cleanup is confirmed.
-
-Run rows carry `project_root` and `experiment_id`; every read, cancel, export, log, metric, and artifact command resolves the run through the current project and treats another project's ID as not found. Run directories and content-addressed inputs stay under the data directory, while provenance and the manifest snapshot are recorded with the run. After a crash, startup never resumes a project run: a pending marker or unresolved running row keeps the project blocked until cleanup evidence exists. Windows Job Objects and Linux user systemd scopes contain descendants; they are cleanup mechanisms, not security sandboxes. See [Project experiment runs](subsystems/project-runs.md) and [Execution](subsystems/execution.md).
-
 ## Project workspace
 
-An existing project folder opens one at a time through its `project.yaml` (schema `0.1`). Heron validates the manifest, reads the file tree and UTF-8 text files, records the folder in the recent list, and holds a write lock for the session. The start screen can also create a new project: it asks for a name and a parent folder, scaffolds `project.yaml` plus the fixed directories, and opens the result. The reader uses that lock to save region and association changes atomically to `theory/links.yaml`. See [Workspace project](subsystems/project.md) and [Theory and code binding](subsystems/theory-code.md).
+An existing project folder opens one at a time through its `project.yaml` (schema `0.1`). Heron validates the manifest, reads the file tree and UTF-8 text files, records the folder in the recent list, and holds a write lock for the session. The start screen can also create a new project: it asks for a name and a parent folder, scaffolds `project.yaml` plus the fixed directories, and opens the result. The reader persists regions and links in SQLite. Existing projects and snapshots remain readable. See [Workspace project](subsystems/project.md) and [Theory and code binding](subsystems/theory-code.md).
 
 ## Data
 
 Target: SQLite via `rusqlite` in `heron-store` is the hot structured store for project-scoped blocks, links, notes, pins, and revisions. Use WAL, a serialized writer, schema migrations, backups, and incremental background writes. Keep PDFs, source code, and Markdown as ordinary project files; export readable YAML/Markdown snapshots asynchronously with conflict detection.
 
-Legacy baseline layout (until the storage migration lands):
-
-- The application data directory contains `config.json` (Python and agent settings plus recent projects), `heron.db`, `runs/`, `inputs/`, and `run-markers/`; use `HERON_DATA_DIR` to isolate development data. `inputs/` stores content-addressed project-run inputs, and `run-markers/` stores cleanup evidence keyed by the canonical project root.
+Use `HERON_DATA_DIR` to isolate development data, including `config.json` and `heron.db`.
 - The open project retains `.heron.lock` in its root while Heron owns it; the file is removed on close and is not project content.
 - The Go sidecar stores installed GitHub skills and its JSON library record under `library/`. Skill installations require an explicit commit and remain separate for each repository, path, and commit. Project-level enablement and MCP installation are not yet implemented.

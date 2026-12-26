@@ -1437,7 +1437,7 @@ pub(super) fn region_kind_label(kind: heron_domain::links::RegionKind) -> String
         RegionKind::Derivation => "推导",
         RegionKind::Objective => "目标",
         RegionKind::Algorithm => "算法",
-        RegionKind::Experiment => "实验",
+        RegionKind::Experiment => "历史标注",
         RegionKind::Caveat => "限制",
         RegionKind::Other => "其他",
     }

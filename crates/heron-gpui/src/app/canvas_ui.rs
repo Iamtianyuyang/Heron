@@ -14,12 +14,12 @@ use super::canvas::{
     CanvasNoteTarget, CanvasPoint, CanvasRect, CanvasTarget, CanvasViewport, CanvasWireEnd,
     CANVAS_CORNERS,
 };
-use super::{
-    code_font, ui_font, HeronApp, Status, Tone, ACCENT, BORDER, ERROR, FAINT, MUTED, PALETTE,
-    PANEL, TEXT, WARN,
+use super::design::tokens::{
+    self, ACCENT, ACCENT_SOFT, DANGER as ERROR, DISABLED as FAINT, MUTED, PANEL, TEXT, WARN,
 };
+use super::{code_font, ui_font, HeronApp, Status, Tone, PALETTE};
 
-const CANVAS_CARD_RADIUS: f32 = 8.0;
+const CANVAS_CARD_RADIUS: f32 = tokens::CONTROL_RADIUS;
 pub(super) const CANVAS_NOTE_LINE_HEIGHT: f32 = 18.0;
 pub(super) const CANVAS_NOTE_PADDING: f32 = 10.0;
 pub(super) const NOTE_EDITOR_HEIGHT: f32 = 142.0;
@@ -232,7 +232,7 @@ fn paint_round_rect(
     rect: CanvasRect,
     radius: f32,
     fill_color: Option<u32>,
-    stroke_color: Option<(u32, f32, bool)>,
+    stroke_color: Option<(gpui::Rgba, f32, bool)>,
 ) {
     if let Some(color) = fill_color {
         if let Some(path) = rounded_rect_path(rect, radius, None, false) {
@@ -241,7 +241,7 @@ fn paint_round_rect(
     }
     if let Some((color, width, dashed)) = stroke_color {
         if let Some(path) = rounded_rect_path(rect, radius, Some(width), dashed) {
-            window.paint_path(path, rgb(color));
+            window.paint_path(path, color);
         }
     }
 }
@@ -317,7 +317,11 @@ fn paint_text_block(
 
 fn build_prepaint(bounds: Bounds<Pixels>, window: &mut Window, app: &HeronApp) -> CanvasPrepaint {
     let captured = CanvasBounds::from_bounds(bounds);
-    app.canvas.bounds.set(captured);
+    if app.canvas.bounds.replace(captured) != captured
+        && (app.canvas.note_edit.is_some() || app.canvas.menu.is_some())
+    {
+        window.request_animation_frame();
+    }
     let viewport = CanvasViewport {
         width: captured.width.round().max(1.0) as u32,
         height: captured.height.round().max(1.0) as u32,
@@ -348,7 +352,7 @@ fn build_prepaint(bounds: Bounds<Pixels>, window: &mut Window, app: &HeronApp) -
                 window,
                 ui_font(),
                 &title,
-                12.0,
+                tokens::BODY,
                 if region.stale { WARN } else { TEXT },
                 rect.width - 98.0,
                 1,
@@ -373,7 +377,7 @@ fn build_prepaint(bounds: Bounds<Pixels>, window: &mut Window, app: &HeronApp) -
                 window,
                 ui_font(),
                 &summary,
-                11.0,
+                tokens::BODY,
                 if region.summary.trim().is_empty() {
                     FAINT
                 } else {
@@ -400,7 +404,7 @@ fn build_prepaint(bounds: Bounds<Pixels>, window: &mut Window, app: &HeronApp) -
                 window,
                 ui_font(),
                 &title,
-                11.5,
+                tokens::BODY,
                 tone_color(note.color),
                 rect.width - 24.0,
                 1,
@@ -425,7 +429,7 @@ fn build_prepaint(bounds: Bounds<Pixels>, window: &mut Window, app: &HeronApp) -
                 window,
                 ui_font(),
                 &body,
-                11.0,
+                tokens::BODY,
                 if note.text.trim().is_empty() {
                     FAINT
                 } else {
@@ -455,7 +459,7 @@ fn build_prepaint(bounds: Bounds<Pixels>, window: &mut Window, app: &HeronApp) -
                 window,
                 code_font(),
                 &code.title,
-                11.0,
+                tokens::CODE,
                 TEXT,
                 code.rect.width - 24.0,
                 1,
@@ -480,7 +484,7 @@ fn build_prepaint(bounds: Bounds<Pixels>, window: &mut Window, app: &HeronApp) -
                 window,
                 code_font(),
                 &snippet,
-                10.5,
+                tokens::CODE,
                 MUTED,
                 code.rect.width - 24.0,
                 code.snippet_lines,
@@ -497,8 +501,8 @@ fn build_prepaint(bounds: Bounds<Pixels>, window: &mut Window, app: &HeronApp) -
             lines: shape_canvas_text(
                 window,
                 ui_font(),
-                "当前文档还没有可显示的对照框",
-                14.0,
+                "暂无对照内容。先在文档中标注区域，再关联代码。",
+                tokens::BODY,
                 MUTED,
                 (viewport.width as f32 - 48.0).max(80.0),
                 2,
@@ -517,7 +521,7 @@ fn build_prepaint(bounds: Bounds<Pixels>, window: &mut Window, app: &HeronApp) -
                 window,
                 ui_font(),
                 message,
-                11.0,
+                tokens::CAPTION,
                 ACCENT,
                 (viewport.width as f32 - 44.0).max(80.0),
                 1,
@@ -547,8 +551,9 @@ fn paint_scene(
     cx: &mut gpui::App,
 ) {
     let origin = bounds.origin;
+    let border = rgba(tokens::BORDER_RGBA);
     let scroll = prepaint.scroll_y;
-    window.paint_quad(fill(bounds, rgb(0xF8FAFC)));
+    window.paint_quad(fill(bounds, rgb(PANEL)));
     window.with_content_mask(Some(ContentMask { bounds }), |window| {
         let sheet = CanvasRect::new(
             f32::from(origin.x) + prepaint.scene.sheet.x,
@@ -560,13 +565,7 @@ fn paint_scene(
                 .height
                 .max(prepaint.scene.content_height),
         );
-        paint_round_rect(
-            window,
-            sheet,
-            12.0,
-            Some(PANEL),
-            Some((0xE3E8EF, 1.0, false)),
-        );
+        paint_round_rect(window, sheet, 12.0, Some(PANEL), Some((border, 1.0, false)));
 
         let visible = CanvasRect::new(
             0.0,
@@ -655,15 +654,15 @@ fn paint_scene(
                 code.rect.width,
                 code.rect.height,
             );
-            if rect.bottom() < 0.0 || rect.y > f32::from(bounds.size.height) {
+            if rect.bottom() < f32::from(bounds.top()) || rect.y > f32::from(bounds.bottom()) {
                 continue;
             }
             paint_round_rect(
                 window,
                 rect,
                 10.0,
-                Some(0xFBFCFE),
-                Some((BORDER, 1.2, false)),
+                Some(tokens::SIDEBAR),
+                Some((border, 1.2, false)),
             );
             let port = CanvasPoint::new(
                 f32::from(origin.x) + code.input_port.x,
@@ -684,7 +683,7 @@ fn paint_scene(
                 }) if key == &code.key
             );
             if let Some(path) = circle_path(port, if target_active { 6.0 } else { 4.5 }) {
-                window.paint_path(path, rgb(if target_active { ACCENT } else { 0x94A3B8 }));
+                window.paint_path(path, rgb(if target_active { ACCENT } else { FAINT }));
             }
         }
 
@@ -696,7 +695,7 @@ fn paint_scene(
                 content_rect.width,
                 content_rect.height,
             );
-            if rect.bottom() < -24.0 || rect.y > f32::from(bounds.size.height) + 24.0 {
+            if rect.bottom() < f32::from(bounds.top()) || rect.y > f32::from(bounds.bottom()) {
                 continue;
             }
             let selected = prepaint.selected_region.as_deref() == Some(region.id.as_str())
@@ -707,27 +706,23 @@ fn paint_scene(
             );
             let tone = tone_color(region.color);
             let fill_color = if region.stale {
-                0xFFFBF5
+                tokens::BG
             } else if selected {
-                0xEFF5FF
+                ACCENT_SOFT
             } else {
-                0xFFFFFF
+                PANEL
             };
             paint_round_rect(window, rect, CANVAS_CARD_RADIUS, Some(fill_color), None);
-            let wash = rgba((tone << 8) | 0x0F);
-            if let Some(path) = rounded_rect_path(rect, CANVAS_CARD_RADIUS, None, false) {
-                window.paint_path(path, wash);
-            }
             let border_color = if selected {
-                ACCENT
+                rgb(ACCENT)
             } else if region.stale {
-                WARN
+                rgb(WARN)
             } else if hovered {
-                tone
+                rgb(tone)
             } else {
-                0xCBD5E1
+                border
             };
-            let border_width = if selected { 2.2 } else { 1.6 };
+            let border_width = if selected { 2. } else { 1. };
             paint_round_rect(
                 window,
                 rect,
@@ -742,7 +737,7 @@ fn paint_scene(
                     rect.width - 10.0,
                     rect.height - 10.0,
                 );
-                paint_round_rect(window, inset, 5.0, None, Some((tone, 1.0, false)));
+                paint_round_rect(window, inset, 5.0, None, Some((rgb(tone), 1.0, false)));
             }
             let edit = CanvasRect::new(
                 f32::from(origin.x) + content_rect.right() - 72.0,
@@ -754,8 +749,8 @@ fn paint_scene(
                 window,
                 edit,
                 6.0,
-                Some(if selected { 0xDCE8FF } else { 0xF1F5F9 }),
-                Some((if selected { ACCENT } else { BORDER }, 1.0, false)),
+                Some(if selected { ACCENT_SOFT } else { tokens::BG }),
+                Some((if selected { rgb(ACCENT) } else { border }, 1.0, false)),
             );
             let mut edit_label = shape_canvas_text(
                 window,
@@ -765,7 +760,7 @@ fn paint_scene(
                 } else {
                     "编辑摘要"
                 },
-                10.0,
+                tokens::CAPTION,
                 if selected { ACCENT } else { MUTED },
                 54.0,
                 1,
@@ -821,7 +816,7 @@ fn paint_scene(
                         ),
                         rgb(PANEL),
                     ));
-                    paint_round_rect(window, handle, 2.0, None, Some((ACCENT, 1.5, false)));
+                    paint_round_rect(window, handle, 2.0, None, Some((rgb(ACCENT), 1.5, false)));
                 }
             }
             if matches!(
@@ -837,7 +832,7 @@ fn paint_scene(
                     rect.inset(-3.0),
                     CANVAS_CARD_RADIUS + 3.0,
                     None,
-                    Some((ACCENT, 2.4, false)),
+                    Some((rgb(ACCENT), 2.4, false)),
                 );
             }
         }
@@ -850,7 +845,7 @@ fn paint_scene(
                 content_rect.width,
                 content_rect.height,
             );
-            if rect.bottom() < -24.0 || rect.y > f32::from(bounds.size.height) + 24.0 {
+            if rect.bottom() < f32::from(bounds.top()) || rect.y > f32::from(bounds.bottom()) {
                 continue;
             }
             let selected = prepaint.selected_link.as_deref() == Some(note.link_id.as_str());
@@ -862,14 +857,14 @@ fn paint_scene(
                 window,
                 rect,
                 CANVAS_CARD_RADIUS,
-                Some(if selected { 0xFFF9E8 } else { 0xFFFDF7 }),
+                Some(if selected { ACCENT_SOFT } else { PANEL }),
                 Some((
                     if selected {
-                        ACCENT
+                        rgb(ACCENT)
                     } else if hovered {
-                        tone_color(note.color)
+                        rgb(tone_color(note.color))
                     } else {
-                        0xE7D9B7
+                        border
                     },
                     if selected { 2.0 } else { 1.3 },
                     false,
@@ -885,8 +880,8 @@ fn paint_scene(
                 window,
                 edit,
                 6.0,
-                Some(0xFFF7E4),
-                Some((0xD6C28F, 1.0, false)),
+                Some(tokens::BG),
+                Some((border, 1.0, false)),
             );
             let mut label = shape_canvas_text(
                 window,
@@ -896,7 +891,7 @@ fn paint_scene(
                 } else {
                     "编辑批注"
                 },
-                10.0,
+                tokens::CAPTION,
                 MUTED,
                 60.0,
                 1,
@@ -923,7 +918,7 @@ fn paint_scene(
                     handle_rect,
                     2.0,
                     Some(PANEL),
-                    Some((ACCENT, 1.5, false)),
+                    Some((rgb(ACCENT), 1.5, false)),
                 );
             }
         }
@@ -948,7 +943,7 @@ fn paint_scene(
                         original,
                         CANVAS_CARD_RADIUS,
                         None,
-                        Some((FAINT, 1.2, true)),
+                        Some((rgb(FAINT), 1.2, true)),
                     );
                     let preview = CanvasRect::new(
                         f32::from(origin.x) + preview_rect.x,
@@ -963,8 +958,8 @@ fn paint_scene(
                         None,
                         Some((
                             match target {
-                                CanvasTarget::Region { .. } => ACCENT,
-                                CanvasTarget::LinkNote { .. } => tone_color(2),
+                                CanvasTarget::Region { .. } => rgb(ACCENT),
+                                CanvasTarget::LinkNote { .. } => rgb(tone_color(2)),
                             },
                             2.4,
                             false,
@@ -987,7 +982,7 @@ fn paint_scene(
                         preview,
                         CANVAS_CARD_RADIUS,
                         None,
-                        Some((ACCENT, 2.2, false)),
+                        Some((rgb(ACCENT), 2.2, false)),
                     );
                 }
                 CanvasDrag::Wire {
@@ -1151,7 +1146,7 @@ fn paint_scene(
         }
 
         let max_scroll = prepaint.scene.max_scroll();
-        if max_scroll > 0.0 {
+        if max_scroll > 0.0 && bounds.size.height >= px(44.) {
             let viewport_height = f32::from(bounds.size.height);
             let track = CanvasRect::new(
                 f32::from(origin.x) + f32::from(bounds.size.width) - 9.0,
@@ -1159,7 +1154,7 @@ fn paint_scene(
                 4.0,
                 viewport_height - 16.0,
             );
-            paint_round_rect(window, track, 2.0, Some(0xE2E8F0), None);
+            paint_round_rect(window, track, 2.0, Some(tokens::BG), None);
             let thumb_height = (track.height * (viewport_height / prepaint.scene.content_height))
                 .clamp(28.0, track.height);
             let thumb_y = track.y + (track.height - thumb_height) * (scroll / max_scroll);
@@ -1167,7 +1162,7 @@ fn paint_scene(
                 window,
                 CanvasRect::new(track.x, thumb_y, track.width, thumb_height),
                 2.0,
-                Some(0x94A3B8),
+                Some(FAINT),
                 None,
             );
         }
@@ -1221,7 +1216,7 @@ fn canvas_note_selection_quads(
                 point(bounds.left() + px(left), top),
                 point(bounds.left() + px(right), bottom),
             ),
-            rgba(0x2563EB2E),
+            rgb(ACCENT_SOFT),
         ));
     }
     quads
@@ -1303,7 +1298,7 @@ impl Element for CanvasNoteEditorElement {
             .filter(|range| !range.is_empty());
         let run_font = font(ui_font());
         let line_height = px(CANVAS_NOTE_LINE_HEIGHT);
-        let font_size = px(12.5);
+        let font_size = px(tokens::CODE);
         let wrap_width = (bounds.size.width - px(CANVAS_NOTE_PADDING * 2.0)).max(px(60.0));
         let mut lines = Vec::new();
         let mut glyph_positions = Vec::new();
@@ -1508,12 +1503,12 @@ impl Element for CanvasNoteEditorElement {
                 }
             }
         });
-        if prepaint.max_scroll > 0.0 {
+        if prepaint.max_scroll > 0.0 && viewport_height >= 34. {
             let track = Bounds::new(
                 point(bounds.right() - px(7.0), bounds.top() + px(6.0)),
                 size(px(3.0), px(viewport_height - 12.0)),
             );
-            window.paint_quad(fill(track, rgb(0xE2E8F0)));
+            window.paint_quad(fill(track, rgb(tokens::BG)));
             let thumb_height = ((viewport_height - 12.0)
                 * ((viewport_height) / (viewport_height + prepaint.max_scroll)))
                 .clamp(22.0, viewport_height - 12.0);
@@ -1524,7 +1519,7 @@ impl Element for CanvasNoteEditorElement {
                     point(px(f32::from(track.origin.x)), px(thumb_y)),
                     size(px(3.0), px(thumb_height)),
                 ),
-                rgb(0x94A3B8),
+                rgb(FAINT),
             ));
         }
         let glyph_positions = prepaint.glyph_positions.clone();
@@ -1691,33 +1686,49 @@ impl HeronApp {
         cx.notify();
     }
 
-    pub(super) fn render_canvas(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn render_canvas(&self, _window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        div()
+            .flex_1()
+            .min_h(px(0.))
+            .w_full()
+            .flex()
+            .flex_col()
+            .bg(rgb(PANEL))
+            .child(
+                div()
+                    .flex_none()
+                    .h(px(tokens::BAR))
+                    .px(px(tokens::PAGE_PAD))
+                    .flex()
+                    .items_center()
+                    .gap(px(tokens::SECTION_GAP))
+                    .border_b_1()
+                    .border_color(rgba(tokens::BORDER_RGBA))
+                    .child(
+                        div()
+                            .flex_none()
+                            .text_size(px(tokens::TITLE))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(rgb(TEXT))
+                            .child("对照画布"),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(0.))
+                            .truncate()
+                            .text_size(px(tokens::CAPTION))
+                            .text_color(rgb(MUTED))
+                            .child("拖动卡片调整位置 · Home 复位 · Shift+F10 打开操作"),
+                    ),
+            )
+            .child(self.canvas_surface(cx))
+            .into_any_element()
+    }
+
+    fn canvas_surface(&self, cx: &mut Context<Self>) -> AnyElement {
         let entity = cx.entity();
         let paint_entity = entity.clone();
-        let bounds_cell = self.canvas.bounds.clone();
-        let viewport_size = window.viewport_size();
-        let dock_hidden = self.mcp_ui.open && viewport_size.width < px(1280.);
-        let inspector_width = if dock_hidden { 0.0 } else { 352.0 };
-        let estimated_width = (f32::from(viewport_size.width) - 284.0 - inspector_width).max(160.0);
-        let estimated_height = (f32::from(viewport_size.height) - 46.0 - 26.0 - 36.0).max(120.0);
-        let captured = self.canvas.bounds.get();
-        let canvas_bounds = if captured.width > 1.0 && captured.height > 1.0 {
-            captured
-        } else {
-            CanvasBounds {
-                origin_x: 284.0,
-                origin_y: 82.0,
-                width: estimated_width,
-                height: estimated_height,
-            }
-        };
-        let viewport = CanvasViewport {
-            width: canvas_bounds.width.round() as u32,
-            height: canvas_bounds.height.round() as u32,
-        };
-        let scene = self.canvas_scene(viewport);
-        let scroll_y = self.canvas.scroll_y.clamp(0.0, scene.max_scroll());
-
         let mut root = div()
             .id("document-canvas")
             .debug_selector(|| "document-canvas".to_string())
@@ -1744,7 +1755,6 @@ impl HeronApp {
             .child(
                 canvas(
                     move |bounds, window, cx| {
-                        bounds_cell.set(CanvasBounds::from_bounds(bounds));
                         let app = entity.read(cx);
                         build_prepaint(bounds, window, app)
                     },
@@ -1778,6 +1788,19 @@ impl HeronApp {
                 .size_full(),
             );
 
+        // 浮层与鼠标命中共用预绘制时记录的工作面坐标。尺寸变化时下一帧校准。
+        let canvas_bounds = self.canvas.bounds.get();
+        if (self.canvas.note_edit.is_none() && self.canvas.menu.is_none())
+            || canvas_bounds.width <= 1.
+            || canvas_bounds.height <= 1.
+        {
+            return root.into_any_element();
+        }
+        let scene = self.canvas_scene(CanvasViewport {
+            width: canvas_bounds.width.round() as u32,
+            height: canvas_bounds.height.round() as u32,
+        });
+        let scroll_y = self.canvas.scroll_y.clamp(0., scene.max_scroll());
         if let Some(edit) = &self.canvas.note_edit {
             let target = match edit.target() {
                 CanvasNoteTarget::Sticky { .. } => return root.into_any_element(),
@@ -1789,7 +1812,10 @@ impl HeronApp {
                 },
             };
             if let Some(rect) = scene.rect_for_target(&target) {
-                let width = rect.width.max(260.0).min(canvas_bounds.width - 16.0);
+                let width = rect
+                    .width
+                    .max(260.0)
+                    .min((canvas_bounds.width - 16.0).max(1.));
                 let x = rect.x.min(canvas_bounds.width - width - 8.0).max(8.0);
                 let desired_y = rect.y - scroll_y;
                 let y = desired_y
@@ -1829,7 +1855,7 @@ impl HeronApp {
                                 .gap_1()
                                 .child(
                                     div()
-                                        .text_size(px(10.))
+                                        .text_size(px(tokens::CAPTION))
                                         .text_color(rgb(FAINT))
                                         .mr_1()
                                         .child("Ctrl+Enter 保存"),
@@ -1842,9 +1868,9 @@ impl HeronApp {
                                         .py(px(3.))
                                         .rounded_md()
                                         .border_1()
-                                        .border_color(rgb(BORDER))
+                                        .border_color(rgba(tokens::BORDER_RGBA))
                                         .bg(rgb(PANEL))
-                                        .text_size(px(10.5))
+                                        .text_size(px(tokens::CAPTION))
                                         .text_color(rgb(MUTED))
                                         .cursor_pointer()
                                         .on_click(cx.listener(|this, _, window, cx| {
@@ -1861,7 +1887,7 @@ impl HeronApp {
                                         .py(px(3.))
                                         .rounded_md()
                                         .bg(rgb(ACCENT))
-                                        .text_size(px(10.5))
+                                        .text_size(px(tokens::CAPTION))
                                         .text_color(rgb(PANEL))
                                         .cursor_pointer()
                                         .on_click(cx.listener(|this, _, window, cx| {
@@ -1879,7 +1905,7 @@ impl HeronApp {
                                     .bottom(px(6.))
                                     .max_w(px(width - 180.0))
                                     .truncate()
-                                    .text_size(px(10.5))
+                                    .text_size(px(tokens::CAPTION))
                                     .text_color(rgb(ERROR))
                                     .child(message),
                             )
@@ -1924,7 +1950,7 @@ impl HeronApp {
                 } else {
                     2
                 };
-                let menu_height = 8.0 + item_count as f32 * 26.0;
+                let menu_height = 2. * tokens::GRID + 2. + item_count as f32 * tokens::ROW;
                 let x = rect
                     .right()
                     .min(canvas_bounds.width - menu_width - 8.0)
@@ -1938,12 +1964,14 @@ impl HeronApp {
                         .id("canvas-menu-edit")
                         .debug_selector(|| "canvas-menu-edit".to_string())
                         .px_2()
-                        .py_1()
+                        .h(px(tokens::ROW))
+                        .flex()
+                        .items_center()
                         .rounded_sm()
-                        .text_size(px(11.))
+                        .text_size(px(tokens::BODY))
                         .text_color(rgb(TEXT))
                         .cursor_pointer()
-                        .hover(|style| style.bg(rgb(0xEEF2F7)))
+                        .hover(|style| style.bg(rgba(tokens::HOVER_RGBA)))
                         .on_click(cx.listener(|this, _, window, cx| {
                             cx.stop_propagation();
                             this.canvas_menu_edit_action(window, cx);
@@ -1957,12 +1985,14 @@ impl HeronApp {
                             .id("canvas-menu-rewire")
                             .debug_selector(|| "canvas-menu-rewire".to_string())
                             .px_2()
-                            .py_1()
+                            .h(px(tokens::ROW))
+                            .flex()
+                            .items_center()
                             .rounded_sm()
-                            .text_size(px(11.))
+                            .text_size(px(tokens::BODY))
                             .text_color(rgb(TEXT))
                             .cursor_pointer()
-                            .hover(|style| style.bg(rgb(0xEEF2F7)))
+                            .hover(|style| style.bg(rgba(tokens::HOVER_RGBA)))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 cx.stop_propagation();
                                 this.canvas_menu_rewire_action(cx);
@@ -1977,12 +2007,14 @@ impl HeronApp {
                             .id("canvas-menu-disconnect")
                             .debug_selector(|| "canvas-menu-disconnect".to_string())
                             .px_2()
-                            .py_1()
+                            .h(px(tokens::ROW))
+                            .flex()
+                            .items_center()
                             .rounded_sm()
-                            .text_size(px(11.))
+                            .text_size(px(tokens::BODY))
                             .text_color(rgb(ERROR))
                             .cursor_pointer()
-                            .hover(|style| style.bg(rgb(0xFEF2F2)))
+                            .hover(|style| style.bg(rgba(tokens::DIFF_DEL_RGBA)))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 cx.stop_propagation();
                                 this.canvas_menu_disconnect_action(cx);
@@ -1996,12 +2028,14 @@ impl HeronApp {
                         .id("canvas-menu-reset")
                         .debug_selector(|| "canvas-menu-reset".to_string())
                         .px_2()
-                        .py_1()
+                        .h(px(tokens::ROW))
+                        .flex()
+                        .items_center()
                         .rounded_sm()
-                        .text_size(px(11.))
+                        .text_size(px(tokens::BODY))
                         .text_color(rgb(MUTED))
                         .cursor_pointer()
-                        .hover(|style| style.bg(rgb(0xEEF2F7)))
+                        .hover(|style| style.bg(rgba(tokens::HOVER_RGBA)))
                         .on_click(cx.listener(|this, _, _, cx| {
                             cx.stop_propagation();
                             this.canvas_menu_reset_action(cx);
@@ -2017,15 +2051,14 @@ impl HeronApp {
                         .left(px(x))
                         .top(px(y))
                         .w(px(menu_width))
-                        .p_1()
+                        .p(px(tokens::GRID))
                         .rounded_md()
                         .border_1()
-                        .border_color(rgb(BORDER))
+                        .border_color(rgba(tokens::BORDER_RGBA))
                         .bg(rgb(PANEL))
                         .shadow_md()
                         .flex()
                         .flex_col()
-                        .gap_1()
                         .occlude()
                         .on_mouse_down(
                             gpui::MouseButton::Left,

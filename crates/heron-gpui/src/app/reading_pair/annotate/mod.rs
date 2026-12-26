@@ -279,9 +279,15 @@ impl HeronApp {
             tone: Tone::Info,
             message: match next {
                 Some(AnnotateTool::Highlight) => {
-                    "高亮工具 · 在文字上拖动直接划重点，Esc 退出".into()
+                    format!(
+                        "{}高亮 · 拖选文字，Esc 退出",
+                        color_name(self.pdf_annotations.highlight_color)
+                    )
                 }
-                Some(AnnotateTool::Ink) => "涂鸦工具 · 在页面按住手绘，Esc 取消未落笔笔画".into(),
+                Some(AnnotateTool::Ink) => format!(
+                    "{}手写笔 · 按住拖动，Esc 取消当前笔画",
+                    color_name(self.pdf_annotations.ink_color)
+                ),
                 None => "已退出标注工具".into(),
             },
         };
@@ -500,7 +506,13 @@ impl HeronApp {
             .into_iter()
             .map(|color| {
                 let id = note.id.clone();
-                ContextMenuItem::action(color_label(color, is_ink), move |app, window, cx| {
+                let label = if color == note.color {
+                    let kind = if is_ink { "笔画" } else { "高亮" };
+                    format!("{}{} · 当前", color_name(color), kind)
+                } else {
+                    color_label(color, is_ink)
+                };
+                ContextMenuItem::action(label, move |app, window, cx| {
                     app.recolor_pdf_annotation(&id, color, window, cx);
                 })
             })
@@ -702,15 +714,19 @@ fn selection_token(app: &HeronApp) -> Option<SelectionToken> {
     })
 }
 
-pub(super) fn color_label(color: AnnotationColor, is_ink: bool) -> String {
-    let name = match color {
+fn color_name(color: AnnotationColor) -> &'static str {
+    match color {
         AnnotationColor::Yellow => "黄色",
         AnnotationColor::Green => "绿色",
         AnnotationColor::Pink => "粉色",
         AnnotationColor::Blue => "蓝色",
         AnnotationColor::Red => "红色",
         AnnotationColor::Charcoal => "墨色",
-    };
+    }
+}
+
+pub(super) fn color_label(color: AnnotationColor, is_ink: bool) -> String {
+    let name = color_name(color);
     if is_ink {
         format!("改为{name}笔画")
     } else {

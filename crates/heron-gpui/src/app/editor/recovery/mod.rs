@@ -3,6 +3,35 @@ use super::*;
 #[cfg(test)]
 mod tests;
 
+fn recovery_button(
+    label: &'static str,
+    selector: &'static str,
+    action: impl Fn(&mut HeronApp, &mut Window, &mut Context<HeronApp>) + 'static,
+    cx: &mut Context<HeronApp>,
+) -> design::controls::TextButton {
+    design::controls::text_button(
+        div()
+            .id(selector)
+            .debug_selector(move || selector.to_owned())
+            .role(gpui::Role::Button)
+            .aria_label(label)
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_center()
+            .h(px(7. * tokens::GRID))
+            .px(px(2. * tokens::GRID))
+            .rounded(px(tokens::CONTROL_RADIUS))
+            .text_size(px(tokens::CAPTION))
+            .cursor_pointer()
+            .on_mouse_down(gpui::MouseButton::Left, |_, window, _| {
+                window.prevent_default()
+            }),
+        label,
+        cx.listener(move |app, _, window, cx| action(app, window, cx)),
+    )
+}
+
 impl HeronApp {
     pub(in crate::app) fn guard_file_composition(&mut self, cx: &mut Context<Self>) -> bool {
         if self.center_view == CenterView::Writing || self.editor_marked_range.is_none() {
@@ -41,7 +70,11 @@ impl HeronApp {
 
     pub(in crate::app) fn render_file_revert(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         (self.editor_error.is_none() && self.can_revert_source()).then(|| {
-            window_toolbar_button("还原", "btn-revert-file", Self::reload_editor_action, cx)
+            recovery_button("还原", "btn-revert-file", Self::reload_editor_action, cx)
+                .bg(rgba(tokens::WARN_SOFT))
+                .text_color(rgb(tokens::WARN))
+                .hover(|style| style.bg(rgba(tokens::WARN_HOVER)))
+                .into_any_element()
         })
     }
 
@@ -115,29 +148,44 @@ impl HeronApp {
 
     pub(in crate::app) fn file_reload_controls(&self, cx: &mut Context<Self>) -> AnyElement {
         let Some(request) = self.pending_file_reload().cloned() else {
-            return window_toolbar_button(
-                "重新载入（放弃修改）",
-                "btn-reload-file",
-                Self::reload_editor_action,
-                cx,
-            );
+            let label = if self.editor.as_ref().is_some_and(EditorDocument::dirty) {
+                "放弃修改并重载…"
+            } else {
+                "重新载入"
+            };
+            return recovery_button(label, "btn-reload-file", Self::reload_editor_action, cx)
+                .bg(rgb(tokens::PANEL))
+                .text_color(rgb(tokens::ACCENT))
+                .hover(|style| style.bg(rgb(tokens::ACCENT_SOFT)))
+                .into_any_element();
         };
         div()
             .flex_none()
             .flex()
-            .gap_2()
-            .child(window_toolbar_button(
-                "确认放弃",
-                "btn-confirm-reload",
-                move |app, window, cx| app.confirm_file_reload(&request, window, cx),
-                cx,
-            ))
-            .child(window_toolbar_button(
-                "取消（保留本地修改）",
-                "btn-cancel-reload",
-                Self::cancel_file_reload,
-                cx,
-            ))
+            .gap(px(tokens::GRID))
+            .child(
+                recovery_button(
+                    "确认放弃修改",
+                    "btn-confirm-reload",
+                    move |app, window, cx| app.confirm_file_reload(&request, window, cx),
+                    cx,
+                )
+                .bg(rgb(tokens::DANGER_SOFT))
+                .text_color(rgb(tokens::DANGER))
+                .hover(|style| style.bg(rgb(tokens::DANGER)).text_color(rgb(tokens::PANEL))),
+            )
+            .child(
+                recovery_button(
+                    "保留修改",
+                    "btn-cancel-reload",
+                    Self::cancel_file_reload,
+                    cx,
+                )
+                .bg(rgb(tokens::ACCENT))
+                .text_color(rgb(tokens::PANEL))
+                .on_accent()
+                .hover(|style| style.bg(rgb(tokens::ACCENT_HOVER))),
+            )
             .into_any_element()
     }
 }

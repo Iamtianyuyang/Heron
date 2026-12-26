@@ -57,9 +57,11 @@ impl Controls<'_> {
         }
         let filter = event.clone();
         let heading = row()
-            .px(px(4. * GRID))
+            .bg(rgb(tokens::BG))
+            .px(px(tokens::PAGE_PAD))
             .h(px(9. * GRID))
-            .child(label(format!("本组关联 {count}")).flex_1())
+            .child(label("本组关联").flex_1())
+            .child(caption(count.to_string()))
             .child(
                 keyboard(button(
                     "有批注",
@@ -198,7 +200,8 @@ impl HeronApp {
                     .w_full()
                     .min_w(px(0.))
                     .h(px(10. * GRID))
-                    .px(px(4. * GRID))
+                    .bg(rgb(tokens::SIDEBAR))
+                    .px(px(tokens::PAGE_PAD))
                     .flex()
                     .flex_col()
                     .justify_center()
@@ -212,7 +215,13 @@ impl HeronApp {
                                 line.text_color(rgb(tokens::ACCENT))
                             })
                             .child(label(truncate_text(&title, 96)).flex_1())
-                            .child(caption(target.range).flex_none()),
+                            .child(
+                                caption(target.range)
+                                    .max_w(relative(0.45))
+                                    .when(current && enabled, |range| {
+                                        range.text_color(rgb(tokens::ACCENT))
+                                    }),
+                            ),
                     )
                     .child(
                         caption(location)
@@ -224,7 +233,9 @@ impl HeronApp {
                     controls::press_button(
                         element
                             .cursor_pointer()
-                            .hover(|style| style.bg(rgb(tokens::ACCENT_SOFT)))
+                            .when(!current, |item| {
+                                item.hover(|style| style.bg(rgb(tokens::ACCENT_SOFT)))
+                            })
                             .on_mouse_down(gpui::MouseButton::Left, |_, window, _| {
                                 window.prevent_default()
                             }),

@@ -106,9 +106,14 @@ impl HeronApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if items.is_empty() {
-            return;
-        }
+        let items = if items.is_empty() {
+            vec![ContextMenuItem::disabled(
+                "未选中可操作的内容",
+                "请选择其他条目",
+            )]
+        } else {
+            items
+        };
         let focuses: Vec<_> = items
             .iter()
             .map(|_| cx.focus_handle().tab_stop(true))
@@ -294,7 +299,7 @@ impl HeronApp {
     ) -> Option<AnyElement> {
         let menu = self.desk.sidebar_menu.as_ref()?;
         let width = px(224.);
-        let item_height = px(30.);
+        let item_height = px(tokens::ROW);
         let separators = menu
             .items
             .iter()
@@ -303,7 +308,8 @@ impl HeronApp {
                 *index > 0 && item.dangerous && !menu.items[*index - 1].dangerous
             })
             .count();
-        let height = px(menu.items.len() as f32 * 30. + separators as f32 * 9. + 14.);
+        let height =
+            px(tokens::BAR + menu.items.len() as f32 * tokens::ROW + separators as f32 * 9. + 14.);
         let viewport = window.viewport_size();
         let margin = px(8.);
         let max_x = (viewport.width - width - margin).max(margin);
@@ -330,9 +336,29 @@ impl HeronApp {
             .left(x)
             .top(y)
             .w(width)
+            .max_h((viewport.height - margin * 2.).max(px(tokens::ROW)))
+            .overflow_y_scroll()
             .p(px(6.))
             .flex()
             .flex_col()
+            .child(
+                div()
+                    .flex_none()
+                    .h(px(tokens::BAR))
+                    .px(px(tokens::SECTION_GAP))
+                    .flex()
+                    .items_center()
+                    .text_size(px(tokens::TITLE))
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .text_color(rgb(tokens::TEXT))
+                    .child(if menu.items.iter().any(|item| item.action.is_some()) {
+                        "可用操作"
+                    } else {
+                        "暂无可用操作"
+                    })
+                    .border_b_1()
+                    .border_color(rgba(tokens::BORDER_RGBA)),
+            )
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation());
         for (index, item) in menu.items.iter().enumerate() {
@@ -378,7 +404,7 @@ impl HeronApp {
                     .flex()
                     .items_center()
                     .rounded(px(tokens::CONTROL_RADIUS))
-                    .text_size(px(tokens::CAPTION))
+                    .text_size(px(tokens::BODY))
                     .text_color(rgb(if !enabled {
                         tokens::DISABLED
                     } else if item.dangerous {
@@ -433,7 +459,7 @@ impl HeronApp {
                                 app.run_sidebar_context_action(index, window, cx);
                             }))
                     })
-                    .child(label),
+                    .child(div().flex_1().min_w(px(0.)).truncate().child(label)),
             );
         }
         Some(

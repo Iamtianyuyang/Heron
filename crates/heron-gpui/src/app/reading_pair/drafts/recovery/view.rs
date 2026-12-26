@@ -7,11 +7,13 @@ impl HeronApp {
     ) -> Option<AnyElement> {
         let recovery = &self.source_recovery;
         let row = div()
-            .flex_none()
+            .min_w(px(0.))
+            .max_w(relative(1.))
             .flex()
             .items_center()
-            .gap_1()
-            .text_size(px(11.));
+            .gap(px(tokens::GRID))
+            .font_features(self.numerals.features())
+            .text_size(px(tokens::CAPTION));
         let failure = recovery
             .writes
             .failure()
@@ -25,11 +27,12 @@ impl HeronApp {
             });
         if let Some(error) = failure {
             return Some(
-                row.text_color(rgb(ERROR))
+                row.text_color(rgb(tokens::DANGER))
                     .child(
                         div()
                             .id("source-draft-error")
                             .debug_selector(|| "source-draft-error".into())
+                            .min_w(px(0.))
                             .max_w(px(320.))
                             .truncate()
                             .child(format!("本地草稿未同步 · {error}"))
@@ -65,7 +68,9 @@ impl HeronApp {
             row.child(
                 div()
                     .debug_selector(|| "source-draft-restored".into())
-                    .text_color(rgb(WARN))
+                    .min_w(px(0.))
+                    .truncate()
+                    .text_color(rgb(tokens::OK))
                     .child("已恢复本地草稿"),
             )
         });
@@ -75,7 +80,9 @@ impl HeronApp {
                     row.child(
                         div()
                             .debug_selector(|| "draft-pdf-loading".into())
-                            .text_color(rgb(design::tokens::MUTED))
+                            .min_w(px(0.))
+                            .truncate()
+                            .text_color(rgb(tokens::MUTED))
                             .child("正在读取 PDF…"),
                     )
                     .into_any_element(),
@@ -91,9 +98,12 @@ impl HeronApp {
                 div()
                     .id("source-draft-available")
                     .debug_selector(|| "source-draft-available".into())
+                    .min_w(px(0.))
                     .max_w(px(240.))
                     .truncate()
-                    .text_color(rgb(WARN))
+                    .text_ellipsis_middle()
+                    .text_color(rgb(tokens::WARN))
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
                     .child(format!("待恢复 {count} · {path}"))
                     .tooltip(move |_, cx| cx.new(|_| sidebar::NavigationTip(path.clone())).into()),
             )

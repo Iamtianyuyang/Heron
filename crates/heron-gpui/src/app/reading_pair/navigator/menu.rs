@@ -1,4 +1,4 @@
-use super::bar::{layout, Slots, INSET};
+use super::bar::{layout, INSET};
 use super::*;
 use crate::app::design::tokens;
 
@@ -17,56 +17,11 @@ enum Action {
     Command(fn(&mut HeronApp, &mut Context<HeronApp>)),
 }
 
-const ITEMS: [Item; 8] = [
-    (
-        "算法",
-        "btn-view-algorithms",
-        Action::View(CenterView::Algorithms),
-    ),
-    (
-        "快照",
-        "btn-view-snapshots",
-        Action::View(CenterView::Snapshots),
-    ),
-    (
-        "写作",
-        "btn-view-writing",
-        Action::View(CenterView::Writing),
-    ),
-    (
-        "实验",
-        "btn-view-experiments",
-        Action::View(CenterView::Experiments),
-    ),
-    (
-        "导入 YAML",
-        "btn-import",
-        Action::Command(HeronApp::import_action),
-    ),
-    (
-        "导出 YAML",
-        "btn-export",
-        Action::Command(HeronApp::export_action),
-    ),
-    (
-        "刷新",
-        "btn-reload",
-        Action::Command(HeronApp::reload_action),
-    ),
-    // P2 硬要求②：阅读台「更多」里必须能进设置，和外壳第 8 项进的是同一页。
-    (
-        "设置",
-        "menu-view-settings",
-        Action::View(CenterView::Settings),
-    ),
-];
+// Reading tools remain separate from the project menu, even in narrow windows.
 
 impl HeronApp {
     fn can_show_desk_menu(&self) -> bool {
-        self.uses_desk_bar()
-            && !self.window_close_confirming
-            && !self.window_close_waiting
-            && self.window_close_error.is_none()
+        self.uses_desk_bar() && !self.shell_menu_open()
     }
 
     pub(in crate::app) fn pair_menu_open(&self) -> bool {
@@ -115,15 +70,21 @@ impl HeronApp {
     }
 
     fn menu_items(&self, _width: Pixels) -> Vec<Item> {
-        let mut items = ITEMS.to_vec();
+        let mut items: Vec<Item> = crate::app::chrome::PRIMARY_NAV
+            .into_iter()
+            .filter(|(_, _, view)| *view != CenterView::Document)
+            .map(|(label, id, view)| {
+                let selector = if view == CenterView::Settings {
+                    "menu-view-settings"
+                } else {
+                    id
+                };
+                (label, selector, Action::View(view))
+            })
+            .collect();
         if self.reading_pair.is_none() {
             return items;
         }
-        items.push((
-            "打开项目",
-            "btn-open-project",
-            Action::Command(Self::open_project_action),
-        ));
         items.push(("撤销", "btn-undo", Action::Window(Self::undo_toolbar)));
         items.push(("重做", "btn-redo", Action::Window(Self::redo_toolbar)));
         if self
@@ -191,7 +152,7 @@ impl HeronApp {
         }
     }
 
-    fn pair_secondary(&self, slots: Slots, cx: &mut Context<Self>) -> impl IntoElement {
+    fn pair_secondary(&self, width: Pixels, cx: &mut Context<Self>) -> impl IntoElement {
         div()
             .id("desk-file-actions")
             .flex()
@@ -216,7 +177,7 @@ impl HeronApp {
                 row.children(self.render_checkpoint_action(cx))
                     .child(self.render_research_copy_action(cx))
             })
-            .when(!slots.inline_resume, |row| {
+            .when(width < px(1200.), |row| {
                 row.children(self.render_checkpoint_resume(cx))
             })
             .children(self.render_file_revert(cx))
@@ -402,17 +363,18 @@ impl HeronApp {
                     .role(gpui::Role::Button)
                     .aria_label(label)
                     .w_full()
-                    .h(px(30.))
+                    .h(px(tokens::ROW))
                     .px(px(INSET))
                     .flex()
                     .items_center()
-                    .text_size(px(tokens::CAPTION))
+                    .text_size(px(tokens::BODY))
                     .cursor_pointer()
                     .rounded(px(tokens::CONTROL_RADIUS))
                     .when(menu.selected == Some(selector), |row| {
-                        row.bg(rgb(ACCENT_SOFT))
+                        row.bg(rgb(tokens::ACCENT_SOFT))
+                            .text_color(rgb(tokens::ACCENT))
                     })
-                    .hover(|style| style.bg(rgb(0xEEF2F7)))
+                    .hover(|style| style.bg(rgba(tokens::HOVER_RGBA)))
                     .on_click(cx.listener(move |app, _, window, cx| {
                         cx.stop_propagation();
                         app.run_pair_command(action, window, cx);
@@ -422,8 +384,28 @@ impl HeronApp {
         }
         if self.reading_pair.is_some() {
             panel = panel
-                .child(self.pair_secondary(self.pair_slots(width), cx))
+                .child(self.pair_secondary(width, cx))
                 .child(self.pair_low_frequency(cx));
+        } else if self.standalone_pdf() && width < px(1200.) {
+            let page_ready = self
+                .document
+                .as_ref()
+                .and_then(|doc| doc.pdf.as_ref())
+                .is_some_and(|pdf| pdf.pages.contains_key(&pdf.current_page));
+            panel = panel.child(
+                div()
+                    .id("desk-pdf-secondary")
+                    .flex()
+                    .flex_wrap()
+                    .gap(px(tokens::GRID))
+                    .capture_any_mouse_up(
+                        cx.listener(|app, _, window, cx| app.close_pair_menu(window, cx)),
+                    )
+                    .when(self.compact_pdf_tools(width) && page_ready, |row| {
+                        row.child(self.paper_sticky_actions(cx))
+                    })
+                    .children(self.render_checkpoint_resume(cx)),
+            );
         }
         panel = panel.child(self.pair_dev_info());
         Some(

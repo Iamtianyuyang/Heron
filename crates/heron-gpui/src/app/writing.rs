@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use gpui::{
     div, fill, list, point, prelude::*, px, relative, rgb, rgba, size, AnyElement, Bounds, Context,
-    CursorStyle, Element, ElementId, ElementInputHandler, Entity, GlobalElementId,
+    CursorStyle, Element, ElementId, ElementInputHandler, Entity, GlobalElementId, Hsla,
     InspectorElementId, IntoElement, LayoutId, MouseButton, PaintQuad, SharedString, Style,
     TextRun, UTF16Selection, Window,
 };
@@ -16,9 +16,9 @@ use heron_markdown::MarkdownModel;
 
 use super::{
     code_font, next_char_boundary, offset_from_utf16, offset_to_utf16, previous_char_boundary,
-    CenterView, EditorTextElement, HeronApp, Status, Tone, ACCENT, ACCENT_SOFT, BG, BORDER,
-    EDITOR_LINE_HEIGHT, ERROR, FAINT, MUTED, OK, PANEL, SIDEBAR, TEXT, WARN,
+    CenterView, EditorTextElement, HeronApp, Status, Tone,
 };
+use crate::app::design::{controls, tokens};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum WritingField {
@@ -213,7 +213,6 @@ impl HeronApp {
         }
         self.reset_shared_editor_state();
         self.center_view = CenterView::Writing;
-        self.experiment_ui.clear_input_focus();
         self.algorithm_ui.clear_input_focus();
         if self.writing_ui.document.is_some() {
             self.restore_writing_editor_from_baseline();
@@ -271,7 +270,6 @@ impl HeronApp {
             return false;
         };
         self.center_view = CenterView::Document;
-        self.experiment_ui.clear_input_focus();
         self.open_document(&path, cx);
         if !self.editing || self.editor.is_none() {
             window.focus(&self.root_focus, cx);
@@ -907,11 +905,12 @@ impl HeronApp {
     }
 
     fn focus_writing_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.writing_ui.clear_input_focus();
         if self.writing_ui.preview_open {
             window.focus(&self.root_focus, cx);
+            cx.notify();
             return;
         }
-        self.writing_ui.clear_input_focus();
         window.focus(&self.editor_focus, cx);
         window.request_virtual_keyboard();
         window.notify_text_input_changed(&self.editor_focus);
@@ -925,9 +924,6 @@ impl HeronApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.writing_ui.preview_open {
-            return;
-        }
         self.writing_ui.active_field = Some(field);
         let text = self
             .writing_field_text(field)
@@ -1428,7 +1424,7 @@ impl HeronApp {
     }
 
     pub(super) fn writing_accepts_text_input(&self) -> bool {
-        self.writing_ui.active_field.is_some() && !self.writing_ui.preview_open
+        self.writing_ui.active_field.is_some()
     }
 
     pub(super) fn render_writing(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -1447,89 +1443,162 @@ impl HeronApp {
         } else {
             "重新读取"
         };
-        let subtitle = if let Some(document) = &ui.document {
-            let state = if dirty {
-                "未保存修改"
-            } else {
-                "已保存"
-            };
-            format!("{} · {} · theory/*.md", document.title, state)
-        } else if ui.opening_path.is_some() {
-            "正在打开草稿…".to_string()
-        } else {
-            "纯 Markdown 草稿 · theory/*.md".to_string()
+
+        let heading = match &ui.document {
+            Some(document) => document.title.clone(),
+            None => "写作".to_string(),
+        };
+        let meta_text = match &ui.document {
+            Some(document) => {
+                let encoding = if document.has_bom {
+                    "UTF-8 BOM"
+                } else {
+                    "UTF-8"
+                };
+                let line_endings = if document.baseline_text.contains("\r\n") {
+                    "CRLF"
+                } else {
+                    "LF"
+                };
+                format!(
+                    "{} · {encoding} · {line_endings} · {} 字节",
+                    document.path, document.bytes
+                )
+            }
+            None if ui.opening_path.is_some() => "正在打开草稿…".to_string(),
+            None => "纯 Markdown 草稿 · 正文保存到 theory/*.md".to_string(),
         };
 
-        let mut header_actions = div()
+        let heading_cell = {
+            let cell = div()
+                .min_w(px(0.))
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .truncate()
+                .text_size(px(tokens::TITLE))
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .text_color(rgb(tokens::TEXT))
+                .child(heading);
+            if has_document {
+                cell.debug_selector(|| "writing-document-title".to_string())
+            } else {
+                cell
+            }
+        };
+        let mut heading_row = div()
+            .min_w(px(0.))
+            .max_w(relative(0.6))
             .flex()
             .flex_row()
             .items_center()
-            .gap_1()
-            .flex_none()
-            .child(writing_button(
-                save_label,
-                "writing-save",
-                true,
-                save_enabled,
-                Self::save_writing,
-                cx,
-            ))
-            .child(writing_button(
-                preview_label,
-                "writing-preview-toggle",
-                false,
-                has_document,
-                Self::toggle_writing_preview,
-                cx,
-            ));
+            .gap(px(2. * tokens::GRID))
+            .child(heading_cell);
+        if has_document {
+            let badge = div()
+                .debug_selector(|| "writing-dirty-badge".to_string())
+                .flex_none()
+                .px(px(tokens::GRID))
+                .rounded(px(tokens::GRID))
+                .text_size(px(tokens::CAPTION));
+            heading_row = heading_row.child(
+                if dirty {
+                    badge
+                        .bg(rgba(tokens::WARN_SOFT))
+                        .text_color(rgb(tokens::WARN))
+                } else {
+                    badge.text_color(rgb(tokens::MUTED))
+                }
+                .child(if dirty { "未保存" } else { "已保存" }),
+            );
+        }
+
+        let meta_cell = div()
+            .min_w(px(0.))
+            .overflow_hidden()
+            .whitespace_nowrap()
+            .truncate()
+            .child(meta_text);
+        let meta_row = div()
+            .debug_selector(|| "writing-document-meta".to_string())
+            .flex_1()
+            .min_w(px(0.))
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(tokens::GRID))
+            .text_size(px(tokens::CAPTION))
+            .text_color(rgb(tokens::MUTED))
+            .child(if has_document {
+                meta_cell.debug_selector(|| "writing-document-info".to_string())
+            } else {
+                meta_cell
+            });
+
+        let mut actions = div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(tokens::GRID))
+            .flex_none();
         if ui.reloading {
-            header_actions = header_actions.child(
+            actions = actions.child(
                 div()
-                    .text_size(px(10.5))
-                    .text_color(rgb(MUTED))
+                    .flex_none()
+                    .text_size(px(tokens::CAPTION))
+                    .text_color(rgb(tokens::MUTED))
                     .child("正在读取外部版本…"),
             );
         }
+        actions = actions
+            .child(header_action(
+                preview_label,
+                "writing-preview-toggle",
+                has_document,
+                tokens::TEXT,
+                Self::toggle_writing_preview,
+                cx,
+            ))
+            .child(header_action(
+                save_label,
+                "writing-save",
+                save_enabled,
+                if save_enabled {
+                    tokens::ACCENT
+                } else {
+                    tokens::DISABLED
+                },
+                Self::save_writing,
+                cx,
+            ));
 
         let header = div()
             .debug_selector(|| "writing-header".to_string())
             .flex_none()
-            .h(px(42.))
+            .h(px(tokens::BAR))
             .w_full()
-            .px_3()
+            .px(px(3. * tokens::GRID))
             .flex()
             .flex_row()
             .items_center()
             .justify_between()
-            .gap_2()
-            .bg(rgb(PANEL))
+            .gap(px(2. * tokens::GRID))
+            .bg(rgb(tokens::PANEL))
             .border_b_1()
-            .border_color(rgb(BORDER))
+            .border_color(rgba(tokens::BORDER_RGBA))
             .child(
                 div()
                     .flex_1()
                     .min_w(px(0.))
                     .flex()
-                    .flex_col()
-                    .child(
-                        div()
-                            .text_size(px(13.))
-                            .font_weight(gpui::FontWeight::BOLD)
-                            .text_color(rgb(TEXT))
-                            .child("写作 · 纯 Markdown 草稿"),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(10.5))
-                            .text_color(rgb(MUTED))
-                            .overflow_hidden()
-                            .whitespace_nowrap()
-                            .truncate()
-                            .child(subtitle),
-                    ),
+                    .flex_row()
+                    .items_center()
+                    .gap(px(tokens::SECTION_GAP))
+                    .child(heading_row)
+                    .child(meta_row),
             )
-            .child(header_actions);
+            .child(actions);
 
+        let numerals = self.numerals.features();
         let entries = ui.drafts.clone();
         let draft_count = entries.len();
         let current_path = ui.document.as_ref().map(|document| document.path.clone());
@@ -1538,184 +1607,214 @@ impl HeronApp {
             .enumerate()
             .map(|(index, entry)| {
                 let active = current_path.as_deref() == Some(entry.path.as_str());
-                let path = entry.path.clone();
-                let click_path = path.clone();
+                let click_path = entry.path.clone();
                 div()
                     .id(("writing-draft-row", index))
                     .debug_selector(move || format!("writing-draft-{index}"))
+                    .flex_none()
                     .w_full()
-                    .px_2()
-                    .py(px(6.))
+                    .h(px(tokens::ROW))
+                    .px(px(2. * tokens::GRID))
                     .flex()
-                    .flex_col()
-                    .gap(px(1.))
+                    .flex_row()
+                    .items_center()
+                    .gap(px(2. * tokens::GRID))
                     .cursor_pointer()
-                    .bg(rgb(if active { ACCENT_SOFT } else { SIDEBAR }))
+                    .bg(rgb(if active {
+                        tokens::ACCENT_SOFT
+                    } else {
+                        tokens::SIDEBAR
+                    }))
                     .border_l_2()
-                    .border_color(rgb(if active { ACCENT } else { SIDEBAR }))
-                    .hover(|style| style.bg(rgb(0xEDF1F6)))
+                    .border_color(rgb(if active {
+                        tokens::ACCENT
+                    } else {
+                        tokens::SIDEBAR
+                    }))
+                    .hover(|style| style.bg(rgba(tokens::HOVER_RGBA)))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         cx.stop_propagation();
                         this.open_writing_draft(click_path.clone(), window, cx);
                     }))
                     .child(
                         div()
-                            .w_full()
+                            .flex_1()
+                            .min_w(px(0.))
                             .overflow_hidden()
                             .whitespace_nowrap()
                             .truncate()
-                            .text_size(px(11.5))
+                            .text_size(px(tokens::BODY))
                             .font_weight(if active {
                                 gpui::FontWeight::SEMIBOLD
                             } else {
                                 gpui::FontWeight::NORMAL
                             })
-                            .text_color(rgb(if active { ACCENT } else { TEXT }))
+                            .text_color(rgb(if active { tokens::ACCENT } else { tokens::TEXT }))
                             .child(entry.title),
                     )
                     .child(
                         div()
-                            .w_full()
-                            .overflow_hidden()
-                            .whitespace_nowrap()
-                            .truncate()
-                            .text_size(px(9.5))
-                            .text_color(rgb(FAINT))
-                            .child(format!("{} 字节 · {}", entry.bytes, path)),
+                            .flex_none()
+                            .text_size(px(tokens::CAPTION))
+                            .text_color(rgb(tokens::MUTED))
+                            .font_features(numerals.clone())
+                            .child(format!("{} 字节", entry.bytes)),
                     )
             })
             .collect::<Vec<_>>();
 
-        let mut draft_pane =
-            div()
-                .debug_selector(|| "writing-drafts-pane".to_string())
-                .w(px(188.))
-                .h_full()
-                .flex_none()
-                .flex()
-                .flex_col()
-                .bg(rgb(SIDEBAR))
-                .border_r_1()
-                .border_color(rgb(BORDER))
-                .child(
-                    div()
-                        .flex_none()
-                        .w_full()
-                        .p_2()
-                        .flex()
-                        .flex_col()
-                        .gap_1()
-                        .border_b_1()
-                        .border_color(rgb(BORDER))
-                        .child(
-                            div()
-                                .text_size(px(10.5))
-                                .font_weight(gpui::FontWeight::SEMIBOLD)
-                                .text_color(rgb(MUTED))
-                                .child("新建草稿"),
-                        )
-                        .child(
-                            div()
-                                .flex()
-                                .flex_row()
-                                .items_center()
-                                .gap_1()
-                                .child(div().flex_1().min_w(px(0.)).child(
-                                    self.render_writing_input(
-                                        WritingField::NewTitle,
-                                        "writing-new-title",
-                                        cx,
-                                    ),
-                                ))
-                                .child(writing_button(
-                                    "新建",
-                                    "writing-create",
-                                    true,
-                                    create_enabled,
-                                    Self::create_writing_draft,
-                                    cx,
-                                )),
-                        )
-                        .children(ui.new_title_error.as_ref().map(|error| {
-                            div()
-                                .debug_selector(|| "writing-new-error".to_string())
-                                .w_full()
-                                .text_size(px(10.))
-                                .text_color(rgb(ERROR))
-                                .child(error.clone())
-                        })),
-                )
-                .child(
-                    div()
-                        .flex_none()
-                        .h(px(28.))
-                        .px_2()
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .justify_between()
-                        .text_size(px(10.5))
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .text_color(rgb(MUTED))
-                        .child("草稿列表")
-                        .child(if ui.drafts_loading {
-                            "读取中…".to_string()
-                        } else {
-                            format!("{draft_count} 份")
-                        }),
-                )
-                .child(
-                    div()
-                        .id("writing-drafts-list-scroll")
-                        .debug_selector(|| "writing-drafts-list".to_string())
-                        .flex_1()
-                        .min_h(px(0.))
-                        .w_full()
-                        .overflow_y_scroll()
-                        .when(ui.drafts_error.is_some(), |this| {
-                            this.child(
-                                div()
-                                    .debug_selector(|| "writing-drafts-error".to_string())
-                                    .p_2()
-                                    .text_size(px(10.5))
-                                    .text_color(rgb(ERROR))
-                                    .child(ui.drafts_error.clone().unwrap_or_default()),
-                            )
-                        })
-                        .when(
-                            ui.drafts_error.is_none() && ui.drafts_loaded && draft_count == 0,
-                            |this| {
-                                this.child(
-                                    div()
-                                        .debug_selector(|| "writing-drafts-empty".to_string())
-                                        .p_2()
-                                        .text_size(px(10.5))
-                                        .text_color(rgb(MUTED))
-                                        .child("还没有草稿"),
-                                )
-                            },
-                        )
-                        .children(rows)
-                        .when(ui.drafts_truncated, |this| {
-                            this.child(
-                                div()
-                                    .p_2()
-                                    .text_size(px(10.))
-                                    .text_color(rgb(WARN))
-                                    .child("草稿过多，列表已截断"),
-                            )
-                        }),
-                );
-        if ui.drafts_loading && !ui.drafts_loaded {
-            draft_pane = draft_pane.child(
+        let count_label = if ui.drafts_loading {
+            "正在读取…".to_string()
+        } else {
+            format!("{draft_count} 份")
+        };
+        let list_header = div()
+            .flex_none()
+            .w_full()
+            .h(px(tokens::BAR))
+            .px(px(2. * tokens::GRID))
+            .flex()
+            .flex_row()
+            .items_center()
+            .justify_between()
+            .text_size(px(tokens::CAPTION))
+            .text_color(rgb(tokens::MUTED))
+            .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child("草稿"))
+            .child(div().font_features(numerals.clone()).child(count_label));
+
+        let create_button = div()
+            .id("writing-create")
+            .debug_selector(|| "writing-create".to_string())
+            .flex_none()
+            .w_full()
+            .h(px(controls::INPUT_HEIGHT))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(tokens::CONTROL_RADIUS))
+            .text_size(px(tokens::BODY))
+            .font_weight(gpui::FontWeight::SEMIBOLD)
+            .bg(rgb(if create_enabled {
+                tokens::ACCENT
+            } else {
+                tokens::BG
+            }))
+            .text_color(rgb(if create_enabled {
+                tokens::PANEL
+            } else {
+                tokens::DISABLED
+            }))
+            .child(if ui.creating {
+                "新建中…"
+            } else {
+                "新建草稿"
+            });
+        let create_cell: AnyElement = if create_enabled {
+            controls::press_button(
+                create_button.cursor_pointer(),
+                cx.listener(move |this, _: &gpui::ClickEvent, window, cx| {
+                    cx.stop_propagation();
+                    Self::create_writing_draft(this, window, cx);
+                }),
+            )
+            .on_accent()
+            .into_any_element()
+        } else {
+            create_button.into_any_element()
+        };
+
+        let new_area = div()
+            .flex_none()
+            .w_full()
+            .p(px(2. * tokens::GRID))
+            .flex()
+            .flex_col()
+            .gap(px(2. * tokens::GRID))
+            .border_b_1()
+            .border_color(rgba(tokens::BORDER_RGBA))
+            .child(self.render_writing_input(WritingField::NewTitle, "writing-new-title", cx))
+            .child(create_cell)
+            .children(ui.new_title_error.as_ref().map(|error| {
                 div()
-                    .px_2()
-                    .pb_2()
-                    .text_size(px(10.))
-                    .text_color(rgb(MUTED))
-                    .child("正在读取 theory/*.md…"),
-            );
-        }
+                    .debug_selector(|| "writing-new-error".to_string())
+                    .w_full()
+                    .whitespace_normal()
+                    .text_size(px(tokens::CAPTION))
+                    .text_color(rgb(tokens::DANGER))
+                    .child(error.clone())
+            }));
+
+        let drafts_list = div()
+            .id("writing-drafts-list-scroll")
+            .debug_selector(|| "writing-drafts-list".to_string())
+            .flex_1()
+            .min_h(px(0.))
+            .w_full()
+            .overflow_y_scroll()
+            .when(ui.drafts_error.is_some(), |this| {
+                this.child(
+                    div()
+                        .debug_selector(|| "writing-drafts-error".to_string())
+                        .px(px(2. * tokens::GRID))
+                        .py(px(2. * tokens::GRID))
+                        .text_size(px(tokens::CAPTION))
+                        .text_color(rgb(tokens::DANGER))
+                        .child(ui.drafts_error.clone().unwrap_or_default()),
+                )
+            })
+            .when(
+                ui.drafts_error.is_none()
+                    && !ui.drafts_loading
+                    && ui.drafts_loaded
+                    && draft_count == 0,
+                |this| {
+                    this.child(
+                        div()
+                            .px(px(2. * tokens::GRID))
+                            .py(px(2. * tokens::GRID))
+                            .child(controls::empty_state(
+                                "writing-drafts-empty",
+                                "暂无草稿",
+                                None,
+                            )),
+                    )
+                },
+            )
+            .when(
+                ui.drafts_loading && draft_count == 0 && ui.drafts_error.is_none(),
+                |list| {
+                    list.child(controls::loading_rows(
+                        "writing-drafts-loading",
+                        "正在读取草稿…",
+                    ))
+                },
+            )
+            .children(rows)
+            .when(ui.drafts_truncated, |this| {
+                this.child(
+                    div()
+                        .px(px(2. * tokens::GRID))
+                        .py(px(2. * tokens::GRID))
+                        .text_size(px(tokens::CAPTION))
+                        .text_color(rgb(tokens::WARN))
+                        .child("草稿过多，列表已截断"),
+                )
+            });
+
+        let draft_pane = div()
+            .debug_selector(|| "writing-drafts-pane".to_string())
+            .w(px(60. * tokens::GRID))
+            .max_w(relative(0.36))
+            .h_full()
+            .flex_none()
+            .flex()
+            .flex_col()
+            .bg(rgb(tokens::SIDEBAR))
+            .border_r_1()
+            .border_color(rgba(tokens::BORDER_RGBA))
+            .child(list_header)
+            .child(new_area)
+            .child(drafts_list);
 
         let mut banners: Vec<AnyElement> = Vec::new();
         if let Some(path) = &ui.opening_path {
@@ -1724,13 +1823,13 @@ impl HeronApp {
                     .debug_selector(|| "writing-opening".to_string())
                     .flex_none()
                     .w_full()
-                    .px_3()
-                    .py_1()
-                    .bg(rgb(ACCENT_SOFT))
+                    .px(px(3. * tokens::GRID))
+                    .py(px(tokens::GRID))
+                    .bg(rgb(tokens::ACCENT_SOFT))
                     .border_b_1()
-                    .border_color(rgb(0xCAD8FA))
-                    .text_size(px(11.))
-                    .text_color(rgb(ACCENT))
+                    .border_color(rgba(tokens::BORDER_RGBA))
+                    .text_size(px(tokens::CAPTION))
+                    .text_color(rgb(tokens::ACCENT))
                     .child(format!("正在打开 {path}…"))
                     .into_any_element(),
             );
@@ -1745,29 +1844,33 @@ impl HeronApp {
                 .debug_selector(move || error_selector.to_string())
                 .flex_none()
                 .w_full()
-                .px_3()
-                .py_1()
-                .bg(rgb(0xFFF7F7))
+                .px(px(3. * tokens::GRID))
+                .py(px(tokens::GRID))
+                .bg(rgb(tokens::DANGER).opacity(0.08))
                 .border_b_1()
-                .border_color(rgb(0xF0D0D0))
+                .border_color(rgba(tokens::BORDER_RGBA))
                 .flex()
                 .flex_row()
                 .items_center()
-                .gap_2()
+                .gap(px(2. * tokens::GRID))
                 .child(
                     div()
                         .flex_1()
                         .min_w(px(0.))
-                        .text_size(px(11.))
-                        .text_color(rgb(ERROR))
+                        .text_size(px(tokens::CAPTION))
+                        .text_color(rgb(tokens::DANGER))
                         .child(error.clone()),
                 );
             if has_document {
-                banner = banner.child(writing_button(
+                banner = banner.child(header_action(
                     reload_label,
                     "writing-reload-external",
-                    false,
                     reload_enabled,
+                    if reload_enabled {
+                        tokens::TEXT
+                    } else {
+                        tokens::DISABLED
+                    },
                     Self::reload_writing_from_disk,
                     cx,
                 ));
@@ -1775,187 +1878,128 @@ impl HeronApp {
             banners.push(banner.into_any_element());
         }
 
-        let document_panel: AnyElement = if let Some(document) = &ui.document {
-            let encoding = if document.has_bom {
-                "UTF-8 BOM"
-            } else {
-                "UTF-8"
-            };
-            let line_endings = if document.baseline_text.contains("\r\n") {
-                "CRLF"
-            } else {
-                "LF"
-            };
-            let info = format!("{encoding} · {line_endings} · {} 字节", document.bytes);
-            let mut export_strip = div()
-                .debug_selector(|| "writing-export-panel".to_string())
-                .flex_none()
-                .w_full()
-                .px_3()
-                .py_2()
-                .flex()
-                .flex_col()
-                .gap_1()
-                .bg(rgb(0xFBFCFE))
-                .border_b_1()
-                .border_color(rgb(BORDER))
-                .child(
+        let document_panel: AnyElement =
+            if ui.document.is_some() {
+                let content: AnyElement = if ui.preview_open {
+                    self.render_writing_preview()
+                } else if self.editing && self.editor.is_some() {
+                    self.render_writing_editor(cx)
+                } else {
                     div()
+                        .debug_selector(|| "writing-empty".to_string())
+                        .flex_1()
+                        .min_h(px(0.))
+                        .w_full()
                         .flex()
-                        .flex_row()
                         .items_center()
-                        .gap_2()
+                        .justify_center()
+                        .text_size(px(tokens::CAPTION))
+                        .text_color(rgb(tokens::MUTED))
+                        .child("正在准备编辑器…")
+                        .into_any_element()
+                };
+
+                let panel = div()
+                    .flex_1()
+                    .min_w(px(0.))
+                    .min_h(px(0.))
+                    .w_full()
+                    .flex()
+                    .flex_col()
+                    .bg(rgb(tokens::PANEL));
+
+                let mut strip =
+                    div()
+                        .debug_selector(|| "writing-export-panel".to_string())
+                        .flex_none()
+                        .w_full()
+                        .px(px(3. * tokens::GRID))
+                        .min_h(px(tokens::BAR))
+                        .py(px(tokens::GRID))
+                        .justify_center()
+                        .flex()
+                        .flex_col()
+                        .gap(px(tokens::GRID))
+                        .bg(rgb(tokens::PANEL))
+                        .border_t_1()
+                        .border_color(rgba(tokens::BORDER_RGBA))
                         .child(
                             div()
-                                .flex_1()
-                                .min_w(px(0.))
-                                .child(self.render_writing_input(
-                                    WritingField::ExportTitle,
-                                    "writing-export-title",
+                                .w_full()
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .gap(px(2. * tokens::GRID))
+                                .child(div().flex_1().min_w(px(0.)).child(
+                                    self.render_writing_input(
+                                        WritingField::ExportTitle,
+                                        "writing-export-title",
+                                        cx,
+                                    ),
+                                ))
+                                .child(header_action(
+                                    if ui.exporting {
+                                        "导出中…"
+                                    } else {
+                                        "导出 Markdown"
+                                    },
+                                    "writing-export",
+                                    export_enabled,
+                                    if export_enabled {
+                                        tokens::TEXT
+                                    } else {
+                                        tokens::DISABLED
+                                    },
+                                    Self::export_writing_draft,
                                     cx,
                                 )),
-                        )
-                        .child(writing_button(
-                            "导出纯 Markdown",
-                            "writing-export",
-                            false,
-                            export_enabled,
-                            Self::export_writing_draft,
-                            cx,
-                        )),
-                );
-            if let Some(error) = &ui.export_error {
-                export_strip = export_strip.child(
-                    div()
-                        .debug_selector(|| "writing-export-error".to_string())
-                        .w_full()
-                        .text_size(px(10.5))
-                        .text_color(rgb(ERROR))
-                        .child(error.clone()),
-                );
-            } else if let Some(notice) = &ui.export_notice {
-                export_strip = export_strip.child(
-                    div()
-                        .debug_selector(|| "writing-export-notice".to_string())
-                        .w_full()
-                        .text_size(px(10.5))
-                        .text_color(rgb(OK))
-                        .child(notice.clone()),
-                );
-            }
-
-            let content: AnyElement = if ui.preview_open {
-                self.render_writing_preview()
-            } else if self.editing && self.editor.is_some() {
-                self.render_writing_editor(cx)
+                        );
+                if let Some(error) = &ui.export_error {
+                    strip = strip.child(
+                        div()
+                            .debug_selector(|| "writing-export-error".to_string())
+                            .w_full()
+                            .whitespace_normal()
+                            .text_size(px(tokens::CAPTION))
+                            .text_color(rgb(tokens::DANGER))
+                            .child(error.clone()),
+                    );
+                } else if let Some(notice) = &ui.export_notice {
+                    strip = strip.child(
+                        div()
+                            .debug_selector(|| "writing-export-notice".to_string())
+                            .w_full()
+                            .whitespace_normal()
+                            .text_size(px(tokens::CAPTION))
+                            .text_color(rgb(tokens::OK))
+                            .child(notice.clone()),
+                    );
+                }
+                panel.child(content).child(strip).into_any_element()
             } else {
                 div()
-                    .debug_selector(|| "writing-empty".to_string())
                     .flex_1()
                     .min_h(px(0.))
                     .w_full()
                     .flex()
                     .items_center()
                     .justify_center()
-                    .text_size(px(11.5))
-                    .text_color(rgb(MUTED))
-                    .child("正在准备编辑器…")
+                    .bg(rgb(tokens::PANEL))
+                    .child(controls::empty_state(
+                        "writing-empty",
+                        if draft_count == 0 {
+                            "写下你的研究思路"
+                        } else {
+                            "选择一篇草稿"
+                        },
+                        Some(if draft_count == 0 {
+                            "在左侧输入标题，新建一篇 Markdown 草稿。"
+                        } else {
+                            "从左侧打开草稿，继续编辑或预览。"
+                        }),
+                    ))
                     .into_any_element()
             };
-
-            div()
-                .flex_1()
-                .min_h(px(0.))
-                .w_full()
-                .flex()
-                .flex_col()
-                .bg(rgb(PANEL))
-                .child(
-                    div()
-                        .debug_selector(|| "writing-document-meta".to_string())
-                        .flex_none()
-                        .h(px(36.))
-                        .w_full()
-                        .px_3()
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .gap_2()
-                        .border_b_1()
-                        .border_color(rgb(BORDER))
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w(px(0.))
-                                .flex()
-                                .flex_row()
-                                .items_center()
-                                .gap_2()
-                                .child(
-                                    div()
-                                        .debug_selector(|| "writing-document-title".to_string())
-                                        .min_w(px(0.))
-                                        .overflow_hidden()
-                                        .whitespace_nowrap()
-                                        .truncate()
-                                        .text_size(px(12.))
-                                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                                        .text_color(rgb(TEXT))
-                                        .child(format!("{} · {}", document.title, document.path)),
-                                )
-                                .child(
-                                    div()
-                                        .debug_selector(|| "writing-dirty-badge".to_string())
-                                        .flex_none()
-                                        .px(px(5.))
-                                        .py(px(1.))
-                                        .rounded_md()
-                                        .bg(rgb(if dirty { 0xFEF3C7 } else { 0xECFDF5 }))
-                                        .text_size(px(9.5))
-                                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                                        .text_color(rgb(if dirty { WARN } else { OK }))
-                                        .child(if dirty { "未保存" } else { "已保存" }),
-                                ),
-                        )
-                        .child(
-                            div()
-                                .debug_selector(|| "writing-document-info".to_string())
-                                .flex_none()
-                                .text_size(px(10.))
-                                .text_color(rgb(MUTED))
-                                .child(info),
-                        ),
-                )
-                .child(export_strip)
-                .child(content)
-                .into_any_element()
-        } else {
-            div()
-                .debug_selector(|| "writing-empty".to_string())
-                .flex_1()
-                .min_h(px(0.))
-                .w_full()
-                .flex()
-                .flex_col()
-                .items_center()
-                .justify_center()
-                .gap_2()
-                .bg(rgb(PANEL))
-                .child(
-                    div()
-                        .text_size(px(14.))
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .text_color(rgb(TEXT))
-                        .child("选择草稿，或新建一份纯 Markdown 草稿"),
-                )
-                .child(
-                    div()
-                        .text_size(px(11.))
-                        .text_color(rgb(MUTED))
-                        .child("正文直接保存到 theory/*.md，保留 BOM、换行与 Heron 标记"),
-                )
-                .into_any_element()
-        };
 
         div()
             .debug_selector(|| "writing-panel".to_string())
@@ -1964,9 +2008,18 @@ impl HeronApp {
             .h_full()
             .flex()
             .flex_col()
-            .bg(rgb(BG))
+            .bg(rgb(tokens::BG))
             .child(header)
-            .children(banners)
+            .when(!banners.is_empty(), |panel| {
+                panel.child(
+                    div()
+                        .id("writing-notices")
+                        .flex_none()
+                        .max_h(px(tokens::ROW * 3.))
+                        .overflow_y_scroll()
+                        .children(banners),
+                )
+            })
             .child(
                 div()
                     .flex_1()
@@ -1996,22 +2049,8 @@ impl HeronApp {
             cx.stop_propagation();
             this.focus_writing_field(field, window, cx);
         });
-        let mut input = div()
-            .id(selector)
-            .debug_selector(move || selector.to_string())
-            .h(px(27.))
-            .w_full()
-            .px_2()
-            .flex()
-            .items_center()
-            .rounded_md()
-            .border_1()
-            .border_color(rgb(if active { ACCENT } else { BORDER }))
-            .bg(rgb(if active { 0xFAFBFD } else { PANEL }))
-            .text_size(px(11.))
-            .text_color(rgb(TEXT))
-            .cursor(CursorStyle::IBeam)
-            .on_mouse_down(MouseButton::Left, listener);
+        let mut input =
+            controls::input(selector, active).on_mouse_down(MouseButton::Left, listener);
         if active {
             input = input
                 .track_focus(&self.writing_focus)
@@ -2021,21 +2060,9 @@ impl HeronApp {
                     field,
                 });
         } else if value.is_empty() {
-            input = input.child(
-                div()
-                    .text_size(px(10.))
-                    .text_color(rgb(FAINT))
-                    .child(writing_field_placeholder(field)),
-            );
+            input = input.child(controls::placeholder(writing_field_placeholder(field)));
         } else {
-            input = input.child(
-                div()
-                    .min_w(px(0.))
-                    .overflow_hidden()
-                    .whitespace_nowrap()
-                    .truncate()
-                    .child(value),
-            );
+            input = input.child(controls::value(value));
         }
         input.into_any_element()
     }
@@ -2053,7 +2080,7 @@ impl HeronApp {
             .w_full()
             .flex()
             .flex_col()
-            .bg(rgb(PANEL))
+            .bg(rgb(tokens::PANEL))
             .child(
                 div()
                     .id("writing-editor-scroll")
@@ -2066,9 +2093,9 @@ impl HeronApp {
                     .overflow_y_scroll()
                     .cursor(CursorStyle::IBeam)
                     .font_family(code_font())
-                    .text_size(px(12.5))
-                    .text_color(rgb(TEXT))
-                    .line_height(px(EDITOR_LINE_HEIGHT))
+                    .text_size(px(tokens::CODE))
+                    .text_color(rgb(tokens::TEXT))
+                    .line_height(px(tokens::CODE_LINE))
                     .on_key_down(cx.listener(Self::on_editor_key_down))
                     .on_scroll(move |_, _, app| {
                         scroll_entity.update(app, |this, cx| {
@@ -2098,41 +2125,33 @@ impl HeronApp {
                 .items_center()
                 .justify_center()
                 .p_5()
-                .text_size(px(11.5))
-                .text_color(rgb(ERROR))
+                .text_size(px(tokens::CAPTION))
+                .text_color(rgb(tokens::DANGER))
                 .child(error.clone())
                 .into_any_element();
         }
-        let Some(model) = self.writing_ui.preview_model.as_ref().map(Arc::clone) else {
+        let list_state = self.writing_preview_list.clone();
+        let Some(model) = self
+            .writing_ui
+            .preview_model
+            .as_ref()
+            .filter(|model| !model.blocks().is_empty())
+            .map(Arc::clone)
+        else {
             return div()
-                .debug_selector(|| "writing-preview".to_string())
                 .flex_1()
                 .min_h(px(0.))
                 .w_full()
                 .flex()
                 .items_center()
                 .justify_center()
-                .text_size(px(11.5))
-                .text_color(rgb(MUTED))
-                .child("没有可预览内容")
+                .child(controls::empty_state(
+                    "writing-preview",
+                    "还没有正文",
+                    Some("切换到源码，输入正文后再预览。"),
+                ))
                 .into_any_element();
         };
-        let list_state = self.writing_preview_list.clone();
-        let item_count = model.blocks().len();
-        if item_count == 0 {
-            return div()
-                .debug_selector(|| "writing-preview".to_string())
-                .flex_1()
-                .min_h(px(0.))
-                .w_full()
-                .flex()
-                .items_center()
-                .justify_center()
-                .text_size(px(11.5))
-                .text_color(rgb(MUTED))
-                .child("草稿为空")
-                .into_any_element();
-        }
         let items = list(list_state, move |index, window, _cx| {
             let Some(block) = model.blocks().get(index) else {
                 return div().into_any_element();
@@ -2145,61 +2164,48 @@ impl HeronApp {
             .min_h(px(0.))
             .w_full()
             .overflow_hidden()
-            .bg(rgb(PANEL))
+            .bg(rgb(tokens::PANEL))
             .child(items.size_full())
             .into_any_element()
     }
 }
 
-fn writing_button(
+/// 页头 / 横幅里的文字按钮：高 28、左右 padding 8，按下缩放与键盘可达走共享控件。
+fn header_action(
     label: impl Into<SharedString>,
     selector: &'static str,
-    primary: bool,
     enabled: bool,
+    color: u32,
     action: fn(&mut HeronApp, &mut Window, &mut Context<HeronApp>),
     cx: &mut Context<HeronApp>,
 ) -> AnyElement {
     let label = label.into();
-    let (border, background, color) = if primary {
-        (
-            if enabled { ACCENT } else { 0xCBD5E1 },
-            if enabled { ACCENT } else { 0xCBD5E1 },
-            PANEL,
-        )
-    } else {
-        (BORDER, PANEL, if enabled { 0x374151 } else { FAINT })
-    };
-    let mut button = div()
+    let frame = div()
         .id(selector)
         .debug_selector(move || selector.to_string())
-        .px_2()
-        .py(px(4.))
-        .rounded_md()
-        .border_1()
-        .border_color(rgb(border))
-        .bg(rgb(background))
-        .cursor(if enabled {
-            CursorStyle::PointingHand
-        } else {
-            CursorStyle::Arrow
-        })
-        .text_size(px(11.))
-        .font_weight(if primary {
-            gpui::FontWeight::SEMIBOLD
-        } else {
-            gpui::FontWeight::NORMAL
-        })
-        .text_color(rgb(color))
+        .flex_none()
+        .h(px(controls::INPUT_HEIGHT))
+        .px(px(2. * tokens::GRID))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(tokens::CONTROL_RADIUS))
+        .text_size(px(tokens::BODY))
+        .text_color(rgb(if enabled { color } else { tokens::DISABLED }))
         .child(label);
-    if enabled {
-        button = button
-            .hover(|style| style.opacity(0.88))
-            .on_click(cx.listener(move |this, _, window, cx| {
-                cx.stop_propagation();
-                action(this, window, cx);
-            }));
+    if !enabled {
+        return frame.into_any_element();
     }
-    button.into_any_element()
+    controls::press_button(
+        frame
+            .cursor_pointer()
+            .hover(|style| style.bg(rgba(tokens::HOVER_RGBA))),
+        cx.listener(move |this, _: &gpui::ClickEvent, window, cx| {
+            cx.stop_propagation();
+            action(this, window, cx);
+        }),
+    )
+    .into_any_element()
 }
 
 fn writing_field_placeholder(field: WritingField) -> &'static str {
@@ -2268,7 +2274,7 @@ impl Element for WritingInputElement {
             text.clone().into()
         };
         let display_color = if text.is_empty() {
-            rgb(FAINT).into()
+            rgb(tokens::DISABLED).into()
         } else {
             style.color
         };
@@ -2302,7 +2308,7 @@ impl Element for WritingInputElement {
                 point(bounds.left() + visible_cursor_x, bounds.top() + px(2.)),
                 size(px(1.5), bounds.size.height - px(4.)),
             ),
-            rgb(ACCENT),
+            rgb(tokens::ACCENT),
         );
         let selection = if text.is_empty() {
             None
@@ -2318,7 +2324,7 @@ impl Element for WritingInputElement {
                                 point(bounds.left() + start_x, bounds.top() + px(2.)),
                                 point(bounds.left() + end_x, bounds.bottom() - px(2.)),
                             ),
-                            rgba(0x2563EB33),
+                            Hsla::from(rgb(tokens::ACCENT)).opacity(0.2),
                         )
                     })
                 })

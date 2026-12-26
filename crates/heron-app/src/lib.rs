@@ -2,7 +2,6 @@ pub mod algorithms;
 pub mod code_memory;
 pub mod code_symbols;
 pub mod error;
-pub mod experiments;
 pub mod files;
 pub mod project_lock;
 pub mod research_archive;
@@ -33,12 +32,6 @@ pub use code_symbols::{
     CodeSymbolLanguage, CodeSymbolReport,
 };
 pub use error::AppError;
-pub use experiments::{
-    ExperimentArtifactData, ExperimentArtifactView, ExperimentConfigView, ExperimentContext,
-    ExperimentEventView, ExperimentFailureView, ExperimentInputSelection, ExperimentMetricView,
-    ExperimentOutputView, ExperimentParameterView, ExperimentRunView, MAX_ARTIFACT_BYTES,
-    MAX_EXPERIMENT_BYTES, MAX_INPUT_FILE_BYTES, MAX_LOG_BYTES,
-};
 pub use files::{
     list_directory, read_text_file, DirectoryContext, DirectoryCursor, DirectoryListing,
     DirectoryPage, TextDocument, TreeEntry, MAX_TEXT_BYTES,
@@ -73,7 +66,6 @@ pub use session::{
     ReadingPositionWrite, ReadingSelectionWrite, SourceDraft, SourceDraftWrite, StickyAnchor,
     StickyChange, StickyNote, StickyReceipt, StickyStamp, StickyWrite, ANNOTATION_PPM,
 };
-pub use settings::{python_setting, set_python_interpreter, stored_python_path};
 pub use snapshots::{
     ProjectSnapshot, SnapshotChange, SnapshotChangeKind, SnapshotContext, SnapshotDiff,
     SnapshotPair, SnapshotRestore, LOCAL_COPY_DIR, MAX_PROJECT_MANIFEST_BYTES,

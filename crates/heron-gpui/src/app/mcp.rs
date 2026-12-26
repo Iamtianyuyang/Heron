@@ -7,7 +7,7 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use gpui::{
-    div, fill, point, prelude::*, px, relative, rgb, size, AnyElement, Bounds, Context,
+    div, fill, point, prelude::*, px, relative, rgb, rgba, size, AnyElement, Bounds, Context,
     CursorStyle, Element, ElementId, ElementInputHandler, Entity, FontWeight, GlobalElementId,
     InspectorElementId, IntoElement, LayoutId, MouseButton, PaintQuad, ShapedLine, SharedString,
     Style, TextRun, UTF16Selection, Window,
@@ -16,11 +16,11 @@ use heron_domain::links::{Region, Review};
 use heron_domain::selection::{encode_selection_material, CurrentSelectionSnapshot};
 use heron_mcp::desktop::{inspect_pairing, DesktopChannel, DesktopMaterial, DesktopSnapshot};
 
+use super::design::tokens;
 use super::mcp_selection::{code_origin_label, link_origin_label, theory_origin_label};
-use super::widgets::{action_button, ButtonKind};
+use super::widgets::ButtonKind;
 use super::{
     next_char_boundary, offset_from_utf16, offset_to_utf16, previous_char_boundary, HeronApp,
-    ACCENT, ACCENT_SOFT, BORDER, ERROR, FAINT, MUTED, OK, PANEL, SIDEBAR, TEXT, WARN,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -167,16 +167,16 @@ impl McpUiState {
                 .as_ref()
                 .is_some_and(|request| request.expires > now_ms())
             {
-                ("待审批", WARN)
+                ("待审批", tokens::WARN)
             } else if self.heartbeat > 0 {
-                ("已连接", OK)
+                ("已连接", tokens::OK)
             } else {
-                ("连接中", ACCENT)
+                ("连接中", tokens::MUTED)
             }
         } else if self.checked.is_some() {
-            ("待确认指纹", WARN)
+            ("待确认指纹", tokens::WARN)
         } else {
-            ("未连接", MUTED)
+            ("未连接", tokens::MUTED)
         }
     }
 
@@ -241,18 +241,32 @@ fn format_age(time: u64) -> String {
     }
 }
 
-fn mcp_card(selector: &'static str) -> gpui::Div {
+use super::widgets::action_button;
+
+fn mcp_section(selector: &'static str) -> gpui::Div {
     div()
-        .debug_selector(|| selector.to_string())
+        .debug_selector(move || selector.to_string())
         .w_full()
-        .p_2()
+        .min_w(px(0.))
+        .flex_none()
+        .py_3()
         .flex()
         .flex_col()
         .gap_2()
-        .rounded_md()
-        .border_1()
-        .border_color(rgb(BORDER))
-        .bg(rgb(PANEL))
+        .border_t_1()
+        .border_color(rgba(tokens::BORDER_RGBA))
+}
+
+fn compact_identifier(value: &str) -> String {
+    let count = value.chars().count();
+    if count <= 25 {
+        return value.to_owned();
+    }
+    format!(
+        "{}…{}",
+        value.chars().take(12).collect::<String>(),
+        value.chars().skip(count - 12).collect::<String>()
+    )
 }
 
 fn mcp_error_message(error: &str) -> String {
@@ -419,31 +433,33 @@ impl HeronApp {
         };
         let header = div()
             .w_full()
+            .h(px(tokens::ROW))
+            .flex_none()
             .flex()
-            .flex_row()
             .items_center()
             .gap_2()
             .child(
                 div()
-                    .min_w(px(0.))
+                    .debug_selector(|| "mcp-summary".to_string())
                     .flex_1()
-                    .flex()
-                    .flex_col()
-                    .gap(px(2.))
-                    .child(
-                        div()
-                            .text_size(px(10.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(rgb(MUTED))
-                            .child("MCP 客户端"),
-                    )
-                    .child(
-                        div()
-                            .debug_selector(|| "mcp-summary".to_string())
-                            .text_size(px(10.5))
-                            .text_color(rgb(summary_color))
-                            .child(summary),
-                    ),
+                    .min_w(px(0.))
+                    .truncate()
+                    .text_size(px(tokens::BODY))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(rgb(if state.open {
+                        tokens::TEXT
+                    } else {
+                        summary_color
+                    }))
+                    .child(if !state.open {
+                        summary
+                    } else if state.connected.is_some() {
+                        "连接信息"
+                    } else if state.checked.is_some() {
+                        "核对身份"
+                    } else {
+                        "配对客户端"
+                    }),
             )
             .child(action_button(
                 toggle_label,
@@ -460,12 +476,10 @@ impl HeronApp {
             .id("mcp-access")
             .debug_selector(|| "mcp-access".to_string())
             .w_full()
-            .pt_2()
+            .flex_none()
             .flex()
             .flex_col()
             .gap_2()
-            .border_t_1()
-            .border_color(rgb(BORDER))
             .child(header);
         if !state.open {
             return panel.into_any_element();
@@ -482,8 +496,8 @@ impl HeronApp {
                 div()
                     .debug_selector(|| "mcp-disabled-notice".to_string())
                     .w_full()
-                    .text_size(px(10.5))
-                    .text_color(rgb(MUTED))
+                    .text_size(px(tokens::BODY))
+                    .text_color(rgb(tokens::MUTED))
                     .whitespace_normal()
                     .child("已在设置中停用 MCP 外部连接。"),
             );
@@ -495,12 +509,12 @@ impl HeronApp {
                     .w_full()
                     .px_2()
                     .py(px(6.))
-                    .rounded_md()
+                    .rounded(px(tokens::CONTROL_RADIUS))
                     .border_1()
-                    .border_color(rgb(0xF0D0D0))
-                    .bg(rgb(0xFFF7F7))
-                    .text_size(px(10.5))
-                    .text_color(rgb(ERROR))
+                    .border_color(rgba((tokens::DANGER << 8) | 102))
+                    .bg(rgba(tokens::DIFF_DEL_RGBA))
+                    .text_size(px(tokens::BODY))
+                    .text_color(rgb(tokens::DANGER))
                     .whitespace_normal()
                     .child(error.clone()),
             );
@@ -512,10 +526,10 @@ impl HeronApp {
                     .w_full()
                     .px_2()
                     .py(px(6.))
-                    .rounded_md()
-                    .bg(rgb(ACCENT_SOFT))
-                    .text_size(px(10.5))
-                    .text_color(rgb(ACCENT))
+                    .rounded(px(tokens::CONTROL_RADIUS))
+                    .bg(rgb(tokens::ACCENT_SOFT))
+                    .text_size(px(tokens::BODY))
+                    .text_color(rgb(tokens::ACCENT))
                     .whitespace_normal()
                     .child(status.clone()),
             );
@@ -542,8 +556,8 @@ impl HeronApp {
             .gap_2()
             .child(
                 div()
-                    .text_size(px(10.5))
-                    .text_color(rgb(MUTED))
+                    .text_size(px(tokens::BODY))
+                    .text_color(rgb(tokens::MUTED))
                     .whitespace_normal()
                     .child("在可信客户端运行 heron_pair_desktop，粘贴返回的完整 JSON。配对本身不授予读取资料或写入源码的权限。"),
             )
@@ -556,9 +570,7 @@ impl HeronApp {
                 div()
                     .flex()
                     .flex_row()
-                    .items_center()
-                    .gap_2()
-                    .child(action_button(
+                    .items_center().flex_wrap().gap_2().child(action_button(
                         if self.mcp_ui.busy {
                             "正在核对…"
                         } else {
@@ -581,12 +593,12 @@ impl HeronApp {
         let can_connect = !self.mcp_ui.busy
             && !self.mcp_ui.name.trim().is_empty()
             && self.mcp_connection_allowed();
-        let mut card = mcp_card("mcp-checked")
+        let mut card = mcp_section("mcp-checked")
             .child(
                 div()
-                    .text_size(px(10.5))
+                    .text_size(px(tokens::BODY))
                     .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(rgb(TEXT))
+                    .text_color(rgb(tokens::TEXT))
                     .child("请与客户端核对项目和完整指纹"),
             )
             .child(
@@ -594,22 +606,40 @@ impl HeronApp {
                     .debug_selector(|| "mcp-checked-fingerprint".to_string())
                     .w_full()
                     .p_2()
-                    .rounded_md()
-                    .bg(rgb(SIDEBAR))
+                    .rounded(px(tokens::CONTROL_RADIUS))
+                    .bg(rgb(tokens::SIDEBAR))
                     .font_family(super::code_font())
-                    .text_size(px(10.))
-                    .text_color(rgb(TEXT))
+                    .text_size(px(tokens::CODE))
+                    .line_height(px(tokens::CODE_LINE))
+                    .text_color(rgb(tokens::TEXT))
                     .whitespace_normal()
-                    .child(peer.fingerprint.clone()),
+                    .child(
+                        div()
+                            .min_w(px(0.))
+                            .truncate()
+                            .child(format!("项目 {}", peer.project)),
+                    )
+                    .flex()
+                    .flex_col()
+                    .children(
+                        peer.fingerprint
+                            .chars()
+                            .collect::<Vec<_>>()
+                            .chunks(24)
+                            .map(|chunk| div().child(chunk.iter().collect::<String>())),
+                    ),
             )
             .child(
                 div()
-                    .text_size(px(10.))
-                    .text_color(rgb(MUTED))
+                    .text_size(px(tokens::CAPTION))
+                    .text_color(rgb(tokens::MUTED))
                     .whitespace_normal()
+                    .font_family(super::code_font())
+                    .line_height(px(tokens::CODE_LINE))
+                    .text_size(px(tokens::CODE))
                     .child(format!(
                         "本次会话 · {}{}",
-                        peer.session,
+                        compact_identifier(&peer.session),
                         if peer.persistent {
                             " · 持久签名密钥"
                         } else {
@@ -623,6 +653,7 @@ impl HeronApp {
                     .flex()
                     .flex_row()
                     .items_center()
+                    .flex_wrap()
                     .gap_2()
                     .child(action_button(
                         if self.mcp_ui.busy {
@@ -647,8 +678,8 @@ impl HeronApp {
             );
         card = card.child(
             div()
-                .text_size(px(10.))
-                .text_color(rgb(FAINT))
+                .text_size(px(tokens::CAPTION))
+                .text_color(rgb(tokens::DISABLED))
                 .child("确认后仍不会自动分享资料；每次请求都需要单独审批。"),
         );
         card.into_any_element()
@@ -660,7 +691,7 @@ impl HeronApp {
         };
         let mut children: Vec<AnyElement> = Vec::new();
         children.push(
-            mcp_card("mcp-connected-peer")
+            mcp_section("mcp-connected-peer")
                 .child(
                     div()
                         .flex()
@@ -674,31 +705,44 @@ impl HeronApp {
                                 .overflow_hidden()
                                 .whitespace_nowrap()
                                 .truncate()
-                                .text_size(px(11.))
+                                .text_size(px(tokens::BODY))
                                 .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(rgb(TEXT))
+                                .text_color(rgb(tokens::TEXT))
                                 .child(peer.label.clone()),
                         )
-                        .child(div().text_size(px(10.)).text_color(rgb(OK)).child(
-                            if self.mcp_ui.heartbeat > 0 {
-                                "已连接"
-                            } else {
-                                "正在握手"
-                            },
-                        )),
+                        .child(
+                            div()
+                                .text_size(px(tokens::CAPTION))
+                                .text_color(rgb(if self.mcp_ui.heartbeat > 0 {
+                                    tokens::OK
+                                } else {
+                                    tokens::MUTED
+                                }))
+                                .child(if self.mcp_ui.heartbeat > 0 {
+                                    "已连接"
+                                } else {
+                                    "正在握手"
+                                }),
+                        ),
                 )
                 .child(
                     div()
-                        .text_size(px(10.))
-                        .text_color(rgb(MUTED))
+                        .text_color(rgb(tokens::MUTED))
                         .whitespace_normal()
-                        .child(format!("指纹 {}", peer.fingerprint)),
+                        .font_family(super::code_font())
+                        .text_size(px(tokens::CODE))
+                        .line_height(px(tokens::CODE_LINE))
+                        .flex()
+                        .flex_col()
+                        .child(format!("指纹 {}", compact_identifier(&peer.fingerprint)))
+                        .child(format!("会话 {}", compact_identifier(&peer.session))),
                 )
                 .child(
                     div()
                         .flex()
                         .flex_row()
                         .items_center()
+                        .flex_wrap()
                         .gap_2()
                         .child(action_button(
                             "断开资料连接",
@@ -724,29 +768,29 @@ impl HeronApp {
                     .w_full()
                     .px_2()
                     .py(px(6.))
-                    .rounded_md()
-                    .bg(rgb(SIDEBAR))
-                    .text_size(px(10.5))
-                    .text_color(rgb(MUTED))
+                    .rounded(px(tokens::CONTROL_RADIUS))
+                    .bg(rgb(tokens::SIDEBAR))
+                    .text_size(px(tokens::BODY))
+                    .text_color(rgb(tokens::MUTED))
                     .whitespace_normal()
-                    .child("当前没有资料请求。客户端发来的检索请求会在这里逐次确认。")
+                    .child("暂无待审批请求。新请求将在这里逐次确认。")
                     .into_any_element(),
             );
         }
         if let Some(grant) = &self.mcp_ui.grant {
             children.push(
-                mcp_card("mcp-grant")
+                mcp_section("mcp-grant")
                     .child(
                         div()
-                            .text_size(px(10.5))
+                            .text_size(px(tokens::BODY))
                             .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(rgb(TEXT))
+                            .text_color(rgb(tokens::TEXT))
                             .child(format!("已授权目录检索 · {} 张", grant.count)),
                     )
                     .child(
                         div()
-                            .text_size(px(10.))
-                            .text_color(rgb(MUTED))
+                            .text_size(px(tokens::CAPTION))
+                            .text_color(rgb(tokens::MUTED))
                             .whitespace_normal()
                             .child(format!(
                                 "{} · {}",
@@ -771,6 +815,7 @@ impl HeronApp {
                 let selector = format!("mcp-audit-{index}");
                 let debug_selector = selector.clone();
                 let mut row = div()
+                    .min_h(px(tokens::ROW))
                     .id(selector)
                     .debug_selector(move || debug_selector.clone())
                     .flex()
@@ -778,11 +823,11 @@ impl HeronApp {
                     .gap(px(2.))
                     .py(px(4.))
                     .border_b_1()
-                    .border_color(rgb(BORDER))
+                    .border_color(rgba(tokens::BORDER_RGBA))
                     .child(
                         div()
-                            .text_size(px(10.))
-                            .text_color(rgb(MUTED))
+                            .text_size(px(tokens::CAPTION))
+                            .text_color(rgb(tokens::MUTED))
                             .child(format!(
                                 "{} · {} · {}",
                                 format_age(entry.time),
@@ -794,8 +839,9 @@ impl HeronApp {
                     row = row.child(
                         div()
                             .font_family(super::code_font())
-                            .text_size(px(9.5))
-                            .text_color(rgb(TEXT))
+                            .text_size(px(tokens::CODE))
+                            .line_height(px(tokens::CODE_LINE))
+                            .text_color(rgb(tokens::TEXT))
                             .whitespace_normal()
                             .child(entry.paths.join("、")),
                     );
@@ -810,11 +856,17 @@ impl HeronApp {
                     .gap_1()
                     .child(
                         div()
-                            .text_size(px(10.))
+                            .text_size(px(tokens::CAPTION))
                             .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(rgb(MUTED))
-                            .child(format!("近期资料访问 · {}", self.mcp_ui.audit.len())),
+                            .text_color(rgb(tokens::MUTED))
+                            .child(format!(
+                                "访问日志 · 最近 {} 条",
+                                self.mcp_ui.audit.len().min(20)
+                            )),
                     )
+                    .border_t_1()
+                    .border_color(rgba(tokens::BORDER_RGBA))
+                    .pt_3()
                     .children(rows)
                     .into_any_element(),
             );
@@ -834,12 +886,13 @@ impl HeronApp {
         request: &McpRequestView,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let mut card = mcp_card("mcp-request")
+        let mut card = mcp_section("mcp-request")
             .child(
                 div()
-                    .text_size(px(10.5))
+                    .min_h(px(tokens::ROW))
+                    .text_size(px(tokens::TITLE))
                     .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(rgb(ERROR))
+                    .text_color(rgb(tokens::TEXT))
                     .child(format!(
                         "框选请求 · {} · {}",
                         method_label(&request.method),
@@ -850,17 +903,17 @@ impl HeronApp {
                 div()
                     .w_full()
                     .p_2()
-                    .rounded_md()
-                    .bg(rgb(SIDEBAR))
-                    .text_size(px(10.5))
-                    .text_color(rgb(TEXT))
+                    .rounded(px(tokens::CONTROL_RADIUS))
+                    .bg(rgb(tokens::SIDEBAR))
+                    .text_size(px(tokens::BODY))
+                    .text_color(rgb(tokens::TEXT))
                     .whitespace_normal()
                     .child(request.text.clone()),
             )
             .child(
                 div()
-                    .text_size(px(10.))
-                    .text_color(rgb(MUTED))
+                    .text_size(px(tokens::CAPTION))
+                    .text_color(rgb(tokens::MUTED))
                     .whitespace_normal()
                     .child(if request.include_selected {
                         "包含你已选中的已保存区域、关联与 frame link。"
@@ -873,8 +926,8 @@ impl HeronApp {
             None => {
                 card = card.child(
                     div()
-                        .text_size(px(10.5))
-                        .text_color(rgb(MUTED))
+                        .text_size(px(tokens::BODY))
+                        .text_color(rgb(tokens::MUTED))
                         .child("正在读取当前框选…"),
                 );
             }
@@ -887,8 +940,8 @@ impl HeronApp {
                             .unwrap_or_default();
                         card = card.child(
                             div()
-                                .text_size(px(10.))
-                                .text_color(rgb(TEXT))
+                                .text_size(px(tokens::CAPTION))
+                                .text_color(rgb(tokens::TEXT))
                                 .child(format!("论文 {}{page}", paper.path)),
                         );
                     }
@@ -934,8 +987,8 @@ impl HeronApp {
                     if rows.is_empty() {
                         card = card.child(
                             div()
-                                .text_size(px(10.5))
-                                .text_color(rgb(MUTED))
+                                .text_size(px(tokens::BODY))
+                                .text_color(rgb(tokens::MUTED))
                                 .whitespace_normal()
                                 .child("当前没有可分享的未保存框选。先在论文里拖出框或在代码里选中几行。"),
                         );
@@ -958,8 +1011,8 @@ impl HeronApp {
                             can_share = request.expires > now_ms() && !preview.dragging;
                             card = card.child(
                                 div()
-                                    .text_size(px(10.))
-                                    .text_color(rgb(MUTED))
+                                    .text_size(px(tokens::CAPTION))
+                                    .text_color(rgb(tokens::MUTED))
                                     .whitespace_normal()
                                     .child(format!(
                                         "{title} · 约 {} 字节 · 只含路径、位置与引用原句，不含论文或代码正文。",
@@ -969,8 +1022,8 @@ impl HeronApp {
                             if preview.dragging {
                                 card = card.child(
                                     div()
-                                        .text_size(px(10.))
-                                        .text_color(rgb(WARN))
+                                        .text_size(px(tokens::CAPTION))
+                                        .text_color(rgb(tokens::WARN))
                                         .child("框选还在进行中，松开鼠标后再分享。"),
                                 );
                             }
@@ -978,8 +1031,8 @@ impl HeronApp {
                         Err(reason) => {
                             card = card.child(
                                 div()
-                                    .text_size(px(10.5))
-                                    .text_color(rgb(ERROR))
+                                    .text_size(px(tokens::BODY))
+                                    .text_color(rgb(tokens::DANGER))
                                     .whitespace_normal()
                                     .child(reason.clone()),
                             );
@@ -990,8 +1043,8 @@ impl HeronApp {
                     if let Err(reason) = preview.encoded.as_ref() {
                         card = card.child(
                             div()
-                                .text_size(px(10.5))
-                                .text_color(rgb(ERROR))
+                                .text_size(px(tokens::BODY))
+                                .text_color(rgb(tokens::DANGER))
                                 .whitespace_normal()
                                 .child(reason.clone()),
                         );
@@ -1004,9 +1057,10 @@ impl HeronApp {
                 .flex()
                 .flex_row()
                 .items_center()
+                .flex_wrap()
                 .gap_2()
                 .child(action_button(
-                    "重新读取当前框选",
+                    "重新读取",
                     "mcp-review",
                     ButtonKind::Secondary,
                     !self.mcp_ui.busy,
@@ -1017,7 +1071,7 @@ impl HeronApp {
                     if can_share {
                         "分享当前框选"
                     } else {
-                        "没有可分享的框选"
+                        "无可分享框选"
                     },
                     "mcp-share",
                     ButtonKind::Primary,
@@ -1041,12 +1095,13 @@ impl HeronApp {
         if request.method == "current_selection" {
             return self.render_selection_request(request, cx);
         }
-        let mut card = mcp_card("mcp-request")
+        let mut card = mcp_section("mcp-request")
             .child(
                 div()
-                    .text_size(px(10.5))
+                    .min_h(px(tokens::ROW))
+                    .text_size(px(tokens::TITLE))
                     .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(rgb(ERROR))
+                    .text_color(rgb(tokens::TEXT))
                     .child(format!(
                         "资料请求 · {} · {}",
                         method_label(&request.method),
@@ -1057,18 +1112,18 @@ impl HeronApp {
                 div()
                     .w_full()
                     .p_2()
-                    .rounded_md()
-                    .bg(rgb(SIDEBAR))
-                    .text_size(px(10.5))
-                    .text_color(rgb(TEXT))
+                    .rounded(px(tokens::CONTROL_RADIUS))
+                    .bg(rgb(tokens::SIDEBAR))
+                    .text_size(px(tokens::BODY))
+                    .text_color(rgb(tokens::TEXT))
                     .whitespace_normal()
                     .child(request.text.clone()),
             );
         if let Some(region_id) = &request.region_id {
             card = card.child(
                 div()
-                    .text_size(px(10.))
-                    .text_color(rgb(MUTED))
+                    .text_size(px(tokens::CAPTION))
+                    .text_color(rgb(tokens::MUTED))
                     .child(format!(
                         "区域 {region_id} · 仅匹配已确认位置；目录授权不包含词典，每次都需要选择。"
                     )),
@@ -1079,8 +1134,8 @@ impl HeronApp {
             let rows = choices.rows.iter().take(8).collect::<Vec<_>>();
             card = card.child(
                 div()
-                    .text_size(px(10.))
-                    .text_color(rgb(MUTED))
+                    .text_size(px(tokens::CAPTION))
+                    .text_color(rgb(tokens::MUTED))
                     .whitespace_normal()
                     .child(if choices.dictionary {
                         "只发送勾选的符号、变量、维度及释义正文，最多 8 条。请检查正文是否含私人笔记，发出后无法收回。"
@@ -1089,13 +1144,16 @@ impl HeronApp {
                     }),
             );
             if rows.is_empty() {
-                card = card.child(div().text_size(px(10.5)).text_color(rgb(MUTED)).child(
-                    if choices.dictionary {
-                        "该区域没有已确认的匹配释义。"
-                    } else {
-                        "当前没有可分享的匹配卡片。"
-                    },
-                ));
+                card = card.child(
+                    div()
+                        .text_size(px(tokens::BODY))
+                        .text_color(rgb(tokens::MUTED))
+                        .child(if choices.dictionary {
+                            "该区域没有已确认的匹配释义。"
+                        } else {
+                            "当前没有可分享的匹配卡片。"
+                        }),
+                );
             } else {
                 let mut material_rows: Vec<AnyElement> = Vec::new();
                 for (index, row) in rows.iter().enumerate() {
@@ -1115,13 +1173,18 @@ impl HeronApp {
                             .flex_row()
                             .items_start()
                             .gap_2()
-                            .rounded_md()
-                            .bg(rgb(if selected { ACCENT_SOFT } else { PANEL }))
-                            .border_1()
-                            .border_color(rgb(if selected { ACCENT } else { BORDER }))
+                            .flex_none()
+                            .min_h(px(tokens::ROW))
+                            .bg(rgb(if selected {
+                                tokens::ACCENT_SOFT
+                            } else {
+                                tokens::PANEL
+                            }))
+                            .border_b_1()
+                            .border_color(rgba(tokens::BORDER_RGBA))
                             .when(can_toggle, |this| {
                                 this.cursor_pointer()
-                                    .hover(|style| style.bg(rgb(0xEEF2F7)))
+                                    .hover(|style| style.bg(rgba(tokens::HOVER_RGBA)))
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         this.mcp_toggle_material(id.clone(), cx);
                                     }))
@@ -1129,8 +1192,8 @@ impl HeronApp {
                             .child(
                                 div()
                                     .w(px(16.))
-                                    .text_size(px(11.))
-                                    .text_color(rgb(ACCENT))
+                                    .text_size(px(tokens::BODY))
+                                    .text_color(rgb(tokens::ACCENT))
                                     .child(if selected { "✓" } else { "□" }),
                             )
                             .child(
@@ -1142,23 +1205,23 @@ impl HeronApp {
                                     .gap(px(2.))
                                     .child(
                                         div()
-                                            .text_size(px(10.5))
+                                            .text_size(px(tokens::BODY))
                                             .font_weight(FontWeight::SEMIBOLD)
-                                            .text_color(rgb(TEXT))
+                                            .text_color(rgb(tokens::TEXT))
                                             .whitespace_normal()
                                             .child(row.title.clone()),
                                     )
                                     .child(
                                         div()
-                                            .text_size(px(10.))
-                                            .text_color(rgb(TEXT))
+                                            .text_size(px(tokens::CAPTION))
+                                            .text_color(rgb(tokens::TEXT))
                                             .whitespace_normal()
                                             .child(row.text.clone()),
                                     )
                                     .child(
                                         div()
-                                            .text_size(px(9.5))
-                                            .text_color(rgb(MUTED))
+                                            .text_size(px(tokens::CAPTION))
+                                            .text_color(rgb(tokens::MUTED))
                                             .child(format!("仅本机显示 · {}", row.source)),
                                     ),
                             )
@@ -1183,6 +1246,7 @@ impl HeronApp {
                     .flex()
                     .flex_row()
                     .items_center()
+                    .flex_wrap()
                     .gap_2()
                     .child(action_button(
                         format!(
@@ -1210,6 +1274,7 @@ impl HeronApp {
                     .flex()
                     .flex_row()
                     .items_center()
+                    .flex_wrap()
                     .gap_2()
                     .child(action_button(
                         "本机查看候选",
@@ -1247,20 +1312,20 @@ impl HeronApp {
             .id("mcp-header")
             .debug_selector(|| "mcp-header".to_string())
             .flex_none()
-            .h(px(36.))
+            .h(px(tokens::BAR))
             .px_3()
             .flex()
             .flex_row()
             .items_center()
             .gap_2()
             .border_b_1()
-            .border_color(rgb(BORDER))
-            .bg(rgb(SIDEBAR))
+            .border_color(rgba(tokens::BORDER_RGBA))
+            .bg(rgb(tokens::SIDEBAR))
             .child(
                 div()
-                    .text_size(px(12.))
-                    .font_weight(FontWeight::BOLD)
-                    .text_color(rgb(TEXT))
+                    .text_size(px(tokens::TITLE))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(rgb(tokens::TEXT))
                     .child("MCP 客户端"),
             )
             .child(
@@ -1269,12 +1334,12 @@ impl HeronApp {
                     .flex_row()
                     .items_center()
                     .gap_1()
-                    .text_size(px(10.5))
+                    .text_size(px(tokens::CAPTION))
                     .text_color(rgb(status_color))
                     .child(
                         div()
-                            .w(px(6.))
-                            .h(px(6.))
+                            .w(px(8.))
+                            .h(px(8.))
                             .rounded_full()
                             .bg(rgb(status_color)),
                     )
@@ -1293,14 +1358,15 @@ impl HeronApp {
             .id("mcp-dock")
             .debug_selector(|| "mcp-dock".to_string())
             .w(px(MCP_DOCK_WIDTH))
+            .max_w(relative(0.95))
             .h_full()
             .flex_none()
             .flex()
             .flex_col()
             .overflow_hidden()
-            .bg(rgb(PANEL))
+            .bg(rgb(tokens::PANEL))
             .border_l_1()
-            .border_color(rgb(BORDER))
+            .border_color(rgba(tokens::BORDER_RGBA))
             .child(header)
             .child(
                 div()
@@ -1313,7 +1379,7 @@ impl HeronApp {
                     .flex()
                     .flex_col()
                     .gap_2()
-                    .bg(rgb(SIDEBAR))
+                    .bg(rgb(tokens::PANEL))
                     .child(self.render_mcp_access(cx)),
             )
             .into_any_element()
@@ -2088,10 +2154,10 @@ fn selection_row(kind: &str, origin: &str, label: &str, path: &str, excerpt: &st
         .flex()
         .flex_col()
         .gap(px(2.))
-        .rounded_md()
-        .bg(rgb(PANEL))
-        .border_1()
-        .border_color(rgb(BORDER))
+        .min_h(px(tokens::ROW))
+        .flex_none()
+        .border_b_1()
+        .border_color(rgba(tokens::BORDER_RGBA))
         .child(
             div()
                 .flex()
@@ -2100,33 +2166,33 @@ fn selection_row(kind: &str, origin: &str, label: &str, path: &str, excerpt: &st
                 .gap_1()
                 .child(
                     div()
-                        .text_size(px(9.5))
-                        .text_color(rgb(ACCENT))
+                        .text_size(px(tokens::CAPTION))
+                        .text_color(rgb(tokens::ACCENT))
                         .child(format!("{kind} · {origin}")),
                 )
                 .child(
                     div()
                         .min_w(px(0.))
                         .flex_1()
-                        .text_size(px(10.5))
+                        .text_size(px(tokens::BODY))
                         .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(rgb(TEXT))
+                        .text_color(rgb(tokens::TEXT))
                         .whitespace_normal()
                         .child(label.to_string()),
                 ),
         )
         .child(
             div()
-                .text_size(px(9.5))
-                .text_color(rgb(MUTED))
+                .text_size(px(tokens::CAPTION))
+                .text_color(rgb(tokens::MUTED))
                 .whitespace_normal()
                 .child(path.to_string()),
         )
         .when(!excerpt.trim().is_empty(), |this| {
             this.child(
                 div()
-                    .text_size(px(10.))
-                    .text_color(rgb(TEXT))
+                    .text_size(px(tokens::CAPTION))
+                    .text_color(rgb(tokens::TEXT))
                     .whitespace_normal()
                     .child(excerpt.to_string()),
             )
@@ -2680,12 +2746,16 @@ impl HeronApp {
             .px_2()
             .flex()
             .items_center()
-            .rounded_md()
+            .rounded(px(tokens::CONTROL_RADIUS))
             .border_1()
-            .border_color(rgb(if active { ACCENT } else { BORDER }))
-            .bg(rgb(if active { 0xFAFBFD } else { PANEL }))
-            .text_size(px(11.5))
-            .text_color(rgb(TEXT))
+            .border_color(if active {
+                rgb(tokens::ACCENT)
+            } else {
+                rgba(tokens::BORDER_RGBA)
+            })
+            .bg(rgb(tokens::PANEL))
+            .text_size(px(tokens::BODY))
+            .text_color(rgb(tokens::TEXT))
             .cursor(CursorStyle::IBeam)
             .on_mouse_down(MouseButton::Left, listener);
         if active {
@@ -2699,8 +2769,8 @@ impl HeronApp {
         } else if value.is_empty() {
             input = input.child(
                 div()
-                    .text_size(px(10.5))
-                    .text_color(rgb(FAINT))
+                    .text_size(px(tokens::BODY))
+                    .text_color(rgb(tokens::DISABLED))
                     .child(placeholder),
             );
         } else {
@@ -2710,8 +2780,8 @@ impl HeronApp {
                     .overflow_hidden()
                     .whitespace_nowrap()
                     .truncate()
-                    .text_size(px(11.5))
-                    .text_color(rgb(TEXT))
+                    .text_size(px(tokens::BODY))
+                    .text_color(rgb(tokens::TEXT))
                     .child(sanitize_single_line(&value)),
             );
         }
@@ -2778,7 +2848,7 @@ impl Element for McpInputElement {
             sanitize_single_line(&text).into()
         };
         let display_color = if text.is_empty() {
-            rgb(FAINT).into()
+            rgb(tokens::DISABLED).into()
         } else {
             style.color
         };
@@ -2812,7 +2882,7 @@ impl Element for McpInputElement {
                 point(bounds.left() + visible_cursor_x, bounds.top() + px(2.)),
                 size(px(1.5), bounds.size.height - px(4.)),
             ),
-            rgb(ACCENT),
+            rgb(tokens::ACCENT),
         );
         let selection = if text.is_empty() {
             None
@@ -2828,7 +2898,7 @@ impl Element for McpInputElement {
                                 point(bounds.left() + start_x, bounds.top() + px(2.)),
                                 point(bounds.left() + end_x, bounds.bottom() - px(2.)),
                             ),
-                            gpui::rgba(0x2563EB33),
+                            rgba((tokens::ACCENT << 8) | 51),
                         )
                     })
                 })

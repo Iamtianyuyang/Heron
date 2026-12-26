@@ -19,9 +19,8 @@ outer workspace: `../ORIGIN.md`, `../ROADMAP.md`, `../QUALITY.md`,
   `package.json`, no frontend install or build step. `node` only runs
   `maintainer/scripts/`.
 - Go 1.26+ (the `services/heron-network` module directive; the local toolchain
-  is 1.27.4) builds the network sidecar; Python 3.9+ through `uv` runs the
-  experiment runner and `examples/`. Both are independent subprojects and
-  nothing else depends on them.
+  is 1.27.4) builds the network sidecar. CI uses Python through `uv` for
+  the standalone DDPM example tests.
 - Linux also needs a CJK font (for example `fonts-noto-cjk`).
 - `HERON_DATA_DIR` relocates application data; use it to keep a development or
   test run away from real user data.
@@ -50,9 +49,9 @@ and keep the screenshots and logs as evidence.
 
 - Entry: `crates/heron-gpui` — native shell, reading desk, all interaction.
 - `crates/`: `heron-gpui`, `heron-app` (project session, file I/O, services),
-  `heron-pdf` (parsing, raster, text location), `heron-domain` (manifests,
-  parameters, link registration), `heron-index` (Python and C/C++/CUDA symbols),
-  `heron-editor`, `heron-markdown`, `heron-exec` (runner, timeout, validation),
+  `heron-pdf` (parsing, raster, text location), `heron-domain` (project manifests,
+  paths, link registration), `heron-index` (Python and C/C++/CUDA symbols),
+  `heron-editor`, `heron-markdown`, `heron-exec` (file identity, link counts, bounded reads),
   `heron-process` (containment), `heron-store` (SQLite, project Git state),
   `heron-mcp` (local MCP server), `heron-network` (Go sidecar client).
 - Also `services/heron-network/` (Go sidecar), `plugins/` (nothing bundled),

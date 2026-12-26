@@ -1,11 +1,11 @@
-//! Shared small controls: an inline panel button and the dialog button used by
-//! the MCP panel, the research-copy dialogs and the window-close dialog.
-
-use gpui::{
-    div, prelude::*, px, rgb, AnyElement, Context, FocusHandle, IntoElement, SharedString, Window,
+//! Shared project actions. Disabled controls stay out of the keyboard focus order.
+use super::{
+    design::{controls, tokens},
+    HeronApp,
 };
-
-use super::{HeronApp, ACCENT, BORDER, ERROR, FAINT, PANEL, SIDEBAR, TEXT};
+use gpui::{
+    div, prelude::*, px, rgb, rgba, AnyElement, Context, FocusHandle, SharedString, Window,
+};
 
 #[derive(Clone, Copy)]
 pub(super) enum ButtonKind {
@@ -14,57 +14,68 @@ pub(super) enum ButtonKind {
     Danger,
 }
 
+fn frame(
+    label: SharedString,
+    selector: &'static str,
+    kind: ButtonKind,
+    enabled: bool,
+) -> gpui::Stateful<gpui::Div> {
+    let (surface, text, hover) = match kind {
+        _ if !enabled => (tokens::BG, tokens::DISABLED, tokens::BG),
+        ButtonKind::Primary => (tokens::ACCENT, tokens::PANEL, tokens::ACCENT_HOVER),
+        ButtonKind::Secondary => (tokens::PANEL, tokens::TEXT, tokens::SIDEBAR),
+        ButtonKind::Danger => (tokens::PANEL, tokens::DANGER, tokens::DANGER_SOFT),
+    };
+    div()
+        .id(selector)
+        .debug_selector(move || selector.into())
+        .role(gpui::Role::Button)
+        .aria_label(label.clone())
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .whitespace_nowrap()
+        .rounded(px(tokens::CONTROL_RADIUS))
+        .text_size(px(tokens::BODY))
+        .text_color(rgb(text))
+        .border_1()
+        .border_color(rgba(tokens::BORDER_RGBA))
+        .bg(rgb(surface))
+        .when(enabled, |b| {
+            b.cursor_pointer().hover(move |s| s.bg(rgb(hover)))
+        })
+        .when(matches!(kind, ButtonKind::Primary), |b| {
+            b.font_weight(gpui::FontWeight::SEMIBOLD)
+        })
+        .child(label)
+}
+
 pub(super) fn action_button(
     label: impl Into<SharedString>,
-    selector: impl Into<String>,
+    selector: &'static str,
     kind: ButtonKind,
     enabled: bool,
     action: impl Fn(&mut HeronApp, &mut Context<HeronApp>) + 'static,
     cx: &mut Context<HeronApp>,
 ) -> AnyElement {
-    let label = label.into();
-    let selector = selector.into();
-    let id_selector = selector.clone();
-    let debug_selector = selector;
-    let (border, background, color) = match kind {
-        ButtonKind::Primary => (
-            if enabled { ACCENT } else { 0xCBD5E1 },
-            if enabled { ACCENT } else { 0xCBD5E1 },
-            PANEL,
-        ),
-        ButtonKind::Secondary => (BORDER, PANEL, if enabled { 0x374151 } else { FAINT }),
-        ButtonKind::Danger => (
-            if enabled { 0xF0D0D0 } else { BORDER },
-            if enabled { 0xFFF7F7 } else { SIDEBAR },
-            if enabled { ERROR } else { FAINT },
-        ),
-    };
-    div()
-        .id(id_selector)
-        .debug_selector(move || debug_selector.clone())
-        .px_2()
-        .py(px(4.))
-        .rounded_md()
-        .border_1()
-        .border_color(rgb(border))
-        .bg(rgb(background))
-        .when(enabled, |this| {
-            this.cursor_pointer()
-                .hover(|style| style.opacity(0.88))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    cx.stop_propagation();
-                    action(this, cx);
-                }))
-        })
-        .text_size(px(11.))
-        .font_weight(if matches!(kind, ButtonKind::Primary) {
-            gpui::FontWeight::SEMIBOLD
-        } else {
-            gpui::FontWeight::NORMAL
-        })
-        .text_color(rgb(color))
-        .child(label)
-        .into_any_element()
+    let button = frame(label.into(), selector, kind, enabled)
+        .h(px(7. * tokens::GRID))
+        .px_2();
+    if !enabled {
+        return button.aria_description("不可用").into_any_element();
+    }
+    let button = controls::press_button(
+        button,
+        cx.listener(move |app, _, _, cx| {
+            cx.stop_propagation();
+            action(app, cx);
+        }),
+    );
+    match kind {
+        ButtonKind::Primary => button.on_accent().into_any_element(),
+        _ => button.into_any_element(),
+    }
 }
 
 pub(super) fn dialog_button(
@@ -75,36 +86,21 @@ pub(super) fn dialog_button(
     action: impl Fn(&mut HeronApp, &mut Window, &mut Context<HeronApp>) + 'static,
     cx: &mut Context<HeronApp>,
 ) -> AnyElement {
-    let (border, background, color) = match kind {
-        ButtonKind::Primary => (ACCENT, ACCENT, PANEL),
-        ButtonKind::Secondary => (BORDER, PANEL, TEXT),
-        ButtonKind::Danger => (0xF0D0D0, 0xFFF7F7, ERROR),
-    };
-    div()
-        .id(selector)
-        .debug_selector(|| selector.to_string())
+    frame(label.into(), selector, kind, true)
+        .h(px(tokens::ROW))
+        .px_3()
         .track_focus(focus)
         .tab_stop(true)
-        .px_3()
-        .py(px(7.))
-        .rounded_md()
-        .border_1()
-        .border_color(rgb(border))
-        .focus(|style| style.border_color(rgb(ACCENT)))
-        .bg(rgb(background))
-        .cursor_pointer()
-        .hover(|style| style.opacity(0.88))
-        .on_click(cx.listener(move |this, _, window, cx| {
-            cx.stop_propagation();
-            action(this, window, cx);
-        }))
-        .text_size(px(11.))
-        .font_weight(if matches!(kind, ButtonKind::Primary) {
-            gpui::FontWeight::SEMIBOLD
-        } else {
-            gpui::FontWeight::NORMAL
+        .focus(|style| {
+            style.border_color(rgb(if matches!(kind, ButtonKind::Primary) {
+                tokens::TEXT
+            } else {
+                tokens::ACCENT
+            }))
         })
-        .text_color(rgb(color))
-        .child(label)
+        .on_click(cx.listener(move |app, _, window, cx| {
+            cx.stop_propagation();
+            action(app, window, cx);
+        }))
         .into_any_element()
 }

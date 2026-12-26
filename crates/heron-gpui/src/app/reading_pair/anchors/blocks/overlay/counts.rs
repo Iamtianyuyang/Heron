@@ -30,7 +30,7 @@ impl Label {
         let run = TextRun {
             len: text.len(),
             font,
-            color: rgb((port.color & 0xFEFEFE) >> 1).into(),
+            color: rgb(tokens::TEXT).into(),
             background_color: None,
             underline: None,
             strikethrough: None,
@@ -44,7 +44,7 @@ impl Label {
         let background = code_background(port.color, focused || port.active);
         window.paint_quad(
             fill(self.rect, rgb(background))
-                .corner_radii(px(8.))
+                .corner_radii(px(tokens::GRID))
                 .border_widths(px(if focused { 1.5 } else { 1. }))
                 .border_color(rgb(port.color)),
         );
@@ -62,7 +62,7 @@ impl Label {
 
 fn code_background(color: u32, highlighted: bool) -> u32 {
     if !highlighted {
-        return PANEL;
+        return tokens::PANEL;
     }
     let channel = |shift: u32| ((((color >> shift) & 255) + 7 * 255) / 8) << shift;
     channel(16) | channel(8) | channel(0)

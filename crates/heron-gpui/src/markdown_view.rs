@@ -1,5 +1,5 @@
 use gpui::{
-    div, prelude::*, px, rgb, AnyElement, FontStyle, FontWeight, HighlightStyle,
+    div, prelude::*, px, rgb, rgba, AnyElement, FontStyle, FontWeight, HighlightStyle,
     StrikethroughStyle, StyledText, TextAlign, TextStyle, UnderlineStyle, Window,
 };
 use heron_markdown::{
@@ -8,17 +8,9 @@ use heron_markdown::{
     TableCell,
 };
 
-const PANEL: u32 = 0xFFFFFF;
-const SIDEBAR: u32 = 0xF7F8FA;
-const BORDER: u32 = 0xDDE2E8;
-const TEXT: u32 = 0x1F2328;
-const MUTED: u32 = 0x6B7280;
-const ACCENT: u32 = 0x2563EB;
-const HIGHLIGHT: u32 = 0xE6EEFF;
-const ERROR: u32 = 0xB91C1C;
-const WARN: u32 = 0xB45309;
-const CODE_BG: u32 = 0xF6F8FB;
-const INLINE_CODE_BG: u32 = 0xEEF2F7;
+use crate::app::design::tokens::{
+    self, ACCENT, ACCENT_SOFT as HIGHLIGHT, DANGER as ERROR, MUTED, PANEL, SIDEBAR, TEXT, WARN,
+};
 
 fn ui_font() -> &'static str {
     if cfg!(windows) {
@@ -99,15 +91,27 @@ pub(crate) fn render_block(
     highlighted: bool,
     window: &mut Window,
 ) -> AnyElement {
-    let content = render_block_content(block, window, 13.0, TEXT, 0);
+    let text = window.text_system();
+    let font = text.resolve_font(&gpui::font(ui_font()));
+    let reading_width = text.layout_width(font, px(tokens::BODY), '0') * 68.;
+    let content = render_block_content(block, window, tokens::BODY, TEXT, 0);
     div()
         .id(("md-block", index))
         .debug_selector(move || format!("md-block-{index}"))
         .w_full()
-        .px_6()
-        .py_1()
+        .flex()
+        .flex_col()
+        .items_center()
+        .px(px(tokens::PAGE_PAD))
+        .py(px(tokens::GRID))
         .when(highlighted, |this| this.bg(rgb(HIGHLIGHT)))
-        .child(content)
+        .child(
+            div()
+                .w_full()
+                .min_w(px(0.))
+                .max_w(reading_width)
+                .child(content),
+        )
         .into_any_element()
 }
 
@@ -123,12 +127,11 @@ fn render_block_content(
             level, id, inlines, ..
         } => {
             let size = match level {
-                HeadingLevel::H1 => 21.0,
-                HeadingLevel::H2 => 17.5,
-                HeadingLevel::H3 => 15.5,
-                HeadingLevel::H4 => 14.0,
-                HeadingLevel::H5 => 13.2,
-                HeadingLevel::H6 => 12.6,
+                HeadingLevel::H1 => tokens::TITLE + tokens::GRID,
+                HeadingLevel::H2 => tokens::TITLE + 2.,
+                HeadingLevel::H3 => tokens::TITLE,
+                HeadingLevel::H4 => tokens::BODY + 1.,
+                HeadingLevel::H5 | HeadingLevel::H6 => tokens::BODY,
             };
             let style = base_style(size, TEXT, FontWeight::BOLD);
             let text = render_inlines(inlines, &style, window);
@@ -153,7 +156,8 @@ fn render_block_content(
             div()
                 .debug_selector(|| "md-quote".to_string())
                 .w_full()
-                .pb(px(2.))
+                .pb(px(tokens::GRID))
+                .line_height(px(font_size * 1.72))
                 .text_size(px(font_size))
                 .text_color(rgb(color))
                 .child(text)
@@ -165,7 +169,7 @@ fn render_block_content(
             if let Some(label) = label {
                 body = body.child(
                     div()
-                        .text_size(px(11.))
+                        .text_size(px(tokens::CAPTION))
                         .font_weight(FontWeight::BOLD)
                         .text_color(rgb(WARN))
                         .child(label),
@@ -186,7 +190,7 @@ fn render_block_content(
                 .pr_1()
                 .py_1()
                 .border_l_2()
-                .border_color(rgb(0xC7D2FE))
+                .border_color(rgb(tokens::ACCENT_SOFT))
                 .child(body)
                 .into_any_element()
         }
@@ -204,8 +208,8 @@ fn render_block_content(
                 .my_2()
                 .rounded_md()
                 .border_1()
-                .border_color(rgb(BORDER))
-                .bg(rgb(CODE_BG))
+                .border_color(rgba(tokens::BORDER_RGBA))
+                .bg(rgb(tokens::BG))
                 .overflow_hidden();
             if let Some(label) = label {
                 container = container.child(
@@ -213,33 +217,39 @@ fn render_block_content(
                         .px_3()
                         .py_1()
                         .border_b_1()
-                        .border_color(rgb(BORDER))
-                        .text_size(px(10.5))
+                        .border_color(rgba(tokens::BORDER_RGBA))
+                        .text_size(px(tokens::CAPTION))
                         .text_color(rgb(MUTED))
                         .child(label),
                 );
             }
             let lines = text.lines().collect::<Vec<_>>();
             let mut code = div()
+                .id(("md-code-scroll", block.range.start))
+                .overflow_x_scroll()
                 .w_full()
                 .px_3()
                 .py_2()
                 .flex()
                 .flex_col()
                 .font_family(code_font())
-                .text_size(px(12.0))
+                .text_size(px(tokens::CODE))
+                .line_height(px(tokens::CODE_LINE))
                 .text_color(rgb(TEXT));
             if lines.is_empty() {
                 code = code.child(" ");
             }
             for line in lines {
-                code = code.child(div().min_h(px(19.)).whitespace_nowrap().child(
-                    if line.is_empty() {
-                        " ".to_string()
-                    } else {
-                        line.to_string()
-                    },
-                ));
+                code = code.child(
+                    div()
+                        .min_h(px(tokens::CODE_LINE))
+                        .whitespace_nowrap()
+                        .child(if line.is_empty() {
+                            " ".to_string()
+                        } else {
+                            line.to_string()
+                        }),
+                );
             }
             container.child(code).into_any_element()
         }
@@ -251,7 +261,7 @@ fn render_block_content(
             .rounded_md()
             .bg(rgb(SIDEBAR))
             .font_family(code_font())
-            .text_size(px(11.5))
+            .text_size(px(tokens::CAPTION))
             .text_color(rgb(MUTED))
             .child(text.clone())
             .into_any_element(),
@@ -284,14 +294,14 @@ fn render_block_content(
             .w_full()
             .h(px(1.))
             .my_3()
-            .bg(rgb(BORDER))
+            .bg(rgba(tokens::BORDER_RGBA))
             .into_any_element(),
         BlockKind::FootnoteDefinition { label, blocks } => {
             let mut container = div().w_full().flex().flex_row().gap_2().pb_1();
             container = container.child(
                 div()
                     .flex_none()
-                    .text_size(px(11.5))
+                    .text_size(px(tokens::CAPTION))
                     .text_color(rgb(ACCENT))
                     .child(format!("[^{label}]")),
             );
@@ -394,7 +404,7 @@ fn render_table(
         .my_2()
         .rounded_md()
         .border_1()
-        .border_color(rgb(BORDER))
+        .border_color(rgba(tokens::BORDER_RGBA))
         .overflow_hidden();
     if !header.is_empty() {
         let mut row = div().w_full().flex().flex_row().bg(rgb(SIDEBAR));
@@ -415,7 +425,7 @@ fn render_table(
             .flex()
             .flex_row()
             .border_t_1()
-            .border_color(rgb(BORDER))
+            .border_color(rgba(tokens::BORDER_RGBA))
             .bg(rgb(PANEL));
         for (column, cell) in cells.iter().enumerate() {
             row = row.child(render_table_cell(
@@ -543,7 +553,7 @@ fn collect_inline(
             InlineSpanKind::Code(value) => {
                 let mut nested = style;
                 nested.color = Some(rgb(ACCENT).into());
-                nested.background_color = Some(rgb(INLINE_CODE_BG).into());
+                nested.background_color = Some(rgb(tokens::BG).into());
                 push_inline_segment(text, highlights, families, value, nested, Some(code_font()));
             }
             InlineSpanKind::Math(formula) => {
@@ -657,7 +667,7 @@ fn render_math_block(formula: &MathFormula, window: &mut Window, font_size: f32)
         .py_3()
         .px_3()
         .rounded_md()
-        .bg(rgb(CODE_BG))
+        .bg(rgb(tokens::BG))
         .flex()
         .flex_col()
         .items_center()
@@ -671,7 +681,7 @@ fn render_math_block(formula: &MathFormula, window: &mut Window, font_size: f32)
             .unwrap_or("公式无法完整排版");
         container = container.child(
             div()
-                .text_size(px(10.5))
+                .text_size(px(tokens::CAPTION))
                 .text_color(rgb(WARN))
                 .child(format!("{diagnostic} · 原式：{}", formula.latex)),
         );

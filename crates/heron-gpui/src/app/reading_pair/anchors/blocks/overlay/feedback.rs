@@ -39,7 +39,7 @@ pub(super) fn trace(route: &Route, color: u32, fraction: f32, window: &mut Windo
         size(radius * 2., radius * 2.),
     );
     window.paint_quad(
-        fill(dot, rgb(PANEL))
+        fill(dot, rgb(tokens::PANEL))
             .corner_radii(radius)
             .border_widths(px(1.5))
             .border_color(rgb(color)),
@@ -170,7 +170,7 @@ impl Snap {
     fn paint(self, port: &Port, route: &Route, entering: Option<f32>, window: &mut Window) {
         if self.refused.is_some() {
             if let Some(path) = route.build(1.5, true) {
-                window.paint_path(path, rgb(MUTED));
+                window.paint_path(path, rgb(tokens::MUTED));
             }
             return;
         }
@@ -323,14 +323,14 @@ impl Bubble {
         let run = TextRun {
             len: label.len(),
             font: window.text_style().font(),
-            color: rgba((TEXT << 8) | alpha).into(),
+            color: rgba((tokens::TEXT << 8) | alpha).into(),
             background_color: None,
             underline: None,
             strikethrough: None,
         };
         window
             .text_system()
-            .shape_line(label, px(12.), &[run], None)
+            .shape_line(label, px(tokens::CAPTION), &[run], None)
     }
 
     fn new(label: SharedString, color: u32, window: &Window) -> Self {
@@ -348,10 +348,10 @@ impl Bubble {
         let alpha = (self.amount * 255.) as u32;
         self.rect.origin.y += px(self.offset * (1. - self.amount));
         window.paint_quad(
-            fill(self.rect, rgba((PANEL << 8) | alpha))
+            fill(self.rect, rgba((tokens::PANEL << 8) | alpha))
                 .border_widths(px(1.))
                 .border_color(rgba((self.color << 8) | alpha))
-                .corner_radii(px(6.)),
+                .corner_radii(px(tokens::CONTROL_RADIUS)),
         );
         let line = Self::line(self.label, alpha, window);
         let origin = point(self.rect.left() + px(10.), self.rect.top());

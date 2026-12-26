@@ -12,8 +12,10 @@ impl HeronApp {
             .flex()
             .items_center()
             .flex_none()
-            .h(px(7. * crate::app::design::tokens::GRID))
-            .gap(px(0.))
+            .h(px(7. * tokens::GRID))
+            .bg(rgb(tokens::BG))
+            .rounded(px(tokens::CONTROL_RADIUS))
+            .font_features(self.numerals.features())
             .on_mouse_down(gpui::MouseButton::Left, |_, window, _| {
                 window.prevent_default()
             })
@@ -31,11 +33,26 @@ impl HeronApp {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .rounded_md()
+                    .rounded(px(tokens::CONTROL_RADIUS))
                     .h(px(24.))
                     .w(px(if reset { 56. } else { 24. }))
-                    .text_size(px(if reset { 12. } else { 16. }))
-                    .text_color(rgb(if enabled { ACCENT } else { FAINT }))
+                    .text_size(px(if reset {
+                        tokens::CAPTION
+                    } else {
+                        tokens::TITLE
+                    }))
+                    .when(reset, |value| {
+                        value
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .bg(rgb(tokens::PANEL))
+                    })
+                    .text_color(rgb(if !enabled {
+                        tokens::DISABLED
+                    } else if reset && zoom != Zoom::default() {
+                        tokens::ACCENT
+                    } else {
+                        tokens::TEXT
+                    }))
                     .when(!enabled, |button| {
                         button.aria_description(if step < 0 {
                             "已到最小缩放"
@@ -46,9 +63,11 @@ impl HeronApp {
                     .child(label);
                 if enabled {
                     crate::app::design::controls::press_button(
-                        button
-                            .cursor_pointer()
-                            .hover(|style| style.bg(rgb(ACCENT_SOFT))),
+                        button.cursor_pointer().hover(|style| {
+                            style
+                                .bg(rgb(tokens::ACCENT_SOFT))
+                                .text_color(rgb(tokens::ACCENT))
+                        }),
                         cx.listener(move |app, _: &gpui::ClickEvent, _, cx| {
                             let next = if reset {
                                 Zoom::default()

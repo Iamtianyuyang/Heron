@@ -144,9 +144,7 @@ impl HeronApp {
             || self.panel_gesture_active()
             || self.pending_draft_pdf.is_some()
             || self.confirming_file_reload()
-            || self.window_close_confirming
-            || self.window_close_waiting
-            || self.window_close_error.is_some()
+            || self.shell_menu_open()
         {
             Some("请先完成当前操作")
         } else if self.inspector_has_unsaved_changes()

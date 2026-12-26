@@ -15,8 +15,8 @@ use gesture::Press;
 
 pub(super) const TREE_MIN: f32 = 96.;
 pub(super) const REGIONS_MIN: f32 = 96.;
-// 段头（模式条 / 「区域」标题条）高度：单源于 tokens。
-const HEADER: f32 = crate::app::design::tokens::ROW;
+// Both the file tabs and region heading take space above the resizable lists.
+const HEADERS_HEIGHT: f32 = crate::app::design::tokens::BAR + crate::app::design::tokens::ROW;
 const REGIONS_DEFAULT: u16 = 256;
 
 pub(super) struct NavigationTip(pub(super) String);
@@ -108,7 +108,7 @@ impl Edge {
                 (px(204.), room.unwrap_or(limit).min(limit).max(px(204.)))
             }
             Self::Regions => {
-                let room = app.sidebar.size.get().height - px(TREE_MIN + 2. * HEADER);
+                let room = app.sidebar.size.get().height - px(TREE_MIN + HEADERS_HEIGHT);
                 let limit = (view.height * 0.78).round().min(px(620.)).min(room);
                 (px(REGIONS_MIN), limit.max(px(REGIONS_MIN)))
             }

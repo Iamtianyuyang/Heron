@@ -3,32 +3,34 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use gpui::{
-    div, fill, point, prelude::*, px, relative, rgb, size, AnyElement, App, Bounds, Context,
+    div, fill, point, prelude::*, px, relative, rgb, rgba, size, AnyElement, App, Bounds, Context,
     CursorStyle, Element, ElementId, ElementInputHandler, Entity, GlobalElementId,
     InspectorElementId, IntoElement, LayoutId, MouseButton, PaintQuad, ShapedLine, SharedString,
     Style, TextRun, UTF16Selection, Window,
 };
 use heron_domain::links::{Link, Region, RegionKind, Role};
 
+use super::design::tokens::{
+    self, ACCENT, ACCENT_SOFT, DANGER as ERROR, DISABLED as FAINT, MUTED, PANEL, TEXT,
+};
 use super::{
     kind_label, next_char_boundary, offset_from_utf16, offset_to_utf16, previous_char_boundary,
-    role_label, HeronApp, Tone, ACCENT, ACCENT_SOFT, BORDER, ERROR, FAINT, MUTED, PALETTE, PANEL,
-    TEXT,
+    role_label, HeronApp, Tone, PALETTE,
 };
 
 const MAX_LABEL_BYTES: usize = 200;
 const MAX_SUMMARY_BYTES: usize = 2_000;
 const MAX_NOTE_BYTES: usize = 4_096;
 
-const REGION_KINDS: [RegionKind; 8] = [
-    RegionKind::Assumption,
-    RegionKind::Definition,
-    RegionKind::Derivation,
-    RegionKind::Objective,
-    RegionKind::Algorithm,
-    RegionKind::Experiment,
-    RegionKind::Caveat,
-    RegionKind::Other,
+// 保留其余类型的选择器编号，旧记录的类型仅在用户主动选择时更新。
+const REGION_KINDS: [(usize, RegionKind); 7] = [
+    (0, RegionKind::Assumption),
+    (1, RegionKind::Definition),
+    (2, RegionKind::Derivation),
+    (3, RegionKind::Objective),
+    (4, RegionKind::Algorithm),
+    (6, RegionKind::Caveat),
+    (7, RegionKind::Other),
 ];
 
 const ROLES: [Role; 5] = [
@@ -658,6 +660,10 @@ impl HeronApp {
         };
         let mut copy = original.clone();
         copy.id = new_id;
+        // Historical kinds can only be retained on the original record.
+        if copy.kind == RegionKind::Experiment {
+            copy.kind = RegionKind::Other;
+        }
         copy.label = truncate_utf8_bytes(
             &if original.label.trim().is_empty() {
                 "新区域".to_string()
@@ -719,16 +725,20 @@ impl HeronApp {
         let mut input = div()
             .id(selector)
             .debug_selector(move || selector.to_string())
-            .h(px(30.))
+            .h(px(tokens::ROW))
             .w_full()
             .px_2()
             .flex()
             .items_center()
             .rounded_md()
             .border_1()
-            .border_color(rgb(if active { ACCENT } else { BORDER }))
-            .bg(rgb(if active { 0xFAFBFD } else { PANEL }))
-            .text_size(px(12.))
+            .border_color(if active {
+                rgb(ACCENT)
+            } else {
+                rgba(tokens::BORDER_RGBA)
+            })
+            .bg(rgb(if active { tokens::CURRENT_LINE } else { PANEL }))
+            .text_size(px(tokens::BODY))
             .text_color(rgb(TEXT))
             .cursor(CursorStyle::IBeam)
             .on_mouse_down(MouseButton::Left, listener);
@@ -743,7 +753,7 @@ impl HeronApp {
         } else if value.is_empty() {
             input = input.child(
                 div()
-                    .text_size(px(11.5))
+                    .text_size(px(tokens::CAPTION))
                     .text_color(rgb(FAINT))
                     .child(placeholder),
             );
@@ -755,7 +765,7 @@ impl HeronApp {
                     .overflow_hidden()
                     .whitespace_nowrap()
                     .truncate()
-                    .text_size(px(12.))
+                    .text_size(px(tokens::CAPTION))
                     .text_color(rgb(TEXT))
                     .child(display),
             );
@@ -767,7 +777,7 @@ impl HeronApp {
             .gap_1()
             .child(
                 div()
-                    .text_size(px(10.5))
+                    .text_size(px(tokens::CAPTION))
                     .text_color(rgb(MUTED))
                     .child(caption),
             )
@@ -813,7 +823,7 @@ impl HeronApp {
             "region-edit-summary",
             cx,
         );
-        let kind_chips = REGION_KINDS.iter().enumerate().map(|(index, option)| {
+        let kind_chips = REGION_KINDS.iter().map(|&(index, ref option)| {
             let selected = kind == *option;
             div()
                 .id(("region-kind", index))
@@ -822,12 +832,16 @@ impl HeronApp {
                 .py(px(2.))
                 .rounded_sm()
                 .border_1()
-                .border_color(rgb(if selected { ACCENT } else { BORDER }))
+                .border_color(if selected {
+                    rgb(ACCENT)
+                } else {
+                    rgba(tokens::BORDER_RGBA)
+                })
                 .bg(rgb(if selected { ACCENT_SOFT } else { PANEL }))
-                .text_size(px(10.5))
+                .text_size(px(tokens::CAPTION))
                 .text_color(rgb(if selected { ACCENT } else { MUTED }))
                 .cursor_pointer()
-                .hover(|style| style.bg(rgb(0xEEF4FF)))
+                .hover(|style| style.bg(rgba(tokens::HOVER_RGBA)))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
                     this.set_inspector_region_kind(*option, cx);
@@ -861,7 +875,7 @@ impl HeronApp {
             .flex_col()
             .gap_2()
             .border_b_1()
-            .border_color(rgb(BORDER))
+            .border_color(rgba(tokens::BORDER_RGBA))
             .child(
                 div()
                     .flex()
@@ -870,14 +884,14 @@ impl HeronApp {
                     .justify_between()
                     .child(
                         div()
-                            .text_size(px(13.))
+                            .text_size(px(tokens::TITLE))
                             .font_weight(gpui::FontWeight::BOLD)
                             .text_color(rgb(TEXT))
                             .child("编辑区域"),
                     )
                     .child(
                         div()
-                            .text_size(px(10.5))
+                            .text_size(px(tokens::CAPTION))
                             .text_color(rgb(FAINT))
                             .child("Enter 保存 · Esc 取消"),
                     ),
@@ -891,7 +905,7 @@ impl HeronApp {
                     .gap_1()
                     .child(
                         div()
-                            .text_size(px(10.5))
+                            .text_size(px(tokens::CAPTION))
                             .text_color(rgb(MUTED))
                             .child("类型"),
                     )
@@ -911,7 +925,7 @@ impl HeronApp {
                     .gap_1()
                     .child(
                         div()
-                            .text_size(px(10.5))
+                            .text_size(px(tokens::CAPTION))
                             .text_color(rgb(MUTED))
                             .child("颜色"),
                     )
@@ -928,7 +942,7 @@ impl HeronApp {
                 this.child(
                     div()
                         .debug_selector(|| "inspector-edit-error".to_string())
-                        .text_size(px(11.))
+                        .text_size(px(tokens::CAPTION))
                         .text_color(rgb(ERROR))
                         .child(error.unwrap_or_default()),
                 )
@@ -991,12 +1005,16 @@ impl HeronApp {
                 .py(px(2.))
                 .rounded_sm()
                 .border_1()
-                .border_color(rgb(if selected { ACCENT } else { BORDER }))
+                .border_color(if selected {
+                    rgb(ACCENT)
+                } else {
+                    rgba(tokens::BORDER_RGBA)
+                })
                 .bg(rgb(if selected { ACCENT_SOFT } else { PANEL }))
-                .text_size(px(10.5))
+                .text_size(px(tokens::CAPTION))
                 .text_color(rgb(if selected { ACCENT } else { MUTED }))
                 .cursor_pointer()
-                .hover(|style| style.bg(rgb(0xEEF4FF)))
+                .hover(|style| style.bg(rgba(tokens::HOVER_RGBA)))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
                     this.set_inspector_link_role(*option, cx);
@@ -1013,8 +1031,8 @@ impl HeronApp {
             .mt_1()
             .rounded_md()
             .border_1()
-            .border_color(rgb(BORDER))
-            .bg(rgb(0xFAFBFD))
+            .border_color(rgba(tokens::BORDER_RGBA))
+            .bg(rgb(PANEL))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|_, _, _, cx| cx.stop_propagation()),
@@ -1027,14 +1045,14 @@ impl HeronApp {
                     .justify_between()
                     .child(
                         div()
-                            .text_size(px(11.))
+                            .text_size(px(tokens::TITLE))
                             .font_weight(gpui::FontWeight::BOLD)
                             .text_color(rgb(TEXT))
                             .child("编辑关联"),
                     )
                     .child(
                         div()
-                            .text_size(px(10.))
+                            .text_size(px(tokens::CAPTION))
                             .text_color(rgb(FAINT))
                             .child("Enter 保存 · Esc 取消"),
                     ),
@@ -1046,7 +1064,7 @@ impl HeronApp {
                     .gap_1()
                     .child(
                         div()
-                            .text_size(px(10.5))
+                            .text_size(px(tokens::CAPTION))
                             .text_color(rgb(MUTED))
                             .child("关系"),
                     )
@@ -1064,7 +1082,7 @@ impl HeronApp {
                 this.child(
                     div()
                         .debug_selector(|| "inspector-edit-error".to_string())
-                        .text_size(px(11.))
+                        .text_size(px(tokens::CAPTION))
                         .text_color(rgb(ERROR))
                         .child(error.unwrap_or_default()),
                 )
@@ -1512,9 +1530,13 @@ fn inspector_button(
         .py(px(4.))
         .rounded_md()
         .border_1()
-        .border_color(rgb(if primary { ACCENT } else { BORDER }))
+        .border_color(if primary {
+            rgb(ACCENT)
+        } else {
+            rgba(tokens::BORDER_RGBA)
+        })
         .bg(rgb(if primary { ACCENT } else { PANEL }))
-        .text_size(px(11.))
+        .text_size(px(tokens::CAPTION))
         .text_color(rgb(if primary { PANEL } else { MUTED }))
         .cursor_pointer()
         .hover(|style| style.opacity(0.88))
@@ -1548,12 +1570,12 @@ pub(super) fn inspector_danger_button(
         .py(px(3.))
         .rounded_md()
         .border_1()
-        .border_color(rgb(0xF0D0D0))
-        .bg(rgb(0xFFF7F7))
-        .text_size(px(11.))
+        .border_color(rgba(tokens::BORDER_RGBA))
+        .bg(rgb(PANEL))
+        .text_size(px(tokens::CAPTION))
         .text_color(rgb(ERROR))
         .cursor_pointer()
-        .hover(|style| style.bg(rgb(0xFEECEC)))
+        .hover(|style| style.bg(rgba(tokens::DIFF_DEL_RGBA)))
         .on_click(cx.listener(move |this, _, window, cx| {
             cx.stop_propagation();
             action(this, window, cx);

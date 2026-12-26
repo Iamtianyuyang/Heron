@@ -1,4 +1,6 @@
-# Plugins
+# Plugins (archived)
+
+> This page records the retired desktop plugin and runner integration.
 
 ## Responsibilities
 

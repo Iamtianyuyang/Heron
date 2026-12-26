@@ -1,6 +1,6 @@
 # Storage
 
-> **Migration target:** SQLite remains the small local database for the Rust + GPUI desktop app. Extend `heron-store` to own project-scoped blocks, links, notes, pins, revisions, migrations, and backups, with readable YAML/Markdown imports/exports and conflict checks. The run/artifact storage below is the existing baseline that the target schema must extend without breaking. See [the migration reference](../migration/rust-gpui-sqlite.md).
+> **Migration target:** SQLite remains the small local database for the Rust + GPUI desktop app. Extend `heron-store` to own project-scoped blocks, links, notes, pins, revisions, migrations, and backups, with readable YAML/Markdown imports/exports and conflict checks. Preserve compatibility with older projects and snapshots. See [the migration reference](../migration/rust-gpui-sqlite.md).
 
 ## Responsibilities
 
@@ -13,8 +13,6 @@ Drawn PDF boxes use the smallest strictly enclosing active region on the same do
 After `BEGIN IMMEDIATE`, the [writer](../../crates/heron-store/src/workspace/pdf_area.rs) checks revision, session lifetime and the verified file's size and modification time before journaling regions and attached link quotes together as `edit_pdf_area`. A replacement preserving both stamp fields after digest verification can escape detection. Code, margin positions and notes remain unchanged. The [receipt](../../crates/heron-app/src/session/tests/pdf_area/write.rs) requires the same generation, project lock and prior revision. It replaces affected records in memory and sorts only the span crossed by changed quotation keys. Geometry-only edits skip sorting.
 
 New research checkpoint fingerprints bind the link and region IDs, document, page, digest, code anchor and saved line range independently of rectangle placement. A pre-migration coordinate fingerprint must match the current area or an unbroken series of applied `edit_pdf_area` journal entries on that page. Missing history cannot establish a legacy match.
-
-Persist run records and artifact metadata in SQLite, migrate older schemas, establish the plugin revision for provenance, and compute content and artifact hashes. File-system run directories hold the evidence; the database is an index over them.
 
 ## Paper block writes
 
@@ -76,19 +74,18 @@ Before copying, the store validates the project-specific inventory and file cont
 
 ## Boundaries
 
-- `heron-store` does not execute plugins or decide validation outcomes. It stores what the command layer records.
-- The database is an index, not the only copy of evidence. Run directories retain `provenance.json`, logs, events, results, and artifacts.
 - Revisions describe plugin or project content. A dirty working tree is recorded explicitly; it must not be presented as a clean revision.
 - Runtime data under `data/` is local state and is not committed.
 
 ## Source of truth
 
-- SQLite schema, migrations, and run records: [`Database`](../../crates/heron-store/src/db.rs).
+- Legacy SQLite schema, migrations, and run records: [`Database`](../../crates/heron-store/src/db.rs).
 - Git revision, dirty detection, plugin and project content hashing, and SHA-256: [`revision`, `project_revision`](../../crates/heron-store/src/lib.rs).
-- Run persistence and artifact verification: the Rust run service in `crates/heron-app`; the Tauri command module `commands/runs.rs` was removed.
 - Data directory resolution: the data-directory resolution in `heron-app`; the legacy `default_paths` in the removed Tauri `lib.rs` is gone.
 
-## Data layout
+## Legacy data layout and run storage
+
+The following sections describe historical data and recovery behavior. The desktop no longer starts or resumes runs.
 
 - The data directory contains `config.json`, `heron.db`, `runs/`, `inputs/`, and the network `library/`.
 - `HERON_DATA_DIR` overrides the data directory. Debug builds default to the repository's `data/`; release builds use the application data directory.
@@ -123,12 +120,11 @@ Before copying, the store validates the project-specific inventory and file cont
 - A malformed or missing artifact read is an error; the database record is not silently repaired.
 - A plugin missing from the current plugins root makes queued-run recovery fail that run with `plugin is no longer registered`.
 
-## Verification
+## Verification today
 
 - `cargo test -p heron-store` covers run lifecycle storage, artifact storage, Git/content revisions, the legacy column migration (including row preservation), and a concurrent second opener that must read the first opener's committed schema.
-- `cargo test -p heron-desktop` covers run persistence and artifact verification through the command layer.
 
-## Related
+## Archived references
 
 - [Execution](execution.md)
 - [Plugins](plugins.md)

@@ -46,7 +46,9 @@ impl HeronApp {
                 .when(!valid, |item| {
                     item.debug_selector(|| "desk-sticky-review".into())
                 })
+                .min_w(px(0.))
                 .gap(px(tokens::GRID))
+                .hover(|style| style.bg(rgb(tokens::BG)))
                 .text_size(px(tokens::CAPTION))
                 .child(
                     div()
@@ -59,6 +61,8 @@ impl HeronApp {
                         .flex_1()
                         .min_w(px(0.))
                         .truncate()
+                        .text_size(px(tokens::BODY))
+                        .text_color(rgb(tokens::TEXT))
                         .child(pins::preview(note)),
                 );
             if valid {
@@ -117,14 +121,17 @@ impl HeronApp {
                 .flex_none()
                 .flex()
                 .flex_col()
-                .gap(px(tokens::GRID))
+                .gap(px(2. * tokens::GRID))
                 .px(px(4. * tokens::GRID))
                 .py(px(2. * tokens::GRID))
                 .bg(rgb(tokens::PANEL))
+                .border_t_1()
+                .border_color(rgba(tokens::BORDER_RGBA))
                 .child(
                     div()
-                        .text_size(px(tokens::CAPTION))
-                        .text_color(rgb(tokens::MUTED))
+                        .text_size(px(tokens::BODY))
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_color(rgb(tokens::TEXT))
                         .child(format!("便签 · {count}")),
                 )
                 .child(list)

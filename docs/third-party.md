@@ -6,7 +6,9 @@ matter for distribution review. It is not a full software bill of materials;
 `Cargo.lock` and the registry packages carry the authoritative metadata for the
 complete dependency graph.
 
-## Windows process containment
+## Historical runner dependencies
+
+The following versions and usage notes refer to the retired runner.
 
 | Crate | Version | License | Source |
 | --- | --- | --- | --- |

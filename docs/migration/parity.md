@@ -1,4 +1,6 @@
-# Legacy to GPUI parity
+# Legacy to GPUI parity (migration record)
+
+> Experiment probes and their parity flags are historical results only. See the [current acceptance gates](rust-gpui-sqlite.md#acceptance-gates).
 
 > 注：本文中部分路径指向 2026-12-25 已删除的 legacy 目录（frontend/、src-tauri/、tests/、tmp/），仅作历史记录，已改为路径文本。
 

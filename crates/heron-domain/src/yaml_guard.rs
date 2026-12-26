@@ -1,8 +1,7 @@
 //! Refuse YAML anchors and aliases in YAML Heron reads from disk.
 //!
-//! `plugin.yaml`, `theory/links.yaml`, `project.yaml`, and
-//! `experiments/experiment.yaml` are attacker-controlled project or plugin
-//! content. `serde_norway` bounds nesting depth and the number of alias
+//! `theory/links.yaml` and `project.yaml` are untrusted project content.
+//! `serde_norway` bounds nesting depth and the number of alias
 //! *jumps*, but every jump materializes the anchored subtree again, so a few
 //! hundred aliases of a few hundred anchored nodes expand quadratically from a
 //! small file and can freeze or exhaust the process that parses it.
@@ -151,7 +150,7 @@ mod tests {
     use super::*;
 
     fn rejects(text: &str, marker: char, line: usize) {
-        let error = match reject_yaml_anchors(text, "plugin.yaml") {
+        let error = match reject_yaml_anchors(text, "project.yaml") {
             Ok(()) => panic!("guard accepted a document with an anchor or alias: {text:?}"),
             Err(error) => error,
         };
@@ -161,7 +160,7 @@ mod tests {
 
     fn accepts(text: &str) {
         assert!(
-            reject_yaml_anchors(text, "plugin.yaml").is_ok(),
+            reject_yaml_anchors(text, "project.yaml").is_ok(),
             "false positive on {text:?}"
         );
         // The probe cases are ordinary YAML; prove the parser agrees.
@@ -237,28 +236,21 @@ mod tests {
         assert!(error.contains("theory/links.yaml"), "{error}");
         assert!(error.contains("锚点/别名"), "{error}");
         assert!(error.contains("第 1 行"), "{error}");
-        assert!(reject_yaml_anchors("a: plain\n", "plugin.yaml").is_ok());
+        assert!(reject_yaml_anchors("a: plain\n", "project.yaml").is_ok());
     }
 
     /// A manifest-shaped document whose lines are joined by a libyaml line
     /// break instead of `\n`. A scanner that only splits on `\n` reads the
     /// whole document as one line and accepts it; the parser still sees the
-    /// anchor on the eighth line and the aliases after it.
-    fn break_separated_plugin_bomb(separator: &str) -> String {
+    /// anchor on the fourth line and the aliases after it.
+    fn break_separated_project_bomb(separator: &str) -> String {
         let mut lines = vec![
             "schema_version: \"0.1\"".to_string(),
-            "id: test.bomb".to_string(),
             "name: Bomb".to_string(),
-            "version: \"0.0.1\"".to_string(),
-            "science:".to_string(),
-            "  theory: theory.md".to_string(),
-            "  assumptions:".to_string(),
-            format!("    - &a \"{}\"", "A".repeat(64)),
+            "code_roots:".to_string(),
+            format!("  - &a \"{}\"", "A".repeat(64)),
         ];
-        lines.extend((0..200).map(|_| "    - *a".to_string()));
-        lines.push("runner:".to_string());
-        lines.push("  kind: python".to_string());
-        lines.push("  entry: runner.py".to_string());
+        lines.extend((0..200).map(|_| "  - *a".to_string()));
         let mut text = lines.join(separator);
         text.push_str(separator);
         text
@@ -272,14 +264,14 @@ mod tests {
             ("LS", "\u{2028}"),
             ("PS", "\u{2029}"),
         ] {
-            let text = break_separated_plugin_bomb(separator);
+            let text = break_separated_project_bomb(separator);
             // Premise: the parser behind serde_norway reads this document, so
             // only the guard stands between it and the alias expansion.
             serde_norway::from_str::<serde_norway::Value>(&text)
                 .unwrap_or_else(|error| panic!("{name} fixture must parse: {error}"));
-            let error = reject_yaml_anchors(&text, "plugin.yaml")
+            let error = reject_yaml_anchors(&text, "project.yaml")
                 .expect_err("guard accepted a break-separated anchor bomb");
-            assert!(error.contains("（&），位置为第 8 行"), "{name}: {error}");
+            assert!(error.contains("（&），位置为第 4 行"), "{name}: {error}");
         }
     }
 
@@ -288,7 +280,7 @@ mod tests {
         let text = "\u{feff}&a {k: v, j: w}";
         serde_norway::from_str::<serde_norway::Value>(text)
             .expect("fixture must parse for the guard to matter");
-        let error = reject_yaml_anchors(text, "plugin.yaml")
+        let error = reject_yaml_anchors(text, "project.yaml")
             .expect_err("guard accepted an anchored root hidden behind a BOM");
         assert!(error.contains("（&），位置为第 1 行"), "{error}");
     }
@@ -298,14 +290,14 @@ mod tests {
         let text = "{\"a\":&x 1,\"b\":*x}";
         serde_norway::from_str::<serde_norway::Value>(text)
             .expect("fixture must parse for the guard to matter");
-        let error = reject_yaml_anchors(text, "plugin.yaml")
+        let error = reject_yaml_anchors(text, "project.yaml")
             .expect_err("guard accepted a flow-context anchor after `:`");
         assert!(error.contains("（&），位置为第 1 行"), "{error}");
     }
 
     #[test]
     fn accepts_every_registry_file_in_the_repository() {
-        // Walk the checked-out repository so a new plugin or example that uses
+        // Walk the checked-out repository so a new project or example that uses
         // anchors is caught. A packaged crate has no repository to walk.
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         if !root.join("Cargo.toml").is_file() {
@@ -331,10 +323,7 @@ mod tests {
                     }
                     continue;
                 }
-                if !matches!(
-                    name.as_ref(),
-                    "plugin.yaml" | "project.yaml" | "experiment.yaml" | "links.yaml"
-                ) {
+                if !matches!(name.as_ref(), "project.yaml" | "links.yaml") {
                     continue;
                 }
                 let text = std::fs::read_to_string(&path).unwrap();

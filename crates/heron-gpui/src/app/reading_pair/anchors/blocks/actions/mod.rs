@@ -87,9 +87,7 @@ impl Stamp {
         if app.center_view != CenterView::Document
             || app.search_open
             || app.project_prompt_open
-            || app.window_close_confirming
-            || app.window_close_waiting
-            || app.window_close_error.is_some()
+            || app.shell_menu_open()
             || app.editing_paper_note()
             || app.research_copy_open()
             || app.pair_menu_open()

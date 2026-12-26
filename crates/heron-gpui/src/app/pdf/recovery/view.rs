@@ -11,8 +11,8 @@ impl HeronApp {
             .px(px(4. * GRID))
             .flex()
             .flex_col()
-            .gap(px(2. * GRID))
-            .text_size(px(tokens::CAPTION))
+            .gap(px(tokens::SECTION_GAP))
+            .text_size(px(tokens::BODY))
             .text_color(rgb(tokens::MUTED))
             .child(label.into())
             .children([0.75, 1., 0.6].map(|width| {
@@ -20,7 +20,7 @@ impl HeronApp {
                     .rounded_sm()
                     .h(px(3. * GRID))
                     .w(relative(width))
-                    .bg(rgb(tokens::ACCENT_SOFT))
+                    .bg(rgba(tokens::HOVER_RGBA))
             }))
     }
 
@@ -39,7 +39,9 @@ impl HeronApp {
         };
         let retry = if let Some(reason) = self.paper_action_guard(cx) {
             div()
-                .flex_none()
+                .min_w(px(0.))
+                .max_w(relative(1.))
+                .truncate()
                 .text_color(rgb(tokens::MUTED))
                 .child(reason)
                 .into_any_element()
@@ -56,9 +58,10 @@ impl HeronApp {
                 .flex()
                 .items_center()
                 .cursor_pointer()
+                .font_weight(gpui::FontWeight::SEMIBOLD)
                 .text_color(rgb(tokens::ACCENT))
-                .bg(rgb(tokens::PANEL))
-                .hover(|style| style.bg(rgb(tokens::ACCENT_SOFT)))
+                .bg(rgb(tokens::ACCENT_SOFT))
+                .hover(|style| style.bg(rgb(tokens::ACCENT)).text_color(rgb(tokens::PANEL)))
                 .on_mouse_down(gpui::MouseButton::Left, |_, window, _| {
                     window.prevent_default()
                 })
@@ -79,18 +82,28 @@ impl HeronApp {
             .items_center()
             .justify_center()
             .gap(px(2. * GRID))
-            .bg(rgb(tokens::BG))
+            .bg(rgb(tokens::PANEL))
             .text_size(px(tokens::CAPTION))
             .when(request.is_none(), |panel| {
-                panel.flex_1().flex_col().p(px(4. * GRID)).child(
-                    div()
-                        .text_size(px(tokens::BODY))
-                        .text_color(rgb(tokens::DANGER))
-                        .child("无法打开 PDF"),
-                )
+                panel
+                    .flex_1()
+                    .flex_col()
+                    .gap(px(tokens::SECTION_GAP))
+                    .p(px(tokens::PAGE_PAD))
+                    .child(
+                        div()
+                            .text_size(px(tokens::TITLE))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(rgb(tokens::TEXT))
+                            .child("无法打开 PDF"),
+                    )
             })
             .when(request.is_some(), |panel| {
-                panel.flex_none().px(px(4. * GRID)).py(px(GRID))
+                panel
+                    .bg(rgb(tokens::BG))
+                    .flex_none()
+                    .px(px(tokens::PAGE_PAD))
+                    .py(px(GRID))
             })
             .child(
                 div()
@@ -101,7 +114,14 @@ impl HeronApp {
                     .min_w(px(0.))
                     .truncate()
                     .text_ellipsis_middle()
-                    .text_color(rgb(tokens::DANGER))
+                    .text_color(rgb(if request.is_some() {
+                        tokens::DANGER
+                    } else {
+                        tokens::MUTED
+                    }))
+                    .when(request.is_none(), |message| {
+                        message.text_size(px(tokens::BODY))
+                    })
                     .child(message.clone())
                     .tooltip(move |_, cx| {
                         cx.new(|_| sidebar::NavigationTip(message.clone())).into()

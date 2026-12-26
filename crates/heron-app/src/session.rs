@@ -17,7 +17,6 @@ use heron_store::{
 };
 
 use crate::error::AppError;
-use crate::experiments::ExperimentContext;
 use crate::files::{self, DirectoryListing, TextDocument};
 use crate::project_lock::ProjectLock;
 
@@ -89,7 +88,6 @@ pub struct ProjectSession {
     reading: reading_position::Queue,
     warnings: Vec<String>,
     skipped_records: u32,
-    experiments: ExperimentContext,
 }
 
 pub fn open_project(root: &Path, data_dir: &Path) -> Result<ProjectSession, AppError> {
@@ -104,12 +102,6 @@ pub fn open_project(root: &Path, data_dir: &Path) -> Result<ProjectSession, AppE
     let lock = ProjectLock::acquire(&canonical)?;
     let database = Database::open(data_dir.join("heron.db")).map_err(WorkspaceError::Database)?;
     let initial = database.ensure_project(&canonical)?;
-    crate::experiments::recover_project_runs(
-        &database,
-        &canonical,
-        data_dir,
-        &initial.project_key,
-    )?;
     let mut warnings = Vec::new();
     let mut skipped_records = 0;
     if !initial.loaded {
@@ -130,13 +122,6 @@ pub fn open_project(root: &Path, data_dir: &Path) -> Result<ProjectSession, AppE
     let pairs = database.reading_pairs(&initial.project_key)?;
     let state = registry.state.clone();
     let generation = NEXT_GENERATION.fetch_add(1, Ordering::SeqCst);
-    let experiments = ExperimentContext::new(
-        canonical.clone(),
-        data_dir.to_path_buf(),
-        database.clone(),
-        initial.project_key.clone(),
-        generation,
-    );
     Ok(ProjectSession {
         root: canonical,
         data_dir: data_dir.to_path_buf(),
@@ -155,7 +140,6 @@ pub fn open_project(root: &Path, data_dir: &Path) -> Result<ProjectSession, AppE
         reading: reading_position::Queue::default(),
         warnings,
         skipped_records,
-        experiments,
     })
 }
 
@@ -200,10 +184,6 @@ impl ProjectSession {
 
     pub fn skipped_records(&self) -> u32 {
         self.skipped_records
-    }
-
-    pub fn experiment_context(&self) -> ExperimentContext {
-        self.experiments.clone()
     }
 
     pub fn accept_generation(&self, generation: u64) -> Result<(), AppError> {
@@ -346,7 +326,23 @@ impl ProjectSession {
         Ok(self.finish_mutation(state))
     }
 
+    // Keep legacy values during unrelated edits without allowing new assignments.
+    fn check_region_kind(&self, region: &Region) -> Result<(), AppError> {
+        if region.kind == heron_domain::RegionKind::Experiment
+            && !self
+                .registry
+                .file
+                .regions
+                .iter()
+                .any(|old| old.id == region.id && old.kind == region.kind)
+        {
+            return Err(AppError::Validation("该区域类型仅兼容旧项目。".into()));
+        }
+        Ok(())
+    }
+
     pub fn upsert_region(&mut self, region: Region) -> Result<ProjectState, AppError> {
+        self.check_region_kind(&region)?;
         let state = self.database.upsert_region(
             &self.project_key,
             self.state.registry_revision,
@@ -366,6 +362,7 @@ impl ProjectSession {
         region: Region,
         position: MarginPosition,
     ) -> Result<ProjectState, AppError> {
+        self.check_region_kind(&region)?;
         let state = self.database.upsert_region_with_margin_position(
             &self.project_key,
             self.state.registry_revision,
@@ -387,6 +384,9 @@ impl ProjectSession {
         region: Option<Region>,
         positions: Vec<MarginPosition>,
     ) -> Result<ProjectState, AppError> {
+        if let Some(region) = &region {
+            self.check_region_kind(region)?;
+        }
         let state = self.database.upsert_canvas_layout(
             &self.project_key,
             self.state.registry_revision,
@@ -629,8 +629,6 @@ impl ProjectSession {
                 "正在保存阅读显示设置，请稍后重试。".into(),
             ));
         }
-        self.experiments.ensure_can_close()?;
-        self.experiments.shutdown();
         if let Some((lock, lifetime)) = self.lock.take() {
             match Arc::try_unwrap(lock) {
                 Ok(lock) => lock.release()?,
@@ -653,12 +651,6 @@ impl ProjectSession {
     fn refresh_margin_positions(&mut self) -> Result<(), AppError> {
         self.margin_positions = self.database.load_margin_positions(&self.project_key)?;
         Ok(())
-    }
-}
-
-impl Drop for ProjectSession {
-    fn drop(&mut self) {
-        self.experiments.shutdown();
     }
 }
 
@@ -1031,6 +1023,26 @@ mod tests {
             expected_positions.first()
         );
         reopened.close().unwrap();
+    }
+
+    #[test]
+    fn legacy_region_kind_loads_but_cannot_be_assigned_to_new_regions() {
+        let (_temp, project, data) = setup_project();
+        let mut legacy = region("reg_legacy", None);
+        legacy.kind = RegionKind::Experiment;
+        let mut file = LinksFile::default();
+        file.regions.push(legacy.clone());
+        fs::write(project.join(LINKS_PATH), links_yaml(&file).unwrap()).unwrap();
+
+        let mut session = open_project(&project, &data).unwrap();
+        assert_eq!(session.registry().file.regions[0].kind, legacy.kind);
+        let revision = session.state().registry_revision;
+        legacy.id = "reg_new".into();
+        assert!(matches!(
+            session.upsert_region(legacy),
+            Err(AppError::Validation(_))
+        ));
+        assert_eq!(session.state().registry_revision, revision);
     }
 
     #[test]

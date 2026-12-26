@@ -70,7 +70,8 @@ fn skeleton() -> gpui::Div {
                 .rounded_sm()
                 .h(px(3. * GRID))
                 .w(px(width * GRID))
-                .bg(rgb(tokens::ACCENT_SOFT))
+                .max_w(relative(1.))
+                .bg(rgb(tokens::BG))
         }))
 }
 
@@ -226,18 +227,19 @@ impl HeronApp {
             .min_h(px(0.))
             .w_full()
             .overflow_y_scroll()
-            .px(px(4. * GRID))
+            .px(px(tokens::PAGE_PAD))
+            .bg(rgb(tokens::PANEL))
             .py(px(3. * GRID))
             .flex()
             .flex_col()
-            .gap(px(2. * GRID));
+            .gap(px(tokens::SECTION_GAP));
         if let Some(reason) = controls.guard {
-            body = body.child(caption(reason).flex_none().text_color(rgb(WARN)));
+            body = body.child(caption(reason).flex_none().text_color(rgb(tokens::WARN)));
         }
         if let Some(error) = failure {
             body = body.child(
                 section()
-                    .child(label("原文加载失败"))
+                    .child(label("原文加载失败").text_color(rgb(tokens::DANGER)))
                     .child(caption(truncate_text(error, 96)))
                     .child(controls.control(Action::Retry, "重新核对", cx)),
             );
@@ -290,7 +292,7 @@ impl HeronApp {
                 row()
                     .h(px(12. * GRID))
                     .px(px(4. * GRID))
-                    .bg(rgb(tokens::SIDEBAR))
+                    .bg(rgb(tokens::BG))
                     .border_b_1()
                     .border_color(rgba(tokens::BORDER_RGBA))
                     .child(label("对照详情").text_size(px(tokens::TITLE)).flex_1())

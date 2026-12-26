@@ -237,7 +237,14 @@ impl HeronApp {
     ) -> Option<AnyElement> {
         let queue = self.margin_queue()?;
         let count = queue.items.len();
-        let row = div().flex().items_center().gap_1().min_w(px(0.));
+        let row = div()
+            .flex()
+            .items_center()
+            .gap(px(tokens::GRID))
+            .min_w(px(0.))
+            .text_size(px(tokens::CAPTION))
+            .text_color(rgb(tokens::MUTED))
+            .font_features(self.numerals.features());
         if let Some(message) = &queue.failure {
             let retry = queue.items.front()?.clone();
             let discard = retry.clone();
@@ -261,7 +268,8 @@ impl HeronApp {
                 .child(
                     div()
                         .truncate()
-                        .text_color(rgb(ERROR))
+                        .min_w(px(0.))
+                        .text_color(rgb(tokens::DANGER))
                         .child(format!("{count} 个位置未保存 · {message}")),
                 )
                 .into_any_element(),
@@ -273,8 +281,13 @@ impl HeronApp {
             "可继续拖动"
         };
         Some(
-            row.child(format!("正在保存 {count} 个批注位置 · {hint}"))
-                .into_any_element(),
+            row.child(
+                div()
+                    .min_w(px(0.))
+                    .truncate()
+                    .child(format!("正在保存 {count} 个批注位置 · {hint}")),
+            )
+            .into_any_element(),
         )
     }
 }

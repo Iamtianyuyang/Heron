@@ -31,7 +31,7 @@ This is the canonical migration reference for the desktop client. The Tauri 2 + 
 | Native window, input, IME, shortcuts, close flow, dialogs | GPUI desktop shell crate | removed Tauri shell |
 | Application use cases and transaction boundaries | Tauri/GPUI-independent `heron-app` crate | business logic that used to live in the removed Tauri command layer |
 | Domain types, validation, anchors, protocol types | `heron-domain` | unchanged |
-| SQLite schemas, migrations, backup, workspace and run records | `heron-store` | extended from current run/artifact storage |
+| SQLite schemas, migrations, backup, workspace and snapshots | `heron-store` | preserve older projects and snapshots |
 | Dense overlays and scene rendering | GPUI scene layer in the desktop shell | `UnifiedWorkspace.vue`, `CardPins.vue`, `PdfReader.vue` |
 | Editor, PDF, Markdown, math, dock layout | Native GPUI/Rust components selected and validated in the spike | `frontend/src/` |
 | MCP and CLI compatibility | Shared Rust domain/application APIs | `tools/heron-mcp/` and shared TypeScript helpers |
@@ -42,7 +42,7 @@ This is the canonical migration reference for the desktop client. The Tauri 2 + 
 2. **Service and storage extraction:** Tauri-independent use cases live in `heron-app` now that the removed Tauri command layer is gone; define SQLite schema, migrations, backups, and `theory/links.yaml` import/export with round-trip and conflict tests.
 3. **GPUI performance spike:** implement the heavy reading-desk slice in an isolated GPUI binary using real project data. Validate PDF/editor parity, Chinese input, high DPI, selection/clipboard, and the performance gates below before porting the whole app.
 4. **Reading-desk vertical slice:** port project open/lock, file tree, PDF/Markdown reader, code editor, blocks, connections, notes, undo/redo, and database persistence. Run both apps against disposable projects during parity checks.
-5. **Remaining surfaces:** port search/indexing, algorithm view, experiments, Agent UI, settings, and network integration with parity checks for each existing safety and failure path.
+5. **Remaining surfaces:** port search/indexing, algorithm view, snapshots, writing, settings, and network integration with parity checks for each existing safety and failure path.
 6. **Cutover and removal:** switch the default app only after parity and packaged-build checks pass; then remove the legacy frontend, Tauri shell, and generated bindings in focused changes.
 
 ## Implementation checkpoint (2026-12-17)
@@ -122,7 +122,7 @@ The migration is in progress on `migration/rust-gpui`; the legacy Tauri/Vue base
   | Redo (5) | 181.87 → 1.87 | 2.59 → 2.36 | 194.43 → 21.06 |
 
 - **Compatibility:** opening existing projects migrates/reads `theory/links.yaml` safely with backup and rollback; external edits and conflicting writes are rejected rather than overwritten; MCP/CLI snapshot access still works.
-- **Desktop behavior:** check the real GPUI window in [true primary-display fullscreen](../visual-system.md#large-displays) first (F11, currently 1920×1080), then at 2560×1440, 1440×900 and 960×640, including Chinese IME, copy/paste, keyboard focus, resize, DPI scaling, close cleanup, recovery from an interrupted write, and experiment visible parity against the legacy test entry that mounts the retained `WorkspaceView + PrimaryNav` Experiments panel while default `ReadingDesk` remains unchanged.
+- **Desktop behavior:** check the real GPUI window in [true primary-display fullscreen](../visual-system.md#large-displays) first (F11, currently 1920×1080), then at 2560×1440, 1440×900 and 960×640, including Chinese IME, copy/paste, keyboard focus, resize, DPI scaling, close cleanup, recovery from an interrupted write, and bidirectional navigation after boxing both ends, connecting them and reopening the project.
 - **Packaging:** Windows and Linux installers/builds are checked from an installed layout, not only from a source checkout.
 
 ## Open decisions

@@ -10,9 +10,8 @@ use gpui::{
 use heron_app::{ProjectSnapshot, SnapshotChangeKind, SnapshotContext, SnapshotDiff, SnapshotPair};
 
 use super::{
-    code_font, next_char_boundary, offset_from_utf16, offset_to_utf16, previous_char_boundary,
-    reading_pair::same_source, CenterView, HeronApp, Status, Tone, ACCENT, ACCENT_SOFT, BG, BORDER,
-    ERROR, FAINT, MUTED, OK, PANEL, SIDEBAR, TEXT, WARN,
+    code_font, design::tokens, next_char_boundary, offset_from_utf16, offset_to_utf16,
+    previous_char_boundary, reading_pair::same_source, CenterView, HeronApp, Status, Tone,
 };
 
 mod research_copy;
@@ -48,6 +47,7 @@ impl SnapshotField {
 pub(super) struct SnapshotUiState {
     research: research_copy::ResearchCopyUi,
     pub(super) base: Option<ProjectSnapshot>,
+    history: Vec<(std::time::SystemTime, ProjectSnapshot)>,
     pub(super) mode: Option<SnapshotMode>,
     pub(super) diff: Option<SnapshotDiff>,
     pub(super) selected: Vec<String>,
@@ -86,6 +86,7 @@ impl Default for SnapshotUiState {
         Self {
             research: Default::default(),
             base: None,
+            history: Vec::new(),
             mode: None,
             diff: None,
             selected: Vec::new(),
@@ -122,6 +123,28 @@ impl Default for SnapshotUiState {
 }
 
 impl SnapshotUiState {
+    fn record_snapshot(&mut self, snapshot: ProjectSnapshot) {
+        // The store exposes a capture result, but no persisted timeline or capture time.
+        self.history.retain(|(_, saved)| saved.id != snapshot.id);
+        self.history
+            .insert(0, (std::time::SystemTime::now(), snapshot.clone()));
+        self.history.truncate(20);
+        self.select_base(snapshot);
+    }
+
+    fn select_base(&mut self, snapshot: ProjectSnapshot) {
+        self.base = Some(snapshot);
+        self.shown = SNAPSHOT_PAGE_SIZE;
+        self.mode = None;
+        self.diff = None;
+        self.selected.clear();
+        self.clear_pair();
+        self.clear_input_focus();
+        self.confirming_restore = false;
+        self.fork_target = None;
+        self.error = None;
+    }
+
     pub(super) fn clear_input_focus(&mut self) {
         self.active_field = None;
         self.cursor = 0;
@@ -268,14 +291,7 @@ impl HeronApp {
                 this.snapshot_ui.capturing = false;
                 match result {
                     Ok(snapshot) => {
-                        this.snapshot_ui.base = Some(snapshot.clone());
-                        this.snapshot_ui.mode = None;
-                        this.snapshot_ui.diff = None;
-                        this.snapshot_ui.selected.clear();
-                        this.snapshot_ui.clear_pair();
-                        this.snapshot_ui.confirming_restore = false;
-                        this.snapshot_ui.fork_target = None;
-                        this.snapshot_ui.error = None;
+                        this.snapshot_ui.record_snapshot(snapshot.clone());
                         this.status = Status {
                             tone: Tone::Success,
                             message: format!(
@@ -1304,92 +1320,175 @@ impl HeronApp {
         let capture_label = if ui.capturing {
             "保存中…"
         } else if has_base {
-            "更新快照"
+            "保存快照"
         } else {
             "保存当前快照"
         };
         let inspect_label = if ui.inspecting {
             "核对中…"
         } else {
-            "核对项目变化"
+            "核对变化"
         };
-        let header_actions = div()
+        let mut timeline = div()
+            .id("snapshot-timeline")
+            .flex_1()
+            .min_h(px(0.))
+            .overflow_y_scroll();
+        for (index, (saved, snapshot)) in ui.history.iter().enumerate() {
+            let selected = ui.base.as_ref().is_some_and(|base| base.id == snapshot.id);
+            let id = snapshot.id.clone();
+            let generation = self.snapshot_generation;
+            let seconds = saved
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_secs();
+            let time = format!(
+                "{:02}:{:02}:{:02}",
+                seconds / 3600 % 24,
+                seconds / 60 % 60,
+                seconds % 60
+            );
+            timeline = timeline.child(
+                div()
+                    .id(("snapshot-time", index))
+                    .debug_selector(move || format!("snapshot-time-{index}"))
+                    .h(px(tokens::ROW))
+                    .px_2()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .text_size(px(tokens::BODY))
+                    .when(selected, |row| {
+                        row.bg(rgb(tokens::ACCENT_SOFT))
+                            .text_color(rgb(tokens::ACCENT))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                    })
+                    .when(!selected && !busy, |row| {
+                        row.cursor_pointer()
+                            .hover(|s| s.bg(rgba(tokens::HOVER_RGBA)))
+                            .on_click(cx.listener(move |app, _, window, cx| {
+                                cx.stop_propagation();
+                                if generation != app.snapshot_generation || app.snapshot_ui.busy() {
+                                    return;
+                                }
+                                let Some((_, base)) =
+                                    app.snapshot_ui.history.iter().find(|(_, s)| s.id == id)
+                                else {
+                                    return;
+                                };
+                                let base = base.clone();
+                                app.snapshot_ui.select_base(base);
+                                app.inspect_project_changes(window, cx);
+                            }))
+                    })
+                    .child(
+                        div()
+                            .flex_none()
+                            .font_family(code_font())
+                            .text_size(px(tokens::CAPTION))
+                            .child(time),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(0.))
+                            .truncate()
+                            .child(short_snapshot_id(&snapshot.id).to_owned()),
+                    ),
+            );
+        }
+        let rail = div()
+            .w(px(tokens::SIDEBAR_WIDTH))
+            .max_w(relative(0.31))
+            .min_w(px(0.))
+            .h_full()
             .flex()
-            .flex_row()
+            .flex_col()
+            .bg(rgb(tokens::SIDEBAR))
+            .border_r_1()
+            .border_color(rgba(tokens::BORDER_RGBA))
+            .child(
+                div()
+                    .h(px(tokens::BAR))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .px_3()
+                    .text_size(px(tokens::TITLE))
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .child("项目快照"),
+            )
+            .child(
+                div()
+                    .h(px(tokens::ROW))
+                    .flex_none()
+                    .px_2()
+                    .flex()
+                    .items_center()
+                    .text_size(px(tokens::CAPTION))
+                    .text_color(rgb(tokens::MUTED))
+                    .truncate()
+                    .child("本次会话 · 最近 20 条 · UTC"),
+            )
+            .child(timeline);
+        let header_actions =
+            div()
+                .flex()
+                .items_center()
+                .gap_1()
+                .flex_none()
+                .when(has_base, |actions| {
+                    actions
+                        .child(snapshot_button(
+                            capture_label,
+                            "snapshot-capture",
+                            ui.mode.is_none(),
+                            !busy,
+                            Self::capture_project_snapshot,
+                            cx,
+                        ))
+                        .child(snapshot_button(
+                            inspect_label,
+                            "snapshot-inspect",
+                            false,
+                            !busy,
+                            Self::inspect_project_changes,
+                            cx,
+                        ))
+                        .child(snapshot_button(
+                            "另建项目",
+                            "snapshot-fork-mode",
+                            false,
+                            !busy,
+                            Self::begin_snapshot_fork,
+                            cx,
+                        ))
+                });
+        let header = div()
+            .id("snapshot-header")
+            .debug_selector(|| "snapshot-header".to_string())
+            .overflow_x_scroll()
+            .flex_none()
+            .h(px(tokens::BAR))
+            .w_full()
+            .px_2()
+            .flex()
             .items_center()
             .gap_1()
-            .flex_none()
-            .child(snapshot_button(
-                capture_label,
-                "snapshot-capture",
-                !has_base,
-                !busy,
-                Self::capture_project_snapshot,
-                cx,
-            ))
-            .when(has_base, |this| {
-                this.child(snapshot_button(
-                    inspect_label,
-                    "snapshot-inspect",
-                    false,
-                    !busy,
-                    Self::inspect_project_changes,
-                    cx,
-                ))
-                .child(snapshot_button(
-                    "从快照另建项目",
-                    "snapshot-fork-mode",
-                    false,
-                    !busy,
-                    Self::begin_snapshot_fork,
-                    cx,
-                ))
-            });
-        let subtitle = match &ui.base {
-            Some(base) => format!(
-                "{} · {} 个文件 · {}",
-                short_snapshot_id(&base.id),
-                base.files.len(),
-                format_snapshot_size(base.bytes)
-            ),
-            None => "保存当前项目文件，随后可核对源码回退或另建独立副本".to_string(),
-        };
-        let header = div()
-            .debug_selector(|| "snapshot-header".to_string())
-            .flex_none()
-            .h(px(42.))
-            .w_full()
-            .px_3()
-            .flex()
-            .flex_row()
-            .items_center()
-            .justify_between()
-            .gap_2()
-            .bg(rgb(PANEL))
             .border_b_1()
-            .border_color(rgb(BORDER))
+            .border_color(rgba(tokens::BORDER_RGBA))
             .child(
                 div()
                     .flex_1()
                     .min_w(px(0.))
-                    .flex()
-                    .flex_col()
-                    .child(
-                        div()
-                            .text_size(px(13.))
-                            .font_weight(gpui::FontWeight::BOLD)
-                            .text_color(rgb(TEXT))
-                            .child("项目快照"),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(10.5))
-                            .text_color(rgb(MUTED))
-                            .overflow_hidden()
-                            .whitespace_nowrap()
-                            .truncate()
-                            .child(subtitle),
-                    ),
+                    .truncate()
+                    .text_size(px(tokens::TITLE))
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .child(match ui.mode {
+                        Some(SnapshotMode::Restore) => "文件变化",
+                        Some(SnapshotMode::Fork) => "另建项目",
+                        None => "快照详情",
+                    }),
             )
             .child(header_actions);
 
@@ -1400,7 +1499,7 @@ impl HeronApp {
             .min_h(px(0.))
             .w_full()
             .overflow_y_scroll()
-            .bg(rgb(BG))
+            .bg(rgb(tokens::PANEL))
             .p_4()
             .flex()
             .flex_col()
@@ -1413,12 +1512,12 @@ impl HeronApp {
                     .w_full()
                     .px_3()
                     .py_2()
-                    .rounded_md()
+                    .rounded(px(tokens::CONTROL_RADIUS))
                     .border_1()
-                    .border_color(rgb(0xF0D0D0))
-                    .bg(rgb(0xFFF7F7))
-                    .text_size(px(11.))
-                    .text_color(rgb(ERROR))
+                    .border_color(rgba((tokens::DANGER << 8) | 102))
+                    .bg(rgba(tokens::DIFF_DEL_RGBA))
+                    .text_size(px(tokens::BODY))
+                    .text_color(rgb(tokens::DANGER))
                     .child(error.clone()),
             );
         }
@@ -1428,10 +1527,8 @@ impl HeronApp {
                 div()
                     .debug_selector(|| "snapshot-empty".to_string())
                     .w_full()
-                    .rounded_lg()
-                    .border_1()
-                    .border_color(rgb(BORDER))
-                    .bg(rgb(PANEL))
+                    .flex_none()
+                    .bg(rgb(tokens::PANEL))
                     .p_6()
                     .flex()
                     .flex_col()
@@ -1439,27 +1536,29 @@ impl HeronApp {
                     .gap_2()
                     .child(
                         div()
-                            .text_size(px(15.))
+                            .text_size(px(tokens::TITLE))
                             .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .text_color(rgb(TEXT))
-                            .child("先保存一份项目快照"),
+                            .text_color(rgb(tokens::TEXT))
+                            .child(if ui.capturing {"正在保存快照…"} else {"还没有快照"}),
                     )
                     .child(
                         div()
-                            .text_size(px(11.5))
-                            .text_color(rgb(MUTED))
-                            .child("保存前会导出当前关联到 theory/links.yaml；论文和源码保持原样，快照写入本机快照库。"),
+                            .text_size(px(tokens::BODY))
+                            .text_color(rgb(tokens::MUTED))
+                            .max_w(px(440.))
+                            .line_height(px(tokens::CODE_LINE))
+                            .child("快照保存在本机，可用于对比和恢复。保存时会把当前关联导出到 theory/links.yaml，论文和源码保持原样。"),
                     )
-                    .child(snapshot_button(
-                        "保存当前快照",
-                        "snapshot-empty-capture",
+                    .child(div().debug_selector(|| "snapshot-empty-capture".into()).child(snapshot_button(
+                        capture_label,
+                        "snapshot-capture",
                         true,
                         !busy,
                         Self::capture_project_snapshot,
                         cx,
-                    )),
+                    ))),
             );
-            return snapshot_shell(header, body);
+            return snapshot_shell(rail, header, body);
         };
 
         let git_meta = match (&base.branch, &base.revision) {
@@ -1478,12 +1577,11 @@ impl HeronApp {
             div()
                 .debug_selector(|| "snapshot-base-card".to_string())
                 .w_full()
-                .px_3()
-                .py_3()
-                .rounded_lg()
-                .border_1()
-                .border_color(rgb(BORDER))
-                .bg(rgb(PANEL))
+                .pb_3()
+                .border_b_1()
+                .border_color(rgba(tokens::BORDER_RGBA))
+                .flex_none()
+                .bg(rgb(tokens::PANEL))
                 .flex()
                 .flex_col()
                 .gap_1()
@@ -1495,32 +1593,31 @@ impl HeronApp {
                         .gap_2()
                         .child(
                             div()
-                                .text_size(px(12.5))
+                                .text_size(px(tokens::BODY))
                                 .font_weight(gpui::FontWeight::SEMIBOLD)
-                                .text_color(rgb(TEXT))
+                                .text_color(rgb(tokens::TEXT))
                                 .child(format!("快照 {}", short_snapshot_id(&base.id))),
                         )
                         .child(
                             div()
                                 .px_2()
                                 .py(px(1.))
-                                .rounded_md()
-                                .bg(rgb(ACCENT_SOFT))
-                                .text_size(px(10.))
-                                .text_color(rgb(ACCENT))
+                                .text_size(px(tokens::CAPTION))
+                                .text_color(rgb(tokens::ACCENT))
                                 .child(format!("{} 个文件", base.files.len())),
                         )
                         .child(
                             div()
-                                .text_size(px(10.5))
-                                .text_color(rgb(MUTED))
+                                .text_size(px(tokens::CAPTION))
+                                .text_color(rgb(tokens::MUTED))
                                 .child(format_snapshot_size(base.bytes)),
                         ),
                 )
                 .child(
                     div()
-                        .text_size(px(10.5))
-                        .text_color(rgb(MUTED))
+                        .text_size(px(tokens::CAPTION))
+                        .text_color(rgb(tokens::MUTED))
+                        .truncate()
                         .child(git_meta),
                 ),
         );
@@ -1534,10 +1631,51 @@ impl HeronApp {
             Some(SnapshotMode::Fork) => {
                 body = self.render_snapshot_fork(body, cx);
             }
-            None => {}
+            None => {
+                let mut files = div().flex_none().flex().flex_col().child(
+                    div()
+                        .h(px(tokens::ROW))
+                        .flex()
+                        .items_center()
+                        .text_size(px(tokens::CAPTION))
+                        .text_color(rgb(tokens::MUTED))
+                        .child("快照内的文件"),
+                );
+                for path in base.files.keys().take(ui.shown) {
+                    files = files.child(
+                        div()
+                            .h(px(tokens::ROW))
+                            .flex_none()
+                            .flex()
+                            .items_center()
+                            .border_b_1()
+                            .border_color(rgba(tokens::BORDER_RGBA))
+                            .child(
+                                div()
+                                    .min_w(px(0.))
+                                    .truncate()
+                                    .font_family(code_font())
+                                    .text_size(px(tokens::CODE))
+                                    .line_height(px(tokens::CODE_LINE))
+                                    .child(path.clone()),
+                            ),
+                    );
+                }
+                if base.files.len() > ui.shown {
+                    files = files.child(snapshot_button(
+                        "再显示 50 项",
+                        "snapshot-inventory-more",
+                        false,
+                        !busy,
+                        Self::show_more_snapshot_files,
+                        cx,
+                    ));
+                }
+                body = body.child(files);
+            }
         }
 
-        snapshot_shell(header, body)
+        snapshot_shell(rail, header, body)
     }
 
     fn render_snapshot_restore(
@@ -1555,12 +1693,12 @@ impl HeronApp {
                     .debug_selector(|| "snapshot-no-changes".to_string())
                     .w_full()
                     .p_4()
-                    .rounded_lg()
-                    .border_1()
-                    .border_color(rgb(BORDER))
-                    .bg(rgb(PANEL))
-                    .text_size(px(12.))
-                    .text_color(rgb(OK))
+                    .flex_none()
+                    .border_b_1()
+                    .border_color(rgba(tokens::BORDER_RGBA))
+                    .bg(rgb(tokens::PANEL))
+                    .text_size(px(tokens::CAPTION))
+                    .text_color(rgb(tokens::OK))
                     .child("磁盘上的项目文件与快照一致。"),
             );
         }
@@ -1568,8 +1706,8 @@ impl HeronApp {
             div()
                 .debug_selector(|| "snapshot-summary".to_string())
                 .w_full()
-                .text_size(px(11.5))
-                .text_color(rgb(MUTED))
+                .text_size(px(tokens::BODY))
+                .text_color(rgb(tokens::MUTED))
                 .child(format!(
                     "共 {} 项变化。仅勾选两边都有的源码；论文、笔记、卡片、新增和移走的文件保持现状。",
                     changes.len()
@@ -1579,12 +1717,12 @@ impl HeronApp {
             .id("snapshot-files-scroll")
             .debug_selector(|| "snapshot-files".to_string())
             .w_full()
-            .max_h(px(240.))
+            .flex_none()
+            .max_h(px(tokens::ROW * 6.))
             .overflow_y_scroll()
-            .rounded_lg()
-            .border_1()
-            .border_color(rgb(BORDER))
-            .bg(rgb(PANEL));
+            .border_b_1()
+            .border_color(rgba(tokens::BORDER_RGBA))
+            .bg(rgb(tokens::PANEL));
         let visible = ui.shown.min(changes.len());
         for (index, row) in changes.iter().take(visible).enumerate() {
             let path = row.path.clone();
@@ -1599,37 +1737,41 @@ impl HeronApp {
                 .flex_none()
                 .rounded_sm()
                 .border_1()
-                .border_color(rgb(if selected {
-                    ACCENT
+                .border_color(if selected {
+                    rgb(tokens::ACCENT)
                 } else if enabled {
-                    0xAEB7C4
+                    rgb(tokens::DISABLED)
                 } else {
-                    BORDER
+                    rgba(tokens::BORDER_RGBA)
+                })
+                .bg(rgb(if selected {
+                    tokens::ACCENT
+                } else {
+                    tokens::PANEL
                 }))
-                .bg(rgb(if selected { ACCENT } else { PANEL }))
                 .flex()
                 .items_center()
                 .justify_center()
-                .text_size(px(10.))
+                .text_size(px(tokens::CAPTION))
                 .font_weight(gpui::FontWeight::BOLD)
-                .text_color(rgb(PANEL))
+                .text_color(rgb(tokens::PANEL))
                 .child(if selected { "✓" } else { "" });
             let label = div()
                 .id(("snapshot-file-row", index))
                 .debug_selector(move || format!("snapshot-file-{index}"))
-                .flex_1()
+                .w_full()
                 .min_w(px(0.))
                 .px_2()
-                .py(px(6.))
+                .h(px(tokens::ROW))
                 .flex()
                 .flex_row()
                 .items_center()
                 .gap_2()
                 .border_b_1()
-                .border_color(rgb(0xEEF1F5))
+                .border_color(rgba(tokens::BORDER_RGBA))
                 .when(enabled, |this| {
                     this.cursor_pointer()
-                        .hover(|style| style.bg(rgb(0xF7F9FC)))
+                        .hover(|style| style.bg(rgba(tokens::HOVER_RGBA)))
                         .on_click(cx.listener(move |this, _, window, cx| {
                             cx.stop_propagation();
                             this.toggle_snapshot_file(window, toggle_path.clone(), cx);
@@ -1643,15 +1785,23 @@ impl HeronApp {
                         .overflow_hidden()
                         .whitespace_nowrap()
                         .truncate()
-                        .text_size(px(11.5))
-                        .text_color(rgb(if enabled || selected { TEXT } else { FAINT }))
+                        .text_size(px(tokens::BODY))
+                        .text_color(rgb(if enabled || selected {
+                            tokens::TEXT
+                        } else {
+                            tokens::DISABLED
+                        }))
                         .child(row.path.clone()),
                 )
                 .child(
                     div()
                         .flex_none()
-                        .text_size(px(10.))
-                        .text_color(rgb(if has_draft { WARN } else { MUTED }))
+                        .text_size(px(tokens::CAPTION))
+                        .text_color(rgb(if has_draft {
+                            tokens::WARN
+                        } else {
+                            tokens::MUTED
+                        }))
                         .child(if has_draft {
                             "有草稿".to_string()
                         } else {
@@ -1668,12 +1818,16 @@ impl HeronApp {
                     .debug_selector(move || format!("snapshot-diff-{index}"))
                     .px_2()
                     .py(px(4.))
-                    .rounded_md()
+                    .rounded(px(tokens::CONTROL_RADIUS))
                     .border_1()
-                    .border_color(rgb(BORDER))
-                    .bg(rgb(PANEL))
-                    .text_size(px(11.))
-                    .text_color(rgb(if enabled { 0x374151 } else { FAINT }))
+                    .border_color(rgba(tokens::BORDER_RGBA))
+                    .bg(rgb(tokens::PANEL))
+                    .text_size(px(tokens::BODY))
+                    .text_color(rgb(if enabled {
+                        tokens::TEXT
+                    } else {
+                        tokens::DISABLED
+                    }))
                     .child(if loading { "读取中…" } else { "看差异" });
                 if enabled {
                     button = button
@@ -1710,12 +1864,12 @@ impl HeronApp {
                     .debug_selector(|| "snapshot-diff-loading".to_string())
                     .w_full()
                     .p_3()
-                    .rounded_lg()
-                    .border_1()
-                    .border_color(rgb(BORDER))
-                    .bg(rgb(PANEL))
-                    .text_size(px(11.))
-                    .text_color(rgb(MUTED))
+                    .flex_none()
+                    .border_b_1()
+                    .border_color(rgba(tokens::BORDER_RGBA))
+                    .bg(rgb(tokens::PANEL))
+                    .text_size(px(tokens::BODY))
+                    .text_color(rgb(tokens::MUTED))
                     .child("正在读取差异…"),
             );
         }
@@ -1727,23 +1881,23 @@ impl HeronApp {
                         .debug_selector(|| "snapshot-confirm".to_string())
                         .w_full()
                         .p_3()
-                        .rounded_lg()
+                        .rounded(px(tokens::CARD_RADIUS))
                         .border_1()
-                        .border_color(rgb(0xF0D0D0))
-                        .bg(rgb(0xFFF7F7))
+                        .border_color(rgba((tokens::DANGER << 8) | 102))
+                        .bg(rgba(tokens::DIFF_DEL_RGBA))
                         .flex()
                         .flex_col()
                         .gap_2()
                         .child(
                             div()
-                                .text_size(px(11.5))
-                                .text_color(rgb(WARN))
-                                .child("将以下文件覆盖为快照内容。回退前会保存当前版本；若文件再次变化，整组停止。"),
+                                .text_size(px(tokens::BODY))
+                                .text_color(rgb(tokens::DANGER))
+                                .child("恢复会覆盖当前内容。回退前会保存当前版本，若文件再次变化，整组停止。"),
                         )
                         .child(
                             div()
-                                .text_size(px(11.))
-                                .text_color(rgb(TEXT))
+                                .text_size(px(tokens::BODY))
+                                .text_color(rgb(tokens::TEXT))
                                 .child(ui.selected.join("、")),
                         )
                         .child(
@@ -1751,20 +1905,19 @@ impl HeronApp {
                                 .flex()
                                 .flex_row()
                                 .gap_2()
-                                .child(snapshot_button(
-                                    "确认回退所选源码",
-                                    "snapshot-confirm-restore",
-                                    true,
-                                    !busy,
-                                    Self::confirm_restore_selected,
-                                    cx,
-                                ))
-                                .child(snapshot_button(
+                                .flex_wrap().justify_end().child(snapshot_button(
                                     "取消",
                                     "snapshot-cancel-confirm",
                                     false,
                                     !busy,
                                     Self::cancel_restore_confirmation,
+                                    cx,
+                                )).child(snapshot_button(
+                                    "确认回退所选源码",
+                                    "snapshot-confirm-restore",
+                                    true,
+                                    !busy,
+                                    Self::confirm_restore_selected,
                                     cx,
                                 )),
                         ),
@@ -1825,68 +1978,62 @@ impl HeronApp {
             .min_h(px(0.))
             .overflow_y_scroll()
             .font_family(code_font())
-            .text_size(px(if research { 13. } else { 11. }));
+            .text_size(px(tokens::CODE))
+            .line_height(px(tokens::CODE_LINE))
+            .font_features(tokens::tnum(&gpui::FontFeatures::default()));
         for (index, row) in rows.iter().enumerate() {
-            let (left_bg, right_bg) = match (&row.current, &row.snapshot, row.changed) {
-                (_, _, true) if research => (0xECFDF3, 0xFFF1F2),
-                (Some(_), None, _) => (0xFFF1F2, 0xFFFBFB),
-                (None, Some(_), _) => (0xFAFCFB, 0xECFDF3),
-                (Some(_), Some(_), true) => (0xFFF7ED, 0xFFF7ED),
-                _ => (PANEL, PANEL),
+            let cell = |line: &Option<(usize, String)>, addition: bool| {
+                let changed = row.changed && line.is_some();
+                let text = line
+                    .as_ref()
+                    .map(|(number, text)| {
+                        let sign = if !changed {
+                            " "
+                        } else if addition {
+                            "+"
+                        } else {
+                            "-"
+                        };
+                        format!("{number:>4} {sign} {text}")
+                    })
+                    .unwrap_or_default();
+                div()
+                    .flex_1()
+                    .min_w(px(0.))
+                    .px_2()
+                    .py(px(2.))
+                    .truncate()
+                    .when(changed, |cell| {
+                        cell.bg(rgba(if addition {
+                            tokens::DIFF_ADD_RGBA
+                        } else {
+                            tokens::DIFF_DEL_RGBA
+                        }))
+                    })
+                    .text_color(rgb(tokens::TEXT))
+                    .child(text)
             };
-            let current = row
-                .current
-                .as_ref()
-                .map(|(line, text)| format!("{line:>4}  {text}"))
-                .unwrap_or_default();
-            let snapshot = row
-                .snapshot
-                .as_ref()
-                .map(|(line, text)| format!("{line:>4}  {text}"))
-                .unwrap_or_default();
             list = list.child(
                 div()
                     .id(("snapshot-diff-row", index))
                     .w_full()
                     .flex()
                     .flex_row()
-                    .min_h(px(19.))
+                    .h(px(tokens::ROW_COMPACT))
                     .child(
-                        div()
-                            .flex_1()
-                            .min_w(px(0.))
-                            .overflow_hidden()
-                            .whitespace_nowrap()
-                            .truncate()
-                            .px_2()
-                            .py(px(1.))
+                        cell(&row.current, research)
                             .border_r_1()
-                            .border_color(rgb(BORDER))
-                            .bg(rgb(left_bg))
-                            .text_color(rgb(TEXT))
-                            .child(current),
+                            .border_color(rgba(tokens::BORDER_RGBA)),
                     )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w(px(0.))
-                            .overflow_hidden()
-                            .whitespace_nowrap()
-                            .truncate()
-                            .px_2()
-                            .py(px(1.))
-                            .bg(rgb(right_bg))
-                            .text_color(rgb(TEXT))
-                            .child(snapshot),
-                    ),
+                    .child(cell(&row.snapshot, !research)),
             );
         }
         if !has_rows {
             list = list.child(
                 div()
                     .p_3()
-                    .text_size(px(11.))
-                    .text_color(rgb(MUTED))
+                    .text_size(px(tokens::BODY))
+                    .text_color(rgb(tokens::MUTED))
                     .child("两个版本都是空文件"),
             );
         }
@@ -1900,22 +2047,22 @@ impl HeronApp {
             }))
             .flex()
             .flex_col()
-            .rounded_lg()
-            .border_1()
-            .border_color(rgb(BORDER))
-            .bg(rgb(PANEL))
+            .flex_none()
+            .border_b_1()
+            .border_color(rgba(tokens::BORDER_RGBA))
+            .bg(rgb(tokens::PANEL))
             .overflow_hidden()
             .child(
                 div()
                     .flex_none()
-                    .h(px(28.))
+                    .h(px(tokens::ROW))
                     .w_full()
                     .flex()
                     .flex_row()
                     .items_center()
                     .border_b_1()
-                    .border_color(rgb(BORDER))
-                    .bg(rgb(SIDEBAR))
+                    .border_color(rgba(tokens::BORDER_RGBA))
+                    .bg(rgb(tokens::SIDEBAR))
                     .child(
                         div()
                             .debug_selector(|| "snapshot-diff-current".to_string())
@@ -1925,12 +2072,12 @@ impl HeronApp {
                             .whitespace_nowrap()
                             .truncate()
                             .px_2()
-                            .text_size(px(10.5))
-                            .text_color(rgb(MUTED))
+                            .text_size(px(tokens::CAPTION))
+                            .text_color(rgb(tokens::MUTED))
                             .child(if research {
                                 format!("+ 副本当前 · {path}")
                             } else {
-                                format!("当前磁盘 · {path}")
+                                format!("- 当前磁盘 · {path}")
                             }),
                     )
                     .child(
@@ -1942,12 +2089,12 @@ impl HeronApp {
                             .whitespace_nowrap()
                             .truncate()
                             .px_2()
-                            .text_size(px(10.5))
-                            .text_color(rgb(MUTED))
+                            .text_size(px(tokens::CAPTION))
+                            .text_color(rgb(tokens::MUTED))
                             .child(if research {
                                 "− 创建时"
                             } else {
-                                "项目快照"
+                                "+ 项目快照"
                             }),
                     ),
             )
@@ -1957,9 +2104,9 @@ impl HeronApp {
                         .flex_none()
                         .px_2()
                         .py_1()
-                        .bg(rgb(0xFFFBEB))
-                        .text_size(px(10.))
-                        .text_color(rgb(WARN))
+                        .bg(rgba(tokens::WARN_SOFT))
+                        .text_size(px(tokens::CAPTION))
+                        .text_color(rgb(tokens::WARN))
                         .child(if research {
                             format!("从首处差异起仅比较 {DIFF_LINE_LIMIT} 行，后续内容未比较。")
                         } else {
@@ -1981,58 +2128,10 @@ impl HeronApp {
         let local_active = ui.fork_local;
         let mut form = div()
             .debug_selector(|| "snapshot-fork-panel".to_string())
-            .w_full()
-            .p_4()
-            .rounded_lg()
-            .border_1()
-            .border_color(rgb(BORDER))
-            .bg(rgb(PANEL))
-            .flex()
-            .flex_col()
-            .gap_3()
-            .child(
-                div()
-                    .text_size(px(11.5))
-                    .text_color(rgb(MUTED))
-                    .child("还原当时的论文、源码、关联、卡片和项目文档；跳过隐藏文件、Git 历史和构建目录，不会带入 Agent 授权。"),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_end()
-                    .gap_3()
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w(px(0.))
-                            .flex()
-                            .flex_col()
-                            .gap_1()
-                            .child(
-                                div()
-                                    .text_size(px(10.5))
-                                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                                    .text_color(rgb(MUTED))
-                                    .child("新项目目录名"),
-                            )
-                            .child(self.render_snapshot_input(cx)),
-                    )
-                    .child(snapshot_button(
-                        if ui.forking {
-                            "创建中…".to_string()
-                        } else if local_active {
-                            "创建研究副本".to_string()
-                        } else {
-                            "选择位置并创建副本".to_string()
-                        },
-                        "snapshot-fork-create",
-                        true,
-                        !busy && !ui.fork_name.trim().is_empty(),
-                        Self::create_snapshot_fork,
-                        cx,
-                    )),
-            )
+            .w_full().flex_none().flex().flex_col().gap_3()
+            .child(div().text_size(px(tokens::CAPTION)).text_color(rgb(tokens::MUTED))
+                .child("从快照还原论文、源码、关联、卡片和项目文档。隐藏文件、Git 历史、构建目录和 Agent 授权不会复制。"))
+            .child(div().flex().flex_col().gap_1().child("新项目目录名").child(self.render_snapshot_input(cx)))
             .child(
                 div()
                     .id("snapshot-fork-local")
@@ -2052,33 +2151,43 @@ impl HeronApp {
                             .h(px(15.))
                             .rounded_sm()
                             .border_1()
-                            .border_color(rgb(if local_active { ACCENT } else { 0xAEB7C4 }))
-                            .bg(rgb(if local_active { ACCENT } else { PANEL }))
+                            .border_color(rgb(if local_active { tokens::ACCENT } else { tokens::DISABLED }))
+                            .bg(rgb(if local_active { tokens::ACCENT } else { tokens::PANEL }))
                             .flex()
                             .items_center()
                             .justify_center()
-                            .text_size(px(10.))
+                            .text_size(px(tokens::CAPTION))
                             .font_weight(gpui::FontWeight::BOLD)
-                            .text_color(rgb(PANEL))
+                            .text_color(rgb(tokens::PANEL))
                             .child(if local_active { "✓" } else { "" }),
                     )
                     .child(
                         div()
-                            .text_size(px(11.))
-                            .text_color(rgb(TEXT))
+                            .text_size(px(tokens::BODY))
+                            .text_color(rgb(tokens::TEXT))
                             .child("放在本机研究副本目录"),
                     ),
-            );
+            )
+            .child(div().flex().flex_wrap().justify_end().gap_2()
+                .child(snapshot_button("取消", "snapshot-fork-cancel", false, !busy, |app, window, cx| {
+                    if app.snapshot_ui.busy() { return; }
+                    app.snapshot_ui.clear_input_focus();
+                    app.snapshot_ui.mode = None;
+                    window.focus(&app.root_focus,cx);
+                    cx.notify();
+                },cx))
+                .child(snapshot_button(if ui.forking {"创建中…"} else if local_active {"创建研究副本"} else {"选择位置并创建副本"},
+                    "snapshot-fork-create",ui.fork_target.is_none(),!busy && !ui.fork_name.trim().is_empty(),Self::create_snapshot_fork,cx)));
         if let Some(target) = &ui.fork_target {
             form = form.child(
                 div()
                     .debug_selector(|| "snapshot-fork-result".to_string())
                     .w_full()
                     .p_3()
-                    .rounded_md()
-                    .bg(rgb(0xF0FDF9))
+                    .rounded(px(tokens::CONTROL_RADIUS))
+                    .bg(rgba(tokens::DIFF_ADD_RGBA))
                     .border_1()
-                    .border_color(rgb(0xB8E6D8))
+                    .border_color(rgba(tokens::BORDER_RGBA))
                     .flex()
                     .flex_row()
                     .items_center()
@@ -2091,8 +2200,8 @@ impl HeronApp {
                             .overflow_hidden()
                             .whitespace_nowrap()
                             .truncate()
-                            .text_size(px(11.))
-                            .text_color(rgb(TEXT))
+                            .text_size(px(tokens::BODY))
+                            .text_color(rgb(tokens::TEXT))
                             .child(target.display().to_string()),
                     )
                     .child(snapshot_button(
@@ -2128,26 +2237,22 @@ impl HeronApp {
         let mut input = div()
             .id(selector)
             .debug_selector(move || selector.to_string())
-            .h(px(if field == SnapshotField::ForkName {
-                29.
-            } else {
-                42.
-            }))
+            .h(px(28.))
             .w_full()
             .overflow_hidden()
             .px_2()
             .flex()
             .items_center()
-            .rounded_md()
+            .rounded(px(tokens::CONTROL_RADIUS))
             .border_1()
-            .border_color(rgb(if active { ACCENT } else { BORDER }))
-            .bg(rgb(if active { 0xFAFBFD } else { PANEL }))
-            .text_size(px(if field == SnapshotField::ForkName {
-                11.5
+            .border_color(if active {
+                rgb(tokens::ACCENT)
             } else {
-                13.
-            }))
-            .text_color(rgb(TEXT))
+                rgba(tokens::BORDER_RGBA)
+            })
+            .bg(rgb(tokens::PANEL))
+            .text_size(px(tokens::BODY))
+            .text_color(rgb(tokens::TEXT))
             .cursor(CursorStyle::IBeam)
             .on_mouse_down(MouseButton::Left, listener);
         if active {
@@ -2158,8 +2263,8 @@ impl HeronApp {
         } else if value.is_empty() {
             input = input.child(
                 div()
-                    .text_size(px(10.5))
-                    .text_color(rgb(FAINT))
+                    .text_size(px(tokens::CAPTION))
+                    .text_color(rgb(tokens::DISABLED))
                     .child(field.placeholder()),
             );
         } else {
@@ -2176,17 +2281,32 @@ impl HeronApp {
     }
 }
 
-fn snapshot_shell(header: gpui::Div, body: gpui::Stateful<gpui::Div>) -> AnyElement {
+fn snapshot_shell(
+    rail: gpui::Div,
+    header: gpui::Stateful<gpui::Div>,
+    body: gpui::Stateful<gpui::Div>,
+) -> AnyElement {
     div()
         .debug_selector(|| "snapshot-panel".to_string())
         .flex_1()
         .min_w(px(0.))
         .h_full()
         .flex()
-        .flex_col()
-        .bg(rgb(BG))
-        .child(header)
-        .child(body)
+        .flex_row()
+        .bg(rgb(tokens::PANEL))
+        .text_color(rgb(tokens::TEXT))
+        .text_size(px(tokens::BODY))
+        .child(rail)
+        .child(
+            div()
+                .flex_1()
+                .min_w(px(0.))
+                .h_full()
+                .flex()
+                .flex_col()
+                .child(header)
+                .child(body),
+        )
         .into_any_element()
 }
 
@@ -2202,25 +2322,39 @@ where
     F: Fn(&mut HeronApp, &mut Window, &mut Context<HeronApp>) + 'static,
 {
     let label = label.into();
-    let (border, background, color) = if primary {
-        (
-            if enabled { ACCENT } else { 0xCBD5E1 },
-            if enabled { ACCENT } else { 0xCBD5E1 },
-            PANEL,
-        )
+    let danger = selector == "snapshot-confirm-restore";
+    let fill = if danger {
+        tokens::DANGER
     } else {
-        (BORDER, PANEL, if enabled { 0x374151 } else { FAINT })
+        tokens::ACCENT
+    };
+    let (border, background, color) = if primary && enabled {
+        (rgb(fill), rgb(fill), tokens::PANEL)
+    } else {
+        (
+            rgba(tokens::BORDER_RGBA),
+            rgb(tokens::PANEL),
+            if enabled {
+                tokens::TEXT
+            } else {
+                tokens::DISABLED
+            },
+        )
     };
     let mut button = div()
         .id(selector)
         .debug_selector(move || selector.to_string())
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .h(px(28.))
         .px_2()
-        .py(px(4.))
-        .rounded_md()
+        .rounded(px(tokens::CONTROL_RADIUS))
         .border_1()
-        .border_color(rgb(border))
-        .bg(rgb(background))
-        .text_size(px(11.))
+        .border_color(border)
+        .bg(background)
+        .text_size(px(tokens::BODY))
         .font_weight(if primary {
             gpui::FontWeight::SEMIBOLD
         } else {
@@ -2299,7 +2433,7 @@ impl Element for SnapshotInputElement {
             text.clone().into()
         };
         let display_color = if text.is_empty() {
-            rgb(FAINT).into()
+            rgb(tokens::DISABLED).into()
         } else {
             style.color
         };
@@ -2333,7 +2467,7 @@ impl Element for SnapshotInputElement {
                 point(bounds.left() + visible_cursor_x, bounds.top() + px(2.)),
                 size(px(1.5), bounds.size.height - px(4.)),
             ),
-            rgb(ACCENT),
+            rgb(tokens::ACCENT),
         );
         let selection = if text.is_empty() {
             None
@@ -2349,7 +2483,7 @@ impl Element for SnapshotInputElement {
                                 point(bounds.left() + start_x, bounds.top() + px(2.)),
                                 point(bounds.left() + end_x, bounds.bottom() - px(2.)),
                             ),
-                            rgba(0x2563EB33),
+                            rgba((tokens::ACCENT << 8) | 51),
                         )
                     })
                 })
@@ -2437,6 +2571,31 @@ fn clamp_boundary(text: &str, mut index: usize) -> usize {
         index -= 1;
     }
     index
+}
+
+#[test]
+fn changing_snapshot_clears_restore_intent_and_keeps_session_history() {
+    let snapshot = |id: &str| ProjectSnapshot {
+        id: id.to_owned(),
+        files: Default::default(),
+        bytes: 0,
+        branch: None,
+        revision: None,
+        dirty: false,
+    };
+    let mut ui = SnapshotUiState::default();
+    ui.record_snapshot(snapshot("first"));
+    ui.record_snapshot(snapshot("second"));
+    ui.record_snapshot(snapshot("second"));
+    assert_eq!(ui.history.len(), 2);
+    assert_eq!(ui.history[0].1.id, "second");
+    ui.selected.push("src/main.rs".into());
+    ui.confirming_restore = true;
+    ui.select_base(ui.history[1].1.clone());
+    assert_eq!(ui.base.as_ref().unwrap().id, "first");
+    assert!(ui.selected.is_empty());
+    assert!(!ui.confirming_restore);
+    assert_eq!(ui.history[0].1.id, "second");
 }
 
 struct SnapshotPairRow {

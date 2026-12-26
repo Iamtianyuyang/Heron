@@ -148,7 +148,7 @@ impl HeronApp {
                 .border_color(rgb(if selected { tokens::TEXT } else { fill }))
                 .bg(rgb(fill))
                 .cursor_pointer()
-                .hover(|style| style.bg(rgba(0xEEF4FFFF)))
+                .hover(|style| style.border_color(rgb(tokens::TEXT)))
                 .focus_visible(|style| {
                     style.shadow(vec![gpui::BoxShadow::new(
                         px(0.),
@@ -184,7 +184,7 @@ impl HeronApp {
                     div()
                         .w(px(8.))
                         .h(px(1.5))
-                        .bg(gpui::rgb(0xFFFFFF))
+                        .bg(rgb(tokens::PANEL))
                         .into_any_element(),
                 );
             }
@@ -243,6 +243,9 @@ impl HeronApp {
             .h(bounds.size.height)
             .occlude()
             .p(px(GRID))
+            .bg(rgb(tokens::PANEL))
+            .rounded(px(tokens::CONTROL_RADIUS))
+            .text_size(px(tokens::CAPTION))
             .flex()
             .when(vertical, |panel| panel.flex_col())
             .gap(px(GRID * 0.5))
@@ -283,7 +286,7 @@ impl HeronApp {
                 let divider = if vertical {
                     div().flex_none().w_full().h(px(1.))
                 } else {
-                    div().flex_none().w(px(1.)).h(px(4. * GRID))
+                    div().flex_none().self_center().w(px(1.)).h(px(4. * GRID))
                 };
                 let divider = divider.debug_selector(|| "desk-inline-actions-separator".into());
                 body = body.child(divider.bg(rgba(tokens::BORDER_RGBA)).rounded(px(1.)));
@@ -316,12 +319,25 @@ impl HeronApp {
                 })
                 .aria_label(label)
                 .whitespace_nowrap()
+                .text_color(rgb(tokens::TEXT))
+                .rounded(px(GRID))
                 .w(button_width(item))
                 .when(vertical, |row| {
                     row.w_full().justify_start().pl(px(3. * GRID))
                 })
+                .when(
+                    matches!(item, Item::Connect | Item::PortConnect | Item::SaveCode),
+                    |row| {
+                        row.text_color(rgb(tokens::ACCENT))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                    },
+                )
+                .when(matches!(item, Item::Cancel | Item::Deselect), |row| {
+                    row.text_color(rgb(tokens::MUTED))
+                })
                 .when(highlighted, |row| {
                     row.bg(rgb(tokens::ACCENT_SOFT))
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
                         .text_color(rgb(tokens::ACCENT))
                 })
                 .when(item.dangerous(), |row| row.text_color(rgb(tokens::DANGER))),

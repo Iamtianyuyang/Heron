@@ -19,6 +19,8 @@ fn assert_row(view: &mut VisualTestContext) {
         "pdf-mode-text",
         "desk-place-note",
         "btn-search",
+        "btn-mcp",
+        "btn-shell-more",
         "desk-more",
     ] {
         let bounds = view.debug_bounds(id).unwrap_or_else(|| panic!("{id}"));

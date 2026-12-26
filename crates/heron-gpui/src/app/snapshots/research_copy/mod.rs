@@ -93,11 +93,6 @@ impl HeronApp {
             cx.notify();
             return false;
         }
-        let original = self.snapshot_ui.research.baseline.is_none();
-        if original && self.guard_active_experiment("创建研究副本") {
-            cx.notify();
-            return false;
-        }
         if self.session.is_none() {
             return false;
         }

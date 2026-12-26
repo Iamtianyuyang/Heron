@@ -48,8 +48,11 @@ fn compact_source_desk_reclaims_empty_inspector_and_regions(cx: &mut TestAppCont
                 bar.size.height,
                 px(crate::app::design::tokens::TOPBAR_HEIGHT)
             );
-            assert!(view.debug_bounds("btn-view-experiments").is_none());
+            assert!(view.debug_bounds("btn-view-writing").is_none());
             assert!(view.debug_bounds("btn-import").is_none());
+            for selector in ["btn-mcp", "btn-search", "btn-shell-more"] {
+                assert!(view.debug_bounds(selector).is_some(), "missing {selector}");
+            }
             assert!(view.debug_bounds("desk-route-paper").is_none());
             assert!(view.debug_bounds("sidebar-regions").is_none());
             assert!(view.debug_bounds("sidebar-height").is_none());
@@ -95,7 +98,17 @@ fn standalone_menu_routes_commands_and_restores_component_focus(cx: &mut TestApp
         "btn-view-algorithms",
         "btn-view-snapshots",
         "btn-view-writing",
-        "btn-view-experiments",
+        "menu-view-settings",
+    ] {
+        assert!(view.debug_bounds(command).is_some(), "missing {command}");
+    }
+    view.simulate_keystrokes("escape");
+    view.run_until_parked();
+    view.update(|window, cx| assert!(state.read(cx).focus_handle(cx).is_focused(window)));
+    click(view, "btn-shell-more");
+    for command in [
+        "btn-open-project",
+        "btn-quick-open",
         "btn-import",
         "btn-export",
         "btn-reload",
@@ -113,8 +126,13 @@ fn standalone_menu_routes_commands_and_restores_component_focus(cx: &mut TestApp
     view.simulate_keystrokes("down down enter");
     view.run_until_parked();
     app.read_with(&*view, |app, _| {
-        assert_eq!(app.center_view, CenterView::Snapshots)
+        assert_eq!(app.center_view, CenterView::Snapshots);
     });
+    for selector in ["btn-mcp", "btn-search", "btn-shell-more"] {
+        assert!(view.debug_bounds(selector).is_some(), "missing {selector}");
+    }
+    assert!(view.debug_bounds("btn-undo").is_none());
+    assert!(view.debug_bounds("btn-redo").is_none());
     click(view, "btn-view-document");
     app.read_with(&*view, |app, _| {
         assert!(app.editor.as_ref().unwrap().text().starts_with("draft "));
@@ -185,10 +203,17 @@ fn standalone_navigation_protects_ime_and_keeps_project_context_accessible(
         state.replace_and_mark_text_in_range(None, "ni", Some(2..2), window, cx);
     });
     view.run_until_parked();
+    view.simulate_keystrokes("ctrl-p");
+    view.run_until_parked();
+    app.update_in(view, |app, window, cx| {
+        assert!(!app.search_open);
+        assert!(state.read(cx).focus_handle(cx).is_focused(window));
+        assert!(state.read(cx).is_composing());
+    });
     for button in [
         "desk-more",
         "btn-search",
-        "btn-quick-open",
+        "btn-shell-more",
         "btn-undo",
         "desk-toggle-sidebar",
         "desk-toggle-context",
@@ -196,7 +221,7 @@ fn standalone_navigation_protects_ime_and_keeps_project_context_accessible(
         click(view, button);
         assert!(view.debug_bounds("sidebar-regions").is_some());
         app.update_in(view, |app, window, cx| {
-            assert!(!app.pair_menu_open() && !app.search_open);
+            assert!(!app.pair_menu_open() && !app.shell_menu_open() && !app.search_open);
             assert!(state.read(cx).focus_handle(cx).is_focused(window));
             assert!(state.read(cx).is_composing());
         });

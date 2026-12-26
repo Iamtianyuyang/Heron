@@ -37,7 +37,7 @@ impl HeronApp {
     }
 
     #[allow(clippy::too_many_arguments)] // debt: 参数聚合后再去掉
-    pub(super) fn file_button(
+    pub(in crate::app::reading_pair::navigator) fn file_button(
         &self,
         title: String,
         lead: Option<&'static str>,
@@ -47,15 +47,21 @@ impl HeronApp {
         selector: &'static str,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
+        let id = if self.shell_menu_open() {
+            "desk-file-name"
+        } else {
+            "btn-quick-open"
+        };
         let button = div()
-            .id("btn-quick-open")
-            .debug_selector(|| "btn-quick-open".into())
+            .id(id)
+            .debug_selector(move || id.into())
             .role(gpui::Role::Button)
             .aria_label(tip.clone())
             .tooltip(move |_, cx| cx.new(|_| sidebar::NavigationTip(tip.clone())).into())
-            .flex_none()
+            .when(lead.is_some(), |item| item.flex_none())
+            .min_w(px(12. * tokens::GRID))
             .w(width)
-            .h(px(30.))
+            .h(px(tokens::ROW))
             .px(px(tokens::GRID))
             .flex()
             .items_center()
@@ -95,15 +101,7 @@ impl HeronApp {
         )
     }
 
-    pub(in crate::app::reading_pair::navigator) fn pair_search(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.search_from_bar(SearchMode::Content, window, cx);
-    }
-
-    pub(in crate::app::reading_pair::navigator) fn search_from_bar(
+    pub(in crate::app) fn search_from_bar(
         &mut self,
         mode: SearchMode,
         window: &mut Window,

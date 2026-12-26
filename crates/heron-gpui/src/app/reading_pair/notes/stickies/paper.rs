@@ -51,6 +51,7 @@ impl HeronApp {
             .flex()
             .rounded(px(tokens::CONTROL_RADIUS))
             .bg(rgb(tokens::BG))
+            .text_size(px(tokens::CAPTION))
             .child(controls::tool_slider(
                 Some(usize::from(placing)),
                 tools.len(),
@@ -87,6 +88,13 @@ impl HeronApp {
                     .when(active, |item| item.font_weight(gpui::FontWeight::SEMIBOLD))
                     .when(sticky || placing, |item| {
                         item.cursor_pointer()
+                            .when(!active, |item| {
+                                item.hover(|style| {
+                                    style
+                                        .bg(rgb(tokens::ACCENT_SOFT))
+                                        .text_color(rgb(tokens::ACCENT))
+                                })
+                            })
                             .on_click(cx.listener(move |app, _, window, cx| {
                                 if app.pdf_generation == generation
                                     && app.standalone_pdf()

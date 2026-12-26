@@ -111,6 +111,23 @@ impl HeronApp {
         let chapters = index.chapters.rows.len();
         let mut body = div()
             .id("paper-index")
+            .bg(rgb(tokens::SIDEBAR))
+            .child(
+                div()
+                    .flex_none()
+                    .h(px(tokens::BAR))
+                    .px(px(tokens::SECTION_GAP))
+                    .flex()
+                    .items_center()
+                    .text_size(px(tokens::TITLE))
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .text_color(rgb(tokens::TEXT))
+                    .child(if index.show_grid() && pdf.is_some() {
+                        "页码导航"
+                    } else {
+                        "文档目录"
+                    }),
+            )
             .track_focus(&self.sidebar.paper_focus)
             .flex()
             .flex_col()
@@ -118,7 +135,7 @@ impl HeronApp {
             .min_h(px(0.))
             .w_full()
             .when(index.show_grid(), |body| body.overflow_y_scroll());
-        if let Some(pdf) = pdf {
+        if let Some(pdf) = pdf.filter(|pdf| pdf.document.page_count() > 0) {
             let total = pdf.document.page_count();
             let range = index.pages(pdf.current_page, total);
             let grid = index.show_grid();
@@ -138,7 +155,7 @@ impl HeronApp {
                     .h(px(tokens::ROW))
                     .text_size(px(tokens::CAPTION))
                     .line_height(px(17.))
-                    .text_color(rgb(MUTED))
+                    .text_color(rgb(tokens::MUTED))
                     .when(grid && total > GROUP, |bar| {
                         bar.child(index.group_button(false, range.start > 0, cx))
                     })
@@ -167,12 +184,12 @@ impl HeronApp {
                                     .px_2()
                                     .py_1()
                                     .rounded(px(tokens::CONTROL_RADIUS))
-                                    .text_color(rgb(ACCENT))
+                                    .text_color(rgb(tokens::ACCENT))
                                     .on_mouse_down(gpui::MouseButton::Left, |_, window, _| {
                                         window.prevent_default()
                                     })
                                     .cursor_pointer()
-                                    .hover(|style| style.bg(rgb(ACCENT_SOFT)))
+                                    .hover(|style| style.bg(rgb(tokens::ACCENT_SOFT)))
                                     .child(label),
                                 cx.listener(move |app, _: &gpui::ClickEvent, _, cx| {
                                     app.toggle_paper_grid(cx);
@@ -201,13 +218,25 @@ impl HeronApp {
                 body = body.child(row);
             }
         }
+        if chapters == 0
+            && pdf.is_none_or(|pdf| pdf.document.page_count() == 0)
+            && index.chapters.warning.is_none()
+        {
+            body = body.child(
+                div()
+                    .px(px(tokens::SECTION_GAP))
+                    .text_size(px(tokens::CAPTION))
+                    .text_color(rgb(tokens::MUTED))
+                    .child("当前文档没有可跳转的章节。"),
+            );
+        }
         if let Some(message) = index.chapters.warning {
             body = body.child(
                 div()
                     .px_2()
                     .text_size(px(tokens::CAPTION))
                     .line_height(px(17.))
-                    .text_color(rgb(WARN))
+                    .text_color(rgb(tokens::WARN))
                     .child(message),
             );
         }
@@ -252,31 +281,33 @@ impl HeronApp {
             .items_center()
             .gap(px(tokens::GRID))
             .w_full()
-            .h(px(if location.is_some() {
-                tokens::ROW
-            } else {
-                tokens::ROW_COMPACT
-            }))
+            .h(px(tokens::ROW))
             .pl(px(8. + 8. * chapter.depth.min(3) as f32))
             .pr_2()
             .text_size(px(tokens::BODY))
             .line_height(px(19.))
-            .text_color(rgb(if current { ACCENT } else { TEXT }))
+            .text_color(rgb(if current || selected {
+                tokens::ACCENT
+            } else {
+                tokens::TEXT
+            }))
             .when(current, |row| {
-                row.bg(rgb(ACCENT_SOFT))
+                row.bg(rgb(tokens::ACCENT_SOFT))
                     .font_weight(gpui::FontWeight::SEMIBOLD)
             })
             .when(selected, |row| {
-                row.bg(rgb(ACCENT_SOFT))
+                row.bg(rgb(tokens::ACCENT_SOFT))
                     .border_1()
-                    .border_color(rgb(ACCENT))
+                    .border_color(rgb(tokens::ACCENT))
             })
-            .when(location.is_none(), |row| row.text_color(rgb(MUTED)))
+            .when(location.is_none(), |row| row.text_color(rgb(tokens::MUTED)))
             .on_mouse_down(gpui::MouseButton::Left, |_, window, _| {
                 window.prevent_default()
             })
             .cursor_pointer()
-            .hover(|style| style.bg(rgb(ACCENT_SOFT)))
+            .when(!current && !selected, |row| {
+                row.hover(|style| style.bg(rgba(tokens::HOVER_RGBA)))
+            })
             .child(
                 div()
                     .flex_1()
@@ -290,7 +321,7 @@ impl HeronApp {
                     .text_size(px(tokens::CAPTION))
                     .font_features(self.numerals.features())
                     .line_height(px(17.))
-                    .text_color(rgb(MUTED))
+                    .text_color(rgb(tokens::MUTED))
                     .child(target),
             );
         button = button.on_mouse_down(
@@ -358,13 +389,13 @@ impl Index {
             .on_mouse_down(gpui::MouseButton::Left, |_, window, _| {
                 window.prevent_default()
             })
-            .text_color(rgb(if enabled { ACCENT } else { FAINT }))
+            .text_color(rgb(if enabled { tokens::ACCENT } else { FAINT }))
             .child(arrow);
         if enabled {
             crate::app::design::controls::press_button(
                 button
                     .cursor_pointer()
-                    .hover(|style| style.bg(rgb(ACCENT_SOFT))),
+                    .hover(|style| style.bg(rgb(tokens::ACCENT_SOFT))),
                 cx.listener(move |app, _: &gpui::ClickEvent, _, cx| {
                     app.sidebar.paper.group = group;
                     cx.notify();
@@ -400,22 +431,30 @@ impl Index {
             .rounded(px(tokens::CONTROL_RADIUS))
             .border_1()
             .border_color(rgba(tokens::BORDER_RGBA))
-            .when(current, |button| button.border_color(rgb(ACCENT)))
-            .when(selected, |button| button.border_color(rgb(ACCENT)))
-            .bg(rgb(if current { ACCENT } else { PANEL }))
-            .text_color(rgb(if current { PANEL } else { TEXT }))
+            .when(current, |button| button.border_color(rgb(tokens::ACCENT)))
+            .when(selected, |button| button.border_color(rgb(tokens::ACCENT)))
+            .bg(rgb(if current {
+                tokens::ACCENT
+            } else {
+                tokens::PANEL
+            }))
+            .text_color(rgb(if current { tokens::PANEL } else { tokens::TEXT }))
             .text_size(px(tokens::CAPTION))
             .line_height(px(17.))
             .on_mouse_down(gpui::MouseButton::Left, |_, window, _| {
                 window.prevent_default()
             })
             .cursor_pointer()
-            .hover(|style| style.border_color(rgb(ACCENT)))
+            .hover(|style| style.border_color(rgb(tokens::ACCENT)))
             .child(page.to_string())
             .when(marks > 0, |button| {
                 button.child(
                     div()
-                        .text_color(rgb(if current { PANEL } else { ACCENT }))
+                        .text_color(rgb(if current {
+                            tokens::PANEL
+                        } else {
+                            tokens::ACCENT
+                        }))
                         .child(if marks > 99 {
                             "99+".into()
                         } else {

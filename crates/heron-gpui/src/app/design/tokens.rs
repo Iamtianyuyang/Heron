@@ -3,62 +3,66 @@ use std::sync::Arc;
 
 use gpui::{div, prelude::*, px, rgb, rgba, BoxShadow, Div, FontFeatures};
 
-pub(in crate::app) const GRID: f32 = 4.;
-pub(in crate::app) const TOPBAR_HEIGHT: f32 = 12. * GRID;
-pub(in crate::app) const SIDEBAR_WIDTH: f32 = 56. * GRID;
-pub(in crate::app) const INSPECTOR_WIDTH: f32 = 72. * GRID;
-pub(in crate::app) const CONTROL_RADIUS: f32 = 2. * GRID;
-pub(in crate::app) const CARD_RADIUS: f32 = 3. * GRID;
-pub(in crate::app) const CAPTION: f32 = 12.;
-pub(in crate::app) const BODY: f32 = 13.;
-pub(in crate::app) const TITLE: f32 = 16.;
+pub(crate) const GRID: f32 = 4.;
+pub(crate) const TOPBAR_HEIGHT: f32 = 12. * GRID;
+pub(crate) const SIDEBAR_WIDTH: f32 = 56. * GRID;
+pub(crate) const INSPECTOR_WIDTH: f32 = 72. * GRID;
+pub(crate) const CONTROL_RADIUS: f32 = 2. * GRID;
+pub(crate) const CARD_RADIUS: f32 = 3. * GRID;
+pub(crate) const CAPTION: f32 = 12.;
+pub(crate) const BODY: f32 = 13.;
+pub(crate) const TITLE: f32 = 16.;
 // 等宽代码正文与行高成对，是字号阶梯的唯一例外（p4-slice-plan.md §3.4）。
-pub(in crate::app) const CODE: f32 = 12.5;
-pub(in crate::app) const CODE_LINE: f32 = 20.;
-pub(in crate::app) const CODE_GUTTER: f32 = 60.;
+pub(crate) const CODE: f32 = 12.5;
+pub(crate) const CODE_LINE: f32 = 20.;
+pub(crate) const CODE_GUTTER: f32 = 60.;
 // 编辑器上下内边距：值照抄旧 EDITOR_*，S1 只搬位置。
-pub(in crate::app) const CODE_TOP_PAD: f32 = 6.;
-pub(in crate::app) const CODE_BOTTOM_PAD: f32 = 12.;
+pub(crate) const CODE_TOP_PAD: f32 = 6.;
+pub(crate) const CODE_BOTTOM_PAD: f32 = 12.;
 // 行高 / 页内页头 / 状态栏，全部是 GRID(4) 的倍数。
 #[allow(dead_code)] // S0 只定义；调用点随 S2/S8 迁移
-pub(in crate::app) const ROW_COMPACT: f32 = 6. * GRID;
+pub(crate) const ROW_COMPACT: f32 = 6. * GRID;
 #[allow(dead_code)] // S0 只定义；调用点随 S2/S3 迁移
-pub(in crate::app) const ROW: f32 = 8. * GRID;
+pub(crate) const ROW: f32 = 8. * GRID;
 #[allow(dead_code)] // S0 只定义；调用点随 S3/S8 迁移
-pub(in crate::app) const BAR: f32 = 10. * GRID;
+pub(crate) const BAR: f32 = 10. * GRID;
 #[allow(dead_code)] // S0 只定义；调用点随 S3 迁移
-pub(in crate::app) const PAGE_PAD: f32 = 4. * GRID;
+pub(crate) const PAGE_PAD: f32 = 4. * GRID;
 #[allow(dead_code)] // S0 只定义；调用点随 S3 迁移
-pub(in crate::app) const SECTION_GAP: f32 = 3. * GRID;
+pub(crate) const SECTION_GAP: f32 = 3. * GRID;
 #[allow(dead_code)] // S0 只定义；调用点随 S8 迁移
-pub(in crate::app) const STATUS_BAR: f32 = 7. * GRID;
+pub(crate) const STATUS_BAR: f32 = 7. * GRID;
 
-pub(in crate::app) const BG: u32 = 0xF6F7F9;
-pub(in crate::app) const PANEL: u32 = 0xFFFFFF;
-pub(in crate::app) const SIDEBAR: u32 = 0xF9FAFB;
-pub(in crate::app) const TEXT: u32 = 0x181B21;
-pub(in crate::app) const MUTED: u32 = 0x606775;
-pub(in crate::app) const DISABLED: u32 = 0x939BA9;
-pub(in crate::app) const ACCENT: u32 = 0x245BD7;
-pub(in crate::app) const ACCENT_SOFT: u32 = 0xE8EEFF;
-pub(in crate::app) const DANGER: u32 = 0xB42331;
+pub(crate) const BG: u32 = 0xF6F8FC;
+pub(crate) const PANEL: u32 = 0xFFFFFF;
+pub(crate) const SIDEBAR: u32 = 0xEFF3F9;
+pub(crate) const TEXT: u32 = 0x18243B;
+// Neutral wire endpoints and the unassigned wire use the same steel gray.
+pub(crate) const MUTED: u32 = 0x606775;
+pub(crate) const DISABLED: u32 = 0x75839A;
+pub(crate) const ACCENT: u32 = 0x334EB5;
+pub(crate) const ACCENT_HOVER: u32 = 0x263F9B;
+pub(crate) const ACCENT_SOFT: u32 = 0xE1E9FF;
+pub(crate) const DANGER: u32 = 0xAB2638;
+pub(crate) const DANGER_SOFT: u32 = 0xFDECEF;
+pub(crate) const LINE: u32 = 0xD9DFEA;
 // 状态色与 DANGER 同族深色；只用于状态文字与左缘标记，不做大色块。
-pub(in crate::app) const WARN: u32 = 0xB45309;
-pub(in crate::app) const OK: u32 = 0x0F766E;
-pub(in crate::app) const BORDER_RGBA: u32 = 0x14213D1F;
-pub(in crate::app) const OVERLAY_RGBA: u32 = 0xFCFDFEFA;
+pub(crate) const WARN: u32 = 0xB45309;
+pub(crate) const OK: u32 = 0x0F766E;
+pub(crate) const BORDER_RGBA: u32 = 0x14213D1F;
+pub(crate) const OVERLAY_RGBA: u32 = 0xFCFDFEFA;
 // 八位 RRGGBBAA：warn 8% / 墨色 6% hover / 编辑器当前行 / diff 增删底。
 #[allow(dead_code)] // S0 只定义；调用点随 S1 迁移
-pub(in crate::app) const WARN_SOFT: u32 = 0xB4530914;
+pub(crate) const WARN_SOFT: u32 = 0xB4530914;
 // 未保存徽标 hover（WARN 12%）。
-pub(in crate::app) const WARN_HOVER: u32 = 0xB453091F;
+pub(crate) const WARN_HOVER: u32 = 0xB453091F;
 #[allow(dead_code)] // S0 只定义；调用点随 S1/S2 迁移
-pub(in crate::app) const HOVER_RGBA: u32 = 0x14213D0F;
-pub(in crate::app) const CURRENT_LINE: u32 = 0xF7FAFF;
+pub(crate) const HOVER_RGBA: u32 = 0x14213D0F;
+pub(crate) const CURRENT_LINE: u32 = 0xF7FAFF;
 #[allow(dead_code)] // S0 只定义；调用点随 S4 迁移
-pub(in crate::app) const DIFF_ADD_RGBA: u32 = 0x0F766E14;
+pub(crate) const DIFF_ADD_RGBA: u32 = 0x0F766E14;
 #[allow(dead_code)] // S0 只定义；调用点随 S4 迁移
-pub(in crate::app) const DIFF_DEL_RGBA: u32 = 0xB4233114;
+pub(crate) const DIFF_DEL_RGBA: u32 = 0xB4233114;
 
 fn sheet(background: gpui::Rgba, shadows: Vec<BoxShadow>) -> Div {
     div()

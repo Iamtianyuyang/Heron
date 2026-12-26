@@ -314,7 +314,11 @@ impl HeronApp {
                     }
                     Change::Code(id) => {
                         app.select_code_block(Some(id.clone()));
-                        "已建立代码块 · 拖动圆点连接论文块"
+                        if app.page_frames().next().is_some() {
+                            "已建立代码块 · 将行号旁的圆点拖到论文框的圆点上"
+                        } else {
+                            "已建立代码块 · 在左侧框选原文，点击「保留为块」"
+                        }
                     }
                     Change::Rewire(id) => {
                         app.select_link(id, cx);

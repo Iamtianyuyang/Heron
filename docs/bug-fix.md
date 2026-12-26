@@ -26,7 +26,6 @@ The reporter uses the [bug report template](../.github/ISSUE_TEMPLATE/bug_report
 - Fix the root cause, not only the reported call site. Search for the same pattern in sibling commands, plugins, agents, and failure paths.
 - Keep the change to the reported goal. Put unrelated refactors, formatting, and cleanup in separate changes.
 - Update the affected subsystem reference when a responsibility, interface, state transition, runtime path, compatibility rule, or failure behavior changes.
-- Update the [plugin protocol](plugin-spec.md) when the manifest or Runner contract changes.
 - Do not weaken assertions, skip tests, or add fallbacks that hide the failure.
 
 ## 5. Verify
@@ -55,7 +54,7 @@ cd examples/ddpm-2d
 python -m unittest discover -s code/tests
 ```
 
-For a run, plugin, agent, or network bug, also use the real entry point and inspect the produced artifact, log, or run record. Unit tests alone do not establish visible behavior. Report exactly what ran, against which revision or working tree, and what could not run.
+For a desktop or network bug, also use the real entry point and inspect the produced artifact or log. Unit tests alone do not establish visible behavior. Report exactly what ran, against which revision or working tree, and what could not run.
 
 ## 6. Commit and describe
 

@@ -30,12 +30,12 @@ impl HeronApp {
                 .tooltip(move |_, cx| cx.new(|_| sidebar::NavigationTip(tip.clone())).into())
                 .flex()
                 .items_center()
-                .gap_2()
-                .px_2()
+                .gap(px(2. * tokens::GRID))
+                .px(px(2. * tokens::GRID))
                 .min_w(px(48.))
                 .max_w(px(240.))
                 .h(px(24.))
-                .rounded_md()
+                .rounded(px(tokens::CONTROL_RADIUS))
                 .text_size(px(tokens::CAPTION))
                 .text_color(rgb(tokens::WARN))
                 .bg(rgba(tokens::WARN_SOFT))
@@ -47,12 +47,13 @@ impl HeronApp {
                         .flex()
                         .items_center()
                         .overflow_hidden()
-                        .gap_1()
+                        .gap(px(tokens::GRID))
                         .child(
                             div()
                                 .debug_selector(|| "close-draft-label".into())
                                 .flex_none()
-                                .child("未保存 ·"),
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .child("未保存"),
                         )
                         .child(
                             div()
@@ -60,6 +61,7 @@ impl HeronApp {
                                 .min_w(px(0.))
                                 .truncate()
                                 .text_ellipsis_start()
+                                .text_color(rgb(tokens::TEXT))
                                 .child(request.path.clone()),
                         ),
                 )
@@ -67,6 +69,7 @@ impl HeronApp {
                     div()
                         .debug_selector(|| "close-draft-view".into())
                         .flex_none()
+                        .text_color(rgb(tokens::ACCENT))
                         .child("查看"),
                 )
                 .on_mouse_down(gpui::MouseButton::Left, |_, window, _| {
@@ -94,22 +97,29 @@ impl HeronApp {
                 .flex()
                 .items_center()
                 .justify_center()
-                .rounded_md()
-                .px_2()
+                .rounded(px(tokens::CONTROL_RADIUS))
+                .px(px(2. * tokens::GRID))
+                .gap(px(tokens::GRID))
                 .h(px(24.))
                 .text_size(px(tokens::CAPTION))
                 .font_features(self.numerals.features())
-                .text_color(rgb(tokens::ACCENT))
-                .bg(rgb(tokens::ACCENT_SOFT))
+                .text_color(rgb(tokens::TEXT))
+                .bg(rgb(tokens::BG))
                 .cursor_pointer()
-                .hover(|style| style.bg(rgba(tokens::HOVER_RGBA)))
+                .hover(|style| style.bg(rgb(tokens::ACCENT_SOFT)))
                 .on_mouse_down(gpui::MouseButton::Left, |_, window, _| {
                     window.prevent_default()
                 })
                 .on_click(cx.listener(move |app, _, window, cx| {
                     app.activate_parked_draft(&path, window, cx);
                 }))
-                .child(format!("草稿 {}", drafts.len()))
+                .child("草稿")
+                .child(
+                    div()
+                        .text_color(rgb(tokens::ACCENT))
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .child(drafts.len().to_string()),
+                )
                 .into_any_element(),
         )
     }

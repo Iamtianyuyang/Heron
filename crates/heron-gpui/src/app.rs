@@ -28,17 +28,18 @@ mod canvas_input;
 mod canvas_ui;
 mod chrome;
 mod code_outline;
-mod design;
+pub(crate) mod design;
 mod editor;
-mod experiments;
 mod explorer;
 mod inspector_edit;
 mod mcp;
 mod mcp_selection;
+mod navigation;
 mod pdf;
 mod reading_pair;
 mod reading_progress;
 mod settings_page;
+mod shell;
 mod sidebar;
 mod snapshots;
 mod widgets;
@@ -49,7 +50,6 @@ use algorithms::AlgorithmUiState;
 use canvas::{CanvasSavedPosition, CanvasState};
 use code_outline::{OutlineUiState, SidebarMode};
 use design::tokens;
-use experiments::ExperimentUiState;
 use inspector_edit::{inspector_danger_button, inspector_secondary_button, InspectorEdit};
 use mcp::McpUiState;
 use snapshots::SnapshotUiState;
@@ -60,7 +60,7 @@ use writing::{SavedDocumentEditor, WritingUiState};
 const BG: u32 = tokens::BG;
 const PANEL: u32 = tokens::PANEL;
 const SIDEBAR: u32 = tokens::SIDEBAR;
-const BORDER: u32 = 0xDDE2E8;
+const BORDER: u32 = tokens::LINE;
 const TEXT: u32 = tokens::TEXT;
 const MUTED: u32 = tokens::MUTED;
 const FAINT: u32 = tokens::DISABLED;
@@ -271,7 +271,6 @@ enum InputTarget {
     Snapshot,
     Inspector,
     CanvasNote,
-    Experiment,
     Writing,
     Mcp,
 }
@@ -281,10 +280,11 @@ pub(super) enum CenterView {
     Document,
     Algorithms,
     Snapshots,
-    Experiments,
     Writing,
     Settings,
 }
+
+use shell::ShellMenu;
 
 #[derive(Clone, Debug)]
 enum SearchResult {
@@ -409,6 +409,8 @@ pub struct HeronApp {
     pending_draft_pdf: Option<gpui::Task<()>>,
     source_recovery: reading_pair::SourceRecovery,
     desk: reading_pair::Desk,
+    /// 外壳顶栏「文件/项目 ▾」的下拉状态；None = 收着。
+    shell_menu: Option<ShellMenu>,
     numerals: design::tokens::Numerals,
     selected_region: Option<String>,
     selected_link: Option<String>,
@@ -472,9 +474,6 @@ pub struct HeronApp {
     snapshot_generation: u64,
     snapshot_focus: FocusHandle,
     snapshot_ui: SnapshotUiState,
-    experiment_generation: u64,
-    experiment_focus: FocusHandle,
-    experiment_ui: ExperimentUiState,
     mcp_generation: u64,
     mcp_focus: FocusHandle,
     mcp_ui: McpUiState,
@@ -486,16 +485,6 @@ pub struct HeronApp {
     /// 当前窗口实际使用的标题栏样式（main.rs 建窗时告诉 app），用来判断「重启后生效」。
     window_title_bar_style: heron_app::settings::TitleBarStyle,
     code_memory: Arc<CodeMemory>,
-    window_close_confirming: bool,
-    window_close_waiting: bool,
-    window_close_error: Option<String>,
-    window_close_attempt: u64,
-    window_close_dialog_focus: FocusHandle,
-    window_close_confirm_focus: FocusHandle,
-    window_close_cancel_focus: FocusHandle,
-    window_close_retry_focus: FocusHandle,
-    window_close_dismiss_focus: FocusHandle,
-    window_close_previous_focus: Option<FocusHandle>,
     writing_generation: u64,
     writing_focus: FocusHandle,
     writing_ui: WritingUiState,
@@ -603,6 +592,7 @@ impl HeronApp {
             pending_draft_pdf: None,
             source_recovery: reading_pair::SourceRecovery::default(),
             desk: reading_pair::Desk::default(),
+            shell_menu: None,
             numerals: design::tokens::Numerals::new(gpui::FontFeatures::default()),
             selected_region: None,
             selected_link: None,
@@ -668,9 +658,6 @@ impl HeronApp {
             snapshot_generation: 0,
             snapshot_focus: cx.focus_handle(),
             snapshot_ui: SnapshotUiState::default(),
-            experiment_generation: 0,
-            experiment_focus: cx.focus_handle(),
-            experiment_ui: ExperimentUiState::default(),
             mcp_generation: 0,
             mcp_focus: cx.focus_handle(),
             mcp_ui: McpUiState::default(),
@@ -680,16 +667,6 @@ impl HeronApp {
             settings_data_dir_error: None,
             window_title_bar_style: heron_app::settings::TitleBarStyle::System,
             code_memory,
-            window_close_confirming: false,
-            window_close_waiting: false,
-            window_close_error: None,
-            window_close_attempt: 0,
-            window_close_dialog_focus: cx.focus_handle(),
-            window_close_confirm_focus: cx.focus_handle(),
-            window_close_cancel_focus: cx.focus_handle(),
-            window_close_retry_focus: cx.focus_handle(),
-            window_close_dismiss_focus: cx.focus_handle(),
-            window_close_previous_focus: None,
             writing_generation: 0,
             writing_focus: cx.focus_handle(),
             writing_ui: WritingUiState::default(),
@@ -734,7 +711,7 @@ impl HeronApp {
         } else {
             app.status = Status {
                 tone: Tone::Info,
-                message: "启动时传入项目路径，或设置 HERON_PROJECT".to_string(),
+                message: "尚未打开项目".to_string(),
             };
         }
         app
@@ -835,10 +812,6 @@ impl HeronApp {
         {
             return;
         }
-        if self.guard_active_experiment("切换项目") {
-            cx.notify();
-            return;
-        }
         if self.guard_dirty_writing("切换项目") {
             cx.notify();
             return;
@@ -897,14 +870,7 @@ impl HeronApp {
         self.reading_generation = self.reading_generation.wrapping_add(1);
         self.reset_algorithms_for_project();
         self.reset_snapshots_for_project();
-        self.experiment_generation = self.experiment_generation.wrapping_add(1);
-        self.experiment_ui = ExperimentUiState::default();
         self.reset_mcp_for_project();
-        self.window_close_confirming = false;
-        self.window_close_waiting = false;
-        self.window_close_error = None;
-        self.window_close_attempt = self.window_close_attempt.wrapping_add(1);
-        self.window_close_previous_focus = None;
         self.reset_writing_for_project();
         self.center_view = CenterView::Document;
         self.search_open = false;
@@ -934,6 +900,7 @@ impl HeronApp {
         self.document = None;
         self.reading_pair = None;
         self.desk = reading_pair::Desk::default();
+        self.shell_menu = None;
         self.selected_region = None;
         self.selected_link = None;
         self.selected_frame_link = None;
@@ -956,7 +923,6 @@ impl HeronApp {
         self.sync_canvas_positions();
         self.refresh_tree(cx);
         self.auto_open_document(cx);
-        self.on_project_loaded_experiments(cx);
         self.on_project_loaded_writing(cx);
         self.restore_reading_selection(cx);
         self.open_initial_pair(cx);
@@ -987,7 +953,6 @@ impl HeronApp {
             return;
         }
         if self.guard_project_buffers(cx)
-            || self.guard_active_experiment("切换项目")
             || self.guard_dirty_writing("切换项目")
             || self.guard_dirty_inspector("打开其他项目")
             || self.guard_dirty_canvas_note("打开其他项目")
@@ -1163,7 +1128,6 @@ impl HeronApp {
                 .is_some_and(|document| normalize_path(&document.path) == normalize_path(path))
             {
                 self.center_view = CenterView::Document;
-                self.experiment_ui.clear_input_focus();
                 self.algorithm_ui.clear_input_focus();
                 cx.notify();
                 return;
@@ -1190,7 +1154,6 @@ impl HeronApp {
         self.prepare_desk_for_file(path);
         self.reading_pair = None;
         self.center_view = CenterView::Document;
-        self.experiment_ui.clear_input_focus();
         self.algorithm_ui.clear_input_focus();
         self.discard_inspector_edit();
         self.canvas.drag = None;
@@ -3143,12 +3106,6 @@ impl HeronApp {
                 && self.snapshot_focus.is_focused(window))
             .then_some(InputTarget::Snapshot);
         }
-        if self.window_close_confirming
-            || self.window_close_waiting
-            || self.window_close_error.is_some()
-        {
-            return None;
-        }
         if self.search_open {
             return Some(InputTarget::Search);
         }
@@ -3185,13 +3142,6 @@ impl HeronApp {
                 if self.snapshot_ui.active_field.is_some() && self.snapshot_focus.is_focused(window)
                 {
                     return Some(InputTarget::Snapshot);
-                }
-            }
-            CenterView::Experiments => {
-                if self.experiment_ui.active_field.is_some()
-                    && self.experiment_focus.is_focused(window)
-                {
-                    return Some(InputTarget::Experiment);
                 }
             }
             CenterView::Writing => {
@@ -3564,12 +3514,6 @@ impl HeronApp {
                 window.focus(&self.mcp_focus, cx);
                 window.notify_text_input_changed(&self.mcp_focus);
                 window.notify_text_selection_changed(&self.mcp_focus);
-            } else if self.center_view == CenterView::Experiments
-                && self.experiment_ui.active_field.is_some()
-            {
-                window.focus(&self.experiment_focus, cx);
-                window.notify_text_input_changed(&self.experiment_focus);
-                window.notify_text_selection_changed(&self.experiment_focus);
             } else if self.center_view == CenterView::Algorithms && self.algorithm_ui.search_active
             {
                 window.focus(&self.algorithm_focus, cx);
@@ -3849,7 +3793,6 @@ impl HeronApp {
                 self.open_document(path, cx);
             } else {
                 self.center_view = CenterView::Document;
-                self.experiment_ui.clear_input_focus();
                 self.algorithm_ui.clear_input_focus();
             }
             return true;
@@ -3939,22 +3882,6 @@ impl HeronApp {
         cx.notify();
     }
 
-    fn open_quick_open_action(&mut self, cx: &mut Context<Self>) {
-        if self.guard_component_composition(cx) {
-            return;
-        }
-        self.open_search(SearchMode::QuickOpen);
-        cx.notify();
-    }
-
-    fn open_content_search_action(&mut self, cx: &mut Context<Self>) {
-        if self.guard_component_composition(cx) {
-            return;
-        }
-        self.open_search(SearchMode::Content);
-        cx.notify();
-    }
-
     fn open_symbols_search_action(&mut self, cx: &mut Context<Self>) -> bool {
         if self.guard_component_composition(cx) {
             return false;
@@ -3994,7 +3921,7 @@ impl HeronApp {
             || self.search_open
             || self.project_prompt_open
             || self.pair_menu_open()
-            || self.window_close_confirming
+            || self.shell_menu_open()
             || self.research_copy_open()
         {
             return;
@@ -4037,17 +3964,6 @@ impl HeronApp {
         }
         let key = event.keystroke.key.to_ascii_lowercase();
         let modifiers = event.keystroke.modifiers;
-        if self.window_close_confirming
-            || self.window_close_waiting
-            || self.window_close_error.is_some()
-        {
-            if matches!(key.as_str(), "tab" | "escape" | "enter" | "space") {
-                self.on_window_close_key_down(event, window, cx);
-            } else if modifiers.control || modifiers.platform || modifiers.alt {
-                cx.stop_propagation();
-            }
-            return;
-        }
         let note_focused = self.editing_paper_note() && self.canvas_focus.is_focused(window);
         if note_focused
             && self.canvas.note_marked_range.is_some()
@@ -4853,10 +4769,6 @@ impl HeronApp {
         if self.guard_paper_queue(cx) || self.guard_preference_write(cx) {
             return;
         }
-        if self.guard_active_experiment("重新载入") {
-            cx.notify();
-            return;
-        }
         if self.guard_dirty_writing("重新载入") {
             cx.notify();
             return;
@@ -4875,10 +4787,6 @@ impl HeronApp {
             Some(Ok(())) => {
                 self.sync_canvas_positions();
                 self.sync_session_warnings();
-                self.experiment_generation = self.experiment_generation.wrapping_add(1);
-                self.experiment_ui = ExperimentUiState::default();
-                self.refresh_experiment_config(cx);
-                self.refresh_experiment_runs(cx);
                 self.status = Status {
                     tone: Tone::Info,
                     message: "已从 SQLite 重新载入".to_string(),
@@ -4976,166 +4884,6 @@ impl HeronApp {
             None => {}
         }
         cx.notify();
-    }
-
-    fn render_top_bar(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
-        if self.uses_desk_bar() {
-            if let Some(pair) = &self.reading_pair {
-                return self.render_pair_bar(pair, window.viewport_size().width, cx);
-            }
-            return self.render_desk_bar(window.viewport_size().width, cx);
-        }
-        let project_name = self
-            .session
-            .as_ref()
-            .and_then(|session| session.root().file_name())
-            .map(|name| name.to_string_lossy().to_string())
-            .unwrap_or_else(|| "Heron".to_string());
-        div()
-            .flex()
-            .flex_row()
-            .items_center()
-            .justify_between()
-            .h(px(46.))
-            .w_full()
-            .flex_none()
-            .px_4()
-            .bg(rgb(PANEL))
-            .border_b_1()
-            .border_color(rgba(design::tokens::BORDER_RGBA))
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap_2()
-                    .min_w(px(0.))
-                    .overflow_hidden()
-                    .child(
-                        div()
-                            .text_size(px(design::tokens::TITLE))
-                            .font_weight(gpui::FontWeight::BOLD)
-                            .text_color(rgb(TEXT))
-                            .child(self.research_project_title()),
-                    )
-                    .child(
-                        div()
-                            .min_w(px(0.))
-                            .truncate()
-                            .text_size(px(design::tokens::CAPTION))
-                            .text_color(rgb(MUTED))
-                            .child(project_name),
-                    ),
-            )
-            .when(self.custom_title_bar(), |bar| {
-                bar.child(chrome::drag_region("window-drag"))
-            })
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap_1()
-                    .flex_none()
-                    .when(self.center_view == CenterView::Document, |bar| {
-                        bar.children(self.render_draft_switch(cx))
-                    })
-                    .child(toolbar_button(
-                        "项目",
-                        "btn-open-project",
-                        Self::open_project_action,
-                        cx,
-                    ))
-                    .child(view_tab_button(
-                        "文档",
-                        "btn-view-document",
-                        CenterView::Document,
-                        self.center_view,
-                        cx,
-                    ))
-                    .child(view_tab_button(
-                        "算法",
-                        "btn-view-algorithms",
-                        CenterView::Algorithms,
-                        self.center_view,
-                        cx,
-                    ))
-                    .child(view_tab_button(
-                        "快照",
-                        "btn-view-snapshots",
-                        CenterView::Snapshots,
-                        self.center_view,
-                        cx,
-                    ))
-                    .child(view_tab_button(
-                        "写作",
-                        "btn-view-writing",
-                        CenterView::Writing,
-                        self.center_view,
-                        cx,
-                    ))
-                    .child(view_tab_button(
-                        "实验",
-                        "btn-view-experiments",
-                        CenterView::Experiments,
-                        self.center_view,
-                        cx,
-                    ))
-                    .child(toolbar_button("MCP", "btn-mcp", Self::toggle_mcp_dock, cx))
-                    .child(view_tab_button(
-                        "设置",
-                        "btn-view-settings",
-                        CenterView::Settings,
-                        self.center_view,
-                        cx,
-                    ))
-                    .child(toolbar_button(
-                        "打开",
-                        "btn-quick-open",
-                        Self::open_quick_open_action,
-                        cx,
-                    ))
-                    .child(toolbar_button(
-                        "搜索",
-                        "btn-search",
-                        Self::open_content_search_action,
-                        cx,
-                    ))
-                    .child(window_toolbar_button(
-                        "撤销",
-                        "btn-undo",
-                        Self::undo_toolbar,
-                        cx,
-                    ))
-                    .child(window_toolbar_button(
-                        "重做",
-                        "btn-redo",
-                        Self::redo_toolbar,
-                        cx,
-                    ))
-                    .child(toolbar_button(
-                        "导入 YAML",
-                        "btn-import",
-                        Self::import_action,
-                        cx,
-                    ))
-                    .child(toolbar_button(
-                        "导出 YAML",
-                        "btn-export",
-                        Self::export_action,
-                        cx,
-                    ))
-                    .child(toolbar_button(
-                        "刷新",
-                        "btn-reload",
-                        Self::reload_action,
-                        cx,
-                    )),
-            )
-            .when(self.custom_title_bar(), |bar| {
-                bar.child(chrome::window_controls())
-            })
-            .into_any_element()
     }
 
     fn region_context_focus(&mut self, id: &str, cx: &mut Context<Self>) -> FocusHandle {
@@ -5421,14 +5169,14 @@ impl HeronApp {
             .flex_none()
             .flex()
             .flex_col()
-            .bg(rgb(SIDEBAR))
+            .bg(rgb(tokens::SIDEBAR))
             .child(
                 div()
                     .flex()
                     .flex_row()
                     .items_center()
                     .gap(px(design::tokens::GRID))
-                    .h(px(design::tokens::ROW))
+                    .h(px(tokens::BAR))
                     .px(px(design::tokens::GRID))
                     .flex_none()
                     .border_b_1()
@@ -5512,7 +5260,7 @@ impl HeronApp {
                         .text_size(px(design::tokens::CAPTION))
                         .font_weight(gpui::FontWeight::SEMIBOLD)
                         .text_color(rgb(design::tokens::MUTED))
-                        .child("区域")
+                        .child("论文区域")
                         .child(
                             div()
                                 .flex()
@@ -5603,13 +5351,19 @@ impl HeronApp {
                 .items_center()
                 .justify_center()
                 .bg(rgb(PANEL))
-                .text_size(px(13.))
-                .text_color(rgb(MUTED))
-                .child(if self.session.is_some() {
-                    "从左侧选择一个文件开始阅读"
-                } else {
-                    "打开一个 Heron 项目以开始阅读"
-                })
+                .flex_col()
+                .gap(px(tokens::GRID))
+                .child(design::controls::empty_state(
+                    "document-empty",
+                    "选择论文或代码",
+                    Some("从左侧文件树打开文件，或按 Ctrl+P 查找。"),
+                ))
+                .child(window_toolbar_button(
+                    "快速打开文件…",
+                    "empty-quick-open",
+                    |app, window, cx| app.search_from_bar(SearchMode::QuickOpen, window, cx),
+                    cx,
+                ))
                 .into_any_element();
         };
         let paired = self.reading_pair.is_some();
@@ -5621,7 +5375,7 @@ impl HeronApp {
             let editor = self.editor.as_ref().unwrap();
             let cursor = cursor_position_for(editor, self.editor_anchor);
             format!(
-                "第 {} 行，第 {} 列{} · {} · {}{}",
+                "行 {}，列 {}{} · {}{}{}",
                 cursor.line + 1,
                 cursor.column + 1,
                 self.component_selection_chars()
@@ -5629,11 +5383,11 @@ impl HeronApp {
                     .unwrap_or_default(),
                 editor.encoding().name(),
                 if editor.dirty() {
-                    "未保存"
+                    ""
                 } else if self.editor_error.is_some() {
-                    "待核对"
+                    " · 待核对"
                 } else {
-                    "已保存"
+                    " · 已保存"
                 },
                 if editor.is_group_active() {
                     " · 输入中"
@@ -5669,7 +5423,7 @@ impl HeronApp {
                 .items_center()
                 .justify_center()
                 .p_6()
-                .text_size(px(12.))
+                .text_size(px(tokens::CAPTION))
                 .text_color(rgb(ERROR))
                 .child(error.clone())
                 .into_any_element()
@@ -5749,8 +5503,9 @@ impl HeronApp {
             .children(show_header.then(|| {
                 div()
                     .flex_none()
-                    .h(px(36.))
-                    .px_4()
+                    .debug_selector(|| "document-header".into())
+                    .h(px(tokens::BAR))
+                    .px(px(tokens::PAGE_PAD))
                     .flex()
                     .flex_row()
                     .items_center()
@@ -5762,11 +5517,29 @@ impl HeronApp {
                         div()
                             .flex_1()
                             .min_w(px(0.))
+                            .id("document-path")
                             .truncate()
-                            .text_size(px(12.))
-                            .font_weight(gpui::FontWeight::BOLD)
+                            .text_ellipsis_start()
+                            .tooltip({
+                                let path = document.path.clone();
+                                move |_, cx| cx.new(|_| sidebar::NavigationTip(path.clone())).into()
+                            })
+                            .text_size(px(tokens::BODY))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
                             .text_color(rgb(TEXT))
                             .child(document.path.clone()),
+                    )
+                    .when(
+                        editing && self.editor.as_ref().is_some_and(EditorDocument::dirty),
+                        |bar| {
+                            bar.child(
+                                div()
+                                    .flex_none()
+                                    .text_color(rgb(tokens::WARN))
+                                    .text_size(px(tokens::CAPTION))
+                                    .child("未保存"),
+                            )
+                        },
                     )
                     .children(self.render_close_draft(cx))
                     .child(if !document.is_pdf && document.error.is_none() {
@@ -5877,9 +5650,9 @@ impl HeronApp {
                 .flex()
                 .items_center()
                 .justify_center()
-                .text_size(px(tokens::CAPTION))
+                .text_size(px(tokens::BODY))
                 .text_color(rgb(tokens::DANGER))
-                .child("编辑器尚未初始化")
+                .child("暂时无法编辑，请重新打开文件。")
                 .into_any_element();
         };
         let line_count = editor.len_lines().max(1);
@@ -5893,7 +5666,13 @@ impl HeronApp {
             .bg(rgb(PANEL));
         if self.editor_error.is_some() || self.confirming_file_reload() {
             let (selector, message, background, border, color) = match &self.editor_error {
-                Some(error) => ("editor-error", error.clone(), 0xFFF7F7, 0xF0D0D0, ERROR),
+                Some(error) => (
+                    "editor-error",
+                    error.clone(),
+                    tokens::DANGER_SOFT,
+                    tokens::DANGER,
+                    tokens::DANGER,
+                ),
                 None => (
                     "editor-revert",
                     "放弃当前文件的修改，重新载入磁盘内容？".to_string(),
@@ -6064,7 +5843,7 @@ impl HeronApp {
             .w_full()
             .flex()
             .flex_col()
-            .bg(rgb(0xF8FAFC))
+            .bg(rgb(tokens::BG))
             .children(
                 pdf.error
                     .as_deref()
@@ -6199,7 +5978,7 @@ impl HeronApp {
         children.push(
             div()
                 .flex_none()
-                .h(px(36.))
+                .h(px(tokens::BAR))
                 .px_4()
                 .flex()
                 .flex_row()
@@ -6212,7 +5991,7 @@ impl HeronApp {
                         .text_size(px(design::tokens::BODY))
                         .font_weight(gpui::FontWeight::SEMIBOLD)
                         .text_color(rgb(TEXT))
-                        .child("对照"),
+                        .child("原文对照"),
                 )
                 .when(
                     !self.standalone_pdf() && self.can_pair_source() && self.excerpt.is_some(),
@@ -6284,7 +6063,7 @@ impl HeronApp {
                                         .flex_none()
                                         .px(px(design::tokens::GRID))
                                         .rounded(px(design::tokens::CONTROL_RADIUS))
-                                        .bg(rgb(0xF1F5F9))
+                                        .bg(rgb(tokens::SIDEBAR))
                                         .text_size(px(design::tokens::CAPTION))
                                         .line_height(px(20.))
                                         .text_color(rgb(MUTED))
@@ -6301,11 +6080,11 @@ impl HeronApp {
                             div()
                                 .p_2()
                                 .rounded(px(design::tokens::CONTROL_RADIUS))
-                                .bg(rgb(0xF8FAFC))
+                                .bg(rgb(tokens::BG))
                                 .border_1()
                                 .border_color(rgba(design::tokens::BORDER_RGBA))
-                                .text_size(px(11.5))
-                                .text_color(rgb(0x374151))
+                                .text_size(px(tokens::CAPTION))
+                                .text_color(rgb(tokens::TEXT))
                                 .child(format!(
                                     "{} … {}",
                                     truncate_text(&region.theory.start.text, 96),
@@ -6320,7 +6099,7 @@ impl HeronApp {
                                 .into_any_element()
                         } else {
                             div()
-                                .text_size(px(11.5))
+                                .text_size(px(tokens::CAPTION))
                                 .text_color(rgb(MUTED))
                                 .child(region.summary.clone())
                                 .into_any_element()
@@ -6391,9 +6170,13 @@ impl HeronApp {
                 div()
                     .flex_none()
                     .p_3()
-                    .text_size(px(12.))
+                    .text_size(px(tokens::CAPTION))
                     .text_color(rgb(MUTED))
-                    .child("从左侧选择一个区域查看理论片段、源码对照与批注。")
+                    .child(if inspector_links.region_count == 0 {
+                        "框选论文中的一处，保留为块后即可关联代码。"
+                    } else {
+                        "选择左侧的区域，查看原文和批注。"
+                    })
                     .into_any_element(),
             );
         }
@@ -6413,7 +6196,7 @@ impl HeronApp {
                 .text_size(px(design::tokens::CAPTION))
                 .font_weight(gpui::FontWeight::SEMIBOLD)
                 .text_color(rgb(design::tokens::MUTED))
-                .child("关联与源码")
+                .child("关联代码")
                 .child(
                     div()
                         .font_features(self.numerals.features())
@@ -6436,16 +6219,16 @@ impl HeronApp {
                     .flex()
                     .flex_col()
                     .gap_1()
-                    .p_2()
-                    .mx_2()
-                    .my_1()
-                    .rounded(px(design::tokens::CARD_RADIUS))
-                    .border_1()
-                    .border_color(rgba(design::tokens::BORDER_RGBA))
-                    .when(selected, |card| card.border_color(rgb(0xB9CDF7)))
+                    .flex_none()
+                    .px(px(tokens::SECTION_GAP))
+                    .py(px(2. * tokens::GRID))
+                    .border_b_1()
+                    .border_color(rgba(tokens::BORDER_RGBA))
+                    .role(gpui::Role::Button)
+                    .aria_selected(selected)
                     .bg(rgb(if selected { ACCENT_SOFT } else { PANEL }))
                     .cursor_pointer()
-                    .hover(|style| style.bg(rgb(0xF4F7FC)))
+                    .when(!selected, |item| item.hover(|s| s.bg(rgb(tokens::BG))))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.select_link(&link_id, cx);
                         cx.notify();
@@ -6508,7 +6291,7 @@ impl HeronApp {
                                             .text_size(px(design::tokens::CAPTION))
                                             .text_color(rgb(ERROR))
                                             .cursor_pointer()
-                                            .hover(|style| style.bg(rgb(0xFEE2E2)))
+                                            .hover(|style| style.bg(rgb(tokens::DANGER_SOFT)))
                                             .on_click(cx.listener(move |this, _, _, cx| {
                                                 cx.stop_propagation();
                                                 this.disconnect_link_action(
@@ -6524,7 +6307,7 @@ impl HeronApp {
                         self.render_link_edit(link, cx)
                     } else {
                         div()
-                            .text_size(px(11.))
+                            .text_size(px(tokens::CAPTION))
                             .text_color(rgb(MUTED))
                             .child(if link.note.is_empty() {
                                 truncate_text(&link.theory.quote.text, 110)
@@ -6563,7 +6346,7 @@ impl HeronApp {
                 .text_size(px(design::tokens::CAPTION))
                 .font_weight(gpui::FontWeight::SEMIBOLD)
                 .text_color(rgb(design::tokens::MUTED))
-                .child("源码片段")
+                .child("代码预览")
                 .into_any_element(),
         );
         if let Some(excerpt) = self
@@ -6625,7 +6408,7 @@ impl HeronApp {
                                 .overflow_hidden()
                                 .whitespace_nowrap()
                                 .font_family(code_font())
-                                .text_size(px(11.5))
+                                .text_size(px(tokens::CAPTION))
                                 .text_color(rgb(TEXT))
                                 .child(line.clone()),
                         )
@@ -6638,7 +6421,7 @@ impl HeronApp {
                     .flex_1()
                     .min_h(px(80.))
                     .overflow_y_scroll()
-                    .bg(rgb(0xF8FAFC))
+                    .bg(rgb(tokens::BG))
                     .children(excerpt_children)
                     .into_any_element(),
             );
@@ -6656,7 +6439,9 @@ impl HeronApp {
         }
 
         div()
+            .id("document-inspector")
             .debug_selector(|| "document-inspector".into())
+            .overflow_y_scroll()
             .w(self.document_inspector_width())
             .h_full()
             .flex_none()
@@ -6690,6 +6475,10 @@ impl HeronApp {
                 div()
                     .id(selector)
                     .debug_selector(move || selector.to_string())
+                    .role(gpui::Role::Button)
+                    .aria_selected(selected)
+                    .aria_label(label)
+                    .hover(|s| s.bg(rgba(tokens::HOVER_RGBA)))
                     .px_2()
                     .py(px(design::tokens::GRID))
                     .rounded(px(design::tokens::CONTROL_RADIUS))
@@ -6742,6 +6531,9 @@ impl HeronApp {
             result_rows.push(
                 div()
                     .id(("search-result", index))
+                    .role(gpui::Role::Button)
+                    .aria_selected(selected)
+                    .min_h(px(tokens::ROW))
                     .debug_selector(move || format!("search-result-{index}"))
                     .flex()
                     .flex_row()
@@ -6752,19 +6544,19 @@ impl HeronApp {
                     .rounded(px(design::tokens::CONTROL_RADIUS))
                     .cursor_pointer()
                     .bg(rgb(if selected { ACCENT_SOFT } else { PANEL }))
-                    .hover(|style| style.bg(rgb(0xF1F5F9)))
+                    .hover(|style| style.bg(rgb(tokens::SIDEBAR)))
                     .on_click(listener)
                     .child(
                         div()
                             .w(px(tag_width))
                             .flex_none()
                             .text_size(px(design::tokens::CAPTION))
-                            .text_color(rgb(if selected { ACCENT } else { FAINT }))
+                            .text_color(rgb(if selected { ACCENT } else { MUTED }))
                             .child(tag),
                     )
                     .child(
                         div()
-                            .w(px(160.))
+                            .w(px(176.))
                             .flex_none()
                             .overflow_hidden()
                             .whitespace_nowrap()
@@ -6796,7 +6588,7 @@ impl HeronApp {
                             .overflow_hidden()
                             .whitespace_nowrap()
                             .truncate()
-                            .text_size(px(11.))
+                            .text_size(px(tokens::CAPTION))
                             .text_color(rgb(MUTED))
                             .child(detail),
                     )
@@ -6957,12 +6749,12 @@ impl HeronApp {
                 .on_key_down(cx.listener(Self::on_search_key_down))
                 .child(
                     design::tokens::overlay()
-                        .w(px(680.))
+                        .w(px(720.))
                         .max_w(relative(0.9))
                         .flex()
                         .flex_col()
-                        .gap_1()
-                        .p_2()
+                        .gap(px(2. * tokens::GRID))
+                        .p(px(tokens::SECTION_GAP))
                         .child(
                             div()
                                 .flex()
@@ -6981,6 +6773,9 @@ impl HeronApp {
                                 .child(
                                     div()
                                         .id("search-close")
+                                        .role(gpui::Role::Button)
+                                        .aria_label("关闭搜索")
+                                        .hover(|s| s.bg(rgb(tokens::BG)))
                                         .px_2()
                                         .py(px(design::tokens::GRID))
                                         .rounded(px(design::tokens::CONTROL_RADIUS))
@@ -7001,15 +6796,15 @@ impl HeronApp {
                                 .track_focus(&self.search_focus)
                                 .cursor(gpui::CursorStyle::IBeam)
                                 .on_mouse_down(gpui::MouseButton::Left, input_listener)
-                                .h(px(30.))
+                                .h(px(tokens::BAR))
                                 .px_2()
                                 .flex()
                                 .items_center()
                                 .rounded(px(design::tokens::CONTROL_RADIUS))
                                 .border_1()
                                 .border_color(rgb(ACCENT))
-                                .bg(rgb(0xFAFBFD))
-                                .text_size(px(12.5))
+                                .bg(rgb(tokens::PANEL))
+                                .text_size(px(tokens::BODY))
                                 .text_color(rgb(TEXT))
                                 .child(SearchInputElement { app: cx.entity() }),
                         )
@@ -7023,116 +6818,17 @@ impl HeronApp {
                                     .children(result_rows),
                             )
                         })
-                        .child(div().px_2().py_1().child(footer)),
+                        .child(
+                            div()
+                                .border_t_1()
+                                .border_color(rgba(tokens::BORDER_RGBA))
+                                .px_2()
+                                .pt_2()
+                                .child(footer),
+                        ),
                 )
                 .into_any_element(),
         )
-    }
-
-    fn render_status_bar(&self, cx: &mut Context<Self>) -> AnyElement {
-        let (revision, regions, links) = self
-            .session
-            .as_ref()
-            .map(|session| {
-                let file = &session.registry().file;
-                (
-                    session.state().registry_revision,
-                    file.regions.len(),
-                    file.links.len(),
-                )
-            })
-            .unwrap_or((0, 0, 0));
-        let warning_badge = status_warning_badge(self.warnings.len(), self.skipped_records);
-        div()
-            .flex_none()
-            .h(px(26.))
-            .w_full()
-            .px_3()
-            .flex()
-            .flex_row()
-            .items_center()
-            .justify_between()
-            .bg(rgb(SIDEBAR))
-            .border_t_1()
-            .border_color(rgba(design::tokens::BORDER_RGBA))
-            .gap(px(2. * design::tokens::GRID))
-            .child(
-                div()
-                    .debug_selector(|| "status-message".to_string())
-                    .min_w(px(0.))
-                    .truncate()
-                    .text_size(px(design::tokens::CAPTION))
-                    .font_features(self.numerals.features())
-                    .text_color(rgb(self.status.tone.color()))
-                    .child(self.status.message.clone()),
-            )
-            // 右侧摘要与本地草稿状态各占一个子元素：以前草稿状态一出现就把
-            // 整块摘要（含「警告 N」徽标）顶掉，同一份库有时看不到警告。
-            .child(
-                div()
-                    .debug_selector(|| "status-summary".to_string())
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .text_size(px(design::tokens::CAPTION))
-                    .font_features(self.numerals.features())
-                    .text_color(rgb(design::tokens::MUTED))
-                    .child(format!(
-                        "SQLite · rev {revision} · {regions} 区域 · {links} 关联"
-                    ))
-                    .when(!warning_badge.is_empty(), |row| {
-                        row.child(
-                            div()
-                                .debug_selector(|| "status-warning".to_string())
-                                .text_color(rgb(WARN))
-                                .child(warning_badge.clone()),
-                        )
-                    }),
-            )
-            .child(
-                self.source_recovery_status(cx)
-                    .unwrap_or_else(|| div().into_any_element()),
-            )
-            .into_any_element()
-    }
-
-    fn render_welcome(&self) -> AnyElement {
-        let detail = self.open_error.clone().unwrap_or_else(|| {
-            "点击上方“项目”选择目录，或启动时传入：heron-gpui <项目目录>。".to_string()
-        });
-        div()
-            .flex_1()
-            .w_full()
-            .flex()
-            .items_center()
-            .justify_center()
-            .bg(rgb(BG))
-            .child(
-                design::tokens::surface()
-                    .w(px(520.))
-                    .p_6()
-                    .flex()
-                    .flex_col()
-                    .gap_3()
-                    .child(
-                        div()
-                            .text_size(px(18.))
-                            .font_weight(gpui::FontWeight::BOLD)
-                            .text_color(rgb(TEXT))
-                            .child("Heron · Rust + GPUI + SQLite"),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(12.5))
-                            .text_color(rgb(if self.open_error.is_some() {
-                                ERROR
-                            } else {
-                                MUTED
-                            }))
-                            .child(detail),
-                    ),
-            )
-            .into_any_element()
     }
 }
 
@@ -7159,9 +6855,6 @@ impl EntityInputHandler for HeronApp {
             }
             Some(InputTarget::CanvasNote) => {
                 return self.canvas_note_text_for_range(range_utf16, actual_range);
-            }
-            Some(InputTarget::Experiment) => {
-                return self.experiment_text_for_range(range_utf16, actual_range);
             }
             Some(InputTarget::Writing) => {
                 return self.writing_text_for_range(range_utf16, actual_range);
@@ -7195,7 +6888,6 @@ impl EntityInputHandler for HeronApp {
             Some(InputTarget::Snapshot) => return self.snapshot_selection_for_input(),
             Some(InputTarget::Inspector) => return self.inspector_selection_for_input(),
             Some(InputTarget::CanvasNote) => return self.canvas_note_selection_for_input(),
-            Some(InputTarget::Experiment) => return self.experiment_selection_for_input(),
             Some(InputTarget::Writing) => return self.writing_selection_for_input(),
             Some(InputTarget::Mcp) => return self.mcp_selection_for_input(),
             Some(InputTarget::Outline) => return self.outline_selection_for_input(),
@@ -7222,7 +6914,6 @@ impl EntityInputHandler for HeronApp {
             Some(InputTarget::Snapshot) => return self.snapshot_marked_text_range(),
             Some(InputTarget::Inspector) => return self.inspector_marked_text_range(),
             Some(InputTarget::CanvasNote) => return self.canvas_note_marked_text_range(),
-            Some(InputTarget::Experiment) => return self.experiment_marked_text_range(),
             Some(InputTarget::Writing) => return self.writing_marked_text_range(),
             Some(InputTarget::Mcp) => return self.mcp_marked_text_range(),
             Some(InputTarget::Outline) => return self.outline_marked_text_range(),
@@ -7257,10 +6948,6 @@ impl EntityInputHandler for HeronApp {
         }
         if self.active_input_target(window) == Some(InputTarget::CanvasNote) {
             self.canvas_note_unmark_text(window, cx);
-            return;
-        }
-        if self.active_input_target(window) == Some(InputTarget::Experiment) {
-            self.experiment_unmark_text(window, cx);
             return;
         }
         if self.active_input_target(window) == Some(InputTarget::Writing) {
@@ -7306,10 +6993,6 @@ impl EntityInputHandler for HeronApp {
         }
         if self.active_input_target(window) == Some(InputTarget::CanvasNote) {
             self.canvas_note_replace_input_range(range_utf16, new_text, window, cx);
-            return;
-        }
-        if self.active_input_target(window) == Some(InputTarget::Experiment) {
-            self.experiment_replace_input_range(range_utf16, new_text, window, cx);
             return;
         }
         if self.active_input_target(window) == Some(InputTarget::Writing) {
@@ -7400,16 +7083,6 @@ impl EntityInputHandler for HeronApp {
             );
             return;
         }
-        if self.active_input_target(window) == Some(InputTarget::Experiment) {
-            self.experiment_replace_and_mark_input_range(
-                range_utf16,
-                new_text,
-                new_selected_range_utf16,
-                window,
-                cx,
-            );
-            return;
-        }
         if self.active_input_target(window) == Some(InputTarget::Writing) {
             self.writing_replace_and_mark_input_range(
                 range_utf16,
@@ -7491,9 +7164,6 @@ impl EntityInputHandler for HeronApp {
         if self.active_input_target(window) == Some(InputTarget::CanvasNote) {
             return self.canvas_note_bounds_for_range(range_utf16, bounds);
         }
-        if self.active_input_target(window) == Some(InputTarget::Experiment) {
-            return self.experiment_bounds_for_range(range_utf16, bounds);
-        }
         if self.active_input_target(window) == Some(InputTarget::Writing) {
             return self.writing_bounds_for_range(range_utf16, bounds);
         }
@@ -7536,9 +7206,6 @@ impl EntityInputHandler for HeronApp {
         if self.active_input_target(window) == Some(InputTarget::CanvasNote) {
             return self.canvas_note_character_index_for_point(point);
         }
-        if self.active_input_target(window) == Some(InputTarget::Experiment) {
-            return self.experiment_character_index_for_point(point);
-        }
         if self.active_input_target(window) == Some(InputTarget::Writing) {
             return self.writing_character_index_for_point(point);
         }
@@ -7574,9 +7241,6 @@ impl EntityInputHandler for HeronApp {
             }
             Some(InputTarget::CanvasNote) => {
                 return Some(self.canvas_note_text_length_utf16());
-            }
-            Some(InputTarget::Experiment) => {
-                return Some(self.experiment_text_length_utf16());
             }
             Some(InputTarget::Writing) => {
                 return Some(self.writing_text_length_utf16());
@@ -7620,10 +7284,6 @@ impl EntityInputHandler for HeronApp {
             self.canvas_note_set_selected_text_range(range_utf16, window, cx);
             return;
         }
-        if self.active_input_target(window) == Some(InputTarget::Experiment) {
-            self.experiment_set_selected_text_range(range_utf16, window, cx);
-            return;
-        }
         if self.active_input_target(window) == Some(InputTarget::Writing) {
             self.writing_set_selected_text_range(range_utf16, window, cx);
             return;
@@ -7652,7 +7312,6 @@ impl EntityInputHandler for HeronApp {
             Some(InputTarget::Snapshot) => self.snapshot_accepts_text_input(),
             Some(InputTarget::Inspector) => self.inspector_accepts_text_input(),
             Some(InputTarget::CanvasNote) => self.canvas_note_accepts_text_input(),
-            Some(InputTarget::Experiment) => self.experiment_accepts_text_input(),
             Some(InputTarget::Writing) => self.writing_accepts_text_input(),
             Some(InputTarget::Mcp) => self.mcp_accepts_text_input(),
             Some(InputTarget::Outline) => self.outline_accepts_text_input(),
@@ -8184,7 +7843,17 @@ impl Render for HeronApp {
         self.prepare_paper_index();
         let content: AnyElement = if self.center_view == CenterView::Settings {
             // 设置页不依赖项目：没有 session 也能进。
-            self.render_settings(cx)
+            div()
+                .flex()
+                .flex_1()
+                .min_h(px(0.))
+                .w_full()
+                .overflow_hidden()
+                .child(self.render_settings(cx))
+                .when(self.session.is_some() && self.mcp_ui.open, |row| {
+                    row.child(self.render_mcp_dock(cx))
+                })
+                .into_any_element()
         } else if self.session.is_some() {
             let mut main = div()
                 .relative()
@@ -8214,8 +7883,6 @@ impl Render for HeronApp {
                 main = main.child(self.render_algorithms(cx));
             } else if self.center_view == CenterView::Snapshots {
                 main = main.child(self.render_snapshots(cx));
-            } else if self.center_view == CenterView::Experiments {
-                main = main.child(self.render_experiments(cx));
             } else if self.center_view == CenterView::Writing {
                 main = main.child(self.render_writing(cx));
             } else {
@@ -8235,7 +7902,7 @@ impl Render for HeronApp {
             }
             main.into_any_element()
         } else {
-            self.render_welcome()
+            self.render_welcome(cx)
         };
         div()
             .id("heron-root")
@@ -8287,6 +7954,9 @@ impl Render for HeronApp {
             .when(self.pair_menu_open(), |root| {
                 root.capture_key_down(cx.listener(Self::on_pair_menu_key))
             })
+            .when(self.shell_menu_open(), |root| {
+                root.capture_key_down(cx.listener(Self::on_shell_menu_key))
+            })
             .when(self.choosing_stroke(), |root| {
                 root.capture_key_down(cx.listener(|app, event: &gpui::KeyDownEvent, _, cx| {
                     if event.keystroke.key == "escape" {
@@ -8311,10 +7981,10 @@ impl Render for HeronApp {
             ))
             .children(self.render_inline_actions(window, cx))
             .children(self.render_pair_menu(window.viewport_size().width, cx))
+            .children(self.render_shell_menu(cx))
             .children(self.render_sidebar_context_menu(window, cx))
             .children(self.render_search_overlay(cx))
             .children(self.render_research_copy_dialog(cx))
-            .children(self.render_window_close_overlay(cx))
     }
 }
 
@@ -8325,28 +7995,7 @@ impl Drop for HeronApp {
         let Some(mut session) = self.session.take() else {
             return;
         };
-        let experiments = session.experiment_context();
-        experiments.shutdown();
-        let deadline =
-            Instant::now() + heron_exec::CANCEL_CLEANUP_WORST_CASE + Duration::from_secs(2);
-        loop {
-            let experiments_error = experiments.ensure_can_close().err();
-            if experiments_error.is_none() {
-                break;
-            }
-            if !experiments.has_active_run() {
-                break;
-            }
-            if Instant::now() >= deadline {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(25));
-        }
-        if experiments.ensure_can_close().is_ok() {
-            let _ = session.close();
-        } else {
-            std::mem::forget(session);
-        }
+        let _ = session.close();
     }
 }
 
@@ -8365,16 +8014,28 @@ fn toolbar_button(
             .px_2()
             .py(px(4.))
             .rounded(px(design::tokens::CONTROL_RADIUS))
-            .border_1()
-            .border_color(rgba(design::tokens::BORDER_RGBA))
-            .bg(rgb(PANEL))
-            .hover(|style| style.bg(rgba(design::tokens::HOVER_RGBA)))
+            .flex_none()
+            .h(px(7. * tokens::GRID))
+            .min_w(px(10. * tokens::GRID))
+            .whitespace_nowrap()
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(rgb(tokens::BG))
+            .when(selector != "btn-save", |button| {
+                button.hover(|s| s.bg(rgba(tokens::HOVER_RGBA)))
+            })
             .on_mouse_down(gpui::MouseButton::Left, |_, window, _| {
                 window.prevent_default()
             })
             .cursor_pointer()
             .text_size(px(design::tokens::CAPTION))
-            .text_color(rgb(0x374151))
+            .text_color(rgb(tokens::TEXT))
+            .when(selector == "btn-save", |b| {
+                b.bg(rgb(tokens::ACCENT))
+                    .text_color(rgb(tokens::PANEL))
+                    .hover(|s| s.bg(rgb(tokens::ACCENT_HOVER)))
+            })
             .child(label),
         cx.listener(move |this, _: &gpui::ClickEvent, _, cx| action(this, cx)),
     )
@@ -8408,10 +8069,8 @@ fn sidebar_mode_button(
         .justify_center()
         .px(px(inset))
         .rounded(px(design::tokens::CONTROL_RADIUS))
-        .border_1()
-        .border_color(rgba(design::tokens::BORDER_RGBA))
-        .when(active, |button| button.border_color(rgb(ACCENT)))
-        .bg(rgb(if active { ACCENT_SOFT } else { PANEL }))
+        .aria_selected(active)
+        .when(active, |button| button.bg(rgb(tokens::PANEL)))
         .hover(|style| style.bg(rgba(design::tokens::HOVER_RGBA)))
         .cursor_pointer()
         .text_size(px(design::tokens::CAPTION))
@@ -8440,48 +8099,6 @@ fn sidebar_mode_button(
     .into_any_element()
 }
 
-fn view_tab_button(
-    label: &'static str,
-    selector: &'static str,
-    view: CenterView,
-    current: CenterView,
-    cx: &mut Context<HeronApp>,
-) -> AnyElement {
-    let active = view == current;
-    design::controls::press_button(
-        div()
-            .id(selector)
-            .debug_selector(move || selector.to_string())
-            .role(gpui::Role::Button)
-            .aria_label(label)
-            .aria_selected(active)
-            .px_2()
-            .py(px(4.))
-            .rounded(px(design::tokens::CONTROL_RADIUS))
-            .border_1()
-            .border_color(rgba(design::tokens::BORDER_RGBA))
-            .when(active, |button| button.border_color(rgb(ACCENT)))
-            .bg(rgb(if active { ACCENT_SOFT } else { PANEL }))
-            .hover(|style| style.bg(rgba(design::tokens::HOVER_RGBA)))
-            .on_mouse_down(gpui::MouseButton::Left, |_, window, _| {
-                window.prevent_default()
-            })
-            .cursor_pointer()
-            .text_size(px(design::tokens::CAPTION))
-            .font_weight(if active {
-                gpui::FontWeight::SEMIBOLD
-            } else {
-                gpui::FontWeight::NORMAL
-            })
-            .text_color(rgb(if active { ACCENT } else { 0x374151 }))
-            .child(label),
-        cx.listener(move |this, _: &gpui::ClickEvent, window, cx| {
-            this.switch_center_view(view, window, cx);
-        }),
-    )
-    .into_any_element()
-}
-
 fn window_toolbar_button(
     label: &'static str,
     selector: &'static str,
@@ -8497,16 +8114,28 @@ fn window_toolbar_button(
             .px_2()
             .py(px(design::tokens::GRID))
             .rounded(px(design::tokens::CONTROL_RADIUS))
-            .border_1()
-            .border_color(rgba(design::tokens::BORDER_RGBA))
-            .bg(rgb(PANEL))
-            .hover(|style| style.bg(rgba(design::tokens::HOVER_RGBA)))
+            .flex_none()
+            .h(px(7. * tokens::GRID))
+            .min_w(px(10. * tokens::GRID))
+            .whitespace_nowrap()
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(rgb(tokens::BG))
+            .when(selector != "btn-save", |button| {
+                button.hover(|s| s.bg(rgba(tokens::HOVER_RGBA)))
+            })
             .on_mouse_down(gpui::MouseButton::Left, |_, window, _| {
                 window.prevent_default()
             })
             .cursor_pointer()
             .text_size(px(design::tokens::CAPTION))
-            .text_color(rgb(0x374151))
+            .text_color(rgb(tokens::TEXT))
+            .when(selector == "btn-save", |b| {
+                b.bg(rgb(tokens::ACCENT))
+                    .text_color(rgb(tokens::PANEL))
+                    .hover(|s| s.bg(rgb(tokens::ACCENT_HOVER)))
+            })
             .child(label),
         cx.listener(move |this, _: &gpui::ClickEvent, window, cx| action(this, window, cx)),
     )
@@ -8696,7 +8325,7 @@ fn kind_label(kind: RegionKind) -> &'static str {
         RegionKind::Derivation => "推导",
         RegionKind::Objective => "目标",
         RegionKind::Algorithm => "算法",
-        RegionKind::Experiment => "实验",
+        RegionKind::Experiment => "历史标注",
         RegionKind::Caveat => "注意事项",
         RegionKind::Other => "其他",
     }

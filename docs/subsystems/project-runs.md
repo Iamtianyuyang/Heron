@@ -1,4 +1,6 @@
-# Project experiment runs
+# Project experiment runs (archived)
+
+> Execution was removed. These commands and checks describe the former desktop. Older projects and snapshots remain readable.
 
 ## Responsibilities
 

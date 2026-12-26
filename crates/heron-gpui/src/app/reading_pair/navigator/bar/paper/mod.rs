@@ -3,11 +3,16 @@ use super::*;
 #[cfg(test)]
 mod tests;
 
-const MIN_TITLE: f32 = 24. * tokens::GRID;
-const TOOL_BUDGET: f32 = 960. - MIN_TITLE;
-/// 自绘窗口条吃掉的顶栏宽度：拖动条 7 格 + 最小化/最大化/关闭 3×44
-/// （宽度以 `crate::app::chrome::drag_strip` / `window_controls` 为准）。
-const CHROME_BUDGET: f32 = 7. * tokens::GRID + 3. * 44.;
+const MIN_TITLE: f32 = 12. * tokens::GRID;
+const CHROME_BUDGET: f32 = 7. * tokens::GRID + crate::app::chrome::CONTROLS_WIDTH;
+// Include the global actions, gaps, sidebar control, page navigation and zoom.
+const TOOL_BUDGET: f32 = 148. * tokens::GRID;
+
+impl HeronApp {
+    pub(in crate::app::reading_pair::navigator) fn compact_pdf_tools(&self, width: Pixels) -> bool {
+        self.standalone_pdf() && width < px(if self.custom_title_bar() { 1200. } else { 960. })
+    }
+}
 
 impl HeronApp {
     pub(in crate::app::reading_pair::navigator) fn pdf_bar(
@@ -22,8 +27,20 @@ impl HeronApp {
         } else {
             px(0.)
         };
-        let budget = width - chrome;
-        let file_width = (budget - px(TOOL_BUDGET)).clamp(px(MIN_TITLE), px(tokens::SIDEBAR_WIDTH));
+        let compact = self.compact_pdf_tools(width);
+        let tools = if compact {
+            0.
+        } else {
+            2. * controls::TOOL_WIDTH + tokens::GRID
+        };
+        let drafts = if self.has_parked_source_drafts() {
+            64.
+        } else {
+            0.
+        };
+        let context = if self.has_pdf_context() { 92. } else { 0. };
+        let budget = width - chrome - px(TOOL_BUDGET + tools + drafts + context);
+        let file_width = budget.clamp(px(MIN_TITLE), px(tokens::SIDEBAR_WIDTH));
         let title = file::filename(&paper.path).to_owned();
         let tip = format!("{} · {} 字节 · 快速打开", paper.path, paper.bytes);
         let mut bar = self
@@ -33,14 +50,16 @@ impl HeronApp {
             bar = bar
                 .children(self.desk_pages(cx))
                 .children(self.zoom_group(cx));
-            if pdf.pages.contains_key(&pdf.current_page) {
+            if !compact && pdf.pages.contains_key(&pdf.current_page) {
                 bar = bar.child(self.paper_sticky_actions(cx));
             }
         }
         let linked = self.can_pair_source() && paper.pdf.is_some() && self.pdf_excerpt_available();
         let expanded = self.pdf_context_visible(width);
         bar.children(self.render_draft_switch(cx))
-            .children(self.render_checkpoint_resume(cx))
+            .when(width >= px(1200.), |row| {
+                row.children(self.render_checkpoint_resume(cx))
+            })
             .child(
                 div()
                     .flex_1()
@@ -54,7 +73,7 @@ impl HeronApp {
                         .aria_label("并排编辑源码"),
                 )
             })
-            .child(button("搜索", "btn-search", Self::pair_search, cx))
+            .child(self.project_actions(cx))
             .when(self.has_pdf_context(), |row| {
                 row.child(
                     button(

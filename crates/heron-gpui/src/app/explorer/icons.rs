@@ -18,8 +18,6 @@ const FILE: &[u8] = icon!(r#"<path d="M6 4.5h8l4 4v11H6zM14 4.5v4h4"/>"#);
 const TEST: &[u8] = icon!(
     r#"<path d="M9 4.5h6M10 4.5v5l-4.2 8.2c-.5 1 .2 2.3 1.4 2.3h9.6c1.2 0 1.9-1.3 1.4-2.3L14 9.5v-5M8 15h8"/>"#
 );
-const EXPERIMENT: &[u8] =
-    icon!(r#"<circle cx="12" cy="12" r="7.5"/><path d="M10.5 9.5l4 2.5-4 2.5z"/>"#);
 const DATA: &[u8] = icon!(
     r#"<ellipse cx="12" cy="6.5" rx="6.5" ry="2.5"/><path d="M5.5 6.5v11c0 1.4 2.9 2.5 6.5 2.5s6.5-1.1 6.5-2.5v-11M5.5 12c0 1.4 2.9 2.5 6.5 2.5s6.5-1.1 6.5-2.5"/>"#
 );
@@ -41,8 +39,6 @@ fn category(entry: &TreeEntry, expanded: bool) -> (&'static [u8], u32) {
         || name.contains(".spec.")
     {
         (TEST, 0x6D7F70)
-    } else if path.starts_with("experiments/") {
-        (EXPERIMENT, MUTED)
     } else if path.starts_with("theory/")
         || path.starts_with("papers/")
         || is_markdown_path(&name)

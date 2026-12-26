@@ -65,7 +65,7 @@ impl ReadingPair {
 }
 
 impl HeronApp {
-    pub(super) fn panel_gesture_active(&self) -> bool {
+    pub(in crate::app) fn panel_gesture_active(&self) -> bool {
         self.sticky_pressed()
             || self.paper_gesture_active()
             || self.pressing_split()

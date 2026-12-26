@@ -150,13 +150,15 @@ impl HeronApp {
                 .flex()
                 .items_center()
                 .gap(px(tokens::GRID))
-                .px(px(tokens::GRID))
+                .px(px(2. * tokens::GRID))
+                .text_size(px(tokens::BODY))
+                .text_color(rgb(tokens::TEXT))
                 .rounded(px(tokens::CONTROL_RADIUS))
                 .cursor_pointer()
                 .on_mouse_down(gpui::MouseButton::Left, |_, window, _| {
                     window.prevent_default()
                 })
-                .hover(|style| style.bg(rgb(SIDEBAR)));
+                .hover(|style| style.bg(rgba(tokens::HOVER_RGBA)));
             controls::press_button(
                 button,
                 cx.listener(move |app, _: &gpui::ClickEvent, window, cx| {
@@ -169,19 +171,26 @@ impl HeronApp {
         match current.map(|current| &current.route) {
             Some(Route::CopyEdit) => div()
                 .debug_selector(|| "desk-route-copy-edit".into())
-                .text_color(rgb(WARN))
+                .min_w(px(0.))
+                .truncate()
+                .text_size(px(tokens::CAPTION))
+                .text_color(rgb(tokens::WARN))
                 .child("副本已修改 · 原行仅供对照")
                 .into_any_element(),
             Some(Route::Review) => div()
                 .debug_selector(|| "desk-route-review".into())
-                .text_color(rgb(WARN))
+                .min_w(px(0.))
+                .truncate()
+                .text_size(px(tokens::CAPTION))
+                .text_color(rgb(tokens::WARN))
                 .child("源码位置待核对")
                 .into_any_element(),
             Some(Route::OffPage { page, .. }) => {
                 let label = format!("关联在第 {} 页 · 返回原文", page + 1);
                 action("desk-route-return", false, cx)
                     .aria_label(label.clone())
-                    .text_color(rgb(ACCENT))
+                    .bg(rgb(tokens::ACCENT_SOFT))
+                    .text_color(rgb(tokens::ACCENT))
                     .font_features(self.numerals.features())
                     .with_content(div().min_w(px(0.)).truncate().child(label))
                     .into_any_element()
@@ -203,7 +212,9 @@ impl HeronApp {
                 let title_tip = title.to_string();
                 div()
                     .w_full()
+                    .min_w(px(0.))
                     .flex()
+                    .gap(px(tokens::GRID))
                     .items_center()
                     .child(
                         action("desk-route-paper", false, cx)
@@ -212,17 +223,18 @@ impl HeronApp {
                             .tooltip(move |_, cx| {
                                 cx.new(|_| sidebar::NavigationTip(title_tip.clone())).into()
                             })
-                            .justify_end()
+                            .bg(rgb(tokens::SIDEBAR))
                             .with_content(
                                 div()
+                                    .min_w(px(0.))
                                     .flex()
                                     .items_center()
                                     .gap(px(tokens::GRID))
                                     .child(
                                         div()
                                             .flex_none()
-                                            .w(px(4.))
-                                            .h(px(14.))
+                                            .w(px(2. * tokens::GRID))
+                                            .h(px(2. * tokens::GRID))
                                             .rounded_full()
                                             .bg(rgb(*color)),
                                     )
@@ -238,8 +250,8 @@ impl HeronApp {
                     .child(
                         div()
                             .flex_none()
-                            .text_size(px(16.))
-                            .text_color(rgb(MUTED))
+                            .text_size(px(tokens::BODY))
+                            .text_color(rgb(tokens::MUTED))
                             .child("→"),
                     )
                     .child(
@@ -251,6 +263,8 @@ impl HeronApp {
                             })
                             .with_content(
                                 div()
+                                    .w_full()
+                                    .min_w(px(0.))
                                     .flex()
                                     .items_center()
                                     .gap(px(tokens::GRID))
@@ -258,6 +272,8 @@ impl HeronApp {
                                         div()
                                             .debug_selector(|| "desk-route-symbol".into())
                                             .min_w(px(0.))
+                                            .flex_1()
+                                            .text_ellipsis_middle()
                                             .truncate()
                                             .font_weight(gpui::FontWeight::SEMIBOLD)
                                             .child(name),
@@ -272,12 +288,12 @@ impl HeronApp {
                                             .px(px(tokens::GRID))
                                             .h(px(20.))
                                             .line_height(px(20.))
-                                            .rounded(px(tokens::CONTROL_RADIUS))
+                                            .rounded(px(tokens::GRID))
                                             .font_family(code_font())
                                             .font_features(self.numerals.features())
                                             .text_size(px(tokens::CAPTION))
-                                            .text_color(rgb(ACCENT))
-                                            .bg(rgb(ACCENT_SOFT))
+                                            .text_color(rgb(tokens::ACCENT))
+                                            .bg(rgb(tokens::ACCENT_SOFT))
                                             .child(range),
                                     ),
                             ),
@@ -286,8 +302,22 @@ impl HeronApp {
             }
             _ => div()
                 .debug_selector(|| "desk-route-empty".into())
-                .text_color(rgb(MUTED))
-                .child("点选原文框查看对照")
+                .min_w(px(0.))
+                .truncate()
+                .text_size(px(tokens::CAPTION))
+                .text_color(rgb(tokens::MUTED))
+                .child(if self.document.as_ref().is_some_and(|doc| doc.is_pdf) {
+                    match (
+                        self.page_frames().next().is_some(),
+                        self.page_links().next().is_some(),
+                    ) {
+                        (_, true) => "点选原文框查看对照",
+                        (true, false) => "选中代码建块，拖动圆点连线",
+                        _ => "框选原文，选择「保留为块」",
+                    }
+                } else {
+                    "选中原文，关联对应代码"
+                })
                 .into_any_element(),
         }
     }

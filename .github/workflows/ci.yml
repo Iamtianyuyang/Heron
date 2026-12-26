@@ -113,16 +113,6 @@ jobs:
 
       - run: uv python install ${{ env.PYTHON_VERSION }}
 
-      - name: Start systemd user manager
-        run: |
-          sudo loginctl enable-linger "$USER"
-          sudo systemctl start "user@$(id -u).service"
-          echo "XDG_RUNTIME_DIR=/run/user/$(id -u)" >> "$GITHUB_ENV"
-          echo "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$(id -u)/bus" >> "$GITHUB_ENV"
-
-      - name: Check systemd user scope
-        run: systemd-run --user --scope --quiet true
-
       - name: Python example tests
         working-directory: examples/ddpm-2d
         run: uv run --python ${{ env.PYTHON_VERSION }} --with numpy --with matplotlib python -m unittest discover -s code/tests -v

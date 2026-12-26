@@ -7,13 +7,11 @@ use std::time::{Duration, Instant};
 use gpui::{size, Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext};
 use heron_app::{
     clean_markdown, code_language_label, code_symbol_kind_label, AlgorithmStatusFilter,
-    CodeSymbolKind, CodeSymbolLanguage, ExperimentArtifactView, ExperimentMetricView,
-    ExperimentRunView, ModuleStatus, Outline, OutlineSymbol, DRAFT_CONFLICT_MESSAGE,
-    DRAFT_EXISTS_MESSAGE, INVALID_DRAFT_TITLE_MESSAGE,
+    CodeSymbolKind, CodeSymbolLanguage, ModuleStatus, Outline, OutlineSymbol,
+    DRAFT_CONFLICT_MESSAGE, DRAFT_EXISTS_MESSAGE, INVALID_DRAFT_TITLE_MESSAGE,
 };
 use heron_domain::links::{CodeBlock, Evidence, LinksFile, PageArea, RegionKind, Role, LINKS_PATH};
 use heron_domain::links_yaml;
-use heron_exec::EnvironmentState;
 use heron_markdown::BlockKind;
 use tempfile::{tempdir, TempDir};
 
@@ -2335,6 +2333,36 @@ fn inspector_link_note_and_role_edit_form_one_undo_step(cx: &mut TestAppContext)
 }
 
 #[gpui::test]
+fn inspector_duplicates_historical_region_as_other_without_retyping_original(
+    cx: &mut TestAppContext,
+) {
+    let fixture = setup_project();
+    let mut file = legacy_contract_file();
+    file.regions[0].kind = RegionKind::Experiment;
+    let original = file.regions[0].clone();
+    let path = fixture.project.join(LINKS_PATH);
+    let yaml = links_yaml(&file).unwrap();
+    fs::write(&path, &yaml).unwrap();
+    let (app, view) =
+        cx.add_window_view(move |_, cx| HeronApp::new(Some(fixture.project), fixture.data, cx));
+    view.simulate_resize(size(px(1440.), px(900.)));
+    view.run_until_parked();
+    click(view, "region-duplicate");
+    app.read_with(&*view, |app, _| {
+        let regions = &app.session.as_ref().unwrap().registry().file.regions;
+        assert_eq!(regions.len(), 2, "{}", app.status.message);
+        let old = regions.iter().find(|r| r.id == original.id).unwrap();
+        let copy = regions.iter().find(|r| r.id != original.id).unwrap();
+        assert_eq!(old.kind, RegionKind::Experiment);
+        assert_eq!(copy.kind, RegionKind::Other);
+        assert_eq!(copy.theory, original.theory);
+        assert_eq!(copy.summary, original.summary);
+    });
+    assert_eq!(fs::read_to_string(path).unwrap(), yaml);
+    app.update(view, |app, _| app.session.take().unwrap().close().unwrap());
+}
+
+#[gpui::test]
 fn inspector_duplicate_region_creates_new_record_without_yaml_write(cx: &mut TestAppContext) {
     let fixture = setup_project();
     let yaml_before = fs::read(fixture.project.join(LINKS_PATH)).unwrap();
@@ -2896,7 +2924,7 @@ fn algorithms_lazy_load_filter_search_select_and_compact_layout(cx: &mut TestApp
     cx.simulate_resize(size(px(960.), px(640.)));
     cx.run_until_parked();
     assert_algorithm_bounds(cx, 960., 640.);
-    close_experiment_app(cx, &app);
+    close_project_session(cx, &app);
 }
 
 #[gpui::test]
@@ -2935,7 +2963,7 @@ fn algorithms_open_source_theory_and_validation_locations(cx: &mut TestAppContex
         assert_eq!(document.path, "code/tests/test_ddpm.py");
         assert_eq!(document.line, 3);
     });
-    close_experiment_app(cx, &app);
+    close_project_session(cx, &app);
 }
 
 #[gpui::test]
@@ -3008,7 +3036,7 @@ fn algorithms_reload_rejects_stale_results_and_recovers_from_errors(cx: &mut Tes
         assert!(app.algorithm_ui.index.is_none());
         assert!(!app.algorithm_ui.requested);
     });
-    close_experiment_app(cx, &app);
+    close_project_session(cx, &app);
 }
 
 #[gpui::test]
@@ -3045,7 +3073,7 @@ fn algorithms_render_empty_and_unreadable_modules(cx: &mut TestAppContext) {
         assert_eq!(index.counts.unreadable, 1);
         assert_eq!(index.modules[0].status, ModuleStatus::Unreadable);
     });
-    close_experiment_app(cx, &app);
+    close_project_session(cx, &app);
 }
 
 #[gpui::test]
@@ -3145,7 +3173,7 @@ fn algorithms_code_memory_candidates_open_source_and_stop_on_project_reset(
         assert!(app.algorithm_ui.index.is_none());
         assert!(app.algorithm_ui.candidates.module_id.is_none());
     });
-    close_experiment_app(cx, &app);
+    close_project_session(cx, &app);
 }
 
 #[gpui::test]
@@ -3211,7 +3239,7 @@ fn algorithms_code_memory_missing_binary_falls_back_to_local_candidates(cx: &mut
         assert_eq!(document.line, 3);
         assert!(document.error.is_none());
     });
-    close_experiment_app(cx, &app);
+    close_project_session(cx, &app);
 }
 
 #[gpui::test]
@@ -3311,7 +3339,7 @@ fn algorithms_code_memory_rejects_stale_results_after_selection_change(cx: &mut 
         entries.iter().any(|entry| entry["event"] == "exit")
     });
     assert!(!stopped.iter().any(|entry| entry["event"] == "start"));
-    close_experiment_app(cx, &app);
+    close_project_session(cx, &app);
 }
 
 #[gpui::test]
@@ -3667,7 +3695,19 @@ fn assert_link_draft(
     });
 }
 
-const MENU_ACTIONS: [&str; 11] = [
+const FILE_ACTIONS: [&str; 5] = [
+    "btn-open-project",
+    "btn-quick-open",
+    "btn-import",
+    "btn-export",
+    "btn-reload",
+];
+
+const MENU_ACTIONS: [&str; 15] = [
+    "btn-view-algorithms",
+    "btn-view-snapshots",
+    "btn-view-writing",
+    "menu-view-settings",
     "desk-code-block",
     "desk-return",
     "btn-undo",
@@ -3700,7 +3740,9 @@ fn click_bounds(cx: &mut VisualTestContext, selector: &'static str) {
 #[track_caller]
 pub(super) fn click(cx: &mut VisualTestContext, selector: &'static str) {
     if cx.debug_bounds(selector).is_none() {
-        if MENU_ACTIONS.contains(&selector) && cx.debug_bounds("desk-more").is_some() {
+        if FILE_ACTIONS.contains(&selector) {
+            click_bounds(cx, "btn-shell-more");
+        } else if MENU_ACTIONS.contains(&selector) && cx.debug_bounds("desk-more").is_some() {
             click_bounds(cx, "desk-more");
         } else if let Some((_, item)) = INLINE_ACTIONS.iter().find(|(name, _)| *name == selector) {
             click_bounds(cx, "desk-actions");
@@ -3733,13 +3775,31 @@ fn assert_layout(cx: &mut VisualTestContext, width: f32, height: f32) {
     let root = cx.debug_bounds("heron-root").expect("root bounds");
     assert_eq!(root.size.width, px(width));
     assert_eq!(root.size.height, px(height));
+    let assert_visible = |cx: &mut VisualTestContext, selector: &'static str| {
+        let bounds = cx
+            .debug_bounds(selector)
+            .unwrap_or_else(|| panic!("missing bounds for {selector} at {width}x{height}"));
+        assert!(bounds.size.width > px(0.), "{selector} has zero width");
+        assert!(bounds.size.height > px(0.), "{selector} has zero height");
+        assert!(bounds.origin.x >= root.origin.x, "{selector} escapes left");
+        assert!(bounds.origin.y >= root.origin.y, "{selector} escapes top");
+        assert!(bounds.right() <= root.right(), "{selector} escapes right");
+        assert!(
+            bounds.bottom() <= root.bottom(),
+            "{selector} escapes bottom"
+        );
+    };
     for selector in [
-        "btn-open-project",
+        "btn-view-document",
+        "btn-view-algorithms",
+        "btn-view-snapshots",
+        "btn-view-writing",
+        "btn-view-settings",
+        "btn-shell-more",
+        "btn-mcp",
+        "btn-search",
         "btn-undo",
         "btn-redo",
-        "btn-import",
-        "btn-export",
-        "btn-reload",
         "region-reg_noise",
         "region-edit",
         "region-duplicate",
@@ -3748,1566 +3808,99 @@ fn assert_layout(cx: &mut VisualTestContext, width: f32, height: f32) {
         "region-label",
         "status-message",
     ] {
-        let bounds = cx
-            .debug_bounds(selector)
-            .unwrap_or_else(|| panic!("missing bounds for {selector} at {width}x{height}"));
-        assert!(bounds.size.width > px(0.), "{selector} has zero width");
-        assert!(bounds.size.height > px(0.), "{selector} has zero height");
-        assert!(bounds.origin.x >= root.origin.x, "{selector} escapes left");
-        assert!(bounds.origin.y >= root.origin.y, "{selector} escapes top");
-        assert!(bounds.right() <= root.right(), "{selector} escapes right");
-        assert!(
-            bounds.bottom() <= root.bottom(),
-            "{selector} escapes bottom"
-        );
+        assert_visible(cx, selector);
     }
-}
-
-const EXPERIMENT_MANIFEST: &str = r#"schema_version: "0.1"
-id: test-suite
-name: Test suite
-version: "0.1.0"
-runner:
-  kind: python
-  entry: experiments/runner.py
-  timeout_seconds: 20
-parameters:
-  value:
-    type: integer
-    default: 7
-    minimum: 1
-    maximum: 100
-  mode:
-    type: enum
-    default: fast
-    options: [fast, slow, fail]
-outputs:
-  - { name: data, format: json }
-validation:
-  checks:
-    - { metric: answer, op: eq, value: 21 }
-"#;
-
-const EXPERIMENT_RUNNER: &str = r#"
-import argparse
-import json
-import sys
-import time
-from pathlib import Path
-
-parser = argparse.ArgumentParser()
-parser.add_argument("--config", required=True)
-parser.add_argument("--output", required=True)
-args = parser.parse_args()
-config = json.loads(Path(args.config).read_text(encoding="utf-8"))
-value = int(config["parameters"]["value"])
-mode = config["parameters"].get("mode", "fast")
-output = Path(args.output)
-(output / "artifacts").mkdir(parents=True, exist_ok=True)
-if mode == "slow":
-    with (output / "events.jsonl").open("w", encoding="utf-8") as events:
-        for index in range(2000):
-            events.write(json.dumps({"seq": index, "ts": float(index), "type": "progress", "progress": min(1.0, index / 2000), "message": f"tick {index}"}) + "\n")
-            events.flush()
-            time.sleep(0.05)
-    print("slow runner done")
-else:
-    with (output / "events.jsonl").open("w", encoding="utf-8") as events:
-        events.write(json.dumps({"seq": 0, "ts": 1.0, "type": "progress", "progress": 0.25, "message": "starting"}) + "\n")
-        events.write(json.dumps({"seq": 1, "ts": 2.0, "type": "progress", "progress": 1.0, "message": "complete"}) + "\n")
-    (output / "artifacts" / "data.json").write_bytes((json.dumps({"value": value}) + "\n").encode("utf-8"))
-    (output / "result.json").write_text(
-        json.dumps({"metrics": {"answer": value * 3}, "artifacts": [{"name": "data", "path": "artifacts/data.json"}]}),
-        encoding="utf-8",
-    )
-    print("experiment stdout")
-    print("experiment stderr", file=sys.stderr)
-"#;
-
-fn setup_experiment_project() -> Fixture {
-    let fixture = setup_project();
-    fs::create_dir_all(fixture.project.join("experiments")).unwrap();
-    fs::create_dir_all(&fixture.data).unwrap();
-    fs::write(
-        fixture.project.join("experiments/experiment.yaml"),
-        EXPERIMENT_MANIFEST,
-    )
-    .unwrap();
-    fs::write(
-        fixture.project.join("experiments/runner.py"),
-        EXPERIMENT_RUNNER,
-    )
-    .unwrap();
-    fixture
-}
-
-const EXPERIMENT_FILE_MANIFEST: &str = r#"schema_version: "0.1"
-id: file-suite
-name: File suite
-version: "0.1.0"
-runner:
-  kind: python
-  entry: experiments/runner.py
-  timeout_seconds: 20
-parameters:
-  dataset:
-    type: file
-    format: csv
-outputs:
-  - { name: summary, format: json }
-validation:
-  checks:
-    - { metric: rows, op: eq, value: 2 }
-"#;
-
-const EXPERIMENT_FILE_RUNNER: &str = r#"
-import argparse
-import csv
-import json
-from pathlib import Path
-
-parser = argparse.ArgumentParser()
-parser.add_argument("--config", required=True)
-parser.add_argument("--output", required=True)
-args = parser.parse_args()
-config = json.loads(Path(args.config).read_text(encoding="utf-8"))
-output = Path(args.output)
-source = output / config["parameters"]["dataset"]
-with source.open(encoding="utf-8", newline="") as handle:
-    rows = list(csv.DictReader(handle))
-(output / "artifacts").mkdir(parents=True, exist_ok=True)
-(output / "artifacts" / "summary.json").write_bytes(
-    (json.dumps({"rows": len(rows), "dataset": config["parameters"]["dataset"]}) + "\n").encode("utf-8")
-)
-(output / "result.json").write_text(
-    json.dumps({
-        "metrics": {"rows": len(rows)},
-        "artifacts": [{"name": "summary", "path": "artifacts/summary.json"}],
-    }),
-    encoding="utf-8",
-)
-"#;
-
-fn setup_file_experiment_project() -> Fixture {
-    let fixture = setup_experiment_project();
-    fs::write(
-        fixture.project.join("experiments/experiment.yaml"),
-        EXPERIMENT_FILE_MANIFEST,
-    )
-    .unwrap();
-    fs::write(
-        fixture.project.join("experiments/runner.py"),
-        EXPERIMENT_FILE_RUNNER,
-    )
-    .unwrap();
-    fixture
-}
-
-fn find_experiment_python() -> Option<PathBuf> {
-    let explicit = std::env::var_os("HERON_TEST_PYTHON").map(PathBuf::from);
-    let mut candidates = Vec::new();
-    if let Some(path) = explicit.clone() {
-        candidates.push(path);
+    click(cx, "btn-shell-more");
+    for selector in FILE_ACTIONS {
+        assert_visible(cx, selector);
     }
-    if let Some(value) = std::env::var_os("HERON_PYTHON") {
-        candidates.push(PathBuf::from(value));
-    }
-    if let Some(found) = heron_exec::find_python_on_path() {
-        candidates.push(found);
-    }
-    for name in ["python3", "python"] {
-        candidates.push(PathBuf::from(name));
-    }
-    if let Ok(output) = Command::new("uv").args(["python", "find"]).output() {
-        if output.status.success() {
-            let found = String::from_utf8_lossy(&output.stdout).trim().to_string();
-            if !found.is_empty() {
-                candidates.push(PathBuf::from(found));
-            }
-        }
-    }
-    let found = candidates.into_iter().find(|candidate| {
-        Command::new(candidate)
-            .args([
-                "-c",
-                "import sys; raise SystemExit(0 if sys.version_info >= (3, 9) else 1)",
-            ])
-            .output()
-            .is_ok_and(|output| output.status.success())
-    });
-    if found.is_none() {
-        if let Some(explicit) = explicit {
-            panic!(
-                "HERON_TEST_PYTHON is not a working Python 3.9+: {}",
-                explicit.display()
-            );
-        }
-    }
-    found
-}
-
-fn open_experiment_window<'a>(
-    cx: &'a mut TestAppContext,
-    fixture: &Fixture,
-) -> (Entity<HeronApp>, &'a mut VisualTestContext) {
-    let project = fixture.project.clone();
-    let data = fixture.data.clone();
-    let (app, cx) = cx.add_window_view(move |_, cx| HeronApp::new(Some(project), data, cx));
-    cx.simulate_resize(size(px(1440.), px(900.)));
-    cx.run_until_parked();
-    (app, cx)
-}
-
-fn pump_experiment_until(
-    cx: &mut VisualTestContext,
-    app: &Entity<HeronApp>,
-    mut predicate: impl FnMut(&HeronApp) -> bool,
-) {
-    let deadline = Instant::now() + Duration::from_secs(30);
-    loop {
-        cx.run_until_parked();
-        if app.read_with(&*cx, |app, _| predicate(app)) {
-            return;
-        }
-        assert!(
-            Instant::now() < deadline,
-            "timed out waiting for experiment background work"
-        );
-        cx.executor().advance_clock(Duration::from_millis(150));
-        std::thread::sleep(Duration::from_millis(20));
-    }
-}
-
-fn enter_experiments_view(cx: &mut VisualTestContext, app: &Entity<HeronApp>) {
-    click(cx, "btn-view-experiments");
-    pump_experiment_until(cx, app, |app| {
-        app.center_view == CenterView::Experiments
-            && app.experiment_ui.config_loaded
-            && !app.experiment_ui.config_loading
-            && app.experiment_ui.runs_loaded
-            && !app.experiment_ui.runs_loading
-    });
-}
-
-fn configure_python_and_probe(cx: &mut VisualTestContext, app: &Entity<HeronApp>, python: &Path) {
-    click(cx, "experiment-python-input");
-    let path = python.to_string_lossy().to_string();
-    app.update_in(cx, |app, window, cx| {
-        app.experiment_replace_input_range(Some(0..0), &path, window, cx);
-    });
-    cx.run_until_parked();
-    app.read_with(&*cx, |app, _| {
-        assert_eq!(app.experiment_ui.python_input, path);
-        assert_eq!(
-            app.experiment_ui.active_field,
-            Some(super::experiments::ExperimentField::PythonPath)
-        );
-    });
-    click(cx, "experiment-env-probe");
-    pump_experiment_until(cx, app, |app| {
-        !app.experiment_ui.environment_loading
-            && !app.experiment_ui.environment_dirty
-            && app.experiment_ui.environment_error.is_none()
-            && app
-                .experiment_ui
-                .environment
-                .as_ref()
-                .is_some_and(|environment| {
-                    matches!(
-                        environment.state,
-                        EnvironmentState::Ready | EnvironmentState::NotApplicable
-                    )
-                })
-    });
-    app.read_with(&*cx, |app, _| {
-        let environment = app
-            .experiment_ui
-            .environment
-            .as_ref()
-            .expect("environment probe");
-        let interpreter = environment.interpreter.as_ref().expect("interpreter");
-        assert_eq!(interpreter.path, path);
-    });
-}
-
-fn close_experiment_app(cx: &mut VisualTestContext, app: &Entity<HeronApp>) {
-    app.update(cx, |app, _| {
-        if let Some(mut session) = app.session.take() {
-            session.close().expect("close experiment session");
-        }
-    });
-}
-
-fn assert_experiment_bounds(cx: &mut VisualTestContext, width: f32, height: f32) {
-    let root = cx.debug_bounds("heron-root").expect("root bounds");
-    assert_eq!(root.size.width, px(width));
-    assert_eq!(root.size.height, px(height));
-    for selector in [
-        "experiments-panel",
-        "experiment-header",
-        "experiment-env-probe",
-        "experiment-env-pick",
-        "experiment-env-save",
-        "experiment-run",
-        "experiment-cancel",
-        "experiment-env-state",
-        "experiment-python-input",
-        "experiment-interpreter",
-        "experiment-param-value",
-        "experiment-param-mode",
-        "experiment-param-mode-option-0",
-        "experiment-param-mode-option-1",
-        "experiment-history",
-    ] {
-        let bounds = cx
-            .debug_bounds(selector)
-            .unwrap_or_else(|| panic!("missing bounds for {selector} at {width}x{height}"));
-        assert!(bounds.size.width > px(0.), "{selector} has zero width");
-        assert!(bounds.size.height > px(0.), "{selector} has zero height");
-        assert!(bounds.origin.x >= root.origin.x, "{selector} escapes left");
-        assert!(bounds.origin.y >= root.origin.y, "{selector} escapes top");
-        assert!(bounds.right() <= root.right(), "{selector} escapes right");
-        assert!(
-            bounds.bottom() <= root.bottom(),
-            "{selector} escapes bottom"
-        );
-    }
-}
-
-#[gpui::test]
-fn experiments_view_renders_config_environment_and_parameters_at_both_sizes(
-    cx: &mut TestAppContext,
-) {
-    let fixture = setup_experiment_project();
-    let (app, cx) = open_experiment_window(cx, &fixture);
-    enter_experiments_view(cx, &app);
-    pump_experiment_until(cx, &app, |app| {
-        !app.experiment_ui.environment_loading && app.experiment_ui.environment.is_some()
-    });
-    app.read_with(&*cx, |app, _| {
-        let config = app
-            .experiment_ui
-            .config
-            .as_ref()
-            .expect("experiment config");
-        assert_eq!(config.experiment_name, "Test suite");
-        assert_eq!(config.experiment_id, "test-suite");
-        assert_eq!(config.runner_kind, "python");
-        assert_eq!(config.parameters.len(), 2);
-        assert_eq!(app.experiment_ui.parameters.len(), 2);
-        let value = app
-            .experiment_ui
-            .parameters
-            .iter()
-            .find(|parameter| parameter.name == "value")
-            .expect("value parameter");
-        assert_eq!(value.text, "7");
-        let mode = app
-            .experiment_ui
-            .parameters
-            .iter()
-            .find(|parameter| parameter.name == "mode")
-            .expect("mode parameter");
-        assert_eq!(mode.enum_value.as_deref(), Some("fast"));
-    });
-
-    assert_experiment_bounds(cx, 1440., 900.);
-    cx.simulate_resize(size(px(960.), px(640.)));
-    cx.run_until_parked();
-    assert_experiment_bounds(cx, 960., 640.);
-
-    click(cx, "btn-view-document");
-    app.read_with(&*cx, |app, _| {
-        assert_eq!(app.center_view, CenterView::Document);
-        assert!(app.experiment_ui.active_field.is_none());
-    });
-    cx.run_until_parked();
-    assert!(cx.debug_bounds("experiments-panel").is_none());
-    assert!(cx.debug_bounds("region-edit").is_some());
-    close_experiment_app(cx, &app);
-}
-
-#[gpui::test]
-fn experiment_parameter_validation_blocks_invalid_runs(cx: &mut TestAppContext) {
-    let fixture = setup_experiment_project();
-    let (app, cx) = open_experiment_window(cx, &fixture);
-    enter_experiments_view(cx, &app);
-    click(cx, "experiment-param-value");
-    app.update_in(cx, |app, window, cx| {
-        app.experiment_replace_input_range(Some(0..1), "0", window, cx);
-    });
-    cx.run_until_parked();
-    app.read_with(&*cx, |app, _| {
-        let value = app
-            .experiment_ui
-            .parameters
-            .iter()
-            .find(|parameter| parameter.name == "value")
-            .unwrap();
-        assert_eq!(value.text, "0");
-        assert!(app.experiment_ui.validation_error.is_none());
-    });
-
-    click(cx, "experiment-run");
-    app.read_with(&*cx, |app, _| {
-        let error = app
-            .experiment_ui
-            .validation_error
-            .as_deref()
-            .expect("validation error");
-        assert!(error.contains("value"), "{error}");
-        assert!(error.contains("范围"), "{error}");
-        assert!(app.experiment_ui.runs.is_empty());
-        assert!(app.experiment_ui.active_run_id.is_none());
-        assert!(!app.experiment_ui.starting);
-        let value = app
-            .experiment_ui
-            .parameters
-            .iter()
-            .find(|parameter| parameter.name == "value")
-            .unwrap();
-        assert_eq!(value.error.as_deref(), Some("整数超出允许范围"));
-        assert!(app
-            .session
-            .as_ref()
-            .unwrap()
-            .experiment_context()
-            .list_runs()
-            .unwrap()
-            .is_empty());
-    });
-    assert!(cx.debug_bounds("experiment-validation-error").is_some());
-    assert!(cx.debug_bounds("experiment-param-value-error").is_some());
-
-    click(cx, "experiment-param-value");
-    app.update_in(cx, |app, window, cx| {
-        app.experiment_replace_input_range(Some(0..1), "abc", window, cx);
-    });
-    cx.run_until_parked();
-    app.read_with(&*cx, |app, _| {
-        assert!(app.experiment_ui.validation_error.is_none());
-        let value = app
-            .experiment_ui
-            .parameters
-            .iter()
-            .find(|parameter| parameter.name == "value")
-            .unwrap();
-        assert_eq!(value.text, "abc");
-        assert!(value.error.is_none());
-    });
-
-    click(cx, "experiment-run");
-    app.read_with(&*cx, |app, _| {
-        let error = app
-            .experiment_ui
-            .validation_error
-            .as_deref()
-            .expect("validation error");
-        assert!(error.contains("value"), "{error}");
-        assert!(error.contains("有效整数"), "{error}");
-        assert!(app.experiment_ui.runs.is_empty());
-        assert!(app.experiment_ui.active_run_id.is_none());
-        assert!(app
-            .session
-            .as_ref()
-            .unwrap()
-            .experiment_context()
-            .list_runs()
-            .unwrap()
-            .is_empty());
-    });
-    close_experiment_app(cx, &app);
-}
-
-#[gpui::test]
-fn experiment_file_parameter_selection_and_run_flow(cx: &mut TestAppContext) {
-    let Some(python) = find_experiment_python() else {
-        eprintln!("skipping file-parameter UI test: no real Python 3.9+ found");
-        return;
-    };
-    let fixture = setup_file_experiment_project();
-    let source = fixture._temp.path().join("dataset.csv");
-    let bytes = b"name,value\na,1\nb,2\n";
-    fs::write(&source, bytes).unwrap();
-    let (app, cx) = open_experiment_window(cx, &fixture);
-    enter_experiments_view(cx, &app);
-    configure_python_and_probe(cx, &app, &python);
-    app.read_with(&*cx, |app, _| {
-        let draft = app
-            .experiment_ui
-            .parameters
-            .iter()
-            .find(|parameter| parameter.name == "dataset")
-            .expect("file parameter");
-        assert!(draft.file_value.is_none());
-        assert!(draft.file_label.is_none());
-    });
-
-    click(cx, "experiment-run");
-    app.read_with(&*cx, |app, _| {
-        let error = app
-            .experiment_ui
-            .validation_error
-            .as_deref()
-            .expect("missing file validation error");
-        assert!(error.contains("dataset"), "{error}");
-        assert!(error.contains("请选择文件"), "{error}");
-        assert!(app.experiment_ui.runs.is_empty());
-        assert!(app.experiment_ui.active_run_id.is_none());
-    });
-    assert!(cx.debug_bounds("experiment-param-dataset-error").is_some());
-
-    let selection = app.read_with(&*cx, |app, _| {
-        app.session
-            .as_ref()
-            .expect("project session")
-            .experiment_context()
-            .stage_file_parameter("dataset", &source)
-            .unwrap()
-    });
-    let expected_value = selection.value.clone();
-    let expected_sha = selection.sha256.clone();
-    let expected_label = format!("dataset.csv · {} B", bytes.len());
-    app.update(cx, |app, cx| {
-        let file_name = app.apply_experiment_input_selection("dataset", selection);
-        assert_eq!(file_name, "dataset.csv");
-        cx.notify();
-    });
-    cx.run_until_parked();
-    app.read_with(&*cx, |app, _| {
-        let draft = app
-            .experiment_ui
-            .parameters
-            .iter()
-            .find(|parameter| parameter.name == "dataset")
-            .expect("file parameter");
-        assert_eq!(draft.file_value.as_deref(), Some(expected_value.as_str()));
-        assert_eq!(draft.file_label.as_deref(), Some(expected_label.as_str()));
-        assert!(draft.error.is_none());
-        assert!(app.experiment_ui.validation_error.is_none());
-    });
-    for selector in [
-        "experiment-param-dataset",
-        "experiment-param-dataset-select",
-    ] {
-        assert!(
-            cx.debug_bounds(selector).is_some(),
-            "missing bounds for {selector}"
-        );
-    }
-
-    click(cx, "experiment-run");
-    let run_id = app.read_with(&*cx, |app, _| {
-        assert!(
-            app.experiment_ui.start_error.is_none(),
-            "start failed: {:?}",
-            app.experiment_ui.start_error
-        );
-        app.experiment_ui
-            .active_run_id
-            .clone()
-            .expect("active run after file selection")
-    });
-    pump_experiment_until(cx, &app, |app| {
-        app.experiment_ui.active_run_id.is_none()
-            && app
-                .experiment_ui
-                .runs
-                .iter()
-                .any(|run| run.id == run_id && run.status == "succeeded")
-            && app
-                .experiment_ui
-                .selected_run
-                .as_ref()
-                .is_some_and(|run| run.id == run_id && run.status == "succeeded")
-            && app.experiment_ui.detail_for_run_id.as_deref() == Some(run_id.as_str())
-            && !app.experiment_ui.detail_loading
-    });
-    app.read_with(&*cx, |app, _| {
-        let run = app.experiment_ui.selected_run.as_ref().unwrap();
-        assert_eq!(run.validation_status, "passed");
-        assert_eq!(
-            run.parameters["dataset"],
-            serde_json::json!("inputs/dataset-dataset.csv")
-        );
-        assert_eq!(app.experiment_ui.metrics[0].name, "rows");
-        assert_eq!(app.experiment_ui.metrics[0].value, "2");
-        let run_dir = PathBuf::from(&run.run_dir);
-        assert_eq!(
-            fs::read(run_dir.join("inputs/dataset-dataset.csv")).unwrap(),
-            bytes
-        );
-        let provenance: serde_json::Value =
-            serde_json::from_slice(&fs::read(run_dir.join("provenance.json")).unwrap()).unwrap();
-        assert_eq!(provenance["input_files"][0]["parameter"], "dataset");
-        assert_eq!(provenance["input_files"][0]["sha256"], expected_sha);
-    });
-    click(cx, "experiment-artifact-summary");
-    pump_experiment_until(cx, &app, |app| app.experiment_ui.artifact_preview.is_some());
-    app.read_with(&*cx, |app, _| {
-        let preview = app.experiment_ui.artifact_preview.as_ref().unwrap();
-        let value: serde_json::Value = serde_json::from_slice(&preview.bytes).unwrap();
-        assert_eq!(value["rows"], 2);
-        assert_eq!(value["dataset"], "inputs/dataset-dataset.csv");
-    });
-    close_experiment_app(cx, &app);
-}
-
-#[gpui::test]
-fn experiment_interpreter_setting_persists_after_restart_and_clears(cx: &mut TestAppContext) {
-    let Some(python) = find_experiment_python() else {
-        eprintln!("skipping interpreter persistence UI test: no real Python 3.9+ found");
-        return;
-    };
-    let fixture = setup_experiment_project();
-    let (app, cx) = open_experiment_window(cx, &fixture);
-    enter_experiments_view(cx, &app);
-    pump_experiment_until(cx, &app, |app| {
-        !app.experiment_ui.environment_loading && app.experiment_ui.environment.is_some()
-    });
-    let python_text = python.to_string_lossy().to_string();
-    click(cx, "experiment-python-input");
-    app.update_in(cx, |app, window, cx| {
-        app.experiment_replace_input_range(Some(0..0), &python_text, window, cx);
-    });
-    cx.run_until_parked();
-    app.read_with(&*cx, |app, _| {
-        assert_eq!(app.experiment_ui.python_input, python_text);
-        assert_eq!(app.experiment_ui.saved_python, None);
-        assert!(app.experiment_ui.environment_dirty);
-    });
-    assert!(cx.debug_bounds("experiment-env-stale").is_some());
-    assert!(cx.debug_bounds("experiment-env-save").is_some());
-    click(cx, "experiment-env-save");
-    pump_experiment_until(cx, &app, |app| {
-        !app.experiment_ui.environment_loading
-            && app.experiment_ui.saved_python.as_deref() == Some(python_text.as_str())
-            && !app.experiment_ui.environment_dirty
-            && app
-                .experiment_ui
-                .environment
-                .as_ref()
-                .is_some_and(|environment| environment.state == EnvironmentState::Ready)
-    });
-    app.read_with(&*cx, |app, _| {
-        assert!(
-            app.status.message.contains("已保存解释器"),
-            "{}",
-            app.status.message
-        );
-        assert!(app.experiment_ui.environment_error.is_none());
-    });
-    assert!(cx.debug_bounds("experiment-env-stored").is_some());
-    assert!(cx.debug_bounds("experiment-env-clear").is_some());
-    let config: serde_json::Value =
-        serde_json::from_slice(&fs::read(fixture.data.join("config.json")).unwrap()).unwrap();
-    assert_eq!(config["python"], serde_json::json!(python_text));
-
-    app.update(cx, |app, _| {
-        app.session.take().unwrap().close().unwrap();
-    });
-    let (reopened, cx) = cx.add_window_view({
-        let project = fixture.project.clone();
-        let data = fixture.data.clone();
-        move |_, cx| HeronApp::new(Some(project), data, cx)
-    });
-    cx.simulate_resize(size(px(1440.), px(900.)));
-    cx.run_until_parked();
-    enter_experiments_view(cx, &reopened);
-    pump_experiment_until(cx, &reopened, |app| {
-        !app.experiment_ui.environment_loading
-            && app
-                .experiment_ui
-                .environment
-                .as_ref()
-                .and_then(|environment| environment.interpreter.as_ref())
-                .is_some_and(|interpreter| {
-                    interpreter.source == heron_exec::InterpreterSource::Stored
-                        && interpreter.path == python_text
-                })
-    });
-    reopened.read_with(&*cx, |app, _| {
-        assert_eq!(app.experiment_ui.python_input, python_text);
-        assert_eq!(
-            app.experiment_ui.saved_python.as_deref(),
-            Some(python_text.as_str())
-        );
-        assert!(!app.experiment_ui.environment_dirty);
-    });
-    assert!(cx.debug_bounds("experiment-env-stored").is_some());
-
-    click(cx, "experiment-env-clear");
-    pump_experiment_until(cx, &reopened, |app| {
-        !app.experiment_ui.environment_loading
-            && app.experiment_ui.saved_python.is_none()
-            && app.experiment_ui.python_input.is_empty()
-    });
-    reopened.read_with(&*cx, |app, _| {
-        assert!(
-            app.status.message.contains("已清除"),
-            "{}",
-            app.status.message
-        );
-        assert!(app
-            .experiment_ui
-            .environment
-            .as_ref()
-            .and_then(|environment| environment.interpreter.as_ref())
-            .is_none_or(|interpreter| {
-                interpreter.source != heron_exec::InterpreterSource::Stored
-            }));
-    });
-    let config: serde_json::Value =
-        serde_json::from_slice(&fs::read(fixture.data.join("config.json")).unwrap()).unwrap();
-    assert!(config.get("python").is_none());
-    close_experiment_app(cx, &reopened);
-}
-
-#[gpui::test]
-fn experiment_fast_run_shows_metrics_artifact_events_and_logs(cx: &mut TestAppContext) {
-    let Some(python) = find_experiment_python() else {
-        eprintln!("skipping experiment fast-run UI test: no real Python 3.9+ found");
-        return;
-    };
-    let fixture = setup_experiment_project();
-    let (app, cx) = open_experiment_window(cx, &fixture);
-    enter_experiments_view(cx, &app);
-    configure_python_and_probe(cx, &app, &python);
-
-    click(cx, "experiment-run");
-    let run_id = app.read_with(&*cx, |app, _| {
-        assert!(
-            app.experiment_ui.start_error.is_none(),
-            "start failed: {:?}",
-            app.experiment_ui.start_error
-        );
-        app.experiment_ui
-            .active_run_id
-            .clone()
-            .expect("active run after start")
-    });
-    pump_experiment_until(cx, &app, |app| {
-        app.experiment_ui.active_run_id.is_none()
-            && app
-                .experiment_ui
-                .runs
-                .iter()
-                .any(|run| run.id == run_id && run.status == "succeeded")
-            && app
-                .experiment_ui
-                .selected_run
-                .as_ref()
-                .is_some_and(|run| run.id == run_id && run.status == "succeeded")
-            && app.experiment_ui.detail_for_run_id.as_deref() == Some(run_id.as_str())
-            && !app.experiment_ui.detail_loading
-    });
-
-    app.read_with(&*cx, |app, _| {
-        let ui = &app.experiment_ui;
-        let run = ui.selected_run.as_ref().expect("selected run");
-        assert_eq!(run.id, run_id);
-        assert_eq!(run.status, "succeeded");
-        assert_eq!(run.validation_status, "passed");
-        assert_eq!(run.exit_code, Some(0));
-        assert_eq!(run.parameters["value"], serde_json::json!(7));
-        assert_eq!(run.parameters["mode"], serde_json::json!("fast"));
-        assert_eq!(ui.metrics.len(), 1);
-        assert_eq!(ui.metrics[0].name, "answer");
-        assert_eq!(ui.metrics[0].value, "21");
-        assert_eq!(ui.artifacts.len(), 1);
-        assert_eq!(ui.artifacts[0].name, "data");
-        assert_eq!(ui.events.len(), 2);
-        assert_eq!(ui.events[0].message.as_deref(), Some("starting"));
-        assert_eq!(ui.events[1].progress, Some(1.0));
-        assert!(ui.stdout.contains("experiment stdout"));
-        assert!(ui.stderr.contains("experiment stderr"));
-        assert_eq!(ui.runs[0].id, run_id);
-        assert!(
-            app.status.message.contains("成功"),
-            "{}",
-            app.status.message
-        );
-    });
-    for selector in [
-        "experiment-detail",
-        "experiment-detail-status",
-        "experiment-metric-answer",
-        "experiment-artifact-data",
-        "experiment-event-0",
-        "experiment-event-1",
-        "experiment-log-stdout",
-        "experiment-log-stderr",
-        "experiment-run-0",
-    ] {
-        assert!(
-            cx.debug_bounds(selector).is_some(),
-            "missing bounds for {selector}"
-        );
-    }
-
-    click(cx, "experiment-artifact-data");
-    pump_experiment_until(cx, &app, |app| app.experiment_ui.artifact_preview.is_some());
-    app.read_with(&*cx, |app, _| {
-        let preview = app
-            .experiment_ui
-            .artifact_preview
-            .as_ref()
-            .expect("artifact preview");
-        assert_eq!(preview.name, "data");
-        assert_eq!(preview.bytes, b"{\"value\": 7}\n");
-        assert!(app.experiment_ui.artifact_error.is_none());
-        assert!(!app.experiment_ui.artifact_loading);
-    });
-    assert!(cx.debug_bounds("experiment-artifact-preview").is_some());
-    close_experiment_app(cx, &app);
-}
-
-#[gpui::test]
-fn experiment_partial_detail_errors_preserve_other_resources_and_recover(cx: &mut TestAppContext) {
-    let Some(python) = find_experiment_python() else {
-        eprintln!("skipping experiment detail recovery test: no real Python 3.9+ found");
-        return;
-    };
-    let fixture = setup_experiment_project();
-    let (app, cx) = open_experiment_window(cx, &fixture);
-    enter_experiments_view(cx, &app);
-    configure_python_and_probe(cx, &app, &python);
-
-    let mut run_ids = Vec::new();
-    for _ in 0..2 {
-        click(cx, "experiment-run");
-        let run_id = app.read_with(&*cx, |app, _| {
-            assert!(
-                app.experiment_ui.start_error.is_none(),
-                "start failed: {:?}",
-                app.experiment_ui.start_error
-            );
-            app.experiment_ui
-                .active_run_id
-                .clone()
-                .expect("active run after start")
-        });
-        pump_experiment_until(cx, &app, |app| {
-            app.experiment_ui.active_run_id.is_none()
-                && app
-                    .experiment_ui
-                    .runs
-                    .iter()
-                    .any(|run| run.id == run_id && run.status == "succeeded")
-                && app.experiment_ui.selected_run_id.as_deref() == Some(run_id.as_str())
-                && app.experiment_ui.detail_for_run_id.as_deref() == Some(run_id.as_str())
-                && !app.experiment_ui.detail_loading
-        });
-        run_ids.push(run_id);
-    }
-    let first_id = run_ids[0].clone();
-    let second_id = run_ids[1].clone();
-    assert_ne!(first_id, second_id);
-
-    click(cx, "experiment-param-value");
-    app.update_in(cx, |app, window, cx| {
-        app.experiment_replace_input_range(Some(0..1), "42", window, cx);
-    });
-    cx.run_until_parked();
-    app.read_with(&*cx, |app, _| {
-        let value = app
-            .experiment_ui
-            .parameters
-            .iter()
-            .find(|parameter| parameter.name == "value")
-            .expect("value parameter");
-        assert_eq!(value.text, "42");
-    });
-
-    let first_dir = fixture.data.join("runs").join(&first_id);
-    let events_path = first_dir.join("events.jsonl");
-    let events_hidden = first_dir.join("events.jsonl.hidden");
-    fs::rename(&events_path, &events_hidden).unwrap();
-    fs::create_dir(&events_path).unwrap();
-
-    let first_row_index = app.read_with(&*cx, |app, _| {
-        app.experiment_ui
-            .runs
-            .iter()
-            .position(|run| run.id == first_id)
-            .expect("first run history row")
-    });
-    let first_row_selector: &'static str =
-        Box::leak(format!("experiment-run-{first_row_index}").into_boxed_str());
-    click(cx, first_row_selector);
-    pump_experiment_until(cx, &app, |app| {
-        app.experiment_ui.selected_run_id.as_deref() == Some(first_id.as_str())
-            && !app.experiment_ui.detail_loading
-            && app.experiment_ui.detail_errors.events.is_some()
-    });
-    app.read_with(&*cx, |app, _| {
-        let ui = &app.experiment_ui;
-        assert_eq!(ui.detail_for_run_id.as_deref(), Some(first_id.as_str()));
-        assert!(ui.detail_error.is_none());
-        assert!(ui.detail_errors.events.is_some());
-        assert!(ui.detail_errors.metrics.is_none());
-        assert!(ui.detail_errors.artifacts.is_none());
-        assert!(ui.detail_errors.stdout.is_none());
-        assert!(ui.detail_errors.stderr.is_none());
-        assert!(ui.events.is_empty());
-        assert_eq!(ui.metrics.len(), 1);
-        assert_eq!(ui.metrics[0].name, "answer");
-        assert_eq!(ui.artifacts.len(), 1);
-        assert_eq!(ui.artifacts[0].name, "data");
-        assert!(ui.stdout.contains("experiment stdout"));
-        assert!(ui.stderr.contains("experiment stderr"));
-    });
-    assert!(cx.debug_bounds("experiment-events-error").is_some());
-    assert!(cx.debug_bounds("experiment-metric-answer").is_some());
-    assert!(cx.debug_bounds("experiment-artifact-data").is_some());
-    assert!(cx.debug_bounds("experiment-log-stdout").is_some());
-    assert!(cx.debug_bounds("experiment-log-stderr").is_some());
-    assert!(cx.debug_bounds("experiment-detail-retry").is_some());
-
-    fs::remove_dir(&events_path).unwrap();
-    fs::rename(&events_hidden, &events_path).unwrap();
-    let stdout_path = first_dir.join("stdout.log");
-    let stdout_hidden = first_dir.join("stdout.log.hidden");
-    fs::rename(&stdout_path, &stdout_hidden).unwrap();
-    fs::create_dir(&stdout_path).unwrap();
-    click(cx, "experiment-detail-retry");
-    pump_experiment_until(cx, &app, |app| {
-        !app.experiment_ui.detail_loading
-            && app.experiment_ui.detail_errors.events.is_none()
-            && app.experiment_ui.detail_errors.stdout.is_some()
-    });
-    app.read_with(&*cx, |app, _| {
-        let ui = &app.experiment_ui;
-        assert_eq!(ui.events.len(), 2);
-        assert_eq!(ui.events[0].message.as_deref(), Some("starting"));
-        assert_eq!(ui.events[1].progress, Some(1.0));
-        assert!(ui.stdout.is_empty());
-        assert!(ui.stderr.contains("experiment stderr"));
-        assert_eq!(ui.metrics.len(), 1);
-        assert_eq!(ui.artifacts.len(), 1);
-        assert_eq!(ui.selected_run_id.as_deref(), Some(first_id.as_str()));
-    });
-    assert!(cx.debug_bounds("experiment-events-error").is_none());
-    assert!(cx.debug_bounds("experiment-log-stdout-error").is_some());
-    assert!(cx.debug_bounds("experiment-event-0").is_some());
-    assert!(cx.debug_bounds("experiment-artifact-data").is_some());
-    assert!(cx.debug_bounds("experiment-detail-retry").is_some());
-
-    fs::remove_dir(&stdout_path).unwrap();
-    fs::rename(&stdout_hidden, &stdout_path).unwrap();
-    click(cx, "experiment-detail-retry");
-    pump_experiment_until(cx, &app, |app| {
-        !app.experiment_ui.detail_loading && !app.experiment_ui.has_detail_errors()
-    });
-    app.read_with(&*cx, |app, _| {
-        let ui = &app.experiment_ui;
-        assert_eq!(ui.selected_run_id.as_deref(), Some(first_id.as_str()));
-        assert_eq!(ui.detail_for_run_id.as_deref(), Some(first_id.as_str()));
-        assert_eq!(ui.events.len(), 2);
-        assert!(ui.stdout.contains("experiment stdout"));
-        assert!(ui.stderr.contains("experiment stderr"));
-        assert_eq!(ui.metrics.len(), 1);
-        assert_eq!(ui.artifacts.len(), 1);
-        let value = ui
-            .parameters
-            .iter()
-            .find(|parameter| parameter.name == "value")
-            .expect("value parameter");
-        assert_eq!(value.text, "42");
-    });
-    assert!(cx.debug_bounds("experiment-detail-retry").is_none());
-    assert!(cx.debug_bounds("experiment-event-1").is_some());
-    assert!(cx.debug_bounds("experiment-artifact-data").is_some());
-    assert!(cx.debug_bounds("experiment-log-stdout").is_some());
-    close_experiment_app(cx, &app);
-}
-
-#[test]
-#[allow(clippy::field_reassign_with_default)] // debt
-fn experiment_detail_clear_invalidates_pending_request_and_partial_snapshot_recovers() {
-    let mut ui = ExperimentUiState::default();
-    ui.selected_run_id = Some("run-1".to_string());
-    ui.detail_for_run_id = Some("run-1".to_string());
-    ui.detail_request = 7;
-    ui.artifact_request = 2;
-    ui.detail_loading = true;
-    ui.metrics = vec![ExperimentMetricView {
-        name: "old".to_string(),
-        value: "1".to_string(),
-    }];
-    ui.artifacts = vec![ExperimentArtifactView {
-        name: "old".to_string(),
-        path: "old.txt".to_string(),
-        size: 1,
-        sha256: "old".to_string(),
-    }];
-    ui.stdout = "old stdout".to_string();
-    ui.stderr = "old stderr".to_string();
-    ui.detail_errors.events = Some("stale error".to_string());
-
-    ui.clear_detail_payload();
-
-    assert_eq!(ui.detail_request, 8);
-    assert_eq!(ui.artifact_request, 3);
-    assert!(!ui.detail_loading);
-    assert!(ui.detail_for_run_id.is_none());
-    assert!(ui.metrics.is_empty());
-    assert!(ui.artifacts.is_empty());
-    assert!(ui.stdout.is_empty());
-    assert!(ui.stderr.is_empty());
-    assert!(!ui.has_detail_errors());
-
-    ui.selected_run_id = Some("run-2".to_string());
-    ui.detail_loading = true;
-    ui.apply_detail_snapshot(
-        "run-2",
-        super::experiments::RunDetailSnapshot {
-            events: Err("events unavailable".to_string()),
-            metrics: Ok(vec![ExperimentMetricView {
-                name: "answer".to_string(),
-                value: "21".to_string(),
-            }]),
-            artifacts: Ok(vec![ExperimentArtifactView {
-                name: "data".to_string(),
-                path: "artifacts/data.json".to_string(),
-                size: 42,
-                sha256: "abc".to_string(),
-            }]),
-            stdout: Err("stdout unavailable".to_string()),
-            stderr: Ok("stderr kept".to_string()),
-        },
-    );
-
-    assert_eq!(ui.detail_for_run_id.as_deref(), Some("run-2"));
-    assert!(!ui.detail_loading);
-    assert_eq!(
-        ui.detail_errors.events.as_deref(),
-        Some("events unavailable")
-    );
-    assert_eq!(
-        ui.detail_errors.stdout.as_deref(),
-        Some("stdout unavailable")
-    );
-    assert!(ui.detail_errors.metrics.is_none());
-    assert!(ui.detail_errors.artifacts.is_none());
-    assert!(ui.detail_errors.stderr.is_none());
-    assert!(ui.events.is_empty());
-    assert_eq!(ui.metrics.len(), 1);
-    assert_eq!(ui.metrics[0].value, "21");
-    assert_eq!(ui.artifacts.len(), 1);
-    assert_eq!(ui.artifacts[0].name, "data");
-    assert!(ui.stdout.is_empty());
-    assert_eq!(ui.stderr, "stderr kept");
-}
-
-#[gpui::test]
-fn experiment_detail_loading_and_empty_copy_match_legacy_contract(cx: &mut TestAppContext) {
-    let fixture = setup_experiment_project();
-    let (app, cx) = open_experiment_window(cx, &fixture);
-    enter_experiments_view(cx, &app);
-    let run = ExperimentRunView {
-        id: "run-empty".to_string(),
-        plugin_id: "plugin-empty".to_string(),
-        plugin_version: "0.1.0".to_string(),
-        revision: "rev".to_string(),
-        revision_kind: "git".to_string(),
-        dirty: false,
-        parameters: serde_json::json!({}),
-        input_hash: "input-sha".to_string(),
-        environment: serde_json::json!({}),
-        status: "succeeded".to_string(),
-        validation_status: "passed".to_string(),
-        exit_code: Some(0),
-        error: None,
-        failure: None,
-        run_dir: "runs/run-empty".to_string(),
-        created_at: 1,
-        started_at: Some(2),
-        finished_at: Some(3),
-    };
-    app.update(cx, |app, cx| {
-        app.experiment_ui.clear_detail_payload();
-        app.experiment_ui.selected_run_id = Some(run.id.clone());
-        app.experiment_ui.selected_run = Some(run.clone());
-        app.experiment_ui.detail_for_run_id = Some(run.id.clone());
-        app.experiment_ui.detail_loading = true;
-        cx.notify();
-    });
-    cx.run_until_parked();
-    for selector in [
-        "experiment-detail-progress",
-        "experiment-metrics-loading",
-        "experiment-artifacts-loading",
-        "experiment-events-loading",
-        "experiment-logs-loading",
-    ] {
-        assert!(
-            cx.debug_bounds(selector).is_some(),
-            "missing detail loading state {selector}"
-        );
-    }
-
-    app.update(cx, |app, cx| {
-        app.experiment_ui.detail_loading = false;
-        cx.notify();
-    });
-    cx.run_until_parked();
-    for selector in [
-        "experiment-metrics-empty",
-        "experiment-artifacts-empty",
-        "experiment-events-empty",
-        "experiment-logs-empty",
-    ] {
-        assert!(
-            cx.debug_bounds(selector).is_some(),
-            "missing detail empty state {selector}"
-        );
-    }
-    assert!(cx.debug_bounds("experiment-log-stdout").is_none());
-    assert!(cx.debug_bounds("experiment-log-stderr").is_none());
-    close_experiment_app(cx, &app);
-}
-
-#[gpui::test]
-fn experiment_cancel_targets_active_run_while_viewing_history(cx: &mut TestAppContext) {
-    let Some(python) = find_experiment_python() else {
-        eprintln!("skipping experiment cancel UI test: no real Python 3.9+ found");
-        return;
-    };
-    let fixture = setup_experiment_project();
-    let (app, cx) = open_experiment_window(cx, &fixture);
-    enter_experiments_view(cx, &app);
-    configure_python_and_probe(cx, &app, &python);
-
-    click(cx, "experiment-run");
-    let first_id = app.read_with(&*cx, |app, _| {
-        assert!(app.experiment_ui.start_error.is_none());
-        app.experiment_ui
-            .active_run_id
-            .clone()
-            .expect("first active run")
-    });
-    pump_experiment_until(cx, &app, |app| {
-        app.experiment_ui.active_run_id.is_none()
-            && app
-                .experiment_ui
-                .runs
-                .iter()
-                .any(|run| run.id == first_id && run.status == "succeeded")
-            && app
-                .experiment_ui
-                .selected_run
-                .as_ref()
-                .is_some_and(|run| run.id == first_id && run.status == "succeeded")
-            && !app.experiment_ui.detail_loading
-    });
-
-    click(cx, "experiment-param-mode-option-1");
-    app.read_with(&*cx, |app, _| {
-        let mode = app
-            .experiment_ui
-            .parameters
-            .iter()
-            .find(|parameter| parameter.name == "mode")
-            .unwrap();
-        assert_eq!(mode.enum_value.as_deref(), Some("slow"));
-    });
-    click(cx, "experiment-run");
-    let second_id = app.read_with(&*cx, |app, _| {
-        assert!(
-            app.experiment_ui.start_error.is_none(),
-            "second start failed: {:?}",
-            app.experiment_ui.start_error
-        );
-        app.experiment_ui
-            .active_run_id
-            .clone()
-            .expect("second active run")
-    });
-    assert_ne!(first_id, second_id);
-    pump_experiment_until(cx, &app, |app| {
-        app.experiment_ui.active_run_id.as_deref() == Some(second_id.as_str())
-            && app
-                .experiment_ui
-                .runs
-                .iter()
-                .any(|run| run.id == second_id && run.status == "running")
-    });
-
-    click(cx, "btn-reload");
-    app.read_with(&*cx, |app, _| {
-        assert!(
-            app.status.message.contains("已取消重新载入"),
-            "{}",
-            app.status.message
-        );
-        assert_eq!(
-            app.experiment_ui.active_run_id.as_deref(),
-            Some(second_id.as_str())
-        );
-    });
-
-    let first_row_index = app.read_with(&*cx, |app, _| {
-        app.experiment_ui
-            .runs
-            .iter()
-            .position(|run| run.id == first_id)
-            .expect("first run history row")
-    });
-    let first_row_selector: &'static str =
-        Box::leak(format!("experiment-run-{first_row_index}").into_boxed_str());
-    click(cx, first_row_selector);
-    pump_experiment_until(cx, &app, |app| {
-        app.experiment_ui.selected_run_id.as_deref() == Some(first_id.as_str())
-            && app.experiment_ui.detail_for_run_id.as_deref() == Some(first_id.as_str())
-            && app
-                .experiment_ui
-                .selected_run
-                .as_ref()
-                .is_some_and(|run| run.id == first_id && run.status == "succeeded")
-            && !app.experiment_ui.detail_loading
-    });
-    app.read_with(&*cx, |app, _| {
-        assert_eq!(
-            app.experiment_ui.active_run_id.as_deref(),
-            Some(second_id.as_str())
-        );
-        assert_eq!(
-            app.experiment_ui.selected_run_id.as_deref(),
-            Some(first_id.as_str())
-        );
-    });
-    assert!(cx.debug_bounds("experiment-active-notice").is_some());
-
-    click(cx, "experiment-cancel");
-    pump_experiment_until(cx, &app, |app| {
-        app.experiment_ui.active_run_id.is_none()
-            && app
-                .experiment_ui
-                .runs
-                .iter()
-                .any(|run| run.id == second_id && run.status == "canceled")
-            && app
-                .session
-                .as_ref()
-                .is_some_and(|session| session.experiment_context().ensure_can_close().is_ok())
-    });
-    app.read_with(&*cx, |app, _| {
-        let second = app
-            .experiment_ui
-            .runs
-            .iter()
-            .find(|run| run.id == second_id)
-            .expect("canceled run");
-        assert_eq!(second.status, "canceled");
-        let first = app
-            .experiment_ui
-            .runs
-            .iter()
-            .find(|run| run.id == first_id)
-            .expect("first run");
-        assert_eq!(first.status, "succeeded");
-        assert_eq!(
-            app.experiment_ui.selected_run_id.as_deref(),
-            Some(first_id.as_str())
-        );
-        let selected = app
-            .experiment_ui
-            .selected_run
-            .as_ref()
-            .expect("selected run");
-        assert_eq!(selected.id, first_id);
-        assert_eq!(selected.status, "succeeded");
-        assert_eq!(selected.exit_code, Some(0));
-        assert!(
-            app.status.message.contains("取消"),
-            "{}",
-            app.status.message
-        );
-    });
-    close_experiment_app(cx, &app);
-}
-
-#[gpui::test]
-fn window_close_confirmation_traps_focus_and_restores_experiment_input(cx: &mut TestAppContext) {
-    let Some(python) = find_experiment_python() else {
-        eprintln!("skipping window close confirmation UI test: no real Python 3.9+ found");
-        return;
-    };
-    let fixture = setup_experiment_project();
-    let (app, cx) = open_experiment_window(cx, &fixture);
-    enter_experiments_view(cx, &app);
-    configure_python_and_probe(cx, &app, &python);
-    click(cx, "experiment-param-mode-option-1");
-    click(cx, "experiment-run");
-    let run_id = app.read_with(&*cx, |app, _| {
-        app.experiment_ui
-            .active_run_id
-            .clone()
-            .expect("active close-confirmation run")
-    });
-    pump_experiment_until(cx, &app, |app| {
-        app.experiment_ui
-            .runs
-            .iter()
-            .any(|run| run.id == run_id && run.status == "running")
-    });
-    click(cx, "experiment-python-input");
-    app.update_in(cx, |app, window, cx| {
-        assert!(app.experiment_focus.is_focused(window));
-        assert!(!app.on_window_should_close(window, cx));
-        assert!(app.window_close_confirming);
-        assert!(!app.window_close_waiting);
-        assert!(app.window_close_cancel_focus.is_focused(window));
-        assert_eq!(
-            app.experiment_ui.active_run_id.as_deref(),
-            Some(run_id.as_str())
-        );
-        assert!(app
-            .session
-            .as_ref()
-            .expect("project session")
-            .experiment_context()
-            .has_active_run());
-    });
-    cx.run_until_parked();
-    assert!(cx.debug_bounds("window-close-confirmation").is_some());
-    assert!(cx.debug_bounds("window-close-confirm").is_some());
-    assert!(cx.debug_bounds("window-close-cancel").is_some());
-    assert!(cx.debug_bounds("window-close-progress").is_none());
-
-    cx.simulate_keystrokes("tab");
-    app.update_in(cx, |app, window, _cx| {
-        assert!(app.window_close_confirm_focus.is_focused(window));
-        assert!(!app.window_close_cancel_focus.is_focused(window));
-    });
-    cx.simulate_keystrokes("shift-tab");
-    app.update_in(cx, |app, window, _cx| {
-        assert!(app.window_close_cancel_focus.is_focused(window));
-        assert!(!app.window_close_confirm_focus.is_focused(window));
-    });
     cx.simulate_keystrokes("escape");
-    app.update_in(cx, |app, window, _cx| {
-        assert!(!app.window_close_confirming);
-        assert!(app.experiment_focus.is_focused(window));
-        assert_eq!(
-            app.experiment_ui.active_run_id.as_deref(),
-            Some(run_id.as_str())
-        );
-    });
-    assert!(cx.debug_bounds("window-close-overlay").is_none());
-
-    app.update_in(cx, |app, window, cx| {
-        assert!(!app.on_window_should_close(window, cx));
-        assert!(app.window_close_confirming);
-        assert!(app.window_close_cancel_focus.is_focused(window));
-        assert!(!app.on_window_should_close(window, cx));
-        assert!(!app.window_close_confirming);
-        assert!(app.experiment_focus.is_focused(window));
-        assert_eq!(
-            app.experiment_ui.active_run_id.as_deref(),
-            Some(run_id.as_str())
-        );
-        assert!(app
-            .session
-            .as_ref()
-            .expect("project session")
-            .experiment_context()
-            .has_active_run());
-    });
-    assert!(cx.debug_bounds("window-close-overlay").is_none());
-
-    click(cx, "experiment-cancel");
-    pump_experiment_until(cx, &app, |app| {
-        app.experiment_ui.active_run_id.is_none()
-            && app
-                .session
-                .as_ref()
-                .is_some_and(|session| session.experiment_context().ensure_can_close().is_ok())
-    });
-    close_experiment_app(cx, &app);
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("btn-import").is_none());
 }
 
 #[gpui::test]
-fn close_cleanup_timeout_keeps_project_locked_and_can_return(cx: &mut TestAppContext) {
-    let Some(python) = find_experiment_python() else {
-        eprintln!("skipping close cleanup timeout UI test: no real Python 3.9+ found");
-        return;
-    };
-    let fixture = setup_experiment_project();
-    let (app, cx) = open_experiment_window(cx, &fixture);
-    enter_experiments_view(cx, &app);
-    configure_python_and_probe(cx, &app, &python);
-    click(cx, "experiment-param-mode-option-1");
-    click(cx, "experiment-run");
-    let (run_id, project_key) = app.read_with(&*cx, |app, _| {
-        (
-            app.experiment_ui
-                .active_run_id
-                .clone()
-                .expect("active close-timeout run"),
-            app.session
-                .as_ref()
-                .expect("project session")
-                .project_key()
-                .to_string(),
-        )
-    });
-    pump_experiment_until(cx, &app, |app| {
-        app.experiment_ui
-            .runs
-            .iter()
-            .any(|run| run.id == run_id && run.status == "running")
-    });
-    let marker_directory = fixture.data.join("run-markers");
-    let marker_path = marker_directory.join(format!("{project_key}.json"));
-    let receipt_path = marker_directory.join(format!("{project_key}.cleaned.json"));
-    #[cfg(windows)]
-    let marker_guard = {
-        use std::os::windows::fs::OpenOptionsExt;
-        fs::OpenOptions::new()
-            .read(true)
-            .share_mode(0)
-            .open(&marker_path)
-            .expect("hold cleanup marker without delete sharing")
-    };
-    #[cfg(not(windows))]
-    let marker_guard = {
-        fs::remove_file(&marker_path).expect("remove marker before directory fault");
-        fs::create_dir(&marker_path).expect("retain marker path as a directory");
-        marker_path.clone()
-    };
+fn window_close_preserves_dirty_editor_and_allows_exit_after_save(cx: &mut TestAppContext) {
+    let fixture = setup_project();
+    let (app, cx) = open_project_window(cx, &fixture);
+    click(cx, "btn-edit");
+    cx.simulate_input("draft");
     app.update_in(cx, |app, window, cx| {
-        app.start_window_close_cleanup_with_timeout(window, cx, Duration::from_millis(150));
+        assert!(!app.on_window_should_close(window, cx));
+        assert!(app.session.is_some());
+        assert!(app.editor.as_ref().unwrap().dirty());
+        assert_eq!(app.active_input_target(window), Some(InputTarget::Editor));
     });
+    let lock = fixture.project.join(".heron.lock");
+    assert!(lock.exists());
+    let path = fixture.project.join("theory/ddpm.md");
+    assert_eq!(
+        fs::read_to_string(&path).unwrap(),
+        "# DDPM\n\npredict noise\n"
+    );
+    cx.simulate_input("!");
+    cx.simulate_keystrokes("ctrl-s");
     cx.run_until_parked();
-    assert!(cx.debug_bounds("window-close-progress").is_some());
-    pump_experiment_until(cx, &app, |app| {
-        !app.window_close_waiting && app.window_close_error.is_some()
-    });
-    app.read_with(&*cx, |app, _| {
-        let error = app.window_close_error.as_ref().expect("close timeout");
-        assert!(error.contains("项目锁仍保留"), "{error}");
-        assert!(app.session.is_some());
-    });
-    assert!(fixture.project.join(".heron.lock").exists());
-    assert!(marker_path.exists());
-    assert!(cx.debug_bounds("window-close-error-title").is_some());
-    assert!(cx.debug_bounds("window-close-retry").is_some());
-    click(cx, "window-close-dismiss");
-    app.read_with(&*cx, |app, _| {
-        assert!(app.window_close_error.is_none());
-        assert!(!app.window_close_waiting);
-        assert!(app.session.is_some());
-    });
-    assert!(cx.debug_bounds("window-close-overlay").is_none());
-    drop(marker_guard);
-    #[cfg(not(windows))]
-    fs::remove_dir(&marker_path).expect("remove directory marker fault");
-    let _ = fs::remove_file(&marker_path);
-    let _ = fs::remove_file(&receipt_path);
-    pump_experiment_until(cx, &app, |app| {
-        app.session
-            .as_ref()
-            .is_some_and(|session| session.experiment_context().ensure_can_close().is_ok())
+    assert_eq!(
+        fs::read_to_string(path).unwrap(),
+        "draft!# DDPM\n\npredict noise\n"
+    );
+    pump_visual_until(cx, &app, |app| {
+        !app.reading_write_pending() && !app.session.as_ref().unwrap().preferences_pending()
     });
     app.update_in(cx, |app, window, cx| {
+        assert!(!app.editor.as_ref().unwrap().dirty());
         assert!(app.on_window_should_close(window, cx));
     });
-    close_experiment_app(cx, &app);
+    close_project_session(cx, &app);
+    assert!(!lock.exists());
 }
 
 #[gpui::test]
-fn experiment_input_composition_uses_utf16_ranges(cx: &mut TestAppContext) {
-    let fixture = setup_experiment_project();
-    let (app, cx) = open_experiment_window(cx, &fixture);
-    enter_experiments_view(cx, &app);
-    click(cx, "experiment-python-input");
-    app.update_in(cx, |app, window, cx| {
-        app.replace_and_mark_text_in_range(None, "注意🙂", Some(4..4), window, cx);
-        assert_eq!(app.experiment_ui.python_input, "注意🙂");
-        assert_eq!(app.experiment_ui.marked_range, Some(0..10));
-        assert_eq!(app.experiment_marked_text_range(), Some(0..4));
-        assert_eq!(app.text_length_utf16(window, cx), Some(4));
-        assert_eq!(
-            app.experiment_selection_for_input()
-                .map(|selection| selection.range),
-            Some(4..4)
-        );
-        app.replace_and_mark_text_in_range(None, "", Some(0..0), window, cx);
-        assert_eq!(app.experiment_ui.python_input, "");
-        assert_eq!(app.experiment_ui.marked_range, None);
-        assert_eq!(app.experiment_marked_text_range(), None);
-        assert_eq!(app.text_length_utf16(window, cx), Some(0));
-
-        app.replace_and_mark_text_in_range(Some(0..0), "a\nb\tc", Some(1..1), window, cx);
-        assert_eq!(app.experiment_ui.python_input, "a b c");
-        assert_eq!(app.experiment_ui.marked_range, Some(0..5));
-        app.replace_and_mark_text_in_range(None, "", Some(0..0), window, cx);
-        assert_eq!(app.experiment_ui.python_input, "");
-        assert_eq!(app.experiment_ui.marked_range, None);
-    });
-    close_experiment_app(cx, &app);
-}
-
-#[gpui::test]
-fn experiment_search_overlay_preserves_draft_and_restores_focus(cx: &mut TestAppContext) {
-    let fixture = setup_experiment_project();
-    let (app, cx) = open_experiment_window(cx, &fixture);
-    enter_experiments_view(cx, &app);
-    click(cx, "experiment-python-input");
-    app.update_in(cx, |app, window, cx| {
-        app.experiment_replace_input_range(Some(0..0), "draft-path", window, cx);
-    });
+fn document_search_overlay_preserves_draft_and_restores_focus(cx: &mut TestAppContext) {
+    let fixture = setup_project();
+    let (app, cx) = open_project_window(cx, &fixture);
+    click(cx, "btn-edit");
+    cx.simulate_input("draft");
+    click(cx, "btn-shell-more");
+    cx.simulate_keystrokes("down down enter");
     cx.run_until_parked();
-    cx.simulate_keystrokes("ctrl-p");
-    app.read_with(&*cx, |app, _| {
+    app.update_in(cx, |app, window, _| {
+        assert!(!app.shell_menu_open());
         assert!(app.search_open);
         assert_eq!(app.search_mode, SearchMode::QuickOpen);
-        assert_eq!(app.experiment_ui.python_input, "draft-path");
-        assert_eq!(
-            app.experiment_ui.active_field,
-            Some(super::experiments::ExperimentField::PythonPath)
-        );
-    });
-    app.update_in(cx, |app, window, _cx| {
         assert_eq!(app.active_input_target(window), Some(InputTarget::Search));
     });
     cx.simulate_input("train");
-    app.read_with(&*cx, |app, _| {
-        assert_eq!(app.search_query, "train");
-        assert_eq!(app.experiment_ui.python_input, "draft-path");
-    });
     cx.simulate_keystrokes("escape");
-    app.read_with(&*cx, |app, _| {
+    cx.run_until_parked();
+    app.update_in(cx, |app, window, _| {
         assert!(!app.search_open);
-        assert_eq!(app.center_view, CenterView::Experiments);
-        assert_eq!(app.experiment_ui.python_input, "draft-path");
+        assert_eq!(app.search_query, "train");
+        assert_eq!(app.active_input_target(window), Some(InputTarget::Editor));
         assert_eq!(
-            app.experiment_ui.active_field,
-            Some(super::experiments::ExperimentField::PythonPath)
+            app.editor.as_ref().unwrap().text(),
+            "draft# DDPM\n\npredict noise\n"
         );
     });
-    app.update_in(cx, |app, window, _cx| {
-        assert_eq!(
-            app.active_input_target(window),
-            Some(InputTarget::Experiment)
-        );
-        assert!(app.experiment_focus.is_focused(window));
-    });
-    cx.simulate_input("X");
+    cx.simulate_input("!");
     app.read_with(&*cx, |app, _| {
-        assert_eq!(app.experiment_ui.python_input, "draft-pathX");
+        assert!(app
+            .editor
+            .as_ref()
+            .unwrap()
+            .text()
+            .starts_with("draft!# DDPM"));
     });
-    close_experiment_app(cx, &app);
+    close_project_session(cx, &app);
 }
 
 #[gpui::test]
-fn experiment_view_preserves_dirty_document_draft_when_returning_to_same_file(
+fn snapshots_view_preserves_dirty_document_draft_when_returning_to_same_file(
     cx: &mut TestAppContext,
 ) {
-    let fixture = setup_experiment_project();
-    let (app, cx) = open_experiment_window(cx, &fixture);
+    let fixture = setup_project();
+    let (app, cx) = open_project_window(cx, &fixture);
     click(cx, "btn-edit");
     cx.simulate_input("draft ");
     app.read_with(&*cx, |app, _| {
@@ -5321,9 +3914,11 @@ fn experiment_view_preserves_dirty_document_draft_when_returning_to_same_file(
             .starts_with("draft # DDPM"));
     });
 
-    enter_experiments_view(cx, &app);
+    click(cx, "btn-view-snapshots");
+    assert!(cx.debug_bounds("btn-undo").is_none());
+    assert!(cx.debug_bounds("btn-redo").is_none());
     app.read_with(&*cx, |app, _| {
-        assert_eq!(app.center_view, CenterView::Experiments);
+        assert_eq!(app.center_view, CenterView::Snapshots);
         assert!(app.editing);
         assert!(app.editor.as_ref().unwrap().dirty());
         assert!(app
@@ -5346,16 +3941,15 @@ fn experiment_view_preserves_dirty_document_draft_when_returning_to_same_file(
             .unwrap()
             .text()
             .starts_with("draft # DDPM"));
-        assert!(app.experiment_ui.active_field.is_none());
     });
     assert_eq!(
         fs::read_to_string(fixture.project.join("theory/ddpm.md")).unwrap(),
         "# DDPM\n\npredict noise\n"
     );
-    close_experiment_app(cx, &app);
+    close_project_session(cx, &app);
 }
 
-fn open_writing_window<'a>(
+fn open_project_window<'a>(
     cx: &'a mut TestAppContext,
     fixture: &Fixture,
 ) -> (Entity<HeronApp>, &'a mut VisualTestContext) {
@@ -5415,10 +4009,10 @@ fn open_writing_draft_row(
     });
 }
 
-fn close_writing_app(cx: &mut VisualTestContext, app: &Entity<HeronApp>) {
+fn close_project_session(cx: &mut VisualTestContext, app: &Entity<HeronApp>) {
     app.update(cx, |app, _| {
         if let Some(mut session) = app.session.take() {
-            session.close().expect("close writing session");
+            session.close().expect("close project session");
         }
     });
 }
@@ -5428,6 +4022,9 @@ fn assert_writing_bounds(cx: &mut VisualTestContext, width: f32, height: f32, wi
     assert_eq!(root.size.width, px(width));
     assert_eq!(root.size.height, px(height));
     let mut selectors = vec![
+        "btn-search",
+        "btn-mcp",
+        "btn-shell-more",
         "writing-panel",
         "writing-header",
         "writing-drafts-pane",
@@ -5440,6 +4037,8 @@ fn assert_writing_bounds(cx: &mut VisualTestContext, width: f32, height: f32, wi
     ];
     if with_document {
         selectors.extend([
+            "btn-undo",
+            "btn-redo",
             "writing-draft-0",
             "writing-document-meta",
             "writing-document-title",
@@ -5473,7 +4072,7 @@ fn assert_writing_bounds(cx: &mut VisualTestContext, width: f32, height: f32, wi
 #[gpui::test]
 fn writing_view_renders_drafts_at_both_window_sizes(cx: &mut TestAppContext) {
     let fixture = setup_project();
-    let (app, cx) = open_writing_window(cx, &fixture);
+    let (app, cx) = open_project_window(cx, &fixture);
     enter_writing_view(cx, &app);
     app.read_with(&*cx, |app, _| {
         assert_eq!(app.writing_ui.drafts.len(), 1);
@@ -5489,13 +4088,13 @@ fn writing_view_renders_drafts_at_both_window_sizes(cx: &mut TestAppContext) {
     cx.simulate_resize(size(px(960.), px(640.)));
     cx.run_until_parked();
     assert_writing_bounds(cx, 960., 640., true);
-    close_writing_app(cx, &app);
+    close_project_session(cx, &app);
 }
 
 #[gpui::test]
 fn writing_create_type_save_and_reuse_is_byte_exact(cx: &mut TestAppContext) {
     let fixture = setup_project();
-    let (app, cx) = open_writing_window(cx, &fixture);
+    let (app, cx) = open_project_window(cx, &fixture);
     enter_writing_view(cx, &app);
 
     click(cx, "writing-new-title");
@@ -5544,7 +4143,7 @@ fn writing_create_type_save_and_reuse_is_byte_exact(cx: &mut TestAppContext) {
     });
     let saved_bytes = fs::read(&path).unwrap();
     assert_eq!(saved_bytes, expected.as_bytes());
-    close_writing_app(cx, &app);
+    close_project_session(cx, &app);
 
     let (reopened, cx) = cx.add_window_view({
         let project = fixture.project.clone();
@@ -5573,7 +4172,7 @@ fn writing_create_type_save_and_reuse_is_byte_exact(cx: &mut TestAppContext) {
         assert!(!app.writing_has_unsaved_changes());
     });
     assert_eq!(fs::read(&path).unwrap(), saved_bytes);
-    close_writing_app(cx, &reopened);
+    close_project_session(cx, &reopened);
 }
 
 #[gpui::test]
@@ -5584,7 +4183,7 @@ fn writing_preserves_bom_and_crlf_when_saving(cx: &mut TestAppContext) {
     original.extend_from_slice(b"# DDPM\r\n\r\npredict noise\r\n");
     fs::write(&path, &original).unwrap();
 
-    let (app, cx) = open_writing_window(cx, &fixture);
+    let (app, cx) = open_project_window(cx, &fixture);
     enter_writing_view(cx, &app);
     open_writing_draft_row(cx, &app, 0, "theory/ddpm.md");
     app.read_with(&*cx, |app, _| {
@@ -5622,14 +4221,14 @@ fn writing_preserves_bom_and_crlf_when_saving(cx: &mut TestAppContext) {
         expected_bytes.len() as u64
     );
     assert!(!expected.replace("\r\n", "").contains('\n'));
-    close_writing_app(cx, &app);
+    close_project_session(cx, &app);
 }
 
 #[gpui::test]
 fn writing_conflict_preserves_local_draft_then_reloads_external(cx: &mut TestAppContext) {
     let fixture = setup_project();
     let path = fixture.project.join("theory/ddpm.md");
-    let (app, cx) = open_writing_window(cx, &fixture);
+    let (app, cx) = open_project_window(cx, &fixture);
     enter_writing_view(cx, &app);
     open_writing_draft_row(cx, &app, 0, "theory/ddpm.md");
 
@@ -5677,7 +4276,7 @@ fn writing_conflict_preserves_local_draft_then_reloads_external(cx: &mut TestApp
     });
     assert!(cx.debug_bounds("writing-conflict").is_none());
     assert_eq!(fs::read_to_string(&path).unwrap(), "外部版本\n");
-    close_writing_app(cx, &app);
+    close_project_session(cx, &app);
 }
 
 #[gpui::test]
@@ -5685,7 +4284,7 @@ fn writing_unsaved_guard_keeps_drafts_and_restores_saved_work(cx: &mut TestAppCo
     let fixture = setup_project();
     fs::write(fixture.project.join("theory/other.md"), "# Other\n").unwrap();
     let source_path = fixture.project.join("theory/ddpm.md");
-    let (app, cx) = open_writing_window(cx, &fixture);
+    let (app, cx) = open_project_window(cx, &fixture);
     enter_writing_view(cx, &app);
     open_writing_draft_row(cx, &app, 0, "theory/ddpm.md");
 
@@ -5724,10 +4323,10 @@ fn writing_unsaved_guard_keeps_drafts_and_restores_saved_work(cx: &mut TestAppCo
         );
     });
 
-    click(cx, "btn-view-experiments");
+    click(cx, "btn-view-snapshots");
     app.read_with(&*cx, |app, _| {
         assert_eq!(app.center_view, CenterView::Writing);
-        assert!(app.status.message.contains("切换到实验"));
+        assert!(app.status.message.contains("切换到快照"));
     });
 
     click(cx, "btn-reload");
@@ -5835,7 +4434,7 @@ fn writing_unsaved_guard_keeps_drafts_and_restores_saved_work(cx: &mut TestAppCo
         assert!(app.status.tone == Tone::Warn);
         assert!(app.status.message.contains("切换到写作"));
     });
-    close_writing_app(cx, &app);
+    close_project_session(cx, &app);
 }
 
 #[gpui::test]
@@ -5849,7 +4448,7 @@ fn writing_preview_strips_top_level_markers_only(cx: &mut TestAppContext) {
     );
     fs::write(fixture.project.join("theory/ddpm.md"), &source).unwrap();
 
-    let (app, cx) = open_writing_window(cx, &fixture);
+    let (app, cx) = open_project_window(cx, &fixture);
     enter_writing_view(cx, &app);
     open_writing_draft_row(cx, &app, 0, "theory/ddpm.md");
     app.read_with(&*cx, |app, _| {
@@ -5925,7 +4524,7 @@ fn writing_preview_strips_top_level_markers_only(cx: &mut TestAppContext) {
         fs::read_to_string(fixture.project.join("theory/ddpm.md")).unwrap(),
         source
     );
-    close_writing_app(cx, &app);
+    close_project_session(cx, &app);
 }
 
 #[gpui::test]
@@ -5943,7 +4542,7 @@ fn writing_export_cleans_markdown_without_mutating_source(cx: &mut TestAppContex
     let sidecar = b"{\"refs\":[\"keep\"]}".to_vec();
     fs::write(&sidecar_path, &sidecar).unwrap();
 
-    let (app, cx) = open_writing_window(cx, &fixture);
+    let (app, cx) = open_project_window(cx, &fixture);
     enter_writing_view(cx, &app);
     open_writing_draft_row(cx, &app, 0, "theory/ddpm.md");
     app.update_in(cx, |app, window, cx| {
@@ -6008,7 +4607,7 @@ fn writing_export_cleans_markdown_without_mutating_source(cx: &mut TestAppContex
         );
     });
     assert!(cx.debug_bounds("writing-export-notice").is_some());
-    close_writing_app(cx, &app);
+    close_project_session(cx, &app);
 }
 
 #[gpui::test]
@@ -6016,7 +4615,7 @@ fn writing_title_input_uses_utf16_ime_selection_and_validates_titles(cx: &mut Te
     let fixture = setup_project();
     let ddpm_path = fixture.project.join("theory/ddpm.md");
     let ddpm_before = fs::read(&ddpm_path).unwrap();
-    let (app, cx) = open_writing_window(cx, &fixture);
+    let (app, cx) = open_project_window(cx, &fixture);
     enter_writing_view(cx, &app);
     click(cx, "writing-new-title");
 
@@ -6081,14 +4680,14 @@ fn writing_title_input_uses_utf16_ime_selection_and_validates_titles(cx: &mut Te
         assert!(app.writing_ui.document.is_none());
     });
     assert_eq!(fs::read(&ddpm_path).unwrap(), ddpm_before);
-    close_writing_app(cx, &app);
+    close_project_session(cx, &app);
 }
 
 #[gpui::test]
 fn writing_editor_native_input_undo_redo_selection_and_ctrl_s(cx: &mut TestAppContext) {
     let fixture = setup_project();
     let path = fixture.project.join("theory/ddpm.md");
-    let (app, cx) = open_writing_window(cx, &fixture);
+    let (app, cx) = open_project_window(cx, &fixture);
     enter_writing_view(cx, &app);
     open_writing_draft_row(cx, &app, 0, "theory/ddpm.md");
 
@@ -6169,7 +4768,7 @@ fn writing_editor_native_input_undo_redo_selection_and_ctrl_s(cx: &mut TestAppCo
         assert!(!app.search_open);
         assert_eq!(app.active_input_target(window), Some(InputTarget::Editor));
     });
-    close_writing_app(cx, &app);
+    close_project_session(cx, &app);
 }
 
 fn close_mcp_app(cx: &mut VisualTestContext, app: &Entity<HeronApp>) {
@@ -6184,7 +4783,7 @@ fn close_mcp_app(cx: &mut VisualTestContext, app: &Entity<HeronApp>) {
 #[gpui::test]
 fn mcp_dock_renders_at_both_window_sizes(cx: &mut TestAppContext) {
     let fixture = setup_project();
-    let (app, cx) = open_experiment_window(cx, &fixture);
+    let (app, cx) = open_project_window(cx, &fixture);
     assert!(cx.debug_bounds("mcp-dock").is_none());
     click(cx, "btn-mcp");
     app.read_with(&*cx, |app, _| assert!(app.mcp_ui.open));
@@ -6203,7 +4802,7 @@ fn mcp_dock_renders_at_both_window_sizes(cx: &mut TestAppContext) {
 #[gpui::test]
 fn mcp_input_composition_search_and_focus_use_mcp_target(cx: &mut TestAppContext) {
     let fixture = setup_project();
-    let (app, cx) = open_experiment_window(cx, &fixture);
+    let (app, cx) = open_project_window(cx, &fixture);
     click(cx, "btn-mcp");
     click(cx, "mcp-receipt-input");
     app.update_in(cx, |app, window, cx| {
@@ -6223,6 +4822,13 @@ fn mcp_input_composition_search_and_focus_use_mcp_target(cx: &mut TestAppContext
         assert_eq!(app.mcp_ui.receipt, "");
         assert_eq!(app.mcp_ui.field.marked_range, None);
         assert_eq!(app.mcp_marked_text_range(), None);
+        assert_eq!(app.text_length_utf16(window, cx), Some(0));
+        app.replace_and_mark_text_in_range(Some(0..0), "a\nb\tc", Some(1..1), window, cx);
+        assert_eq!(app.mcp_ui.receipt, "a b c");
+        assert_eq!(app.mcp_ui.field.marked_range, Some(0..5));
+        app.replace_and_mark_text_in_range(None, "", Some(0..0), window, cx);
+        assert_eq!(app.mcp_ui.receipt, "");
+        assert_eq!(app.mcp_ui.field.marked_range, None);
         app.replace_text_in_range(Some(0..0), "draft receipt", window, cx);
     });
     cx.run_until_parked();
@@ -6252,22 +4858,6 @@ fn mcp_input_composition_search_and_focus_use_mcp_target(cx: &mut TestAppContext
         assert_eq!(app.mcp_ui.receipt, "draft receipt!");
     });
     close_mcp_app(cx, &app);
-}
-
-#[test]
-fn window_close_waits_only_for_a_running_experiment() {
-    assert_eq!(
-        super::window_close::classify_close(false, false),
-        super::window_close::CloseAction::Allow
-    );
-    assert_eq!(
-        super::window_close::classify_close(true, true),
-        super::window_close::CloseAction::WaitForCleanup
-    );
-    assert_eq!(
-        super::window_close::classify_close(true, false),
-        super::window_close::CloseAction::BlockedCleanup
-    );
 }
 
 #[gpui::test]
@@ -7460,7 +6050,7 @@ fn canvas_rewire_cancel_escape_refuses_invalid_targets_and_receipts(cx: &mut Tes
                 id: "ev_rewire".to_string(),
                 link_id: Some("lnk_noise".to_string()),
                 region_id: None,
-                path: "experiments/loss.json".to_string(),
+                path: "metrics/loss.json".to_string(),
                 note: "loss".to_string(),
                 created_at: String::new(),
             })
@@ -8382,7 +6972,7 @@ fn wait_mcp_result(server: &heron_mcp::server::Server, request_id: &str) -> serd
 #[gpui::test]
 fn mcp_desktop_pairing_approval_decline_audit_and_disconnect(cx: &mut TestAppContext) {
     let fixture = setup_project();
-    let (app, cx) = open_experiment_window(cx, &fixture);
+    let (app, cx) = open_project_window(cx, &fixture);
     let server = heron_mcp::server::Server::new(fixture.project.clone(), &fixture.data, false)
         .expect("start in-process MCP server");
     let receipt = serde_json::to_string(
@@ -8587,7 +7177,7 @@ fn select_source_line(
 #[gpui::test]
 fn mcp_current_selection_expands_saved_region_only_on_request(cx: &mut TestAppContext) {
     let fixture = setup_project();
-    let (app, cx) = open_experiment_window(cx, &fixture);
+    let (app, cx) = open_project_window(cx, &fixture);
     click(cx, "tree-src");
     click(cx, "tree-src/train.py");
     pump_mcp_until(cx, &app, |app| {

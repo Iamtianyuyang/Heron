@@ -1,6 +1,9 @@
 use super::*;
-use crate::app::widgets::{dialog_button, ButtonKind};
+use crate::app::design::tokens;
+use crate::app::widgets::ButtonKind;
 use crate::app::window_toolbar_button;
+
+pub(super) use crate::app::widgets::dialog_button;
 
 fn destination_label(path: &std::path::Path) -> String {
     let label = path.to_string_lossy();
@@ -95,14 +98,22 @@ impl HeronApp {
                         plan.file_count(),
                         format_snapshot_size(plan.bytes())
                     ))
-                    .child("在副本中修改源码，原项目保持不变。副本创建时的内容将作为对比基线。")
+                    .child(
+                        div()
+                            .text_color(rgb(tokens::TEXT))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .child("修改只保存在副本中，原项目保持不变。"),
+                    )
+                    .child("打开副本后，可随时与创建时的源码对比。")
                     .child(
                         div()
                             .debug_selector(|| "desk-copy-destination".to_string())
-                            .rounded_md()
-                            .bg(rgb(SIDEBAR))
+                            .font_family(code_font())
+                            .text_size(px(tokens::CODE))
+                            .line_height(px(tokens::CODE_LINE))
+                            .bg(rgb(tokens::SIDEBAR))
                             .p_2()
-                            .text_color(rgb(TEXT))
+                            .text_color(rgb(tokens::TEXT))
                             .flex()
                             .flex_wrap()
                             .child("保存到：")
@@ -140,7 +151,7 @@ impl HeronApp {
             Stage::Failed(error) => (
                 "无法完成研究副本操作",
                 div()
-                    .text_color(rgb(ERROR))
+                    .text_color(rgb(tokens::DANGER))
                     .child(error.clone())
                     .into_any_element(),
             ),
@@ -152,31 +163,39 @@ impl HeronApp {
             .debug_selector(|| "desk-copy-dialog".to_string())
             .flex()
             .flex_col()
-            .w(px(720.))
+            .w(px(600.))
+            .max_h(relative(0.92))
             .max_w(relative(0.94))
-            .when(!diff, |panel| panel.h(px(260.)))
+            .when(!diff, |panel| panel.h(px(300.)))
             .when(diff, |panel| panel.w(relative(0.92)))
             .gap_3()
-            .rounded_lg()
+            .rounded(px(tokens::CARD_RADIUS))
             .border_1()
-            .border_color(rgb(BORDER))
-            .bg(rgb(PANEL))
-            .p_6()
-            .text_color(rgb(MUTED))
-            .text_size(px(13.))
-            .line_height(px(19.))
+            .border_color(rgba(tokens::BORDER_RGBA))
+            .bg(rgb(tokens::PANEL))
+            .p_4()
+            .text_color(rgb(tokens::MUTED))
+            .text_size(px(tokens::BODY))
+            .line_height(px(tokens::CODE_LINE))
             .child(
                 div()
                     .flex_none()
-                    .text_size(px(16.))
-                    .text_color(rgb(TEXT))
+                    .text_size(px(tokens::TITLE))
+                    .text_color(rgb(tokens::TEXT))
                     .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .h(px(tokens::BAR))
+                    .flex()
+                    .items_center()
+                    .border_b_1()
+                    .border_color(rgba(tokens::BORDER_RGBA))
                     .child(title),
             )
             .child(
                 div()
                     .id("desk-copy-body")
-                    .when(!diff, |body| body.flex_1().min_h(px(0.)).overflow_scroll())
+                    .min_h(px(0.))
+                    .overflow_scroll()
+                    .when(!diff, |body| body.flex_1())
                     .child(body),
             )
             .when(!matches!(dialog.stage, Stage::Creating), |panel| {
@@ -223,7 +242,7 @@ impl HeronApp {
                 .flex()
                 .items_center()
                 .justify_center()
-                .bg(rgba(0x14203840))
+                .bg(rgba((tokens::TEXT << 8) | 64))
                 .child(panel)
                 .into_any_element(),
         )

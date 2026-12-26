@@ -62,7 +62,7 @@ impl PaperQueue {
             let failed = index == 0 && self.failure.is_some();
             Some((
                 item.theory.area.as_ref()?,
-                if failed { ERROR } else { WARN },
+                if failed { tokens::DANGER } else { tokens::WARN },
             ))
         })
     }
@@ -259,7 +259,15 @@ impl HeronApp {
         pair.anchors.paper_queue = None;
         self.status = Status {
             tone: Tone::Success,
-            message: "已保留论文块 · 拖动圆点连接代码块".into(),
+            message: if self
+                .session
+                .as_ref()
+                .is_some_and(|session| session.registry().file.code_blocks.is_empty())
+            {
+                "已保留论文块 · 选中右侧代码，点击「建代码块」".into()
+            } else {
+                "已保留论文块 · 将框边的圆点拖到代码块的圆点上".into()
+            },
         };
         if current && pair.anchors.draft.is_none() && self.select_region_in_memory(&head.id, cx) {
             self.queue_current_reading_selection(cx);

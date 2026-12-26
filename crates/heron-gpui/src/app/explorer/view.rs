@@ -1,21 +1,22 @@
 use super::*;
+use crate::app::design::tokens;
 
 impl Directory {
     fn footer(&self) -> (String, u32) {
         if self.loading.is_some() {
-            ("加载中…".to_owned(), MUTED)
+            ("加载中…".to_owned(), tokens::MUTED)
         } else if let Some(error) = &self.error {
-            (format!("重试 · {error}"), ERROR)
+            (format!("重试 · {error}"), tokens::DANGER)
         } else if self.next.is_some() {
             let mut message = format!("加载更多 · 已载入 {}", self.entries.len());
             if self.skipped > 0 {
                 message.push_str(&format!(" · {} 项未读", self.skipped));
             }
-            (message, ACCENT)
+            (message, tokens::ACCENT)
         } else if self.skipped > 0 {
-            (format!("重试 · {} 项未读", self.skipped), WARN)
+            (format!("重试 · {} 项未读", self.skipped), tokens::WARN)
         } else {
-            ("空目录".to_owned(), MUTED)
+            ("空目录".to_owned(), tokens::MUTED)
         }
     }
 }
@@ -89,18 +90,22 @@ impl HeronApp {
             .aria_label("刷新文件树")
             .flex_none()
             .min_w(px(24.))
-            .min_h(px(24.))
+            .min_h(px(tokens::ROW))
             .text_center()
             .px_1()
             .py_1()
             .rounded_md()
-            .text_size(px(11.))
-            .text_color(rgb(MUTED))
+            .text_size(px(tokens::CAPTION))
+            .text_color(rgb(tokens::MUTED))
             .on_mouse_down(gpui::MouseButton::Left, |_, window, _| {
                 window.prevent_default()
             })
             .cursor_pointer()
-            .hover(|style| style.bg(rgb(ACCENT_SOFT)).text_color(rgb(ACCENT)))
+            .hover(|style| {
+                style
+                    .bg(rgb(tokens::ACCENT_SOFT))
+                    .text_color(rgb(tokens::ACCENT))
+            })
             .child("刷新");
         crate::app::design::controls::press_button(
             button,
@@ -123,6 +128,9 @@ impl HeronApp {
         });
         div()
             .id("explorer")
+            .flex()
+            .flex_col()
+            .bg(rgb(tokens::SIDEBAR))
             .flex_1()
             .min_h(px(0.))
             .w_full()
@@ -131,8 +139,31 @@ impl HeronApp {
             .aria_label("项目文件")
             .on_key_down(cx.listener(Self::on_tree_key))
             .child(
+                div()
+                    .flex_none()
+                    .h(px(tokens::BAR))
+                    .px(px(tokens::SECTION_GAP))
+                    .flex()
+                    .items_center()
+                    .text_size(px(tokens::TITLE))
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .text_color(rgb(tokens::TEXT))
+                    .child("项目文件"),
+            )
+            .when(self.tree.rows.is_empty(), |tree| {
+                tree.child(
+                    div()
+                        .px(px(tokens::SECTION_GAP))
+                        .text_size(px(tokens::CAPTION))
+                        .text_color(rgb(tokens::MUTED))
+                        .child("暂无文件，可刷新文件树。"),
+                )
+            })
+            .child(
                 uniform_list("file-tree", self.tree.rows.len(), processor)
-                    .size_full()
+                    .flex_1()
+                    .min_h(px(0.))
+                    .w_full()
                     .track_scroll(&self.tree.scroll),
             )
             .into_any_element()
@@ -160,7 +191,7 @@ impl HeronApp {
             Row::Entry(entry) => (
                 format!("tree-{}", entry.path),
                 entry.name.clone(),
-                TEXT,
+                tokens::TEXT,
                 self.current_file() == Some(entry.path.as_str()),
             ),
             Row::Footer(path) => {
@@ -182,15 +213,23 @@ impl HeronApp {
             .flex()
             .flex_row()
             .items_center()
-            .h(px(24.))
+            .h(px(tokens::ROW))
             .w_full()
             .px(px(6.))
             .border_l_2()
-            .border_color(rgb(if focused { ACCENT } else { SIDEBAR }))
-            .when(focused || current, |line| line.bg(rgb(ACCENT_SOFT)))
+            .border_color(rgb(if focused {
+                tokens::ACCENT
+            } else {
+                tokens::SIDEBAR
+            }))
+            .when(selected || current, |line| {
+                line.bg(rgb(tokens::ACCENT_SOFT))
+            })
             .when(self.tree.selectable(row), |line| {
                 line.cursor_pointer()
-                    .hover(|style| style.bg(rgba(crate::app::design::tokens::HOVER_RGBA)))
+                    .when(!selected && !current, |row| {
+                        row.hover(|style| style.bg(rgba(tokens::HOVER_RGBA)))
+                    })
                     .on_click(cx.listener(move |app, _, window, cx| {
                         if app.tree.rows.get(index) == Some(&target) {
                             app.activate_tree_row(index, window, cx);
@@ -234,7 +273,7 @@ impl HeronApp {
                     .flex_none()
                     .h_full()
                     .pl(px(5.))
-                    .child(div().w(px(1.)).h_full().bg(rgb(BORDER)))
+                    .child(div().w(px(1.)).h_full().bg(rgba(tokens::BORDER_RGBA)))
             }));
         if let Row::Entry(entry) = row {
             let chevron = if !entry.is_dir {
@@ -250,8 +289,8 @@ impl HeronApp {
                     div()
                         .w(px(11.))
                         .flex_none()
-                        .text_size(px(11.))
-                        .text_color(rgb(MUTED))
+                        .text_size(px(tokens::CAPTION))
+                        .text_color(rgb(tokens::MUTED))
                         .child(chevron),
                 )
                 .child(icons::render(entry, expanded));
@@ -262,8 +301,12 @@ impl HeronApp {
                 .flex_1()
                 .min_w(px(0.))
                 .truncate()
-                .text_size(px(12.))
-                .text_color(rgb(if current { ACCENT } else { color }))
+                .text_size(px(tokens::BODY))
+                .text_color(rgb(if current || selected {
+                    tokens::ACCENT
+                } else {
+                    color
+                }))
                 .child(label),
         )
         .into_any_element()

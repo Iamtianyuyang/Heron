@@ -1,5 +1,7 @@
+use super::super::view::dialog_button;
 use super::*;
-use crate::app::widgets::{dialog_button, ButtonKind};
+use crate::app::design::tokens;
+use crate::app::widgets::ButtonKind;
 use crate::app::window_toolbar_button;
 
 impl HeronApp {
@@ -84,47 +86,55 @@ impl HeronApp {
             .debug_selector(|| "desk-checkpoint-form".to_string())
             .flex()
             .flex_col()
-            .w(px(800.))
+            .w(px(560.))
+            .max_h(relative(0.94))
             .max_w(relative(0.94))
-            .h(px(320.))
-            .p_6()
+            .h(px(364.))
+            .p_4()
             .gap_3()
-            .rounded_lg()
+            .rounded(px(tokens::CARD_RADIUS))
             .border_1()
-            .border_color(rgb(BORDER))
-            .bg(rgb(PANEL))
-            .text_color(rgb(TEXT))
-            .text_size(px(13.))
+            .border_color(rgba(tokens::BORDER_RGBA))
+            .bg(rgb(tokens::PANEL))
+            .text_color(rgb(tokens::TEXT))
+            .text_size(px(tokens::BODY))
             .line_height(px(20.))
             .child(
                 div()
-                    .text_size(px(16.))
+                    .text_size(px(tokens::TITLE))
                     .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .h(px(tokens::BAR))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .border_b_1()
+                    .border_color(rgba(tokens::BORDER_RGBA))
                     .child("保存研究断点"),
             )
             .child(
                 div()
-                    .text_color(rgb(MUTED))
+                    .text_color(rgb(tokens::MUTED))
                     .whitespace_nowrap()
                     .overflow_hidden()
+                    .truncate()
+                    .text_size(px(tokens::CAPTION))
                     .child(target),
             )
             .when(saving, |panel| panel.child("正在保存…"))
             .when(!saving, |panel| {
                 panel
                     .child(
-                        div().flex().gap_4().mt_3().children(
+                        div().flex_none().flex().flex_col().gap_3().children(
                             [
                                 (SnapshotField::Reason, "修改理由", "desk-checkpoint-reason"),
                                 (SnapshotField::Next, "下一步", "desk-checkpoint-next"),
                             ]
                             .map(|(field, label, selector)| {
                                 div()
-                                    .flex_1()
-                                    .min_w(px(0.))
+                                    .flex_none()
                                     .flex()
                                     .flex_col()
-                                    .gap_2()
+                                    .gap_1()
                                     .child(label)
                                     .child(self.render_snapshot_field(field, selector, cx))
                             }),
@@ -133,13 +143,20 @@ impl HeronApp {
                     .child(
                         div()
                             .id("desk-checkpoint-help")
+                            .text_size(px(tokens::CAPTION))
                             .flex_1()
                             .min_h(px(0.))
                             .overflow_scroll()
-                            .text_color(rgb(if error.is_some() { ERROR } else { MUTED }))
+                            .text_color(rgb(if error.is_some() {
+                                tokens::DANGER
+                            } else {
+                                tokens::MUTED
+                            }))
                             .child(
                                 error
-                                    .unwrap_or("Tab 切换输入框，Ctrl+S 保存。断点独立于论文批注。")
+                                    .unwrap_or(
+                                        "Tab 切换输入框，Ctrl+S 保存。放弃草稿会清除本次输入。",
+                                    )
                                     .to_owned(),
                             ),
                     )
@@ -152,7 +169,11 @@ impl HeronApp {
                             .child(dialog_button(
                                 if draft { "放弃草稿" } else { "取消" },
                                 "desk-checkpoint-cancel",
-                                ButtonKind::Secondary,
+                                if draft {
+                                    ButtonKind::Danger
+                                } else {
+                                    ButtonKind::Secondary
+                                },
                                 &dialog.cancel,
                                 |app, window, cx| app.cancel_checkpoint(true, window, cx),
                                 cx,
@@ -176,7 +197,7 @@ impl HeronApp {
             .flex()
             .items_center()
             .justify_center()
-            .bg(rgba(0x14203840))
+            .bg(rgba((tokens::TEXT << 8) | 64))
             .child(panel)
             .into_any_element()
     }
@@ -218,20 +239,25 @@ impl HeronApp {
             div()
                 .debug_selector(|| "desk-checkpoint-summary".to_string())
                 .flex_none()
-                .h(px(72.))
+                .h(px(tokens::ROW * 2. + 12.))
                 .flex()
                 .items_center()
                 .gap_4()
                 .px_4()
                 .py_2()
                 .border_t_1()
-                .border_color(rgb(BORDER))
-                .bg(rgb(PANEL))
-                .text_size(px(12.))
+                .border_color(rgba(tokens::BORDER_RGBA))
+                .bg(rgb(tokens::PANEL))
+                .text_size(px(tokens::CAPTION))
                 .line_height(px(17.))
                 .child(
                     div()
-                        .text_color(rgb(if warning { WARN } else { ACCENT }))
+                        .text_color(rgb(if warning {
+                            tokens::WARN
+                        } else {
+                            tokens::ACCENT
+                        }))
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
                         .child(self.checkpoint_location_label()),
                 )
                 .children(
@@ -246,14 +272,15 @@ impl HeronApp {
                             .h_full()
                             .flex()
                             .flex_col()
-                            .child(div().text_color(rgb(MUTED)).child(label))
+                            .child(div().text_color(rgb(tokens::MUTED)).child(label))
                             .child(
                                 div()
                                     .id(selector)
                                     .min_h(px(0.))
                                     .flex_1()
                                     .overflow_scroll()
-                                    .text_color(rgb(TEXT))
+                                    .text_color(rgb(tokens::TEXT))
+                                    .text_size(px(tokens::BODY))
                                     .child(text.clone()),
                             )
                     }),

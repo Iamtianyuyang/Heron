@@ -1,5 +1,5 @@
 use super::*;
-use crate::app::tests::{pump_visual_until, Fixture};
+use crate::app::tests::Fixture;
 use gpui::VisualTestContext;
 
 const SOURCE: &str = "src/train.py";
@@ -61,21 +61,18 @@ fn fallback_draft_blocks_project_switch(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn close_cleanup_rechecks_new_standalone_draft(cx: &mut TestAppContext) {
+fn close_protects_new_standalone_draft(cx: &mut TestAppContext) {
     let fixture = setup_project();
     let (app, view) = standalone(cx, &fixture, MIXED);
     app.update_in(view, |app, window, cx| {
-        app.start_window_close_cleanup_with_timeout(window, cx, Duration::from_secs(1));
-        assert!(app.window_close_waiting);
         app.editor
             .as_mut()
             .unwrap()
             .replace_selection("local ")
             .unwrap();
+        assert!(!app.on_window_should_close(window, cx));
     });
     view.run_until_parked();
-    view.executor().advance_clock(Duration::from_millis(100));
-    pump_visual_until(view, &app, |app| !app.window_close_waiting);
     app.read_with(&*view, |app, _| {
         assert!(
             app.status.message.contains("未保存"),

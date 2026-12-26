@@ -370,18 +370,52 @@ fn standalone_pdf_bar_also_draws_the_window_controls(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn settings_tab_is_the_last_nav_item_right_of_mcp(cx: &mut TestAppContext) {
-    let (_temp, _data, _app, view) = open_without_project(cx);
-    // 规格（design/settings-page.md §1.2 / §10.1-7）：「设置」是外壳导航第 8 项，
-    // x 必须大于 btn-mcp。以前它排在 MCP 左边，判据不成立。
-    let settings = view
-        .debug_bounds("btn-view-settings")
-        .expect("btn-view-settings");
-    let mcp = view.debug_bounds("btn-mcp").expect("btn-mcp");
-    assert!(
-        settings.origin.x > mcp.origin.x,
-        "设置应在 MCP 右侧：settings.x={} mcp.x={}",
-        f32::from(settings.origin.x),
-        f32::from(mcp.origin.x)
-    );
+fn five_tabs_and_global_actions_fit_and_stay_in_order(cx: &mut TestAppContext) {
+    let (_temp, _data, app, view) = open_without_project(cx);
+    let tabs = [
+        "btn-view-document",
+        "btn-view-algorithms",
+        "btn-view-snapshots",
+        "btn-view-writing",
+        "btn-view-settings",
+    ];
+    assert_eq!(chrome::PRIMARY_NAV.map(|(_, id, _)| id), tabs);
+    for (width, height) in [(960., 640.), (1440., 900.), (1920., 1080.), (2560., 1440.)] {
+        view.simulate_resize(size(px(width), px(height)));
+        view.run_until_parked();
+        for page in ["btn-view-settings", "btn-view-document"] {
+            click(view, page);
+            let bar = view.debug_bounds("shell-top-bar").unwrap();
+            let mut edge = bar.left();
+            for id in tabs
+                .into_iter()
+                .chain(["btn-search", "btn-mcp", "btn-shell-more"])
+            {
+                let item = view.debug_bounds(id).unwrap();
+                assert!(
+                    item.left() >= edge && item.right() <= bar.right() && item.size.width > px(0.),
+                    "{id} at {width}"
+                );
+                assert!(item.top() >= bar.top() && item.bottom() <= bar.bottom());
+                edge = item.right();
+            }
+        }
+        assert!(view.debug_bounds("welcome-open").is_some());
+        click(view, "btn-shell-more");
+        for id in [
+            "btn-open-project",
+            "btn-quick-open",
+            "btn-import",
+            "btn-export",
+            "btn-reload",
+        ] {
+            assert!(view.debug_bounds(id).is_some(), "{id} at {width}");
+        }
+        view.simulate_keystrokes("escape");
+        view.run_until_parked();
+        assert!(view.debug_bounds("shell-file-menu").is_none());
+        app.update_in(view, |app, window, _| {
+            assert!(app.root_focus.is_focused(window))
+        });
+    }
 }

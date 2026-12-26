@@ -80,7 +80,18 @@ fn route_follows_the_selected_box_and_refuses_unverified_code(cx: &mut TestAppCo
         assert!(tools.right() <= left.left() && right.right() <= note.left());
         assert!(chip.contains(&left.center()) && chip.contains(&right.center()));
         assert!(chip.size.width <= px(360.));
-        assert!(right.contains(&lines.center()) && lines.size.width > px(20.));
+        assert!(right.contains(&lines.center()) && lines.size.width >= px(28.));
+        if width < 1200. {
+            assert!(view.debug_bounds("desk-hint-chip").is_none());
+            assert!(right.size.width >= px(68.), "{width} · {right:?}");
+        }
+        assert!(
+            left.size.width >= px(32.) && right.size.width >= px(32.),
+            "{width} · {left:?} · {right:?}"
+        );
+        assert!(view
+            .debug_bounds("btn-shell-more")
+            .is_some_and(|files| files.right() <= bar.right()));
         assert!(view.debug_bounds("btn-undo").is_none());
         assert!(view.debug_bounds("btn-redo").is_none());
         assert!(view.debug_bounds("desk-return").is_none());

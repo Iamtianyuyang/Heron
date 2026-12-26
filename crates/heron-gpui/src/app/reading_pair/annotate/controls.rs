@@ -26,14 +26,18 @@ fn bar_button(
         .flex_none()
         .w(px(width))
         .h(px(20.))
-        .rounded(px(tokens::CONTROL_RADIUS))
+        .rounded(px(tokens::GRID))
         .flex()
         .items_center()
         .justify_center()
         .cursor_pointer()
         .text_size(px(tokens::CAPTION))
         .text_color(rgb(text_color))
-        .hover(|style| style.bg(rgba(tokens::BORDER_RGBA)))
+        .when(text_color == tokens::ACCENT, |item| {
+            item.bg(rgb(tokens::ACCENT_SOFT))
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+        })
+        .hover(|style| style.bg(rgba(tokens::HOVER_RGBA)))
         .on_mouse_down(MouseButton::Left, move |_, window, cx| {
             window.prevent_default();
             cx.stop_propagation();
@@ -63,6 +67,8 @@ fn color_dot(
         .items_center()
         .justify_center()
         .cursor_pointer()
+        .rounded(px(tokens::GRID))
+        .hover(|style| style.bg(rgba(tokens::HOVER_RGBA)))
         .on_mouse_down(MouseButton::Left, move |_, window, cx| {
             window.prevent_default();
             cx.stop_propagation();
@@ -70,9 +76,9 @@ fn color_dot(
         })
         .child(
             div()
-                .w(px(11.))
-                .h(px(11.))
-                .rounded(px(5.5))
+                .w(px(3. * tokens::GRID))
+                .h(px(3. * tokens::GRID))
+                .rounded(px(tokens::GRID))
                 .bg(rgb(swatch_color(color)))
                 .border_1()
                 .border_color(rgba(tokens::BORDER_RGBA)),
@@ -81,18 +87,14 @@ fn color_dot(
 }
 
 fn wrap_bar(width: f32, children: Vec<AnyElement>) -> AnyElement {
-    div()
+    tokens::overlay()
         .w(px(width))
         .h(px(BAR_HEIGHT))
         .rounded(px(tokens::CONTROL_RADIUS))
-        .bg(rgb(tokens::PANEL))
-        .border_1()
-        .border_color(rgba(tokens::BORDER_RGBA))
-        .shadow_md()
         .flex()
         .items_center()
         .gap(px(2.))
-        .px(px(4.))
+        .px(px(tokens::GRID))
         .occlude()
         .on_mouse_down(MouseButton::Left, |_, window, cx| {
             window.prevent_default();
@@ -147,7 +149,9 @@ impl HeronApp {
                     item.bg(rgb(tokens::ACCENT_SOFT))
                         .font_weight(gpui::FontWeight::SEMIBOLD)
                 })
-                .hover(|style| style.bg(rgba(tokens::BORDER_RGBA)))
+                .when(!active, |item| {
+                    item.hover(|style| style.bg(rgb(tokens::BG)).text_color(rgb(tokens::TEXT)))
+                })
                 .child(label)
         };
         div()

@@ -11,7 +11,7 @@ fn paper_drag_started(start: Point<Pixels>, position: Point<Pixels>) -> bool {
 }
 
 impl HeronApp {
-    pub(super) fn paper_draft_ready(&self) -> bool {
+    pub(in crate::app::reading_pair) fn paper_draft_ready(&self) -> bool {
         self.reading_pair.as_ref().is_some_and(|pair| {
             pair.anchors.paper_pending.is_none()
                 && pair
@@ -477,7 +477,11 @@ impl HeronApp {
 const HINT_MAX: f32 = 50. * crate::app::design::tokens::GRID;
 
 impl HeronApp {
-    pub(in crate::app) fn pair_context(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(in crate::app) fn pair_context(
+        &self,
+        width: Pixels,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         self.document.as_ref()?;
         let mut row = div()
             .flex_none()
@@ -621,7 +625,6 @@ impl HeronApp {
                         .text_color(rgb(crate::app::design::tokens::ACCENT)),
                 );
             }
-            row = row.children(self.render_checkpoint_resume(cx));
             hint =
                 self.selected_margin_fallback().or_else(|| {
                     if self.selected_link.as_deref().is_some_and(|id| {
@@ -629,7 +632,7 @@ impl HeronApp {
                     }) {
                         Some("源码位置待核对".to_string())
                     } else if self.selected_link.is_some() && self.wire_ready() {
-                        Some("拖动圆点改接 · 压框体拖动整框 · Esc 取消".to_string())
+                        (width >= px(1200.)).then(|| "拖动圆点改接".to_string())
                     } else {
                         self.selected_link
                             .as_deref()
