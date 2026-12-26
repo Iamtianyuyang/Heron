@@ -207,11 +207,10 @@ impl HeronApp {
                 } else {
                     format!("L{start}–{end}")
                 };
-                let name = symbol
-                    .as_ref()
-                    .map(|symbol| SharedString::from(format!("{file} · {symbol}")))
-                    .unwrap_or_else(|| file.clone());
-                let tip = format!("{} · {range}", pair.path);
+                let tip = match symbol {
+                    Some(symbol) => format!("{} · {symbol} · {range}", pair.path),
+                    None => format!("{} · {range}", pair.path),
+                };
                 let title_tip = title.to_string();
                 div()
                     .w_full()
@@ -278,9 +277,9 @@ impl HeronApp {
                                             .min_w(px(0.))
                                             .flex_1()
                                             .truncate()
-                                            .text_ellipsis_middle()
+                                            .text_ellipsis_start()
                                             .font_weight(gpui::FontWeight::SEMIBOLD)
-                                            .child(name),
+                                            .child(file.clone()),
                                     )
                                     .child(
                                         div()

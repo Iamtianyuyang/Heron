@@ -622,7 +622,7 @@ impl HeronApp {
             } else if self.selected_actions_available() {
                 row = row.child(
                     button("操作", "desk-actions", Self::open_selected_actions, cx)
-                        .w(px(12. * crate::app::design::tokens::GRID))
+                        .w(px(8. * crate::app::design::tokens::GRID))
                         .with_focus_handle(self.actions_focus.clone())
                         .aria_label("打开所选关联或原文框的操作菜单")
                         .bg(rgb(crate::app::design::tokens::ACCENT_SOFT))

@@ -61,7 +61,7 @@ Heron does not parse, store or modify project source for this integration. The e
 
 ## Failure behavior
 
-- Binary missing or not executable: `prepare` reports `available: false` with a Chinese recovery hint naming `HERON_CODE_MEMORY_BIN`; outline and locate fail and callers use local results. GPUI labels this `本地解析 · 未找到 codebase-memory-mcp`.
+- Binary missing or not executable: `prepare` reports `available: false` with a Chinese recovery hint naming `HERON_CODE_MEMORY_BIN`; outline and locate fail and callers use local results. GPUI shows `本地解析 · 项目索引不可用` with the provider and diagnostic on hover.
 - MCP process timeout, early exit, malformed or oversized output, or JSON-RPC error: the session is dropped, the command fails, and the UI keeps the local outline/candidates. The next request starts a fresh session; GPUI labels the fallback `本地解析 · codebase-memory-mcp 暂不可用`.
 - Index job failed or cancelled: the failure text is returned; an existing published index may still serve until refreshed. Excluded, missing and hidden files are not reindexed repeatedly.
 - Coverage or outline from an unsupported/empty file: an empty remote outline falls back to local declarations when the local parser finds any; non-source files keep the existing unsupported-type empty state. For C/C++/CUDA with no remote outline, the empty state explains that codebase-memory-mcp covers those languages and how the local fallback differs.

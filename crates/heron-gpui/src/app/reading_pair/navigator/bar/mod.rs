@@ -72,6 +72,15 @@ impl HeronApp {
     }
 
     fn pair_hint(&self, pair: &ReadingPair, cx: &mut Context<Self>) -> impl IntoElement {
+        // Reserve the range and the basename before truncation. The two actions
+        // share the remaining space equally, and shrink together on small windows.
+        let name = file::filename(&pair.path);
+        let name_units = name
+            .chars()
+            .map(|c| if c.is_ascii() { 2. } else { 4. })
+            .sum::<f32>();
+        let desired = (name_units + 26.) * 2. * tokens::GRID;
+        let limit = desired.clamp(104. * tokens::GRID, layout::ROUTE_MAX);
         div()
             .flex_1()
             .min_w(px(0.))
@@ -84,7 +93,7 @@ impl HeronApp {
                 div()
                     .flex_1()
                     .min_w(px(0.))
-                    .max_w(px(layout::ROUTE_MAX))
+                    .max_w(px(limit))
                     .flex()
                     .items_center()
                     .overflow_hidden()
