@@ -154,13 +154,7 @@ impl HeronApp {
                             .find(|(region, _)| region.id == selected)
                             .map(|(region, _)| region.summary.as_str())
                     })
-                    .map(|text| {
-                        text.trim()
-                            .chars()
-                            .take(90)
-                            .collect::<String>()
-                            .replace(['\r', '\n'], " ")
-                    })
+                    .map(|text| text.trim().to_owned())
             };
             layout.fallback = Some((selected.to_owned(), note));
         }

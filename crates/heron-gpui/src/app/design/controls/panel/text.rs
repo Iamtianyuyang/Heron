@@ -10,6 +10,7 @@ pub(in crate::app) struct TextButton {
     label: Option<SharedString>,
     content: Option<gpui::AnyElement>,
     keyboard: bool,
+    animate_press: bool,
     tint: u32,
     on_click: Activation,
     focus: Option<FocusHandle>,
@@ -26,6 +27,7 @@ pub(in crate::app) fn text_button(
         label: Some(label.into()),
         content: None,
         keyboard: true,
+        animate_press: true,
         tint: tokens::ACCENT,
         on_click: Box::new(on_click),
         focus: None,
@@ -42,6 +44,7 @@ pub(in crate::app) fn press_button(
         label: None,
         content: None,
         keyboard: true,
+        animate_press: true,
         tint: tokens::ACCENT,
         on_click: Box::new(on_click),
         focus: None,
@@ -50,6 +53,12 @@ pub(in crate::app) fn press_button(
 }
 
 impl TextButton {
+    /// Persistent navigation is already marked by the active underline.
+    pub(in crate::app) fn immediate_feedback(mut self) -> Self {
+        self.animate_press = false;
+        self
+    }
+
     pub(in crate::app) fn on_accent(mut self) -> Self {
         self.tint = tokens::TEXT;
         self
@@ -162,8 +171,10 @@ impl RenderOnce for TextButton {
             window.use_keyed_state(key, cx, |window, cx| Press::with_focus(window, cx, focus));
         let state = press.read(cx);
         let pressed = state.source.is_some();
-        let animate =
-            !cx.reduce_motion() && window.is_visible() && (pressed || state.cancelled.is_none());
+        let animate = self.animate_press
+            && !cx.reduce_motion()
+            && window.is_visible()
+            && (pressed || state.cancelled.is_none());
         let animation = motion::spring(if pressed && animate { 1. } else { 0. }, animate);
         let button = self.button.when(self.keyboard, |button| {
             button

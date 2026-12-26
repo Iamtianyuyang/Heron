@@ -168,10 +168,16 @@ impl HeronApp {
             self.tree.rebuild();
         }
         if let Some(index) = self.tree.index_of(&target) {
-            self.tree.selected = Some(index);
-            self.tree
-                .scroll
-                .scroll_to_item(index, gpui::ScrollStrategy::Center);
+            // Reveal only as much as necessary, except at a page boundary
+            // where the user also needs to see the next page action.
+            if matches!(self.tree.rows.get(index + 1), Some(Row::Footer(_))) {
+                self.tree.selected = Some(index);
+                self.tree
+                    .scroll
+                    .scroll_to_item(index, gpui::ScrollStrategy::Center);
+            } else {
+                self.tree.select(index);
+            }
         }
         self.tree.reveal = None;
     }

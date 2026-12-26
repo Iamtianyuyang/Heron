@@ -50,9 +50,12 @@ impl ProjectLock {
         match file.try_lock() {
             Ok(()) => {}
             Err(TryLockError::WouldBlock) => {
+                let project = root
+                    .file_name()
+                    .unwrap_or(root.as_os_str())
+                    .to_string_lossy();
                 return Err(AppError::Locked(format!(
-                    "项目已被锁定：{}。确认没有其他 Heron 在写该项目后再处理",
-                    path.display()
+                    "项目已被锁定。请先在其他窗口关闭「{project}」，再重新打开。"
                 )));
             }
             Err(TryLockError::Error(error)) => {

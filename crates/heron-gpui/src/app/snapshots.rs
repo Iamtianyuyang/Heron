@@ -13,6 +13,7 @@ use super::{
     code_font, design::tokens, next_char_boundary, offset_from_utf16, offset_to_utf16,
     previous_char_boundary, reading_pair::same_source, CenterView, HeronApp, Status, Tone,
 };
+use crate::app::shell::{rail, toolbar, Workspace};
 
 mod research_copy;
 
@@ -1313,7 +1314,7 @@ impl HeronApp {
         cx.notify();
     }
 
-    pub(super) fn render_snapshots(&self, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn render_snapshots(&self, cx: &mut Context<Self>) -> Workspace {
         let ui = &self.snapshot_ui;
         let busy = ui.busy();
         let has_base = ui.base.is_some();
@@ -1397,27 +1398,7 @@ impl HeronApp {
                     ),
             );
         }
-        let rail = div()
-            .w(px(tokens::SIDEBAR_WIDTH))
-            .max_w(relative(0.31))
-            .min_w(px(0.))
-            .h_full()
-            .flex()
-            .flex_col()
-            .bg(rgb(tokens::SIDEBAR))
-            .border_r_1()
-            .border_color(rgba(tokens::BORDER_RGBA))
-            .child(
-                div()
-                    .h(px(tokens::BAR))
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .px_3()
-                    .text_size(px(tokens::TITLE))
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .child("项目快照"),
-            )
+        let rail = rail()
             .child(
                 div()
                     .h(px(tokens::ROW))
@@ -1464,19 +1445,10 @@ impl HeronApp {
                             cx,
                         ))
                 });
-        let header = div()
+        let header = toolbar()
             .id("snapshot-header")
             .debug_selector(|| "snapshot-header".to_string())
             .overflow_x_scroll()
-            .flex_none()
-            .h(px(tokens::BAR))
-            .w_full()
-            .px_2()
-            .flex()
-            .items_center()
-            .gap_1()
-            .border_b_1()
-            .border_color(rgba(tokens::BORDER_RGBA))
             .child(
                 div()
                     .flex_1()
@@ -1495,6 +1467,7 @@ impl HeronApp {
         let mut body = div()
             .id("snapshot-body-scroll")
             .debug_selector(|| "snapshot-body".to_string())
+            .text_size(px(tokens::BODY))
             .flex_1()
             .min_h(px(0.))
             .w_full()
@@ -1558,7 +1531,12 @@ impl HeronApp {
                         cx,
                     ))),
             );
-            return snapshot_shell(rail, header, body);
+            let page = Workspace::new(body).selector("snapshot-panel");
+            return if ui.history.is_empty() {
+                page
+            } else {
+                page.rail(rail)
+            };
         };
 
         let git_meta = match (&base.branch, &base.revision) {
@@ -1675,7 +1653,10 @@ impl HeronApp {
             }
         }
 
-        snapshot_shell(rail, header, body)
+        Workspace::new(body)
+            .selector("snapshot-panel")
+            .tools(header)
+            .rail(rail)
     }
 
     fn render_snapshot_restore(
@@ -2279,35 +2260,6 @@ impl HeronApp {
         }
         input.into_any_element()
     }
-}
-
-fn snapshot_shell(
-    rail: gpui::Div,
-    header: gpui::Stateful<gpui::Div>,
-    body: gpui::Stateful<gpui::Div>,
-) -> AnyElement {
-    div()
-        .debug_selector(|| "snapshot-panel".to_string())
-        .flex_1()
-        .min_w(px(0.))
-        .h_full()
-        .flex()
-        .flex_row()
-        .bg(rgb(tokens::PANEL))
-        .text_color(rgb(tokens::TEXT))
-        .text_size(px(tokens::BODY))
-        .child(rail)
-        .child(
-            div()
-                .flex_1()
-                .min_w(px(0.))
-                .h_full()
-                .flex()
-                .flex_col()
-                .child(header)
-                .child(body),
-        )
-        .into_any_element()
 }
 
 fn snapshot_button<F>(

@@ -13,7 +13,6 @@ pub(super) struct Menu {
 #[derive(Clone, Copy)]
 enum Action {
     Window(fn(&mut HeronApp, &mut Window, &mut Context<HeronApp>)),
-    View(CenterView),
     Command(fn(&mut HeronApp, &mut Context<HeronApp>)),
 }
 
@@ -48,7 +47,7 @@ impl HeronApp {
         cx.notify();
     }
 
-    fn close_pair_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(in crate::app) fn close_pair_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(menu) = self.desk.menu.take() {
             window.focus(&menu.previous, cx);
             cx.notify();
@@ -57,7 +56,7 @@ impl HeronApp {
 
     pub(in crate::app::reading_pair) fn leave_pair(&mut self, cx: &mut Context<Self>) {
         if self.guard_paper_box(cx)
-            || self.guard_paper_note("返回原文", cx)
+            || self.guard_paper_note("退出并排", cx)
             || self.guard_source_draft(cx)
         {
             cx.notify();
@@ -69,24 +68,53 @@ impl HeronApp {
         cx.notify();
     }
 
-    fn menu_items(&self, _width: Pixels) -> Vec<Item> {
-        let mut items: Vec<Item> = crate::app::chrome::PRIMARY_NAV
-            .into_iter()
-            .filter(|(_, _, view)| *view != CenterView::Document)
-            .map(|(label, id, view)| {
-                let selector = if view == CenterView::Settings {
-                    "menu-view-settings"
-                } else {
-                    id
-                };
-                (label, selector, Action::View(view))
-            })
-            .collect();
-        if self.reading_pair.is_none() {
-            return items;
+    fn undo_pair_source(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.guard_file_composition(cx) {
+            self.focus_source(window, cx);
+            self.undo_editor(window, cx);
         }
-        items.push(("撤销", "btn-undo", Action::Window(Self::undo_toolbar)));
-        items.push(("重做", "btn-redo", Action::Window(Self::redo_toolbar)));
+    }
+
+    fn redo_pair_source(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.guard_file_composition(cx) {
+            self.focus_source(window, cx);
+            self.redo_editor(window, cx);
+        }
+    }
+
+    fn menu_items(&self) -> Vec<Item> {
+        if self.reading_pair.is_none() {
+            return vec![
+                ("撤销", "btn-undo", Action::Window(Self::undo_toolbar)),
+                ("重做", "btn-redo", Action::Window(Self::redo_toolbar)),
+            ];
+        }
+        let mut items: Vec<Item> = Vec::new();
+        // Pair editing and project annotations have independent histories. Name
+        // the target explicitly and never let an unavailable edit undo a link.
+        if self.editing
+            && self
+                .editor
+                .as_ref()
+                .is_some_and(|edit| edit.can_undo() || edit.can_redo())
+        {
+            items.extend([
+                (
+                    "撤销源码编辑",
+                    "desk-undo-source",
+                    Action::Window(Self::undo_pair_source),
+                ),
+                (
+                    "重做源码编辑",
+                    "desk-redo-source",
+                    Action::Window(Self::redo_pair_source),
+                ),
+            ]);
+        }
+        items.extend([
+            ("撤销标注", "btn-undo", Action::Command(Self::undo_action)),
+            ("重做标注", "btn-redo", Action::Command(Self::redo_action)),
+        ]);
         if self
             .document
             .as_ref()
@@ -98,7 +126,7 @@ impl HeronApp {
                 Action::Command(Self::save_code_block),
             ));
         }
-        items.push(("返回原文", "desk-return", Action::Command(Self::leave_pair)));
+        items.push(("退出并排", "desk-return", Action::Command(Self::leave_pair)));
         items
     }
 
@@ -106,7 +134,6 @@ impl HeronApp {
         self.close_pair_menu(window, cx);
         match action {
             Action::Window(command) => command(self, window, cx),
-            Action::View(view) => self.switch_center_view(view, window, cx),
             Action::Command(command) => command(self, cx),
         }
     }
@@ -117,7 +144,7 @@ impl HeronApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let items = self.menu_items(window.viewport_size().width);
+        let items = self.menu_items();
         let Some(menu) = self.desk.menu.as_mut() else {
             return;
         };
@@ -183,7 +210,7 @@ impl HeronApp {
             .children(self.render_file_revert(cx))
     }
 
-    /// 低频控件：标注工具、缩放、自动显示、贴签、保存、检视都收在这一屏里。
+    /// 检视器由文档栏的关联数量打开，菜单只收纳其他低频操作。
     fn pair_low_frequency(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let pdf = self
             .document
@@ -254,30 +281,6 @@ impl HeronApp {
                     })
                     .when(!dirty, |item| item.text_color(rgb(tokens::MUTED))),
             )
-            .child(
-                button(
-                    "检视",
-                    "desk-toggle-inspector",
-                    Self::toggle_pair_inspector,
-                    cx,
-                )
-                .w(px(9. * tokens::GRID))
-                .aria_label("显示或收起关联检视器")
-                .aria_expanded(
-                    self.reading_pair
-                        .as_ref()
-                        .is_some_and(|pair| pair.inspector_visible()),
-                )
-                .when(
-                    self.reading_pair
-                        .as_ref()
-                        .is_some_and(|pair| pair.inspector_visible()),
-                    |item| {
-                        item.bg(rgb(tokens::ACCENT_SOFT))
-                            .text_color(rgb(tokens::ACCENT))
-                    },
-                ),
-            )
     }
 
     /// 顶栏只留结论，`SQLite · rev N` 这类开发者信息放到更多里。
@@ -317,7 +320,7 @@ impl HeronApp {
         if !self.can_show_desk_menu() {
             return None;
         }
-        let top = px(tokens::TOPBAR_HEIGHT + tokens::GRID);
+        let top = px(tokens::TOPBAR_HEIGHT + tokens::BAR + tokens::GRID);
         if let Some(menu) = self.stroke_menu(cx) {
             return Some(
                 tokens::overlay()
@@ -337,13 +340,7 @@ impl HeronApp {
             .id("desk-more-menu")
             .debug_selector(|| "desk-more-menu".into())
             .absolute()
-            .right(px(
-                if self.reading_pair.is_some() || self.standalone_pdf() {
-                    INSET
-                } else {
-                    2. * INSET
-                },
-            ))
+            .right(px(INSET))
             .top(top)
             .w(px(if self.reading_pair.is_some() {
                 248.
@@ -355,7 +352,7 @@ impl HeronApp {
             .flex()
             .flex_col()
             .on_click(|_, _, cx| cx.stop_propagation());
-        for (label, selector, action) in self.menu_items(width) {
+        for (label, selector, action) in self.menu_items() {
             panel = panel.child(
                 div()
                     .id(selector)

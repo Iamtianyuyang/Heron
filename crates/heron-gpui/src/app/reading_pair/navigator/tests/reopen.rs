@@ -72,8 +72,17 @@ fn tree_reopen_honors_verified_markdown_and_leaves_other_files_alone(cx: &mut Te
     view.run_until_parked();
     click(view, "link-lnk_noise");
     click(view, "desk-edit-source");
+    pump_visual_until(view, &app, |app| {
+        app.tree.index_of("src/train.py").is_some()
+    });
     click(view, "desk-return");
+    app.read_with(&*view, |app, _| {
+        assert!(app.reading_pair.is_none(), "{}", app.status.message);
+        assert_eq!(app.center_view, CenterView::Document);
+    });
+    assert!(view.debug_bounds("sidebar").is_some());
     assert!(view.debug_bounds("tree-src").is_some());
+    assert!(view.debug_bounds("tree-theory/ddpm.md").is_some());
     click(view, "tree-src/train.py");
     assert!(view.debug_bounds("desk-route-lines").is_some());
     app.read_with(&*view, |app, _| {

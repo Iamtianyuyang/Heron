@@ -139,6 +139,9 @@ impl HeronApp {
     }
 
     pub(in crate::app) fn show_desk_context(&self) -> bool {
+        if self.document.is_none() && self.inspector_edit.is_none() {
+            return self.has_project_context();
+        }
         if !self.standalone_source() || self.inspector_edit.is_some() {
             return true;
         }

@@ -87,7 +87,6 @@ fn parked_draft_blocks_leaving_clean_editor(cx: &mut TestAppContext) {
         assert_eq!(app.session.as_ref().unwrap().generation(), generation);
         assert_eq!(app.document.as_ref().unwrap().path, TEXT);
     });
-    click(view, "desk-more");
     click(view, "btn-view-snapshots");
     app.read_with(&*view, |app, _| {
         assert_eq!(app.center_view, CenterView::Document)

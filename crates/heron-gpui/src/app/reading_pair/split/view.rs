@@ -398,7 +398,7 @@ mod panel_tests {
             let top = view.debug_bounds("desk-top-bar").unwrap().bottom();
             let pdf = view.debug_bounds("pdf-scroll").unwrap();
             let editor = view.debug_bounds("editor-scroll").unwrap();
-            assert_eq!(top, px(tokens::TOPBAR_HEIGHT));
+            assert_eq!(top, px(tokens::TOPBAR_HEIGHT + tokens::BAR));
             assert_eq!(pdf.top(), top);
             assert_eq!(editor.top(), top);
             assert_eq!(pdf.right() + px(1.), px(expected));

@@ -62,13 +62,18 @@ impl HeronApp {
         let rewrapped = self
             .editor_wrap
             .refresh(editor, cx.text_system(), font, size, available);
-        if !self.align_source_after_layout(cursor, visible) {
+        // A parked reading pair must never reposition the writing editor.
+        if self.center_view != CenterView::Document
+            || !self.align_source_after_layout(cursor, visible)
+        {
             if !rewrapped && old_height == viewport.size.height {
                 return;
             }
             if visible
                 || (self.editor_visible_layouts.is_empty()
-                    && (self.reading_pair.is_none() || old_scroll.y == px(0.)))
+                    && (old_scroll.y == px(0.)
+                        || (self.center_view != CenterView::Writing
+                            && self.reading_pair.is_none())))
             {
                 self.ensure_editor_line_visible(cursor.line);
             } else {

@@ -1,4 +1,5 @@
 use super::*;
+use crate::app::reading_pair::tests::click_page;
 use gpui::VisualTestContext;
 
 const TRAIN: &str = "src/train.py";
@@ -249,8 +250,7 @@ fn undone_conflicts_keep_redo_across_search_and_tree_without_trapping_close(
         assert!(app.editor_error.is_none());
         assert!(!app.status.message.contains("未保存"));
     });
-    click(view, "desk-more");
-    click(view, "btn-view-snapshots");
+    click_page(view, "btn-view-snapshots");
     app.update_in(view, |app, window, cx| {
         assert_eq!(app.center_view, CenterView::Snapshots);
         assert!(app.snapshot_has_draft_for(TRAIN));
@@ -264,7 +264,7 @@ fn undone_conflicts_keep_redo_across_search_and_tree_without_trapping_close(
         assert!(message.contains("待核对") && message.contains("文档") && message.contains("草稿"));
         assert!(!message.contains(OTHER) && !message.contains("请保存"));
     });
-    click(view, "btn-view-document");
+    click_page(view, "btn-view-document");
     assert!(view.debug_bounds("desk-drafts").is_some());
     app.update_in(view, |app, window, _| {
         assert_eq!(app.center_view, CenterView::Document);

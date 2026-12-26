@@ -154,6 +154,100 @@ fn zoomed_margin_fits_without_rewriting_or_losing_an_offscreen_release(cx: &mut 
 }
 
 #[gpui::test]
+fn long_margin_fallback_keeps_both_locations_visible_in_a_narrow_window(cx: &mut TestAppContext) {
+    let fixture = setup_pdf_project(false);
+    let (app, view) =
+        cx.add_window_view(move |_, cx| HeronApp::new(Some(fixture.project), fixture.data, cx));
+    view.simulate_resize(size(px(1440.), px(900.)));
+    app.update_in(view, |app, _, cx| {
+        app.open_document("papers/fixture.pdf", cx)
+    });
+    pump_visual_until(view, &app, |app| page_loaded(app, 0));
+    click(view, "desk-edit-source");
+    drag_box(view);
+    click(view, "desk-connect");
+    open_link_note(view);
+    let note = concat!(
+        "论文里的噪声项对应这里的采样步骤，系数和输入请对照第十行。",
+        "先检查时间步的索引，再对比训练时使用的方差表，确认推理时没有重复乘以缩放系数。",
+        "如果最后一步仍然出现偏差，请单独记录随机种子和初始张量，保留末尾的复核编号 DDPM-317。"
+    );
+    view.simulate_input(note);
+    click(view, "desk-note-save");
+    let tooltip = std::rc::Rc::new(std::cell::RefCell::new(String::new()));
+    let _observer = view.update(|_, cx| {
+        let tooltip = tooltip.clone();
+        cx.observe_new::<crate::app::sidebar::NavigationTip>(move |tip, _, _| {
+            tooltip.borrow_mut().clone_from(&tip.0);
+        })
+    });
+    for width in [960., 1120., 1280., 1440.] {
+        view.simulate_resize(size(px(width), px(640.)));
+        view.run_until_parked();
+        // Resize requests a new raster. Replace it only after that request finishes.
+        pump_visual_until(view, &app, |app| {
+            let pdf = app.document.as_ref().unwrap().pdf.as_ref().unwrap();
+            pdf.rendering.is_none() && pdf.pages.contains_key(&0)
+        });
+        app.update_in(view, |app, _, cx| {
+            let page = image::RgbaImage::from_pixel(100, 130, image::Rgba([0, 0, 0, 255]));
+            let pdf = app.document.as_mut().unwrap().pdf.as_mut().unwrap();
+            pdf.pages
+                .insert(0, Arc::new(RenderImage::new([image::Frame::new(page)])));
+            app.reading_pair.as_mut().unwrap().margins = MarginCards::default();
+            cx.notify();
+        });
+        view.run_until_parked();
+        app.read_with(&*view, |app, _| {
+            assert_eq!(app.selected_margin_fallback().as_deref(), Some(note));
+        });
+        let bar = crate::app::reading_pair::tests::assert_desk_rows(view);
+        let route = view.debug_bounds("desk-route-chip").unwrap();
+        let paper = view.debug_bounds("desk-route-paper").unwrap();
+        let code = view.debug_bounds("desk-route-code").unwrap();
+        let lines = view.debug_bounds("desk-route-lines").unwrap();
+        let context = view.debug_bounds("desk-context-tools").unwrap();
+        let hint = view.debug_bounds("desk-hint-chip").unwrap();
+        let links = view.debug_bounds("desk-associations").unwrap();
+        let more = view.debug_bounds("desk-more").unwrap();
+        let mut edge = view.debug_bounds("desk-page-tools").unwrap().right();
+        for item in [route, context, links, more] {
+            assert_eq!(bar.intersect(&item), item, "{width}");
+            assert!(
+                item.left() >= edge && item.size.width > px(0.),
+                "{width}: {item:?}"
+            );
+            edge = item.right();
+        }
+        for target in [paper, code] {
+            assert_eq!(route.intersect(&target), target);
+            assert!(
+                target.size.width >= px(52.) && target.size.height > px(0.),
+                "{width}: {target:?}"
+            );
+        }
+        assert!(paper.right() <= code.left());
+        assert_eq!(code.intersect(&lines), lines);
+        assert!(lines.size.width >= px(28.));
+        assert_eq!(context.intersect(&hint), hint);
+        // 常驻行只给「批注」两个字留空间，悬停要能读到第 90 字之后的编号。
+        assert!(
+            hint.size.width > px(0.) && hint.size.width <= px(32.) && hint.size.height > px(0.),
+            "{width}: {hint:?}"
+        );
+        tooltip.borrow_mut().clear();
+        view.simulate_mouse_move(hint.center(), None, Modifiers::none());
+        view.run_until_parked();
+        view.executor()
+            .advance_clock(std::time::Duration::from_millis(501));
+        view.run_until_parked();
+        assert_eq!(tooltip.borrow().as_str(), note, "{width}");
+        view.simulate_mouse_move(bar.origin, None, Modifiers::none());
+        view.run_until_parked();
+    }
+}
+
+#[gpui::test]
 fn dragging_a_margin_note_writes_once_and_survives_reopen(cx: &mut TestAppContext) {
     let fixture = setup_pdf_project(false);
     let project = fixture.project.clone();

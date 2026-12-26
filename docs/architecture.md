@@ -2,7 +2,7 @@
 
 ## Desktop
 
-Heron uses **Rust + GPUI + SQLite**. The main views are 文档, 算法, 快照, 写作 and 设置. 文件 offers 打开项目, 快速打开, 导入, 导出 and 刷新. On the reading desk, users box a paper passage and a source range, connect them, and navigate in either direction after reopening the project.
+Heron uses **Rust + GPUI + SQLite**. 文档, 算法, 快照, 写作 and 设置 share a [workspace layout](workspace-layout.md). 文件/项目 opens projects and provides import, export and refresh for an active project. The filename or empty document area opens another file. Other views offer 快速打开 in the menu. On the reading desk, users box a paper passage and a source range, connect them, and navigate in either direction after reopening the project.
 
 - **Desktop UI:** Rust + GPUI owns the native window, input/IME, shortcuts, dialogs, close flow, and rendering. Dense overlays use a batched scene layer with viewport culling; PDF, code, Markdown, and math surfaces use native GPUI/Rust components.
 - **Application layer:** Tauri-independent use cases move into `heron-app`; shared domain rules stay in `heron-domain`; the GPUI shell contains only desktop adaptation and presentation state.

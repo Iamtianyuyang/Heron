@@ -197,7 +197,7 @@ fn paired_preview_preserves_draft_focus_and_preference_across_drawer(cx: &mut Te
     });
     view.simulate_resize(size(px(1150.), px(640.)));
     use crate::app::design::tokens;
-    let sidebar_height = px(640. - tokens::TOPBAR_HEIGHT - tokens::STATUS_BAR);
+    let sidebar_height = px(640. - tokens::TOPBAR_HEIGHT - tokens::BAR - tokens::STATUS_BAR);
     let regions_height = sidebar_height - px(TREE_MIN + tokens::BAR + tokens::ROW);
     assert_eq!(dimensions(view), (px(254.), regions_height));
     assert_eq!(

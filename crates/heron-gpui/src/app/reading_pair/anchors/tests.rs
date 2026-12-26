@@ -223,7 +223,12 @@ fn connects_real_pdf_and_source_then_reopens_from_sqlite(cx: &mut TestAppContext
     });
     view.simulate_resize(size(px(1920.), px(1080.)));
     view.run_until_parked();
-    click(view, "desk-revisit");
+    let returns: Vec<_> = ["desk-route-return", "desk-revisit"]
+        .into_iter()
+        .filter(|id| view.debug_bounds(id).is_some())
+        .collect();
+    assert_eq!(returns.len(), 1, "exactly one return to the linked page");
+    click(view, returns[0]);
     pump_visual_until(view, &app, |app| page_loaded(app, 3));
     app.read_with(&*view, |app, _| {
         assert_eq!(app.reading_pair.as_ref().unwrap().path, "code/mha.py");

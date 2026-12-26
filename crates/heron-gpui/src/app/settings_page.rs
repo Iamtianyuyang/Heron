@@ -13,6 +13,7 @@ use heron_app::settings::TitleBarStyle;
 use super::design::tokens;
 use super::sidebar::NavigationTip;
 use super::HeronApp;
+use crate::app::shell::{rail, Workspace};
 
 const PAGE_MAX_WIDTH: f32 = 840.;
 const ROW_MIN_HEIGHT: f32 = 44.;
@@ -114,7 +115,7 @@ impl HeronApp {
         cx.notify();
     }
 
-    pub(super) fn render_settings(&self, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn render_settings(&self, cx: &mut Context<Self>) -> Workspace {
         let mut notices = div().flex_none().flex().flex_col().w_full();
         if let Some(error) = &self.settings_error {
             notices = notices.child(
@@ -281,54 +282,19 @@ impl HeronApp {
             )],
         ));
 
-        SettingsPage { notices, groups }.into_any_element()
-    }
-}
-
-#[derive(gpui::IntoElement)]
-struct SettingsPage {
-    notices: gpui::Div,
-    groups: Vec<(&'static str, Vec<AnyElement>)>,
-}
-
-impl gpui::RenderOnce for SettingsPage {
-    fn render(self, window: &mut gpui::Window, cx: &mut gpui::App) -> impl IntoElement {
-        let selection = window.use_keyed_state("settings-selection", cx, |_, _| 0usize);
-        let active = *selection.read(cx);
-        let scroll =
-            window.use_keyed_state("settings-scroll", cx, |_, _| gpui::ScrollHandle::new());
-        let scroll = scroll.read(cx).clone();
-        let mut nav = div()
-            .flex_none()
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .w_full()
-            .min_h(px(tokens::BAR))
-            .bg(rgb(tokens::SIDEBAR))
-            .border_b_1()
-            .border_color(rgba(tokens::BORDER_RGBA))
-            .child(
-                div()
-                    .px(px(tokens::PAGE_PAD))
-                    .text_size(px(tokens::TITLE))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child("设置"),
-            );
+        let active = self.settings_section;
+        let mut nav = rail().id("settings-navigation").overflow_y_scroll();
         let mut sections = div()
-            .id("settings-sections")
+            .id(("settings-sections", active))
             .flex_1()
             .min_h(px(0.))
             .w_full()
             .flex()
             .flex_col()
-            .overflow_y_scroll()
-            .track_scroll(&scroll);
-        for (index, (title, rows)) in self.groups.into_iter().enumerate() {
+            .overflow_y_scroll();
+        for (index, (title, rows)) in groups.into_iter().enumerate() {
             let selected = index == active;
-            let selection = selection.clone();
-            let scroll = scroll.clone();
-            nav = nav.child(
+            nav = nav.child(super::design::controls::press_button(
                 div()
                     .id(("settings-nav", index))
                     .debug_selector(move || format!("settings-nav-{index}"))
@@ -348,67 +314,34 @@ impl gpui::RenderOnce for SettingsPage {
                         tokens::MUTED
                     }))
                     .when(selected, |tab| {
-                        tab.border_b_2()
-                            .border_color(rgb(tokens::ACCENT))
+                        tab.bg(rgb(tokens::ACCENT_SOFT))
                             .font_weight(FontWeight::SEMIBOLD)
                     })
                     .hover(|tab| tab.bg(rgba(tokens::HOVER_RGBA)))
-                    .on_click(move |_, _, cx| {
-                        scroll.scroll_to_top_of_item(index);
-                        selection.update(cx, |value, cx| {
-                            *value = index;
-                            cx.notify();
-                        });
-                    })
                     .child(title),
-            );
-            sections = sections.child(
-                div()
-                    .flex_none()
-                    .w_full()
-                    .flex()
-                    .flex_col()
-                    .child(
-                        div()
-                            .h(px(tokens::BAR))
-                            .px(px(tokens::PAGE_PAD))
-                            .flex()
-                            .items_center()
-                            .text_size(px(tokens::TITLE))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(rgb(if selected {
-                                tokens::ACCENT
-                            } else {
-                                tokens::TEXT
-                            }))
-                            .child(title),
-                    )
-                    .children(rows),
-            );
+                cx.listener(move |app, _: &ClickEvent, _, cx| {
+                    app.settings_section = index;
+                    cx.notify();
+                }),
+            ));
+            if selected {
+                sections =
+                    sections.child(div().flex_none().w_full().flex().flex_col().children(rows));
+            }
         }
-        div()
-            .id("settings-page")
-            .debug_selector(|| "settings-page".to_string())
-            .flex_1()
-            .min_w(px(0.))
-            .min_h(px(0.))
-            .w_full()
+        let body = div()
+            .size_full()
             .flex()
-            .justify_center()
+            .flex_col()
+            .items_center()
             .bg(rgb(tokens::PANEL))
             .text_color(rgb(tokens::TEXT))
-            .child(
-                div()
-                    .w_full()
-                    .max_w(px(PAGE_MAX_WIDTH))
-                    .min_w(px(0.))
-                    .h_full()
-                    .flex()
-                    .flex_col()
-                    .child(nav)
-                    .child(self.notices)
-                    .child(sections),
-            )
+            .child(notices.max_w(px(PAGE_MAX_WIDTH)))
+            .child(sections.max_w(px(PAGE_MAX_WIDTH)));
+        Workspace::new(body)
+            .id("settings-page")
+            .selector("settings-page")
+            .rail(nav)
     }
 }
 

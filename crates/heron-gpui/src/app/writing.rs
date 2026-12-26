@@ -19,6 +19,7 @@ use super::{
     CenterView, EditorTextElement, HeronApp, Status, Tone,
 };
 use crate::app::design::{controls, tokens};
+use crate::app::shell::{rail, toolbar, Workspace};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum WritingField {
@@ -37,8 +38,12 @@ pub(super) struct WritingDocumentState {
     pub(super) saved: bool,
 }
 
+#[cfg(test)]
+mod tests;
+
 #[derive(Default)]
 pub(super) struct WritingUiState {
+    parked_editor: Option<(String, SavedDocumentEditor)>,
     pub(super) drafts: Vec<DraftEntry>,
     pub(super) drafts_loaded: bool,
     pub(super) drafts_loading: bool,
@@ -93,11 +98,41 @@ pub(super) struct SavedDocumentEditor {
     pub(super) editor: EditorDocument,
     error: Option<String>,
     component: Option<super::editor::Component>,
+    anchor: Option<Position>,
+    offset: gpui::Point<gpui::Pixels>,
+    wrap: super::editor::WrapMap,
     pub(super) editing: bool,
     pub(super) crlf: bool,
 }
 
 impl HeronApp {
+    fn take_page_editor(&mut self) -> Option<SavedDocumentEditor> {
+        self.end_editor_typing_group();
+        Some(SavedDocumentEditor {
+            editor: self.editor.take()?,
+            error: self.editor_error.take(),
+            component: self.component.take(),
+            editing: self.editing,
+            crlf: self.editor_crlf,
+            anchor: self.editor_anchor,
+            offset: self.editor_scroll.offset(),
+            wrap: std::mem::take(&mut self.editor_wrap),
+        })
+    }
+
+    fn restore_page_editor(&mut self, saved: SavedDocumentEditor) {
+        self.editor = Some(saved.editor);
+        self.editor_error = saved.error;
+        self.component = saved.component;
+        self.editing = saved.editing;
+        self.editor_crlf = saved.crlf;
+        self.editor_anchor = saved.anchor;
+        self.editor_wrap = saved.wrap;
+        self.editor_scroll.set_offset(saved.offset);
+        self.editor_scroll_offset = -saved.offset.y;
+        self.editor_focus_was_active = false;
+    }
+
     pub(super) fn on_project_loaded_writing(&mut self, cx: &mut Context<Self>) {
         self.refresh_writing_drafts(cx);
     }
@@ -202,19 +237,18 @@ impl HeronApp {
             return false;
         }
         self.discard_inspector_edit();
-        if let Some(editor) = self.editor.take() {
-            self.saved_document_editor = Some(SavedDocumentEditor {
-                editor,
-                error: self.editor_error.take(),
-                component: self.component.take(),
-                editing: self.editing,
-                crlf: self.editor_crlf,
-            });
-        }
+        self.saved_document_editor = self.take_page_editor();
         self.reset_shared_editor_state();
         self.center_view = CenterView::Writing;
         self.algorithm_ui.clear_input_focus();
-        if self.writing_ui.document.is_some() {
+        if let Some((_, saved)) = self.writing_ui.parked_editor.take().filter(|(path, _)| {
+            self.writing_ui
+                .document
+                .as_ref()
+                .is_some_and(|doc| &doc.path == path)
+        }) {
+            self.restore_page_editor(saved);
+        } else if self.writing_ui.document.is_some() {
             self.restore_writing_editor_from_baseline();
         }
         if self.writing_ui.preview_open && self.editor.is_some() {
@@ -233,6 +267,13 @@ impl HeronApp {
     pub(super) fn leave_writing_view(&mut self, destination: CenterView, cx: &mut Context<Self>) {
         let reload_document = self.reload_document_on_return;
         let document_path = self.document.as_ref().map(|document| document.path.clone());
+        let editor = self.take_page_editor();
+        self.writing_ui.parked_editor = self
+            .writing_ui
+            .document
+            .as_ref()
+            .map(|doc| doc.path.clone())
+            .zip(editor);
         self.reset_shared_editor_state();
         self.writing_ui.clear_input_focus();
         self.editing = false;
@@ -247,12 +288,7 @@ impl HeronApp {
                 }
             }
         } else if let Some(saved) = self.saved_document_editor.take() {
-            self.editor = Some(saved.editor);
-            self.editor_error = saved.error;
-            self.component = saved.component;
-            self.editing = saved.editing;
-            self.editor_crlf = saved.crlf;
-            self.editor_focus_was_active = false;
+            self.restore_page_editor(saved);
         }
     }
 
@@ -327,6 +363,7 @@ impl HeronApp {
         self.editor_crlf = document.text.contains("\r\n");
         self.editor = Some(editor);
         self.editing = true;
+        self.writing_ui.parked_editor = None;
         self.writing_ui.document = Some(WritingDocumentState {
             path: document.path.clone(),
             title: document.title.clone(),
@@ -1427,7 +1464,7 @@ impl HeronApp {
         self.writing_ui.active_field.is_some()
     }
 
-    pub(super) fn render_writing(&self, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn render_writing(&self, cx: &mut Context<Self>) -> Workspace {
         let ui = &self.writing_ui;
         let dirty = self.writing_has_unsaved_changes();
         let has_document = ui.document.is_some();
@@ -1444,10 +1481,6 @@ impl HeronApp {
             "重新读取"
         };
 
-        let heading = match &ui.document {
-            Some(document) => document.title.clone(),
-            None => "写作".to_string(),
-        };
         let meta_text = match &ui.document {
             Some(document) => {
                 let encoding = if document.has_bom {
@@ -1469,8 +1502,9 @@ impl HeronApp {
             None => "纯 Markdown 草稿 · 正文保存到 theory/*.md".to_string(),
         };
 
-        let heading_cell = {
-            let cell = div()
+        let heading_row = ui.document.as_ref().map(|document| {
+            let heading_cell = div()
+                .debug_selector(|| "writing-document-title".to_string())
                 .min_w(px(0.))
                 .overflow_hidden()
                 .whitespace_nowrap()
@@ -1478,39 +1512,32 @@ impl HeronApp {
                 .text_size(px(tokens::TITLE))
                 .font_weight(gpui::FontWeight::SEMIBOLD)
                 .text_color(rgb(tokens::TEXT))
-                .child(heading);
-            if has_document {
-                cell.debug_selector(|| "writing-document-title".to_string())
-            } else {
-                cell
-            }
-        };
-        let mut heading_row = div()
-            .min_w(px(0.))
-            .max_w(relative(0.6))
-            .flex()
-            .flex_row()
-            .items_center()
-            .gap(px(2. * tokens::GRID))
-            .child(heading_cell);
-        if has_document {
+                .child(document.title.clone());
             let badge = div()
                 .debug_selector(|| "writing-dirty-badge".to_string())
                 .flex_none()
                 .px(px(tokens::GRID))
                 .rounded(px(tokens::GRID))
                 .text_size(px(tokens::CAPTION));
-            heading_row = heading_row.child(
-                if dirty {
-                    badge
-                        .bg(rgba(tokens::WARN_SOFT))
-                        .text_color(rgb(tokens::WARN))
-                } else {
-                    badge.text_color(rgb(tokens::MUTED))
-                }
-                .child(if dirty { "未保存" } else { "已保存" }),
-            );
-        }
+            div()
+                .min_w(px(0.))
+                .max_w(relative(0.6))
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(2. * tokens::GRID))
+                .child(heading_cell)
+                .child(
+                    if dirty {
+                        badge
+                            .bg(rgba(tokens::WARN_SOFT))
+                            .text_color(rgb(tokens::WARN))
+                    } else {
+                        badge.text_color(rgb(tokens::MUTED))
+                    }
+                    .child(if dirty { "未保存" } else { "已保存" }),
+                )
+        });
 
         let meta_cell = div()
             .min_w(px(0.))
@@ -1571,20 +1598,8 @@ impl HeronApp {
                 cx,
             ));
 
-        let header = div()
+        let header = toolbar()
             .debug_selector(|| "writing-header".to_string())
-            .flex_none()
-            .h(px(tokens::BAR))
-            .w_full()
-            .px(px(3. * tokens::GRID))
-            .flex()
-            .flex_row()
-            .items_center()
-            .justify_between()
-            .gap(px(2. * tokens::GRID))
-            .bg(rgb(tokens::PANEL))
-            .border_b_1()
-            .border_color(rgba(tokens::BORDER_RGBA))
             .child(
                 div()
                     .flex_1()
@@ -1593,7 +1608,7 @@ impl HeronApp {
                     .flex_row()
                     .items_center()
                     .gap(px(tokens::SECTION_GAP))
-                    .child(heading_row)
+                    .children(heading_row)
                     .child(meta_row),
             )
             .child(actions);
@@ -1763,24 +1778,6 @@ impl HeronApp {
                 )
             })
             .when(
-                ui.drafts_error.is_none()
-                    && !ui.drafts_loading
-                    && ui.drafts_loaded
-                    && draft_count == 0,
-                |this| {
-                    this.child(
-                        div()
-                            .px(px(2. * tokens::GRID))
-                            .py(px(2. * tokens::GRID))
-                            .child(controls::empty_state(
-                                "writing-drafts-empty",
-                                "暂无草稿",
-                                None,
-                            )),
-                    )
-                },
-            )
-            .when(
                 ui.drafts_loading && draft_count == 0 && ui.drafts_error.is_none(),
                 |list| {
                     list.child(controls::loading_rows(
@@ -1801,17 +1798,8 @@ impl HeronApp {
                 )
             });
 
-        let draft_pane = div()
+        let draft_pane = rail()
             .debug_selector(|| "writing-drafts-pane".to_string())
-            .w(px(60. * tokens::GRID))
-            .max_w(relative(0.36))
-            .h_full()
-            .flex_none()
-            .flex()
-            .flex_col()
-            .bg(rgb(tokens::SIDEBAR))
-            .border_r_1()
-            .border_color(rgba(tokens::BORDER_RGBA))
             .child(list_header)
             .child(new_area)
             .child(drafts_list);
@@ -1985,15 +1973,19 @@ impl HeronApp {
                     .items_center()
                     .justify_center()
                     .bg(rgb(tokens::PANEL))
+                    .when(
+                        ui.drafts_loaded && ui.drafts_error.is_none() && draft_count == 0,
+                        |panel| panel.debug_selector(|| "writing-drafts-empty".into()),
+                    )
                     .child(controls::empty_state(
                         "writing-empty",
                         if draft_count == 0 {
-                            "写下你的研究思路"
+                            "新建第一篇草稿"
                         } else {
                             "选择一篇草稿"
                         },
                         Some(if draft_count == 0 {
-                            "在左侧输入标题，新建一篇 Markdown 草稿。"
+                            "在左侧输入标题。草稿以 Markdown 格式保存在 theory 目录。"
                         } else {
                             "从左侧打开草稿，继续编辑或预览。"
                         }),
@@ -2001,15 +1993,18 @@ impl HeronApp {
                     .into_any_element()
             };
 
-        div()
-            .debug_selector(|| "writing-panel".to_string())
-            .flex_1()
-            .min_w(px(0.))
-            .h_full()
+        let page = Workspace::new(document_panel)
+            .selector("writing-panel")
+            .rail(draft_pane);
+        if !has_document && banners.is_empty() {
+            return page;
+        }
+        let tools = div()
+            .flex_none()
+            .w_full()
             .flex()
             .flex_col()
-            .bg(rgb(tokens::BG))
-            .child(header)
+            .when(has_document, |row| row.child(header))
             .when(!banners.is_empty(), |panel| {
                 panel.child(
                     div()
@@ -2019,19 +2014,8 @@ impl HeronApp {
                         .overflow_y_scroll()
                         .children(banners),
                 )
-            })
-            .child(
-                div()
-                    .flex_1()
-                    .min_h(px(0.))
-                    .w_full()
-                    .flex()
-                    .flex_row()
-                    .overflow_hidden()
-                    .child(draft_pane)
-                    .child(document_panel),
-            )
-            .into_any_element()
+            });
+        page.tools(tools)
     }
 
     fn render_writing_input(

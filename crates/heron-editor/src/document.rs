@@ -452,6 +452,13 @@ impl EditorDocument {
         Ok(())
     }
 
+    pub fn can_undo(&self) -> bool {
+        !self.undo.is_empty()
+            || self.active_group.as_ref().is_some_and(|group| {
+                group.before_position != group.after_position && group.before != group.after
+            })
+    }
+
     pub fn undo(&mut self) -> Result<bool, EditorError> {
         if self.active_group.is_some() {
             self.end_group()?;
@@ -466,6 +473,10 @@ impl EditorDocument {
         self.revision += 1;
         self.redo.push(group);
         Ok(true)
+    }
+
+    pub fn can_redo(&self) -> bool {
+        self.active_group.is_none() && !self.redo.is_empty()
     }
 
     pub fn redo(&mut self) -> Result<bool, EditorError> {

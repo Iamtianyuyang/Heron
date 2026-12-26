@@ -94,24 +94,16 @@ impl HeronApp {
                 title,
                 None,
                 tip,
-                px(tokens::SIDEBAR_WIDTH),
+                px(90. * tokens::GRID),
                 self.editor.as_ref().is_some_and(EditorDocument::dirty),
                 "desk-source-path",
                 cx,
             ))
             .children(self.render_draft_switch(cx))
-            .child(if self.custom_title_bar() {
-                crate::app::chrome::drag_region("window-drag")
-            } else {
-                div().flex_1().min_w(px(0.)).into_any_element()
-            })
+            .child(div().flex_1().min_w(px(0.)))
+            .children(self.render_document_actions(cx))
             .children(self.render_context_toggle(cx))
-            .child(self.history_actions(cx))
             .child(self.desk_more(cx))
-            .child(self.project_actions(cx))
-            .when(self.custom_title_bar(), |row| {
-                row.child(crate::app::chrome::window_controls())
-            })
             .into_any_element()
     }
 }

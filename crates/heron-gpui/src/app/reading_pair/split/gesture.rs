@@ -25,7 +25,8 @@ impl Press {
     }
 
     pub(super) fn hint_top(&self) -> Pixels {
-        (self.start.y - px(crate::app::design::tokens::TOPBAR_HEIGHT + 38.)).max(px(6.))
+        use crate::app::design::tokens;
+        (self.start.y - px(tokens::TOPBAR_HEIGHT + tokens::BAR + 38.)).max(px(6.))
     }
 }
 

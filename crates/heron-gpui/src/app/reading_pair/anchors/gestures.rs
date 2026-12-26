@@ -500,6 +500,7 @@ impl HeronApp {
         }
         let queue = self.paper_queue();
         let mut hint: Option<String> = None;
+        let mut annotation = None;
         if let Some((queue, head)) = queue.and_then(|queue| Some((queue, queue.failed_head()?))) {
             let retry = head.clone();
             let discard = head.clone();
@@ -606,15 +607,18 @@ impl HeronApp {
                 .and_then(|document| document.pdf.as_ref())
                 .is_some_and(|pdf| pdf.linked_page.is_some_and(|page| page != pdf.current_page))
             {
-                row = row.child(
-                    button(
-                        "返回关联",
-                        "desk-revisit",
-                        |app, _, cx| app.revisit_paper_link(cx),
-                        cx,
-                    )
-                    .w(px(12. * crate::app::design::tokens::GRID)),
-                );
+                // The route already offers a one-click return for a verified link.
+                if !self.route_off_page() {
+                    row = row.child(
+                        button(
+                            "返回关联",
+                            "desk-revisit",
+                            |app, _, cx| app.revisit_paper_link(cx),
+                            cx,
+                        )
+                        .w(px(14. * crate::app::design::tokens::GRID)),
+                    );
+                }
             } else if self.selected_actions_available() {
                 row = row.child(
                     button("操作", "desk-actions", Self::open_selected_actions, cx)
@@ -625,21 +629,23 @@ impl HeronApp {
                         .text_color(rgb(crate::app::design::tokens::ACCENT)),
                 );
             }
-            hint =
-                self.selected_margin_fallback().or_else(|| {
-                    if self.selected_link.as_deref().is_some_and(|id| {
-                        self.checkpoint_needs_review(id) || self.stale_parameter(id)
-                    }) {
-                        Some("源码位置待核对".to_string())
-                    } else if self.selected_link.is_some() && self.wire_ready() {
-                        (width >= px(1200.)).then(|| "拖动圆点改接".to_string())
-                    } else {
-                        self.selected_link
-                            .as_deref()
-                            .and_then(|id| self.parameter_mark(id))
-                            .map(|mark| format!("参数 {} · 点击编号定位另一端", mark.number))
-                    }
-                });
+            hint = if self
+                .selected_link
+                .as_deref()
+                .is_some_and(|id| self.checkpoint_needs_review(id) || self.stale_parameter(id))
+            {
+                Some("源码位置待核对".to_string())
+            } else if let Some(note) = self.selected_margin_fallback() {
+                annotation = Some(note);
+                Some("批注".to_string())
+            } else if self.selected_link.is_some() && self.wire_ready() {
+                (width >= px(1200.)).then(|| "拖动圆点改接".to_string())
+            } else {
+                self.selected_link
+                    .as_deref()
+                    .and_then(|id| self.parameter_mark(id))
+                    .map(|mark| format!("参数 {} · 点击编号定位另一端", mark.number))
+            };
         }
         if let Some(hint) = hint.filter(|hint| !hint.is_empty()) {
             row = row.child(
@@ -648,11 +654,11 @@ impl HeronApp {
                     .debug_selector(|| "desk-hint-chip".into())
                     .flex_none()
                     .min_w(px(0.))
-                    .max_w(px(HINT_MAX))
+                    .max_w(px(if width < px(1200.) { 96. } else { HINT_MAX }))
                     .truncate()
                     .text_color(rgb(crate::app::design::tokens::MUTED))
                     .tooltip({
-                        let hint = hint.clone();
+                        let hint = annotation.unwrap_or_else(|| hint.clone());
                         move |_, cx| {
                             cx.new(|_| crate::app::sidebar::NavigationTip(hint.clone()))
                                 .into()

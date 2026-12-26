@@ -79,7 +79,6 @@ const EDITOR_LINE_HEIGHT: f32 = tokens::CODE_LINE;
 const EDITOR_GUTTER_WIDTH: f32 = tokens::CODE_GUTTER;
 const EDITOR_TOP_PADDING: f32 = tokens::CODE_TOP_PAD;
 const EDITOR_BOTTOM_PADDING: f32 = tokens::CODE_BOTTOM_PAD;
-const SIDEBAR_WIDTH: f32 = tokens::SIDEBAR_WIDTH;
 const INSPECTOR_WIDTH: f32 = tokens::INSPECTOR_WIDTH;
 const PALETTE: [u32; 8] = [
     0x2563EB, 0x0D9488, 0x7C3AED, 0xC026D3, 0xEA580C, 0xCA8A04, 0x16A34A, 0xDC2626,
@@ -133,6 +132,13 @@ impl Status {
         Self {
             tone: Tone::Info,
             message: "就绪".into(),
+        }
+    }
+
+    fn no_project() -> Self {
+        Self {
+            tone: Tone::Info,
+            message: "尚未打开项目".into(),
         }
     }
 
@@ -482,6 +488,7 @@ pub struct HeronApp {
     settings_damaged: bool,
     settings_error: Option<String>,
     settings_data_dir_error: Option<String>,
+    settings_section: usize,
     /// 当前窗口实际使用的标题栏样式（main.rs 建窗时告诉 app），用来判断「重启后生效」。
     window_title_bar_style: heron_app::settings::TitleBarStyle,
     code_memory: Arc<CodeMemory>,
@@ -665,6 +672,7 @@ impl HeronApp {
             settings_damaged,
             settings_error,
             settings_data_dir_error: None,
+            settings_section: 0,
             window_title_bar_style: heron_app::settings::TitleBarStyle::System,
             code_memory,
             writing_generation: 0,
@@ -709,10 +717,7 @@ impl HeronApp {
         if let Some(root) = project {
             app.load_project(root, cx);
         } else {
-            app.status = Status {
-                tone: Tone::Info,
-                message: "尚未打开项目".to_string(),
-            };
+            app.status = Status::no_project();
         }
         app
     }
@@ -840,10 +845,17 @@ impl HeronApp {
         let next_session = match open_project(&root, &self.data_dir) {
             Ok(session) => session,
             Err(error) => {
-                self.open_error = Some(error.to_string());
-                self.status = Status {
-                    tone: Tone::Error,
-                    message: error.to_string(),
+                let message = error.to_string();
+                self.open_error = Some(message.clone());
+                // The welcome surface places the error next to its retry action.
+                self.status = if self.session.is_none() && self.center_view != CenterView::Settings
+                {
+                    Status::no_project()
+                } else {
+                    Status {
+                        tone: Tone::Error,
+                        message,
+                    }
                 };
                 cx.notify();
                 return;
@@ -2591,7 +2603,7 @@ impl HeronApp {
                 window.notify_text_input_changed(&self.editor_focus);
                 window.notify_text_selection_changed(&self.editor_focus);
                 self.status = Status {
-                    tone: Tone::Info,
+                    tone: Tone::Success,
                     message: "已撤销编辑".to_string(),
                 };
                 cx.notify();
@@ -2628,7 +2640,7 @@ impl HeronApp {
                 window.notify_text_input_changed(&self.editor_focus);
                 window.notify_text_selection_changed(&self.editor_focus);
                 self.status = Status {
-                    tone: Tone::Info,
+                    tone: Tone::Success,
                     message: "已重做编辑".to_string(),
                 };
                 cx.notify();
@@ -3894,10 +3906,8 @@ impl HeronApp {
         opened
     }
 
-    /// S3b：desk 层全局撤销/重做快捷键。挂在 root 的 capture 阶段（先于编辑器 KeyBinding），
-    /// 与 btn-undo 按钮共用同一入口 undo_toolbar / redo_toolbar。
-    /// 归属：非源码文本控件（搜索框/便签/inspector 输入等）内让渡给控件；
-    /// 其余由 undo_toolbar 内部 dispatch_source_history 按「源码聚焦且 dirty」分流。
+    /// 编辑器与其他输入控件持有焦点时使用各自的历史。选中连线等阅读台对象后，
+    /// 焦点回到工作区，此时 Ctrl+Z 和 Ctrl+Shift+Z 操作标注。
     fn on_desk_history_key_down(
         &mut self,
         event: &gpui::KeyDownEvent,
@@ -3940,9 +3950,8 @@ impl HeronApp {
                 .component
                 .as_ref()
                 .is_some_and(|c| c.state.read(cx).focus_handle(cx).is_focused(window));
-        let source_dirty = self.editor.as_ref().is_some_and(|e| e.dirty());
-        if source_focused && source_dirty {
-            // 让渡给源码编辑器自己的 Ctrl+Z（KeyBinding 路径撤源码文本）。
+        if source_focused && self.editing && self.editor.is_some() {
+            // 保存只改变基准位置。编辑器历史耗尽时也不能顺带撤回标注。
             return;
         }
         if modifiers.shift {
@@ -4034,28 +4043,16 @@ impl HeronApp {
         } else {
             modifiers.control
         };
-        if secondary
-            && (matches!(key.as_str(), "p" | "k") || (key == "f" && modifiers.shift))
-            && self.guard_file_composition(cx)
-        {
-            self.focus_source(window, cx);
-            cx.stop_propagation();
-            return;
-        }
-        if secondary && key == "p" {
-            if self.open_search(SearchMode::QuickOpen) {
-                self.focus_search(window, cx);
+        if secondary && (matches!(key.as_str(), "p" | "k") || (key == "f" && modifiers.shift)) {
+            if self.session.is_some() {
+                let mode = if key == "p" {
+                    SearchMode::QuickOpen
+                } else {
+                    SearchMode::Content
+                };
+                self.search_from_bar(mode, window, cx);
             }
             cx.stop_propagation();
-            cx.notify();
-            return;
-        }
-        if secondary && (key == "k" || (key == "f" && modifiers.shift)) {
-            if self.open_search(SearchMode::Content) {
-                self.focus_search(window, cx);
-            }
-            cx.stop_propagation();
-            cx.notify();
             return;
         }
         if secondary && key == "t" && !modifiers.shift {
@@ -5368,49 +5365,6 @@ impl HeronApp {
         };
         let paired = self.reading_pair.is_some();
         let editing = self.editing && self.editor.is_some() && !paired;
-        let show_header = !paired && !self.standalone_pdf();
-        let header_meta = if !show_header {
-            String::new()
-        } else if editing {
-            let editor = self.editor.as_ref().unwrap();
-            let cursor = cursor_position_for(editor, self.editor_anchor);
-            format!(
-                "行 {}，列 {}{} · {}{}{}",
-                cursor.line + 1,
-                cursor.column + 1,
-                self.component_selection_chars()
-                    .map(|count| format!(" · 已选 {count} 字"))
-                    .unwrap_or_default(),
-                editor.encoding().name(),
-                if editor.dirty() {
-                    ""
-                } else if self.editor_error.is_some() {
-                    " · 待核对"
-                } else {
-                    " · 已保存"
-                },
-                if editor.is_group_active() {
-                    " · 输入中"
-                } else {
-                    ""
-                }
-            )
-        } else if document.is_pdf {
-            if let Some(pdf) = &document.pdf {
-                format!(
-                    "PDF · 第 {} / {} 页 · {} 字节",
-                    pdf.current_page + 1,
-                    pdf.document.page_count(),
-                    document.bytes
-                )
-            } else {
-                "PDF".to_string()
-            }
-        } else if document.error.is_some() {
-            "无法打开".to_string()
-        } else {
-            document.reading_meta()
-        };
         let body: AnyElement = if self.canvas.active && !editing && document.error.is_none() {
             self.render_canvas(window, cx)
         } else if document.is_pdf {
@@ -5500,105 +5454,6 @@ impl HeronApp {
             .flex()
             .flex_col()
             .bg(rgb(PANEL))
-            .children(show_header.then(|| {
-                div()
-                    .flex_none()
-                    .debug_selector(|| "document-header".into())
-                    .h(px(tokens::BAR))
-                    .px(px(tokens::PAGE_PAD))
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .justify_between()
-                    .gap_2()
-                    .border_b_1()
-                    .border_color(rgba(design::tokens::BORDER_RGBA))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w(px(0.))
-                            .id("document-path")
-                            .truncate()
-                            .text_ellipsis_start()
-                            .tooltip({
-                                let path = document.path.clone();
-                                move |_, cx| cx.new(|_| sidebar::NavigationTip(path.clone())).into()
-                            })
-                            .text_size(px(tokens::BODY))
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .text_color(rgb(TEXT))
-                            .child(document.path.clone()),
-                    )
-                    .when(
-                        editing && self.editor.as_ref().is_some_and(EditorDocument::dirty),
-                        |bar| {
-                            bar.child(
-                                div()
-                                    .flex_none()
-                                    .text_color(rgb(tokens::WARN))
-                                    .text_size(px(tokens::CAPTION))
-                                    .child("未保存"),
-                            )
-                        },
-                    )
-                    .children(self.render_close_draft(cx))
-                    .child(if !document.is_pdf && document.error.is_none() {
-                        let mut controls =
-                            div().min_w(px(0.)).flex().flex_row().items_center().gap_1();
-                        if editing {
-                            let revert = self.render_file_revert(cx);
-                            let width = if revert.is_some() { 140. } else { 96. };
-                            let actions = div()
-                                .flex()
-                                .flex_none()
-                                .gap_1()
-                                .children(revert)
-                                .child(window_toolbar_button(
-                                    "保存",
-                                    "btn-save",
-                                    Self::save_editor_action,
-                                    cx,
-                                ))
-                                .child(window_toolbar_button(
-                                    "完成",
-                                    "btn-stop-edit",
-                                    Self::stop_editing_action,
-                                    cx,
-                                ));
-                            controls = controls.min_w(px(width)).child(actions);
-                        } else {
-                            controls = controls.min_w(px(44.));
-                            controls = controls.child(div().flex().flex_none().child(
-                                window_toolbar_button(
-                                    "编辑",
-                                    "btn-edit",
-                                    Self::start_editing_action,
-                                    cx,
-                                ),
-                            ));
-                        }
-                        controls = controls.child(
-                            div()
-                                .debug_selector(|| "document-meta".to_string())
-                                .min_w(px(0.))
-                                .truncate()
-                                .text_size(px(design::tokens::CAPTION))
-                                .font_features(self.numerals.features())
-                                .text_color(rgb(MUTED))
-                                .child(header_meta),
-                        );
-                        controls.into_any_element()
-                    } else {
-                        div()
-                            .min_w(px(0.))
-                            .truncate()
-                            .text_size(px(design::tokens::CAPTION))
-                            .font_features(self.numerals.features())
-                            .text_color(rgb(MUTED))
-                            .child(header_meta)
-                            .into_any_element()
-                    })
-            }))
             .child(
                 div()
                     .flex_1()
@@ -5610,6 +5465,156 @@ impl HeronApp {
                     .child(body),
             )
             .into_any_element()
+    }
+
+    fn render_document_bar(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let document = self.document.as_ref()?;
+        Some(
+            shell::toolbar()
+                .debug_selector(|| "document-header".into())
+                .h(px(tokens::BAR))
+                .gap_2()
+                .children(self.render_draft_switch(cx))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w(px(0.))
+                        .id("document-path")
+                        .truncate()
+                        .text_ellipsis_start()
+                        .tooltip({
+                            let path = document.path.clone();
+                            move |_, cx| cx.new(|_| sidebar::NavigationTip(path.clone())).into()
+                        })
+                        .text_size(px(tokens::BODY))
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_color(rgb(TEXT))
+                        .child(document.path.clone()),
+                )
+                .child(self.history_actions(cx))
+                .children(self.render_document_actions(cx))
+                .into_any_element(),
+        )
+    }
+
+    fn render_document_actions(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let document = self.document.as_ref()?;
+        let editing = self.editing && self.editor.is_some();
+        let header_meta = if editing {
+            let editor = self.editor.as_ref().unwrap();
+            let cursor = cursor_position_for(editor, self.editor_anchor);
+            format!(
+                "行 {}，列 {}{} · {}{}{}",
+                cursor.line + 1,
+                cursor.column + 1,
+                self.component_selection_chars()
+                    .map(|count| format!(" · 已选 {count} 字"))
+                    .unwrap_or_default(),
+                editor.encoding().name(),
+                if editor.dirty() {
+                    ""
+                } else if self.editor_error.is_some() {
+                    " · 待核对"
+                } else {
+                    " · 已保存"
+                },
+                if editor.is_group_active() {
+                    " · 输入中"
+                } else {
+                    ""
+                }
+            )
+        } else if document.is_pdf {
+            if let Some(pdf) = &document.pdf {
+                format!(
+                    "PDF · 第 {} / {} 页 · {} 字节",
+                    pdf.current_page + 1,
+                    pdf.document.page_count(),
+                    document.bytes
+                )
+            } else {
+                "PDF".to_string()
+            }
+        } else if document.error.is_some() {
+            "无法打开".to_string()
+        } else {
+            document.reading_meta()
+        };
+        Some(
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .min_w(px(0.))
+                .when(
+                    editing && self.editor.as_ref().is_some_and(EditorDocument::dirty),
+                    |bar| {
+                        bar.child(
+                            div()
+                                .flex_none()
+                                .text_color(rgb(tokens::WARN))
+                                .text_size(px(tokens::CAPTION))
+                                .child("未保存"),
+                        )
+                    },
+                )
+                .children(self.render_close_draft(cx))
+                .child(if !document.is_pdf && document.error.is_none() {
+                    let mut controls = div().min_w(px(0.)).flex().flex_row().items_center().gap_1();
+                    let meta = div()
+                        .debug_selector(|| "document-meta".to_string())
+                        .min_w(px(0.))
+                        .truncate()
+                        .text_size(px(design::tokens::CAPTION))
+                        .font_features(self.numerals.features())
+                        .text_color(rgb(MUTED))
+                        .child(header_meta);
+                    if editing {
+                        let revert = self.render_file_revert(cx);
+                        let width = if revert.is_some() { 140. } else { 96. };
+                        let actions = div()
+                            .flex()
+                            .flex_none()
+                            .gap_1()
+                            .children(revert)
+                            .child(window_toolbar_button(
+                                "保存",
+                                "btn-save",
+                                Self::save_editor_action,
+                                cx,
+                            ))
+                            .child(window_toolbar_button(
+                                "完成",
+                                "btn-stop-edit",
+                                Self::stop_editing_action,
+                                cx,
+                            ));
+                        // Keep the save target stationary as line and status text change.
+                        controls = controls.min_w(px(width)).child(meta).child(actions);
+                    } else {
+                        controls = controls.min_w(px(44.));
+                        controls =
+                            controls.child(div().flex().flex_none().child(window_toolbar_button(
+                                "编辑",
+                                "btn-edit",
+                                Self::start_editing_action,
+                                cx,
+                            )));
+                        controls = controls.child(meta);
+                    }
+                    controls.into_any_element()
+                } else {
+                    div()
+                        .min_w(px(0.))
+                        .truncate()
+                        .text_size(px(design::tokens::CAPTION))
+                        .font_features(self.numerals.features())
+                        .text_color(rgb(MUTED))
+                        .child(header_meta)
+                        .into_any_element()
+                })
+                .into_any_element(),
+        )
     }
 
     fn render_markdown_document(&self) -> AnyElement {
@@ -7841,69 +7846,7 @@ impl Render for HeronApp {
         self.prepare_pair_motion(window, cx);
         self.prepare_pdf_selection(window, cx);
         self.prepare_paper_index();
-        let content: AnyElement = if self.center_view == CenterView::Settings {
-            // 设置页不依赖项目：没有 session 也能进。
-            div()
-                .flex()
-                .flex_1()
-                .min_h(px(0.))
-                .w_full()
-                .overflow_hidden()
-                .child(self.render_settings(cx))
-                .when(self.session.is_some() && self.mcp_ui.open, |row| {
-                    row.child(self.render_mcp_dock(cx))
-                })
-                .into_any_element()
-        } else if self.session.is_some() {
-            let mut main = div()
-                .relative()
-                .flex()
-                .flex_row()
-                .flex_1()
-                .min_h(px(0.))
-                .w_full()
-                .overflow_hidden();
-            let paired = self.center_view == CenterView::Document && self.reading_pair.is_some();
-            let single_pdf = self.standalone_pdf();
-            let sidebar = if single_pdf {
-                self.pdf_sidebar_visible(window.viewport_size().width)
-            } else {
-                self.desk_sidebar_visible()
-            };
-            if !paired && sidebar {
-                let default_width = if single_pdf {
-                    design::tokens::SIDEBAR_WIDTH
-                } else {
-                    SIDEBAR_WIDTH
-                };
-                let width = self.sidebar_width(window).unwrap_or(px(default_width));
-                main = main.child(self.render_sidebar(width, cx));
-            }
-            if self.center_view == CenterView::Algorithms {
-                main = main.child(self.render_algorithms(cx));
-            } else if self.center_view == CenterView::Snapshots {
-                main = main.child(self.render_snapshots(cx));
-            } else if self.center_view == CenterView::Writing {
-                main = main.child(self.render_writing(cx));
-            } else {
-                self.prepare_paper_anchors();
-                self.prepare_pair_route(cx);
-                if paired {
-                    main = main.child(self.render_split_workspace(window, cx));
-                } else {
-                    main = main.child(self.render_center(window, cx));
-                    if self.show_document_inspector(window.viewport_size().width) {
-                        main = main.child(self.render_inspector(cx));
-                    }
-                }
-            }
-            if self.mcp_ui.open {
-                main = main.child(self.render_mcp_dock(cx));
-            }
-            main.into_any_element()
-        } else {
-            self.render_welcome(cx)
-        };
+        let content = self.render_workspace(window, cx);
         div()
             .id("heron-root")
             .debug_selector(|| "heron-root".to_string())

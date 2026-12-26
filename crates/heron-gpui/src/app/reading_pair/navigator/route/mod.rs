@@ -43,6 +43,13 @@ pub(super) enum Route {
 }
 
 impl HeronApp {
+    pub(in crate::app::reading_pair) fn route_off_page(&self) -> bool {
+        self.reading_pair
+            .as_ref()
+            .and_then(|pair| pair.navigator.current.as_ref())
+            .is_some_and(|current| matches!(current.route, Route::OffPage { .. }))
+    }
+
     pub(in crate::app::reading_pair) fn located_wire(&self, id: &str) -> bool {
         self.reading_pair
             .as_ref()

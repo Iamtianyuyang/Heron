@@ -257,6 +257,7 @@ impl HeronApp {
                     .child(
                         action("desk-route-code", true, cx)
                             .flex_1()
+                            .min_w(px((range.chars().count() as f32 * 2. + 7.) * tokens::GRID))
                             .aria_label(tip.clone())
                             .tooltip(move |_, cx| {
                                 cx.new(|_| sidebar::NavigationTip(tip.clone())).into()
@@ -282,9 +283,8 @@ impl HeronApp {
                                         div()
                                             .debug_selector(|| "desk-route-lines".into())
                                             .flex_none()
-                                            .max_w(relative(0.8))
-                                            .min_w(px(0.))
-                                            .truncate()
+                                            .min_w(px(7. * tokens::GRID))
+                                            .whitespace_nowrap()
                                             .px(px(tokens::GRID))
                                             .h(px(20.))
                                             .line_height(px(20.))

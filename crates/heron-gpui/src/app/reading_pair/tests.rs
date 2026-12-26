@@ -9,6 +9,63 @@ use crate::app::tests::{click, pump_visual_until, setup_pdf_project, setup_proje
 
 pub(super) mod locked;
 
+pub(super) fn assert_desk_rows(view: &mut gpui::VisualTestContext) -> gpui::Bounds<Pixels> {
+    use crate::app::design::tokens;
+
+    let shell = view.debug_bounds("shell-top-bar").unwrap();
+    let desk = view.debug_bounds("desk-top-bar").unwrap();
+    assert_eq!(shell.top(), px(0.));
+    assert_eq!(shell.size.height, px(tokens::TOPBAR_HEIGHT));
+    assert_eq!(desk.top(), shell.bottom());
+    assert_eq!(desk.size.height, px(tokens::BAR));
+    assert_eq!(desk.left(), shell.left());
+    assert_eq!(desk.right(), shell.right());
+    let nav = view.debug_bounds("shell-nav").unwrap();
+    let actions = view.debug_bounds("shell-actions").unwrap();
+    assert_eq!(shell.intersect(&nav), nav);
+    assert_eq!(shell.intersect(&actions), actions);
+    assert!(nav.right() <= actions.left());
+    let mut edge = nav.left();
+    for id in [
+        "btn-view-document",
+        "btn-view-algorithms",
+        "btn-view-snapshots",
+        "btn-view-writing",
+        "btn-view-settings",
+    ] {
+        let tab = view.debug_bounds(id).unwrap_or_else(|| panic!("{id}"));
+        assert_eq!(nav.intersect(&tab), tab, "{id}");
+        assert!(
+            tab.left() >= edge && tab.size.width > px(0.) && tab.size.height > px(0.),
+            "{id}"
+        );
+        edge = tab.right();
+    }
+    edge = actions.left();
+    for id in ["btn-search", "btn-mcp", "btn-shell-more"] {
+        let item = view.debug_bounds(id).unwrap_or_else(|| panic!("{id}"));
+        assert_eq!(actions.intersect(&item), item, "{id}");
+        assert_eq!(item.left(), edge, "{id}");
+        assert!(
+            item.size.width > px(0.) && item.size.height > px(0.),
+            "{id}"
+        );
+        edge = item.right() + px(tokens::GRID);
+    }
+    desk
+}
+
+pub(super) fn click_page(view: &mut gpui::VisualTestContext, id: &'static str) {
+    let shell = view.debug_bounds("shell-top-bar").unwrap();
+    let nav = view.debug_bounds("shell-nav").unwrap();
+    assert_eq!(shell.intersect(&nav), nav);
+    let tab = view.debug_bounds(id).unwrap_or_else(|| panic!("{id}"));
+    assert_eq!(nav.intersect(&tab), tab, "{id}");
+    assert!(tab.size.width > px(0.) && tab.size.height > px(0.), "{id}");
+    view.simulate_click(tab.center(), gpui::Modifiers::none());
+    view.run_until_parked();
+}
+
 #[gpui::test]
 fn keeps_paper_visible_and_saves_only_the_source(cx: &mut TestAppContext) {
     let fixture = setup_project();
@@ -31,6 +88,7 @@ fn keeps_paper_visible_and_saves_only_the_source(cx: &mut TestAppContext) {
         assert!(reader.size.width >= px(300.) && editor.size.width >= px(300.));
         assert!(reader.right() <= editor.left() && editor.right() <= px(width));
         assert_eq!(reader.top(), editor.top());
+        assert_eq!(editor.top(), assert_desk_rows(cx).bottom());
     }
     app.read_with(&*cx, |app, _| {
         assert_eq!(app.editor_cursor_position().unwrap().line, 9);
@@ -178,6 +236,7 @@ fn opens_matching_code_and_switches_from_tree(cx: &mut TestAppContext) {
         fs::read_to_string(fixture.project.join("code/other.py")).unwrap(),
         "# other\n"
     );
+    let desk = assert_desk_rows(cx);
     let path = cx.debug_bounds("desk-source-path").unwrap();
     let slot = cx.debug_bounds("btn-quick-open").unwrap();
     let inset = px(crate::app::design::tokens::GRID);
@@ -185,7 +244,10 @@ fn opens_matching_code_and_switches_from_tree(cx: &mut TestAppContext) {
     assert_eq!(path.right(), slot.right() - inset);
     let drafts = cx.debug_bounds("desk-drafts").unwrap();
     let more = cx.debug_bounds("desk-more").unwrap();
-    assert!(path.size.width >= px(120.) && path.right() <= drafts.left());
+    for item in [slot, drafts, more] {
+        assert_eq!(desk.intersect(&item), item);
+    }
+    assert!(path.size.width >= px(120.) && slot.right() <= drafts.left());
     assert!(drafts.right() <= more.left());
     assert!(more.right() <= px(960.));
     click(cx, "desk-toggle-sidebar");

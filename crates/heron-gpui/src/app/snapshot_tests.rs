@@ -82,10 +82,24 @@ fn assert_snapshot_layout(cx: &mut VisualTestContext, width: f32, height: f32) {
     let root = cx.debug_bounds("heron-root").expect("root bounds");
     assert_eq!(root.size.width, px(width));
     assert_eq!(root.size.height, px(height));
+    let empty = cx.debug_bounds("snapshot-empty").is_some();
+    assert_eq!(cx.debug_bounds("snapshot-header").is_none(), empty);
+    if empty {
+        let body = cx.debug_bounds("snapshot-body").unwrap();
+        assert_eq!(body.size.width, root.size.width);
+        assert_eq!(
+            body.top(),
+            cx.debug_bounds("shell-top-bar").unwrap().bottom()
+        );
+    }
     for selector in [
         "btn-view-snapshots",
         "snapshot-panel",
-        "snapshot-header",
+        if empty {
+            "snapshot-empty-capture"
+        } else {
+            "snapshot-header"
+        },
         "snapshot-body",
     ] {
         let bounds = cx
@@ -101,6 +115,28 @@ fn assert_snapshot_layout(cx: &mut VisualTestContext, width: f32, height: f32) {
             "{selector} escapes bottom"
         );
     }
+}
+
+#[gpui::test]
+fn switching_pages_does_not_bypass_pending_snapshot_writes(cx: &mut TestAppContext) {
+    let fixture = setup_snapshot_project();
+    let (app, view) = open_snapshot_window(cx, &fixture);
+    view.simulate_resize(size(px(960.), px(640.)));
+    view.run_until_parked();
+    crate::app::tests::click(view, "btn-view-settings");
+    app.update_in(view, |app, window, cx| {
+        assert_eq!(app.center_view, CenterView::Settings);
+        for operation in 0..3 {
+            app.snapshot_ui.capturing = operation == 0;
+            app.snapshot_ui.restoring = operation == 1;
+            app.snapshot_ui.forking = operation == 2;
+            assert!(!app.on_window_should_close(window, cx));
+            assert!(app.status.message.contains("快照操作尚未完成"));
+            assert!(app.session.is_some());
+        }
+        app.snapshot_ui.forking = false;
+        assert!(app.on_window_should_close(window, cx));
+    });
 }
 
 fn close_snapshot_app(cx: &mut TestAppContext, app: &Entity<HeronApp>) {
@@ -285,6 +321,12 @@ fn snapshot_fork_input_ime_limits_and_compact_layout(cx: &mut TestAppContext) {
         app.replace_text_in_range(None, "", window, cx);
         app.replace_and_mark_text_in_range(None, "复", Some(0..1), window, cx);
         assert_eq!(app.snapshot_marked_text_range(), Some(0..1));
+    });
+    click_snapshot(cx, "btn-view-settings");
+    app.update_in(cx, |app, window, cx| {
+        assert_eq!(app.center_view, CenterView::Snapshots);
+        assert_eq!(app.active_input_target(window), Some(InputTarget::Snapshot));
+        assert_eq!(app.snapshot_marked_text_range(), Some(0..1));
         app.replace_text_in_range(None, "复现", window, cx);
     });
     app.read_with(&*cx, |app, _| {
@@ -326,8 +368,11 @@ fn snapshot_capture_blocks_dirty_source_and_discards_stale_generation(cx: &mut T
         app.start_editing(window, cx);
     });
     cx.simulate_input("draft ");
-    click_snapshot(cx, "desk-more");
     click_snapshot(cx, "btn-view-snapshots");
+    app.update_in(cx, |app, window, _| {
+        assert_eq!(app.center_view, CenterView::Snapshots);
+        assert!(app.root_focus.is_focused(window));
+    });
     click_snapshot(cx, "snapshot-capture");
     cx.run_until_parked();
     app.read_with(&*cx, |app, _| {

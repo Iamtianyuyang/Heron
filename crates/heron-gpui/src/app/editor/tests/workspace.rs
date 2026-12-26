@@ -43,12 +43,18 @@ fn compact_source_desk_reclaims_empty_inspector_and_regions(cx: &mut TestAppCont
         for (width, height) in [(1920., 1080.), (960., 640.)] {
             view.simulate_resize(size(px(width), px(height)));
             view.run_until_parked();
+            let shell = view.debug_bounds("shell-top-bar").unwrap();
             let bar = view.debug_bounds("desk-top-bar").unwrap();
             assert_eq!(
-                bar.size.height,
+                shell.size.height,
                 px(crate::app::design::tokens::TOPBAR_HEIGHT)
             );
-            assert!(view.debug_bounds("btn-view-writing").is_none());
+            assert_eq!(bar.top(), shell.bottom());
+            assert_eq!(bar.size.height, px(crate::app::design::tokens::BAR));
+            for (_, id, _) in crate::app::chrome::PRIMARY_NAV {
+                let tab = view.debug_bounds(id).unwrap();
+                assert!(tab.top() >= shell.top() && tab.bottom() <= shell.bottom());
+            }
             assert!(view.debug_bounds("btn-import").is_none());
             for selector in ["btn-mcp", "btn-search", "btn-shell-more"] {
                 assert!(view.debug_bounds(selector).is_some(), "missing {selector}");
@@ -88,32 +94,41 @@ fn standalone_menu_routes_commands_and_restores_component_focus(cx: &mut TestApp
     let (app, view) = workspace(cx, &fixture, true);
     open(view, &app, PYTHON);
     click(view, "btn-edit");
+    let original = app.read_with(&*view, |app, _| app.editor.as_ref().unwrap().text());
+    let saved_buttons = ["btn-save", "btn-stop-edit"].map(|id| view.debug_bounds(id).unwrap());
     view.simulate_input("draft ");
     view.run_until_parked();
+    assert_eq!(
+        ["btn-save", "btn-stop-edit"].map(|id| view.debug_bounds(id).unwrap()),
+        saved_buttons
+    );
     let state = app.read_with(&*view, |app, _| {
         app.component.as_ref().unwrap().state.clone()
     });
+    assert!(view.debug_bounds("btn-undo").is_none());
+    assert!(view.debug_bounds("btn-redo").is_none());
     click(view, "desk-more");
-    for command in [
-        "btn-view-algorithms",
-        "btn-view-snapshots",
-        "btn-view-writing",
-        "menu-view-settings",
-    ] {
-        assert!(view.debug_bounds(command).is_some(), "missing {command}");
+    let menu = view.debug_bounds("desk-more-menu").unwrap();
+    let bar = view.debug_bounds("desk-top-bar").unwrap();
+    assert_eq!(
+        menu.top(),
+        bar.bottom() + px(crate::app::design::tokens::GRID)
+    );
+    for command in ["btn-undo", "btn-redo"] {
+        let item = view.debug_bounds(command).unwrap();
+        assert!(item.top() >= menu.top() && item.bottom() <= menu.bottom());
     }
     view.simulate_keystrokes("escape");
     view.run_until_parked();
     view.update(|window, cx| assert!(state.read(cx).focus_handle(cx).is_focused(window)));
+    let quick_open = view.debug_bounds("btn-quick-open").unwrap();
     click(view, "btn-shell-more");
-    for command in [
-        "btn-open-project",
-        "btn-quick-open",
-        "btn-import",
-        "btn-export",
-        "btn-reload",
-    ] {
-        assert!(view.debug_bounds(command).is_some(), "missing {command}");
+    let files = view.debug_bounds("shell-file-menu").unwrap();
+    assert_eq!(view.debug_bounds("btn-quick-open"), Some(quick_open));
+    assert_eq!(bar.intersect(&quick_open), quick_open);
+    for command in ["btn-open-project", "btn-import", "btn-export", "btn-reload"] {
+        let item = view.debug_bounds(command).unwrap();
+        assert_eq!(files.intersect(&item), item, "{command}");
     }
     view.simulate_keystrokes("escape");
     view.run_until_parked();
@@ -122,20 +137,43 @@ fn standalone_menu_routes_commands_and_restores_component_focus(cx: &mut TestApp
     click(view, "desk-toggle-sidebar");
     assert!(view.debug_bounds("sidebar").is_some());
     assert!(view.debug_bounds("desk-more-menu").is_none());
-    click(view, "desk-more");
-    view.simulate_keystrokes("down down enter");
-    view.run_until_parked();
-    app.read_with(&*view, |app, _| {
-        assert_eq!(app.center_view, CenterView::Snapshots);
-    });
+    for (keys, expected) in [
+        ("down enter", original.clone()),
+        ("down down enter", format!("draft {original}")),
+    ] {
+        click(view, "desk-more");
+        view.simulate_keystrokes(keys);
+        view.run_until_parked();
+        assert!(view.debug_bounds("desk-more-menu").is_none());
+        app.update_in(view, |app, window, cx| {
+            assert_eq!(app.editor.as_ref().unwrap().text(), expected);
+            assert!(state.read(cx).focus_handle(cx).is_focused(window));
+        });
+    }
+    for (tab, page) in [
+        ("btn-view-algorithms", CenterView::Algorithms),
+        ("btn-view-settings", CenterView::Settings),
+        ("btn-view-snapshots", CenterView::Snapshots),
+    ] {
+        click(view, tab);
+        app.update_in(view, |app, window, _| {
+            assert_eq!(app.center_view, page);
+            assert!(app.root_focus.is_focused(window));
+        });
+    }
     for selector in ["btn-mcp", "btn-search", "btn-shell-more"] {
         assert!(view.debug_bounds(selector).is_some(), "missing {selector}");
     }
     assert!(view.debug_bounds("btn-undo").is_none());
     assert!(view.debug_bounds("btn-redo").is_none());
     click(view, "btn-view-document");
-    app.read_with(&*view, |app, _| {
-        assert!(app.editor.as_ref().unwrap().text().starts_with("draft "));
+    app.update_in(view, |app, window, cx| {
+        assert_eq!(app.center_view, CenterView::Document);
+        assert_eq!(
+            app.editor.as_ref().unwrap().text(),
+            format!("draft {original}")
+        );
+        assert!(state.read(cx).focus_handle(cx).is_focused(window));
         assert!(!app.pair_menu_open());
     });
     click(view, "btn-search");
@@ -214,18 +252,27 @@ fn standalone_navigation_protects_ime_and_keeps_project_context_accessible(
         "desk-more",
         "btn-search",
         "btn-shell-more",
-        "btn-undo",
+        "btn-view-snapshots",
         "desk-toggle-sidebar",
         "desk-toggle-context",
     ] {
         click(view, button);
         assert!(view.debug_bounds("sidebar-regions").is_some());
         app.update_in(view, |app, window, cx| {
+            assert_eq!(app.center_view, CenterView::Document);
             assert!(!app.pair_menu_open() && !app.shell_menu_open() && !app.search_open);
             assert!(state.read(cx).focus_handle(cx).is_focused(window));
             assert!(state.read(cx).is_composing());
         });
     }
+    // 组词时无法打开更多菜单，直接验证撤销命令也受保护。
+    assert!(view.debug_bounds("btn-undo").is_none());
+    app.update_in(view, |app, window, cx| app.undo_toolbar(window, cx));
+    view.run_until_parked();
+    view.update(|window, cx| {
+        assert!(state.read(cx).focus_handle(cx).is_focused(window));
+        assert!(state.read(cx).is_composing());
+    });
 }
 
 #[gpui::test]
@@ -241,7 +288,6 @@ fn unrelated_project_context_is_collapsed_but_reachable_and_protects_edits(
     assert!(view.debug_bounds("sidebar-regions").is_some());
     assert!(view.debug_bounds("link-lnk_noise").is_some());
     open(view, &app, TEXT_FILE);
-    click(view, "desk-more");
     click(view, "btn-view-snapshots");
     click(view, "btn-view-document");
     assert!(view.debug_bounds("link-lnk_noise").is_some());

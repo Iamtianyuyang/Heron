@@ -122,6 +122,39 @@ pub(super) fn pump_visual_until(
 }
 
 #[gpui::test]
+fn standalone_pdf_history_uses_the_local_menu(cx: &mut TestAppContext) {
+    let fixture = setup_pdf_project(false);
+    let (app, view) = open_project_window(cx, &fixture);
+    app.update(view, |app, cx| app.open_document("papers/fixture.pdf", cx));
+    pump_visual_until(view, &app, |app| app.standalone_pdf());
+    app.update(view, |app, cx| {
+        app.disconnect_link_action("lnk_noise".into(), cx)
+    });
+    view.run_until_parked();
+    for (command, before, after) in [("btn-undo", 0, 1), ("btn-redo", 1, 0)] {
+        app.read_with(&*view, |app, _| {
+            assert!(app.standalone_pdf());
+            assert_eq!(
+                app.session.as_ref().unwrap().registry().file.links.len(),
+                before
+            );
+        });
+        assert!(view.debug_bounds("btn-undo").is_none());
+        assert!(view.debug_bounds("btn-redo").is_none());
+        click_inside(view, "desk-more", "desk-top-bar");
+        click_inside(view, command, "desk-more-menu");
+        assert!(view.debug_bounds("desk-more-menu").is_none());
+        app.read_with(&*view, |app, _| {
+            assert_eq!(
+                app.session.as_ref().unwrap().registry().file.links.len(),
+                after
+            );
+        });
+    }
+    close_project_session(view, &app);
+}
+
+#[gpui::test]
 fn pdf_area_navigation_highlights_and_bounds_page_cache(cx: &mut TestAppContext) {
     let fixture = setup_pdf_project(true);
     let app = cx.new(|cx| HeronApp::new(Some(fixture.project.clone()), fixture.data.clone(), cx));
@@ -304,6 +337,34 @@ fn project_picker_switches_projects_and_restores_locks(cx: &mut TestAppContext) 
         app.session.take().unwrap().close().unwrap();
     });
     assert!(!fixture.project.join(".heron.lock").exists());
+}
+
+#[gpui::test]
+fn locked_startup_explains_the_problem_once_and_allows_retry(cx: &mut TestAppContext) {
+    let fixture = setup_project();
+    let mut competing = open_project(&fixture.project, &fixture.data).unwrap();
+    let project = fixture.project.clone();
+    let data = fixture.data.clone();
+    let (app, view) = cx.add_window_view(move |_, cx| HeronApp::new(Some(project), data, cx));
+    view.simulate_resize(size(px(960.), px(640.)));
+    view.run_until_parked();
+    app.read_with(&*view, |app, _| {
+        let message = app.open_error.as_deref().unwrap();
+        assert!(message.contains("项目已被锁定"));
+        assert_ne!(message, app.status.message);
+        assert!(!message.contains(".heron.lock"));
+        assert!(app.session.is_none());
+    });
+    assert!(view.debug_bounds("welcome-error").is_some());
+    competing.close().unwrap();
+    click(view, "welcome-open");
+    view.simulate_path_prompt_response(move |_| Some(vec![fixture.project]));
+    pump_until(view, &app, |app| app.session.is_some());
+    assert!(view.debug_bounds("welcome-error").is_none());
+    app.update(view, |app, _| {
+        assert!(app.open_error.is_none());
+        app.session.take().unwrap().close().unwrap();
+    });
 }
 
 #[gpui::test]
@@ -2942,8 +3003,7 @@ fn algorithms_open_source_theory_and_validation_locations(cx: &mut TestAppContex
         assert_eq!(document.line, 3);
     });
 
-    click(cx, "desk-more");
-    click(cx, "btn-view-algorithms");
+    click_inside(cx, "btn-view-algorithms", "shell-top-bar");
     app.read_with(&*cx, |app, _| {
         assert_eq!(app.algorithm_ui.request, initial_request);
     });
@@ -3703,11 +3763,7 @@ const FILE_ACTIONS: [&str; 5] = [
     "btn-reload",
 ];
 
-const MENU_ACTIONS: [&str; 15] = [
-    "btn-view-algorithms",
-    "btn-view-snapshots",
-    "btn-view-writing",
-    "menu-view-settings",
+const MENU_ACTIONS: [&str; 10] = [
     "desk-code-block",
     "desk-return",
     "btn-undo",
@@ -3715,7 +3771,6 @@ const MENU_ACTIONS: [&str; 15] = [
     "desk-lines",
     "desk-place-note",
     "btn-save",
-    "desk-toggle-inspector",
     "pdf-zoom-out",
     "pdf-zoom-in",
     "pdf-zoom-reset",
@@ -3739,6 +3794,14 @@ fn click_bounds(cx: &mut VisualTestContext, selector: &'static str) {
 
 #[track_caller]
 pub(super) fn click(cx: &mut VisualTestContext, selector: &'static str) {
+    // The paper inspector has one trigger per context. In a pair it is the
+    // association count, directly on the toolbar, never behind a menu.
+    let selector =
+        if selector == "desk-toggle-inspector" && cx.debug_bounds("desk-associations").is_some() {
+            "desk-associations"
+        } else {
+            selector
+        };
     if cx.debug_bounds(selector).is_none() {
         if FILE_ACTIONS.contains(&selector) {
             click_bounds(cx, "btn-shell-more");
@@ -3929,6 +3992,8 @@ fn snapshots_view_preserves_dirty_document_draft_when_returning_to_same_file(
             .starts_with("draft # DDPM"));
     });
 
+    assert!(cx.debug_bounds("tree-theory").is_none());
+    click_inside(cx, "btn-view-document", "shell-top-bar");
     assert!(cx.debug_bounds("tree-theory").is_some());
     click(cx, "tree-theory/ddpm.md");
     app.read_with(&*cx, |app, _| {
@@ -4026,19 +4091,18 @@ fn assert_writing_bounds(cx: &mut VisualTestContext, width: f32, height: f32, wi
         "btn-mcp",
         "btn-shell-more",
         "writing-panel",
-        "writing-header",
         "writing-drafts-pane",
         "btn-view-writing",
         "writing-new-title",
         "writing-create",
         "writing-drafts-list",
-        "writing-save",
-        "writing-preview-toggle",
     ];
+    let editing = ["writing-header", "writing-save", "writing-preview-toggle"];
     if with_document {
+        selectors.extend(editing);
+        assert!(cx.debug_bounds("btn-undo").is_none());
+        assert!(cx.debug_bounds("btn-redo").is_none());
         selectors.extend([
-            "btn-undo",
-            "btn-redo",
             "writing-draft-0",
             "writing-document-meta",
             "writing-document-title",
@@ -4051,6 +4115,9 @@ fn assert_writing_bounds(cx: &mut VisualTestContext, width: f32, height: f32, wi
             "writing-editor-scroll",
         ]);
     } else {
+        for id in editing {
+            assert!(cx.debug_bounds(id).is_none(), "{id} without a draft");
+        }
         selectors.push("writing-empty");
     }
     for selector in selectors {

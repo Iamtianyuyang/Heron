@@ -2,14 +2,33 @@
 use super::*;
 
 impl HeronApp {
+    pub(super) fn guard_navigation_composition(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.guard_component_composition(cx) {
+            self.focus_source(window, cx);
+            return true;
+        }
+        if self.marked_text_range(window, cx).is_none() {
+            return false;
+        }
+        self.status = Status {
+            tone: Tone::Warn,
+            message: "请先完成输入法选字，或按 Esc 取消选字".into(),
+        };
+        cx.notify();
+        true
+    }
+
     pub(super) fn switch_center_view(
         &mut self,
         view: CenterView,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.guard_component_composition(cx) {
-            self.focus_source(window, cx);
+        if self.guard_navigation_composition(window, cx) {
             return;
         }
         if self.center_view == view {
@@ -23,8 +42,17 @@ impl HeronApp {
             cx.notify();
             return;
         }
-        if self.center_view == CenterView::Document && self.guard_paper_box(cx) {
-            return;
+        if self.center_view == CenterView::Document {
+            if self.guard_paper_box(cx)
+                || self.panel_gesture_active()
+                || self.guard_file_composition(cx)
+                || self.guard_dirty_canvas_note("切换页面")
+            {
+                cx.notify();
+                return;
+            }
+            self.close_pair_menu(window, cx);
+            self.close_stroke_menu(cx);
         }
         if self.standalone_source() && self.guard_parked_source_drafts(cx) {
             return;
@@ -32,6 +60,13 @@ impl HeronApp {
         if self.center_view == CenterView::Snapshots && view != CenterView::Snapshots {
             self.snapshot_ui.clear_input_focus();
         }
+        // Retire a previous page's success message only after a successful switch.
+        // Warnings, recovery actions and new feedback must remain visible.
+        let previous = matches!(
+            self.status.tone,
+            Tone::Success | Tone::EditorSaved | Tone::PaperCancelled
+        )
+        .then(|| self.status.message.clone());
         match view {
             CenterView::Document => {
                 if self.center_view == CenterView::Writing {
@@ -79,15 +114,6 @@ impl HeronApp {
                     cx.notify();
                     return;
                 }
-                let dirty_canvas = self
-                    .canvas
-                    .note_edit
-                    .as_ref()
-                    .is_some_and(|edit| edit.is_dirty());
-                if dirty_canvas && self.guard_dirty_canvas_note("切换到快照") {
-                    cx.notify();
-                    return;
-                }
                 if self.center_view == CenterView::Writing {
                     self.leave_writing_view(CenterView::Snapshots, cx);
                 }
@@ -120,6 +146,14 @@ impl HeronApp {
                 self.settings_data_dir_error = None;
                 window.focus(&self.root_focus, cx);
             }
+        }
+        if previous.as_ref() == Some(&self.status.message)
+            && matches!(
+                self.status.tone,
+                Tone::Success | Tone::EditorSaved | Tone::PaperCancelled
+            )
+        {
+            self.status = Status::ready();
         }
         cx.notify();
     }

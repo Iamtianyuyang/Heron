@@ -18,10 +18,10 @@ body:
       options:
         - Desktop shell (GPUI) or Rust command
         - Plugin discovery or source reading
-        - Experiment run or validation
+        - Paper and code links or annotations
         - Local agent (CLI or ACP)
         - Network sidecar or skill library
-        - Research example or experiment script
+        - Research example or sample script
         - Documentation or build
         - Other
     validations:

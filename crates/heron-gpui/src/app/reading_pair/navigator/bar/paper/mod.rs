@@ -3,44 +3,19 @@ use super::*;
 #[cfg(test)]
 mod tests;
 
-const MIN_TITLE: f32 = 12. * tokens::GRID;
-const CHROME_BUDGET: f32 = 7. * tokens::GRID + crate::app::chrome::CONTROLS_WIDTH;
-// Include the global actions, gaps, sidebar control, page navigation and zoom.
-const TOOL_BUDGET: f32 = 148. * tokens::GRID;
-
 impl HeronApp {
     pub(in crate::app::reading_pair::navigator) fn compact_pdf_tools(&self, width: Pixels) -> bool {
-        self.standalone_pdf() && width < px(if self.custom_title_bar() { 1200. } else { 960. })
+        self.standalone_pdf() && width < px(960.)
     }
-}
 
-impl HeronApp {
     pub(in crate::app::reading_pair::navigator) fn pdf_bar(
         &self,
         paper: &DocumentState,
         width: Pixels,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        // 窗口 chrome 占的是顶栏预算，不是凭空多出来的宽度：先扣掉再分给文件名。
-        let chrome = if self.custom_title_bar() {
-            px(CHROME_BUDGET)
-        } else {
-            px(0.)
-        };
         let compact = self.compact_pdf_tools(width);
-        let tools = if compact {
-            0.
-        } else {
-            2. * controls::TOOL_WIDTH + tokens::GRID
-        };
-        let drafts = if self.has_parked_source_drafts() {
-            64.
-        } else {
-            0.
-        };
-        let context = if self.has_pdf_context() { 92. } else { 0. };
-        let budget = width - chrome - px(TOOL_BUDGET + tools + drafts + context);
-        let file_width = budget.clamp(px(MIN_TITLE), px(tokens::SIDEBAR_WIDTH));
+        let file_width = (width * 0.25).clamp(px(layout::FILE_MIN), px(80. * tokens::GRID));
         let title = file::filename(&paper.path).to_owned();
         let tip = format!("{} · {} 字节 · 快速打开", paper.path, paper.bytes);
         let mut bar = self
@@ -73,7 +48,6 @@ impl HeronApp {
                         .aria_label("并排编辑源码"),
                 )
             })
-            .child(self.project_actions(cx))
             .when(self.has_pdf_context(), |row| {
                 row.child(
                     button(
@@ -92,11 +66,6 @@ impl HeronApp {
                 )
             })
             .child(self.desk_more(cx))
-            // P3：单开一篇 PDF 时这条顶栏也是窗口条——否则没有拖动区，也没有最小化/关闭。
-            .when(self.custom_title_bar(), |row| {
-                row.child(crate::app::chrome::drag_strip("window-drag"))
-                    .child(crate::app::chrome::window_controls())
-            })
             .into_any_element()
     }
 

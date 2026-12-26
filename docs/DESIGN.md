@@ -63,9 +63,10 @@ Use the [shared text roles](visual-system.md#text). The native interface uses 12
 ## Layout and chrome
 
 - The 48px project bar orders 文档, 算法, 快照, 写作 and 设置. Search, MCP and 文件/项目 stay on the right. The custom title bar reserves space for the system controls. The system title bar omits those controls.
-- 文件/项目 includes opening a project, opening a file, importing YAML, exporting YAML and refreshing. Use arrows to select, Enter to confirm and Escape to return focus. Ctrl+P opens files. Ctrl+Shift+F searches the current project.
-- The reading desk replaces the page tabs with the current file, page controls and two location targets. The paper target returns to the passage. The code target reveals the verified line range. The association count opens the inspector. Other workspaces are available through **⋯**.
-- At 960px, keep the file and both location targets usable. A long file name can shrink to leave room for an active association. Expose the full path on hover. In the single PDF view, narrow custom title bars move note tools to **⋯**.
+- With no project open, welcome and settings each offer one 打开项目 button. An active project adds search, MCP and 文件/项目 with project switching, YAML import, export and refresh. Quick Open lives on the filename button or the empty document surface. Other views put this command in 文件/项目. Use arrows to select, Enter to confirm and Escape to return focus. Ctrl+P opens files. Ctrl+Shift+F searches the current project.
+- Each view returns a [Workspace](../crates/heron-gpui/src/app/shell/workspace.rs). The same renderer places optional tools, the object list, the work surface and any details. The project bar stays in place when a file opens. Settings has a group list and the selected group only. Empty snapshot history and unavailable draft actions take no space.
+- The 40px document toolbar sits below the project bar. The paper target returns to the passage and the code target reveals the verified line range. The association count opens the inspector. **⋯** holds only commands for the open document.
+- At 960px keep the file and both location targets usable. Show the full path on hover. When a page has no space for a note, show **批注** and reveal its complete text on hover. An unresolved location takes precedence.
 
 - The split uses **one 1px hairline** between panes with a **6px drag hot
   zone**. A 3×26px grip appears only on hover, focus, or drag; there is no

@@ -2,6 +2,9 @@
 use super::*;
 use design::controls;
 
+mod workspace;
+pub(super) use workspace::{rail, toolbar, Workspace};
+
 const MARK: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3H4v18h4m8-18h4v18h-4M7 9c6 0 4 6 10 6"/><circle cx="7" cy="9" r="1.2"/><circle cx="17" cy="15" r="1.2"/></svg>"#;
 const SEARCH: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="none" stroke="black" stroke-width="1.7" stroke-linecap="round"><circle cx="8.3" cy="8.3" r="5.7"/><path d="m12.6 12.6 4.6 4.6"/></svg>"#;
 const CHEVRON: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="black" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="m4 6 4 4 4-4"/></svg>"#;
@@ -64,20 +67,9 @@ fn action_frame(label: &'static str, id: &'static str) -> gpui::Stateful<gpui::D
 
 fn action(
     frame: gpui::Stateful<gpui::Div>,
-    enabled: bool,
     callback: impl Fn(&mut HeronApp, &mut Window, &mut Context<HeronApp>) + 'static,
     cx: &mut Context<HeronApp>,
 ) -> AnyElement {
-    if !enabled {
-        return frame
-            .text_color(rgb(tokens::DISABLED))
-            .aria_description("请先打开项目")
-            .tooltip(|_, cx| {
-                cx.new(|_| sidebar::NavigationTip("请先打开项目".to_owned()))
-                    .into()
-            })
-            .into_any_element();
-    }
     controls::press_button(
         frame
             .cursor_pointer()
@@ -90,12 +82,6 @@ fn action(
 impl HeronApp {
     pub(super) fn render_top_bar(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let width = window.viewport_size().width;
-        if self.uses_desk_bar() {
-            if let Some(pair) = &self.reading_pair {
-                return self.render_pair_bar(pair, width, cx);
-            }
-            return self.render_desk_bar(width, cx);
-        }
         let project = self
             .research_project_title()
             .strip_prefix("Heron · ")
@@ -107,9 +93,6 @@ impl HeronApp {
                     .file_name()
                     .map(|n| n.to_string_lossy().into_owned())
             });
-        let editing = self.session.is_some()
-            && matches!(self.center_view, CenterView::Document | CenterView::Writing)
-            && (self.editor.is_some() || self.canvas.active || self.document.is_some());
         let compact = width < px(1120.);
         div()
             .debug_selector(|| "shell-top-bar".into())
@@ -144,6 +127,11 @@ impl HeronApp {
                             .child("Heron"),
                     ),
             )
+            .child(chrome::primary_nav(
+                self.center_view,
+                self.session.is_some(),
+                cx,
+            ))
             .when_some(
                 project.filter(|p| !p.eq_ignore_ascii_case("heron")),
                 |bar, name| {
@@ -151,32 +139,35 @@ impl HeronApp {
                         div()
                             .id("project-name")
                             .min_w(px(0.))
-                            .max_w(px(if compact { 64. } else { 160. }))
+                            .max_w(px(if compact { 112. } else { 240. }))
                             .truncate()
                             .text_size(px(tokens::CAPTION))
                             .text_color(rgb(tokens::MUTED))
-                            .child(name.clone())
+                            .child(name.strip_prefix("Heron · ").unwrap_or(&name).to_owned())
                             .tooltip(move |_, cx| {
                                 cx.new(|_| sidebar::NavigationTip(name.clone())).into()
                             }),
                     )
                 },
             )
-            .child(chrome::primary_nav(
-                self.center_view,
-                self.session.is_some(),
-                cx,
-            ))
             .child(if self.custom_title_bar() {
                 chrome::drag_region("window-drag")
             } else {
                 div().flex_1().min_w(px(0.)).h_full().into_any_element()
             })
-            .when(self.center_view == CenterView::Document, |row| {
-                row.children(self.render_draft_switch(cx))
+            .when(self.session.is_some(), |row| {
+                row.child(self.project_actions(cx))
             })
-            .when(editing, |row| row.child(self.history_actions(cx)))
-            .child(self.project_actions(cx))
+            .when(
+                self.session.is_none() && self.center_view == CenterView::Settings,
+                |row| {
+                    row.child(action(
+                        action_frame("打开项目", "btn-open-project").child("打开项目…"),
+                        |app, _, cx| app.open_project_action(cx),
+                        cx,
+                    ))
+                },
+            )
             .when(self.custom_title_bar(), |row| {
                 row.child(chrome::window_controls())
             })
@@ -190,13 +181,11 @@ impl HeronApp {
             .flex_none()
             .child(action(
                 action_frame("撤销", "btn-undo").child("撤销"),
-                true,
                 Self::undo_toolbar,
                 cx,
             ))
             .child(action(
                 action_frame("重做", "btn-redo").child("重做"),
-                true,
                 Self::redo_toolbar,
                 cx,
             ))
@@ -204,19 +193,14 @@ impl HeronApp {
     }
 
     pub(super) fn project_actions(&self, cx: &mut Context<Self>) -> AnyElement {
-        let ready = self.session.is_some();
-        let mcp = ready && self.mcp_ui.open;
+        let mcp = self.mcp_ui.open;
         let open = self.shell_menu_open();
         let search = action_frame("搜索项目内容", "btn-search")
             .child(
                 gpui::svg()
                     .data(SEARCH)
                     .size(px(16.))
-                    .text_color(rgb(if ready {
-                        tokens::MUTED
-                    } else {
-                        tokens::DISABLED
-                    })),
+                    .text_color(rgb(tokens::MUTED)),
             )
             .child("搜索");
         let dock = action_frame("MCP", "btn-mcp")
@@ -244,14 +228,15 @@ impl HeronApp {
             .gap(px(tokens::GRID))
             .child(action(
                 search,
-                ready,
                 |app, window, cx| app.search_from_bar(SearchMode::Content, window, cx),
                 cx,
             ))
             .child(action(
                 dock,
-                ready,
                 |app, window, cx| {
+                    if app.guard_navigation_composition(window, cx) {
+                        return;
+                    }
                     let return_focus = app.mcp_focus.is_focused(window);
                     app.toggle_mcp_dock(cx);
                     if return_focus && !app.mcp_ui.open {
@@ -260,7 +245,7 @@ impl HeronApp {
                 },
                 cx,
             ))
-            .child(action(files, true, Self::toggle_shell_menu, cx))
+            .child(action(files, Self::toggle_shell_menu, cx))
             .into_any_element()
     }
 
@@ -273,7 +258,7 @@ impl HeronApp {
             self.close_shell_menu(window, cx);
             return;
         }
-        if self.guard_component_composition(cx)
+        if self.guard_navigation_composition(window, cx)
             || self.panel_gesture_active()
             || self.guard_paper_note("打开文件菜单", cx)
         {
@@ -309,17 +294,28 @@ impl HeronApp {
         }
     }
 
+    fn file_actions(&self) -> &'static [FileAction] {
+        use FileAction::*;
+        if self.session.is_none() {
+            &[Project]
+        } else if self.center_view == CenterView::Document
+            && (self.uses_desk_bar() || self.document.is_none())
+        {
+            // The filename or the empty document surface already opens Quick Open.
+            &[Project, Import, Export, Reload]
+        } else {
+            &FileAction::ITEMS
+        }
+    }
+
     pub(super) fn on_shell_menu_key(
         &mut self,
         event: &gpui::KeyDownEvent,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let count = if self.session.is_some() {
-            FileAction::ITEMS.len()
-        } else {
-            1
-        };
+        let actions = self.file_actions();
+        let count = actions.len();
         let Some(menu) = &mut self.shell_menu else {
             return;
         };
@@ -330,7 +326,7 @@ impl HeronApp {
             "escape" => self.close_shell_menu(window, cx),
             "enter" | "space" if !event.is_held => {
                 if let Some(i) = current {
-                    self.run_file_action(FileAction::ITEMS[i], window, cx);
+                    self.run_file_action(actions[i], window, cx);
                 }
             }
             "up" | "down" | "home" | "end" | "tab" => {
@@ -367,9 +363,8 @@ impl HeronApp {
             .flex()
             .flex_col()
             .on_click(|_, _, cx| cx.stop_propagation());
-        for (index, item) in FileAction::ITEMS.into_iter().enumerate() {
+        for (index, &item) in self.file_actions().iter().enumerate() {
             let (label, id, key) = item.label();
-            let enabled = index == 0 || self.session.is_some();
             let active = menu.selection == Some(index);
             if matches!(item, FileAction::Import | FileAction::Reload) {
                 panel = panel.child(
@@ -395,23 +390,17 @@ impl HeronApp {
                     .justify_between()
                     .rounded(px(tokens::CONTROL_RADIUS))
                     .text_size(px(tokens::BODY))
-                    .text_color(rgb(if enabled {
-                        tokens::TEXT
-                    } else {
-                        tokens::DISABLED
-                    }))
+                    .text_color(rgb(tokens::TEXT))
                     .when(active, |r| {
                         r.bg(rgb(tokens::ACCENT_SOFT))
                             .text_color(rgb(tokens::ACCENT))
                     })
-                    .when(enabled, |r| {
-                        r.cursor_pointer()
-                            .hover(|s| s.bg(rgba(tokens::HOVER_RGBA)))
-                            .on_click(cx.listener(move |app, _, window, cx| {
-                                cx.stop_propagation();
-                                app.run_file_action(item, window, cx);
-                            }))
-                    })
+                    .cursor_pointer()
+                    .hover(|s| s.bg(rgba(tokens::HOVER_RGBA)))
+                    .on_click(cx.listener(move |app, _, window, cx| {
+                        cx.stop_propagation();
+                        app.run_file_action(item, window, cx);
+                    }))
                     .child(label)
                     .when(!key.is_empty(), |r| {
                         r.child(
@@ -460,6 +449,9 @@ impl HeronApp {
                 .rounded(px(tokens::CONTROL_RADIUS))
                 .cursor_pointer()
                 .hover(|s| s.bg(rgb(tokens::ACCENT_HOVER)))
+                .on_mouse_down(gpui::MouseButton::Left, |_, window, _| {
+                    window.prevent_default()
+                })
                 .child("打开项目…"),
             cx.listener(|app, _, _, cx| app.open_project_action(cx)),
         )
@@ -471,8 +463,8 @@ impl HeronApp {
                     .child(div().font_weight(gpui::FontWeight::SEMIBOLD).text_size(px(tokens::TITLE)).child("对照论文和代码"))
                     .child(div().text_size(px(tokens::BODY)).text_color(rgb(tokens::MUTED)).line_height(px(22.))
                         .child("打开项目文件夹，选中论文段落和对应的代码，再把两处连起来。下次打开项目时，可以沿着连线回到原文。"))
-                    .when_some(self.open_error.clone(), |column, error| column.child(
-                        div().id("welcome-error").w_full().max_h(px(120.)).overflow_y_scroll()
+                    .when_some(self.open_error.clone().filter(|error| *error != self.status.message), |column, error| column.child(
+                        div().id("welcome-error").debug_selector(|| "welcome-error".into()).w_full().max_h(px(120.)).overflow_y_scroll()
                             .text_color(rgb(tokens::DANGER)).text_size(px(tokens::BODY)).child(error)))
                     .child(div().mt(px(tokens::GRID)).child(start)),
             ).into_any_element()
@@ -518,25 +510,30 @@ impl HeronApp {
                     .flex()
                     .items_center()
                     .gap(px(2. * tokens::GRID))
-                    .when_some(self.session.as_ref(), |row, session| {
-                        let file = &session.registry().file;
-                        let detail = format!(
-                            "本地数据库 · SQLite · rev {}",
-                            session.state().registry_revision
-                        );
-                        row.child(
-                            div()
-                                .id("project-counts")
-                                .child(format!(
-                                    "{} 个区域   ·   {} 处关联",
-                                    file.regions.len(),
-                                    file.links.len()
-                                ))
-                                .tooltip(move |_, cx| {
-                                    cx.new(|_| sidebar::NavigationTip(detail.clone())).into()
-                                }),
-                        )
-                    })
+                    .when_some(
+                        self.session
+                            .as_ref()
+                            .filter(|_| self.center_view == CenterView::Document),
+                        |row, session| {
+                            let file = &session.registry().file;
+                            let detail = format!(
+                                "本地数据库 · SQLite · rev {}",
+                                session.state().registry_revision
+                            );
+                            row.child(
+                                div()
+                                    .id("project-counts")
+                                    .child(format!(
+                                        "{} 个区域   ·   {} 处关联",
+                                        file.regions.len(),
+                                        file.links.len()
+                                    ))
+                                    .tooltip(move |_, cx| {
+                                        cx.new(|_| sidebar::NavigationTip(detail.clone())).into()
+                                    }),
+                            )
+                        },
+                    )
                     .when(!warning.is_empty(), |row| {
                         row.child(
                             div()

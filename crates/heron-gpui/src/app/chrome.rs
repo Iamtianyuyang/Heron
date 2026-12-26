@@ -44,18 +44,6 @@ pub(super) fn drag_region(selector: &'static str) -> AnyElement {
         .into_any_element()
 }
 
-/// 固定宽的拖动条：给阅读台顶栏这类有居中内容的行用，不去挤中间的路由 chip。
-pub(super) fn drag_strip(selector: &'static str) -> AnyElement {
-    div()
-        .id(selector)
-        .debug_selector(move || selector.to_string())
-        .window_control_area(WindowControlArea::Drag)
-        .flex_none()
-        .w(px(7. * tokens::GRID))
-        .h_full()
-        .into_any_element()
-}
-
 /// 窗口条右侧的最小化/最大化/关闭。系统标题栏模式下不渲染（那是 OS 的按钮）。
 pub(super) fn window_controls() -> AnyElement {
     div()
@@ -289,13 +277,16 @@ pub(super) fn primary_nav(
                     .when(active, |b| b.bg(rgb(tokens::ACCENT))),
             );
         row = if enabled {
-            row.child(super::design::controls::press_button(
-                tab.cursor_pointer()
-                    .rounded(px(tokens::CONTROL_RADIUS))
-                    .hover(|s| s.bg(rgba(tokens::HOVER_RGBA)))
-                    .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default()),
-                cx.listener(move |app, _, window, cx| app.switch_center_view(view, window, cx)),
-            ))
+            row.child(
+                super::design::controls::press_button(
+                    tab.cursor_pointer()
+                        .rounded(px(tokens::CONTROL_RADIUS))
+                        .hover(|s| s.bg(rgba(tokens::HOVER_RGBA)))
+                        .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default()),
+                    cx.listener(move |app, _, window, cx| app.switch_center_view(view, window, cx)),
+                )
+                .immediate_feedback(),
+            )
         } else {
             row.child(
                 tab.text_color(rgb(tokens::DISABLED))

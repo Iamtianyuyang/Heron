@@ -43,6 +43,10 @@ fn standalone_preview_keeps_edit_button_visible_with_long_path(cx: &mut TestAppC
         view.run_until_parked();
         let edit = view.debug_bounds("btn-edit").unwrap();
         let meta = view.debug_bounds("document-meta").unwrap();
+        let tools = view.debug_bounds("desk-top-bar").unwrap();
+        assert_eq!(tools.intersect(&edit), edit);
+        assert_eq!(tools.intersect(&meta), meta);
+        assert!(view.debug_bounds("document-header").is_none());
         assert!(edit.size.width >= px(32.));
         assert!(edit.right() <= meta.left() && meta.right() <= px(width));
         click(view, "btn-edit");

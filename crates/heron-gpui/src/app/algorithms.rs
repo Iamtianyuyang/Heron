@@ -20,8 +20,8 @@ use super::{
     code_font, next_char_boundary, normalize_path, offset_from_utf16, offset_to_utf16,
     previous_char_boundary, HeronApp,
 };
+use crate::app::shell::{rail, toolbar, Workspace};
 
-const MODULE_PANE_WIDTH: f32 = 66. * tokens::GRID;
 const SEARCH_PLACEHOLDER: &str = "搜索模块、接口、理论或测试…";
 const CANDIDATE_LIMIT: usize = 5;
 
@@ -733,7 +733,7 @@ impl HeronApp {
 }
 
 impl HeronApp {
-    pub(super) fn render_algorithms(&self, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn render_algorithms(&self, cx: &mut Context<Self>) -> Workspace {
         let mut notices = Vec::new();
         if let Some(index) = self.algorithm_ui.index.as_ref() {
             for (position, notice) in index.notices.iter().enumerate() {
@@ -753,16 +753,11 @@ impl HeronApp {
                 );
             }
         }
-        div()
-            .id("algorithms-panel")
-            .debug_selector(|| "algorithms-panel".to_string())
-            .flex_1()
-            .min_w(px(0.))
-            .h_full()
-            .overflow_hidden()
+        let tools = div()
+            .flex_none()
+            .w_full()
             .flex()
             .flex_col()
-            .bg(rgb(tokens::PANEL))
             .child(self.render_algorithm_header(cx))
             .when(!notices.is_empty(), |panel| {
                 panel.child(
@@ -773,12 +768,13 @@ impl HeronApp {
                         .overflow_y_scroll()
                         .children(notices),
                 )
-            })
-            .child(self.render_algorithm_body(cx))
-            .into_any_element()
+            });
+        self.render_algorithm_body(cx)
+            .id("algorithms-panel")
+            .selector("algorithms-panel")
+            .tools(tools)
     }
 
-    /// 一条 40px 上下文条：左标题 + 摘要，右搜索 / 筛选 / 未登记 / 重新索引。
     fn render_algorithm_header(&self, cx: &mut Context<Self>) -> AnyElement {
         let (modules, linked) = self
             .algorithm_ui
@@ -789,47 +785,20 @@ impl HeronApp {
         if self.algorithm_ui.index.is_some() && self.algorithm_ui.loading {
             summary.push_str(" · 正在重新索引…");
         }
-        div()
+        toolbar()
             .debug_selector(|| "algorithm-header".to_string())
-            .flex_none()
-            .min_h(px(tokens::BAR))
             .py(px(tokens::GRID))
-            .px(px(tokens::PAGE_PAD))
-            .flex()
-            .flex_row()
-            .items_center()
-            .gap(px(tokens::SECTION_GAP))
-            .bg(rgb(tokens::PANEL))
-            .border_b_1()
-            .border_color(rgba(tokens::BORDER_RGBA))
             .child(
                 div()
-                    .min_w(px(14. * tokens::GRID))
-                    .max_w(relative(0.32))
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap(px(tokens::SECTION_GAP))
-                    .child(
-                        div()
-                            .flex_none()
-                            .text_size(px(tokens::TITLE))
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .text_color(rgb(tokens::TEXT))
-                            .child("算法模块"),
-                    )
-                    .child(
-                        div()
-                            .min_w(px(0.))
-                            .max_w(px(40. * tokens::GRID))
-                            .overflow_hidden()
-                            .whitespace_nowrap()
-                            .truncate()
-                            .font_features(tokens::tnum(&gpui::FontFeatures::default()))
-                            .text_size(px(tokens::CAPTION))
-                            .text_color(rgb(tokens::MUTED))
-                            .child(summary),
-                    ),
+                    .min_w(px(0.))
+                    .max_w(px(40. * tokens::GRID))
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .truncate()
+                    .font_features(tokens::tnum(&gpui::FontFeatures::default()))
+                    .text_size(px(tokens::CAPTION))
+                    .text_color(rgb(tokens::MUTED))
+                    .child(summary),
             )
             .child(self.render_algorithm_toolbar(cx))
             .into_any_element()
@@ -966,12 +935,15 @@ impl HeronApp {
         input.into_any_element()
     }
 
-    fn render_algorithm_body(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn render_algorithm_body(&self, cx: &mut Context<Self>) -> Workspace {
         if self.algorithm_ui.loading && self.algorithm_ui.index.is_none() {
-            return controls::loading_rows("algorithm-loading", "正在索引 code/ 与理论引用…");
+            return Workspace::new(controls::loading_rows(
+                "algorithm-loading",
+                "正在索引 code/ 与理论引用…",
+            ));
         }
         if let Some(error) = self.algorithm_ui.error.clone() {
-            return div()
+            let error_panel = div()
                 .id("algorithm-error")
                 .debug_selector(|| "algorithm-error".to_string())
                 .overflow_y_scroll()
@@ -1000,14 +972,14 @@ impl HeronApp {
                     true,
                     Self::reload_algorithms_action,
                     cx,
-                ))
-                .into_any_element();
+                ));
+            return Workspace::new(error_panel);
         }
         if self.algorithm_ui.index.as_ref().is_some_and(|index| {
             index.modules.is_empty()
                 && !(index.unregistered_total > 0 && self.algorithm_ui.unregistered_open)
         }) {
-            return controls::empty_state_action(
+            return Workspace::new(controls::empty_state_action(
                 "algorithm-empty",
                 "还没有可索引的 Python 模块",
                 Some("算法模块来自 code/ 下的 .py 实现文件；测试目录与包初始化文件不计入。"),
@@ -1019,12 +991,13 @@ impl HeronApp {
                     Self::reload_algorithms_action,
                     cx,
                 )),
-            );
+            ));
         }
         if self.algorithm_ui.index.is_some() {
-            return self.render_algorithm_columns(cx);
+            return Workspace::new(self.render_algorithm_detail(cx))
+                .rail(self.render_algorithm_module_list(cx));
         }
-        div()
+        let waiting = div()
             .debug_selector(|| "algorithm-waiting".to_string())
             .flex_1()
             .min_h(px(0.))
@@ -1032,21 +1005,8 @@ impl HeronApp {
             .p(px(tokens::PAGE_PAD))
             .text_size(px(tokens::BODY))
             .text_color(rgb(tokens::MUTED))
-            .child("打开算法视图后建立索引。")
-            .into_any_element()
-    }
-
-    fn render_algorithm_columns(&self, cx: &mut Context<Self>) -> AnyElement {
-        div()
-            .flex_1()
-            .min_h(px(0.))
-            .w_full()
-            .flex()
-            .flex_row()
-            .overflow_hidden()
-            .child(self.render_algorithm_module_list(cx))
-            .child(self.render_algorithm_detail(cx))
-            .into_any_element()
+            .child("打开算法视图后建立索引。");
+        Workspace::new(waiting)
     }
 
     fn render_algorithm_module_list(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -1236,17 +1196,8 @@ impl HeronApp {
             content = content.child(unregistered);
         }
 
-        div()
-            .w(px(MODULE_PANE_WIDTH))
-            .max_w(relative(0.4))
-            .flex_none()
-            .h_full()
+        rail()
             .min_h(px(0.))
-            .flex()
-            .flex_col()
-            .bg(rgb(tokens::SIDEBAR))
-            .border_r_1()
-            .border_color(rgba(tokens::BORDER_RGBA))
             .child(
                 div()
                     .flex_none()

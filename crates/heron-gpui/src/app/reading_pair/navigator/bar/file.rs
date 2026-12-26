@@ -9,7 +9,7 @@ impl HeronApp {
     pub(super) fn pair_file(
         &self,
         pair: &ReadingPair,
-        slots: Slots,
+        width: Pixels,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let source = &pair.path;
@@ -29,7 +29,7 @@ impl HeronApp {
             title,
             Some("论文"),
             tip,
-            slots.file,
+            width,
             dirty,
             "desk-source-path",
             cx,
@@ -47,11 +47,7 @@ impl HeronApp {
         selector: &'static str,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let id = if self.shell_menu_open() {
-            "desk-file-name"
-        } else {
-            "btn-quick-open"
-        };
+        let id = "btn-quick-open";
         let button = div()
             .id(id)
             .debug_selector(move || id.into())
@@ -107,7 +103,10 @@ impl HeronApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.guard_file_composition(cx) && self.open_search(mode) {
+        if !self.guard_navigation_composition(window, cx)
+            && !self.guard_file_composition(cx)
+            && self.open_search(mode)
+        {
             self.focus_search(window, cx);
         }
         cx.notify();

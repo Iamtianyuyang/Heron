@@ -955,6 +955,48 @@ fn ctrl_z_undoes_source_text_when_source_dirty_and_focused_without_touching_wire
     });
 }
 
+#[gpui::test]
+fn saving_source_never_redirects_its_history_to_a_wire(cx: &mut TestAppContext) {
+    let (_fixture, app, view) = open(cx);
+    drag_box(view);
+    click(view, "desk-connect");
+    wait_saved(view, &app);
+    app.update_in(view, |app, window, cx| app.focus_source(window, cx));
+    let original = app.read_with(&*view, |app, _| app.editor.as_ref().unwrap().text());
+    // A single edit makes the second undo hit the end of the source history.
+    view.simulate_input("#");
+    view.simulate_keystrokes("ctrl-z ctrl-shift-z ctrl-s");
+    view.run_until_parked();
+    let saved = app.read_with(&*view, |app, _| {
+        let editor = app.editor.as_ref().unwrap();
+        assert_ne!(editor.text(), original);
+        assert!(!editor.dirty() && editor.can_undo());
+        assert!(matches!(app.status.tone, Tone::EditorSaved));
+        editor.text()
+    });
+    click(view, "desk-more");
+    assert!(view.debug_bounds("desk-undo-source").is_some());
+    view.simulate_keystrokes("escape");
+    click(view, "btn-view-settings");
+    app.read_with(&*view, |app, _| {
+        assert_eq!(app.center_view, CenterView::Settings);
+        assert!(!matches!(app.status.tone, Tone::EditorSaved));
+    });
+    click(view, "btn-view-document");
+    view.simulate_keystrokes("ctrl-z ctrl-z");
+    view.run_until_parked();
+    app.read_with(&*view, |app, _| {
+        assert_eq!(app.editor.as_ref().unwrap().text(), original);
+        assert_eq!(app.page_links().count(), 1);
+    });
+    view.simulate_keystrokes("ctrl-shift-z");
+    view.run_until_parked();
+    app.read_with(&*view, |app, _| {
+        assert_eq!(app.editor.as_ref().unwrap().text(), saved);
+        assert_eq!(app.page_links().count(), 1);
+    });
+}
+
 /// S3b ③：断线不是淡出，是线在 210ms 内回缩进端口（design/s3 §四.2）。
 #[gpui::test]
 fn deleting_a_wire_retracts_it_into_the_port_within_210ms(cx: &mut TestAppContext) {
