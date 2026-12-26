@@ -55,7 +55,7 @@ impl HeronApp {
     pub(in crate::app) fn choose_association(
         &mut self,
         hit: Hit,
-        mut window: Option<&mut Window>,
+        window: Option<&mut Window>,
         cx: &mut Context<Self>,
     ) {
         if !self.search_open
@@ -65,27 +65,50 @@ impl HeronApp {
         {
             return;
         }
+        self.navigate_association(hit, window, cx);
+    }
+
+    pub(in crate::app) fn navigate_association(
+        &mut self,
+        hit: Hit,
+        mut window: Option<&mut Window>,
+        cx: &mut Context<Self>,
+    ) {
         let Some((link, region)) = self
             .session
             .as_ref()
             .and_then(|session| hit.resolve(session))
         else {
-            self.refresh_search(cx);
+            if self.search_open {
+                self.refresh_search(cx);
+            }
             return;
         };
         let paper = region.theory.path.clone();
         let source = link.code.path.clone();
         if self.association_blocked(cx) {
-            self.search_error = Some(self.status.message.clone());
+            if self.search_open {
+                self.search_error = Some(self.status.message.clone());
+            }
             cx.notify();
             return;
         }
         if same_source(&paper, &source) || self.source_recovery.available(&source) {
-            self.search_error = Some("请先核对目标源码路径或恢复该文件的本地草稿".into());
+            let message = "请先核对目标源码路径或恢复该文件的本地草稿".to_string();
+            if self.search_open {
+                self.search_error = Some(message);
+            } else {
+                self.status = Status {
+                    tone: Tone::Warn,
+                    message,
+                };
+            }
             cx.notify();
             return;
         }
-        self.close_search(window.as_deref_mut(), cx);
+        if self.search_open {
+            self.close_search(window.as_deref_mut(), cx);
+        }
         cx.notify();
         let current =
             self.can_pair_source() && self.document.as_ref().is_some_and(|doc| doc.path == paper);

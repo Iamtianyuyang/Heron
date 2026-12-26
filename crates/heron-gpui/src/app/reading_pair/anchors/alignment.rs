@@ -111,9 +111,7 @@ impl HeronApp {
         });
         let height = viewport.size.height;
         let block_height = px((after - first) as f32 * EDITOR_LINE_HEIGHT);
-        if block_height > height * 0.8 {
-            return false;
-        }
+
         let area = self
             .page_links()
             .find(|(_, link, _)| &link.id == selected)
@@ -126,16 +124,27 @@ impl HeronApp {
             let bounds = layout.area(area).intersect(&layout.visible);
             (!bounds.is_empty()).then(|| bounds.center().y - viewport.top())
         });
-        let margin = (height * 0.2 + block_height * 0.5).min(height * 0.5);
+        // The automatic source port sits on the first rendered line. Keep nearby
+        // context for short snippets, but let longer excerpts use the whole pane.
+        let row = px(EDITOR_LINE_HEIGHT);
+        let margin = if block_height <= row * 3. {
+            height * 0.2
+        } else {
+            row
+        };
+        let first_center = px(EDITOR_TOP_PADDING + first as f32 * EDITOR_LINE_HEIGHT) + row * 0.5;
+        let top = margin + row * 0.5;
+        // A long wrapped function can exceed the viewport. Reserve its first ten
+        // rows rather than pinning its first line to the top, far from the paper.
+        let visible_height = block_height.min(row * 10.).min(height * 0.45);
+        let bottom = (height - margin - visible_height + row * 0.5).max(top);
         let target = paper_y
-            .unwrap_or(height * 0.5)
-            .clamp(margin, height - margin);
-        let center =
-            px(EDITOR_TOP_PADDING + first as f32 * EDITOR_LINE_HEIGHT) + block_height * 0.5;
+            .unwrap_or((height - visible_height + row) * 0.5)
+            .clamp(top, bottom);
         let rows = self.editor_wrap.row_count(editor.len_lines());
         let document_height =
             px(EDITOR_TOP_PADDING + rows as f32 * EDITOR_LINE_HEIGHT + EDITOR_BOTTOM_PADDING);
-        let offset = (target - center).clamp((height - document_height).min(px(0.)), px(0.));
+        let offset = (target - first_center).clamp((height - document_height).min(px(0.)), px(0.));
         self.editor_scroll.set_offset(point(px(0.), offset));
         alignment.set(Alignment::Positioned {
             link: match state {

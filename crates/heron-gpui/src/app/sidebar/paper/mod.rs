@@ -125,7 +125,10 @@ impl HeronApp {
 
     pub(in crate::app) fn reset_paper_index(&mut self) {
         self.sidebar.paper = Index::default();
-        if self.code_outline.sidebar_mode == SidebarMode::Paper {
+        if matches!(
+            self.code_outline.sidebar_mode,
+            SidebarMode::Paper | SidebarMode::Relations
+        ) {
             self.code_outline.sidebar_mode = SidebarMode::Files;
         }
     }

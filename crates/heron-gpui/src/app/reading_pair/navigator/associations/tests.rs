@@ -6,6 +6,7 @@ use gpui::{Modifiers, MouseButton, TestAppContext, VisualTestContext};
 use heron_domain::{links::LINKS_PATH, links_yaml};
 use std::fs;
 
+mod flash;
 mod guards;
 mod pending;
 

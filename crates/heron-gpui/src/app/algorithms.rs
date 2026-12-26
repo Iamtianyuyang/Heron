@@ -781,7 +781,7 @@ impl HeronApp {
             .index
             .as_ref()
             .map_or((0, 0), |index| (index.counts.modules, index.counts.linked));
-        let mut summary = format!("{modules} 个模块 · {linked} 个已关联");
+        let mut summary = format!("{modules} 个模块 · {linked} 个引用完整");
         if self.algorithm_ui.index.is_some() && self.algorithm_ui.loading {
             summary.push_str(" · 正在重新索引…");
         }
@@ -845,7 +845,7 @@ impl HeronApp {
                         cx,
                     ))
                     .child(algorithm_filter_button(
-                        "已关联",
+                        "引用完整",
                         counts.linked,
                         "algorithm-filter-linked",
                         AlgorithmStatusFilter::Linked,
@@ -1035,12 +1035,13 @@ impl HeronApp {
                 .flex_row()
                 .items_center()
                 .gap(px(tokens::GRID))
-                .border_l_2()
-                .border_color(rgb(if selected {
-                    tokens::ACCENT
-                } else {
-                    tokens::SIDEBAR
-                }))
+                .tooltip({
+                    let description = format!("{} · {}", module.path, module.status.label());
+                    move |_, cx| {
+                        cx.new(|_| super::sidebar::NavigationTip(description.clone()))
+                            .into()
+                    }
+                })
                 .cursor_pointer()
                 .on_click(cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
@@ -1060,6 +1061,7 @@ impl HeronApp {
                                 .overflow_hidden()
                                 .whitespace_nowrap()
                                 .truncate()
+                                .text_ellipsis_middle()
                                 .font_family(code_font())
                                 .text_size(px(tokens::BODY))
                                 .font_weight(if selected {
@@ -1070,7 +1072,13 @@ impl HeronApp {
                                 .text_color(rgb(tokens::TEXT))
                                 .child(module.name.clone()),
                         )
-                        .child(algorithm_status_chip(module.status)),
+                        .when(
+                            matches!(
+                                module.status,
+                                ModuleStatus::Unreadable | ModuleStatus::Partial
+                            ),
+                            |line| line.child(algorithm_status_chip(module.status)),
+                        ),
                 )
                 .child(
                     div()
@@ -1081,7 +1089,11 @@ impl HeronApp {
                         .font_features(tokens::tnum(&gpui::FontFeatures::default()))
                         .text_size(px(tokens::CAPTION))
                         .text_color(rgb(tokens::MUTED))
-                        .child(linked.to_string()),
+                        .child(if linked == 0 {
+                            "–".into()
+                        } else {
+                            linked.to_string()
+                        }),
                 );
             if selected {
                 row = row.bg(rgb(tokens::ACCENT_SOFT));
@@ -1217,7 +1229,7 @@ impl HeronApp {
                             .text_size(px(tokens::CAPTION))
                             .font_weight(gpui::FontWeight::MEDIUM)
                             .text_color(rgb(tokens::MUTED))
-                            .child("名称"),
+                            .child("算法模块"),
                     )
                     .child(
                         div()
@@ -1228,7 +1240,7 @@ impl HeronApp {
                             .text_size(px(tokens::CAPTION))
                             .font_weight(gpui::FontWeight::MEDIUM)
                             .text_color(rgb(tokens::MUTED))
-                            .child("关联"),
+                            .child("引用"),
                     ),
             )
             .child(content)
@@ -2225,7 +2237,7 @@ fn lookup_code_candidates(
     }
 }
 
-/// 「全部 / 已关联 / 待补充」筛选按钮：与搜索框同高，选中态用浅底而不是边框。
+/// 「全部 / 引用完整 / 待补充」筛选按钮：与搜索框同高，选中态用浅底而不是边框。
 fn algorithm_filter_button(
     label: &'static str,
     count: usize,

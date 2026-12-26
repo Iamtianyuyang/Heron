@@ -703,6 +703,19 @@ impl HeronApp {
         }) else {
             return;
         };
+        // A frame may only have implementations in other files. A normal
+        // click follows one through the same guards as association search.
+        // Right-click always stays on the current source for frame editing.
+        if !context
+            && !self
+                .page_links()
+                .any(|(_, link, _)| link.region_id.as_deref() == Some(id))
+        {
+            if let Some(hit) = self.first_paper_hit(Some(id)) {
+                self.navigate_association(hit, None, cx);
+                return;
+            }
+        }
         if let Some((link, legacy)) = self.pick_paper_block(id, !context, cx) {
             if !context && self.stale_parameter(&link) && self.follow_parameter(&link, true, cx) {
                 return;

@@ -9,5 +9,5 @@ pub(super) const ZOOM_GROUP: f32 = 27. * tokens::GRID;
 // Keep the page controls stationary when the selection or note changes.
 pub(super) const FILE_MIN: f32 = 44. * tokens::GRID;
 pub(super) const FILE_FULL: f32 = 56. * tokens::GRID;
-pub(super) const ROUTE_MAX: f32 = 104. * tokens::GRID;
+pub(super) const ROUTE_MAX: f32 = 148. * tokens::GRID;
 pub(in crate::app::reading_pair::navigator) const STICKY: f32 = 9. * tokens::GRID;

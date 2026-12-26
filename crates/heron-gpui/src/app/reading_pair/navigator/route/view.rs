@@ -207,8 +207,11 @@ impl HeronApp {
                 } else {
                     format!("L{start}–{end}")
                 };
-                let name = symbol.as_ref().unwrap_or(file).clone();
-                let tip = format!("{} · {name} · {range}", pair.path);
+                let name = symbol
+                    .as_ref()
+                    .map(|symbol| SharedString::from(format!("{file} · {symbol}")))
+                    .unwrap_or_else(|| file.clone());
+                let tip = format!("{} · {range}", pair.path);
                 let title_tip = title.to_string();
                 div()
                     .w_full()
@@ -274,8 +277,8 @@ impl HeronApp {
                                             .debug_selector(|| "desk-route-symbol".into())
                                             .min_w(px(0.))
                                             .flex_1()
-                                            .text_ellipsis_middle()
                                             .truncate()
+                                            .text_ellipsis_middle()
                                             .font_weight(gpui::FontWeight::SEMIBOLD)
                                             .child(name),
                                     )
@@ -302,21 +305,38 @@ impl HeronApp {
             }
             _ => div()
                 .debug_selector(|| "desk-route-empty".into())
+                .flex()
+                .items_center()
                 .min_w(px(0.))
                 .truncate()
                 .text_size(px(tokens::CAPTION))
                 .text_color(rgb(tokens::MUTED))
+                .child(
+                    div()
+                        .min_w(px(0.))
+                        .truncate()
+                        .text_ellipsis_middle()
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_color(rgb(tokens::TEXT))
+                        .child(
+                            pair.path
+                                .rsplit('/')
+                                .next()
+                                .unwrap_or(&pair.path)
+                                .to_owned(),
+                        ),
+                )
                 .child(if self.document.as_ref().is_some_and(|doc| doc.is_pdf) {
                     match (
                         self.page_frames().next().is_some(),
                         self.page_links().next().is_some(),
                     ) {
-                        (_, true) => "点选原文框查看对照",
-                        (true, false) => "选中代码建块，拖动圆点连线",
-                        _ => "框选原文，选择「保留为块」",
+                        (_, true) => "  ·  点选原文框查看对照",
+                        (true, false) => "  ·  点选原文框或拖动圆点连线",
+                        _ => "  ·  框选原文，选择「保留为块」",
                     }
                 } else {
-                    "选中原文，关联对应代码"
+                    "  ·  选中原文，关联对应代码"
                 })
                 .into_any_element(),
         }

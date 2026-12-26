@@ -23,6 +23,7 @@ const OUTLINE_FILTER_PLACEHOLDER: &str = "筛选类、函数、方法…";
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) enum SidebarMode {
+    Relations,
     #[default]
     Files,
     Outline,
@@ -891,6 +892,10 @@ impl HeronApp {
             MUTED
         };
         let provider_text = self.code_outline.provider_text();
+        let provider_tip = self.code_outline.error.as_ref().map_or_else(
+            || provider_text.to_string(),
+            |message| format!("{provider_text} · {message}"),
+        );
         let filter_active = self.code_outline.filter_active;
         panel = panel.child(
             div()
@@ -940,10 +945,20 @@ impl HeronApp {
                         .overflow_hidden()
                         .whitespace_nowrap()
                         .truncate()
-                        .font_family(code_font())
                         .text_size(px(tokens::CAPTION))
                         .text_color(rgb(provider_color))
-                        .child(provider_text),
+                        .tooltip(move |_, cx| {
+                            cx.new(|_| super::sidebar::NavigationTip(provider_tip.clone()))
+                                .into()
+                        })
+                        .child(match provider {
+                            OutlineProvider::Memory => "项目索引",
+                            OutlineProvider::Loading => "正在索引项目…",
+                            OutlineProvider::Unavailable | OutlineProvider::Error => {
+                                "本地解析 · 项目索引不可用"
+                            }
+                            OutlineProvider::Local => provider_text,
+                        }),
                 )
                 .child(
                     div()
@@ -1000,10 +1015,10 @@ impl HeronApp {
             let detail = if provider != OutlineProvider::Memory && plain {
                 match provider {
                     OutlineProvider::Loading => {
-                        "正在用 codebase-memory-mcp 建立结构索引；本地解析支持 Python、TypeScript / JavaScript、Rust 和 Go。"
+                        "项目索引就绪后，这里将显示代码结构。"
                     }
                     OutlineProvider::Unavailable | OutlineProvider::Error => {
-                        "codebase-memory-mcp 可解析 C / C++ / CUDA 等更多语言；安装或恢复后会自动使用。当前本地解析支持 Python、TypeScript / JavaScript、Rust 和 Go。"
+                        "此文件需要 codebase-memory-mcp。请检查安装或将鼠标悬停在索引状态上查看详情。"
                     }
                     _ => "支持 Python、TypeScript / JavaScript、Rust 和 Go。文件仍可正常查看。",
                 }

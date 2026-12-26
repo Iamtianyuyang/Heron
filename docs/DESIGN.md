@@ -31,7 +31,7 @@ Keep the table in sync with those Rust constants.
 | --- | --- | --- | --- |
 | `--canvas` | `BG` | `#F6F8FC` | Window, reading panes, project rail text surface |
 | `--surface` | `PANEL` | `#FFFFFF` | Menus, dialogs, notices, review drawer |
-| Navigation `--rail-surface` | `SIDEBAR` | `#EFF3F9` | Project tree, navigation masthead and launcher actions |
+| Navigation `--rail-surface` | `SIDEBAR` | `#F5F7FA` | Project tree, navigation masthead and launcher actions |
 | `--line` | `BORDER_RGBA` | `#14213D1F` | Hairlines, panel borders, dividers |
 | `--overlay` | `OVERLAY_RGBA` | `#FCFDFEFA` | Menus, search and floating panels fill |
 | `--ink` | `TEXT` | `#18243B` | Primary text and active labels |
@@ -39,7 +39,7 @@ Keep the table in sync with those Rust constants.
 | `--ink-3` | `DISABLED` | `#75839A` | Tertiary metadata and counts |
 | `--accent` | `ACCENT` | `#334EB5` | Primary actions, selection, focus |
 | `--accent-hover` | `ACCENT_HOVER` | `#263F9B` | Pressed and hovered primary actions |
-| `--accent-soft` | `ACCENT_SOFT` | `#E1E9FF` | Quiet selected chrome and tinted actions |
+| `--accent-soft` | `ACCENT_SOFT` | `#E5ECFC` | Quiet selected chrome and tinted actions |
 | `--accent-line` | `ACCENT` | `#334EB5` | Focus borders, links, active chips |
 | `--danger` | `DANGER` | `#AB2638` | Read failures, destructive actions |
 | `--danger-soft` | `DANGER_SOFT` | `#FDECEF` | Error surfaces |
@@ -78,7 +78,8 @@ Use the [shared text roles](visual-system.md#text). The native interface uses 12
 - The welcome view offers **打开项目** and explains the first connection. Project-dependent actions become available after opening a project. Settings remain available without one.
 - The project name is available in the shell header. Open files from the tree or with Ctrl+P. Keep project and reading actions in separate menus.
 
-- Reading navigation groups documents, cards in page order and linked source
+- Native PDF pairs put **对照**, **文件**, **符号** and **目录** in the same rail. Each paper heading carries its page. Each implementation gets its own file and line range. The file tree and its refresh action use the full Files view.
+- Legacy reading navigation groups documents, cards in page order and linked source
   files. Place the chapter list and page shortcuts beside the paper entry. Keep
   the current card visible when the index changes. Filter cards in the current document. Preserve the query and expanded
   directories in the separate file view. Let readers resize the rail and each
@@ -90,7 +91,7 @@ Use the [shared text roles](visual-system.md#text). The native interface uses 12
 - **Algorithm modules:** the centre **算法** surface builds a read-only index
   from real `code/` Python files and their function docstrings. Each module shows
   its public interfaces with input/output signatures, `Theory:` and
-  `Validation:` references, and an association status. References are checked
+  `Validation:` references, and a reference status. 引用完整 counts modules with the required references. The document page counts saved paper links separately. References are checked
   only for file, heading, and test-function existence; the surface never claims
   a test passed. Modules without evidence are marked 待补充. Search, status
   filters, and direct source/theory/test-open actions replace the former

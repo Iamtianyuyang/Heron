@@ -28,6 +28,20 @@ pub struct Hit {
 }
 
 impl Hit {
+    /// Bind a paper index row to the same identities and revision as a search result.
+    pub fn at(session: &ProjectSession, region: usize, link: usize) -> Option<Self> {
+        let file = &session.registry().file;
+        let hit = Self {
+            version: Version::current(session),
+            link,
+            region,
+            id: file.links.get(link)?.id.as_str().into(),
+            region_id: file.regions.get(region)?.id.as_str().into(),
+        };
+        hit.resolve(session)?;
+        Some(hit)
+    }
+
     /// Indices accelerate visible-row lookup. Only the original identities may be activated.
     pub fn resolve<'a>(&self, session: &'a ProjectSession) -> Option<(&'a Link, &'a Region)> {
         if self.version != Version::current(session) {

@@ -1768,7 +1768,13 @@ impl HeronApp {
             .justify_between()
             .text_size(px(tokens::CAPTION))
             .text_color(rgb(tokens::MUTED))
-            .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child("草稿"))
+            .child(
+                div()
+                    .text_color(rgb(tokens::TEXT))
+                    .text_size(px(tokens::BODY))
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .child("写作草稿"),
+            )
             .child(div().font_features(numerals.clone()).child(count_label));
 
         let create_button = div()

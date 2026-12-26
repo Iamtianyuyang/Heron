@@ -7,6 +7,7 @@ use std::{cell::Cell, rc::Rc};
 mod context_menu;
 mod gesture;
 pub(super) mod paper;
+mod relations;
 #[cfg(test)]
 mod tests;
 
@@ -44,6 +45,7 @@ pub(super) enum Edge {
 }
 
 pub(super) struct Sidebar {
+    relations: relations::State,
     pub(super) paper: paper::Index,
     pub(super) paper_focus: FocusHandle,
     width: FocusHandle,
@@ -64,6 +66,7 @@ impl Sidebar {
 
     pub(super) fn new(cx: &Context<HeronApp>) -> Self {
         Self {
+            relations: relations::State::default(),
             paper: paper::Index::default(),
             paper_focus: cx.focus_handle(),
             width: cx.focus_handle().tab_stop(true),

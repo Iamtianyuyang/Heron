@@ -148,7 +148,10 @@ impl HeronApp {
                     .text_size(px(tokens::TITLE))
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .text_color(rgb(tokens::TEXT))
-                    .child("项目文件"),
+                    .child("项目文件")
+                    .when(self.has_relation_tab(), |el| {
+                        el.child(div().ml_auto().child(self.tree_refresh_button(cx)))
+                    }),
             )
             .when(self.tree.rows.is_empty(), |tree| {
                 tree.child(
@@ -301,6 +304,7 @@ impl HeronApp {
                 .flex_1()
                 .min_w(px(0.))
                 .truncate()
+                .text_ellipsis_middle()
                 .text_size(px(tokens::BODY))
                 .text_color(rgb(if current || selected {
                     tokens::ACCENT

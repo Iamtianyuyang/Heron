@@ -1402,6 +1402,21 @@ impl HeronApp {
                                 .is_some_and(|session| session.has_reading_choice(&path));
                             if !picked && (restoring || remembered) {
                                 this.restore_pdf_choice(cx);
+                                if restoring
+                                    && !remembered
+                                    && this.reading_pair.is_none()
+                                    && !this.has_parked_source_drafts()
+                                {
+                                    this.restoring_reading = true;
+                                    this.open_initial_pair(cx);
+                                    this.restoring_reading = false;
+                                }
+                                if restoring
+                                    && this.has_relation_tab()
+                                    && this.selected_link.is_some()
+                                {
+                                    this.set_sidebar_mode(SidebarMode::Relations, cx);
+                                }
                             }
                             let navigate = no_saved_page && this.reading_pair.is_none();
                             this.sync_pdf_selection_inner(cx, navigate);
@@ -5014,6 +5029,38 @@ impl HeronApp {
         ]
     }
 
+    fn canvas_sidebar_button(&self, cx: &mut Context<Self>) -> AnyElement {
+        design::controls::press_button(
+            div()
+                .id("btn-canvas-mode")
+                .debug_selector(|| "btn-canvas-mode".to_string())
+                .role(gpui::Role::Button)
+                .aria_label("切换画布")
+                .aria_selected(self.canvas.active)
+                .px_2()
+                .h(px(design::tokens::ROW_COMPACT))
+                .flex()
+                .items_center()
+                .rounded(px(design::tokens::CONTROL_RADIUS))
+                .bg(rgb(if self.canvas.active {
+                    ACCENT
+                } else {
+                    ACCENT_SOFT
+                }))
+                .text_color(rgb(if self.canvas.active { PANEL } else { ACCENT }))
+                .cursor_pointer()
+                .hover(|style| style.opacity(0.86))
+                .on_mouse_down(gpui::MouseButton::Left, |_, window, _| {
+                    window.prevent_default()
+                })
+                .child("画布"),
+            cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
+                this.toggle_canvas_mode_action(cx);
+            }),
+        )
+        .into_any_element()
+    }
+
     fn render_sidebar(&self, width: Pixels, cx: &mut Context<Self>) -> AnyElement {
         let region_count = self
             .session
@@ -5135,9 +5182,13 @@ impl HeronApp {
             items
         });
 
-        let active_mode = self.code_outline.sidebar_mode;
+        let relations = self.has_relation_tab();
+        let active_mode = match self.code_outline.sidebar_mode {
+            SidebarMode::Relations if !relations => SidebarMode::Files,
+            mode => mode,
+        };
         let paper_label = self.paper_index_label();
-        let compact = paper_label.is_some() && width < px(248.);
+        let compact = relations || (paper_label.is_some() && width < px(248.));
         let meta = || {
             if active_mode == SidebarMode::Outline {
                 self.code_outline
@@ -5174,29 +5225,43 @@ impl HeronApp {
                     .flex_none()
                     .border_b_1()
                     .border_color(rgba(design::tokens::BORDER_RGBA))
+                    .when(relations, |bar| {
+                        bar.child(sidebar_mode_button(
+                            "对照",
+                            "btn-sidebar-relations",
+                            SidebarMode::Relations,
+                            active_mode,
+                            true,
+                            relations,
+                            cx,
+                        ))
+                    })
                     .child(sidebar_mode_button(
                         "文件",
                         "btn-sidebar-files",
                         SidebarMode::Files,
                         active_mode,
                         compact,
+                        relations,
                         cx,
                     ))
                     .child(sidebar_mode_button(
-                        "代码结构",
+                        if relations { "符号" } else { "代码结构" },
                         "btn-sidebar-outline",
                         SidebarMode::Outline,
                         active_mode,
                         compact,
+                        relations,
                         cx,
                     ))
                     .when_some(paper_label, |bar, label| {
                         bar.child(sidebar_mode_button(
-                            label,
+                            if relations { "目录" } else { label },
                             "btn-sidebar-paper",
                             SidebarMode::Paper,
                             active_mode,
                             compact,
+                            relations,
                             cx,
                         ))
                     })
@@ -5212,7 +5277,7 @@ impl HeronApp {
                                 .child(meta()),
                         )
                     })
-                    .when(active_mode == SidebarMode::Files, |bar| {
+                    .when(active_mode == SidebarMode::Files && !relations, |bar| {
                         bar.child(
                             div()
                                 .flex_none()
@@ -5221,11 +5286,13 @@ impl HeronApp {
                         )
                     }),
             );
-        if active_mode == SidebarMode::Paper {
+        if active_mode == SidebarMode::Relations {
+            sidebar = sidebar.child(self.render_relations(cx));
+        } else if active_mode == SidebarMode::Paper {
             sidebar = sidebar.child(self.render_paper_index(cx));
         } else if active_mode == SidebarMode::Outline {
             sidebar = sidebar.child(self.render_code_outline(cx));
-        } else if !self.show_desk_context() {
+        } else if relations || !self.show_desk_context() {
             sidebar = sidebar.child(self.render_file_tree(cx));
         } else {
             sidebar = sidebar
@@ -5260,42 +5327,7 @@ impl HeronApp {
                                 .flex_row()
                                 .items_center()
                                 .gap_2()
-                                .child(
-                                    design::controls::press_button(
-                                        div()
-                                            .id("btn-canvas-mode")
-                                            .debug_selector(|| "btn-canvas-mode".to_string())
-                                            .role(gpui::Role::Button)
-                                            .aria_label("切换画布")
-                                            .aria_selected(self.canvas.active)
-                                            .px_2()
-                                            .h(px(design::tokens::ROW_COMPACT))
-                                            .flex()
-                                            .items_center()
-                                            .rounded(px(design::tokens::CONTROL_RADIUS))
-                                            .bg(rgb(if self.canvas.active {
-                                                ACCENT
-                                            } else {
-                                                ACCENT_SOFT
-                                            }))
-                                            .text_color(rgb(if self.canvas.active {
-                                                PANEL
-                                            } else {
-                                                ACCENT
-                                            }))
-                                            .cursor_pointer()
-                                            .hover(|style| style.opacity(0.86))
-                                            .on_mouse_down(
-                                                gpui::MouseButton::Left,
-                                                |_, window, _| window.prevent_default(),
-                                            )
-                                            .child("画布"),
-                                        cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
-                                            this.toggle_canvas_mode_action(cx);
-                                        }),
-                                    )
-                                    .into_any_element(),
-                                )
+                                .child(self.canvas_sidebar_button(cx))
                                 .child(
                                     div()
                                         .font_features(self.numerals.features())
@@ -7850,6 +7882,7 @@ impl Render for HeronApp {
         self.prepare_pair_motion(window, cx);
         self.prepare_pdf_selection(window, cx);
         self.prepare_paper_index();
+        self.prepare_relations();
         let content = self.render_workspace(window, cx);
         div()
             .id("heron-root")
@@ -7995,8 +8028,15 @@ fn sidebar_mode_button(
     mode: SidebarMode,
     active_mode: SidebarMode,
     compact: bool,
+    distribute: bool,
     cx: &mut Context<HeronApp>,
 ) -> AnyElement {
+    let description = match mode {
+        SidebarMode::Relations => "按页查看原文和对应的代码行",
+        SidebarMode::Files => "浏览项目文件",
+        SidebarMode::Outline => "查看当前源码的函数、类和方法",
+        SidebarMode::Paper => "按章节或页码浏览文档",
+    };
     let active = mode == active_mode;
     let inset = if compact {
         design::tokens::GRID
@@ -8008,7 +8048,12 @@ fn sidebar_mode_button(
         .debug_selector(move || selector.to_string())
         .role(gpui::Role::Button)
         .aria_label(label)
+        .tooltip(move |_, cx| {
+            cx.new(|_| sidebar::NavigationTip(description.to_owned()))
+                .into()
+        })
         .flex_none()
+        .when(distribute, |el| el.flex_1())
         .min_w(px(24.))
         .h(px(7. * design::tokens::GRID))
         .flex()
@@ -8017,7 +8062,12 @@ fn sidebar_mode_button(
         .px(px(inset))
         .rounded(px(design::tokens::CONTROL_RADIUS))
         .aria_selected(active)
-        .when(active, |button| button.bg(rgb(tokens::PANEL)))
+        .when(active, |button| {
+            button
+                .bg(rgb(tokens::PANEL))
+                .border_1()
+                .border_color(rgba(tokens::BORDER_RGBA))
+        })
         .hover(|style| style.bg(rgba(design::tokens::HOVER_RGBA)))
         .cursor_pointer()
         .text_size(px(design::tokens::CAPTION))
@@ -8037,6 +8087,9 @@ fn sidebar_mode_button(
         cx.listener(move |this, _: &gpui::ClickEvent, window, cx| {
             this.set_sidebar_mode(mode, cx);
             if mode == SidebarMode::Files {
+                if this.has_relation_tab() {
+                    this.reveal_current_file(cx);
+                }
                 this.focus_file_tree(window, cx);
             } else if this.file_tree_focused(window) {
                 window.focus(&this.root_focus, cx);

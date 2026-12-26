@@ -124,6 +124,24 @@ impl HeronApp {
             return;
         };
         match source {
+            StartupSource::Located(id, code) => {
+                if self
+                    .switch_checked_source(
+                        &code.path,
+                        drafts::Request::Linked(None),
+                        Some(resume::Baseline::Link(&code)),
+                        cx,
+                    )
+                    .is_some()
+                    && self.select_link_in_memory(&id, cx)
+                {
+                    self.restore_tree_target(cx);
+                    self.set_sidebar_mode(SidebarMode::Relations, cx);
+                    if let Some(pair) = &mut self.reading_pair {
+                        pair.sidebar_open = true;
+                    }
+                }
+            }
             StartupSource::Link { id, path } => {
                 if self.load_paired_source(&path, None, cx) {
                     self.quiet_pair_sidebar();
@@ -159,7 +177,7 @@ impl HeronApp {
     /// 交给 `restore_pdf_choice` / `resume_pdf_pair` 恢复（它们还会跳到对应代码行），
     /// 这里只补它们不覆盖的情况 —— 这篇论文的第一条关联、已有代码块，
     /// 最后才是 `code/` 目录里的唯一同名源码。
-    fn initial_pair_source(&self) -> Option<StartupSource> {
+    fn initial_pair_source(&mut self) -> Option<StartupSource> {
         let (session, paper) = (self.session.as_ref()?, self.document.as_ref()?);
         if !self.can_pair_source()
             || self.reading_pair.is_some()
@@ -182,7 +200,6 @@ impl HeronApp {
                 Some(&region.id) == region_id && !region.muted && region.theory.path == paper.path
             })
         };
-        let readable = |path: &String| session.root().join(path).is_file();
         if file.links.iter().any(|link| {
             self.selected_link.as_ref() == Some(&link.id)
                 && !link.muted
@@ -190,6 +207,33 @@ impl HeronApp {
         }) {
             return None;
         }
+        if self.pending_reading_selection.is_none()
+            && file.regions.iter().any(|r| {
+                !r.muted
+                    && r.theory.path == paper.path
+                    && r.theory.area.as_ref().is_some_and(|area| {
+                        area.page as usize == paper.pending_pdf_page.unwrap_or_default() + 1
+                    })
+            })
+        {
+            paper.pdf.as_ref()?;
+            if let Some(hit) = self.first_paper_hit(None) {
+                let (link, _) = hit.resolve(self.session.as_ref()?)?;
+                return Some(StartupSource::Located(link.id.clone(), link.code.clone()));
+            }
+        }
+        self.fallback_pdf_source()
+    }
+
+    fn fallback_pdf_source(&self) -> Option<StartupSource> {
+        let (session, paper) = (self.session.as_ref()?, self.document.as_ref()?);
+        let file = &session.registry().file;
+        let readable = |path: &String| session.root().join(path).is_file();
+        let region_of = |region_id: Option<&String>| {
+            file.regions.iter().any(|region| {
+                Some(&region.id) == region_id && !region.muted && region.theory.path == paper.path
+            })
+        };
         if let Some(link) = file.links.iter().find(|link| {
             !link.muted && region_of(link.region_id.as_ref()) && readable(&link.code.path)
         }) {
@@ -251,6 +295,7 @@ impl HeronApp {
 
 /// 启动时选中的右侧源码：已有保存在论文上的关联、已有代码块，或 `code/` 目录推断出的文件。
 enum StartupSource {
+    Located(String, heron_domain::links::CodeAnchor),
     Link { id: String, path: String },
     Code(heron_domain::links::CodeAnchor),
     Path(String),

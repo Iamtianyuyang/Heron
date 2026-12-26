@@ -35,14 +35,14 @@ pub(crate) const STATUS_BAR: f32 = 7. * GRID;
 
 pub(crate) const BG: u32 = 0xF6F8FC;
 pub(crate) const PANEL: u32 = 0xFFFFFF;
-pub(crate) const SIDEBAR: u32 = 0xEFF3F9;
+pub(crate) const SIDEBAR: u32 = 0xF5F7FA;
 pub(crate) const TEXT: u32 = 0x18243B;
 // Neutral wire endpoints and the unassigned wire use the same steel gray.
 pub(crate) const MUTED: u32 = 0x606775;
 pub(crate) const DISABLED: u32 = 0x75839A;
 pub(crate) const ACCENT: u32 = 0x334EB5;
 pub(crate) const ACCENT_HOVER: u32 = 0x263F9B;
-pub(crate) const ACCENT_SOFT: u32 = 0xE1E9FF;
+pub(crate) const ACCENT_SOFT: u32 = 0xE5ECFC;
 pub(crate) const DANGER: u32 = 0xAB2638;
 pub(crate) const DANGER_SOFT: u32 = 0xFDECEF;
 pub(crate) const LINE: u32 = 0xD9DFEA;
