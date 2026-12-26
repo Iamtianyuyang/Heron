@@ -264,9 +264,16 @@ impl HeronApp {
         true
     }
 
-    pub(super) fn leave_writing_view(&mut self, destination: CenterView, cx: &mut Context<Self>) {
-        let reload_document = self.reload_document_on_return;
-        let document_path = self.document.as_ref().map(|document| document.path.clone());
+    pub(super) fn leave_writing_view(&mut self) {
+        // A late read or create must not replace the editor after a round trip.
+        if self.writing_ui.opening_path.take().is_some()
+            || self.writing_ui.creating
+            || self.writing_ui.reloading
+        {
+            self.writing_ui.doc_request = self.writing_ui.doc_request.wrapping_add(1);
+            self.writing_ui.creating = false;
+            self.writing_ui.reloading = false;
+        }
         let editor = self.take_page_editor();
         self.writing_ui.parked_editor = self
             .writing_ui
@@ -278,15 +285,8 @@ impl HeronApp {
         self.writing_ui.clear_input_focus();
         self.editing = false;
         self.editor_crlf = false;
-        if reload_document {
+        if self.reload_document_on_return {
             self.saved_document_editor = None;
-            if destination == CenterView::Document {
-                self.reload_document_on_return = false;
-                if let Some(path) = document_path {
-                    self.center_view = CenterView::Document;
-                    self.open_document(&path, cx);
-                }
-            }
         } else if let Some(saved) = self.saved_document_editor.take() {
             self.restore_page_editor(saved);
         }
@@ -408,7 +408,7 @@ impl HeronApp {
             cx.notify();
             return;
         }
-        if self.writing_ui.saving || self.writing_ui.reloading {
+        if self.writing_ui.saving || self.writing_ui.reloading || self.writing_ui.creating {
             self.status = Status {
                 tone: Tone::Warn,
                 message: "正在处理当前草稿，请稍候再切换".to_string(),
@@ -558,7 +558,7 @@ impl HeronApp {
             cx.notify();
             return;
         };
-        if self.writing_ui.saving {
+        if self.writing_ui.saving || self.writing_ui.creating || self.writing_ui.reloading {
             return;
         }
         self.end_editor_typing_group();
@@ -583,6 +583,9 @@ impl HeronApp {
             return;
         };
         let generation = self.writing_generation;
+        if self.writing_ui.opening_path.take().is_some() {
+            self.writing_ui.doc_request = self.writing_ui.doc_request.wrapping_add(1);
+        }
         let doc_request = self.writing_ui.doc_request;
         let request = self.writing_ui.save_request.wrapping_add(1);
         self.writing_ui.save_request = request;
@@ -667,7 +670,7 @@ impl HeronApp {
         let Some(document) = self.writing_ui.document.as_ref() else {
             return;
         };
-        if self.writing_ui.saving || self.writing_ui.reloading {
+        if self.writing_ui.saving || self.writing_ui.reloading || self.writing_ui.creating {
             return;
         }
         let path = document.path.clone();
@@ -681,6 +684,7 @@ impl HeronApp {
         let generation = self.writing_generation;
         let request = self.writing_ui.doc_request.wrapping_add(1);
         self.writing_ui.doc_request = request;
+        self.writing_ui.opening_path = None;
         self.writing_ui.reloading = true;
         self.writing_ui.error = None;
         self.writing_ui.export_error = None;
@@ -696,13 +700,13 @@ impl HeronApp {
         cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update_in(cx, |this, window, cx| {
-                if generation != this.writing_generation
-                    || request != this.writing_ui.doc_request
-                    || this.center_view != CenterView::Writing
-                {
+                if generation != this.writing_generation || request != this.writing_ui.doc_request {
                     return;
                 }
                 this.writing_ui.reloading = false;
+                if this.center_view != CenterView::Writing {
+                    return;
+                }
                 match result {
                     Ok(document) => match this.apply_writing_document(document) {
                         Ok(()) => {
@@ -740,7 +744,11 @@ impl HeronApp {
     }
 
     pub(super) fn create_writing_draft(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
-        if self.center_view != CenterView::Writing || self.writing_ui.creating {
+        if self.center_view != CenterView::Writing
+            || self.writing_ui.creating
+            || self.writing_ui.saving
+            || self.writing_ui.reloading
+        {
             return;
         }
         if self.guard_dirty_writing("新建草稿") {
@@ -774,6 +782,7 @@ impl HeronApp {
         let generation = self.writing_generation;
         let request = self.writing_ui.doc_request.wrapping_add(1);
         self.writing_ui.doc_request = request;
+        self.writing_ui.opening_path = None;
         self.writing_ui.creating = true;
         self.writing_ui.new_title_error = None;
         self.writing_ui.error = None;
@@ -791,13 +800,19 @@ impl HeronApp {
         cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update_in(cx, |this, window, cx| {
-                if generation != this.writing_generation
-                    || request != this.writing_ui.doc_request
-                    || this.center_view != CenterView::Writing
-                {
+                if generation != this.writing_generation {
+                    return;
+                }
+                if request != this.writing_ui.doc_request {
+                    if result.is_ok() && this.center_view == CenterView::Writing {
+                        this.refresh_writing_drafts(cx);
+                    }
                     return;
                 }
                 this.writing_ui.creating = false;
+                if this.center_view != CenterView::Writing {
+                    return;
+                }
                 match result {
                     Ok(document) => {
                         let path = document.path.clone();

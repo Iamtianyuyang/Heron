@@ -353,14 +353,18 @@ The desktop command list registers `attach_library_pdf` and `lookup_research`. T
 
 ## Adding a desktop command
 
-The target GPUI shell does not use Tauri commands: put the use case in `heron-app` and call it from the GPUI shell. The procedure below is legacy-only until the Tauri shell is removed.
+Put the use case in `heron-app` and call it from the GPUI shell. Keep blocking work off the UI thread. Test accepted and rejected inputs through the native service and the relevant [workspace](../workspace-layout.md) action.
+
+### Archived Tauri command and startup procedures
+
+The following command registration steps and runtime path describe the retired shell. The current application has no binding export, project runner or interpreter setting.
 
 1. Check the [feature guide](../feature-guide.md) for an existing path. Define shared input and result types with serde and specta in the owning domain. Keep desktop-only views next to the command.
 2. The legacy step here was a thin `#[tauri::command]` / `#[specta::specta]` function in the removed Tauri command layer. Its Rust replacement is a service method on `heron-app` that resolves the active project from the session, enforces scope and limits, and returns a typed result with an actionable error. Keep blocking work off the UI thread.
 3. The legacy step here registered the command path **once** in the `desktop_commands!` list and exported the same paths to `bindings.ts`. Both the list and the exporter are gone with the Tauri shell; the GPUI shell calls the service method directly, so no registration or binding export is needed. Keep `import_project_at` and `create_project_at` gated in both their definitions and the runtime list. Their presence in the generated file does not make them available in release builds.
 4. Run `cargo run -p heron-desktop --bin export_bindings` at the repository root. Inspect the generated diff, map the result in the [owning frontend adapter](../architecture.md#frontend), and test accepted and rejected input. Run `cargo check --release -p heron-desktop --lib` when changing registration or debug gates.
 
-## Runtime path
+## Archived Tauri runtime path
 
 1. `default_paths` selects the data directory (`HERON_DATA_DIR`, the debug repository `data/`, or the application data directory), the plugins root (`HERON_PLUGINS_DIR`, the debug repository `plugins/`, or `<data>/plugins`), and the optional `HERON_PYTHON`, captured once at startup only when `config.json` has no `python` key; the panel shows that source as `来源：HERON_PYTHON`, and project experiments never fall back to `PATH`. Stored path takes precedence over captured `HERON_PYTHON`; with neither, the environment is unconfigured.
 2. `AppState::new` creates the data and plugin directories, loads `config.json` (Python, agent, and recent projects), keeps only saved Python and agent paths that still exist, opens SQLite, and interrupts active runs left by a previous process.

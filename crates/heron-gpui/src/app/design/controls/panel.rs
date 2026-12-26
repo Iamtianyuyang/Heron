@@ -121,6 +121,9 @@ impl Press {
             .on_mouse_down(MouseButton::Left, move |_, window, cx| {
                 Self::set(&down, cx, Input::Pointer, true);
                 if watch_origin {
+                    // Keep the originating field alive until the action runs. Moving
+                    // focus on mouse-down would cancel this very press on blur.
+                    window.prevent_default();
                     let origin = window
                         .focused(cx)
                         .filter(|focus| focus != &down.read(cx).focus);

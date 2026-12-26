@@ -45,7 +45,13 @@ This is the canonical migration reference for the desktop client. The Tauri 2 + 
 5. **Remaining surfaces:** port search/indexing, algorithm view, snapshots, writing, settings, and network integration with parity checks for each existing safety and failure path.
 6. **Cutover and removal:** switch the default app only after parity and packaged-build checks pass; then remove the legacy frontend, Tauri shell, and generated bindings in focused changes.
 
-## Implementation checkpoint (2026-12-17)
+## Current workspace (2026-12-26)
+
+The [native workspace](../workspace-layout.md) has five pages. Project experiment execution, its configuration, commands and dedicated shutdown dialog have been retired. Stored research files and legacy annotations remain readable. Use the current [desktop shell](../subsystems/desktop-shell.md) for behavior.
+
+## Historical implementation checkpoint (2026-12-17)
+
+The following checkpoint records the implementation and verification available on that date. Its legacy launchers, experimental workflows and schema version are historical.
 
 The migration is in progress on `migration/rust-gpui`; the legacy Tauri/Vue baseline remains the cutover fallback and is still runnable. The 2026-12-16 default ReadingDesk route still does not expose the Experiments panel; the legacy parity probe mounts the repository-retained `WorkspaceView + PrimaryNav` experiments panel through the test-only `VITE_LEGACY_EXPERIMENTS_ENTRY=1` Vite flag, so visible legacy experiment workflow parity is verified through that test entry while the default route remains unchanged. Completed or partially validated target pieces:
 

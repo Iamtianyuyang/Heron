@@ -423,6 +423,14 @@ fn workspace_preserves_composition_in_search_and_draft_title(cx: &mut TestAppCon
             assert_eq!(app.active_input_target(window), Some(target));
             app.replace_and_mark_text_in_range(None, "对", Some(0..1), window, cx);
         });
+        for shortcut in ["ctrl-t", "ctrl-k", "ctrl-p"] {
+            view.simulate_keystrokes(shortcut);
+            app.update_in(view, |app, window, cx| {
+                assert!(!app.search_open, "{shortcut} interrupted a composition");
+                assert_eq!(app.active_input_target(window), Some(target));
+                assert_eq!(app.marked_text_range(window, cx), Some(0..1));
+            });
+        }
         for button in [
             "btn-view-settings",
             "btn-shell-more",

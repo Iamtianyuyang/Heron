@@ -4848,6 +4848,28 @@ fn close_mcp_app(cx: &mut VisualTestContext, app: &Entity<HeronApp>) {
 }
 
 #[gpui::test]
+fn first_pointer_click_after_composing_creates_the_draft(cx: &mut TestAppContext) {
+    let fixture = setup_project();
+    let (app, view) = open_project_window(cx, &fixture);
+    view.update(|window, _| window.activate_window());
+    click(view, "btn-view-writing");
+    click(view, "writing-new-title");
+    app.update_in(view, |app, window, cx| {
+        app.replace_and_mark_text_in_range(None, "zhong", Some(5..5), window, cx);
+        app.replace_text_in_range(None, "中文", window, cx);
+        assert_eq!(app.active_input_target(window), Some(InputTarget::Writing));
+    });
+    view.run_until_parked();
+    let center = view.debug_bounds("writing-create").unwrap().center();
+    view.simulate_mouse_down(center, gpui::MouseButton::Left, gpui::Modifiers::none());
+    view.run_until_parked();
+    view.simulate_mouse_up(center, gpui::MouseButton::Left, gpui::Modifiers::none());
+    pump_writing_until(view, &app, |app| app.writing_ui.document.is_some());
+    assert!(fixture.project.join("theory/中文.md").is_file());
+    close_project_session(view, &app);
+}
+
+#[gpui::test]
 fn mcp_dock_renders_at_both_window_sizes(cx: &mut TestAppContext) {
     let fixture = setup_project();
     let (app, cx) = open_project_window(cx, &fixture);
@@ -4859,8 +4881,24 @@ fn mcp_dock_renders_at_both_window_sizes(cx: &mut TestAppContext) {
     cx.simulate_resize(size(px(960.), px(640.)));
     cx.run_until_parked();
     assert!(cx.debug_bounds("mcp-dock").is_some());
-    click(cx, "mcp-close");
-    app.read_with(&*cx, |app, _| assert!(!app.mcp_ui.open));
+    assert!(cx.debug_bounds("mcp-close").is_none());
+    assert!(cx.debug_bounds("mcp-toggle").is_none());
+    click(cx, "mcp-receipt-input");
+    app.update_in(cx, |app, window, cx| {
+        app.replace_and_mark_text_in_range(None, "对", Some(0..1), window, cx);
+    });
+    click(cx, "btn-mcp");
+    app.update_in(cx, |app, window, cx| {
+        assert!(app.mcp_ui.open && app.mcp_focus.is_focused(window));
+        assert_eq!(app.mcp_marked_text_range(), Some(0..1));
+        app.replace_text_in_range(None, "对照", window, cx);
+    });
+    click(cx, "btn-mcp");
+    app.update_in(cx, |app, window, _| {
+        assert!(!app.mcp_ui.open && app.root_focus.is_focused(window));
+        assert!(app.mcp_ui.field.active.is_none());
+        assert_eq!(app.mcp_ui.receipt, "对照");
+    });
     cx.run_until_parked();
     assert!(cx.debug_bounds("mcp-dock").is_none());
     close_mcp_app(cx, &app);

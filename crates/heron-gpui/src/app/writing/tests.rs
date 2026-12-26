@@ -1,5 +1,5 @@
 use super::*;
-use crate::app::tests::setup_project;
+use crate::app::tests::{pump_visual_until, setup_project};
 use gpui::{EntityInputHandler, TestAppContext, VisualTestContext};
 use std::fs;
 
@@ -9,6 +9,136 @@ fn switch(view: &mut VisualTestContext, app: &Entity<HeronApp>, page: CenterView
         assert_eq!(app.center_view, page);
     });
     view.run_until_parked();
+}
+
+#[gpui::test]
+fn quick_open_after_save_restores_document_and_keeps_writing_undo(cx: &mut TestAppContext) {
+    let fixture = setup_project();
+    let project = fixture.project.clone();
+    let data = fixture.data.clone();
+    fs::write(project.join("theory/other.md"), "另一稿").unwrap();
+    let (app, view) = cx.add_window_view(move |_, cx| HeronApp::new(Some(project), data, cx));
+    view.simulate_resize(size(px(1440.), px(900.)));
+    view.run_until_parked();
+    for (query, target) in [("ddpm", "theory/ddpm.md"), ("other", "theory/other.md")] {
+        switch(view, &app, CenterView::Writing);
+        app.update_in(view, |app, window, cx| {
+            app.open_writing_draft("theory/ddpm.md".into(), window, cx);
+        });
+        view.run_until_parked();
+        let before = app.read_with(&*view, |app, _| app.editor.as_ref().unwrap().text());
+        view.simulate_input("序章");
+        app.update(view, |app, cx| {
+            assert!(!app.open_search_target(target, cx));
+            assert_eq!(app.center_view, CenterView::Writing);
+        });
+        view.simulate_keystrokes("ctrl-s");
+        pump_visual_until(view, &app, |app| !app.writing_ui.saving);
+        view.simulate_keystrokes("ctrl-p");
+        view.simulate_input(query);
+        pump_visual_until(view, &app, |app| {
+            !app.search_loading && !app.search_results.is_empty()
+        });
+        view.simulate_keystrokes("enter");
+        view.run_until_parked();
+        app.read_with(&*view, |app, _| {
+            assert_eq!(app.center_view, CenterView::Document);
+            assert_eq!(app.document.as_ref().unwrap().path, target);
+            let editor = app.editor.as_ref().unwrap();
+            assert!(!editor.dirty());
+            assert_eq!(
+                editor.text(),
+                fs::read_to_string(fixture.project.join(target)).unwrap()
+            );
+            assert!(!app.reload_document_on_return);
+        });
+        switch(view, &app, CenterView::Writing);
+        view.simulate_keystrokes("ctrl-z");
+        app.read_with(&*view, |app, _| {
+            assert_eq!(app.editor.as_ref().unwrap().text(), before)
+        });
+        view.simulate_keystrokes("ctrl-y");
+    }
+    app.update(view, |app, _| app.session.take().unwrap().close().unwrap());
+}
+
+#[gpui::test]
+fn writing_create_and_reload_cannot_replace_editor_after_leaving(cx: &mut TestAppContext) {
+    let fixture = setup_project();
+    let project = fixture.project.clone();
+    let data = fixture.data.clone();
+    let (app, view) = cx.add_window_view(move |_, cx| HeronApp::new(Some(project), data, cx));
+    view.simulate_resize(size(px(1440.), px(900.)));
+    switch(view, &app, CenterView::Writing);
+    app.update_in(view, |app, window, cx| {
+        app.focus_writing_field(WritingField::NewTitle, window, cx);
+        app.replace_and_mark_text_in_range(None, "cao", Some(3..3), window, cx);
+        assert!(!app.open_search_target("theory/ddpm.md", cx));
+        assert_eq!(app.center_view, CenterView::Writing);
+        app.replace_text_in_range(None, "草稿", window, cx);
+        app.create_writing_draft(window, cx);
+    });
+    view.run_until_parked();
+    app.update_in(view, |app, window, cx| {
+        assert_eq!(
+            app.writing_ui.document.as_ref().unwrap().path,
+            "theory/草稿.md"
+        );
+        app.writing_ui.new_title = "第二稿".into();
+        app.create_writing_draft(window, cx);
+        assert!(app.writing_ui.creating);
+        app.switch_center_view(CenterView::Settings, window, cx);
+    });
+    view.run_until_parked();
+    switch(view, &app, CenterView::Writing);
+    fs::write(fixture.project.join("theory/草稿.md"), "外部版本").unwrap();
+    app.update_in(view, |app, window, cx| {
+        assert!(!app.writing_ui.creating);
+        app.reload_writing_from_disk(window, cx);
+        assert!(app.writing_ui.reloading);
+        app.switch_center_view(CenterView::Settings, window, cx);
+        app.switch_center_view(CenterView::Writing, window, cx);
+    });
+    view.run_until_parked();
+    app.update_in(view, |app, window, cx| {
+        assert!(!app.writing_ui.reloading);
+        assert_eq!(app.editor.as_ref().unwrap().text(), "");
+        app.reload_writing_from_disk(window, cx);
+    });
+    view.run_until_parked();
+    app.update(view, |app, _| {
+        assert_eq!(app.editor.as_ref().unwrap().text(), "外部版本");
+        app.session.take().unwrap().close().unwrap();
+    });
+}
+
+#[gpui::test]
+fn pending_create_does_not_follow_project_reset(cx: &mut TestAppContext) {
+    let fixture = setup_project();
+    let project = fixture.project.clone();
+    let data = fixture.data.clone();
+    let (app, view) = cx.add_window_view(move |_, cx| HeronApp::new(Some(project), data, cx));
+    view.simulate_resize(size(px(1440.), px(900.)));
+    switch(view, &app, CenterView::Writing);
+    app.update_in(view, |app, window, cx| {
+        app.writing_ui.new_title = "旧项目".into();
+        app.create_writing_draft(window, cx);
+        assert!(app.writing_ui.creating);
+        app.switch_center_view(CenterView::Settings, window, cx);
+        app.reset_writing_for_project();
+        app.switch_center_view(CenterView::Writing, window, cx);
+        // The next project can reuse the old request number.
+        app.open_writing_draft("theory/ddpm.md".into(), window, cx);
+    });
+    view.run_until_parked();
+    app.update(view, |app, _| {
+        assert_eq!(
+            app.writing_ui.document.as_ref().unwrap().path,
+            "theory/ddpm.md"
+        );
+        assert!(app.editor.as_ref().unwrap().text().starts_with("# DDPM"));
+        app.session.take().unwrap().close().unwrap();
+    });
 }
 
 #[gpui::test]

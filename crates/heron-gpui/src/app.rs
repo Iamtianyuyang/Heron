@@ -1113,6 +1113,16 @@ impl HeronApp {
             cx.notify();
             return;
         }
+        if self.center_view == CenterView::Writing
+            && (self.editor_marked_range.is_some() || self.writing_marked_text_range().is_some())
+        {
+            self.status = Status {
+                tone: Tone::Warn,
+                message: "请先完成输入法选字，或按 Esc 取消选字".into(),
+            };
+            cx.notify();
+            return;
+        }
         if self.guard_dirty_writing("切换文件") {
             cx.notify();
             return;
@@ -1126,9 +1136,16 @@ impl HeronApp {
             return;
         }
         if self.center_view == CenterView::Writing {
-            self.writing_ui.clear_input_focus();
-            self.saved_document_editor = None;
-            self.reload_document_on_return = false;
+            self.leave_writing_view();
+            self.center_view = CenterView::Document;
+            self.algorithm_ui.clear_input_focus();
+            if !self.reload_document_on_return
+                && self.reading_pair.is_none()
+                && self.document.as_ref().is_some_and(|doc| doc.path == path)
+            {
+                cx.notify();
+                return;
+            }
         }
         self.snapshot_ui.clear_input_focus();
         if self.standalone_conflict()
@@ -1154,6 +1171,7 @@ impl HeronApp {
         if self.session.is_none() {
             return;
         }
+        self.reload_document_on_return = false;
         self.reset_document_view(path);
         self.load_document_content(path, None, cx);
     }
@@ -3796,23 +3814,17 @@ impl HeronApp {
             self.restore_paper_editor(cx);
             self.editing = false;
         }
-        if self
-            .document
-            .as_ref()
-            .is_some_and(|document| document.path == path)
+        if self.center_view != CenterView::Writing
+            && !self.reload_document_on_return
+            && self.document.as_ref().is_some_and(|doc| doc.path == path)
         {
-            if self.center_view == CenterView::Writing {
-                self.open_document(path, cx);
-            } else {
-                self.center_view = CenterView::Document;
-                self.algorithm_ui.clear_input_focus();
-            }
+            self.center_view = CenterView::Document;
+            self.algorithm_ui.clear_input_focus();
             return true;
         }
         self.open_document(path, cx);
-        self.document
-            .as_ref()
-            .is_some_and(|document| document.path == path)
+        self.center_view == CenterView::Document
+            && self.document.as_ref().is_some_and(|doc| doc.path == path)
     }
 
     fn activate_search_selected(
@@ -3892,18 +3904,6 @@ impl HeronApp {
         window.request_virtual_keyboard();
         window.notify_text_input_changed(&self.search_focus);
         cx.notify();
-    }
-
-    fn open_symbols_search_action(&mut self, cx: &mut Context<Self>) -> bool {
-        if self.guard_component_composition(cx) {
-            return false;
-        }
-        let opened = self.open_search(SearchMode::Symbols);
-        if opened {
-            self.refresh_search(cx);
-        }
-        cx.notify();
-        opened
     }
 
     /// 编辑器与其他输入控件持有焦点时使用各自的历史。选中连线等阅读台对象后，
@@ -4043,25 +4043,21 @@ impl HeronApp {
         } else {
             modifiers.control
         };
-        if secondary && (matches!(key.as_str(), "p" | "k") || (key == "f" && modifiers.shift)) {
-            if self.session.is_some() {
-                let mode = if key == "p" {
-                    SearchMode::QuickOpen
-                } else {
-                    SearchMode::Content
-                };
-                self.search_from_bar(mode, window, cx);
+        if secondary {
+            let search = match key.as_str() {
+                "p" => Some(SearchMode::QuickOpen),
+                "k" => Some(SearchMode::Content),
+                "f" if modifiers.shift => Some(SearchMode::Content),
+                "t" if !modifiers.shift => Some(SearchMode::Symbols),
+                _ => None,
+            };
+            if let Some(mode) = search {
+                if self.session.is_some() {
+                    self.search_from_bar(mode, window, cx);
+                }
+                cx.stop_propagation();
+                return;
             }
-            cx.stop_propagation();
-            return;
-        }
-        if secondary && key == "t" && !modifiers.shift {
-            if self.open_symbols_search_action(cx) {
-                self.focus_search(window, cx);
-            }
-            cx.stop_propagation();
-            cx.notify();
-            return;
         }
         if self.center_view == CenterView::Document && self.editing {
             if secondary && key == "s" {

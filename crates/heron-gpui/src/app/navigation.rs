@@ -74,8 +74,9 @@ impl HeronApp {
                         cx.notify();
                         return;
                     }
-                    self.leave_writing_view(CenterView::Document, cx);
-                } else if self.finish_pending_document_reload(window, cx) {
+                    self.leave_writing_view();
+                }
+                if self.finish_pending_document_reload(window, cx) {
                     return;
                 }
                 self.center_view = CenterView::Document;
@@ -97,7 +98,7 @@ impl HeronApp {
                     return;
                 }
                 if self.center_view == CenterView::Writing {
-                    self.leave_writing_view(CenterView::Algorithms, cx);
+                    self.leave_writing_view();
                 }
                 self.center_view = CenterView::Algorithms;
                 self.algorithm_ui.clear_input_focus();
@@ -115,7 +116,7 @@ impl HeronApp {
                     return;
                 }
                 if self.center_view == CenterView::Writing {
-                    self.leave_writing_view(CenterView::Snapshots, cx);
+                    self.leave_writing_view();
                 }
                 self.center_view = CenterView::Snapshots;
                 self.algorithm_ui.clear_input_focus();
@@ -138,7 +139,7 @@ impl HeronApp {
                     return;
                 }
                 if self.center_view == CenterView::Writing {
-                    self.leave_writing_view(CenterView::Settings, cx);
+                    self.leave_writing_view();
                 }
                 self.center_view = CenterView::Settings;
                 self.algorithm_ui.clear_input_focus();

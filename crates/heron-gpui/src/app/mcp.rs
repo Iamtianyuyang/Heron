@@ -423,14 +423,6 @@ fn spawn_mcp_worker(channel: DesktopChannel, runtime: u64) -> Result<McpWorker, 
 impl HeronApp {
     pub(super) fn render_mcp_access(&self, cx: &mut Context<Self>) -> AnyElement {
         let state = &self.mcp_ui;
-        let (summary, summary_color) = state.status_summary();
-        let toggle_label = if state.open {
-            "收起"
-        } else if state.connected.is_some() {
-            "管理"
-        } else {
-            "连接"
-        };
         let header = div()
             .w_full()
             .h(px(tokens::ROW))
@@ -446,32 +438,15 @@ impl HeronApp {
                     .truncate()
                     .text_size(px(tokens::BODY))
                     .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(rgb(if state.open {
-                        tokens::TEXT
-                    } else {
-                        summary_color
-                    }))
-                    .child(if !state.open {
-                        summary
-                    } else if state.connected.is_some() {
+                    .text_color(rgb(tokens::TEXT))
+                    .child(if state.connected.is_some() {
                         "连接信息"
                     } else if state.checked.is_some() {
                         "核对身份"
                     } else {
                         "配对客户端"
                     }),
-            )
-            .child(action_button(
-                toggle_label,
-                "mcp-toggle",
-                ButtonKind::Secondary,
-                true,
-                |this, cx| {
-                    this.mcp_ui.open = !this.mcp_ui.open;
-                    cx.notify();
-                },
-                cx,
-            ));
+            );
         let panel = div()
             .id("mcp-access")
             .debug_selector(|| "mcp-access".to_string())
@@ -481,9 +456,6 @@ impl HeronApp {
             .flex_col()
             .gap_2()
             .child(header);
-        if !state.open {
-            return panel.into_any_element();
-        }
         let mut body = div()
             .debug_selector(|| "mcp-access-body".to_string())
             .w_full()
@@ -1344,16 +1316,7 @@ impl HeronApp {
                             .bg(rgb(status_color)),
                     )
                     .child(status_label),
-            )
-            .child(div().flex_1())
-            .child(action_button(
-                "×",
-                "mcp-close",
-                ButtonKind::Secondary,
-                true,
-                |this, cx| this.toggle_mcp_dock(cx),
-                cx,
-            ));
+            );
         div()
             .id("mcp-dock")
             .debug_selector(|| "mcp-dock".to_string())

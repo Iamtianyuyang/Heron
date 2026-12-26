@@ -107,6 +107,9 @@ impl HeronApp {
             && !self.guard_file_composition(cx)
             && self.open_search(mode)
         {
+            if mode == SearchMode::Symbols {
+                self.refresh_search(cx);
+            }
             self.focus_search(window, cx);
         }
         cx.notify();

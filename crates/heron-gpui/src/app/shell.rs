@@ -203,7 +203,7 @@ impl HeronApp {
                     .text_color(rgb(tokens::MUTED)),
             )
             .child("搜索");
-        let dock = action_frame("MCP", "btn-mcp")
+        let dock = action_frame(if mcp { "收起 MCP" } else { "打开 MCP" }, "btn-mcp")
             .aria_expanded(mcp)
             .when(mcp, |b| {
                 b.bg(rgb(tokens::ACCENT_SOFT))
