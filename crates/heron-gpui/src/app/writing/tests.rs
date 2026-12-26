@@ -51,6 +51,11 @@ fn quick_open_after_save_restores_document_and_keeps_writing_undo(cx: &mut TestA
                 fs::read_to_string(fixture.project.join(target)).unwrap()
             );
             assert!(!app.reload_document_on_return);
+            assert!(
+                !app.status.message.starts_with("已保存 theory/"),
+                "{}",
+                app.status.message
+            );
         });
         switch(view, &app, CenterView::Writing);
         view.simulate_keystrokes("ctrl-z");
@@ -110,6 +115,109 @@ fn writing_create_and_reload_cannot_replace_editor_after_leaving(cx: &mut TestAp
         assert_eq!(app.editor.as_ref().unwrap().text(), "外部版本");
         app.session.take().unwrap().close().unwrap();
     });
+}
+
+#[gpui::test]
+fn pending_draft_reads_keep_later_edits_and_undo(cx: &mut TestAppContext) {
+    let fixture = setup_project();
+    let project = fixture.project.clone();
+    let data = fixture.data.clone();
+    let original = fs::read_to_string(project.join("theory/ddpm.md")).unwrap();
+    let (app, view) = cx.add_window_view(move |_, cx| HeronApp::new(Some(project), data, cx));
+    switch(view, &app, CenterView::Writing);
+    app.update_in(view, |app, window, cx| {
+        app.open_writing_draft("theory/ddpm.md".into(), window, cx);
+    });
+    view.run_until_parked();
+    for operation in ["create", "open", "reload"] {
+        app.update_in(view, |app, window, cx| {
+            match operation {
+                "create" => {
+                    app.writing_ui.new_title = "新稿".into();
+                    app.create_writing_draft(window, cx);
+                    assert!(app.writing_ui.creating);
+                }
+                "open" => {
+                    app.open_writing_draft("theory/新稿.md".into(), window, cx);
+                    assert!(app.writing_ui.opening_path.is_some());
+                }
+                _ => {
+                    fs::write(fixture.project.join("theory/ddpm.md"), "外部版本").unwrap();
+                    app.writing_ui.error = Some(DRAFT_CONFLICT_MESSAGE.into());
+                    app.reload_writing_from_disk(window, cx);
+                    assert!(app.writing_ui.reloading);
+                }
+            }
+            // Deliver input in the same event turn, before any disk callback can run.
+            app.focus_writing_editor(window, cx);
+            app.replace_text_in_range(None, "继续输入", window, cx);
+            assert!(app.writing_has_unsaved_changes());
+        });
+        view.run_until_parked();
+        app.read_with(&*view, |app, _| {
+            let ui = &app.writing_ui;
+            assert!(!ui.creating && !ui.reloading && ui.opening_path.is_none());
+            assert_eq!(
+                ui.document.as_ref().unwrap().path,
+                "theory/ddpm.md",
+                "{operation}"
+            );
+            assert_eq!(
+                app.editor.as_ref().unwrap().text(),
+                format!("继续输入{original}")
+            );
+            assert!(fixture.project.join("theory/新稿.md").is_file());
+            if operation == "reload" {
+                assert_eq!(ui.error.as_deref(), Some(DRAFT_CONFLICT_MESSAGE));
+                assert_eq!(
+                    fs::read_to_string(fixture.project.join("theory/ddpm.md")).unwrap(),
+                    "外部版本"
+                );
+            }
+        });
+        view.simulate_keystrokes("ctrl-z");
+        app.read_with(&*view, |app, _| {
+            assert_eq!(app.editor.as_ref().unwrap().text(), original)
+        });
+    }
+    app.update(view, |app, _| app.session.take().unwrap().close().unwrap());
+}
+
+#[gpui::test]
+fn writing_save_keeps_new_edits_and_reports_what_reached_disk(cx: &mut TestAppContext) {
+    let fixture = setup_project();
+    let project = fixture.project.clone();
+    let data = fixture.data.clone();
+    let (app, view) = cx.add_window_view(move |_, cx| HeronApp::new(Some(project), data, cx));
+    switch(view, &app, CenterView::Writing);
+    app.update_in(view, |app, window, cx| {
+        app.writing_ui.new_title = "保存验证".into();
+        app.create_writing_draft(window, cx);
+    });
+    view.run_until_parked();
+    app.update_in(view, |app, window, cx| {
+        app.replace_text_in_range(None, "已提交", window, cx);
+        app.save_writing(window, cx);
+        assert!(app.writing_ui.saving);
+        app.replace_text_in_range(Some(0..3), "", window, cx);
+        assert!(!app.writing_has_unsaved_changes());
+        assert!(!app.on_window_should_close(window, cx));
+        app.switch_center_view(CenterView::Settings, window, cx);
+        assert_eq!(app.center_view, CenterView::Writing);
+        app.replace_text_in_range(None, "新输入", window, cx);
+    });
+    view.run_until_parked();
+    let path = fixture.project.join("theory/保存验证.md");
+    assert_eq!(fs::read_to_string(&path).unwrap(), "已提交");
+    app.read_with(&*view, |app, _| {
+        assert!(app.status.tone == Tone::Warn);
+        assert!(app.writing_has_unsaved_changes());
+        assert_eq!(app.editor.as_ref().unwrap().text(), "新输入");
+    });
+    view.simulate_keystrokes("ctrl-s");
+    view.run_until_parked();
+    assert_eq!(fs::read_to_string(path).unwrap(), "新输入");
+    app.update(view, |app, _| app.session.take().unwrap().close().unwrap());
 }
 
 #[gpui::test]

@@ -1,6 +1,16 @@
 //! Switching workspaces preserves editor, draft and inspector guards.
 use super::*;
 
+impl Status {
+    pub(super) fn page_result(&self) -> Option<&str> {
+        matches!(
+            self.tone,
+            Tone::Success | Tone::EditorSaved | Tone::PaperCancelled
+        )
+        .then_some(self.message.as_str())
+    }
+}
+
 impl HeronApp {
     pub(super) fn guard_navigation_composition(
         &mut self,
@@ -62,11 +72,7 @@ impl HeronApp {
         }
         // Retire a previous page's success message only after a successful switch.
         // Warnings, recovery actions and new feedback must remain visible.
-        let previous = matches!(
-            self.status.tone,
-            Tone::Success | Tone::EditorSaved | Tone::PaperCancelled
-        )
-        .then(|| self.status.message.clone());
+        let previous = self.status.page_result().map(str::to_owned);
         match view {
             CenterView::Document => {
                 if self.center_view == CenterView::Writing {
@@ -148,12 +154,7 @@ impl HeronApp {
                 window.focus(&self.root_focus, cx);
             }
         }
-        if previous.as_ref() == Some(&self.status.message)
-            && matches!(
-                self.status.tone,
-                Tone::Success | Tone::EditorSaved | Tone::PaperCancelled
-            )
-        {
+        if previous.is_some() && previous.as_deref() == self.status.page_result() {
             self.status = Status::ready();
         }
         cx.notify();

@@ -207,12 +207,30 @@ fn snapshot_capture_diff_restore_and_open_fork(cx: &mut TestAppContext) {
     fs::write(fixture.project.join("code/a.py"), "print('race')\n").unwrap();
     click_snapshot(cx, "snapshot-confirm-restore");
     pump_snapshot_until(cx, &app, |app| !app.snapshot_ui.restoring);
-    assert!(app.read_with(&*cx, |app, _| {
-        app.snapshot_ui
-            .error
-            .as_deref()
-            .is_some_and(|error| error.contains("已变化"))
-    }));
+    let failure = app.read_with(&*cx, |app, _| {
+        let error = app.snapshot_ui.error.as_ref().unwrap();
+        assert!(error.contains("已变化"));
+        assert_eq!(error, &app.status.message);
+        error.clone()
+    });
+    assert!(cx.debug_bounds("status-message").is_some());
+    assert!(cx.debug_bounds("snapshot-error").is_none());
+    click_snapshot(cx, "btn-view-settings");
+    app.read_with(&*cx, |app, _| {
+        assert_eq!(app.center_view, CenterView::Settings);
+        assert_eq!(app.status.message, failure);
+    });
+    click_snapshot(cx, "btn-view-snapshots");
+    app.update(&mut *cx, |app, cx| {
+        app.status = Status {
+            tone: Tone::Warn,
+            message: "另有未保存的草稿".to_string(),
+        };
+        cx.notify();
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("status-message").is_some());
+    assert!(cx.debug_bounds("snapshot-error").is_some());
     assert_eq!(
         fs::read_to_string(fixture.project.join("code/a.py")).unwrap(),
         "print('race')\n"
@@ -231,6 +249,11 @@ fn snapshot_capture_diff_restore_and_open_fork(cx: &mut TestAppContext) {
     pump_snapshot_until(cx, &app, |app| {
         !app.snapshot_ui.restoring && app.snapshot_ui.mode.is_none()
     });
+    app.read_with(&*cx, |app, _| {
+        assert!(app.snapshot_ui.error.is_none());
+        assert!(app.status.tone == Tone::Success);
+    });
+    assert!(cx.debug_bounds("snapshot-error").is_none());
     assert_eq!(
         fs::read_to_string(fixture.project.join("code/a.py")).unwrap(),
         "print('alpha')\n"

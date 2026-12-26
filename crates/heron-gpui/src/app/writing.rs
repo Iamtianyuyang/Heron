@@ -158,6 +158,13 @@ impl HeronApp {
     }
 
     pub(super) fn guard_dirty_writing(&mut self, destination: &str) -> bool {
+        if self.writing_ui.saving {
+            self.status = Status {
+                tone: Tone::Warn,
+                message: format!("正在保存草稿，请稍后再{destination}。"),
+            };
+            return true;
+        }
         if !self.writing_has_unsaved_changes() {
             return false;
         }
@@ -265,6 +272,10 @@ impl HeronApp {
     }
 
     pub(super) fn leave_writing_view(&mut self) {
+        // Quick Open can leave Writing without going through the tab switcher.
+        if self.status.page_result().is_some() {
+            self.status = Status::ready();
+        }
         // A late read or create must not replace the editor after a round trip.
         if self.writing_ui.opening_path.take().is_some()
             || self.writing_ui.creating
@@ -355,6 +366,18 @@ impl HeronApp {
         self.component = None;
     }
 
+    // A request number orders disk operations. The editor revision also changes
+    // for typing and undo while the *same* request is still pending.
+    fn writing_revision(&self) -> Option<u64> {
+        self.editor.as_ref().map(EditorDocument::revision)
+    }
+
+    fn writing_input_changed(&self, revision: Option<u64>) -> bool {
+        self.writing_revision() != revision
+            || self.editor_marked_range.is_some()
+            || self.writing_marked_text_range().is_some()
+    }
+
     fn apply_writing_document(&mut self, document: DraftDocument) -> Result<(), String> {
         let mut editor = EditorDocument::from_bytes(&document.bytes)
             .map_err(|error| format!("无法建立编辑器：{error}"))?;
@@ -424,6 +447,7 @@ impl HeronApp {
             return;
         };
         let generation = self.writing_generation;
+        let revision = self.writing_revision();
         let request = self.writing_ui.doc_request.wrapping_add(1);
         self.writing_ui.doc_request = request;
         self.writing_ui.opening_path = Some(path.clone());
@@ -447,6 +471,14 @@ impl HeronApp {
                     return;
                 }
                 this.writing_ui.opening_path = None;
+                if result.is_ok() && this.writing_input_changed(revision) {
+                    this.status = Status {
+                        tone: Tone::Warn,
+                        message: "已保留刚才的输入，仍在编辑原稿。".into(),
+                    };
+                    cx.notify();
+                    return;
+                }
                 match result {
                     Ok(document) => match this.apply_writing_document(document) {
                         Ok(()) => {
@@ -569,7 +601,7 @@ impl HeronApp {
         if text == document.baseline_text && self.writing_ui.error.is_none() {
             self.writing_ui.error = None;
             self.status = Status {
-                tone: Tone::Info,
+                tone: Tone::EditorSaved,
                 message: "没有需要保存的修改".to_string(),
             };
             cx.notify();
@@ -641,9 +673,16 @@ impl HeronApp {
                         }
                         this.writing_ui.error = None;
                         this.writing_ui.export_error = None;
-                        this.status = Status {
-                            tone: Tone::Success,
-                            message: format!("已保存 {path} · {bytes} 字节"),
+                        this.status = if this.writing_has_unsaved_changes() {
+                            Status {
+                                tone: Tone::Warn,
+                                message: "上次提交的内容已保存，后续修改仍需保存。".into(),
+                            }
+                        } else {
+                            Status {
+                                tone: Tone::EditorSaved,
+                                message: format!("已保存 {path} · {bytes} 字节"),
+                            }
                         };
                         this.refresh_writing_drafts(cx);
                     }
@@ -682,11 +721,12 @@ impl HeronApp {
             return;
         };
         let generation = self.writing_generation;
+        let revision = self.writing_revision();
         let request = self.writing_ui.doc_request.wrapping_add(1);
         self.writing_ui.doc_request = request;
         self.writing_ui.opening_path = None;
         self.writing_ui.reloading = true;
-        self.writing_ui.error = None;
+        // Leave the recovery action available until a read actually succeeds.
         self.writing_ui.export_error = None;
         self.writing_ui.clear_input_focus();
         let task_path = path.clone();
@@ -705,6 +745,14 @@ impl HeronApp {
                 }
                 this.writing_ui.reloading = false;
                 if this.center_view != CenterView::Writing {
+                    return;
+                }
+                if result.is_ok() && this.writing_input_changed(revision) {
+                    this.status = Status {
+                        tone: Tone::Warn,
+                        message: "已保留刚才的输入，未载入外部版本。".into(),
+                    };
+                    cx.notify();
                     return;
                 }
                 match result {
@@ -780,6 +828,7 @@ impl HeronApp {
             return;
         };
         let generation = self.writing_generation;
+        let revision = self.writing_revision();
         let request = self.writing_ui.doc_request.wrapping_add(1);
         self.writing_ui.doc_request = request;
         self.writing_ui.opening_path = None;
@@ -788,7 +837,6 @@ impl HeronApp {
         self.writing_ui.error = None;
         self.writing_ui.export_error = None;
         self.writing_ui.export_notice = None;
-        self.writing_ui.clear_preview();
         let task_title = title.clone();
         let task = cx.background_executor().spawn(async move {
             let context = WritingContext::new(&root, session_generation)
@@ -816,6 +864,17 @@ impl HeronApp {
                 match result {
                     Ok(document) => {
                         let path = document.path.clone();
+                        if this.writing_input_changed(revision)
+                            || this.writing_ui.new_title != raw_title
+                        {
+                            this.status = Status {
+                                tone: Tone::Warn,
+                                message: format!("已新建 {path}。为保留刚才的输入，未切换草稿。"),
+                            };
+                            this.refresh_writing_drafts(cx);
+                            return;
+                        }
+                        this.writing_ui.preview_open = false;
                         match this.apply_writing_document(document) {
                             Ok(()) => {
                                 this.writing_ui.new_title.clear();

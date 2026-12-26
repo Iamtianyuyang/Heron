@@ -1478,7 +1478,11 @@ impl HeronApp {
             .flex_col()
             .gap_3();
 
-        if let Some(error) = &ui.error {
+        if let Some(error) = ui
+            .error
+            .as_ref()
+            .filter(|error| **error != self.status.message)
+        {
             body = body.child(
                 div()
                     .debug_selector(|| "snapshot-error".to_string())

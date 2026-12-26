@@ -35,7 +35,8 @@ Give each action one visible entry per state. Prefer a direct target for frequen
 * Use arrow keys to select a file command, Enter to run it and Escape to return focus. The pointer and keyboard use the same command list. The document overflow menu has no page tabs or project commands.
 * Select a wire to expose its original passage and source range. After a page change, 返回原文 returns to the linked page. 退出并排 switches to a single paper. The two commands have separate effects. A compact 批注 target reveals the full reason on hover. A source mismatch takes priority over navigation to an unverified range.
 * Undo follows the active editor. The pair menu distinguishes source text from annotations. A saved draft retains selection, scrolling and undo history when revisited in the same session. Changing the draft or project invalidates the corresponding history. Unsaved writing blocks navigation until saved. Source buffers retain their own save and close guards.
-* Do not interrupt an input method composition or an active drag. Close overlays before applying their commands. Recovery and pending writes must keep their protections across page changes.
+* Opening, creating and reloading a draft check the editor revision when the read finishes. If the user typed or started composing, keep the active buffer and its history. A newly created file remains in the list. Saving records the submitted text as the baseline, so later edits remain unsaved. Keep the user on the page until the pending save completes.
+* Do not interrupt an input method composition or an active drag. Close overlays before applying their commands. Recovery and pending writes must keep their protections across page changes. Show a snapshot failure once and preserve the recovery action if another message takes its place.
 
 ## Extending the shell
 
