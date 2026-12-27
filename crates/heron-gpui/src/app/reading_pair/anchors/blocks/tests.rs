@@ -4,6 +4,32 @@ use crate::app::tests::{click, pump_visual_until, setup_pdf_project};
 use gpui::{Modifiers, TestAppContext, VisualTestContext};
 use std::fs;
 
+impl HeronApp {
+    pub(in crate::app) fn drawn_readonly_end(&self) -> Option<Point<Pixels>> {
+        self.reading_pair
+            .as_ref()?
+            .anchors
+            .blocks
+            .painted_readonly_end
+            .get()
+    }
+
+    pub(in crate::app) fn drawn_wire(&self, id: &str) -> Vec<Point<Pixels>> {
+        let routes = self
+            .reading_pair
+            .as_ref()
+            .unwrap()
+            .anchors
+            .blocks
+            .painted_routes
+            .borrow();
+        let Some(route) = routes.get(id) else {
+            return vec![];
+        };
+        (0..=64).filter_map(|i| route.at(i as f32 / 64.)).collect()
+    }
+}
+
 mod actions;
 mod commands;
 mod connect;

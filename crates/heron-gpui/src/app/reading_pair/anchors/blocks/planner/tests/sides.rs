@@ -4,7 +4,10 @@ fn automatic(frame: Rect, obstacles: &[Rect], ink: &[Rect], end: Pos) -> Side {
     let raster = image(ink);
     let mut mask = routing::InkRows::default();
     let mut scene = Scene::new(layout(), Some(&raster), &mut mask, obstacles, Some(frame));
-    scene.automatic(frame, Side::Right.center(frame), end)
+    Side::at(
+        frame,
+        scene.automatic_port(frame, Side::Right.center(frame), end, false),
+    )
 }
 
 fn assert_departure(wire: &Route, frame: Rect, side: Side, end: Pos) {
@@ -42,6 +45,53 @@ fn every_side_leaves_on_its_normal_and_never_crosses_its_frame() {
 }
 
 #[test]
+fn use_the_real_paper_exit_when_the_frame_center_meets_a_line_of_text() {
+    // Moving a wide frame left over the body of the DDPM paper leaves a
+    // narrow clear gap below the centre. The port resolver already found it.
+    let frame = rect(168., 218., 545., 60.);
+    let raster = image(&[rect(710., 241., 46., 13.)]);
+    let mut mask = routing::InkRows::default();
+    let mut scene = Scene::new(layout(), Some(&raster), &mut mask, &[], Some(frame));
+    let resolved = at(713., 259.);
+    let target = at(972., 281.);
+    let selected = scene.automatic_port(frame, resolved, target, true);
+    assert_eq!(selected, resolved);
+    let route = scene.route(resolved, target);
+    assert!(route.is_sweep());
+    let mut prior = resolved;
+    let mut length = 0.;
+    for pos in samples(&route).map(Option::unwrap) {
+        assert!(pos.x >= prior.x);
+        length += f32::from(pos.x - prior.x).hypot(f32::from(pos.y - prior.y));
+        prior = pos;
+    }
+    assert!(length < 263., "unexpected detour of {length}px");
+}
+
+#[test]
+fn dense_equations_use_a_nearby_clear_band_instead_of_the_far_edge() {
+    let frame = rect(168., 218., 545., 60.);
+    let ink = [rect(710., 216., 77., 42.), rect(710., 264., 60., 20.)];
+    let raster = image(&ink);
+    let mut mask = routing::InkRows::default();
+    let mut scene = Scene::new(layout(), Some(&raster), &mut mask, &[], Some(frame));
+    let preferred = Side::Right.center(frame);
+    let target = at(972., 318.);
+    let exit = scene.automatic_port(frame, preferred, target, true);
+    assert_eq!(exit.x, frame.right());
+    assert!((px(259.)..=px(263.)).contains(&exit.y), "{exit:?}");
+    let route = scene.route(exit, target);
+    assert!(route.is_sweep());
+    for pos in samples(&route).map(Option::unwrap) {
+        assert!(pos.x >= frame.right());
+        assert!(!ink.iter().any(|area| area.contains(&pos)));
+    }
+    // Constrained ports must never drift to a new coordinate on the same side.
+    let locked = scene.automatic_port(frame, preferred, target, false);
+    assert_eq!(locked, Side::at(frame, locked).center(frame));
+}
+
+#[test]
 fn first_algorithm_uses_the_top_without_a_link_and_the_second_stays_direct() {
     let neighbor = rect(480., 185., 307., 150.);
     let ink = [rect(180., 342., 609., 48.)];
@@ -52,6 +102,16 @@ fn first_algorithm_uses_the_top_without_a_link_and_the_second_stays_direct() {
     let raster = image(&ink);
     let mut mask = routing::InkRows::default();
     let mut scene = Scene::new(layout(), Some(&raster), &mut mask, &frames, Some(source()));
+    let exit = scene.automatic_port(source(), Side::Right.center(source()), end, true);
+    assert_eq!(exit.y, source().top());
+    assert!(exit.x > source().right() - px(24.) && exit.x <= source().right() - px(12.));
+    let shorter = scene.route(exit, end);
+    assert_eq!(shorter.at(0.), Some(exit));
+    assert_eq!(shorter.at(1.), Some(end));
+    for p in samples(&shorter).map(Option::unwrap) {
+        assert!(!neighbor.dilate(px(1.)).contains(&p));
+        assert!(!source().inset(px(0.1)).contains(&p));
+    }
     let wire = scene.route(Side::Top.center(source()), end);
     assert_departure(&wire, source(), Side::Top, end);
     for position in samples(&wire).flatten() {
@@ -108,15 +168,15 @@ fn moving_an_unrelated_card_keeps_the_side_but_entering_a_lane_replans_it() {
     let mut mask = routing::InkRows::default();
     let mut scene = Scene::new(layout(), Some(&raster), &mut mask, &[], Some(source()));
     scene.obstacles.push(card);
-    let side = scene.automatic(source(), right, to);
-    assert_eq!(side, Side::Right);
+    let center = scene.automatic_port(source(), right, to, false);
+    assert_eq!(center, right);
     cache.prepare(layout(), Some(raster.id), vec![source()], vec![card]);
     cache.sides.insert(
         PortKey::auto(ports::FrameKey::Region("paper".to_owned())),
         placement::Choice {
             endpoints: (right, to, source()),
             watch: scene.watch,
-            side,
+            center,
         },
     );
     let moved = rect(608., 136., 100., 32.);

@@ -139,12 +139,10 @@ impl HeronApp {
     }
 
     fn finish_pair_resume(&mut self, link: Option<&Link>, cx: &mut Context<Self>) {
-        if let Some(pair) = &mut self.reading_pair {
-            pair.sidebar_open = false;
-        }
+        self.restore_pair_sidebar();
         if !self.editor.as_ref().is_some_and(EditorDocument::dirty) && self.editor_error.is_none() {
             if let Some(link) = link {
-                self.focus_pdf_target(&link.id, legacy_source_line(link), cx);
+                self.resume_pdf_target(&link.id, legacy_source_line(link), cx);
             }
         }
     }

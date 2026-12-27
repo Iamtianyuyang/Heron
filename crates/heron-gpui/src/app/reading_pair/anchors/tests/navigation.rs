@@ -63,7 +63,8 @@ fn index_return_realigns_after_reopening_away_from_the_link(cx: &mut TestAppCont
         cx.add_window_view(move |_, cx| HeronApp::new(Some(fixture.project), fixture.data, cx));
     view.simulate_resize(size(px(1920.), px(1080.)));
     pump_visual_until(view, &app, |app| page_loaded(app, 20));
-    click(view, "desk-toggle-sidebar");
+    // The explicit docked choice survives even on a page without a link.
+    assert!(view.debug_bounds("desk-navigation-heading").is_some());
     click(view, "btn-sidebar-paper");
     click(view, "paper-grid-toggle");
     click(view, "paper-page-4");

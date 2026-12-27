@@ -28,6 +28,8 @@ fn pair(view: &mut VisualTestContext, app: &Entity<HeronApp>) -> (String, String
     assert!(view.debug_bounds("desk-rewire").is_none());
     assert!(view.debug_bounds("desk-disconnect").is_none());
     app.read_with(&*view, |app, _| {
+        // The fixture already has a legacy text link on this paper.
+        assert_eq!(app.paper_link_count(), 2);
         let id = app.selected_link.clone().unwrap();
         assert_eq!(app.parameter_mark(&id).unwrap().number, 1);
         (id, app.selected_region.clone().unwrap())
@@ -55,12 +57,12 @@ fn numbered_pair_detaches_without_rewiring(cx: &mut TestAppContext) {
     let before = app.read_with(&*view, |app, _| {
         app.session.as_ref().unwrap().registry().clone()
     });
-    for (width, height) in [(1920., 1080.), (960., 640.)] {
+    for (width, height, action_width) in [(1920., 1080., 64.), (960., 640., 32.)] {
         view.simulate_resize(size(px(width), px(height)));
         view.run_until_parked();
         let bar = view.debug_bounds("desk-top-bar").unwrap();
         let actions = view.debug_bounds("desk-actions").unwrap();
-        assert_eq!(actions.size, size(px(32.), px(28.)));
+        assert_eq!(actions.size, size(px(action_width), px(28.)));
         assert!(
             bar.contains(&actions.center()),
             "{width} × {height}: actions={actions:?}, bar={bar:?}"
@@ -82,6 +84,7 @@ fn numbered_pair_detaches_without_rewiring(cx: &mut TestAppContext) {
         assert_eq!(revision(app), before.state.registry_revision + 1);
         assert_eq!(app.selected_region.as_ref(), Some(&region));
         assert!(app.selected_link.is_none());
+        assert_eq!(app.paper_link_count(), 1);
         let file = &app.session.as_ref().unwrap().registry().file;
         assert_eq!(file.regions, before.file.regions);
         assert_eq!(file.code_blocks.len(), 1);
@@ -96,6 +99,7 @@ fn numbered_pair_detaches_without_rewiring(cx: &mut TestAppContext) {
     click(view, "btn-undo");
     app.read_with(&*view, |app, _| {
         assert_eq!(app.selected_link.as_ref(), Some(&id));
+        assert_eq!(app.paper_link_count(), 2);
         assert_eq!(app.session.as_ref().unwrap().registry().file, before.file);
     });
     assert!(unpair_available(view));

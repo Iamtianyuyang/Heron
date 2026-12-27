@@ -138,19 +138,17 @@ impl Overlay {
                 .as_ref()
                 .is_some_and(|(frame, edge)| frame == &handle.frame && *edge == handle.edge);
             let hot = active_here || hovered;
-            let background = if hot { rgb(ACCENT_SOFT) } else { rgb(PANEL) };
-            let border = if hot { rgb(ACCENT) } else { rgb(handle.color) };
-            window.paint_quad(
-                fill(handle.bar, background)
-                    .border_color(border)
-                    .border_widths(px(1.))
-                    .corner_radii(px(2.)),
-            );
+            // Keep the full resize band available to the pointer. A single
+            // short grip leaves the neighboring lines clear at reading size.
+            let width = px(24.).min(handle.bar.size.width);
+            let height = px(if hot { 4. } else { 2. }).min(handle.bar.size.height);
             let grip = Bounds::new(
-                handle.bar.center() - point(px(if hot { 6. } else { 4. }), px(0.5)),
-                size(px(if hot { 12. } else { 8. }), px(1.)),
+                handle.bar.center() - point(width * 0.5, height * 0.5),
+                size(width, height),
             );
-            window.paint_quad(fill(grip, border));
+            window.paint_quad(
+                fill(grip, rgb(if hot { ACCENT } else { handle.color })).corner_radii(px(2.)),
+            );
         }
     }
 }

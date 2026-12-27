@@ -15,6 +15,36 @@ pub(super) enum Alignment {
 }
 
 impl HeronApp {
+    /// A reference near EOF needs room below the last line, or GPUI clamps
+    /// the destination to the bottom edge. Reserve only what this selection
+    /// can use. This changes scroll geometry without adding rows to the file.
+    pub(in crate::app) fn source_content_height(&self, rows: usize) -> Pixels {
+        let text =
+            px(EDITOR_TOP_PADDING + rows as f32 * EDITOR_LINE_HEIGHT + EDITOR_BOTTOM_PADDING);
+        let (Some(pair), Some(excerpt)) = (&self.reading_pair, &self.excerpt) else {
+            return text;
+        };
+        if self.center_view != CenterView::Document
+            || self.selected_link.is_none()
+            || excerpt.error.is_some()
+            || pair.path != excerpt.path
+            || excerpt.start == 0
+            || self
+                .editor
+                .as_ref()
+                .is_none_or(|editor| excerpt.start as usize > editor.len_lines())
+        {
+            return text;
+        }
+        let first = self.editor_wrap.row_for(Position {
+            line: excerpt.start as usize - 1,
+            column: 0,
+        });
+        let height = self.editor_scroll.bounds().size.height;
+        let start = px(EDITOR_TOP_PADDING + first as f32 * EDITOR_LINE_HEIGHT);
+        text.max(start + height * 0.8)
+    }
+
     pub(in crate::app) fn request_source_alignment(&self) {
         if let Some(pair) = &self.reading_pair {
             pair.anchors.alignment.set(Alignment::Requested);
@@ -57,7 +87,16 @@ impl HeronApp {
                 offset,
                 pending_page,
             } => {
-                if *offset != self.editor_scroll.offset().y
+                let resized = self
+                    .editor_last_bounds
+                    .is_some_and(|old| old.size != viewport.size);
+                // On the first frame of a taller viewport GPUI can clamp a
+                // near-EOF offset against the previous content height. Only
+                // accept that exact clamp, never an arbitrary manual scroll.
+                let current = self.editor_scroll.offset().y;
+                let clamped =
+                    resized && *offset < current && current == -self.editor_scroll.max_offset().y;
+                if (*offset != current && !clamped)
                     || !visible
                     || self.selected_link.as_ref().is_some_and(|id| id != link)
                     || self.editor.as_ref().is_none_or(|editor| {
@@ -72,9 +111,6 @@ impl HeronApp {
                         .is_some_and(|(_, current)| current == page)
                         && pair.anchors.layout.get().is_some()
                 });
-                let resized = self
-                    .editor_last_bounds
-                    .is_some_and(|old| old.size != viewport.size);
                 if !page_ready && !resized {
                     alignment.set(state);
                     return false;
@@ -112,20 +148,17 @@ impl HeronApp {
         let height = viewport.size.height;
         let block_height = px((after - first) as f32 * EDITOR_LINE_HEIGHT);
 
-        let area = self
-            .page_links()
-            .find(|(_, link, _)| &link.id == selected)
-            .map(|(area, _, _)| area);
+        let passage = self.page_links().find(|(_, link, _)| &link.id == selected);
         let layout = pair.anchors.layout.get();
-        let pending_page = area
+        let pending_page = passage
             .filter(|_| layout.is_none())
-            .map(|area| area.page as usize - 1);
-        let paper_y = layout.zip(area).and_then(|(layout, area)| {
+            .map(|(area, _, _)| area.page as usize - 1);
+        let paper_y = layout.zip(passage).and_then(|(layout, (area, link, _))| {
             let bounds = layout.area(area).intersect(&layout.visible);
-            (!bounds.is_empty()).then(|| bounds.center().y - viewport.top())
+            (!bounds.is_empty()).then(|| self.paper_port(layout, bounds, link) - viewport.top())
         });
-        // The automatic source port sits on the first rendered line. Keep nearby
-        // context for short snippets, but let longer excerpts use the whole pane.
+        // Prefer an aligned first row with some surrounding context. When the
+        // viewport limits this, the wire can still land further into the block.
         let row = px(EDITOR_LINE_HEIGHT);
         let margin = if block_height <= row * 3. {
             height * 0.2
@@ -142,8 +175,23 @@ impl HeronApp {
             .unwrap_or((height - visible_height + row) * 0.5)
             .clamp(top, bottom);
         let rows = self.editor_wrap.row_count(editor.len_lines());
-        let document_height =
-            px(EDITOR_TOP_PADDING + rows as f32 * EDITOR_LINE_HEIGHT + EDITOR_BOTTOM_PADDING);
+        let document_height = self.source_content_height(rows);
+        // A sliver of the next row at the bottom can introduce an entire
+        // second wire. Snap only within the alignment tolerance on navigation.
+        let sliver = (height - target + row * 0.5) % row;
+        let last_row = first + ((height - target + row * 0.5) / row).floor() as usize;
+        let clipped_entry = sliver > px(0.)
+            && sliver < px(4.)
+            && last_row < rows
+            && self.page_links().any(|(_, link, _)| {
+                link.code.path == pair.path
+                    && link.code.start as usize == self.editor_wrap.row(last_row).start.line + 1
+            });
+        let target = if clipped_entry {
+            target + sliver
+        } else {
+            target
+        };
         let offset = (target - first_center).clamp((height - document_height).min(px(0.)), px(0.));
         self.editor_scroll.set_offset(point(px(0.), offset));
         alignment.set(Alignment::Positioned {

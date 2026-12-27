@@ -55,7 +55,7 @@ impl ReadingPair {
         self.split.inspector == Inspector::Docked
     }
 
-    pub(super) fn sidebar_visible(&self) -> bool {
+    pub(in crate::app) fn sidebar_visible(&self) -> bool {
         if self.split.compact {
             self.split.drawer
         } else {

@@ -130,10 +130,12 @@ impl HeronApp {
                 continue;
             }
             let (first, last) = self.snapshot_ui.checkpoint_lines(child);
+            // Reserve the same separation as the interactive dots. Otherwise
+            // the final spread would move the parent again after navigation.
             if first > end {
-                high = high.min(frame.center().y - px(7.));
+                high = high.min(frame.center().y - px(26.));
             } else if last < start {
-                low = low.max(frame.center().y + px(7.));
+                low = low.max(frame.center().y + px(26.));
             }
         }
         Some((low, high))
@@ -180,7 +182,6 @@ impl HeronApp {
         }
     }
 
-    #[cfg(test)]
     pub(super) fn paper_port(
         &self,
         layout: PageLayout,
@@ -199,7 +200,11 @@ fn resolve_port(
     mut blank: impl FnMut(Bounds<Pixels>) -> bool,
 ) -> Pixels {
     let middle = frame.center().y;
-    let radius = ((frame.size.height / px(2.) - 6.).max(0.) as usize).min(30);
+    let radius = ((frame.size.height / px(2.) - 6.).max(0.) as usize).min(if limits.is_some() {
+        64
+    } else {
+        30
+    });
     let mut fallback = None;
     for step in 0..=radius {
         for offset in [-(step as f32), step as f32] {

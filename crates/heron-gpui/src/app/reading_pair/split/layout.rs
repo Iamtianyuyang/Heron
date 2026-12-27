@@ -136,6 +136,14 @@ impl Geometry {
 }
 
 impl ReadingPair {
+    pub(in crate::app) fn navigation_width(&self) -> Pixels {
+        self.split.geometry.left
+    }
+
+    pub(in crate::app::reading_pair) fn source_start(&self) -> Pixels {
+        self.navigation_width() + self.split.paper_width + px(1.)
+    }
+
     pub(in crate::app) fn sidebar_room(&self) -> Option<Pixels> {
         let geometry = self.split.geometry;
         (!self.split.compact).then_some(geometry.left + geometry.width - px(SPLIT_MIN))

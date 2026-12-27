@@ -24,7 +24,12 @@ impl HeronApp {
             filename(paper).to_owned()
         };
         let tip = format!("{paper} · {source} · 快速打开");
-        let dirty = self.editor.as_ref().is_some_and(EditorDocument::dirty);
+        // The live editor belongs to the source pane. Only a parked paper
+        // edit may mark the paper filename as unsaved.
+        let dirty = pair
+            .paper_editor
+            .as_ref()
+            .is_some_and(EditorDocument::dirty);
         self.file_button(
             title,
             Some("论文"),
@@ -76,7 +81,20 @@ impl HeronApp {
                         .flex_none()
                         .pr(px(tokens::GRID))
                         .text_color(rgb(tokens::MUTED))
-                        .child(lead),
+                        .child(if lead == "论文" {
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(tokens::GRID))
+                                .child(
+                                    crate::app::design::icons::Icon::Document
+                                        .draw(16., tokens::MUTED),
+                                )
+                                .when(width >= px(200.), |el| el.child(lead).pr(px(tokens::GRID)))
+                                .into_any_element()
+                        } else {
+                            div().child(lead).into_any_element()
+                        }),
                 )
             })
             .child(

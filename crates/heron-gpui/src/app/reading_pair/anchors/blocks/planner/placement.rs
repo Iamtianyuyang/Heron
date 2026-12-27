@@ -38,7 +38,7 @@ impl Side {
 pub(super) struct Choice {
     pub(super) endpoints: (Pos, Pos, Rect),
     pub(super) watch: Rect,
-    pub(super) side: Side,
+    pub(super) center: Pos,
 }
 
 pub(super) fn destinations(ports: &[Port], wires: &[overlay::Wire]) -> Vec<Option<Pos>> {
@@ -114,12 +114,12 @@ pub(in crate::app::reading_pair::anchors::blocks) fn place(
         }
         let target = targets[index].unwrap_or_else(|| point(gutter, port.center.y));
         let endpoints = (port.center, target, bounds);
-        let side = if let Some(saved) = cache
+        port.center = if let Some(saved) = cache
             .sides
             .get(&key)
             .filter(|saved| saved.endpoints == endpoints)
         {
-            saved.side
+            saved.center
         } else {
             let destination = excludes[index];
             let mut scene = Scene::new_excluding(
@@ -131,21 +131,23 @@ pub(in crate::app::reading_pair::anchors::blocks) fn place(
                 destination,
             );
             scene.obstacles.extend_from_slice(&cache.cards);
-            let side = scene.automatic(bounds, port.center, target);
+            // Slide only an automatic paper-to-code port. Parent/child
+            // separation, saved sides and paper references have other rules.
+            let slide = destination.is_none()
+                && targets[index].is_some()
+                && !anchors.children.contains_key(&port.endpoint.id);
+            let center = scene.automatic_port(bounds, port.center, target, slide);
             if cache.sides.len() < paths::MAX_PATHS || cache.sides.contains_key(&key) {
                 cache.sides.insert(
                     key,
                     Choice {
                         endpoints,
-                        side,
+                        center,
                         watch: scene.watch,
                     },
                 );
             }
-            side
+            center
         };
-        if side != Side::Right {
-            port.center = side.center(bounds);
-        }
     }
 }

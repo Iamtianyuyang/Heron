@@ -66,16 +66,23 @@ impl Card {
     }
 }
 
+pub(super) struct NoteAnchor {
+    pub(super) frame: Bounds<Pixels>,
+    pub(super) card: Option<Bounds<Pixels>>,
+}
+
 impl HeronApp {
-    pub(super) fn paper_note_anchor(&self) -> Option<Bounds<Pixels>> {
+    pub(super) fn paper_note_anchor(&self) -> Option<NoteAnchor> {
         let target = self.canvas.note_edit.as_ref()?.target();
         let page = self.paper_page_bounds()?;
         let margins = &self.reading_pair.as_ref()?.margins;
         let layout = self.margin_layout()?;
         let (_, number) = layout.key?;
-        if let Some(card) = layout.cards.iter().find(|card| card.editing(target)) {
-            return Some(card.bounds(margins, number, page));
-        }
+        let card = layout
+            .cards
+            .iter()
+            .find(|card| card.editing(target))
+            .map(|card| card.bounds(margins, number, page));
         let area = match target {
             CanvasNoteTarget::Sticky { .. } => return None,
             CanvasNoteTarget::LinkNote { link_id } => {
@@ -89,7 +96,10 @@ impl HeronApp {
                     .0
             }
         };
-        Some(layout::frame(page, area))
+        Some(NoteAnchor {
+            frame: layout::frame(page, area),
+            card,
+        })
     }
 
     pub(super) fn reserve_margin_cards(
@@ -236,11 +246,8 @@ impl HeronApp {
             .items_center()
             .pr(px(2. * tokens::GRID))
             .rounded(px(tokens::GRID))
-            .bg(rgb(if active {
-                tokens::ACCENT_SOFT
-            } else {
-                tokens::PANEL
-            }))
+            .bg(rgb(if active { tokens::BG } else { tokens::PANEL }))
+            .hover(|el| el.bg(rgb(tokens::SIDEBAR)))
             .border_l_2()
             .border_color(rgb(card.color))
             .text_size(px(tokens::BODY))
@@ -250,16 +257,11 @@ impl HeronApp {
         let grip = margins.render_grip(card, page, origin, cx);
         let heading = div()
             .flex_none()
-            .mr(px(tokens::GRID))
+            .mr(px(2. * tokens::GRID))
+            .font_features(self.numerals.features())
             .text_size(px(tokens::CAPTION))
             .font_weight(gpui::FontWeight::SEMIBOLD)
-            .text_color(rgb(if active {
-                tokens::ACCENT
-            } else {
-                tokens::MUTED
-            }))
-            .border_b_2()
-            .border_color(rgb(card.color))
+            .text_color(rgb(if active { card.color } else { tokens::MUTED }))
             .debug_selector(move || heading_label.clone())
             .child(heading);
         let render = move |show_grip| {

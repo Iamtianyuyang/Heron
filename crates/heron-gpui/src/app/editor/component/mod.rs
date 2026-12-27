@@ -101,7 +101,7 @@ impl HeronApp {
         if self.center_view != CenterView::Document
             || self.reading_pair.is_some()
             || !self.document.as_ref().is_some_and(|doc| doc.path == path)
-            || (!self.editor.as_ref().is_some_and(Syntax::enabled)
+            || (!self.editor.as_ref().is_some_and(Syntax::uses_component)
                 && !self.source_recovery.available(path))
         {
             return;
@@ -126,7 +126,7 @@ impl HeronApp {
             let Some(editor) = self.editor.as_mut() else {
                 return false;
             };
-            if !Syntax::enabled(editor) || !editor.enable_component_mirror() {
+            if !Syntax::uses_component(editor) || !editor.enable_component_mirror() {
                 return false;
             }
             self.component = Some(Component::new(editor.lf_text(), window, cx));

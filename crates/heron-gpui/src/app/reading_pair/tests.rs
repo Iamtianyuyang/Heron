@@ -259,19 +259,29 @@ fn opens_matching_code_and_switches_from_tree(cx: &mut TestAppContext) {
         assert!(app.editor.as_ref().unwrap().dirty());
         assert!(app.has_parked_source_draft("code/other.py"));
     });
-    let dirty = cx.debug_bounds("desk-source-path").unwrap();
+    // Unsaved source belongs to the code pane. The paper label and the
+    // overflow button must stay put when the save action appears.
     assert_eq!(cx.debug_bounds("btn-quick-open"), Some(slot));
-    assert!(dirty.left() > path.left() && dirty.size.width >= px(120.));
-    assert_eq!(dirty.right(), path.right());
-    assert_eq!(cx.debug_bounds("desk-drafts"), Some(drafts));
-    // 「保存」已收进「⋯」：源码变脏后它也不回到常驻行，也不挤动右簇。
-    assert!(cx.debug_bounds("btn-save").is_none());
+    assert_eq!(cx.debug_bounds("desk-source-path"), Some(path));
+    let code_name = cx.debug_bounds("desk-route-file").unwrap();
+    let parked = cx.debug_bounds("desk-drafts").unwrap();
+    let save = cx.debug_bounds("btn-save").unwrap();
+    let associations = cx.debug_bounds("desk-associations").unwrap();
+    assert!(code_name.size.width >= px(120.));
+    assert!(code_name.right() <= parked.left() && parked.right() <= save.left());
+    assert!(save.right() <= associations.left() && associations.right() <= more.left());
+    for item in [code_name, parked, save, associations] {
+        assert_eq!(desk.intersect(&item), item);
+    }
     assert_eq!(cx.debug_bounds("desk-more"), Some(more));
     click(cx, "btn-quick-open");
     assert!(cx.debug_bounds("search-input").is_some());
     cx.simulate_keystrokes("escape");
     cx.run_until_parked();
     click(cx, "btn-save");
+    assert!(cx.debug_bounds("btn-save").is_none());
+    assert_eq!(cx.debug_bounds("desk-drafts"), Some(drafts));
+    assert_eq!(cx.debug_bounds("desk-source-path"), Some(path));
     assert_eq!(
         fs::read_to_string(fixture.project.join(LONG)).unwrap(),
         "# 草稿# sample\n"

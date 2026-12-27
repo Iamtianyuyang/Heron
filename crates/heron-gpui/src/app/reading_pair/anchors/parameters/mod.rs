@@ -11,7 +11,7 @@ pub(super) mod layout;
 mod tests;
 
 pub(super) use badges::{Badges, LayoutCache};
-pub(super) use interaction::Reveal;
+pub(super) use interaction::{Reveal, RevealedFrame};
 
 fn creation_order(id: &str) -> Option<u128> {
     u128::from_str_radix(id.strip_prefix("lnk_gpui_")?, 16).ok()

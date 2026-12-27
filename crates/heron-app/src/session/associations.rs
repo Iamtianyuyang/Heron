@@ -68,14 +68,32 @@ struct Entry {
     end: u32,
 }
 
-fn entries(file: &LinksFile, version: Version, label: fn(Role) -> &'static str) -> Vec<Entry> {
+type PassageText = dyn Fn(&Region) -> Option<String> + Send + Sync;
+
+fn entries(
+    file: &LinksFile,
+    version: Version,
+    label: fn(Role) -> &'static str,
+    passage: &PassageText,
+) -> Vec<Entry> {
     let regions: HashMap<_, _> = file
         .regions
         .iter()
         .enumerate()
         .filter(|(_, region)| !region.muted)
         .map(|(index, region)| {
-            let text = format!("{} {} {}", region.theory.path, region.label, region.summary);
+            let mut text = format!(
+                "{} {} {} {} {}",
+                region.theory.path,
+                region.label,
+                region.summary,
+                region.theory.start.text,
+                region.theory.end.text
+            );
+            if let Some(excerpt) = passage(region) {
+                text.push(' ');
+                text.extend(excerpt.chars().take(512));
+            }
             (
                 region.id.as_str(),
                 (index, Arc::<str>::from(text.to_lowercase())),
@@ -129,11 +147,23 @@ pub struct Index {
     version: Version,
     role_label: fn(Role) -> &'static str,
     rows: OnceLock<Result<Vec<Entry>, String>>,
+    passage: Box<PassageText>,
 }
 
 impl Index {
     pub fn new(session: &ProjectSession, role_label: fn(Role) -> &'static str) -> Self {
+        Self::with_passages(session, role_label, |_| None)
+    }
+
+    /// Optionally search text already available for PDF frames. Resolve each
+    /// region once on the index worker, irrespective of its number of links.
+    pub fn with_passages(
+        session: &ProjectSession,
+        role_label: fn(Role) -> &'static str,
+        passage: impl Fn(&Region) -> Option<String> + Send + Sync + 'static,
+    ) -> Self {
         Self {
+            passage: Box::new(passage),
             database: session.database.clone(),
             project: session.project_key().to_owned(),
             version: Version::current(session),
@@ -154,11 +184,26 @@ impl Index {
         {
             return Err(AppError::Validation("关联已变化，请刷新项目后重试".into()));
         }
-        Ok(entries(&registry.file, self.version, self.role_label))
+        Ok(entries(
+            &registry.file,
+            self.version,
+            self.role_label,
+            &*self.passage,
+        ))
     }
 
     /// Run on a background executor. An empty query lists every eligible link.
     pub fn search(&self, query: &str) -> Result<Vec<Hit>, String> {
+        self.search_at(query, None)
+    }
+
+    /// A research copy can locate one saved link on different rows. Apply the
+    /// verified location to this query only, without modifying the shared index.
+    pub fn search_at(
+        &self,
+        query: &str,
+        located: Option<(&str, (u32, u32))>,
+    ) -> Result<Vec<Hit>, String> {
         if query.chars().take(201).count() > 200 {
             return Err("搜索词过长".into());
         }
@@ -178,8 +223,12 @@ impl Index {
         Ok(rows
             .iter()
             .filter(|row| {
+                let (start, end) = match located {
+                    Some((id, lines)) if row.hit.id.as_ref() == id => lines,
+                    _ => (row.start, row.end),
+                };
                 terms.iter().all(|&(term, number)| {
-                    let in_range = number.is_some_and(|line| (row.start..=row.end).contains(&line));
+                    let in_range = number.is_some_and(|line| (start..=end).contains(&line));
                     if term.starts_with('l') && number.is_some() {
                         return in_range;
                     }

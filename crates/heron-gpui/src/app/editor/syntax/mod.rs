@@ -27,11 +27,23 @@ struct Styles {
 }
 
 impl Syntax {
+    pub(in crate::app) fn language(editor: &EditorDocument) -> Option<&'static str> {
+        let extension = editor.path()?.extension()?.to_str()?;
+        match extension.to_ascii_lowercase().as_str() {
+            "py" | "pyi" => Some("python"),
+            "c" if extension != "C" => Some("c"),
+            "h" | "hh" | "hpp" | "hxx" | "c" | "cc" | "cpp" | "cxx" | "cu" | "cuh" => Some("cpp"),
+            _ => None,
+        }
+    }
+
     pub(in crate::app) fn enabled(editor: &EditorDocument) -> bool {
-        editor
-            .path()
-            .and_then(Path::extension)
-            .is_some_and(|ext| ext.eq_ignore_ascii_case("py") || ext.eq_ignore_ascii_case("pyi"))
+        Self::language(editor).is_some()
+    }
+
+    // Keep standalone file-open and IME behaviour independent of the syntax palette.
+    pub(in crate::app) fn uses_component(editor: &EditorDocument) -> bool {
+        Self::language(editor) == Some("python")
     }
 
     pub(super) fn ready_range(&self, editor: &EditorDocument) -> Option<Range<usize>> {
@@ -50,7 +62,10 @@ impl Syntax {
         visible: Range<usize>,
         cx: &mut Context<HeronApp>,
     ) {
-        if self.pending.is_some() || visible.is_empty() || !Self::enabled(editor) {
+        let Some(language) = Self::language(editor) else {
+            return;
+        };
+        if self.pending.is_some() || visible.is_empty() {
             return;
         }
         let revision = editor.revision();
@@ -69,7 +84,7 @@ impl Syntax {
         let ticket = Arc::new(());
         self.pending = Some(ticket.clone());
         let task = cx.background_executor().spawn(async move {
-            let parser = Parser::update(parser, snapshot, revision, replaced);
+            let parser = Parser::update(parser, snapshot, revision, replaced, language);
             let styles = parser.styles(visible);
             (parser, styles)
         });

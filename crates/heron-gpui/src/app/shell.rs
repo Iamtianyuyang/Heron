@@ -1,9 +1,11 @@
 //! Window-level actions shared by the reading desk and the project views.
 use super::*;
-use design::controls;
+use design::{controls, icons::Icon};
 
 mod workspace;
-pub(super) use workspace::{rail, toolbar, Workspace};
+pub(super) use workspace::{
+    rail, rail_heading, rail_item, rail_stop, start_view, toolbar, RailCursor, Workspace,
+};
 
 fn brand_mark() -> Arc<gpui::Image> {
     static MARK: std::sync::OnceLock<Arc<gpui::Image>> = std::sync::OnceLock::new();
@@ -15,8 +17,6 @@ fn brand_mark() -> Arc<gpui::Image> {
     })
     .clone()
 }
-const SEARCH: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="none" stroke="black" stroke-width="1.7" stroke-linecap="round"><circle cx="8.3" cy="8.3" r="5.7"/><path d="m12.6 12.6 4.6 4.6"/></svg>"#;
-const CHEVRON: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="black" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="m4 6 4 4 4-4"/></svg>"#;
 
 pub(super) struct ShellMenu {
     previous: FocusHandle,
@@ -121,9 +121,10 @@ impl HeronApp {
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(tokens::GRID))
+                    .gap(px(6.))
+                    .pr(px(if compact { 4. } else { 12. }))
                     .flex_none()
-                    .child(gpui::img(brand_mark()).size(px(28.)).flex_none())
+                    .child(gpui::img(brand_mark()).size(px(30.)).flex_none())
                     .child(
                         div()
                             .font_weight(gpui::FontWeight::BOLD)
@@ -134,6 +135,7 @@ impl HeronApp {
             .child(chrome::primary_nav(
                 self.center_view,
                 self.session.is_some(),
+                compact,
                 cx,
             ))
             .when_some(
@@ -142,12 +144,29 @@ impl HeronApp {
                     bar.child(
                         div()
                             .id("project-name")
+                            .flex()
+                            .items_center()
+                            .gap(px(8.))
                             .min_w(px(0.))
                             .max_w(px(if compact { 112. } else { 240. }))
-                            .truncate()
-                            .text_size(px(tokens::CAPTION))
+                            .text_size(px(tokens::BODY))
                             .text_color(rgb(tokens::MUTED))
-                            .child(name.strip_prefix("Heron · ").unwrap_or(&name).to_owned())
+                            .when(!compact, |el| {
+                                el.child(
+                                    div()
+                                        .flex_none()
+                                        .w(px(1.))
+                                        .h(px(16.))
+                                        .mr(px(8.))
+                                        .bg(rgb(tokens::LINE)),
+                                )
+                                .child(Icon::Project.draw(17., tokens::MUTED))
+                            })
+                            .child(
+                                div().min_w(px(0.)).truncate().child(
+                                    name.strip_prefix("Heron · ").unwrap_or(&name).to_owned(),
+                                ),
+                            )
                             .tooltip(move |_, cx| {
                                 cx.new(|_| sidebar::NavigationTip(name.clone())).into()
                             }),
@@ -160,7 +179,7 @@ impl HeronApp {
                 div().flex_1().min_w(px(0.)).h_full().into_any_element()
             })
             .when(self.session.is_some(), |row| {
-                row.child(self.project_actions(cx))
+                row.child(self.project_actions(compact, cx))
             })
             .when(
                 self.session.is_none() && self.center_view == CenterView::Settings,
@@ -196,22 +215,30 @@ impl HeronApp {
             .into_any_element()
     }
 
-    pub(super) fn project_actions(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn project_actions(&self, compact: bool, cx: &mut Context<Self>) -> AnyElement {
         let mcp = self.mcp_ui.open;
         let open = self.shell_menu_open();
         let search = action_frame("搜索项目内容", "btn-search")
-            .child(
-                gpui::svg()
-                    .data(SEARCH)
-                    .size(px(16.))
-                    .text_color(rgb(tokens::MUTED)),
-            )
-            .child("搜索");
+            .gap(px(6.))
+            .child(Icon::Search.draw(16., tokens::MUTED))
+            .child("搜索")
+            .when(!compact, |el| {
+                el.min_w(px(140.)).bg(rgb(tokens::SIDEBAR)).child(
+                    div()
+                        .ml_auto()
+                        .text_size(px(tokens::CAPTION))
+                        .text_color(rgb(tokens::MUTED))
+                        .child("Ctrl K"),
+                )
+            });
         let dock = action_frame(if mcp { "收起 MCP" } else { "打开 MCP" }, "btn-mcp")
             .aria_expanded(mcp)
             .when(mcp, |b| {
                 b.bg(rgb(tokens::ACCENT_SOFT))
                     .text_color(rgb(tokens::ACCENT))
+            })
+            .when(!compact, |el| {
+                el.child(Icon::Network.draw(16., if mcp { tokens::ACCENT } else { tokens::MUTED }))
             })
             .child("MCP");
         let files = action_frame("文件/项目", "btn-shell-more")
@@ -223,7 +250,7 @@ impl HeronApp {
             }))
             .when(open, |b| b.text_color(rgb(tokens::ACCENT)))
             .child("文件/项目")
-            .child(gpui::svg().data(CHEVRON).size(px(12.)));
+            .child(Icon::Chevron.draw(14., tokens::MUTED));
         div()
             .debug_selector(|| "shell-actions".into())
             .flex()
@@ -460,18 +487,19 @@ impl HeronApp {
             cx.listener(|app, _, _, cx| app.open_project_action(cx)),
         )
         .on_accent();
-        div().debug_selector(|| "welcome".into()).flex_1().min_h(px(0.)).flex().items_center()
-            .justify_center().bg(rgb(tokens::PANEL)).child(
-                div().w(px(440.)).flex().flex_col().items_start().gap(px(tokens::SECTION_GAP))
-                    .child(gpui::img(brand_mark()).size(px(tokens::BAR)))
-                    .child(div().font_weight(gpui::FontWeight::SEMIBOLD).text_size(px(tokens::TITLE)).child("对照论文和代码"))
-                    .child(div().text_size(px(tokens::BODY)).text_color(rgb(tokens::MUTED)).line_height(px(22.))
-                        .child("打开项目文件夹，选中论文段落和对应的代码，再把两处连起来。下次打开项目时，可以沿着连线回到原文。"))
-                    .when_some(self.open_error.clone().filter(|error| *error != self.status.message), |column, error| column.child(
-                        div().id("welcome-error").debug_selector(|| "welcome-error".into()).w_full().max_h(px(120.)).overflow_y_scroll()
-                            .text_color(rgb(tokens::DANGER)).text_size(px(tokens::BODY)).child(error)))
-                    .child(div().mt(px(tokens::GRID)).child(start)),
-            ).into_any_element()
+        start_view(
+            "welcome",
+            gpui::img(brand_mark()).size(px(48.)),
+            "对照论文和代码",
+            "打开项目文件夹，框选论文段落和对应的代码，拖动圆点连接两处。下次打开时，可以直接回到对应位置。",
+        )
+        .when_some(self.open_error.clone().filter(|error| *error != self.status.message), |column, error| {
+            column.child(div().id("welcome-error").debug_selector(|| "welcome-error".into())
+                .max_w(px(440.)).max_h(px(120.)).overflow_y_scroll()
+                .text_color(rgb(tokens::DANGER)).text_size(px(tokens::BODY)).child(error))
+        })
+        .child(div().mt(px(tokens::GRID)).child(start))
+        .into_any_element()
     }
 
     pub(super) fn status_bar_message(&self) -> Option<&str> {
@@ -483,6 +511,14 @@ impl HeronApp {
         {
             return status;
         }
+        // A visible editor already explains its own conflict and offers
+        // recovery. If the source is collapsed the status must remain visible.
+        if self.hidden_pair_pane() != Some(heron_app::CollapsedPane::Source)
+            && self.external_change_path().is_some()
+            && status == self.editor_error.as_deref()
+        {
+            return None;
+        }
         let recovery = match &self.document {
             Some(doc)
                 if doc.is_pdf
@@ -491,7 +527,6 @@ impl HeronApp {
             {
                 doc.error.as_deref()
             }
-            _ if self.external_change_path().is_some() => self.editor_error.as_deref(),
             _ => None,
         };
         status.filter(|message| Some(*message) != recovery)

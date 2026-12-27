@@ -33,6 +33,8 @@ fn edits_link_notes_without_leaving_the_paper_or_losing_drafts(cx: &mut TestAppC
     assert_eq!(view.debug_bounds("pdf-scroll"), Some(viewport));
     let card = view.debug_bounds("desk-note-editor").unwrap();
     assert!(card.is_contained_within(&viewport));
+    let frame = app.read_with(&*view, |app, _| app.paper_note_anchor().unwrap().frame);
+    assert!(!card.intersects(&frame), "{card:?} covers {frame:?}");
     for selector in ["desk-note-save", "desk-note-cancel"] {
         let action = view.debug_bounds(selector).unwrap();
         assert!(action.is_contained_within(&card));
@@ -79,7 +81,13 @@ fn edits_link_notes_without_leaving_the_paper_or_losing_drafts(cx: &mut TestAppC
     let preview = view.debug_bounds(label).unwrap();
     click(view, label);
     let expanded = view.debug_bounds("desk-note-editor").unwrap();
-    assert!(expanded.intersects(&preview));
+    let anchor = app.read_with(&*view, |app, _| app.paper_note_anchor().unwrap());
+    assert!(
+        expanded.intersects(&preview),
+        "{expanded:?} vs {preview:?}, frame={:?} card={:?}",
+        anchor.frame,
+        anchor.card
+    );
     assert!(view.debug_bounds(label).is_none());
     assert!(view
         .debug_bounds("desk-note-save")

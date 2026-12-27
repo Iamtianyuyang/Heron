@@ -38,39 +38,47 @@ impl HeronApp {
         let hit = hit.clone();
         let current = self.search_selected == row;
         let code = &link.code;
-        let label = if region.label.trim().is_empty() {
-            &region.id
-        } else {
-            &region.label
-        };
-        let symbol = code
-            .symbol
-            .as_deref()
+        let page = region
+            .theory
+            .area
+            .as_ref()
+            .map(|a| format!("第 {} 页", a.page));
+        let label = self
+            .passage_caption(region)
+            .or_else(|| page.clone())
+            .unwrap_or_else(|| {
+                region
+                    .theory
+                    .path
+                    .rsplit('/')
+                    .next()
+                    .unwrap_or("原文")
+                    .to_owned()
+            });
+        let symbol = self
+            .selected_source_symbol(&link.id)
+            .or(code.symbol.as_deref())
             .filter(|name| !name.trim().is_empty())
-            .or_else(|| code.snippet.lines().next())
-            .unwrap_or_default();
-        let mut title = format!(
-            "{} · {} · {}",
-            truncate_text(label, 96),
-            role_label(link.role),
-            truncate_text(symbol, 96)
-        );
-        if !link.note.trim().is_empty() {
-            title.push_str(" · ");
-            title.push_str(&truncate_text(&link.note, 96));
-        }
-        let title = title.replace(['\r', '\n', '\t'], " ");
-        let lines = if code.start == code.end {
-            format!("L{}", code.start)
-        } else {
-            format!("L{}–{}", code.start, code.end)
-        };
+            .or_else(|| code.snippet.lines().find(|line| !line.trim().is_empty()))
+            .unwrap_or_else(|| code.path.rsplit('/').next().unwrap_or("源码"));
+        let symbol = truncate_text(symbol.trim(), 96).replace(['\r', '\n', '\t'], " ");
+        let note = truncate_text(link.note.trim(), 128).replace(['\r', '\n', '\t'], " ");
+        let role = role_label(link.role);
+        let lines = line_range(self.displayed_source_lines(link));
         let description = format!(
-            "{title}，{lines}，{} → {}，{}",
-            region.theory.path, code.path, link.id
+            "{label} → {symbol} · {lines}\n{} {}\n{} · {role}\n{}编号 {}",
+            region.theory.path,
+            page.as_deref().unwrap_or_default(),
+            code.path,
+            if note.is_empty() {
+                String::new()
+            } else {
+                format!("{note}\n")
+            },
+            link.id
         );
         let selector = format!("association-{}", link.id);
-        let path = |kind: &'static str, text: &str| {
+        let path = |kind: &'static str, text: &str, meta: &str| {
             div()
                 .w_full()
                 .min_w(px(0.))
@@ -86,6 +94,7 @@ impl HeronApp {
                         .text_ellipsis_middle()
                         .child(text.to_owned()),
                 )
+                .child(div().flex_none().child(meta.to_owned()))
         };
         // GPUI retains a pending mouse-down by element ID across renders.
         let identity = format!(
@@ -108,34 +117,54 @@ impl HeronApp {
             }
         });
         let heading = div()
+            .w_full()
             .min_w(px(0.))
             .flex()
             .items_center()
+            .text_size(px(tokens::BODY))
+            .font_weight(gpui::FontWeight::SEMIBOLD)
             .gap(px(2. * tokens::GRID))
             .child(
                 div()
-                    .text_size(px(tokens::BODY))
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
                     .min_w(px(0.))
-                    .flex_1()
+                    .max_w(relative(0.45))
+                    .truncate()
+                    .child(label),
+            )
+            .child(crate::app::design::icons::Icon::Arrow.draw(
+                16.,
+                if current {
+                    tokens::ACCENT
+                } else {
+                    tokens::MUTED
+                },
+            ))
+            .child(
+                div()
+                    .min_w(px(0.))
+                    .max_w(relative(0.45))
+                    .font_family(code_font())
                     .truncate()
                     .text_ellipsis_middle()
-                    .child(title),
+                    .child(symbol),
             )
             .child(
                 div()
-                    .max_w(relative(0.4))
+                    .flex_1()
+                    .min_w(px(0.))
                     .truncate()
+                    .text_size(px(tokens::CAPTION))
+                    .text_color(rgb(tokens::MUTED))
+                    .font_weight(gpui::FontWeight::NORMAL)
+                    .child(note),
+            )
+            .child(
+                div()
+                    .flex_none()
+                    .text_size(px(tokens::CAPTION))
+                    .font_family(code_font())
                     .font_features(self.numerals.features())
                     .child(lines),
-            )
-            .child(
-                div()
-                    .text_color(rgb(tokens::MUTED))
-                    .max_w(relative(0.2))
-                    .truncate()
-                    .text_ellipsis_middle()
-                    .child(link.id.clone()),
             );
         let row = div()
             .id(ElementId::from(identity))
@@ -173,8 +202,12 @@ impl HeronApp {
                 window.prevent_default()
             })
             .child(heading)
-            .child(path("原文", &region.theory.path))
-            .child(path("源码", &code.path));
+            .child(path(
+                "原文",
+                &region.theory.path,
+                page.as_deref().unwrap_or_default(),
+            ))
+            .child(path("源码", &code.path, role));
         Some(crate::app::design::controls::press_button(row, select).into_any_element())
     }
 }

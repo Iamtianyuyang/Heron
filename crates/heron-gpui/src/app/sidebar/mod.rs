@@ -8,6 +8,7 @@ mod context_menu;
 mod gesture;
 pub(super) mod paper;
 mod relations;
+mod tabs;
 #[cfg(test)]
 mod tests;
 
@@ -45,7 +46,9 @@ pub(super) enum Edge {
 }
 
 pub(super) struct Sidebar {
+    pub(super) reading_open: Option<bool>,
     relations: relations::State,
+    pub(super) relation_focus: FocusHandle,
     pub(super) paper: paper::Index,
     pub(super) paper_focus: FocusHandle,
     width: FocusHandle,
@@ -64,9 +67,11 @@ impl Sidebar {
         self.width.is_focused(window) || self.regions.is_focused(window)
     }
 
-    pub(super) fn new(cx: &Context<HeronApp>) -> Self {
+    pub(super) fn new(reading_open: Option<bool>, cx: &Context<HeronApp>) -> Self {
         Self {
+            reading_open,
             relations: relations::State::default(),
+            relation_focus: cx.focus_handle().tab_stop(true),
             paper: paper::Index::default(),
             paper_focus: cx.focus_handle(),
             width: cx.focus_handle().tab_stop(true),

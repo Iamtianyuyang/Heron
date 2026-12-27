@@ -439,6 +439,27 @@ impl HeronApp {
     ) {
         self.code_outline.clear_input_focus();
         self.go_to_document_line(line, cx);
+        // A jump to a function should expose its implementation, even when
+        // the cursor would otherwise just fit in the bottom row.
+        if self.reading_pair.is_some()
+            && self.center_view == CenterView::Document
+            && self.editor_marked_range.is_none()
+        {
+            if let Some(cursor) = self
+                .editor_cursor_position()
+                .filter(|c| c.line + 1 == line as usize)
+            {
+                let height = self.editor_scroll.bounds().size.height;
+                let row = self.editor_wrap.row_for(cursor);
+                let y = px(tokens::CODE_TOP_PAD + row as f32 * tokens::CODE_LINE);
+                let inset = (height * 0.2).min(px(tokens::CODE_LINE * 7.));
+                let visible = y + self.editor_scroll.offset().y;
+                if height > px(0.) && (visible < inset || visible > height * 0.48) {
+                    self.editor_scroll
+                        .set_offset(point(px(0.), (inset - y).min(px(0.))));
+                }
+            }
+        }
         if self.editing && self.editor.is_some() {
             self.focus_source(window, cx);
         } else {

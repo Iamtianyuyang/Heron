@@ -75,6 +75,24 @@ impl HeronApp {
                         || (self.center_view != CenterView::Writing
                             && self.reading_pair.is_none())))
             {
+                // Keep a manually positioned source line at the same screen
+                // height as panels change the number of wrapped rows above it.
+                // Explicit link navigation and a deliberate scroll away from
+                // the cursor have their own anchors.
+                if visible
+                    && rewrapped
+                    && old_scroll.y < px(0.)
+                    && self.center_view == CenterView::Document
+                    && self.reading_pair.is_some()
+                    && self
+                        .editor_last_bounds
+                        .is_some_and(|old| old.size.width != width)
+                {
+                    let new_row = self.editor_wrap.row_for(cursor);
+                    let shift = (new_row as f32 - old_row as f32) * EDITOR_LINE_HEIGHT;
+                    self.editor_scroll
+                        .set_offset(point(px(0.), (old_scroll.y - px(shift)).min(px(0.))));
+                }
                 self.ensure_editor_line_visible(cursor.line);
             } else {
                 let new_first = self.editor_wrap.row_for(anchor);

@@ -79,6 +79,7 @@ impl HeronApp {
         let pdf = self.document.as_ref()?.pdf.as_ref()?;
         let label = format!("{} / {}", pdf.current_page + 1, pdf.document.page_count());
         let pages = tokens::surface()
+            .w(px(layout::PAGE_GROUP))
             .flex_none()
             .debug_selector(|| "desk-page-tools".into())
             .flex()

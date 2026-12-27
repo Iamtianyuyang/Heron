@@ -1,22 +1,57 @@
+//! The paper index stays in place when changing implementation. Only the lower
+//! list is replaced. Both lists are projections of the same versioned registry.
 use super::*;
 use heron_app::session::associations::{Hit, Version};
+use heron_domain::links::Region;
+
+mod keyboard;
+mod view;
 
 #[derive(Default)]
 pub(super) struct State {
     key: Option<(Version, String)>,
+    link_count: usize,
     rows: Vec<Row>,
+    passages: Vec<Passage>,
     scroll: UniformListScrollHandle,
-    selected: Option<String>,
-    regions: usize,
+    code_scroll: UniformListScrollHandle,
+    selected: (Option<String>, Option<String>),
+    active: Option<usize>,
+    cursor: Cursor,
+    height: Pixels,
+    visible: bool,
 }
 
 #[derive(Clone, Copy)]
-struct Row {
+enum Row {
+    Page(u32),
+    Passage(usize),
+}
+
+struct Passage {
     region: usize,
-    link: Option<usize>,
+    row: usize,
+    depth: usize,
+    links: Vec<usize>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Cursor {
+    Paper(usize),
+    Code(usize),
+}
+
+impl Default for Cursor {
+    fn default() -> Self {
+        Self::Paper(0)
+    }
 }
 
 impl State {
+    fn current(&self) -> Option<&Passage> {
+        self.passages.get(self.active?)
+    }
+
     fn rebuild(&mut self, session: &ProjectSession, path: &str) {
         let version = Version::current(session);
         if self
@@ -39,28 +74,115 @@ impl State {
             .regions
             .iter()
             .enumerate()
-            .filter(|(_, r)| !r.muted && r.theory.path == path && r.theory.area.is_some())
+            .filter(|(_, r)| !r.muted && r.theory.path == path)
             .collect();
+        // The toolbar also counts Markdown links. Use this same registry
+        // revision rather than scanning all regions for every link each frame.
+        let link_count = regions
+            .iter()
+            .filter_map(|(_, region)| grouped.get(region.id.as_str()))
+            .map(Vec::len)
+            .sum();
+        regions.retain(|(_, r)| r.theory.area.is_some());
         regions.sort_by_key(|(_, r)| r.theory.area.as_ref().map(|a| (a.page, a.top, a.left)));
+        let by_id: HashMap<_, _> = regions.iter().map(|(_, r)| (r.id.as_str(), *r)).collect();
+        if self
+            .key
+            .as_ref()
+            .is_none_or(|(v, p)| v.generation != version.generation || p != path)
+        {
+            *self = Self::default();
+        }
+        self.link_count = link_count;
         self.rows.clear();
-        self.regions = regions.len();
+        self.passages.clear();
+        self.selected = (None, None);
+        self.active = None;
+        self.cursor = Cursor::default();
+        let mut previous = None;
         for (region, r) in regions {
-            self.rows.push(Row { region, link: None });
-            if let Some(mut links) = grouped.remove(r.id.as_str()) {
-                links.sort_by_key(|i| {
-                    let code = &file.links[*i].code;
-                    (&code.path, code.start, code.end)
-                });
-                self.rows.extend(links.into_iter().map(|i| Row {
-                    region,
-                    link: Some(i),
-                }));
+            let Some(area) = r.theory.area.as_ref() else {
+                continue;
+            };
+            if previous != Some(area.page) {
+                self.rows.push(Row::Page(area.page));
+                previous = Some(area.page);
             }
+            // Limit untrusted ancestry to the same three indents as the chapter index.
+            let depth = std::iter::successors(Some(r), |r| {
+                let parent = by_id.get(r.parent_id.as_deref()?)?;
+                (parent.theory.area.as_ref()?.page == area.page).then_some(*parent)
+            })
+            .skip(1)
+            .take(3)
+            .count();
+            let mut links = grouped.remove(r.id.as_str()).unwrap_or_default();
+            links.sort_by_key(|i| {
+                let code = &file.links[*i].code;
+                (&code.path, code.start, code.end)
+            });
+            self.rows.push(Row::Passage(self.passages.len()));
+            self.passages.push(Passage {
+                region,
+                row: self.rows.len() - 1,
+                depth,
+                links,
+            });
         }
         self.key = Some((version, path.to_owned()));
-        self.scroll = UniformListScrollHandle::new();
-        self.selected = None;
     }
+
+    fn selected_code(&self, session: &ProjectSession) -> Option<usize> {
+        let id = self.selected.1.as_ref()?;
+        let links = &session.registry().file.links;
+        self.current()?
+            .links
+            .iter()
+            .position(|n| &links[*n].id == id)
+    }
+
+    fn follow(&mut self, session: &ProjectSession, region: &Option<String>, link: &Option<String>) {
+        if &self.selected.0 == region && &self.selected.1 == link {
+            return;
+        }
+        let changed = &self.selected.0 != region;
+        self.selected.0.clone_from(region);
+        self.selected.1.clone_from(link);
+        let file = &session.registry().file;
+        if changed {
+            self.active = self
+                .passages
+                .iter()
+                .position(|p| Some(&file.regions[p.region].id) == region.as_ref());
+            self.code_scroll = UniformListScrollHandle::new();
+            self.cursor = Cursor::Paper(self.active.unwrap_or_default());
+            if let Some(passage) = self.current() {
+                self.scroll
+                    .scroll_to_item(passage.row, gpui::ScrollStrategy::Nearest);
+            }
+        }
+        if let Some(code) = self.selected_code(session) {
+            self.code_scroll
+                .scroll_to_item(code, gpui::ScrollStrategy::Nearest);
+            if matches!(self.cursor, Cursor::Code(_)) {
+                self.cursor = Cursor::Code(code);
+            }
+        }
+    }
+}
+
+fn title(region: &Region) -> String {
+    let page = region
+        .theory
+        .area
+        .as_ref()
+        .map(|a| a.page)
+        .unwrap_or_default();
+    [&region.label, &region.summary, &region.theory.start.text]
+        .into_iter()
+        .find(|s| !s.trim().is_empty())
+        .map(|s| truncate_text(s.trim(), 180))
+        .unwrap_or_else(|| format!("第 {page} 页原文框"))
 }
 
 impl HeronApp {
@@ -70,240 +192,74 @@ impl HeronApp {
             && self.document.as_ref().is_some_and(|doc| doc.is_pdf)
     }
 
-    // Same order for the first view, a paper click, and the sidebar. Page
-    // offsets are meaningful only for the exact PDF imported with the link.
+    // A page number is meaningful only in the exact PDF imported with the link.
     pub(in crate::app) fn first_paper_hit(&mut self, region: Option<&str>) -> Option<Hit> {
         let session = self.session.as_ref()?;
         let paper = self.document.as_ref()?;
-        let page = paper.pdf.as_ref()?.current_page + 1;
+        let pdf = paper.pdf.as_ref()?;
+        let page = pdf.current_page + 1;
+        let first_visit = region.is_none() && page == 1 && paper.pending_pdf_page.is_none();
         let digest = paper.pdf_digest.as_ref()?;
         let state = &mut self.sidebar.relations;
         state.rebuild(session, &paper.path);
         let file = &session.registry().file;
-        state.rows.iter().find_map(|row| {
-            let n = row.link?;
-            let r = &file.regions[row.region];
+        state.passages.iter().find_map(|passage| {
+            let r = &file.regions[passage.region];
             let area = r.theory.area.as_ref()?;
-            if area.page as usize != page
+            if (!first_visit && area.page as usize != page)
+                || !(1..=pdf.document.page_count()).contains(&(area.page as usize))
                 || !area.digest.eq_ignore_ascii_case(digest)
                 || region.is_some_and(|id| r.id != id)
-                || (region.is_none() && !session.root().join(&file.links[n].code.path).is_file())
             {
                 return None;
             }
-            Hit::at(session, row.region, n)
+            passage.links.iter().find_map(|&n| {
+                if region.is_none() && !session.root().join(&file.links[n].code.path).is_file() {
+                    return None;
+                }
+                Hit::at(session, passage.region, n)
+            })
         })
     }
 
-    pub(in crate::app) fn prepare_relations(&mut self) {
-        if self.code_outline.sidebar_mode != SidebarMode::Relations || !self.has_relation_tab() {
+    pub(in crate::app) fn paper_link_count(&self) -> usize {
+        self.sidebar.relations.link_count
+    }
+
+    pub(in crate::app) fn prepare_relations(&mut self, height: Pixels) {
+        if self.reading_pair.is_none() {
+            self.sidebar.relations.visible = false;
             return;
         }
+        let show_index =
+            self.code_outline.sidebar_mode == SidebarMode::Relations && self.has_relation_tab();
         let (Some(session), Some(paper)) = (&self.session, &self.document) else {
             return;
         };
         let state = &mut self.sidebar.relations;
         state.rebuild(session, &paper.path);
-        if state.selected != self.selected_link {
-            state.selected.clone_from(&self.selected_link);
-            let file = &session.registry().file;
-            if let Some(i) = state.rows.iter().position(|row| {
-                row.link
-                    .is_some_and(|id| Some(&file.links[id].id) == state.selected.as_ref())
-            }) {
-                state.scroll.scroll_to_item(i, gpui::ScrollStrategy::Center);
-            }
+        if !show_index {
+            state.visible = false;
+            return;
         }
-    }
-
-    pub(in crate::app) fn render_relations(&self, cx: &mut Context<Self>) -> AnyElement {
-        let state = &self.sidebar.relations;
-        let processor = cx.processor(|app, range: Range<usize>, _, cx| {
-            range.filter_map(|i| app.relation_row(i, cx)).collect()
-        });
-        div()
-            .debug_selector(|| "sidebar-regions".into())
-            .flex()
-            .flex_col()
-            .flex_1()
-            .min_h(px(0.))
-            .w_full()
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .flex_none()
-                    .px(px(tokens::SECTION_GAP))
-                    .h(px(48.))
-                    .text_size(px(tokens::BODY))
-                    .text_color(rgb(TEXT))
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .child(
-                        div().flex().items_center().gap_2().child("论文对照").child(
-                            div()
-                                .text_color(rgb(MUTED))
-                                .text_size(px(tokens::CAPTION))
-                                .font_weight(gpui::FontWeight::NORMAL)
-                                .child(format!("{} 个区域", state.regions)),
-                        ),
-                    )
-                    .child(self.canvas_sidebar_button(cx)),
-            )
-            .when(state.rows.is_empty(), |el| {
-                el.child(design::controls::empty_state(
-                    "region-empty",
-                    "这篇论文还没有区域",
-                    Some("框选原文并保留为块，再拖动圆点连接代码块。"),
-                ))
-            })
-            .when(!state.rows.is_empty(), |el| {
-                el.child(
-                    uniform_list("relation-list", state.rows.len(), processor)
-                        .flex_1()
-                        .min_h(px(0.))
-                        .w_full()
-                        .track_scroll(&state.scroll),
-                )
-            })
-            .into_any_element()
-    }
-
-    fn relation_row(&self, i: usize, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let session = self.session.as_ref()?;
-        let state = &self.sidebar.relations;
-        let row = *state.rows.get(i)?;
-        let file = &session.registry().file;
-        let region = file.regions.get(row.region)?;
-        let page = region.theory.area.as_ref()?.page;
-        let link = row.link.and_then(|n| file.links.get(n));
-        let selected = link.map_or_else(
-            || self.selected_region.as_ref() == Some(&region.id),
-            |link| self.selected_link.as_ref() == Some(&link.id),
-        );
-        let color = PALETTE[region.color.unwrap_or_default() as usize % PALETTE.len()];
-        let id = region.id.clone();
-        let label = if region.label.trim().is_empty() {
-            format!("第 {page} 页原文框")
-        } else {
-            region.label.clone()
-        };
-        let selector = link.map_or_else(
-            || format!("region-{id}"),
-            |link| format!("relation-{}", link.id),
-        );
-        let mut button = div()
-            .id(("relation", i))
-            .debug_selector(move || selector.clone())
-            .role(gpui::Role::Button)
-            .aria_selected(selected)
-            .flex()
-            .items_center()
-            .gap(px(6.))
-            .h(px(tokens::ROW))
-            .w_full()
-            .px(px(tokens::SECTION_GAP))
-            .cursor_pointer()
-            .font_features(self.numerals.features())
-            .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
-            .hover(|style| style.bg(rgba(tokens::HOVER_RGBA)));
-        if let Some(link) = link {
-            let code = &link.code;
-            let name = code.path.rsplit('/').next().unwrap_or(&code.path);
-            let range = if code.start == code.end {
-                format!("L{}", code.start)
-            } else {
-                format!("L{}–{}", code.start, code.end)
-            };
-            let tip = format!("第 {page} 页 · {label} · {} · {range}", code.path);
-            button = button
-                .aria_label(tip.clone())
-                .tooltip(move |_, cx| cx.new(|_| NavigationTip(tip.clone())).into())
-                .pl(px(26.))
-                .text_size(px(tokens::CAPTION))
-                .text_color(rgb(if selected { ACCENT } else { MUTED }))
-                .when(selected, |el| {
-                    el.bg(rgb(ACCENT_SOFT))
-                        .font_weight(gpui::FontWeight::MEDIUM)
-                })
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w(px(0.))
-                        .truncate()
-                        .text_ellipsis_middle()
-                        .child(name.to_owned()),
-                )
-                .child(div().flex_none().child(range));
-        } else {
-            let tip = format!("第 {page} 页 · {label}");
-            let context = id.clone();
-            let version = Version::current(session);
-            button = button
-                .aria_label(tip.clone())
-                .tooltip(move |_, cx| cx.new(|_| NavigationTip(tip.clone())).into())
-                .on_mouse_down(
-                    MouseButton::Right,
-                    cx.listener(move |app, event: &gpui::MouseDownEvent, window, cx| {
-                        if app.session.as_ref().map(Version::current) != Some(version) {
-                            return;
-                        }
-                        window.prevent_default();
-                        cx.stop_propagation();
-                        if !app.select_region_in_memory(&context, cx) {
-                            return;
-                        }
-                        let focus = app.region_context_focus(&context, cx);
-                        let items = app.region_context_items(&context);
-                        app.open_sidebar_context_menu(event.position, focus, items, window, cx);
-                    }),
-                )
-                .text_size(px(tokens::BODY))
-                .font_weight(gpui::FontWeight::SEMIBOLD)
-                .text_color(rgb(if selected { ACCENT } else { TEXT }))
-                .child(div().flex_none().size(px(8.)).rounded_full().bg(rgb(color)))
-                .child(div().flex_1().min_w(px(0.)).truncate().child(label))
-                .child(
-                    div()
-                        .flex_none()
-                        .text_size(px(tokens::CAPTION))
-                        .text_color(rgb(MUTED))
-                        .child(format!("P{page}")),
-                );
-        }
-        let hit = row
-            .link
-            .or_else(|| {
+        state.follow(session, &self.selected_region, &self.selected_link);
+        let visible = self
+            .reading_pair
+            .as_ref()
+            .is_some_and(|pair| pair.sidebar_visible());
+        if (visible && !state.visible) || state.height != height {
+            if let Some(passage) = state.current() {
                 state
-                    .rows
-                    .get(i + 1)
-                    .filter(|next| next.region == row.region)
-                    .and_then(|next| next.link)
-            })
-            .and_then(|n| Hit::at(session, row.region, n));
-        let mut action = design::controls::press_button(
-            button,
-            cx.listener(move |app, _: &gpui::ClickEvent, window, cx| {
-                if let Some(hit) = &hit {
-                    app.navigate_association(hit.clone(), Some(window), cx);
-                } else {
-                    app.select_region(&id, cx);
-                    cx.notify();
-                }
-            }),
-        );
-        if link.is_none() && selected {
-            if let Some((_, focus)) = self
-                .sidebar
-                .selected_region_focus
-                .as_ref()
-                .filter(|(id, _)| id == &region.id)
-            {
-                action = action
-                    .with_focus_handle(focus.clone())
-                    .with_press_key(("relation-press", i).into());
+                    .scroll
+                    .scroll_to_item(passage.row, gpui::ScrollStrategy::Center);
+            }
+            if let Some(code) = state.selected_code(session) {
+                state
+                    .code_scroll
+                    .scroll_to_item(code, gpui::ScrollStrategy::Nearest);
             }
         }
-        Some(action.into_any_element())
+        state.height = height;
+        state.visible = visible;
     }
 }

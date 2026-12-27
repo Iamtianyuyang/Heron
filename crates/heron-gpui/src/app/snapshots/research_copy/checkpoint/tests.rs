@@ -3,6 +3,7 @@ use std::fs;
 use super::*;
 use crate::app::reading_pair::{drag_box, page_loaded};
 use crate::app::tests::{click, pump_visual_until, setup_pdf_project, Fixture};
+use crate::app::SearchResult;
 use gpui::{TestAppContext, VisualTestContext};
 use heron_domain::links::LINKS_PATH;
 
@@ -147,6 +148,13 @@ fn checkpoint_follows_only_unique_code_and_keeps_notes_and_manual_page(cx: &mut 
         assert_eq!(saved.reason, "修改理由：检查采样范围");
         assert_eq!(saved.next, "验证方差");
         assert_eq!(saved.start, 10);
+        let wire = app.drawn_wire(&saved.link_id);
+        let end = *wire.last().expect("verified checkpoint reaches its source");
+        assert_eq!(app.drawn_readonly_end(), Some(end));
+        assert!(
+            !app.port_hit_at(end),
+            "a read-only endpoint must not accept drags"
+        );
         assert_eq!(app.page_links().next().unwrap().1.note, "原批注");
         assert_eq!(app.editor_cursor_position().unwrap().line, 9);
     });
@@ -159,8 +167,33 @@ fn checkpoint_follows_only_unique_code_and_keeps_notes_and_manual_page(cx: &mut 
         assert_eq!(app.excerpt.as_ref().unwrap().start, 11);
         assert_eq!(app.editor_cursor_position().unwrap().line, 10);
         assert_eq!(app.checkpoint_location_label(), "已移至 L11");
+        let (_, link, _) = app.page_links().next().unwrap();
+        assert_eq!(app.displayed_source_lines(link), (11, 11));
     });
     assert!(view.debug_bounds("desk-route-lines").is_some());
+    // The copy has moved one row. The saved registry has not changed.
+    // Another region, lnk_noise, still has a saved link at L10.
+    for (query, count) in [("原批注 L11", 1), ("原批注 L10", 0), ("L10", 1)] {
+        view.simulate_keystrokes("ctrl-shift-f");
+        view.run_until_parked();
+        click(view, "search-mode-associations");
+        view.simulate_input(query);
+        pump_visual_until(view, &app, |app| !app.search_loading);
+        app.read_with(&*view, |app, _| {
+            assert_eq!(app.search_error, None);
+            assert_eq!(app.search_query, query);
+            assert_eq!(app.search_results.len(), count, "{query}");
+            if count == 1 {
+                let SearchResult::Association(hit) = &app.search_results[0] else {
+                    panic!("expected association search");
+                };
+                let (link, _) = hit.resolve(app.session.as_ref().unwrap()).unwrap();
+                assert_eq!(link.id == "lnk_noise", query == "L10");
+            }
+        });
+        view.simulate_keystrokes("escape");
+        view.run_until_parked();
+    }
     app.update_in(view, |app, _, cx| app.jump_to_source_line(1, cx));
     click(view, "desk-route-code");
     app.read_with(&*view, |app, _| {

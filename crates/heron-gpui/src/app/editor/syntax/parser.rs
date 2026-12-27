@@ -12,9 +12,10 @@ impl Parser {
         source: ropey::Rope,
         revision: u64,
         replaced: Option<Range<usize>>,
+        language: &'static str,
     ) -> Self {
         let Some(mut parser) = previous else {
-            let mut highlighter = SyntaxHighlighter::new("python");
+            let mut highlighter = SyntaxHighlighter::new(language);
             highlighter.update(None, &Rope::from(source.to_string()), None);
             return Self {
                 highlighter,

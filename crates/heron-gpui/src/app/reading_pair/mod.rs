@@ -32,6 +32,14 @@ pub(super) struct ReadingPair {
     pub(super) margins: margins::MarginCards,
 }
 
+pub(super) fn line_range((start, end): (u32, u32)) -> String {
+    if start == end {
+        format!("L{start}")
+    } else {
+        format!("L{start}–{end}")
+    }
+}
+
 fn legacy_source_line(link: &Link) -> Option<u32> {
     let digest = link.code.hash.strip_prefix("sha256:");
     let complete = digest.is_some_and(|value| {
@@ -135,22 +143,30 @@ impl HeronApp {
                     .is_some()
                     && self.select_link_in_memory(&id, cx)
                 {
-                    self.restore_tree_target(cx);
-                    self.set_sidebar_mode(SidebarMode::Relations, cx);
-                    if let Some(pair) = &mut self.reading_pair {
-                        pair.sidebar_open = true;
+                    // A fresh import can begin with several pages of
+                    // front matter. Only a verified source may change the
+                    // opening page. A saved page always wins on resume.
+                    if self.document.as_ref().is_some_and(|paper| {
+                        paper.pending_pdf_page.is_none()
+                            && paper.pdf.as_ref().is_some_and(|pdf| {
+                                pdf.linked_page.is_some_and(|page| page != pdf.current_page)
+                            })
+                    }) {
+                        self.sync_pdf_selection_inner(cx, true);
                     }
+                    self.restore_tree_target(cx);
+                    self.open_relation_sidebar(cx);
                 }
             }
             StartupSource::Link { id, path } => {
                 if self.load_paired_source(&path, None, cx) {
-                    self.quiet_pair_sidebar();
+                    self.restore_pair_sidebar();
                     self.focus_pdf_target(&id, None, cx);
                 }
             }
             StartupSource::Code(code) => {
                 if self.load_paired_source(&code.path, None, cx) {
-                    self.quiet_pair_sidebar();
+                    self.restore_pair_sidebar();
                     if self.matches_code_anchor(&code) {
                         self.jump_to_source_line(code.start, cx);
                     }
@@ -161,15 +177,25 @@ impl HeronApp {
                     .switch_checked_source(&path, drafts::Request::Linked(None), None, cx)
                     .is_some()
                 {
-                    self.quiet_pair_sidebar();
+                    self.restore_pair_sidebar();
                 }
             }
         }
     }
 
-    fn quiet_pair_sidebar(&mut self) {
+    fn open_relation_sidebar(&mut self, cx: &mut Context<Self>) {
+        self.set_sidebar_mode(SidebarMode::Relations, cx);
         if let Some(pair) = &mut self.reading_pair {
-            pair.sidebar_open = false;
+            pair.sidebar_open = self.sidebar.reading_open.unwrap_or(true);
+        }
+    }
+
+    // A first visit without a verified selection leaves room for the
+    // documents. Honour the reader's explicit choice on subsequent visits,
+    // including pages with no current link and unpaired blocks.
+    fn restore_pair_sidebar(&mut self) {
+        if let Some(pair) = &mut self.reading_pair {
+            pair.sidebar_open = self.sidebar.reading_open.unwrap_or(false);
         }
     }
 
@@ -212,7 +238,9 @@ impl HeronApp {
                 !r.muted
                     && r.theory.path == paper.path
                     && r.theory.area.as_ref().is_some_and(|area| {
-                        area.page as usize == paper.pending_pdf_page.unwrap_or_default() + 1
+                        paper
+                            .pending_pdf_page
+                            .is_none_or(|page| area.page as usize == page + 1)
                     })
             })
         {

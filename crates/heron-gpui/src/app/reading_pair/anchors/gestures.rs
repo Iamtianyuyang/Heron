@@ -620,13 +620,26 @@ impl HeronApp {
                     );
                 }
             } else if self.selected_actions_available() {
+                let room = self
+                    .reading_pair
+                    .as_ref()
+                    .is_some_and(|pair| width - pair.source_start() >= px(548.));
+                let label = if self.selected_link.is_some() {
+                    "编辑关联"
+                } else {
+                    "编辑段落"
+                };
                 row = row.child(
-                    button("操作", "desk-actions", Self::open_selected_actions, cx)
-                        .w(px(8. * crate::app::design::tokens::GRID))
-                        .with_focus_handle(self.actions_focus.clone())
-                        .aria_label("打开所选关联或原文框的操作菜单")
-                        .bg(rgb(crate::app::design::tokens::ACCENT_SOFT))
-                        .text_color(rgb(crate::app::design::tokens::ACCENT)),
+                    button(
+                        if room { label } else { "操作" },
+                        "desk-actions",
+                        Self::open_selected_actions,
+                        cx,
+                    )
+                    .w(px(if room { 64. } else { 32. }))
+                    .with_focus_handle(self.actions_focus.clone())
+                    .aria_label("打开所选关联或原文框的操作菜单")
+                    .text_color(rgb(crate::app::design::tokens::ACCENT)),
                 );
             }
             hint = if self
@@ -638,8 +651,6 @@ impl HeronApp {
             } else if let Some(note) = self.selected_margin_fallback() {
                 annotation = Some(note);
                 Some("批注".to_string())
-            } else if self.selected_link.is_some() && self.wire_ready() {
-                (width >= px(1200.)).then(|| "拖动圆点改接".to_string())
             } else {
                 self.selected_link
                     .as_deref()

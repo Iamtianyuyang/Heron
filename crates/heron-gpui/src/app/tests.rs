@@ -20,7 +20,7 @@ use super::code_outline::OutlineProvider;
 use super::*;
 
 mod settings_page;
-mod tab_navigation;
+pub(super) mod tab_navigation;
 
 pub(super) struct Fixture {
     _temp: TempDir,
@@ -2933,6 +2933,74 @@ fn assert_algorithm_bounds(cx: &mut VisualTestContext, width: f32, height: f32) 
 }
 
 #[gpui::test]
+fn algorithms_reveal_unregistered_files_and_visit_filtered_modules_by_keyboard(
+    cx: &mut TestAppContext,
+) {
+    let fixture = setup_algorithm_project();
+    for n in 0..27 {
+        let folder = fixture.project.join(format!("code/group{n:02}"));
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(folder.join("shared.py"), "def compute():\n    return 1\n").unwrap();
+    }
+    let (app, view) = open_algorithm_window(cx, &fixture);
+    view.simulate_resize(size(px(960.), px(640.)));
+    enter_algorithms_view(view, &app);
+    click(view, "algorithm-unregistered-toggle");
+    let list = view.debug_bounds("algorithm-module-list").unwrap();
+    let first = view.debug_bounds("algorithm-unregistered-0").unwrap();
+    assert!(
+        first.is_contained_within(&list),
+        "hidden expanded files {first:?}, {list:?}"
+    );
+    click(view, "algorithm-unregistered-toggle");
+    let top = view.debug_bounds("algorithm-module-0").unwrap();
+    assert!(top.is_contained_within(&list));
+    click(view, "algorithm-search-input");
+    view.simulate_input("shared");
+    view.run_until_parked();
+    view.simulate_keystrokes("enter");
+    view.run_until_parked();
+    app.read_with(&*view, |app, _| {
+        assert_eq!(
+            app.algorithm_ui.selected_id.as_deref(),
+            Some("code/group00/shared.py")
+        );
+    });
+    view.simulate_keystrokes("end");
+    view.run_until_parked();
+    let last = view.debug_bounds("algorithm-module-26").unwrap();
+    assert!(
+        // The last visible row may share the viewport's exclusive lower edge.
+        last.intersect(&list) == last,
+        "selected {:?}: last {last:?}, list {list:?}",
+        app.read_with(&*view, |app, _| app.algorithm_ui.selected_id.clone())
+    );
+    app.read_with(&*view, |app, _| {
+        assert_eq!(
+            app.algorithm_ui.selected_id.as_deref(),
+            Some("code/group26/shared.py")
+        )
+    });
+    view.simulate_keystrokes("up");
+    view.run_until_parked();
+    app.read_with(&*view, |app, _| {
+        assert_eq!(
+            app.algorithm_ui.selected_id.as_deref(),
+            Some("code/group25/shared.py")
+        )
+    });
+    view.simulate_keystrokes("home down");
+    view.run_until_parked();
+    app.read_with(&*view, |app, _| {
+        assert_eq!(
+            app.algorithm_ui.selected_id.as_deref(),
+            Some("code/group01/shared.py")
+        )
+    });
+    close_project_session(view, &app);
+}
+
+#[gpui::test]
 fn algorithms_lazy_load_filter_search_select_and_compact_layout(cx: &mut TestAppContext) {
     let fixture = setup_algorithm_project();
     let (app, cx) = open_algorithm_window(cx, &fixture);
@@ -2956,7 +3024,23 @@ fn algorithms_lazy_load_filter_search_select_and_compact_layout(cx: &mut TestApp
         );
     });
     assert!(cx.debug_bounds("algorithm-module-2").is_some());
-
+    for width in [1152., 960., 1280., 1440.] {
+        cx.simulate_resize(size(px(width), px(900.)));
+        cx.run_until_parked();
+        assert_algorithm_bounds(cx, width, 900.);
+        let modules = cx.debug_bounds("algorithm-module-list").unwrap();
+        let main = cx.debug_bounds("algorithm-detail").unwrap();
+        let evidence = cx.debug_bounds("algorithm-inspector");
+        assert!(modules.right() <= main.left());
+        assert_eq!(evidence.is_some(), width >= 1280.);
+        let sources = cx.debug_bounds("algorithm-candidates-find").unwrap();
+        assert!(sources.is_contained_within(&evidence.unwrap_or(main)));
+        if let Some(details) = evidence {
+            assert_eq!(main.right(), details.left());
+            assert_eq!(main.top(), details.top());
+            assert_eq!(main.bottom(), details.bottom());
+        }
+    }
     click(cx, "algorithm-filter-linked");
     assert!(cx.debug_bounds("algorithm-module-0").is_some());
     assert!(cx.debug_bounds("algorithm-module-1").is_none());

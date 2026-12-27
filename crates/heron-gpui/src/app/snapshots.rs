@@ -13,7 +13,7 @@ use super::{
     code_font, design::tokens, next_char_boundary, offset_from_utf16, offset_to_utf16,
     previous_char_boundary, reading_pair::same_source, CenterView, HeronApp, Status, Tone,
 };
-use crate::app::shell::{rail, toolbar, Workspace};
+use crate::app::shell::{rail, rail_heading, rail_item, start_view, toolbar, Workspace};
 
 mod research_copy;
 
@@ -49,6 +49,7 @@ pub(super) struct SnapshotUiState {
     research: research_copy::ResearchCopyUi,
     pub(super) base: Option<ProjectSnapshot>,
     history: Vec<(std::time::SystemTime, ProjectSnapshot)>,
+    timeline: super::shell::RailCursor,
     pub(super) mode: Option<SnapshotMode>,
     pub(super) diff: Option<SnapshotDiff>,
     pub(super) selected: Vec<String>,
@@ -88,6 +89,7 @@ impl Default for SnapshotUiState {
             research: Default::default(),
             base: None,
             history: Vec::new(),
+            timeline: Default::default(),
             mode: None,
             diff: None,
             selected: Vec::new(),
@@ -134,6 +136,7 @@ impl SnapshotUiState {
     }
 
     fn select_base(&mut self, snapshot: ProjectSnapshot) {
+        self.timeline.reset();
         self.base = Some(snapshot);
         self.shown = SNAPSHOT_PAGE_SIZE;
         self.mode = None;
@@ -1334,8 +1337,21 @@ impl HeronApp {
         } else {
             "核对变化"
         };
+        let count = ui.history.len();
+        let focused = ui.timeline.position(
+            ui.history
+                .iter()
+                .position(|(_, s)| ui.base.as_ref().is_some_and(|b| b.id == s.id)),
+            count,
+        );
         let mut timeline = div()
             .id("snapshot-timeline")
+            .track_scroll(&ui.timeline.scroll)
+            .on_key_down(cx.listener(move |app, event, _, cx| {
+                app.snapshot_ui
+                    .timeline
+                    .navigate(event, focused, count, 0, cx);
+            }))
             .flex_1()
             .min_h(px(0.))
             .overflow_y_scroll();
@@ -1354,20 +1370,15 @@ impl HeronApp {
                 seconds % 60
             );
             timeline = timeline.child(
-                div()
+                rail_item(selected)
                     .id(("snapshot-time", index))
-                    .debug_selector(move || format!("snapshot-time-{index}"))
-                    .h(px(tokens::ROW))
-                    .px_2()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .text_size(px(tokens::BODY))
-                    .when(selected, |row| {
-                        row.bg(rgb(tokens::ACCENT_SOFT))
-                            .text_color(rgb(tokens::ACCENT))
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .role(gpui::Role::Button)
+                    .aria_selected(selected)
+                    .aria_label(format!("{time} UTC · {}", snapshot.id))
+                    .when(!busy && count > 1 && index == focused, |row| {
+                        super::shell::rail_stop(row, &self.workspace_list_focus)
                     })
+                    .debug_selector(move || format!("snapshot-time-{index}"))
                     .when(!selected && !busy, |row| {
                         row.cursor_pointer()
                             .hover(|s| s.bg(rgba(tokens::HOVER_RGBA)))
@@ -1403,9 +1414,10 @@ impl HeronApp {
             );
         }
         let rail = rail()
+            .child(rail_heading("本次快照"))
             .child(
                 div()
-                    .h(px(tokens::ROW))
+                    .h(px(tokens::ROW_COMPACT))
                     .flex_none()
                     .px_2()
                     .flex()
@@ -1413,7 +1425,7 @@ impl HeronApp {
                     .text_size(px(tokens::CAPTION))
                     .text_color(rgb(tokens::MUTED))
                     .truncate()
-                    .child("本次会话 · 最近 20 条 · UTC"),
+                    .child("本次会话，最近 20 条 · UTC"),
             )
             .child(timeline);
         let header_actions =
@@ -1505,31 +1517,12 @@ impl HeronApp {
 
         let Some(base) = &ui.base else {
             body = body.child(
-                div()
-                    .debug_selector(|| "snapshot-empty".to_string())
-                    .w_full()
-                    .flex_none()
-                    .bg(rgb(tokens::PANEL))
-                    .p_6()
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .gap_2()
-                    .child(
-                        div()
-                            .text_size(px(tokens::TITLE))
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .text_color(rgb(tokens::TEXT))
-                            .child(if ui.capturing {"正在保存快照…"} else {"还没有快照"}),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(tokens::BODY))
-                            .text_color(rgb(tokens::MUTED))
-                            .max_w(px(440.))
-                            .line_height(px(tokens::CODE_LINE))
-                            .child("快照保存在本机，可用于对比和恢复。保存时会把当前关联导出到 theory/links.yaml，论文和源码保持原样。"),
-                    )
+                start_view(
+                    "snapshot-empty",
+                    super::design::icons::Icon::History.draw(32., tokens::MUTED),
+                    if ui.capturing { "正在保存快照…" } else { "还没有快照" },
+                    "保存本机快照后，可对比修改、恢复文件。保存时会将当前关联导出到 theory/links.yaml，论文和源码保持原样。",
+                )
                     .child(div().debug_selector(|| "snapshot-empty-capture".into()).child(snapshot_button(
                         capture_label,
                         "snapshot-capture",
@@ -2243,10 +2236,16 @@ impl HeronApp {
             .text_size(px(tokens::BODY))
             .text_color(rgb(tokens::TEXT))
             .cursor(CursorStyle::IBeam)
+            .aria_label(field.placeholder())
+            .when(field == SnapshotField::ForkName, |input| {
+                input.track_focus(&self.snapshot_focus).tab_stop(true)
+            })
             .on_mouse_down(MouseButton::Left, listener);
         if active {
             input = input
-                .track_focus(&self.snapshot_focus)
+                .when(field != SnapshotField::ForkName, |input| {
+                    input.track_focus(&self.snapshot_focus)
+                })
                 .on_key_down(cx.listener(Self::on_snapshot_field_key_down))
                 .child(SnapshotInputElement { app: cx.entity() });
         } else if value.is_empty() {
@@ -2301,8 +2300,10 @@ where
             },
         )
     };
-    let mut button = div()
+    let button = div()
         .id(selector)
+        .role(gpui::Role::Button)
+        .aria_label(label.clone())
         .debug_selector(move || selector.to_string())
         .flex_none()
         .flex()
@@ -2322,16 +2323,17 @@ where
         })
         .text_color(rgb(color))
         .child(label);
-    if enabled {
-        button = button
-            .hover(|style| style.opacity(0.88))
-            .cursor_pointer()
-            .on_click(cx.listener(move |this, _, window, cx| {
-                cx.stop_propagation();
-                action(this, window, cx);
-            }));
+    if !enabled {
+        return button.into_any_element();
     }
-    button.into_any_element()
+    let action = super::design::controls::press_button(
+        button.hover(|style| style.opacity(0.88)).cursor_pointer(),
+        cx.listener(move |this, _, window, cx| {
+            cx.stop_propagation();
+            action(this, window, cx);
+        }),
+    );
+    if primary { action.on_accent() } else { action }.into_any_element()
 }
 
 struct SnapshotInputElement {

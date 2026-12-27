@@ -409,9 +409,16 @@ impl CodeMemory {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
-        if let Some(cache) = cache {
-            if !cache.is_empty() {
-                command.env("CBM_CACHE_DIR", cache);
+        if let Some(cache) = cache.filter(|path| !path.is_empty()) {
+            command.env("CBM_CACHE_DIR", &cache);
+            // A separate cache alone still connects to the account's daemon,
+            // which rejects clients using another cache. Give an isolated
+            // profile its own rendezvous unless the caller chose one.
+            if Path::new(&cache).is_absolute()
+                && !env.iter().any(|(key, _)| key == "CBM_RUNTIME_DIR")
+                && std::env::var_os("CBM_RUNTIME_DIR").is_none()
+            {
+                command.env("CBM_RUNTIME_DIR", cache);
             }
         }
         #[cfg(windows)]
@@ -1784,7 +1791,7 @@ const stale = new Set(config.stale_paths || []);
 const log = (entry) => {
   if (logPath) fs.appendFileSync(logPath, JSON.stringify(entry) + "\n");
 };
-log({ event: "start", cache: process.env.CBM_CACHE_DIR || null });
+log({ event: "start", cache: process.env.CBM_CACHE_DIR || null, runtime: process.env.CBM_RUNTIME_DIR || null });
 const send = (message) => process.stdout.write(JSON.stringify(message) + "\n");
 const payload = (value) => ({ content: [{ type: "text", text: typeof value === "string" ? value : JSON.stringify(value) }], isError: false });
 const error = (message) => ({ content: [{ type: "text", text: JSON.stringify({ error: message }) }], isError: true });
@@ -2703,9 +2710,38 @@ process.stdin.on("end", () => {
             .find(|entry| entry["event"] == "start")
             .unwrap();
         assert_eq!(start["cache"], json!(cache_text));
+        if std::env::var_os("CBM_RUNTIME_DIR").is_none() {
+            assert_eq!(start["runtime"], json!(cache_text));
+        }
         memory.stop();
         drop(memory);
         let _ = &fixture.directory;
+    }
+
+    #[test]
+    fn isolated_cache_respects_an_explicit_runtime_directory() {
+        let fixture = Fixture::new(json!({"existing_project": "existing-index"}));
+        let cache = fixture.directory.path().join("cache").display().to_string();
+        let runtime = fixture
+            .directory
+            .path()
+            .join("runtime")
+            .display()
+            .to_string();
+        let Some(memory) =
+            fixture.memory_with_env(&[(CACHE_ENV, &cache), ("CBM_RUNTIME_DIR", &runtime)])
+        else {
+            return;
+        };
+        assert!(memory.prepare(Some(&fixture.root)).available);
+        memory.stop();
+        let entries = fixture.entries();
+        let start = entries
+            .iter()
+            .find(|entry| entry["event"] == "start")
+            .unwrap();
+        assert_eq!(start["cache"], json!(cache));
+        assert_eq!(start["runtime"], json!(runtime));
     }
 
     #[test]

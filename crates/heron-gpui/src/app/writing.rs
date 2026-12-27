@@ -19,7 +19,7 @@ use super::{
     CenterView, EditorTextElement, HeronApp, Status, Tone,
 };
 use crate::app::design::{controls, tokens};
-use crate::app::shell::{rail, toolbar, Workspace};
+use crate::app::shell::{rail, rail_heading, rail_item, start_view, toolbar, Workspace};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum WritingField {
@@ -44,6 +44,7 @@ mod tests;
 #[derive(Default)]
 pub(super) struct WritingUiState {
     parked_editor: Option<(String, SavedDocumentEditor)>,
+    draft_list: super::shell::RailCursor,
     pub(super) drafts: Vec<DraftEntry>,
     pub(super) drafts_loaded: bool,
     pub(super) drafts_loading: bool,
@@ -100,6 +101,9 @@ pub(super) struct SavedDocumentEditor {
     component: Option<super::editor::Component>,
     anchor: Option<Position>,
     offset: gpui::Point<gpui::Pixels>,
+    // The saved wrap and scroll position use this viewport. The document
+    // can be resized while the shared editor is displaying a draft.
+    bounds: Option<Bounds<gpui::Pixels>>,
     wrap: super::editor::WrapMap,
     pub(super) editing: bool,
     pub(super) crlf: bool,
@@ -116,6 +120,7 @@ impl HeronApp {
             crlf: self.editor_crlf,
             anchor: self.editor_anchor,
             offset: self.editor_scroll.offset(),
+            bounds: self.editor_last_bounds,
             wrap: std::mem::take(&mut self.editor_wrap),
         })
     }
@@ -128,6 +133,7 @@ impl HeronApp {
         self.editor_crlf = saved.crlf;
         self.editor_anchor = saved.anchor;
         self.editor_wrap = saved.wrap;
+        self.editor_last_bounds = saved.bounds;
         self.editor_scroll.set_offset(saved.offset);
         self.editor_scroll_offset = -saved.offset.y;
         self.editor_focus_was_active = false;
@@ -1045,10 +1051,10 @@ impl HeronApp {
         self.writing_ui.title_marked_range = None;
         self.writing_ui.title_last_layout = None;
         self.writing_ui.title_last_bounds = None;
-        window.focus(&self.writing_focus, cx);
+        window.focus(self.writing_focus(), cx);
         window.request_virtual_keyboard();
-        window.notify_text_input_changed(&self.writing_focus);
-        window.notify_text_selection_changed(&self.writing_focus);
+        window.notify_text_input_changed(self.writing_focus());
+        window.notify_text_selection_changed(self.writing_focus());
         cx.notify();
     }
 
@@ -1104,8 +1110,8 @@ impl HeronApp {
         self.writing_ui.title_cursor = start + replacement.len();
         self.writing_ui.title_anchor = None;
         self.writing_ui.title_marked_range = None;
-        window.notify_text_input_changed(&self.writing_focus);
-        window.notify_text_selection_changed(&self.writing_focus);
+        window.notify_text_input_changed(self.writing_focus());
+        window.notify_text_selection_changed(self.writing_focus());
         cx.notify();
     }
 
@@ -1133,33 +1139,23 @@ impl HeronApp {
         }
         self.writing_ui.title_cursor = target;
         self.writing_ui.title_marked_range = None;
-        window.notify_text_selection_changed(&self.writing_focus);
+        window.notify_text_selection_changed(self.writing_focus());
         cx.notify();
     }
 
-    fn cycle_writing_field(
-        &mut self,
-        direction: isize,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let fields = if self.writing_ui.document.is_some() {
-            [WritingField::NewTitle, WritingField::ExportTitle]
-        } else {
-            [WritingField::NewTitle, WritingField::NewTitle]
-        };
-        let current = self
-            .writing_ui
-            .active_field
-            .and_then(|active| fields.iter().position(|field| *field == active))
-            .unwrap_or(0) as isize;
-        let count = if self.writing_ui.document.is_some() {
-            2
-        } else {
-            1
-        };
-        let next = (current + direction).rem_euclid(count as isize) as usize;
-        self.focus_writing_field(fields[next], window, cx);
+    fn field_focus(&self, field: WritingField) -> &gpui::FocusHandle {
+        match field {
+            WritingField::NewTitle => &self.writing_title_focus,
+            WritingField::ExportTitle => &self.writing_export_focus,
+        }
+    }
+
+    pub(super) fn writing_focus(&self) -> &gpui::FocusHandle {
+        self.field_focus(
+            self.writing_ui
+                .active_field
+                .unwrap_or(WritingField::NewTitle),
+        )
     }
 
     pub(super) fn on_writing_field_key_down(
@@ -1200,7 +1196,7 @@ impl HeronApp {
                     self.writing_ui.title_anchor = Some(0);
                     self.writing_ui.title_cursor = text.len();
                     self.writing_ui.title_marked_range = None;
-                    window.notify_text_selection_changed(&self.writing_focus);
+                    window.notify_text_selection_changed(self.writing_focus());
                     cx.stop_propagation();
                     cx.notify();
                     return;
@@ -1302,7 +1298,6 @@ impl HeronApp {
                 WritingField::NewTitle => self.create_writing_draft(window, cx),
                 WritingField::ExportTitle => self.export_writing_draft(window, cx),
             },
-            "tab" => self.cycle_writing_field(if modifiers.shift { -1 } else { 1 }, window, cx),
             "left" => {
                 let target = selection.map_or_else(
                     || previous_char_boundary(&text, cursor),
@@ -1387,7 +1382,7 @@ impl HeronApp {
 
     pub(super) fn writing_unmark_text(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.writing_ui.title_marked_range.take().is_some() {
-            window.notify_text_input_changed(&self.writing_focus);
+            window.notify_text_input_changed(self.writing_focus());
             cx.notify();
         }
     }
@@ -1466,8 +1461,8 @@ impl HeronApp {
                 self.writing_ui.title_anchor = Some(insertion_start + relative_start);
                 self.writing_ui.title_cursor = insertion_start + relative_end;
             }
-            window.notify_text_input_changed(&self.writing_focus);
-            window.notify_text_selection_changed(&self.writing_focus);
+            window.notify_text_input_changed(self.writing_focus());
+            window.notify_text_selection_changed(self.writing_focus());
             cx.notify();
         }
     }
@@ -1530,7 +1525,7 @@ impl HeronApp {
         let end = clamp_boundary(&text, offset_from_utf16(&text, range_utf16.end));
         self.writing_ui.title_cursor = end;
         self.writing_ui.title_anchor = (start != end).then_some(start);
-        window.notify_text_selection_changed(&self.writing_focus);
+        window.notify_text_selection_changed(self.writing_focus());
         cx.notify();
     }
 
@@ -1691,38 +1686,35 @@ impl HeronApp {
         let entries = ui.drafts.clone();
         let draft_count = entries.len();
         let current_path = ui.document.as_ref().map(|document| document.path.clone());
+        let focused = ui.draft_list.position(
+            entries
+                .iter()
+                .position(|d| Some(&d.path) == current_path.as_ref()),
+            draft_count,
+        );
+        let preceding = usize::from(ui.drafts_error.is_some());
         let rows = entries
             .into_iter()
             .enumerate()
             .map(|(index, entry)| {
                 let active = current_path.as_deref() == Some(entry.path.as_str());
                 let click_path = entry.path.clone();
-                div()
+                rail_item(active)
                     .id(("writing-draft-row", index))
+                    .role(gpui::Role::Button)
+                    .aria_selected(active)
+                    .aria_label(format!("{} · {}", entry.title, entry.path))
+                    .when(index == focused, |row| {
+                        super::shell::rail_stop(row, &self.workspace_list_focus)
+                    })
                     .debug_selector(move || format!("writing-draft-{index}"))
-                    .flex_none()
-                    .w_full()
-                    .h(px(tokens::ROW))
-                    .px(px(2. * tokens::GRID))
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap(px(2. * tokens::GRID))
                     .cursor_pointer()
-                    .bg(rgb(if active {
-                        tokens::ACCENT_SOFT
-                    } else {
-                        tokens::SIDEBAR
-                    }))
-                    .border_l_2()
-                    .border_color(rgb(if active {
-                        tokens::ACCENT
-                    } else {
-                        tokens::SIDEBAR
-                    }))
-                    .hover(|style| style.bg(rgba(tokens::HOVER_RGBA)))
+                    .when(!active, |row| {
+                        row.hover(|style| style.bg(rgba(tokens::HOVER_RGBA)))
+                    })
                     .on_click(cx.listener(move |this, _, window, cx| {
                         cx.stop_propagation();
+                        this.writing_ui.draft_list.reset();
                         this.open_writing_draft(click_path.clone(), window, cx);
                     }))
                     .child(
@@ -1757,24 +1749,7 @@ impl HeronApp {
         } else {
             format!("{draft_count} 份")
         };
-        let list_header = div()
-            .flex_none()
-            .w_full()
-            .h(px(tokens::BAR))
-            .px(px(2. * tokens::GRID))
-            .flex()
-            .flex_row()
-            .items_center()
-            .justify_between()
-            .text_size(px(tokens::CAPTION))
-            .text_color(rgb(tokens::MUTED))
-            .child(
-                div()
-                    .text_color(rgb(tokens::TEXT))
-                    .text_size(px(tokens::BODY))
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .child("写作草稿"),
-            )
+        let list_header = rail_heading("写作草稿")
             .child(div().font_features(numerals.clone()).child(count_label));
 
         let create_button = div()
@@ -1821,7 +1796,8 @@ impl HeronApp {
         let new_area = div()
             .flex_none()
             .w_full()
-            .p(px(2. * tokens::GRID))
+            .px(px(tokens::SECTION_GAP))
+            .pb(px(tokens::PAGE_PAD))
             .flex()
             .flex_col()
             .gap(px(2. * tokens::GRID))
@@ -1841,6 +1817,12 @@ impl HeronApp {
 
         let drafts_list = div()
             .id("writing-drafts-list-scroll")
+            .track_scroll(&ui.draft_list.scroll)
+            .on_key_down(cx.listener(move |this, event, _, cx| {
+                this.writing_ui
+                    .draft_list
+                    .navigate(event, focused, draft_count, preceding, cx);
+            }))
             .debug_selector(|| "writing-drafts-list".to_string())
             .flex_1()
             .min_h(px(0.))
@@ -2045,32 +2027,26 @@ impl HeronApp {
                 }
                 panel.child(content).child(strip).into_any_element()
             } else {
+                start_view(
+                "writing-empty",
                 div()
-                    .flex_1()
-                    .min_h(px(0.))
-                    .w_full()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .bg(rgb(tokens::PANEL))
                     .when(
                         ui.drafts_loaded && ui.drafts_error.is_none() && draft_count == 0,
-                        |panel| panel.debug_selector(|| "writing-drafts-empty".into()),
+                        |el| el.debug_selector(|| "writing-drafts-empty".into()),
                     )
-                    .child(controls::empty_state(
-                        "writing-empty",
-                        if draft_count == 0 {
-                            "新建第一篇草稿"
-                        } else {
-                            "选择一篇草稿"
-                        },
-                        Some(if draft_count == 0 {
-                            "在左侧输入标题。草稿以 Markdown 格式保存在 theory 目录。"
-                        } else {
-                            "从左侧打开草稿，继续编辑或预览。"
-                        }),
-                    ))
-                    .into_any_element()
+                    .child(super::design::icons::Icon::Write.draw(32., tokens::MUTED)),
+                if draft_count == 0 {
+                    "新建第一篇草稿"
+                } else {
+                    "选择一篇草稿"
+                },
+                if draft_count == 0 {
+                    "在左侧输入标题并新建草稿，内容会以 Markdown 格式保存在项目的 theory 目录中。"
+                } else {
+                    "从左侧选择草稿，继续编辑或预览。"
+                },
+            )
+            .into_any_element()
             };
 
         let page = Workspace::new(document_panel)
@@ -2113,11 +2089,13 @@ impl HeronApp {
             cx.stop_propagation();
             this.focus_writing_field(field, window, cx);
         });
-        let mut input =
-            controls::input(selector, active).on_mouse_down(MouseButton::Left, listener);
+        let mut input = controls::input(selector, active)
+            .aria_label(writing_field_placeholder(field))
+            .track_focus(self.field_focus(field))
+            .tab_stop(true)
+            .on_mouse_down(MouseButton::Left, listener);
         if active {
             input = input
-                .track_focus(&self.writing_focus)
                 .on_key_down(cx.listener(Self::on_writing_field_key_down))
                 .child(WritingInputElement {
                     app: cx.entity(),
@@ -2411,7 +2389,7 @@ impl Element for WritingInputElement {
         window: &mut Window,
         cx: &mut gpui::App,
     ) {
-        let focus_handle = self.app.read(cx).writing_focus.clone();
+        let focus_handle = self.app.read(cx).writing_focus().clone();
         window.handle_input(
             &focus_handle,
             ElementInputHandler::new(bounds, self.app.clone()),

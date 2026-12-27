@@ -163,6 +163,56 @@ fn code_frame_resize_maps_wrapped_rows_and_rejects_invalid_ranges() {
 }
 
 #[gpui::test]
+fn opening_the_inspector_keeps_the_visible_source_row_in_place(cx: &mut TestAppContext) {
+    let fixture = setup_project();
+    let project = fixture.project.clone();
+    let data = fixture.data.clone();
+    let long_line = format!("# {}\n", "value ".repeat(29));
+    let source = format!(
+        "{}target()\n{}",
+        long_line.repeat(32),
+        "next()\n".repeat(100)
+    );
+    fs::write(project.join("src/train.py"), &source).unwrap();
+    let (app, view) = cx.add_window_view(move |_, cx| HeronApp::new(Some(project), data, cx));
+    view.simulate_resize(size(px(1920.), px(1080.)));
+    view.run_until_parked();
+    click(view, "link-lnk_noise");
+    click(view, "desk-edit-source");
+    // As after a manual connection, the reader already chose their own
+    // position. A narrower pane adds wrap rows *above* that position.
+    app.update_in(view, |app, _, cx| app.jump_to_source_line(33, cx));
+    view.run_until_parked();
+    let row = |app: &HeronApp| {
+        app.editor_wrap
+            .row_for(app.editor_cursor_position().unwrap())
+    };
+    let top =
+        |app: &HeronApp| app.editor_scroll.offset().y + px(row(app) as f32 * EDITOR_LINE_HEIGHT);
+    let initial = app.update_in(view, |app, _, cx| {
+        app.editor_scroll.set_offset(point(
+            px(0.),
+            px(160. - row(app) as f32 * EDITOR_LINE_HEIGHT),
+        ));
+        cx.notify();
+        row(app)
+    });
+    view.run_until_parked();
+    for opening in [true, false] {
+        click(view, "desk-toggle-inspector");
+        view.run_until_parked();
+        app.read_with(&*view, |app, _| {
+            assert_eq!(
+                row(app) > initial,
+                opening,
+                "new wraps must exercise reflow"
+            );
+            assert_eq!(top(app), px(160.), "opening={opening}");
+        });
+    }
+}
+
+#[gpui::test]
 fn paired_anchor_tracks_shaped_rows_across_wrap_resize_and_scroll(cx: &mut TestAppContext) {
     let fixture = setup_project();
     let project = fixture.project.clone();

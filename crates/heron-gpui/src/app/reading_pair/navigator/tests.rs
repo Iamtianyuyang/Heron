@@ -150,6 +150,24 @@ fn route_follows_the_selected_box_and_refuses_unverified_code(cx: &mut TestAppCo
     click(view, "pdf-next");
     pump_visual_until(view, &app, |app| page_loaded(app, 1));
     assert!(view.debug_bounds("desk-route-lines").is_none());
+    for width in [960., 1440., 1920.] {
+        view.simulate_resize(size(px(width), px(820.)));
+        view.run_until_parked();
+        let file = view
+            .debug_bounds("desk-route-file")
+            .expect("source file after paging");
+        let back = view
+            .debug_bounds("desk-route-return")
+            .expect("return to linked page");
+        let bar = view.debug_bounds("desk-current-pair").unwrap();
+        assert!(
+            back.size.width >= px(76.) && file.size.width >= px(48.),
+            "{width}: {back:?} {file:?} {bar:?}"
+        );
+        assert!(!back.intersects(&file));
+        assert_eq!(file.intersect(&bar), file);
+        assert_eq!(back.intersect(&bar), back);
+    }
     app.update_in(view, |app, window, cx| {
         app.jump_to_source_line(1, cx);
         window.focus(&app.editor_focus, cx);
@@ -169,6 +187,7 @@ fn route_follows_the_selected_box_and_refuses_unverified_code(cx: &mut TestAppCo
     view.simulate_input("# ");
     view.run_until_parked();
     assert!(view.debug_bounds("desk-route-review").is_some());
+    assert!(view.debug_bounds("desk-route-file").is_some());
     assert!(view.debug_bounds("desk-route-code").is_none());
     click(view, "btn-save");
     assert!(view.debug_bounds("desk-route-review").is_some());

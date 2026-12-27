@@ -2200,6 +2200,8 @@ dependencies = [
  "smol",
  "tracing",
  "tree-sitter",
+ "tree-sitter-c",
+ "tree-sitter-cpp",
  "tree-sitter-json",
  "tree-sitter-python 0.23.6",
  "unicode-bidi",

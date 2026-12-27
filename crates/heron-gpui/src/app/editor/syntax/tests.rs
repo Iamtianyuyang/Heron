@@ -9,9 +9,9 @@ const SOURCE: &str =
 #[test]
 fn incremental_and_coalesced_edits_match_a_fresh_python_parse() {
     let mut editor = EditorDocument::from_bytes(SOURCE.as_bytes()).unwrap();
-    let mut parser = Parser::update(None, editor.snapshot(), editor.revision(), None);
+    let mut parser = Parser::update(None, editor.snapshot(), editor.revision(), None, "python");
     let check = |parser: &Parser, editor: &EditorDocument| {
-        let baseline = Parser::update(None, editor.snapshot(), editor.revision(), None);
+        let baseline = Parser::update(None, editor.snapshot(), editor.revision(), None, "python");
         let end = editor.snapshot().len_bytes();
         let actual = parser.styles(0..end).colors;
         assert!(actual.len() > 4);
@@ -20,7 +20,13 @@ fn incremental_and_coalesced_edits_match_a_fresh_python_parse() {
     editor.insert_at(Position::default(), "# 头部\r\n").unwrap();
     let changes = editor.replaced_lines_since(parser.revision);
     assert!(changes.is_some());
-    parser = Parser::update(Some(parser), editor.snapshot(), editor.revision(), changes);
+    parser = Parser::update(
+        Some(parser),
+        editor.snapshot(),
+        editor.revision(),
+        changes,
+        "python",
+    );
     check(&parser, &editor);
     editor
         .insert_at(Position { line: 1, column: 4 }, "new_")
@@ -28,18 +34,40 @@ fn incremental_and_coalesced_edits_match_a_fresh_python_parse() {
     editor
         .insert_at(Position { line: 2, column: 4 }, "😀")
         .unwrap();
-    parser = Parser::update(Some(parser), editor.snapshot(), editor.revision(), None);
+    parser = Parser::update(
+        Some(parser),
+        editor.snapshot(),
+        editor.revision(),
+        None,
+        "python",
+    );
     check(&parser, &editor);
     editor.undo().unwrap();
-    parser = Parser::update(Some(parser), editor.snapshot(), editor.revision(), None);
+    parser = Parser::update(
+        Some(parser),
+        editor.snapshot(),
+        editor.revision(),
+        None,
+        "python",
+    );
     check(&parser, &editor);
+}
+
+impl HeronApp {
+    pub(in crate::app) fn assert_source_styles(&self, language: &str) {
+        assert_eq!(
+            Syntax::language(self.editor.as_ref().unwrap()),
+            Some(language)
+        );
+        check_styles(self);
+    }
 }
 
 fn check_styles(app: &HeronApp) {
     let editor = app.editor.as_ref().unwrap();
     let syntax = &app.editor_syntax;
     assert!(syntax.pending.is_none());
-    let styles = syntax.styles.as_ref().expect("visible Python styles");
+    let styles = syntax.styles.as_ref().expect("visible source styles");
     assert_eq!(styles.revision, editor.revision());
     let mut shades = HashSet::new();
     for (row, layout) in &app.editor_visible_layouts {

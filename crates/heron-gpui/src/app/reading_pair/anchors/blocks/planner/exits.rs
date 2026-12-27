@@ -57,42 +57,91 @@ impl Scene<'_> {
         Some(length)
     }
 
-    pub(super) fn automatic(&mut self, frame: Rect, _right: Pos, to: Pos) -> Side {
+    pub(super) fn automatic_port(
+        &mut self,
+        frame: Rect,
+        preferred: Pos,
+        to: Pos,
+        slide: bool,
+    ) -> Pos {
         self.watch = frame;
         if self.image.is_none() {
-            return Side::Right;
+            return preferred;
         }
-        let mut best: Option<(f32, Side)> = None;
-        let mut watch = frame;
-        for side in [Side::Right, Side::Top, Side::Bottom, Side::Left] {
-            let from = side.center(frame);
+        let slide = slide && to.x >= self.layout.visible.right();
+        // Respect the already resolved text gap before trying other edges.
+        let right = if slide {
+            self.nearest_sweep(frame, preferred, to)
+        } else {
+            Some(preferred)
+        };
+        // Adjacent algorithms often close off the entire right edge. A port
+        // near the corner saves half a frame of travel while leaving room
+        // for the resize handle and a rounded departure. Keep the midpoints
+        // available if the nearer exit is blocked by a note or printed ink.
+        let near = (slide && frame.size.width >= px(72.)).then(|| frame.right() - px(16.));
+        let candidates = [
+            right.map(|from| (Side::Right, from)),
+            near.map(|x| (Side::Top, point(x, frame.top()))),
+            near.map(|x| (Side::Bottom, point(x, frame.bottom()))),
+            Some((Side::Top, Side::Top.center(frame))),
+            Some((Side::Bottom, Side::Bottom.center(frame))),
+            Some((Side::Left, Side::Left.center(frame))),
+        ];
+        let mut best: Option<(f32, Pos)> = None;
+        let mut watch = self.watch;
+        for (side, from) in candidates.into_iter().flatten() {
             // A clear straight line is the lower bound for this exit.
             let distance = f32::from(to.x - from.x).hypot(f32::from(to.y - from.y));
             if best.is_some_and(|(length, _)| distance >= length) {
                 continue;
             }
             let route = self.route(from, to);
-            // A previously blocked shortcut may become free when a frame moves.
             watch = watch.union(&self.watch);
-            let Some(cost) = self.route_cost(&route, from, to) else {
-                continue;
-            };
-            // Don't squeeze around a blocked right edge when a clean exit
-            // exists. A straight lead followed by one sweep is still clear.
             if side == Side::Right && !route.is_sweep() {
                 continue;
             }
-            // Keep a tight exit available, but prefer room for a round turn
-            // when the alternative costs only a few more pixels.
+            let Some(cost) = self.route_cost(&route, from, to) else {
+                continue;
+            };
             let clear_lead = self.clear(band(from, normal_point(side, from, 8.)));
             watch = watch.union(&self.watch);
             let cost = cost + if clear_lead { 0. } else { 16. };
             if best.is_none_or(|(saved, _)| cost < saved) {
-                best = Some((cost, side));
+                best = Some((cost, from));
             }
         }
         self.watch = watch;
-        best.map_or(Side::Right, |(_, side)| side)
+        best.map_or(preferred, |(_, from)| from)
+    }
+
+    /// Dense equations can leave only a thin clear band. Check the actual
+    /// stroke and its curved tail before giving up the near edge. Search
+    /// outwards from the resolved port to limit motion between frames.
+    fn nearest_sweep(&mut self, frame: Rect, preferred: Pos, to: Pos) -> Option<Pos> {
+        let clear = |scene: &mut Self, from: Pos| {
+            curve::Cubic::new(from, to).clear(scene)
+                || (to.x - from.x > px(64.) && scene.tail(from, to).is_some())
+        };
+        if to.x <= preferred.x || clear(self, preferred) {
+            return Some(preferred);
+        }
+        let direction = if to.y < preferred.y { -1. } else { 1. };
+        let radius = f32::from(frame.size.height).min(64.) as usize;
+        for distance in 1..=radius {
+            let offset = px(direction * distance as f32);
+            for y in [preferred.y + offset, preferred.y - offset] {
+                let candidate = point(preferred.x, y);
+                if y >= frame.top() + px(6.)
+                    && y <= frame.bottom() - px(6.)
+                    && self.clear(band(candidate, candidate))
+                    && clear(self, candidate)
+                {
+                    return Some(candidate);
+                }
+            }
+        }
+        None
     }
 
     fn escape(&mut self, frame: Rect, side: Side, from: Pos, to: Pos) -> Option<Candidate> {

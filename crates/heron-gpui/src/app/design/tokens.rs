@@ -35,6 +35,9 @@ pub(crate) const STATUS_BAR: f32 = 7. * GRID;
 
 pub(crate) const BG: u32 = 0xF6F8FC;
 pub(crate) const PANEL: u32 = 0xFFFFFF;
+/// The paper needs a visible edge against its surrounding reading surface.
+pub(crate) const PAPER_DESK: u32 = 0xE9EDF3;
+pub(crate) const CODE_RAIL: u32 = 0xF7F9FC;
 pub(crate) const SIDEBAR: u32 = 0xF5F7FA;
 pub(crate) const TEXT: u32 = 0x18243B;
 // Neutral wire endpoints and the unassigned wire use the same steel gray.

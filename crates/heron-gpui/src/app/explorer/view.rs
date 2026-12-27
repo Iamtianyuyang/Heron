@@ -202,6 +202,24 @@ impl HeronApp {
                 (format!("explorer-footer-{path}"), label, color, false)
             }
         };
+        let width = self
+            .sidebar_width(window)
+            .unwrap_or(px(tokens::SIDEBAR_WIDTH));
+        let available = f32::from(width) - 52. - depth as f32 * 9.;
+        let variant = if row.directory().is_none() && label.len() as f32 * 6.6 > available {
+            let nearby = self.tree.rows
+                [index.saturating_sub(4)..(index + 5).min(self.tree.rows.len())]
+                .iter()
+                .filter_map(|other| match other {
+                    Row::Entry(file) if !file.is_dir && other.parent() == parent => {
+                        Some(file.name.as_str())
+                    }
+                    _ => None,
+                });
+            filename_variant(&label, nearby)
+        } else {
+            None
+        };
         let tip = row.clone();
         let description = label.clone();
         let target = row.clone();
@@ -272,7 +290,7 @@ impl HeronApp {
             })
             .children((0..depth).map(|_| {
                 div()
-                    .w(px(11.))
+                    .w(px(9.))
                     .flex_none()
                     .h_full()
                     .pl(px(5.))
@@ -298,21 +316,108 @@ impl HeronApp {
                 )
                 .child(icons::render(entry, expanded));
         }
+        let name = div()
+            .truncate()
+            .text_ellipsis_middle()
+            .text_size(px(tokens::BODY))
+            .text_color(rgb(if current || selected {
+                tokens::ACCENT
+            } else {
+                color
+            }))
+            .child(label);
         line.child(
             div()
                 .ml_1()
                 .flex_1()
                 .min_w(px(0.))
-                .truncate()
-                .text_ellipsis_middle()
-                .text_size(px(tokens::BODY))
-                .text_color(rgb(if current || selected {
-                    tokens::ACCENT
-                } else {
-                    color
-                }))
-                .child(label),
+                .flex()
+                .flex_col()
+                .line_height(px(16.))
+                .child(name)
+                .when_some(variant, |column, text| {
+                    column.child(
+                        div()
+                            .truncate()
+                            .text_ellipsis_middle()
+                            .text_size(px(tokens::CAPTION))
+                            .text_color(rgb(tokens::MUTED))
+                            .child(text),
+                    )
+                }),
         )
         .into_any_element()
+    }
+}
+
+/// Many neighbouring generated sources differ only in the middle. Preserve
+/// the literal filename as the primary label and show its varying span below.
+/// Only consider ASCII identifiers, leaving human-language names intact.
+fn filename_variant<'a>(name: &str, near: impl Iterator<Item = &'a str>) -> Option<String> {
+    if !name.is_ascii() {
+        return None;
+    }
+    let mut prefix = name.len();
+    let mut suffix = name.len();
+    for other in near.filter(|s| *s != name) {
+        let left = name
+            .bytes()
+            .zip(other.bytes())
+            .take_while(|(a, b)| a == b)
+            .count();
+        let right = name
+            .bytes()
+            .rev()
+            .zip(other.bytes().rev())
+            .take_while(|(a, b)| a == b)
+            .count();
+        if left >= 8 && right >= 3 {
+            prefix = prefix.min(left);
+            suffix = suffix.min(right);
+        }
+    }
+    if prefix == name.len() {
+        return None;
+    }
+    while prefix > 0 && name.as_bytes()[prefix - 1].is_ascii_digit() {
+        prefix -= 1;
+    }
+    let mut end = name.len() - suffix;
+    if end <= prefix {
+        // This entry omits an optional modifier shared by its neighbours.
+        end = name.rfind('.').unwrap_or(name.len());
+        prefix = name[..prefix]
+            .trim_end_matches('_')
+            .rfind('_')
+            .map_or(0, |i| i + 1);
+    }
+    let span = name.get(prefix..end)?.trim_matches(['_', '-', '.']);
+    (!span.is_empty()).then(|| format!("…{span}…"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn preserve_differences_between_neighbouring_cuda_variants() {
+        let files = [
+            "flash_fwd_split_align_hdim128_bf16_causal_sm80.cu",
+            "flash_fwd_split_align_hdim128_bf16_sm80.cu",
+            "flash_fwd_split_align_hdim128_fp16_causal_sm80.cu",
+            "flash_fwd_split_align_hdim192_fp16_sm80.cu",
+        ];
+        let labels = files.map(|file| filename_variant(file, files.into_iter()).unwrap());
+        assert_eq!(
+            labels,
+            [
+                "…128_bf16_causal…",
+                "…128_bf16…",
+                "…128_fp16_causal…",
+                "…192_fp16…"
+            ]
+        );
+        assert_eq!(filename_variant("参考实现.cu", files.into_iter()), None);
+        assert_eq!(filename_variant("unrelated.cu", files.into_iter()), None);
     }
 }

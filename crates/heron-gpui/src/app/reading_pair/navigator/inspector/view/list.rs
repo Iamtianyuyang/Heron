@@ -60,7 +60,7 @@ impl Controls<'_> {
             .bg(rgb(tokens::BG))
             .px(px(tokens::PAGE_PAD))
             .h(px(9. * GRID))
-            .child(label("本组关联").flex_1())
+            .child(label("当前文件的关联").flex_1())
             .child(caption(count.to_string()))
             .child(
                 keyboard(button(
@@ -173,8 +173,30 @@ impl HeronApp {
                     && self.selected_link.as_ref() == Some(&id)
                     && self.selected_region.as_ref() == Some(&region.id);
                 let route = current.then(|| self.inspector_route()).flatten();
-                let title = paper_title(region, route);
-                let target = Target::new(&link.code, route);
+                let mut title = paper_title(region, route);
+                if title == filename(&region.theory.path) {
+                    if let Some(caption) = self
+                        .passage_caption(region)
+                        .filter(|value| content::meaningful(value, region))
+                    {
+                        title = caption;
+                    }
+                }
+                // Only resolve the few visible rows. Rows outside the current
+                // selection can also have verified symbols in this file.
+                let mut target = Target::new(&link.code, route);
+                if matches!(route, None | Some(Route::OffPage { .. })) {
+                    if let Some(lines) = self.verified_source_lines(link) {
+                        if lines != (link.code.start, link.code.end) {
+                            target.range = line_range(lines);
+                        }
+                        if target.name == target.file {
+                            if let Some(symbol) = self.route_symbol(link, lines) {
+                                target.name = symbol;
+                            }
+                        }
+                    }
+                }
                 let source = target.description(&link.code.path);
                 let page = page_label(region);
                 let paper = match &page {

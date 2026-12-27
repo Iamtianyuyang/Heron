@@ -13,10 +13,27 @@ fn association_index_checks_inclusive_ranges_and_registry_identity() {
     session.create_region_link(region, link.clone()).unwrap();
     let loaded = Index::new(&session, role);
     let delayed = Index::new(&session, role);
+    let excerpts = Index::with_passages(&session, role, |region| {
+        (region.id == "reg_a").then_some("a visible PDF excerpt".to_owned())
+    });
+    assert_eq!(excerpts.search("Visible Softmax L276").unwrap().len(), 1);
+    assert!(excerpts.search("visible L282").unwrap().is_empty());
+    assert!(loaded.search("visible").unwrap().is_empty());
     for line in [276, 278, 281] {
         let query = format!("L{line} 边界校验 实现 softmax");
         assert_eq!(loaded.search(&query).unwrap().len(), 1);
     }
+    let relocated = Some(("link_a", (277, 282)));
+    assert_eq!(
+        loaded.search_at("softmax L282", relocated).unwrap().len(),
+        1
+    );
+    assert!(loaded.search_at("L276", relocated).unwrap().is_empty());
+    assert_eq!(loaded.search_at("L277", relocated).unwrap().len(), 1);
+    assert!(loaded
+        .search_at("L282", Some(("other", (277, 282))))
+        .unwrap()
+        .is_empty());
     assert!(loaded.search("L282").unwrap().is_empty());
     let hit = loaded.search("").unwrap().pop().unwrap();
     assert_eq!(hit.resolve(&session).unwrap().0.id, link.id);

@@ -63,11 +63,15 @@ impl HeronApp {
     }
 
     pub(in crate::app) fn external_change_path(&self) -> Option<&str> {
-        if !self.editing || !self.standalone_source() {
+        if !self.editing || self.center_view != CenterView::Document {
             return None;
         }
         let path = self.editor.as_ref()?.path()?;
-        let relative = &self.document.as_ref()?.path;
+        let relative = match &self.reading_pair {
+            Some(pair) => &pair.path,
+            None if self.standalone_source() => &self.document.as_ref()?.path,
+            _ => return None,
+        };
         let changed = self
             .editor_error
             .as_deref()?

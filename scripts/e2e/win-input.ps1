@@ -1,74 +1,105 @@
-param(
-  [Parameter(Mandatory=$true)][ValidateSet('focus','click','drag')] [string]$Mode,
-  [int]$X1, [int]$Y1, [int]$X2, [int]$Y2 = 0,
-  [string]$WindowTitle = 'Heron'
-)
-
-# Synthetic input for GPUI windows.
-#
-# Two things must both hold, otherwise the click is silently lost:
-#   1. the process is DPI aware. The reference desktop runs at 150%, so an
-#      unaware process has every coordinate rescaled by Windows and clicks land
-#      about 1.5x away from the requested pixel.
-#   2. the target window is the foreground window. A window started with
-#      Start-Process is not guaranteed to be active, and synthetic input does
-#      not reach a GPUI window that is not in front.
-
-Add-Type -AssemblyName System.Windows.Forms
-Add-Type -TypeDefinition @"
-using System;
-using System.Runtime.InteropServices;
-public class Native {
-  [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
-  [DllImport("user32.dll")] public static extern void mouse_event(uint f, uint dx, uint dy, int data, UIntPtr extra);
-  [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
-  [DllImport("user32.dll")] public static extern IntPtr FindWindow(string cls, string title);
-  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
-  [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int cmd);
-  public const uint LEFTDOWN = 0x0002, LEFTUP = 0x0004;
+# Private helpers for link-loop.ps1. Send window messages only to the GPUI
+# window owned by the process the test created. Never move the system pointer.
+Add-Type -AssemblyName System.Drawing
+if (-not ('HeronTest.Window' -as [type])) {
+  Add-Type -Namespace HeronTest -Name Window -MemberDefinition @"
+[DllImport("user32.dll")] public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr value);
+[DllImport("user32.dll")] public static extern int GetDpiForWindow(IntPtr h);
+[DllImport("user32.dll")] public static extern bool EnumWindows(Callback cb, IntPtr data);
+[DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint process);
+[DllImport("user32.dll")] public static extern int GetWindowTextLength(IntPtr h);
+[DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetClassName(IntPtr h, System.Text.StringBuilder s, int n);
+[DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out Rect rect);
+[DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr h, out Rect rect);
+[DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int w, int height, uint flags);
+[DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern bool PostMessage(IntPtr h, uint msg, IntPtr key, IntPtr point);
+[DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr h, IntPtr dc, uint flags);
+public delegate bool Callback(IntPtr h, IntPtr data);
+public struct Rect { public int left, top, right, bottom; }
+public static bool Owned(IntPtr h, int processId) {
+    uint owner;
+    return GetWindowThreadProcessId(h, out owner) != 0 && owner == processId;
+}
+public static IntPtr Find(int processId) {
+    IntPtr result = IntPtr.Zero;
+    EnumWindows(delegate(IntPtr h, IntPtr unused) {
+        if (!Owned(h, processId)) return true;
+        var name = new System.Text.StringBuilder(128);
+        GetClassName(h, name, name.Capacity);
+        if (name.ToString() != "Zed::Window" || GetWindowTextLength(h) == 0) return true;
+        result = h;
+        return false;
+    }, IntPtr.Zero);
+    return result;
 }
 "@
-
-[Native]::SetProcessDPIAware() | Out-Null
-
-# Match by process, not by title: the GPUI title bar is painted by the app, so
-# the OS window title is not the string a screenshot shows.
-$proc = Get-Process -Name 'heron-gpui' -ErrorAction SilentlyContinue |
-        Where-Object { $_.MainWindowHandle -ne 0 } |
-        Select-Object -First 1
-if (-not $proc) {
-  Write-Error "no heron-gpui window found"
-  exit 2
 }
-$h = [IntPtr]$proc.MainWindowHandle
-[Native]::ShowWindow($h, 9) | Out-Null
-[Native]::SetForegroundWindow($h) | Out-Null
-Start-Sleep -Milliseconds 250
 
-function Move-To([int]$x, [int]$y) {
-  [Native]::SetCursorPos($x, $y) | Out-Null
-  Start-Sleep -Milliseconds 30
-}
-function Press-Down { [Native]::mouse_event([Native]::LEFTDOWN, 0, 0, 0, [UIntPtr]::Zero) }
-function Press-Up   { [Native]::mouse_event([Native]::LEFTUP, 0, 0, 0, [UIntPtr]::Zero) }
-
-if ($Mode -eq 'focus') {
-  Write-Output "focused $WindowTitle"
-}
-elseif ($Mode -eq 'click') {
-  Move-To $X1 $Y1
-  Press-Down; Start-Sleep -Milliseconds 60; Press-Up
-  Write-Output "click $X1,$Y1"
-} else {
-  Move-To $X1 $Y1
-  Press-Down
-  $steps = 12
-  for ($i = 1; $i -le $steps; $i++) {
-    $x = [int]($X1 + ($X2 - $X1) * $i / $steps)
-    $y = [int]($Y1 + ($Y2 - $Y1) * $i / $steps)
-    Move-To $x $y
+function Assert-HeronWindow {
+  if ($appProc.HasExited -or -not [HeronTest.Window]::Owned($hwnd, $appProc.Id)) {
+    throw 'The test window exited or changed ownership'
   }
-  Start-Sleep -Milliseconds 60
-  Press-Up
-  Write-Output "drag $X1,$Y1 -> $X2,$Y2"
+}
+
+function Set-HeronClientSize {
+  Assert-HeronWindow
+  $script:scale = [HeronTest.Window]::GetDpiForWindow($hwnd) / 96.0
+  $outer = New-Object HeronTest.Window+Rect
+  $inner = New-Object HeronTest.Window+Rect
+  $cw = [int](1920 * $scale)
+  $ch = [int](1080 * $scale)
+  if ($cw -lt 1 -or -not [HeronTest.Window]::GetWindowRect($hwnd, [ref]$outer) -or
+      -not [HeronTest.Window]::GetClientRect($hwnd, [ref]$inner)) { throw 'No window geometry' }
+  $w = $cw + $outer.right - $outer.left - $inner.right
+  $h = $ch + $outer.bottom - $outer.top - $inner.bottom
+  # NOSENDCHANGING | SHOWWINDOW | NOACTIVATE | NOZORDER. Avoid the monitor
+  # size clamp without changing the display mode, focus or cursor position.
+  if (-not [HeronTest.Window]::SetWindowPos($hwnd, [IntPtr]::Zero, 0, 0, $w, $h, 0x454)) {
+    throw 'Cannot size the GPUI test window'
+  }
+  Start-Sleep -Milliseconds 1200
+  if (-not [HeronTest.Window]::GetClientRect($hwnd, [ref]$inner) -or
+      $inner.right -ne $cw -or $inner.bottom -ne $ch) { throw 'Expected 1920 x 1080 logical client' }
+}
+
+function Save-HeronFrame([string]$Name) {
+  Assert-HeronWindow
+  $bitmap = [Drawing.Bitmap]::new([int](1920 * $scale), [int](1080 * $scale))
+  try {
+    $g = [Drawing.Graphics]::FromImage($bitmap)
+    $dc = $g.GetHdc()
+    try {
+      # PW_CLIENTONLY | PW_RENDERFULLCONTENT works even behind another window.
+      if (-not [HeronTest.Window]::PrintWindow($hwnd, $dc, 3)) { throw "Cannot capture $Name" }
+    } finally {
+      $g.ReleaseHdc($dc)
+      $g.Dispose()
+    }
+    $bitmap.Save((Join-Path $run "$Name.png"), [Drawing.Imaging.ImageFormat]::Png)
+  } finally {
+    $bitmap.Dispose()
+  }
+}
+
+function Send-HeronMessage([int]$Message, [int]$Buttons, [int]$X, [int]$Y) {
+  Assert-HeronWindow
+  $point = ([int]($Y * $scale) -shl 16) -bor [int]($X * $scale)
+  if (-not [HeronTest.Window]::PostMessage($hwnd, $Message, $Buttons, $point)) {
+    throw "Cannot deliver message $Message"
+  }
+}
+
+function Invoke-HeronPointer([int]$X, [int]$Y, [int]$ToX = $X, [int]$ToY = $Y) {
+  Send-HeronMessage 0x200 0 $X $Y
+  Start-Sleep -Milliseconds 100
+  Send-HeronMessage 0x201 1 $X $Y
+  Start-Sleep -Milliseconds 120
+  if ($ToX -ne $X -or $ToY -ne $Y) {
+    for ($i = 1; $i -le 15; $i++) {
+      Send-HeronMessage 0x200 1 ($X + ($ToX-$X)*$i/15) ($Y + ($ToY-$Y)*$i/15)
+      Start-Sleep -Milliseconds 35
+    }
+  }
+  Send-HeronMessage 0x202 0 $ToX $ToY
+  Start-Sleep -Milliseconds 420
 }

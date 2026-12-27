@@ -146,6 +146,42 @@ fn close_snapshot_app(cx: &mut TestAppContext, app: &Entity<HeronApp>) {
 }
 
 #[gpui::test]
+fn snapshot_keyboard_changes_comparison_only_after_activation(cx: &mut TestAppContext) {
+    let fixture = setup_snapshot_project();
+    let (app, view) = open_snapshot_window(cx, &fixture);
+    click_snapshot(view, "btn-view-snapshots");
+    click_snapshot(view, "snapshot-capture");
+    pump_snapshot_until(view, &app, |app| {
+        !app.snapshot_ui.capturing && app.snapshot_ui.base.is_some()
+    });
+    let first = app.read_with(&*view, |app, _| {
+        app.snapshot_ui.base.as_ref().unwrap().id.clone()
+    });
+    let source = fixture.project.join("code/a.py");
+    fs::write(&source, "print('updated')\n").unwrap();
+    click_snapshot(view, "snapshot-capture");
+    pump_snapshot_until(view, &app, |app| {
+        !app.snapshot_ui.capturing && app.snapshot_ui.base.as_ref().is_some_and(|b| b.id != first)
+    });
+    super::tests::tab_navigation::tab_to_list(view, &app);
+    view.simulate_keystrokes("down");
+    view.run_until_parked();
+    app.read_with(&*view, |app, _| {
+        assert_ne!(app.snapshot_ui.base.as_ref().unwrap().id, first)
+    });
+    super::tests::tab_navigation::press_control(view, "space");
+    pump_snapshot_until(view, &app, |app| {
+        !app.snapshot_ui.inspecting && app.snapshot_ui.base.as_ref().is_some_and(|b| b.id == first)
+    });
+    app.read_with(&*view, |app, _| {
+        assert_eq!(app.snapshot_ui.diff.as_ref().unwrap().changes.len(), 1);
+        assert!(!app.snapshot_ui.confirming_restore);
+    });
+    assert_eq!(fs::read_to_string(source).unwrap(), "print('updated')\n");
+    close_snapshot_app(view, &app);
+}
+
+#[gpui::test]
 fn snapshot_comparison_results_stay_on_the_snapshot_page(cx: &mut TestAppContext) {
     let fixture = setup_snapshot_project();
     let (app, view) = open_snapshot_window(cx, &fixture);

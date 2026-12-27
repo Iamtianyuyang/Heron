@@ -5,15 +5,13 @@
 
 use std::path::Path;
 
-use gpui::{
-    div, prelude::*, px, rgb, rgba, AnyElement, ClickEvent, Context, FontWeight, MouseButton, Role,
-};
+use gpui::{div, prelude::*, px, rgb, rgba, AnyElement, ClickEvent, Context, FontWeight, Role};
 use heron_app::settings::TitleBarStyle;
 
-use super::design::tokens;
+use super::design::{icons::Icon, tokens};
 use super::sidebar::NavigationTip;
 use super::HeronApp;
-use crate::app::shell::{rail, Workspace};
+use crate::app::shell::{rail, rail_heading, rail_item, Workspace};
 
 const PAGE_MAX_WIDTH: f32 = 840.;
 const ROW_MIN_HEIGHT: f32 = 44.;
@@ -283,7 +281,11 @@ impl HeronApp {
         ));
 
         let active = self.settings_section;
-        let mut nav = rail().id("settings-navigation").overflow_y_scroll();
+        let mut nav = rail()
+            .child(rail_heading("设置"))
+            .id("settings-navigation")
+            .overflow_y_scroll()
+            .gap(px(tokens::GRID));
         let mut sections = div()
             .id(("settings-sections", active))
             .flex_1()
@@ -292,32 +294,29 @@ impl HeronApp {
             .flex()
             .flex_col()
             .overflow_y_scroll();
+        let icons = [Icon::Settings, Icon::Window, Icon::Project, Icon::Info];
         for (index, (title, rows)) in groups.into_iter().enumerate() {
             let selected = index == active;
             nav = nav.child(super::design::controls::press_button(
-                div()
+                rail_item(selected)
                     .id(("settings-nav", index))
                     .debug_selector(move || format!("settings-nav-{index}"))
                     .role(Role::Button)
                     .aria_label(title)
                     .aria_selected(selected)
-                    .flex_none()
-                    .h(px(tokens::BAR))
-                    .px(px(tokens::SECTION_GAP))
-                    .flex()
-                    .items_center()
+                    .h(px(tokens::ROW + tokens::GRID))
                     .cursor_pointer()
-                    .text_size(px(tokens::BODY))
-                    .text_color(rgb(if selected {
-                        tokens::ACCENT
-                    } else {
-                        tokens::MUTED
-                    }))
-                    .when(selected, |tab| {
-                        tab.bg(rgb(tokens::ACCENT_SOFT))
-                            .font_weight(FontWeight::SEMIBOLD)
+                    .when(!selected, |el| {
+                        el.hover(|tab| tab.bg(rgba(tokens::HOVER_RGBA)))
                     })
-                    .hover(|tab| tab.bg(rgba(tokens::HOVER_RGBA)))
+                    .child(icons[index].draw(
+                        16.,
+                        if selected {
+                            tokens::ACCENT
+                        } else {
+                            tokens::MUTED
+                        },
+                    ))
                     .child(title),
                 cx.listener(move |app, _: &ClickEvent, _, cx| {
                     app.settings_section = index;
@@ -325,8 +324,36 @@ impl HeronApp {
                 }),
             ));
             if selected {
-                sections =
-                    sections.child(div().flex_none().w_full().flex().flex_col().children(rows));
+                let mut group = div()
+                    .flex_none()
+                    .w_full()
+                    .flex()
+                    .flex_col()
+                    .rounded(px(tokens::CARD_RADIUS))
+                    .bg(rgb(tokens::PANEL))
+                    .border_1()
+                    .border_color(rgba(tokens::BORDER_RGBA));
+                for (position, row) in rows.into_iter().enumerate() {
+                    if position > 0 {
+                        group = group.child(
+                            div()
+                                .mx(px(tokens::PAGE_PAD))
+                                .h(px(1.))
+                                .bg(rgba(tokens::BORDER_RGBA)),
+                        );
+                    }
+                    group = group.child(row);
+                }
+                sections = sections
+                    .gap(px(tokens::PAGE_PAD))
+                    .child(
+                        div()
+                            .debug_selector(|| "settings-section-title".into())
+                            .text_size(px(tokens::TITLE))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(title),
+                    )
+                    .child(group);
             }
         }
         let body = div()
@@ -334,7 +361,8 @@ impl HeronApp {
             .flex()
             .flex_col()
             .items_center()
-            .bg(rgb(tokens::PANEL))
+            .p(px(tokens::PAGE_PAD * 2.))
+            .bg(rgb(tokens::BG))
             .text_color(rgb(tokens::TEXT))
             .child(notices.max_w(px(PAGE_MAX_WIDTH)))
             .child(sections.max_w(px(PAGE_MAX_WIDTH)));
@@ -368,10 +396,8 @@ fn settings_row_element(
     div()
         .w_full()
         .min_h(px(ROW_MIN_HEIGHT))
-        .border_b_1()
-        .border_color(rgba(tokens::BORDER_RGBA))
         .px(px(4. * tokens::GRID))
-        .py(px(2.5 * tokens::GRID))
+        .py(px(tokens::PAGE_PAD))
         .flex()
         .flex_row()
         .items_center()
@@ -403,7 +429,7 @@ fn settings_switch(
     toggle: impl Fn(&mut HeronApp, &mut Context<HeronApp>) + 'static,
     cx: &mut Context<HeronApp>,
 ) -> AnyElement {
-    div()
+    let button = div()
         .id(selector)
         .debug_selector(move || selector.to_string())
         .role(Role::Button)
@@ -416,8 +442,6 @@ fn settings_switch(
         .items_center()
         .justify_center()
         .cursor_pointer()
-        .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
-        .on_click(cx.listener(move |app, _: &ClickEvent, _, cx| toggle(app, cx)))
         .child(
             div()
                 .w(px(8. * tokens::GRID))
@@ -435,8 +459,12 @@ fn settings_switch(
                         .rounded(px(1.5 * tokens::GRID))
                         .bg(rgb(tokens::PANEL)),
                 ),
-        )
-        .into_any_element()
+        );
+    super::design::controls::press_button(
+        button,
+        cx.listener(move |app, _: &ClickEvent, _, cx| toggle(app, cx)),
+    )
+    .into_any_element()
 }
 
 fn settings_segment(
@@ -446,7 +474,7 @@ fn settings_segment(
     action: impl Fn(&mut HeronApp, &mut Context<HeronApp>) + 'static,
     cx: &mut Context<HeronApp>,
 ) -> AnyElement {
-    div()
+    let button = div()
         .id(selector)
         .debug_selector(move || selector.to_string())
         .role(Role::Button)
@@ -473,14 +501,16 @@ fn settings_segment(
             tokens::MUTED
         }))
         .cursor_pointer()
-        .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
-        .on_click(cx.listener(move |app, _: &ClickEvent, _, cx| action(app, cx)))
-        .child(label)
-        .into_any_element()
+        .child(label);
+    super::design::controls::press_button(
+        button,
+        cx.listener(move |app, _: &ClickEvent, _, cx| action(app, cx)),
+    )
+    .into_any_element()
 }
 
 fn data_dir_open_button(cx: &mut Context<HeronApp>) -> AnyElement {
-    div()
+    let button = div()
         .id("settings-open-data-dir")
         .debug_selector(|| "settings-open-data-dir".to_string())
         .role(Role::Button)
@@ -499,10 +529,12 @@ fn data_dir_open_button(cx: &mut Context<HeronApp>) -> AnyElement {
         .cursor_pointer()
         .text_size(px(tokens::CAPTION))
         .text_color(rgb(tokens::ACCENT))
-        .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
-        .on_click(cx.listener(|app, _: &ClickEvent, _, cx| app.open_settings_data_dir(cx)))
-        .child("打开文件夹")
-        .into_any_element()
+        .child("打开文件夹");
+    super::design::controls::press_button(
+        button,
+        cx.listener(|app, _: &ClickEvent, _, cx| app.open_settings_data_dir(cx)),
+    )
+    .into_any_element()
 }
 
 /// 路径太长时保留盘符与末级目录，中间省略。

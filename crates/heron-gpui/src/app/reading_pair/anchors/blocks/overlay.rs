@@ -9,6 +9,7 @@ use ports::{CustomPortSelection, Endpoint, FrameKey, Port, PortKey};
 
 mod counts;
 mod feedback;
+mod landing;
 mod replay;
 pub(in crate::app::reading_pair::anchors) use feedback::Callout;
 pub(super) use feedback::Glyph;
@@ -556,11 +557,10 @@ impl Overlay {
             }
         }
         overlay.crowded = overlay.ports.len() > 3 && app.crowded_page(layout);
-        ports::spread_code_ports_keyed(
-            &mut overlay.ports,
-            Some(&overlay.keys),
-            app.editor_scroll.bounds(),
-        );
+        // Resolve the nearest visible source row before comparing exits. The
+        // centre of a long source range can be hundreds of pixels away and
+        // make a clear horizontal connection look more costly than a detour.
+        overlay.land_on_source_rows(app.editor_scroll.bounds(), app.editor_scroll_offset);
         let temporary = anchors.blocks.temporary_exit();
         planner::place(
             app,
@@ -579,6 +579,14 @@ impl Overlay {
             &mut overlay.ports,
             &overlay.keys,
             app.frame_paper_spread(),
+        );
+        // A nested passage may have moved away from a neighbouring dot. Use
+        // its final exit for routing, drawing and pointer hit testing alike.
+        overlay.land_on_source_rows(app.editor_scroll.bounds(), app.editor_scroll_offset);
+        ports::spread_code_ports_keyed(
+            &mut overlay.ports,
+            Some(&overlay.keys),
+            app.editor_scroll.bounds(),
         );
         if let Some((key, center)) = app
             .wire_drag()
@@ -742,7 +750,14 @@ impl Overlay {
                     bar: band.bar,
                     bounds: group.bounds,
                     hitbox,
-                    color: group.color,
+                    // A saved block may have a different palette entry from
+                    // the active wire, especially after a block-to-block drag.
+                    color: overlay
+                        .wires
+                        .iter()
+                        .rev()
+                        .find(|wire| wire.active && group.indices().any(|i| i == wire.code))
+                        .map_or(group.color, |wire| overlay.ports[wire.code].color),
                 });
             }
         }
@@ -820,6 +835,8 @@ impl Overlay {
             routes.clear();
             tones.clear();
             port_hits.clear();
+            #[cfg(test)]
+            pair.anchors.blocks.painted_readonly_end.set(None);
             port_hits.extend(self.port_hit_areas.iter().copied());
             for wire in &self.wires {
                 routes.insert(wire.id.clone(), self.route(wire));
@@ -879,7 +896,11 @@ impl Overlay {
         let hovered = self.nearest_hovered_port(window);
         for (index, port) in self.ports.iter().enumerate() {
             let handle = handles.next_if(|(i, _)| *i == index);
-            if handle.is_none() && !(self.passive_ports && port.enabled) {
+            if !port.enabled {
+                self.paint_readonly_end(index, entity.read(cx), window);
+                continue;
+            }
+            if handle.is_none() && !self.passive_ports {
                 continue;
             }
             let key = self.key(index);
@@ -917,10 +938,12 @@ impl Overlay {
                     .corner_radii(halo),
                 );
             }
+            let solid = port.active || focused || glyph != feedback::Glyph::None;
+            let (inside, outline) = if solid { (tone, PANEL) } else { (PANEL, tone) };
             window.paint_quad(
-                fill(circle, rgb(tone))
-                    .border_color(rgb(PANEL))
-                    .border_widths(px(1.5))
+                fill(circle, rgb(inside))
+                    .border_color(rgb(outline))
+                    .border_widths(px(if solid { 1.25 } else { 1.6 }))
                     .corner_radii(radius),
             );
             if matches!(glyph, feedback::Glyph::Plus | feedback::Glyph::Minus) {

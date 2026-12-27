@@ -20,6 +20,18 @@ pub(in crate::app::editor) fn editor_theme() -> &'static Arc<HighlightTheme> {
         syntax.string = token("#086448");
         syntax.comment = token("#556374");
         syntax.comment_doc = syntax.comment;
+        syntax.type_ = token("#206462");
+        syntax.boolean = token("#8B3D48");
+        syntax.constant = syntax.boolean;
+        syntax.constructor = syntax.function;
+        syntax.preproc = syntax.keyword;
+        syntax.property = syntax.variable;
+        syntax.attribute = syntax.function;
+        syntax.variable_special = syntax.keyword;
+        syntax.operator = token("#435167");
+        syntax.punctuation = syntax.operator;
+        syntax.punctuation_bracket = syntax.operator;
+        syntax.punctuation_delimiter = syntax.operator;
         theme
     });
     &THEME

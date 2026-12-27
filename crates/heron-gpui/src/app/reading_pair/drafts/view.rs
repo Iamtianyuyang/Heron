@@ -86,41 +86,44 @@ impl HeronApp {
         let drafts = &self.source_drafts.0;
         let path = drafts.front()?.path.clone();
         let tip = format!("切回 {path} · 点击可轮换源码草稿");
+        let control = div()
+            .id("desk-drafts")
+            .debug_selector(|| "desk-drafts".to_string())
+            .role(gpui::Role::Button)
+            .aria_label(format!("切回源码草稿 {path}"))
+            .tooltip(move |_, cx| cx.new(|_| sidebar::NavigationTip(tip.clone())).into())
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(tokens::CONTROL_RADIUS))
+            .px(px(2. * tokens::GRID))
+            .gap(px(tokens::GRID))
+            .h(px(24.))
+            .text_size(px(tokens::CAPTION))
+            .font_features(self.numerals.features())
+            .text_color(rgb(tokens::TEXT))
+            .bg(rgb(tokens::BG))
+            .cursor_pointer()
+            .hover(|style| style.bg(rgb(tokens::ACCENT_SOFT)))
+            .on_mouse_down(gpui::MouseButton::Left, |_, window, _| {
+                window.prevent_default()
+            })
+            .child("草稿")
+            .child(
+                div()
+                    .text_color(rgb(tokens::ACCENT))
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .child(drafts.len().to_string()),
+            );
         Some(
-            div()
-                .id("desk-drafts")
-                .debug_selector(|| "desk-drafts".to_string())
-                .role(gpui::Role::Button)
-                .aria_label(format!("切回源码草稿 {path}"))
-                .tooltip(move |_, cx| cx.new(|_| sidebar::NavigationTip(tip.clone())).into())
-                .flex_none()
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(px(tokens::CONTROL_RADIUS))
-                .px(px(2. * tokens::GRID))
-                .gap(px(tokens::GRID))
-                .h(px(24.))
-                .text_size(px(tokens::CAPTION))
-                .font_features(self.numerals.features())
-                .text_color(rgb(tokens::TEXT))
-                .bg(rgb(tokens::BG))
-                .cursor_pointer()
-                .hover(|style| style.bg(rgb(tokens::ACCENT_SOFT)))
-                .on_mouse_down(gpui::MouseButton::Left, |_, window, _| {
-                    window.prevent_default()
-                })
-                .on_click(cx.listener(move |app, _, window, cx| {
+            design::controls::press_button(
+                control,
+                cx.listener(move |app, _: &gpui::ClickEvent, window, cx| {
                     app.activate_parked_draft(&path, window, cx);
-                }))
-                .child("草稿")
-                .child(
-                    div()
-                        .text_color(rgb(tokens::ACCENT))
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .child(drafts.len().to_string()),
-                )
-                .into_any_element(),
+                }),
+            )
+            .into_any_element(),
         )
     }
 }

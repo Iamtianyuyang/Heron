@@ -27,7 +27,9 @@ impl HeronApp {
         let previous = pair.split.inspector;
         let geometry = Geometry::workspace(window.viewport_size(), dock, pair, sidebar, dragging);
         let lost_sidebar = !pair.sidebar_visible()
-            && (self.outline_focus.is_focused(window) || self.sidebar.handle_focused(window));
+            && (self.outline_focus.is_focused(window)
+                || self.sidebar.handle_focused(window)
+                || self.sidebar.relation_focus.is_focused(window));
         let lost_inspector = previous != Inspector::Hidden
             && !pair.inspector_visible()
             && pair.split.inspector_focus.contains_focused(window, cx);
@@ -180,7 +182,14 @@ impl HeronApp {
                     .flex()
                     .occlude()
                     .shadow_lg()
-                    .child(self.render_sidebar(sidebar.unwrap_or(px(tokens::SIDEBAR_WIDTH)), cx)),
+                    .child(self.render_sidebar(
+                        sidebar.unwrap_or(px(if self.has_relation_tab() {
+                            tokens::INSPECTOR_WIDTH
+                        } else {
+                            tokens::SIDEBAR_WIDTH
+                        })),
+                        cx,
+                    )),
             );
         }
         workspace.into_any_element()

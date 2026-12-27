@@ -43,6 +43,38 @@ pub(super) enum Route {
 }
 
 impl HeronApp {
+    /// Use the same verified title in the index and the bar. Legacy PDF
+    /// boxes store a page placeholder, even after page text becomes available.
+    pub(in crate::app) fn passage_caption(&self, region: &Region) -> Option<String> {
+        paper_title(region).or_else(|| caption(&self.cached_passage_text(region)?))
+    }
+
+    pub(in crate::app) fn cached_passage_text(&self, region: &Region) -> Option<String> {
+        let document = self.document.as_ref()?;
+        passage_text(
+            region,
+            &document.path,
+            document.pdf_digest.as_deref()?,
+            &document.pdf.as_ref()?.texts,
+        )
+    }
+
+    pub(in crate::app) fn displayed_source_lines(&self, link: &Link) -> (u32, u32) {
+        self.verified_source_lines(link)
+            .unwrap_or((link.code.start, link.code.end))
+    }
+
+    pub(in crate::app) fn selected_source_symbol(&self, id: &str) -> Option<&str> {
+        let current = self.reading_pair.as_ref()?.navigator.current.as_ref()?;
+        if current.key.link != id || self.selected_link.as_deref() != Some(id) {
+            return None;
+        }
+        match &current.route {
+            Route::Located { symbol, .. } => symbol.as_deref(),
+            _ => None,
+        }
+    }
+
     pub(in crate::app::reading_pair) fn route_off_page(&self) -> bool {
         self.reading_pair
             .as_ref()
@@ -176,7 +208,19 @@ impl HeronApp {
         Some(Route::Located {
             title: title.into(),
             color: PALETTE[tone as usize % PALETTE.len()],
-            symbol: self.route_symbol(link, lines).map(Into::into),
+            symbol: self
+                .route_symbol(link, lines)
+                .map(str::to_owned)
+                .or_else(|| {
+                    link.code
+                        .symbol
+                        .as_deref()
+                        .filter(|name| {
+                            !name.trim().is_empty() && lines == (link.code.start, link.code.end)
+                        })
+                        .map(|name| truncate_text(name.trim(), 160))
+                })
+                .map(Into::into),
             file: Path::new(&pair.path)
                 .file_name()?
                 .to_string_lossy()
@@ -234,9 +278,24 @@ impl HeronApp {
     }
 }
 
+/// Never index a quote from another document or another revision of this PDF.
+pub(super) fn passage_text(
+    region: &Region,
+    path: &str,
+    digest: &str,
+    texts: &HashMap<usize, Arc<PageText>>,
+) -> Option<String> {
+    let area = region.theory.area.as_ref()?;
+    if region.theory.path != path || !digest.eq_ignore_ascii_case(&area.digest) {
+        return None;
+    }
+    let page = area.page.checked_sub(1)? as usize;
+    anchors::extract_text(texts.get(&page)?, area)
+}
+
 fn caption(value: &str) -> Option<String> {
     let first = value.lines().find(|line| !line.trim().is_empty())?;
-    Some(truncate_text(first, 48).replace('\t', " "))
+    Some(truncate_text(first.trim(), 48).replace('\t', " "))
 }
 
 fn paper_title(region: &Region) -> Option<String> {

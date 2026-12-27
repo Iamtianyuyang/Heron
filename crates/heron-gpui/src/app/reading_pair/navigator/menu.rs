@@ -266,21 +266,23 @@ impl HeronApp {
                         .text_color(rgb(tokens::ACCENT))
                 }),
             )
-            .child(
-                button("保存", "btn-save", Self::save_editor_action, cx)
-                    .w(px(9. * tokens::GRID))
-                    .aria_label(if dirty {
-                        "保存更改，有未保存的修改"
-                    } else {
-                        "保存更改，当前没有未保存的修改"
-                    })
-                    .when(dirty, |item| {
-                        item.bg(rgb(tokens::ACCENT_SOFT))
-                            .text_color(rgb(tokens::ACCENT))
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                    })
-                    .when(!dirty, |item| item.text_color(rgb(tokens::MUTED))),
-            )
+            .when(!dirty || self.reading_pair.is_none(), |row| {
+                row.child(
+                    button("保存", "btn-save", Self::save_editor_action, cx)
+                        .w(px(9. * tokens::GRID))
+                        .aria_label(if dirty {
+                            "保存更改，有未保存的修改"
+                        } else {
+                            "保存更改，当前没有未保存的修改"
+                        })
+                        .when(dirty, |item| {
+                            item.bg(rgb(tokens::ACCENT_SOFT))
+                                .text_color(rgb(tokens::ACCENT))
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                        })
+                        .when(!dirty, |item| item.text_color(rgb(tokens::MUTED))),
+                )
+            })
     }
 
     /// 顶栏只留结论，`SQLite · rev N` 这类开发者信息放到更多里。

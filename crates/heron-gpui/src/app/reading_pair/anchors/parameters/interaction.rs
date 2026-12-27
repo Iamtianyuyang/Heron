@@ -6,6 +6,16 @@ pub(in crate::app::reading_pair::anchors) struct Reveal {
     link: String,
 }
 
+/// Retain an explicit navigation only while the reader is still at that
+/// position. Resizing a pane can crop a passage that fitted on the last frame.
+pub(in crate::app::reading_pair::anchors) struct RevealedFrame {
+    request: Reveal,
+    viewport: gpui::Size<Pixels>,
+    offset: Point<Pixels>,
+    zoom: crate::app::pdf::zoom::Zoom,
+    scrolled: bool,
+}
+
 impl Reveal {
     fn current(&self, app: &HeronApp) -> bool {
         self.generation == app.pdf_generation
@@ -170,6 +180,7 @@ impl HeronApp {
             let anchors = &mut pair.anchors;
             anchors.alignment.set(alignment::Alignment::Inactive);
             anchors.reveal.set(None);
+            anchors.revealed.set(None);
             if receipt_epoch.is_none_or(|epoch| epoch == anchors.motion.epoch) {
                 anchors.cue =
                     (!cx.reduce_motion()).then(|| (id.to_owned(), cx.background_executor().now()));
@@ -214,6 +225,7 @@ impl HeronApp {
                 page: pdf.current_page,
                 link: link.clone(),
             });
+        pair.anchors.revealed.set(None);
         pair.anchors.reveal.set(request);
     }
 
@@ -236,7 +248,35 @@ impl HeronApp {
         let Some(pair) = &self.reading_pair else {
             return;
         };
-        let Some(request) = pair.anchors.reveal.take() else {
+        let anchors = &pair.anchors;
+        let scroll = &anchors.scroll;
+        let viewport = scroll.bounds().size;
+        let request = if let Some(request) = anchors.reveal.take() {
+            request
+        } else if let Some(previous) = anchors.revealed.take() {
+            if !previous.request.current(self)
+                || previous.zoom != self.pdf_zoom
+                || self.paper_box_active()
+                || self.editor.as_ref().is_some_and(EditorDocument::dirty)
+            {
+                return;
+            }
+            if previous.viewport == viewport {
+                // On resize the split has already scaled the offset. At a
+                // fixed size an offset change belongs to the reader instead.
+                if previous.offset == scroll.offset() {
+                    if previous.scrolled {
+                        self.track_source_on_page_jump(previous.request.page);
+                    }
+                    anchors.revealed.set(Some(RevealedFrame {
+                        scrolled: false,
+                        ..previous
+                    }));
+                }
+                return;
+            }
+            previous.request
+        } else {
             return;
         };
         if !request.current(self) {
@@ -249,9 +289,16 @@ impl HeronApp {
             return;
         };
         let frame = layout.area(area);
-        let scroll = &pair.anchors.scroll;
         let target = reveal_offset(scroll.bounds(), frame, scroll.offset(), scroll.max_offset());
-        if target != scroll.offset() {
+        let scrolled = target != scroll.offset();
+        anchors.revealed.set(Some(RevealedFrame {
+            request,
+            viewport,
+            offset: target,
+            zoom: self.pdf_zoom,
+            scrolled,
+        }));
+        if scrolled {
             scroll.set_offset(target);
             window.request_animation_frame();
         }

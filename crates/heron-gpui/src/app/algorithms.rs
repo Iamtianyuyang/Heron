@@ -20,7 +20,9 @@ use super::{
     code_font, next_char_boundary, normalize_path, offset_from_utf16, offset_to_utf16,
     previous_char_boundary, HeronApp,
 };
-use crate::app::shell::{rail, toolbar, Workspace};
+use crate::app::shell::{rail, rail_heading, rail_item, toolbar, Workspace};
+
+mod rail;
 
 const SEARCH_PLACEHOLDER: &str = "搜索模块、接口、理论或测试…";
 const CANDIDATE_LIMIT: usize = 5;
@@ -67,6 +69,9 @@ pub(super) struct CandidateLookupResult {
 #[derive(Default)]
 pub(super) struct AlgorithmUiState {
     pub(super) index: Option<AlgorithmIndex>,
+    folders: std::collections::HashMap<String, String>,
+    extra_cursor: Option<usize>,
+    scroll: gpui::ScrollHandle,
     pub(super) loading: bool,
     pub(super) error: Option<String>,
     pub(super) selected_id: Option<String>,
@@ -197,6 +202,13 @@ impl HeronApp {
                     self.algorithm_ui.filter,
                 );
                 self.algorithm_ui.selected_id = next;
+                self.algorithm_ui.folders = rail::duplicate_labels(
+                    index
+                        .modules
+                        .iter()
+                        .map(|m| (m.name.as_str(), m.path.as_str())),
+                );
+                self.algorithm_ui.extra_cursor = None;
                 self.algorithm_ui.index = Some(index);
                 self.algorithm_ui.error = None;
             }
@@ -212,6 +224,9 @@ impl HeronApp {
     }
 
     pub(super) fn select_algorithm_module(&mut self, id: &str, cx: &mut Context<Self>) {
+        if self.algorithm_ui.extra_cursor.take().is_some() {
+            cx.notify();
+        }
         if self.algorithm_ui.selected_id.as_deref() != Some(id) {
             self.algorithm_ui.selected_id = Some(id.to_string());
             self.invalidate_algorithm_candidates();
@@ -222,6 +237,7 @@ impl HeronApp {
     fn set_algorithm_filter(&mut self, filter: AlgorithmStatusFilter, cx: &mut Context<Self>) {
         if self.algorithm_ui.filter != filter {
             self.algorithm_ui.filter = filter;
+            self.algorithm_ui.reset_list();
             cx.notify();
         }
     }
@@ -229,6 +245,7 @@ impl HeronApp {
     fn clear_algorithm_filters(&mut self, cx: &mut Context<Self>) {
         let previous = self.algorithm_ui.selected_id.clone();
         self.algorithm_ui.query.clear();
+        self.algorithm_ui.reset_list();
         self.algorithm_ui.cursor = 0;
         self.algorithm_ui.anchor = None;
         self.algorithm_ui.marked_range = None;
@@ -244,11 +261,6 @@ impl HeronApp {
         if self.algorithm_ui.selected_id != previous {
             self.invalidate_algorithm_candidates();
         }
-        cx.notify();
-    }
-
-    fn toggle_algorithm_unregistered(&mut self, cx: &mut Context<Self>) {
-        self.algorithm_ui.unregistered_open = !self.algorithm_ui.unregistered_open;
         cx.notify();
     }
 
@@ -349,7 +361,7 @@ impl HeronApp {
         true
     }
 
-    fn focus_algorithm_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn focus_algorithm_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let was_active = self.algorithm_ui.search_active;
         self.algorithm_ui.search_active = true;
         if !was_active {
@@ -390,6 +402,7 @@ impl HeronApp {
         let mut next = current;
         next.replace_range(start..end, &replacement);
         self.algorithm_ui.query = next;
+        self.algorithm_ui.reset_list();
         self.algorithm_ui.cursor = start + replacement.len();
         self.algorithm_ui.anchor = None;
         self.algorithm_ui.marked_range = None;
@@ -691,6 +704,7 @@ impl HeronApp {
         let selection = self.algorithm_selection_bytes_for(&text);
         let extend = modifiers.shift;
         match key.as_str() {
+            "enter" | "down" => return self.on_module_key(event, window, cx),
             "escape" => {
                 self.algorithm_ui.clear_input_focus();
                 window.focus(&self.root_focus, cx);
@@ -733,7 +747,7 @@ impl HeronApp {
 }
 
 impl HeronApp {
-    pub(super) fn render_algorithms(&self, cx: &mut Context<Self>) -> Workspace {
+    pub(super) fn render_algorithms(&self, docked: bool, cx: &mut Context<Self>) -> Workspace {
         let mut notices = Vec::new();
         if let Some(index) = self.algorithm_ui.index.as_ref() {
             for (position, notice) in index.notices.iter().enumerate() {
@@ -769,7 +783,7 @@ impl HeronApp {
                         .children(notices),
                 )
             });
-        self.render_algorithm_body(cx)
+        self.render_algorithm_body(docked, cx)
             .id("algorithms-panel")
             .selector("algorithms-panel")
             .tools(tools)
@@ -863,9 +877,11 @@ impl HeronApp {
             );
         if unregistered > 0 {
             let open = self.algorithm_ui.unregistered_open;
-            toolbar = toolbar.child(
+            toolbar = toolbar.child(controls::press_button(
                 div()
                     .id("algorithm-unregistered-toggle")
+                    .aria_label(format!("未登记文件 {unregistered}"))
+                    .aria_selected(open)
                     .debug_selector(|| "algorithm-unregistered-toggle".to_string())
                     .role(gpui::Role::Button)
                     .flex_none()
@@ -880,17 +896,17 @@ impl HeronApp {
                     .hover(|style| style.bg(rgba(tokens::HOVER_RGBA)))
                     .text_size(px(tokens::CAPTION))
                     .text_color(rgb(tokens::MUTED))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        cx.stop_propagation();
-                        this.toggle_algorithm_unregistered(cx);
-                    }))
                     .child(
                         div()
                             .font_features(tokens::tnum(&gpui::FontFeatures::default()))
                             .child(format!("{unregistered} 未登记")),
                     )
                     .child(if open { "▾" } else { "▸" }),
-            );
+                cx.listener(|this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.toggle_algorithm_unregistered(cx);
+                }),
+            ));
         }
         toolbar
             .child(algorithm_action_button(
@@ -915,6 +931,8 @@ impl HeronApp {
             .flex_1()
             .min_w(px(28. * tokens::GRID))
             .max_w(px(60. * tokens::GRID))
+            .track_focus(&self.algorithm_focus)
+            .tab_stop(true)
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, _, window, cx| {
@@ -924,7 +942,6 @@ impl HeronApp {
             );
         if active {
             input = input
-                .track_focus(&self.algorithm_focus)
                 .on_key_down(cx.listener(Self::on_algorithm_search_key_down))
                 .child(AlgorithmSearchInputElement { app: cx.entity() });
         } else if value.is_empty() {
@@ -935,7 +952,7 @@ impl HeronApp {
         input.into_any_element()
     }
 
-    fn render_algorithm_body(&self, cx: &mut Context<Self>) -> Workspace {
+    fn render_algorithm_body(&self, docked: bool, cx: &mut Context<Self>) -> Workspace {
         if self.algorithm_ui.loading && self.algorithm_ui.index.is_none() {
             return Workspace::new(controls::loading_rows(
                 "algorithm-loading",
@@ -994,7 +1011,8 @@ impl HeronApp {
             ));
         }
         if self.algorithm_ui.index.is_some() {
-            return Workspace::new(self.render_algorithm_detail(cx))
+            return self
+                .render_algorithm_detail(docked, cx)
                 .rail(self.render_algorithm_module_list(cx));
         }
         let waiting = div()
@@ -1019,22 +1037,32 @@ impl HeronApp {
             self.algorithm_ui.filter,
         );
         let mut rows = Vec::new();
+        let current = self
+            .algorithm_ui
+            .extra_cursor
+            .map(|pos| visible.len() + pos)
+            .or_else(|| {
+                visible
+                    .iter()
+                    .position(|m| self.algorithm_ui.selected_id.as_deref() == Some(&m.id))
+            })
+            .unwrap_or(0);
         for (position, module) in visible.iter().enumerate() {
-            let selected = self.algorithm_ui.selected_id.as_deref() == Some(module.id.as_str());
+            let folder = self.algorithm_ui.folders.get(&module.path);
+            let selected = self.algorithm_ui.extra_cursor.is_none()
+                && self.algorithm_ui.selected_id.as_deref() == Some(module.id.as_str());
             let id = module.id.clone();
             let selector = format!("algorithm-module-{position}");
             let linked = module.resolved_theory() + module.resolved_validation();
-            let mut row = div()
+            let mut row = rail_item(selected)
                 .id(("algorithm-module", position))
+                .when(current == position, |row| {
+                    super::shell::rail_stop(row, &self.workspace_list_focus)
+                })
+                .role(gpui::Role::Button)
+                .aria_label(format!("{} · {}", module.path, module.status.label()))
                 .debug_selector(move || selector.clone())
-                .w_full()
-                .flex_none()
-                .h(px(tokens::ROW))
-                .px(px(2. * tokens::GRID))
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap(px(tokens::GRID))
+                .aria_selected(selected)
                 .tooltip({
                     let description = format!("{} · {}", module.path, module.status.label());
                     move |_, cx| {
@@ -1043,8 +1071,13 @@ impl HeronApp {
                     }
                 })
                 .cursor_pointer()
-                .on_click(cx.listener(move |this, _, _, cx| {
+                .on_click(cx.listener(move |this, _, window, cx| {
                     cx.stop_propagation();
+                    if this.algorithm_ui.marked_range.is_some() {
+                        return;
+                    }
+                    this.algorithm_ui.clear_input_focus();
+                    window.focus(&this.workspace_list_focus, cx);
                     this.select_algorithm_module(&id, cx);
                 }))
                 .child(
@@ -1069,9 +1102,25 @@ impl HeronApp {
                                 } else {
                                     gpui::FontWeight::NORMAL
                                 })
-                                .text_color(rgb(tokens::TEXT))
+                                .text_color(rgb(if selected {
+                                    tokens::ACCENT
+                                } else {
+                                    tokens::TEXT
+                                }))
                                 .child(module.name.clone()),
                         )
+                        .when_some(folder, |line, parent| {
+                            line.child(
+                                div()
+                                    .flex_none()
+                                    .max_w(relative(0.52))
+                                    .truncate()
+                                    .text_ellipsis_middle()
+                                    .text_size(px(tokens::CAPTION))
+                                    .text_color(rgb(tokens::MUTED))
+                                    .child(parent.clone()),
+                            )
+                        })
                         .when(
                             matches!(
                                 module.status,
@@ -1095,9 +1144,7 @@ impl HeronApp {
                             linked.to_string()
                         }),
                 );
-            if selected {
-                row = row.bg(rgb(tokens::ACCENT_SOFT));
-            } else {
+            if !selected {
                 row = row.hover(|style| style.bg(rgba(tokens::HOVER_RGBA)));
             }
             rows.push(row.into_any_element());
@@ -1121,6 +1168,14 @@ impl HeronApp {
         let mut content = div()
             .id("algorithm-module-list")
             .debug_selector(|| "algorithm-module-list".to_string())
+            .track_scroll(&self.algorithm_ui.scroll)
+            .when(
+                !visible.is_empty() || self.algorithm_ui.unregistered_open,
+                |list| {
+                    list.aria_label("算法模块，按上下键选择")
+                        .on_key_down(cx.listener(Self::on_module_key))
+                },
+            )
             .flex_1()
             .min_h(px(0.))
             .w_full()
@@ -1143,112 +1198,96 @@ impl HeronApp {
             );
         }
         if index.unregistered_total > 0 && self.algorithm_ui.unregistered_open {
-            let mut unregistered = div()
-                .w_full()
-                .flex_none()
-                .mt(px(tokens::GRID))
-                .pt(px(tokens::GRID))
-                .border_t_1()
-                .border_color(rgba(tokens::BORDER_RGBA))
-                .flex()
-                .flex_col();
+            let total = index.unregistered_total;
+            let shown = index.unregistered.len();
+            let title = if shown < total {
+                format!("未登记文件 · 前 {shown} / {total}")
+            } else {
+                format!("未登记文件 · {total}")
+            };
+            content = content.child(
+                div()
+                    .border_t_1()
+                    .border_color(rgba(tokens::BORDER_RGBA))
+                    .h(px(tokens::BAR))
+                    .px(px(tokens::SECTION_GAP))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .text_size(px(tokens::BODY))
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .text_color(rgb(tokens::TEXT))
+                    .child(title),
+            );
             for (position, file) in index.unregistered.iter().enumerate() {
                 let path = file.path.clone();
                 let selector = format!("algorithm-unregistered-{position}");
-                unregistered = unregistered.child(
-                    div()
+                let description = format!("{} · {}", file.path, file.reason);
+                let selected = self.algorithm_ui.extra_cursor == Some(position);
+                content = content.child(
+                    rail_item(selected)
                         .id(("algorithm-unregistered", position))
+                        .when(current == visible.len() + position, |row| {
+                            super::shell::rail_stop(row, &self.workspace_list_focus)
+                        })
                         .debug_selector(move || selector.clone())
-                        .w_full()
-                        .flex_none()
-                        .h(px(tokens::ROW))
-                        .px(px(2. * tokens::GRID))
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .gap(px(tokens::GRID))
-                        .rounded(px(tokens::CONTROL_RADIUS))
+                        .role(gpui::Role::Button)
+                        .aria_label(description.clone())
+                        .tooltip(move |_, cx| {
+                            cx.new(|_| crate::app::sidebar::NavigationTip(description.clone()))
+                                .into()
+                        })
+                        .h(px(tokens::ROW + 4. * tokens::GRID))
+                        .flex_col()
+                        .items_start()
+                        .justify_center()
+                        .gap(px(0.))
                         .cursor_pointer()
-                        .hover(|style| style.bg(rgba(tokens::HOVER_RGBA)))
+                        .when(!selected, |row| {
+                            row.hover(|style| style.bg(rgba(tokens::HOVER_RGBA)))
+                        })
                         .on_click(cx.listener(move |this, _, _, cx| {
                             cx.stop_propagation();
                             this.open_algorithm_source(&path, None, cx);
                         }))
                         .child(
                             div()
+                                .w_full()
                                 .min_w(px(0.))
-                                .overflow_hidden()
-                                .whitespace_nowrap()
                                 .truncate()
+                                .text_ellipsis_middle()
                                 .font_family(code_font())
-                                .text_size(px(tokens::CAPTION))
-                                .text_color(rgb(tokens::ACCENT))
                                 .child(file.path.clone()),
                         )
                         .child(
                             div()
-                                .flex_none()
+                                .w_full()
+                                .min_w(px(0.))
+                                .truncate()
                                 .text_size(px(tokens::CAPTION))
                                 .text_color(rgb(tokens::MUTED))
-                                .max_w(relative(0.5))
-                                .truncate()
-                                .child(file.reason.clone()),
+                                .child(
+                                    file.reason
+                                        .split('，')
+                                        .next()
+                                        .unwrap_or_default()
+                                        .to_owned(),
+                                ),
                         ),
                 );
             }
-            if index.unregistered_total > index.unregistered.len() {
-                unregistered = unregistered.child(
-                    div()
-                        .px(px(2. * tokens::GRID))
-                        .text_size(px(tokens::CAPTION))
-                        .text_color(rgb(tokens::MUTED))
-                        .child(format!("仅显示前 {} 个。", index.unregistered.len())),
-                );
-            }
-            content = content.child(unregistered);
         }
 
         rail()
             .min_h(px(0.))
-            .child(
-                div()
-                    .flex_none()
-                    .w_full()
-                    .h(px(tokens::BAR))
-                    .px(px(2. * tokens::GRID))
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap(px(tokens::GRID))
-                    .border_b_1()
-                    .border_color(rgba(tokens::BORDER_RGBA))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w(px(0.))
-                            .text_size(px(tokens::CAPTION))
-                            .font_weight(gpui::FontWeight::MEDIUM)
-                            .text_color(rgb(tokens::MUTED))
-                            .child("算法模块"),
-                    )
-                    .child(
-                        div()
-                            .flex_none()
-                            .w(px(6. * tokens::GRID))
-                            .flex()
-                            .justify_end()
-                            .text_size(px(tokens::CAPTION))
-                            .font_weight(gpui::FontWeight::MEDIUM)
-                            .text_color(rgb(tokens::MUTED))
-                            .child("引用"),
-                    ),
-            )
+            .child(rail_heading("算法模块").child("引用"))
             .child(content)
             .into_any_element()
     }
 
-    fn render_algorithm_detail(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn render_algorithm_detail(&self, docked: bool, cx: &mut Context<Self>) -> Workspace {
         let selected = self.selected_algorithm_module();
+        let mut support: Vec<AnyElement> = Vec::new();
         let mut children: Vec<AnyElement> = Vec::new();
         if let Some(module) = selected {
             children.push(
@@ -1283,21 +1322,26 @@ impl HeronApp {
                             .text_color(rgb(tokens::MUTED))
                             .child({
                                 let path = module.path.clone();
-                                div()
-                                    .id("algorithm-source-open")
-                                    .debug_selector(|| "algorithm-source-open".to_string())
-                                    .min_w(px(0.))
-                                    .overflow_hidden()
-                                    .whitespace_nowrap()
-                                    .truncate()
-                                    .cursor_pointer()
-                                    .font_family(code_font())
-                                    .text_color(rgb(tokens::ACCENT))
-                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                controls::press_button(
+                                    div()
+                                        .id("algorithm-source-open")
+                                        .role(gpui::Role::Button)
+                                        .aria_label(format!("打开源码 {}", module.path))
+                                        .debug_selector(|| "algorithm-source-open".to_string())
+                                        .min_w(px(0.))
+                                        .overflow_hidden()
+                                        .whitespace_nowrap()
+                                        .truncate()
+                                        .cursor_pointer()
+                                        .font_family(code_font())
+                                        .text_color(rgb(tokens::ACCENT))
+                                        .text_ellipsis_middle()
+                                        .child(module.path.clone()),
+                                    cx.listener(move |this, _, _, cx| {
                                         cx.stop_propagation();
                                         this.open_algorithm_source(&path, None, cx);
-                                    }))
-                                    .child(module.path.clone())
+                                    }),
+                                )
                             })
                             .child(
                                 div()
@@ -1347,7 +1391,8 @@ impl HeronApp {
                         .into_any_element(),
                 );
             }
-            children.extend(self.render_algorithm_candidates(&module, cx));
+            let references = if docked { &mut support } else { &mut children };
+            references.extend(self.render_algorithm_candidates(&module, cx));
             if !module.missing.is_empty() {
                 let mut gaps = div()
                     .debug_selector(|| "algorithm-gaps".to_string())
@@ -1398,7 +1443,7 @@ impl HeronApp {
                             .text_color(rgb(tokens::MUTED))
                             .child("Validation: code/tests/…::test_name"),
                     );
-                children.push(gaps.into_any_element());
+                references.push(gaps.into_any_element());
             }
 
             let displayed = module.displayed_interfaces();
@@ -1451,7 +1496,7 @@ impl HeronApp {
                 meta.child(controls::section_count(module.theory.len()))
                     .into_any_element()
             };
-            children.extend(controls::section(
+            support.extend(controls::section(
                 "algorithm-section-theory",
                 "理论引用",
                 Some(theory_meta),
@@ -1463,14 +1508,14 @@ impl HeronApp {
                 validation = validation
                     .child(self.render_algorithm_validation_reference(reference, position, cx));
             }
-            children.extend(controls::section(
+            support.extend(controls::section(
                 "algorithm-section-validation",
                 "验证",
                 Some(controls::section_count(module.validation.len())),
                 (!module.validation.is_empty()).then(|| validation.into_any_element()),
             ));
 
-            children.push(
+            support.push(
                 div()
                     .debug_selector(|| "algorithm-evidence-note".to_string())
                     .w_full()
@@ -1480,7 +1525,7 @@ impl HeronApp {
                     .text_size(px(tokens::CAPTION))
                     .line_height(px(5. * tokens::GRID))
                     .text_color(rgb(tokens::MUTED))
-                    .child("证据边界：这里只校验理论文件、标题和测试函数是否存在；Heron 未运行测试，也不判断实现是否符合理论。")
+                    .child("这里只检查理论文件、标题和测试函数是否存在。Heron 未执行测试，也未判断实现是否符合理论。")
                     .into_any_element(),
             );
         } else {
@@ -1492,7 +1537,10 @@ impl HeronApp {
             ));
         }
 
-        div()
+        if !docked {
+            children.append(&mut support);
+        }
+        let detail = div()
             .id("algorithm-detail")
             .debug_selector(|| "algorithm-detail".to_string())
             .flex_1()
@@ -1500,13 +1548,43 @@ impl HeronApp {
             .h_full()
             .min_h(px(0.))
             .overflow_y_scroll()
-            .p(px(tokens::PAGE_PAD))
+            .p(px(tokens::SECTION_GAP * 2.))
             .flex()
             .flex_col()
-            .gap(px(tokens::SECTION_GAP))
+            .gap(px(tokens::PAGE_PAD))
             .bg(rgb(tokens::PANEL))
-            .children(children)
-            .into_any_element()
+            .children(children);
+        let page = Workspace::new(detail);
+        if support.is_empty() {
+            return page;
+        }
+        page.details(
+            div()
+                .debug_selector(|| "algorithm-inspector".into())
+                .w(relative(0.27))
+                .min_w(px(320.))
+                .max_w(px(392.))
+                .h_full()
+                .flex_none()
+                .flex()
+                .flex_col()
+                .bg(rgb(tokens::SIDEBAR))
+                .border_l_1()
+                .border_color(rgba(tokens::BORDER_RGBA))
+                .child(rail_heading("关联与验证"))
+                .child(
+                    div()
+                        .id("algorithm-inspector-scroll")
+                        .flex_1()
+                        .min_h(px(0.))
+                        .overflow_y_scroll()
+                        .flex()
+                        .flex_col()
+                        .p(px(tokens::PAGE_PAD))
+                        .gap(px(tokens::PAGE_PAD))
+                        .children(support),
+                ),
+        )
     }
 
     fn render_algorithm_candidates(
@@ -1749,7 +1827,7 @@ impl HeronApp {
                 .px(px(2. * tokens::GRID))
                 .py(px(tokens::GRID))
                 .rounded(px(tokens::CONTROL_RADIUS))
-                .bg(rgba(tokens::HOVER_RGBA))
+                .bg(rgb(tokens::CODE_RAIL))
                 .font_family(code_font())
                 .text_size(px(tokens::CODE))
                 .line_height(px(tokens::CODE_LINE))
@@ -1916,10 +1994,9 @@ impl HeronApp {
             .id(("algorithm-interface", position))
             .debug_selector(move || interface_selector.clone())
             .w_full()
-            .px(px(2. * tokens::GRID))
-            .py(px(2. * tokens::GRID))
-            .rounded(px(tokens::CONTROL_RADIUS))
-            .hover(|style| style.bg(rgba(tokens::HOVER_RGBA)))
+            .py(px(tokens::SECTION_GAP))
+            .border_t_1()
+            .border_color(rgba(tokens::BORDER_RGBA))
             .child(content)
             .into_any_element()
     }
@@ -2260,10 +2337,8 @@ fn algorithm_filter_button(
         .rounded(px(tokens::CONTROL_RADIUS))
         .cursor_pointer()
         .text_size(px(tokens::CAPTION))
-        .on_click(cx.listener(move |this, _, _, cx| {
-            cx.stop_propagation();
-            this.set_algorithm_filter(filter, cx);
-        }))
+        .aria_label(label)
+        .aria_selected(active)
         .child(label)
         .child(
             div()
@@ -2284,7 +2359,14 @@ fn algorithm_filter_button(
             .text_color(rgb(tokens::MUTED))
             .hover(|style| style.bg(rgba(tokens::HOVER_RGBA)));
     }
-    button.into_any_element()
+    controls::press_button(
+        button,
+        cx.listener(move |this, _, _, cx| {
+            cx.stop_propagation();
+            this.set_algorithm_filter(filter, cx);
+        }),
+    )
+    .into_any_element()
 }
 
 /// 页面级动作按钮。`primary` 只给首个可执行动作（索引为空时的重新索引）。

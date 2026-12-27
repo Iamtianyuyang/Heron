@@ -114,13 +114,16 @@ impl HeronApp {
                     let edit = app.canvas.note_edit.as_ref()?;
                     let text = &edit.text;
                     let sticky = matches!(edit.target, CanvasNoteTarget::Sticky { .. });
-                    let anchor = if sticky {
-                        app.sticky_edit_anchor(cx)
-                    } else {
-                        paper_visible.then(|| app.paper_note_anchor()).flatten()
-                    };
                     let height = placement::height(text, placement::width(viewport), window);
-                    let placed = placement::place(viewport, anchor, height);
+                    let placed = if sticky {
+                        placement::place(viewport, app.sticky_edit_anchor(cx), height)
+                    } else if let Some(anchor) =
+                        paper_visible.then(|| app.paper_note_anchor()).flatten()
+                    {
+                        placement::by_frame(viewport, anchor, height)
+                    } else {
+                        placement::place(viewport, None, height)
+                    };
                     let bounds = placed.bounds;
                     let failed = error.is_some();
                     let tone = if failed {

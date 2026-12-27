@@ -39,6 +39,7 @@ pub(super) struct PageAnchors {
     badge_layout: RefCell<parameters::LayoutCache>,
     pub(super) scroll: ScrollHandle,
     reveal: Cell<Option<parameters::Reveal>>,
+    revealed: Cell<Option<parameters::RevealedFrame>>,
     cue: Option<(String, Instant)>,
     motion: motion::Motion,
 }
@@ -189,10 +190,8 @@ impl HeronApp {
         let legacy = legacy_source_line(link);
         let id = link.id.clone();
         if self.load_paired_source(&link.code.path.clone(), None, cx) {
-            if let Some(pair) = &mut self.reading_pair {
-                pair.sidebar_open = false;
-            }
-            self.focus_pdf_target(&id, legacy, cx);
+            self.restore_pair_sidebar();
+            self.resume_pdf_target(&id, legacy, cx);
         }
     }
 
@@ -224,6 +223,7 @@ impl HeronApp {
             .is_some_and(|(_, page)| page != pdf.current_page)
         {
             anchors.layout.set(None);
+            anchors.revealed.set(None);
             anchors.interrupt_motion();
             anchors.draft = None;
             anchors.paper_pending = None;

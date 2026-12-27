@@ -237,9 +237,10 @@ fn control_button(
 pub(super) fn primary_nav(
     current: super::CenterView,
     has_project: bool,
+    compact: bool,
     cx: &mut gpui::Context<super::HeronApp>,
 ) -> AnyElement {
-    use super::CenterView;
+    use super::{design::icons::Icon, CenterView};
     let mut row = div()
         .debug_selector(|| "shell-nav".into())
         .flex()
@@ -247,7 +248,21 @@ pub(super) fn primary_nav(
         .flex_none();
     for (label, id, view) in PRIMARY_NAV {
         let active = view == current;
+        let icon = match view {
+            CenterView::Document => Icon::Document,
+            CenterView::Algorithms => Icon::Functions,
+            CenterView::Snapshots => Icon::History,
+            CenterView::Writing => Icon::Write,
+            CenterView::Settings => Icon::Settings,
+        };
         let enabled = has_project || matches!(view, CenterView::Document | CenterView::Settings);
+        let ink = if !enabled {
+            tokens::DISABLED
+        } else if active {
+            tokens::ACCENT
+        } else {
+            tokens::MUTED
+        };
         let tab = div()
             .id(id)
             .debug_selector(move || id.to_owned())
@@ -255,25 +270,29 @@ pub(super) fn primary_nav(
             .aria_label(label)
             .aria_selected(active)
             .flex_none()
-            .w(px(13. * tokens::GRID))
-            .h(px(7. * tokens::GRID))
+            .w(px(if compact { 52. } else { 76. }))
+            .h(px(36.))
             .flex()
             .flex_col()
             .items_center()
             .justify_between()
             .text_size(px(tokens::BODY))
-            .text_color(rgb(if active {
-                tokens::ACCENT
-            } else {
-                tokens::MUTED
-            }))
+            .text_color(rgb(ink))
             .when(active, |b| b.font_weight(gpui::FontWeight::SEMIBOLD))
             .child(div().h(px(2.)))
-            .child(label)
             .child(
                 div()
-                    .w(px(7. * tokens::GRID))
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .when(!compact, |b| b.child(icon.draw(17., ink)))
+                    .child(label),
+            )
+            .child(
+                div()
+                    .w(px(if compact { 28. } else { 48. }))
                     .h(px(2.))
+                    .rounded_full()
                     .when(active, |b| b.bg(rgb(tokens::ACCENT))),
             );
         row = if enabled {

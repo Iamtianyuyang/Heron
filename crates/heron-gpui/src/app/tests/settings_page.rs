@@ -21,6 +21,37 @@ fn open_without_project(
 }
 
 #[gpui::test]
+fn complete_settings_traversal_includes_switches_and_returns_by_shift_tab(cx: &mut TestAppContext) {
+    let (_temp, data, app, view) = open_without_project(cx);
+    click(view, "btn-view-settings");
+    let before = view.update(|_, cx| cx.reduce_motion());
+    view.simulate_keystrokes("shift-tab shift-tab");
+    view.run_until_parked();
+    let switch = view.update(|window, cx| window.focused(cx).unwrap());
+    tab_navigation::press_control(view, "space");
+    view.run_until_parked();
+    assert_eq!(view.update(|_, cx| cx.reduce_motion()), !before);
+    view.simulate_keystrokes("tab");
+    assert!(!view.update(|window, _| switch.is_focused(window)));
+    view.simulate_keystrokes("shift-tab");
+    assert!(view.update(|window, _| switch.is_focused(window)));
+    tab_navigation::press_control(view, "enter");
+    view.run_until_parked();
+    assert_eq!(view.update(|_, cx| cx.reduce_motion()), before);
+    assert_eq!(
+        app.read_with(&*view, |app, _| app.ui_settings.reduce_motion),
+        Some(before)
+    );
+    assert_eq!(
+        heron_app::settings::load_ui_settings(&data)
+            .unwrap()
+            .settings
+            .reduce_motion,
+        Some(before)
+    );
+}
+
+#[gpui::test]
 fn settings_view_without_a_project_shows_only_the_selected_group(cx: &mut TestAppContext) {
     let (_temp, _data, app, view) = open_without_project(cx);
     assert!(
@@ -53,6 +84,10 @@ fn settings_view_without_a_project_shows_only_the_selected_group(cx: &mut TestAp
     assert!(view.debug_bounds("settings-reduce-motion").is_some());
     for active in [1, 2, 3, 0] {
         click(view, groups[active].0);
+        let heading = view
+            .debug_bounds("settings-section-title")
+            .expect("the current section has a heading");
+        assert!(heading.left() > view.debug_bounds(groups[active].0).unwrap().right());
         for (index, (nav, controls)) in groups.iter().enumerate() {
             let tab = view.debug_bounds(nav).unwrap();
             for &selector in *controls {

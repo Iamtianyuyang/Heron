@@ -123,13 +123,14 @@ fn persist_config(data_dir: &Path, map: &Map<String, Value>) -> Result<(), AppEr
 // 应用级界面设置（P5 设置页的最小集）
 //
 // 落点：继续用 data_dir 下的 config.json（应用级、未开项目也能读写、切项目不丢），
-// 只加三个键。不新造第二个配置文件，也不放进按项目隔离的 workspace yaml /
+// 布局和设置页分别写自己的键。不要另建配置文件或写入按项目隔离的 workspace yaml /
 // ReadingPreferences 偏好表（那里写读都需要项目会话，窗口创建时读不到）。
 // ---------------------------------------------------------------------------
 
 const KEY_REDUCE_MOTION: &str = "reduce_motion";
 const KEY_MCP_CONNECTION_ALLOWED: &str = "mcp_connection_allowed";
 const KEY_TITLE_BAR_STYLE: &str = "title_bar_style";
+const KEY_READING_SIDEBAR: &str = "reading_sidebar_open";
 
 /// 窗口标题栏样式。默认 Custom（不显示系统标题栏、由自绘窗口条负责拖/缩放/关闭）。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -180,6 +181,8 @@ impl Default for UiSettings {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LoadedUiSettings {
     pub settings: UiSettings,
+    /// Only the explicit docked layout is remembered. Compact drawers never write this.
+    pub reading_sidebar_open: Option<bool>,
     /// config.json 存在但解析失败（已备份成 config.json.corrupt-*），本次按默认值显示。
     pub damaged: bool,
 }
@@ -207,8 +210,21 @@ pub fn load_ui_settings(data_dir: &Path) -> Result<LoadedUiSettings, AppError> {
     }
     Ok(LoadedUiSettings {
         settings,
+        reading_sidebar_open: loaded.map.get(KEY_READING_SIDEBAR).and_then(Value::as_bool),
         damaged: loaded.damaged,
     })
+}
+
+/// A layout toggle must not write back stale connection or accessibility settings.
+pub fn save_reading_sidebar(data_dir: &Path, open: bool) -> Result<(), AppError> {
+    let mut loaded = load_config(data_dir)?;
+    if let Some(error) = loaded.corrupt_backup_error {
+        return Err(AppError::Io(format!("设置文件已损坏且无法备份: {error}")));
+    }
+    loaded
+        .map
+        .insert(KEY_READING_SIDEBAR.to_owned(), Value::Bool(open));
+    persist_config(data_dir, &loaded.map)
 }
 
 /// 只写这三个键，config.json 里的其他内容原样保留。
@@ -252,6 +268,34 @@ mod ui_settings_tests {
         assert_eq!(loaded.settings.reduce_motion, None);
         assert!(loaded.settings.mcp_connection_allowed);
         assert_eq!(loaded.settings.title_bar_style, TitleBarStyle::Custom);
+    }
+
+    #[test]
+    fn reading_sidebar_is_independent_of_other_ui_settings() {
+        let dir = tempdir().unwrap();
+        let path = dir.path();
+        assert_eq!(load_ui_settings(path).unwrap().reading_sidebar_open, None);
+        std::fs::write(
+            path.join("config.json"),
+            r#"{"reading_sidebar_open":"invalid","mcp_connection_allowed":false,"unrelated":123}"#,
+        )
+        .unwrap();
+        assert_eq!(load_ui_settings(path).unwrap().reading_sidebar_open, None);
+        save_reading_sidebar(path, false).unwrap();
+        let saved = load_ui_settings(path).unwrap();
+        assert_eq!(saved.reading_sidebar_open, Some(false));
+        assert!(!saved.settings.mcp_connection_allowed);
+        save_ui_settings(path, &saved.settings).unwrap();
+        assert_eq!(
+            load_ui_settings(path).unwrap().reading_sidebar_open,
+            Some(false)
+        );
+        save_reading_sidebar(path, true).unwrap();
+        assert_eq!(
+            load_ui_settings(path).unwrap().reading_sidebar_open,
+            Some(true)
+        );
+        assert_eq!(load_config(path).unwrap().map["unrelated"], 123);
     }
 
     #[test]

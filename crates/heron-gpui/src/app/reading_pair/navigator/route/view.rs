@@ -1,6 +1,21 @@
 use super::*;
 
 impl HeronApp {
+    pub(in crate::app::reading_pair) fn resume_pdf_target(
+        &mut self,
+        id: &str,
+        legacy: Option<u32>,
+        cx: &mut Context<Self>,
+    ) {
+        self.focus_pdf_target(id, legacy, cx);
+        // Restoring a page the reader navigated to must not jump back to
+        // the last link on a different page or trust a changed source.
+        if self.located_wire(id) {
+            self.request_paper_reveal();
+            self.open_relation_sidebar(cx);
+        }
+    }
+
     pub(in crate::app::reading_pair) fn focus_pdf_target(
         &mut self,
         id: &str,
@@ -133,6 +148,9 @@ impl HeronApp {
     pub(in crate::app::reading_pair::navigator) fn render_pair_route(
         &self,
         pair: &ReadingPair,
+        detailed: bool,
+        show_symbol: bool,
+        title_width: Option<Pixels>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let current = pair.navigator.current.as_ref();
@@ -168,31 +186,82 @@ impl HeronApp {
                 }),
             )
         };
+        let dirty = self.editor.as_ref().is_some_and(EditorDocument::dirty);
+        let source = || {
+            div()
+                .min_w(px(0.))
+                .flex()
+                .items_center()
+                .gap(px(tokens::GRID))
+                .text_color(rgb(tokens::MUTED))
+                .text_size(px(tokens::CAPTION))
+                .when(detailed, |row| {
+                    row.child(crate::app::design::icons::Icon::Code.draw(16., tokens::MUTED))
+                        .child("源码")
+                })
+                .child(
+                    div()
+                        .debug_selector(|| "desk-route-file".into())
+                        .min_w(px(0.))
+                        .truncate()
+                        .text_ellipsis_middle()
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_color(rgb(tokens::TEXT))
+                        .child(
+                            pair.path
+                                .rsplit(['/', '\\'])
+                                .next()
+                                .unwrap_or(&pair.path)
+                                .to_owned(),
+                        ),
+                )
+        };
+        let row = || {
+            div()
+                .w_full()
+                .min_w(px(0.))
+                .flex()
+                .gap(px(tokens::GRID))
+                .items_center()
+                .text_size(px(tokens::CAPTION))
+        };
         match current.map(|current| &current.route) {
-            Some(Route::CopyEdit) => div()
-                .debug_selector(|| "desk-route-copy-edit".into())
-                .min_w(px(0.))
-                .truncate()
-                .text_size(px(tokens::CAPTION))
-                .text_color(rgb(tokens::WARN))
-                .child("副本已修改 · 原行仅供对照")
-                .into_any_element(),
-            Some(Route::Review) => div()
-                .debug_selector(|| "desk-route-review".into())
-                .min_w(px(0.))
-                .truncate()
-                .text_size(px(tokens::CAPTION))
-                .text_color(rgb(tokens::WARN))
-                .child("源码位置待核对")
-                .into_any_element(),
+            Some(state @ (Route::CopyEdit | Route::Review)) => {
+                let (id, label) = if matches!(state, Route::CopyEdit) {
+                    ("desk-route-copy-edit", "副本已修改 · 原行仅供对照")
+                } else if dirty {
+                    ("desk-route-review", "未保存")
+                } else {
+                    ("desk-route-review", "源码位置待核对")
+                };
+                row()
+                    .debug_selector(move || id.into())
+                    .child(source())
+                    .child(div().flex_none().text_color(rgb(tokens::WARN)).child(label))
+                    .into_any_element()
+            }
             Some(Route::OffPage { page, .. }) => {
-                let label = format!("关联在第 {} 页 · 返回原文", page + 1);
-                action("desk-route-return", false, cx)
-                    .aria_label(label.clone())
+                let label = format!("返回第 {} 页", page + 1);
+                let back = action("desk-route-return", false, cx)
+                    .min_w(px(84.))
+                    .justify_center()
+                    .aria_label(format!("返回原文关联所在的第 {} 页", page + 1))
+                    .flex_none()
+                    .when_some(title_width, |el, width| el.max_w(width))
                     .bg(rgb(tokens::ACCENT_SOFT))
                     .text_color(rgb(tokens::ACCENT))
                     .font_features(self.numerals.features())
-                    .with_content(div().min_w(px(0.)).truncate().child(label))
+                    .with_content(div().min_w(px(0.)).truncate().child(label));
+                row()
+                    .child(
+                        div()
+                            .flex()
+                            .justify_end()
+                            .flex_none()
+                            .when_some(title_width, |el, width| el.w(width).mr(px(20.)))
+                            .child(back),
+                    )
+                    .child(source())
                     .into_any_element()
             }
             Some(Route::Located {
@@ -202,30 +271,36 @@ impl HeronApp {
                 file,
                 lines: (start, end),
             }) => {
-                let range = if start == end {
-                    format!("L{start}")
-                } else {
-                    format!("L{start}–{end}")
-                };
+                let range = line_range((*start, *end));
                 let tip = match symbol {
                     Some(symbol) => format!("{} · {symbol} · {range}", pair.path),
                     None => format!("{} · {range}", pair.path),
                 };
                 let title_tip = title.to_string();
+                let function = symbol.as_ref().filter(|_| show_symbol).map(|name| {
+                    if !detailed {
+                        if let Some((_, local)) = name.rsplit_once("::") {
+                            return SharedString::from(local.to_owned());
+                        }
+                    }
+                    name.clone()
+                });
+                let marker = crate::app::design::icons::Icon::Arrow.draw(17., *color);
                 div()
                     .w_full()
                     .min_w(px(0.))
                     .flex()
                     .gap(px(tokens::GRID))
+                    .when(title_width.is_none(), |group| group.justify_center())
                     .items_center()
                     .child(
                         action("desk-route-paper", false, cx)
-                            .flex_1()
+                            .when_some(title_width, |el, w| el.w(w).justify_end())
+                            .max_w(title_width.unwrap_or(px(if detailed { 216. } else { 176. })))
                             .aria_label(title_tip.clone())
                             .tooltip(move |_, cx| {
                                 cx.new(|_| sidebar::NavigationTip(title_tip.clone())).into()
                             })
-                            .bg(rgb(tokens::SIDEBAR))
                             .with_content(
                                 div()
                                     .min_w(px(0.))
@@ -251,14 +326,18 @@ impl HeronApp {
                     )
                     .child(
                         div()
+                            .debug_selector(|| "desk-relation-seam".into())
                             .flex_none()
-                            .text_size(px(tokens::BODY))
-                            .text_color(rgb(tokens::MUTED))
-                            .child("→"),
+                            .w(px(18.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(marker),
                     )
                     .child(
                         action("desk-route-code", true, cx)
-                            .flex_1()
+                            .when(title_width.is_some(), |el| el.flex_1())
+                            .when(!detailed, |el| el.px(px(tokens::GRID)))
                             .min_w(px((range.chars().count() as f32 * 2. + 7.) * tokens::GRID))
                             .aria_label(tip.clone())
                             .tooltip(move |_, cx| {
@@ -271,16 +350,53 @@ impl HeronApp {
                                     .flex()
                                     .items_center()
                                     .gap(px(tokens::GRID))
+                                    .when(title_width.is_some() && detailed, |row| {
+                                        row.child(
+                                            div()
+                                                .flex_none()
+                                                .flex()
+                                                .items_center()
+                                                .gap(px(tokens::GRID))
+                                                .pr(px(tokens::GRID))
+                                                .text_color(rgb(tokens::MUTED))
+                                                .text_size(px(tokens::CAPTION))
+                                                .child(
+                                                    crate::app::design::icons::Icon::Code
+                                                        .draw(16., tokens::MUTED),
+                                                )
+                                                .child("源码"),
+                                        )
+                                    })
                                     .child(
                                         div()
-                                            .debug_selector(|| "desk-route-symbol".into())
-                                            .min_w(px(0.))
-                                            .flex_1()
+                                            .debug_selector(|| "desk-route-file".into())
+                                            .min_w(px(if function.is_some() { 72. } else { 0. }))
                                             .truncate()
                                             .text_ellipsis_start()
                                             .font_weight(gpui::FontWeight::SEMIBOLD)
                                             .child(file.clone()),
                                     )
+                                    .when_some(function, |group, name| {
+                                        group
+                                            .child(
+                                                div()
+                                                    .flex_none()
+                                                    .when(detailed, |el| el.px(px(3.)))
+                                                    .text_color(rgb(tokens::MUTED))
+                                                    .child("/"),
+                                            )
+                                            .child(
+                                                div()
+                                                    .debug_selector(|| "desk-route-symbol".into())
+                                                    .min_w(px(0.))
+                                                    .truncate()
+                                                    .text_ellipsis_middle()
+                                                    .font_family(code_font())
+                                                    .text_size(px(tokens::CAPTION))
+                                                    .text_color(rgb(tokens::MUTED))
+                                                    .child(name),
+                                            )
+                                    })
                                     .child(
                                         div()
                                             .debug_selector(|| "desk-route-lines".into())
@@ -302,37 +418,39 @@ impl HeronApp {
                     )
                     .into_any_element()
             }
-            _ => div()
+            _ if dirty => row()
                 .debug_selector(|| "desk-route-empty".into())
-                .flex()
-                .items_center()
-                .min_w(px(0.))
-                .truncate()
-                .text_size(px(tokens::CAPTION))
-                .text_color(rgb(tokens::MUTED))
+                .child(source())
                 .child(
                     div()
-                        .min_w(px(0.))
-                        .truncate()
-                        .text_ellipsis_middle()
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .text_color(rgb(tokens::TEXT))
-                        .child(
-                            pair.path
-                                .rsplit('/')
-                                .next()
-                                .unwrap_or(&pair.path)
-                                .to_owned(),
-                        ),
+                        .flex_none()
+                        .text_color(rgb(tokens::WARN))
+                        .child("未保存"),
                 )
+                .into_any_element(),
+            _ => row()
+                .debug_selector(|| "desk-route-empty".into())
+                .text_color(rgb(tokens::MUTED))
+                .child(source())
                 .child(if self.document.as_ref().is_some_and(|doc| doc.is_pdf) {
                     match (
                         self.page_frames().next().is_some(),
                         self.page_links().next().is_some(),
                     ) {
                         (_, true) => "  ·  点选原文框查看对照",
-                        (true, false) => "  ·  点选原文框或拖动圆点连线",
-                        _ => "  ·  框选原文，选择「保留为块」",
+                        (true, false)
+                            if self.session.as_ref().is_some_and(|s| {
+                                s.registry()
+                                    .file
+                                    .code_blocks
+                                    .iter()
+                                    .any(|b| b.code.path == pair.path)
+                            }) =>
+                        {
+                            "  ·  拖动圆点连接两处"
+                        }
+                        (true, false) => "  ·  选中源码，点「建代码块」",
+                        _ => "  ·  框选论文段落，点「保留为块」",
                     }
                 } else {
                     "  ·  选中原文，关联对应代码"

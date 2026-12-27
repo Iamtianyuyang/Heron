@@ -70,6 +70,8 @@ pub(super) struct Blocks {
     /// 最近一帧每条线的绘制几何。测试用它找点击点；S3b 的断线回缩要拿它当
     /// 「线离场前长什么样」的快照——线一删就没有别的来源了。
     painted_routes: RefCell<HashMap<String, Route>>,
+    #[cfg(test)]
+    painted_readonly_end: Cell<Option<Point<Pixels>>>,
     /// 与 `painted_routes` 同帧的线色，回缩动画要按原色画。
     painted_tones: RefCell<HashMap<String, u32>>,
     /// 本帧已启用端口裁边后的 hit_area（不含计数徽标），给 seam_core 让位用。
@@ -304,9 +306,7 @@ impl HeronApp {
         let path = first.code.path.clone();
         let code = first.code.clone();
         if self.load_paired_source(&path, None, cx) {
-            if let Some(pair) = &mut self.reading_pair {
-                pair.sidebar_open = false;
-            }
+            self.restore_pair_sidebar();
             if self.matches_code_anchor(&code) {
                 self.jump_to_source_line(code.start, cx);
             }

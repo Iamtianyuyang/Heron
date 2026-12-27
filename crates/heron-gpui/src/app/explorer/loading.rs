@@ -168,9 +168,11 @@ impl HeronApp {
             self.tree.rebuild();
         }
         if let Some(index) = self.tree.index_of(&target) {
-            // Reveal only as much as necessary, except at a page boundary
-            // where the user also needs to see the next page action.
-            if matches!(self.tree.rows.get(index + 1), Some(Row::Footer(_))) {
+            // When switching from a passage to files, show the current source
+            // with its neighbours. At a page boundary keep the next action in view.
+            if self.has_relation_tab()
+                || matches!(self.tree.rows.get(index + 1), Some(Row::Footer(_)))
+            {
                 self.tree.selected = Some(index);
                 self.tree
                     .scroll

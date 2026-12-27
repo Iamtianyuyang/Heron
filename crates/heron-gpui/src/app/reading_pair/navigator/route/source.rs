@@ -32,18 +32,35 @@ fn source_slice(editor: &EditorDocument, code: &CodeAnchor) -> Option<String> {
 }
 
 impl HeronApp {
-    pub(super) fn link_source(&self, link: &Link) -> LinkSource {
-        let Some(editor) = &self.editor else {
-            return LinkSource::Blocked;
-        };
+    fn checked_source_editor(&self, id: &str) -> Option<&EditorDocument> {
+        let editor = self.editor.as_ref()?;
         if editor.dirty()
             || self.editor_error.is_some()
             || self.editor_marked_range.is_some()
-            || self.snapshot_ui.checkpoint_blocks(&link.id)
-            || self.stale_parameter(&link.id)
+            || self.snapshot_ui.checkpoint_blocks(id)
+            || self.stale_parameter(id)
         {
-            return LinkSource::Blocked;
+            return None;
         }
+        Some(editor)
+    }
+
+    pub(in crate::app::reading_pair::navigator) fn verified_search_location(
+        &self,
+    ) -> Option<(&str, (u32, u32))> {
+        let id = self.snapshot_ui.checkpoint_link_id()?;
+        let editor = self.checked_source_editor(id)?;
+        let path = &self.reading_pair.as_ref()?.path;
+        let (lines, verified) = self
+            .snapshot_ui
+            .checkpoint_source(id, path, editor.file_hash())?;
+        verified.then_some((id, lines))
+    }
+
+    pub(super) fn link_source(&self, link: &Link) -> LinkSource {
+        let Some(editor) = self.checked_source_editor(&link.id) else {
+            return LinkSource::Blocked;
+        };
         let code = &link.code;
         if let Some((lines, verified)) =
             self.snapshot_ui
@@ -90,7 +107,26 @@ impl HeronApp {
         })
     }
 
-    pub(super) fn route_symbol(&self, link: &Link, (start, end): (u32, u32)) -> Option<String> {
+    /// A verified checkpoint can move a range without changing its original
+    /// anchor. All navigation surfaces must use the same file and edit guards.
+    pub(in crate::app::reading_pair::navigator) fn verified_source_lines(
+        &self,
+        link: &Link,
+    ) -> Option<(u32, u32)> {
+        if self.reading_pair.as_ref()?.path != link.code.path {
+            return None;
+        }
+        match self.link_source(link) {
+            LinkSource::Located(lines) => Some(lines),
+            _ => None,
+        }
+    }
+
+    pub(in crate::app::reading_pair::navigator) fn route_symbol(
+        &self,
+        link: &Link,
+        (start, end): (u32, u32),
+    ) -> Option<&str> {
         let outline = &self.code_outline;
         if outline.stale || outline.dirty || outline.source_path.as_deref() != Some(&link.code.path)
         {
@@ -116,6 +152,6 @@ impl HeronApp {
                 .max_by_key(|symbol| (symbol.depth, symbol.line))
         })?;
         let name = function.name.trim();
-        (!name.is_empty()).then(|| name.to_owned())
+        (!name.is_empty()).then_some(name)
     }
 }

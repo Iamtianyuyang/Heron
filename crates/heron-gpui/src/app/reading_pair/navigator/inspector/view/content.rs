@@ -4,15 +4,7 @@ pub(super) fn filename(path: &str) -> &str {
     path.rsplit(['/', '\\']).next().unwrap_or(path)
 }
 
-pub(super) fn line_range((start, end): (u32, u32)) -> String {
-    if start == end {
-        format!("L{start}")
-    } else {
-        format!("L{start}–{end}")
-    }
-}
-
-fn meaningful(value: &str, region: &Region) -> bool {
+pub(super) fn meaningful(value: &str, region: &Region) -> bool {
     if value.is_empty()
         || value == region.id
         || value.starts_with("reg_gpui_")

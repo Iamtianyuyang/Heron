@@ -31,6 +31,156 @@ pub(in crate::app) fn rail() -> gpui::Div {
         .border_color(rgba(tokens::BORDER_RGBA))
 }
 
+/// The section label stays outside the scroller. The count or secondary
+/// action belongs to the same column and never replaces its name.
+pub(in crate::app) fn rail_heading(title: &'static str) -> gpui::Div {
+    div()
+        .flex_none()
+        .h(px(tokens::BAR))
+        .w_full()
+        .px(px(tokens::SECTION_GAP))
+        .flex()
+        .items_center()
+        .gap(px(2. * tokens::GRID))
+        .text_size(px(tokens::CAPTION))
+        .text_color(rgb(tokens::MUTED))
+        .child(
+            div()
+                .flex_1()
+                .min_w(px(0.))
+                .truncate()
+                .text_size(px(tokens::BODY))
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .text_color(rgb(tokens::TEXT))
+                .child(title),
+        )
+}
+
+/// Keep a single tab stop and put the keyboard ring on the focused row.
+pub(in crate::app) fn rail_stop(
+    row: gpui::Stateful<gpui::Div>,
+    focus: &FocusHandle,
+) -> gpui::Stateful<gpui::Div> {
+    row.track_focus(focus)
+        .tab_stop(true)
+        .focus_visible(|style| {
+            style.shadow(vec![gpui::BoxShadow::new(
+                px(0.),
+                px(0.),
+                rgb(tokens::ACCENT).into(),
+            )
+            .spread_radius(px(2.))
+            .inset()])
+        })
+}
+
+#[derive(Default)]
+pub(in crate::app) struct RailCursor {
+    pub(in crate::app) scroll: gpui::ScrollHandle,
+    current: Option<usize>,
+}
+
+impl RailCursor {
+    pub(in crate::app) fn reset(&mut self) {
+        self.current = None;
+    }
+
+    pub(in crate::app) fn position(&self, selected: Option<usize>, count: usize) -> usize {
+        self.current
+            .filter(|&i| i < count)
+            .or(selected)
+            .unwrap_or(0)
+    }
+
+    /// Moving focus never opens a file or starts a restore. Enter and Space
+    /// go through the focused row's existing guarded click handler.
+    pub(in crate::app) fn navigate(
+        &mut self,
+        event: &gpui::KeyDownEvent,
+        index: usize,
+        count: usize,
+        preceding: usize,
+        cx: &mut Context<HeronApp>,
+    ) {
+        if count == 0 || event.keystroke.modifiers.modified() {
+            return;
+        }
+        let next = match event.keystroke.key.as_str() {
+            "up" => index.saturating_sub(1),
+            "down" => (index + 1).min(count - 1),
+            "home" => 0,
+            "end" => count - 1,
+            _ => return,
+        };
+        self.current = Some(next);
+        self.scroll.scroll_to_item(next + preceding);
+        cx.stop_propagation();
+        cx.notify();
+    }
+}
+
+pub(in crate::app) fn rail_item(selected: bool) -> gpui::Div {
+    div()
+        .flex_none()
+        .mx(px(1.5 * tokens::GRID))
+        .h(px(tokens::ROW))
+        .px(px(2. * tokens::GRID))
+        .flex()
+        .items_center()
+        .gap(px(2. * tokens::GRID))
+        .rounded(px(tokens::CONTROL_RADIUS))
+        .text_size(px(tokens::BODY))
+        .text_color(rgb(if selected {
+            tokens::ACCENT
+        } else {
+            tokens::TEXT
+        }))
+        .when(selected, |row| {
+            row.bg(rgb(tokens::ACCENT_SOFT))
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+        })
+}
+
+/// Shared first-use surface. Each page provides its own live action and errors.
+pub(in crate::app) fn start_view(
+    selector: &'static str,
+    mark: impl IntoElement,
+    title: &'static str,
+    detail: &'static str,
+) -> gpui::Div {
+    div()
+        .debug_selector(move || selector.into())
+        .flex_1()
+        .min_w(px(0.))
+        .min_h(px(0.))
+        .w_full()
+        .flex()
+        .flex_col()
+        .items_center()
+        .justify_center()
+        .p(px(tokens::PAGE_PAD))
+        .gap(px(tokens::SECTION_GAP))
+        .bg(rgb(tokens::PANEL))
+        .child(div().flex_none().pb(px(tokens::GRID)).child(mark))
+        .child(
+            div()
+                .text_size(px(tokens::TITLE))
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .text_color(rgb(tokens::TEXT))
+                .child(title),
+        )
+        .child(
+            div()
+                .max_w(px(400.))
+                .text_center()
+                .text_size(px(tokens::BODY))
+                .text_color(rgb(tokens::MUTED))
+                .line_height(px(22.))
+                .whitespace_normal()
+                .child(detail),
+        )
+}
+
 pub(in crate::app) struct Workspace {
     id: Option<&'static str>,
     selector: Option<&'static str>,
@@ -72,7 +222,7 @@ impl Workspace {
         self
     }
 
-    fn details(mut self, details: impl IntoElement) -> Self {
+    pub(in crate::app) fn details(mut self, details: impl IntoElement) -> Self {
         self.details = Some(details.into_any_element());
         self
     }
@@ -131,7 +281,10 @@ impl HeronApp {
         let page = match self.center_view {
             CenterView::Settings => self.render_settings(cx),
             _ if !project => Workspace::new(self.render_welcome(cx)),
-            CenterView::Algorithms => self.render_algorithms(cx),
+            CenterView::Algorithms => self.render_algorithms(
+                window.viewport_size().width >= px(1280.) && !self.mcp_ui.open,
+                cx,
+            ),
             CenterView::Snapshots => self.render_snapshots(cx),
             CenterView::Writing => self.render_writing(cx),
             CenterView::Document => self.document_workspace(window, cx),

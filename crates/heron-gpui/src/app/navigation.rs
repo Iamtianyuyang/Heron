@@ -32,6 +32,65 @@ impl HeronApp {
         true
     }
 
+    /// A page has one continuous tab order. Text editors keep indentation,
+    /// and composition, search and modal dialogs retain their own keys.
+    pub(super) fn step_workspace_focus(
+        &mut self,
+        backwards: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.inline_actions_open()
+            || self.search_open
+            || self.project_prompt_open
+            || self.pair_menu_open()
+            || self.choosing_stroke()
+            || self.editing_paper_note()
+            || (self.center_view == CenterView::Document && self.canvas.active)
+            || matches!(
+                self.active_input_target(window),
+                Some(
+                    InputTarget::Inspector
+                        | InputTarget::CanvasNote
+                        | InputTarget::Mcp
+                        | InputTarget::Outline
+                )
+            )
+            || self.marked_text_range(window, cx).is_some()
+            || self.editor_focus.is_focused(window)
+            || self.pdf_text.focus.is_focused(window)
+            || self.component.as_ref().is_some_and(|component| {
+                component.state.read(cx).focus_handle(cx).is_focused(window)
+            })
+        {
+            return false;
+        }
+        if backwards {
+            window.focus_prev(cx);
+        } else {
+            window.focus_next(cx);
+        }
+        match self.center_view {
+            CenterView::Algorithms if self.algorithm_focus.is_focused(window) => {
+                self.focus_algorithm_search(window, cx)
+            }
+            CenterView::Algorithms => self.algorithm_ui.clear_input_focus(),
+            CenterView::Writing if self.writing_title_focus.is_focused(window) => {
+                self.focus_writing_field(writing::WritingField::NewTitle, window, cx)
+            }
+            CenterView::Writing if self.writing_export_focus.is_focused(window) => {
+                self.focus_writing_field(writing::WritingField::ExportTitle, window, cx)
+            }
+            CenterView::Writing => self.writing_ui.clear_input_focus(),
+            CenterView::Snapshots if self.snapshot_focus.is_focused(window) => {
+                self.focus_snapshot_field(snapshots::SnapshotField::ForkName, window, cx)
+            }
+            CenterView::Snapshots => self.snapshot_ui.clear_input_focus(),
+            _ => {}
+        }
+        true
+    }
+
     pub(super) fn switch_center_view(
         &mut self,
         view: CenterView,

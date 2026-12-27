@@ -1,6 +1,10 @@
 use super::*;
 
 impl SnapshotUiState {
+    pub(in crate::app) fn checkpoint_link_id(&self) -> Option<&str> {
+        Some(&self.research.checkpoint.current.as_ref()?.link_id)
+    }
+
     pub(in crate::app) fn checkpoint_source(
         &self,
         link_id: &str,

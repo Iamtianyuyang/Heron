@@ -180,15 +180,24 @@ and storage and stay outside this search.
 loads a registry projection on a worker and reuses it across queries for
 the open mode, project generation and registry revision. Each whitespace
 term must match the same association, ignoring case. Fields include the
-region label and summary, both relative paths, the saved code symbol
-(snippet fallback), the displayed role and the link note. Both slash
-styles work. A decimal term also matches any one-based line in the stored
-source range. Use `L13` for a line-only match. Queries over 200 Unicode
+region label, summary and saved quotes, both relative paths, the saved
+code symbol (snippet fallback), the displayed role and the link note.
+Opening the palette also captures the current PDF's cached text layers.
+The worker can match the first 512 characters in a frame when its paper
+path and digest agree. It performs no additional PDF reads. Both slash
+styles work. A decimal term also matches any one-based line in the source
+range. Use `L13` for a line-only match. A research copy can verify a
+checkpoint at different lines in the current clean editor. In that case
+the search filter, result, sidebar, inspector and pair header all use
+those lines. A location change invalidates an in-flight query. The shared
+index, saved anchors and user notes remain unchanged. Queries over 200 Unicode
 characters report an error. Preview clipping leaves the search text intact.
 
 [The navigator](../../crates/heron-gpui/src/app/reading_pair/navigator/associations/mod.rs)
-renders visible rows with GPUI's uniform list. Each row shows both paths,
-the line range and the link ID. Use Up and Down to scroll the selection,
+renders visible rows with GPUI's uniform list. Each row leads with the
+passage, code identifier and line range. Both paths, the page and the
+role follow. The link ID is available in the tooltip and accessibility
+label. Use Up and Down to scroll the selection,
 then Enter or click to open the pair. The automation selectors are
 `btn-search`, `search-mode-associations`, `search-input` and
 `association-<link-id>`. Search generations invalidate old replies and
