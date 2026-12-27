@@ -67,6 +67,68 @@ impl HeronApp {
         alignment.set(state);
     }
 
+    /// If another implementation of this passage already starts on screen
+    /// below the active range, spend the spare rows above it on that branch.
+    /// Keep the first line visible, the selected wire straight and manual
+    /// bindings intact. Only adjust an explicit navigation or reflow.
+    fn shared_passage_shift(
+        &self,
+        selected: &Link,
+        first: usize,
+        target: Pixels,
+        max_shift: Pixels,
+        height: Pixels,
+    ) -> Pixels {
+        let row = px(EDITOR_LINE_HEIGHT);
+        if max_shift < row || selected.region_id.is_none() || self.research_copy_open() {
+            return px(0.);
+        }
+        let Some(session) = self.session.as_ref() else {
+            return px(0.);
+        };
+        let file = &session.registry().file;
+        if file.port_binding(&selected.id).is_some() || self.parameter_mark(&selected.id).is_some()
+        {
+            return px(0.);
+        }
+        let mut lower = false;
+        for (_, other, _) in self.page_links() {
+            if other.id == selected.id || other.code.path != selected.code.path {
+                continue;
+            }
+            // An off-screen function far below or above cannot lose its
+            // place. Logical lines are a lower bound on the wrapped distance.
+            let room = (height / row).ceil() as u32 + 1;
+            if other.code.start > selected.code.start.saturating_add(room)
+                || other.code.end.saturating_add(room) < selected.code.start
+            {
+                continue;
+            }
+            if other.region_id != selected.region_id
+                || other.code.start <= selected.code.end
+                || file.port_binding(&other.id).is_some()
+                || self.parameter_mark(&other.id).is_some()
+            {
+                // A different or earlier passage may need the existing space.
+                return px(0.);
+            }
+            let Some((start, _)) = self.verified_source_lines(other) else {
+                continue;
+            };
+            let next = self.editor_wrap.row_for(Position {
+                line: start as usize - 1,
+                column: 0,
+            });
+            let destination = target + row * next.saturating_sub(first) as f32;
+            lower |= destination + row * 0.5 <= height;
+        }
+        if lower {
+            row * (max_shift / row).floor()
+        } else {
+            px(0.)
+        }
+    }
+
     pub(in crate::app) fn align_source_after_layout(
         &self,
         cursor: Position,
@@ -174,6 +236,13 @@ impl HeronApp {
         let target = paper_y
             .unwrap_or((height - visible_height + row) * 0.5)
             .clamp(top, bottom);
+        let target = match passage {
+            Some((_, selected, _)) if paper_y == Some(target) => {
+                let room = (target - top).min(block_height - row);
+                target - self.shared_passage_shift(selected, first, target, room, height)
+            }
+            _ => target,
+        };
         let rows = self.editor_wrap.row_count(editor.len_lines());
         let document_height = self.source_content_height(rows);
         // A sliver of the next row at the bottom can introduce an entire

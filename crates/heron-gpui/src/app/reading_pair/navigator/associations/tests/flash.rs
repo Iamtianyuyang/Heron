@@ -188,8 +188,10 @@ fn flash_navigation_resolves_each_implementation_and_keeps_the_selected_port_lev
             let page = app.paper_page_bounds().unwrap();
             let from =
                 page.top() + page.size.height * ((area.top + area.bottom) as f32 / 2_000_000.);
-            let to =
-                app.visible_code_bounds(&link.code).unwrap().top() + px(EDITOR_LINE_HEIGHT * 0.5);
+            let code = app.visible_code_bounds(&link.code).unwrap();
+            let to = app.drawn_wire(id).last().unwrap().y;
+            assert!(to >= code.top() && to <= code.bottom());
+            assert!(code.top() >= app.editor_scroll.bounds().top());
             assert!(
                 (from - to).abs() <= px(2.),
                 "paper {from:?} and code {to:?} at {width}"
@@ -500,6 +502,61 @@ fn flash_writing_round_trip_realigns_on_resize_and_keeps_manual_scroll(cx: &mut 
     view.run_until_parked();
     app.read_with(&*view, |app, _| {
         assert_eq!(app.editor_scroll.offset(), manual)
+    });
+}
+
+#[gpui::test]
+fn flash_drag_handles_leave_the_abstract_readable(cx: &mut TestAppContext) {
+    let fixture = flash_project();
+    let project = fixture.project.clone();
+    let (app, view) =
+        cx.add_window_view(move |_, cx| HeronApp::new(Some(project), fixture.data, cx));
+    view.simulate_resize(size(px(1920.), px(1080.)));
+    pump_visual_until(view, &app, |app| page_loaded(app, 0));
+    for (w, h) in [(1920., 1080.), (1440., 900.), (960., 640.), (2560., 1440.)] {
+        view.simulate_resize(size(px(w), px(h)));
+        view.run_until_parked();
+        let grip = app.read_with(&*view, |app, _| app.check_flash_controls());
+        view.simulate_mouse_move(grip, None, Modifiers::none());
+        view.run_until_parked();
+        app.read_with(&*view, |app, _| {
+            assert_eq!(grip, app.check_flash_controls())
+        });
+    }
+}
+
+#[gpui::test]
+fn flash_simultaneous_targets_share_the_viewport_without_hiding_the_first_line(
+    cx: &mut TestAppContext,
+) {
+    let fixture = flash_project();
+    let project = fixture.project.clone();
+    let (app, view) =
+        cx.add_window_view(move |_, cx| HeronApp::new(Some(project), fixture.data, cx));
+    view.simulate_resize(size(px(1920.), px(1080.)));
+    pump_visual_until(view, &app, |app| page_loaded(app, 0));
+    click(view, "region-reg_online_softmax");
+    pump_visual_until(view, &app, |app| page_loaded(app, 4));
+    click(view, "relation-lnk_08_flashattntritonpy_211");
+    view.run_until_parked();
+    app.read_with(&*view, |app, _| {
+        let id = "lnk_08_flashattntritonpy_211";
+        check_wire(app, id, 1920., 1080.);
+        let (_, active, _) = app.page_links().find(|(_, l, _)| l.id == id).unwrap();
+        let first = app.visible_code_bounds(&active.code).unwrap().top();
+        let origin = app.editor_scroll.bounds().top();
+        let points = app.drawn_wire("lnk_09_flashattntritonpy_246");
+        assert_eq!(points.len(), 65);
+        let length = points
+            .windows(2)
+            .map(|p| {
+                let d = p[1] - p[0];
+                f32::from(d.x).hypot(f32::from(d.y))
+            })
+            .sum::<f32>();
+        eprintln!("sibling length={length:.1} first={first:?} viewport={origin:?}");
+        assert!(first >= origin + px(EDITOR_LINE_HEIGHT - 1.));
+        assert!(length < 600.);
     });
 }
 

@@ -4,6 +4,33 @@ use crate::app::reading_pair::{drag_box, tests::locked::paired};
 use crate::app::tests::{click, pump_visual_until, setup_pdf_project};
 use gpui::{Modifiers, TestAppContext, VisualTestContext};
 
+impl HeronApp {
+    pub(in crate::app::reading_pair) fn check_flash_controls(&self) -> Point<Pixels> {
+        let pair = self.reading_pair.as_ref().unwrap();
+        let layout = pair.anchors.layout.get().unwrap();
+        let (area, _, _) = self.selected_frame(layout).unwrap();
+        let frame = layout.area(area);
+        let pdf = self.document.as_ref().unwrap().pdf.as_ref().unwrap();
+        let image = pdf.pages.get(&pdf.current_page).unwrap();
+        let controls = Handle::controls(self, frame, layout);
+        for (handle, bounds) in &controls {
+            if matches!(handle, Handle::Corner { .. }) {
+                continue;
+            }
+            assert!(
+                pair.anchors
+                    .ink
+                    .borrow_mut()
+                    .blank_band(image, layout.page, *bounds),
+                "control at {bounds:?} masks printed text in {frame:?}"
+            );
+            assert!(hit(*bounds).size.height >= px(12.));
+            assert!(self.handle_at(layout, area, bounds.center()) == Some(*handle));
+        }
+        controls[0].1.center()
+    }
+}
+
 fn grip_visible(view: &mut VisualTestContext, grip: Point<Pixels>) -> bool {
     view.update(|window, _| {
         let scale = window.scale_factor();

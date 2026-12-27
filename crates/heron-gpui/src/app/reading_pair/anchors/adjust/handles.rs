@@ -10,7 +10,12 @@ mod tests;
 const HANDLE_HALO: f32 = 8.;
 
 fn hit(bounds: Bounds<Pixels>) -> Bounds<Pixels> {
-    bounds.dilate(px(2.5))
+    let mut target = bounds.dilate(px(2.5));
+    if target.size.height < px(12.) {
+        target.origin.y = bounds.center().y - px(6.);
+        target.size.height = px(12.);
+    }
+    target
 }
 
 fn square_at(center: Point<Pixels>, extent: f32) -> Bounds<Pixels> {
@@ -118,16 +123,7 @@ impl Handle {
         } else {
             frame.top() + px(2.)
         };
-        let mut grip = Bounds::new(point(middle - px(12.), top), size(px(24.), px(10.)));
-        if frame.size.height <= px(60.)
-            && frame.size.width >= px(70.)
-            && !app.blank_to_right(layout, grip)
-        {
-            let side = Bounds::new(point(frame.right() - px(36.), top), grip.size);
-            if app.blank_to_right(layout, side) {
-                grip = side;
-            }
-        }
+        let grip = Bounds::new(point(middle - px(12.), top), size(px(24.), px(10.)));
         let mut controls = vec![
             (Self::Move, grip),
             corner(true, true),
@@ -169,7 +165,7 @@ impl Handle {
                 .min(visible.right() - px(8.));
             let bottom_x = (raw_cx - px(22.))
                 .max(visible.left() + px(8.))
-                .min(visible.bottom() - px(8.));
+                .min(visible.right() - px(8.));
             if (top_x - raw_cx).abs() >= px(18.) {
                 let y = frame.top().clamp(visible.top(), visible.bottom());
                 controls.push((
@@ -189,6 +185,7 @@ impl Handle {
                 ));
             }
         }
+        placement::avoid_print(app, layout, frame, &mut controls);
         controls
     }
 }
@@ -326,8 +323,19 @@ impl HeronApp {
             .page_frames()
             .filter(|(area, _, _)| {
                 let bounds = layout.area(area);
-                bounds.intersects(&layout.visible)
-                    && bounds.dilate(px(HANDLE_HALO)).contains(&position)
+                if !bounds.intersects(&layout.visible) {
+                    return false;
+                }
+                if bounds.dilate(px(HANDLE_HALO)).contains(&position) {
+                    return true;
+                }
+                // Bridge the small gap between an unselected frame and a
+                // grip moved into its margin. Distant frames need no ink work.
+                if !bounds.dilate(px(40.)).contains(&position) {
+                    return false;
+                }
+                let grip = Handle::controls(self, bounds, layout)[0].1;
+                hit(grip).dilate(px(6.)).contains(&position)
             })
             .collect();
         frames.sort_by_key(|(area, _, _)| {

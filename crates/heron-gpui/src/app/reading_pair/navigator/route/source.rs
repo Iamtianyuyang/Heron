@@ -109,7 +109,7 @@ impl HeronApp {
 
     /// A verified checkpoint can move a range without changing its original
     /// anchor. All navigation surfaces must use the same file and edit guards.
-    pub(in crate::app::reading_pair::navigator) fn verified_source_lines(
+    pub(in crate::app::reading_pair) fn verified_source_lines(
         &self,
         link: &Link,
     ) -> Option<(u32, u32)> {
