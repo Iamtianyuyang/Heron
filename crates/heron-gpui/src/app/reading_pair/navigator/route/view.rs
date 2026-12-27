@@ -367,36 +367,53 @@ impl HeronApp {
                                                 .child("源码"),
                                         )
                                     })
+                                    // When the identifiers compete for width, shrink the file
+                                    // first. The line range stays fixed and same-file targets
+                                    // can still be told apart by the function name.
                                     .child(
                                         div()
-                                            .debug_selector(|| "desk-route-file".into())
-                                            .min_w(px(if function.is_some() { 72. } else { 0. }))
-                                            .truncate()
-                                            .text_ellipsis_start()
-                                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                                            .child(file.clone()),
-                                    )
-                                    .when_some(function, |group, name| {
-                                        group
+                                            .flex()
+                                            .min_w(px(0.))
+                                            .items_center()
+                                            .gap(px(tokens::GRID))
                                             .child(
                                                 div()
-                                                    .flex_none()
-                                                    .when(detailed, |el| el.px(px(3.)))
-                                                    .text_color(rgb(tokens::MUTED))
-                                                    .child("/"),
-                                            )
-                                            .child(
-                                                div()
-                                                    .debug_selector(|| "desk-route-symbol".into())
-                                                    .min_w(px(0.))
+                                                    .debug_selector(|| "desk-route-file".into())
+                                                    .when(function.is_some(), |el| el.flex_1())
+                                                    .min_w(px(if function.is_some() {
+                                                        72.
+                                                    } else {
+                                                        0.
+                                                    }))
                                                     .truncate()
-                                                    .text_ellipsis_middle()
-                                                    .font_family(code_font())
-                                                    .text_size(px(tokens::CAPTION))
-                                                    .text_color(rgb(tokens::MUTED))
-                                                    .child(name),
+                                                    .text_ellipsis_start()
+                                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                    .child(file.clone()),
                                             )
-                                    })
+                                            .when_some(function, |group, name| {
+                                                group
+                                                    .child(
+                                                        div()
+                                                            .flex_none()
+                                                            .when(detailed, |el| el.px(px(3.)))
+                                                            .text_color(rgb(tokens::MUTED))
+                                                            .child("/"),
+                                                    )
+                                                    .child(
+                                                        div()
+                                                            .debug_selector(|| {
+                                                                "desk-route-symbol".into()
+                                                            })
+                                                            .min_w(px(0.))
+                                                            .truncate()
+                                                            .text_ellipsis_middle()
+                                                            .font_family(code_font())
+                                                            .text_size(px(tokens::CAPTION))
+                                                            .text_color(rgb(tokens::MUTED))
+                                                            .child(name),
+                                                    )
+                                            }),
+                                    )
                                     .child(
                                         div()
                                             .debug_selector(|| "desk-route-lines".into())

@@ -43,7 +43,7 @@ impl State {
     }
     fn link_height(&self) -> f32 {
         if self.compact() {
-            32.
+            44.
         } else {
             52.
         }
@@ -211,6 +211,7 @@ impl HeronApp {
             version.generation, version.revision, link.id
         );
         let color = if selected { ACCENT } else { MUTED };
+        let symbol_id = format!("relation-{}-symbol", link.id);
         let button = entry(
             identity,
             format!("relation-{}", link.id),
@@ -223,75 +224,58 @@ impl HeronApp {
         .on_click(
             cx.listener(move |app, _, window, cx| app.activate_relation(cursor, false, window, cx)),
         )
-        .when(state.compact(), |row| {
-            row.child(
-                div()
-                    .flex_1()
-                    .min_w(px(0.))
-                    .truncate()
-                    .text_ellipsis_middle()
-                    .child(basename.to_owned()),
-            )
-            .child(
-                div()
-                    .flex_none()
-                    .font_family(code_font())
-                    .text_size(px(tokens::CAPTION))
-                    .child(range.clone()),
-            )
-        })
-        .when(!state.compact(), |row| {
-            row.child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_w(px(0.))
-                    .gap(px(2.))
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(6.))
-                            .w_full()
-                            .min_w(px(0.))
-                            .child(Icon::Code.draw(14., color))
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w(px(0.))
-                                    .truncate()
-                                    .text_ellipsis_middle()
-                                    .font_weight(if selected {
-                                        FontWeight::SEMIBOLD
-                                    } else {
-                                        FontWeight::MEDIUM
-                                    })
-                                    .child(basename.to_owned()),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .gap(px(4.))
-                            .w_full()
-                            .min_w(px(0.))
-                            .items_center()
-                            .text_color(rgb(color))
-                            .font_family(code_font())
-                            .text_size(px(tokens::CAPTION))
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w(px(0.))
-                                    .truncate()
-                                    .text_ellipsis_middle()
-                                    .child(symbol.to_owned()),
-                            )
-                            .child(div().flex_none().child(range)),
-                    ),
-            )
-        });
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_w(px(0.))
+                .line_height(px(18.))
+                .gap(px(if state.compact() { 0. } else { 2. }))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(6.))
+                        .w_full()
+                        .min_w(px(0.))
+                        .child(Icon::Code.draw(14., color))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w(px(0.))
+                                .truncate()
+                                .text_ellipsis_middle()
+                                .font_weight(if selected {
+                                    FontWeight::SEMIBOLD
+                                } else {
+                                    FontWeight::MEDIUM
+                                })
+                                .child(basename.to_owned()),
+                        ),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .gap(px(4.))
+                        .w_full()
+                        .min_w(px(0.))
+                        .items_center()
+                        .text_color(rgb(color))
+                        .font_family(code_font())
+                        .text_size(px(tokens::CAPTION))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w(px(0.))
+                                .debug_selector(move || symbol_id.clone())
+                                .truncate()
+                                .text_ellipsis_middle()
+                                .child(symbol.to_owned()),
+                        )
+                        .child(div().flex_none().child(range)),
+                ),
+        );
         Some(
             div()
                 .h(px(state.link_height()))

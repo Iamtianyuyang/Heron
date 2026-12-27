@@ -315,7 +315,13 @@ fn flash_navigation_resolves_each_implementation_and_keeps_the_selected_port_lev
         });
         // Reflow the same selection across drawer, docked and full-screen
         // layouts. Re-selecting between sizes would mask stale scroll offsets.
-        for (width, height) in [(960., 640.), (1440., 900.), (1920., 1080.), (1920., 1360.)] {
+        for (width, height) in [
+            (960., 640.),
+            (1440., 900.),
+            (1920., 1080.),
+            (2560., 1440.),
+            (1920., 1360.),
+        ] {
             view.simulate_resize(size(px(width), px(height)));
             view.run_until_parked();
             app.read_with(&*view, |app, _| check_wire(app, id, width, height));
@@ -515,6 +521,13 @@ fn flash_headers_track_both_drags_panels_and_window_sizes(cx: &mut TestAppContex
     ] {
         view.simulate_resize(size(px(width), px(height)));
         check_headings(view);
+        if width == 960. {
+            let file = view.debug_bounds("desk-route-file").unwrap();
+            let symbol = view.debug_bounds("desk-route-symbol").unwrap();
+            // The narrow header still has room for one useful identifier.
+            assert!(file.size.width >= px(68.), "{file:?}");
+            assert!(symbol.size.width >= px(124.), "{symbol:?} {file:?}");
+        }
     }
     app.update_in(view, |app, window, cx| {
         app.activate_outline_symbol(211, window, cx)
@@ -611,13 +624,27 @@ fn flash_relation_follows_keyboard_search_and_compact_drawer(cx: &mut TestAppCon
         .debug_bounds("region-reg_online_softmax")
         .expect("active passage in drawer");
     assert!(region.bottom() <= panel.top());
-    for selector in [
-        "relation-lnk_08_flashattntritonpy_211",
-        "relation-lnk_09_flashattntritonpy_246",
-        "relation-lnk_10_softmaxh_136",
+    for (selector, identifier) in [
+        (
+            "relation-lnk_08_flashattntritonpy_211",
+            "relation-lnk_08_flashattntritonpy_211-symbol",
+        ),
+        (
+            "relation-lnk_09_flashattntritonpy_246",
+            "relation-lnk_09_flashattntritonpy_246-symbol",
+        ),
+        (
+            "relation-lnk_10_softmaxh_136",
+            "relation-lnk_10_softmaxh_136-symbol",
+        ),
     ] {
         let item = view.debug_bounds(selector).expect(selector);
         assert!(item.is_contained_within(&panel));
+        let symbol = view
+            .debug_bounds(identifier)
+            .expect("an implementation needs a visible function even in the short drawer");
+        assert!(symbol.is_contained_within(&item));
+        assert!(symbol.size.width >= px(96.));
         assert!(
             item.bottom()
                 <= view
