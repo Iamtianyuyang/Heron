@@ -53,11 +53,14 @@ function Set-HeronClientSize([datetime]$Until, [switch]$AtEdge) {
   if (-not [HeronTest.Window]::SetWindowPos($hwnd, [IntPtr]::Zero, $left, 0, 0, 0, $flags)) {
     throw 'Cannot show the GPUI test window'
   }
-  Wait-HeronPaint 0 0 $Until
+  Wait-HeronPaint 0 0 $Until -FitLeft $left
+  Wait-HeronPaint ([int](1920 * $scale)) ([int](1080 * $scale)) $Until -FitLeft $left
+}
+
+function Set-HeronTestBounds([int]$cw, [int]$ch, [int]$left) {
+  Assert-HeronWindow
   $outer = New-Object HeronTest.Window+Rect
   $inner = New-Object HeronTest.Window+Rect
-  $cw = [int](1920 * $scale)
-  $ch = [int](1080 * $scale)
   if ($cw -lt 1 -or -not [HeronTest.Window]::GetWindowRect($hwnd, [ref]$outer) -or
       -not [HeronTest.Window]::GetClientRect($hwnd, [ref]$inner)) { throw 'No window geometry' }
   $w = $cw + $outer.right - $outer.left - $inner.right
@@ -67,7 +70,6 @@ function Set-HeronClientSize([datetime]$Until, [switch]$AtEdge) {
   if (-not [HeronTest.Window]::SetWindowPos($hwnd, [IntPtr]::Zero, $left, 0, $w, $h, 0x454)) {
     throw 'Cannot size the GPUI test window'
   }
-  Wait-HeronPaint $cw $ch $Until
 }
 
 function Get-HeronFrame([int]$Width, [int]$Height) {
@@ -109,20 +111,43 @@ function Test-HeronStatusStrip([Drawing.Bitmap]$Frame) {
   return $true
 }
 
-function Wait-HeronPaint([int]$Width, [int]$Height, [datetime]$Until) {
+function Wait-HeronPaint([int]$Width, [int]$Height, [datetime]$Until, [int]$FitLeft = -1) {
   # HWND and SQLite can exist before GPUI installs its resize listener. Wait
   # for a real initial frame before sizing and for the new layout before input.
+  # A late restore can reset a just-sized client. Only resize a windowed
+  # fixture. F11 runs must observe the actual fullscreen geometry.
+  $stable = 0
+  $retryShow = (Get-Date).AddSeconds(2)
   do {
     Assert-HeronWindow
     $rect = New-Object HeronTest.Window+Rect
-    if ([HeronTest.Window]::GetClientRect($hwnd, [ref]$rect) -and
-        $rect.right -gt 0 -and $rect.bottom -gt 40 * $scale -and
-        (!$Width -or ($rect.right -eq $Width -and $rect.bottom -eq $Height))) {
+    $valid = [HeronTest.Window]::GetClientRect($hwnd, [ref]$rect) -and
+        $rect.right -gt 0 -and $rect.bottom -gt 40 * $scale
+    $matchesSize = !$Width -or ($rect.right -eq $Width -and $rect.bottom -eq $Height)
+    $painted = $false
+    if ($valid -and $matchesSize) {
       $frame = Get-HeronFrame $rect.right $rect.bottom
       try {
-        if (Test-HeronStatusStrip $frame) { return }
+        $painted = Test-HeronStatusStrip $frame
       } finally {
         $frame.Dispose()
+      }
+    }
+    if ($painted) {
+      $stable++
+      if ($FitLeft -lt 0 -or $stable -ge 2) { return }
+    } else {
+      $stable = 0
+      if ($valid -and $FitLeft -ge 0 -and !$matchesSize) {
+        Set-HeronTestBounds $Width $Height $FitLeft
+      } elseif ($FitLeft -ge 0 -and (Get-Date) -ge $retryShow) {
+        # Starting hidden can race the initial show. Reassert SHOWWINDOW
+        # on our own HWND without focus, z-order or system input changes.
+        Assert-HeronWindow
+        if (-not [HeronTest.Window]::SetWindowPos($hwnd, [IntPtr]::Zero, $FitLeft, 0, 0, 0, 0x455)) {
+          throw 'Cannot show the GPUI test window'
+        }
+        $retryShow = (Get-Date).AddSeconds(2)
       }
     }
     Start-Sleep -Milliseconds 150
