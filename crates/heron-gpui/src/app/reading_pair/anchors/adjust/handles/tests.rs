@@ -5,6 +5,44 @@ use crate::app::tests::{click, pump_visual_until, setup_pdf_project};
 use gpui::{Modifiers, TestAppContext, VisualTestContext};
 
 impl HeronApp {
+    pub(in crate::app::reading_pair::anchors) fn painted_move_grip(
+        &self,
+        window: &mut Window,
+    ) -> Point<Pixels> {
+        let layout = self
+            .reading_pair
+            .as_ref()
+            .unwrap()
+            .anchors
+            .layout
+            .get()
+            .unwrap();
+        let (area, _, _) = self
+            .controls_frame(layout, window)
+            .expect("frame with controls");
+        let grip = Handle::controls(self, layout.area(area), layout)[0].1;
+        assert!(matches!(
+            self.frame_handle_at(layout, grip.center()),
+            Some((Handle::Move, ..))
+        ));
+        let scaled = grip.scale(window.scale_factor());
+        let quads = window.painted_quads();
+        assert!(
+            quads
+                .iter()
+                .any(|quad| quad.bounds.size == scaled.size
+                    && quad.bounds.contains(&scaled.center())),
+            "expected {scaled:?}, painted {:?}",
+            quads
+                .iter()
+                .filter(|q| q.bounds.size == scaled.size)
+                .map(|q| q.bounds)
+                .collect::<Vec<_>>()
+        );
+        eprintln!("move target {:?}", grip.center());
+        grip.center()
+    }
+
     pub(in crate::app::reading_pair) fn check_flash_controls(&self) -> Point<Pixels> {
         let pair = self.reading_pair.as_ref().unwrap();
         let layout = pair.anchors.layout.get().unwrap();

@@ -175,25 +175,31 @@ mod tests {
             click(view, "desk-connect");
             pump_visual_until(view, &app, |app| app.page_links().count() == index + 1);
         }
-        let grip = at(255., 467.);
-        let end = grip + point(px(10.), px(10.));
         let cases = [
-            ("desk-lines-all", 4, true, grip, end),
-            ("desk-lines-hidden", 0, false, grip, end),
-            ("desk-lines-all", 4, false, end, grip),
+            ("desk-lines-all", 4, true, 10.),
+            ("desk-lines-hidden", 0, false, 10.),
+            ("desk-lines-all", 4, false, -10.),
         ];
-        for (mode, expected, cancel, start, target) in cases {
+        for (mode, expected, cancel, delta) in cases {
             click(view, "desk-lines");
             click(view, mode);
             pump_visual_until(view, &app, |app| {
                 !app.session.as_ref().unwrap().preferences_pending()
             });
+            // Moving the frame can change the blank gap and relocate the grip.
+            // Start each gesture at the control actually painted this frame.
+            let start = view.update(|window, cx| app.read(cx).painted_move_grip(window));
+            let target = start + point(px(delta), px(delta));
             view.simulate_mouse_down(start, MouseButton::Left, Modifiers::none());
             view.simulate_mouse_move(target, Some(MouseButton::Left), Modifiers::none());
             view.run_until_parked();
             app.read_with(&*view, |app, _| {
                 assert_eq!(
-                    app.frame_wire_paths().unwrap().borrow().slots.len(),
+                    app.frame_wire_paths()
+                        .expect("drag entered the path cache")
+                        .borrow()
+                        .slots
+                        .len(),
                     expected
                 );
                 app.assert_drag_ports_match(4);
