@@ -127,7 +127,7 @@ impl HeronApp {
         }
         if let Some((kind, id, text)) = note {
             let label = format!("relation-note-{id}");
-            let message = text.trim().to_owned();
+            let message = crate::app::mcp::reading_summary(text).trim().to_owned();
             panel = panel.child(
                 div()
                     .flex()
@@ -200,7 +200,7 @@ impl HeronApp {
         let tip = format!(
             "{} · {symbol} · {range}\n{}",
             code.path,
-            truncate_text(link.note.trim(), 512)
+            truncate_text(crate::app::mcp::reading_summary(&link.note).trim(), 512)
         );
         let cursor = Cursor::Code(n);
         let selected = self.selected_link.as_ref() == Some(&link.id);

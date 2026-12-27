@@ -77,6 +77,37 @@ fn draft_actions(view: &mut VisualTestContext, inline: bool) -> Bounds<Pixels> {
 }
 
 #[gpui::test]
+fn mcp_inline_ask_keeps_the_draft_out_of_storage_and_does_not_share_parked_views(
+    cx: &mut TestAppContext,
+) {
+    let (_fixture, app, view) = open(cx);
+    drag_box(view);
+    let before = app.read_with(&*view, |app, _| {
+        assert!(app.paper_draft_ready());
+        app.session.as_ref().unwrap().registry().clone()
+    });
+    click(view, "desk-inline-ask");
+    assert!(view.debug_bounds("mcp-receipt-input").is_some());
+    app.update(view, |app, _| {
+        let selection = app.current_selection_snapshot(true).unwrap();
+        assert_eq!(selection.theory_ranges.len(), 1);
+        let paper = &selection.theory_ranges[0];
+        assert_eq!(paper.path, "papers/fixture.pdf");
+        assert!(paper.saved_region_id.is_none());
+        assert!(selection.links.is_empty() && selection.code_ranges.is_empty());
+        app.center_view = CenterView::Settings;
+        assert!(app.current_selection_snapshot(true).is_err());
+        app.center_view = CenterView::Document;
+    });
+    click(view, "mcp-collapse");
+    assert!(view.debug_bounds("mcp-dock").is_none());
+    app.read_with(&*view, |app, _| {
+        assert!(app.paper_draft_ready());
+        assert_eq!(app.session.as_ref().unwrap().registry(), &before);
+    });
+}
+
+#[gpui::test]
 fn inline_actions_tab_focus_keeps_text_keys_and_escape_restores_focus(cx: &mut TestAppContext) {
     let (_fixture, app, view) = open(cx);
     drag_box(view);

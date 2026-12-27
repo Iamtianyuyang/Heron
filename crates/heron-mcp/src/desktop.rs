@@ -76,6 +76,8 @@ pub struct DesktopRequest {
     /// currently has selected. Only meaningful for `current_selection`.
     #[serde(default, rename = "includeSelected", skip_serializing_if = "is_false")]
     pub include_selected: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub intent: Option<crate::selection_task::Intent>,
 }
 
 fn is_false(value: &bool) -> bool {
@@ -315,6 +317,65 @@ impl DesktopChannel {
     }
 
     pub fn dispatch_job_at(&mut self, job: DesktopJob, now: u64) -> Result<(), String> {
+        self.dispatch_value(
+            serde_json::to_value(job).map_err(|_| "Invalid desktop task")?,
+            now,
+        )
+    }
+
+    pub fn dispatch_selection(
+        &mut self,
+        job: &crate::selection_task::SelectionTask,
+    ) -> Result<(), String> {
+        self.dispatch_value(
+            serde_json::to_value(job).map_err(|_| "Invalid selection")?,
+            now_ms(),
+        )
+    }
+
+    /// One approval, one response frame. A selection request without an
+    /// explicit analysis intent must never enable project source search.
+    pub fn share_analysis(
+        &mut self,
+        job: &crate::selection_task::SelectionTask,
+        row: DesktopMaterial,
+    ) -> Result<(), String> {
+        let now = now_ms();
+        self.ensure_pending_request(&job.id, now)?;
+        let request = self
+            .snapshot
+            .as_ref()
+            .and_then(|s| s.request.as_ref())
+            .ok_or(STALE_CHANNEL)?;
+        if request.intent != Some(job.intent) || request.method != "current_selection" {
+            return Err(STALE_CHANNEL.into());
+        }
+        let value = serde_json::to_value(job).map_err(|_| "Invalid selection")?;
+        self.expire_job(now);
+        if self.pending_job.is_some() || !job_valid(&value, now) {
+            return Err("Invalid or expired desktop task".into());
+        }
+        self.pending_job = Some(value);
+        if let Err(error) = self.share_at(&job.id, &[row], now) {
+            self.pending_job = None;
+            return Err(error);
+        }
+        Ok(())
+    }
+
+    pub fn cancel_job(&mut self, id: &str) -> Result<(), String> {
+        if self.pending_job.as_ref().and_then(|v| v["id"].as_str()) != Some(id) {
+            return Err("This task is no longer active".into());
+        }
+        let old = self.pending_job.take();
+        if let Err(error) = self.heartbeat() {
+            self.pending_job = old;
+            return Err(error);
+        }
+        Ok(())
+    }
+
+    fn dispatch_value(&mut self, value: Value, now: u64) -> Result<(), String> {
         if self.ended || !self.connected {
             return Err("MCP connection is not ready for a task".into());
         }
@@ -322,7 +383,6 @@ impl DesktopChannel {
         if self.pending_job.is_some() {
             return Err("A desktop task is already active".into());
         }
-        let value = serde_json::to_value(job).map_err(|_| "Invalid desktop task".to_string())?;
         if !job_valid(&value, now) {
             return Err("Invalid or expired desktop task".into());
         }
@@ -696,6 +756,13 @@ fn validate_request(value: &Value) -> Result<(), String> {
         || safe_u64(object.get("expires")).is_none()
     {
         return Err("Invalid MCP request".into());
+    }
+    if let Some(intent) = object.get("intent") {
+        if object["method"] != "current_selection"
+            || !matches!(intent.as_str(), Some("explain" | "split"))
+        {
+            return Err("Invalid selection task intent".into());
+        }
     }
     if let Some(include_selected) = object.get("includeSelected") {
         if !include_selected.is_boolean() {

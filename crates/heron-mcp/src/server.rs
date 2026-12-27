@@ -71,6 +71,17 @@ impl Server {
         for key in ["sources", "changes", "cards", "hits"] {
             collect_paths(result.get(key), &["file", "path", "document"], &mut paths);
         }
+        if name == "heron_take_task" {
+            if let Some(selection) = result.get("selection") {
+                for item in crate::channel::selection_audit_items(selection) {
+                    for field in ["document", "path"] {
+                        if let Some(path) = item[field].as_str() {
+                            paths.push(path.to_owned());
+                        }
+                    }
+                }
+            }
+        }
         if let Some(items) = result.get("items").and_then(Value::as_array) {
             for item in items {
                 for field in ["document", "path"] {

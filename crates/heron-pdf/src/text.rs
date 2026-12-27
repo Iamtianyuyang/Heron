@@ -64,6 +64,7 @@ struct GlyphMetrics {
     em_x: f32,
     em_y: f32,
     origin_x: f32,
+    baseline: f32,
     advance_x: f32,
 }
 
@@ -78,6 +79,7 @@ impl PageText {
                     em_x: em,
                     em_y: em,
                     origin_x: run.rect.x,
+                    baseline: run.rect.bottom(),
                     advance_x: run.rect.width,
                 }
             })
@@ -148,7 +150,104 @@ impl PageText {
         Some(self.text_range(first?..end))
     }
 
+    /// Visual rows whose glyph centers lie inside the selected rectangle.
+    /// Unlike a quote anchor these need not be consecutive in PDF stream order
+    /// (e.g. two columns may be interleaved). Never fill gaps with outside text.
+    pub fn lines_in_rect(&self, rect: NormalizedRect) -> Vec<TextMatch> {
+        let mut indices = self
+            .runs
+            .iter()
+            .enumerate()
+            .filter_map(|(i, run)| {
+                let r = run.rect;
+                ((rect.x..=rect.right()).contains(&(r.x + r.width * 0.5))
+                    && (rect.y..=rect.bottom()).contains(&r.center_y())
+                    && !run.text.is_empty())
+                .then_some(i)
+            })
+            .collect::<Vec<_>>();
+        let y = |i: &usize| {
+            let glyph = &self.metrics[*i];
+            let rect = self.runs[*i].rect;
+            let center = rect.center_y();
+            // Some math fonts stack two short bars at the same x to
+            // stretch a delimiter. Assign both halves to the same row.
+            if self.runs[*i].text == "∥" {
+                let other = [i.checked_sub(1), Some(i + 1)]
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|j| self.runs.get(j))
+                    .find(|run| {
+                        run.text == "∥"
+                            && (run.rect.x - rect.x).abs() < glyph.em_x * 0.05
+                            && (run.rect.center_y() - center).abs() <= rect.height
+                    });
+                if let Some(other) = other {
+                    return (center + other.rect.center_y()) * 0.5 + glyph.em_y * 0.24;
+                }
+            }
+            if rect.height > glyph.em_y * 0.95
+                || (glyph.baseline - center).abs() > glyph.em_y * 0.65
+            {
+                // A radical, integral or tall delimiter can be drawn from
+                // the row above. Use the ink center to find its host row.
+                center + glyph.em_y * 0.24
+            } else {
+                glyph.baseline
+            }
+        };
+        indices.sort_by(|a, b| y(a).total_cmp(&y(b)));
+        let mut rows = Vec::new();
+        let mut remaining = indices.as_mut_slice();
+        while let Some(&first) = remaining.first() {
+            // The tops of lowercase letters, capitals and punctuation differ
+            // considerably. Assemble by baseline, attaching small scripts to
+            // the main line, instead of sorting by the tops of glyphs.
+            let mut count = 1;
+            let mut main = first;
+            for &next in &remaining[1..] {
+                let em = self.metrics[main]
+                    .em_y
+                    .max(self.metrics[next].em_y)
+                    .clamp(0.001, 0.08);
+                if y(&next) - y(&main) > em * 0.58 {
+                    break;
+                }
+                if self.metrics[next].em_y > self.metrics[main].em_y {
+                    main = next;
+                }
+                count += 1;
+            }
+            let (line, rest) = remaining.split_at_mut(count);
+            remaining = rest;
+            // Keep local PDF drawing order for stacked terms. Sorting the
+            // numerator and denominator by x alone interleaves their glyphs.
+            // Unrelated fragments drawn out of order still need visual order.
+            line.sort_unstable();
+            if line.windows(2).any(|pair| {
+                let [a, b] = [pair[0], pair[1]];
+                let em = self.metrics[a].em_x.max(self.metrics[b].em_x).max(0.001);
+                let jump = self.runs[a].rect.x - self.runs[b].rect.x;
+                jump > 4. * em
+                    || (jump > 0.2 * em && (y(&a) - y(&b)).abs() < self.metrics[a].em_y * 0.4)
+            }) {
+                line.sort_by(|a, b| self.runs[*a].rect.x.total_cmp(&self.runs[*b].rect.x));
+            }
+            let text = self.text_indices(line.iter().copied(), false);
+            if text.trim().is_empty() {
+                continue;
+            }
+            let rects = line.iter().map(|&i| self.runs[i].rect).collect();
+            rows.push(TextMatch { text, rects });
+        }
+        rows
+    }
+
     fn text_range(&self, range: std::ops::Range<usize>) -> String {
+        self.text_indices(range, true)
+    }
+
+    fn text_indices(&self, range: impl Iterator<Item = usize>, detect_breaks: bool) -> String {
         let mut output = String::new();
         let mut previous: Option<usize> = None;
         let mut pending_space = false;
@@ -168,7 +267,23 @@ impl PageText {
                 let em_y = previous_metrics.em_y.max(current_metrics.em_y).max(0.001);
                 let line_delta = (run.rect.center_y() - previous_run.rect.center_y()).abs();
                 let x_reset = run.rect.x + em_x * 0.25 < previous_run.rect.x;
-                if line_delta > em_y * 0.78 || (line_delta > em_y * 0.45 && x_reset) {
+                if !detect_breaks
+                    && run.text == "∥"
+                    && previous_run.text == run.text
+                    && (run.rect.x - previous_run.rect.x).abs() < em_x * 0.05
+                {
+                    // A stretched delimiter can consist of stacked identical
+                    // pieces. Keep both rectangles, but just one character.
+                    continue;
+                }
+                if !detect_breaks && x_reset && line_delta > em_y * 0.55 {
+                    // Keep distinct levels separated without inventing an
+                    // operator that is absent from the PDF text layer.
+                    pending_space = true;
+                }
+                if detect_breaks
+                    && (line_delta > em_y * 0.78 || (line_delta > em_y * 0.45 && x_reset))
+                {
                     output.push('\n');
                 } else {
                     let gap = if previous_metrics.advance_x > 0.0 {
@@ -359,6 +474,7 @@ impl Collector {
             em_x,
             em_y,
             origin_x: (origin.x as f32 / self.page_width).clamp(0.0, 1.0),
+            baseline: (origin.y as f32 / self.page_height).clamp(0.0, 1.0),
             advance_x,
         });
     }
@@ -427,6 +543,34 @@ mod tests {
                 height: 0.02,
             },
         }
+    }
+
+    #[test]
+    fn selection_rows_never_bridge_an_interleaved_column_or_expand_the_box() {
+        let page = PageText::new(vec![
+            run("two", 0.15, 0.2),
+            run("hidden", 0.65, 0.1),
+            run("part", 0.22, 0.1),
+            run("elsewhere", 0.01, 0.13),
+            run("one", 0.15, 0.1),
+            run("outside", 0.15, 0.30),
+        ]);
+        let rect = NormalizedRect {
+            x: 0.1,
+            y: 0.08,
+            width: 0.25,
+            height: 0.18,
+        };
+        assert!(page.text_in_rect(rect).is_none());
+        let rows = page.lines_in_rect(rect);
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].text, "one part");
+        assert_eq!(rows[1].text, "two");
+        assert!(rows
+            .iter()
+            .flat_map(|row| &row.rects)
+            .all(|run| run.x <= rect.right()));
+        assert!(page.lines_in_rect(NormalizedRect::default()).is_empty());
     }
 
     #[test]

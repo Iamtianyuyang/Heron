@@ -231,7 +231,8 @@ impl HeronApp {
                         .child("Ctrl K"),
                 )
             });
-        let dock = action_frame(if mcp { "收起 MCP" } else { "打开 MCP" }, "btn-mcp")
+        let waiting = self.mcp_ui.waiting_for_review();
+        let dock = action_frame(if mcp { "收起问 AI" } else { "问 AI · MCP" }, "btn-mcp")
             .aria_expanded(mcp)
             .when(mcp, |b| {
                 b.bg(rgb(tokens::ACCENT_SOFT))
@@ -240,7 +241,10 @@ impl HeronApp {
             .when(!compact, |el| {
                 el.child(Icon::Network.draw(16., if mcp { tokens::ACCENT } else { tokens::MUTED }))
             })
-            .child("MCP");
+            .child("问 AI")
+            .when(!mcp && waiting, |el| {
+                el.child(div().size(px(6.)).rounded_full().bg(rgb(tokens::ACCENT)))
+            });
         let files = action_frame("文件/项目", "btn-shell-more")
             .aria_expanded(open)
             .bg(rgb(if open {

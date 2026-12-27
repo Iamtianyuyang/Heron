@@ -16,12 +16,18 @@ use heron_domain::links::{Region, Review};
 use heron_domain::selection::{encode_selection_material, CurrentSelectionSnapshot};
 use heron_mcp::desktop::{inspect_pairing, DesktopChannel, DesktopMaterial, DesktopSnapshot};
 
+mod ask;
+mod review;
+pub(super) use review::{reading_summary, ReviewedBox};
+mod setup;
+
 use super::design::tokens;
 use super::mcp_selection::{code_origin_label, link_origin_label, theory_origin_label};
 use super::widgets::ButtonKind;
 use super::{
     next_char_boundary, offset_from_utf16, offset_to_utf16, previous_char_boundary, HeronApp,
 };
+use heron_mcp::selection_task::SelectionTask;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct McpPeerView {
@@ -39,6 +45,7 @@ pub(super) struct McpRequestView {
     pub(super) method: String,
     pub(super) region_id: Option<String>,
     pub(super) include_selected: bool,
+    intent: Option<heron_mcp::selection_task::Intent>,
     pub(super) expires: u64,
 }
 
@@ -72,6 +79,8 @@ pub(super) struct McpAuditView {
 }
 
 enum McpCommand {
+    Dispatch(Box<SelectionTask>, Option<DesktopMaterial>),
+    CancelTask(String),
     Share {
         request_id: String,
         rows: Vec<DesktopMaterial>,
@@ -86,6 +95,10 @@ enum McpCommand {
 
 #[allow(clippy::large_enum_variant)] // debt: 变体装箱评估
 enum McpEvent {
+    Task {
+        runtime: u64,
+        job: Option<Box<SelectionTask>>,
+    },
     Snapshot {
         runtime: u64,
         snapshot: DesktopSnapshot,
@@ -136,6 +149,7 @@ pub(super) struct SelectionPreview {
 #[derive(Default)]
 pub(super) struct McpUiState {
     pub(super) open: bool,
+    task: Option<ask::TaskState>,
     pub(super) receipt: String,
     checked_receipt: String,
     pub(super) name: String,
@@ -148,6 +162,8 @@ pub(super) struct McpUiState {
     pub(super) grant: Option<McpGrantView>,
     pub(super) selection: Option<SelectionPreview>,
     pub(super) audit: Vec<McpAuditView>,
+    audit_open: bool,
+    scroll: gpui::ScrollHandle,
     pub(super) field: McpFieldState,
     pub(super) heartbeat: u64,
     pub(super) last_sequence: u64,
@@ -160,6 +176,11 @@ pub(super) struct McpUiState {
 }
 
 impl McpUiState {
+    pub(super) fn waiting_for_review(&self) -> bool {
+        self.request.as_ref().is_some_and(|r| r.expires > now_ms())
+            || self.task.as_ref().is_some_and(|t| t.answer.is_some())
+    }
+
     pub(super) fn status_summary(&self) -> (&'static str, u32) {
         if self.connected.is_some() {
             if self
@@ -167,7 +188,17 @@ impl McpUiState {
                 .as_ref()
                 .is_some_and(|request| request.expires > now_ms())
             {
-                ("待审批", tokens::WARN)
+                ("待确认", tokens::WARN)
+            } else if self.task.as_ref().is_some_and(|t| t.answer.is_some()) {
+                ("待核对", tokens::ACCENT)
+            } else if let Some(task) = self.task.as_ref() {
+                if task.expired() {
+                    ("任务已过期", tokens::WARN)
+                } else if task.reading {
+                    ("等待回复", tokens::ACCENT)
+                } else {
+                    ("等待领取", tokens::MUTED)
+                }
             } else if self.heartbeat > 0 {
                 ("已连接", tokens::OK)
             } else {
@@ -313,6 +344,33 @@ fn mcp_worker_loop(
             break;
         }
         match commands.recv_timeout(Duration::from_millis(100)) {
+            Ok(McpCommand::Dispatch(job, share)) => {
+                let dispatch = match share {
+                    None => channel.dispatch_selection(&job),
+                    Some(row) => channel.share_analysis(&job, row),
+                };
+                let event = match dispatch {
+                    Ok(()) => McpEvent::Task {
+                        runtime,
+                        job: Some(job),
+                    },
+                    Err(error) => McpEvent::OperationError {
+                        runtime,
+                        message: mcp_error_message(&error),
+                    },
+                };
+                push_mcp_event(&events, event);
+            }
+            Ok(McpCommand::CancelTask(id)) => {
+                let event = match channel.cancel_job(&id) {
+                    Ok(()) => McpEvent::Task { runtime, job: None },
+                    Err(error) => McpEvent::OperationError {
+                        runtime,
+                        message: mcp_error_message(&error),
+                    },
+                };
+                push_mcp_event(&events, event);
+            }
             Ok(McpCommand::Share {
                 request_id,
                 rows,
@@ -444,7 +502,7 @@ impl HeronApp {
                     } else if state.checked.is_some() {
                         "核对身份"
                     } else {
-                        "配对客户端"
+                        "配对外部 AI"
                     }),
             );
         let panel = div()
@@ -455,7 +513,7 @@ impl HeronApp {
             .flex()
             .flex_col()
             .gap_2()
-            .child(header);
+            .when(state.connected.is_none(), |d| d.child(header));
         let mut body = div()
             .debug_selector(|| "mcp-access-body".to_string())
             .w_full()
@@ -513,7 +571,9 @@ impl HeronApp {
         } else if checked_matches {
             body = body.child(self.render_mcp_checked(cx));
         } else {
-            body = body.child(self.render_mcp_pairing(cx));
+            body = body
+                .child(self.render_mcp_setup(cx))
+                .child(self.render_mcp_pairing(cx));
         }
         panel.child(body).into_any_element()
     }
@@ -522,36 +582,37 @@ impl HeronApp {
         let can_identify = !self.mcp_ui.busy
             && !self.mcp_ui.receipt.trim().is_empty()
             && self.mcp_connection_allowed();
-        div()
-            .flex()
-            .flex_col()
-            .gap_2()
-            .child(
-                div()
-                    .text_size(px(tokens::BODY))
-                    .text_color(rgb(tokens::MUTED))
-                    .whitespace_normal()
-                    .child("在可信客户端运行 heron_pair_desktop，粘贴返回的完整 JSON。配对本身不授予读取资料或写入源码的权限。"),
-            )
-            .child(self.render_mcp_input(
-                McpField::Receipt,
-                "mcp-receipt-input".into(),
-                cx,
+        mcp_section("mcp-pairing")
+            .child(ask::heading("2   配对当前会话"))
+            .child(ask::caption(
+                "将配对指令发给 AI，把返回的完整 JSON 粘贴到下方。凭据两分钟内有效。",
             ))
+            .child(self.render_mcp_input(McpField::Receipt, "mcp-receipt-input".into(), cx))
             .child(
                 div()
                     .flex()
                     .flex_row()
-                    .items_center().flex_wrap().gap_2().child(action_button(
+                    .items_center()
+                    .flex_wrap()
+                    .gap_2()
+                    .child(action_button(
                         if self.mcp_ui.busy {
                             "正在核对…"
                         } else {
-                            "核对资料连接"
+                            "核对身份"
                         },
                         "mcp-identify",
                         ButtonKind::Primary,
                         can_identify,
                         |this, cx| this.mcp_identify(cx),
+                        cx,
+                    ))
+                    .child(action_button(
+                        "复制配对指令",
+                        "mcp-copy-pair",
+                        ButtonKind::Secondary,
+                        !self.mcp_ui.busy && self.mcp_connection_allowed(),
+                        Self::copy_mcp_pairing,
                         cx,
                     )),
             )
@@ -562,9 +623,7 @@ impl HeronApp {
         let Some(peer) = &self.mcp_ui.checked else {
             return div().into_any_element();
         };
-        let can_connect = !self.mcp_ui.busy
-            && !self.mcp_ui.name.trim().is_empty()
-            && self.mcp_connection_allowed();
+        let can_connect = !self.mcp_ui.busy && self.mcp_connection_allowed();
         let mut card = mcp_section("mcp-checked")
             .child(
                 div()
@@ -652,7 +711,7 @@ impl HeronApp {
             div()
                 .text_size(px(tokens::CAPTION))
                 .text_color(rgb(tokens::DISABLED))
-                .child("确认后仍不会自动分享资料；每次请求都需要单独审批。"),
+                .child("请仅连接信任的客户端。分享选区和发送任务均需你操作。"),
         );
         card.into_any_element()
     }
@@ -662,71 +721,39 @@ impl HeronApp {
             return div().into_any_element();
         };
         let mut children: Vec<AnyElement> = Vec::new();
-        children.push(
-            mcp_section("mcp-connected-peer")
-                .child(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .gap_2()
-                        .child(
-                            div()
-                                .min_w(px(0.))
-                                .flex_1()
-                                .overflow_hidden()
-                                .whitespace_nowrap()
-                                .truncate()
-                                .text_size(px(tokens::BODY))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(rgb(tokens::TEXT))
-                                .child(peer.label.clone()),
-                        )
-                        .child(
-                            div()
-                                .text_size(px(tokens::CAPTION))
-                                .text_color(rgb(if self.mcp_ui.heartbeat > 0 {
-                                    tokens::OK
-                                } else {
-                                    tokens::MUTED
-                                }))
-                                .child(if self.mcp_ui.heartbeat > 0 {
-                                    "已连接"
-                                } else {
-                                    "正在握手"
-                                }),
-                        ),
-                )
-                .child(
-                    div()
-                        .text_color(rgb(tokens::MUTED))
-                        .whitespace_normal()
-                        .font_family(super::code_font())
-                        .text_size(px(tokens::CODE))
-                        .line_height(px(tokens::CODE_LINE))
-                        .flex()
-                        .flex_col()
-                        .child(format!("指纹 {}", compact_identifier(&peer.fingerprint)))
-                        .child(format!("会话 {}", compact_identifier(&peer.session))),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .flex_wrap()
-                        .gap_2()
-                        .child(action_button(
-                            "断开资料连接",
-                            "mcp-disconnect",
-                            ButtonKind::Danger,
-                            !self.mcp_ui.busy,
-                            |this, cx| this.mcp_disconnect(cx),
-                            cx,
-                        )),
-                )
-                .into_any_element(),
-        );
+        let peer_header = mcp_section("mcp-connected-peer")
+            .border_t_0()
+            .py(px(4.))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(0.))
+                            .truncate()
+                            .text_size(px(tokens::BODY))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(peer.label.clone()),
+                    )
+                    .child(
+                        div()
+                            .text_color(rgb(tokens::MUTED))
+                            .text_size(px(tokens::CAPTION))
+                            .child(format!("MCP · {}", compact_identifier(&peer.fingerprint))),
+                    )
+                    .child(action_button(
+                        "断开",
+                        "mcp-disconnect",
+                        ButtonKind::Secondary,
+                        !self.mcp_ui.busy,
+                        Self::mcp_disconnect,
+                        cx,
+                    )),
+            );
+        children.push(peer_header.into_any_element());
         if let Some(request) = self
             .mcp_ui
             .request
@@ -735,19 +762,7 @@ impl HeronApp {
         {
             children.push(self.render_mcp_request(request, cx));
         } else {
-            children.push(
-                div()
-                    .w_full()
-                    .px_2()
-                    .py(px(6.))
-                    .rounded(px(tokens::CONTROL_RADIUS))
-                    .bg(rgb(tokens::SIDEBAR))
-                    .text_size(px(tokens::BODY))
-                    .text_color(rgb(tokens::MUTED))
-                    .whitespace_normal()
-                    .child("暂无待审批请求。新请求将在这里逐次确认。")
-                    .into_any_element(),
-            );
+            children.push(self.render_mcp_task(cx));
         }
         if let Some(grant) = &self.mcp_ui.grant {
             children.push(
@@ -782,6 +797,38 @@ impl HeronApp {
             );
         }
         if !self.mcp_ui.audit.is_empty() {
+            let expanded = self.mcp_ui.audit_open;
+            children.push(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .border_t_1()
+                    .border_color(rgba(tokens::BORDER_RGBA))
+                    .pt_2()
+                    .child(ask::caption(format!(
+                        "访问日志 · 最近 {} 条",
+                        self.mcp_ui.audit.len().min(20)
+                    )))
+                    .child(action_button(
+                        if expanded {
+                            "收起记录"
+                        } else {
+                            "查看记录"
+                        },
+                        "mcp-audit-toggle",
+                        ButtonKind::Secondary,
+                        true,
+                        |app, cx| {
+                            app.mcp_ui.audit_open = !app.mcp_ui.audit_open;
+                            cx.notify();
+                        },
+                        cx,
+                    ))
+                    .into_any_element(),
+            );
+        }
+        if self.mcp_ui.audit_open {
             let mut rows: Vec<AnyElement> = Vec::new();
             for (index, entry) in self.mcp_ui.audit.iter().take(20).enumerate() {
                 let selector = format!("mcp-audit-{index}");
@@ -826,19 +873,6 @@ impl HeronApp {
                     .flex()
                     .flex_col()
                     .gap_1()
-                    .child(
-                        div()
-                            .text_size(px(tokens::CAPTION))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(rgb(tokens::MUTED))
-                            .child(format!(
-                                "访问日志 · 最近 {} 条",
-                                self.mcp_ui.audit.len().min(20)
-                            )),
-                    )
-                    .border_t_1()
-                    .border_color(rgba(tokens::BORDER_RGBA))
-                    .pt_3()
                     .children(rows)
                     .into_any_element(),
             );
@@ -866,8 +900,7 @@ impl HeronApp {
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(rgb(tokens::TEXT))
                     .child(format!(
-                        "框选请求 · {} · {}",
-                        method_label(&request.method),
+                        "分享当前选区 · {}",
                         format_remaining(request.expires)
                     )),
             )
@@ -887,12 +920,33 @@ impl HeronApp {
                     .text_size(px(tokens::CAPTION))
                     .text_color(rgb(tokens::MUTED))
                     .whitespace_normal()
-                    .child(if request.include_selected {
-                        "包含你已选中的已保存区域、关联与 frame link。"
+                    .child(if request.include_selected && request.intent.is_some() {
+                        "优先分享新选区。没有新选区时，使用选中的已存区域与关联。"
+                    } else if request.include_selected {
+                        "优先分享新框。没有新框时，使用选中的已存区域与关联。"
                     } else {
-                        "只读取当前未保存的框选。已保存的条目需要在客户端参数里显式要求。"
+                        "仅分享未保存的选区。若要分享已存区域，请让 AI 使用 includeSelected=true。"
                     }),
             );
+        if request.intent.is_some() {
+            card = card.child(ask::caption(
+                "同时允许这次任务在 code/ 下只读检索源码，最长 10 分钟。建议需逐项采纳。",
+            ));
+            if let Some(task) = self.mcp_ui.task.as_ref() {
+                card = card
+                    .child(ask::caption("上次任务尚未结束。先结束核对或拒绝本次请求。"))
+                    .when(task.answer.is_some() || task.expired(), |d| {
+                        d.child(action_button(
+                            "结束上次核对",
+                            "mcp-prev-close",
+                            ButtonKind::Secondary,
+                            true,
+                            Self::end_mcp_task,
+                            cx,
+                        ))
+                    });
+            }
+        }
         let mut can_share = false;
         match self.mcp_ui.selection.as_ref() {
             None => {
@@ -919,7 +973,11 @@ impl HeronApp {
                     }
                     let mut rows: Vec<AnyElement> = Vec::new();
                     for item in snapshot.theory_ranges.iter().take(4) {
-                        let excerpt = selection_excerpt(&item.quote.text);
+                        let excerpt = if item.quote.text.trim().is_empty() {
+                            "未提取到文字，仅有区域位置。".into()
+                        } else {
+                            selection_excerpt(&item.quote.text)
+                        };
                         rows.push(selection_row(
                             "论文",
                             theory_origin_label(item.origin),
@@ -932,7 +990,11 @@ impl HeronApp {
                         let excerpt = selection_excerpt(&item.snippet);
                         rows.push(selection_row(
                             "代码",
-                            code_origin_label(item.origin),
+                            if item.buffer_dirty {
+                                "含未保存修改"
+                            } else {
+                                code_origin_label(item.origin)
+                            },
                             &item.label,
                             &item.path,
                             &excerpt,
@@ -944,13 +1006,13 @@ impl HeronApp {
                             link_origin_label(link.origin),
                             &link.label,
                             &link.code.path,
-                            &link.note,
+                            &selection_excerpt(&format!("{} {}", link.note, link.code.snippet)),
                         ));
                     }
                     for link in snapshot.frame_links.iter().take(4) {
                         rows.push(selection_row(
-                            "Frame",
-                            "框架连线",
+                            "连线",
+                            "论文框之间",
                             &link.label,
                             &link.from_region_id,
                             &link.to_region_id,
@@ -962,7 +1024,7 @@ impl HeronApp {
                                 .text_size(px(tokens::BODY))
                                 .text_color(rgb(tokens::MUTED))
                                 .whitespace_normal()
-                                .child("当前没有可分享的未保存框选。先在论文里拖出框或在代码里选中几行。"),
+                                .child("请先框选论文或选中代码，再点「重新读取」。"),
                         );
                     } else {
                         card = card.child(
@@ -979,17 +1041,21 @@ impl HeronApp {
                         );
                     }
                     match preview.encoded.as_ref() {
-                        Ok((title, text)) => {
-                            can_share = request.expires > now_ms() && !preview.dragging;
+                        Ok((_, text)) => {
+                            can_share = !snapshot.empty
+                                && request.expires > now_ms()
+                                && !preview.dragging
+                                && (request.intent.is_none() || self.mcp_ui.task.is_none());
                             card = card.child(
                                 div()
                                     .text_size(px(tokens::CAPTION))
                                     .text_color(rgb(tokens::MUTED))
                                     .whitespace_normal()
-                                    .child(format!(
-                                        "{title} · 约 {} 字节 · 只含路径、位置与引用原句，不含论文或代码正文。",
-                                        text.len()
-                                    )),
+                                    .child(if request.intent.is_some() {
+                                        "分享内容含路径、选区原文、相关代码片段和批注。上方为摘要。".into()
+                                    } else {
+                                        format!("本次发送 {} 字节，包含路径、选区原文、相关代码片段和批注。上方为摘要。", text.len())
+                                    }),
                             );
                             if preview.dragging {
                                 card = card.child(
@@ -1041,7 +1107,11 @@ impl HeronApp {
                 ))
                 .child(action_button(
                     if can_share {
-                        "分享当前框选"
+                        if request.intent.is_some() {
+                            "分享并分析"
+                        } else {
+                            "分享当前框选"
+                        }
                     } else {
                         "无可分享框选"
                     },
@@ -1279,7 +1349,11 @@ impl HeronApp {
 
     /// The right-hand dock that hosts the external-client access panel.
     pub(super) fn render_mcp_dock(&self, cx: &mut Context<Self>) -> AnyElement {
-        let (status_label, status_color) = self.mcp_ui.status_summary();
+        let (status_label, status_color) = if self.mcp_connection_allowed() {
+            self.mcp_ui.status_summary()
+        } else {
+            ("已停用", tokens::MUTED)
+        };
         let header = div()
             .id("mcp-header")
             .debug_selector(|| "mcp-header".to_string())
@@ -1298,7 +1372,7 @@ impl HeronApp {
                     .text_size(px(tokens::TITLE))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(rgb(tokens::TEXT))
-                    .child("MCP 客户端"),
+                    .child("问 AI"),
             )
             .child(
                 div()
@@ -1316,7 +1390,34 @@ impl HeronApp {
                             .bg(rgb(status_color)),
                     )
                     .child(status_label),
-            );
+            )
+            .child(div().flex_1())
+            .child(super::design::controls::press_button(
+                div()
+                    .id("mcp-collapse")
+                    .debug_selector(|| "mcp-collapse".into())
+                    .role(gpui::Role::Button)
+                    .aria_label("收起问 AI 面板")
+                    .h(px(28.))
+                    .px_2()
+                    .flex()
+                    .items_center()
+                    .text_size(px(tokens::CAPTION))
+                    .text_color(rgb(tokens::MUTED))
+                    .rounded(px(tokens::CONTROL_RADIUS))
+                    .cursor_pointer()
+                    .hover(|s| s.bg(rgba(tokens::HOVER_RGBA)))
+                    .child("收起"),
+                cx.listener(|app, _, window, cx| {
+                    cx.stop_propagation();
+                    if !app.guard_navigation_composition(window, cx) {
+                        app.toggle_mcp_dock(cx);
+                        if app.mcp_focus.is_focused(window) {
+                            window.focus(&app.root_focus, cx);
+                        }
+                    }
+                }),
+            ));
         div()
             .id("mcp-dock")
             .debug_selector(|| "mcp-dock".to_string())
@@ -1334,6 +1435,7 @@ impl HeronApp {
             .child(
                 div()
                     .id("mcp-panel")
+                    .track_scroll(&self.mcp_ui.scroll)
                     .debug_selector(|| "mcp-panel".to_string())
                     .flex_1()
                     .min_h(px(0.))
@@ -1438,6 +1540,25 @@ impl HeronApp {
 
     fn mcp_handle_event(&mut self, event: McpEvent, cx: &mut Context<Self>) -> bool {
         match event {
+            McpEvent::Task { runtime, job } => {
+                if runtime == self.mcp_ui.runtime_token {
+                    self.mcp_ui.busy = false;
+                    self.mcp_ui.error = None;
+                    self.mcp_ui.status = None;
+                    if job.as_ref().is_some_and(|task| {
+                        self.mcp_ui
+                            .request
+                            .as_ref()
+                            .is_some_and(|r| r.id == task.id)
+                    }) {
+                        self.mcp_ui.request = None;
+                        self.mcp_ui.selection = None;
+                    }
+                    self.mcp_ui.task = job.map(ask::TaskState::new);
+                    cx.notify();
+                }
+                true
+            }
             McpEvent::Snapshot { runtime, snapshot } => {
                 if runtime != self.mcp_ui.runtime_token {
                     return true;
@@ -1458,6 +1579,7 @@ impl HeronApp {
                 self.mcp_ui.error = None;
                 if request_id.as_deref() == self.mcp_ui.request.as_ref().map(|r| r.id.as_str()) {
                     self.mcp_ui.request = None;
+                    self.mcp_ui.selection = None;
                     self.mcp_ui.choices = None;
                     self.mcp_ui.selected.clear();
                 }
@@ -1507,6 +1629,7 @@ impl HeronApp {
         self.mcp_ui.runtime_token = 0;
         self.mcp_ui.busy = false;
         self.mcp_ui.connected = None;
+        self.mcp_ui.task = None;
         self.mcp_ui.request = None;
         self.mcp_ui.choices = None;
         self.mcp_ui.selection = None;
@@ -1515,10 +1638,13 @@ impl HeronApp {
         self.mcp_ui.heartbeat = 0;
         self.mcp_ui.last_sequence = 0;
         self.mcp_ui.last_audit_seq = 0;
+        self.mcp_ui.audit_open = false;
+        self.mcp_ui.scroll.set_offset(point(px(0.), px(0.)));
     }
 
     #[allow(clippy::unnecessary_sort_by)] // debt: 与 Reverse 等价改写后再去掉
     fn mcp_apply_snapshot(&mut self, snapshot: DesktopSnapshot) {
+        self.mcp_apply_task(snapshot.job.as_ref());
         self.mcp_ui.heartbeat = snapshot.time.max(1);
         self.mcp_ui.last_sequence = snapshot.sequence;
         let request = snapshot.request.map(|request| McpRequestView {
@@ -1527,11 +1653,13 @@ impl HeronApp {
             method: request.method,
             region_id: request.region_id,
             include_selected: request.include_selected,
+            intent: request.intent,
             expires: request.expires,
         });
         let request_changed = request.as_ref().map(|item| item.id.as_str())
             != self.mcp_ui.request.as_ref().map(|item| item.id.as_str());
         if request_changed {
+            self.mcp_ui.scroll.set_offset(point(px(0.), px(0.)));
             self.mcp_ui.choices = None;
             self.mcp_ui.selection = None;
             self.mcp_ui.selected.clear();
@@ -1686,12 +1814,11 @@ impl HeronApp {
             cx.notify();
             return;
         }
-        let name = self.mcp_ui.name.trim().to_string();
-        if name.is_empty() {
-            self.mcp_ui.error = Some("请填写连接名称。".to_string());
-            cx.notify();
-            return;
-        }
+        let name = if self.mcp_ui.name.trim().is_empty() {
+            "外部 AI".to_owned()
+        } else {
+            self.mcp_ui.name.trim().to_string()
+        };
         if name.chars().count() > 60 {
             self.mcp_ui.error = Some("连接名称不能超过 60 个字符。".to_string());
             cx.notify();
@@ -1897,16 +2024,27 @@ impl HeronApp {
             .collect()
     }
 
+    fn mcp_requested_snapshot(&self) -> Result<CurrentSelectionSnapshot, String> {
+        let request = self.mcp_ui.request.as_ref().ok_or("请求已结束。")?;
+        if request.intent.is_some() {
+            self.analysis_selection_snapshot(request.include_selected)
+        } else {
+            self.current_selection_snapshot(request.include_selected)
+        }
+    }
+
     /// Re-read the selection for the review card without sending anything.
     fn mcp_sample_selection(&mut self) {
-        let include_selected = self
-            .mcp_ui
-            .request
-            .as_ref()
-            .is_some_and(|request| request.include_selected);
-        self.mcp_ui.selection = Some(match self.current_selection_snapshot(include_selected) {
+        let intent = self.mcp_ui.request.as_ref().and_then(|r| r.intent);
+        self.mcp_ui.selection = Some(match self.mcp_requested_snapshot() {
             Ok(snapshot) => SelectionPreview {
-                encoded: encode_selection_material(&snapshot),
+                encoded: (match intent {
+                    Some(intent) if !snapshot.empty => {
+                        SelectionTask::check_input(intent, &snapshot)
+                    }
+                    _ => Ok(()),
+                })
+                .and_then(|_| encode_selection_material(&snapshot)),
                 dragging: self.selection_is_dragging(),
                 snapshot: Some(snapshot),
             },
@@ -1963,6 +2101,22 @@ impl HeronApp {
             cx.notify();
             return;
         };
+        let same = self.mcp_ui.selection.as_ref().is_some_and(|preview| {
+            !preview.dragging
+                && preview.snapshot.as_ref().is_some_and(|frozen| {
+                    !frozen.empty
+                        && self.mcp_requested_snapshot().is_ok_and(|mut current| {
+                            current.captured_at = frozen.captured_at;
+                            current == *frozen
+                        })
+                })
+        });
+        if !same {
+            self.mcp_sample_selection();
+            self.mcp_ui.error = Some("选区或文件已变化，尚未发送。请核对新内容后再分享。".into());
+            cx.notify();
+            return;
+        }
         let encoded = match self.mcp_ui.selection.as_ref() {
             Some(preview) => preview.encoded.clone(),
             None => Err("请先重新读取当前框选。".to_string()),
@@ -1977,6 +2131,33 @@ impl HeronApp {
         };
         if text.len() > 65_536 {
             self.mcp_ui.error = Some("本次框选超过 64 KiB，请缩小框选范围。".to_string());
+            cx.notify();
+            return;
+        }
+        if let Some(intent) = request.intent {
+            if self.mcp_ui.task.is_some() || !self.mcp_connection_allowed() {
+                return;
+            }
+            let Some(frozen) = self
+                .mcp_ui
+                .selection
+                .as_ref()
+                .and_then(|p| p.snapshot.clone())
+            else {
+                return;
+            };
+            match SelectionTask::new(intent, frozen) {
+                Ok(mut job) => {
+                    job.id = request.id;
+                    self.mcp_ui.busy = true;
+                    self.mcp_ui.error = None;
+                    self.mcp_send_command(
+                        McpCommand::Dispatch(Box::new(job), Some(DesktopMaterial { title, text })),
+                        cx,
+                    );
+                }
+                Err(error) => self.mcp_ui.error = Some(error),
+            }
             cx.notify();
             return;
         }
@@ -2213,7 +2394,7 @@ impl McpFieldState {
 fn mcp_field_placeholder(field: McpField) -> String {
     match field {
         McpField::Receipt => "粘贴 heron_pair_desktop 返回的 JSON".to_string(),
-        McpField::Name => "连接名称（最多 60 个字符）".to_string(),
+        McpField::Name => "连接名称（可选）".to_string(),
     }
 }
 

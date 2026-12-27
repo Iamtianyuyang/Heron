@@ -1,10 +1,11 @@
-# Private helpers for link-loop.ps1. Send window messages only to the GPUI
+# Private helpers for the Windows desktop tests. Send window messages only to the GPUI
 # window owned by the process the test created. Never move the system pointer.
 Add-Type -AssemblyName System.Drawing
 if (-not ('HeronTest.Window' -as [type])) {
   Add-Type -Namespace HeronTest -Name Window -MemberDefinition @"
 [DllImport("user32.dll")] public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr value);
 [DllImport("user32.dll")] public static extern int GetDpiForWindow(IntPtr h);
+[DllImport("user32.dll")] public static extern int GetSystemMetrics(int index);
 [DllImport("user32.dll")] public static extern bool EnumWindows(Callback cb, IntPtr data);
 [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint process);
 [DllImport("user32.dll")] public static extern int GetWindowTextLength(IntPtr h);
@@ -42,11 +43,14 @@ function Assert-HeronWindow {
   }
 }
 
-function Set-HeronClientSize([datetime]$Until) {
+function Set-HeronClientSize([datetime]$Until, [switch]$AtEdge) {
   Assert-HeronWindow
   $script:scale = [HeronTest.Window]::GetDpiForWindow($hwnd) / 96.0
-  # Show the hidden process without activating, resizing or moving it.
-  if (-not [HeronTest.Window]::SetWindowPos($hwnd, [IntPtr]::Zero, 0, 0, 0, 0, 0x57)) {
+  # Keep a sliver on the primary display so GPUI continues painting.
+  # Never activate the test window or change its z-order.
+  $left = if ($AtEdge) { [Math]::Max(0, [HeronTest.Window]::GetSystemMetrics(0) - 60) } else { 0 }
+  $flags = if ($AtEdge) { 0x455 } else { 0x57 }
+  if (-not [HeronTest.Window]::SetWindowPos($hwnd, [IntPtr]::Zero, $left, 0, 0, 0, $flags)) {
     throw 'Cannot show the GPUI test window'
   }
   Wait-HeronPaint 0 0 $Until
@@ -60,7 +64,7 @@ function Set-HeronClientSize([datetime]$Until) {
   $h = $ch + $outer.bottom - $outer.top - $inner.bottom
   # NOSENDCHANGING | SHOWWINDOW | NOACTIVATE | NOZORDER. Avoid the monitor
   # size clamp without changing the display mode, focus or cursor position.
-  if (-not [HeronTest.Window]::SetWindowPos($hwnd, [IntPtr]::Zero, 0, 0, $w, $h, 0x454)) {
+  if (-not [HeronTest.Window]::SetWindowPos($hwnd, [IntPtr]::Zero, $left, 0, $w, $h, 0x454)) {
     throw 'Cannot size the GPUI test window'
   }
   Wait-HeronPaint $cw $ch $Until

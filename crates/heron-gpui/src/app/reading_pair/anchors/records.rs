@@ -51,7 +51,7 @@ impl Draft {
         })
     }
 
-    fn records(
+    pub(super) fn records(
         self,
         document: &DocumentState,
         code: CodeAnchor,

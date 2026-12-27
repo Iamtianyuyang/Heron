@@ -7574,6 +7574,7 @@ impl EditorTextElement {
         let mut visible = 0..0;
         let selection = editor.selection();
         let selection_non_empty = selection.start != selection.end;
+        let review = app.mcp_preview_source();
         let focused = app.editor_focus.is_focused(window);
         let mut lines = Vec::with_capacity(end.saturating_sub(first));
         let number_font = app.numerals.gutter(style.font());
@@ -7617,10 +7618,12 @@ impl EditorTextElement {
             } else {
                 "".into()
             };
+            let reviewing = review
+                .is_some_and(|(start, end)| (start..=end).contains(&(row.start.line as u32 + 1)));
             let number_run = TextRun {
                 len: number_text.len(),
                 font: number_font.clone(),
-                color: rgb(FAINT).into(),
+                color: rgb(if reviewing { ACCENT } else { FAINT }).into(),
                 background_color: None,
                 underline: None,
                 strikethrough: None,
@@ -7629,13 +7632,17 @@ impl EditorTextElement {
                 window
                     .text_system()
                     .shape_line(number_text, font_size, &[number_run], None);
-            let row_background = (focused && cursor_row == index).then(|| {
+            let row_background = (reviewing || (focused && cursor_row == index)).then(|| {
                 fill(
                     Bounds::new(
                         point(bounds.left(), line_top),
                         size(bounds.size.width, px(tokens::CODE_LINE)),
                     ),
-                    rgb(tokens::CURRENT_LINE),
+                    rgb(if reviewing {
+                        ACCENT_SOFT
+                    } else {
+                        tokens::CURRENT_LINE
+                    }),
                 )
             });
             let row_end = Position {

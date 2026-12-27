@@ -9,6 +9,7 @@ These pages describe current backend responsibilities, runtime paths, state, and
 | Theory regions, code anchors, bidirectional associations, AI draft partition (selection-scoped and duplicate-text review) | [Theory and code binding](theory-code.md) |
 | SQLite workspace, migrations, revisions and research snapshots | [Storage](storage.md) |
 | Cross-agent long-term memory through Engram | [Memory](memory.md) |
+| Desktop selection, external AI, source citations and review | [MCP](../mcp.md) |
 | codebase-memory-mcp code structure and AI code location lookup | [Code memory](code-memory.md) |
 | Go network sidecar, market search, skill library | [Network](network.md) |
 | Desktop shell, window lifecycle, state, settings, close behavior (target: GPUI; current page: legacy Tauri baseline) | [Desktop shell](desktop-shell.md) |

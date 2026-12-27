@@ -211,6 +211,33 @@ fn hash(path: &Path) -> String {
 }
 
 #[test]
+fn initialize_negotiates_supported_versions_with_current_and_future_clients() {
+    let fixture = fixture();
+    for (requested, expected) in [
+        ("2025-11-25", "2025-11-25"),
+        ("2025-06-18", "2025-06-18"),
+        ("2024-11-05", "2024-11-05"),
+        ("2099-01-01", "2025-11-25"),
+    ] {
+        let mut client = RpcClient::spawn(&fixture.root, &fixture.data);
+        let response = client.call(
+            "initialize",
+            json!({
+                "protocolVersion": requested, "capabilities": {},
+                "clientInfo": {"name": "client", "version": "1"}
+            }),
+        );
+        assert_eq!(
+            response["result"]["protocolVersion"], expected,
+            "{response}"
+        );
+        client.notify("notifications/initialized");
+        assert!(client.call("tools/list", json!({}))["result"]["tools"].is_array());
+        client.close();
+    }
+}
+
+#[test]
 fn stdio_snapshot_tracks_revisions_without_touching_project_files() {
     let fixture = fixture();
     let mut client = RpcClient::spawn(&fixture.root, &fixture.data);
@@ -228,7 +255,7 @@ fn stdio_snapshot_tracks_revisions_without_touching_project_files() {
 
     let tools = client.call("tools/list", json!({}));
     let definitions = tools["result"]["tools"].as_array().unwrap();
-    assert_eq!(definitions.len(), 20);
+    assert_eq!(definitions.len(), 21);
     let session_tools = [
         "heron_current_selection",
         "heron_current_selection_result",
@@ -925,7 +952,7 @@ fn registry_writes_require_allow_write_and_atomic_expected_revision() {
             .as_array()
             .unwrap()
             .len(),
-        20
+        21
     );
     let denied = reader.tool(
         "heron_registry_update_link",
@@ -949,7 +976,7 @@ fn registry_writes_require_allow_write_and_atomic_expected_revision() {
         .as_array()
         .unwrap()
         .clone();
-    assert_eq!(tools.len(), 22);
+    assert_eq!(tools.len(), 23);
     for name in ["heron_registry_update_link", "heron_registry_update_region"] {
         let definition = tools.iter().find(|tool| tool["name"] == name).unwrap();
         assert_eq!(definition["annotations"]["readOnlyHint"], false);
@@ -1289,6 +1316,225 @@ fn submit_tool(client: &mut RpcClient, task_id: &str, result: &Value) -> Value {
         "heron_submit_result",
         json!({ "taskId": task_id, "result": result.to_string() }),
     )
+}
+
+#[test]
+fn client_can_request_analysis_only_after_the_desktop_approves_that_ticket() {
+    use heron_mcp::desktop::{DesktopChannel, DesktopMaterial};
+    use heron_mcp::selection_task::{Intent, SelectionTask};
+    let fixture = fixture();
+    let mut client = RpcClient::spawn(&fixture.root, &fixture.data);
+    initialize_client(&mut client);
+    let receipt =
+        client.tool("heron_pair_desktop", json!({}))["result"]["structuredContent"].clone();
+    let mut desktop = DesktopChannel::connect(&fixture.root, &receipt.to_string()).unwrap();
+    for _ in 0..150 {
+        desktop.poll().unwrap();
+        if desktop.connected() {
+            break;
+        }
+        thread::sleep(Duration::from_millis(40));
+    }
+    assert!(desktop.connected());
+    let invalid = client.tool("heron_current_selection", json!({"intent":"auto-apply"}));
+    assert_eq!(invalid["result"]["isError"], true);
+    let ticket = client.tool(
+        "heron_current_selection",
+        json!({"intent":"split","note":"分段"}),
+    );
+    let id = ticket["result"]["structuredContent"]["requestId"]
+        .as_str()
+        .unwrap();
+    let mut request = None;
+    for _ in 0..150 {
+        if let Some(r) = desktop.poll().unwrap().and_then(|s| s.request) {
+            request = Some(r);
+            break;
+        }
+        thread::sleep(Duration::from_millis(40));
+    }
+    let request = request.unwrap();
+    assert_eq!(request.id, id);
+    assert!(request.include_selected);
+    assert_eq!(request.intent, Some(Intent::Split));
+    assert_eq!(
+        client.tool("heron_take_task", json!({}))["result"]["isError"],
+        true
+    );
+    let selection = serde_json::from_value(json!({
+        "format":"heron-current-selection-v1","capturedAt":now_ms(),"registryRevision":1,
+        "theoryRanges":[{"origin":"unsaved_draft","path":"papers/ddpm.pdf","label":"p.2",
+        "startQuote":{"text":"one"},"endQuote":{"text":"two"},"quote":{"text":"one\ntwo"}}]
+    }))
+    .unwrap();
+    let mut task = SelectionTask::new(Intent::Split, selection).unwrap();
+    let row = DesktopMaterial {
+        title: "sample".to_string(),
+        text: serde_json::to_string(&task.selection).unwrap(),
+    };
+    assert!(
+        desktop.share_analysis(&task, row.clone()).is_err(),
+        "wrong ticket"
+    );
+    task.id = id.to_owned();
+    task.intent = Intent::Explain;
+    assert!(
+        desktop.share_analysis(&task, row.clone()).is_err(),
+        "wrong purpose"
+    );
+    task.intent = Intent::Split;
+    desktop.share_analysis(&task, row).unwrap();
+    let mut shared = Value::Null;
+    for _ in 0..150 {
+        let response = client.tool("heron_current_selection_result", json!({"requestId":id}));
+        shared = response["result"]["structuredContent"].clone();
+        if shared["status"] == "shared" {
+            break;
+        }
+        thread::sleep(Duration::from_millis(40));
+    }
+    assert_eq!(shared["taskId"], id);
+    let job = client.tool("heron_take_task", json!({}));
+    assert_eq!(
+        job["result"]["structuredContent"]["paperLines"],
+        json!(["one", "two"])
+    );
+    assert!(desktop.cancel_job("other").is_err());
+    desktop.cancel_job(id).unwrap();
+    for _ in 0..150 {
+        desktop.poll().unwrap();
+        if client.tool("heron_take_task", json!({}))["result"]["isError"] == true {
+            break;
+        }
+        thread::sleep(Duration::from_millis(40));
+    }
+    assert_eq!(
+        client.tool("heron_take_task", json!({}))["result"]["isError"],
+        true
+    );
+    desktop.disconnect().unwrap();
+    client.close();
+}
+
+#[test]
+fn selection_tasks_scope_source_search_and_only_return_checked_candidates() {
+    use heron_mcp::selection_task::{Intent, SelectionTask};
+    let fixture = fixture();
+    let file = "code/model.py";
+    fs::create_dir_all(fixture.root.join("code/.private")).unwrap();
+    let path = fixture.root.join(file);
+    let text = "def forward(x):\n    y = noise(x)\n    return y\n";
+    fs::write(&path, text).unwrap();
+    fs::write(
+        fixture.root.join("code/.private/hidden.py"),
+        "def forward(secret): pass",
+    )
+    .unwrap();
+    let unchanged = hash(&fixture.root.join(LINKS_PATH));
+    let mut client = RpcClient::spawn(&fixture.root, &fixture.data);
+    initialize_client(&mut client);
+    let receipt =
+        client.tool("heron_pair_desktop", json!({}))["result"]["structuredContent"].clone();
+    let mut desktop = DesktopSimulator::from_receipt(&receipt);
+    desktop.reply(json!({ "kind": "connect" }));
+    desktop.wait_for("paired", |v| v["acceptsJobs"] == true);
+    let selection = serde_json::from_value(json!({
+        "format":"heron-current-selection-v1","capturedAt":now_ms(),"registryRevision":1,
+        "theoryRanges":[{"origin":"unsaved_draft","path":"papers/ddpm.pdf",
+          "startQuote":{"text":"training"},"endQuote":{"text":"sample"},
+          "quote":{"text":"training\nsample"},"label":"p.4"}]
+    }))
+    .unwrap();
+    let job = SelectionTask::new(Intent::Split, selection).unwrap();
+    let search = json!({"taskId":job.id,"query":"forward"});
+    assert_eq!(
+        client.tool("heron_find_code", search.clone())["result"]["isError"],
+        true
+    );
+    desktop.reply(json!({"kind":"heartbeat","job":job}));
+    desktop.wait_for("queued", |v| v["job"]["stage"] == "queued");
+    assert_eq!(
+        client.tool("heron_find_code", search.clone())["result"]["isError"],
+        true
+    );
+    let taken = client.tool("heron_take_task", json!({}))["result"]["structuredContent"].clone();
+    assert_eq!(taken["paperLines"], json!(["training", "sample"]));
+    let response = client.tool("heron_find_code", search.clone());
+    let hits = response["result"]["structuredContent"]["hits"]
+        .as_array()
+        .unwrap();
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0]["file"], file);
+    for bad in [
+        "code/.private/hidden.py",
+        "src/train.py",
+        "code/../src/train.py",
+        "code/model.py:bad.py",
+    ] {
+        assert_eq!(
+            client.tool("heron_find_code", json!({"taskId":job.id,"file":bad}))["result"]
+                ["isError"],
+            true
+        );
+    }
+    let range = client.tool(
+        "heron_find_code",
+        json!({"taskId":job.id,"file":file,"start":2,"end":2}),
+    );
+    assert_eq!(
+        range["result"]["structuredContent"]["hits"][0]["text"],
+        "    y = noise(x)"
+    );
+    let mut result = json!({"taskId":job.id,"result":{"answer":"See forward.","parts":[{
+        "title":"sample","detail":"noise is applied", "firstLine":2,"lastLine":3,
+        "source":{"file":file,"start":2,"end":2,"revision":hits[0]["revision"]}}]}});
+    assert_eq!(
+        client.tool("heron_submit_result", result.clone())["result"]["isError"],
+        true
+    );
+    result["result"]["parts"][0]["lastLine"] = json!(2);
+    fs::write(&path, "other source\n").unwrap();
+    assert_eq!(
+        client.tool("heron_submit_result", result.clone())["result"]["isError"],
+        true
+    );
+    fs::write(&path, text).unwrap();
+    let reply = client.tool("heron_submit_result", result.clone());
+    assert_eq!(
+        reply["result"]["structuredContent"]["status"], "queued-for-review",
+        "{reply}"
+    );
+    let returned = desktop.wait_for("answer", |v| v["job"]["stage"] == "returned");
+    assert_eq!(
+        returned["job"]["result"]["parts"][0]["source"]["excerpt"],
+        "    y = noise(x)"
+    );
+    assert_eq!(
+        client.tool("heron_submit_result", result)["result"]["isError"],
+        true
+    );
+    assert_eq!(
+        client.tool("heron_find_code", search)["result"]["isError"],
+        true
+    );
+    let cancel = SelectionTask::new(Intent::Explain, job.selection).unwrap();
+    desktop.reply(json!({"kind":"heartbeat","job":cancel}));
+    desktop.wait_for("queued", |v| v["job"]["id"] == cancel.id);
+    assert_eq!(
+        client.tool("heron_take_task", json!({}))["result"]["structuredContent"]["id"],
+        cancel.id
+    );
+    desktop.reply(json!({"kind":"heartbeat"}));
+    desktop.wait_for("cancelled", |v| v.get("job").is_none());
+    assert_eq!(
+        client.tool("heron_find_code", json!({"taskId":cancel.id,"file":file}))["result"]
+            ["isError"],
+        true
+    );
+    desktop.reply(json!({"kind":"disconnect"}));
+    assert_eq!(hash(&fixture.root.join(LINKS_PATH)), unchanged);
+    assert_eq!(fs::read_to_string(path).unwrap(), text);
+    client.close();
 }
 
 #[test]

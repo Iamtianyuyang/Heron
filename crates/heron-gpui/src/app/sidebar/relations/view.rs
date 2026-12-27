@@ -196,12 +196,13 @@ impl HeronApp {
             .passage_caption(region)
             .unwrap_or_else(|| title(region));
         let count = passage.links.len();
+        let summary = crate::app::mcp::reading_summary(&region.summary).trim();
         let tip = format!(
             "第 {page} 页 · {label} · {count} 处关联{}",
-            if region.summary.trim().is_empty() {
+            if summary.is_empty() {
                 String::new()
             } else {
-                format!("\n{}", truncate_text(&region.summary, 512))
+                format!("\n{}", truncate_text(summary, 180))
             }
         );
         let version = Version::current(session);

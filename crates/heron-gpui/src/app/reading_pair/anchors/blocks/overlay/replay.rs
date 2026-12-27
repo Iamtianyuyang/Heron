@@ -73,7 +73,11 @@ impl WireLayer {
 
 impl Overlay {
     fn faint_run(&self) -> Option<Range<usize>> {
-        if !self.passive_ports || self.preview_strokes || self.wires.len() > paths::MAX_PATHS {
+        if self.review.is_some()
+            || !self.passive_ports
+            || self.preview_strokes
+            || self.wires.len() > paths::MAX_PATHS
+        {
             return None;
         }
         let mut best = 0..0;

@@ -7426,5 +7426,15 @@ fn mcp_current_selection_expands_saved_region_only_on_request(cx: &mut TestAppCo
         Some("reg_noise")
     );
     assert!(!expanded.has_selected_saved_items);
+
+    // Unlike an explicit combined snapshot, a question about a fresh code
+    // selection must not attach the old saved focus or its document.
+    let question = app
+        .read_with(cx, |app, _| app.analysis_selection_snapshot(true))
+        .expect("analysis");
+    assert_eq!(question.code_ranges, hidden.code_ranges);
+    assert!(question.theory_ranges.is_empty() && question.paper.is_none());
+    assert!(question.links.is_empty() && question.frame_links.is_empty());
+    assert!(!question.has_selected_saved_items);
     close_mcp_app(cx, &app);
 }

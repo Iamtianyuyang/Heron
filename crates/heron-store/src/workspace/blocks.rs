@@ -99,7 +99,7 @@ impl Database {
             project_key,
             expected_revision,
             area,
-            code_id,
+            Some(code_id),
             link,
             None,
             None,
@@ -108,14 +108,16 @@ impl Database {
         .map(|(state, _)| state)
     }
 
-    // debt: 参数聚合成结构体重构前先让门禁变绿。
+    /// A saved endpoint must still exist verbatim. With a fresh source
+    /// range, the caller verifies file identity and the exact excerpt in
+    /// its checked write and no pre-existing port can be reused.
     #[allow(clippy::too_many_arguments)]
     pub fn connect_checked_blocks_with_ports(
         &self,
         project_key: &str,
         expected_revision: u64,
         area: &PageArea,
-        code_id: &str,
+        code_id: Option<&str>,
         link: &Link,
         paper_port: Option<&str>,
         code_port: Option<&str>,
@@ -146,23 +148,28 @@ impl Database {
             {
                 return Err(stale());
             }
-            let code = match load_code_block_by_id(connection, project_key, code_id)? {
-                Some(block) => block.code,
-                None => {
-                    load_link_by_id(connection, project_key, code_id)?
-                        .filter(|existing| !existing.muted)
-                        .ok_or_else(stale)?
-                        .code
+            let code = &link.code;
+            if let Some(code_id) = code_id {
+                let existing = match load_code_block_by_id(connection, project_key, code_id)? {
+                    Some(block) => block.code,
+                    None => {
+                        load_link_by_id(connection, project_key, code_id)?
+                            .filter(|existing| !existing.muted)
+                            .ok_or_else(stale)?
+                            .code
+                    }
+                };
+                if &existing != code {
+                    return Err(stale());
                 }
-            };
-            if code != link.code {
+            } else if paper_port.is_some() || code_port.is_some() {
                 return Err(stale());
             }
             let duplicate: bool = connection.query_row(
                 "SELECT EXISTS(SELECT 1 FROM workspace_links
                  WHERE project_key=?1 AND region_id=?2 AND role=?3 AND code_path=?4
-                 AND code_start=?5 AND code_end=?6 AND code_start_column IS ?7
-                 AND code_end_column IS ?8 AND code_hash=?9)",
+                 AND code_start=?5 AND code_end=?6 AND code_hash=?9
+                 AND (?10 OR (code_start_column IS ?7 AND code_end_column IS ?8)))",
                 params![
                     project_key,
                     region_id,
@@ -172,7 +179,8 @@ impl Database {
                     code.end,
                     code.start_column,
                     code.end_column,
-                    code.hash
+                    code.hash,
+                    code_id.is_none()
                 ],
                 |row| row.get(0),
             )?;

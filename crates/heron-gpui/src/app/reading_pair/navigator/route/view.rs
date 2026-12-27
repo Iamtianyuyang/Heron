@@ -225,6 +225,23 @@ impl HeronApp {
                 .items_center()
                 .text_size(px(tokens::CAPTION))
         };
+        if let Some(lines) = self.mcp_preview_source() {
+            let status = if self.mcp_preview_accepted() {
+                "已采纳"
+            } else {
+                "建议预览"
+            };
+            return row()
+                .debug_selector(|| "desk-route-preview".into())
+                .child(source())
+                .child(
+                    div()
+                        .flex_none()
+                        .text_color(rgb(tokens::ACCENT))
+                        .child(format!("{status} · {}", line_range(lines))),
+                )
+                .into_any_element();
+        }
         match current.map(|current| &current.route) {
             Some(state @ (Route::CopyEdit | Route::Review)) => {
                 let (id, label) = if matches!(state, Route::CopyEdit) {

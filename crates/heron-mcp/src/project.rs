@@ -1,3 +1,5 @@
+pub(crate) mod code_search;
+
 use std::fmt;
 use std::fs::{self, File};
 use std::io::Read;
@@ -5,9 +7,9 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::SystemTime;
 
-use heron_domain::links::{CodeAnchor, Link};
+use heron_domain::links::{CodeAnchor, Link, PageArea};
 use heron_domain::parse_project_manifest;
-use heron_pdf::PdfDocument;
+use heron_pdf::{NormalizedRect, PageText, PdfDocument};
 use serde_json::{json, Map, Value};
 
 pub const MAX_DOCUMENT_CHUNK: usize = 8_000;
@@ -52,7 +54,51 @@ struct FileState {
     modified: SystemTime,
 }
 
+pub fn area_rect(area: &PageArea) -> NormalizedRect {
+    const UNIT: f32 = 1_000_000.;
+    NormalizedRect {
+        x: area.left as f32 / UNIT,
+        y: area.top as f32 / UNIT,
+        width: area.right.saturating_sub(area.left) as f32 / UNIT,
+        height: area.bottom.saturating_sub(area.top) as f32 / UNIT,
+    }
+}
+
+pub fn area_quote(page: &PageText, area: &PageArea) -> String {
+    page.lines_in_rect(area_rect(area))
+        .into_iter()
+        .map(|row| row.text)
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 impl ProjectView {
+    /// Reload a PDF box only against the exact saved document. The metadata
+    /// hash in a geometric anchor is not itself the text the reader selected.
+    pub(crate) fn pdf_excerpt(&self, file: &str, area: &PageArea) -> Value {
+        if !is_doc_path(file) || !file.to_ascii_lowercase().ends_with(".pdf") || area.page == 0 {
+            return json!({"status":"unsupported"});
+        }
+        let Ok(bytes) = self.read_safe_bytes(file, MAX_PDF_BYTES) else {
+            return json!({"status":"unavailable"});
+        };
+        if heron_store::sha256_hex(&bytes) != area.digest {
+            return json!({"status":"stale"});
+        }
+        let Ok(document) = PdfDocument::from_shared_bytes(Arc::new(bytes)) else {
+            return json!({"status":"unavailable"});
+        };
+        let Ok(page) = document.page_text(area.page as usize - 1) else {
+            return json!({"status":"unavailable"});
+        };
+        let text = area_quote(&page, area);
+        if text.trim().is_empty() {
+            return json!({"status":"no_text"});
+        }
+        let excerpt = heron_domain::selection::clip(&text, MAX_DOCUMENT_CHUNK);
+        json!({"status":"exact","text":excerpt,"truncated":text!=excerpt})
+    }
+
     pub fn new(root: PathBuf) -> Self {
         Self { root }
     }

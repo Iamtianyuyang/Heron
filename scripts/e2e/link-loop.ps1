@@ -50,7 +50,7 @@ function Start-HeronTest {
     if ($appProc.HasExited) { throw "Startup failed with code $($appProc.ExitCode)" }
     $script:hwnd = [HeronTest.Window]::Find($appProc.Id)
     if ($hwnd -ne [IntPtr]::Zero -and (Test-Path -LiteralPath $db)) {
-      Set-HeronClientSize $deadline
+      Set-HeronClientSize $deadline -AtEdge
       Start-Sleep -Milliseconds 1400
       return
     }

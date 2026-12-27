@@ -86,7 +86,7 @@ Click the handle and use Left/Right for 3 percentage point steps, Home or Enter 
 
 ### GPUI workspace navigation
 
-A single [workspace layout](../workspace-layout.md) places the 48 px global bar, current task, main content and 28 px feedback strip. The five pages 文档, 算法, 快照, 写作 and 设置 remain accessible in the same positions with any document open. Before a project opens, welcome and settings each have one 打开项目 button. An active project adds search, MCP and 文件/项目 with 打开项目, 导入, 导出 and 刷新. 快速打开 appears in that menu when neither the filename nor the empty document area offers it. Mouse and keyboard navigation use the same list.
+A single [workspace layout](../workspace-layout.md) places the 48 px global bar, current task, main content and 28 px feedback strip. The five pages 文档, 算法, 快照, 写作 and 设置 remain accessible in the same positions with any document open. Before a project opens, welcome and settings each have one 打开项目 button. An active project adds search, [问 AI](../mcp.md) and 文件/项目 with 打开项目, 导入, 导出 and 刷新. 快速打开 appears in that menu when neither the filename nor the empty document area offers it. Mouse and keyboard navigation use the same list.
 
 The [paired toolbar](../../crates/heron-gpui/src/app/reading_pair/navigator/bar/mod.rs) occupies 40 px directly under the global bar. It starts with a directory toggle, the active file and paging controls. Hover over the file to read both paths. The current passage and code range share a flexible middle area capped at 416 px. The scroll areas start together at y=88 in the client. When a margin note cannot fit, hover over 批注 to see its text. A stale location takes priority over normal hints. On another page, one action returns to the passage. Drag from the paper or code frame to connect the two.
 

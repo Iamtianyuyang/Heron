@@ -186,8 +186,31 @@ impl Route {
         Self(Geometry::Parts(parts.into()))
     }
 
+    /// Only the long, level stretch of a detour can occupy a shared gap.
+    /// Direct curves and clipped fragments have no rail to move.
+    pub(super) fn horizontal_rail(&self) -> Option<Bounds<Pixels>> {
+        let Geometry::Parts(parts) = &self.0 else {
+            return None;
+        };
+        parts
+            .iter()
+            .filter(|s| s.controls.is_none() && s.to.y == s.from.y && s.to.x - s.from.x >= 56.)
+            .map(|s| Bounds::from_corners(screen(s.from), screen(s.to)))
+            .max_by_key(|band| band.size.width)
+    }
+
     pub(super) fn is_direct(&self) -> bool {
         matches!(self.0, Geometry::Direct(..))
+    }
+
+    pub(super) fn continuous_between(&self, from: Point<Pixels>, to: Point<Pixels>) -> bool {
+        self.at(0.) == Some(from)
+            && self.at(1.) == Some(to)
+            && match &self.0 {
+                Geometry::Parts(parts) => parts.windows(2).all(|pair| pair[0].to == pair[1].from),
+                Geometry::Direct(..) => true,
+                Geometry::Hidden => false,
+            }
     }
 
     pub(super) fn is_sweep(&self) -> bool {

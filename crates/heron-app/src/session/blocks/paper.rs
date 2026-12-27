@@ -15,7 +15,7 @@ enum Mutation {
     },
     Connect {
         area: PageArea,
-        code_id: String,
+        code_id: Option<String>,
         link: Link,
         binding: Option<heron_domain::links::PortBinding>,
     },
@@ -84,7 +84,7 @@ impl PaperBlockWrite {
                     &target.key,
                     target.revision,
                     area,
-                    code_id,
+                    code_id.as_deref(),
                     link,
                     paper_port,
                     code_port,

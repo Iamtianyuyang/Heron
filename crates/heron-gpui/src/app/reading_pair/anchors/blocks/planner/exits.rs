@@ -43,7 +43,7 @@ impl Scene<'_> {
         self.route(from, to)
     }
 
-    fn route_cost(&self, route: &Route, from: Pos, to: Pos) -> Option<f32> {
+    pub(super) fn route_cost(&self, route: &Route, from: Pos, to: Pos) -> Option<f32> {
         if route.at(0.) != Some(from) || route.at(1.) != Some(to) {
             return None;
         }
@@ -281,6 +281,18 @@ impl Scene<'_> {
             }
         }
         rows.extend(self.rows(from, to));
+        self.along_rows(from, to, side, rows, &obstacles)
+    }
+
+    pub(super) fn along_rows(
+        &mut self,
+        from: Pos,
+        to: Pos,
+        side: Side,
+        mut rows: Vec<Pixels>,
+        obstacles: &[Rect],
+    ) -> Option<Route> {
+        let view = self.layout.visible;
         rows.retain(|row| {
             *row >= view.top() - px(4.)
                 && *row <= view.bottom() + px(4.)
@@ -326,7 +338,7 @@ impl Scene<'_> {
                         from.x + px(offset)
                     });
                 }
-                for obstacle in &obstacles {
+                for obstacle in obstacles {
                     let edge = if left {
                         obstacle.right()
                     } else {

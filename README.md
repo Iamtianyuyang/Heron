@@ -101,7 +101,7 @@ cargo run -p heron-gpui -- 'D:\研究\项目副本'
 
 原版按 `F11` 后客户区仍为 1920×1032，未覆盖 1920×1080 主屏。上表将原版客户区适配到相同尺寸（Fit），仅供改接对照，未达到严格原生全屏条件，也未比较原版编辑器。缓存写入前若进程中断，最近的修改可能丢失。高分屏、中文输入法和安装升级等限制见[完整验收表](docs/migration/parity.md#matrix)。
 
-外部编程助手可通过[本地 MCP 接口](docs/mcp.md)查询论文、卡片和关联源码。开发界面时遵守[桌面视觉规范](docs/visual-system.md)。
+框选 PDF 段落、选中已有框或拖选源码后，打开**问 AI**。按面板指引配置并配对[本地 MCP 接口](docs/mcp.md)，可以请外部助手查找对应实现、按步骤细分或解释代码。先核对论文原句和实现行号，再逐项采纳。客户端默认只读，Heron 不内置模型。开发界面时遵守[桌面视觉规范](docs/visual-system.md)。
 
 ## 阅读工作台（12 月 16 日原版）
 
@@ -203,7 +203,7 @@ cargo run -p heron-gpui        # 启动 Rust + GPUI 桌面端
 
 ## 构建安装包
 
-原版用 `npm run tauri build` 打包 NSIS/MSI/deb/AppImage，随 Tauri 壳一起移除。当前 Rust + GPUI 桌面端只有 `cargo build --release -p heron-gpui`，还没有 deb/AppImage/NSIS 打包流水线；CI 也只做 Windows 与 Linux 的格式、lint 和测试，不再产出安装包。版本号只有一个来源：`Cargo.toml` 的 `[workspace.package] version`，细节见 [Linux CI 说明](docs/linux-ci.md)。
+原版用 `npm run tauri build` 打包 NSIS/MSI/deb/AppImage，随 Tauri 壳一起移除。当前 Windows 可通过 `pwsh -NoProfile -File scripts/package-windows.ps1 -Destination C:\builds\Heron` 将桌面端和 MCP 服务一起放进空目录。尚无 deb/AppImage/NSIS 打包流水线。CI 只执行 Windows 与 Linux 的格式、lint 和测试。版本号只有一个来源：`Cargo.toml` 的 `[workspace.package] version`，细节见 [Linux CI 说明](docs/linux-ci.md)。
 
 ## 常用命令
 
@@ -212,7 +212,7 @@ cargo run -p heron-gpui        # 启动 Rust + GPUI 桌面端
 | 命令 | 用途 |
 | --- | --- |
 | `cargo run -p heron-gpui` | 启动桌面端（Rust + GPUI + Go sidecar） |
-| `cargo build --release -p heron-gpui` | 构建桌面端 release 二进制 |
+| `cargo build --release --locked -p heron-gpui -p heron-mcp` | 一起构建桌面端和本地 MCP 服务 |
 | `cargo fmt --all -- --check` | Rust 格式检查 |
 | `cargo clippy --workspace --all-targets -- -D warnings` | Rust lint |
 | `cargo test --workspace` | Rust 工作区测试 |

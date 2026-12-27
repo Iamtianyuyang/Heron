@@ -158,11 +158,11 @@ impl HeronApp {
             } else {
                 self.page_links()
                     .find(|(_, link, _)| link.id == selected && !link.note.trim().is_empty())
-                    .map(|(_, link, _)| link.note.as_str())
+                    .map(|(_, link, _)| crate::app::mcp::reading_summary(&link.note))
                     .or_else(|| {
                         self.paper_summaries()
                             .find(|(region, _)| region.id == selected)
-                            .map(|(region, _)| region.summary.as_str())
+                            .map(|(region, _)| crate::app::mcp::reading_summary(&region.summary))
                     })
                     .map(|text| text.trim().to_owned())
             };

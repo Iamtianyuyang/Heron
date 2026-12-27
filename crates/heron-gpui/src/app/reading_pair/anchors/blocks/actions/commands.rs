@@ -4,6 +4,7 @@ use super::*;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Item {
     SavePaper,
+    Ask,
     Connect,
     Parameter,
     Cancel,
@@ -65,6 +66,7 @@ impl Item {
 
     pub(super) fn control(self) -> (SharedString, &'static str) {
         let (label, selector) = match self {
+            Self::Ask => ("问 AI", "desk-inline-ask"),
             Self::SavePaper => ("保留为块", "desk-paper-block"),
             Self::Connect => ("关联代码", "desk-connect"),
             Self::Parameter => ("绑定参数", "desk-parameter"),
@@ -111,7 +113,7 @@ impl HeronApp {
         use Item::*;
 
         let items = match target {
-            Target::Draft => vec![SavePaper, Connect, Parameter, Cancel],
+            Target::Draft => vec![SavePaper, Connect, Parameter, Cancel, Ask],
             Target::FrameWire => {
                 if stamp.frame_link.is_some() {
                     vec![FrameRewireFrom, FrameRewireTo, FrameDisconnect, Deselect]
@@ -137,6 +139,9 @@ impl HeronApp {
                     }
                     items.push(Sticky);
                 }
+                if stamp.selection.start != stamp.selection.end {
+                    items.push(Ask);
+                }
                 items.push(Copy);
                 if stamp.selection.start != stamp.selection.end {
                     items.push(Deselect);
@@ -144,7 +149,7 @@ impl HeronApp {
                 items
             }
             Target::Code if stamp.code.is_some() => {
-                let mut items = vec![Sticky, AddPort, Deselect];
+                let mut items = vec![Ask, Sticky, AddPort, Deselect];
                 if self.selected_code_block_delete_ready() {
                     items.push(RemoveCode);
                 }
@@ -187,6 +192,7 @@ impl HeronApp {
                 }
                 if target == Target::Paper && stamp.region.is_some() {
                     items.push(NestChild);
+                    items.push(Ask);
                 }
                 if let Some(link) = selected {
                     items.push(Note);
@@ -251,6 +257,7 @@ impl HeronApp {
             return;
         }
         match item {
+            Item::Ask => self.open_selection_assistant(cx),
             Item::SavePaper => self.save_pdf_block(cx),
             Item::Connect => self.connect_paper_box(cx),
             Item::Parameter => self.begin_parameter(cx),

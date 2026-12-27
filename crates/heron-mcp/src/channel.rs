@@ -171,12 +171,28 @@ impl ChannelManager {
         include_selected: bool,
         ttl_ms: u64,
     ) -> Result<Value, String> {
+        self.request_material(query, method, region_id, include_selected, ttl_ms, None)
+    }
+
+    fn request_material(
+        &self,
+        query: &str,
+        method: &str,
+        region_id: Option<&str>,
+        include_selected: bool,
+        ttl_ms: u64,
+        intent: Option<crate::selection_task::Intent>,
+    ) -> Result<Value, String> {
         let now = now_ms();
         let mut guard = self.lock()?;
         let live = guard.as_mut().ok_or_else(|| WAITING.to_string())?;
         live.expire(now);
         if !live.connected(now) {
             return Err(WAITING.into());
+        }
+        live.jobs.expire(now, &mut live.dirty);
+        if intent.is_some() && live.jobs.task.is_some() {
+            return Err("A desktop task is already active. Use heron_take_task first.".into());
         }
         if live.request.is_some() || live.result.is_some() {
             return Err(SLOT_BUSY.into());
@@ -198,6 +214,9 @@ impl ChannelManager {
                 object.insert("includeSelected".into(), json!(true));
             }
         }
+        if let Some(intent) = intent {
+            request["intent"] = json!(intent);
+        }
         live.terminal = None;
         live.request = Some(request);
         live.dirty = true;
@@ -215,6 +234,31 @@ impl ChannelManager {
         self.request_selection_with_ttl(note, include_selected, SELECTION_REQUEST_WAIT)
     }
 
+    pub(crate) fn request_analysis(
+        &self,
+        note: &str,
+        include_selected: bool,
+        intent: crate::selection_task::Intent,
+    ) -> Result<Value, String> {
+        let purpose = match intent {
+            crate::selection_task::Intent::Explain => "查找对应实现",
+            crate::selection_task::Intent::Split => "按步骤细分",
+        };
+        let text = if note.is_empty() {
+            purpose.to_string()
+        } else {
+            format!("{purpose} · {note}")
+        };
+        self.request_material(
+            &text,
+            METHOD_CURRENT_SELECTION,
+            None,
+            include_selected,
+            SELECTION_REQUEST_WAIT,
+            Some(intent),
+        )
+    }
+
     /// Same as [`ChannelManager::request_selection`] with a caller-chosen
     /// lifetime, so integration tests do not have to wait two minutes.
     pub fn request_selection_with_ttl(
@@ -223,10 +267,15 @@ impl ChannelManager {
         include_selected: bool,
         ttl_ms: u64,
     ) -> Result<Value, String> {
-        let text = if note.trim().is_empty() {
-            "读取当前未保存框选".to_string()
+        let subject = if include_selected {
+            "读取当前选区"
         } else {
-            format!("读取当前未保存框选：{}", note.trim())
+            "读取当前未保存框选"
+        };
+        let text = if note.trim().is_empty() {
+            subject.to_string()
+        } else {
+            format!("{subject} · {}", note.trim())
         };
         self.request_with_ttl(
             &text,
@@ -302,6 +351,15 @@ impl ChannelManager {
                 "finishedAt": now,
                 "selection": selection
             });
+            if live
+                .jobs
+                .task
+                .as_ref()
+                .is_some_and(|job| job["id"] == request_id && job.get("selection").is_some())
+            {
+                out["taskId"] = json!(request_id);
+                out["next"] = json!("Call heron_take_task now, verify code via heron_find_code, then send heron_submit_result.");
+            }
             let items = selection_audit_items(&selection);
             if !items.is_empty() {
                 out["items"] = Value::Array(items);
@@ -361,6 +419,42 @@ impl ChannelManager {
             live.dirty = true;
         }
         task.ok_or_else(|| NO_TASK.to_string())
+    }
+
+    /// A read grant exists only for a selection explicitly sent from the
+    /// connected desktop and picked up by this same client. Legacy jobs and
+    /// ordinary read-only selection tickets do not grant code search.
+    pub(crate) fn selection_job(
+        &self,
+        id: &str,
+    ) -> Result<Option<crate::selection_task::SelectionTask>, String> {
+        let now = now_ms();
+        let mut guard = self.lock()?;
+        let live = guard.as_mut().ok_or(NO_TASK)?;
+        live.expire(now);
+        if !live.connected(now) {
+            return Err(NO_TASK.into());
+        }
+        live.jobs.expire(now, &mut live.dirty);
+        let task = live
+            .jobs
+            .task
+            .as_ref()
+            .filter(|v| {
+                v["id"].as_str() == Some(id)
+                    && live
+                        .jobs
+                        .progress
+                        .as_ref()
+                        .is_some_and(|p| p.stage == JobStage::Reading)
+            })
+            .ok_or(NO_TASK)?;
+        if task.get("selection").is_none() {
+            return Ok(None);
+        }
+        serde_json::from_value(task.clone())
+            .map(Some)
+            .map_err(|_| NO_TASK.into())
     }
 
     pub fn submit_result(&self, task_id: &str, result: &str) -> Result<Value, String> {
@@ -1130,7 +1224,7 @@ fn public_rows(value: Option<&Value>) -> Option<Vec<Value>> {
 /// Paths a successful selection share touched, in the shape `Server::record_tool`
 /// already collects. Only `shared` results carry this, so a declined, expired or
 /// consumed ticket never writes a path into the desktop audit list.
-fn selection_audit_items(selection: &Value) -> Vec<Value> {
+pub(crate) fn selection_audit_items(selection: &Value) -> Vec<Value> {
     let path_of = |value: &Value| {
         value
             .get("path")
@@ -1184,6 +1278,14 @@ fn selection_audit_items(selection: &Value) -> Vec<Value> {
     {
         if !paired_code.contains(&index) {
             rows.push((path_of(item), None));
+        }
+    }
+    if let Some(links) = selection.get("links").and_then(Value::as_array) {
+        for link in links {
+            let path = path_of(&link["code"]);
+            if path.is_some() && !rows.iter().any(|(code, _)| *code == path) {
+                rows.push((path, path_of(&link["theory"])));
+            }
         }
     }
     rows.into_iter()
@@ -1458,10 +1560,25 @@ pub(crate) fn job_valid(job: &Value, now: u64) -> bool {
             return false;
         }
     }
+    if (object.contains_key("selection") || object.contains_key("intent"))
+        && !serde_json::from_value::<crate::selection_task::SelectionTask>(job.clone())
+            .is_ok_and(|task| task.valid())
+    {
+        return false;
+    }
     serde_json::to_vec(job).is_ok_and(|bytes| bytes.len() <= 60 * 1024)
 }
 
 fn packet_matches_task(packet: &Value, task: &Value) -> bool {
+    if task.get("selection").is_some() {
+        let count = task["paperLines"].as_array().map_or(0, Vec::len);
+        return crate::selection_task::SelectionAnswer::parse(packet, count).is_ok_and(|result| {
+            result
+                .parts
+                .iter()
+                .all(|p| p.source.as_ref().is_none_or(|s| !s.excerpt.is_empty()))
+        });
+    }
     if packet.get("format").and_then(Value::as_str) == Some("heron-draft-v1") {
         return packet
             .get("changes")

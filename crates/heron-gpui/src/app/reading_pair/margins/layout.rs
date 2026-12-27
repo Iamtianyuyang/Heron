@@ -123,7 +123,7 @@ impl Layout {
                 (
                     link.id.as_str(),
                     Some(index),
-                    link.note.as_str(),
+                    crate::app::mcp::reading_summary(&link.note),
                     color,
                     area,
                 )
@@ -132,7 +132,7 @@ impl Layout {
             Some((
                 region.id.as_str(),
                 None,
-                region.summary.as_str(),
+                crate::app::mcp::reading_summary(&region.summary),
                 color,
                 region.theory.area.as_ref()?,
             ))

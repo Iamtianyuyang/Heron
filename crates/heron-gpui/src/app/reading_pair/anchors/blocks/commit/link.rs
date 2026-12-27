@@ -63,7 +63,9 @@ impl HeronApp {
             }
             _ => return,
         };
-        if !current {
+        // A review can save one subrange while the original larger draft
+        // remains available for other steps. Normal navigation is guarded.
+        if !current || pair.anchors.draft.is_some() {
             self.status = Status {
                 tone: Tone::Success,
                 message: "已保存关联，保留当前选区".into(),

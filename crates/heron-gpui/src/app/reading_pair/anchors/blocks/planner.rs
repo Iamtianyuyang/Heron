@@ -6,6 +6,7 @@ mod exits;
 mod grid;
 mod lanes;
 mod placement;
+mod spacing;
 #[cfg(test)]
 mod tests;
 
@@ -23,6 +24,7 @@ struct Cached {
     endpoints: (Pos, Pos, Rect),
     watch: Rect,
     route: Route,
+    spacing: Option<spacing::Conflict>,
 }
 
 #[derive(Default)]
@@ -31,6 +33,7 @@ pub(super) struct Cache {
     frames: Vec<Rect>,
     cards: Vec<Rect>,
     routes: HashMap<(PortKey, PortKey), Cached>,
+    review: Option<Cached>,
     sides: HashMap<PortKey, placement::Choice>,
 }
 
@@ -46,6 +49,7 @@ impl Cache {
         if self.page != page || self.frames.len() != frames.len() || self.cards.len() != cards.len()
         {
             self.routes.clear();
+            self.review = None;
             self.sides.clear();
         } else {
             let changed = self
@@ -55,6 +59,7 @@ impl Cache {
                 .chain(self.cards.iter().zip(&cards))
                 .filter(|(before, after)| before != after);
             for (before, after) in changed {
+                self.review = None;
                 self.routes.retain(|_, saved| {
                     !saved.watch.intersects(before) && !saved.watch.intersects(after)
                 });
@@ -71,6 +76,7 @@ impl Cache {
 
 pub(super) struct Planner<'app, 'ports, 'keys> {
     layout: PageLayout,
+    rails: spacing::Rails,
     gutter: Pixels,
     ports: &'ports [Port],
     keys: &'keys [PortKey],
@@ -109,6 +115,7 @@ impl<'app, 'ports, 'keys> Planner<'app, 'ports, 'keys> {
         }
         Self {
             layout,
+            rails: spacing::Rails::default(),
             gutter: app.editor_scroll.bounds().left() + px(12.),
             ports,
             keys,
@@ -125,18 +132,42 @@ impl<'app, 'ports, 'keys> Planner<'app, 'ports, 'keys> {
     }
 
     pub(super) fn plan(&mut self, paper: usize, code: usize) -> Route {
+        let origin = &self.ports[paper];
+        let target = self.ports[code].center;
+        let key = (self.key(paper), self.key(code));
+        self.plan_from(origin.center, target, origin.bounds, Some(key))
+    }
+
+    /// Use the same obstacle checks as a real connection. A preview has
+    /// neither a registry identity nor interactive ports.
+    pub(super) fn review(&mut self, paper: Rect, source_y: Pixels) -> Option<Route> {
+        let from = point(paper.right(), paper.center().y);
+        let to = point(self.gutter, source_y);
+        if from.x >= to.x {
+            return None;
+        }
+        let route = self.plan_from(from, to, paper, None);
+        (route != Route::hidden()).then_some(route)
+    }
+
+    fn plan_from(
+        &mut self,
+        from: Pos,
+        to: Pos,
+        paper: Rect,
+        key: Option<(PortKey, PortKey)>,
+    ) -> Route {
         let Some(anchors) = self.anchors else {
             return Route::hidden();
         };
-        let origin = &self.ports[paper];
-        let target = self.ports[code].center;
-        let endpoints = (origin.center, target, origin.bounds);
-        let key = (self.key(paper), self.key(code));
+        let endpoints = (from, to, paper);
         let mut cache = anchors.blocks.planner.borrow_mut();
-        if let Some(saved) = cache.routes.get(&key) {
-            if saved.endpoints == endpoints {
-                return saved.route.clone();
-            }
+        let prior = match &key {
+            Some(key) => cache.routes.get(key),
+            None => cache.review.as_ref(),
+        };
+        if let Some(saved) = prior.filter(|s| s.endpoints == endpoints && self.rails.reuse(s)) {
+            return saved.route.clone();
         }
         let mut ink = anchors.ink.borrow_mut();
         let mut scene = Scene::new(
@@ -144,19 +175,29 @@ impl<'app, 'ports, 'keys> Planner<'app, 'ports, 'keys> {
             self.image,
             &mut ink,
             &cache.frames,
-            Some(origin.bounds),
+            Some(paper),
         );
         scene.obstacles.extend_from_slice(&cache.cards);
-        let route = scene.route(origin.center, target);
-        if cache.routes.len() < paths::MAX_PATHS || cache.routes.contains_key(&key) {
-            cache.routes.insert(
-                key,
-                Cached {
-                    endpoints,
-                    watch: scene.watch,
-                    route: route.clone(),
-                },
-            );
+        let route = if key.is_none() {
+            scene.review_route(paper, from, to)
+        } else {
+            scene.route(from, to)
+        };
+        let (route, spacing) = self.rails.fit(&mut scene, route);
+        let record = Cached {
+            endpoints,
+            spacing,
+            watch: scene.watch,
+            route: route.clone(),
+        };
+        match key {
+            Some(key)
+                if cache.routes.len() < paths::MAX_PATHS || cache.routes.contains_key(&key) =>
+            {
+                cache.routes.insert(key, record);
+            }
+            None => cache.review = Some(record),
+            _ => (),
         }
         route
     }
@@ -203,6 +244,7 @@ impl<'app, 'ports, 'keys> Planner<'app, 'ports, 'keys> {
                 key,
                 Cached {
                     endpoints,
+                    spacing: None,
                     watch: scene.watch,
                     route: route.clone(),
                 },
@@ -242,6 +284,7 @@ impl<'app, 'ports, 'keys> Planner<'app, 'ports, 'keys> {
                 key,
                 Cached {
                     endpoints,
+                    spacing: None,
                     watch: scene.watch,
                     route: route.clone(),
                 },
@@ -462,6 +505,20 @@ impl<'a> Scene<'a> {
             prior = Some(current);
         }
         true
+    }
+
+    fn review_route(&mut self, paper: Rect, preferred: Pos, to: Pos) -> Route {
+        // The selected step may sit in the first of two adjacent columns.
+        // Try the same line first, then use the ordinary automatic exit
+        // chooser. Disconnected fragments can imply a match with the
+        // neighbouring column, so leave only the two highlights in that case.
+        let from = self.automatic_port(paper, preferred, to, true);
+        let route = self.route(from, to);
+        if route.continuous_between(from, to) {
+            route
+        } else {
+            Route::hidden()
+        }
     }
 
     fn route(&mut self, from: Pos, to: Pos) -> Route {

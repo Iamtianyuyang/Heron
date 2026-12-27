@@ -5,8 +5,9 @@ pub(super) enum Alignment {
     #[default]
     Inactive,
     Requested,
+    Review,
     Positioned {
-        link: String,
+        link: Option<String>,
         selection: TextRange,
         revision: u64,
         offset: Pixels,
@@ -21,28 +22,37 @@ impl HeronApp {
     pub(in crate::app) fn source_content_height(&self, rows: usize) -> Pixels {
         let text =
             px(EDITOR_TOP_PADDING + rows as f32 * EDITOR_LINE_HEIGHT + EDITOR_BOTTOM_PADDING);
-        let (Some(pair), Some(excerpt)) = (&self.reading_pair, &self.excerpt) else {
+        let Some(pair) = &self.reading_pair else {
             return text;
         };
+        let range = self.mcp_preview_source().or_else(|| {
+            let excerpt = self.excerpt.as_ref()?;
+            (self.selected_link.is_some() && excerpt.error.is_none() && pair.path == excerpt.path)
+                .then_some((excerpt.start, excerpt.end))
+        });
+        let Some((start, _)) = range else { return text };
         if self.center_view != CenterView::Document
-            || self.selected_link.is_none()
-            || excerpt.error.is_some()
-            || pair.path != excerpt.path
-            || excerpt.start == 0
+            || start == 0
             || self
                 .editor
                 .as_ref()
-                .is_none_or(|editor| excerpt.start as usize > editor.len_lines())
+                .is_none_or(|editor| start as usize > editor.len_lines())
         {
             return text;
         }
         let first = self.editor_wrap.row_for(Position {
-            line: excerpt.start as usize - 1,
+            line: start as usize - 1,
             column: 0,
         });
         let height = self.editor_scroll.bounds().size.height;
         let start = px(EDITOR_TOP_PADDING + first as f32 * EDITOR_LINE_HEIGHT);
         text.max(start + height * 0.8)
+    }
+
+    pub(in crate::app) fn request_review_alignment(&self) {
+        if let Some(pair) = &self.reading_pair {
+            pair.anchors.alignment.set(Alignment::Review);
+        }
     }
 
     pub(in crate::app) fn request_source_alignment(&self) {
@@ -159,8 +169,10 @@ impl HeronApp {
                 let clamped =
                     resized && *offset < current && current == -self.editor_scroll.max_offset().y;
                 if (*offset != current && !clamped)
-                    || !visible
-                    || self.selected_link.as_ref().is_some_and(|id| id != link)
+                    || (link.is_some() && !visible)
+                    || link.as_ref().is_some_and(|link| {
+                        self.selected_link.as_ref().is_some_and(|id| id != link)
+                    })
                     || self.editor.as_ref().is_none_or(|editor| {
                         editor.selection() != *selection || editor.revision() != *revision
                     })
@@ -177,48 +189,73 @@ impl HeronApp {
                     alignment.set(state);
                     return false;
                 }
-                if page_ready && !self.located_wire(link) {
+                if page_ready && link.as_ref().is_some_and(|id| !self.located_wire(id)) {
                     return false;
                 }
             }
-            Alignment::Requested => {}
+            Alignment::Requested | Alignment::Review => {}
         }
-        let (Some(editor), Some(excerpt), Some(selected)) =
-            (&self.editor, &self.excerpt, &self.selected_link)
-        else {
+        let Some(editor) = &self.editor else {
             return false;
         };
         if self.center_view != CenterView::Document
             || editor.dirty()
             || self.editor_marked_range.is_some()
-            || excerpt.path != pair.path
-            || excerpt.error.is_some()
             || viewport.is_empty()
-            || !(excerpt.start..=excerpt.end).contains(&(cursor.line as u32 + 1))
         {
             return false;
         }
+        let review = matches!(
+            &state,
+            Alignment::Review | Alignment::Positioned { link: None, .. }
+        );
+        let (start, end, selected) = if review {
+            let Some((first, last)) = self.mcp_preview_source() else {
+                return false;
+            };
+            (first, last, None)
+        } else {
+            let (Some(excerpt), Some(selected)) = (&self.excerpt, &self.selected_link) else {
+                return false;
+            };
+            if excerpt.path != pair.path
+                || excerpt.error.is_some()
+                || !(excerpt.start..=excerpt.end).contains(&(cursor.line as u32 + 1))
+            {
+                return false;
+            }
+            (excerpt.start, excerpt.end, Some(selected))
+        };
 
         let first = self.editor_wrap.row_for(Position {
-            line: excerpt.start as usize - 1,
+            line: start as usize - 1,
             column: 0,
         });
         let after = self.editor_wrap.row_for(Position {
-            line: excerpt.end as usize,
+            line: end as usize,
             column: 0,
         });
         let height = viewport.size.height;
         let block_height = px((after - first) as f32 * EDITOR_LINE_HEIGHT);
 
-        let passage = self.page_links().find(|(_, link, _)| &link.id == selected);
+        let passage = selected.and_then(|id| self.page_links().find(|(_, link, _)| &link.id == id));
         let layout = pair.anchors.layout.get();
         let pending_page = passage
             .filter(|_| layout.is_none())
             .map(|(area, _, _)| area.page as usize - 1);
-        let paper_y = layout.zip(passage).and_then(|(layout, (area, link, _))| {
-            let bounds = layout.area(area).intersect(&layout.visible);
-            (!bounds.is_empty()).then(|| self.paper_port(layout, bounds, link) - viewport.top())
-        });
+        let paper_y = if review {
+            layout
+                .zip(self.mcp_preview_area())
+                .and_then(|(layout, area)| {
+                    let bounds = layout.area(area).intersect(&layout.visible);
+                    (!bounds.is_empty()).then(|| bounds.center().y - viewport.top())
+                })
+        } else {
+            layout.zip(passage).and_then(|(layout, (area, link, _))| {
+                let bounds = layout.area(area).intersect(&layout.visible);
+                (!bounds.is_empty()).then(|| self.paper_port(layout, bounds, link) - viewport.top())
+            })
+        };
         // Prefer an aligned first row with some surrounding context. When the
         // viewport limits this, the wire can still land further into the block.
         let row = px(EDITOR_LINE_HEIGHT);
@@ -266,7 +303,7 @@ impl HeronApp {
         alignment.set(Alignment::Positioned {
             link: match state {
                 Alignment::Positioned { link, .. } => link,
-                _ => selected.clone(),
+                _ => selected.cloned(),
             },
             selection: editor.selection(),
             revision: editor.revision(),

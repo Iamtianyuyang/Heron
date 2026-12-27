@@ -122,9 +122,7 @@ impl HeronApp {
             self.guard_paper_queue(cx);
             return;
         }
-        let (Some(pair), Some(session), Some(document)) =
-            (&mut self.reading_pair, &self.session, &self.document)
-        else {
+        let (Some(pair), Some(document)) = (&mut self.reading_pair, &self.document) else {
             return;
         };
         let Some(draft) = pair.anchors.draft else {
@@ -141,6 +139,14 @@ impl HeronApp {
                 return;
             }
         };
+        pair.anchors.draft = None;
+        self.enqueue_paper_region(region, cx);
+    }
+
+    pub(super) fn enqueue_paper_region(&mut self, region: Region, cx: &mut Context<Self>) {
+        let (Some(pair), Some(session)) = (&mut self.reading_pair, &self.session) else {
+            return;
+        };
         let queue = pair.anchors.paper_queue.get_or_insert_with(|| PaperQueue {
             project: session.project_key().to_owned(),
             session: session.generation(),
@@ -150,7 +156,6 @@ impl HeronApp {
             items: VecDeque::new(),
             failure: None,
         });
-        pair.anchors.draft = None;
         queue.items.push_back(Arc::new(region));
         cx.notify();
         if queue.items.len() == 1 {

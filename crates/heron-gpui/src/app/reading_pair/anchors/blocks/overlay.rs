@@ -22,6 +22,7 @@ pub(in crate::app::reading_pair::anchors) struct Overlay {
     pub(super) keys: Vec<PortKey>,
     pub(super) wires: Vec<Wire>,
     detours: HashMap<(PortKey, PortKey), Route>,
+    review: Option<Route>,
     pub(super) handles: Vec<(usize, Hitbox)>,
     port_hit_areas: Vec<Bounds<Pixels>>,
     pub(super) strip: Option<Hitbox>,
@@ -156,8 +157,55 @@ impl Overlay {
         planner::Planner::new(app, layout, &self.ports, &self.keys).plan_free(source, position)
     }
 
-    fn plan_routes(&mut self, app: &HeronApp, layout: PageLayout) {
-        if self.wires.is_empty() {
+    fn review_endpoints(
+        &self,
+        app: &HeronApp,
+        layout: PageLayout,
+    ) -> Option<(Bounds<Pixels>, Pixels)> {
+        let area = app.mcp_preview_area()?;
+        let (start, _) = app.mcp_preview_source()?;
+        if app.mcp_preview_accepted()
+            || app.hidden_pair_pane().is_some()
+            || app.wire_drag().is_some()
+        {
+            return None;
+        }
+        let paper = layout.area(area);
+        let row = app.editor_wrap.row_for(Position {
+            line: start.checked_sub(1)? as usize,
+            column: 0,
+        });
+        let viewport = app.editor_scroll.bounds();
+        let first_y = viewport.top()
+            + px(EDITOR_TOP_PADDING + (row as f32 + 0.5) * EDITOR_LINE_HEIGHT)
+            - app.editor_scroll_offset;
+        if !layout
+            .visible
+            .contains(&point(paper.right(), paper.center().y))
+            || first_y < viewport.top()
+            || first_y >= viewport.bottom()
+        {
+            return None;
+        }
+        // A saved connection to the same line already provides the cue.
+        let visible = paper.intersect(&layout.visible);
+        if self.wires.iter().any(|w| {
+            self.ports[w.paper].bounds == visible
+                && !self.ports[w.code].endpoint.paper
+                && (self.ports[w.code].center.y - first_y).abs() < px(2.)
+        }) {
+            return None;
+        }
+        Some((paper, first_y))
+    }
+
+    fn plan_routes(&mut self, app: &HeronApp, layout: PageLayout, mode: StrokeMode) {
+        let review = if mode == StrokeMode::Hidden {
+            None
+        } else {
+            self.review_endpoints(app, layout)
+        };
+        if self.wires.is_empty() && review.is_none() {
             return;
         }
         let mut planner = planner::Planner::new(app, layout, &self.ports, &self.keys);
@@ -189,7 +237,15 @@ impl Overlay {
                 );
             }
         }
-        for (index, wire) in self.wires.iter().enumerate() {
+        // Plan in destination order so that choosing a different active wire
+        // changes only the paint order, never which detour gets a free row.
+        let mut order = (0..self.wires.len()).collect::<Vec<_>>();
+        order.sort_unstable_by_key(|&index| {
+            let wire = &self.wires[index];
+            (self.ports[wire.code].center.y, &wire.id)
+        });
+        for index in order {
+            let wire = &self.wires[index];
             let route = if self.is_frame_link(wire) {
                 planner.plan_frame(wire.paper, wire.code)
             } else if let Some(lane) = lanes.get(&index) {
@@ -201,6 +257,7 @@ impl Overlay {
                 self.detours.insert(self.key_pair(wire), route);
             }
         }
+        self.review = review.and_then(|(paper, y)| planner.review(paper, y));
     }
 
     #[allow(clippy::too_many_arguments)] // debt: 参数聚合后再去掉
@@ -603,7 +660,7 @@ impl Overlay {
             app.selected_region.as_deref(),
             &anchors.blocks.parents,
         );
-        overlay.plan_routes(app, layout);
+        overlay.plan_routes(app, layout, mode);
         let enabled = !app.editing_paper_note()
             && !app.research_copy_open()
             && !app.pair_menu_open()
@@ -843,6 +900,13 @@ impl Overlay {
                 tones.insert(wire.id.clone(), self.ports[wire.paper].color);
             }
         }
+        if let Some(path) = self
+            .review
+            .as_ref()
+            .and_then(|route| route.build(1.75, true))
+        {
+            window.paint_path(path, rgb(ACCENT));
+        }
         self.paint_retract(entity.read(cx), window, cx);
         let (snap, paper_box_active) = {
             let app = entity.read(cx);
@@ -1055,7 +1119,15 @@ impl Overlay {
                 }
                 continue;
             };
-            window.paint_path(path, rgb(wire.color));
+            let color = gpui::Hsla::from(rgb(wire.color));
+            window.paint_path(
+                path,
+                if self.review.is_some() {
+                    color.opacity(0.32)
+                } else {
+                    color
+                },
+            );
             if let Some(pair) = &app.reading_pair {
                 // 撤销断线时线已经回来了，动画的几何从这一帧的 route 补上；颜色与线色一致。
                 pair.anchors

@@ -1,6 +1,7 @@
 use super::*;
 
 mod clearance;
+mod ddpm;
 mod sides;
 
 fn at(left: f32, top: f32) -> Pos {
@@ -35,6 +36,82 @@ fn route(ink: &[Rect], frames: &[Rect], target: Pos) -> Route {
     let mut mask = routing::InkRows::default();
     let mut scene = Scene::new(layout(), Some(&raster), &mut mask, frames, Some(frames[0]));
     scene.route(at(475., 260.), target)
+}
+
+#[test]
+fn review_uses_one_continuous_route_and_never_joins_unrelated_fragments() {
+    let mut mask = routing::InkRows::default();
+    let paper = rect(350., 220., 110., 16.);
+    let from = Side::Right.center(paper);
+    let target = at(972., 228.);
+    let blank = image(&[]);
+    let mut clear = Scene::new(layout(), Some(&blank), &mut mask, &[paper], Some(paper));
+    let direct = clear.review_route(paper, from, target);
+    assert!(direct.is_direct() && direct.continuous_between(from, target));
+    let other = rect(464., 162., 300., 140.);
+    let mut columns = Scene::new(
+        layout(),
+        Some(&blank),
+        &mut mask,
+        &[paper, other],
+        Some(paper),
+    );
+    let route = columns.review_route(paper, from, target);
+    let start = route.at(0.).expect("visible departure");
+    assert!(route.continuous_between(start, target));
+    assert!(!route.crosses(other));
+    assert!(route.build(1.75, true).is_some());
+
+    let clipped = Route::clipped(from, target, &[(0., 0.2), (0.72, 1.)]);
+    assert!(!clipped.continuous_between(from, target));
+}
+
+#[test]
+fn nearby_rails_preserve_endpoints_and_do_not_cache_conflicts_after_the_neighbor_leaves() {
+    let paper = rect(305., 230., 80., 23.);
+    let other = rect(389., 198., 330., 105.);
+    let raster = image(&[]);
+    let mut mask = routing::InkRows::default();
+    let mut scene = Scene::new(
+        layout(),
+        Some(&raster),
+        &mut mask,
+        &[paper, other],
+        Some(paper),
+    );
+    let from = Side::Top.center(paper);
+    let to = at(972., 229.);
+    let route = scene.route(from, to);
+    let y = route.horizontal_rail().expect("upper rail").top();
+    let mut rails = spacing::Rails::default();
+    assert_eq!(rails.fit(&mut scene, route.clone()).0, route);
+    let (next, spacing) = rails.fit(&mut scene, route.clone());
+    assert!(next.continuous_between(from, to));
+    assert!((next.horizontal_rail().unwrap().top() - y).abs() >= px(3.25));
+    assert!(scene.route_clear(&next));
+    assert!(!next.crosses(other));
+    let saved = Cached {
+        endpoints: (from, to, paper),
+        watch: scene.watch,
+        route: next,
+        spacing,
+    };
+    let mut fresh = spacing::Rails::default();
+    assert!(!fresh.reuse(&saved));
+    fresh.fit(&mut scene, route);
+    assert!(fresh.reuse(&saved));
+    // A tight gap between printed lines must never force a large detour
+    // or a move onto text, even when two routes have to share the space.
+    let mut tight = spacing::Rails::default();
+    let original = scene.route(from, to);
+    tight.fit(&mut scene, original.clone());
+    scene.obstacles.extend([
+        rect(470., f32::from(y) - 11., 60., 9.),
+        rect(470., f32::from(y) + 2., 60., 9.),
+    ]);
+    assert_eq!(tight.fit(&mut scene, original.clone()).0, original);
+    let direct = Route::direct(at(756., 244.), at(972., 244.));
+    assert_eq!(fresh.fit(&mut scene, direct.clone()).0, direct);
 }
 
 fn source() -> Rect {
@@ -190,6 +267,7 @@ fn cache_reuses_unaffected_routes_but_checks_old_and_new_obstacles_and_page() {
             key.clone(),
             Cached {
                 endpoints: (from, to, source()),
+                spacing: None,
                 watch: rect(473., 258., 501., 4.),
                 route: Route::direct(from, to),
             },

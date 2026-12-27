@@ -42,7 +42,7 @@ enum Action {
     Code(CodeBlock, String),
     Connect {
         area: PageArea,
-        code_id: String,
+        code_id: Option<String>,
         file_hash: String,
         link: Link,
         binding: Option<PortBinding>,
@@ -107,7 +107,10 @@ impl BlockEdit {
             if let Action::Wire(edit) = &self.action {
                 edit.verify(&self.root, &text)?;
             }
-            if matches!(&self.action, Action::Paper(_, Some(_))) {
+            if matches!(
+                &self.action,
+                Action::Paper(_, Some(_)) | Action::Connect { code_id: None, .. }
+            ) {
                 selection::verify_quick_range(&text, code)?;
             }
             if !selection::matches(&text, code) || file_stamp(&self.root, &code.path)? != stamp {
@@ -229,6 +232,48 @@ impl ProjectSession {
             .ok_or_else(stale)
     }
 
+    /// Attach a locally accepted source range to an existing paper box.
+    /// As with a quick link, both files and the exact excerpt must still
+    /// match during verification. The original box and its notes stay intact.
+    pub fn plan_source_link(&self, link: Link, file_hash: &str) -> Result<BlockEdit, AppError> {
+        link.validate().map_err(AppError::Validation)?;
+        let file = &self.registry.file;
+        let region = file
+            .regions
+            .iter()
+            .find(|r| Some(&r.id) == link.region_id.as_ref() && !r.muted)
+            .ok_or_else(stale)?;
+        if link.theory.path != region.theory.path
+            || link.theory.quote != region.theory.start
+            || link.theory.heading != region.theory.heading
+            || link.role != Role::Implements
+            || link.source != Source::User
+            || link.review != Review::Confirmed
+            || link.muted
+        {
+            return Err(stale());
+        }
+        if file.links.iter().any(|other| {
+            other.region_id == link.region_id
+                && other.role == link.role
+                // A manually selected function can omit indentation. An
+                // identical trimmed range counts as the same full-line citation.
+                && other.code.path == link.code.path
+                && other.code.start == link.code.start
+                && other.code.end == link.code.end
+                && other.code.hash == link.code.hash
+        }) {
+            return Err(AppError::Validation("这两个块已经连上了。".into()));
+        }
+        self.plan_block_edit(Action::Connect {
+            area: region.theory.area.clone().ok_or_else(stale)?,
+            code_id: None,
+            file_hash: file_hash.to_owned(),
+            link,
+            binding: None,
+        })
+    }
+
     pub fn plan_block_link(
         &self,
         region_id: &str,
@@ -284,7 +329,7 @@ impl ProjectSession {
         let binding = ports::link_binding(file, &link, paper_port, code_port)?;
         self.plan_block_edit(Action::Connect {
             area: area.clone(),
-            code_id: code_id.to_owned(),
+            code_id: Some(code_id.to_owned()),
             file_hash: file_hash.to_owned(),
             link,
             binding,
@@ -331,7 +376,7 @@ impl ProjectSession {
                     &self.project_key,
                     edit.revision,
                     &area,
-                    &code_id,
+                    code_id.as_deref(),
                     &link,
                     paper_port,
                     code_port,

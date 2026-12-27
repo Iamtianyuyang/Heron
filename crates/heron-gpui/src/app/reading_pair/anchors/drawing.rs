@@ -145,6 +145,12 @@ impl HeronApp {
                                 frame(window, bounds, ACCENT, true);
                             }
                         }
+                        if let Some(area) = app.mcp_preview_area() {
+                            let bounds = layout.area(area);
+                            if bounds.intersects(&layout.visible) {
+                                frame(window, bounds, ACCENT, true);
+                            }
+                        }
                         if let Some(controls) = controls {
                             controls.paint(window, now, cx.reduce_motion());
                         }
