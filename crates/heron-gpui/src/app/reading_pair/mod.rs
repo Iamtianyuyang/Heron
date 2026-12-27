@@ -1,7 +1,7 @@
 use super::*;
 
 mod anchors;
-pub(in crate::app) use anchors::PaperDraftSnapshot;
+pub(in crate::app) use anchors::{sort_band, PaperDraftSnapshot};
 pub(in crate::app) mod annotate;
 mod drafts;
 mod excerpt;

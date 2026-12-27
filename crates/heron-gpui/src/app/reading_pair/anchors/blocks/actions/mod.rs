@@ -717,7 +717,7 @@ impl HeronApp {
             }
         }
         if let Some((link, legacy)) = self.pick_paper_block(id, !context, cx) {
-            if !context && self.stale_parameter(&link) && self.follow_parameter(&link, true, cx) {
+            if !context && self.follow_parameter(&link, true, cx) {
                 return;
             }
             self.select_link(&link, cx);

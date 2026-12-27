@@ -85,7 +85,7 @@ impl HeronApp {
             return;
         }
         self.prepare_paper_anchors();
-        if self.parameter_mark(&pending.id).is_some() {
+        if self.reading_label(&pending.id).is_some() {
             self.follow_parameter_in_epoch(&pending.id, true, Some(snapshot.motion_epoch), cx);
             return;
         }

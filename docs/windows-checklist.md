@@ -4,6 +4,29 @@
 
 For current GPUI acceptance, box a paper passage and source lines, connect them, reopen the project and follow the saved link in both directions.
 
+## Paired reading in GPUI
+
+Use the [DDPM paper](https://arxiv.org/pdf/2006.11239v2) and a local checkout of [the authors' implementation](https://github.com/hojonathanho/diffusion/tree/1e0dceb3b3495bbe19116a5e1b3596cd0706c543). The fixture builder checks the two inputs and requires a fresh destination. Use an isolated data directory outside the checkout. The test copies the generated files into a temporary project.
+
+```powershell
+$work = Join-Path $env:TEMP ("heron-pair-" + [guid]::NewGuid())
+$env:HERON_DATA_DIR = Join-Path $work 'data'
+$env:HERON_CODE_MEMORY_CACHE_DIR = Join-Path $work 'cache'
+$env:CBM_RUNTIME_DIR = $env:HERON_CODE_MEMORY_CACHE_DIR
+$env:HERON_DDPM_SAMPLE = (Resolve-Path ./ddpm.pdf).Path
+$env:HERON_DDPM_FOCUS = Join-Path $work 'DDPM'
+python scripts/e2e/ddpm-focus.py $env:HERON_DDPM_SAMPLE ./diffusion $env:HERON_DDPM_FOCUS
+cargo test --locked -p heron-gpui -- ddpm_numbered left_column_training_step --include-ignored
+cargo test --locked -p heron-gpui -- flash_navigation_resolves
+```
+
+Open a fresh copy in the Windows application. Record the display resolution, scale, build hash and actual viewports.
+
+- On page 2, follow equation (4) to `q_sample`. Check the three symbols in both directions.
+- On page 3, inspect the two adjacent frames. The first two numbers must select distinct arguments on line 125. Check that the page 2 markers on lines 114 and 115 are absent.
+- On page 4, inspect both algorithms at 960 × 640, 1440 × 900, 1920 × 1080 and 2560 × 1440. Each has four numbers and no child wires. Follow the third sampling number to `img_` on line 201 and return. Confirm that the other ③ stays still and that reflow leaves the words readable.
+- In the FlashAttention example, check the two implementations of the nested checkpoint on page 5. Switch between `softmax.h` and `flash_attn_triton.py`. Confirm that the matching number follows the selected file while other outer frames retain their wires.
+
 ## Historical WebView2 checks
 
 Every user-visible feature must be exercised in the real WebView2 window

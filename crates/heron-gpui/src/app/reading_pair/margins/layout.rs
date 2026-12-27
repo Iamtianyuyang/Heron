@@ -157,7 +157,9 @@ impl Layout {
                 card.origin.x = origin.x.min(1. - card.width);
                 card.origin.y = origin.y.min((1. - px(HEIGHT) / sheet.size.height).max(0.));
                 self.cards.push(card);
-            } else {
+            } else if !app.numbered_note(id) {
+                // The number owns the paper margin; the full note remains
+                // in the relation panel and the selected-note fallback.
                 pending.push((id, link_index, text, color, area));
             }
         }

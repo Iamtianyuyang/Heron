@@ -119,7 +119,7 @@ impl HeronApp {
         for &(region_index, link_index) in children.iter().take(16) {
             let child = file.links.get(link_index)?;
             if self.snapshot_ui.checkpoint_blocks(&child.id)
-                || anchors.parameters.mark(&child.id).is_some()
+                || anchors.parameters.numbered(&child.id)
                 || self.stale_parameter(&child.id)
             {
                 continue;

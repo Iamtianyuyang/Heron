@@ -69,6 +69,19 @@ impl Scene<'_> {
             return preferred;
         }
         let slide = slide && to.x >= self.layout.visible.right();
+        // Keep a deliberately resolved gap in the text. Otherwise project the
+        // closest source row onto the facing edge, clear of both corners.
+        // A blocked projection must never force a wire through printed ink.
+        if slide && preferred == Side::Right.center(frame) {
+            let inset = px(6.).min(frame.size.height * 0.5);
+            let projected = point(
+                frame.right(),
+                to.y.clamp(frame.top() + inset, frame.bottom() - inset),
+            );
+            if projected != preferred && curve::Cubic::new(projected, to).clear(self) {
+                return projected;
+            }
+        }
         // Respect the already resolved text gap before trying other edges.
         let right = if slide {
             self.nearest_sweep(frame, preferred, to)

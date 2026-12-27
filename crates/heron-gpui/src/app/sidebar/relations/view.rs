@@ -208,6 +208,34 @@ impl HeronApp {
         let version = Version::current(session);
         let selected = state.active == Some(item);
         let color = PALETTE[region.color.unwrap_or_default() as usize % PALETTE.len()];
+        let marker = passage
+            .links
+            .iter()
+            .find_map(|&i| self.number_and_color(&session.registry().file.links[i]));
+        let symbol = if let Some((number, ink)) = marker {
+            div()
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .h(px(16.))
+                .min_w(px(16.))
+                .px(px(3.))
+                .rounded_full()
+                .text_size(px(11.))
+                .line_height(px(16.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .bg(rgb(ink))
+                .text_color(rgb(0xffffff))
+                .child(number.to_string())
+        } else {
+            div()
+                .flex_none()
+                .w(px(3.))
+                .h(px(14.))
+                .rounded_full()
+                .bg(rgb(color))
+        };
         let cursor = Cursor::Paper(item);
         let focused = self.sidebar.relation_focus.is_focused(window) && state.cursor == cursor;
         let identity = format!("paper-{}-{}-{id}", version.generation, version.revision);
@@ -234,14 +262,7 @@ impl HeronApp {
                     app.open_sidebar_context_menu(event.position, focus, items, window, cx);
                 }),
             )
-            .child(
-                div()
-                    .flex_none()
-                    .w(px(3.))
-                    .h(px(14.))
-                    .rounded_full()
-                    .bg(rgb(color)),
-            )
+            .child(symbol)
             .child(
                 div()
                     .flex_1()
@@ -257,7 +278,9 @@ impl HeronApp {
                     .text_right()
                     .text_size(px(tokens::CAPTION))
                     .text_color(rgb(if selected { ACCENT } else { MUTED }))
-                    .child(if count == 0 {
+                    .child(if marker.is_some() && count == 1 {
+                        String::new()
+                    } else if count == 0 {
                         "—".into()
                     } else {
                         count.to_string()

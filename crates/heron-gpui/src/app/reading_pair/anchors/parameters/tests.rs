@@ -33,6 +33,22 @@ fn parameter_badge_avoids_handles_ink_and_gutter() {
 }
 
 #[test]
+fn code_markers_respect_long_line_numbers_and_occupied_ports() {
+    let view = Bounds::new(point(px(600.), px(60.)), size(px(480.), px(360.)));
+    let word = Bounds::new(
+        point(px(725.), px(90.)),
+        size(px(46.), px(EDITOR_LINE_HEIGHT * 3.)),
+    );
+    let port = Bounds::new(point(px(601.), word.top()), size(px(18.), px(16.)));
+    let marker =
+        layout::gutter(word, view, px(22.), px(16.), |hit| !hit.intersects(&port)).unwrap();
+    assert!(marker.top() >= word.top() + px(EDITOR_LINE_HEIGHT));
+    assert!(marker.right() < view.left() + px(22.));
+    assert!(layout::gutter(word, view, px(19.), px(16.), |_| true).is_none());
+    assert!(layout::gutter(word, view, px(22.), px(16.), |_| false).is_none());
+}
+
+#[test]
 fn parameter_creation_ids_sort_after_imports_without_reordering_imports() {
     let mut ids = ["lnk_gpui_10", "legacy-z", "lnk_gpui_f", "legacy-a"];
     ids.sort_by_cached_key(|id| creation_order(id));
@@ -171,7 +187,7 @@ fn parameter_reveals_both_scrolled_axes_and_returns_to_exact_code(cx: &mut TestA
         let frame = layout.area(area);
         assert!(frame.is_contained_within(&layout.visible));
         let mut badges = Badges::new(app, layout);
-        badges.paper(link, app.parameter_mark(&link.id).unwrap(), frame);
+        badges.paper(link, app.reading_label(&link.id).unwrap(), frame);
         badges.position(app, layout);
         badges.center(true)
     });
@@ -238,12 +254,11 @@ fn parameter_pulse_uses_one_clock_across_reveal_and_stops_at_340ms(cx: &mut Test
         (id, start)
     });
     view.run_until_parked();
-    let code = app.read_with(&*view, |app, _| {
-        let anchors = &app.reading_pair.as_ref().unwrap().anchors;
-        let layout = anchors.layout.get().unwrap();
-        let mut badges = Badges::new(app, layout);
-        badges.position(app, layout);
-        badges.center(false)
+    let (paper, code) = app.read_with(&*view, |app, _| {
+        (
+            app.drawn_marker(&id, true).unwrap(),
+            app.drawn_marker(&id, false).unwrap(),
+        )
     });
     assert!(frame(view, 170) > 0);
     app.read_with(&*view, |app, cx| {
@@ -254,15 +269,27 @@ fn parameter_pulse_uses_one_clock_across_reveal_and_stops_at_340ms(cx: &mut Test
     view.update(|window, _| {
         let scale = window.scale_factor();
         let quads = window.painted_quads();
-        let ring = quads
-            .iter()
-            .find(|quad| {
-                quad.bounds.contains(&code.scale(scale))
-                    && quad.border_widths.top == px(2.).scale(scale)
-                    && quad.bounds.size == size(px(18.), px(18.)).scale(scale)
-            })
-            .unwrap();
-        assert!((0.005..0.05).contains(&ring.border_color.a));
+        // The clicked source is steady. Only the corresponding destination
+        // lifts; its original hitbox must still work while it is in flight.
+        assert!(quads.iter().any(|q| q.bounds == code.scale(scale)));
+        assert!(
+            quads
+                .iter()
+                .any(|q| q.bounds.size == paper.size.scale(scale)
+                    && q.bounds.contains(&paper.center().scale(scale))
+                    && q.bounds.origin.y < (paper.top() - px(1.)).scale(scale)
+                    && q.bounds.origin.y >= (paper.top() - px(4.5)).scale(scale)),
+            "expected lift from {paper:?}, read {:?}",
+            quads
+                .iter()
+                .filter(|q| q.bounds.contains(&paper.center().scale(scale)))
+                .map(|q| q.bounds)
+                .collect::<Vec<_>>()
+        );
+    });
+    app.read_with(&*view, |app, _| {
+        assert_eq!(app.drawn_marker(&id, true), Some(paper));
+        assert_eq!(app.drawn_marker(&id, false), Some(code));
     });
     assert!(frame(view, 170) > 0);
     assert_idle(view);
@@ -372,7 +399,7 @@ fn parameter_click_round_trip_guards_drafts_paths_and_edits(cx: &mut TestAppCont
             assert_eq!(index.mark(&link.id).is_some(), expected);
         }
         let mut badges = Badges::new(app, page);
-        badges.paper(link, mark, page.area(area));
+        badges.paper(link, app.reading_label(&link.id).unwrap(), page.area(area));
         badges.position(app, page);
         (link.id.clone(), badges.center(false), badges.center(true))
     });

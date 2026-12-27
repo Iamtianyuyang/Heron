@@ -3,9 +3,45 @@ use gpui::{CursorStyle, Hitbox, HitboxBehavior};
 use super::layout::Rect;
 use super::*;
 
+mod placement;
+
+const INKS: [u32; 6] = [0x006b66, 0xa0460c, 0x7046a4, 0x15559b, 0x9a375c, 0x4c641a];
+
+pub(super) fn ink(tone: u8) -> u32 {
+    INKS[tone as usize % INKS.len()]
+}
+
+/// One quick lift, then a softer landing. No repeated oscillation.
+fn jump(t: f32) -> f32 {
+    let phase = if t < 0.36 { t / 0.36 } else { (1. - t) / 0.64 };
+    phase * phase * (3. - 2. * phase)
+}
+
+fn highlight(window: &mut Window, word: Rect, color: u32, active: bool, amount: f32) {
+    let block = word.size.height > px(28.);
+    let ink = gpui::Hsla::from(rgb(color));
+    let opacity = (if active { 0.17 } else { 0.095 }) + amount * 0.14;
+    let thickness = px(if active { 2. } else { 1.25 });
+    let mut edges = gpui::Edges::default();
+    if block {
+        edges.left = thickness.min(word.size.width);
+    } else {
+        edges.bottom = thickness.min(word.size.height);
+    }
+    window.paint_quad(
+        fill(
+            word,
+            ink.opacity(if block { opacity * 0.62 } else { opacity }),
+        )
+        .border_color(ink.opacity(if active { 1. } else { 0.82 }))
+        .border_widths(edges)
+        .corner_radii(px(2.5)),
+    );
+}
+
 struct Endpoint {
     id: String,
-    mark: ParameterMark,
+    mark: Label,
     paper: bool,
     word: Rect,
     chip: Option<Rect>,
@@ -14,13 +50,33 @@ struct Endpoint {
 
 #[derive(Default)]
 pub(in crate::app::reading_pair::anchors) struct LayoutCache {
-    view: Option<(gpui::ImageId, PageLayout, Rect)>,
+    view: Option<(gpui::ImageId, PageLayout, Rect, Pixels)>,
     obstacles: Vec<Rect>,
-    labels: Vec<(bool, usize, Option<Rect>)>,
+    labels: Vec<(bool, Label, Option<Rect>)>,
+}
+
+#[cfg(test)]
+impl HeronApp {
+    pub(in crate::app) fn drawn_marker(&self, id: &str, paper: bool) -> Option<Rect> {
+        let key = self.reading_label(id)?.key;
+        self.reading_pair
+            .as_ref()?
+            .anchors
+            .badge_layout
+            .borrow()
+            .labels
+            .iter()
+            .find(|(side, label, _)| *side == paper && label.key == key)?
+            .2
+    }
 }
 
 impl Endpoint {
-    fn new(link: &Link, mark: ParameterMark, word: Rect, paper: bool) -> Self {
+    fn width(&self) -> Pixels {
+        px(16. + 7. * self.mark.number.ilog10() as f32)
+    }
+
+    fn new(link: &Link, mark: Label, word: Rect, paper: bool) -> Self {
         Self {
             id: link.id.clone(),
             mark,
@@ -37,7 +93,7 @@ pub(in crate::app::reading_pair::anchors) struct Badges {
     endpoints: Vec<Endpoint>,
     occupied: Vec<Rect>,
     active: Option<usize>,
-    cue: Option<(usize, Instant)>,
+    cue: Option<(usize, Instant, bool)>,
     enabled: bool,
 }
 
@@ -58,7 +114,7 @@ impl Badges {
             return badges;
         };
         let index = &pair.anchors.parameters;
-        if index.by_line.is_empty() {
+        if index.groups.labels.is_empty() {
             return badges;
         }
         badges.enabled =
@@ -66,31 +122,44 @@ impl Badges {
         badges.active = app
             .selected_link
             .as_deref()
-            .and_then(|id| app.parameter_mark(id))
-            .map(|mark| mark.number);
+            .and_then(|id| app.reading_label(id))
+            .map(|mark| mark.key);
         badges.cue = pair
             .anchors
             .cue
             .as_ref()
-            .filter(|(id, _)| app.selected_link.as_ref() == Some(id))
-            .and_then(|(_, start)| badges.active.map(|number| (number, *start)));
+            .filter(|(id, _, _)| app.selected_link.as_ref() == Some(id))
+            .and_then(|(_, start, to_code)| badges.active.map(|key| (key, *start, !to_code)));
         app.reserve_margin_cards(layout.page, &mut badges.occupied);
         app.reserve_frame_controls(layout, &mut badges.occupied);
         let layouts = &app.editor_visible_layouts;
         let (Some((first, _)), Some((last, _))) = (layouts.first(), layouts.last()) else {
             return badges;
         };
-        let visible =
-            app.editor_wrap.row(*first).start.line..=app.editor_wrap.row(*last).start.line;
+        let first = app.editor_wrap.row(*first).start.line;
+        let last = app.editor_wrap.row(*last).start.line;
         let mut unique = HashMap::new();
-        for &link_index in index.by_line.range(visible).flat_map(|(_, links)| links) {
+        for link_index in index.groups.visible(first, last) {
             let Some(link) = session.registry().file.links.get(link_index) else {
                 continue;
             };
-            let Some(mark) = app.parameter_mark(&link.id) else {
+            if link.code.end as usize <= first || app.snapshot_ui.checkpoint_paper_stale(&link.id) {
+                continue;
+            }
+            let Some(mark) = app.reading_label(&link.id) else {
                 continue;
             };
-            if let Some(&prior) = unique.get(&mark.number) {
+            // A local ① only identifies a step within its own outer frame.
+            // Do not project numbers from adjacent pages into this viewport.
+            if let Some(root) = mark.root {
+                let area = session.registry().file.regions[root].theory.area.as_ref();
+                if area.is_none_or(|a| {
+                    Some(a.page as usize) != pair.anchors.cache_key.map(|(_, p)| p + 1)
+                }) {
+                    continue;
+                }
+            }
+            if let Some(&prior) = unique.get(&mark.key) {
                 if app.selected_link.as_ref() == Some(&link.id) {
                     let endpoint: &mut Endpoint = &mut badges.endpoints[prior];
                     endpoint.id.clone_from(&link.id);
@@ -98,7 +167,7 @@ impl Badges {
                 continue;
             }
             if let Some(code) = app.visible_code_bounds(&link.code) {
-                unique.insert(mark.number, badges.endpoints.len());
+                unique.insert(mark.key, badges.endpoints.len());
                 badges
                     .endpoints
                     .push(Endpoint::new(link, mark, code, false));
@@ -110,7 +179,7 @@ impl Badges {
     pub(in crate::app::reading_pair::anchors) fn paper(
         &mut self,
         link: &Link,
-        mark: ParameterMark,
+        mark: Label,
         word: Rect,
     ) {
         self.endpoints.push(Endpoint::new(link, mark, word, true));
@@ -203,7 +272,7 @@ impl Badges {
         let anchors = &app.reading_pair.as_ref().unwrap().anchors;
         Self::new(app, anchors.layout.get().unwrap())
             .cue
-            .map(|(_, start)| start)
+            .map(|(_, start, _)| start)
     }
 
     #[cfg(test)]
@@ -215,65 +284,6 @@ impl Badges {
             .chip
             .unwrap()
             .center()
-    }
-
-    pub(super) fn position(&mut self, app: &HeronApp, page: PageLayout) {
-        if self.endpoints.is_empty() {
-            return;
-        }
-        let Some(pdf) = app.document.as_ref().and_then(|doc| doc.pdf.as_ref()) else {
-            return;
-        };
-        let Some(image) = pdf.pages.get(&pdf.current_page) else {
-            return;
-        };
-        let code_view = app.reserve_code_rows(&mut self.occupied);
-        self.occupied
-            .extend(self.endpoints.iter().map(|target| target.word));
-        let Some(pair) = &app.reading_pair else {
-            return;
-        };
-        let mut cache = pair.anchors.badge_layout.borrow_mut();
-        let view = Some((image.id, page, code_view));
-        if cache.view == view
-            && cache.obstacles == self.occupied
-            && cache.labels.len() == self.endpoints.len()
-            && cache
-                .labels
-                .iter()
-                .zip(&self.endpoints)
-                .all(|(&(paper, number, _), target)| {
-                    (paper, number) == (target.paper, target.mark.number)
-                })
-        {
-            for (target, &(_, _, label)) in self.endpoints.iter_mut().zip(&cache.labels) {
-                target.chip = label;
-            }
-            return;
-        }
-        cache.view = view;
-        cache.obstacles.clone_from(&self.occupied);
-        cache.labels.clear();
-        for target in &mut self.endpoints {
-            let width = px(16. + 7. * target.mark.number.ilog10() as f32);
-            let view = if target.paper {
-                page.visible
-            } else {
-                code_view
-            };
-            let chip = layout::nearest(target.word, view, width, target.paper, |rect| {
-                !self
-                    .occupied
-                    .iter()
-                    .any(|obstacle| rect.intersects(obstacle))
-                    && (!target.paper || layout::blank(image, page.page, rect))
-            });
-            if let Some(rect) = chip {
-                self.occupied.push(rect.dilate(px(2.)));
-                target.chip = Some(rect);
-            }
-            cache.labels.push((target.paper, target.mark.number, chip));
-        }
     }
 
     pub(in crate::app::reading_pair::anchors) fn paint(
@@ -291,34 +301,49 @@ impl Badges {
                     .as_ref()
                     .is_some_and(|hitbox| hitbox.is_hovered(window))
             })
-            .map(|target| target.mark.number);
+            .map(|target| target.mark.key);
         let pulse = self
             .cue
             .filter(|_| !cx.reduce_motion())
-            .and_then(|(number, start)| {
+            .and_then(|(key, start, paper)| {
                 motion::progress(start, cx.background_executor().now(), motion::PARAMETER)
-                    .map(|t| (number, (190. / 255.) * (1. - motion::ease(t))))
+                    .map(|t| (key, paper, jump(t)))
             });
         let mut animating = false;
         for target in self.endpoints {
-            let number = target.mark.number;
-            let active = hover.or(self.active) == Some(number);
-            let color = PALETTE[target.mark.tone as usize % PALETTE.len()];
-            if !target.paper {
-                drawing::frame(window, target.word, color, active);
-            }
-            let Some(rect) = target.chip else { continue };
-            if let Some((_, alpha)) = pulse.filter(|(value, alpha)| *value == number && *alpha > 0.)
-            {
+            let active = hover.or(self.active) == Some(target.mark.key);
+            let amount = pulse
+                .filter(|(key, paper, _)| *key == target.mark.key && *paper == target.paper)
+                .map(|(_, _, amount)| {
+                    animating = true;
+                    amount
+                })
+                .unwrap_or_default();
+            let color = ink(target.mark.tone);
+            highlight(window, target.word, color, active, amount);
+            let Some(mut rect) = target.chip else {
+                continue;
+            };
+            // Only the drawing moves. The document, pointer target and
+            // cached layout remain fixed throughout the acknowledgement.
+            rect.origin.y -= px(3.5 * amount);
+            if active || amount > 0. {
                 window.paint_quad(
-                    fill(rect.dilate(px(1.)), rgba(0))
-                        .border_widths(px(2.))
-                        .border_color(gpui::Hsla::from(rgb(color)).opacity(alpha))
-                        .corner_radii(px(14.)),
+                    fill(
+                        rect.dilate(px(1.5 + amount)),
+                        gpui::Hsla::from(rgb(color)).opacity(0.16 + 0.15 * amount),
+                    )
+                    .corner_radii(px(12.)),
                 );
-                animating = true;
             }
-            Self::paint_label(rect, number.to_string().into(), color, active, window, cx);
+            window.paint_quad(fill(rect, rgb(color)).corner_radii(px(8.)));
+            Self::paint_text(
+                rect,
+                target.mark.number.to_string().into(),
+                0xffffff,
+                window,
+                cx,
+            );
             let Some(hitbox) = target.hitbox else {
                 continue;
             };
@@ -331,7 +356,7 @@ impl Badges {
                     && hitbox.is_hovered_at(event.position, window)
                 {
                     entity.update(cx, |app, cx| {
-                        app.follow_parameter(&target.id, target.paper, cx);
+                        app.follow_badge(&target.id, target.paper, cx);
                     });
                     cx.stop_propagation();
                 }
@@ -356,9 +381,21 @@ impl Badges {
                 .border_widths(px(if active { 1.5 } else { 1.25 }))
                 .corner_radii(px(8.)),
         );
+        Self::paint_text(rect, label, color, window, cx);
+    }
+
+    fn paint_text(
+        rect: Rect,
+        label: SharedString,
+        color: u32,
+        window: &mut Window,
+        cx: &mut gpui::App,
+    ) {
+        let mut font = window.text_style().font();
+        font.weight = gpui::FontWeight::SEMIBOLD;
         let run = TextRun {
             len: label.len(),
-            font: window.text_style().font(),
+            font,
             color: rgb(color).into(),
             background_color: None,
             underline: None,

@@ -280,7 +280,10 @@ impl HeronApp {
         layout: PageLayout,
         occupied: &mut Vec<Bounds<Pixels>>,
     ) {
-        if let Some((area, _, _)) = self.selected_frame(layout) {
+        if let Some((area, _, _)) = self
+            .selected_frame(layout)
+            .filter(|(_, id, _)| !self.has_reading_label(id))
+        {
             occupied.extend(
                 Handle::controls(self, layout.area(area), layout)
                     .into_iter()
@@ -429,7 +432,11 @@ impl HeronApp {
             .hovered_frames(layout, window.mouse_position())
             .into_iter()
             .next();
-        let selected = self.selected_frame(layout);
+        // A selected word can be smaller than its four corner grips.
+        // Keep those editing controls on hover, clear of the reading cue.
+        let selected = self
+            .selected_frame(layout)
+            .filter(|(_, id, _)| !self.has_reading_label(id));
         hovered.or(selected)
     }
 

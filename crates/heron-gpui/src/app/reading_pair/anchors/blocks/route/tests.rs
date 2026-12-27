@@ -18,6 +18,21 @@ fn bypass(top: f32) -> Route {
 }
 
 #[test]
+fn reserved_curve_leaves_space_for_numbers_outside_the_stroke() {
+    let route = Route::direct(location(150., 75.), location(450., 260.));
+    let label = Bounds::from_corners(location(165., 195.), location(181., 211.));
+    assert!(!route.crosses(label));
+    assert!(route.obstacles().all(|band| !band.intersects(&label)));
+    for index in 0..=100 {
+        let sample = route.at(index as f32 / 100.).unwrap();
+        assert!(route
+            .obstacles()
+            .any(|band| band.dilate(px(0.5)).contains(&sample)));
+        assert!(route.distance(sample, 5.) < 0.7);
+    }
+}
+
+#[test]
 fn routed_trace_and_pick_follow_the_blank_lane_not_the_formula() {
     let route = bypass(172.);
     let formula = Bounds::from_corners(location(481., 185.), location(787., 335.));

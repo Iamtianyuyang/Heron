@@ -1,8 +1,5 @@
 use super::*;
-use crate::app::canvas::{
-    cubic_distance, cubic_point, point_segment_distance, wire_curve_control_points, CanvasPoint,
-};
-use crate::app::canvas_ui::wire_path;
+use crate::app::canvas::{cubic_point, point_segment_distance, CanvasPoint};
 use gpui::{Path, PathBuilder};
 use segment::Segment;
 
@@ -239,7 +236,7 @@ impl Route {
                 if target.y >= from.y.min(to.y) - radius
                     && target.y <= from.y.max(to.y) + radius =>
             {
-                cubic_distance(target, *from, *to, false)
+                Segment::direct(*from, *to).distance(target)
             }
             Geometry::Parts(parts) => parts
                 .iter()
@@ -252,11 +249,29 @@ impl Route {
 
     pub(super) fn obstacles(&self) -> impl Iterator<Item = Bounds<Pixels>> + '_ {
         let (direct, parts): (_, &[Segment]) = match &self.0 {
-            Geometry::Direct(from, to) => (Some(Segment::direct(*from, *to).bounds()), &[]),
+            Geometry::Direct(from, to) => (Some(Segment::direct(*from, *to)), &[]),
             Geometry::Parts(parts) => (None, parts),
             Geometry::Hidden => (None, &[]),
         };
-        direct.into_iter().chain(parts.iter().map(Segment::bounds))
+        // A single bounding box would fence off every blank point between
+        // two distant heights, often including an entire column of labels.
+        direct
+            .into_iter()
+            .chain(parts.iter().copied())
+            .flat_map(|segment| {
+                let bounds = segment.bounds();
+                let span = bounds.size.width.min(bounds.size.height);
+                let steps = (span / px(6.)).ceil().clamp(1., 32.) as usize;
+                (0..steps).map(move |i| {
+                    if steps == 1 {
+                        bounds
+                    } else {
+                        segment
+                            .slice(i as f32 / steps as f32, (i + 1) as f32 / steps as f32)
+                            .bounds()
+                    }
+                })
+            })
     }
 
     pub(super) fn crosses(&self, bounds: Bounds<Pixels>) -> bool {
@@ -299,8 +314,12 @@ impl Route {
     }
 
     pub(super) fn build(&self, width: f32, dashed: bool) -> Option<Path> {
-        let parts = match &self.0 {
-            Geometry::Direct(from, to) => return wire_path(*from, *to, false, width, dashed),
+        let direct;
+        let parts: &[Segment] = match &self.0 {
+            Geometry::Direct(from, to) => {
+                direct = Segment::direct(*from, *to);
+                std::slice::from_ref(&direct)
+            }
             Geometry::Parts(parts) => parts,
             Geometry::Hidden => return None,
         };

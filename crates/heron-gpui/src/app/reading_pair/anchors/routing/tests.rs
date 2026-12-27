@@ -157,14 +157,23 @@ fn overflow_still_resolves_ports_without_displacing_the_first_slot() {
 }
 
 impl HeronApp {
-    pub(in crate::app::reading_pair::anchors) fn assert_drag_ports_match(&self, count: usize) {
+    pub(in crate::app::reading_pair::anchors) fn assert_drag_ports_match(
+        &self,
+        count: usize,
+        numbered: usize,
+    ) {
         let ports = self.frame_paper_ports().unwrap().borrow();
         let pair = self.reading_pair.as_ref().unwrap();
         let layout = pair.anchors.layout.get().unwrap();
         let pdf = self.document.as_ref().unwrap().pdf.as_ref().unwrap();
-        assert_eq!(ports.0.len(), count);
+        let outer: Vec<_> = self
+            .page_links()
+            .filter(|(_, link, _)| !pair.anchors.parameters.numbered(&link.id))
+            .collect();
+        assert_eq!(ports.0.len(), count - numbered);
+        assert_eq!(outer.len(), count - numbered);
         assert_eq!(self.page_links().count(), count);
-        for ((key, cached), (area, link, _)) in ports.0.iter().zip(self.page_links()) {
+        for ((key, cached), (area, link, _)) in ports.0.iter().zip(outer) {
             let frame = layout.area(area).intersect(&layout.visible);
             assert!(key.image == pdf.pages[&pdf.current_page].id);
             assert_eq!(key.page, layout.page);

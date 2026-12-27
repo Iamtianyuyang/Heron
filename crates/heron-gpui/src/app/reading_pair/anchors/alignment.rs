@@ -97,13 +97,15 @@ impl HeronApp {
             return px(0.);
         };
         let file = &session.registry().file;
-        if file.port_binding(&selected.id).is_some() || self.parameter_mark(&selected.id).is_some()
-        {
+        if file.port_binding(&selected.id).is_some() || self.reading_label(&selected.id).is_some() {
             return px(0.);
         }
         let mut lower = false;
         for (_, other, _) in self.page_links() {
-            if other.id == selected.id || other.code.path != selected.code.path {
+            if other.id == selected.id
+                || other.code.path != selected.code.path
+                || self.reading_label(&other.id).is_some()
+            {
                 continue;
             }
             // An off-screen function far below or above cannot lose its
@@ -117,7 +119,6 @@ impl HeronApp {
             if other.region_id != selected.region_id
                 || other.code.start <= selected.code.end
                 || file.port_binding(&other.id).is_some()
-                || self.parameter_mark(&other.id).is_some()
             {
                 // A different or earlier passage may need the existing space.
                 return px(0.);

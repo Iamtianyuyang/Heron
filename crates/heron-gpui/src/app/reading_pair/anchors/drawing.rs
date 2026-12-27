@@ -99,6 +99,7 @@ impl HeronApp {
                         let controls = controls.filter(|controls| controls.visible(app, window));
                         let mut frames: Vec<_> = app
                             .page_frames()
+                            .filter(|(_, region, _)| !app.has_reading_label(region))
                             .map(|(area, region, color)| {
                                 let size = u64::from(area.right.saturating_sub(area.left))
                                     * u64::from(area.bottom.saturating_sub(area.top));

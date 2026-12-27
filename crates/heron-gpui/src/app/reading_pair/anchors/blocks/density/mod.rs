@@ -58,7 +58,9 @@ impl Blocks {
 impl HeronApp {
     pub(in crate::app::reading_pair::anchors) fn crowded_page(&self, layout: PageLayout) -> bool {
         self.page_frames()
-            .filter(|(area, _, _)| layout.area(area).intersects(&layout.visible))
+            .filter(|(area, id, _)| {
+                !self.has_reading_label(id) && layout.area(area).intersects(&layout.visible)
+            })
             .nth(3)
             .is_some()
     }

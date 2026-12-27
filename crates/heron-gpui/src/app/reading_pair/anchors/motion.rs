@@ -196,7 +196,7 @@ impl HeronApp {
                 cx.observe_window_bounds(window, |app, _, cx| app.interrupt_pair_motion(cx)),
             ]);
         }
-        if pair.anchors.cue.as_ref().is_some_and(|(id, start)| {
+        if pair.anchors.cue.as_ref().is_some_and(|(id, start, _)| {
             self.selected_link.as_ref() != Some(id)
                 || progress(*start, cx.background_executor().now(), PARAMETER).is_none()
         }) {

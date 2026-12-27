@@ -127,6 +127,31 @@ impl HeronApp {
         self.connect_parameter(range, cx);
     }
 
+    pub(super) fn follow_badge(&mut self, id: &str, to_code: bool, cx: &mut Context<Self>) {
+        if self.paper_box_active() || self.editing_paper_note() || self.research_copy_open() {
+            return;
+        }
+        if to_code {
+            let remote = (|| {
+                let session = self.session.as_ref()?;
+                let pair = self.reading_pair.as_ref()?;
+                let index = &pair.anchors.parameters;
+                let i = *index.by_id.get(id)?;
+                let link = session.registry().file.links.get(i)?;
+                let (region, target) = index.remote(link.region_id.as_deref()?)?;
+                if i != target || link.id != id || self.paper_label(link).is_none() {
+                    return None;
+                }
+                heron_app::session::associations::Hit::at(session, region, i)
+            })();
+            if let Some(hit) = remote {
+                self.navigate_association(hit, None, cx);
+                return;
+            }
+        }
+        self.follow_parameter(id, to_code, cx);
+    }
+
     pub(in crate::app::reading_pair) fn follow_parameter(
         &mut self,
         id: &str,
@@ -144,7 +169,7 @@ impl HeronApp {
         cx: &mut Context<Self>,
     ) -> bool {
         self.prepare_paper_anchors();
-        let Some(mark) = self.parameter_mark(id) else {
+        let Some(label) = self.reading_label(id) else {
             if !self.stale_parameter(id) {
                 return false;
             }
@@ -168,32 +193,49 @@ impl HeronApp {
             }
             self.prepare_paper_anchors();
         }
+        let inline = self.parameter_mark(id);
+        let Some(link) = self
+            .reading_pair
+            .as_ref()
+            .and_then(|pair| pair.anchors.parameters.by_id.get(id))
+            .and_then(|&index| self.session.as_ref()?.registry().file.links.get(index))
+            .filter(|link| link.id == id)
+        else {
+            return true;
+        };
+        let (first, last) = (link.code.start, link.code.end);
+        let range = inline.map(|mark| mark.range).unwrap_or_else(|| {
+            TextRange::cursor(Position {
+                line: first.saturating_sub(1) as usize,
+                column: 0,
+            })
+        });
         self.end_editor_typing_group();
         let Some(editor) = &mut self.editor else {
             return true;
         };
-        if editor.set_selection(mark.range).is_err() {
+        if editor.set_selection(range).is_err() {
             return true;
         }
-        self.editor_anchor = Some(mark.range.start);
+        self.editor_anchor = inline.map(|_| range.start);
         if let Some(pair) = &mut self.reading_pair {
             let anchors = &mut pair.anchors;
             anchors.alignment.set(alignment::Alignment::Inactive);
             anchors.reveal.set(None);
             anchors.revealed.set(None);
             if receipt_epoch.is_none_or(|epoch| epoch == anchors.motion.epoch) {
-                anchors.cue =
-                    (!cx.reduce_motion()).then(|| (id.to_owned(), cx.background_executor().now()));
+                anchors.cue = (!cx.reduce_motion())
+                    .then(|| (id.to_owned(), cx.background_executor().now(), to_code));
             }
         }
         if to_code {
-            let row = self.editor_wrap.row_for(mark.range.start);
+            let row = self.editor_wrap.row_for(range.start);
             let top = px(EDITOR_TOP_PADDING + row as f32 * EDITOR_LINE_HEIGHT)
                 + self.editor_scroll.offset().y;
             if top < px(0.)
                 || top + px(EDITOR_LINE_HEIGHT) > self.editor_scroll.bounds().size.height
             {
-                self.ensure_editor_line_visible(mark.range.start.line);
+                self.ensure_editor_line_visible(range.start.line);
                 self.request_source_alignment();
             }
         } else {
@@ -202,12 +244,18 @@ impl HeronApp {
         }
         self.status = Status {
             tone: Tone::Success,
-            message: format!(
-                "参数 {} · 第 {} 行，第 {} 列",
-                mark.number,
-                mark.range.start.line + 1,
-                mark.range.start.column + 1
-            ),
+            message: if inline.is_some() {
+                format!(
+                    "参数 {} · 第 {} 行，第 {} 列",
+                    label.number,
+                    first,
+                    range.start.column + 1
+                )
+            } else if first == last {
+                format!("对应 {} · 第 {} 行", label.number, first)
+            } else {
+                format!("对应 {} · 第 {}–{} 行", label.number, first, last)
+            },
         };
         cx.notify();
         true

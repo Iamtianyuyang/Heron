@@ -22,7 +22,9 @@ fn shared_paper_keeps_the_noted_wire_selectable_but_not_rewirable(cx: &mut TestA
     let origin = view.debug_bounds("pdf-page").unwrap().origin;
     for (line, start, end) in [
         (194, at(120., 115.), at(390., 290.)),
-        (199, at(150., 205.), at(330., 265.)),
+        // Redirect remains available on the two outer wires. A contained
+        // child would have a numbered marker and no curve to drag.
+        (199, at(150., 328.), at(330., 388.)),
     ] {
         app.update_in(view, |app, _, cx| app.jump_to_source_line(line, cx));
         view.run_until_parked();
@@ -61,7 +63,7 @@ fn shared_paper_keeps_the_noted_wire_selectable_but_not_rewirable(cx: &mut TestA
         assert_eq!(paper_count(app, &noted), 0);
         let file = &app.session.as_ref().unwrap().registry().file;
         assert!(file.regions.iter().any(|region| {
-            Some(&region.id) == moved.region_id.as_ref() && region.parent_id == noted.region_id
+            Some(&region.id) == moved.region_id.as_ref() && region.parent_id.is_none()
         }));
         (noted, moved, revision(app), file.clone())
     });
@@ -106,7 +108,7 @@ fn shared_paper_keeps_the_noted_wire_selectable_but_not_rewirable(cx: &mut TestA
         assert!(app.status.tone == Tone::Warn);
         assert!(app.wire_drag().is_none());
     });
-    let child = view.debug_bounds("pdf-page").unwrap().origin + at(225., 235.);
+    let child = view.debug_bounds("pdf-page").unwrap().origin + at(225., 350.);
     view.simulate_mouse_move(child, Some(MouseButton::Left), Modifiers::none());
     view.run_until_parked();
     app.read_with(&*view, |app, _| assert!(app.wire_drag().is_none()));

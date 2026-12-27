@@ -27,7 +27,10 @@ pub(super) fn avoid_print(
     let mut blank = |bounds: Rect| ink.blank_band(image, layout.page, bounds);
     let grip = controls[0].1;
     let view = layout.visible.inset(px(3.));
-    if !blank(grip.dilate(px(1.))) {
+    // The margin above a tightly stacked equation may carry its
+    // neighbour's wire. Use the painted curve for drawing and hit testing.
+    let clear_of_wires = |rect: Rect| !pair.anchors.blocks.crosses_wire(rect.dilate(px(3.)));
+    if !blank(grip.dilate(px(1.))) || !clear_of_wires(grip) {
         let x = [
             frame.right() + px(9.),
             frame.left() - px(9.) - grip.size.width,
@@ -35,13 +38,29 @@ pub(super) fn avoid_print(
             frame.left() + px(12.),
         ];
         let top = grip.top().max(view.top());
-        if let Some(clear) = x
-            .into_iter()
-            .map(|x| Rect::new(point(x, top), grip.size))
-            .find(|candidate| {
-                candidate.is_contained_within(&view) && blank(candidate.dilate(px(1.)))
-            })
-        {
+        let bottom = frame.bottom() + px(3.);
+        let center = frame.center().y - grip.size.height * 0.5;
+        // When the preceding frame exits immediately above this one,
+        // prefer the lower margin to displacing its entire row of numbers.
+        if let Some(clear) = [
+            (x[0], top),
+            (x[0], bottom),
+            (x[1], top),
+            (x[2], top),
+            (x[3], top),
+            (x[0], center),
+            (x[1], center),
+            (x[1], bottom),
+            (x[2], bottom),
+            (x[3], bottom),
+        ]
+        .into_iter()
+        .map(|(x, y)| Rect::new(point(x, y), grip.size))
+        .find(|candidate| {
+            candidate.is_contained_within(&view)
+                && clear_of_wires(*candidate)
+                && blank(candidate.dilate(px(1.)))
+        }) {
             controls[0].1 = clear;
         }
     }

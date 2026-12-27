@@ -1,5 +1,30 @@
 use super::*;
 
+#[test]
+fn short_connections_use_mutual_height_and_only_bend_across_a_gap() {
+    let raster = image(&[]);
+    let mut ink = routing::InkRows::default();
+    let frame = rect(600., 120., 230., 140.);
+    let mut scene = Scene::new(layout(), Some(&raster), &mut ink, &[], Some(frame));
+    for (row, expected) in [(147., 147.), (233., 233.), (78., 126.), (410., 254.)] {
+        let target = at(982., row);
+        let exit = scene.automatic_port(frame, Side::Right.center(frame), target, true);
+        assert_eq!(exit, at(830., expected));
+        let route = scene.route(exit, target);
+        assert!(route.continuous_between(exit, target));
+        let mut previous = exit;
+        for q in samples(&route).map(Option::unwrap) {
+            assert!(
+                q.x >= previous.x
+                    && q.y >= target.y.min(exit.y) - px(0.01)
+                    && q.y <= target.y.max(exit.y) + px(0.01)
+            );
+            assert!(route.distance(q, 5.) < 1.);
+            previous = q;
+        }
+    }
+}
+
 fn automatic(frame: Rect, obstacles: &[Rect], ink: &[Rect], end: Pos) -> Side {
     let raster = image(ink);
     let mut mask = routing::InkRows::default();

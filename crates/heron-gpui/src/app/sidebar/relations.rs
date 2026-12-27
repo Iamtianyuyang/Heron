@@ -85,7 +85,34 @@ impl State {
             .sum();
         regions.retain(|(_, r)| r.theory.area.is_some());
         regions.sort_by_key(|(_, r)| r.theory.area.as_ref().map(|a| (a.page, a.top, a.left)));
-        let by_id: HashMap<_, _> = regions.iter().map(|(_, r)| (r.id.as_str(), *r)).collect();
+        // Walk the tree in reading order. Adjacent algorithms often start
+        // at the same height, so sorting all their steps together interleaves
+        // the two lists. Strict containment also excludes malformed cycles.
+        let by_id: HashMap<_, _> = regions.iter().map(|(i, r)| (r.id.as_str(), *i)).collect();
+        let mut children = HashMap::<usize, Vec<_>>::new();
+        let mut roots = Vec::new();
+        for (index, region) in regions {
+            let Some(area) = &region.theory.area else {
+                continue;
+            };
+            if let Some(&parent) = region
+                .parent_id
+                .as_deref()
+                .and_then(|id| by_id.get(id))
+                .filter(|&&p| {
+                    file.regions[p]
+                        .theory
+                        .area
+                        .as_ref()
+                        .is_some_and(|parent| parent.strictly_contains(area))
+                })
+            {
+                children.entry(parent).or_default().push((area, index));
+            } else {
+                roots.push((index, 0usize));
+            }
+        }
+        roots.reverse();
         if self
             .key
             .as_ref()
@@ -100,7 +127,12 @@ impl State {
         self.active = None;
         self.cursor = Cursor::default();
         let mut previous = None;
-        for (region, r) in regions {
+        while let Some((region, depth)) = roots.pop() {
+            let r = &file.regions[region];
+            if let Some(mut row) = children.remove(&region) {
+                crate::app::reading_pair::sort_band(&mut row);
+                roots.extend(row.into_iter().rev().map(|(_, i)| (i, (depth + 1).min(3))));
+            }
             let Some(area) = r.theory.area.as_ref() else {
                 continue;
             };
@@ -108,14 +140,6 @@ impl State {
                 self.rows.push(Row::Page(area.page));
                 previous = Some(area.page);
             }
-            // Limit untrusted ancestry to the same three indents as the chapter index.
-            let depth = std::iter::successors(Some(r), |r| {
-                let parent = by_id.get(r.parent_id.as_deref()?)?;
-                (parent.theory.area.as_ref()?.page == area.page).then_some(*parent)
-            })
-            .skip(1)
-            .take(3)
-            .count();
             let mut links = grouped.remove(r.id.as_str()).unwrap_or_default();
             links.sort_by_key(|i| {
                 let code = &file.links[*i].code;

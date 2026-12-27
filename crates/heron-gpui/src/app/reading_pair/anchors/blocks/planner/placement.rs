@@ -131,11 +131,9 @@ pub(in crate::app::reading_pair::anchors::blocks) fn place(
                 destination,
             );
             scene.obstacles.extend_from_slice(&cache.cards);
-            // Slide only an automatic paper-to-code port. Parent/child
-            // separation, saved sides and paper references have other rules.
-            let slide = destination.is_none()
-                && targets[index].is_some()
-                && !anchors.children.contains_key(&port.endpoint.id);
+            // Numbered children have no ports. Saved sides and paper-to-paper
+            // references retain their own exit rules.
+            let slide = destination.is_none() && targets[index].is_some();
             let center = scene.automatic_port(bounds, port.center, target, slide);
             if cache.sides.len() < paths::MAX_PATHS || cache.sides.contains_key(&key) {
                 cache.sides.insert(

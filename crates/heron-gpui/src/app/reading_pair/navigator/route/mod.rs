@@ -203,11 +203,13 @@ impl HeronApp {
             self.fetch_pair_caption(region, key.clone(), cx);
             format!("第 {} 页 · 原文框", key.page.unwrap_or_default() + 1)
         });
-        let mark = self.parameter_mark(&link.id);
-        let tone = mark.map_or(region.color.unwrap_or_default(), |mark| mark.tone);
+        let color = self.number_and_color(link).map_or_else(
+            || PALETTE[region.color.unwrap_or_default() as usize % PALETTE.len()],
+            |(_, ink)| ink,
+        );
         Some(Route::Located {
             title: title.into(),
-            color: PALETTE[tone as usize % PALETTE.len()],
+            color,
             symbol: self
                 .route_symbol(link, lines)
                 .map(str::to_owned)

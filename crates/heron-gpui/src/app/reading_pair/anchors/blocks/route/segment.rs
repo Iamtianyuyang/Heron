@@ -31,8 +31,15 @@ impl Segment {
     }
 
     pub(super) fn direct(from: CanvasPoint, to: CanvasPoint) -> Self {
-        let (first, second) = wire_curve_control_points(from, to, false);
-        Self::new(from, Some([first, second]), to)
+        // A single monotone cubic leaves both facing edges horizontally.
+        // Horizontal pairs stay exactly straight, including at short spans.
+        let handle = (to.x - from.x) * 0.48;
+        Self::cubic(
+            from,
+            CanvasPoint::new(from.x + handle, from.y),
+            CanvasPoint::new(to.x - handle, to.y),
+            to,
+        )
     }
 
     pub(super) fn bend(from: CanvasPoint, corner: CanvasPoint, to: CanvasPoint) -> Self {

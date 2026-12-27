@@ -1,6 +1,16 @@
 # Research desk
 
-This guide describes the legacy desktop and the product interview decisions. See [the acceptance order](../../QUALITY.md) and [native coverage](migration/parity.md) before using it to plan GPUI work.
+## Read an equation and its implementation in GPUI
+
+Open **对照** and select an outer passage. A short horizontal line or a smooth curve leads to its implementation. Adjacent algorithms can each start at ①. Read a number together with the enclosing passage and color. The sidebar groups steps under their own passage.
+
+Click a colored number on the page to reveal the exact token or the beginning of a multi-line step. Click the code number to return to the paper. Only the destination lifts once. With reduced motion, look for the highlighted range. A function can list its parameters in a different order from the formula. Follow the matching number even when ② appears before ① in the signature. If a passage has several implementations, use **对应代码** to choose the file.
+
+See [the Windows checks](windows-checklist.md#paired-reading-in-gpui) for a reproducible DDPM example.
+
+## Historical workflow
+
+The following sections describe the legacy desktop and product interview decisions. See [the acceptance order](../../QUALITY.md) and [native coverage](migration/parity.md) before using them to plan GPUI work.
 
 Use the library from the start screen to import, annotate or compare local papers before opening a project. Choose **开始复现** to select the target. In a project the same entry adds to the current project. **研究** opens history, associations, goals, writing and draft review. Escape closes the sheet and leaves both main panes mounted.
 

@@ -202,7 +202,7 @@ mod tests {
                         .len(),
                     expected
                 );
-                app.assert_drag_ports_match(4);
+                app.assert_drag_ports_match(4, 0);
             });
             if cancel {
                 view.simulate_keystrokes("escape");

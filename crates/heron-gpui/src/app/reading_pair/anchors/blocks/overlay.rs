@@ -164,7 +164,10 @@ impl Overlay {
     ) -> Option<(Bounds<Pixels>, Pixels)> {
         let area = app.mcp_preview_area()?;
         let (start, _) = app.mcp_preview_source()?;
-        if app.mcp_preview_accepted()
+        if app
+            .page_frames()
+            .any(|(parent, _, _)| parent.strictly_contains(area))
+            || app.mcp_preview_accepted()
             || app.hidden_pair_pane().is_some()
             || app.wire_drag().is_some()
         {
@@ -426,8 +429,10 @@ impl Overlay {
             {
                 continue;
             }
-            if let Some(mark) = app.parameter_mark(&link.id) {
-                badges.paper(link, mark, paper);
+            if anchors.parameters.numbered(&link.id) {
+                if let Some(label) = app.reading_label(&link.id) {
+                    badges.paper(link, label, paper);
+                }
                 continue;
             }
             let checkpoint =
@@ -550,6 +555,13 @@ impl Overlay {
                 .area(anchors.displayed_area(region)?)
                 .intersect(&layout.visible);
             if bounds.is_empty() {
+                continue;
+            }
+            if let Some((_, index)) = anchors.parameters.remote(&region.id) {
+                let link = file.links.get(index)?;
+                if let Some(label) = app.paper_label(link) {
+                    badges.paper(link, label, bounds);
+                }
                 continue;
             }
             let color = PALETTE[region.color.unwrap_or_default() as usize % PALETTE.len()];
@@ -680,9 +692,10 @@ impl Overlay {
         } else {
             Vec::new()
         };
-        if shared
-            .iter()
-            .any(|&(index, _)| overlay.ports[index].endpoint.paper)
+        if !anchors.parameters.is_empty()
+            || shared
+                .iter()
+                .any(|&(index, _)| overlay.ports[index].endpoint.paper)
         {
             badges.reserve_ports(app, layout, overlay.ports.iter().map(counts::obstacle));
         }

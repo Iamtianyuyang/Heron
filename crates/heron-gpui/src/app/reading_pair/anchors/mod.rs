@@ -16,6 +16,7 @@ mod gestures;
 mod motion;
 mod parameters;
 pub(super) use parameters::layout::blank as blank_paper;
+pub(in crate::app) use parameters::sort_band;
 mod records;
 mod routing;
 #[cfg(test)]
@@ -37,10 +38,11 @@ pub(super) struct PageAnchors {
     children: HashMap<String, Vec<(usize, usize)>>,
     parameters: parameters::Index,
     badge_layout: RefCell<parameters::LayoutCache>,
+    gutter_space: Pixels,
     pub(super) scroll: ScrollHandle,
     reveal: Cell<Option<parameters::Reveal>>,
     revealed: Cell<Option<parameters::RevealedFrame>>,
-    cue: Option<(String, Instant)>,
+    cue: Option<(String, Instant, bool)>,
     motion: motion::Motion,
 }
 
@@ -254,7 +256,11 @@ impl HeronApp {
                 let region = *regions.get(link.region_id.as_deref()?)?;
                 let current = !link.muted && link.code.path == pair.path;
                 if current
-                    || file.regions[region].summary.trim().is_empty()
+                    || (file.regions[region].summary.trim().is_empty()
+                        && anchors
+                            .parameters
+                            .remote(&file.regions[region].id)
+                            .is_none())
                     || self.snapshot_ui.checkpoint_paper_stale(&link.id)
                 {
                     regions_may_repeat |= !standalone.remove(&region);
@@ -337,12 +343,10 @@ impl HeronApp {
                         if self.snapshot_ui.checkpoint_paper_stale(&link.id) {
                             return None;
                         }
-                        let tone = pair
-                            .anchors
-                            .parameters
-                            .mark(&link.id)
-                            .map_or(region.color.unwrap_or_default(), |mark| mark.tone);
-                        let color = PALETTE[tone as usize % PALETTE.len()];
+                        let color = self.number_and_color(link).map_or_else(
+                            || PALETTE[region.color.unwrap_or_default() as usize % PALETTE.len()],
+                            |(_, ink)| ink,
+                        );
                         let area = pair.anchors.displayed_area(region)?;
                         Some((link_index, area, link, color))
                     })

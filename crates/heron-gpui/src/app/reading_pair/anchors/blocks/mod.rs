@@ -100,6 +100,13 @@ pub(super) struct Blocks {
 }
 
 impl Blocks {
+    pub(super) fn crosses_wire(&self, bounds: Bounds<Pixels>) -> bool {
+        self.painted_routes
+            .borrow()
+            .values()
+            .any(|route| route.crosses(bounds))
+    }
+
     pub(super) fn refresh_editor(&mut self, editor: &EditorDocument) {
         let key = (editor.revision(), editor.dirty());
         if self.editor != Some(key) || self.file_hash != editor.file_hash() {

@@ -313,7 +313,7 @@ fn flash_navigation_resolves_each_implementation_and_keeps_the_selected_port_lev
         pump_visual_until(view, &app, |app| page_loaded(app, *page));
         app.read_with(&*view, |app, _| {
             check_pair(app, id, paper, &code.path, code.start as usize);
-            check_wire(app, id, 1920., 1360.);
+            check_visual_pair(app, id, 1920., 1360.);
         });
         // Reflow the same selection across drawer, docked and full-screen
         // layouts. Re-selecting between sizes would mask stale scroll offsets.
@@ -326,10 +326,40 @@ fn flash_navigation_resolves_each_implementation_and_keeps_the_selected_port_lev
         ] {
             view.simulate_resize(size(px(width), px(height)));
             view.run_until_parked();
-            app.read_with(&*view, |app, _| check_wire(app, id, width, height));
+            app.read_with(&*view, |app, _| check_visual_pair(app, id, width, height));
         }
     }
     assert_eq!(fs::read(fixture.project.join(LINKS_PATH)).unwrap(), before);
+}
+
+#[track_caller]
+fn check_visual_pair(app: &HeronApp, id: &str, width: f32, height: f32) {
+    assert_eq!(app.selected_link.as_deref(), Some(id));
+    // The checkpoint passage is nested inside recomputation. It has
+    // two implementations in distinct files, each with a local ①.
+    if matches!(id, "lnk_13_flashattntritonpy_480" | "lnk_14_softmaxh_169") {
+        assert_eq!(app.selected_region.as_deref(), Some("reg_checkpoint_stats"));
+        let (_, link, _) = app.page_links().find(|(_, l, _)| l.id == id).unwrap();
+        assert_eq!(app.number_and_color(link).unwrap().0, 1);
+        assert!(
+            app.drawn_wire(id).is_empty(),
+            "unexpected inner wire for {id}"
+        );
+        for (paper, view) in [
+            (true, app.paired_pdf_scroll().unwrap().bounds()),
+            (false, app.editor_scroll.bounds()),
+        ] {
+            let chip = app
+                .drawn_marker(id, paper)
+                .unwrap_or_else(|| panic!("missing {id} at {width}×{height}, paper={paper}"));
+            assert!(
+                chip.is_contained_within(&view),
+                "{id} {chip:?} outside {view:?}"
+            );
+        }
+        return;
+    }
+    check_wire(app, id, width, height);
 }
 
 #[track_caller]

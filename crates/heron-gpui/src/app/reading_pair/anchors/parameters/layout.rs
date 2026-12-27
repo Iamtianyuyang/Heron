@@ -2,6 +2,54 @@ use super::*;
 
 pub(super) type Rect = Bounds<Pixels>;
 
+/// Keep the numbers for a block on a single scan line in the gutter.
+/// A port, a folded row or long line numbers can occupy this strip. In
+/// that case use another row of the excerpt or the original inline search.
+pub(super) fn gutter(
+    word: Rect,
+    viewport: Rect,
+    space: Pixels,
+    width: Pixels,
+    clear: impl Fn(Rect) -> bool,
+) -> Option<Rect> {
+    if width + px(5.) > space || word.size.height < px(16.) {
+        return None;
+    }
+    let x = viewport.left() + ((space - width) * 0.5).min(px(4.));
+    let top = word.top() + (word.size.height.min(px(EDITOR_LINE_HEIGHT)) - px(16.)) * 0.5;
+    for i in 0..=(word.size.height / px(EDITOR_LINE_HEIGHT)) as usize {
+        let y = top + px(i as f32 * EDITOR_LINE_HEIGHT);
+        let rect = Bounds::new(point(x, y), size(width, px(16.)));
+        if rect.bottom() > word.bottom() {
+            break;
+        }
+        let hit = rect.dilate(px(1.));
+        if hit.is_contained_within(&viewport) && clear(hit) {
+            return Some(rect);
+        }
+    }
+    None
+}
+
+/// A first-line port can take the only slot in the gutter. When the
+/// previous line is clear, keep the number directly over its argument.
+pub(super) fn above_token(
+    word: Rect,
+    view: Rect,
+    width: Pixels,
+    clear: impl Fn(Rect) -> bool,
+) -> Option<Rect> {
+    if word.size.height < px(16.) || word.size.height > px(EDITOR_LINE_HEIGHT) {
+        return None;
+    }
+    let chip = Bounds::new(
+        point(word.center().x - width * 0.5, word.top() - px(19.)),
+        size(width, px(16.)),
+    );
+    let hit = chip.dilate(px(1.));
+    (hit.is_contained_within(&view) && clear(hit)).then_some(chip)
+}
+
 pub(super) fn nearest(
     word: Rect,
     view: Rect,

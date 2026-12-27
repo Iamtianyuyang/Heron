@@ -77,6 +77,78 @@ fn nested_frames<'a>(
 }
 
 #[gpui::test]
+fn neighboring_nested_blocks_restart_their_numbers_but_never_share_a_cue(cx: &mut TestAppContext) {
+    let fixture = setup_pdf_project(false);
+    let (app, view, _) = paired(cx, &fixture);
+    let origin = view.debug_bounds("pdf-page").unwrap().origin;
+    for (index, (y, child)) in [(98., false), (126., true), (288., false), (322., true)]
+        .into_iter()
+        .enumerate()
+    {
+        app.update_in(view, |app, _, cx| {
+            app.jump_to_source_line((index + 1) as u32, cx)
+        });
+        view.run_until_parked();
+        let start = origin + at(if child { 152. } else { 120. }, y);
+        let end = start + if child { at(88., 30.) } else { at(266., 125.) };
+        drag_with(
+            view,
+            start,
+            end,
+            Modifiers {
+                shift: child,
+                ..Modifiers::none()
+            },
+        );
+        release(view, end);
+        click(view, "desk-connect");
+        pump_visual_until(view, &app, |a| {
+            !a.paper_box_active() && a.page_links().count() == index + 1
+        });
+    }
+    let children = app.read_with(&*view, |app, _| {
+        let mut children = Vec::new();
+        for (_, link, _) in app.page_links() {
+            if let Some(label) = app.reading_label(&link.id) {
+                assert!(
+                    app.parameter_mark(&link.id).is_none(),
+                    "a block keeps its edit semantics"
+                );
+                assert_eq!(label.number, 1);
+                assert!(app.drawn_wire(&link.id).is_empty());
+                children.push((link.id.clone(), label));
+            } else {
+                assert!(!app.drawn_wire(&link.id).is_empty());
+            }
+        }
+        assert_eq!(children.len(), 2);
+        assert_ne!(children[0].1.key, children[1].1.key);
+        assert_ne!(children[0].1.tone, children[1].1.tone);
+        children
+    });
+    for (id, _) in children {
+        for paper in [true, false] {
+            let center = app.read_with(&*view, |a, _| a.drawn_marker(&id, paper).unwrap().center());
+            view.simulate_click(center, Modifiers::none());
+            view.run_until_parked();
+            app.read_with(&*view, |a, _| {
+                assert_eq!(a.selected_link.as_ref(), Some(&id));
+                let cue = a
+                    .reading_pair
+                    .as_ref()
+                    .unwrap()
+                    .anchors
+                    .cue
+                    .as_ref()
+                    .unwrap();
+                assert_eq!((&cue.0, cue.2), (&id, paper));
+                assert!(a.drawn_wire(&id).is_empty());
+            });
+        }
+    }
+}
+
+#[gpui::test]
 fn starting_a_box_clears_only_the_previous_paper_cancellation(cx: &mut TestAppContext) {
     let fixture = setup_pdf_project(false);
     let (app, view, start) = paired(cx, &fixture);

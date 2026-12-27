@@ -40,7 +40,7 @@ fn frame_drag_probe_distinguishes_replay_rows_and_rebuild(cx: &mut TestAppContex
     view.run_until_parked();
     assert!(probe.port_cached.get() > port_requests);
     assert_eq!(probe.port_builds.get(), port_builds);
-    app.read_with(&*view, |app, _| app.assert_drag_ports_match(3));
+    app.read_with(&*view, |app, _| app.assert_drag_ports_match(3, 2));
     assert!(probe.row_hits.get() > hits && probe.fresh_paints.get() > fresh);
     assert_eq!(probe.row_builds.get(), 1);
     app.update_in(view, |app, _, cx| {

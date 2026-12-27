@@ -7708,7 +7708,24 @@ impl EditorTextElement {
             .iter()
             .map(|line| (line.index, line.layout.clone()))
             .collect();
+        // Measure the actual numeral runs, including DPI and font changes.
+        // A badge must never cover a digit or change how the source wraps.
+        let gutter_space = if app.reading_pair.is_some() {
+            let width = lines
+                .iter()
+                .map(|row| {
+                    let digits = row.number.text.trim_start();
+                    row.number.width()
+                        - row.number.x_for_index(row.number.text.len() - digits.len())
+                })
+                .max()
+                .unwrap_or_default();
+            (px(tokens::CODE_GUTTER - 10.) - width).max(px(0.))
+        } else {
+            px(0.)
+        };
         entity.update(cx, |app, cx| {
+            app.record_badge_gutter(gutter_space);
             app.editor_visible_layouts = layouts;
             app.editor_scroll_offset = scroll_top;
             app.record_sticky_source(bounds, window);
