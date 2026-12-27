@@ -34,7 +34,7 @@ def box(page, origin, rect):
             round((x + w) * 1e6 / width), round((y + h) * 1e6 / height))
 
 
-def make_links(lines):
+def make_links(lines, outer_only=False):
     regions, links = [], []
 
     def add(page, rect, title, note, first, last, color, parent=None, token=None):
@@ -82,6 +82,10 @@ def make_links(lines):
     sampling = add(4, (500614, 101422, 829448, 221801), "Algorithm 2 Sampling",
                    "p_sample_loop 从高斯噪声开始，在第 201 行调用 p_sample 逐步还原样本。",
                    190, 208, 2)
+    result = dict(schema=4, regions=regions, code_blocks=[], links=links, evidence=[])
+    if outer_only:
+        # Start the MCP review with existing parents and no saved children.
+        return result
     # Every mark is tied to an exact, hash-checked occurrence, including
     # the zero-based loop index, and not just a similarly named variable.
     for parent, page, origin, pairs in [
@@ -121,11 +125,13 @@ def make_links(lines):
         ((1212, 223, 42, 57), "后验方差", 134, "posterior_variance"),
     ]:
         add(3, box(3, (390, 555), rect), title, f"对应第 {line} 行的 {token}。", line, line, 0, moments, token)
-    return dict(schema=4, regions=regions, code_blocks=[], links=links, evidence=[])
+    return result
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--outer-only", action="store_true",
+                        help="Only equation (4), training and sampling for the five-step MCP test")
     parser.add_argument("pdf", type=Path)
     parser.add_argument("repo", type=Path)
     parser.add_argument("target", type=Path)
@@ -134,7 +140,7 @@ def main():
     data = source.read_bytes().replace(b"\r\n", b"\n")
     if digest(args.pdf.read_bytes()) != DIGEST or digest(data) != CODE_DIGEST:
         raise ValueError("This fixture requires the exact paper and source revisions.")
-    links = make_links(data.decode().splitlines())
+    links = make_links(data.decode().splitlines(), args.outer_only)
     root = args.target
     root.mkdir(parents=True, exist_ok=False)
     for directory in ("papers", "code/diffusion_tf", "theory"):
@@ -142,7 +148,7 @@ def main():
     shutil.copyfile(args.pdf, root / PAPER)
     shutil.copyfile(source, root / SOURCE)
     sibling = source.with_name("diffusion_utils_2.py")
-    if sibling.is_file():
+    if not args.outer_only and sibling.is_file():
         shutil.copyfile(sibling, (root / SOURCE).with_name(sibling.name))
     # Match the original pinned fixture byte-for-byte for mcp-selection.ps1.
     (root / "project.yaml").write_bytes(b'schema_version: "0.1"\nname: DDPM\r\n')

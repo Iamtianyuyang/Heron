@@ -7,7 +7,8 @@ param(
     [string]$Python = 'python3.12',
     [string]$Codex = 'codex.exe',
     [string]$EvidenceRoot = '',
-    [switch]$Fullscreen
+    [switch]$Fullscreen,
+    [switch]$FiveSteps
 )
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'win-input.ps1')
@@ -28,11 +29,19 @@ $fixtures = @{
     'papers/ddpm.pdf' = 'AEE5E07A802E8DFD2A386374C94FD61D1D056CB7E1E0FEC4F28E8120FF5D8505'
     'code/diffusion_tf/diffusion_utils.py' = 'CD3B4C790D0803C2AE2BD6722E12500BD82E6CF699E5AF2DD5D6FC7F5BC6ECEE'
 }
-New-Item -ItemType Directory -Path $data, "$run/temp", "$project/theory", "$project/papers", "$project/code/diffusion_tf" | Out-Null
+New-Item -ItemType Directory -Path $data, "$run/temp" | Out-Null
+if ($FiveSteps) {
+    # Make three independently verified outer blocks without importing
+    # annotations or a database from the supplied project.
+    & $pythonExe -I -B "$PSScriptRoot/ddpm-focus.py" --outer-only "$Sample/papers/ddpm.pdf" "$Sample/code" $project
+    if ($LASTEXITCODE) { throw 'Could not build the DDPM outer frames' }
+} else {
+    New-Item -ItemType Directory -Path "$project/theory", "$project/papers", "$project/code/diffusion_tf" | Out-Null
+}
 foreach ($relative in $fixtures.Keys) {
     $src = Join-Path $Sample $relative
     if ((Get-FileHash -LiteralPath $src).Hash -ne $fixtures[$relative]) { throw "Unexpected DDPM fixture - $relative" }
-    Copy-Item -LiteralPath $src -Destination (Join-Path $project $relative)
+    if (!$FiveSteps) { Copy-Item -LiteralPath $src -Destination (Join-Path $project $relative) }
 }
 Write-Host "Evidence directory $run"
 
@@ -191,8 +200,38 @@ function Invoke-SelectionStep($Step) {
         }
         'dispatch' {
             Save-HeronFrame '02-selection'
-            Invoke-HeronPointer 1683 477
+            if ($FiveSteps) { Invoke-HeronPointer 1678 504 }
+            else { Invoke-HeronPointer 1683 477 }
             Start-Sleep -Milliseconds 850
+        }
+        'five' {
+            Start-Sleep -Milliseconds 1250
+            Save-HeronFrame '03-returned'
+        }
+        'step-preview' {
+            # Open the list from the bottom. Unexpanded rows above the
+            # selection keep their positions as each item is accepted.
+            $n = [int]$Step.number
+            Invoke-HeronPointer 1640 (389 + 68 * ($n - 1))
+            Start-Sleep -Milliseconds 800
+            Save-HeronFrame "04-preview-$n"
+        }
+        'step-accept' {
+            $n = [int]$Step.number
+            Invoke-PrimaryAction 1589 410 960
+            Start-Sleep -Milliseconds 950
+            Save-HeronFrame "05-accepted-$n"
+        }
+        'finish-steps' {
+            Invoke-HeronPointer 1864 210
+            Start-Sleep -Milliseconds 700
+            Save-HeronFrame '06-finished'
+            Invoke-HeronPointer 1650 22
+            Start-Sleep -Milliseconds 650
+            Invoke-HeronPointer 93 322
+            Send-HeronMessage 0x200 0 950 130
+            Start-Sleep -Milliseconds 450
+            Save-HeronFrame '07-overview'
         }
         'preview' {
             Start-Sleep -Milliseconds 850
@@ -231,7 +270,14 @@ function Invoke-SelectionStep($Step) {
         'restart' {
             Stop-SelectionWindow
             Start-SelectionWindow
+            if ($FiveSteps) { Start-Sleep -Milliseconds 1100 }
             Save-HeronFrame '09-reopened'
+            if ($FiveSteps) {
+                Invoke-HeronPointer 90 420
+                Send-HeronMessage 0x200 0 950 130
+                Start-Sleep -Milliseconds 740
+                Save-HeronFrame '10-third'
+            }
         }
         default { throw 'Unknown desktop action' }
     }
@@ -240,19 +286,28 @@ function Invoke-SelectionStep($Step) {
 $previousDpi = [HeronTest.Window]::SetThreadDpiAwarenessContext([IntPtr](-4))
 try {
     Start-SelectionWindow
-    Wait-SelectionLayout 'code-folder' 42 177 65 192 5
-    Invoke-HeronPointer 22 184
-    Wait-SelectionLayout 'diffusion-folder' 96 209 119 223 5
-    Invoke-HeronPointer 23 216
-    Wait-SelectionLayout 'diffusion-file' 123 241 161 254 7
-    Invoke-HeronPointer 85 248
-    Wait-SelectionLayout 'paired-source-title' 1100 60 1257 75 24
-    1..3 | ForEach-Object { Invoke-HeronPointer 547 67 }
-    Wait-SelectionLayout 'page-four-algorithm' 398 211 584 219 150
-    Invoke-HeronPointer 647 212 916 340
-    Start-Sleep -Milliseconds 450
-    Save-HeronFrame '01-draft'
-    Invoke-HeronPointer 900 366
+    if ($FiveSteps) {
+        Wait-SelectionLayout 'sampling' 45 310 184 332 10
+        Invoke-HeronPointer 93 322
+        Start-Sleep -Milliseconds 750
+        Save-HeronFrame '01-sampling'
+        Invoke-HeronPointer 1650 22
+        Start-Sleep -Milliseconds 750
+    } else {
+        Wait-SelectionLayout 'code-folder' 42 177 65 192 5
+        Invoke-HeronPointer 22 184
+        Wait-SelectionLayout 'diffusion-folder' 96 209 119 223 5
+        Invoke-HeronPointer 23 216
+        Wait-SelectionLayout 'diffusion-file' 123 241 161 254 7
+        Invoke-HeronPointer 85 248
+        Wait-SelectionLayout 'paired-source-title' 1100 60 1257 75 24
+        1..3 | ForEach-Object { Invoke-HeronPointer 547 67 }
+        Wait-SelectionLayout 'page-four-algorithm' 398 211 584 219 150
+        Invoke-HeronPointer 647 212 916 340
+        Start-Sleep -Milliseconds 450
+        Save-HeronFrame '01-draft'
+        Invoke-HeronPointer 900 366
+    }
     $start = [Diagnostics.ProcessStartInfo]::new($pythonExe)
     $start.UseShellExecute = $false
     $start.CreateNoWindow = $true
@@ -262,6 +317,7 @@ try {
     $start.StandardOutputEncoding = [Text.UTF8Encoding]::new($false)
     foreach ($v in @('-I','-u',"$PSScriptRoot/mcp-selection-client.py",$run,$server)) { $start.ArgumentList.Add($v) }
     if ($Client -eq 'codex') { $start.ArgumentList.Add($codexExe) }
+    if ($FiveSteps) { $start.ArgumentList.Add('--five-steps') }
     $driver = [Diagnostics.Process]::Start($start)
     while ($true) {
         $read = $driver.StandardOutput.ReadLineAsync()

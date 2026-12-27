@@ -12,6 +12,9 @@ import sys
 import threading
 import time
 
+FIVE_STEPS = sys.argv[-1] == "--five-steps"
+if FIVE_STEPS:
+    sys.argv.pop()
 RUN, SERVER = map(Path, sys.argv[1:3])
 CODEX = Path(sys.argv[3]) if len(sys.argv) > 3 else None
 PROFILE = RUN / "profile"
@@ -66,8 +69,91 @@ def test_env() -> dict[str, str]:
     return env
 
 
+def sampling_rows() -> list[dict]:
+    with sqlite3.connect((PROFILE / "heron.db").as_uri() + "?mode=ro", uri=True) as db:
+        db.row_factory = sqlite3.Row
+        rows = db.execute(
+            "select r.id,r.parent_id,r.area_page,r.area_left,r.area_right,r.area_top,r.area_bottom,"
+            "r.label,r.summary,l.code_path,l.code_start,l.code_end,l.code_snippet "
+            "from workspace_links l join workspace_regions r on r.id=l.region_id "
+            "order by r.area_top,r.area_left,r.id"
+        ).fetchall()
+    db.close()
+    return [dict(row) for row in rows]
+
+
+async def five_steps(call, client: str, tools) -> None:
+    """Review a saved block in reverse order, then reopen and check its children."""
+    assert (await call("project"))["linkCount"] == 3
+    check_database(3)
+    parent = next(row for row in sampling_rows() if row["code_start"] == 190)
+    assert parent["code_end"] == 208 and parent["parent_id"] is None
+    receipt = await call("pair_desktop")
+    desktop("pair", receipt=json.dumps(receipt, separators=(",", ":")))
+    desktop("dispatch")
+    task = await call("take_task")
+    assert task.get("intent") == "split", task.get("error")
+    ranges = task["selection"]["theoryRanges"]
+    assert len(ranges) == 1 and ranges[0]["area"]["page"] == 4
+    lines = task["paperLines"]
+    assert len(lines) == 7 and lines[0] == "Algorithm 2 Sampling"
+    assert "else z = 0" in lines[3] and "Training" not in ranges[0]["quote"]["text"]
+    task_id = task["id"]
+    targets = [
+        (2, 196, 196, "img_0", "初始化高斯噪声", "按指定形状从高斯分布采样。"),
+        (3, 197, 200, "while_loop", "从 T 逆向循环", "使用循环索引倒数到零。"),
+        (4, 184, 187, "nonzero_mask", "最后一步不再加噪", "先抽取噪声，再由 nonzero_mask 在索引为 0 时将这项置零。"),
+        (5, 188, 188, "model_mean", "用预测均值更新样本", "预测均值加上经过掩码的噪声项。"),
+        (7, 207, 208, "img_final", "返回最终样本", "检查输出形状后返回最后一次采样。"),
+    ]
+    parts, snippets = [], {}
+    for line, first, last, token, title, detail in targets:
+        lookup = await call("find_code", taskId=task_id, file=SOURCE, start=first, end=last)
+        source = lookup["hits"][0]
+        assert source["revision"] == "cd3b4c790d0803c2" and token in source["text"]
+        snippets[(first, last)] = source["text"]
+        parts.append(dict(title=title, detail=detail, firstLine=line, lastLine=line,
+                          source={k: source[k] for k in ("file", "start", "end", "revision")}))
+    answer = dict(answer="算法 2 的循环在 p_sample_loop，单步去噪在 p_sample。"
+                         "代码从 0 开始计数，所以论文的最后一步 t = 1 对应源码的 t = 0。", parts=parts)
+    result = await call("submit_result", taskId=task_id, result=answer)
+    assert result["status"] == "queued-for-review"
+    desktop("five")
+    counts = []
+    for n in range(len(targets), 0, -1):
+        desktop("step-preview", number=n)
+        check_database(3 + len(counts))
+        desktop("step-accept", number=n)
+        check_database(4 + len(counts))
+        rows = sampling_rows()
+        counts.append(len(rows))
+        line, first, last = targets[n - 1][:3]
+        item = next(row for row in rows if row["code_start"] == first)
+        assert item["parent_id"] == parent["id"] and item["area_page"] == 4
+        assert task_id in item["summary"] and item["code_path"] == SOURCE
+        assert item["code_end"] == last and item["code_snippet"] == snippets[first, last]
+        for low, high in [("area_left", "area_right"), ("area_top", "area_bottom")]:
+            assert parent[low] <= item[low] < item[high] <= parent[high]
+        context = await call("context", regionId=item["id"])
+        assert context["paperExcerpt"]["text"] == lines[line - 1]
+        assert context["paperExcerpt"]["status"] == "exact"
+
+    saved = sampling_rows()
+    children = [row for row in saved if row["parent_id"] == parent["id"]]
+    assert [row["label"] for row in children] == [part["title"] for part in parts]
+    desktop("finish-steps")
+    desktop("restart")
+    assert sampling_rows() == saved
+    report = dict(client=client, modelTurn=False, tools=len(tools), paperPage=4, paperLines=len(lines),
+                  before=3, afterEachAcceptance=counts, reopened=len(saved), parentRange=[190, 208],
+                  children=[row[:3] for row in targets], verifiedText=len(children), verifiedSource=len(snippets))
+    (RUN / "result.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+
+
 async def exercise(call, client: str, tools) -> None:
     assert TOOLS <= set(tools)
+    if FIVE_STEPS:
+        return await five_steps(call, client, tools)
     assert (await call("project"))["linkCount"] == 0
     check_database(0)
     receipt = await call("pair_desktop")
