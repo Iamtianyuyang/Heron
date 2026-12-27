@@ -13,6 +13,7 @@ if (-not ('HeronTest.Window' -as [type])) {
 [DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr h, out Rect rect);
 [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int w, int height, uint flags);
 [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern bool PostMessage(IntPtr h, uint msg, IntPtr key, IntPtr point);
+[DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr SendMessageTimeout(IntPtr h, uint msg, IntPtr key, IntPtr point, uint flags, uint ms, out IntPtr result);
 [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr h, IntPtr dc, uint flags);
 public delegate bool Callback(IntPtr h, IntPtr data);
 public struct Rect { public int left, top, right, bottom; }
@@ -41,9 +42,14 @@ function Assert-HeronWindow {
   }
 }
 
-function Set-HeronClientSize {
+function Set-HeronClientSize([datetime]$Until) {
   Assert-HeronWindow
   $script:scale = [HeronTest.Window]::GetDpiForWindow($hwnd) / 96.0
+  # Show the hidden process without activating, resizing or moving it.
+  if (-not [HeronTest.Window]::SetWindowPos($hwnd, [IntPtr]::Zero, 0, 0, 0, 0, 0x57)) {
+    throw 'Cannot show the GPUI test window'
+  }
+  Wait-HeronPaint 0 0 $Until
   $outer = New-Object HeronTest.Window+Rect
   $inner = New-Object HeronTest.Window+Rect
   $cw = [int](1920 * $scale)
@@ -57,25 +63,74 @@ function Set-HeronClientSize {
   if (-not [HeronTest.Window]::SetWindowPos($hwnd, [IntPtr]::Zero, 0, 0, $w, $h, 0x454)) {
     throw 'Cannot size the GPUI test window'
   }
-  Start-Sleep -Milliseconds 1200
-  if (-not [HeronTest.Window]::GetClientRect($hwnd, [ref]$inner) -or
-      $inner.right -ne $cw -or $inner.bottom -ne $ch) { throw 'Expected 1920 x 1080 logical client' }
+  Wait-HeronPaint $cw $ch $Until
+}
+
+function Get-HeronFrame([int]$Width, [int]$Height) {
+  Assert-HeronWindow
+  $bitmap = [Drawing.Bitmap]::new($Width, $Height)
+  try {
+    $g = [Drawing.Graphics]::FromImage($bitmap)
+    try {
+      $dc = $g.GetHdc()
+      try {
+        # PW_CLIENTONLY | PW_RENDERFULLCONTENT even behind another window.
+        if (-not [HeronTest.Window]::PrintWindow($hwnd, $dc, 3)) { throw 'Cannot print test window' }
+      } finally {
+        $g.ReleaseHdc($dc)
+      }
+    } finally {
+      $g.Dispose()
+    }
+    return $bitmap
+  } catch {
+    $bitmap.Dispose()
+    throw
+  }
+}
+
+function Test-HeronStatusStrip([Drawing.Bitmap]$Frame) {
+  # The 28-pixel status strip spans the entire client. Check for its thin top
+  # rule near the far edge without assuming a particular palette or language.
+  $top = $Frame.Height - [int](28 * $scale)
+  foreach ($ratio in @(0.81, 0.84, 0.87)) {
+    $x = [int]($Frame.Width * $ratio)
+    $fill = $Frame.GetPixel($x, $top + [int](6 * $scale)).GetBrightness()
+    $border = $false
+    for ($y = $top - 2; $y -le $top + 2; $y++) {
+      if ([Math]::Abs($Frame.GetPixel($x, $y).GetBrightness() - $fill) -gt 0.03) { $border = $true; break }
+    }
+    if (-not $border) { return $false }
+  }
+  return $true
+}
+
+function Wait-HeronPaint([int]$Width, [int]$Height, [datetime]$Until) {
+  # HWND and SQLite can exist before GPUI installs its resize listener. Wait
+  # for a real initial frame before sizing and for the new layout before input.
+  do {
+    Assert-HeronWindow
+    $rect = New-Object HeronTest.Window+Rect
+    if ([HeronTest.Window]::GetClientRect($hwnd, [ref]$rect) -and
+        $rect.right -gt 0 -and $rect.bottom -gt 40 * $scale -and
+        (!$Width -or ($rect.right -eq $Width -and $rect.bottom -eq $Height))) {
+      $frame = Get-HeronFrame $rect.right $rect.bottom
+      try {
+        if (Test-HeronStatusStrip $frame) { return }
+      } finally {
+        $frame.Dispose()
+      }
+    }
+    Start-Sleep -Milliseconds 150
+  } while ((Get-Date) -lt $Until)
+  throw "Timed out waiting for the GPUI status strip in client $($rect.right) x $($rect.bottom)"
 }
 
 function Save-HeronFrame([string]$Name) {
-  Assert-HeronWindow
-  $bitmap = [Drawing.Bitmap]::new([int](1920 * $scale), [int](1080 * $scale))
+  $bitmap = Get-HeronFrame ([int](1920 * $scale)) ([int](1080 * $scale))
   try {
-    $g = [Drawing.Graphics]::FromImage($bitmap)
-    $dc = $g.GetHdc()
-    try {
-      # PW_CLIENTONLY | PW_RENDERFULLCONTENT works even behind another window.
-      if (-not [HeronTest.Window]::PrintWindow($hwnd, $dc, 3)) { throw "Cannot capture $Name" }
-    } finally {
-      $g.ReleaseHdc($dc)
-      $g.Dispose()
-    }
     $bitmap.Save((Join-Path $run "$Name.png"), [Drawing.Imaging.ImageFormat]::Png)
+    if (-not (Test-HeronStatusStrip $bitmap)) { throw "Unexpected GPUI viewport at $Name" }
   } finally {
     $bitmap.Dispose()
   }
@@ -84,8 +139,15 @@ function Save-HeronFrame([string]$Name) {
 function Send-HeronMessage([int]$Message, [int]$Buttons, [int]$X, [int]$Y) {
   Assert-HeronWindow
   $point = ([int]($Y * $scale) -shl 16) -bor [int]($X * $scale)
-  if (-not [HeronTest.Window]::PostMessage($hwnd, $Message, $Buttons, $point)) {
-    throw "Cannot deliver message $Message"
+  if ($Message -eq 0x10) {
+    if (-not [HeronTest.Window]::PostMessage($hwnd, $Message, 0, 0)) { throw 'Cannot close test window' }
+    return
+  }
+  # Deliver the button transition and every motion in order. An unrelated
+  # queued mouse move with no button held would correctly cancel a GPUI drag.
+  $result = [IntPtr]::Zero
+  if ([HeronTest.Window]::SendMessageTimeout($hwnd, $Message, $Buttons, $point, 2, 4000, [ref]$result) -eq [IntPtr]::Zero) {
+    throw "The test window did not process message $Message"
   }
 }
 
@@ -93,11 +155,10 @@ function Invoke-HeronPointer([int]$X, [int]$Y, [int]$ToX = $X, [int]$ToY = $Y) {
   Send-HeronMessage 0x200 0 $X $Y
   Start-Sleep -Milliseconds 100
   Send-HeronMessage 0x201 1 $X $Y
-  Start-Sleep -Milliseconds 120
   if ($ToX -ne $X -or $ToY -ne $Y) {
     for ($i = 1; $i -le 15; $i++) {
       Send-HeronMessage 0x200 1 ($X + ($ToX-$X)*$i/15) ($Y + ($ToY-$Y)*$i/15)
-      Start-Sleep -Milliseconds 35
+      Start-Sleep -Milliseconds 10
     }
   }
   Send-HeronMessage 0x202 0 $ToX $ToY
