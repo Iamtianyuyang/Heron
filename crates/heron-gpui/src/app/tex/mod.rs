@@ -51,10 +51,17 @@ struct Field {
     _watch: gpui::Subscription,
 }
 impl Field {
-    fn new(value: String, numbers: bool, window: &mut Window, cx: &mut Context<HeronApp>) -> Self {
+    fn new(
+        value: String,
+        manuscript: bool,
+        window: &mut Window,
+        cx: &mut Context<HeronApp>,
+    ) -> Self {
         let state = cx.new(|cx| {
             EditorState::new(window, cx)
-                .line_number(numbers)
+                .line_number(manuscript)
+                // A code editor would append an extra ] after a typed \[ ... \].
+                .auto_close(manuscript)
                 .soft_wrap(true)
                 .default_value(value)
         });

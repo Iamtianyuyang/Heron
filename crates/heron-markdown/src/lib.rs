@@ -7,8 +7,8 @@ mod parse;
 pub use error::MarkdownError;
 pub use link::LinkTarget;
 pub use math::{
-    MathAccent, MathDiagnostic, MathDiagnosticKind, MathFormula, MathLayout, MathNode, MathStyle,
-    MAX_MATH_DEPTH, MAX_MATH_TOKENS,
+    MathAccent, MathAlignment, MathDiagnostic, MathDiagnosticKind, MathFormula, MathLayout,
+    MathNode, MathStyle, MAX_MATH_DEPTH, MAX_MATH_TOKENS,
 };
 pub use model::{
     slugify_heading, Block, BlockKind, Definition, DefinitionEntry, Heading, InlineSpan,

@@ -54,7 +54,20 @@ fn insert_and_manuscript_share_code_without_mutating_the_paper(cx: &mut TestAppC
         }
         let anchor = a.page_anchor(320_000).unwrap();
         a.begin_insert(anchor, None, w, cx);
-        a.tex.insert.as_mut().unwrap().field = Field::new("x^2 + y^2".into(), false, w, cx);
+    });
+    v.run_until_parked();
+    let source = r"\[x^2 + y^2\]";
+    for ch in source.chars() {
+        v.simulate_input(&ch.to_string());
+        if ch == '[' {
+            v.run_until_parked();
+            assert!(v.debug_bounds("tex-math-issue").is_some());
+        }
+    }
+    v.run_until_parked();
+    assert!(v.debug_bounds("tex-math-issue").is_none());
+    app.update_in(v, |a, w, cx| {
+        assert_eq!(a.tex.insert.as_ref().unwrap().field.text(cx), source);
         a.tex.pair = Some(Binding::Formula);
         assert!(a.tex_gutter(1, 2, w, cx));
         a.save_insert(cx);
@@ -64,9 +77,10 @@ fn insert_and_manuscript_share_code_without_mutating_the_paper(cx: &mut TestAppC
         assert!(a.tex.insert.is_none(), "{}", a.status.message);
         assert!(a.has_inserts());
         let hit = a.records().next().unwrap();
-        let Record::Formula { targets, .. } = hit.record else {
+        let Record::Formula { targets, text, .. } = hit.record else {
             panic!()
         };
+        assert_eq!(text, source);
         assert_eq!(targets[0].label(), "L2–3");
     });
     app.update_in(v, |a, _, cx| {
@@ -212,6 +226,10 @@ fn oversized_atoms_fit_without_changing_the_insert(cx: &mut TestAppContext) {
     for formula in [
         format!(r"\frac{{{}z}}{{b}}", "a+b+".repeat(32)),
         format!(r"\sqrt{{{}z}}", "a+b+".repeat(32)),
+        format!(
+            r"\begin{{aligned}}x&={}z\\y&=\begin{{cases}}a&b\\c&d\end{{cases}}\end{{aligned}}",
+            "a_i+".repeat(30)
+        ),
         format!(
             r"\begin{{bmatrix}}{}x\\{}y\end{{bmatrix}}",
             "12345678&".repeat(14),

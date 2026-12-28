@@ -4,8 +4,8 @@ use gpui::{
 };
 use heron_markdown::{
     Alignment, Block, BlockKind, BlockQuoteKind, DefinitionEntry, HeadingLevel, InlineSpan,
-    InlineSpanKind, ListItem, MarkdownModel, MathAccent, MathFormula, MathNode, MathStyle,
-    TableCell,
+    InlineSpanKind, ListItem, MarkdownModel, MathAccent, MathAlignment, MathFormula, MathNode,
+    MathStyle, TableCell,
 };
 
 use crate::app::design::tokens::{
@@ -709,34 +709,75 @@ fn render_math_nodes(nodes: &[MathNode], font_size: f32, color: u32) -> AnyEleme
         .into_any_element()
 }
 
+// Use the math font's letterlike glyphs without modifying searchable source text.
+fn math_letter(style: MathStyle, ch: char) -> char {
+    let alphabet = match style {
+        MathStyle::DoubleStruck => "𝔸𝔹ℂ𝔻𝔼𝔽𝔾ℍ𝕀𝕁𝕂𝕃𝕄ℕ𝕆ℙℚℝ𝕊𝕋𝕌𝕍𝕎𝕏𝕐ℤ𝕒𝕓𝕔𝕕𝕖𝕗𝕘𝕙𝕚𝕛𝕜𝕝𝕞𝕟𝕠𝕡𝕢𝕣𝕤𝕥𝕦𝕧𝕨𝕩𝕪𝕫𝟘𝟙𝟚𝟛𝟜𝟝𝟞𝟟𝟠𝟡",
+        MathStyle::Script => "𝒜ℬ𝒞𝒟ℰℱ𝒢ℋℐ𝒥𝒦ℒℳ𝒩𝒪𝒫𝒬ℛ𝒮𝒯𝒰𝒱𝒲𝒳𝒴𝒵𝒶𝒷𝒸𝒹ℯ𝒻ℊ𝒽𝒾𝒿𝓀𝓁𝓂𝓃ℴ𝓅𝓆𝓇𝓈𝓉𝓊𝓋𝓌𝓍𝓎𝓏",
+        MathStyle::Fraktur => "𝔄𝔅ℭ𝔇𝔈𝔉𝔊ℌℑ𝔍𝔎𝔏𝔐𝔑𝔒𝔓𝔔ℜ𝔖𝔗𝔘𝔙𝔚𝔛𝔜ℨ𝔞𝔟𝔠𝔡𝔢𝔣𝔤𝔥𝔦𝔧𝔨𝔩𝔪𝔫𝔬𝔭𝔮𝔯𝔰𝔱𝔲𝔳𝔴𝔵𝔶𝔷",
+        _ => return ch,
+    };
+    let index = match ch {
+        'A'..='Z' => ch as usize - 'A' as usize,
+        'a'..='z' => ch as usize - 'a' as usize + 26,
+        '0'..='9' => ch as usize - '0' as usize + 52,
+        _ => return ch,
+    };
+    alphabet.chars().nth(index).unwrap_or(ch)
+}
+
 pub(crate) fn render_math_node(node: &MathNode, font_size: f32, color: u32) -> AnyElement {
     match node {
-        MathNode::Text(text) => div()
+        MathNode::Text(text) | MathNode::Operator { label: text, .. } => div()
+            .line_height(px(font_size * 1.22))
             .font_family(math_font())
             .text_size(px(font_size))
             .text_color(rgb(color))
             .child(text.clone())
             .into_any_element(),
         MathNode::Row(nodes) => render_math_nodes(nodes, font_size, color),
-        MathNode::Matrix { left, right, rows } => {
+        MathNode::Boxed(nodes) => div()
+            .border_1()
+            .border_color(rgb(color))
+            .px(px(font_size * 0.35))
+            .py(px(font_size * 0.17))
+            .child(render_math_nodes(nodes, font_size, color))
+            .into_any_element(),
+        MathNode::Matrix {
+            left,
+            right,
+            rows,
+            columns,
+        } => {
             let cols = rows.first().map_or(1, |row| row.len().max(1)) as u16;
             let cells = div()
                 .grid()
                 .grid_cols_max_content(cols)
-                .gap_x(px(font_size * 0.6))
-                .gap_y(px(font_size * 0.18))
-                .children(rows.iter().flatten().map(|cell| {
-                    div()
-                        .flex()
-                        .items_center()
-                        .justify_center()
+                .gap_x(px(font_size
+                    * if columns.starts_with(&[MathAlignment::Right, MathAlignment::Left]) {
+                        0.2
+                    } else {
+                        0.65
+                    }))
+                .gap_y(px(font_size * 0.27))
+                .children(rows.iter().flat_map(|row| row.iter().zip(columns)).map(
+                    |(cell, alignment)| {
+                        let cell_box = div().flex().items_center();
+                        match alignment {
+                            MathAlignment::Left => cell_box.justify_start(),
+                            MathAlignment::Right => cell_box.justify_end(),
+                            MathAlignment::Center => cell_box.justify_center(),
+                        }
                         .child(render_math_node(cell, font_size, color))
-                }));
+                    },
+                ));
             let fence = |ch: char| {
+                let size = font_size * (rows.len() as f32 * 1.23).clamp(1.15, 5.);
                 div()
                     .font_family(math_font())
                     .text_color(rgb(color))
-                    .text_size(px(font_size * (rows.len() as f32 * 0.8).clamp(1.15, 3.)))
+                    .text_size(px(size))
+                    .line_height(px(size))
                     .child(ch.to_string())
             };
             div()
@@ -749,6 +790,23 @@ pub(crate) fn render_math_node(node: &MathNode, font_size: f32, color: u32) -> A
                 .into_any_element()
         }
         MathNode::Styled { style, body } => {
+            if matches!(
+                style,
+                MathStyle::DoubleStruck | MathStyle::Script | MathStyle::Fraktur
+            ) {
+                return div()
+                    .flex()
+                    .items_center()
+                    .children(body.iter().map(|node| {
+                        if let MathNode::Text(text) = node {
+                            let letters = text.chars().map(|ch| math_letter(*style, ch)).collect();
+                            render_math_node(&MathNode::Text(letters), font_size, color)
+                        } else {
+                            render_math_node(node, font_size, color)
+                        }
+                    }))
+                    .into_any_element();
+            }
             let content = render_math_nodes(body, font_size, color);
             match style {
                 MathStyle::Bold => div()
@@ -821,8 +879,28 @@ pub(crate) fn render_math_node(node: &MathNode, font_size: f32, color: u32) -> A
             base,
             superscript,
             subscript,
+            stacked,
         } => {
-            let mut script_column = div().flex().flex_col().items_start();
+            if *stacked {
+                return div()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .when_some(superscript.as_ref(), |el, s| {
+                        el.child(render_math_nodes(s, font_size * 0.68, color))
+                    })
+                    .child(render_math_nodes(base, font_size, color))
+                    .when_some(subscript.as_ref(), |el, s| {
+                        el.child(render_math_nodes(s, font_size * 0.68, color))
+                    })
+                    .into_any_element();
+            }
+            let mut script_column = div()
+                .flex()
+                .flex_col()
+                .items_start()
+                .when(superscript.is_none(), |el| el.pt(px(font_size * 0.55)))
+                .when(subscript.is_none(), |el| el.pb(px(font_size * 0.65)));
             if let Some(superscript) = superscript {
                 script_column =
                     script_column.child(render_math_nodes(superscript, font_size * 0.68, color));
@@ -917,6 +995,18 @@ pub(crate) fn render_math_node(node: &MathNode, font_size: f32, color: u32) -> A
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn math_alphabets_preserve_special_glyphs_and_non_letters() {
+        for (style, source, expected) in [
+            (MathStyle::DoubleStruck, "CERZ01", "ℂ𝔼ℝℤ𝟘𝟙"),
+            (MathStyle::Script, "LNg0", "ℒ𝒩ℊ0"),
+            (MathStyle::Fraktur, "HRz中", "ℌℜ𝔷中"),
+        ] {
+            let rendered: String = source.chars().map(|ch| math_letter(style, ch)).collect();
+            assert_eq!(rendered, expected);
+        }
+    }
 
     #[test]
     fn block_ranges_cover_markdown_lines_for_scrolling() {

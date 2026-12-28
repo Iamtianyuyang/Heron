@@ -474,7 +474,8 @@ fn math_native_layout_handles_structures_and_reports_unknown_commands() {
         .diagnostics
         .iter()
         .any(|diagnostic| diagnostic.kind == MathDiagnosticKind::Empty));
-    let environment = heron_markdown::MathFormula::parse(r"\begin{aligned} x \end{aligned}", true);
+    let environment =
+        heron_markdown::MathFormula::parse(r"\begin{tikzpicture} x \end{tikzpicture}", true);
     assert!(environment
         .diagnostics
         .iter()

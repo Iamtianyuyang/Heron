@@ -52,11 +52,23 @@ pub(super) fn preview(
             .into_any_element();
     }
     let formula = MathFormula::parse(text, true);
-    if !formula.is_valid() {
+    if let Some(issue) = formula.diagnostics.first() {
+        let (line, column) = text
+            .chars()
+            .take(issue.offset)
+            .fold((1, 1), |(line, col), ch| {
+                if ch == '\n' {
+                    (line + 1, 1)
+                } else {
+                    (line, col + 1)
+                }
+            });
+        let reason: String = issue.message.chars().take(96).collect();
         return div()
             .w_full()
             .text_color(rgb(tokens::WARN))
-            .child(format!("未完整解析 · {}", formula.fallback_text))
+            .debug_selector(|| "tex-math-issue".into())
+            .child(format!("第 {line} 行第 {column} 列 · {reason}"))
             .into_any_element();
     }
 
