@@ -32,7 +32,7 @@ The desktop controls are in Chinese. Drag the divider until the paper and code a
 
 On page 5, draw one box around **lines 9–12**. With [Codex paired through MCP](docs/mcp.md#connect-the-current-project), choose **问 AI → 按步骤细分** (Ask AI → Break into steps). Send the copied question to Codex and ask for the Triton forward pass, one source range per step, and an explanation of how the symbols on line 10 map to variables.
 
-Codex located [`flash_attn_triton.py`](examples/flash-attention/code/flash_attn/flash_attn_triton.py). The animation at **00:12** summarizes the four proposals. The earlier overview shows the example’s 23 existing links.
+Codex located [`flash_attn_triton.py`](examples/flash-attention/code/flash_attn/flash_attn_triton.py). At **00:12**, the animation traces each proposed link from the algorithm to the kernel.
 
 | Algorithm 1 | What to look for | Triton source |
 | --- | --- | --- |
@@ -60,7 +60,7 @@ In the **v0.0.65 Windows preview**, pair symbols manually. Box a symbol, choose 
 | 3 | $\tilde P_{ij}$ | [`p` · 216](examples/flash-attention/code/flash_attn/flash_attn_triton.py#L216) | Exponential weights |
 | 4 | $\tilde \ell_{ij}$ | [`l_ij` · 217](examples/flash-attention/code/flash_attn/flash_attn_triton.py#L217) | Row sums of those weights |
 
-At **00:27**, follow **3** and **4** from the paper to the code. Click a number beside the code to return to the matching symbol. At **00:31**, the video walks through the calculation on lines 215–217.
+At **00:27**, follow **3** and **4** from the paper to the code. Click a number beside the code to return to the matching symbol. At **00:31**, watch the paper scroll. The link follows the formula while the code stays in place.
 
 ![FlashAttention page 5 in Heron, with the four numbered pairs and the connection to the forward kernel](docs/media/flash-attention.png)
 
@@ -70,17 +70,17 @@ To add your own equation, choose **剪开** (Cut) and click just below Algorithm
 \ell_{ij} = \sum_k e^{s_k - m_{ij}}
 ```
 
-At **00:36**, select the linked block on line 10 and choose **批注** (Annotate). The note in the video records that [line 217](examples/flash-attention/code/flash_attn/flash_attn_triton.py#L217) sums each row of the current block. Save it to keep that observation beside the equation.
+At **00:36**, choose **批注** (Annotate) on the linked block. The note explains that [line 217](examples/flash-attention/code/flash_attn/flash_attn_triton.py#L217) sums the weights in each row of the current block. Save the note and scroll the paper to see it move with the equation.
 
 ## Write your own paper
 
-At **00:40**, the video switches to [Stable Softmax](examples/stable-softmax) ([download ZIP](docs/media/stable-softmax.zip?raw=true)). This editable example includes a [one-page manuscript](examples/stable-softmax/theory/main.tex), the [PDF](examples/stable-softmax/papers/softmax.pdf), and a [runnable Python example](examples/stable-softmax/code/softmax.py).
+At **00:40**, the video shows Heron compiling [Stable Softmax](examples/stable-softmax) ([download ZIP](docs/media/stable-softmax.zip?raw=true)). This editable example includes a [one-page manuscript](examples/stable-softmax/theory/main.tex), the [PDF](examples/stable-softmax/papers/softmax.pdf), and a [runnable Python example](examples/stable-softmax/code/softmax.py).
 
 Choose **LaTeX → 三栏** (Three columns), then **编译** (Compile). Edit the manuscript on the left, check the typeset result in the middle, and keep Python on the right. You can also link a selection in the LaTeX source to code.
 
 ![Heron showing theory/main.tex, its compiled one-page PDF, and softmax.py in three columns](docs/media/heron-latex.png)
 
-Compiling this manuscript requires `pdflatex` on your PATH and the `geometry` and `xcolor` packages. Heron also supports XeLaTeX. The supplied PDF is ready to read without a TeX installation.
+Compiling this manuscript requires `pdflatex` on your PATH and the `geometry` and `xcolor` packages. Heron also supports XeLaTeX. The video shortens the wait for compilation. The supplied PDF is ready to read without a TeX installation.
 
 ## Where your work lives
 
