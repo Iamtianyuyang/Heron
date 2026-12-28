@@ -18,8 +18,22 @@ impl PaperMath {
     }
 }
 
+// Only the paper and its rendered math pan horizontally. Keep interactive
+// controls and editable source inside the visible portion of that paper.
+#[derive(Clone, Copy)]
+pub(super) struct VisiblePaper {
+    pub left: Pixels,
+    pub right: Pixels,
+}
+impl VisiblePaper {
+    pub fn fit(self, line: gpui::Div) -> gpui::Div {
+        line.ml(self.left).mr(self.right)
+    }
+}
+
 #[derive(Clone, Copy)]
 pub(super) struct PaperType {
+    pub visible: VisiblePaper,
     pub font: f32,
     pub measure: f32,
     pub available: Pixels,
@@ -69,6 +83,7 @@ fn fit(
 pub(super) fn preview(
     (text, formula): (&str, &MathFormula),
     PaperType {
+        visible,
         available,
         font: base,
         measure,
@@ -158,7 +173,9 @@ pub(super) fn preview(
             .w_full()
             .min_w(px(0.))
             .child(
-                row()
+                visible
+                    .fit(row())
+                    .flex_wrap()
                     .justify_end()
                     .when_some(actual, |mut r, s| {
                         for (name, glyph, dir) in [("prev", "‹", 1.), ("next", "›", -1.)] {

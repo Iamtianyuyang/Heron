@@ -33,7 +33,6 @@ pub(super) struct Desk {
     cutting: bool,
     moving: Option<String>,
     folded: HashSet<String>,
-    standalone_width: Pixels,
     actual_size: std::collections::HashMap<String, ScrollHandle>,
     hidden: bool,
     paper_math: std::cell::RefCell<formula::PaperMath>,

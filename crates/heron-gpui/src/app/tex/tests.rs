@@ -279,3 +279,62 @@ fn paper_preview_recomputes_references_when_content_or_order_changes() {
     assert!(!cache.parse(&[second, first])[0].is_valid());
     assert!(!cache.parse(&[second])[0].is_valid());
 }
+
+#[gpui::test]
+fn zoomed_insert_keeps_actions_and_source_in_view(cx: &mut TestAppContext) {
+    let f = setup_pdf_project(false);
+    let (app, v) = cx.add_window_view(move |_, cx| HeronApp::new(Some(f.project), f.data, cx));
+    v.simulate_resize(size(px(960.), px(640.)));
+    app.update_in(v, |a, _, cx| a.open_document("papers/fixture.pdf", cx));
+    pump_visual_until(v, &app, |a| {
+        a.document
+            .as_ref()
+            .and_then(|d| d.pdf.as_ref())
+            .is_some_and(|p| p.pages.contains_key(&p.current_page))
+    });
+    for _ in 0..3 {
+        click(v, "pdf-zoom-in");
+    }
+    let left = v.debug_bounds("pdf-page").unwrap().left();
+    click(v, "tex-cut");
+    assert!((v.debug_bounds("tex-page-stack").unwrap().left() - left).abs() < px(1.25));
+    app.update_in(v, |a, w, cx| {
+        let anchor = a.page_anchor(160_000).unwrap();
+        a.begin_insert(anchor, None, w, cx);
+    });
+    v.run_until_parked();
+    v.simulate_input("x");
+    v.run_until_parked();
+    let viewport = v.debug_bounds("tex-paper").unwrap();
+    let check = |v: &mut gpui::VisualTestContext, id: &'static str| {
+        let b = v.debug_bounds(id).unwrap();
+        assert!(
+            b.left() >= viewport.left() && b.right() <= viewport.right() && b.size.width > px(0.),
+            "{id} {b:?} outside {viewport:?}"
+        );
+    };
+    for id in ["tex-store", "tex-cancel", "tex-source-editor"] {
+        check(v, id);
+    }
+    click(v, "tex-store");
+    pump_visual_until(v, &app, |a| !a.tex.saving && a.has_inserts());
+    let id = app.read_with(&*v, |a, _| a.records().next().unwrap().id);
+    let controls: [&'static str; 3] = ["move", "fold", "edit"]
+        .map(|action| &*Box::leak(format!("tex-{action}-{id}").into_boxed_str()));
+    for x in [0., -1000.] {
+        app.update_in(v, |a, _, cx| {
+            let scroll = &a.tex.scroll;
+            scroll.set_offset(point(px(x).max(-scroll.max_offset().x), scroll.offset().y));
+            cx.notify()
+        });
+        v.run_until_parked();
+        check(v, "tex-source-text");
+        for action in controls {
+            check(v, action);
+        }
+    }
+    click(v, controls[1]);
+    assert!(v.debug_bounds("tex-source-text").is_none());
+    click(v, controls[1]);
+    check(v, "tex-source-text");
+}

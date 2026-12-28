@@ -6,6 +6,49 @@ const UNITS: f32 = 1_000_000.;
 fn cut_y(start: u32, end: u32, part: f32) -> u32 {
     (start + ((end - start) as f32 * part.clamp(0., 1.)).round() as u32).clamp(1, 999_999)
 }
+// The text layer can have overlapping line boxes, or omit the bottom of a
+// descender. Check the actual rows across the paper, including other columns.
+fn clean_seam(image: &RenderImage, start: u32, end: u32, raw: u32) -> Option<u32> {
+    let size = image.size(0);
+    let stride = size.width.0 as usize * 4;
+    let height = size.height.0 as usize;
+    let bytes = image.as_bytes(0)?;
+    if stride == 0 || height == 0 {
+        return None;
+    }
+    let row = |y: u32| y as f32 / UNITS * height as f32;
+    let target = row(raw);
+    let first = row(start.max(raw.saturating_sub(16_000))).ceil() as usize;
+    let last = row(end.min(raw + 16_000)).floor() as usize;
+    let mut best = None;
+    let mut distance = f32::INFINITY;
+    let mut gap = first;
+    // Require white space on both sides of the seam. In a wide blank
+    // area preserve the click rather than pulling it towards the midpoint.
+    let pad = (height as f32 * 0.001).ceil().max(1.);
+    for y in first..=last {
+        if y < last
+            && bytes
+                .get(y * stride..(y + 1) * stride)?
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .all(|p| p[3] < 40 || p[..3].iter().all(|&v| v >= 230))
+        {
+            continue;
+        }
+        if y - gap >= 2 {
+            let inset = pad.min((y - gap) as f32 * 0.5);
+            let seam = target.clamp(gap as f32 + inset, y as f32 - inset);
+            if (target - seam).abs() < distance {
+                distance = (target - seam).abs();
+                best = Some((seam / height as f32 * UNITS).round() as u32);
+            }
+        }
+        gap = y + 1;
+    }
+    best.filter(|&y| y > start && y < end)
+}
 fn position(anchor: &StickyAnchor) -> u32 {
     match anchor {
         StickyAnchor::Paper { y_ppm, .. } => *y_ppm,
@@ -13,41 +56,15 @@ fn position(anchor: &StickyAnchor) -> u32 {
     }
 }
 impl HeronApp {
-    // Prefer the nearest line gap on text PDFs. Scanned pages keep the exact pointer position.
     fn cut_position(&self, start: u32, end: u32, part: f32) -> u32 {
         let raw = cut_y(start, end, part);
-        let Some(text) = self
-            .document
-            .as_ref()
-            .and_then(|d| d.pdf.as_ref())
-            .and_then(|p| p.texts.get(&p.current_page))
-        else {
+        let Some(pdf) = self.document.as_ref().and_then(|d| d.pdf.as_ref()) else {
             return raw;
         };
-        let mut ranges = text
-            .runs()
-            .iter()
-            .filter_map(|r| {
-                let a = (r.rect.y * UNITS) as u32;
-                let b = (r.rect.bottom() * UNITS) as u32;
-                (a < b && a < raw + 18000 && b.saturating_add(18000) > raw).then_some((a, b))
-            })
-            .collect::<Vec<_>>();
-        ranges.sort_unstable();
-        let mut above = start;
-        let mut best = None;
-        for (a, b) in ranges {
-            if a > above + 600 && above != start && a < end {
-                let y = (a + above) / 2;
-                if raw.abs_diff(y) <= 10000
-                    && best.is_none_or(|v| raw.abs_diff(y) < raw.abs_diff(v))
-                {
-                    best = Some(y)
-                }
-            }
-            above = above.max(b);
-        }
-        best.unwrap_or(raw)
+        pdf.pages
+            .get(&pdf.current_page)
+            .and_then(|image| clean_seam(image, start, end, raw))
+            .unwrap_or(raw)
     }
     pub(super) fn page_anchor(&self, y: u32) -> Option<StickyAnchor> {
         let doc = self.document.as_ref()?;
@@ -87,6 +104,12 @@ impl HeronApp {
         }
         self.tex.moving = None;
         self.tex.guide = None;
+        if self.insert_paper_scroll().is_none() {
+            if let Some(pdf) = self.document.as_ref().and_then(|d| d.pdf.as_ref()) {
+                let paper = self.paired_pdf_scroll().unwrap_or(&pdf.scroll);
+                self.tex.scroll.set_offset(paper.offset());
+            }
+        }
         self.tex.cutting = !self.tex.cutting;
         self.tex.hidden = false;
         self.tex_message(
@@ -212,6 +235,7 @@ impl HeronApp {
         };
         let id = hit.id.clone();
         let font = style.font;
+        let visible = style.visible;
         let folded = !editing && self.tex.folded.contains(&id);
         let reading = !editing && !folded && *mode == Mode::Rendered;
         let compact = reading && self.tex.show_tools.as_ref() != Some(&id);
@@ -361,9 +385,9 @@ impl HeronApp {
             .text_size(px(tokens::CAPTION))
             .when(margin_tools, |b| b.min_h(px(38.)).px(px(34.)))
             .child(if margin_tools {
-                header.absolute().right(px(4.)).top(px(5.))
+                header.absolute().right(px(4.) + visible.right).top(px(5.))
             } else {
-                header
+                visible.fit(header)
             })
             .when(!editing || !self.insert_needs_confirmation(cx), |b| {
                 b.child(self.tex_port(targets.clone(), tokens::ACCENT, cx))
@@ -371,7 +395,8 @@ impl HeronApp {
         if !folded {
             if *mode != Mode::Rendered {
                 if let Some(d) = self.tex.insert.as_ref().filter(|_| editing) {
-                    let width = f32::from(style.available) - 20.;
+                    let width =
+                        (f32::from(style.available - visible.left - visible.right) - 20.).max(1.);
                     let line = (font * 1.5).ceil();
                     let rows = text
                         .lines()
@@ -387,9 +412,10 @@ impl HeronApp {
                         })
                         .sum::<f32>();
                     card = card.child(
-                        div()
+                        visible
+                            .fit(div())
+                            .debug_selector(|| "tex-source-editor".into())
                             .h(px((rows * line + 26.).clamp(74., 320.)))
-                            .w_full()
                             .bg(rgb(tokens::CODE_RAIL))
                             .rounded(px(3.))
                             .overflow_hidden()
@@ -397,7 +423,9 @@ impl HeronApp {
                     )
                 } else {
                     card = card.child(
-                        div()
+                        visible
+                            .fit(div())
+                            .debug_selector(|| "tex-source-text".into())
                             .font_family(code_font())
                             .text_size(px(font))
                             .line_height(px(font * 1.5))
@@ -419,7 +447,8 @@ impl HeronApp {
         if editing {
             let changed = self.insert_needs_confirmation(cx);
             card = card.child(
-                row()
+                visible
+                    .fit(row())
                     .px(px(0.))
                     .flex_wrap()
                     .when(self.reading_pair.is_some(), |r| {
@@ -683,8 +712,6 @@ impl HeronApp {
             .child(self.pdf_width_probe(cx));
         // Measure the viewport, not the zoomed paper. Changing zoom must not
         // feed the scaled width back into the next layout pass.
-        let previous = self.tex.standalone_width;
-        let standalone = self.reading_pair.is_none();
         let scroll = self.tex.scroll.clone();
         let entity = cx.entity();
         let probe = gpui::canvas(
@@ -694,13 +721,10 @@ impl HeronApp {
                 if old > px(0.) && pane > px(0.) && old != pane {
                     scroll.set_offset(zoom::reflow_offset(old, pane, scroll.offset(), factor));
                 }
-                if standalone && (pane - previous).abs() > px(0.5) {
+                if (pane - old).abs() > px(0.5) {
                     let entity = entity.clone();
                     w.on_next_frame(move |_, cx| {
-                        entity.update(cx, |app, cx| {
-                            app.tex.standalone_width = pane;
-                            cx.notify();
-                        });
+                        entity.update(cx, |_, cx| cx.notify());
                     });
                 }
             },
@@ -709,11 +733,26 @@ impl HeronApp {
         .absolute()
         .size_full();
         let mut start = 0;
-        let pane = self
-            .reading_pair
-            .as_ref()
-            .map_or(self.tex.standalone_width, |p| p.paper_pane_width());
+        // On the first frame the insert scroller has not been laid out.
+        // Reuse the original paper viewport until its replacement is measured.
+        let pane = self.reading_pair.as_ref().map_or_else(
+            || {
+                let measured = self.tex.scroll.bounds().size.width;
+                if measured > px(0.) {
+                    measured
+                } else {
+                    pdf.scroll.bounds().size.width
+                }
+            },
+            |p| p.paper_pane_width(),
+        );
         let page_width = f32::from(zoom::width(pane, factor)).max(1.);
+        let clipped = (px(page_width + 2. * zoom::INSET) - pane).max(px(0.));
+        let left = (-self.tex.scroll.offset().x).clamp(px(0.), clipped);
+        let visible = super::formula::VisiblePaper {
+            left,
+            right: clipped - left,
+        };
         for ((hit, editing), formula) in items.into_iter().zip(formulas) {
             if !self.on_current_page(&hit.anchor) {
                 continue;
@@ -728,6 +767,7 @@ impl HeronApp {
                 .and_then(|text| text.body_metrics_at(y as f32 / UNITS))
                 .unwrap_or((10. / info.height, 0.825));
             let style = super::formula::PaperType {
+                visible,
                 font: (em * page_width / aspect).max(6.),
                 measure: page_width * (2. * right - 1.),
                 // Card padding and a small rounding allowance at fractional DPI.
@@ -758,11 +798,35 @@ impl HeronApp {
                         .on_scroll(cx.listener(|app, event: &gpui::ScrollEvent, window, cx| {
                             if event.modifiers.control {
                                 app.on_pdf_scroll(event, window, cx);
+                            } else if event.delta.pixel_delta(window.line_height()).x != px(0.) {
+                                cx.notify();
                             }
                         }))
                         .child(stack),
                 )
                 .into_any_element(),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn cut_clears_descenders_in_both_columns_without_crossing_other_inserts() {
+        let mut pixels = vec![255; 4 * 10 * 1000];
+        for (column, rows) in [(1, 485..500), (9, 489..503), (1, 507..520)] {
+            for y in rows {
+                let i = 4 * (10 * y + column);
+                pixels[i..i + 3].fill(0);
+            }
+        }
+        let buffer = image::RgbaImage::from_raw(10, 1000, pixels).unwrap();
+        let page = RenderImage::new([image::Frame::new(buffer)]);
+        let y = clean_seam(&page, 0, 1_000_000, 499_000).unwrap();
+        assert!((504_000..507_000).contains(&y));
+        assert_eq!(clean_seam(&page, 0, 1_000_000, 250_000), Some(250_000));
+        assert_eq!(clean_seam(&page, 489_000, 502_000, 499_000), None);
+        assert_eq!(cut_y(489_000, 509_000, 0.5), 499_000);
     }
 }
