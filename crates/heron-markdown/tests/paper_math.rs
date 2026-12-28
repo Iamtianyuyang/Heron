@@ -133,3 +133,31 @@ fn optional_argument_diagnostic_belongs_to_the_call_site() {
     let f = MathFormula::parse_paper(&[r"\newcommand{\A}[1][\missing]{#1}", r"中+\A"]);
     assert_eq!(f[1].diagnostics[0].offset, 2);
 }
+
+#[test]
+fn bare_rows_keep_tags_references_and_suppression_local() {
+    let f = paper(&[
+        r"\newcommand{\sq}[1]{#1^2}\[A=\sq{x}+\sq{y}\\B=2xy\notag\\C=A+B\tag{C7}\label{total}\\D=\sqrt{C}\]",
+        r"a\tag{1a}\\[4pt]b\tag*{ii}\\c\tag{1c}\\",
+        r"\begin{equation}z=\eqref{total}\end{equation}",
+    ]);
+    assert_eq!(numbers(&f[0]), [None, None, Some("(C7)"), None]);
+    assert_eq!(f[0].fallback_text.lines().count(), 4);
+    assert_eq!(numbers(&f[1]), [Some("(1a)"), Some("ii"), Some("(1c)")]);
+    assert_eq!(numbers(&f[2]), [Some("(1)")]);
+    assert_eq!(f[2].fallback_text, "z=(C7)");
+    assert!(!MathFormula::parse(r"a\tag{A}\tag{B}\\b", true).is_valid());
+}
+
+#[test]
+fn bare_breaks_do_not_split_nested_grids_or_escape_the_row_limit() {
+    let f = paper(&[r"a\\\begin{bmatrix}1&2\\3&4\end{bmatrix}\\b"]);
+    let [MathNode::Matrix { rows, numbers, .. }] = f[0].layout.nodes.as_slice() else {
+        panic!()
+    };
+    assert_eq!(rows.len(), 3);
+    assert!(numbers.is_empty());
+    assert!(matches!(&rows[1][0],MathNode::Matrix{rows,..} if rows.len()==2));
+    let huge = MathFormula::parse(&r"x\\".repeat(4097), true);
+    assert_eq!(huge.diagnostics[0].kind, MathDiagnosticKind::TooComplex);
+}

@@ -344,3 +344,33 @@ fn zoom_follows_the_session_but_old_rasters_do_not(cx: &mut TestAppContext) {
         assert_eq!(pdf.scroll.offset(), point(px(0.), px(0.)));
     });
 }
+
+#[gpui::test]
+fn cut_paper_uses_pdf_zoom_and_horizontal_scroll(cx: &mut TestAppContext) {
+    let fixture = setup_pdf_project(false);
+    let (app, view) =
+        cx.add_window_view(move |_, cx| HeronApp::new(Some(fixture.project), fixture.data, cx));
+    view.simulate_resize(size(px(960.), px(640.)));
+    app.update_in(view, |app, _, cx| app.open_document(PAPER, cx));
+    pump_visual_until(view, &app, |app| page_loaded(app, 0));
+    click(view, "tex-cut");
+    let viewport = view.debug_bounds("tex-paper").unwrap();
+    let start = view.debug_bounds("tex-page-stack").unwrap();
+    assert_close(start.size.width, width(viewport.size.width, 1.));
+    click(view, "pdf-zoom-out");
+    let smaller = view.debug_bounds("tex-page-stack").unwrap();
+    assert_close(smaller.size.width, start.size.width * 0.9);
+    assert_close(smaller.center().x, viewport.center().x);
+    click(view, "pdf-zoom-reset");
+    wheel(view, viewport.center(), point(px(0.), px(120.)), control());
+    view.run_until_parked();
+    let larger = view.debug_bounds("tex-page-stack").unwrap();
+    assert_close(larger.size.width, start.size.width * 1.1);
+    assert_close(larger.center().x, viewport.center().x);
+    assert!(larger.left() < viewport.left());
+    click(view, "pdf-zoom-reset");
+    assert_close(
+        view.debug_bounds("tex-page-stack").unwrap().left(),
+        start.left(),
+    );
+}

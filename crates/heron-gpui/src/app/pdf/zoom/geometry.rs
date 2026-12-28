@@ -1,7 +1,7 @@
 use super::*;
 
-pub(in crate::app::pdf) const INSET: f32 = 16.;
-pub(super) const FIT_LIMIT: f32 = 1100.;
+pub(in crate::app) const INSET: f32 = 16.;
+pub(in crate::app) const FIT_LIMIT: f32 = 1100.;
 
 pub(in crate::app) fn width(pane: Pixels, factor: f32) -> Pixels {
     (pane - px(2. * INSET)).clamp(px(1.), px(FIT_LIMIT)) * factor

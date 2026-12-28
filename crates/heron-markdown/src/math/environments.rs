@@ -165,23 +165,7 @@ impl MathParser<'_> {
                 break;
             }
             self.index += 2;
-            // A spacing adjustment after \\ is layout metadata, not a cell.
-            if self.take("[") {
-                let start = self.index;
-                while self.characters.get(self.index).is_some_and(|c| {
-                    c.is_ascii_alphanumeric() || matches!(c, '-' | '+' | '.' | ' ')
-                }) {
-                    self.index += 1;
-                }
-                if !self.take("]") {
-                    self.diagnostic_at(
-                        start - 1,
-                        MathDiagnosticKind::UnbalancedGroup,
-                        "行距参数没有闭合",
-                        None,
-                    );
-                }
-            }
+            self.row_spacing();
         }
         if rows.is_empty() {
             self.diagnostic(MathDiagnosticKind::Empty, format!("环境 {name} 为空"), None);
@@ -190,5 +174,27 @@ impl MathParser<'_> {
             row.resize_with(cols, || MathNode::Row(vec![]));
         }
         rows
+    }
+
+    pub(super) fn row_spacing(&mut self) {
+        // A spacing adjustment after \\ is layout metadata, not a cell.
+        if self.take("[") {
+            let start = self.index;
+            while self
+                .characters
+                .get(self.index)
+                .is_some_and(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '+' | '.' | ' '))
+            {
+                self.index += 1;
+            }
+            if !self.take("]") {
+                self.diagnostic_at(
+                    start - 1,
+                    MathDiagnosticKind::UnbalancedGroup,
+                    "行距参数没有闭合",
+                    None,
+                );
+            }
+        }
     }
 }

@@ -8,8 +8,8 @@ mod tests;
 
 pub(in crate::app) use geometry::reflow_offset;
 pub(in crate::app) use geometry::width;
-pub(super) use geometry::INSET;
-use geometry::{zoom_offset, FIT_LIMIT};
+use geometry::zoom_offset;
+pub(in crate::app) use geometry::{FIT_LIMIT, INSET};
 
 const MIN: i16 = 50;
 const MAX: i16 = 300;
@@ -47,7 +47,10 @@ impl HeronApp {
         let Some(pdf) = self.document.as_ref().and_then(|doc| doc.pdf.as_ref()) else {
             return;
         };
-        let scroll = self.paired_pdf_scroll().unwrap_or(&pdf.scroll);
+        let scroll = self
+            .insert_paper_scroll()
+            .or_else(|| self.paired_pdf_scroll())
+            .unwrap_or(&pdf.scroll);
         let bounds = scroll.bounds();
         let pane = bounds.size.width;
         let focus = cursor.map_or(point(pane * 0.5, px(0.)), |position| {
@@ -64,7 +67,12 @@ impl HeronApp {
         cx.notify();
     }
 
-    fn on_pdf_scroll(&mut self, event: &ScrollEvent, window: &mut Window, cx: &mut Context<Self>) {
+    pub(in crate::app) fn on_pdf_scroll(
+        &mut self,
+        event: &ScrollEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.paper_gesture_active() {
             cx.stop_propagation();
             return;

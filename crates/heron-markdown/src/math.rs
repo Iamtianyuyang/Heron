@@ -233,6 +233,7 @@ enum StopMode {
 
 #[derive(Default)]
 struct SequenceResult {
+    row_break: bool,
     nodes: Vec<MathNode>,
     right_delimiter: Option<String>,
 }
@@ -297,7 +298,38 @@ impl<'a> MathParser<'a> {
         let closing = [("$$", "$$"), ("$", "$"), (r"\[", r"\]"), (r"\(", r"\)")]
             .into_iter()
             .find_map(|(open, close)| self.take(open).then_some(close));
-        let result = self.parse_sequence(StopMode::Root(closing));
+        // Finish each explicit display row before accepting metadata for the
+        // next one. Nested environments still own their own separators.
+        let mut rows = Vec::new();
+        let mut numbers = Vec::new();
+        let nodes = loop {
+            let result = self.parse_sequence(StopMode::Root(closing));
+            let number = self.finish_number(false);
+            if !result.row_break && rows.is_empty() && number.is_none() {
+                break result.nodes;
+            }
+            if result.row_break || !result.nodes.is_empty() {
+                if rows.len() >= 4096 {
+                    self.diagnostic(MathDiagnosticKind::TooComplex, "公式超出行数上限", None);
+                    self.stopped_for_complexity = true;
+                    break Vec::new();
+                }
+                rows.push(vec![self.row_node(result.nodes)]);
+                numbers.push(number);
+            }
+            if !result.row_break {
+                if numbers.iter().all(Option::is_none) {
+                    numbers.clear();
+                }
+                break vec![MathNode::Matrix {
+                    left: ' ',
+                    right: ' ',
+                    columns: vec![MathAlignment::Center],
+                    rows,
+                    numbers,
+                }];
+            }
+        };
         self.skip_whitespace();
         if self.index < self.characters.len() && !self.stopped_for_complexity {
             self.diagnostic(
@@ -306,20 +338,9 @@ impl<'a> MathParser<'a> {
                 None,
             );
         }
-        if result.nodes.is_empty() && !self.declared && self.diagnostics.is_empty() {
+        if nodes.is_empty() && !self.declared && self.diagnostics.is_empty() {
             self.diagnostic(MathDiagnosticKind::Empty, "公式内容为空", None);
         }
-        let nodes = if let Some(number) = self.finish_number(false) {
-            vec![MathNode::Matrix {
-                left: ' ',
-                right: ' ',
-                columns: vec![MathAlignment::Center],
-                rows: vec![vec![self.row_node(result.nodes)]],
-                numbers: vec![Some(number)],
-            }]
-        } else {
-            result.nodes
-        };
         MathLayout { nodes }
     }
 
@@ -362,6 +383,14 @@ impl<'a> MathParser<'a> {
                 }
                 break;
             };
+            if matches!(stop, StopMode::Root(_)) && self.take(r"\\") {
+                self.row_spacing();
+                return SequenceResult {
+                    nodes,
+                    row_break: true,
+                    right_delimiter: None,
+                };
+            }
             if let StopMode::Root(Some(close)) = stop {
                 if self.take(close) {
                     break;
@@ -406,6 +435,7 @@ impl<'a> MathParser<'a> {
                     self.consume_command();
                     let right = self.parse_delimiter();
                     return SequenceResult {
+                        row_break: false,
                         nodes,
                         right_delimiter: Some(right),
                     };
@@ -431,6 +461,7 @@ impl<'a> MathParser<'a> {
             }
         }
         SequenceResult {
+            row_break: false,
             nodes,
             right_delimiter: None,
         }

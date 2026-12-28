@@ -1,4 +1,5 @@
 use super::*;
+use crate::app::pdf::zoom;
 use std::{cell::Cell, rc::Rc};
 
 const UNITS: f32 = 1_000_000.;
@@ -65,6 +66,15 @@ impl HeronApp {
     }
     pub(super) fn has_inserts(&self) -> bool {
         self.records().any(|h| self.on_current_page(&h.anchor))
+    }
+    pub(in crate::app) fn insert_paper_scroll(&self) -> Option<&ScrollHandle> {
+        let editing = self
+            .tex
+            .insert
+            .as_ref()
+            .is_some_and(|d| self.on_current_page(&d.anchor));
+        (self.tex.cutting || (!self.tex.hidden && (editing || self.has_inserts())))
+            .then_some(&self.tex.scroll)
     }
     pub(super) fn toggle_cut(&mut self, cx: &mut Context<Self>) {
         if self.tex.insert.is_some() || self.tex.saving || self.guard_paper_note("剪开", cx) {
@@ -468,7 +478,7 @@ impl HeronApp {
                                 let offset = scroll.offset().y + scroll.bounds().top()
                                     - bounds.top()
                                     + px(50.);
-                                scroll.set_offset(point(px(0.), offset.min(px(0.))));
+                                scroll.set_offset(point(scroll.offset().x, offset.min(px(0.))));
                                 cx.notify()
                             })
                         })
@@ -660,37 +670,50 @@ impl HeronApp {
         let formulas = cache.parse(&inputs);
         let info = pdf.document.pages()[pdf.current_page];
         let aspect = info.width / info.height;
-        let mut stack = div().w_full().flex().flex_col().bg(rgb(PANEL));
-        // A standalone document has no paired split geometry. Recompute using its
-        // measured paper area after the first frame and after a sidebar resize.
-        if self.reading_pair.is_none() {
-            let prev = self.tex.standalone_width;
-            let entity = cx.entity();
-            stack = stack.child(
-                gpui::canvas(
-                    move |b, w, _| {
-                        if (b.size.width + px(24.) - prev).abs() > px(1.) {
-                            let entity = entity.clone();
-                            w.on_next_frame(move |_, cx| {
-                                entity.update(cx, |a, cx| {
-                                    a.tex.standalone_width = b.size.width + px(24.);
-                                    cx.notify()
-                                })
-                            });
-                        }
-                    },
-                    |_, _, _, _| (),
-                )
-                .w_full()
-                .h(px(0.)),
-            );
-        }
+        let factor = self.pdf_zoom.factor();
+        let mut stack = div()
+            .relative()
+            .debug_selector(|| "tex-page-stack".into())
+            .w(relative(factor))
+            .max_w(px(zoom::FIT_LIMIT * factor))
+            .mx_auto()
+            .flex()
+            .flex_col()
+            .bg(rgb(PANEL))
+            .child(self.pdf_width_probe(cx));
+        // Measure the viewport, not the zoomed paper. Changing zoom must not
+        // feed the scaled width back into the next layout pass.
+        let previous = self.tex.standalone_width;
+        let standalone = self.reading_pair.is_none();
+        let scroll = self.tex.scroll.clone();
+        let entity = cx.entity();
+        let probe = gpui::canvas(
+            move |b, w, _| {
+                let pane = b.size.width;
+                let old = scroll.bounds().size.width;
+                if old > px(0.) && pane > px(0.) && old != pane {
+                    scroll.set_offset(zoom::reflow_offset(old, pane, scroll.offset(), factor));
+                }
+                if standalone && (pane - previous).abs() > px(0.5) {
+                    let entity = entity.clone();
+                    w.on_next_frame(move |_, cx| {
+                        entity.update(cx, |app, cx| {
+                            app.tex.standalone_width = pane;
+                            cx.notify();
+                        });
+                    });
+                }
+            },
+            |_, _, _, _| (),
+        )
+        .absolute()
+        .size_full();
         let mut start = 0;
         let pane = self
             .reading_pair
             .as_ref()
             .map_or(self.tex.standalone_width, |p| p.paper_pane_width());
-        let page_width = (f32::from(pane) - 24.).max(100.);
+        let page_width = f32::from(zoom::width(pane, factor)).max(1.);
         for ((hit, editing), formula) in items.into_iter().zip(formulas) {
             if !self.on_current_page(&hit.anchor) {
                 continue;
@@ -718,16 +741,27 @@ impl HeronApp {
         }
         Some(
             div()
-                .id("tex-paper")
-                .debug_selector(|| "tex-paper".into())
-                .track_scroll(&self.tex.scroll)
+                .relative()
                 .flex_1()
                 .min_h(px(0.))
                 .w_full()
-                .bg(rgb(tokens::PAPER_DESK))
-                .overflow_y_scroll()
-                .p(px(12.))
-                .child(stack)
+                .child(probe)
+                .child(
+                    div()
+                        .id("tex-paper")
+                        .debug_selector(|| "tex-paper".into())
+                        .track_scroll(&self.tex.scroll)
+                        .size_full()
+                        .bg(rgb(tokens::PAPER_DESK))
+                        .overflow_scroll()
+                        .p(px(zoom::INSET))
+                        .on_scroll(cx.listener(|app, event: &gpui::ScrollEvent, window, cx| {
+                            if event.modifiers.control {
+                                app.on_pdf_scroll(event, window, cx);
+                            }
+                        }))
+                        .child(stack),
+                )
                 .into_any_element(),
         )
     }
