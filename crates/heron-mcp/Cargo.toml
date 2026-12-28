@@ -1,6 +1,6 @@
 [package]
 name = "heron-mcp"
-version = "0.0.65"
+version.workspace = true
 edition = "2021"
 
 [[bin]]

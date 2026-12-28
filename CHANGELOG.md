@@ -1,7 +1,13 @@
 # Changelog
 
-Heron uses `0.0.<build>` versions. Installer artifacts for each version are kept
-under `dist/releases/<version>/` so the previous stable build remains available.
+Heron uses `0.0.<build>` versions. Download the current Windows ZIP and previous builds from [GitHub Releases](https://github.com/Iamtianyuyang/Heron/releases).
+
+## 0.0.66 — 2026-12-29
+
+- Review symbol pairs proposed by a connected MCP client. Accept a step and its numbered links together, add pairs to an existing link, or keep the step alone. One undo reverses the group.
+- Follow the updated FlashAttention walkthrough from a formula to the Triton implementation. Try the Stable Softmax manuscript to edit LaTeX alongside the PDF and code.
+- Ship the Windows x64 desktop and local MCP server together. Both now use the workspace version. Update both executables when upgrading from the 0.0.65 preview.
+- Update the two locked zbus dependency lines to 5.19.1 and 6.9.0.
 
 ## 0.0.65 — 2026-12-03
 

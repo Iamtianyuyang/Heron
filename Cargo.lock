@@ -256,7 +256,7 @@ dependencies = [
  "futures-util",
  "getrandom 0.4.3",
  "serde",
- "zbus 5.19.0",
+ "zbus 5.19.1",
 ]
 
 [[package]]
@@ -269,7 +269,7 @@ dependencies = [
  "futures-util",
  "getrandom 0.4.3",
  "serde",
- "zbus 6.3.0",
+ "zbus 6.9.0",
 ]
 
 [[package]]
@@ -2853,7 +2853,7 @@ checksum = "e17592d60ebacc7d5e169f4663c5f84f9161cc90328abcfe8456f41e4dfcb284"
 
 [[package]]
 name = "heron-app"
-version = "0.0.65"
+version = "0.0.66"
 dependencies = [
  "encoding_rs",
  "heron-domain",
@@ -2870,7 +2870,7 @@ dependencies = [
 
 [[package]]
 name = "heron-domain"
-version = "0.0.65"
+version = "0.0.66"
 dependencies = [
  "serde",
  "serde_json",
@@ -2881,7 +2881,7 @@ dependencies = [
 
 [[package]]
 name = "heron-editor"
-version = "0.0.65"
+version = "0.0.66"
 dependencies = [
  "encoding_rs",
  "heron-app",
@@ -2893,7 +2893,7 @@ dependencies = [
 
 [[package]]
 name = "heron-exec"
-version = "0.0.65"
+version = "0.0.66"
 dependencies = [
  "tempfile",
  "windows-sys 0.101.0",
@@ -2901,7 +2901,7 @@ dependencies = [
 
 [[package]]
 name = "heron-gpui"
-version = "0.0.65"
+version = "0.0.66"
 dependencies = [
  "gpui",
  "gpui-component",
@@ -2925,7 +2925,7 @@ dependencies = [
 
 [[package]]
 name = "heron-index"
-version = "0.0.65"
+version = "0.0.66"
 dependencies = [
  "heron-domain",
  "libc",
@@ -2939,7 +2939,7 @@ dependencies = [
 
 [[package]]
 name = "heron-markdown"
-version = "0.0.65"
+version = "0.0.66"
 dependencies = [
  "heron-domain",
  "pulldown-cmark",
@@ -2949,7 +2949,7 @@ dependencies = [
 
 [[package]]
 name = "heron-mcp"
-version = "0.0.65"
+version = "0.0.66"
 dependencies = [
  "base64 0.22.1",
  "heron-domain",
@@ -2965,7 +2965,7 @@ dependencies = [
 
 [[package]]
 name = "heron-network"
-version = "0.0.65"
+version = "0.0.66"
 dependencies = [
  "serde_json",
  "thiserror 2.0.21",
@@ -2973,7 +2973,7 @@ dependencies = [
 
 [[package]]
 name = "heron-pdf"
-version = "0.0.65"
+version = "0.0.66"
 dependencies = [
  "hayro",
  "tempfile",
@@ -2982,7 +2982,7 @@ dependencies = [
 
 [[package]]
 name = "heron-process"
-version = "0.0.65"
+version = "0.0.66"
 dependencies = [
  "libc",
  "tempfile",
@@ -2991,7 +2991,7 @@ dependencies = [
 
 [[package]]
 name = "heron-store"
-version = "0.0.65"
+version = "0.0.66"
 dependencies = [
  "git2",
  "heron-domain",
@@ -4080,7 +4080,7 @@ dependencies = [
  "mac-notification-sys",
  "serde",
  "tauri-winrt-notification",
- "zbus 6.3.0",
+ "zbus 6.9.0",
 ]
 
 [[package]]
@@ -4581,7 +4581,7 @@ dependencies = [
  "serde_bytes",
  "sha2 0.11.3",
  "subtle",
- "zbus 6.3.0",
+ "zbus 6.9.0",
  "zeroize",
  "zgvariant",
 ]
@@ -7896,9 +7896,9 @@ dependencies = [
 
 [[package]]
 name = "zbus"
-version = "5.19.0"
+version = "5.19.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5db4be7c075cb421e4b7ee645541604239bd243ba7c357511f4ff3a74b555907"
+checksum = "2da099b19fd41254aef284ef9072100ec53f8f456bad64bd819155c333253b0b"
 dependencies = [
  "async-broadcast",
  "async-executor",
@@ -7924,16 +7924,16 @@ dependencies = [
  "uuid",
  "windows-sys 0.61.2",
  "winnow 1.0.5",
- "zbus_macros 5.19.0",
+ "zbus_macros 5.19.1",
  "zbus_names",
  "zvariant",
 ]
 
 [[package]]
 name = "zbus"
-version = "6.3.0"
+version = "6.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6b4aae740b23927ceabed962431abab2cdefb9f7f885e5bbab062da09bf580e4"
+checksum = "e4adc72f1c326825fe21d3f56b348c70f0c300910f33154204b9b661f0803142"
 dependencies = [
  "async-trait",
  "bitflags 2.13.2",
@@ -7942,27 +7942,27 @@ dependencies = [
  "hex",
  "libc",
  "ordered-stream",
- "rustix",
  "serde",
  "serde_repr",
- "socket2",
  "tokio",
  "tracing",
  "uds_windows",
  "uuid",
- "windows-sys 0.61.2",
+ "windows-sys 0.101.0",
  "winnow 1.0.5",
- "zbus_macros 6.6.0",
+ "zbus_macros 6.9.0",
  "zbus_utils",
  "zcheapstr",
+ "zocket",
+ "zoter",
  "zruntime",
 ]
 
 [[package]]
 name = "zbus_macros"
-version = "5.19.0"
+version = "5.19.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2990635d09ade6df1868f72f8cac69a876a90981e8bd3c40b1be413f8dc88f40"
+checksum = "6dc816465340e04d4ee24d162b2884cc783a034fa2ab235a7542a6cc6250abdb"
 dependencies = [
  "proc-macro-crate",
  "proc-macro2",
@@ -7975,9 +7975,9 @@ dependencies = [
 
 [[package]]
 name = "zbus_macros"
-version = "6.6.0"
+version = "6.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f6101224e3a5ff01f23f19510837e30aae926060869781b79f7b230203420c26"
+checksum = "20a1d9475002d1c9c4384c132dc115c530a26780472885d271202e1c7366e375"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -8011,9 +8011,9 @@ dependencies = [
 
 [[package]]
 name = "zcheapstr"
-version = "1.2.0"
+version = "1.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "939f186d9ecebe044315a5cb6d6f78568bbc21152adc954d5a0c2f58bdbc9920"
+checksum = "2da34e7164b75d803c3197b86e6cf61b874106fbd472c5082575a8bc5fbd0907"
 dependencies = [
  "serde",
 ]
@@ -8208,6 +8208,17 @@ checksum = "5c1011bb7a399425406a26c6f596feccb54832e0aa26faec7281561a5c514cc1"
 dependencies = [
  "libc",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "zoter"
+version = "0.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f443372a23cd604c033c0ada0ac496fab76f72d77bc994ab6a25b71a293bb71b"
+dependencies = [
+ "libc",
+ "tracing",
+ "zocket",
 ]
 
 [[package]]

@@ -4,7 +4,7 @@
 
 <p align="center">
   <a href="docs/media/heron-demo.mp4">Watch Codex map FlashAttention to Triton (0:58)</a> ·
-  <a href="https://github.com/Iamtianyuyang/Heron/releases/tag/v0.0.65">Windows preview</a> ·
+  <a href="https://github.com/Iamtianyuyang/Heron/releases/tag/v0.0.66">Windows x64</a> ·
   <a href="docs/media/flash-attention.zip?raw=true">Download the example</a>
 </p>
 
@@ -14,13 +14,13 @@ Where does FlashAttention compute the row sum on page 5? Follow the line from `r
 
 Select the steps you want to understand and ask Codex where they appear in the [codebase](examples/flash-attention/code). In this example, **Codex quickly matched each step to a section of the Triton kernel** without a file name or line numbers. Review the suggested links in Heron and keep the ones you’ve checked.
 
-Click a linked step to bring its code into view. In a separate query with the **current source build**, we asked Codex to match the symbols in step 10 to individual variables. Click **4** in the paper to find the row sum, then click the same number in the code to go back.
+Click a linked step to bring its code into view. In a separate query, we asked Codex to match the symbols in step 10 to individual variables. Click **4** in the paper to find the row sum, then click the same number in the code to go back.
 
 [Download the 58-second video](docs/media/heron-demo.mp4?raw=true) · 1920 × 1080 · Chinese captions · No audio
 
 ## Try FlashAttention on Windows
 
-1. Download the [v0.0.65 Windows x64 ZIP][windows] and extract it. This is an unsigned pre-release. Keep `heron-gpui.exe` and `heron-mcp.exe` together.
+1. Download the [v0.0.66 Windows x64 ZIP][windows] and extract it. This portable build is unsigned. Keep `heron-gpui.exe` and `heron-mcp.exe` together.
 2. Extract the [FlashAttention example](docs/media/flash-attention.zip?raw=true), or use [`examples/flash-attention`](examples/flash-attention) from a checkout. It includes the paper by Dao et al., a snapshot of the [authors’ code](examples/flash-attention/code), and 23 links. You can follow the walkthrough without installing CUDA or running the kernels.
 3. Start `heron-gpui.exe`, choose **打开项目** (Open project), and select the **`flash-attention` folder** containing `project.yaml`.
 
@@ -49,9 +49,9 @@ Select a proposal to preview the dashed line. Choose **采纳并连线** (Accept
 
 At **00:23**, the video switches to a separate query about step 10. The paper shifts the scores by the current block’s row maximum. The kernel also compares that value with the previous `lse_i`. If the previous value is larger, both the weights and the row sum shrink by the same factor.
 
-**Automatic numbering in the current source build** requires matching builds of both `heron-gpui` and `heron-mcp`. Select line 10 and ask Codex to return four `bindings` in reading order for the Triton branch without bias. Check the symbol names and source locations in the reply, then choose **采纳并编号** (Accept and number). **仅连线** (Link only) keeps just the step. **补充编号** (Add numbers) adds pairs to an existing matching link. One undo reverses the group.
+**Automatic numbering** requires matching builds of both `heron-gpui` and `heron-mcp`. Select line 10 and ask Codex to return four `bindings` in reading order for the Triton branch without bias. Check the symbol names and source locations in the reply, then choose **采纳并编号** (Accept and number). **仅连线** (Link only) keeps just the step. **补充编号** (Add numbers) adds pairs to an existing matching link. One undo reverses the group.
 
-In the **v0.0.65 Windows preview**, pair symbols manually. Box a symbol, choose **绑定参数** (Bind parameter), then click its variable in the code.
+You can also pair symbols manually. Box a symbol, choose **绑定参数** (Bind parameter), then click its variable in the code.
 
 | Number | Symbol on line 10 | Triton variable | What to look for |
 | --- | --- | --- | --- |
@@ -102,7 +102,7 @@ Heron uses Rust, GPUI, and SQLite. The repository [pins Rust 1.100.1](rust-toolc
 cargo build --release --locked -p heron-gpui -p heron-mcp
 ```
 
-Run `target/release/heron-gpui` (`.exe` on Windows) and open an example folder. For a staged Windows build, the [PowerShell packaging script](scripts/package-windows.ps1) takes a new or empty destination. Linux [CI](docs/linux-ci.md) runs workspace checks. The v0.0.65 download is for Windows x64.
+Run `target/release/heron-gpui` (`.exe` on Windows) and open an example folder. For a staged Windows build, the [PowerShell packaging script](scripts/package-windows.ps1) takes a new or empty destination. Linux [CI](docs/linux-ci.md) runs workspace checks. The v0.0.66 download is for Windows x64.
 
 | For more detail | Start here |
 | --- | --- |
@@ -110,6 +110,6 @@ Run `target/release/heron-gpui` (`.exe` on Windows) and open an example folder. 
 | Explore the desktop and storage layers | [Architecture](docs/architecture.md) |
 | Change a feature and check it locally | [Feature guide](docs/feature-guide.md) · [Windows checklist](docs/windows-checklist.md) |
 
-[windows]: https://github.com/Iamtianyuyang/Heron/releases/download/v0.0.65/Heron-v0.0.65-windows-x86_64.zip
-[checksum]: https://github.com/Iamtianyuyang/Heron/releases/download/v0.0.65/Heron-v0.0.65-windows-x86_64.sha256
-[release]: https://github.com/Iamtianyuyang/Heron/releases/tag/v0.0.65
+[windows]: https://github.com/Iamtianyuyang/Heron/releases/download/v0.0.66/Heron-v0.0.66-windows-x86_64.zip
+[checksum]: https://github.com/Iamtianyuyang/Heron/releases/download/v0.0.66/Heron-v0.0.66-windows-x86_64.sha256
+[release]: https://github.com/Iamtianyuyang/Heron/releases/tag/v0.0.66
