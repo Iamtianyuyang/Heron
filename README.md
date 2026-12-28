@@ -3,7 +3,7 @@
 <p align="center"><strong>See how a paper’s algorithm maps to a codebase.</strong></p>
 
 <p align="center">
-  <a href="docs/media/heron-demo.mp4">Watch Codex map FlashAttention to Triton (0:47)</a> ·
+  <a href="docs/media/heron-demo.mp4">Watch Codex map FlashAttention to Triton (0:58)</a> ·
   <a href="https://github.com/Iamtianyuyang/Heron/releases/tag/v0.0.65">Windows preview</a> ·
   <a href="docs/media/flash-attention.zip?raw=true">Download the example</a>
 </p>
@@ -16,7 +16,7 @@ Select the steps you want to understand and ask Codex where they appear in the [
 
 Click a linked step to bring its code into view. In a separate query with the **current source build**, we asked Codex to match the symbols in step 10 to individual variables. Click **4** in the paper to find the row sum, then click the same number in the code to go back.
 
-[Download the 47-second video](docs/media/heron-demo.mp4?raw=true) · 1920 × 1080 · Chinese captions · No audio
+[Download the 58-second video](docs/media/heron-demo.mp4?raw=true) · 1920 × 1080 · Chinese captions · No audio
 
 ## Try FlashAttention on Windows
 
@@ -64,17 +64,17 @@ At **00:27**, follow **3** and **4** from the paper to the code. Click a number 
 
 ![FlashAttention page 5 in Heron, with the four numbered pairs and the connection to the forward kernel](docs/media/flash-attention.png)
 
-To add your own equation, choose **剪开** (Cut) and click just below Algorithm 1. Enter the row sum in LaTeX, select **渲染** (Rendered), then **保存** (Save).
+At **00:36**, choose **批注** (Annotate) on the linked block. The note explains that [line 217](examples/flash-attention/code/flash_attn/flash_attn_triton.py#L217) sums the weights in each row of the current block. Save the note and scroll the paper to see it move with the equation.
+
+At **00:40**, choose **剪开** (Cut). Move the blue line just below Algorithm 1 and click to make room for a note. Enter the LaTeX expression below, choose **渲染** (Rendered), then **保存** (Save). The note sits between the algorithm and the next paragraph. The original PDF stays intact.
 
 ```latex
-\ell_{ij} = \sum_k e^{s_k - m_{ij}}
+\text{第 10 步：逐行求和}\quad \tilde{\ell}_{ij}[r] = \sum_k \tilde{P}_{ij}[r,k]
 ```
-
-At **00:36**, choose **批注** (Annotate) on the linked block. The note explains that [line 217](examples/flash-attention/code/flash_attn/flash_attn_triton.py#L217) sums the weights in each row of the current block. Save the note and scroll the paper to see it move with the equation.
 
 ## Write your own paper
 
-At **00:40**, the video shows Heron compiling [Stable Softmax](examples/stable-softmax) ([download ZIP](docs/media/stable-softmax.zip?raw=true)). This editable example includes a [one-page manuscript](examples/stable-softmax/theory/main.tex), the [PDF](examples/stable-softmax/papers/softmax.pdf), and a [runnable Python example](examples/stable-softmax/code/softmax.py).
+At **00:51**, the video shows Heron compiling [Stable Softmax](examples/stable-softmax) ([download ZIP](docs/media/stable-softmax.zip?raw=true)). This editable example includes a [one-page manuscript](examples/stable-softmax/theory/main.tex), the [PDF](examples/stable-softmax/papers/softmax.pdf), and a [runnable Python example](examples/stable-softmax/code/softmax.py).
 
 Choose **LaTeX → 三栏** (Three columns), then **编译** (Compile). Edit the manuscript on the left, check the typeset result in the middle, and keep Python on the right. You can also link a selection in the LaTeX source to code.
 
