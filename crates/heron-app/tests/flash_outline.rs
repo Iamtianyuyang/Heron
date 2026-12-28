@@ -1,16 +1,16 @@
 use heron_app::CodeMemory;
-use std::{fs, path::Path};
+use std::fs;
+use std::path::Path;
+
+#[path = "../../test_support/temp_dir.rs"]
+mod temp_dir;
 
 #[test]
 #[ignore = "requires a locally installed codebase-memory-mcp"]
 fn flash_cuda_outline() {
-    let parent = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target");
-    fs::create_dir_all(&parent).unwrap();
-    let dir = tempfile::Builder::new()
-        .prefix("flash-outline-")
-        .tempdir_in(parent)
-        .unwrap();
+    let dir = temp_dir::TestDir::new("flash-outline-").unwrap();
     let project = dir.path().join("flash-attention");
+    let cache = dir.path().join("cache").display().to_string();
     let file = "code/csrc/flash_attn/src/softmax.h";
     let dest = project.join(file);
     fs::create_dir_all(dest.parent().unwrap()).unwrap();
@@ -24,10 +24,10 @@ fn flash_cuda_outline() {
     let memory = CodeMemory::with_launch(
         heron_app::discover_binary().unwrap(),
         vec![],
-        vec![(
-            "HERON_CODE_MEMORY_CACHE_DIR".into(),
-            dir.path().join("cache").display().to_string(),
-        )],
+        vec![
+            ("HERON_CODE_MEMORY_CACHE_DIR".into(), cache.clone()),
+            ("CBM_RUNTIME_DIR".into(), cache),
+        ],
     );
     let status = memory.prepare(Some(&project));
     assert!(status.error.is_none(), "{status:?}");
@@ -40,4 +40,7 @@ fn flash_cuda_outline() {
         "{outline:?}"
     );
     memory.stop();
+    let root = dir.path().to_owned();
+    drop(dir);
+    assert!(!root.try_exists().unwrap());
 }

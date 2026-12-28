@@ -568,6 +568,8 @@ impl HeronApp {
         code_memory: Arc<CodeMemory>,
         cx: &mut Context<Self>,
     ) -> Self {
+        #[cfg(test)]
+        tests::fixtures::track_app(&data_dir, cx);
         editor::Component::initialize(cx);
         let markdown_list = ListState::new(0, ListAlignment::Top, px(720.));
         let scroll_weak = cx.weak_entity();
@@ -7987,6 +7989,12 @@ impl Render for HeronApp {
 
 impl Drop for HeronApp {
     fn drop(&mut self) {
+        self.shutdown_services();
+    }
+}
+
+impl HeronApp {
+    fn shutdown_services(&mut self) {
         self.code_memory.stop();
         self.shutdown_mcp();
         let Some(mut session) = self.session.take() else {

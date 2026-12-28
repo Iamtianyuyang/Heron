@@ -13,12 +13,16 @@ use heron_app::{
 use heron_domain::links::{CodeBlock, Evidence, LinksFile, PageArea, RegionKind, Role, LINKS_PATH};
 use heron_domain::links_yaml;
 use heron_markdown::BlockKind;
-use tempfile::{tempdir, TempDir};
 
 use super::algorithms::{CandidateLookupResult, CandidateSource};
 use super::code_outline::OutlineProvider;
 use super::*;
 
+use fixtures::{tempdir, TempDir};
+
+#[path = "../../../test_support/channel.rs"]
+mod channel;
+pub(super) mod fixtures;
 mod settings_page;
 pub(super) mod tab_navigation;
 
@@ -88,6 +92,17 @@ pub(super) fn setup_pdf_project(with_area: bool) -> Fixture {
     file.schema = file.canonical_schema();
     fs::write(fixture.project.join(LINKS_PATH), links_yaml(&file).unwrap()).unwrap();
     fixture
+}
+
+#[gpui::test]
+fn pdf_fixture_is_removed_before_gpui_teardown(cx: &mut TestAppContext) {
+    let root = {
+        let fixture = setup_pdf_project(false);
+        let (_app, _view) = open_project_window(cx, &fixture);
+        assert!(fixture.data.join("heron.db").is_file());
+        fixture._temp.path().to_owned()
+    };
+    assert!(!root.try_exists().unwrap(), "leaked fixture: {root:?}");
 }
 
 fn pump_until(
@@ -7275,13 +7290,12 @@ fn mcp_desktop_pairing_approval_decline_audit_and_disconnect(cx: &mut TestAppCon
     let (app, cx) = open_project_window(cx, &fixture);
     let server = heron_mcp::server::Server::new(fixture.project.clone(), &fixture.data, false)
         .expect("start in-process MCP server");
-    let receipt = serde_json::to_string(
-        &server
-            .channel()
-            .pair(server.identity())
-            .expect("create pairing receipt"),
-    )
-    .unwrap();
+    let receipt = server
+        .channel()
+        .pair(server.identity())
+        .expect("create pairing receipt");
+    let folder = channel::channel_folder(&receipt);
+    let receipt = serde_json::to_string(&receipt).unwrap();
 
     click(cx, "btn-mcp");
     assert!(cx.debug_bounds("mcp-access").is_some());
@@ -7398,6 +7412,7 @@ fn mcp_desktop_pairing_approval_decline_audit_and_disconnect(cx: &mut TestAppCon
         assert_eq!(app.mcp_ui.status.as_deref(), Some("已断开资料连接。"));
         assert!(!app.mcp_ui.audit.is_empty());
     });
+    channel::wait_folder_removed(&folder);
     assert!(server.channel().result(&request_id).is_err());
     close_mcp_app(cx, &app);
 }

@@ -1,17 +1,21 @@
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
 
 use heron_mcp::channel::ChannelManager;
-use heron_mcp::crypto::{b64_decode, b64_encode, channel_id, now_ms, random_uuid_v4};
+use heron_mcp::crypto::{b64_decode, b64_encode, now_ms, random_uuid_v4};
 use heron_mcp::desktop::{
     inspect_pairing, verify_receipt, DesktopChannel, DesktopJob, DesktopMaterial, DesktopSnapshot,
 };
 use heron_mcp::identity::SigningIdentity;
 use serde_json::{json, Value};
 use tempfile::tempdir;
+
+#[path = "../../test_support/channel.rs"]
+mod channel;
+use channel::{channel_folder, wait_folder_removed};
 
 struct Fixture {
     _temp: tempfile::TempDir,
@@ -43,21 +47,6 @@ impl Fixture {
     fn pair(&self) -> Value {
         self.channel.pair(&self.identity).unwrap()
     }
-}
-
-fn channel_folder(receipt: &Value) -> PathBuf {
-    let peer = &receipt["peer"];
-    let address = channel_id(
-        "heron-channel-v1",
-        peer["project"].as_str().unwrap(),
-        peer["session"].as_str().unwrap(),
-        peer["fingerprint"].as_str().unwrap(),
-        receipt["exchange"].as_str().unwrap(),
-    );
-    std::env::temp_dir()
-        .canonicalize()
-        .unwrap()
-        .join(format!("heron-mcp-v1-{address}"))
 }
 
 fn wait_snapshot<F>(
@@ -97,16 +86,6 @@ fn wait_task(channel: &ChannelManager) -> Value {
         thread::sleep(Duration::from_millis(50));
     }
     panic!("timed out waiting for desktop task");
-}
-
-fn wait_folder_removed(folder: &Path) {
-    for _ in 0..300 {
-        if !folder.exists() {
-            return;
-        }
-        thread::sleep(Duration::from_millis(50));
-    }
-    panic!("channel folder was not cleaned up: {}", folder.display());
 }
 
 #[test]

@@ -273,7 +273,7 @@ fn unreadable_folder_stays_visible_and_retries_without_reloading_parent(cx: &mut
 
 #[gpui::test]
 fn deferred_root_candidate_beyond_first_page_never_overwrites_manual_open(cx: &mut TestAppContext) {
-    let temp = tempfile::tempdir().unwrap();
+    let temp = crate::app::tests::fixtures::tempdir().unwrap();
     let root = temp.path().join("project");
     fs::create_dir(&root).unwrap();
     for number in 0..1001 {

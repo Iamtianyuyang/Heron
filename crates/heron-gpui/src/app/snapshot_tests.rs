@@ -3,9 +3,9 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use gpui::{size, Entity, EntityInputHandler, Modifiers, TestAppContext, VisualTestContext};
-use tempfile::{tempdir, TempDir};
 
 use super::snapshots::SnapshotField;
+use super::tests::fixtures::{tempdir, TempDir};
 use super::*;
 
 struct SnapshotFixture {

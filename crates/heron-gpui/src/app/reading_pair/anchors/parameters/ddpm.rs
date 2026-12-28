@@ -79,7 +79,7 @@ fn follow(app: &Entity<HeronApp>, view: &mut VisualTestContext, id: &str, to_cod
 #[ignore = "set HERON_DDPM_FOCUS to a new sample created with scripts/e2e/ddpm-focus.py"]
 fn ddpm_numbered_steps_and_outer_wires_survive_real_paper_reflow(cx: &mut TestAppContext) {
     let input = PathBuf::from(std::env::var_os("HERON_DDPM_FOCUS").unwrap());
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = crate::app::tests::fixtures::tempdir().unwrap();
     let project = tmp.path().join("ddpm");
     let data = tmp.path().join("data");
     for file in ["project.yaml", "theory/links.yaml", PAPER, SOURCE] {

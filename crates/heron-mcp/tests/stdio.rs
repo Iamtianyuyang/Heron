@@ -18,13 +18,25 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use tempfile::tempdir;
 
+#[path = "../../test_support/channel.rs"]
+mod channel;
+
 struct Fixture {
-    _temp: tempfile::TempDir,
     root: PathBuf,
     data: PathBuf,
     database: Database,
     project_key: String,
     file: LinksFile,
+    // Fields drop in declaration order. Close SQLite before deleting its files.
+    _temp: tempfile::TempDir,
+}
+
+#[test]
+fn stdio_fixture_releases_database_before_directory_cleanup() {
+    let fixture = fixture();
+    let root = fixture._temp.path().to_owned();
+    drop(fixture);
+    assert!(!root.try_exists().unwrap(), "leaked MCP fixture: {root:?}");
 }
 
 fn contract_file() -> LinksFile {
@@ -1259,6 +1271,11 @@ impl DesktopSimulator {
         .unwrap();
     }
 
+    fn disconnect(&mut self) {
+        self.reply(json!({ "kind": "disconnect" }));
+        channel::wait_folder_removed(&self.folder);
+    }
+
     fn foreign_keys(&self) -> (String, ChannelKeys) {
         let pair = ExchangeKeyPair::generate().unwrap();
         let client_exchange = pair.exchange().to_string();
@@ -1307,7 +1324,14 @@ impl DesktopSimulator {
 
 impl Drop for DesktopSimulator {
     fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.folder);
+        if std::thread::panicking() {
+            let _ = fs::remove_dir_all(&self.folder);
+        } else {
+            assert!(
+                !self.folder.try_exists().unwrap(),
+                "leaked desktop response"
+            );
+        }
     }
 }
 
@@ -1413,6 +1437,7 @@ fn client_can_request_analysis_only_after_the_desktop_approves_that_ticket() {
         true
     );
     desktop.disconnect().unwrap();
+    channel::wait_folder_removed(&channel::channel_folder(&receipt));
     client.close();
 }
 
@@ -1531,7 +1556,7 @@ fn selection_tasks_scope_source_search_and_only_return_checked_candidates() {
             ["isError"],
         true
     );
-    desktop.reply(json!({"kind":"disconnect"}));
+    desktop.disconnect();
     assert_eq!(hash(&fixture.root.join(LINKS_PATH)), unchanged);
     assert_eq!(fs::read_to_string(path).unwrap(), text);
     client.close();
@@ -1806,14 +1831,7 @@ fn native_desktop_channel_supports_pairing_requests_jobs_and_disconnect() {
         format!("{line}\r\npass\r\n")
     );
 
-    desktop.reply(json!({ "kind": "disconnect" }));
-    for _ in 0..120 {
-        if !desktop.folder.join("request").exists() {
-            break;
-        }
-        thread::sleep(Duration::from_millis(50));
-    }
-    assert!(!desktop.folder.join("request").exists());
+    desktop.disconnect();
     let after_disconnect = client.tool("heron_library_search", json!({ "query": "private-query" }));
     assert_eq!(after_disconnect["result"], denied);
     client.close();
@@ -1890,6 +1908,7 @@ fn handshake_bad_packets_are_retryable_and_do_not_pin_client() {
         released["result"]["structuredContent"],
         json!({ "materials": [{ "title": "Recovered", "text": "Channel accepted the valid client" }] })
     );
+    desktop.disconnect();
     client.close();
 }
 
@@ -2239,5 +2258,6 @@ fn desktop_current_selection_round_trip_names_every_terminal_state() {
         unknown["result"]["structuredContent"]["status"],
         "not_found"
     );
+    desktop.disconnect();
     client.close();
 }

@@ -1,17 +1,18 @@
 use super::*;
 use crate::app::reading_pair::tests::assert_desk_rows;
 use crate::app::reading_pair::{drag_box, page_loaded};
-use crate::app::tests::{click, pump_visual_until, setup_pdf_project};
+use crate::app::tests::{click, pump_visual_until, setup_pdf_project, Fixture};
 use gpui::{TestAppContext, VisualTestContext};
 
 fn open_pair(
     cx: &mut TestAppContext,
     width: f32,
     height: f32,
-) -> (gpui::Entity<HeronApp>, &mut VisualTestContext) {
+) -> (Fixture, &mut VisualTestContext) {
     let fixture = setup_pdf_project(false);
-    let (app, view) =
-        cx.add_window_view(move |_, cx| HeronApp::new(Some(fixture.project), fixture.data, cx));
+    let project = fixture.project.clone();
+    let data = fixture.data.clone();
+    let (app, view) = cx.add_window_view(move |_, cx| HeronApp::new(Some(project), data, cx));
     view.simulate_resize(size(px(width), px(height)));
     app.update_in(view, |app, _, cx| {
         app.open_document("papers/fixture.pdf", cx)
@@ -23,14 +24,14 @@ fn open_pair(
     pump_visual_until(view, &app, |app| {
         !app.paper_box_active() && app.selected_link.is_some()
     });
-    (app, view)
+    (fixture, view)
 }
 
 #[gpui::test]
 fn grouped_row_keeps_every_group_in_one_row_and_moves_low_frequency_actions(
     cx: &mut TestAppContext,
 ) {
-    let (_, view) = open_pair(cx, 1920., 1080.);
+    let (_fixture, view) = open_pair(cx, 1920., 1080.);
     for (width, height) in [(960., 640.), (1366., 768.), (1920., 1080.), (2560., 1440.)] {
         view.simulate_resize(size(px(width), px(height)));
         view.run_until_parked();
@@ -158,7 +159,7 @@ fn grouped_row_keeps_every_group_in_one_row_and_moves_low_frequency_actions(
 
 #[gpui::test]
 fn fallback_entry_shows_only_while_the_inline_actions_are_hidden(cx: &mut TestAppContext) {
-    let (_, view) = open_pair(cx, 1440., 900.);
+    let (_fixture, view) = open_pair(cx, 1440., 900.);
     assert!(view.debug_bounds("desk-actions").is_some());
     for _ in 0..2 {
         click(view, "desk-actions");
@@ -174,7 +175,7 @@ fn fallback_entry_shows_only_while_the_inline_actions_are_hidden(cx: &mut TestAp
 
 #[gpui::test]
 fn density_menu_opens_from_the_more_menu_at_the_right_edge(cx: &mut TestAppContext) {
-    let (_, view) = open_pair(cx, 960., 640.);
+    let (_fixture, view) = open_pair(cx, 960., 640.);
     click(view, "desk-more");
     click(view, "desk-lines");
     let panel = view.debug_bounds("desk-density-menu").unwrap();
