@@ -4932,7 +4932,7 @@ fn writing_title_input_uses_utf16_ime_selection_and_validates_titles(cx: &mut Te
 
     click(cx, "writing-new-title");
     cx.simulate_keystrokes("ctrl-a");
-    cx.simulate_input("DDPM");
+    cx.simulate_input("ddpm");
     click(cx, "writing-create");
     pump_writing_until(cx, &app, |app| {
         !app.writing_ui.creating
