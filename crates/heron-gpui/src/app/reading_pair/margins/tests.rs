@@ -209,6 +209,15 @@ fn long_margin_fallback_keeps_both_locations_visible_in_a_narrow_window(cx: &mut
             direct.size.height > px(0.)
                 && direct.bottom() <= view.debug_bounds("pdf-scroll").unwrap().top() + px(1.)
         );
+        let page = view.debug_bounds("pdf-page").unwrap();
+        assert!(
+            (direct.left() - page.left()).abs() <= px(1.),
+            "{width}: {direct:?} {page:?}"
+        );
+        assert!(
+            (direct.right() - page.right()).abs() <= px(1.),
+            "{width}: {direct:?} {page:?}"
+        );
         let bar = crate::app::reading_pair::tests::assert_desk_rows(view);
         let route = view.debug_bounds("desk-route-chip").unwrap();
         let paper = view.debug_bounds("desk-route-paper").unwrap();

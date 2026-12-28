@@ -9,7 +9,7 @@ mod tests;
 pub(in crate::app) use geometry::reflow_offset;
 pub(in crate::app) use geometry::width;
 use geometry::zoom_offset;
-pub(in crate::app) use geometry::{FIT_LIMIT, INSET};
+pub(in crate::app) use geometry::{sheet_left, FIT_LIMIT, INSET};
 
 const MIN: i16 = 50;
 const MAX: i16 = 300;

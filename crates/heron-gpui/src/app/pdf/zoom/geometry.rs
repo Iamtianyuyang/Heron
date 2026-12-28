@@ -11,6 +11,13 @@ fn left(pane: Pixels, page: Pixels) -> Pixels {
     ((pane - page) * 0.5).max(px(INSET))
 }
 
+// Wheel events can push the requested offset past the sheet before GPUI
+// constrains it during layout. Draw overlays at the same clamped position.
+pub(in crate::app) fn sheet_left(pane: Pixels, page: Pixels, offset: Pixels) -> Pixels {
+    let min = (pane - page - px(2. * INSET)).min(px(0.));
+    left(pane, page) + offset.clamp(min, px(0.))
+}
+
 fn horizontal(
     pane: Pixels,
     page: Pixels,

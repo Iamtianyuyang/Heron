@@ -4,6 +4,8 @@ use heron_store::MarginPosition;
 
 use super::*;
 use crate::app::canvas::CanvasNoteTarget;
+use crate::app::pdf::zoom;
+use crate::markdown_view::paper_text_font;
 
 mod gesture;
 mod grip;
@@ -142,7 +144,7 @@ impl HeronApp {
         let page = pdf.current_page as u32 + 1;
         let revision = session.state().registry_revision;
         let dragging = pair.margins.dragging() && layout.key.is_some_and(|key| key.1 == page);
-        let width = crate::app::pdf::zoom::width(pair.split.paper_width, self.pdf_zoom.factor());
+        let width = zoom::width(pair.split.paper_width, self.pdf_zoom.factor());
         if !dragging
             && (layout.key != Some((revision, page))
                 || layout.surface
@@ -151,7 +153,11 @@ impl HeronApp {
             layout.refresh(self, session, image, page, width, window);
         }
         let visible = if self.pdf_zoom.factor() > 1. && width > px(0.) {
-            let x = (-pair.anchors.scroll.offset().x - px(crate::app::pdf::zoom::INSET)) / width;
+            let x = -zoom::sheet_left(
+                pair.paper_pane_width(),
+                width,
+                pair.anchors.scroll.offset().x,
+            ) / width;
             Some((x.max(0.), (x + pair.split.paper_width / width).min(1.)))
         } else {
             None
@@ -220,22 +226,31 @@ impl HeronApp {
             .filter(|card| card.in_header)
             .peekable();
         let key = notes.peek()?.id.clone();
+        // Match the visible paper edges, including centering at low zoom
+        // and the exposed gutter at either end of horizontal scrolling.
+        let pair = self.reading_pair.as_ref()?;
+        let pane = pair.paper_pane_width();
+        let sheet = zoom::width(pane, self.pdf_zoom.factor());
+        let x = zoom::sheet_left(pane, sheet, pair.anchors.scroll.offset().x);
+        let left = x.max(px(0.));
+        let right = (x + sheet).min(pane);
+
         Some(
             div()
                 .id(SharedString::from(format!("paper-notes-{key}")))
                 .debug_selector(|| "paper-full-note".into())
-                .w_full()
+                .mt(px(zoom::INSET))
+                .ml(left)
+                .w((right - left).max(px(1.)))
                 .max_h(relative(0.3))
                 .overflow_y_scroll()
                 .bg(rgb(tokens::PANEL))
                 .children(notes.map(|card| {
                     div()
                         .w_full()
-                        .border_l_2()
-                        .border_color(rgb(card.color))
-                        .px(px(3. * tokens::GRID))
-                        .py(px(tokens::GRID))
-                        .font_family(ui_font())
+                        .px(px(zoom::INSET))
+                        .py(px(2. * tokens::GRID))
+                        .font_family(paper_text_font())
                         .text_size(card.font)
                         .line_height(card.line)
                         .text_color(rgb(tokens::TEXT))
@@ -307,12 +322,10 @@ impl HeronApp {
             .flex()
             .items_center()
             .pr(px(2. * tokens::GRID))
-            .rounded(px(tokens::GRID))
-            .bg(rgb(if active { tokens::BG } else { tokens::PANEL }))
-            .hover(|el| el.bg(rgb(tokens::SIDEBAR)))
-            .border_l_2()
-            .border_color(rgb(card.color))
-            .font_family(ui_font())
+            .pl(px(2.))
+            .bg(rgb(tokens::PANEL))
+            .when(drag.is_some(), |note| note.bg(rgb(tokens::BG)))
+            .font_family(paper_text_font())
             .text_size(card.font)
             .line_height(card.line)
             .text_color(rgb(tokens::TEXT))
@@ -323,6 +336,7 @@ impl HeronApp {
             div()
                 .flex_none()
                 .w(card.label_width)
+                .font_family(ui_font())
                 .font_features(self.numerals.features())
                 .text_size(card.font.min(px(tokens::CAPTION)))
                 .font_weight(gpui::FontWeight::SEMIBOLD)

@@ -30,7 +30,7 @@ fn code_font() -> &'static str {
 
 // Equation tags are running text. A math font uses taller delimiters than
 // the surrounding paper even when its digits have the correct height.
-fn equation_tag_font() -> &'static str {
+pub(crate) fn paper_text_font() -> &'static str {
     if cfg!(windows) {
         "Times New Roman"
     } else {
@@ -805,7 +805,7 @@ pub(crate) fn render_math_with_margin(
                             .justify_end()
                             .min_w(px(tag_width + margin))
                             .pl(px(margin))
-                            .font_family(equation_tag_font())
+                            .font_family(paper_text_font())
                             .text_color(rgb(color))
                             .text_size(px(font_size))
                             .line_height(px(font_size * 1.22))

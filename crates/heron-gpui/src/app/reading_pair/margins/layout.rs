@@ -69,7 +69,7 @@ impl Card {
     fn measure(&mut self, window: &Window, sheet: Pixels, fit: Pixels, max_width: Pixels) {
         let run = TextRun {
             len: self.note.len(),
-            font: gpui::font(ui_font()),
+            font: gpui::font(paper_text_font()),
             color: rgb(tokens::TEXT).into(),
             background_color: None,
             underline: None,
@@ -91,25 +91,39 @@ impl Card {
             .max()
             .unwrap_or_default();
         // Match the font and line height of the painted note, leaving room
-        // for the grip, source label, border and fractional-DPI rounding.
+        // for the grip, source label, inset and fractional-DPI rounding.
         let reserved = self.label_width + px(grip::TARGET + 2. * tokens::GRID + 4.);
-        let width = note_width(longest + reserved + px(2.), fit)
+        let mut width = note_width(longest + reserved + px(2.), fit)
             .min(max_width)
             .floor()
             .max(px(1.));
-        self.width = (width / sheet).min(1.);
-        let wrap = (width - reserved).max(px(1.));
-        let lines =
-            window
-                .text_system()
-                .shape_text(self.note.clone(), self.font, &[run], Some(wrap), None);
-        let height = lines
-            .map(|lines| {
-                lines.iter().fold(px(0.), |sum, line| {
-                    sum + line.size(self.line).height.max(self.line)
+        let measure = |width: Pixels| {
+            let wrap = (width - reserved).max(px(1.));
+            system
+                .shape_text(
+                    self.note.clone(),
+                    self.font,
+                    std::slice::from_ref(&run),
+                    Some(wrap),
+                    None,
+                )
+                .map(|lines| {
+                    lines.iter().fold(px(0.), |sum, line| {
+                        sum + line.size(self.line).height.max(self.line)
+                    })
                 })
-            })
-            .unwrap_or_else(|_| self.line * self.note.chars().count() as f32);
+                .unwrap_or_else(|_| self.line * self.note.chars().count() as f32)
+        };
+        let height = measure(width);
+        // Keep a short marginal quotation from leaving a few characters
+        // alone on its second line. Preserve explicit breaks and line count.
+        if self.link_index.is_none() && height == self.line * 2. && !self.note.contains('\n') {
+            let balanced = (reserved + longest * 0.6).ceil().max(px(120.));
+            if balanced < width && measure(balanced) == height {
+                width = balanced;
+            }
+        }
+        self.width = (width / sheet).min(1.);
         self.height = (height + px(2. * tokens::GRID)).max(px(grip::TARGET + 4.));
     }
 }

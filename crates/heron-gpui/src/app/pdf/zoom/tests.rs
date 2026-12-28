@@ -36,6 +36,17 @@ fn assert_close(actual: Pixels, expected: Pixels) {
 }
 
 #[test]
+fn overlay_edges_follow_the_painted_page_even_after_excess_wheel_input() {
+    let pane = px(740.);
+    let page = width(pane, 1.3);
+    assert_close(sheet_left(pane, page, px(78.)), px(INSET));
+    assert_close(sheet_left(pane, page, px(-400.)) + page, pane - px(INSET));
+    assert_close(sheet_left(pane, page, px(-100.)), px(INSET - 100.));
+    let small = width(pane, 0.8);
+    assert_close(sheet_left(pane, small, px(-100.)), (pane - small) * 0.5);
+}
+
+#[test]
 fn button_round_trips_never_scale_the_blank_inset() {
     let pane = px(832.);
     let focus = point(pane * 0.5, px(0.));
