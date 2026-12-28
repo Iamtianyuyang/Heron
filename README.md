@@ -1,20 +1,22 @@
 <h1 align="center"><img src="assets/brand/icons/logo-128.png" alt="" width="44" align="absmiddle"> Heron</h1>
 
-<p align="center"><strong>Trace an equation to the lines of code that implement it.</strong></p>
+<p align="center"><strong>See how a paper’s algorithm maps to a codebase.</strong></p>
 
 <p align="center">
-  <a href="docs/media/heron-demo.mp4">Watch Heron trace FlashAttention from paper to code (0:40)</a> ·
+  <a href="docs/media/heron-demo.mp4">Watch Codex map FlashAttention to Triton (0:37)</a> ·
   <a href="https://github.com/Iamtianyuyang/Heron/releases/tag/v0.0.65">Windows preview</a> ·
   <a href="docs/media/flash-attention.zip?raw=true">Download the example</a>
 </p>
 
-[![Clicking numbers 1 to 4 on line 10 of FlashAttention Algorithm 1 selects the corresponding variables in the Triton kernel. Clicking 3 in the code returns to the paper.](docs/media/heron-preview.gif)](docs/media/heron-demo.mp4)
+[![Codex maps four steps of FlashAttention to the Triton kernel. Heron follows the links and highlights the variables paired with each symbol.](docs/media/heron-preview.gif)](docs/media/heron-demo.mp4)
 
-[FlashAttention](examples/flash-attention/papers/flash-attention.pdf) spans 34 pages. The accompanying [code tree](examples/flash-attention/code) contains 938 files. Where does the matrix multiplication on page 5 happen?
+[FlashAttention](examples/flash-attention/papers/flash-attention.pdf) spans 34 pages. Its [code tree](examples/flash-attention/code) contains 938 files. Where does the forward pass implement the four steps on page 5?
 
-In Heron, ask Codex to find the implementation and review the proposed link. Or connect the paper and code yourself, down to individual variables. Click **4** in Algorithm 1 to jump to `l_ij` on [line 217](examples/flash-attention/code/flash_attn/flash_attn_triton.py#L217). Write a formula between paragraphs or attach a note to the link without editing the PDF.
+We selected lines 9–12 of Algorithm 1 in Heron and asked Codex to find the Triton implementation without giving it a source file or code line numbers. **Codex proposed four links in 71 seconds** on this run. The timing ends when Heron receives the proposals, before human review. The video skips the wait.
 
-[Download the 40-second video](docs/media/heron-demo.mp4?raw=true) · 2560 × 1440 · Chinese captions · No audio
+Once you accept a link, selecting a step brings its code into view. You can also pair individual symbols with variables. Click **4** to see where the kernel sums a row, then click the number in the code to go back.
+
+[Download the 37-second video](docs/media/heron-demo.mp4?raw=true) · 2560 × 1440 · Chinese captions · No audio
 
 ## Try FlashAttention on Windows
 
@@ -26,17 +28,28 @@ The desktop controls are in Chinese. In the video, the window is 2560 × 1440 wi
 
 [Release notes][release] · [SHA-256 checksum][checksum] · [All releases](https://github.com/Iamtianyuyang/Heron/releases)
 
-## Try the two workflows in the video
+## From Algorithm 1 to the Triton kernel
 
-### 00:02 · Ask Codex to find the code
+On page 5, draw one box around **lines 9–12**. With [Codex paired through MCP](docs/mcp.md#connect-the-current-project), choose **问 AI → 按步骤细分** (Ask AI → Break into steps). Send the copied question to Codex and ask for the Triton forward pass, one source range per step, and an explanation of how the symbols on line 10 map to variables.
 
-On page 5, line 9 of Algorithm 1 computes $S_{ij} = Q_i K_j^\top$. With [Codex paired through MCP](docs/mcp.md#connect-the-current-project), box the equation, choose **问 AI → 找对应代码** (Ask AI → Find matching code), then send the copied question to Codex. For this example, ask it to check the forward kernel in `flash_attn_triton.py`.
+Codex located [`flash_attn_triton.py`](examples/flash-attention/code/flash_attn/flash_attn_triton.py). The four proposals are summarized at **00:07**.
 
-Codex read the selected passage, checked the source, and proposed [line 183](examples/flash-attention/code/flash_attn/flash_attn_triton.py#L183). In `qk += tl.dot(q, k, trans_b=True)`, the kernel transposes the key block. Select the proposal to preview the dashed line. Choose **采纳并连线** (Accept and link) to save it as a solid line. The video cuts out the wait for Codex.
+| Algorithm 1 | What to look for | Triton source |
+| --- | --- | --- |
+| 9 | Multiply the query block by the transposed key block | [182–183 · `qk`](examples/flash-attention/code/flash_attn/flash_attn_triton.py#L182-L183) |
+| 10 | Compute the weights and sum each row | [211–217 · `m_ij`, `p`, `l_ij`](examples/flash-attention/code/flash_attn/flash_attn_triton.py#L211-L217) |
+| 11 | Merge the current block with the running statistics | [250–252 · `m_i`, `l_i_new`, `lse_i`](examples/flash-attention/code/flash_attn/flash_attn_triton.py#L250-L252) |
+| 12 | Add the current block’s contribution to the output | [246–247 · `acc_o`](examples/flash-attention/code/flash_attn/flash_attn_triton.py#L246-L247) |
 
-### 00:13 · Make your own links and annotations
+Notice the last two steps appear in reverse order in the kernel. The code accumulates the output before updating the statistics and [normalizes it after the loop](examples/flash-attention/code/flash_attn/flash_attn_triton.py#L254-L258).
 
-In **关联** (Links), select **Online softmax 增量更新** under page 5. Open [lines 211–226 of the Triton kernel](examples/flash-attention/code/flash_attn/flash_attn_triton.py#L211-L226). To recreate the four numbered pairs shown in the clip, first box each symbol on line 10, choose **绑定参数** (Bind parameter), then click its variable in the code.
+At **00:12**, select a proposal to preview the dashed line. Choose **采纳并连线** (Accept and link) to save each match you’ve verified. The example starts with 23 links. The four accepted proposals bring that to 27.
+
+### Follow a formula down to its variables
+
+At **00:20**, look closely at line 10. The paper shifts the scores by the current block’s row maximum. The kernel also compares that value with the previous `lse_i`. This changes the scale of both the weights and the row sum.
+
+Codex explained these correspondences in its reply. The numbered jumps at **00:22** use manually bound pairs in a separate take of the same example. To set them up, box each symbol, choose **绑定参数** (Bind parameter), then click its variable in the code.
 
 | Number | Symbol on line 10 | Triton variable | What to look for |
 | --- | --- | --- | --- |
@@ -45,19 +58,17 @@ In **关联** (Links), select **Online softmax 增量更新** under page 5. Open
 | 3 | $\tilde P_{ij}$ | [`p` · 216](examples/flash-attention/code/flash_attn/flash_attn_triton.py#L216) | Exponential weights |
 | 4 | $\tilde \ell_{ij}$ | [`l_ij` · 217](examples/flash-attention/code/flash_attn/flash_attn_triton.py#L217) | Row sums of those weights |
 
-Now box **all of line 10**, select [lines 215–217](examples/flash-attention/code/flash_attn/flash_attn_triton.py#L215-L217), and choose **关联代码** (Link code). Heron aligns the blocks and groups the four numbers beside the equation.
-
-At **00:19**, click **1** through **4** in the paper to follow each pair. Click **3** beside the code to return to the matching symbol. The spotlight and arrows highlight the jumps in the video.
+Click **1** through **4** in the paper to follow each pair. Click **3** beside the code to return to the matching symbol. The video adds a spotlight and arrows to make the jumps easier to follow.
 
 ![FlashAttention page 5 in Heron, with the four numbered pairs and the connection to the forward kernel](docs/media/flash-attention.png)
 
-At **00:26**, choose **剪开** (Cut) and click just below Algorithm 1. Enter the row sum in LaTeX, select **渲染** (Rendered), then **保存** (Save).
+At **00:28**, choose **剪开** (Cut) and click just below Algorithm 1. Enter the row sum in LaTeX, select **渲染** (Rendered), then **保存** (Save).
 
 ```latex
 \ell_{ij} = \sum_k e^{s_k - m_{ij}}
 ```
 
-At **00:33**, select the linked block on line 10 and choose **批注** (Annotate). The note in the video records that [line 217](examples/flash-attention/code/flash_attn/flash_attn_triton.py#L217) sums each row of the current block. Save it to keep that observation beside the equation.
+At **00:32**, select the linked block on line 10 and choose **批注** (Annotate). The note in the video records that [line 217](examples/flash-attention/code/flash_attn/flash_attn_triton.py#L217) sums each row of the current block. Save it to keep that observation beside the equation.
 
 ## Write your own paper
 
